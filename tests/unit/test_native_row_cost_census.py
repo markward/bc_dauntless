@@ -2,21 +2,20 @@
 7e Task 1; spec docs/superpowers/specs/2026-11-18-native-app-stage7e-row-
 tokens-design.md §1, §5).
 
-Every row is freed by a Python ``weakref.finalize`` today
-(``native_combat._register_row``; ObjectClass's ``_xform_finalizer``, which
-frees its transform slot too), and found again through ``_registry``, a
-WeakValueDictionary; AI rows also hold a weakref in aitree's row table. The
-collector walks all of it: SIG-246 measured about 16.5k finalize sets and
-80k weakrefs at 128 ships.
+Before Stage 7e every row was freed by a Python ``weakref.finalize``
+(4-5 tracked objects a row; SIG-246 measured about 16.5k finalize sets and
+80k weakrefs at 128 ships). Since Task 2 a row is freed by its native
+``RowToken`` (``native_combat.ROW_TOKEN`` in the object's ``__dict__``),
+which the collector does not track; rows are still found again through
+``_registry``, a WeakValueDictionary, and AI rows also hold a weakref in
+aitree's row table (Task 3 merges both into one native table).
 
 THE 7e TARGET is at most ``ROW_COST_TARGET`` (1) tracked object per row
-beyond the object: the one native handle -> object weakref (Task 3). The
-token that frees the row (Task 2) is not GC-tracked. Today every kind costs
-4-5, so asserting the target now would leave every focused run between
-Tasks 1 and 3 red. Instead the test asserts the target only for the kinds
-in ``MET`` (none yet) and pins TODAY's exact counts for the rest. The flip
-is one line: ``MET = ("Object", "Subsystem")`` in Task 2,
-``MET = KINDS`` in Task 3 (then TODAY can go).
+beyond the object: the one handle -> object weakref. The test asserts it
+for the kinds in ``MET`` (Object and Subsystem since Task 2: only their
+``_registry`` KeyedRef is left) and pins TODAY's exact counts for the rest
+(AiNode, Condition: the KeyedRef and aitree's weakref). Task 3 flips it to
+``MET = KINDS`` (then TODAY can go).
 
 What counts: every tracked object made while N objects of a kind are built
 that is NOT part of an object's own state, per object, as a slope between
@@ -48,29 +47,20 @@ ROW_COST_TARGET = 1
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
 
-# The kinds whose rows meet ROW_COST_TARGET. Task 2: ("Object",
-# "Subsystem"); Task 3: KINDS.
-MET = ()
+# The kinds whose rows meet ROW_COST_TARGET. Task 3: KINDS.
+MET = ("Object", "Subsystem")
 
-# Row bookkeeping an object keeps in its own __dict__ (Task 2 adds its
-# token's key here, so a tracked token would be counted).
-ROW_KEYS = ("_xform_finalizer",)
+# Row bookkeeping an object keeps in its own __dict__: the row token's key,
+# so a token that turned out to be tracked would be counted, not taken for
+# the object's own state.
+ROW_KEYS = (nc.ROW_TOKEN,)
 
-# Measured 2026-11-18 (CPython 3.11, Debug build), per row, by type.
-# Object: its _xform_finalizer (finalize, _Info, the weakref to the
-# object, the (store, xform, nslot) args tuple) + the _registry KeyedRef.
-# Subsystem: the row's finalize, _Info, weakref + the KeyedRef (its (h,)
-# args tuple holds only an int: untracked by the collect).
-# AiNode / Condition: as Subsystem + aitree's row-table weakref.
+# Per row, by type, for the kinds not yet in MET (Task 2, CPython 3.11,
+# Debug build): the _registry KeyedRef + aitree's row-table weakref. Task 1
+# measured 5 for each (the finalize, its _Info and its weakref on top).
 TODAY = {
-    "Object": {"finalize": 1, "finalize._Info": 1, "ReferenceType": 1,
-               "KeyedRef": 1, "tuple": 1},
-    "Subsystem": {"finalize": 1, "finalize._Info": 1, "ReferenceType": 1,
-                  "KeyedRef": 1},
-    "AiNode": {"finalize": 1, "finalize._Info": 1, "ReferenceType": 2,
-               "KeyedRef": 1},
-    "Condition": {"finalize": 1, "finalize._Info": 1, "ReferenceType": 2,
-                  "KeyedRef": 1},
+    "AiNode": {"KeyedRef": 1, "ReferenceType": 1},
+    "Condition": {"KeyedRef": 1, "ReferenceType": 1},
 }
 
 

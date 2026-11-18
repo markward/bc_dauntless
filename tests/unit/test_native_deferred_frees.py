@@ -4,8 +4,8 @@ spec 2026-11-03 §2 goal 2, §4, ruling R2).
 Before a kernel may compute with the GIL released, nothing may mutate the
 mirror tables while it computes. So:
 
-- every mirror-row and transform-slot free (a finalizer, a replaced
-  Profile row) is RECORDED, and applied only at a drain point: the start of
+- every mirror-row and transform-slot free (a row token's dealloc, Stage
+  7e; a replaced Profile row) is RECORDED, and applied only at a drain point: the start of
   a kernel session (when no other session is open), the tick boundary, and
   the GameLoop's own end-of-tick. A pending row stays valid and its handle
   is not reused until then;
@@ -61,8 +61,8 @@ def _object():
 
 def _forget(obj):
     """Drop the id registry's strong reference: once the caller drops its
-    own, gc.collect() runs the object's finalizer (on this, the main,
-    thread)."""
+    own, gc.collect() frees the object and its row token (on this, the
+    main, thread)."""
     from engine.core import ids
     ids.unregister(obj.GetObjID())
 

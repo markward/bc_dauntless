@@ -26,9 +26,11 @@ mirrored instead by their own TABLE, kept in ``projectiles._active`` order
 (the K3 section below: ``TorpedoField``, ``torpedo_row_add``).
 
 Rows live exactly as long as their Python object: ``register`` in
-``__init__``, unregistered by the object's ``weakref.finalize`` -- recorded
-there and freed at the next drain point (``drain``: no row is freed while a
-kernel computes). An object has a row only while its row is pushed (native
+``__init__`` puts the row's ``RowToken`` in the object's ``__dict__``
+(``ROW_TOKEN``; Stage 7e). The token is native and untracked by the
+collector; when the ``__dict__`` dies its dealloc records the free in a
+native list, running no Python, and the next drain point frees it
+(``drain``: no row is freed while a kernel computes). An object has a row only while its row is pushed (native
 App layer Stage 7a, D1; our design): one registered before the first
 ``configure()`` (``import App`` builds two; platform: configure() cannot
 run inside that import) gets none until configure() gives it one, handles
@@ -112,8 +114,17 @@ _k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
 # (combat_k2_present_constants): (intensity, default radius), None unsent.
 _k2_present_sent = [None]
 # handle -> object, for the audit and forget_rows. Weak: the row's lifetime
-# is the object's, and its finalizer unregisters the row.
+# is the object's, and its row token unregisters the row.
 _registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDictionary()
+# The `__dict__` key of a row's RowToken (_dauntless_host.RowToken; Stage
+# 7e Task 2, spec 2026-11-18-native-app-stage7e-row-tokens-design.md §2.1):
+# the row handle and, for an ObjectClass, its transform slot. Its dealloc
+# records the free (no Python) for drain(). So a row lives exactly as long
+# as its object's __dict__ holds this entry: rebinding the __dict__ or
+# deleting the entry frees the row there (nothing in the engine does
+# either; tests/unit/test_native_row_tokens.py). `_nslot` stays the int
+# every reader uses.
+ROW_TOKEN = "_nrow"
 _field_ids: dict = {}
 _kind_ids: dict = {}
 _class_fields: dict = {}
@@ -182,7 +193,7 @@ _push_codes: dict = {}
 #: Every binding a current build has; one missing means the .so is older
 #: than this module (a stale build: configure raises, naming it).
 _REQUIRED_BINDINGS = (
-    "combat_register", "combat_push_scalar", "combat_set_applier",
+    "combat_register", "combat_row_token", "combat_push_scalar", "combat_set_applier",
     "combat_set_floats", "combat_get_scalar",
     # The phase-3 bindings too (the torpedo table, the step scan, K4 and
     # the K3 kernel).
@@ -470,14 +481,17 @@ def _take_back_rows(handles) -> None:
     """A failed go-live's rows, undone as forget_rows undoes a row: the
     owned values handed back (the dict's, where it still has them, win),
     the handle forgotten everywhere Python and the set index hold it, and
-    the row freed at the next drain (its finalizer's later free of the
-    same handle meets a bumped generation and is a no-op). Objects still
-    pending stay pending."""
+    the row freed at the next drain, here (the object's row token lets go
+    of the handle, keeping an Object's transform slot, so the object's
+    death does not free it again). Objects still pending stay pending."""
     for h in handles:
         obj = _registry.get(h)
         if obj is None:
             continue
         d = obj.__dict__
+        tok = d.get(ROW_TOKEN)
+        if tok is not None and tok.handle == h:
+            tok.handle = -1
         if d.get("_nslot") == h:
             hand_back_owned(obj)
             d.pop("_nslot", None)
@@ -4426,7 +4440,7 @@ def _hidden_fields(cls) -> tuple:
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
-def register(obj, kind: str, finalize: bool = True) -> None:
+def register(obj, kind: str) -> None:
     """Give `obj` a mirror row of `kind` ("Object", "Subsystem", "Property",
     "Set", "Ammo", "AiNode", "Condition"; Profile rows are owned by this
     module, one per system map). An "AiNode" / "Condition" row (Stage 5c,
@@ -4434,8 +4448,9 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     statement of its constructor) is also entered in the AI walk's handle
     -> object table (aitree_bind_row, spec R4); it takes none of the
     Object-only steps (the posed-part registration, K2's seen classes).
-    `finalize=False` when the caller's own finalizer unregisters the row
-    (ObjectClass frees its transform slot and its row in one finalizer).
+    The row's RowToken goes into the object's __dict__ (ROW_TOKEN); an
+    ObjectClass already holds one from construction (its transform slot,
+    handle -1), and the row's handle is set into it.
 
     Live mirror: the row is made and pushed at once. Before the first
     configure() (`import App` builds two objects; a test's `_unconfigure`)
@@ -4447,8 +4462,7 @@ def register(obj, kind: str, finalize: bool = True) -> None:
 
     Off the main thread it raises RuntimeError and gives no row (Stage 3e
     spec §2.5; our design): mirror objects are built on the main thread.
-    Queueing it would leak the row (ObjectClass's finalizer captures
-    `_nslot` at construction) and leave a row-less window; a row table
+    Queueing it would leave a row-less window; a row table
     growing under a released compute's row references is what THE COMPUTE
     TRIPWIRE (mirror.h compute_depth) throws for natively."""
     if not available():
@@ -4479,12 +4493,15 @@ def register(obj, kind: str, finalize: bool = True) -> None:
     if _enabled is not True:
         _defer(obj, kind)
         return
-    _push_all(obj, _register_row(obj, kind, finalize))
+    _push_all(obj, _register_row(obj, kind))
 
 
-def _register_row(obj, kind: str, finalize: bool) -> int:
+def _register_row(obj, kind: str) -> int:
     """`obj`'s row of `kind`, made and entered everywhere a handle is
-    looked up; nothing pushed. Returns the handle."""
+    looked up; nothing pushed. Returns the handle. The row's token is set
+    first, so a raise below still frees the row with the object: the
+    object's existing token (ObjectClass's, made at construction; one an
+    earlier, forgotten row left) takes the handle, else a new one."""
     d = obj.__dict__
     cls = type(obj)
     if kind == "Object":
@@ -4492,6 +4509,11 @@ def _register_row(obj, kind: str, finalize: bool) -> int:
         h = _h.combat_register(_kind(kind), xi, xg, obj.GetObjID(), id(obj))
     else:
         h = _h.combat_register(_kind(kind))
+    tok = d.get(ROW_TOKEN)
+    if tok is None:
+        d[ROW_TOKEN] = _h.combat_row_token(h)
+    else:
+        tok.handle = h
     d["_nslot"] = h
     _registry[h] = obj
     # The native rosters read the handle from the set index (Stage 3e Task
@@ -4507,10 +4529,14 @@ def _register_row(obj, kind: str, finalize: bool) -> int:
         if cls not in _k2_seen_set:
             _k2_seen_set.add(cls)
             _k2_seen.append(cls)
-    if finalize:
-        fin = weakref.finalize(obj, unregister_handle, h)
-        fin.atexit = False
     return h
+
+
+def new_row_token(xform):
+    """ObjectClass's token, made at construction before it has a row:
+    handle -1, its transform slot `xform` (index, generation). Freed with
+    the object's __dict__; registration sets the row's handle into it."""
+    return _h.combat_row_token(-1, xform[0], xform[1])
 
 
 # Objects registered before the first configure() (D1, Stage 7a §2.2): id ->
@@ -4540,14 +4566,15 @@ def _defer(obj, kind: str) -> None:
 def _register_pending() -> list:
     """configure(): a row for every object recorded before it, in
     registration order, nothing pushed yet (every handle exists before any
-    push: a reference to an object recorded later resolves). Each row gets
-    its own finalizer, because ObjectClass's (made at construction, with no
-    row) frees none. Returns [(handle, object)] for _push_pending."""
+    push: a reference to an object recorded later resolves). An
+    ObjectClass's token (made at construction, handle -1) takes its row's
+    handle: one token, never two. Returns [(handle, object)] for
+    _push_pending."""
     rows = []
     for ref, kind in list(_pending_rows.values()):
         obj = ref()
         if obj is not None and "_nslot" not in obj.__dict__:
-            rows.append((_register_row(obj, kind, True), obj))
+            rows.append((_register_row(obj, kind), obj))
     return rows
 
 
@@ -4587,8 +4614,9 @@ def forget_rows() -> None:
     each dropped itself one push at a time, a cascade quadratic in the
     objects earlier tests left alive). Every such object is row-less from
     here: the only way an engine object is (Stage 3e deleted _drop).
-    Generations bump on clear, so their finalizers cannot free a later
-    row.
+    Each keeps its row token, still naming the old handle (and an Object's
+    transform slot, which still frees: the store is not cleared); the
+    generations bump on clear, so that free can never meet a later row.
 
     The classes K2 has seen go too: with no row left, none has been seen
     (its class flags are pushed with the next row of it)."""
@@ -4637,15 +4665,19 @@ def forget_rows() -> None:
 # Nothing may mutate the mirror tables while a kernel computes (Task 3
 # computes with the GIL released). So:
 #
-# - FREES are recorded, never applied where they happen: a mirror row (a
-#   finalizer, a replaced Profile row) and an ObjectClass's transform slot
-#   (objects.py's finalizer), with the row's launch module
+# - FREES are recorded, never applied where they happen: a mirror row (its
+#   row token's dealloc, a replaced Profile row) and an ObjectClass's
+#   transform slot (in the same token), with the row's launch module
 #   (combat_unregister's k1_launch_module_release) and its part caches. A
 #   pending row stays valid, so its handle is not reused, until the drain.
+#   The record is NATIVE (Stage 7e Task 2; host_bindings.cc namespace
+#   rowtok): a token's dealloc appends to it with no Python, on whatever
+#   thread the death or the collection happened; defer_free appends to the
+#   same list, so recorded order is kept across both.
 #   (A live object never loses its row: Stage 3e deleted _drop, the one
 #   exception that freed at once.)
-# - PUSHES made on a thread other than the main one (a finalizer or an SDK
-#   __del__ that ran there: ConditionPulseReady's RemoveRangeCheck pushes
+# - PUSHES made on a thread other than the main one (a weakref callback or
+#   an SDK __del__ that ran there: ConditionPulseReady's RemoveRangeCheck pushes
 #   `_watch_checks`) are queued. Main-thread pushes keep their direct path.
 #   A queued push re-pushes what the object holds AT THE DRAIN, never the
 #   value it recorded: a main-thread write in between must not be undone.
@@ -4668,13 +4700,12 @@ def forget_rows() -> None:
 # session is still open there (a leaked session: K1 nests, so the next begin
 # does not throw).
 #
-# Both lists are deques: append and popleft are atomic under the GIL on any
-# thread, and the Python a drain runs may record more.
+# The push list is a deque (append and popleft are atomic under the GIL on
+# any thread); the free list is native, touched only with the GIL held. The
+# Python a drain runs may record more of either.
 
 _get_ident = threading.get_ident
 _MAIN_IDENT = threading.main_thread().ident
-# (row handle or None, (store, transform handle) or None)
-_pending_frees: collections.deque = collections.deque()
 # (weakref to the object, re-push function, its argument, label)
 _pending_pushes: collections.deque = collections.deque()
 # More pending frees than this is logged once (a stalled drain).
@@ -4742,18 +4773,28 @@ def _off_main() -> bool:
     return _get_ident() != _MAIN_IDENT
 
 
-def defer_free(h=None, store=None, xform=None) -> None:
-    """Record a free: row `h` and/or transform slot `xform` of `store`.
-    Never raises (a finalizer body)."""
-    _pending_frees.append((h, None if xform is None else (store, xform)))
-    if len(_pending_frees) > PENDING_FREES_WARN:
-        try:
-            _log_once("pending_frees",
-                      "%d mirror frees pending, more than %d: nothing has "
-                      "drained them (no tick ran?)"
-                      % (len(_pending_frees), PENDING_FREES_WARN))
-        except Exception:
-            pass
+def defer_free(h=None, xform=None) -> None:
+    """Record a free in the native list a dying row token records in: row
+    `h` and/or transform slot `xform` (index, generation)."""
+    _h.combat_defer_free(-1 if h is None else h,
+                         *((-1, -1) if xform is None else xform))
+    if _h.combat_pending_free_count() > PENDING_FREES_WARN:
+        _warn_pending_frees()
+
+
+def _warn_pending_frees(count=None) -> None:
+    """More than PENDING_FREES_WARN frees recorded and none drained: one
+    line. Checked where a free is recorded from Python (defer_free) and
+    where a drain takes them (a token's dealloc runs no Python, so a pile of
+    token frees is seen when the drain finally comes)."""
+    try:
+        _log_once("pending_frees",
+                  "%d mirror frees pending, more than %d: nothing has "
+                  "drained them (no tick ran?)"
+                  % (_h.combat_pending_free_count() if count is None
+                     else count, PENDING_FREES_WARN))
+    except Exception:
+        pass
 
 
 def _queue_push(obj, fn, arg, label) -> None:
@@ -4835,6 +4876,17 @@ def _session_open() -> bool:
         or _h.combat_k3_open()))
 
 
+def _free_entry(entry):
+    """A native record (handle, index, generation), -1 for none, as
+    _apply_free's arguments: (row handle or None, (store, transform handle)
+    or None)."""
+    h, xi, xg = entry
+    if xi < 0:
+        return (None if h < 0 else h), None
+    from engine.appc.transform_store import get_store
+    return (None if h < 0 else h), (get_store(), (xi, xg))
+
+
 def _apply_free(h, slot) -> None:
     if slot is not None:
         try:
@@ -4859,7 +4911,8 @@ def drain(boundary: bool = False) -> None:
     push that raises is logged once per site; the rest still apply.
     `boundary`: a tick boundary, where no session should be open, so a
     skipped drain there is logged once."""
-    if not (_pending_frees or _pending_pushes) or _off_main():
+    if not (_pending_pushes or _h.combat_pending_free_count()) \
+            or _off_main():
         return
     if _session_open():
         if boundary:
@@ -4870,9 +4923,15 @@ def drain(boundary: bool = False) -> None:
                       % (_h.combat_k0_open(), _h.combat_k1_depth(),
                          _h.combat_k2_open(), _h.combat_k3_open()))
         return
-    frees, pushes = _pending_frees, _pending_pushes
-    while frees:
-        _apply_free(*frees.popleft())
+    pushes = _pending_pushes
+    while True:
+        frees = _h.combat_take_frees()
+        if not frees:
+            break
+        if len(frees) > PENDING_FREES_WARN:
+            _warn_pending_frees(len(frees))
+        for entry in frees:
+            _apply_free(*_free_entry(entry))
     for _ in range(len(pushes)):
         ref, fn, arg, label = pushes.popleft()
         obj = ref()
@@ -4892,16 +4951,19 @@ def _discard_pending_rows() -> None:
     """forget_rows: the mirror was rebuilt (combat_clear), so no pending row
     free or push may reach it. Transform-slot frees still apply: the store
     was not cleared."""
-    frees = _pending_frees
     _pending_pushes.clear()
-    while frees:
-        _apply_free(None, frees.popleft()[1])
+    while True:
+        frees = _h.combat_take_frees()
+        if not frees:
+            break
+        for entry in frees:
+            _apply_free(None, _free_entry(entry)[1])
 
 
 def pending_frees() -> list:
     """(row handle or None, (store, transform handle) or None) per pending
     free, in recorded order."""
-    return list(_pending_frees)
+    return [_free_entry(e) for e in _h.combat_pending_frees()]
 
 
 def pending_pushes() -> list:
@@ -4911,8 +4973,8 @@ def pending_pushes() -> list:
 
 
 def unregister_handle(h: int) -> None:
-    """Finalizer body: records the free (drain() applies it). Never
-    raises."""
+    """Records the free of row `h` (drain() applies it): a replaced
+    Profile row, which has no object and so no token."""
     defer_free(h)
 
 

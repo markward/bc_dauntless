@@ -8653,6 +8653,189 @@ void add_target(PyObject* sys, PyObject* target) {
 }  // namespace owned
 }  // namespace
 
+// ── Row tokens and the pending-free list (Stage 7e Task 2; spec
+// docs/superpowers/specs/2026-11-18-native-app-stage7e-row-tokens-design.md
+// §2.1, §2.3) ───────────────────────────────────────────────────────────────
+// Every mirror row's object holds one RowToken in its __dict__
+// (native_combat.ROW_TOKEN): the row handle and, for an ObjectClass, its
+// transform slot. When the token dies (its object's __dict__ is freed: a
+// refcount death or a collection, on any thread) its dealloc RECORDS the
+// free here and runs no Python. native_combat.drain() takes the list on the
+// main thread, outside a kernel session, and applies each free as it always
+// did (_apply_free). native_combat.defer_free records into the same list,
+// so every free keeps its recorded order.
+//
+// Not GC-tracked (no Py_TPFLAGS_HAVE_GC: it references no Python object),
+// so a row costs the collector nothing (the census test). No tp_new: only
+// combat_row_token makes one. Not picklable (object.__reduce_ex__ refuses a
+// type without tp_new): a pickle of a row carries its state without the
+// token (ai._row_state), and an unpickled row gets its own.
+//
+// Thread safety (platform: CPython 3.11, the GIL): every touch of the list
+// -- a dealloc, combat_defer_free, the take, the reads -- runs with the GIL
+// held and never releases it partway, so a plain vector needs no lock. The
+// kernels compute with the GIL released but never touch it. A dealloc may
+// grow the vector: that is C++ allocation (operator new), never Python's,
+// so it can neither run Python nor start a collection; reserved up front so
+// a normal drain cycle never grows it. An allocation failure there drops
+// the record (counted "lost": the row leaks until combat_clear) rather than
+// throw out of a dealloc. The list is heap-held and never destroyed:
+// tokens still alive at interpreter teardown dealloc after main's statics
+// may be gone (those records are never drained; the process is ending).
+namespace {
+namespace rowtok {
+
+struct PendingFree {
+    std::int64_t h;   // row handle, -1: none
+    std::int64_t xi;  // transform slot index, -1: none
+    std::int64_t xg;  // its generation
+};
+
+struct State {
+    std::vector<PendingFree> pending;
+    std::uint64_t recorded = 0;
+    std::uint64_t recorded_off_main = 0;
+    std::uint64_t lost = 0;
+    unsigned long main_ident = 0;
+};
+
+State& state() {
+    static State* s = [] {
+        auto* p = new State();
+        p->pending.reserve(4096);
+        p->main_ident = PyThread_get_thread_ident();  // module init: main
+        return p;
+    }();
+    return *s;
+}
+
+// GIL held. Never throws.
+void record(std::int64_t h, std::int64_t xi, std::int64_t xg) noexcept {
+    State& s = state();
+    try {
+        s.pending.push_back(PendingFree{h, xi, xg});
+    } catch (...) {
+        ++s.lost;
+        return;
+    }
+    ++s.recorded;
+    if (PyThread_get_thread_ident() != s.main_ident) ++s.recorded_off_main;
+}
+
+struct Token {
+    PyObject_HEAD
+    std::int64_t h;
+    std::int64_t xi;
+    std::int64_t xg;
+};
+
+void token_dealloc(PyObject* o) {
+    auto* t = reinterpret_cast<Token*>(o);
+    if (t->h >= 0 || t->xi >= 0) record(t->h, t->xi, t->xg);
+    Py_TYPE(o)->tp_free(o);
+}
+
+PyObject* get_handle(PyObject* o, void*) {
+    return PyLong_FromLongLong(reinterpret_cast<Token*>(o)->h);
+}
+
+int set_handle(PyObject* o, PyObject* v, void*) {
+    if (v == nullptr) {
+        PyErr_SetString(PyExc_TypeError, "RowToken.handle cannot be deleted");
+        return -1;
+    }
+    const long long h = PyLong_AsLongLong(v);
+    if (h == -1 && PyErr_Occurred()) return -1;
+    reinterpret_cast<Token*>(o)->h = h < 0 ? -1 : h;
+    return 0;
+}
+
+PyObject* get_xform(PyObject* o, void*) {
+    auto* t = reinterpret_cast<Token*>(o);
+    if (t->xi < 0) Py_RETURN_NONE;
+    return Py_BuildValue("(LL)", static_cast<long long>(t->xi),
+                         static_cast<long long>(t->xg));
+}
+
+PyObject* token_repr(PyObject* o) {
+    auto* t = reinterpret_cast<Token*>(o);
+    return PyUnicode_FromFormat("<RowToken handle=%lld xform=(%lld, %lld)>",
+                                static_cast<long long>(t->h),
+                                static_cast<long long>(t->xi),
+                                static_cast<long long>(t->xg));
+}
+
+PyGetSetDef token_getset[] = {
+    {"handle", get_handle, set_handle,
+     "The row handle it frees (-1: none; the 7a deferred path sets it).", nullptr},
+    {"xform", get_xform, nullptr,
+     "The (index, generation) transform slot it frees, or None.", nullptr},
+    {nullptr, nullptr, nullptr, nullptr, nullptr},
+};
+
+PyTypeObject* token_type() {
+    static PyTypeObject t{};
+    static bool ready = false;
+    if (!ready) {
+        Py_SET_REFCNT(reinterpret_cast<PyObject*>(&t), 1);  // PyVarObject_HEAD_INIT's
+        t.tp_name = "_dauntless_host.RowToken";
+        t.tp_basicsize = sizeof(Token);
+        t.tp_flags = Py_TPFLAGS_DEFAULT;  // NOT HAVE_GC: never tracked
+        t.tp_doc = "A mirror row's lifetime: its dealloc records the row's free "
+                   "(and its transform slot's) for native_combat.drain().";
+        t.tp_dealloc = token_dealloc;
+        t.tp_repr = token_repr;
+        t.tp_getset = token_getset;
+        if (PyType_Ready(&t) < 0) return nullptr;
+        ready = true;
+    }
+    return &t;
+}
+
+PyObject* make_token(std::int64_t h, std::int64_t xi, std::int64_t xg) {
+    PyTypeObject* type = token_type();
+    if (type == nullptr) return nullptr;
+    Token* t = PyObject_New(Token, type);
+    if (t == nullptr) return nullptr;
+    t->h = h < 0 ? -1 : h;
+    t->xi = xi < 0 ? -1 : xi;
+    t->xg = xi < 0 ? -1 : xg;
+    return reinterpret_cast<PyObject*>(t);
+}
+
+bool any_pending() { return !state().pending.empty(); }
+
+// The entries as (h, xi, xg) tuples; `take` empties the list. The entries
+// are moved (or copied) out BEFORE any Python object is made: building the
+// list allocates, a collection may run there, and a token it frees appends
+// to the live list, never to the one being read. A take that fails partway
+// puts its entries back in front, in order.
+py::list entries(bool take) {
+    State& s = state();
+    std::vector<PendingFree> out;
+    if (take) {
+        out.swap(s.pending);
+        try {
+            s.pending.reserve(out.capacity() < 4096 ? 4096 : out.capacity());
+        } catch (...) {
+            // Not reserved: a later record grows it (or counts it lost).
+        }
+    } else {
+        out = s.pending;
+    }
+    try {
+        py::list l;
+        for (const PendingFree& f : out) l.append(py::make_tuple(f.h, f.xi, f.xg));
+        return l;
+    } catch (...) {
+        if (take) s.pending.insert(s.pending.begin(), out.begin(), out.end());
+        throw;
+    }
+}
+
+}  // namespace rowtok
+}  // namespace
+
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
 // native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
 // with effect_queue.session / session_ended around the run, statement for
@@ -8661,7 +8844,8 @@ void add_target(PyObject* sys, PyObject* target) {
 // called only when there is work:
 //   * the entry: RuntimeError unless `_enabled` is exactly True (configured,
 //     Stage 7a: nothing makes the mirror live lazily any more);
-//     drain() only with a non-empty `_pending_frees` / `_pending_pushes`;
+//     drain() only with a recorded row free (rowtok, Stage 7e) or a
+//     non-empty `_pending_pushes`;
 //     _refresh_stale_launches() only when `_pulse_stale` is not exactly
 //     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
 //     resolve_stale_part_slots(ships) only when `_part_polled` holds an
@@ -8751,7 +8935,7 @@ struct Host {
     PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
-    PyObject *s_enabled, *s_pending_frees;
+    PyObject *s_enabled;
     PyObject *s_pending_pushes, *s_drain, *s_pulse_stale, *s_pulse_modules;
     PyObject *s_refresh_stale_launches, *s_part_polled, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
@@ -8787,7 +8971,6 @@ Host& host() {
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
         p->s_enabled = intern("_enabled");
-        p->s_pending_frees = intern("_pending_frees");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_drain = intern("drain");
         p->s_pulse_stale = intern("_pulse_stale");
@@ -9090,7 +9273,7 @@ double drift_now(Host& h) {
 template <class ShipsOf>
 Clocks entry(Host& h, ShipsOf&& ships_of) {
     require_configured(h);
-    if (deque_nonempty(h, h.s_pending_frees) || deque_nonempty(h, h.s_pending_pushes))
+    if (rowtok::any_pending() || deque_nonempty(h, h.s_pending_pushes))
         call_global(h.nc_d, h.s_drain, {});
     if (launches_stale(h)) call_global(h.nc_d, h.s_refresh_stale_launches, {});
     if (parts_stale(h)) {
@@ -22145,6 +22328,51 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("py_id") = 0,
               "py_id: the Python object's id() (Object rows; read back as "
               "combat_dump's 'py_id').");
+        // Row tokens and the pending-free list (Stage 7e Task 2; namespace
+        // rowtok above). state() here, on the importing (main) thread, so
+        // the off-main count knows which thread is main.
+        rowtok::state();
+        {
+            PyTypeObject* tt = rowtok::token_type();
+            if (tt == nullptr) throw py::error_already_set();
+            m.attr("RowToken") = py::handle(reinterpret_cast<PyObject*>(tt));
+        }
+        m.def("combat_row_token",
+              [](std::int64_t h, std::int64_t xi, std::int64_t xg) {
+                  PyObject* t = rowtok::make_token(h, xi, xg);
+                  if (t == nullptr) throw py::error_already_set();
+                  return py::reinterpret_steal<py::object>(t);
+              },
+              py::arg("handle"), py::arg("xform_index") = -1,
+              py::arg("xform_gen") = -1,
+              "A RowToken freeing row `handle` (-1: none yet) and the "
+              "transform slot (xform_index, xform_gen) (-1: none) when it "
+              "dies: recorded for native_combat.drain().");
+        m.def("combat_defer_free",
+              [](std::int64_t h, std::int64_t xi, std::int64_t xg) {
+                  rowtok::record(h < 0 ? -1 : h, xi < 0 ? -1 : xi,
+                                 xi < 0 ? -1 : xg);
+              },
+              py::arg("handle"), py::arg("xform_index") = -1,
+              py::arg("xform_gen") = -1,
+              "Record a free (native_combat.defer_free), as a dying "
+              "RowToken does.");
+        m.def("combat_take_frees", [] { return rowtok::entries(true); },
+              "The recorded frees as (handle, xform_index, xform_gen), -1 "
+              "for none, in recorded order; the list is emptied.");
+        m.def("combat_pending_frees", [] { return rowtok::entries(false); },
+              "The recorded frees, as combat_take_frees, left in place.");
+        m.def("combat_pending_free_count",
+              [] { return rowtok::state().pending.size(); });
+        m.def("combat_row_free_counts", [] {
+            const rowtok::State& s = rowtok::state();
+            py::dict d;
+            d["recorded"] = s.recorded;
+            d["recorded_off_main"] = s.recorded_off_main;
+            d["lost"] = s.lost;
+            return d;
+        }, "Frees recorded since import, those recorded off the main "
+           "thread, and records an allocation failure dropped.");
         m.def("combat_unregister",
               [](std::int64_t h) {
                   // THE COMPUTE TRIPWIRE first (mirror.h): nothing below

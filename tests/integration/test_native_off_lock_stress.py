@@ -261,16 +261,11 @@ def _arm(monkeypatch, churn):
                 scene.drained.append((scene.tick, field._name))
             return _orig(obj, field)
         mp.setattr(nc, "_repush_native", repush_spy)
-        # Frees recorded off the main thread (the fight's own finalizers,
-        # run by a collection the churn thread made).
-        scene.off_main_frees = 0
-        defer = nc.defer_free
-
-        def defer_spy(*a, _orig=defer, **kw):
-            if threading.get_ident() != _MAIN:
-                scene.off_main_frees += 1
-            return _orig(*a, **kw)
-        mp.setattr(nc, "defer_free", defer_spy)
+        # Frees recorded off the main thread (the fight's own row tokens,
+        # freed by a collection the churn thread made): the native record's
+        # own off-main count (Stage 7e: a token's dealloc runs no Python, so
+        # there is nothing to spy on), read as a delta after the run.
+        off_main_base = _h.combat_row_free_counts()["recorded_off_main"]
         # Where frees are APPLIED: only a drain, on the main thread.
         scene.applied_frees = {True: 0, False: 0}     # off main -> count
         apply_free = nc._apply_free
@@ -396,6 +391,8 @@ def _arm(monkeypatch, churn):
             if gc_was_enabled:
                 gc.enable()
         scene.seconds = time.perf_counter() - t0
+        scene.off_main_frees = (
+            _h.combat_row_free_counts()["recorded_off_main"] - off_main_base)
         nc.audit_mirror()
         scene.audit = list(nc.audit_failures())
         assert _h.combat_k1_depth() == 0
@@ -472,8 +469,9 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     # thread: the queue took every one of those, and the drains applied
     # exactly them, in order, in the tick they were made.
     assert c.deleted > 0 and c.finalized > 0
-    # Real rows were freed by finalizers the churn thread ran: recorded
-    # there, applied at a drain on the main thread, never where recorded.
+    # Real rows were freed by row tokens the churn thread's collections
+    # freed: recorded there, applied at a drain on the main thread, never
+    # where recorded.
     assert st.off_main_frees > 0
     assert st.applied_frees[False] > 0
     assert st.applied_frees[True] == 0, st.applied_frees

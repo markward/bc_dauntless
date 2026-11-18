@@ -83,15 +83,6 @@ class _ObjectNodeRef(_NodeStub):
         return "<_ObjectNodeRef %r>" % (owner.GetName() if owner else None)
 
 
-def _release_transform_slot(store, handle, nslot=None) -> None:
-    """Free an object's transform slot and its native combat mirror row.
-    Registered via weakref.finalize, so it runs on collection even when the
-    object is part of a cycle. Both are RECORDED, as one entry, and freed
-    at native_combat's next drain point (a kernel may be computing on them:
-    spec 2026-11-03-kernels-off-the-lock, ruling R2). Never raises."""
-    native_combat.defer_free(nslot, store, handle)
-
-
 _ISTYPEOF_CACHE: dict = {}
 
 
@@ -132,30 +123,30 @@ class ObjectClass(TGEventHandlerObject):
         # Transform lives in the TransformStore, not on the instance. The
         # handle is (index, generation); the generation makes a stale handle
         # fail loudly instead of reading whatever object recycled the index.
-        _store = get_store()
-        self._xform = _store.alloc()
-        # The native combat mirror row (engine/appc/native_combat.py). Freed
-        # by the same finalizer as the transform slot. A register that
-        # raises (a class hiding a mirrored field; off the main thread)
-        # frees the slot it was given, and the row if one was made before
-        # the raise: no finalizer exists yet to do it.
+        self._xform = get_store().alloc()
+        # The slot and the native combat mirror row (engine/appc/
+        # native_combat.py) are freed by ONE row token in this __dict__
+        # (native_combat.ROW_TOKEN; Stage 7e): made here with the slot,
+        # handle -1; the row's registration (now, or at configure() for an
+        # object built before it) sets its handle. When the __dict__ dies --
+        # by refcount or by a collection of the cycles these objects sit in
+        # (event handlers the event manager refers back to) -- the token's
+        # native dealloc records both, as one entry, for native_combat's
+        # next drain point (a kernel may be computing on them: spec
+        # 2026-11-03-kernels-off-the-lock, ruling R2). No Python runs there,
+        # and nothing at interpreter shutdown.
+        self.__dict__[native_combat.ROW_TOKEN] = \
+            native_combat.new_row_token(self._xform)
         try:
-            native_combat.register(self, "Object", finalize=False)
+            native_combat.register(self, "Object")
         except BaseException:
-            _release_transform_slot(_store, self._xform,
-                                    self.__dict__.get("_nslot"))
+            # A register that raises (a class hiding a mirrored field; off
+            # the main thread) frees the slot, and the row if one was made
+            # before the raise, now: the half-built object may stay
+            # reachable (the id registry holds it), so its death may never
+            # come. Dropping the token records the free.
+            self.__dict__.pop(native_combat.ROW_TOKEN, None)
             raise
-        # weakref.finalize, NOT __del__: ObjectClass instances sit in
-        # reference cycles (they are event handlers and the event manager
-        # holds refs back), and __del__ on a cycle member is unreliable.
-        self._xform_finalizer = weakref.finalize(
-            self, _release_transform_slot, _store, self._xform,
-            self.__dict__.get("_nslot"))
-        # Not atexit: at interpreter shutdown every still-live object's slot
-        # would otherwise be freed one call at a time into the native
-        # extension, in the least predictable part of teardown, for no
-        # benefit -- the process is going away and the store dies with it.
-        self._xform_finalizer.atexit = False
         self._containing_set = None
         # Set via SetDeleteMe(1); the host loop removes flagged objects from
         # their set each tick (BC's engine deletes delete-me-flagged objects).

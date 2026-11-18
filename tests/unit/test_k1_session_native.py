@@ -157,7 +157,7 @@ def test_pending_push_and_free_are_drained_first():
         nc._queue_push(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        return seen, len(nc._pending_frees), len(nc._pending_pushes)
+        return seen, len(nc.pending_frees()), len(nc._pending_pushes)
     run = _pair(_world(), act)
     # Drained at the entry, before the session opened anything.
     assert _result(run)[0] == ([(("str", "queued"), ("int", 0), ("int", 0),

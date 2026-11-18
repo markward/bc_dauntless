@@ -19,6 +19,15 @@ its kind name, an object its type name, an int that is an address (an
 ``id()``) ``<addr>``, and ``combat_register``'s Object arguments past the
 kind (transform slot, object id, address) are dropped. Our design: a test
 pin, not BC behaviour.
+
+Stage 7e Task 2 added ONE call per row, its token (which replaced its
+``weakref.finalize``): ``combat_row_token(h)`` right after its
+``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
+right before it (made at construction; registration sets the handle into
+it, no call). Its transform-slot arguments are dropped, as
+``combat_register``'s are. The pin checks exactly that, and that the
+sequence WITHOUT those calls is still the one recorded before (the same
+digest).
 """
 import collections
 import gc
@@ -82,6 +91,9 @@ def _normalise(calls):
         if name == "combat_register":
             out.append((name, kinds[args[0]], handle(result)))
             continue
+        if name == "combat_row_token":
+            out.append((name, handle(args[0]), value(result)))
+            continue
         norm = [value(a) for a in args]
         if name == "set_index_set_handle":
             norm[1] = handle(args[1])
@@ -139,7 +151,19 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
     builder, seq = _build_fed_attack(monkeypatch)
     try:
         counts = dict(collections.Counter(c[0] for c in seq))
-        assert counts == EXPECTED_COUNTS
+        assert counts == dict(EXPECTED_COUNTS,
+                              combat_row_token=EXPECTED_COUNTS[
+                                  "combat_register"])
+        # Stage 7e: each row's token, made at once, naming its handle (an
+        # Object's: just before, handle -1); no other call moved.
+        for i, c in enumerate(seq):
+            if c[0] != "combat_register":
+                continue
+            if c[1] == "Object":
+                assert seq[i - 1] == ("combat_row_token", -1, "RowToken")
+            else:
+                assert seq[i + 1] == ("combat_row_token", c[-1], "RowToken")
+        seq = [c for c in seq if c[0] != "combat_row_token"]
         root = seq[0][-1]
         assert seq[0][:2] == ("combat_register", "AiNode")
         assert _row_calls(seq, root) == EXPECTED_ROOT_CALLS
@@ -373,6 +397,7 @@ EXPECTED_CONDITION_CALLS = [
     ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
 ]
 
-# The whole normalised sequence, in call order (2748 calls).
+# The whole normalised sequence, in call order (2748 calls), without the
+# Stage 7e row-token calls (one after each combat_register, checked above).
 EXPECTED_SEQUENCE_SHA256 = (
     "f52e0044bea7af7a78ab817a61b179e399e147f726a0037b80504d178127dbee")

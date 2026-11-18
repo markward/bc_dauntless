@@ -64,7 +64,7 @@ def _clean():
 
 def _collect():
     gc.collect()
-    nc.drain()          # the finalizers' pending row frees (tick boundary)
+    nc.drain()          # the row tokens' pending row frees (tick boundary)
     gc.collect()
 
 

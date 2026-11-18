@@ -165,8 +165,10 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
 
 
 def test_a_deferred_object_row_is_freed_with_it():
-    """ObjectClass's own finalizer was made before the object had a row:
-    the deferred registration gives the row its own finalizer."""
+    """ObjectClass's row token was made before the object had a row
+    (handle -1, its transform slot): the deferred registration sets the
+    row's handle into that one token, so the object's death frees the row
+    (Stage 7e; tests/unit/test_native_row_tokens.py pins the token)."""
     from engine.appc.objects import ObjectClass
     from engine.core import ids
     nc._unconfigure()

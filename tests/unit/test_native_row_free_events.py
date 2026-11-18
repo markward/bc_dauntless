@@ -18,8 +18,8 @@ native token, so the replacement must free on exactly the same events:
 - a constructor whose registration raises leaks no row and no slot.
 
 Kinds: Object (the row and its transform slot together), Subsystem,
-AiNode, Condition. The other finalize kinds (Property, Set, Ammo) take the
-Subsystem path (``register(..., finalize=True)``).
+AiNode, Condition. The other kinds (Property, Set, Ammo) take the
+Subsystem path (``register`` makes their row token, Stage 7e).
 """
 import contextlib
 import gc
