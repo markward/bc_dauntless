@@ -259,18 +259,22 @@ def test_repair_done_discards_then_fires(monkeypatch):
     item = ShieldSubsystem("Shield Generator")
     ship.SetShieldSubsystem(item)
     order = []
+    # `_queue` is owned by the row since Stage 7b (a whole-queue write that
+    # reads back a tuple), so the spy sits on the bay's discard itself.
+    bay._queue = (item,)
+    real_discard = RepairSubsystem._discard
 
-    class Q(set):
-        def discard(self, x):
-            order.append(("discard", x))
-            super().discard(x)
-    bay._queue = Q([item])
+    def spy_discard(self, sub):
+        order.append(("discard", sub))
+        real_discard(self, sub)
+    monkeypatch.setattr(RepairSubsystem, "_discard", spy_discard)
     monkeypatch.setattr(RepairSubsystem, "_fire_repair_event",
                         lambda self, ev, sub, dest=None:
                         order.append((ev, sub)))
     _post("REPAIR_DONE", _h_of(bay), _h_of(item))
     eq.flush(boundary=False)
     assert order == [("discard", item), ("ET_REPAIR_COMPLETED", item)]
+    assert bay._queue == ()
 
 # ── THE WALK (Task 5): the real stage, no Python inside it ─────────────────
 

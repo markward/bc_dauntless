@@ -17,8 +17,8 @@ with the same seeds:
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
   cyclic "pushers" whose __del__ writes a live ship's `_radius` / `_scale`
-  back to itself: an idempotent NativeField push from whichever thread
-  collects it. The switch interval is shortened so the thread takes the GIL
+  back to itself: an idempotent write (owned by the Object row since
+  Stage 7b) from whichever thread collects it. The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
   holds the tick's first compute call until the thread has stepped: it
   provably runs Python while a kernel computes with the GIL released.
@@ -30,9 +30,9 @@ Compared:
   weapon events, every apply_hit in order and the presentation per tick;
 - the pushes the churn's pushers made OFF the main thread are exactly the
   ones the drains applied for them, by label, in order and in the tick they
-  were made (Task 2 queues them and re-pushes the value at the drain, so the
-  labels, not values, are the queue's evidence). A pusher collected on the
-  main thread pushed directly, as today, and is not queued.
+  were made (an off-main owned write is queued and applied at the drain,
+  so the labels, not values, are the queue's evidence). A pusher collected
+  on the main thread writes the row directly and is not queued.
 
 The pushers are idempotent, so the state comparison alone could not see a
 race on them. The RATE WRITES can (final review I1): every RATE_EVERY ticks
@@ -257,17 +257,21 @@ def _arm(monkeypatch, churn):
         for s in scene.ships:
             s.SetRadius(RADIUS)
         target = scene.player
-        # The drains' applications of a queued NativeField push on the
-        # pushers' ship, in order (native_combat._repush_native, which only
-        # a drain calls).
+        # The drains' applications of a queued owned write on the pushers'
+        # ship, in order. `_radius` / `_scale` are owned since Stage 7b, so
+        # an off-main write is queued as native_combat._push_owned_queued
+        # (looked up when queued: the spy is what the entry holds) and
+        # applied by the drain on the main thread. The read-your-writes
+        # overlay replays the same entry onto a row-less shadow, never the
+        # ship, so only the drain's application is recorded.
         scene.drained = []
-        repush = nc._repush_native
+        push_owned = nc._push_owned_queued
 
-        def repush_spy(obj, field, _orig=repush):
-            if obj is target:
-                scene.drained.append((scene.tick, field._name))
-            return _orig(obj, field)
-        mp.setattr(nc, "_repush_native", repush_spy)
+        def push_owned_spy(obj, arg, _orig=push_owned):
+            if obj is target and threading.get_ident() == _MAIN:
+                scene.drained.append((scene.tick, arg[0]._name))
+            return _orig(obj, arg)
+        mp.setattr(nc, "_push_owned_queued", push_owned_spy)
         # Frees recorded off the main thread (the fight's own row tokens,
         # freed by a collection the churn thread made): the native record's
         # own off-main count (Stage 7e: a token's dealloc runs no Python, so
