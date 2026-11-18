@@ -1,0 +1,426 @@
+# Native App layer Stage 7b — the static config families become C++-owned
+
+**Status:** design, 2026-11-18. Branch `ws/native-app-stage7b-config-fields`
+off the Stage 7e tip (order 7a → 7e → **7b** → 7c → 7d). Recon: session
+scratchpad `s7/recon-next/r-7bc.md` (+ `census_now.tsv`, `xref.txt`,
+`c605_rates.tsv`). **Rulings 2026-11-18 (binding):** Q1 a field whose value
+is a Python object keeps the "keep" pattern; Q3 the watcher slots and
+`_articulation_leaf` are out of scope; Q4 a value the row cannot hold is
+refused at the setter, counted; Q5 C base type vs per-getter C replicas is
+decided by Task 1's microbenchmark (§3.2), and the C read paths land before
+any field converts. Oracle policy: freeze → record → retire. Labels:
+**SDK-forced**, **our design**, **platform**. "nc" =
+`engine/appc/native_combat.py`, "hb" = `native/src/host/host_bindings.cc`.
+
+## 1. Why
+
+After 7a, 138 fields are still **mirrored**: Python owns the value in
+`__dict__` and pushes a copy into the row (`NativeField` family). That is two
+copies of every value and a push on every write. Programme rule §3.1 says a
+field moves to C++ whole. 7b moves the 104 that are load-time configuration.
+7c moves the control inputs and the AI fields, and 7d moves set membership.
+
+**The cost is in the reads, not the storage.** C++ already has a row field
+for every one of these fields (`mirror.cc` `kInfo`). But a mirrored read is a
+plain dict read today, and an owned read runs a Python `__get__`
+(`nc` `OwnedField.__get__` ~1146, `OwnedRef.__get__` ~1686). Measured (C-605,
+Release, 64 ships, 850 ticks), reads a tick of 7b names:
+
+| Field | Reads/tick | Where |
+|---|---|---|
+| `_radius`, `_scale` | 502 each | C++ fast paths: `prox.near` 269, `ai.avoid` 113, `sim.collisions` 46, `contacts.distances` 38 |
+| `_children` | 163 | `gl.ai` (ImpulseEngine 34.5, TorpedoSystem 25.3), `sim.input` |
+| 12 mount slots | ≈150 together | `gl.ai`, `scene_push`, `ui.target` |
+| `_property` / `_parent_ship` | 66 / 61 | `gl.ai`, `scene_push`, `sim` |
+| `_ammo_by_slot` / `_is_on` / `_parent_subsystem` / `_known_objects` | 39 / 26 / 24 / 17 | UI panels, `gl.ai`, `contacts.perceive` |
+
+At an inferred ≈0.25-0.4 µs a Python `__get__` that is ≈0.4-0.65 ms a tick
+at 64 ships, and more at 128. That number is not measured, and Task 1 measures
+it. A naive conversion is a perf regression, so the read paths land first
+(§3).
+
+## 2. Scope: 104 fields
+
+The 6b census on the 7a tip finds 138 mirrored fields. 26 are 7c's: 9
+control inputs, `ShipClass._ai` and 16 AI-node fields. 8 are out of scope
+(§9). That leaves 104.
+
+| Group | n | Fields (file, class) |
+|---|---|---|
+| B1 subsystem geometry and beam visuals | 27 | `subsystems.py:363-406` ShipSubsystem: `_radius` (key `Subsystem._radius`), `_position`, `_direction`, `_up`, `_right`, `_arc_width_lo/hi`, `_arc_height_lo/hi`, `_arc_set`, `_length`, 11 beam visuals (`_length_texture_tile_per_unit` … `_num_sides`, `:389-399`), `_outer_shell_color`, `_inner_core_color`, `_max_damage`, `_max_damage_distance`, `_damage_radius_factor` |
+| B2 subsystem structure | 4 | `_parent_subsystem`, `_parent_ship`, `_property`, `_children` |
+| B3 ship mounts | 14 | `ships.py:67-93` ShipClass: the 12 slots (`_sensor_subsystem` … `_shield_subsystem`, `_warp_engine_subsystem` included), `_powered_consumers`, `_shield_hull_box` |
+| B4 object core | 7 | `objects.py`: ObjectClass `_radius`, `_scale`, `_hidden`; PhysicsObjectClass `_mass`, `_static`; DamageableObject `_splash_damage`, `_splash_damage_radius` |
+| B5 power, sensor, impulse, shield, repair, cloak | 18 | PoweredSubsystem `POWER_MODE`, `DRAWS_DIRECT_FROM_MAIN`, `_is_on`, `_normal_power`, `_power_percentage_wanted`; Sensor `_base_sensor_range`, `_probe_ids`, `_known_objects`; Impulse `_max_speed`, `_max_accel`, `_max_angular_velocity`, `_max_angular_accel`; Shield `_max_shields`, `_charge_per_second`; Repair `_queue`; Cloak `_transition_duration`, `POWER_MODE`, `CLOAK_RESERVE_DRAIN_PER_SECOND` |
+| B6 weapon config | 22 | `weapon_subsystems.py`: energy mixin `_max_charge`, `_min_firing_charge`, `_normal_discharge_rate`, `_power_setting`, `_recharge_rate`; WeaponSystem `_firing_chain_mode`, `_single_fire`; Ammo `_unlimited`, `_max_torpedoes`; TorpedoSystem `_selected_slot`, `_ammo_by_slot`; Phaser `_power_level`; Tractor `DRAWS_DIRECT_FROM_MAIN`, `_mode`; Pulse `_cooldown_time`, `_watch_checks`, `_damage_radius_factor`; Tube `_max_ready`, `_immediate_delay`, `_skew_fire`, `_reload_delay`, `_damage_radius_factor` |
+| B7 torpedo config | 8 | `projectiles.py:111-122` Torpedo (its K3 **table** row): `_ttl`, `_guidance_lifetime`, `_guidance_initial`, `_max_angular_accel`, `_target_ship`, `_target_offset`, `_damage`, `_damage_radius_factor` |
+| B8 MetaNebula | 4 | `nebula.py:22-27`: `_spheres`, `_fbm`, `_seed`, `_damage` |
+
+Total: 27 + 4 + 14 + 7 + 18 + 22 + 8 + 4 = 104. Two corrections to the
+recon: B1 has **11** beam visuals, not 12; and Tractor
+`DRAWS_DIRECT_FROM_MAIN` is counted in B6 (its declaring module), not B5.
+
+## 3. Read paths first (Q5)
+
+### 3.1 The two options (our design)
+
+**A. C base type.** `_dauntless_host` exports a descriptor base type,
+`OwnedDescr`, whose `tp_descr_get` is C. `OwnedField` becomes
+`class OwnedField(NativeField, _h.OwnedDescr)`. `NativeField` itself must
+not take the base: the mirrored fields that remain need
+`tp_descr_get == NULL`.
+
+The C get serves only the **row path**:
+- the instance dict is built and str-keyed only (`str_keys_only`);
+- `_nslot` is an exact int;
+- the row read succeeds.
+
+Then it returns what the Python body would: a scalar, a fresh TGPoint3, a
+ref resolved through 7e's native weak table, or None for -1. Every other
+case calls the class's Python slow body. That covers row-less, stale,
+never-set, -2, and any shape the base does not serve. The slow body is
+today's `__get__`, renamed `_get_slow`. So exactness holds by construction:
+the C side makes the same mirror read that `combat_get_scalar` /
+`combat_get_ref` / `combat_get_offset` make, under the same read discipline
+(copy it, never reinvent it), and the Python side is today's code.
+
+A subclass that defines its own Python `__get__` keeps it. That covers
+`OwnedRefList`, `OwnedOptView`, `AngularSpaceField` and the memo kinds.
+
+Platform note: a heap subclass that does not define `__get__` inherits the
+C slot. CPython's `update_one_slot` keeps the C function when the resolved
+`__get__` is the base's slot wrapper. Task 1 pins this with a test, because
+the whole option depends on it.
+
+With A, every generic reader becomes C-speed with **no rewrite**:
+- C getters whose `FieldRef` falls to state 2;
+- slot getters (`GetHull`, `GetShields`, `GetCloakingSubsystem`);
+- the startfire glue's `attr()` reads (`hb` ~15226-15280: 12 slots,
+  `_parent_ship`, `_parent_subsystem`);
+- the K0 glue (`attr(sys, "_is_on")`, `lookup_attr(ammo, "_unlimited")`);
+- the beam glue (`read_attr_point(sub, "_position")`).
+
+The 3a-3e owned fields get faster too (e.g. `_condition`, 237 reads a tick,
+SIG-237).
+
+**B. Per-getter C replicas** (the 4b way, `getters_owned.cc`): a new
+`kRef` FieldKind and a row-read slot-getter kind. Each hot reader in §3.3
+then gets its own replica.
+
+### 3.2 Task 1 microbenchmark and the decision rule
+
+`tools/bench/owned_read_bench.py` boots nothing: no game, no mission; it calls
+`configure()` in a bare process after `import App` (7a). It builds a
+registered test object with:
+- (d) a mirrored `NativeField(float)`, today's dict read;
+- (p) today's `OwnedScalar` with its Python `__get__`;
+- (c) the prototype `OwnedDescr` scalar.
+
+It also builds (p_ref) and (c_ref), an `OwnedRef` resolved through the 7e
+table.
+
+Each is read 10⁶ times, median of 7 runs, two ways:
+- from Python bytecode (`obj.f` in a loop);
+- from C, through a `PyObject_GetAttr` loop. This is a test-only binding,
+  `_h._bench_getattr(obj, name, n)`; `combat_test_contains` is the
+  precedent for test-only bindings.
+
+The script prints ns/read and the build type. It runs on the build in
+`build/`; never reconfigure.
+
+**Rule. Take A for every kind it serves when all of these hold:**
+1. A C-base scalar read costs at most 1.5× today's dict read (d), from
+   Python and from C.
+2. It is at least 3× faster than today's Python `__get__` (p).
+3. A C-base ref read (c_ref) costs at most 2× (d).
+4. Exactness. With every existing `OwnedScalar` / `OwnedPoint` / `OwnedRef`
+   (3a-3e's included) moved onto the base, the non-launch owned and getter
+   tests pass with **no edit** (plan Task 1 list).
+
+**Fallbacks:**
+- If 1-3 fail, take B.
+- If 4 fails for one kind, that kind keeps its Python `__get__` and the
+  others take the base.
+
+The numbers go in this spec's Outcome. The rule decides, and no ruling is
+needed. Either way, the reads in §3.3 are rewritten.
+
+### 3.3 Readers rewritten whatever the choice
+
+These readers build a container per read or test `tp_descr_get == NULL`.
+Owned, each would be slow or would silently fall back:
+
+| Reader | Today | After |
+|---|---|---|
+| `prox.near` / `ai.avoid` `fast_radius` (`hb` ~10450-10480, `:7475`), ≈1,000 reads/tick | tests `tp_descr_get == nullptr`, then reads two dict floats | reads the Object row's radius and scale through `_nslot`: no PyFloat, no getattr. Its `GetRadius` arithmetic is unchanged |
+| `GetNumChildSubsystems` / `GetChildSubsystem` (`subsystems.py:1253-1268`), 163/t | two list reads | **C fixed getters** (4b `install_fixed_getter`) over the row's ids. The int-argument path is in C; a name argument runs the Python body |
+| `impulse_output_fraction` (`:235`), WeaponSystem `:1413-1440` | `self._children` 1-3× per call | read once per call |
+| `IsObjectKnown` (`:1619`), 17/t | `in` over a set | `_h.combat_ids_contains(h, fid, id)`: no frozenset is built |
+| `GetPositionTG` (`:966`), emit-direction body (`:1136-1138`) | three point reads | read once |
+| `GetAmmoType` / `GetCurrentAmmoType` (`weapon_subsystems.py:1887, 1899`), 39/t | dict `.get` | the slot map's `_lookup(obj, slot)`: one binding call, no dict built |
+| `getters_rows.cc` `g_radius`, `g_scale`, `g_cloaking_subsystem`, `g_property`; `getters_rosters.cc` `g_hidden` (`kDict`) | dict | with A: renamed `kGeneric` (state 2, `PyObject_GetAttr` → C get). With B: `kScalar` / new `kRef` |
+
+`GetSubsystems` (12 slots, 6.9/t) gets a C getter over the mount order only
+under B.
+
+## 4. Conversion pattern per group (our design)
+
+Every converted field follows the 3a-3e pattern:
+- the row is the only copy;
+- the setter validates, then pushes, and stores nothing in `__dict__`;
+- a row-less object uses the dict path;
+- `_hand_back` / `_release` serve `forget_rows` and registration;
+- an off-main write is queued with its value.
+
+| Today's descriptor | Becomes | Fields |
+|---|---|---|
+| `NativeField(float/int/bool)` | `OwnedScalar` (exists) | B1 scalars, B4, most of B5/B6 |
+| `PartKeyField` (VEC3) | `OwnedPoint` + `bump_part_gen` | `_position` |
+| `NativeField(VEC3)` holding a TGPoint3 | `OwnedPoint` (exists) | `_direction`, `_up`, `_right` |
+| `NativeField(VEC3)` holding a 3-tuple | **`OwnedVecTuple(n, optional)`**, a float tuple over a Vec3/Vec4 row field | `_fbm` (n=3), `_seed` (n=3, optional: None = not derived) |
+| `NativeField(RGBA)` | `OwnedVecTuple(4)` | `_outer_shell_color`, `_inner_core_color` |
+| `NativeRefField` | `OwnedRef` (exists) | `_parent_subsystem`, `_parent_ship` |
+| `PartKeyRefField` (lazy) | `OwnedRef(lazy=True)` + `bump_part_gen` | `_property` |
+| `NativeMountRefField` / `WarpSlotField` | **`OwnedMountRef`** (pushes `push_mount_order` on an identity change; the warp slot also pushes `push_arriving`) | the 12 slots |
+| `NativeRefList` | `OwnedRefList` (exists); `_children` writes bump `_children_gen` | `_children`, `_powered_consumers`, `_queue` |
+| `NativeField(list/set ids)` | **`OwnedIds(list/set)`**: reads a tuple or frozenset; `contains` | `_probe_ids`, `_known_objects` |
+| `NativeFloatList` | `OwnedFloatList` (exists; `set_at`) | `_max_shields`, `_charge_per_second` |
+| `NativeClassDefault` | **`OwnedClassDefault`** | the 5 class constants. The class read is the constant; registration pushes it; an instance write writes the row; `del` pushes the default again |
+| `NativeSlotMap` | **`OwnedSlotMap`**: reads a fresh `{slot: ammo}`; `_lookup` | `_ammo_by_slot` |
+| `MaxReadyField` | `OwnedScalar(int)` subclass that resizes with the **written value** (§6.3) | `_max_ready` |
+| `HullBoxField` | **`OwnedHullBox`** over the two Vec3 and `hull_box_set`: reads None or `((cx,cy,cz),(hx,hy,hz))` floats | `_shield_hull_box` |
+| `NativeField(SPHERES)` | **`OwnedSpheres`**: reads a tuple of 4-tuples | `_spheres` |
+| `NebulaDamageField` | `OwnedOptTuple(2)` (exists) | `_damage` |
+| `TorpedoField` | `OwnedTorpFloat` (exists), **`OwnedTorpRef`**, **`OwnedTorpOffset`** | B7 |
+
+New read bindings, only where none exists: `combat_get_vec` (a Vec3/Vec4 as
+a tuple), `combat_get_spheres`, `combat_ids_contains`, and a torpedo ref
+read if `_OwnedTorp`'s does not cover it. Each new kind is an `OwnedField`
+subclass, so `_owned_fields_of`, `hand_back_owned` and `_row_state` see it.
+The torpedo kinds are `_OwnedTorp`, as today.
+
+## 5. Rules
+
+**5.1 The keep (Q1).** While an object has a row, the row is the truth for
+a reference's presence and identity. The Python object sits in
+`<name>_keep`, which is never read for the value except at a -2
+(unnameable) entry. In 7b this covers:
+- every ref and mount (liveness keep, as 3b);
+- a -2 referent;
+- an `OwnedRefList`'s -2 members (`<name>_unnamed`);
+- `_ammo_by_slot`'s -2 ammo (`_ammo_by_slot_unnamed`);
+- a torpedo's unnameable `_target_ship` or non-TGPoint3 `_target_offset`,
+  which stays representable, as today's `combat_torp_set_unrepresentable`
+  does. This is SDK-forced: GetTarget returns what SetTarget was given.
+
+Task 1 also moves `OwnedRef`'s -2 referent out of `__dict__[name]` into the
+keep. **Invariant, testable:** while a row lives, no owned field's own name
+is a key of the object's `__dict__`.
+
+**5.2 Refuse at the setter, counted (Q4; the Stage 3e rule).** A value the
+row cannot hold raises `TypeError` and changes nothing. One counter,
+`setter_refusals()`, keyed by field name, is incremented inside
+`_cannot_hold`. The validating kinds' own TypeErrors move to that helper.
+It reads 0 in stock.
+
+These "every value is representable" sentinels go:
+- `HullBoxField`'s "malformed reads unset";
+- RGBA's `[]`;
+- `NativeField(float)` taking a numeric **string**;
+- `NativeField(int)` taking a non-integral float (it stored the float and
+  pushed `int()`).
+
+Kept as values, not refusals: the torpedo's unrepresentable target (§5.1).
+
+**5.3 Writers stay total (our design).** Engine code that copies hardpoint
+or SDK values must never reach a refusal at load:
+- SDK-facing setters keep or add today's coercion (`float(v)`, `int(v)`),
+  so the row gets what it got before;
+- `ShipSubsystem.SetProperty`'s colour gate (`subsystems.py:~657`) calls the
+  setter inside `try/except TypeError`: a malformed mod colour keeps the
+  default, counted;
+- each task lists the setters it checked.
+
+**5.4 In-place mutation becomes a whole write.** An owned container reads
+an immutable fresh value. Each of these sites becomes an assignment, and
+its `push_field` / `push_ids` call goes:
+- `_children.append` `subsystems.py:1272`;
+- `_powered_consumers.append` `ships.py:1360`;
+- `_queue` `.append` `:2951, :3013`, `.insert(0)` `:3015`, `.clear`
+  `:3499`; the deferred `push_field` is at `:2765`;
+- `_known_objects` `.add` `:1626`, `.discard` `:1634`, `.clear`
+  `sensor_contacts.py:506`;
+- `_probe_ids.append` `:1585`;
+- `_max_shields[i] =` `:2272` and `_charge_per_second[i] =` `:2407`, via
+  `set_at`;
+- `_ammo_by_slot[k] =` `weapon_subsystems.py:1824`;
+- `_spheres.append` `nebula.py:43`.
+
+A new guard (plan Task 1) fails on any in-place mutator call or subscript
+store through an owned container name in `engine/`.
+
+## 6. Traps
+
+1. **`_damage_radius_factor` is declared three times:** ShipSubsystem
+   `:406`, PulseWeapon `weapon_subsystems.py:2470`, TorpedoTube `:2717`.
+   They have the same key and type, and `_fields_of` dedups by name, so the
+   subclass copies only shadow the base. Our design: delete the two
+   copies, then convert one. A test asserts every class resolves the same
+   descriptor. Two other names are unrelated and stay apart: Torpedo's own
+   (B7, table row) and the Property bag's plain attribute
+   (`properties.py:531`).
+2. **Side effects move into the owned `_write`.** One queued closure off
+   the main thread carries each of these:
+   - `bump_part_gen` on `_position` and `_property` writes
+     (`nc` ~3571-3590);
+   - `push_mount_order` when a slot's identity changes;
+   - `push_arriving` on the warp slot (`nc` ~3608-3632);
+   - the `_children_gen` bump (`nc` ~2214);
+   - `_property`'s lazy Property registration (`NativeRefField._ref`,
+     `lazy`).
+3. **`_max_ready` resize.** `_resize_slots` reads `self._max_ready` back
+   (`weapon_subsystems.py:2749`). Off the main thread an owned write is
+   queued, so the read would see the old row value. The resize therefore
+   takes the written value and runs in the same main-thread block or the
+   same queued item. K0's `slot_heal` refusal must stay 0.
+4. **Fresh values, not live objects.** These reads return new objects:
+   - `_children`, `_queue` and `_powered_consumers` read tuples;
+   - `_known_objects` reads a frozenset;
+   - `_ammo_by_slot` reads a dict copy;
+   - points read a new TGPoint3;
+   - the radius reads a float.
+
+   Code that mutates what it read is a silent no-op. That is the §5.4 guard
+   plus `test_owned_point_inplace_guard.py`. Two cases need care:
+   - A mutation inside a broad `except Exception` swallows the new
+     AttributeError. `AddKnownObject` / `RemoveKnownObject` wrap theirs in
+     `dev_mode.log_swallowed`, so the rewrite must not leave one.
+   - `SensorSubsystem.probes()` rebinds `_probe_ids` on every call (a
+     per-frame hot path), so it writes only when the list changed.
+5. **`_row_state` pickling.** It drops `_nslot` and `*_keep`. It must also
+   drop `*_unnamed`: a pickled side list would be set back as a plain
+   attribute and mis-drawn by the next read. Only AI nodes and TGConditions
+   pickle (7c's `_conditions` is the first owned ref list there), and the
+   engine has no ship save, so this is fixed now as preparation. 7e's
+   token is skipped too.
+6. **The guard is keyed by name.** `test_owned_field_guard.py`
+   `OWNED_NAMES` gains the 104 names (`_target_offset` is already there).
+   - Collisions are UI `_children`: `windows.py:89`, `dash_helm.py:132,
+     159`, `warp.py:1629`, `weapon_tactical_commands.py:239`,
+     `foundation/quickbattle.py:279`, and tests such as
+     `test_dash_heading.py`. These take per-line
+     `# owned-guard: UI widget, not a subsystem` escapes. Not a receiver
+     heuristic: a heuristic is a blind spot.
+   - Real hits are rewritten to attribute reads:
+     - `golden_fight.py:238` reads `repair.__dict__.get("_queue")`. Left
+       as is, the golden A/B reads `()` on head;
+     - `weapon_subsystems.py:488` reads `_property`;
+     - plus the test injections listed in the plan.
+   - The guard does not see **C++** dict reads. A new ratchet lists every
+     string literal of an owned name in `native/src/host/`, with a reason,
+     and fails on a new one.
+7. **Fast paths keyed on `tp_descr_get == NULL`** (`fast_radius`,
+   `resolve_field`'s `kDict`, the 4a `decide`) silently fall to the generic
+   read once a field is owned. That is correct but slower, so §3.3 handles
+   each one.
+8. **Startfire's `set_target_subsystem` / `stock_descr`** (`hb`
+   ~15302-15360) type-check `_target_subsystem`'s descriptor `is
+   NativeRefField` exactly. That field is 7c's. 7b must not change
+   `NativeRefField` or that declaration, and Task 6 must not delete
+   `NativeRefField`. Otherwise the C store silently takes `setattr`. 7b's
+   startfire reads (12 slots, `_parent_*`) go through `attr()` and stay
+   correct (§3.1).
+9. **The Torpedo shadows `_radius`** with a property (`projectiles.py:303`).
+   `OwnedScalar` is a `NativeField`, so `_hidden_fields` still marks
+   Torpedo row-less by design, and a test pins it. B7 lives in the K3
+   table row (`_k3_row`), never the Object row.
+10. **Class defaults.** `PoweredSubsystem.POWER_MODE` read on the class
+    stays the constant. Six tests write instance overrides
+    (`test_power_consumer_draws.py:77`, `test_cloak_reserve_depletion.py:28`,
+    `test_cloak_power_starvation.py:81`,
+    `test_native_subsystems_power.py:230`, …). They keep working: an
+    instance write writes the row, and `del` pushes the default again.
+11. **7e interplay.** `_nslot` stays the int. The C ref read resolves
+    through 7e's native weak table: `_registry` is gone, and the recon's
+    "`_registry.data`" is stale. 7b branches off 7e.
+
+## 7. Oracles and tests
+
+No frozen oracle is forced to port in 7b. Each one reads these fields by
+attribute (code-read: `oracle_k0`, `oracle_k3`, `start_firing_oracle`,
+`render_feed_oracle`, `fire_diff`, `oracle_app_getters`,
+`oracle_slot_getters`). So none is retired.
+
+`oracle_app_getters`' frozen `GetRadius` returns the row's float where the
+dict held an int. The vectors that injected an int through `__dict__`
+(`test_stage4b_row_getters.py:355-427`) are rewritten to write through the
+setter. `test_stage4b_condition_getters.py:227-473` injects `_property` and
+is rewritten the same way.
+
+The tests rewritten in this stage are the dict-access sites the extended
+guard names, plus the launch-tier files the plan lists, which are edited
+but not run until the end of the stage.
+
+## 8. Behaviour changes (none changes a stock fight; golden A/B must stay identical)
+
+1. Reads are normalised: the radius is a float, bool fields read as bool,
+   colours and `_fbm` / `_seed` read float tuples, and containers are
+   immutable copies. The SDK never reads an underscore field (programme
+   §3.2), so the visible effect is through the getters: `GetRadius` on an
+   int-radius object returns a float, and `GetOuterShellColor` returns
+   floats.
+2. A malformed direct write raises and is counted (§5.2). Engine writers
+   never reach this (§5.3).
+3. A malformed mod colour keeps the default instead of an unset row (the
+   beam feed already drew a default for an unset one).
+4. `hasattr(ship, "_shield_hull_box")` is always true, and reads None when
+   unset (the one reader, `combat._hull_box_for`, uses
+   `getattr(…, None)`). `del` writes None.
+5. A default pickle of a ship or subsystem `__dict__` loses its config.
+   That is no change: 3a-3e state was already lost there, and the engine
+   pickles neither.
+
+Cost if wrong: an invisible mis-read shows up in the golden A/B and the
+stock counters.
+
+## 9. Out of scope
+
+- 7c's 26 fields.
+- The 6 watcher adoption slots (Q3; their values are already row-owned).
+- `_articulation_leaf` (Q3).
+- `_containing_set` (7d).
+- Unmirrored plain attributes: `_inner_shell_color`, `_outer_core_color`,
+  `_texture_name`, `_width`, the icon fields, hardpoint Property data bags.
+- `NativeRefField` and the other kinds 7c still uses.
+- `PythonTorpedoScan`.
+- The AI oracle retirement (7c).
+
+## 10. Verification
+
+- **Per task:** focused non-launch tests and the tree guards
+  (`tests/docs`, `test_path_indirection`, `test_install_write_guard`,
+  `test_gate_tiers`, `test_owned_field_guard`).
+- **End of Task 1:** the microbenchmark (it boots nothing), and the rule of
+  §3.2 applied.
+- **End of 7b (standing consent):**
+  - a headless golden A/B against the 7e tip, expected zero diff;
+  - 7b's own launch-tier tests (plan, Final);
+  - the microbenchmark re-run over the real hot names
+    (`--fields _radius,_children,…`), with no read slower than (d) × the
+    §3.2 bound.
+- **End of stage 7 (Mark):**
+  - a C-605-style census: converted names off the Python read list,
+    `setter_refusals` 0;
+  - a Release `combat_stress` at 128 ships against SIG-248 (`prox.near`,
+    `ai.avoid`, `gl.ai`, `sim` not worse);
+  - the merge gate;
+  - Mark's live check: E1M1 boot; a Quick Battle with phasers, torpedoes,
+    tractor, cloak and repair; Vesuvi; the SPV.
+- **Exit:**
+  - the mirrored-field ledger test lists exactly 34: 7c's 26 plus the 8 of
+    §9;
+  - `MaxReadyField`, `HullBoxField`, `NebulaDamageField`, `NativeSlotMap`,
+    `PartKeyField`, `PartKeyRefField`, `NativeMountRefField`,
+    `WarpSlotField`, `MountSlotField` (already unused), `TorpedoField`,
+    `NativeFloatList` and `NativeClassDefault` are deleted;
+  - `audit_mirror` keeps only what remains mirrored.
