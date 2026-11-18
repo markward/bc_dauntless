@@ -1344,6 +1344,22 @@ class OwnedField(NativeField, _h.OwnedDescr):
         obj.__dict__.pop(self._name, None)
 
 
+def _integral(value) -> int:
+    """`value` as the int64 an int row holds: an int, a bool (its int
+    value) or an integral float; TypeError for anything else (NaN, an
+    infinity, a fraction), OverflowError past int64."""
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")) \
+                or value != int(value):
+            raise TypeError("not integral: %r" % value)
+    elif not isinstance(value, int):
+        raise TypeError("not an int: %r" % type(value).__name__)
+    v = int(value)
+    if not -_INT64_LIMIT <= v < _INT64_LIMIT:
+        raise OverflowError("does not fit the int64 row")
+    return v
+
+
 class OwnedScalar(OwnedField):
     """An OwnedField whose write is VALIDATED (native App layer Stage 3c,
     spec sections 4.1 and 8.2; our design): the motion scalars
@@ -1379,15 +1395,7 @@ class OwnedScalar(OwnedField):
                 # An int, a bool (its int value) or an integral float; the
                 # row is an int64 (Stage 3d: the int kind for the condition
                 # state fields; our design).
-                if isinstance(value, float):
-                    if value != value or value in (float("inf"),
-                                                   float("-inf")) \
-                            or value != int(value):
-                        raise TypeError("not integral: %r" % value)
-                elif not isinstance(value, int):
-                    raise TypeError("not an int: %r" % type(value).__name__)
-                if not -_INT64_LIMIT <= int(value) < _INT64_LIMIT:
-                    raise OverflowError("does not fit the int64 row")
+                _integral(value)
                 return
             if isinstance(value, (str, bytes)):
                 raise TypeError("not a number: %r" % type(value).__name__)
@@ -1403,6 +1411,48 @@ class OwnedScalar(OwnedField):
         if self._type is int:
             value = int(value)
         self._store(obj, value)
+
+
+class OwnedOptInt(OwnedScalar):
+    """An int or None the row OWNS (TorpedoSystem._selected_slot; Stage 7b
+    Task 4, our design): the row's int64 holds None as -1 (PUSH_OPT_INT, as
+    the mirrored OPT_INT pushed it), and reads it back as None. So -1 itself
+    is the one int the row cannot hold apart from None: refused, counted
+    (spec §5.2), as every other value OwnedScalar's int kind refuses (a
+    fraction, NaN, a string). An integral float is stored as its int. The
+    read is the Python body (the C get serves no None)."""
+
+    def __init__(self, key=None) -> None:
+        OwnedField.__init__(self, OPT_INT, key)
+
+    def _validate(self, value) -> None:
+        if value is None:
+            return
+        try:
+            if _integral(value) == -1:
+                raise ValueError("-1 is the row's None")
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def __set__(self, obj, value) -> None:
+        if value is not None:
+            self._validate(value)
+            value = int(value)
+        self._store(obj, value)
+
+    def _get_slow(self, obj, owner=None):
+        v = OwnedField._get_slow(self, obj, owner)
+        return None if type(v) is int and v == -1 else v
+
+    # A Python read: the C base's scalar read would hand out the -1.
+    __get__ = _get_slow
+
+    def _c_shape(self) -> tuple:
+        return _C_NEVER, 0
+
+    def _read(self, h):
+        v = OwnedField._read(self, h)
+        return None if v == -1 else v
 
 
 #: The AI node table's counts (native App layer Stage 5c): how many
@@ -4644,6 +4694,46 @@ class MaxReadyField(NativeField):
             return              # constructing, or not a count
         if len(timers) != n or len(advanced) != n:
             obj._resize_slots()
+
+
+class OwnedMaxReady(OwnedScalar):
+    """``TorpedoTube._max_ready``, OWNED by the row (Stage 7b Task 4, spec
+    2026-11-18 trap §6.3; our design): an int whose setter's write also
+    resizes both slot lists (`_reload_timers`, `_reload_advanced_at`) to
+    the WRITTEN value, rebuilding them all loaded when the length changes
+    (TorpedoTube._resize_slots(n)), so no kernel meets lists of another
+    length (Stage 3b spec §4.4: K0's `slot_heal` refusal stays 0). The
+    resize runs in the same main-thread block as the push (`_set_row`), so
+    an off-main write's resize runs in its queued item, at the drain, with
+    the value it carries: never a read of the row the drain has not
+    written yet. With no row it resizes at once. During construction (no
+    slot lists yet) it is a plain store. Registration's push resizes
+    nothing (`_push`)."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(int, key)
+
+    def _store(self, obj, value) -> None:
+        if "_nslot" in obj.__dict__:
+            super()._store(obj, value)  # the row, or queued: _set_row
+            return
+        obj.__dict__[self._name] = value
+        self._resize(obj, value)
+
+    def _set_row(self, obj, h, value) -> None:
+        self._push_scalar(obj, h, value)
+        self._resize(obj, value)
+
+    @staticmethod
+    def _resize(obj, value) -> None:
+        n = max(0, int(value))
+        try:
+            timers = obj._reload_timers
+            advanced = obj._reload_advanced_at
+        except AttributeError:
+            return              # constructing: no slot lists yet
+        if len(timers) != n or len(advanced) != n:
+            obj._resize_slots(n)
 
 
 # ── Owned watchers: the generator's seven, the plant's two (phase 6 A1) ────
@@ -8696,7 +8786,9 @@ def audit_mirror() -> None:
             _audit_art(obj, h, row, name)
         elif (h >> _KIND_SHIFT) == _kind("Subsystem"):
             _audit_slot(obj, row, name)
-            if "_watch_checks" in d:
+            # A pulse weapon: `_watch_checks` is owned since Stage 7b (never
+            # in the dict), its mirrored charge watcher slot is.
+            if "_charge_watcher" in d:
                 _audit_watch_checks(obj, row, name)
             _audit_cond_watch(obj, row, name)
             if "_shield_watchers" in d:
