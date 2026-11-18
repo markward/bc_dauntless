@@ -249,3 +249,95 @@ def test_forget_row_round_trip():
         assert nc.audit_failures() == [], nc.audit_failures()
     finally:
         App.g_kSetManager.DeleteSet("forget_row_trip")
+
+
+# ── Review fixes (Task 2 review I1, M2) ─────────────────────────────────────
+
+def _mapped(*names):
+    from engine.systems import region_hooks
+    sets = []
+    for name in names:
+        s = App.SetClass_Create()
+        s.SetName(name)
+        region_hooks.mark_mapped(s)
+        sets.append(s)
+    return sets
+
+
+def test_reset_keeps_the_profile_rows_live_sets_name():
+    """reset() keeps every row live, so it keeps the Profile rows Python
+    knows its sets name (I1): the audit stays clean after reset() and
+    configure(), and a later replace of the system's row still re-pushes
+    every surviving set (Stage 5b Task 7's fix)."""
+    from engine.systems import resolve
+    first, second, third = _mapped("Vesuvi4", "Vesuvi4", "Vesuvi4")
+    old = _dump(first)["profile"]
+    assert old >= 0
+    nc.reset()
+    nc.configure({})
+    nc.audit_mirror()
+    assert nc.audit_failures() == [], nc.audit_failures()
+    resolve.reset_cache()
+    nc.push_set_frame(second)                   # the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+
+
+class _Boom(Exception):
+    pass
+
+
+def _fail_once(monkeypatch, fn_name, after):
+    """`nc.<fn_name>` raises _Boom on its call number `after` (0-based),
+    once; every other call runs the real one."""
+    real = getattr(nc, fn_name)
+    calls = [0]
+
+    def wrapped(*a, **k):
+        n = calls[0]
+        calls[0] += 1
+        if n == after:
+            raise _Boom(fn_name)
+        return real(*a, **k)
+    monkeypatch.setattr(nc, fn_name, wrapped)
+
+
+def _assert_no_unpushed_row(objs):
+    """The invariant: an object holds `_nslot` only when its row is pushed
+    (here: it reads back what the object holds, by the audit)."""
+    for o in objs:
+        assert "_nslot" not in o.__dict__, o
+
+
+@pytest.mark.parametrize("fn_name,after", [("_register_row", 1),
+                                           ("_push_all", 1)],
+                         ids=["registration", "push"])
+def test_a_failed_configure_leaves_no_unpushed_row_and_a_retry_finishes(
+        monkeypatch, fn_name, after):
+    """M2: a raise half-way through the first configure() (an object's
+    registration, or one's push) leaves the mirror unconfigured with every
+    pending object row-less and still pending; the next configure()
+    finishes the job."""
+    from engine.appc.subsystems import SensorSubsystem
+    nc._unconfigure()
+    subs = [SensorSubsystem("Pending %d" % i) for i in range(3)]
+    for i, s in enumerate(subs):
+        s.SetBaseSensorRange(100.0 + i)
+        s._condition = 0.25 * (i + 1)          # owned: the dict, no row
+    _fail_once(monkeypatch, fn_name, after)
+    with pytest.raises(_Boom):
+        nc.configure({})
+    assert not nc._enabled
+    _assert_no_unpushed_row(subs)
+    for i, s in enumerate(subs):
+        assert s._condition == 0.25 * (i + 1)   # the dict, unchanged
+    monkeypatch.undo()
+    nc.configure({})
+    assert nc._enabled and not nc._pending_rows
+    for i, s in enumerate(subs):
+        row = _dump(s)
+        assert row["_base_sensor_range"] == 100.0 + i
+        assert row["_condition"] == 0.25 * (i + 1)
+    nc.audit_mirror()
+    assert nc.audit_failures() == [], nc.audit_failures()

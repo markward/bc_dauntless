@@ -408,7 +408,13 @@ def _go_live() -> None:
     """The mirror live: every binding present, the self-check passed, every
     object registered before it given its row (_register_pending), and the
     mirror's own state pushed. Raises RuntimeError otherwise (configure's
-    message), changing nothing. Leaves the audit alone: configure()'s."""
+    message), changing nothing. Leaves the audit alone: configure()'s.
+
+    Going live is all or nothing (Task 2 review M2; our design): a raise
+    part-way (a registration, a push) takes back every row it made
+    (_take_back_rows), leaves the mirror unconfigured and every pending
+    object pending, so no object holds a row that was never pushed and the
+    next configure() does the whole job again."""
     global _enabled
     missing = missing_bindings()
     if missing:
@@ -421,22 +427,62 @@ def _go_live() -> None:
             "native combat: stale build, missing bindings: %s; fire control "
             "is native only -- rebuild (cmake --build build -j)"
             % ", ".join(missing))
-    rows = ()
-    if not _enabled:
-        key = _self_check_key()
-        if not _self_check_passed_for(key):
-            reason = _self_check()
-            if reason is not None:
-                raise RuntimeError(
-                    "native combat: self-check failed: %s; fire control is "
-                    "native only" % reason)
-            _self_check_passed[:] = key
-        _enabled = True
+    if _enabled:
+        _push_mirror_state()
+        return
+    key = _self_check_key()
+    if not _self_check_passed_for(key):
+        reason = _self_check()
+        if reason is not None:
+            raise RuntimeError(
+                "native combat: self-check failed: %s; fire control is "
+                "native only" % reason)
+        _self_check_passed[:] = key
+    before = set(_registry.keys())
+    # Live while the rows are made and pushed: a Property one of them
+    # references registers (and pushes) at once, and the global pushes run.
+    _enabled = True
+    try:
         rows = _register_pending()
+        _push_mirror_state()
+        _push_pending(rows)
+    except BaseException:
+        _enabled = False
+        _take_back_rows([h for h in list(_registry.keys())
+                         if h not in before])
+        raise
+    _pending_rows.clear()
+
+
+def _push_mirror_state() -> None:
+    """The mirror's own state, which a test's combat_clear empties: the
+    globals (the player and the articulation override with them), every
+    rig and the part generation."""
     push_globals()
     push_all_rigs()
     _h.combat_set_part_gen(_part_gen)
-    _push_pending(rows)
+
+
+def _take_back_rows(handles) -> None:
+    """A failed go-live's rows, undone as forget_rows undoes a row: the
+    owned values handed back (the dict's, where it still has them, win),
+    the handle forgotten everywhere Python and the set index hold it, and
+    the row freed at the next drain (its finalizer's later free of the
+    same handle meets a bumped generation and is a no-op). Objects still
+    pending stay pending."""
+    for h in handles:
+        obj = _registry.get(h)
+        if obj is None:
+            continue
+        d = obj.__dict__
+        if d.get("_nslot") == h:
+            hand_back_owned(obj)
+            d.pop("_nslot", None)
+            d.pop("_native_pieces_state", None)
+            _h.set_index_set_handle(obj, -1)
+        _registry.pop(h, None)
+        _forget_part_caches(h)
+        defer_free(h)
 
 
 # The self-check's verdict for the exact objects it compared: the bindings
@@ -491,8 +537,6 @@ def _unconfigure() -> None:
     forget_rows()
     if available():
         _h.combat_clear()
-    _profiles.clear()           # their rows went with the clear
-    _profile_sets.clear()
     _enabled = False
     _audit = False
 
@@ -510,8 +554,6 @@ def reset() -> None:
     for k in _k1_no_fire_py:
         _k1_no_fire_py[k] = 0
     _failures.clear()
-    _profiles.clear()
-    _profile_sets.clear()
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _ai_row_counts["last_status_coerced"] = 0
@@ -740,14 +782,6 @@ def counts() -> dict:
     return c
 
 
-def _disable(reason: str) -> str:
-    """A self-check failure's `reason`. The mirror is not touched: the
-    check runs only before the first configure() (or a test's direct call),
-    and a live mirror's rows stay live (Stage 7a §2.2: an object has a row
-    only while the mirror is live)."""
-    return reason
-
-
 def _self_check():
     """Compare the native primitives with THIS interpreter's Python on fixed
     seeded inputs. The native math.dist is CPython 3.11.15's, ported; another
@@ -756,30 +790,30 @@ def _self_check():
     left as it was. Inputs stay finite: a non-finite drift/freq/seed makes
     the Python density raise where native returns NaN."""
     if not available():
-        return _disable("native combat bindings missing: %s"
+        return ("native combat bindings missing: %s"
                         % ", ".join(missing_bindings()))
     # The kernel's record shape: one record per session, DONE (fire control
     # native only, M3). A kernel with any other kind (RUN_PYTHON, ASK, ...)
     # is a build from before the Python copy was deleted.
     kinds = dict(_h.combat_k1_kinds())
     if kinds != {"DONE": 0}:
-        return _disable("K1 record kinds %r, not {'DONE': 0} (a stale "
+        return ("K1 record kinds %r, not {'DONE': 0} (a stale "
                         "build)" % (sorted(kinds.items()),))
     # K0 likewise returns only DONE since Stage 3b (k0_charging.h REFUSALS):
     # a RUN_PYTHON kind is a build from before it.
     if "RUN_PYTHON" in _h.combat_k0_kinds():
-        return _disable("K0 record kinds include RUN_PYTHON (a stale build)")
+        return ("K0 record kinds include RUN_PYTHON (a stale build)")
     # ... and K2 (k2_beams.h REFUSALS): an ASK, CONTACT, ... kind is a build
     # from before it.
     kinds = dict(_h.combat_k2_kinds())
     if kinds != {"DONE": 0}:
-        return _disable("K2 record kinds %r, not {'DONE': 0} (a stale "
+        return ("K2 record kinds %r, not {'DONE': 0} (a stale "
                         "build)" % (sorted(kinds.items()),))
     # ... and K3 (k3_projectiles.h REFUSALS): an ASK kind is a build from
     # before it.
     kinds = dict(_h.combat_k3_kinds())
     if kinds != {"DONE": 0}:
-        return _disable("K3 record kinds %r, not {'DONE': 0} (a stale "
+        return ("K3 record kinds %r, not {'DONE': 0} (a stale "
                         "build)" % (sorted(kinds.items()),))
     from engine.appc import nebula_density as nd
     from engine.appc.nebula import DEFAULT_FBM_DIALS
@@ -791,7 +825,7 @@ def _self_check():
              rng.uniform(-2e5, 2e5))
         native, python = _h.combat_test_dist3(a, b), math.dist(a, b)
         if float(native).hex() != float(python).hex():
-            return _disable("dist3 %s != math.dist %s at %r, %r" % (
+            return ("dist3 %s != math.dist %s at %r, %r" % (
                 float(native).hex(), float(python).hex(), a, b))
     spheres = [(0.0, 0.0, 0.0, 120.0), (150.0, 20.0, -30.0, 60.0)]
     seed = nd.seed_for(0.0, 0.0, 0.0)
@@ -804,7 +838,7 @@ def _self_check():
                                         drift_t)
         python = nd.density(*p, spheres, seed, freq, gain, floor, drift_t)
         if float(native).hex() != float(python).hex():
-            return _disable("density %s != python %s at %r" % (
+            return ("density %s != python %s at %r" % (
                 float(native).hex(), float(python).hex(), p))
     return None
 
@@ -1142,8 +1176,8 @@ class OwnedField(NativeField):
     def _off_row(self, d):
         """A read neither the row nor the dict can answer (no row, or a
         stale one, and never set): AttributeError, as a missing attribute.
-        An object has a row only while the mirror is live (Stage 7a D1), so
-        no row outlives a mirror switched off."""
+        An object has a row only once it is pushed (Stage 7a D1), so there
+        is no other copy to read."""
         raise AttributeError(self._name) from None
 
     def _read(self, h):
@@ -3426,9 +3460,7 @@ def cond_watch_row_value(w) -> float:
     """An adopted condition watcher's `_value` as its subsystem's row holds
     it (`cond_watch_value` / `comb_watch_value` by `_cond_which`).
     AttributeError where there is none to read (not adopted, no row, a
-    stale handle): what a missing `_value` is. Reads whether or not the
-    mirror is on: the row outlives a switch-off until forget_rows hands it
-    back."""
+    stale handle): what a missing `_value` is."""
     hv = _cond_row(w)
     if hv is None:
         raise AttributeError("_value")
@@ -4076,8 +4108,7 @@ def watcher_row_value(w):
     owns the value once the owner's whole push succeeded: native App layer
     Stage 3a, our design). AttributeError where there is none to read (not
     adopted, no row, a stale handle, the row's list not pushed yet), which
-    is what a missing `_value` is. Reads whether or not the mirror is on:
-    the row outlives a switch-off until forget_rows hands it back."""
+    is what a missing `_value` is."""
     owner = w._watch_owner
     if owner is None:
         raise AttributeError("_value")
@@ -4477,7 +4508,8 @@ def _register_row(obj, kind: str, finalize: bool) -> int:
 
 # Objects registered before the first configure() (D1, Stage 7a §2.2): id ->
 # (weakref to the object, its kind), in registration order. Weak: an object
-# collected before configure() gets no row. Emptied by configure() and by
+# collected before configure() gets no row. Emptied once configure() has
+# made and pushed every row (a failed one leaves it as it was), and by
 # forget_rows (every object row-less from there).
 _pending_rows: dict = {}
 
@@ -4504,10 +4536,8 @@ def _register_pending() -> list:
     push: a reference to an object recorded later resolves). Each row gets
     its own finalizer, because ObjectClass's (made at construction, with no
     row) frees none. Returns [(handle, object)] for _push_pending."""
-    pending = list(_pending_rows.values())
-    _pending_rows.clear()
     rows = []
-    for ref, kind in pending:
+    for ref, kind in list(_pending_rows.values()):
         obj = ref()
         if obj is not None and "_nslot" not in obj.__dict__:
             rows.append((_register_row(obj, kind, True), obj))
@@ -4561,6 +4591,10 @@ def forget_rows() -> None:
         obj.__dict__.pop("_native_pieces_state", None)
     _registry.clear()
     _pending_rows.clear()           # row-less from here too
+    # The Profile rows go with the clear too: no set row is left to name
+    # one, and the next set push registers its system's row afresh.
+    _profiles.clear()
+    _profile_sets.clear()
     _h.set_index_clear_handles()    # the rosters' handles (Stage 3e Task 7)
     _discard_pending_rows()
     _forget_part_caches()
