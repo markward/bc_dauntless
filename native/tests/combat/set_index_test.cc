@@ -556,3 +556,71 @@ TEST(SetIndex, DeleteMeCountAndFlaggedIdents) {
     EXPECT_EQ(ix.delete_me_records(), 0u);
     EXPECT_TRUE(ix.flagged_idents(S).empty());  // an unknown set
 }
+
+// Stage 7d (spec 2026-11-18-native-app-stage7d-set-membership section 2.2):
+// the torpedo flag, decided at the door (`add`) and re-pushed on
+// reclassification (set_is_torpedo), like the planet / sun flags: the
+// `_non_torpedo` rebuild reads it, and the add door reads a replaced
+// object's flag BEFORE the core add (the add may erase its record).
+TEST(SetIndex, TorpedoFlag) {
+    SetIndex ix;
+    auto add = [&](IndexKey set, const char* id, IndexKey o, bool torp) {
+        ix.add(set, id, o, false, kNoTarget, kNoId, false, kNoHandle, false,
+               false, false, torp);
+    };
+    add(S, "t", T, true);
+    add(S, "a", A, false);
+    EXPECT_TRUE(ix.torpedo(T));
+    EXPECT_FALSE(ix.torpedo(A));
+    EXPECT_FALSE(ix.torpedo(B));  // held by no set
+    // Pushed while held; a no-op for an object no set holds.
+    ix.set_is_torpedo(A, true);
+    EXPECT_TRUE(ix.torpedo(A));
+    ix.set_is_torpedo(A, false);
+    ix.set_is_torpedo(B, true);
+    EXPECT_FALSE(ix.torpedo(B));
+    // A later add's flag is the object's, shared by every entry of it.
+    add(S2, "t2", T, false);
+    EXPECT_FALSE(ix.torpedo(T));
+    add(S2, "t2", T, true);
+    EXPECT_TRUE(ix.torpedo(T));
+    // An overwrite of the object's last entry erases its record and flag.
+    ix.remove(S2, "t2");
+    EXPECT_TRUE(ix.torpedo(T));
+    add(S, "t", A, false);
+    EXPECT_FALSE(ix.torpedo(T));
+    EXPECT_FALSE(ix.record(T).has_value());
+    // The default add is not a torpedo.
+    ix.add(S, "d", D);
+    EXPECT_FALSE(ix.torpedo(D));
+}
+
+// holds(set, obj): any entry of obj in set, LEAVING included (the removal
+// door's "still a member under another name" test, which the `values()`
+// scan answered); object_at(set, ident): the entry's object; bucket_holds:
+// the contact test of an entry's object.
+TEST(SetIndex, HoldsObjectAtAndBucketHolds) {
+    SetIndex ix = with_bucket();
+    EXPECT_FALSE(ix.holds(S, A));
+    EXPECT_FALSE(ix.holds(S2, A));  // an unknown set
+    put(ix, S, "a", A);
+    ix.add(S, "a2", A);
+    ix.add(S, "b", B);
+    EXPECT_TRUE(ix.holds(S, A));
+    EXPECT_TRUE(ix.bucket_holds(S, CLS, A));
+    EXPECT_FALSE(ix.bucket_holds(S, CLS, B));     // B: not in the bucket
+    EXPECT_FALSE(ix.bucket_holds(S, CLS + 1, A));  // no such bucket
+    EXPECT_FALSE(ix.bucket_holds(S2, CLS, A));     // an unknown set
+    EXPECT_EQ(ix.object_at(S, "a2"), A);
+    EXPECT_EQ(ix.object_at(S, "b"), B);
+    EXPECT_FALSE(ix.object_at(S, "z").has_value());
+    EXPECT_FALSE(ix.object_at(S2, "a").has_value());
+    ix.hide_contacts(S);
+    EXPECT_TRUE(ix.holds(S, A));   // LEAVING entries count
+    EXPECT_FALSE(ix.visible(S, A));
+    ix.remove(S, "a");
+    EXPECT_TRUE(ix.holds(S, A));   // still held under "a2"
+    ix.remove(S, "a2");
+    EXPECT_FALSE(ix.holds(S, A));
+    EXPECT_TRUE(ix.holds(S, B));
+}

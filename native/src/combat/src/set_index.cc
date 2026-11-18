@@ -81,7 +81,7 @@ bool SetIndex::has_duplicates(IndexKey set) const {
 std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, IndexKey obj,
                                       bool is_ship, int64_t target_id, int64_t obj_id,
                                       bool is_rock, int64_t handle, bool is_planet,
-                                      bool is_sun, bool delete_me) {
+                                      bool is_sun, bool delete_me, bool is_torpedo) {
     // An object some set holds keeps its record's serial even when this add
     // overwrites its own only entry (the record is dropped and made again
     // below): it was held throughout.
@@ -123,6 +123,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
     oi.is_rock = is_rock;
     oi.is_planet = is_planet;
     oi.is_sun = is_sun;
+    oi.is_torpedo = is_torpedo;
     put_delete_me(oi, delete_me);
     oi.target = target_id;
     oi.id = obj_id;
@@ -152,6 +153,30 @@ bool SetIndex::visible(IndexKey set, IndexKey obj) const {
     if (bo == si->second.by_obj.end()) return false;
     for (uint64_t seq : bo->second)
         if (!si->second.entries.at(seq).leaving) return true;
+    return false;
+}
+
+bool SetIndex::holds(IndexKey set, IndexKey obj) const {
+    auto si = sets_.find(set);
+    return si != sets_.end() && si->second.by_obj.count(obj) != 0;
+}
+
+std::optional<IndexKey> SetIndex::object_at(IndexKey set, std::string_view ident) const {
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return std::nullopt;
+    auto bi = si->second.by_ident.find(std::string(ident));
+    if (bi == si->second.by_ident.end()) return std::nullopt;
+    return si->second.entries.at(bi->second).obj;
+}
+
+bool SetIndex::bucket_holds(IndexKey set, IndexKey cls, IndexKey obj) const {
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return false;
+    auto bi = si->second.buckets.find(cls);
+    auto bo = si->second.by_obj.find(obj);
+    if (bi == si->second.buckets.end() || bo == si->second.by_obj.end()) return false;
+    for (uint64_t seq : bo->second)
+        if (bi->second.count(seq) != 0) return true;
     return false;
 }
 
@@ -218,6 +243,17 @@ void SetIndex::set_delete_me(IndexKey obj, bool delete_me) {
     auto found = objs_.find(obj);
     if (found == objs_.end()) return;  // held by no set: add brings it
     put_delete_me(found->second, delete_me);
+}
+
+void SetIndex::set_is_torpedo(IndexKey obj, bool is_torpedo) {
+    auto found = objs_.find(obj);
+    if (found == objs_.end()) return;  // held by no set: add brings it
+    found->second.is_torpedo = is_torpedo;
+}
+
+bool SetIndex::torpedo(IndexKey obj) const {
+    auto found = objs_.find(obj);
+    return found != objs_.end() && found->second.is_torpedo;
 }
 
 void SetIndex::put_delete_me(ObjInfo& oi, bool delete_me) {

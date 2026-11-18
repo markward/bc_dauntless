@@ -75,11 +75,17 @@ public:
     // (native App layer Stage 4c, spec 2026-11-15-native-app-stage4c-rosters
     // section 2.1; our design). Like the other flags, the last add's values
     // are the object's, shared by every entry of it.
+    //
+    // `is_torpedo` is isinstance(obj, Torpedo), kept like `is_planet`
+    // (pushed at add and on reclassification: set_is_torpedo). The membership
+    // door's `_non_torpedo` rebuild reads it (native App layer Stage 7d, spec
+    // 2026-11-18-native-app-stage7d-set-membership section 2.2; our design).
     std::optional<IndexKey> add(IndexKey set, std::string_view ident, IndexKey obj,
                                 bool is_ship = false, int64_t target_id = kNoTarget,
                                 int64_t obj_id = kNoId, bool is_rock = false,
                                 int64_t handle = kNoHandle, bool is_planet = false,
-                                bool is_sun = false, bool delete_me = false);
+                                bool is_sun = false, bool delete_me = false,
+                                bool is_torpedo = false);
     void mark_leaving(IndexKey set, std::string_view ident);
     std::optional<IndexKey> remove(IndexKey set, std::string_view ident);
     // Marks every current entry of `set` LEAVING (the contact view empties;
@@ -89,6 +95,15 @@ public:
     void hide_contacts(IndexKey set);
     // True if `obj` has an entry in `set` that is not LEAVING.
     bool visible(IndexKey set, IndexKey obj) const;
+    // True if `obj` has any entry in `set`, LEAVING included: `any(o is obj
+    // for o in set._objects.values())` (Stage 7d).
+    bool holds(IndexKey set, IndexKey obj) const;
+    // The object `set`'s entry `ident` holds; nullopt for none (Stage 7d).
+    std::optional<IndexKey> object_at(IndexKey set, std::string_view ident) const;
+    // True if bucket `cls` of `set` lists `obj` (every entry of an object is
+    // in the same buckets); false for no such set or bucket (Stage 7d: the
+    // doors' contact test of a replaced, leaving or removed object).
+    bool bucket_holds(IndexKey set, IndexKey cls, IndexKey obj) const;
 
     void set_target(IndexKey ship, int64_t target_id);
     void set_is_ship(IndexKey obj, bool is_ship);
@@ -98,6 +113,10 @@ public:
     void set_is_planet(IndexKey obj, bool is_planet);
     void set_is_sun(IndexKey obj, bool is_sun);
     void set_delete_me(IndexKey obj, bool delete_me);
+    // Stage 7d: the torpedo class flag (a no-op for an object no set holds),
+    // and its value: false for an object no set holds.
+    void set_is_torpedo(IndexKey obj, bool is_torpedo);
+    bool torpedo(IndexKey obj) const;
     // The object's handle changed (native_combat.register gave it a row
     // after it joined a set); a no-op for an object no set holds (add brings
     // it).
@@ -211,6 +230,7 @@ private:
         bool is_planet = false;
         bool is_sun = false;
         bool delete_me = false;
+        bool is_torpedo = false;
         int64_t target = kNoTarget;
         int64_t id = kNoId;
         int64_t handle = kNoHandle;

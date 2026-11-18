@@ -14,6 +14,7 @@ set(HOST_BINDINGS_SOURCES
     event_bus.cc
     frame_dump.cc
     combat_write_apply.cc
+    set_members.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

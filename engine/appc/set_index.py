@@ -1,9 +1,11 @@
 """The native set index: every SetClass's members by class, in C++.
 
-`SetClass._objects` stays the source of truth; this mirrors it slot for slot
-(native/src/combat/include/dauntless/combat/set_index.h) so that
-`SetClass.GetClassObjectList` is a bucket read, not a scan of the whole set,
-and so the native AI stages can ask the same questions without Python.
+`SetClass._objects` (a read-only `_h.SetMembers` dict) and this index are
+written together, slot for slot, by the native membership doors
+(native/src/combat/include/dauntless/combat/set_index.h; the doors are
+host_bindings.cc's si::door_*), so that `SetClass.GetClassObjectList` is a
+bucket read, not a scan of the whole set, and so the native AI stages can
+ask the same questions without Python.
 
 What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 §4.1):
@@ -13,17 +15,19 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
 - **Multiplicity.** One entry per identifier; an object under two identifiers
   is listed twice, as the scan lists it.
 - **Removal timing.** The removal doors run their handlers BEFORE
-  `_objects.pop`. `on_leaving` (before the handlers) hides the entry from the
-  contact view (`ships_in`, `nebulae_in`, `sets_holding`) only; `on_removed`
-  (at the pop) takes it out of the class lists. So a handler reading
-  `GetClassObjectList` during an ET_EXITED_SET broadcast still sees the
-  leaving object (SDK ConditionIncomingTorps reads CT_TORPEDO there).
+  `_objects.pop`. `_h.set_door_leaving` (before the handlers) hides the
+  entry from the contact view (`ships_in`, `nebulae_in`, `sets_holding`)
+  only; `_h.set_door_pop` (after them) pops it from the dicts and takes it
+  out of the class lists. So a handler reading `GetClassObjectList` during an
+  ET_EXITED_SET broadcast still sees the leaving object (SDK
+  ConditionIncomingTorps reads CT_TORPEDO there).
 - **Class test.** `isinstance`, when a bucket is created, when a member is
   added, and again for every bucket holding an object whose `__class__`
   changed (`on_reclassified`, from `native_combat.reclassify`: the rock
   conversion in engine/rocks/rock.py is the only `__class__` swap). The
-  same two points push each object's ship and ROCK flags, which the native
-  rosters read (native App layer Stage 3c).
+  same two points push each object's ship, ROCK and TORPEDO flags, which the
+  native rosters (and the add door's `_non_torpedo` rebuild, Stage 7d) read
+  (native App layer Stage 3c).
 - **Set order.** `App.g_kSetManager._sets`' values, pushed whole by every
   write of that dict (`push_set_order`, from sets._SetDict): the native
   rosters walk the sets in it.
@@ -42,27 +46,27 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
   rosters carry it instead of the object.
 
-Kept in step by exactly three doors in engine/appc/sets.py
-(AddObjectToSet, RemoveObjectFromSet, DeleteObjectFromSet), the only writers
-of `_objects` (guarded by tests/unit/test_set_index.py). A write that bypasses
-them desyncs the index silently; `DAUNTLESS_SET_INDEX_AUDIT=1` makes
-GetClassObjectList compare against the old scan, and each member's index
-handle against its `_nslot`, and raise on any difference.
+Written by exactly three doors in engine/appc/sets.py (AddObjectToSet,
+RemoveObjectFromSet, DeleteObjectFromSet), each ONE native call
+(`_h.set_door_add` / `set_door_leaving` / `set_door_pop`, native App layer
+Stage 7d, spec 2026-11-18-native-app-stage7d-set-membership section 2.2)
+that writes `_objects`, `_non_torpedo` and the index together, so they
+cannot drift. Both dicts are `_h.SetMembers`: every Python mutator raises;
+`dict.__setitem__(s._objects, ...)` and a rebinding are caught by the writer
+guard (tests/unit/test_set_index.py), and a door refuses a rebound dict.
 There is no Python copy to fall back to.
 
-Lifetime: exactly each set's own, never a reset call. Members are BORROWED
-(the set's `_objects` dict keeps them alive, and the index mirrors it), and
-each set is held by a weakref whose callback forgets it, so a set and its
-members die as if the index did not exist. A reset tied to the mission swap
+Lifetime: exactly each set's own, never a reset call. Members are BORROWED;
+the door that writes the index writes the dict that owns them, and each set
+is held by a weakref whose callback forgets it, so a set and its members die
+as if the index did not exist. A reset tied to the mission swap
 would be wrong: HostController runs host_loop.reset_mission_state BEFORE
 reset_sdk_globals tears down against still-live sets, and tests/conftest.py
 keeps sets across tests. A set deleted by a carry-over mission change is not
 forgotten either: while anything still holds it, its lists must keep matching
-its `_objects`. `forget_set` and `reset` remain as explicit calls.
-
-Members are borrowed, so a write that bypasses the doors can leave a dangling
-key: the writer guard is what makes that safe, and the audit checks the
-entry count against `len(_objects)` before it reads the index.
+its `_objects`. `forget_set` and `reset` remain as explicit calls (test-only:
+after them a live set's lists, and the doors' torpedo and contact reads of
+its older members, no longer follow its `_objects`).
 """
 from __future__ import annotations
 
@@ -79,8 +83,39 @@ def target_id(target) -> int:
     return int(target.GetObjID())
 
 
+# The membership doors' flags (host_bindings.cc si::door_*; Stage 7d spec
+# section 2.2): `_non_torpedo` changed (proximity_cache.bump()); the contact
+# view changed (`_push`); an off-main door left the Set row to Python
+# (Stage 7d Task 3; not returned yet).
+NT_CHANGED = 1
+CONTACT = 2
+DEFERRED = 4
+
+
 def _is_contact(obj) -> bool:
     return isinstance(obj, (_ShipClass, _Nebula))
+
+
+def record_args(obj) -> tuple:
+    """The ten values the add door records for `obj`, read before the door
+    (spec section 2.2): ``(is_contact, is_ship, target id, own id, is_rock,
+    handle, is_planet, is_sun, delete_me, is_torpedo)``. Every read is pure
+    for engine classes (isinstance, the C slot getters GetTarget and
+    GetObjID, ``__dict__`` reads), so reading them before the dict write
+    rather than just after it is unobservable."""
+    is_contact = _is_contact(obj)
+    own_id = target_id(obj)  # the id other ships' targets count it under
+    handle = _handle(obj)
+    is_planet = isinstance(obj, _Planet)
+    is_sun = is_planet and isinstance(obj, _Sun)
+    delete_me = _delete_me(obj)
+    if isinstance(obj, _ShipClass):
+        is_ship, target = True, target_id(obj.GetTarget())
+        is_rock = isinstance(obj, _rock_class())
+    else:
+        is_ship, target, is_rock = False, -1, False
+    return (is_contact, is_ship, target, own_id, is_rock, handle, is_planet,
+            is_sun, delete_me, isinstance(obj, _torpedo_class()))
 
 
 def _push(pSet) -> None:
@@ -105,65 +140,20 @@ def _handle(obj) -> int:
 
 
 def handles(pSet) -> list:
-    """Each entry's handle as the index holds it, in `_objects` order (the
-    audit compares them with `_handle`)."""
+    """Each entry's handle as the index holds it, in `_objects` order
+    (tests compare them with `_handle`)."""
     return _h.set_index_handles(pSet)
-
-
-def on_added(pSet, identifier: str, obj, previous=None) -> None:
-    """`pSet._objects[identifier] = obj` just ran (AddObjectToSet).
-    `previous` is what the identifier held before, if anything (the caller
-    keeps it alive until this returns)."""
-    contact_new = _is_contact(obj)
-    contact_prev = (previous is not None and previous is not obj
-                    and _is_contact(previous))
-    seen_new = contact_new and _h.set_index_visible(pSet, obj)
-    seen_prev = contact_prev and _h.set_index_visible(pSet, previous)
-    own_id = target_id(obj)  # the id other ships' targets count it under
-    handle = _handle(obj)
-    is_planet = isinstance(obj, _Planet)
-    is_sun = is_planet and isinstance(obj, _Sun)
-    delete_me = _delete_me(obj)
-    if isinstance(obj, _ShipClass):
-        _h.set_index_add(pSet, identifier, obj, True, target_id(obj.GetTarget()),
-                         own_id, isinstance(obj, _rock_class()), handle,
-                         is_planet, is_sun, delete_me)
-    else:
-        _h.set_index_add(pSet, identifier, obj, False, -1, own_id, False,
-                         handle, is_planet, is_sun, delete_me)
-    if ((contact_new and not seen_new)
-            or (seen_prev and not _h.set_index_visible(pSet, previous))):
-        _push(pSet)
-
-
-def on_leaving(pSet, identifier: str, obj) -> None:
-    """A removal door is about to run its handlers for `identifier`, which
-    holds `obj`."""
-    seen = _is_contact(obj) and _h.set_index_visible(pSet, obj)
-    _h.set_index_leaving(pSet, identifier)
-    if seen and not _h.set_index_visible(pSet, obj):
-        _push(pSet)
-
-
-def on_removed(pSet, identifier: str, removed) -> None:
-    """A removal door popped `identifier` (which held `removed`) from
-    `pSet._objects`. Only an entry that is still visible changes the
-    contact view (a handler re-added it)."""
-    from engine.audio import hum_allocator
-    hum_allocator.mark_dirty()  # flag write only: a removed ship stops humming
-    seen = _is_contact(removed) and _h.set_index_visible(pSet, removed)
-    _h.set_index_remove(pSet, identifier)
-    if seen and not _h.set_index_visible(pSet, removed):
-        _push(pSet)
 
 
 def on_reclassified(obj) -> None:
     """`obj.__class__` changed (native_combat.reclassify): its buckets, and
-    its ship, rock, planet and sun flags (the native rosters read them)."""
+    its ship, rock, planet, sun and torpedo flags (the native rosters and
+    the add door read them)."""
     is_planet = isinstance(obj, _Planet)
     _h.set_index_reclassified(obj, isinstance(obj, _ShipClass),
                               isinstance(obj, _rock_class()), is_planet,
-                              is_planet and isinstance(obj, _Sun))
+                              is_planet and isinstance(obj, _Sun),
+                              isinstance(obj, _torpedo_class()))
 
 
 def _delete_me(obj) -> bool:
@@ -189,6 +179,7 @@ def push_set_order(sets: list) -> None:
 
 
 _ROCK = []
+_TORPEDO = []
 
 
 def _rock_class():
@@ -198,6 +189,14 @@ def _rock_class():
         from engine.rocks.rock import RockClass
         _ROCK.append(RockClass)
     return _ROCK[0]
+
+
+def _torpedo_class():
+    """Torpedo, imported on first use, as `_rock_class`."""
+    if not _TORPEDO:
+        from engine.appc.projectiles import Torpedo
+        _TORPEDO.append(Torpedo)
+    return _TORPEDO[0]
 
 
 def on_target_changed(ship) -> None:

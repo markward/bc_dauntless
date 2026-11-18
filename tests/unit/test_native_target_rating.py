@@ -620,27 +620,8 @@ def test_the_rating_reads_app_from_the_caller():
     assert got != real
 
 
-def test_the_set_index_audit_runs_the_sdk_rating(monkeypatch):
-    """DAUNTLESS_SET_INDEX_AUDIT=1 (read at use) checks the set index against
-    a scan in GetClassObjectList. The native popularity reads the index
-    directly, so with the audit on the call is the SDK's, counted "audit":
-    an index that drifted from its set raises there, as it does without the
-    native rating."""
-    pSet, ours, them, inst = _pair()
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["python"], s["reasons"]) == (0, 1, {"audit": 1}), s
-    # A pop behind the doors' backs: the audit sees it on the SDK path.
-    saved = dict(pSet._objects)
-    key = next(k for k, v in saved.items() if v is them)
-    pSet._objects.pop(key)
-    try:
-        with pytest.raises(AssertionError, match="set index drift"):
-            inst.GetTargetRating(them)
-    finally:
-        pSet._objects.clear()
-        pSet._objects.update(saved)          # in its order, as the index has it
-    monkeypatch.delenv("DAUNTLESS_SET_INDEX_AUDIT")
-    inst.GetTargetRating(them)
-    assert ai_native.stats()["select"]["native"] == 1
+def test_no_reason_names_the_deleted_set_index_audit():
+    """Stage 7d deleted the set index audit switch (spec 2026-11-18 section
+    2.6): the set index is written with its dict by one native door, so the
+    native popularity has nothing to hand back to the SDK for."""
+    assert ai_native.REASONS == ("not_stock", "no_mirror")
