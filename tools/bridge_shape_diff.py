@@ -185,14 +185,15 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
     shapes = _shapes(rel)
     result = match.diff(shapes, base_objs, edit_objs, partial=partial,
                         texture_dirs=dirs, exclude=exclude, flipbook_fps=flipbook_fps)
-    edits, skipped = result if partial else (result, [])
+    edits, skipped = result[0], (result[2] if partial else [])
     fix = make_fix_dict(rel, edits)
     recs = []
     if smoothing is None:
         smoothing = verify
-    names = {obj_io.block_of(n): n for n in edit_objs}
+    stock = match.classify(base_objs, edit_objs)[0]
+    names = {b: n for n, b in stock.items()}
     if smoothing:
-        left_out = set(exclude) | set(delete) | {obj_io.block_of(n) for n, _ in skipped}
+        left_out = set(exclude) | set(delete) | {stock[n] for n, _ in skipped if n in stock}
         authored = {b: edit_objs[n] for b, n in names.items() if b not in left_out
                     and _smoothing.edge_flags(edit_objs[n]) is not None}
         if authored:
