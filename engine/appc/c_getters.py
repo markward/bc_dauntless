@@ -99,8 +99,7 @@ def _table() -> tuple:
          "The ship's current target object, or None."),
         ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship",
          "The ship this AI node drives (the native AI tree calls it)."),
-        ("engine.appc.timers", "TGTimerManager", "get_time", "_time",
-         "The manager's clock, in seconds (game time for g_kTimerManager)."),
+        # TGTimerManager.get_time is a fixed getter since Stage 8a (_timers()).
         # Stage 7b Task 5 review M1: the native weapon_too_dangerous loop
         # calls it per torpedo; `_damage` is the torpedo row's (C read).
         ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage",
@@ -171,7 +170,7 @@ def _fixed() -> tuple:
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
         _computed_getters() + _event_bus() + _node_getters() + _set_getters() + \
-        _child_getters() + _torpedo_getters()
+        _child_getters() + _torpedo_getters() + _timers()
 
 
 def _torpedo_getters() -> tuple:
@@ -626,6 +625,68 @@ def _event_tables() -> tuple:
                "qualified_name) is\ntrue and every method handler for which "
                "methods(wrapper, method_name)\nis true, in place (a dispatch "
                "in progress keeps its snapshot)."),
+    )
+
+
+def _timers() -> tuple:
+    """The timers' C methods (native App layer Stage 8a; native/src/host/
+    timer_bindings.h): a TGTimer's numbers in the native record its
+    ``__init__`` stores as ``_trec``, and the manager's table
+    (``_timer_table``) with its walk. Not getters: the same descriptor
+    binding, for method bodies that are C (as _event_bus()). The frozen
+    Python bodies are tests/helpers/timer_oracle.py's; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-
+    proximity-design.md §3.1."""
+    timer = ("engine.appc.timers", "TGTimer")
+    mgr = ("engine.appc.timers", "TGTimerManager")
+    coerce = ("\n\nThe value must be a real number (a float, int, Decimal, "
+              "Fraction:\n__float__ or __index__); anything else, a str or "
+              "bytes included,\nraises TypeError here (nothing is parsed).")
+    return (
+        timer + ("SetTimerStart", "TGTimer.SetTimerStart",
+                 "When the timer first fires, in the manager's clock (it also "
+                 "resets\nthe next fire to it; a finished timer stays "
+                 "finished)." + coerce),
+        timer + ("GetTimerStart", "TGTimer.GetTimerStart",
+                 "SetTimerStart's value, a float."),
+        timer + ("SetDelay", "TGTimer.SetDelay",
+                 "The period between fires; <= 0 makes it a one-shot. "
+                 "Several periods\nmissed in one tick give ONE fire." + coerce),
+        timer + ("GetDelay", "TGTimer.GetDelay", "SetDelay's value, a float."),
+        timer + ("SetDuration", "TGTimer.SetDuration",
+                 "The manager's ABSOLUTE time at which a repeating timer "
+                 "stops (not a\nlength from its start); <= 0: never." + coerce),
+        timer + ("GetDuration", "TGTimer.GetDuration",
+                 "SetDuration's value, a float."),
+        mgr + ("AddTimer", "TGTimerManager.AddTimer",
+               "Add `timer` (a TGTimer: TypeError otherwise) and return its "
+               "object id.\nConditions/ConditionAttacked.py:105 keys its "
+               "forgiveness timers on this\nreturn value and deletes them "
+               "through DeleteTimer(id); a None return\nsilently disabled "
+               "cancel. Re-adding a timer keeps its place in the\nwalk "
+               "order."),
+        mgr + ("RemoveTimer", "TGTimerManager.RemoveTimer",
+               "Remove a timer, given as the TGTimer or its GetObjID() int "
+               "(as real\nAppc's: Conditions/ConditionTimer.py:73, the only "
+               "SDK call site, passes\nthe int; engine callers pass the "
+               "object). Absent: nothing happens."),
+        mgr + ("DeleteTimer", "TGTimerManager.DeleteTimer",
+               "Remove the timer with object id `obj_id` (absent: nothing "
+               "happens).\nAn int, or a float equal to one, names an id; "
+               "None or any other\nhashable names none; an unhashable key "
+               "raises TypeError."),
+        mgr + ("tick", "TGTimerManager.tick",
+               "Advance the clock by `delta`, then step every timer the "
+               "manager held\nwhen the tick began, in insertion order: a "
+               "due timer posts its event\n(self._event_manager.AddEvent, "
+               "looked up per fire) and a finished one\nis removed. A timer "
+               "removed by an earlier handler this tick is still\nstepped; "
+               "one added waits for the next tick. A handler's exception\n"
+               "stops the walk and propagates (native/src/host/"
+               "timer_bindings.h)." + coerce.replace("The value", "`delta`")),
+        mgr + ("get_time", "TGTimerManager.get_time",
+               "The manager's clock, in seconds (game time for "
+               "g_kTimerManager)."),
     )
 
 

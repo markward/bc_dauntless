@@ -22,6 +22,8 @@
 #include "set_iteration.h"
 #include "owned_descr.h"
 #include "getters_internal.h"  // str_keys_only (cset::read)
+#include "native_context.h"
+#include "timer_bindings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -7701,52 +7703,7 @@ unsigned int tag_for(PyTypeObject* t) {
 }  // namespace typefacts
 }  // namespace
 
-// ── The native context stack (Stage 5b, spec B11) ───────────────────────────
-// Which native body the thread is in, for the Stage 4 exit probe's frame
-// attribution: a body that stands in for an SDK body (fire::update, rating,
-// the avoid scan) pushes kStandIn; one of ours they call (start-firing,
-// TargetVisible, the K1 session, the sync) pushes kEngine. Python reads the
-// innermost label with _dauntless_host.native_context() (None when the stack
-// is empty): a frame entered under "stand-in" with no SDK frame between is
-// the SDK body's own call. One stack per thread (a Scope pops on any exit, a
-// throw included). Our design; defined once, here, above every user.
 namespace {
-namespace nativectx {
-
-constexpr const char* kEngine = "engine";
-// Pushed by fire::update, the rating and the avoid scan (Stage 5b Task 4).
-constexpr const char* kStandIn = "stand-in";
-
-inline std::vector<const char*>& stack() {
-    thread_local std::vector<const char*> s;
-    return s;
-}
-
-class Scope {
-public:
-    explicit Scope(const char* label) { stack().push_back(label); }
-    ~Scope() { stack().pop_back(); }
-    Scope(const Scope&) = delete;
-    Scope& operator=(const Scope&) = delete;
-};
-
-inline const char* top() {
-    const std::vector<const char*>& s = stack();
-    return s.empty() ? nullptr : s.back();
-}
-
-PyObject* native_context_fn(PyObject*, PyObject*) {
-    const char* label = top();
-    if (label == nullptr) Py_RETURN_NONE;
-    return PyUnicode_InternFromString(label);
-}
-
-PyMethodDef native_context_def = {
-    "native_context", &native_context_fn, METH_NOARGS,
-    "native_context(): the innermost native body this thread is in, "
-    "\"engine\" or \"stand-in\" (spec B11), or None outside every one."};
-
-}  // namespace nativectx
 
 // ── Raw-reference helpers shared by the native bodies below (avoid, owned,
 // the K1 session, startfire, fire, fireupd, fieldstr, firesync; Stage 5b):
@@ -22773,6 +22730,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── C method descriptors for the App getters (method_getters.h) ──────
     if (dauntless::host::method_getters::init_names() < 0) throw py::error_already_set();
     if (dauntless::host::event_bus::init_names() < 0) throw py::error_already_set();
+    // The timers (Stage 8a, timer_bindings.h): timer_record / timer_table.
+    if (dauntless::host::timers::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
