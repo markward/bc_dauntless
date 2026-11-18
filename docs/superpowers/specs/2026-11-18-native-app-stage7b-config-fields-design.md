@@ -188,6 +188,19 @@ OwnedScalar / OwnedRef on the base, p / p_ref their Python body set back as
   lookup and the new float. So the bound is out of reach for any C read
   that allocates its result, B's replicas included (inferred: they make the
   same reads).
+- **The torpedo table (Task 5 review M1, controller ruling, consistent
+  with A):** the `_OwnedTorp` kinds take the base too, armed for a
+  torpedo-table read shape (`_k3_row`; a float, a point, a ref; the
+  offset's unset row and a -2 ref are the slow body's; `_mount_key`
+  never), and `Torpedo.GetDamage` (slot getter) / `GetTargetID` (fixed
+  getter) are C method descriptors (the native weapon_too_dangerous loop
+  calls them per torpedo). Measured (`owned_read_bench.py --torpedo`,
+  Debug, ns, py / C): t_c 26.9 / 16.5 vs its Python body 932 / 914;
+  t_ref_c 37.7 / 27.1 vs 964 / 950; GetDamage() 37.3 vs 966 and
+  GetTargetID() 61.9 vs 1016 before (Python bodies over Python reads);
+  d 17.5 / 8.2. §10's bound holds for each but t_ref_c from C (27.1 >
+  2.5 × 8.2), as for every ref read (c_ref 29.5 from C, the row object
+  table's lookup).
 - Since the ruling the prototype is the engine's read: `owned_descr.cc`
   (`_h.OwnedDescr`) is `OwnedField`'s second base, the eight kinds listed
   above read through it, and `_get_slow` is each kind's Python body (the
@@ -262,7 +275,10 @@ a reference's presence and identity. The Python object sits in
 - `_ammo_by_slot`'s -2 ammo (`_ammo_by_slot_unnamed`);
 - a torpedo's unnameable `_target_ship` or non-TGPoint3 `_target_offset`,
   which stays representable, as today's `combat_torp_set_unrepresentable`
-  does. This is SDK-forced: GetTarget returns what SetTarget was given.
+  does. The target is SDK-forced: `Torpedo.GetTargetID`
+  (`AI/Preprocessors.py:707`) needs the target object back even when it
+  has no row (SWIG's Torpedo has a SetTarget and no GetTarget). The
+  offset's keep is our design: no SDK script reads a torpedo's offset.
 
 Task 1 also moves `OwnedRef`'s -2 referent out of `__dict__[name]` into the
 keep. **Invariant, testable:** while a row lives, no owned field's own name
@@ -515,7 +531,11 @@ but not run until the end of the stage.
    torpedo ref (`_target_ship`, a `_mount_key`'s) reads its object, not
    None. Item 7's rule now covers the torpedo config too: an off-main
    write carries its value to the drain (the TorpedoField re-pushed what
-   the torpedo held then); `test_stage3e_offmain.py` pins it.
+   the torpedo held then); `test_stage3e_offmain.py` pins it. A
+   torpedo whose new row meets a stale referent while its values move in
+   (a test bug, item 6) drops that row before `_StaleReferent` escapes: it
+   stays row-less (review L2). The host's hull discharge reads a nebula
+   with `_damage` None as no damage (review L1).
 
 Cost if wrong: an invisible mis-read shows up in the golden A/B and the
 stock counters.

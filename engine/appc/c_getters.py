@@ -101,6 +101,16 @@ def _table() -> tuple:
          "The ship this AI node drives (the native AI tree calls it)."),
         ("engine.appc.timers", "TGTimerManager", "get_time", "_time",
          "The manager's clock, in seconds (game time for g_kTimerManager)."),
+        # Stage 7b Task 5 review M1: the native weapon_too_dangerous loop
+        # calls it per torpedo; `_damage` is the torpedo row's (C read).
+        ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage",
+         "Payload damage. Read by `AI/Preprocessors.py:709` to total the\n"
+         "damage already inbound on a target before deciding to add to it.\n\n"
+         "Only reachable since torpedoes became set members (gaps #6/#7): "
+         "that\nloop starts from `GetClassObjectList(App.CT_TORPEDO)`, which "
+         "was\npermanently empty. Without this accessor the SDK would read a "
+         "truthy\n`_Stub` and `fIncomingDamage + _Stub` would raise inside a "
+         "preprocessor."),
     )
 
 
@@ -161,7 +171,29 @@ def _fixed() -> tuple:
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
         _computed_getters() + _event_bus() + _node_getters() + \
-        _child_getters()
+        _child_getters() + _torpedo_getters()
+
+
+def _torpedo_getters() -> tuple:
+    """Torpedo.GetTargetID (native App layer Stage 7b Task 5 review M1): its
+    deleted body in C (method_getters.cc's getters_rows.cc
+    torpedo_get_target_id; frozen in tests/helpers/oracle_app_getters.py
+    TORPEDO_GETTERS): `self._target_ship` (the torpedo row's ref, a C
+    read), NULL_ID for None, else its GetObjID()."""
+    torp = ("engine.appc.projectiles", "Torpedo")
+    return (
+        torp + ("GetTargetID", "Torpedo.GetTargetID",
+                "Object id of the ship this torpedo is homing on, or "
+                "`NULL_ID`.\n\n`AI/Preprocessors.py:707` compares this "
+                "against its candidate target's\nid to decide which in-flight "
+                "torpedoes already threaten it. A\ndumbfire torpedo has no "
+                "target and answers NULL_ID (0), which matches\nno real "
+                "object -- so it correctly contributes nothing to the "
+                "estimate.\n\nWithout this, the comparison read a truthy "
+                "`_Stub`, `_Stub == id` was\nalways False, and the estimate "
+                "silently stayed 0.0 -- the failure being\ninvisible rather "
+                "than loud is exactly why it survived."),
+    )
 
 
 def _row_getters() -> tuple:

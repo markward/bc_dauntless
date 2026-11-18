@@ -428,6 +428,8 @@ PyObject* cloak_is_cloaked(PyObject* self, PyObject*);
 PyObject* is_dead(PyObject* self, PyObject*);
 PyObject* is_dying(PyObject* self, PyObject*);
 PyObject* get_life_time(PyObject* self, PyObject*);
+// Torpedo.GetTargetID (Stage 7b Task 5 review M1).
+PyObject* torpedo_get_target_id(PyObject* self, PyObject*);
 // The AI node getters (Stage 5a Task 2): `1 if self.<attr> else 0`.
 PyObject* ai_is_interruptable(PyObject* self, PyObject*);
 PyObject* ai_has_focus(PyObject* self, PyObject*);

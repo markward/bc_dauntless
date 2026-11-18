@@ -128,6 +128,10 @@ ALLOWED = {
     ("host_bindings.cc", "_unlimited"): (
         1, "startfire's lookup_attr(ammo, s_unlimited): "
            "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
+    # Stage 7b Task 5 review M1.
+    ("getters_rows.cc", "_target_ship"): (
+        1, "Torpedo.GetTargetID's PyObject_GetAttr(self, s_target): the "
+           "OwnedTorpRef's C get (owned_descr.cc's torpedo kinds) runs"),
 }
 
 

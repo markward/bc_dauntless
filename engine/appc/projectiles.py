@@ -20,6 +20,7 @@ tests/helpers/oracle_k3.py (native App layer Stage 3b).
 """
 import weakref
 
+from engine.appc import c_getters as _c_getters
 from engine.appc import proximity_cache
 from engine.appc import torpedo_scan as _torpedo_scan
 from engine.appc import native_combat as _nc
@@ -223,34 +224,11 @@ class Torpedo(ObjectClass):
 
     def SetDamage(self, v) -> None:               self._damage = float(v)
 
-    def GetDamage(self) -> float:
-        """Payload damage. Read by `AI/Preprocessors.py:709` to total the
-        damage already inbound on a target before deciding to add to it.
-
-        Only reachable since torpedoes became set members (gaps #6/#7): that
-        loop starts from `GetClassObjectList(App.CT_TORPEDO)`, which was
-        permanently empty. Without this accessor the SDK would read a truthy
-        `_Stub` and `fIncomingDamage + _Stub` would raise inside a preprocessor.
-        """
-        return self._damage
-
-    def GetTargetID(self) -> int:
-        """Object id of the ship this torpedo is homing on, or `NULL_ID`.
-
-        `AI/Preprocessors.py:707` compares this against its candidate target's
-        id to decide which in-flight torpedoes already threaten it. A
-        dumbfire torpedo has no target and answers NULL_ID (0), which matches
-        no real object — so it correctly contributes nothing to the estimate.
-
-        Without this, the comparison read a truthy `_Stub`, `_Stub == id` was
-        always False, and the estimate silently stayed 0.0 — the failure being
-        invisible rather than loud is exactly why it survived.
-        """
-        target = self._target_ship
-        if target is None:
-            import App
-            return App.NULL_ID
-        return target.GetObjID()
+    # GetDamage and GetTargetID are C method descriptors (native App layer
+    # Stage 7b Task 5 review M1; their docstrings are there):
+    # engine/appc/c_getters.py. The native weapon_too_dangerous loop
+    # (AI/Preprocessors.py:707) calls them once per torpedo in the target's
+    # set.
     def SetTargetOffset(self, v) -> None:
         """SWIG `Torpedo.SetTargetOffset` (App.py:5931); MissionLib.py:3245
         passes the aimed subsystem's local position."""
@@ -352,6 +330,9 @@ class Torpedo(ObjectClass):
         sound never keeps an expired torpedo alive."""
         from engine.appc.objects import _ObjectNodeRef
         return _ObjectNodeRef(self)
+
+
+_c_getters.install(Torpedo)
 
 
 # ── Registry ────────────────────────────────────────────────────────────────

@@ -456,6 +456,40 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
     return owned_scalar_object(g_life_time, self);
 }
 
+// ── Torpedo.GetTargetID (Stage 7b Task 5 review M1) ─────────────────────────
+// Exactly its deleted body (oracle_app_getters.py Torpedo_GetTargetID), in
+// order: `target = self._target_ship` (a generic read: the owned torpedo
+// ref's own descriptor, whose row path is the C get, owned_descr.cc), then
+// `import App; return App.NULL_ID` for None (the import and the attribute
+// at call time, as the body's IMPORT_NAME / LOAD_ATTR), else
+// `target.GetObjID()` (a generic method call). Errors propagate. No
+// override is looked for (the Appc contract). Our design: the native
+// weapon_too_dangerous loop (host_bindings.cc) calls it once per torpedo in
+// the target's set, as the SDK's Preprocessors.py:707 does.
+PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
+    static PyObject* s_target = nullptr;
+    static PyObject* s_app = nullptr;
+    static PyObject* s_null_id = nullptr;
+    static PyObject* s_get_obj_id = nullptr;
+    if (interned(s_target, "_target_ship") == nullptr || interned(s_app, "App") == nullptr ||
+        interned(s_null_id, "NULL_ID") == nullptr ||
+        interned(s_get_obj_id, "GetObjID") == nullptr)
+        return nullptr;
+    PyObject* target = PyObject_GetAttr(self, s_target);
+    if (target == nullptr) return nullptr;
+    if (target == Py_None) {
+        Py_DECREF(target);
+        PyObject* app = PyImport_Import(s_app);
+        if (app == nullptr) return nullptr;
+        PyObject* v = PyObject_GetAttr(app, s_null_id);
+        Py_DECREF(app);
+        return v;
+    }
+    PyObject* v = PyObject_CallMethodNoArgs(target, s_get_obj_id);
+    Py_DECREF(target);
+    return v;
+}
+
 // ── The AI node getters (Stage 5a Task 2) ─────────────────────────────────
 // ArtificialIntelligence.IsInterruptable / HasFocus / IsPaused, each exactly
 // its deleted body `1 if self.<attr> else 0` (oracle_app_getters.py

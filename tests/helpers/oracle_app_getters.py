@@ -377,3 +377,26 @@ NODE_GETTERS = {
     "HasFocus": ArtificialIntelligence_HasFocus,
     "IsPaused": ArtificialIntelligence_IsPaused,
 }
+
+
+# ── Stage 7b Task 5 review M1: the torpedo getters (engine/appc/projectiles.py,
+# Torpedo). The two bodies, verbatim, as they stood when they became C method
+# descriptors (GetDamage a slot getter, GetTargetID a fixed getter).
+
+def Torpedo_GetDamage(self) -> float:
+    return self._damage
+
+
+def Torpedo_GetTargetID(self) -> int:
+    target = self._target_ship
+    if target is None:
+        import App
+        return App.NULL_ID
+    return target.GetObjID()
+
+
+#: The Stage 7b torpedo getters: method name -> its frozen Torpedo body.
+TORPEDO_GETTERS = {
+    "GetDamage": Torpedo_GetDamage,
+    "GetTargetID": Torpedo_GetTargetID,
+}

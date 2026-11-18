@@ -8,7 +8,7 @@ Pinned here: the 12 fields are owned kinds on their declaring classes; with
 a table row the row is the only copy (no owned name in the torpedo's
 dict), without one each is a plain dict attribute; a target the mirror
 cannot name reads back as itself, and so does an offset that is no
-TGPoint3 (§5.1, SDK-forced: GetTarget returns what SetTarget was given);
+TGPoint3 (§5.1; the target SDK-forced by GetTargetID, Preprocessors.py:707);
 the row's values are handed back when the row is dropped (an attributed
 mount key whose target lost its row included); a refused value raises,
 is counted (`setter_refusals`, §5.2: every torpedo kind, the Stage 3c ones
@@ -157,8 +157,9 @@ def test_the_b7_fields_without_a_row_are_dict_attributes():
 
 
 def test_a_target_the_mirror_cannot_name_reads_back_as_itself():
-    """SDK-forced (§5.1): what the target write was given is what a read
-    gives, even when the mirror cannot name it (the row holds -2)."""
+    """SDK-forced (§5.1; GetTargetID, Preprocessors.py:707, needs the
+    object back): what the target write was given is what a read gives,
+    even when the mirror cannot name it (the row holds -2)."""
     t = _fire()
     stranger = object()
     t._target_ship = stranger
@@ -455,3 +456,64 @@ def test_a_refused_nebula_value_raises_and_is_counted(name, bad):
     with pytest.raises(TypeError):
         setattr(neb, name, bad)
     assert nc.setter_refusals().get(name, 0) == n + 1
+
+
+def test_the_discharge_reads_a_none_damage_as_no_damage():
+    """Task 5 review L1: `_damage = None` is accepted (OwnedOptTuple); the
+    native tracker refuses that nebula (counted), and the host's hull
+    discharge reads it as no damage instead of indexing None."""
+    from engine import host_loop
+    neb = App.MetaNebula_Create()
+    neb.SetupDamage(3, 4)
+    assert host_loop._nebula_clump_rate(neb) == 3.0
+    neb._damage = None
+    assert neb.GetDamage() is None
+    assert host_loop._nebula_clump_rate(neb) == 0.0
+
+
+def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
+    """Task 5 review L2: a new row whose `_target_ship` push meets a stale
+    referent handle (a test bug: spec §8 item 6) is dropped before the
+    `_StaleReferent` escapes, so no field reads the new row's defaults
+    while the dict holds the real value: the torpedo stays row-less, every
+    owned value in its dict (§5.1)."""
+    target = App.ShipClass_Create("B7StaleReferent")
+    t = Torpedo()                               # row-less: values in dict
+    t.SetDamage(140.0)
+    t.SetLifetime(9.0)
+    t._target_ship = target
+    _h.combat_unregister(target.__dict__["_nslot"])     # its handle: stale
+    rows = _h.combat_torp_size()
+    with pytest.raises(nc._StaleReferent):
+        projectiles.register(t)
+    assert "_k3_row" not in t.__dict__
+    assert _h.combat_torp_size() == rows
+    assert t.GetDamage() == 140.0 and t._ttl == 9.0
+    assert t._target_ship is target
+    for name in nc._TORP_OWNED:
+        assert name in t.__dict__, name  # owned-guard: a row-less value
+    projectiles._active.remove(t)
+    target.__dict__.pop("_nslot")
+
+
+def test_the_off_main_read_skips_a_queued_write_the_drain_refuses():
+    """Task 5 review N1: an off-main target write whose referent's handle
+    is stale (a test bug, §8 item 6) is refused at the drain
+    (_StaleReferent, logged), so the writing thread does not read it back
+    either: it reads the row's target, as `_queued_view` skips a queued
+    write the drain would refuse."""
+    t = _fire()
+    target = App.ShipClass_Create("B7RowTargetN1")
+    stale = App.ShipClass_Create("B7StaleTargetN1")
+    t._target_ship = target
+    _h.combat_unregister(stale.__dict__["_nslot"])      # its handle: stale
+
+    def work():
+        t._target_ship = stale
+        return t._target_ship
+    got = {}
+    _off_main(lambda: got.setdefault("t", work()))
+    assert got["t"] is target
+    nc.drain()                                  # refused there, logged
+    assert t._target_ship is target
+    stale.__dict__.pop("_nslot")

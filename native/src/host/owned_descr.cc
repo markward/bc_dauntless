@@ -39,6 +39,19 @@
 //
 // Liveness: a ref's referent is resolved through THE ROW OBJECT TABLE
 // (combat_write_apply.h rowobj; Stage 7e), as combat_row_object does.
+//
+// THE TORPEDO TABLE (Stage 7b Task 5 review M1, the controller's ruling;
+// our design): the torpedo kinds (native_combat._OwnedTorp) take this base
+// too, armed for a torpedo-table read shape. Their row handle is `_k3_row`
+// (not `_nslot`) and their row the K3 torpedo table's: a float
+// (OwnedTorpFloat -> combat_torp_get_f), a point (OwnedTorpPoint /
+// OwnedTorpOffset -> combat_torp_get_v: 3 doubles, or for an unset row None
+// when the kind reads None, else the slow body: the offset's keep) or a ref
+// (OwnedTorpRef -> combat_torp_get_ref, re-checked: a handle's object or
+// None for a collected one, -1 None, -2 the slow body: the keep). The same
+// gates as above (armed, dict built and str-keyed, an exact int handle, not
+// off the main thread with a write queued); a stale handle is the slow
+// body's.
 #include "owned_descr.h"
 
 #include <structmember.h>
@@ -75,7 +88,17 @@ namespace cb = dauntless::combat;
 
 // The kinds a descriptor is armed for (`_c_kind`): 0 not yet asked; -1
 // never (every read is the slow body's); the rest replicated here.
-enum Kind : int { kUnarmed = 0, kNever = -1, kScalar = 1, kPoint = 2, kRef = 3 };
+enum Kind : int {
+    kUnarmed = 0,
+    kNever = -1,
+    kScalar = 1,
+    kPoint = 2,
+    kRef = 3,
+    // The torpedo table's (Stage 7b Task 5 review M1): `_k3_row`.
+    kTorpFloat = 4,
+    kTorpPoint = 5,  // sub 1: an unset row reads None; 0: the slow body
+    kTorpRef = 6,
+};
 
 // A scalar's Python type (`_c_sub` for kScalar), combat_get_scalar's push
 // codes: PUSH_FLOAT -> float; PUSH_INT / PUSH_OPT_INT -> int; PUSH_BOOL /
@@ -92,12 +115,16 @@ struct OwnedDescrObject {
 
 PyObject* g_get_slow = nullptr;  // "_get_slow", interned
 PyObject* g_arm = nullptr;       // "_arm", interned
+PyObject* g_k3_row = nullptr;    // "_k3_row", interned
 
 bool names_ready() {
     if (g_get_slow == nullptr) g_get_slow = PyUnicode_InternFromString("_get_slow");
     if (g_arm == nullptr) g_arm = PyUnicode_InternFromString("_arm");
-    return g_get_slow != nullptr && g_arm != nullptr;
+    if (g_k3_row == nullptr) g_k3_row = PyUnicode_InternFromString("_k3_row");
+    return g_get_slow != nullptr && g_arm != nullptr && g_k3_row != nullptr;
 }
+
+bool is_torp(int kind) { return kind >= kTorpFloat && kind <= kTorpRef; }
 
 // The row path: a NEW reference to the value, or nullptr with NO error set
 // (not served: the slow body answers), or nullptr with an error set (a
@@ -110,7 +137,8 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
 #else
     PyObject* dict = k1_built_dict(obj);
     if (dict == nullptr || !method_getters::detail::str_keys_only(dict)) return nullptr;
-    PyObject* hs = PyDict_GetItemWithError(dict, nslot_name());  // borrowed
+    PyObject* key = is_torp(d->kind) ? g_k3_row : nslot_name();
+    PyObject* hs = PyDict_GetItemWithError(dict, key);  // borrowed
     if (hs == nullptr) {
         PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
         return nullptr;
@@ -123,8 +151,26 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
         return nullptr;
     }
     const auto field = static_cast<cb::Field>(d->fid);
+    const auto tfield = static_cast<cb::TorpField>(d->fid);
     try {
         switch (d->kind) {
+            case kTorpFloat:
+                return PyFloat_FromDouble(cb::mirror().torpedoes().get_f(h, tfield));
+            case kTorpPoint: {
+                const auto v = cb::mirror().torpedoes().get_v(h, tfield);
+                if (!v) return d->sub != 0 ? Py_NewRef(Py_None) : nullptr;
+                return make_point_nothrow((*v)[0], (*v)[1], (*v)[2]);
+            }
+            case kTorpRef: {
+                auto& mi = cb::mirror();
+                const std::int64_t t = mi.torpedo_ref(mi.torpedoes().checked(h), tfield);
+                if (t >= 0) {
+                    PyObject* o = rowobj::get(t);
+                    return o != nullptr ? o : Py_NewRef(Py_None);
+                }
+                if (t == -1) return Py_NewRef(Py_None);
+                return nullptr;  // -2: the keep, the slow body's
+            }
             case kScalar: {
                 if (d->sub == kFloat) return PyFloat_FromDouble(cb::mirror().get_f(h, field));
                 const std::int64_t v = cb::mirror().get_i(h, field);
@@ -191,11 +237,15 @@ PyObject* c_arm(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
     if (fid == -1 && PyErr_Occurred()) return nullptr;
     const long sub = PyLong_AsLong(args[2]);
     if (sub == -1 && PyErr_Occurred()) return nullptr;
-    if (kind != kNever && kind != kScalar && kind != kPoint && kind != kRef) {
+    if (kind != kNever && kind != kScalar && kind != kPoint && kind != kRef &&
+        !is_torp(static_cast<int>(kind))) {
         PyErr_Format(PyExc_ValueError, "_c_arm: unknown kind %ld", kind);
         return nullptr;
     }
-    if (kind != kNever && (fid < 0 || fid >= static_cast<long>(cb::Field::kCount))) {
+    const long count = is_torp(static_cast<int>(kind))
+                           ? static_cast<long>(cb::TorpField::kCount)
+                           : static_cast<long>(cb::Field::kCount);
+    if (kind != kNever && (fid < 0 || fid >= count)) {
         PyErr_Format(PyExc_ValueError, "_c_arm: field id %ld out of range", fid);
         return nullptr;
     }
@@ -215,12 +265,14 @@ PyMethodDef g_methods[] = {
      METH_FASTCALL,
      "_c_arm(kind, fid, sub): arm the C read (native_combat.OwnedField._arm "
      "decides): kind -1 never, 1 scalar (sub: 0 float, 1 int, 2 bool), 2 "
-     "point (sub: 1 optional), 3 ref."},
+     "point (sub: 1 optional), 3 ref; the torpedo table's (a TorpField id): "
+     "4 float, 5 point (sub: 1 unset reads None), 6 ref."},
     {nullptr, nullptr, 0, nullptr}};
 
 PyMemberDef g_members[] = {
     {"_c_kind", T_INT, offsetof(OwnedDescrObject, kind), READONLY,
-     "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref."},
+     "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref, "
+     "4-6 the torpedo table's float, point, ref."},
     {"_c_fid", T_INT, offsetof(OwnedDescrObject, fid), READONLY, "The armed field id."},
     {"_c_sub", T_INT, offsetof(OwnedDescrObject, sub), READONLY,
      "The armed scalar type or point optionality."},

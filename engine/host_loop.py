@@ -5217,6 +5217,15 @@ _system_nebula_pushed_for = None  # str | None | _SYSTEM_NEBULA_UNKNOWN
 # for: a veil-dial change re-solves k_sys and forces a re-push.
 _system_nebula_pushed_veil = None  # float | None
 _hull_discharge = None  # HullDischargeDriver | None
+
+
+def _nebula_clump_rate(neb) -> float:
+    """The hull-discharge rate input of nebula `neb`: its hull damage
+    (GetDamage()[0]), or 0.0 for a nebula whose damage is None (MetaNebula
+    `_damage` accepts None since Stage 7b Task 5; the native tracker refuses
+    such a nebula, counted, so it does no damage; review L1)."""
+    damage = neb.GetDamage()
+    return 0.0 if damage is None else damage[0]
 _nebula_wake = None     # NebulaWakeTracker | None
 
 
@@ -11468,7 +11477,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                         for obj in pset.GetClassObjectList(App.CT_NEBULA):
                             neb = App.MetaNebula_Cast(obj)
                             if neb is not None and neb.IsObjectInNebula(player):
-                                clump_rate = neb.GetDamage()[0]
+                                clump_rate = _nebula_clump_rate(neb)
                                 break
                 sparking, dmg_rate = _profile_fx.discharge_inputs(
                     in_neb, clump_rate, _prof_sample, _warping)
