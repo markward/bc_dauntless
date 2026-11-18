@@ -384,7 +384,8 @@ def _resync(handles) -> None:
         objs += list(getattr(ship, "_powered_consumers", None) or ())
         bay = objs[3]
         if bay is not None:
-            objs += list(getattr(bay, "__dict__", {}).get("_queue") or ())
+            # The queue is owned by the bay's row too (Stage 7b Task 4).
+            objs += list(getattr(bay, "_queue", None) or ())
         for sub in objs:
             if sub is None:
                 continue

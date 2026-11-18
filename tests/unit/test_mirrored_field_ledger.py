@@ -4,16 +4,20 @@ docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 
 A MIRRORED field is one Python still owns: its value sits in the instance
 `__dict__` and a copy is pushed into the row (the NativeField family that is
-not an OwnedField, plus the adoption slots and the torpedo fields that are
-no NativeField). Stage 7 removes them family by family, so this ledger is
+not an OwnedField, plus the watcher adoption slots and the articulation
+leaf, which are no NativeField; the torpedo's last two pushed values,
+`_source_ship` / `_containing_set`, are properties, not descriptors).
+Stage 7 removes them family by family, so this ledger is
 the explicit list of every one still declared in `engine.appc`, as
 "<module> <Class>.<attribute> <descriptor class>". A field converted to an
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
-after Task 3; 7b's exit is 34 (7c's 26 and the 8 of spec §9); 7c Task 2
-removes its 9 control inputs (34 -> 25 at 7b's exit), 7c Task 3 its 17 AI
-fields (`ShipClass._ai` and the 16 node fields: 25 -> 8). Boots nothing."""
+after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
+and the 8 of spec §9; Task 6 deleted the mirrored descriptor classes
+left with no field); 7c Task 2 removes its 9 control inputs (34 -> 25 at
+7b's exit), 7c Task 3 its 17 AI fields (`ShipClass._ai` and the 16 node
+fields: 25 -> 8). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -24,69 +28,18 @@ from engine.appc import native_combat as nc
 
 #: Every mirrored field declared in engine.appc.
 LEDGER = frozenset([
-    "nebula MetaNebula._damage NebulaDamageField",
-    "nebula MetaNebula._fbm NativeField",
-    "nebula MetaNebula._seed NativeField",
-    "nebula MetaNebula._spheres NativeField",
     "objects ObjectClass._articulation_leaf PartLeafField",
     "objects ObjectClass._containing_set NativeRefField",
-    "projectiles Torpedo._damage TorpedoField",
-    "projectiles Torpedo._damage_radius_factor TorpedoField",
-    "projectiles Torpedo._guidance_initial TorpedoField",
-    "projectiles Torpedo._guidance_lifetime TorpedoField",
-    "projectiles Torpedo._max_angular_accel TorpedoField",
-    "projectiles Torpedo._target_offset TorpedoField",
-    "projectiles Torpedo._target_ship TorpedoField",
-    "projectiles Torpedo._ttl TorpedoField",
-    "subsystems CloakingSubsystem.CLOAK_RESERVE_DRAIN_PER_SECOND NativeClassDefault",
-    "subsystems CloakingSubsystem.POWER_MODE NativeClassDefault",
-    "subsystems CloakingSubsystem._transition_duration NativeField",
-    "subsystems ImpulseEngineSubsystem._max_accel NativeField",
-    "subsystems ImpulseEngineSubsystem._max_angular_accel NativeField",
-    "subsystems ImpulseEngineSubsystem._max_angular_velocity NativeField",
-    "subsystems ImpulseEngineSubsystem._max_speed NativeField",
     "subsystems PowerSubsystem._backup_battery_watcher PowerWatcherField",
     "subsystems PowerSubsystem._main_battery_watcher PowerWatcherField",
-    "subsystems PoweredSubsystem.DRAWS_DIRECT_FROM_MAIN NativeClassDefault",
-    "subsystems PoweredSubsystem.POWER_MODE NativeClassDefault",
-    "subsystems PoweredSubsystem._is_on NativeField",
-    "subsystems PoweredSubsystem._normal_power NativeField",
-    "subsystems PoweredSubsystem._power_percentage_wanted NativeField",
-    "subsystems RepairSubsystem._queue NativeRefList",
-    "subsystems SensorSubsystem._base_sensor_range NativeField",
-    "subsystems SensorSubsystem._known_objects NativeField",
-    "subsystems SensorSubsystem._probe_ids NativeField",
-    "subsystems ShieldSubsystem._charge_per_second NativeFloatList",
-    "subsystems ShieldSubsystem._max_shields NativeFloatList",
     "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",
     "subsystems ShipSubsystem._combined_watcher CondWatcherField",
     "subsystems ShipSubsystem._condition_watcher CondWatcherField",
-    "weapon_subsystems PhaserSystem._power_level NativeField",
     "weapon_subsystems PulseWeapon._charge_watcher ChargeWatcherField",
-    "weapon_subsystems PulseWeapon._cooldown_time NativeField",
-    "weapon_subsystems PulseWeapon._watch_checks NativeField",
-    "weapon_subsystems TorpedoAmmoType._max_torpedoes NativeField",
-    "weapon_subsystems TorpedoAmmoType._unlimited NativeField",
-    "weapon_subsystems TorpedoSystem._ammo_by_slot NativeSlotMap",
-    "weapon_subsystems TorpedoSystem._selected_slot NativeField",
-    "weapon_subsystems TorpedoTube._immediate_delay NativeField",
-    "weapon_subsystems TorpedoTube._max_ready MaxReadyField",
-    "weapon_subsystems TorpedoTube._reload_delay NativeField",
-    "weapon_subsystems TorpedoTube._skew_fire NativeField",
-    "weapon_subsystems TractorBeamSystem.DRAWS_DIRECT_FROM_MAIN NativeClassDefault",
-    "weapon_subsystems TractorBeamSystem._mode NativeField",
-    "weapon_subsystems WeaponSystem._firing_chain_mode NativeField",
-    "weapon_subsystems WeaponSystem._single_fire NativeField",
-    "weapon_subsystems _EnergyWeaponFireMixin._max_charge NativeField",
-    "weapon_subsystems _EnergyWeaponFireMixin._min_firing_charge NativeField",
-    "weapon_subsystems _EnergyWeaponFireMixin._normal_discharge_rate NativeField",
-    "weapon_subsystems _EnergyWeaponFireMixin._power_setting NativeField",
-    "weapon_subsystems _EnergyWeaponFireMixin._recharge_rate NativeField",
 ])
 
 #: The mirrored descriptor classes that are no NativeField.
-_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField,
-               nc.TorpedoField, nc.MountSlotField)
+_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField)
 
 
 def _declared() -> set:

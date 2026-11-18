@@ -235,7 +235,8 @@ def _stage_rows(ships):
                        _stage_value(getattr(sub, "_condition", None))]
                       for sub in subs.iter_subsystems(s)]
         queue = None if repair is None else [
-            _queued_label(name, q) for q in repair.__dict__.get("_queue", ())]
+            # Through the descriptor: the row owns `_queue` (Stage 7b).
+            _queued_label(name, q) for q in getattr(repair, "_queue", ())]
         rows.append(["stage", name,
                      field(power, "_main_battery_power"),
                      field(power, "_backup_battery_power"),

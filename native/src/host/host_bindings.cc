@@ -4590,7 +4590,7 @@ private:
 // compute:
 //   [x] owned/native field, point and watcher pushes (OwnedScalar,
 //       NativeField, the owned aggregates' set_at, OwnedPoseMap, the
-//       torpedo fields -- TorpedoField and the owned _OwnedTorp ones --,
+//       torpedo fields -- the owned _OwnedTorp ones --,
 //       the watcher pushes push_watch_value, push_cond_watch(_value),
 //       push_shield_watch(_values), push_power_watch and the watcher row
 //       values, obj_id_findable, bump_part_gen, and the articulation
@@ -4598,14 +4598,14 @@ private:
 //       push_art_leaf, push_art_detached): made off the main thread they
 //       are queued for the drain ("Deferred frees and off-main pushes");
 //   [x] the module-level pushes (push_mount_order, push_arriving,
-//       push_set_members, push_set_frame, push_property, push_ids,
+//       push_set_members, push_set_frame, push_property,
 //       push_field, reclassify, push_posed_parts, push_pulse_params,
 //       resolve_part_slots, push_globals, push_ammo_launch,
 //       _push_ammo_row, push_slot0_launch, _push_slot0_row,
 //       push_torpedo_field, torpedo_row_add, torpedo_row_drop): each is
 //       @_main_or_queue, so an off-main call writes nothing there and the
-//       drain re-runs it (or its replay: push_ids and push_torpedo_field
-//       re-read their value, the torpedo table's add / drop mark it
+//       drain re-runs it (or its replay: push_torpedo_field re-reads
+//       its value, the torpedo table's add / drop mark it
 //       dirty for a rebuild), reading the state it writes at the drain
 //       (Stage 3e spec §2.6; before 3e they wrote on the calling thread);
 //   [x] a queued push that meets a stale handle at the drain is logged
@@ -7642,10 +7642,26 @@ bool row_radius_dict(PyObject* d, double& out) {
     return true;
 }
 
-// The last type read_radius decided (per version tag): whether it reads
-// `_radius` / `_scale` with ObjectClass's own descriptors, with a plain
-// instance dict, under object's __getattribute__ (class-layout facts, never
-// a check of a Python override of GetRadius: the Appc contract).
+// THE type half of the row read, shared by read_radius' memo and prox_near's
+// TypeMemo (Stage 7b Task 4, the Task 3 review's L1; our design): `t`
+// (version tag `tag`) has a plain instance dict, object's __getattribute__,
+// and `_radius` / `_scale` resolving to the descriptors THIS host captured,
+// which row_fields found to be the OwnedScalar row_radius_dict replicates.
+// One captured pair decides both "the type is fast" and "the row is read",
+// so a class attribute replaced between the two hosts' first uses can never
+// pair one host's verdict with the other's descriptors. Class-layout facts,
+// never a check of a Python override of GetRadius (the Appc contract).
+// plain_dict's first use builds a probe class, which can run arbitrary
+// code: the caller holds what it reads across it.
+bool type_reads_row_radius(PyTypeObject* t, unsigned int tag) {
+    auto& h = host();
+    return h.row_fields && tag != 0 && typefacts::plain_dict(t) &&
+           _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
+           _PyType_Lookup(t, h.s_radius) == h.radius_field &&
+           _PyType_Lookup(t, h.s_scale) == h.scale_field;
+}
+
+// The last type read_radius decided (per version tag): type_reads_row_radius.
 struct RadiusMemo {
     PyTypeObject* type = nullptr;
     unsigned int tag = 0;
@@ -7666,16 +7682,12 @@ bool row_radius(PyObject* o, double& out) {
     const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
     RadiusMemo& m = g_radius_memo;
     if (t != m.type || tag != m.tag) {
-        auto& h = host();
         // plain_dict's first use builds a probe class, which can run
         // arbitrary code: hold `o` across it.
         Py_INCREF(o);
         bool fast;
         try {
-            fast = tag != 0 && typefacts::plain_dict(t) &&
-                   _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
-                   _PyType_Lookup(t, h.s_radius) == h.radius_field &&
-                   _PyType_Lookup(t, h.s_scale) == h.scale_field;
+            fast = type_reads_row_radius(t, tag);
         } catch (...) {
             Py_DECREF(o);
             throw;
@@ -10703,10 +10715,8 @@ struct Host {
     PyObject *s_objs, *s_is_set, *s_physics, *s_dup_of, *s_packed, *s_packed_pos,
         *s_unstored_pos;
     PyObject *s_size, *s_participates, *s_unstored_reaches, *s_iteration;
-    PyObject *s_radius, *s_scale, *s_getattribute;
-    PyObject* radius_field;  // ObjectClass.__dict__["_radius"] (held)
-    PyObject* scale_field;   // ObjectClass.__dict__["_scale"] (held)
-    PyObject* object_getattribute;  // object.__dict__["__getattribute__"]
+    // The radius type check is avoid's (avoid::type_reads_row_radius): ONE
+    // captured descriptor pair for both hosts (Stage 7b Task 4).
     PyObject* planet;        // engine.appc.planet
 };
 
@@ -10724,29 +10734,6 @@ Host& host() {
         p->s_participates = avoid::intern("_radius_participates");
         p->s_unstored_reaches = avoid::intern("_unstored_reaches");
         p->s_iteration = avoid::intern("_ProximityIteration");
-        p->s_radius = avoid::intern("_radius");
-        p->s_scale = avoid::intern("_scale");
-        p->s_getattribute = avoid::intern("__getattribute__");
-        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
-        if (p->object_getattribute == nullptr)
-            throw std::logic_error("prox_near: object has no __getattribute__");
-        Py_INCREF(p->object_getattribute);
-        PyObject* objects = PyImport_ImportModule("engine.appc.objects");
-        if (objects == nullptr) throw py::error_already_set();
-        PyObject* oc = PyObject_GetAttrString(objects, "ObjectClass");
-        Py_DECREF(objects);
-        if (oc == nullptr) throw py::error_already_set();
-        PyObject* od = reinterpret_cast<PyTypeObject*>(oc)->tp_dict;
-        p->radius_field = PyDict_GetItemWithError(od, p->s_radius);
-        p->scale_field = p->radius_field ? PyDict_GetItemWithError(od, p->s_scale) : nullptr;
-        if (p->radius_field == nullptr || p->scale_field == nullptr) {
-            Py_DECREF(oc);
-            if (PyErr_Occurred()) throw py::error_already_set();
-            throw std::logic_error("prox_near: ObjectClass has no _radius / _scale field");
-        }
-        Py_INCREF(p->radius_field);
-        Py_INCREF(p->scale_field);
-        Py_DECREF(oc);
         p->planet = PyImport_ImportModule("engine.appc.planet");
         if (p->planet == nullptr) throw py::error_already_set();
         // Fetched now, as before it moved to app_rows.h.
@@ -10803,7 +10790,9 @@ bool truth_at(const py::object& list, Py_ssize_t i) {
 // re-decided when the type's version tag moves (any attribute of it or of a
 // base set or deleted). `fast`: its `__dict__` is the instance slot
 // (typefacts::plain_dict), `__getattribute__` is object's, and `_radius` /
-// `_scale` resolve to ObjectClass's own fields. Then `obj._radius` is the
+// `_scale` resolve to the descriptors avoid's host captured from
+// ObjectClass, which it found to be the OwnedScalar (the ONE check,
+// avoid::type_reads_row_radius, Stage 7b Task 4). Then `obj._radius` is the
 // Object row's value (avoid::row_radius_dict: the OwnedScalar's read, in C),
 // and anything that read leaves to the descriptor goes to the generic read.
 // Class-layout facts (our design), never a check of a Python override of
@@ -10821,13 +10810,15 @@ struct TypeMemo {
 std::uint64_t g_memo_fast_hits = 0;
 
 void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
-    auto& h = host();
+    // The verdict first: it can throw (avoid's Host first-use init, the
+    // typefacts probe class), and a throw must leave the memo naming the
+    // type it last DECIDED, never this type with the previous verdict
+    // (Stage 7b Task 4 review N2; RadiusMemo's order). The memo is per
+    // call and a throw ends the call, so this is order only today.
+    const bool fast = avoid::type_reads_row_radius(t, tag);
     m.type = t;
     m.tag = tag;
-    m.fast = tag != 0 && typefacts::plain_dict(t) &&
-             _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
-             _PyType_Lookup(t, h.s_radius) == h.radius_field &&
-             _PyType_Lookup(t, h.s_scale) == h.scale_field;
+    m.fast = fast;
 }
 
 // ObjectClass.GetRadius's body read from the Object row (or a row-less
@@ -11055,6 +11046,32 @@ PyMethodDef radius_row_reads_def = {
     "_test_radius_row_reads() -> int: TEST ONLY. How many radius reads "
     "prox_near and the avoidance scan answered in C from the Object row "
     "(or a row-less object's dict) (Stage 7b Task 3)."};
+
+// _test_read_radius(o) -> float | None: TEST ONLY. avoid::read_radius(o),
+// the avoidance scan's radius read (its RadiusMemo and the row read
+// included): the double it produced, or None where it left the read to
+// Python (Stage 7b Task 4, the Task 3 review's L3).
+PyObject* test_read_radius_fn(PyObject*, PyObject* o) {
+    try {
+        double v;
+        if (!avoid::read_radius(o, v)) {
+            if (PyErr_Occurred()) return nullptr;
+            Py_RETURN_NONE;
+        }
+        return PyFloat_FromDouble(v);
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_SystemError, e.what());
+        return nullptr;
+    }
+}
+
+PyMethodDef test_read_radius_def = {
+    "_test_read_radius", &test_read_radius_fn, METH_O,
+    "_test_read_radius(o) -> float | None: TEST ONLY. The avoidance scan's "
+    "radius read of `o` (avoid::read_radius), or None when it reads none."};
 
 }  // namespace proxnear
 }  // namespace
@@ -21669,6 +21686,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object("_test_radius_row_reads",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::radius_row_reads_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object("_test_read_radius",
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &proxnear::test_read_radius_def, nullptr, m.attr("__name__").ptr())));
     m.add_object("point_copy",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &g_point_copy_def, nullptr,
@@ -22716,17 +22736,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // OwnedNotifiedSet; native App layer Stage 3a). Tuples, so an
         // in-place write on the result raises. A stale handle raises
         // ValueError; an index past the list raises IndexError.
-        m.def("combat_get_floats",
-              [fld](std::int64_t h, int f) {
-                  const std::vector<double> v =
-                      cb::mirror().get_floats(h, fld(f));
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::float_(v[i]);
-                  return t;
-              },
-              py::arg("handle"), py::arg("field"),
-              "A FloatList field as a tuple of floats.");
+        // combat_get_floats, combat_get_ids, combat_ids_contains,
+        // combat_get_vec, combat_get_spheres: raw C-API functions (Stage 7b
+        // Task 6b: the pybind11 dispatch was most of an aggregate read's
+        // cost), defined beside the C read in owned_descr.cc.
+        for (PyMethodDef* def = dauntless::host::owned_descr::read_binding_defs();
+             def->ml_name != nullptr; ++def)
+            m.add_object(def->ml_name,
+                         py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                             def, nullptr, m.attr("__name__").ptr())));
         m.def("combat_push_float_at",
               [fld](std::int64_t h, int f, std::int64_t i, double v) {
                   if (i < 0) throw std::out_of_range("negative index");
@@ -22737,56 +22755,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("value"),
               "Set ONE element of a FloatList field; IndexError past the "
               "end.");
-        m.def("combat_get_ids",
-              [fld](std::int64_t h, int f) {
-                  const std::vector<std::int64_t> v =
-                      cb::mirror().get_ids(h, fld(f));
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::int_(v[i]);
-                  return t;
-              },
-              py::arg("handle"), py::arg("field"),
-              "An id-list field as a tuple of ints.");
-        // Stage 7b Task 1 (spec 2026-11-18 §4): the reads the new owned
-        // kinds need. A stale handle raises ValueError, as every read.
-        m.def("combat_ids_contains",
-              [fld](std::int64_t h, int f, std::int64_t id) {
-                  const std::vector<std::int64_t> v =
-                      cb::mirror().get_ids(h, fld(f));
-                  return std::find(v.begin(), v.end(), id) != v.end();
-              },
-              py::arg("handle"), py::arg("field"), py::arg("id"),
-              "Is `id` in an id-list field (OwnedIds.contains: no tuple or "
-              "frozenset is built)?");
-        m.def("combat_get_vec",
-              [fld](std::int64_t h, int f) -> py::object {
-                  const std::vector<double> v = cb::mirror().get_fv(h, fld(f));
-                  if (v.empty()) return py::none();
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::float_(v[i]);
-                  return std::move(t);
-              },
-              py::arg("handle"), py::arg("field"),
-              "A Vec3 / Vec4 field (OwnedVecTuple, OwnedHullBox) as a tuple "
-              "of floats, or None when the row holds it unset.");
-        m.def("combat_get_spheres",
-              [](std::int64_t h) {
-                  const cb::ObjectRow* r = cb::mirror().object(h);
-                  if (r == nullptr)
-                      throw std::invalid_argument(
-                          "combat mirror: stale or non-Object handle");
-                  py::tuple t(r->spheres.size());
-                  for (size_t i = 0; i < r->spheres.size(); ++i) {
-                      const cb::Sphere& sp = r->spheres[i];
-                      t[i] = py::make_tuple(sp.x, sp.y, sp.z, sp.r);
-                  }
-                  return t;
-              },
-              py::arg("handle"),
-              "An Object row's spheres (OwnedSpheres) as a tuple of "
-              "(x, y, z, r) float tuples.");
         m.def("combat_set_id_lists",
               [fld](std::int64_t h, int f,
                     const std::vector<std::vector<std::int64_t>>& v) {
@@ -23398,6 +23366,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       auto v = cb::mirror().torpedoes().get_v(h, tfld(f));
                       if (!v) return py::none();
                       return py::make_tuple((*v)[0], (*v)[1], (*v)[2]);
+                  });
+            // A ref field (`_target_ship`, owned since Stage 7b Task 5;
+            // `_source_ship`, `_containing_set`): its handle re-checked as
+            // combat_torp_dump's (a since-freed referent row reads -2),
+            // -1 for None. ValueError: a stale torpedo handle or a field
+            // that is no ref (`_mount_key` is read by combat_torp_get_mount).
+            m.def("combat_torp_get_ref",
+                  [tfld](std::int64_t h, int f) {
+                      const cb::TorpField tf = tfld(f);
+                      if (tf == cb::TorpField::_mount_key)
+                          throw std::invalid_argument(
+                              "torpedo table: not a ref field (field "
+                              "_mount_key)");
+                      auto& mi = cb::mirror();
+                      return mi.torpedo_ref(mi.torpedoes().checked(h), tf);
                   });
             // A reshape of `_active`: the table becomes exactly `handles`
             // in that order, every kept row with its data; rows not named

@@ -85,11 +85,13 @@ ALLOWED = {
         1, _KEY + " (kScalar: ObjectClass's `_radius`, owned since 7b Task "
            "3; the subsystem's is another descriptor)"),
     ("host_bindings.cc", "_radius"): (
-        2, "ObjectClass's `_radius` (owned since 7b Task 3): the two "
-           "interned names avoid::row_radius_dict / fast_radius check the "
-           "type resolves to ObjectClass's own OwnedScalar, then read the "
-           "Object row through `_nslot` (a row-less dict's floats); "
-           "read_radius's fallback float_attr is PyObject_GetAttr"),
+        1, "ObjectClass's `_radius` (owned since 7b Task 3): avoid's one "
+           "interned name; avoid::type_reads_row_radius (shared by "
+           "read_radius and prox_near's fast_radius since Task 4) checks "
+           "the type resolves to ObjectClass's own OwnedScalar, then "
+           "row_radius_dict reads the Object row through `_nslot` (a "
+           "row-less dict's floats); read_radius's fallback float_attr is "
+           "PyObject_GetAttr"),
     ("host_bindings.cc", "_position"): (
         1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
            "OwnedPoint's C get runs"),
@@ -108,7 +110,7 @@ ALLOWED = {
         1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
     ("getters_rows.cc", "_scale"): (1, _KEY + " (kScalar)"),
     ("host_bindings.cc", "_scale"): (
-        2, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
+        1, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
     **{("host_bindings.cc", slot): (
         1, "startfire's GetSubsystems slots: attr() (PyObject_GetAttr), "
            "the OwnedMountRef's C get runs")
@@ -118,6 +120,18 @@ ALLOWED = {
                     "_repair_subsystem", "_sensor_subsystem",
                     "_shield_subsystem", "_torpedo_system",
                     "_tractor_beam_system", "_warp_engine_subsystem")},
+    # Stage 7b Task 4 (B5 + B6).
+    ("host_bindings.cc", "_is_on"): (
+        1, "startfire's attr(sys, s_is_on): a type's own attribute WITH a "
+           "__get__ takes the generic read (PyObject_GetAttr), the "
+           "OwnedScalar's C get runs"),
+    ("host_bindings.cc", "_unlimited"): (
+        1, "startfire's lookup_attr(ammo, s_unlimited): "
+           "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
+    # Stage 7b Task 5 review M1.
+    ("getters_rows.cc", "_target_ship"): (
+        1, "Torpedo.GetTargetID's PyObject_GetAttr(self, s_target): the "
+           "OwnedTorpRef's C get (owned_descr.cc's torpedo kinds) runs"),
     # Stage 7c Task 2 (the control inputs).
     ("getters_rows.cc", "_insystem_warp_transit"): (
         1, _KEY + " (kPresence: the row's presence beside the keep)"),

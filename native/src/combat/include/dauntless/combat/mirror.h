@@ -282,7 +282,7 @@ enum class Field : int32_t {
     // snapshot (_backup_reserve), and the class values its draw reads
     // (POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
     // CLOAK_RESERVE_DRAIN_PER_SECOND; an instance write pushes, an absent
-    // one reads the class's: native_combat.NativeClassDefault). power_kind
+    // one reads the class's: native_combat.OwnedClassDefault). power_kind
     // is a class flag: which power rules the native pump applies to the class
     // (native_combat._power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
     // _wants_power, 2 CloakingSubsystem's, 3 a plant, -1 none of these).
@@ -389,7 +389,7 @@ enum class Field : int32_t {
     // Stage 4d Task 1 (spec 2026-11-16-native-app-stage4d-main §2.1; the
     // native nebula tracker, nebula_track.h). Object: a MetaNebula's
     // `_damage` (hull, shields), as two doubles (native_combat.
-    // NebulaDamageField; [] until written); nebula_stock, a class flag: 1 for
+    // OwnedOptTuple; [] until written); nebula_stock, a class flag: 1 for
     // a MetaNebula whose class keeps the stock IsObjectInNebula and GetDamage
     // (R5, decided per type at registration), else 0; and a ship's sensor
     // range a nebula scaled, OWNED by the row (nebula_runtime, ShipClass.

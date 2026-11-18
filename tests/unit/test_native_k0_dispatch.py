@@ -663,7 +663,7 @@ def test_counts_keys_and_reset(monkeypatch):
     assert not any(c["k0_entries"].values())
 
 
-# ── Mirror: an INDEX push the row cannot hold (Task 3 review, Minor 1) ──────
+# ── Mirror: a power level the row cannot hold (Task 3 review, Minor 1) ────
 
 def test_index_beyond_int64_raises_and_keeps_the_row():
     """Stage 3e: refused at the setter, nothing changed (before it the row

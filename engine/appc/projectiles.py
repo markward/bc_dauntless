@@ -20,6 +20,7 @@ tests/helpers/oracle_k3.py (native App layer Stage 3b).
 """
 import weakref
 
+from engine.appc import c_getters as _c_getters
 from engine.appc import proximity_cache
 from engine.appc import torpedo_scan as _torpedo_scan
 from engine.appc import native_combat as _nc
@@ -72,18 +73,16 @@ class Torpedo(ObjectClass):
 
     `__slots__` below is now advisory rather than load-bearing: no class in
     the ObjectClass chain declares slots, so every torpedo carries a __dict__
-    regardless. The fields the native K3 kernel reads (`_ttl`,
-    `_guidance_*`, `_max_angular_accel`, `_target_ship`, `_target_offset`,
-    `_damage`, `_damage_radius_factor`) are NOT slots:
-    they are `native_combat.TorpedoField` descriptors (a slot and a
-    descriptor cannot share a name), so their values live in the instance
-    __dict__ and every write reaches the torpedo's table row. The fields
-    the kernel WRITES (`_age`, `_velocity`, `_last_seen_target_pos`,
-    `_last_target_vel`, `_mount_key`) are owned by the row while the
-    torpedo has one (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint` /
-    `OwnedMountKey`, native App layer Stage 3c): a read is built from the
-    row, and only a row-less torpedo keeps them in its __dict__. The rest
-    keep
+    regardless. The fields the native K3 kernel reads or writes are NOT
+    slots (a slot and a descriptor cannot share a name): they are owned by
+    the torpedo's table row while it has one -- what it writes (`_age`,
+    `_velocity`, `_last_seen_target_pos`, `_last_target_vel`, `_mount_key`)
+    since native App layer Stage 3c, its config (`_ttl`, `_guidance_*`,
+    `_max_angular_accel`, `_target_ship`, `_target_offset`, `_damage`,
+    `_damage_radius_factor`) since Stage 7b Task 5
+    (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint` / `OwnedMountKey` /
+    `OwnedTorpRef` / `OwnedTorpOffset`): a read is built from the row, and
+    only a row-less torpedo keeps them in its __dict__. The rest keep
     their slots, which still bind to real descriptors and document the
     projectile's own state. If torpedo count ever becomes a memory problem,
     this is where it starts. `_position` is deliberately NOT in either list
@@ -100,26 +99,28 @@ class Torpedo(ObjectClass):
         "_bolt_length", "_bolt_width",
     )
 
-    # What the native K3 kernel reads (engine/appc/native_combat.py, the
-    # torpedo table): each write is pushed into the torpedo's table row while
-    # it has one. Not slots: a descriptor and a slot cannot share a name.
-    # `_source_ship` and `_containing_set` push from their properties below.
-    # Owned by the row (Stage 3c): `_age`, `_velocity`, the guide points and
-    # `_mount_key`.
+    # What the native K3 kernel reads and writes (engine/appc/
+    # native_combat.py, the torpedo table): OWNED by the torpedo's table
+    # row while it has one, a plain __dict__ attribute while it has none.
+    # Not slots: a descriptor and a slot cannot share a name. Owned since
+    # Stage 3c: `_age`, `_velocity`, the guide points and `_mount_key`;
+    # since Stage 7b Task 5 the config too (a value the row cannot hold is
+    # refused at the assignment, counted). `_source_ship` and
+    # `_containing_set` push from their properties below.
     _age = _nc.OwnedTorpFloat()
     _velocity = _TorpVelocity(optional=False)
-    _ttl = _nc.TorpedoField()
-    _guidance_lifetime = _nc.TorpedoField()
-    _guidance_initial = _nc.TorpedoField()
-    _max_angular_accel = _nc.TorpedoField()
-    _target_ship = _nc.TorpedoField()
-    _target_offset = _nc.TorpedoField()
+    _ttl = _nc.OwnedTorpFloat()
+    _guidance_lifetime = _nc.OwnedTorpFloat()
+    _guidance_initial = _nc.OwnedTorpFloat()
+    _max_angular_accel = _nc.OwnedTorpFloat()
+    _target_ship = _nc.OwnedTorpRef()
+    _target_offset = _nc.OwnedTorpOffset()
     _last_seen_target_pos = _nc.OwnedTorpPoint(optional=True)
     _last_target_vel = _nc.OwnedTorpPoint(optional=True)
     _mount_key = _nc.OwnedMountKey()
     # The hit K3 applies itself (native damage Task 4).
-    _damage = _nc.TorpedoField()
-    _damage_radius_factor = _nc.TorpedoField()
+    _damage = _nc.OwnedTorpFloat()
+    _damage_radius_factor = _nc.OwnedTorpFloat()
 
     def __init__(self):
         # Before super(): ObjectClass.__init__ assigns _containing_set, whose
@@ -223,34 +224,11 @@ class Torpedo(ObjectClass):
 
     def SetDamage(self, v) -> None:               self._damage = float(v)
 
-    def GetDamage(self) -> float:
-        """Payload damage. Read by `AI/Preprocessors.py:709` to total the
-        damage already inbound on a target before deciding to add to it.
-
-        Only reachable since torpedoes became set members (gaps #6/#7): that
-        loop starts from `GetClassObjectList(App.CT_TORPEDO)`, which was
-        permanently empty. Without this accessor the SDK would read a truthy
-        `_Stub` and `fIncomingDamage + _Stub` would raise inside a preprocessor.
-        """
-        return self._damage
-
-    def GetTargetID(self) -> int:
-        """Object id of the ship this torpedo is homing on, or `NULL_ID`.
-
-        `AI/Preprocessors.py:707` compares this against its candidate target's
-        id to decide which in-flight torpedoes already threaten it. A
-        dumbfire torpedo has no target and answers NULL_ID (0), which matches
-        no real object — so it correctly contributes nothing to the estimate.
-
-        Without this, the comparison read a truthy `_Stub`, `_Stub == id` was
-        always False, and the estimate silently stayed 0.0 — the failure being
-        invisible rather than loud is exactly why it survived.
-        """
-        target = self._target_ship
-        if target is None:
-            import App
-            return App.NULL_ID
-        return target.GetObjID()
+    # GetDamage and GetTargetID are C method descriptors (native App layer
+    # Stage 7b Task 5 review M1; their docstrings are there):
+    # engine/appc/c_getters.py. The native weapon_too_dangerous loop
+    # (AI/Preprocessors.py:707) calls them once per torpedo in the target's
+    # set.
     def SetTargetOffset(self, v) -> None:
         """SWIG `Torpedo.SetTargetOffset` (App.py:5931); MissionLib.py:3245
         passes the aimed subsystem's local position."""
@@ -352,6 +330,9 @@ class Torpedo(ObjectClass):
         sound never keeps an expired torpedo alive."""
         from engine.appc.objects import _ObjectNodeRef
         return _ObjectNodeRef(self)
+
+
+_c_getters.install(Torpedo)
 
 
 # ── Registry ────────────────────────────────────────────────────────────────

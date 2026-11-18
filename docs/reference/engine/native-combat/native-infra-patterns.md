@@ -377,14 +377,13 @@ Added with `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` (§
 - Cost model (Debug): after `6cfde63c5` a K0 write costs ~0.21 µs, almost all CPython calls (pins/dict get and set, the `__dict__` getattr). Handle lookup reads an exact `WeakValueDictionary`'s `data` in C, falling back to `.get` for anything else. K1/K2 records still move a write vector per record (perf register SIG-169, SIG-170).
 
 **One-call scalar push** (`combat_push_scalar(h, fid, code, value)` in `host_bindings.cc`; `NativeField._push_scalar`):
-- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (VEC3, lists) keep `_push`, which also stays as the reference for repush.
+- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (OFFSET, lists) keep `_push`, which also stays as the reference for repush.
 - A raw `METH_FASTCALL` function registered with `m.add_object`, not an `m.def`: pybind11's argument dispatch was most of the cost (`m.def` 1,087 → 1,067 ns; raw 135 ns per push, unit microbench, Debug). The only raw CPython entry in `host_bindings.cc`; copy it only where a binding runs hundreds of times a tick.
 - Encodes with the C calls that are the Python builtins (`PyNumber_Float`, `PyNumber_Long`, `PyObject_IsTrue`, `is True`, None → −1) BEFORE the handle check, as `_push` does; `TypeError`/`ValueError`/`OverflowError` → `_drop(obj)`. An int beyond int64 drops the row (ruling W4). Caller bugs (argument count, unknown code, field id out of range) raise `SystemError`, never a silent drop.
 
-**`FieldType::FloatList` and the in-place push rule** (`mirror.h`, `NativeFloatList`):
+**`FieldType::FloatList`** (`mirror.h`; `OwnedFloatList`):
 - A whole list of doubles per row field, every bit kept (−0.0, NaN payloads); `Mirror::set_floats` / `get_floats`, `set_float_at` (one element in place, bounds-checked); binding `combat_set_floats`. First users: `TorpedoTube._reload_timers` and `_reload_advanced_at`.
-- `NativeFloatList` accepts a `list` of ints and floats only (anything else drops the row) and compares by `.hex()` in the audit.
-- A descriptor sees only rebinding. **Every in-place writer (`lst[i] = v`, `lst[:] = ...`) must push after mutating:** `push_field(obj, name)`, or a class helper such as `TorpedoTube._push_slots()`, placed before any event the write precedes in Python's order (e.g. before `_broadcast_reload()`). `audit_mirror` catches a missed push; `tests/unit/test_native_k0_mirror.py` pins every writer. `push_field` finds the descriptor by a linear scan (parked minor).
+- Since native App layer Stage 7b every such field is OWNED (`OwnedFloatList`: the row is the only copy, a read is a fresh tuple, an element write is `set_at`). The mirrored `NativeFloatList` and its in-place push rule are gone (7b Task 6). The rule survives only for the few fields still mirrored (the AI nodes' lists): an in-place writer calls `push_field(obj, name)` after mutating, and `audit_mirror` catches a missed push.
 
 ## Cross-cutting gotchas for the plan
 - The GIL is never released anywhere in transforms/torpedo bindings, so releasing it for the kernels would be a new pattern.

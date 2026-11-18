@@ -299,7 +299,7 @@ def test_quick_repair_action_repairs_the_current_player(panel, monkeypatch):
     assert p.dispatch_event("action:quick_repair") is True
 
     assert sensors.GetCondition() == sensors.GetMaxCondition()
-    assert ship.GetRepairSubsystem()._queue == []
+    assert ship.GetRepairSubsystem()._queue == ()     # owned: a tuple
 
 
 def test_quick_repair_action_without_a_player_is_a_noop(panel, monkeypatch):

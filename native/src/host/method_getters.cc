@@ -541,6 +541,8 @@ const Fixed kFixed[] = {
     {"DamageableObject.IsDead", &is_dead, METH_NOARGS},
     {"DamageableObject.IsDying", &is_dying, METH_NOARGS},
     {"DamageableObject.GetLifeTime", &get_life_time, METH_NOARGS},
+    // The torpedo getter (Stage 7b Task 5 review M1).
+    {"Torpedo.GetTargetID", &torpedo_get_target_id, METH_NOARGS},
     // The AI node getters (Stage 5a Task 2).
     {"ArtificialIntelligence.IsInterruptable", &ai_is_interruptable, METH_NOARGS},
     {"ArtificialIntelligence.HasFocus", &ai_has_focus, METH_NOARGS},

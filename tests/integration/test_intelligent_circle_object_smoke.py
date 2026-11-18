@@ -34,9 +34,10 @@ def _build_scene():
     # ICO reads pShip.GetShields() for shield-bias orientation.
     ours._shield_subsystem = ShieldSubsystem("Shield")
     # Initialize shield levels so the bias logic has data.
-    for face in range(ShieldSubsystem.NUM_SHIELDS):
-        ours._shield_subsystem._max_shields[face] = 100.0
-    # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
+    # Whole writes: the row owns the limits (Stage 7b) and the faces (Stage
+    # 3a); a read is a tuple.
+    ours._shield_subsystem._max_shields = (
+        [100.0] * ShieldSubsystem.NUM_SHIELDS)
     ours._shield_subsystem._current_shields = (
         [80.0] * ShieldSubsystem.NUM_SHIELDS)
     pSet.AddObjectToSet(ours, "Ours")

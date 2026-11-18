@@ -75,9 +75,9 @@ def _expected(value):
         return value.hex()
     if isinstance(value, int):
         return value
-    if isinstance(value, set):
+    if isinstance(value, (set, frozenset)):     # an owned set: frozenset
         return sorted(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):        # an owned list: tuple
         return list(value)
     # A referenced object: its handle, or -2 when the mirror cannot name it.
     return getattr(value, "__dict__", {}).get("_nslot", -2)
@@ -232,7 +232,7 @@ def test_known_objects_clear_when_player_leaves_set(monkeypatch):
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
     monkeypatch.setattr(sensor_contacts, "current_player", lambda: ship)
     sensor_contacts.on_exited_set(None, ship)
-    assert sensors._known_objects == set()
+    assert sensors._known_objects == frozenset()     # owned: a frozenset
     assert _dump(sensors)["_known_objects"] == []
 
 
@@ -365,31 +365,36 @@ def test_failed_self_check_leaves_the_audit_off(monkeypatch):
 
 
 def test_audit_mirror_flags_a_bypassed_write():
+    """A MIRRORED field (Python's dict copy pushed to the row) written
+    behind its descriptor. Since Stage 7b Task 4 a sensor's range is owned
+    (no dict copy to bypass) and since 7c Task 2 a ship's `_stationary`,
+    so an object's `_containing_set` (still mirrored: the ledger) stands
+    in."""
     nc.configure({})
-    from engine.appc.subsystems import SensorSubsystem
-    sub = SensorSubsystem("Bypassed")
+    ship = App.ShipClass_Create()
+    pset = App.SetClass_Create()
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    sub.__dict__["_base_sensor_range"] = 0.123
+    ship.__dict__["_containing_set"] = pset
     nc.audit_mirror()
-    assert ("SensorSubsystem", "_base_sensor_range") in nc.audit_failures()
+    assert ("ShipClass", "_containing_set") in nc.audit_failures()
 
 
 def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
     """Under DAUNTLESS_NATIVE_AUDIT=1 every GameLoop.tick ends with
     audit_mirror(); without the audit, it does not."""
-    from engine.appc.subsystems import SensorSubsystem
     from engine.core.loop import GameLoop
-    sub = SensorSubsystem("Bypassed")
+    ship = App.ShipClass_Create()      # a mirrored field: as the test above
+    pset = App.SetClass_Create()
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     loop = GameLoop()
-    sub.__dict__["_base_sensor_range"] = 0.123
+    ship.__dict__["_containing_set"] = pset
     loop.tick()
     assert nc.audit_failures() == []
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     loop = GameLoop()
     loop.tick()
-    assert ("SensorSubsystem", "_base_sensor_range") in nc.audit_failures()
+    assert ("ShipClass", "_containing_set") in nc.audit_failures()
 
 
 def test_unencodable_value_raises_and_keeps_the_row():

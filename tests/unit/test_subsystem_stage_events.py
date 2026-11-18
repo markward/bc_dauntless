@@ -580,8 +580,7 @@ def test_unfinishable_repair_item_is_skipped():
         nc._h.combat_set_ref(b.__dict__["_nslot"], nc._fid("_property"),
                              nc.REF_UNREPRESENTABLE)
         effect_queue.boundary()
-        bay._queue.clear()
-        bay._queue.extend([a, b, c])
+        bay._queue = (a, b, c)          # owned (Stage 7b): a whole write
         bay.GetProperty().SetNumRepairTeams(3)
         before = [s._condition for s in (a, b, c)]
         native_subsystems.reset()

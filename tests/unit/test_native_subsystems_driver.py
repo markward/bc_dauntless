@@ -100,7 +100,7 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
         bay = victim.GetRepairSubsystem()
         sub = victim.GetSensorSubsystem()
         sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        bay._queue.append(sub)
+        bay._queue = tuple(bay._queue) + (sub,)  # owned: a whole write
         cloak.StartCloaking()
         game_loop._update_ship_subsystems()
         before = (cloak._transition_elapsed, sub._condition)

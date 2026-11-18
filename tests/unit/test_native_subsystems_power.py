@@ -200,7 +200,7 @@ def test_a_breach_runs_trigger_breach_once():
 
 def test_an_instance_power_mode_reaches_the_native_step():
     """POWER_MODE (and the other class constants the pump reads) may be
-    overridden per instance: the write pushes (NativeClassDefault), so the
+    overridden per instance: the write pushes (OwnedClassDefault), so the
     native draw takes the instance's mode -- a backup-only consumer never
     touches the main battery or its conduit. Alone on its ship (the other
     consumers off or free), its draw shows as the backup's whole movement

@@ -89,6 +89,28 @@ OWNED_NAMES = frozenset({
     "_shield_subsystem", "_shield_hull_box",
     "_scale", "_hidden", "_mass", "_static", "_splash_damage",
     "_splash_damage_radius",
+    # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
+    # config (B5; subsystems.py) and the weapon config (B6;
+    # weapon_subsystems.py). `_queue`, `_mode` and `_max_angular_accel`
+    # collide (crew speech, cameras, the Torpedo's own): those lines carry
+    # escapes.
+    "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
+    "_is_on", "_normal_power", "_power_percentage_wanted",
+    "_base_sensor_range", "_probe_ids", "_known_objects", "_max_speed",
+    "_max_accel", "_max_angular_velocity", "_max_angular_accel",
+    "_max_shields", "_charge_per_second", "_queue", "_transition_duration",
+    "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
+    "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",
+    "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",
+    "_power_level", "_mode", "_cooldown_time", "_watch_checks", "_max_ready",
+    "_immediate_delay", "_skew_fire", "_reload_delay",
+    # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
+    # projectiles.py; `_max_angular_accel`, `_target_offset` and
+    # `_damage_radius_factor` are listed above), and MetaNebula's (B8;
+    # nebula.py). `_damage` is both a torpedo's and a nebula's; `_seed`
+    # collides with particle and thunder seeds (attribute reads only).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
+    "_damage", "_spheres", "_fbm", "_seed",
     # Stage 7c Task 2: a ship's control inputs (ships.py ShipClass).
     # `_target` is listed above (the weapons').
     "_alert_level", "_insystem_warp_transit", "_manual_target_offset",
@@ -111,6 +133,9 @@ OWNED_NAMES = frozenset({
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
     "_mount_key",
+    # Stage 7b Task 5: the config (B7).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_max_angular_accel",
+    "_target_ship", "_target_offset", "_damage", "_damage_radius_factor",
 })
 
 
@@ -148,12 +173,14 @@ def violations(source: str):
 
 def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
-    the subsystems (3a), the weapons (3b), the ships and objects (3c) and
-    the torpedoes' row-owned descriptors (3c)."""
-    from engine.appc import (ai, native_combat, objects, projectiles, ships,
-                             subsystems, weapon_subsystems)
+    the subsystems (3a), the weapons (3b), the ships and objects (3c), the
+    nebulae (7b), the AI tree (7c) and the torpedoes' row-owned descriptors
+    (3c, 7b)."""
+    from engine.appc import (ai, native_combat, nebula, objects, projectiles,
+                             ships, subsystems, weapon_subsystems)
     derived = set()
-    for module in (subsystems, weapon_subsystems, ships, objects, ai):
+    for module in (subsystems, weapon_subsystems, ships, objects, nebula,
+                   ai):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")

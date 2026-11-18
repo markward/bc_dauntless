@@ -137,8 +137,7 @@ def _normalise(calls):
                     norm[1] == "ain_pre_method_id" and args[2] >= 0:
                 # An index into the process-wide, append-only method-name
                 # table: which id a name gets depends on what interned
-                # names earlier in the process, so the pin names it (as
-                # 7b's ab9ea724f).
+                # names earlier in the process, so the pin names it.
                 norm[2] = "method:" + nc._method_names[args[2]]
             elif name == "combat_set_ids" and \
                     not norm[1].endswith("_priority"):
@@ -412,6 +411,12 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 # combat_set_i are gone), the flags are OwnedScalar(bool) pushes, and an
 # owned list's Python read resolves its members (combat_get_ids,
 # combat_row_object: reads, dropped by _read_free).
+# The merge of the 7b final tip (Tasks 4-6b): 7b Task 6b made the owned
+# container reads C (owned_descr.cc aggregate_read), so a ConditionalAI's
+# `_conditions` (an OwnedRefList) is read without the recorder seeing it:
+# combat_get_ids 147 -> 81 (only ain_ais / ain_ais_priority, the
+# OwnedChildList's Python read, are left) and combat_row_object 106 -> 57.
+# Reads only: every other count, and the read-free sequence, unchanged.
 EXPECTED_COUNTS = {
     'combat_register': 169,
     'set_index_set_handle': 169,
@@ -422,8 +427,8 @@ EXPECTED_COUNTS = {
     'combat_set_f': 12,
     'combat_get_scalar': 4,
     'combat_set_ids': 103,
-    'combat_get_ids': 147,
-    'combat_row_object': 106,
+    'combat_get_ids': 81,
+    'combat_row_object': 57,
     'aitree_set_children': 71,
     'combat_get_floats': 72,
     'combat_set_floats': 18,
@@ -469,10 +474,10 @@ EXPECTED_CONDITION_CALLS = [
     # Stage 7c Task 3: OwnedScalar(int) pushes (P14's exact flag gone).
     ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
     ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
-    # ... and the owned `_conditions` reads naming it (AddCondition's whole
-    # write reads the tuple first).
-    ('combat_row_object', 'h3', 'ConditionScript'),
-    ('combat_row_object', 'h3', 'ConditionScript'),
+    # 7c Task 3 also pinned the owned `_conditions` reads naming it here
+    # (AddCondition's whole write reads the tuple first: two
+    # combat_row_object calls); since the merge of the 7b final tip that
+    # read is OwnedRefList's C read (Task 6b), which the recorder never sees.
 ]
 
 # The whole normalised sequence, in call order (2584 calls), without the
@@ -490,21 +495,34 @@ EXPECTED_CONDITION_CALLS = [
 # (ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32):
 # no write, registration or push moved.
 #
-# Stage 7c Task 3 re-pinned it (2515 calls; before, cd56b3...dd7b): the AI
-# node fields became owned (the counts above say how the calls changed).
-# The root BuilderAI's and the first condition's own calls are pinned in
-# full above. Task 3 review I1: `ain_pre_method_id` indexes native_combat's
-# process-wide, append-only method-name table, so the pin names it
-# ("method:<name>", as 7b's ab9ea724f): the lone run and the run after
+# Stage 7b Task 5 (Task 4 review L1): `ain_pre_method_id` is an index into
+# native_combat's process-wide, append-only method-name table, so its value
+# depended on what interned names earlier in the process (after
+# tests/integration/test_ai_driver_preprocess_arg.py, "Update" was 2, not
+# 1). The pin now names it ("method:<name>"). Proved before the re-pin: the
+# 13 named writes mapped back to the ids of a lone run ("" -> 0,
+# "Update" -> 1) reproduce cd56b3...ddd7b and ca9796...6b32 exactly, and
+# the lone run and the run after test_ai_driver_preprocess_arg give the
+# same digests.
+#
+# Stage 7c Task 3 re-pinned it (before, cd56b3...dd7b): the AI node fields
+# became owned (the counts above say how the calls changed). The root
+# BuilderAI's and the first condition's own calls are pinned in full above.
+#
+# Re-pinned again by the merge of the 7b final tip (Tasks 4-6b) into 7c
+# (2400 calls; 7c alone 639070...65ae, 7b alone 224ff0...66f7): only the
+# reads 7b Task 6b moved into C left it (the counts above); the read-free
+# sequence below is 7c's, call for call. The lone run and the run after
 # tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
 EXPECTED_SEQUENCE_SHA256 = (
-    "63907098eec7b26a9b58c55b9d9dd39a2948a2e5a62956ad01e3b259395865ae")
+    "39a381e3d2ef7cff1201008684b5fbd5dd78e162abb0c43f42d6553a6e3b4e15")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
 # identical before and after Stage 7b moved the reads into C.
 # Re-pinned by Stage 7c Task 3 (2186 calls; before, 2438, ca9796...6b32):
-# combat_row_object is a read too since then.
+# combat_row_object is a read too since then. Unchanged by the merge of
+# the 7b final tip (7b alone, 777c9d...f19c).
 EXPECTED_READ_FREE_CALLS = 2186
 EXPECTED_READ_FREE_SHA256 = (
     "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")

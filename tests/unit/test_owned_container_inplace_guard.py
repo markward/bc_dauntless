@@ -35,8 +35,15 @@ _ESCAPE = "# owned-guard:"
 
 #: The owned container attributes (Tasks 2-5 add theirs).
 CONTAINER_NAMES: frozenset = frozenset({
+    "_ammo_by_slot",        # Task 4: TorpedoSystem (Add/RemoveAmmoType)
+    "_charge_per_second",   # Task 4: ShieldSubsystem (set_at)
     "_children",            # Task 2: ShipSubsystem (AddChildSubsystem)
+    "_known_objects",       # Task 4: SensorSubsystem, sensor_contacts
+    "_max_shields",         # Task 4: ShieldSubsystem (set_at)
     "_powered_consumers",   # Task 3: ShipClass (_attach_subsystem)
+    "_probe_ids",           # Task 4: SensorSubsystem (AddProbe, probes)
+    "_queue",               # Task 4: RepairSubsystem (_RepairQueueField)
+    "_spheres",             # Task 5: MetaNebula (AddNebulaSphere)
     # Stage 7c Task 3 (spec 2026-11-18-native-app-stage7c §8.4): a
     # container node's `_ais` (AddAI / RemoveAI: OwnedChildList.edit) and
     # a ConditionalAI's `_conditions` (AddCondition: a whole write).

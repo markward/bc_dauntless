@@ -153,7 +153,7 @@ def test_raise_that_stays_below_max_rejoins_queue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(4000.0)
     effect_queue.boundary()             # the tick boundary
-    ship.GetRepairSubsystem()._queue.clear()
+    ship.GetRepairSubsystem()._queue = ()   # owned: a whole write
     sensors.Repair(100.0)                             # increase only
     effect_queue.boundary()             # the tick boundary
     assert ship.GetRepairSubsystem().IsBeingRepaired(sensors) == 1
@@ -176,10 +176,10 @@ def test_raise_to_max_does_not_enqueue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(4000.0)
     effect_queue.boundary()             # the tick boundary
-    ship.GetRepairSubsystem()._queue.clear()
+    ship.GetRepairSubsystem()._queue = ()   # owned: a whole write
     sensors.SetCondition(sensors.GetMaxCondition())
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue == []
+    assert ship.GetRepairSubsystem()._queue == ()
 
 
 def test_destroying_hit_does_not_enqueue():
@@ -187,7 +187,7 @@ def test_destroying_hit_does_not_enqueue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(0.0)                         # straight to destroyed
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue == []
+    assert ship.GetRepairSubsystem()._queue == ()
 
 
 def test_bay_enqueues_itself_when_damaged():
@@ -385,7 +385,7 @@ def test_toggle_promotes_waiting_to_head():
 
 def test_toggle_unqueued_is_noop():
     bay, subs = _queued_bay()
-    before = list(bay._queue)
+    before = tuple(bay._queue)
     bay.HandleIncreasePriority(_sub(condition=1.0))
     assert bay._queue == before
 
@@ -413,5 +413,5 @@ def test_repair_ship_fully_restores_everything_and_clears_queue():
     assert bay._queue
     repair_ship_fully(ship)
     assert sensors.GetCondition() == sensors.GetMaxCondition()
-    assert bay._queue == []
+    assert bay._queue == ()
     repair_ship_fully(None)                  # must not raise

@@ -39,10 +39,49 @@
 //
 // Liveness: a ref's referent is resolved through THE ROW OBJECT TABLE
 // (combat_write_apply.h rowobj; Stage 7e), as combat_row_object does.
+//
+// THE TORPEDO TABLE (Stage 7b Task 5 review M1, the controller's ruling;
+// our design): the torpedo kinds (native_combat._OwnedTorp) take this base
+// too, armed for a torpedo-table read shape. Their row handle is `_k3_row`
+// (not `_nslot`) and their row the K3 torpedo table's: a float
+// (OwnedTorpFloat -> combat_torp_get_f), a point (OwnedTorpPoint /
+// OwnedTorpOffset -> combat_torp_get_v: 3 doubles, or for an unset row None
+// when the kind reads None, else the slow body: the offset's keep) or a ref
+// (OwnedTorpRef -> combat_torp_get_ref, re-checked: a handle's object or
+// None for a collected one, -1 None, -2 the slow body: the keep). The same
+// gates as above (armed, dict built and str-keyed, an exact int handle, not
+// off the main thread with a write queued); a stale handle is the slow
+// body's.
+//
+// THE AGGREGATES (Stage 7b Task 6b, the controller's ruling: their Python
+// read over a pybind11 binding cost ≈ 1.1-1.3 µs on Debug; our design): the
+// container kinds take this base too, armed for the row read their class
+// makes, and build the container here, in C, with no Python run:
+//   * kFloats: a FloatList as a tuple of floats (OwnedFloatList; sub 1: an
+//     empty list reads None, OwnedOptTuple);
+//   * kIds: an id list as a tuple of ints (sub 0: OwnedIds(list)) or a
+//     frozenset (sub 1: OwnedIds(set), OwnedNotifiedSet);
+//   * kVec: a Vec3 / Vec4 as a tuple of floats (OwnedVecTuple; an unset row
+//     reads None when sub is 1, else the slow body raises);
+//   * kRefList: an ordered ref list as a tuple of row objects, a collected
+//     one left out (OwnedRefList). A -2 member (the side list), a side list
+//     left beside the row, or an empty row with a keep left (the slow
+//     body's `_tidy` drops them) are the slow body's;
+//   * kSlotMap: TorpedoSystem._ammo_by_slot's [slot, ammo ref, ...] as a
+//     fresh {slot: ammo} dict (OwnedSlotMap). A -2 ammo is the slow body's;
+//   * kSpheres: an Object row's spheres as a tuple of (x, y, z, r) tuples;
+//   * kHullBox: None, or ((cx, cy, cz), (hx, hy, hz)) (OwnedHullBox: `fid`
+//     the centre, `fid2` the half extents, `fid3` hull_box_set);
+//   * kRamp: the shield ramp, a tuple of floats with None where `fid2`
+//     (`_ramp_set`) holds 0.0 (OwnedRampField).
+// An aim offset (OwnedOffset) is an optional kPoint. The read bindings the
+// slow bodies call (combat_get_floats / _ids / _vec / _spheres,
+// combat_ids_contains) are raw C-API functions here too, no pybind11.
 #include "owned_descr.h"
 
 #include <structmember.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -75,7 +114,27 @@ namespace cb = dauntless::combat;
 
 // The kinds a descriptor is armed for (`_c_kind`): 0 not yet asked; -1
 // never (every read is the slow body's); the rest replicated here.
-enum Kind : int { kUnarmed = 0, kNever = -1, kScalar = 1, kPoint = 2, kRef = 3 };
+enum Kind : int {
+    kUnarmed = 0,
+    kNever = -1,
+    kScalar = 1,
+    kPoint = 2,
+    kRef = 3,
+    // The torpedo table's (Stage 7b Task 5 review M1): `_k3_row`.
+    kTorpFloat = 4,
+    kTorpPoint = 5,  // sub 1: an unset row reads None; 0: the slow body
+    kTorpRef = 6,
+    // The aggregates (Stage 7b Task 6b).
+    kFloats = 7,    // sub 1: empty reads None
+    kIds = 8,       // sub 0 tuple, 1 frozenset
+    kVec = 9,       // sub 1: unset reads None; 0: the slow body
+    kRefList = 10,  // `side`, `keep`: the dict keys the slow body tidies
+    kSlotMap = 11,  // `side`: the unnamed ammo
+    kSpheres = 12,
+    kHullBox = 13,  // fid centre, fid2 half, fid3 hull_box_set
+    kRamp = 14,     // fid `_ramp_fraction`, fid2 `_ramp_set`
+    kLastKind = kRamp,
+};
 
 // A scalar's Python type (`_c_sub` for kScalar), combat_get_scalar's push
 // codes: PUSH_FLOAT -> float; PUSH_INT / PUSH_OPT_INT -> int; PUSH_BOOL /
@@ -88,15 +147,201 @@ struct OwnedDescrObject {
     int kind;
     int fid;
     int sub;
+    int fid2;
+    int fid3;
+    PyObject* side;  // kRefList / kSlotMap: `<name>_unnamed` (owned ref)
+    PyObject* keep;  // kRefList: `<name>_keep` (owned ref)
 };
 
 PyObject* g_get_slow = nullptr;  // "_get_slow", interned
 PyObject* g_arm = nullptr;       // "_arm", interned
+PyObject* g_k3_row = nullptr;    // "_k3_row", interned
 
 bool names_ready() {
     if (g_get_slow == nullptr) g_get_slow = PyUnicode_InternFromString("_get_slow");
     if (g_arm == nullptr) g_arm = PyUnicode_InternFromString("_arm");
-    return g_get_slow != nullptr && g_arm != nullptr;
+    if (g_k3_row == nullptr) g_k3_row = PyUnicode_InternFromString("_k3_row");
+    return g_get_slow != nullptr && g_arm != nullptr && g_k3_row != nullptr;
+}
+
+bool is_torp(int kind) { return kind >= kTorpFloat && kind <= kTorpRef; }
+
+// A tuple of floats, or nullptr with an error set.
+PyObject* floats_tuple(const double* v, size_t n) {
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(n));
+    if (t == nullptr) return nullptr;
+    for (size_t i = 0; i < n; ++i) {
+        PyObject* x = PyFloat_FromDouble(v[i]);
+        if (x == nullptr) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+    }
+    return t;
+}
+
+PyObject* floats_tuple(const std::vector<double>& v) {
+    return floats_tuple(v.data(), v.size());
+}
+
+// A tuple of ints, or nullptr with an error set.
+PyObject* ids_tuple(const std::vector<std::int64_t>& v) {
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(v.size()));
+    if (t == nullptr) return nullptr;
+    for (size_t i = 0; i < v.size(); ++i) {
+        PyObject* x = PyLong_FromLongLong(v[i]);
+        if (x == nullptr) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+    }
+    return t;
+}
+
+// A frozenset of ints, or nullptr with an error set.
+PyObject* ids_frozenset(const std::vector<std::int64_t>& v) {
+    PyObject* t = ids_tuple(v);
+    if (t == nullptr) return nullptr;
+    PyObject* f = PyFrozenSet_New(t);
+    Py_DECREF(t);
+    return f;
+}
+
+// Is `key` (an exact str) in `dict`? -1 with an error set.
+int has_key(PyObject* dict, PyObject* key) {
+    if (key == nullptr) return 0;
+    PyObject* v = PyDict_GetItemWithError(dict, key);  // borrowed
+    if (v != nullptr) return 1;
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+// The members of a ref list with no -2 entry: each handle's row object, a
+// collected one left out (OwnedRefList._members).
+PyObject* members_tuple(const std::vector<std::int64_t>& ids) {
+    PyObject* out = PyTuple_New(static_cast<Py_ssize_t>(ids.size()));
+    if (out == nullptr) return nullptr;
+    Py_ssize_t n = 0;
+    for (std::int64_t t : ids) {
+        PyObject* o = rowobj::get(t);  // new reference, or nullptr: gone
+        if (o != nullptr) PyTuple_SET_ITEM(out, n++, o);
+    }
+    if (n != static_cast<Py_ssize_t>(ids.size()) && _PyTuple_Resize(&out, n) < 0)
+        return nullptr;
+    return out;
+}
+
+// The aggregate kinds' row read (see the file comment): a NEW reference, or
+// nullptr with no error (the slow body's), or nullptr with an error set (an
+// allocation failed). `dict` is the object's instance dict (borrowed).
+PyObject* aggregate_read(OwnedDescrObject* d, PyObject* dict, long long h) {
+    auto& mi = cb::mirror();
+    const auto field = static_cast<cb::Field>(d->fid);
+    switch (d->kind) {
+        case kFloats: {
+            const std::vector<double> v = mi.get_floats(h, field);
+            if (v.empty() && d->sub != 0) return Py_NewRef(Py_None);
+            return floats_tuple(v);
+        }
+        case kIds: {
+            const std::vector<std::int64_t> v = mi.get_ids(h, field);
+            return d->sub != 0 ? ids_frozenset(v) : ids_tuple(v);
+        }
+        case kVec: {
+            const std::vector<double> v = mi.get_fv(h, field);
+            if (v.empty()) return d->sub != 0 ? Py_NewRef(Py_None) : nullptr;
+            return floats_tuple(v);
+        }
+        case kRefList: {
+            const std::vector<std::int64_t> ids = mi.get_ids(h, field);
+            for (std::int64_t t : ids)
+                if (t == cb::kRefUnrepresentable) return nullptr;
+            const int side = has_key(dict, d->side);
+            if (side != 0) return nullptr;  // the slow body tidies it
+            if (ids.empty()) {
+                const int keep = has_key(dict, d->keep);
+                if (keep != 0) return nullptr;
+            }
+            return members_tuple(ids);
+        }
+        case kSlotMap: {
+            const std::vector<std::int64_t> ids = mi.get_ids(h, field);
+            if (ids.size() % 2 != 0) return nullptr;
+            for (size_t i = 1; i < ids.size(); i += 2)
+                if (ids[i] == cb::kRefUnrepresentable) return nullptr;
+            PyObject* out = PyDict_New();
+            if (out == nullptr) return nullptr;
+            for (size_t i = 0; i < ids.size(); i += 2) {
+                PyObject* k = PyLong_FromLongLong(ids[i]);
+                PyObject* v = nullptr;
+                if (ids[i + 1] >= 0) v = rowobj::get(ids[i + 1]);
+                if (v == nullptr) v = Py_NewRef(Py_None);
+                const int rc = k == nullptr ? -1 : PyDict_SetItem(out, k, v);
+                Py_XDECREF(k);
+                Py_DECREF(v);
+                if (rc < 0) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+            }
+            return out;
+        }
+        case kSpheres: {
+            const cb::ObjectRow* r = mi.object(h);
+            if (r == nullptr) return nullptr;
+            PyObject* out = PyTuple_New(static_cast<Py_ssize_t>(r->spheres.size()));
+            if (out == nullptr) return nullptr;
+            for (size_t i = 0; i < r->spheres.size(); ++i) {
+                const cb::Sphere& sp = r->spheres[i];
+                const double v[4] = {sp.x, sp.y, sp.z, sp.r};
+                PyObject* x = floats_tuple(v, 4);
+                if (x == nullptr) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                PyTuple_SET_ITEM(out, static_cast<Py_ssize_t>(i), x);
+            }
+            return out;
+        }
+        case kHullBox: {
+            if (mi.get_i(h, static_cast<cb::Field>(d->fid3)) == 0) return Py_NewRef(Py_None);
+            const std::vector<double> c = mi.get_fv(h, field);
+            const std::vector<double> hh = mi.get_fv(h, static_cast<cb::Field>(d->fid2));
+            if (c.empty() || hh.empty()) return nullptr;  // the slow body's None
+            PyObject* a = floats_tuple(c);
+            if (a == nullptr) return nullptr;
+            PyObject* b = floats_tuple(hh);
+            if (b == nullptr) {
+                Py_DECREF(a);
+                return nullptr;
+            }
+            PyObject* out = PyTuple_Pack(2, a, b);
+            Py_DECREF(a);
+            Py_DECREF(b);
+            return out;
+        }
+        case kRamp: {
+            const std::vector<double> vals = mi.get_floats(h, field);
+            const std::vector<double> sets =
+                mi.get_floats(h, static_cast<cb::Field>(d->fid2));
+            const size_t n = std::min(vals.size(), sets.size());
+            PyObject* out = PyTuple_New(static_cast<Py_ssize_t>(n));
+            if (out == nullptr) return nullptr;
+            for (size_t i = 0; i < n; ++i) {
+                PyObject* x = sets[i] != 0.0 ? PyFloat_FromDouble(vals[i])
+                                             : Py_NewRef(Py_None);
+                if (x == nullptr) {
+                    Py_DECREF(out);
+                    return nullptr;
+                }
+                PyTuple_SET_ITEM(out, static_cast<Py_ssize_t>(i), x);
+            }
+            return out;
+        }
+        default:
+            return nullptr;
+    }
 }
 
 // The row path: a NEW reference to the value, or nullptr with NO error set
@@ -110,7 +355,8 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
 #else
     PyObject* dict = k1_built_dict(obj);
     if (dict == nullptr || !method_getters::detail::str_keys_only(dict)) return nullptr;
-    PyObject* hs = PyDict_GetItemWithError(dict, nslot_name());  // borrowed
+    PyObject* key = is_torp(d->kind) ? g_k3_row : nslot_name();
+    PyObject* hs = PyDict_GetItemWithError(dict, key);  // borrowed
     if (hs == nullptr) {
         PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
         return nullptr;
@@ -123,8 +369,26 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
         return nullptr;
     }
     const auto field = static_cast<cb::Field>(d->fid);
+    const auto tfield = static_cast<cb::TorpField>(d->fid);
     try {
         switch (d->kind) {
+            case kTorpFloat:
+                return PyFloat_FromDouble(cb::mirror().torpedoes().get_f(h, tfield));
+            case kTorpPoint: {
+                const auto v = cb::mirror().torpedoes().get_v(h, tfield);
+                if (!v) return d->sub != 0 ? Py_NewRef(Py_None) : nullptr;
+                return make_point_nothrow((*v)[0], (*v)[1], (*v)[2]);
+            }
+            case kTorpRef: {
+                auto& mi = cb::mirror();
+                const std::int64_t t = mi.torpedo_ref(mi.torpedoes().checked(h), tfield);
+                if (t >= 0) {
+                    PyObject* o = rowobj::get(t);
+                    return o != nullptr ? o : Py_NewRef(Py_None);
+                }
+                if (t == -1) return Py_NewRef(Py_None);
+                return nullptr;  // -2: the keep, the slow body's
+            }
             case kScalar: {
                 if (d->sub == kFloat) return PyFloat_FromDouble(cb::mirror().get_f(h, field));
                 const std::int64_t v = cb::mirror().get_i(h, field);
@@ -147,7 +411,7 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
                 return nullptr;  // -2: the keep, the slow body's
             }
             default:
-                return nullptr;
+                return aggregate_read(d, dict, h);
         }
     } catch (const std::exception&) {
         return nullptr;  // a stale handle or a mirror refusal: the slow body
@@ -181,8 +445,9 @@ PyObject* descr_get(PyObject* self, PyObject* obj, PyObject* type) {
 // kind this file does not replicate, or a field id out of range, is
 // ValueError (nothing changed).
 PyObject* c_arm(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 3) {
-        PyErr_Format(PyExc_TypeError, "_c_arm() takes 3 arguments (%zd given)", nargs);
+    if (nargs < 3 || nargs > 5) {
+        PyErr_Format(PyExc_TypeError, "_c_arm() takes 3 to 5 arguments (%zd given)",
+                     nargs);
         return nullptr;
     }
     const long kind = PyLong_AsLong(args[0]);
@@ -191,11 +456,14 @@ PyObject* c_arm(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
     if (fid == -1 && PyErr_Occurred()) return nullptr;
     const long sub = PyLong_AsLong(args[2]);
     if (sub == -1 && PyErr_Occurred()) return nullptr;
-    if (kind != kNever && kind != kScalar && kind != kPoint && kind != kRef) {
+    if (kind != kNever && (kind < kScalar || kind > kLastKind)) {
         PyErr_Format(PyExc_ValueError, "_c_arm: unknown kind %ld", kind);
         return nullptr;
     }
-    if (kind != kNever && (fid < 0 || fid >= static_cast<long>(cb::Field::kCount))) {
+    const long count = is_torp(static_cast<int>(kind))
+                           ? static_cast<long>(cb::TorpField::kCount)
+                           : static_cast<long>(cb::Field::kCount);
+    if (kind != kNever && (fid < 0 || fid >= count)) {
         PyErr_Format(PyExc_ValueError, "_c_arm: field id %ld out of range", fid);
         return nullptr;
     }
@@ -203,11 +471,53 @@ PyObject* c_arm(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_Format(PyExc_ValueError, "_c_arm: scalar type %ld", sub);
         return nullptr;
     }
+    // The extras: two dict keys (kRefList: side, keep; kSlotMap: side) or
+    // two more field ids (kHullBox: half, set; kRamp: set).
+    PyObject* names[2] = {nullptr, nullptr};
+    long fids[2] = {0, 0};
+    const Py_ssize_t extra = nargs - 3;
+    const bool want_names = kind == kRefList || kind == kSlotMap;
+    const bool want_fids = kind == kHullBox || kind == kRamp;
+    const Py_ssize_t need = kind == kRefList || kind == kHullBox ? 2
+                            : (kind == kSlotMap || kind == kRamp) ? 1 : 0;
+    if (extra != need) {
+        PyErr_Format(PyExc_ValueError, "_c_arm: kind %ld takes %zd extra arguments", kind,
+                     need);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < extra; ++i) {
+        PyObject* a = args[3 + i];
+        if (want_names) {
+            if (!PyUnicode_CheckExact(a)) {
+                PyErr_SetString(PyExc_ValueError, "_c_arm: a dict key must be a str");
+                return nullptr;
+            }
+            names[i] = a;
+        } else if (want_fids) {
+            fids[i] = PyLong_AsLong(a);
+            if (fids[i] == -1 && PyErr_Occurred()) return nullptr;
+            if (fids[i] < 0 || fids[i] >= count) {
+                PyErr_Format(PyExc_ValueError, "_c_arm: field id %ld out of range", fids[i]);
+                return nullptr;
+            }
+        }
+    }
     auto* d = reinterpret_cast<OwnedDescrObject*>(self);
     d->kind = static_cast<int>(kind);
     d->fid = kind == kNever ? 0 : static_cast<int>(fid);
     d->sub = kind == kNever ? 0 : static_cast<int>(sub);
+    d->fid2 = static_cast<int>(fids[0]);
+    d->fid3 = static_cast<int>(fids[1]);
+    Py_XSETREF(d->side, Py_XNewRef(names[0]));
+    Py_XSETREF(d->keep, Py_XNewRef(names[1]));
     Py_RETURN_NONE;
+}
+
+void descr_dealloc(PyObject* self) {
+    auto* d = reinterpret_cast<OwnedDescrObject*>(self);
+    Py_CLEAR(d->side);
+    Py_CLEAR(d->keep);
+    Py_TYPE(self)->tp_free(self);
 }
 
 PyMethodDef g_methods[] = {
@@ -215,18 +525,180 @@ PyMethodDef g_methods[] = {
      METH_FASTCALL,
      "_c_arm(kind, fid, sub): arm the C read (native_combat.OwnedField._arm "
      "decides): kind -1 never, 1 scalar (sub: 0 float, 1 int, 2 bool), 2 "
-     "point (sub: 1 optional), 3 ref."},
+     "point (sub: 1 optional), 3 ref; the torpedo table's (a TorpField id): "
+     "4 float, 5 point (sub: 1 unset reads None), 6 ref; the aggregates: 7 "
+     "floats (sub 1: empty None), 8 ids (sub 1 frozenset), 9 vec (sub 1: "
+     "unset None), 10 ref list (+ side, keep keys), 11 slot map (+ side "
+     "key), 12 spheres, 13 hull box (+ half, set field ids), 14 ramp (+ "
+     "set field id)."},
     {nullptr, nullptr, 0, nullptr}};
 
 PyMemberDef g_members[] = {
     {"_c_kind", T_INT, offsetof(OwnedDescrObject, kind), READONLY,
-     "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref."},
+     "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref, "
+     "4-6 the torpedo table's float, point, ref."},
     {"_c_fid", T_INT, offsetof(OwnedDescrObject, fid), READONLY, "The armed field id."},
     {"_c_sub", T_INT, offsetof(OwnedDescrObject, sub), READONLY,
      "The armed scalar type or point optionality."},
+    {"_c_fid2", T_INT, offsetof(OwnedDescrObject, fid2), READONLY,
+     "The armed second field id (kHullBox, kRamp)."},
+    {"_c_fid3", T_INT, offsetof(OwnedDescrObject, fid3), READONLY,
+     "The armed third field id (kHullBox)."},
     {nullptr, 0, 0, 0, nullptr}};
 
+// ── The read bindings, raw C-API (Stage 7b Task 6b; were pybind11 m.def) ───
+// Each answers what its pybind11 twin did: a stale handle or a field of
+// another storage type raises ValueError (the mirror's invalid_argument),
+// an index past a list IndexError (out_of_range), anything else the mirror
+// throws RuntimeError; a handle or field id that is no int raises
+// TypeError. A field id out of range is ValueError, as the twins' `fld`.
+
+PyObject* mirror_error(const std::exception& e) {
+    if (dynamic_cast<const std::invalid_argument*>(&e) != nullptr)
+        PyErr_SetString(PyExc_ValueError, e.what());
+    else if (dynamic_cast<const std::out_of_range*>(&e) != nullptr)
+        PyErr_SetString(PyExc_IndexError, e.what());
+    else
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    return nullptr;
+}
+
+// `nargs` int arguments into `out` (each an int64; TypeError otherwise).
+bool int_args(const char* name, PyObject* const* args, Py_ssize_t nargs, Py_ssize_t want,
+              long long* out) {
+    if (nargs != want) {
+        PyErr_Format(PyExc_TypeError, "%s() takes %zd arguments (%zd given)", name, want,
+                     nargs);
+        return false;
+    }
+    for (Py_ssize_t i = 0; i < want; ++i) {
+        if (!PyLong_Check(args[i])) {
+            PyErr_Format(PyExc_TypeError, "%s(): argument %zd must be an int", name, i + 1);
+            return false;
+        }
+        out[i] = PyLong_AsLongLong(args[i]);
+        if (out[i] == -1 && PyErr_Occurred()) return false;
+    }
+    return true;
+}
+
+bool field_arg(long long f, cb::Field* out) {
+    if (f < 0 || f >= static_cast<long long>(cb::Field::kCount)) {
+        PyErr_SetString(PyExc_ValueError, "combat mirror: unknown field");
+        return false;
+    }
+    *out = static_cast<cb::Field>(f);
+    return true;
+}
+
+PyObject* get_floats_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    long long a[2];
+    cb::Field f{};
+    if (!int_args("combat_get_floats", args, nargs, 2, a) || !field_arg(a[1], &f))
+        return nullptr;
+    try {
+        return floats_tuple(cb::mirror().get_floats(a[0], f));
+    } catch (const std::exception& e) {
+        return mirror_error(e);
+    }
+}
+
+PyObject* get_ids_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    long long a[2];
+    cb::Field f{};
+    if (!int_args("combat_get_ids", args, nargs, 2, a) || !field_arg(a[1], &f))
+        return nullptr;
+    try {
+        return ids_tuple(cb::mirror().get_ids(a[0], f));
+    } catch (const std::exception& e) {
+        return mirror_error(e);
+    }
+}
+
+PyObject* ids_contains_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    long long a[3];
+    cb::Field f{};
+    if (!int_args("combat_ids_contains", args, nargs, 3, a) || !field_arg(a[1], &f))
+        return nullptr;
+    try {
+        const std::vector<std::int64_t> v = cb::mirror().get_ids(a[0], f);
+        return PyBool_FromLong(std::find(v.begin(), v.end(), a[2]) != v.end());
+    } catch (const std::exception& e) {
+        return mirror_error(e);
+    }
+}
+
+PyObject* get_vec_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    long long a[2];
+    cb::Field f{};
+    if (!int_args("combat_get_vec", args, nargs, 2, a) || !field_arg(a[1], &f))
+        return nullptr;
+    try {
+        const std::vector<double> v = cb::mirror().get_fv(a[0], f);
+        if (v.empty()) Py_RETURN_NONE;
+        return floats_tuple(v);
+    } catch (const std::exception& e) {
+        return mirror_error(e);
+    }
+}
+
+PyObject* get_spheres_fn(PyObject*, PyObject* arg) {
+    if (!PyLong_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "combat_get_spheres(): the handle must be an int");
+        return nullptr;
+    }
+    const long long h = PyLong_AsLongLong(arg);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    const cb::ObjectRow* r = nullptr;
+    try {
+        r = cb::mirror().object(h);
+    } catch (const std::exception& e) {
+        return mirror_error(e);
+    }
+    if (r == nullptr) {
+        PyErr_SetString(PyExc_ValueError, "combat mirror: stale or non-Object handle");
+        return nullptr;
+    }
+    PyObject* out = PyTuple_New(static_cast<Py_ssize_t>(r->spheres.size()));
+    if (out == nullptr) return nullptr;
+    for (size_t i = 0; i < r->spheres.size(); ++i) {
+        const cb::Sphere& sp = r->spheres[i];
+        const double v[4] = {sp.x, sp.y, sp.z, sp.r};
+        PyObject* x = floats_tuple(v, 4);
+        if (x == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(out, static_cast<Py_ssize_t>(i), x);
+    }
+    return out;
+}
+
+PyMethodDef g_read_defs[] = {
+    {"combat_get_floats",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_floats_fn)),
+     METH_FASTCALL, "combat_get_floats(h, fid): a FloatList field as a tuple of floats."},
+    {"combat_get_ids",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_ids_fn)),
+     METH_FASTCALL, "combat_get_ids(h, fid): an id-list field as a tuple of ints."},
+    {"combat_ids_contains",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&ids_contains_fn)),
+     METH_FASTCALL,
+     "combat_ids_contains(h, fid, id): is `id` in an id-list field "
+     "(OwnedIds.contains: no tuple or frozenset is built)?"},
+    {"combat_get_vec",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&get_vec_fn)),
+     METH_FASTCALL,
+     "combat_get_vec(h, fid): a Vec3 / Vec4 field (OwnedVecTuple, "
+     "OwnedHullBox) as a tuple of floats, or None when the row holds it unset."},
+    {"combat_get_spheres", &get_spheres_fn, METH_O,
+     "combat_get_spheres(h): an Object row's spheres (OwnedSpheres) as a "
+     "tuple of (x, y, z, r) float tuples."},
+    {nullptr, nullptr, 0, nullptr}};
+
 }  // namespace
+
+PyMethodDef* read_binding_defs() { return g_read_defs; }
 
 PyTypeObject* type() {
     static PyTypeObject t{};
@@ -235,15 +707,17 @@ PyTypeObject* type() {
         Py_SET_REFCNT(reinterpret_cast<PyObject*>(&t), 1);  // PyVarObject_HEAD_INIT's
         t.tp_name = "_dauntless_host.OwnedDescr";
         t.tp_basicsize = sizeof(OwnedDescrObject);
-        // A base for native_combat.OwnedField. It holds no Python object, so
-        // it needs no GC of its own (a heap subclass that adds a __dict__
-        // is collected by its own slots); its dealloc is object's.
+        // A base for native_combat.OwnedField. It holds only two str keys
+        // (an aggregate's), which form no cycle, so it needs no GC of its
+        // own (a heap subclass that adds a __dict__ is collected by its own
+        // slots); its dealloc drops the keys and frees as object's does.
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
         t.tp_doc =
             "The C read of an owned field (Stage 7b): tp_descr_get serves the "
             "row path of an armed scalar, point or ref; every other read is "
             "`self._get_slow(obj, owner)`.";
         t.tp_new = PyType_GenericNew;
+        t.tp_dealloc = descr_dealloc;
         t.tp_descr_get = descr_get;
         t.tp_methods = g_methods;
         t.tp_members = g_members;

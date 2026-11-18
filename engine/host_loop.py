@@ -5220,6 +5220,15 @@ _hull_discharge = None  # HullDischargeDriver | None
 _nebula_wake = None     # NebulaWakeTracker | None
 
 
+def _nebula_clump_rate(neb) -> float:
+    """The hull-discharge rate input of nebula `neb`: its hull damage
+    (GetDamage()[0]), or 0.0 for a nebula whose damage is None (MetaNebula
+    `_damage` accepts None since Stage 7b Task 5; the native tracker refuses
+    such a nebula, counted, so it does no damage; review L1)."""
+    damage = neb.GetDamage()
+    return 0.0 if damage is None else damage[0]
+
+
 def _dim_suns(suns, streak):
     """Shrink sun radius/corona_radius by (1 - DIM*streak) for the warp dim.
 
@@ -11468,7 +11477,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                         for obj in pset.GetClassObjectList(App.CT_NEBULA):
                             neb = App.MetaNebula_Cast(obj)
                             if neb is not None and neb.IsObjectInNebula(player):
-                                clump_rate = neb.GetDamage()[0]
+                                clump_rate = _nebula_clump_rate(neb)
                                 break
                 sparking, dmg_rate = _profile_fx.discharge_inputs(
                     in_neb, clump_rate, _prof_sample, _warping)

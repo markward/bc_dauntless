@@ -106,11 +106,14 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
 
 
 def test_stale_call_site_raises_and_keeps_the_handle():
-    """`_call`, the funnel of 58 pushes: push_ids here."""
+    """`_call`, the funnel of the module-level pushes: push_cond_watch here
+    (push_ids, this test's site until Stage 7b, is deleted: its containers
+    are owned)."""
+    from engine.appc import effect_queue
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        nc.push_ids(sub, "_known_objects", [1, 2])
+        nc.push_cond_watch(sub, effect_queue.WATCH_CONDITION)
     _assert_kept(sub, h)
 
 
@@ -290,8 +293,8 @@ _PUSHES = [
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
     ("push_property", lambda s: (s[2],)),
-    # Its own container: the drain pushes what the object holds then.
-    ("push_ids", lambda s: (s[1], "_known_objects", s[1]._known_objects)),
+    # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
+    # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
     # A field mirrored through 7b and 7c (spec 2026-11-18 §9; the subsystem
     # `_radius` it named is owned since 7b Task 2, so push_field skips it).
     ("push_field", lambda s: (s[0], "_containing_set")),
@@ -365,19 +368,6 @@ def test_the_gil_release_checklist_names_no_unqueued_push():
     assert "[ ] register" not in block
 
 
-def test_a_queued_push_ids_pushes_the_ids_held_at_the_drain():
-    """Review I1: sensor_contacts' clear pushes `()`; a main-thread
-    AddKnownObject before the drain must not be undone by it."""
-    sub = _sensors("Ids")
-    other = App.ShipClass_Create("Known")
-    out = _on_thread(lambda: nc.push_ids(sub, "_known_objects", ()))
-    assert "error" not in out, out
-    sub.AddKnownObject(other)
-    nc.drain()
-    row = _h.combat_dump(_slot(sub))["_known_objects"]
-    assert sorted(row) == sorted(sub._known_objects) != []
-
-
 # ── The torpedo table's writers (review I2) ──────────────────────────────────
 
 _TSET = "stage3e_offmain_torps"
@@ -423,8 +413,13 @@ def _thread_writes(rec):
     return [c for c in _writes(rec.calls) if c[0] != _MAIN]
 
 
-def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
+def test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain(
         torps, monkeypatch):
+    """`_damage` is owned by the torpedo row since Stage 7b Task 5: an
+    off-main write is queued WITH its value, so a later main-thread write
+    is overwritten by it at the drain (the owned rule, spec 2026-11-18 §8
+    item 7; the mirrored TorpedoField re-pushed what the torpedo held at
+    the drain, 7.0)."""
     projectiles, src = torps
     t = _torpedo(projectiles, src)
     rec = _recording(monkeypatch)
@@ -432,9 +427,10 @@ def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
     assert "error" not in out, out
     assert _thread_writes(rec) == []
     t._damage = 7.0                         # main thread, before the drain
+    assert _torp_row(t)["damage"] == 7.0
     nc.drain()
     assert _thread_writes(rec) == []
-    assert _torp_row(t)["damage"] == 7.0
+    assert _torp_row(t)["damage"] == 5.0
 
 
 def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(
