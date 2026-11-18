@@ -822,6 +822,12 @@ class PosedFight:
         instances = (None if self.session is None
                      else self.session.ship_instances)
         p_op = 0.08 * ticks_per_frame
+        # The fight's damage only: since Stage 7a the mirror is live through
+        # the load (configure before the load, as production), so the load's
+        # and the realize's own condition writes count natively in both
+        # arms. The oracle arm's claim ("the native chain did nothing") is
+        # about the fight, after install_oracles.
+        dmg_base = nc.damage_counts()
         while self.tick < ticks:
             if rng.random() < p_op:
                 self.op(rng)
@@ -858,7 +864,8 @@ class PosedFight:
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         return self
 
 
