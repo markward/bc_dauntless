@@ -7,6 +7,8 @@
 
 #include "combat_write_apply.h"
 
+#include "dauntless/combat/mirror.h"
+
 #include <algorithm>
 #include <initializer_list>
 #include <new>
@@ -191,23 +193,30 @@ Table& table() {
 }
 
 int bind(std::int64_t h, PyObject* obj) {
-    if (h < 0) {
-        PyErr_Format(PyExc_ValueError, "combat row table: no row handle %lld",
+    // Only a live mirror row (kind, index and generation): a made-up handle
+    // would answer lookups for a row that does not exist, and a bogus index
+    // would grow the vector toward 2^32 entries (review M2).
+    if (!dauntless::combat::mirror().valid(h)) {
+        PyErr_Format(PyExc_ValueError, "combat row table: %lld is not a live row",
                      static_cast<long long>(h));
         return -1;
     }
+    // The weak reference FIRST: making it allocates, a collection may run
+    // there, and a finaliser may empty the table (combat_rows_clear, i.e.
+    // forget_rows). The vector is sized and indexed only after, with no
+    // Python in between (review M1: sized before, the index wrote through
+    // an emptied vector).
+    PyObject* ref = PyWeakref_NewRef(obj, nullptr);
+    if (ref == nullptr) return -1;
     std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
     const auto i = static_cast<std::size_t>(h & kIndexMask);
-    // Grown BEFORE the weak reference is made: a bad_alloc then leaks
-    // nothing.
     try {
         if (v.size() <= i) v.resize(i + 1);
     } catch (const std::bad_alloc&) {
+        Py_DECREF(ref);  // callback-less: runs no Python
         PyErr_NoMemory();
         return -1;
     }
-    PyObject* ref = PyWeakref_NewRef(obj, nullptr);
-    if (ref == nullptr) return -1;
     Entry& e = v[i];
     PyObject* old = e.ref;
     e.handle = h;
