@@ -320,9 +320,18 @@ set, the object has a row and the thread is not the main one, does the
 read run on `_queued_view`: a row-less shadow of the object holding the
 row's value (the field's `_hand_back`) with the queued writes applied in
 order by the drain's own functions (whole write, `set_at`, `del`, memo
-store), on their row-less path. So the value has the kind's ROW-LESS shape
-(a ref list reads a list, a scalar as given), not the row's normalised
-one. The main thread is never overlaid: it reads the row until the drain,
+store), on their row-less path, over COPIES of queued lists, dicts, sets
+and points (a read never hands out, or edits, a caller's object). So the
+value has the kind's ROW-LESS shape (a ref list reads a list, a scalar as
+given), not the row's normalised one. The drain applies each entry BEFORE
+popping it, so a worker read overlapping it finds the entry in the queue
+or the row; every owned entry is an absolute write, so replaying one the
+row already holds gives the same value. The Python and C flags are set
+together, by a writer after its append; the clearer re-checks the queue
+after clearing, and an empty drain clears a flag left set. Still open for
+the threading stage (no GIL): the flags are plain globals, and a
+multi-call row write (OwnedRefList ids then its side list) can be seen
+torn. The main thread is never overlaid: it reads the row until the drain,
 which keeps its recorded order. Main-thread cost: one false global test
 (Python bodies) or one false C bool (C get, replicas). Pinned by
 `test_owned_kinds_7b.py` (scalar, ref, point, set_at + del, the flag) and

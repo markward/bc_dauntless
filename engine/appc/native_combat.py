@@ -5457,30 +5457,60 @@ def _queue_push(obj, fn, arg, label) -> None:
 # the row's value (the field's own `_hand_back`) with that object's queued
 # writes of that field applied in order by the drain's own functions, which
 # take their row-less path on it (a whole write, set_at, del, a memo
-# store). So the read is what the same object would read row-less after
+# store), over COPIES of the queued lists, dicts, sets and points: a read
+# never hands out, and a replayed set_at never edits, a caller's object.
+# So the read is what the same object would read row-less after
 # those writes: the kind's row-less shape (a ref list a list, a scalar as
 # given), never the row's normalised one. A queued write the drain would
 # refuse is skipped here (the drain logs it). The main thread is never
 # overlaid: it reads the row until the drain applies the queue, in recorded
-# order, as before.
+# order, as before. The drain applies each entry BEFORE popping it, so a
+# worker read overlapping it sees the entry in the queue or the row (every
+# owned entry is an absolute write: replaying one the row holds is the
+# same value). Both flags are set together (_set_owned_pending), by a
+# writer after its append; the clearer re-checks the queue after clearing.
 _owned_pending = False
 
 
-def _queue_owned(obj, fn, arg, label) -> None:
-    """_queue_push for an owned field's write (`fn` one of
-    _OWNED_QUEUED): sets the read-your-writes flag."""
+def _set_owned_pending(on: bool) -> None:
+    """The read-your-writes flag, Python's and C's, set together."""
     global _owned_pending
+    _owned_pending = on
+    _h.owned_set_pending(on, _MAIN_IDENT)
+
+
+def _queue_owned(obj, fn, arg, label) -> None:
+    """_queue_push for an owned field's write (`fn` one of the four
+    _queued_field knows): sets the read-your-writes flag AFTER the append,
+    unconditionally (a drain clearing it in between re-checks the queue;
+    an off-main write is no hot path)."""
     _queue_push(obj, fn, arg, label)
-    if not _owned_pending:
-        _owned_pending = True
-        _h.owned_set_pending(True, _MAIN_IDENT)
+    _set_owned_pending(True)
 
 
 def _clear_owned_pending() -> None:
-    global _owned_pending
-    if _owned_pending:
-        _owned_pending = False
-        _h.owned_set_pending(False, _MAIN_IDENT)
+    """Clear the flag (the drain emptied the queue), then re-check the
+    queue: a write a worker appended in between sets it back."""
+    _set_owned_pending(False)
+    if _pending_pushes:
+        _set_owned_pending(True)
+
+
+def _copy_queued(value):
+    """A copy of a queued value for the overlay's shadow: a list, dict, set
+    or TGPoint3 is copied (a read never hands out, and a replayed set_at
+    never edits, the caller's object); any other value (a referent, a
+    tuple, a scalar) is itself."""
+    t = type(value)
+    if t is list:
+        return list(value)
+    if t is dict:
+        return dict(value)
+    if t is set:
+        return set(value)
+    if isinstance(value, TGPoint3):
+        return TGPoint3(value.x, value.y, value.z)
+    return value
 
 
 class _QueuedShadow:
@@ -5519,10 +5549,16 @@ def _queued_view(field, obj):
     except (ValueError, AttributeError, TypeError):
         pass                            # stale, or absent: none to start from
     for fn, arg in entries:
+        if fn is _push_owned_queued:
+            arg = (arg[0], _copy_queued(arg[1]))
+        elif fn is _store_memo_queued:
+            arg = (arg[0], _copy_queued(arg[1]))
         try:
             fn(shadow, arg)             # its row-less path: no row write
         except Exception:               # noqa: BLE001 - the drain logs it
             pass
+    # The read returns what the shadow holds, a copy no one else has; a
+    # point is read through its own copy again by the kind's read.
     return shadow
 
 
@@ -5654,8 +5690,11 @@ def drain(boundary: bool = False) -> None:
     push that raises is logged once per site; the rest still apply.
     `boundary`: a tick boundary, where no session should be open, so a
     skipped drain there is logged once."""
-    if not (_pending_pushes or _h.combat_pending_free_count()) \
-            or _off_main():
+    if _off_main():
+        return
+    if not (_pending_pushes or _h.combat_pending_free_count()):
+        if _owned_pending:
+            _clear_owned_pending()  # a flag left set on an empty queue
         return
     if _session_open():
         if boundary:
@@ -5675,18 +5714,33 @@ def drain(boundary: bool = False) -> None:
             _warn_pending_frees(len(frees))
         _apply_batch(frees, True)
     for _ in range(len(pushes)):
-        ref, fn, arg, label = pushes.popleft()
+        # Applied BEFORE it leaves the queue (read-your-writes, spec §5.4):
+        # a worker read overlapping this entry finds it in the queue or the
+        # row. Every owned entry is an absolute write (a whole value, an
+        # element at an index, a delete, a memo store), so the overlay
+        # replaying one the row already holds is the same value. Only the
+        # main thread pops; workers append at the right.
+        entry = pushes[0]
+        ref, fn, arg, label = entry
         obj = ref()
-        if obj is not None:
-            try:
+        try:
+            if obj is not None:
                 fn(obj, arg)
-            except Exception as e:
-                site = (getattr(fn, "__qualname__", repr(fn)), label)
-                if site not in _logged_once:
-                    _log_once(site, "a queued push (%s, %s) raised at the "
-                              "drain: %r; the drain carries on"
-                              % (site[0], label, e))
-                    traceback.print_exception(e, file=sys.stderr)
+        except Exception as e:
+            site = (getattr(fn, "__qualname__", repr(fn)), label)
+            if site not in _logged_once:
+                _log_once(site, "a queued push (%s, %s) raised at the "
+                          "drain: %r; the drain carries on"
+                          % (site[0], label, e))
+                traceback.print_exception(e, file=sys.stderr)
+        finally:
+            if pushes and pushes[0] is entry:
+                pushes.popleft()
+            else:                   # a nested drain took it already
+                try:
+                    pushes.remove(entry)
+                except ValueError:
+                    pass
     if not pushes:
         _clear_owned_pending()
 

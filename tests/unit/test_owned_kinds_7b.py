@@ -889,3 +889,95 @@ def test_the_pending_flag_follows_the_queue():
     assert nc._owned_pending and _h.owned_pending()
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
+
+
+# ── Read-your-writes across a drain (the Task 2 re-review's R1-R3) ───────
+
+def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
+    """R1: the drain applies an entry before it leaves the queue, so a
+    worker read overlapping it sees the entry (in the queue or the row):
+    the second child is never built without the first."""
+    parent, a, b = ShipSubsystem("P"), ShipSubsystem("A"), ShipSubsystem("B")
+    real = nc._push_owned_queued
+    seen = []
+
+    def wrapper(obj, arg):
+        if not seen and obj is parent:
+            def worker():
+                parent.AddChildSubsystem(b)
+                return tuple(parent._children)
+            seen.append(_on_thread(worker))   # mid-entry, before its write
+        return real(obj, arg)
+    monkeypatch.setattr(nc, "_push_owned_queued", wrapper)
+    _on_thread(lambda: parent.AddChildSubsystem(a))
+    nc.drain()
+    nc.drain()
+    assert seen == [(a, b)]
+    assert parent._children == (a, b)
+
+
+def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
+    """R2: the clearer re-checks the queue after clearing, so a worker
+    write appended in between keeps both flags set."""
+    o = ShipSubsystem("S")
+    o._radius = 1.0
+    real = nc._clear_owned_pending
+    fired = []
+
+    def wrapper():
+        if not fired:
+            fired.append(1)
+            _on_thread(lambda: setattr(o, "_radius", 7.0))
+        return real()
+    monkeypatch.setattr(nc, "_clear_owned_pending", wrapper)
+    _on_thread(lambda: setattr(o, "_radius", 3.0))
+    nc.drain()
+    assert nc._owned_pending and _h.owned_pending()
+    assert len(nc._pending_pushes) == 1
+    assert _on_thread(lambda: o._radius) == 7.0
+    nc.drain()
+    assert o._radius == 7.0
+    assert not nc._owned_pending and not _h.owned_pending()
+
+
+def test_the_overlay_never_hands_out_or_edits_a_queued_value():
+    """R3: an off-main read returns a copy; a queued set_at replayed over a
+    queued whole write edits the shadow's copy, never the caller's list."""
+    s = _sub(_SubRyw)
+    s.timers = [1.0, 2.0, 3.0]
+    caller = [1.0, 2.0, 3.0]
+
+    def work():
+        s.timers = caller
+        nc.OwnedFloatList.set_at(type(s).__dict__["timers"], s, 0, 9.0)
+        v = s.timers
+        return v is caller, list(v), list(caller)
+    alias, read, after = _on_thread(work)
+    assert not alias and read == [9.0, 2.0, 3.0]
+    assert after == [1.0, 2.0, 3.0]
+    nc.drain()
+    assert tuple(s.timers) == (9.0, 2.0, 3.0) and caller == [1.0, 2.0, 3.0]
+
+
+def test_an_off_main_point_read_is_a_copy():
+    """R3: editing the point an off-main read returned changes nothing."""
+    o = ShipSubsystem("S")
+    p = TGPoint3(0.0, 0.0, 1.0)
+
+    def work():
+        o._direction = p
+        got = o._direction
+        got.x = 5.0
+        return got is p, o._direction.x
+    alias, x = _on_thread(work)
+    assert not alias and x == 0.0 and p.x == 0.0
+
+
+def test_an_empty_drain_clears_a_stuck_flag():
+    """R5: a flag left set with nothing queued is cleared by the next
+    drain, even one with nothing to apply."""
+    nc.drain()
+    nc._set_owned_pending(True)
+    assert not nc._pending_pushes
+    nc.drain()
+    assert not nc._owned_pending and not _h.owned_pending()
