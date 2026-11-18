@@ -35,6 +35,7 @@ _ESCAPE = "# owned-guard:"
 #: The owned container attributes (Tasks 2-5 add theirs).
 CONTAINER_NAMES: frozenset = frozenset({
     "_children",            # Task 2: ShipSubsystem (AddChildSubsystem)
+    "_powered_consumers",   # Task 3: ShipClass (_attach_subsystem)
 })
 
 #: Methods that change a list, set or dict in place.

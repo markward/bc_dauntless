@@ -82,13 +82,14 @@ ALLOWED = {
     ("getters_rows.cc", "_property"): (
         1, _KEY + " (kRef: GetMaxCondition's property read)"),
     ("getters_rows.cc", "_radius"): (
-        1, "FieldRef g_radius: ObjectClass's `_radius` (mirrored until 7b "
-           "Task 3), not the subsystem's owned one"),
+        1, _KEY + " (kScalar: ObjectClass's `_radius`, owned since 7b Task "
+           "3; the subsystem's is another descriptor)"),
     ("host_bindings.cc", "_radius"): (
-        2, "ObjectClass's `_radius` (mirrored until 7b Task 3): read_radius's "
-           "float_attr is PyObject_GetAttr, and fast_radius reads the dict "
-           "only under ObjectClass's own descriptor with no __get__ (a "
-           "subsystem's owned `_radius` is another descriptor)"),
+        2, "ObjectClass's `_radius` (owned since 7b Task 3): the two "
+           "interned names avoid::row_radius_dict / fast_radius check the "
+           "type resolves to ObjectClass's own OwnedScalar, then read the "
+           "Object row through `_nslot` (a row-less dict's floats); "
+           "read_radius's fallback float_attr is PyObject_GetAttr"),
     ("host_bindings.cc", "_position"): (
         1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
            "OwnedPoint's C get runs"),
@@ -106,6 +107,22 @@ ALLOWED = {
     ("host_bindings.cc", "_parent_subsystem"): (
         1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
            "OwnedRef's C get runs"),
+    # Stage 7b Task 3 (B3 + B4).
+    ("getters_rosters.cc", "_hidden"): (1, _KEY + " (kScalar)"),
+    ("getters_rows.cc", "_cloaking_subsystem"): (
+        1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
+    ("getters_rows.cc", "_scale"): (1, _KEY + " (kScalar)"),
+    ("host_bindings.cc", "_scale"): (
+        2, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
+    **{("host_bindings.cc", slot): (
+        1, "startfire's GetSubsystems slots: attr() (PyObject_GetAttr), "
+           "the OwnedMountRef's C get runs")
+       for slot in ("_cloaking_subsystem", "_hull",
+                    "_impulse_engine_subsystem", "_phaser_system",
+                    "_power_subsystem", "_pulse_weapon_system",
+                    "_repair_subsystem", "_sensor_subsystem",
+                    "_shield_subsystem", "_torpedo_system",
+                    "_tractor_beam_system", "_warp_engine_subsystem")},
 }
 
 

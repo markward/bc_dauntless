@@ -59,38 +59,41 @@ class ShipClass(DamageableObject):
     YELLOW_ALERT = 1
     RED_ALERT = 2
 
-    # Mirrored into the native combat row on every write (native_combat).
+    # The subsystem slots, OWNED by the C++ mirror row (native App layer
+    # Stage 7b Task 3, spec 2026-11-18 §4; our design): the row is the only
+    # copy, a read resolves its handle. An OwnedMountRef also re-pushes the
+    # ship's mount order (native_combat.push_mount_order) when a slot's
+    # identity changes, and the warp slot the ship's `arriving` flag on
+    # every write (Weapon.FireDumb's warp-in hold reads the slot's slide).
     # _hull is the reference rocks.rock.effective_radius reads via GetHull().
-    # Every GetSubsystems slot also re-pushes the ship's mount order
-    # (native_combat.push_mount_order): NativeMountRefField for the mirrored
-    # ones, MountSlotField for the rest.
-    _sensor_subsystem = native_combat.NativeMountRefField("Subsystem")
-    _cloaking_subsystem = native_combat.NativeMountRefField("Subsystem")
-    _hull = native_combat.NativeMountRefField("Subsystem")
+    _sensor_subsystem = native_combat.OwnedMountRef("Subsystem")
+    _cloaking_subsystem = native_combat.OwnedMountRef("Subsystem")
+    _hull = native_combat.OwnedMountRef("Subsystem")
     # The weapon systems K1 reads (set by SetupProperties / Set*System).
-    _phaser_system = native_combat.NativeMountRefField("Subsystem")
-    _pulse_weapon_system = native_combat.NativeMountRefField("Subsystem")
-    _tractor_beam_system = native_combat.NativeMountRefField("Subsystem")
-    _torpedo_system = native_combat.NativeMountRefField("Subsystem")
-    # Mirrored for the motion kernel; a NativeMountRefField re-pushes the
-    # mount order on a change, as the MountSlotField it replaced did.
-    _impulse_engine_subsystem = native_combat.NativeMountRefField("Subsystem")
-    _warp_engine_subsystem = native_combat.WarpSlotField()
+    _phaser_system = native_combat.OwnedMountRef("Subsystem")
+    _pulse_weapon_system = native_combat.OwnedMountRef("Subsystem")
+    _tractor_beam_system = native_combat.OwnedMountRef("Subsystem")
+    _torpedo_system = native_combat.OwnedMountRef("Subsystem")
+    # What the motion kernel reads.
+    _impulse_engine_subsystem = native_combat.OwnedMountRef("Subsystem")
+    _warp_engine_subsystem = native_combat.OwnedMountRef("Subsystem",
+                                                         arriving=True)
     # The native power piece's plant and its pump's consumers, in attach
-    # order (subsystem_step.h THE POWER PIECE). _powered_consumers is
-    # appended in place by _attach_subsystem, which pushes it.
-    _power_subsystem = native_combat.NativeMountRefField("Subsystem")
-    # Rebind, or push_field after an in-place edit.
-    _powered_consumers = native_combat.NativeRefList("Subsystem")
+    # order (subsystem_step.h THE POWER PIECE). _powered_consumers reads a
+    # tuple: _attach_subsystem writes it whole.
+    _power_subsystem = native_combat.OwnedMountRef("Subsystem")
+    _powered_consumers = native_combat.OwnedRefList("Subsystem")
     # The native repair piece's bay (subsystem_step.h THE REPAIR PIECE).
-    _repair_subsystem = native_combat.NativeMountRefField("Subsystem")
+    _repair_subsystem = native_combat.OwnedMountRef("Subsystem")
     # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
     # shield generator and the cached hull box (all rebound, never mutated).
     _target_subsystem = native_combat.NativeRefField("Subsystem")
     _use_target_offset = native_combat.NativeField(bool)
     _manual_target_offset = native_combat.NativeField(native_combat.OFFSET)
-    _shield_subsystem = native_combat.NativeMountRefField("Subsystem")
-    _shield_hull_box = native_combat.HullBoxField()
+    _shield_subsystem = native_combat.OwnedMountRef("Subsystem")
+    # None, or ((cx, cy, cz), (hx, hy, hz)): reads None when unset, `del`
+    # writes None (OwnedHullBox; spec 2026-11-18 §8.4).
+    _shield_hull_box = native_combat.OwnedHullBox()
     # SetHurtable(0) makes the ship immune (IsImmuneToDamage): the native
     # hit reads it (native damage Task 3).
     _hurtable = native_combat.OwnedScalar(bool)
@@ -1357,8 +1360,7 @@ class ShipClass(DamageableObject):
         if isinstance(s, PoweredSubsystem) and s not in self._powered_consumers:
             # Attach order = draw priority, except that the pump serves the
             # sensor array first (subsystem_step.cc power_flow).
-            self._powered_consumers.append(s)
-            native_combat.push_field(self, "_powered_consumers")
+            self._powered_consumers = list(self._powered_consumers) + [s]
         return s
 
     def AddPoweredConsumer(self, subsystem) -> None:

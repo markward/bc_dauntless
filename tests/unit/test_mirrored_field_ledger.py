@@ -10,8 +10,9 @@ the explicit list of every one still declared in `engine.appc`, as
 "<module> <Class>.<attribute> <descriptor class>". A field converted to an
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
-point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2; 7b's
-exit is 34 (7c's 26 and the 8 of spec §9). Boots nothing."""
+point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
+after Task 3; 7b's exit is 34 (7c's 26 and the 8 of spec §9). Boots
+nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -42,14 +43,7 @@ LEDGER = frozenset([
     "nebula MetaNebula._fbm NativeField",
     "nebula MetaNebula._seed NativeField",
     "nebula MetaNebula._spheres NativeField",
-    "objects DamageableObject._splash_damage NativeField",
-    "objects DamageableObject._splash_damage_radius NativeField",
     "objects ObjectClass._articulation_leaf PartLeafField",
-    "objects ObjectClass._hidden NativeField",
-    "objects ObjectClass._radius NativeField",
-    "objects ObjectClass._scale NativeField",
-    "objects PhysicsObjectClass._mass NativeField",
-    "objects PhysicsObjectClass._static NativeField",
     "projectiles Torpedo._damage TorpedoField",
     "projectiles Torpedo._damage_radius_factor TorpedoField",
     "projectiles Torpedo._guidance_initial TorpedoField",
@@ -60,28 +54,14 @@ LEDGER = frozenset([
     "projectiles Torpedo._ttl TorpedoField",
     "ships ShipClass._ai AiRootField",
     "ships ShipClass._alert_level NativeField",
-    "ships ShipClass._cloaking_subsystem NativeMountRefField",
-    "ships ShipClass._hull NativeMountRefField",
-    "ships ShipClass._impulse_engine_subsystem NativeMountRefField",
     "ships ShipClass._insystem_warp_transit PresenceField",
     "ships ShipClass._manual_target_offset NativeField",
-    "ships ShipClass._phaser_system NativeMountRefField",
-    "ships ShipClass._power_subsystem NativeMountRefField",
-    "ships ShipClass._powered_consumers NativeRefList",
-    "ships ShipClass._pulse_weapon_system NativeMountRefField",
-    "ships ShipClass._repair_subsystem NativeMountRefField",
-    "ships ShipClass._sensor_subsystem NativeMountRefField",
-    "ships ShipClass._shield_hull_box HullBoxField",
-    "ships ShipClass._shield_subsystem NativeMountRefField",
     "ships ShipClass._speed_setpoint SpeedSetpointField",
     "ships ShipClass._stationary NativeField",
     "ships ShipClass._target TruthField",
     "ships ShipClass._target_subsystem NativeRefField",
-    "ships ShipClass._torpedo_system NativeMountRefField",
-    "ships ShipClass._tractor_beam_system NativeMountRefField",
     "ships ShipClass._turn_goal TurnGoalField",
     "ships ShipClass._use_target_offset NativeField",
-    "ships ShipClass._warp_engine_subsystem WarpSlotField",
     "subsystems CloakingSubsystem.CLOAK_RESERVE_DRAIN_PER_SECOND NativeClassDefault",
     "subsystems CloakingSubsystem.POWER_MODE NativeClassDefault",
     "subsystems CloakingSubsystem._transition_duration NativeField",

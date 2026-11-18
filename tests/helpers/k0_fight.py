@@ -134,9 +134,11 @@ class World:
     def weapons(self, ship_name, group_index):
         """The weapons of one group (0 phaser, 1 pulse, 2 tractor, 3
         torpedo), read from the ship's own attributes."""
-        d = self.ships[ship_name].__dict__
-        g = d[("_phaser_system", "_pulse_weapon_system",
-               "_tractor_beam_system", "_torpedo_system")[group_index]]
+        # Read through the descriptors: the slots are owned by the ship's
+        # row since Stage 7b Task 3, never in its __dict__.
+        g = getattr(self.ships[ship_name],
+                    ("_phaser_system", "_pulse_weapon_system",
+                     "_tractor_beam_system", "_torpedo_system")[group_index])
         return [g.GetWeapon(i) for i in range(g.GetNumWeapons())]
 
     def close(self):

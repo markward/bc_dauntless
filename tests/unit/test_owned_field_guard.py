@@ -66,9 +66,9 @@ OWNED_NAMES = frozenset({
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
     # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
-    # (B1 + B2; subsystems.py ShipSubsystem). `_radius` and `_children`
-    # collide with ObjectClass's mirrored `_radius` (7b Task 3) and UI
-    # widgets' `_children`: those lines carry escapes.
+    # (B1 + B2; subsystems.py ShipSubsystem). `_radius` is ObjectClass's
+    # too (owned since 7b Task 3); `_children` collides with UI widgets'
+    # `_children`: those lines carry escapes.
     "_radius", "_parent_subsystem", "_parent_ship", "_property",
     "_children", "_position", "_direction", "_up", "_right",
     "_arc_width_lo", "_arc_width_hi", "_arc_height_lo", "_arc_height_hi",
@@ -78,6 +78,17 @@ OWNED_NAMES = frozenset({
     "_perimeter_tile", "_texture_speed", "_num_sides",
     "_outer_shell_color", "_inner_core_color", "_max_damage",
     "_max_damage_distance", "_damage_radius_factor",
+    # Stage 7b Task 3: a ship's mounts (B3; ships.py ShipClass) and an
+    # object's core (B4; objects.py). `_radius` is listed above; `_hidden`,
+    # `_scale`, `_mass` and `_static` collide with UI and character fields:
+    # those lines carry escapes.
+    "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
+    "_pulse_weapon_system", "_tractor_beam_system", "_torpedo_system",
+    "_impulse_engine_subsystem", "_warp_engine_subsystem",
+    "_power_subsystem", "_powered_consumers", "_repair_subsystem",
+    "_shield_subsystem", "_shield_hull_box",
+    "_scale", "_hidden", "_mass", "_static", "_splash_damage",
+    "_splash_damage_radius",
     # Stage 7d Task 5: an object's containing set (objects.py ObjectClass).
     # DebrisChunk's plain `_containing_set` (no ObjectClass) carries escapes.
     "_containing_set",

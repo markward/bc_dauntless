@@ -95,10 +95,14 @@ _is_type_of = getattr(_host_mod, "is_type_of", _is_type_of_stale)
 
 
 class ObjectClass(TGEventHandlerObject):
-    # Mirrored into the native combat row on every write (native_combat).
-    _radius = native_combat.NativeField(float)
-    _scale = native_combat.NativeField(float)
-    _hidden = native_combat.NativeField(bool)
+    # OWNED by the C++ mirror row (native App layer Stage 7b Task 3, spec
+    # 2026-11-18 §4; our design): the row is the only copy; a read is the
+    # row's float / bool (an int radius reads a float), a value the row
+    # cannot hold (a numeric string) raises TypeError at the assignment,
+    # counted (native_combat.setter_refusals). The setters coerce as before.
+    _radius = native_combat.OwnedScalar(float)
+    _scale = native_combat.OwnedScalar(float)
+    _hidden = native_combat.OwnedScalar(bool)
     # OWNED by the row (native App layer Stage 7d Task 5; spec 2026-11-18-
     # native-app-stage7d-set-membership-design.md section 2.5): the Set's
     # handle, -1 for None, -2 for a referent the mirror cannot name (read
@@ -660,8 +664,9 @@ class PhysicsObjectClass(ObjectClass):
     # is owned by its row (ShipClass._acceleration); any other physics
     # object never has one, and reads this class default.
     _acceleration = None
-    # GetMass: the native tractor force's input (tractor_force.h).
-    _mass = native_combat.NativeField(float)
+    # GetMass: the native tractor force's input (tractor_force.h). Owned
+    # by the row (Stage 7b Task 3), as SetStatic's flag below.
+    _mass = native_combat.OwnedScalar(float)
     # The native motion kernel's inputs (native motion phase 2): the
     # scripted spin a drifter flies (rebound by SetAngularVelocity), the
     # frame it was set in (absent until then: the row's default is
@@ -673,7 +678,7 @@ class PhysicsObjectClass(ObjectClass):
     # frame is an owned int that keeps its absent state (AngularSpaceField).
     _angular_velocity = native_combat.OwnedPoint(optional=True)
     _angular_space = native_combat.AngularSpaceField()
-    _static = native_combat.NativeField(bool)
+    _static = native_combat.OwnedScalar(bool)
 
     def __init__(self):
         super().__init__()
@@ -963,11 +968,11 @@ class DamageableObject(PhysicsObjectClass):
     _dead = native_combat.OwnedScalar(bool)
     _life_time = native_combat.OwnedScalar(float)
 
-    # The death splash (SetSplashDamage), mirrored with the hit's other
-    # inputs (native damage Task 4); ship_death reads it at delivery, in
-    # Python.
-    _splash_damage = native_combat.NativeField(float)
-    _splash_damage_radius = native_combat.NativeField(float)
+    # The death splash (SetSplashDamage), with the hit's other inputs
+    # (native damage Task 4); ship_death reads it at delivery, in Python.
+    # Owned by the row (Stage 7b Task 3).
+    _splash_damage = native_combat.OwnedScalar(float)
+    _splash_damage_radius = native_combat.OwnedScalar(float)
 
     def __init__(self):
         super().__init__()

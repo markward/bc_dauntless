@@ -50,6 +50,7 @@ from engine.appc.sets import SetClass  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import oracle_k3  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 SEED = 20261101
 CASES = 2000
@@ -318,7 +319,8 @@ def test_bubble_bound_unreadable_radius_is_python_inf(world):
     setter refuses such a value (TypeError) and the row keeps its radius, so
     the native bound is unchanged; only a value that bypassed the setter
     reaches Python's bound (before 3e the write dropped the row and the
-    native bound refused)."""
+    native bound refused). Owned since Stage 7b Task 3: only a row-less
+    object's dict can hold it."""
     w = world
     h = _slot(w.tgt_none)
     want = _h.combat_test_bubble_bound_radius(h)
@@ -326,7 +328,8 @@ def test_bubble_bound_unreadable_radius_is_python_inf(world):
         w.tgt_none._radius = "unreadable"
     assert _slot(w.tgt_none) == h
     assert _h.combat_test_bubble_bound_radius(h) == want
-    w.tgt_none.__dict__["_radius"] = "unreadable"   # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; bypasses the setter
+    forget_row(w.tgt_none)
+    w.tgt_none.__dict__["_radius"] = "unreadable"   # owned-guard: row-less, the dict is the truth; bypasses the setter
     assert combat.bubble_bound_radius(w.tgt_none) == INF
 
 

@@ -387,13 +387,18 @@ def _build_world(tag):
 
 def _normalised(world):
     world = dict(world)
+    from engine.appc.ships import ShipClass
     for n, o in list(world.items()):          # the ships' own subsystems
+        if not isinstance(o, ShipClass):
+            continue
         for field in ("_sensor_subsystem", "_cloaking_subsystem", "_hull",
                       "_shield_subsystem", *_SYSTEM_FIELDS,
-                      # unmirrored slots, named in mount_order
+                      # the other slots, named in mount_order
                       "_impulse_engine_subsystem", "_warp_engine_subsystem",
                       "_power_subsystem", "_repair_subsystem"):
-            sub = o.__dict__.get(field)
+            # Through the descriptor: the slots are owned by the ship's row
+            # since Stage 7b Task 3, never in its __dict__.
+            sub = getattr(o, field)
             if sub is not None:
                 world[n + field] = sub
     names = {_slot(o): n for n, o in world.items()}

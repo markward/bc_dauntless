@@ -201,7 +201,10 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
         obj._radius = 3.5
         obj._scale = 2.25
     _in_thread(write)
-    assert obj.__dict__["_radius"] == 3.5          # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; Python at once
+    # Owned since Stage 7b Task 3: the write is queued with its value, and
+    # the main thread reads the row until the drain (spec §5.4).
+    assert obj._radius == 0.0
+    assert "_radius" not in obj.__dict__           # owned-guard: the row owns it
     assert _h.combat_dump(h)["_radius"] == 0.0     # the mirror not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
         (True, "_radius"), (True, "_scale")]
@@ -220,15 +223,21 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
 
 def test_a_queued_push_applies_the_current_value():
     """A main-thread write after a queued off-main one must not be undone by
-    the drain: the drain pushes what the object holds then."""
+    the drain: the drain pushes what the object holds then. That is a
+    MIRRORED field's push (`_containing_set`, mirrored until 7d; `_radius`
+    was until 7b Task 3); an owned field's queued write carries its value,
+    applied in order at the drain (spec 2026-11-18 §5.4)."""
+    import App
     nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
-    obj._radius = 7.0                               # direct
-    assert _h.combat_dump(h)["_radius"] == 7.0
+    a, b = App.SetClass_Create(), App.SetClass_Create()
+    _in_thread(lambda: setattr(obj, "_containing_set", a))
+    obj._containing_set = b                         # direct
+    want = b.__dict__["_nslot"]
+    assert _h.combat_dump(h)["_containing_set"] == want
     nc.drain()
-    assert _h.combat_dump(h)["_radius"] == 7.0
+    assert _h.combat_dump(h)["_containing_set"] == want
 
 
 def test_an_off_main_condition_watch_push_is_queued():
