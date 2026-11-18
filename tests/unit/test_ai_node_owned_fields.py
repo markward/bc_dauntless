@@ -233,8 +233,9 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
 
 def test_the_snapshot_reads_a_mirrored_field_from_the_dict(monkeypatch):  # h2
     """A mirrored field's truth is the __dict__ (Task 3): a key missing
-    there is `_ABSENT`, never the class's descriptor object (which a
-    getattr would return)."""
+    there is `_ABSENT`, never the class's descriptor object (which a bare
+    getattr would return; since Stage 7c Task 1 the snapshot reads the 7c
+    fields through the attribute, and maps that descriptor to `_ABSENT`)."""
     from engine.appc.ai import RandomAI
     s = _ship("Snap")
     rand = RandomAI(s, "Rand")

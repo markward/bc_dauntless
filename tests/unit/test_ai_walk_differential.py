@@ -1403,8 +1403,8 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
 #    Focus 1) ────────────────────────────────────────────────────────────────
 
 PS_SKIP_DORMANT = 2
-#: The scene's node IDs by name, written by each side's build (the two
-#: sides allocate the same IDs: the logs name nodes by them).
+#: The scene's node keys by name (``awd.node_key``: the id offset from the
+#: side's base, as the logs name nodes), written by each side's build.
 _MID_IDS = {}
 
 
@@ -1424,7 +1424,7 @@ def _mid_loop_edit_scene(mp):
     def add(n):
         if n == 2:
             new = _leaf(holder["m"], "NewLeaf")
-            _MID_IDS["NewLeaf"] = new.GetID()
+            _MID_IDS["NewLeaf"] = awd.node_key(new)
             holder["mroot"].AddAI(new, 3)
 
     def remove(n):
@@ -1441,7 +1441,7 @@ def _mid_loop_edit_scene(mp):
     _install(m, holder["mroot"])
     r = _ship("R")
     other = _leaf(r, "Other")
-    _MID_IDS["Other"] = other.GetID()
+    _MID_IDS["Other"] = awd.node_key(other)
     holder["other"] = other
     holder["rroot"] = _plist(
         r, "RRoot",
