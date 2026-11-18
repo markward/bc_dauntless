@@ -14,8 +14,8 @@ frame (``push_set_frame``): native never sees a set name (CDM §9.15).
 How a row holds a field. Most fields are OWNED (the Owned* descriptors,
 native App layer Stages 3a-7b): the row is the only copy, a write pushes
 and stores nothing in ``__dict__``, and a read comes from the row, in C for
-the scalar, point and ref kinds (``OwnedField``'s second base,
-``_dauntless_host.OwnedDescr``; Stage 7b). The few left MIRRORED (the
+the scalar, point, ref and container kinds (``OwnedField``'s second base,
+``_dauntless_host.OwnedDescr``; Stage 7b, the containers Task 6b). The few left MIRRORED (the
 NativeField family that is no OwnedField: the AI nodes' fields, the ship's
 control inputs and AI root, ``_containing_set``, ``_articulation_leaf``,
 the watcher slots; listed by
@@ -1174,6 +1174,10 @@ _C_SCALARS = {"PUSH_FLOAT": 0, "PUSH_INT": 1, "PUSH_OPT_INT": 1,
 #: review M1: `_k3_row`, a TorpField id) float, point and ref.
 _C_NEVER, _C_SCALAR, _C_POINT, _C_REF = -1, 1, 2, 3
 _C_TORP_FLOAT, _C_TORP_POINT, _C_TORP_REF = 4, 5, 6
+#: The aggregates' (Stage 7b Task 6b, the controller's ruling): the row
+#: path builds the container in C (owned_descr.cc aggregate_read).
+_C_FLOATS, _C_IDS, _C_VEC, _C_REFLIST, _C_SLOTMAP = 7, 8, 9, 10, 11
+_C_SPHERES, _C_HULLBOX, _C_RAMP = 12, 13, 14
 
 
 class OwnedField(NativeField, _h.OwnedDescr):
@@ -1247,13 +1251,20 @@ class OwnedField(NativeField, _h.OwnedDescr):
         field id, or never for a key the build has no field for (the slow
         body then raises where it always did)."""
         kind, sub = self._c_shape()
-        fid = 0
+        fid, extra = 0, ()
         if kind != _C_NEVER:
             try:
                 fid = _fid(self._key)
+                extra = self._c_extra()
             except (KeyError, AttributeError):
-                kind, sub = _C_NEVER, 0
-        self._c_arm(kind, fid, sub)
+                kind, sub, fid, extra = _C_NEVER, 0, 0, ()
+        self._c_arm(kind, fid, sub, *extra)
+
+    def _c_extra(self) -> tuple:
+        """The armed kind's extra `_c_arm` arguments: a ref list's side and
+        keep keys, the slot map's side key, the hull box's and the ramp's
+        other field ids. None by default."""
+        return ()
 
     def __set__(self, obj, value) -> None:
         tr = self._trusted
@@ -1559,8 +1570,14 @@ class _OwnedAggregate(OwnedField):
         except KeyError:
             return self._off_row(d)
 
-    # The aggregates keep a Python read (the C base serves none of them);
-    # OwnedPoint and OwnedRef take the C one back.
+    # The Python read. The kinds the C base serves take its read back
+    # (`__get__ = _h.OwnedDescr.__get__` with a `_c_shape` of their own):
+    # OwnedPoint and OwnedRef (Stage 7b Task 1), and since Task 6b the
+    # container kinds (OwnedFloatList, OwnedRampField, OwnedNotifiedSet,
+    # OwnedRefList, OwnedOffset, OwnedOptTuple, OwnedVecTuple, OwnedIds,
+    # OwnedSlotMap, OwnedHullBox, OwnedSpheres), whose row path builds the
+    # container in C (owned_descr.cc aggregate_read). The memos, the root
+    # list, the pose map, the engage state and OwnedOptView keep this one.
     __get__ = _get_slow
 
     def _c_shape(self) -> tuple:
@@ -1602,9 +1619,20 @@ class OwnedFloatList(_OwnedAggregate):
     3b spec §4.4: `slot_heal` must never fire). The shield faces are a
     fixed shape and have no `resize`."""
 
+    # The C base's read (Stage 7b Task 6b): the row path in C, else
+    # _get_slow.
+    __get__ = _h.OwnedDescr.__get__
+
     def __init__(self, key=None, resizable: bool = False) -> None:
         super().__init__(list, key)
         self._resizable = resizable
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedFloatList._read_view:
+            return _C_FLOATS, 0
+        return _C_NEVER, 0
 
     def resize(self, obj, n: int, fill) -> None:
         """`obj.<field>` to `n` entries, as ONE whole-value write: the first
@@ -1689,8 +1717,22 @@ class OwnedRampField(_OwnedAggregate):
     with or without a row (Stage 3e); `set_at` takes None or what float()
     takes."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self, key=None) -> None:
         super().__init__(list, key)
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedRampField._read_view \
+                and cls._read is OwnedRampField._read \
+                and self._key == "_ramp_fraction":
+            return _C_RAMP, 0
+        return _C_NEVER, 0
+
+    def _c_extra(self) -> tuple:
+        return (_fid("_ramp_set"),)
 
     def _read(self, h):
         vals = _h.combat_get_floats(h, _fid("_ramp_fraction"))
@@ -1768,8 +1810,17 @@ class OwnedNotifiedSet(_OwnedAggregate):
     write must be iterable: anything else raises TypeError at the setter
     (Stage 3e)."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self, key=None) -> None:
         super().__init__(set, key)
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedNotifiedSet._read_view:
+            return _C_IDS, 1
+        return _C_NEVER, 0
 
     def _validate(self, value):
         try:
@@ -2018,7 +2069,18 @@ class OwnedRefList(_OwnedRefKind):
         super().__set_name__(owner, name)
         self._side = name + "_unnamed"
 
-    def __get__(self, obj, owner=None):
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is OwnedRefList._get_slow \
+                and cls._members is OwnedRefList._members \
+                and cls._tidy is OwnedRefList._tidy:
+            return _C_REFLIST, 0
+        return _C_NEVER, 0
+
+    def _c_extra(self) -> tuple:
+        return (self._side, self._keep)
+
+    def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
         if _owned_pending and "_nslot" in obj.__dict__ \
@@ -2040,6 +2102,10 @@ class OwnedRefList(_OwnedRefKind):
             return d[self._name]
         except KeyError:
             return self._off_row(d)
+
+    # The C base's read (Stage 7b Task 6b): the row path with no -2 member
+    # and nothing to tidy in C, else _get_slow.
+    __get__ = _h.OwnedDescr.__get__
 
     def _tidy(self, d, ids) -> None:
         """A kernel cleared the list (K1's and K2's StopFiring write an
@@ -2135,8 +2201,18 @@ class OwnedOffset(_OwnedAggregate):
     point it got changes nothing. forget_rows hands back a TGPoint3 or
     None."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self, key=None) -> None:
         super().__init__(OFFSET, key)
+
+    def _c_shape(self) -> tuple:
+        # None (an unset row) or a fresh TGPoint3: an optional point.
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedOffset._read:
+            return _C_POINT, 1
+        return _C_NEVER, 0
 
     def _validate(self, value):
         """`value`, or TypeError for a TGPoint3 whose components float()
@@ -2308,9 +2384,21 @@ class OwnedOptTuple(_OwnedValue):
     None or an n-sequence (list or tuple) of ints and floats, stored as
     floats, and raises TypeError otherwise."""
 
+    # The C base's read (Stage 7b Task 6b). OwnedOptView keeps its own
+    # `__get__`, which calls this one; OwnedOptFloat's `_read` is its own,
+    # so it is never armed (the slow body reads).
+    __get__ = _h.OwnedDescr.__get__
+
     def __init__(self, n: int, key=None) -> None:
         super().__init__(list, key)
         self._n = n
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedOptTuple._read:
+            return _C_FLOATS, 1
+        return _C_NEVER, 0
 
     def _validate(self, value):
         if value is None:
@@ -2504,10 +2592,19 @@ class OwnedVecTuple(_OwnedValue):
     AttributeError; an optional one reads None, with or without a row
     (`_seed`: None is "not derived yet")."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self, n: int, key=None, optional: bool = False) -> None:
         super().__init__(list, key)
         self._n = n
         self._optional = optional
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedVecTuple._read:
+            return _C_VEC, 1 if self._optional else 0
+        return _C_NEVER, 0
 
     def _validate(self, value):
         if value is None and self._optional:
@@ -2555,10 +2652,19 @@ class OwnedIds(_OwnedAggregate):
     iterable of ints within int64; anything else is refused. `contains`
     answers membership from the row without building the container."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self, type_, key=None) -> None:
         if type_ not in (list, set):
             raise TypeError("OwnedIds is list or set")
         super().__init__(type_, key)
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedIds._read:
+            return _C_IDS, 0 if self._type is list else 1
+        return _C_NEVER, 0
 
     def _validate(self, value):
         try:
@@ -2706,7 +2812,20 @@ class OwnedSlotMap(_OwnedRefKind):
         except KeyError:
             return self._off_row(d)
 
-    __get__ = _get_slow
+    # The C base's read (Stage 7b Task 6b): a map with no -2 ammo in C,
+    # else _get_slow.
+    __get__ = _h.OwnedDescr.__get__
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is OwnedSlotMap._get_slow \
+                and cls._read_dict is OwnedSlotMap._read_dict \
+                and cls._resolve is OwnedSlotMap._resolve:
+            return _C_SLOTMAP, 0
+        return _C_NEVER, 0
+
+    def _c_extra(self) -> tuple:
+        return (self._side,)
 
     @staticmethod
     def _resolve(t, slot, side):
@@ -2779,8 +2898,20 @@ class OwnedHullBox(_OwnedValue):
     ``del`` writes None. The degenerate-extent and scale rules stay in the
     reader (combat._hull_box_for)."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self) -> None:
         super().__init__(None, "_shield_hull_box_center")
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedHullBox._read:
+            return _C_HULLBOX, 0
+        return _C_NEVER, 0
+
+    def _c_extra(self) -> tuple:
+        return (_fid("_shield_hull_box_half"), _fid("hull_box_set"))
 
     def _validate(self, value):
         if value is None:
@@ -2821,8 +2952,17 @@ class OwnedSpheres(_OwnedValue):
     write takes a list or tuple of 4-sequences of ints and floats; anything
     else is refused."""
 
+    __get__ = _h.OwnedDescr.__get__     # the C base's read (Stage 7b 6b)
+
     def __init__(self) -> None:
         super().__init__(list, "spheres")
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read_view is OwnedSpheres._read:
+            return _C_SPHERES, 0
+        return _C_NEVER, 0
 
     def _validate(self, value):
         try:

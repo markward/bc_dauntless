@@ -13,6 +13,11 @@ namespace dauntless::host::owned_descr {
 // set if PyType_Ready failed). Static: never freed.
 PyTypeObject* type();
 
+// The aggregate read bindings as raw C-API functions (Stage 7b Task 6b):
+// combat_get_floats, combat_get_ids, combat_ids_contains, combat_get_vec,
+// combat_get_spheres. A null-terminated static array; the module adds each.
+PyMethodDef* read_binding_defs();
+
 // Is `t`'s tp_descr_get the OwnedDescr C get (the test hook
 // `_descr_get_is_c`)?
 bool is_c_get(PyTypeObject* t);

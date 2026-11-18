@@ -136,16 +136,19 @@ def _slow_calls(fn):
 #: The engine kinds whose read is the C base's (rule 4 held for each).
 C_KINDS = (nc.OwnedField, nc.OwnedScalar, nc.PreprocessStatusField,
            nc.OwnedClassDefault, nc.OwnedPoint, nc.TurnGoalSetpoint,
-           nc.OwnedRef, nc.OwnedMountRef)
+           nc.OwnedRef, nc.OwnedMountRef,
+           # The aggregates (Stage 7b Task 6b; their exactness:
+           # test_owned_aggregate_c_reads.py). OwnedOptFloat inherits the
+           # slot and is never armed (its own `_read`): the slow body reads.
+           nc.OwnedFloatList, nc.OwnedRampField, nc.OwnedNotifiedSet,
+           nc.OwnedRefList, nc.OwnedOffset, nc.OwnedOptTuple,
+           nc.OwnedOptFloat, nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap,
+           nc.OwnedHullBox, nc.OwnedSpheres)
 #: Kinds that keep a Python `__get__` of their own (the C base serves none
 #: of their reads).
-PY_KINDS = (nc._OwnedAggregate, nc.OwnedFloatList, nc.OwnedRampField,
-            nc.OwnedNotifiedSet, nc.OwnedRefList, nc.OwnedOffset,
-            nc.OwnedOptTuple, nc.OwnedOptView, nc.OwnedOptFloat,
+PY_KINDS = (nc._OwnedAggregate, nc.OwnedOptView,
             nc.AngularSpaceField, nc.EvalMemoField, nc.ArityCacheField,
-            nc.RootNodeList, nc.OwnedPoseMap, nc.EngageStateField,
-            nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap, nc.OwnedHullBox,
-            nc.OwnedSpheres)
+            nc.RootNodeList, nc.OwnedPoseMap, nc.EngageStateField)
 
 
 def test_the_served_kinds_take_the_c_base():

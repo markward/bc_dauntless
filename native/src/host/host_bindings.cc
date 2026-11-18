@@ -22697,17 +22697,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // OwnedNotifiedSet; native App layer Stage 3a). Tuples, so an
         // in-place write on the result raises. A stale handle raises
         // ValueError; an index past the list raises IndexError.
-        m.def("combat_get_floats",
-              [fld](std::int64_t h, int f) {
-                  const std::vector<double> v =
-                      cb::mirror().get_floats(h, fld(f));
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::float_(v[i]);
-                  return t;
-              },
-              py::arg("handle"), py::arg("field"),
-              "A FloatList field as a tuple of floats.");
+        // combat_get_floats, combat_get_ids, combat_ids_contains,
+        // combat_get_vec, combat_get_spheres: raw C-API functions (Stage 7b
+        // Task 6b: the pybind11 dispatch was most of an aggregate read's
+        // cost), defined beside the C read in owned_descr.cc.
+        for (PyMethodDef* def = dauntless::host::owned_descr::read_binding_defs();
+             def->ml_name != nullptr; ++def)
+            m.add_object(def->ml_name,
+                         py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                             def, nullptr, m.attr("__name__").ptr())));
         m.def("combat_push_float_at",
               [fld](std::int64_t h, int f, std::int64_t i, double v) {
                   if (i < 0) throw std::out_of_range("negative index");
@@ -22718,56 +22716,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("value"),
               "Set ONE element of a FloatList field; IndexError past the "
               "end.");
-        m.def("combat_get_ids",
-              [fld](std::int64_t h, int f) {
-                  const std::vector<std::int64_t> v =
-                      cb::mirror().get_ids(h, fld(f));
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::int_(v[i]);
-                  return t;
-              },
-              py::arg("handle"), py::arg("field"),
-              "An id-list field as a tuple of ints.");
-        // Stage 7b Task 1 (spec 2026-11-18 §4): the reads the new owned
-        // kinds need. A stale handle raises ValueError, as every read.
-        m.def("combat_ids_contains",
-              [fld](std::int64_t h, int f, std::int64_t id) {
-                  const std::vector<std::int64_t> v =
-                      cb::mirror().get_ids(h, fld(f));
-                  return std::find(v.begin(), v.end(), id) != v.end();
-              },
-              py::arg("handle"), py::arg("field"), py::arg("id"),
-              "Is `id` in an id-list field (OwnedIds.contains: no tuple or "
-              "frozenset is built)?");
-        m.def("combat_get_vec",
-              [fld](std::int64_t h, int f) -> py::object {
-                  const std::vector<double> v = cb::mirror().get_fv(h, fld(f));
-                  if (v.empty()) return py::none();
-                  py::tuple t(v.size());
-                  for (size_t i = 0; i < v.size(); ++i)
-                      t[i] = py::float_(v[i]);
-                  return std::move(t);
-              },
-              py::arg("handle"), py::arg("field"),
-              "A Vec3 / Vec4 field (OwnedVecTuple, OwnedHullBox) as a tuple "
-              "of floats, or None when the row holds it unset.");
-        m.def("combat_get_spheres",
-              [](std::int64_t h) {
-                  const cb::ObjectRow* r = cb::mirror().object(h);
-                  if (r == nullptr)
-                      throw std::invalid_argument(
-                          "combat mirror: stale or non-Object handle");
-                  py::tuple t(r->spheres.size());
-                  for (size_t i = 0; i < r->spheres.size(); ++i) {
-                      const cb::Sphere& sp = r->spheres[i];
-                      t[i] = py::make_tuple(sp.x, sp.y, sp.z, sp.r);
-                  }
-                  return t;
-              },
-              py::arg("handle"),
-              "An Object row's spheres (OwnedSpheres) as a tuple of "
-              "(x, y, z, r) float tuples.");
         m.def("combat_set_id_lists",
               [fld](std::int64_t h, int f,
                     const std::vector<std::vector<std::int64_t>>& v) {

@@ -26,7 +26,6 @@ from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
 from engine.appc import death_check as _death_check
 from engine.appc import effect_queue as _effect_queue
-from engine.appc.native_combat import NativeRefField  # noqa: F401
 
 
 def subsystem_world_position(sub, ship=None):
