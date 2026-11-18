@@ -190,8 +190,12 @@ std::optional<std::vector<MeshFixSmoothing>> decode_smoothing(std::string_view b
 // Identity for a block with no NiNode ancestors.
 glm::mat4 nif_block_world(const nif::File& file, std::size_t block_index);
 
-// Apply every merge, shape edit and texture op in `fix` to `file`, or none
-// of them. A texture op appends an NiImage + NiTextureProperty block pair
+// Apply every merge, shape edit, added shape, smoothing record and texture op
+// in `fix` to `file` (in that order), or none of them. Added shape k appends
+// a NiTriShapeData (block N + 2k, N = the unmodified block count) and a
+// NiTriShape (N + 2k + 1) linked under its parent NiNode, and lists the
+// NiTriShape in `file.added_shape_blocks`; smoothing and texture ops may name
+// it. A texture op appends an NiImage + NiTextureProperty block pair
 // (fresh link ids) and links the property onto the shape itself; a flipbook
 // op appends a NiTextureProperty + NiFlipController + one NiImage per frame.
 // Returns "" on success, otherwise the reason and leaves `file` unchanged.

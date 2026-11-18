@@ -12,6 +12,7 @@ add_executable(assets_tests
     cpu/mesh_fix_texture_test.cc
     cpu/mesh_fix_smoothing_test.cc
     cpu/mesh_fix_flipbook_test.cc
+    cpu/mesh_fix_added_shape_test.cc
     cpu/gltf_load_test.cc
     cpu/hull_source_test.cc
     cpu/model_build_test.cc
