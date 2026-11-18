@@ -134,7 +134,10 @@ class _Node:
 
 class _Pusher:
     """Cyclic garbage whose __del__ writes a live ship's field back to
-    itself: an idempotent NativeField push, from the collecting thread."""
+    itself: an idempotent write, from the collecting thread. `_radius` /
+    `_scale` are owned by the Object row since Stage 7b Task 3: the value
+    is read through the descriptor (off the main thread, read-your-writes),
+    and the write is an owned one, queued off the main thread."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -143,7 +146,7 @@ class _Pusher:
 
     def __del__(self):
         c, ship = self.churn, self.churn.ship
-        setattr(ship, self.field, ship.__dict__[self.field])
+        setattr(ship, self.field, getattr(ship, self.field))
         c.issued.append((c.tick, self.field,
                          threading.get_ident() != _MAIN))
 

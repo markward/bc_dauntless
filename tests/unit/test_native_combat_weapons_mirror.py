@@ -336,7 +336,8 @@ def test_children_follow_add_child_subsystem(arena):
     before = list(phasers._children)
     extra = PhaserBank("Extra")
     phasers.AddChildSubsystem(extra)
-    assert phasers._children == before + [extra]
+    # Owned since Stage 7b Task 2: a read is a tuple.
+    assert list(phasers._children) == before + [extra]
     assert _dump(phasers)["_children"] == [_slot(c) for c in before] + [
         _slot(extra)]
     assert _dump(extra)["_parent_subsystem"] == _slot(phasers)

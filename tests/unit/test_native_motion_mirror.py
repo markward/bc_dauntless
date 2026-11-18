@@ -126,7 +126,8 @@ IES_FLOATS = ("_power_percentage_wanted", "_max_speed", "_max_accel",
 
 
 def _ies_expect(ies):
-    return {n: float(ies.__dict__[n]).hex() for n in IES_FLOATS}
+    # Through the descriptors: owned by the row since Stage 7b Task 4.
+    return {n: float(getattr(ies, n)).hex() for n in IES_FLOATS}
 
 
 def _ies_got(ies):
