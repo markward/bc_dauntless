@@ -496,6 +496,32 @@ def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
     target.__dict__.pop("_nslot")
 
 
+def test_a_stale_referent_put_raises_once_not_at_every_rebuild():
+    """Task 5 re-review N-b: the torpedo L2 leaves row-less is not put
+    again by every table rebuild (K3's and the render feed's,
+    `_k3_table_current`), so `_StaleReferent` is raised once, as before
+    L2. It stays row-less, every value in its dict, until the table is
+    cleared (forget_rows, reset): then a rebuild tries again, and a target
+    that is no longer stale gives it a row."""
+    target = App.ShipClass_Create("B7StaleOnce")
+    t = Torpedo()
+    t.SetDamage(140.0)
+    t._target_ship = target
+    _h.combat_unregister(target.__dict__["_nslot"])     # its handle: stale
+    with pytest.raises(nc._StaleReferent):
+        projectiles.register(t)
+    for _ in range(3):
+        nc.torpedo_table_rebuild(projectiles._active)
+        nc._k3_table_current()
+    assert "_k3_row" not in t.__dict__
+    assert t.GetDamage() == 140.0 and t._target_ship is target
+    target.__dict__.pop("_nslot")       # no row: the target is -2 now
+    nc.torpedo_table_clear()
+    nc.torpedo_table_rebuild(projectiles._active)
+    assert "_k3_row" in t.__dict__
+    assert t._target_ship is target and t.GetDamage() == 140.0
+
+
 def test_the_off_main_read_skips_a_queued_write_the_drain_refuses():
     """Task 5 review N1: an off-main target write whose referent's handle
     is stale (a test bug, §8 item 6) is refused at the drain

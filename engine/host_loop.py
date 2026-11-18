@@ -5217,6 +5217,7 @@ _system_nebula_pushed_for = None  # str | None | _SYSTEM_NEBULA_UNKNOWN
 # for: a veil-dial change re-solves k_sys and forces a re-push.
 _system_nebula_pushed_veil = None  # float | None
 _hull_discharge = None  # HullDischargeDriver | None
+_nebula_wake = None     # NebulaWakeTracker | None
 
 
 def _nebula_clump_rate(neb) -> float:
@@ -5226,7 +5227,6 @@ def _nebula_clump_rate(neb) -> float:
     such a nebula, counted, so it does no damage; review L1)."""
     damage = neb.GetDamage()
     return 0.0 if damage is None else damage[0]
-_nebula_wake = None     # NebulaWakeTracker | None
 
 
 def _dim_suns(suns, streak):

@@ -1831,8 +1831,13 @@ class OwnedRef(_OwnedRefKind):
 
     Read: a handle -> its object (row_object); -1 -> None; -2 -> the
     object kept in `<name>_keep`. So a script-set target the mirror
-    cannot name reads back as itself (SDK-forced: GetTarget returns what
-    SetTarget was given). Write: pushes the handle and keeps no
+    cannot name reads back as itself. Our design, not SDK-forced: SWIG has
+    no WeaponSystem GetTarget / SetTarget (only ShipClass, Torpedo,
+    OptimizedFireScript and StartFiringEvent have one), and its
+    Weapon.GetTargetID (App.py:5794) has no SDK caller on a weapon. The
+    engine's own readers (WeaponSystem.GetTarget, the fire paths aiming at
+    `_target` / `_held_target`) need the object written, as from the
+    plain attribute this field replaced. Write: pushes the handle and keeps no
     `__dict__[name]` copy; a referent with no handle pushes -2. The
     referent written is kept in `<name>_keep` (_OwnedRefKind: liveness),
     which is never read for the value except at a -2 entry (Stage 7b
@@ -7451,6 +7456,12 @@ def art_after_step(ship, h, flipped: bool) -> None:
 _k3_dirty = True
 # handle -> torpedo, for every row in the table.
 _k3_rows: dict = {}
+# Torpedoes whose last put met a referent's stale handle (_torp_put: a
+# test bug, spec 2026-11-18 §8 item 6), left row-less. A rebuild does not
+# put them again, so `_StaleReferent` is raised once, not at every rebuild
+# (Stage 7b Task 6, the Task 5 re-review's N-b; our design); clearing the
+# table (forget_rows, reset) forgets them, and the next rebuild tries again.
+_k3_refused = weakref.WeakSet()
 _torp_fids: dict = {}
 
 
@@ -8197,6 +8208,7 @@ def _torp_put(t) -> None:
             pass
         if d.get("_k3_row") == h:
             _torp_lost(t)
+        _k3_refused.add(t)
         raise
     if d.get("_k3_row") != h:
         return                  # lost on the way: Python keeps every value
@@ -8401,6 +8413,7 @@ def torpedo_table_clear() -> None:
     rebuild). Stage 3c §3.2; our design."""
     global _k3_dirty
     _k3_dirty = True
+    _k3_refused.clear()
     ok = available()
     for h, t in list(_k3_rows.items()):
         d = t.__dict__
@@ -8416,7 +8429,8 @@ def torpedo_table_clear() -> None:
 def torpedo_table_rebuild(active, dedupe=False) -> int:
     """Make the table hold `active`'s torpedoes (projectiles._active), in
     list order: rows of torpedoes still in the list are KEPT (data
-    untouched), torpedoes with no row get one (_torp_put), rows of
+    untouched), torpedoes with no row get one (_torp_put; not one in
+    `_k3_refused`), rows of
     torpedoes no longer in it are handed back and dropped, then one
     combat_torp_reorder puts the rows in list order. A no-op before the
     first configure() (rows only while the mirror is live). A torpedo in
@@ -8468,7 +8482,7 @@ def torpedo_table_rebuild(active, dedupe=False) -> int:
             d.pop("_k3_row", None)
     _k3_dirty = False
     for t in torps:
-        if "_k3_row" not in t.__dict__:
+        if "_k3_row" not in t.__dict__ and t not in _k3_refused:
             _torp_put(t)
     _h.combat_torp_reorder([h for h in (t.__dict__.get("_k3_row")
                                         for t in torps) if h is not None])
