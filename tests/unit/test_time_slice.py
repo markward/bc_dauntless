@@ -1,16 +1,14 @@
 """TimeSliceProcess / PythonMethodProcess / TimeSliceProcessManager, through
 their public surface (native App layer Stage 8, Task 8b.4 rewrite).
 
-Every test runs twice, under each implementation of
-``tests.helpers.time_slice_diff.IMPLS``: ``live`` (engine/appc/time_slice.py,
-the C record and table since Task 8b.3) and ``oracle`` (the frozen Python
-manager, tests/helpers/time_slice_oracle.py). So each expectation below is
-the oracle's too: a test that pins BC's measured spacing pins the rule the
-differential (tests/unit/test_time_slice_differential.py) compares, not a
+Every test runs under each implementation of
+``tests.helpers.time_slice_diff.IMPLS``: since the frozen Python oracle
+retired (Stage 8.end) that is ``live`` alone (engine/appc/time_slice.py, the
+C record and table since Task 8b.3). Until then each expectation below was
+the oracle's too, so a test that pins BC's measured spacing pins the rule
+the recorded vectors (tests/unit/test_time_slice_vectors.py) replay, not a
 property of one implementation. Registration is read through ``count()``
 (it compacts, as ``_live()`` does), never through a manager's private list.
-When the oracle retires (8.end) the ``oracle`` parameter goes and these run
-on the live engine alone.
 """
 import random
 

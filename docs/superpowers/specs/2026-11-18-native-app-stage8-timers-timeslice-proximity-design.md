@@ -1,7 +1,9 @@
 # Native App layer Stage 8 — native timers, TimeSlice, the proximity loop and the tick queues
 
-**Status:** design DRAFT, 2026-11-18. Not started. Five branches, each in
-its own worktree:
+**Status:** BUILT, 2026-11-18 (§11 Outcome): integrated with Stage 7 on
+`ws/native-app-stage78` and the four oracles retired; not merged, not
+live-checked. The golden A/B, the launch tiers, the perf capture and Mark's
+live checks are owed. As designed, five branches, each in its own worktree:
 
 - **8.0** (prelude), **8a** (timers), **8b** (TimeSlice) and **8d** (tick
   queues) branch off the Stage 7e tip (`ws/native-app-stage7e-row-tokens`,
@@ -790,7 +792,8 @@ few seconds.
   text, so a different zlib cannot fail it.
 
 **Retire at 8.end.** The four oracles are deleted, and the differentials
-replay the vectors.
+replay the vectors. **Done (8.end.1, §11):** the drift tests and every
+oracle-vs-live arm went with them; the vectors cannot be re-recorded.
 
 ## 5. Rejected
 
@@ -1000,7 +1003,54 @@ Verified as the recon stated (code-read): `timers.py:9-125`,
 
 ## 11. Outcome
 
-(To be written at 8.end.)
+**Built (2026-11-18), integrated on `ws/native-app-stage78`** with Stage 7
+(7b, 7e, 7d; 7c is merged afterwards), in the order 7d, 8.0 + 8a, 8b, 8d,
+8c. Not merged into a release line, not live-checked.
+
+- **8.0** (prelude): the `"delivery"` native context
+  (`native/src/host/native_context.h`), pushed by the timer and TimeSlice
+  delivery loops, and the exit check's `("<native>", "delivery")` driver.
+- **8a** (timers): a TGTimer's numbers in a native record, each manager's
+  timers in a native table, stepped by a C walk
+  (`native/src/host/timer_{table,bindings}.{h,cc}`); every T1-T12 quirk kept
+  like for like; `TGTimerManager.tick` and `get_time` are C fixed getters
+  (`c_getters._timers()`).
+- **8b** (TimeSlice): `ProcessRecord` / `ProcessTable` and the C tick
+  (`native/src/host/time_slice_{table,bindings}.{h,cc}`), S1-S13 kept.
+- **8c** (proximity, P1): the epoch in C, every set door touches, one C
+  pass loop (`native/src/host/proximity_pass{,_core}.{h,cc}`); Python runs
+  only the build and the reported rows. P2 deferred.
+- **8d** (tick queues, D2): one native `TickQueues` for alert levels,
+  group changes and condition events, their three drain orders kept
+  (`native/src/host/tick_queues.{h,cc}`); `GameLoop.tick` makes one
+  `_h.tickq_drain` call.
+
+**Programme item 4, exception (a): closed.** `TGTimerManager.tick` and
+`TimeSliceProcessManager.tick` left the exit check's `DRIVERS`: both walks
+are C, and their deliveries are exception (c)'s family under `"delivery"`.
+The proximity pass and the tick queues push NO native context (rulings in
+§3.3, §3.4 and §6): their callbacks' engine frames stay judged "plain", as
+under the Python passes they replaced. The launched exit run is owed.
+
+**The oracles are retired (8.end.1).** `tests/helpers/{timer,time_slice,
+proximity_pass,tick_queue}_oracle.py` are deleted, with their drift tests,
+body-text checks and every oracle-vs-live arm. The live engine replays the
+recorded vectors (`tests/fixtures/{timer,time_slice,proximity_pass}_vectors
+.json.gz`, `tick_queue_vectors.json`), which cannot be re-recorded. Kept,
+on the live side alone: every vector replay, the quiet-tick pins, the
+directed tests (the timer release orders, now literal; the tick queues'
+named rules, each the oracle's answer spelt out), the fuzzers' determinism,
+coverage and lifetime checks, the gc-timing controls, and the proximity
+audit with its planted controls. The audit keeps the frozen pass's `_key`
+as its own test-only key (`proximity_pass_diff._audit_key`, §3.3) and
+compares a reused table with the one the live `_build` makes now; the
+`reference` pass is `tests/unit/test_proximity_table.py`'s
+`_reference_pass`.
+
+**Owed (the controller; Mark):** the integrated golden A/B against the 7d
+tip; the union of the four launch lists; a Release perf capture of
+`combat_stress` at 128 ships (a new SIG against SIG-248's rows); Mark's
+live checks (§8); the merge gate only when Mark says to merge.
 
 **8c amendment to §2.4 P5 (controller ruling on the 8c.2 review, L1;
 recorded at 8c.3).** P5's "exactly when today's `_key` or epoch would

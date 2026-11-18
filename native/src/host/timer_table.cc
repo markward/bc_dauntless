@@ -1,6 +1,6 @@
 // native/src/host/timer_table.cc
 //
-// TGTimer._advance (tests/helpers/timer_oracle.py), bit for bit: see
+// TGTimer._advance (the retired Stage 8 oracle's), bit for bit: see
 // timer_table.h. On DAUNTLESS_HOST_EXACT_FP_SOURCES.
 #include "timer_table.h"
 

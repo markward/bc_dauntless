@@ -5,23 +5,20 @@ proximity pass and returns its TRACE; ``run_case(name, impl)`` does the same
 for a named, deterministic case (:data:`CASES`). ``impl`` names an entry of
 :data:`IMPLS`:
 
-* ``"live"``: engine/appc/proximity_table.py as it runs today, through
-  ``planet.evaluate_proximity_checks`` (loop.py's call);
-* ``"oracle"``: the frozen copy (tests/helpers/proximity_pass_oracle.py), its
-  own epoch and table. While it runs, ``proximity_table.touch`` and
-  ``retrigger`` -- the two calls the engine's ProximityCheck /
-  ProximityManager / forget_deleted make into the pass -- are routed to the
-  oracle's;
-* ``"touching"`` (8c.2): the oracle where every SET door touches too --
-  ``proximity_table.touch_sets`` (the `_SetDict` writes, the `_sets` setter,
-  a set's `_proximity_manager` written) is routed to the oracle's touch, and
-  a manager swap touches at a pass's start. Live must equal it row for row;
-* ``"reference"``: the oracle's ``_reference_pass``, the old pass (every set,
-  every registered check, its own ``Evaluate``). It has no table, so it is
-  compared on the SDK-visible rows only (:func:`sdk_view`), and only in the
-  ``ref_safe`` mode: a handler there never writes, in place, the set dict
-  the pass began on, which the old pass (iterating that dict) cannot
-  survive.
+* ``"live"``: engine/appc/proximity_table.py and the C pass as they run
+  today, through ``planet.evaluate_proximity_checks`` (loop.py's call);
+* ``"reference"``: ``_reference_pass`` (tests/unit/test_proximity_table.py),
+  the old pass (every set, every registered check, its own ``Evaluate``).
+  It has no table, so it is compared on the SDK-visible rows only
+  (:func:`sdk_view`), and only in the ``ref_safe`` mode: a handler there
+  never writes, in place, the set dict the pass began on, which the old
+  pass (iterating that dict) cannot survive.
+
+The frozen Python pass (the oracle) and ``touching`` (the oracle whose set
+doors touched, which live equalled row for row) retired at Stage 8.end:
+their traces are the recorded vectors (tests/fixtures/
+proximity_pass_vectors.json.gz), which tests/unit/
+test_proximity_pass_vectors.py replays against live.
 
 Spec: docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-
 proximity-design.md sections 2.4 (P1-P5), 3.3 (the doors) and 4.
@@ -39,8 +36,7 @@ by creation order: ``M0`` / ``M1`` managers, ``S0`` sets, ``B0`` bodies,
 * table mechanics, from the table impls only: ``("build", levels, rows)``
   for each ``_build`` (the sets with their check counts, and every row as
   (check, object or ``WHOLE``, explicit anchor, want byte)); ``("report",
-  start, rows)`` for each report (the oracle's ``_Table.report``, live's C
-  pass through its observer); ``("run", check, object)`` then
+  start, rows)`` for each report (live's C pass, through its observer); ``("run", check, object)`` then
   ``("ran", result)`` for each ``_run``; ``("finish", check, object)`` for
   each ``_finish_old_way``;
 * ``("AUDIT", where, kind)`` when the audit (below) fails;
@@ -61,41 +57,28 @@ by creation order: ``M0`` / ``M1`` managers, ``S0`` sets, ``B0`` bodies,
 THE AUDIT (spec section 3.3, "The len part of _key"; risk 2), test-only.
 Before every pass, and after every ``_run`` that may have run a handler
 without moving the epoch, if the impl has a table it would reuse
-(``fresh_table``: today, one ``touch`` has not dropped), the run checks
-that table against the FROZEN code:
+(``fresh_table``: no door since its build, and the same manager set dict),
+the run checks that table:
 
-* the key: the frozen ``_key`` of the current sets (read without creating
-  a manager; a missing one reads as a change) against the frozen ``_key``
-  of the levels the table was built from (recorded at the build, so the
-  impl's own key, or its absence after 8c.2, does not matter). ``kind`` is
+* the key: :func:`_audit_key` (the frozen pass's ``_key``, kept here as the
+  audit's, test-only: spec section 3.3) of the current sets (read without
+  creating a manager; a missing one reads as a change) against that of the
+  levels the table was built from (recorded at the build). ``kind`` is
   ``"len"`` when only a check list's length changed (an append that
-  skipped ``touch``: today's own guard), else ``"ids"`` (a set, a list or
-  the order changed);
-* the content, when the key agrees: the table must equal the one the
-  frozen ``_build`` makes from the same levels now (every row, slot, r2
-  and want byte); else ``kind`` is ``"rows"`` (a check-list, radius or
-  anchor change that skipped ``touch``, or a ``retrigger`` that did not
-  patch).
+  skipped ``touch``), else ``"ids"`` (a set, a list or the order changed);
+* the content, when the key agrees: the table must equal the one
+  ``proximity_table._build`` (captured unwrapped at import) makes from the
+  same levels now (every row, slot, r2 and want byte); else ``kind`` is
+  ``"rows"`` (a check-list, radius or anchor change that skipped
+  ``touch``, or a ``retrigger`` that did not patch).
 
 A flagged kind that the impl's ``covers`` names is a failure, a door that
-missed the epoch, and adds an ``("AUDIT", where, kind)`` row. The frozen
-oracle covers ``("len", "rows")``: it has no set doors, and its key catches
-what they would. Live and ``touching`` cover ``("len", "ids", "rows")``
-(8c.2: every set door touches, and live keys nothing per tick).
-``audit_covers`` overrides it for the control tests, which prove the audit
-flags every set door the frozen pass leaves to its key.
-
-8c.2'S COMPARISON (controller ruling; 8c.1 review M2). A set door that
-touches mid-pass makes live finish the old way where the frozen pass
-carries on from its table, so live's mechanics rows and ``alive`` rows (a
-table dropped earlier frees a deleted set earlier) differ from the frozen
-oracle's by design. Live is compared row for row with ``touching``, and
-with the frozen oracle on :func:`sdk_view` only; ``touching`` and the frozen
-oracle agree on :func:`sdk_view` (touching on a set door changes no fire).
+missed the epoch, and adds an ``("AUDIT", where, kind)`` row. Live covers
+``("len", "ids", "rows")`` (8c.2: every set door touches, and live keys
+nothing per tick). ``audit_covers`` overrides it.
 
 8c.3: LIVE'S PASS IS C. The table mechanics are logged by wrapping module
-attributes (``_build``, ``_run``, ``_finish_old_way``; the oracle's
-``_Table.report``). Live's loop (``_h.proximity_pass``) calls the callables
+attributes (``_build``, ``_run``, ``_finish_old_way``). Live's loop (``_h.proximity_pass``) calls the callables
 registered once (``proximity_table.install_pass``), so live re-registers
 them after wrapping, and logs each report through the pass's test-only
 observer (``install_pass(observe=...)``); its uninstall registers the real
@@ -116,8 +99,7 @@ refcount), so the trace cannot depend on where collections run;
 ``test_gc_mode_trace_does_not_depend_on_when_collections_run`` proves it.
 
 Every run leaves nothing behind: ``App.g_kSetManager`` (re-registered),
-``AddEvent``, both modules' tables and patches, and gc's state are
-restored.
+``AddEvent``, the module's table and patches, and gc's state are restored.
 """
 from __future__ import annotations
 
@@ -135,7 +117,6 @@ from engine.appc.objects import ObjectClass
 from engine.appc.sets import (SetClass_Create, SetManager,
                               register_current_manager)
 from engine.appc.ships import ShipClass
-from tests.helpers import proximity_pass_oracle as oracle
 
 _DEFAULT_OPS = 200
 GC_THRESHOLD = (5, 2, 2)
@@ -150,15 +131,24 @@ SDK_KINDS = frozenset(("op", "act", "tick", "passed", "raise", "fire",
                        "state", "teardown", "end"))
 
 
-#: The frozen _key and _build, captured before any run wraps the oracle's.
-_FROZEN_KEY = oracle._key
-_FROZEN_BUILD = oracle._build
+def _audit_key(levels):
+    """The audit's key (the frozen pass's ``_key``, test-only since 8c.2:
+    spec section 3.3). The table holds every set and list in it, so these
+    ids cannot be reused while it lives; the length catches an append that
+    skipped touch."""
+    return tuple((id(s), id(c), -1 if c is None else len(c))
+                 for s, c in levels)
+
+
+#: The live _build, captured before any run wraps it: the audit's content
+#: reference (a table reused across a door that skipped touch differs from
+#: the one it makes now).
+_AUDIT_BUILD = proximity_table._build
 
 
 def _rows(t, whole):
-    """A table's content, comparable across the two modules' tables (their
-    _WHOLE_CHECK sentinels differ). ids are fine here: both tables are
-    read at the same moment, and none of this reaches the trace."""
+    """A table's content. ids are fine here: both tables are read at the
+    same moment, and none of this reaches the trace."""
     return (tuple((id(t.checks[k]), "W" if t.objs[k] is whole
                    else id(t.objs[k]), id(t.anchor_args[k]), t.where[k])
                   for k in range(len(t.checks))),
@@ -225,7 +215,7 @@ class _TableImpl:
     ``_build`` / ``_run`` / ``_finish_old_way`` and ``_Table.report``."""
 
     mod = None
-    covers = ("len", "rows")
+    covers = ()
 
     @property
     def whole(self):
@@ -250,10 +240,10 @@ class _TableImpl:
 
         def build(levels, key):
             t = real_build(levels, key)
-            # The frozen key of what it was built from, for the audit (by
+            # The audit key of what it was built from (by
             # id: _Table has no weakref slot, and holding it would change
             # its lifetime; a newer table with a reused id overwrites).
-            w.built_keys[id(t)] = _FROZEN_KEY(levels)
+            w.built_keys[id(t)] = _audit_key(levels)
             w.row(("build",
                    tuple((_label(s), None if c is None else len(c))
                          for s, c in levels),
@@ -297,15 +287,7 @@ class _TableImpl:
         mod.reset()
 
     def _hook_reports(self, log):
-        """Log each report: here by wrapping the oracle's ``_Table.report``
-        (its pass is Python)."""
-        real_report = self.mod._Table.report
-
-        def report(t, start):
-            out = real_report(t, start)
-            log(start, out)
-            return out
-        self._patch(self.mod._Table, "report", report)
+        raise NotImplementedError
 
     def uninstall(self):
         while self._saved:
@@ -314,12 +296,10 @@ class _TableImpl:
         self.mod.reset()
 
     def fresh_table(self):
-        """The table the next pass reuses if its key agrees: today, any
-        table ``touch`` has not dropped."""
-        return self.mod._table
+        raise NotImplementedError
 
     def epoch(self):
-        return self.mod._epoch
+        raise NotImplementedError
 
 
 class _Live(_TableImpl):
@@ -353,76 +333,6 @@ class _Live(_TableImpl):
         return proximity_table.epoch()
 
 
-class _Oracle(_TableImpl):
-    mod = oracle
-
-    def install(self):
-        # The engine's calls into the pass land on the oracle's epoch/table.
-        self._patch(proximity_table, "touch", oracle.touch)
-        self._patch(proximity_table, "retrigger", oracle.retrigger)
-        super().install()
-
-    def uninstall(self):
-        super().uninstall()
-        proximity_table.reset()
-
-    def run_pass(self):
-        oracle.evaluate()
-
-
-class _Touching(_Oracle):
-    """The frozen oracle where every SET door touches too (8c.1 review M2):
-    the `_SetDict` writes, the `_sets` setter and the `_proximity_manager`
-    writes (``proximity_table.touch_sets``) and the manager swap, seen at a
-    pass's start (it is not a write) as live sees it. Its key stays, so it
-    rebuilds wherever the frozen pass did as well.
-
-    It is what live should be, row for row (mechanics and lifetime
-    included): a set door mid-pass makes both finish the old way where the
-    frozen pass carried on from its table. Its SDK rows equal the frozen
-    pass's (the M2 proof: touching on a set door changes no fire)."""
-
-    covers = ("len", "ids", "rows")
-
-    def install(self):
-        real_touch = oracle.touch
-        self.built_from = None
-
-        def touch():
-            real_touch()
-            self.built_from = None
-        self._touch = touch
-        super().install()
-        # After _Oracle's own routing, which points touch at the original.
-        self._patch(proximity_table, "touch", touch)
-        self._patch(proximity_table, "touch_sets", touch)
-        self._patch(oracle, "touch", touch)
-        logged = oracle._build
-
-        def build(levels, key):
-            t = logged(levels, key)
-            # Read after _levels (inside evaluate): the dict this table is of.
-            self.built_from = App.g_kSetManager._sets
-            return t
-        self._patch(oracle, "_build", build)
-
-    def uninstall(self):
-        super().uninstall()
-        self.built_from = None
-
-    def _swapped(self):
-        return (self.built_from is not None
-                and App.g_kSetManager._sets is not self.built_from)
-
-    def run_pass(self):
-        if self._swapped():
-            self._touch()       # the manager swap door
-        oracle.evaluate()
-
-    def fresh_table(self):
-        return None if self._swapped() else oracle._table
-
-
 class _Reference:
     covers = ()
     whole = None
@@ -437,7 +347,8 @@ class _Reference:
         proximity_table.reset()
 
     def run_pass(self):
-        oracle._reference_pass()
+        from tests.unit.test_proximity_table import _reference_pass
+        _reference_pass()
 
     def fresh_table(self):
         return None
@@ -446,8 +357,7 @@ class _Reference:
         return 0
 
 
-IMPLS = {"live": _Live, "oracle": _Oracle, "touching": _Touching,
-         "reference": _Reference}
+IMPLS = {"live": _Live, "reference": _Reference}
 
 
 # -- coverage ----------------------------------------------------------------
@@ -547,7 +457,7 @@ class _World:
 
     def audit(self, where):
         """The key audit, then (key unchanged) the content audit: the table
-        the pass reuses must be the table the frozen _build makes now."""
+        the pass reuses must be the table _build makes now."""
         t = self.impl.fresh_table()
         if t is None:
             return
@@ -556,7 +466,7 @@ class _World:
             self.stats.hit("audit:checked_mid_pass")
         levels = self.peek_levels()
         old = self.built_keys[id(t)]
-        new = None if levels is None else _FROZEN_KEY(levels)
+        new = None if levels is None else _audit_key(levels)
         if new != old:
             if new is not None and len(new) == len(old) and all(
                     a[0] == b[0] and a[1] == b[1] for a, b in zip(old, new)):
@@ -565,8 +475,9 @@ class _World:
                 kind = "ids"
         else:
             self.stats.hit("audit:rows_checked")
-            fresh = _FROZEN_BUILD(levels, old)
-            if _rows(t, self.impl.whole) == _rows(fresh, oracle._WHOLE_CHECK):
+            fresh = _AUDIT_BUILD(levels, old)
+            if _rows(t, self.impl.whole) == _rows(fresh,
+                                                  proximity_table._WHOLE_CHECK):
                 return
             kind = "rows"
         if kind in self.covers:
@@ -1815,12 +1726,13 @@ def _case(script, must, must_not=(), ref=True, planted=False,
     """``ref``: the old pass can run the case, and its SDK-visible rows must
     agree (False where a handler writes the dict the old pass iterates, or
     where the case plants a path that skips the epoch). ``must`` and
-    ``must_not`` are the FROZEN oracle's expectations; ``must_live`` live's
-    own (8c.2 on). ``planted``: the case writes behind every door (a raw
-    append, a raw radius), an audit control live is not expected to agree
-    with anyone on. ``frozen_stale``: a door 8c.2 added changes what fires
-    against the frozen pass, which missed it (the old pass agrees with
-    live)."""
+    ``must_not`` were the retired FROZEN oracle's expectations (kept as the
+    record of what it did); ``must_live`` is live's own (8c.2 on), checked
+    with ``must_not`` unless ``frozen_stale``. ``planted``: the case writes
+    behind every door (a raw append, a raw radius), an audit control live
+    is not expected to agree with anyone on. ``frozen_stale``: a door 8c.2
+    added changes what fires against the frozen pass, which missed it (the
+    old pass agrees with live)."""
     return {"script": script, "must": must, "must_not": must_not,
             "ref": ref, "planted": planted, "frozen_stale": frozen_stale,
             "must_live": must_live}

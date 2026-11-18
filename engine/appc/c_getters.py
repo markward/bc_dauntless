@@ -555,8 +555,9 @@ def _time_slice() -> tuple:
     """The TimeSlice scheduler's C methods (native App layer Stage 8, Task
     8b.3; native/src/host/time_slice_bindings.h, over the Python-free core
     time_slice_table.h). Not getters: the same descriptor binding, for
-    method bodies that are C. The frozen Python bodies are
-    tests/helpers/time_slice_oracle.py's (spec
+    method bodies that are C. The frozen Python bodies they replaced (the
+    oracle, retired at Stage 8.end) live on as tests/fixtures/
+    time_slice_vectors.json.gz (spec
     docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
     §2.3, §3.2). Each process field lives in the process's ProcessRecord
     (`_process_record`); a process with none raises AttributeError."""
@@ -711,7 +712,8 @@ def _timers() -> tuple:
     ``__init__`` stores as ``_trec``, and the manager's table
     (``_timer_table``) with its walk. Not getters: the same descriptor
     binding, for method bodies that are C (as _event_bus()). The frozen
-    Python bodies are tests/helpers/timer_oracle.py's; spec
+    Python bodies they replaced (the oracle, retired at Stage 8.end) live on
+    as tests/fixtures/timer_vectors.json.gz; spec
     docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-
     proximity-design.md §3.1."""
     timer = ("engine.appc.timers", "TGTimer")

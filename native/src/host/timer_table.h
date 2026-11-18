@@ -2,8 +2,9 @@
 //
 // The timer walk's data and rules, Python-free (spec 2026-11-18-native-app-
 // stage8-timers-timeslice-proximity-design.md §2.2 T3-T9 and T12, §3.1 "The
-// Python-free core"). The behavioural authority is the frozen oracle,
-// tests/helpers/timer_oracle.py (TGTimer._advance and TGTimerManager.tick);
+// Python-free core"). The behavioural authority was the frozen oracle
+// (TGTimer._advance and TGTimerManager.tick; retired at Stage 8.end, its
+// traces are tests/fixtures/timer_vectors.json.gz);
 // native/tests/host/timer_table_test.cc pins each ruled quirk here. The
 // bindings (Stage 8a.3, timer_bindings.{h,cc}) wrap this with the CPython
 // side: the records in TGTimer.__dict__, the strong TGTimer references, the

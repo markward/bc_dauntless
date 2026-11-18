@@ -28,9 +28,10 @@ next fire time, the manager's dedupe mark) live in its ProcessRecord
 (``_process_record``), the manager's registration list in its ProcessTable
 (``_process_table``), and the methods are C method descriptors
 (engine/appc/c_getters.py ``_time_slice()``, native/src/host/
-time_slice_bindings.h). The frozen Python bodies are
-tests/helpers/time_slice_oracle.py's; the differential
-(tests/unit/test_time_slice_differential.py) proves the two equal.
+time_slice_bindings.h). The frozen Python bodies it replaced (the oracle,
+retired at Stage 8.end) live on as recorded vectors
+(tests/fixtures/time_slice_vectors.json.gz), which
+tests/unit/test_time_slice_vectors.py replays against the C scheduler.
 """
 import weakref
 

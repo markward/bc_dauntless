@@ -36,8 +36,8 @@ GETTERS = (
     ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
     # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
     # it is a fixed C getter over the manager's native timer table now
-    # (engine/appc/c_getters.py _timers(); its oracle is
-    # tests/helpers/timer_oracle.py).
+    # (engine/appc/c_getters.py _timers(); pinned by the recorded timer
+    # vectors since the timer oracle retired at Stage 8.end).
 )
 
 

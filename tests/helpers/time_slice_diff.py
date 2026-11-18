@@ -6,9 +6,10 @@ the same for a named, deterministic case (:data:`CASES`). ``impl`` names an
 entry of :data:`IMPLS`, a function returning the module whose
 ``TimeSliceProcess`` / ``PythonMethodProcess`` / ``TimeSliceProcessManager`` /
 ``g_kAIManager`` the run uses: ``"live"`` is engine/appc/time_slice.py (the C
-record and table from Task 8b.3 on), ``"oracle"`` the frozen copy
-(tests/helpers/time_slice_oracle.py). Two traces are compared with
-:func:`first_difference`. Spec: docs/superpowers/specs/2026-11-18-native-app-
+record and table since Task 8b.3). The frozen Python copy it was compared
+with (the oracle) retired at Stage 8.end; its traces live on as the recorded
+vectors, which :func:`replay_case` / :func:`replay_vector` replay. Two traces
+are compared with :func:`first_difference`. Spec: docs/superpowers/specs/2026-11-18-native-app-
 stage8-timers-timeslice-proximity-design.md sections 2.3 and 4.
 
 The trace, as plain values, never the objects themselves:
@@ -115,28 +116,22 @@ Every run leaves nothing behind: ``g_kAIManager`` is cleared before and
 after, the run's objects are collected, and gc's enabled state and
 thresholds are restored.
 
-RECORDED VECTORS (Task 8b.4, spec section 4 "Record"): ``python -m
-tests.helpers.time_slice_diff --record PATH`` writes the ORACLE's traces of
-every named case and of coverage-chosen seeds in both modes
-(:func:`record_vectors`), gzipped; tests/fixtures/time_slice_vectors.json.gz
-holds them and tests/unit/test_time_slice_vectors.py guards and replays them,
-the live engine's pin once the oracle retires at 8.end.
+RECORDED VECTORS (Task 8b.4, spec section 4 "Record"): the retired ORACLE's
+traces of every named case and of coverage-chosen seeds in both modes,
+gzipped, in tests/fixtures/time_slice_vectors.json.gz;
+tests/unit/test_time_slice_vectors.py replays them, the live engine's pin
+since the oracle retired at 8.end. They cannot be re-recorded; never
+hand-edit them.
 """
 from __future__ import annotations
 
-import argparse
-import ast
 import gc
 import gzip
-import json
 import math
 import random
 import sys
 import weakref
 from collections import Counter
-from pathlib import Path
-
-_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _live_module():
@@ -144,15 +139,9 @@ def _live_module():
     return time_slice
 
 
-def _oracle_module():
-    from tests.helpers import time_slice_oracle
-    return time_slice_oracle
-
-
 #: Implementations a trace can be taken under: name -> module factory.
 IMPLS = {
     "live": _live_module,
-    "oracle": _oracle_module,
 }
 
 F = 1.0 / 60.0
@@ -235,8 +224,8 @@ class _Name:
 
 
 def _epoch_of(mgr):
-    """How many times ``mgr`` has been cleared: the oracle's ``_epoch``, or
-    (Task 8b.3) its C ``_process_table``'s ``epoch``."""
+    """How many times ``mgr`` has been cleared: its C ``_process_table``'s
+    ``epoch`` (Task 8b.3; ``_epoch`` was the retired oracle's)."""
     table = getattr(mgr, "_process_table", None)
     return mgr._epoch if table is None else table.epoch
 
@@ -462,8 +451,8 @@ class _World:
 
     def mark_of(self, proc):
         """The dedupe mark (S12) as (manager label, epoch since the run
-        began). The only reader of the mark: the oracle's ``_manager``
-        ``(manager, epoch)``, or (Task 8b.3) the C record's ``mark``
+        began). The only reader of the mark: the C record's ``mark``
+        (Task 8b.3; the fallback reads the retired oracle's ``_manager``)
         ``(table serial, epoch)``, whose manager is the one whose
         ``_process_table`` has that serial."""
         if "_process_record" in getattr(proc, "__dict__", ()):
@@ -1074,36 +1063,6 @@ def alive_fuzz_objects():
     return n
 
 
-def compare_with_live():
-    """(checked, mismatched): every oracle FROZEN name not PORTED against
-    engine/appc/time_slice.py's definition of it, as ASTs."""
-    from tests.helpers import time_slice_oracle as orc
-
-    def defs(src):
-        out = {}
-        for node in ast.parse(src).body:
-            if isinstance(node, ast.ClassDef):
-                out[node.name] = node
-            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-                targets = (node.targets if isinstance(node, ast.Assign)
-                           else [node.target])
-                for t in targets:
-                    if isinstance(t, ast.Name):
-                        out[t.id] = node
-        return out
-
-    live = defs((_ROOT / "engine" / "appc" / "time_slice.py").read_text())
-    frozen = defs(Path(orc.__file__).read_text())
-    checked, mismatched = 0, []
-    for name in orc.FROZEN:
-        if name in orc.PORTED:
-            continue
-        checked += 1
-        if name not in live or ast.dump(live[name]) != ast.dump(frozen[name]):
-            mismatched.append(name)
-    return checked, mismatched
-
-
 # -- recorded vectors (spec section 4: oracle -> vectors; retired at 8.end) ----
 
 VECTORS_FORMAT = 1
@@ -1111,11 +1070,6 @@ VECTORS_FORMAT = 1
 VECTOR_N_OPS = _DEFAULT_OPS
 #: The modes a vector is recorded in: gc off, and the gc mode.
 VECTOR_MODES = ("plain", "gc")
-#: Seeds a mode's coverage is measured over (the first `n`).
-VECTOR_SEED_LIMIT = 300
-#: Seeds recorded after a mode's coverage is complete (the first seeds after
-#: its last pick), so a stream with nothing new still has company.
-VECTOR_TAIL = 2
 #: Seeds recorded besides the coverage picks: ones on which the fuzz showed
 #: a port mutation the picks miss (Task 8b.4 probe, over plain seeds 0-1499
 #: and gc seeds 0-299). plain 15: a due process given back right after its
@@ -1138,64 +1092,14 @@ def canonical(x):
 
 
 def reach_of(seed, mode, n_ops=VECTOR_N_OPS):
-    """What the oracle's run of `seed` in `mode` reaches (its Stats keys),
-    minus the ``gc:auto_*`` keys: where an automatic collection lands
-    depends on the process's allocations, so those keys could pick
-    different seeds in another process (the trace itself does not depend on
-    it: test_gc_mode_trace_does_not_depend_on_when_collections_run)."""
+    """What the live run of `seed` in `mode` reaches (its Stats keys; the
+    vectors were picked by the retired oracle's, which equal it), minus the
+    ``gc:auto_*`` keys: where an automatic collection lands depends on the
+    process's allocations (the trace itself does not depend on it:
+    test_gc_mode_trace_does_not_depend_on_when_collections_run)."""
     stats = Stats()
-    run(seed, "oracle", n_ops, stats=stats, gc_mode=mode == "gc")
+    run(seed, "live", n_ops, stats=stats, gc_mode=mode == "gc")
     return {k for k in stats.counts if not k.startswith("gc:auto")}
-
-
-def vector_seeds(mode, n_ops=VECTOR_N_OPS, limit=VECTOR_SEED_LIMIT,
-                 tail=VECTOR_TAIL):
-    """The seeds to record for `mode`: each, in order, whose oracle run
-    reaches a key (:func:`reach_of`) no earlier pick did, until every key
-    the first `limit` seeds reach is covered; then `tail` more; then the
-    mode's :data:`VECTOR_PINNED_SEEDS`. Sorted, no repeats; deterministic."""
-    reaches = [reach_of(seed, mode, n_ops) for seed in range(limit)]
-    want = set().union(*reaches)
-    picked, seen = [], set()
-    for seed, got in enumerate(reaches):
-        if seen >= want:
-            break
-        if got - seen:
-            picked.append(seed)
-            seen |= got
-    last = picked[-1] if picked else -1
-    picked.extend(range(last + 1, last + 1 + tail))
-    return sorted(set(picked) | set(VECTOR_PINNED_SEEDS.get(mode, ())))
-
-
-def record_vectors(n_ops=VECTOR_N_OPS):
-    """The vectors, recorded from the ORACLE side: every named case's
-    trace, and [{mode, seed, trace}] over :func:`vector_seeds` per mode."""
-    cases = {name: canonical(run_case(name, "oracle")) for name in CASES}
-    out = []
-    for mode in VECTOR_MODES:
-        for seed in vector_seeds(mode, n_ops):
-            out.append({"mode": mode, "seed": seed,
-                        "trace": canonical(run(seed, "oracle", n_ops,
-                                               gc_mode=mode == "gc"))})
-    return {"format": VECTORS_FORMAT, "n_ops": n_ops, "cases": cases,
-            "vectors": out}
-
-
-def dump_vectors(doc):
-    """The file's text: compact, keys sorted, no NaN or inf, so a recording
-    is byte-for-byte repeatable."""
-    text = json.dumps(doc, sort_keys=True, separators=(",", ":"),
-                      allow_nan=False) + "\n"
-    assert json.loads(text) == doc, "a trace value does not survive JSON"
-    return text
-
-
-def write_vectors(path, text):
-    """Write `text` to `path` gzipped (no name, mtime 0: no time stored)."""
-    with open(path, "wb") as f:
-        f.write(gzip.compress(text.encode("utf-8"), compresslevel=9,
-                              mtime=0))
 
 
 def read_vectors_text(path):
@@ -1209,32 +1113,17 @@ def replay_case(name, impl="live"):
 
 
 def replay_vector(vec, n_ops, impl="live"):
-    """Run a recorded vector's seed through `impl` (the live engine, once
-    the oracle is gone); (expected, actual) traces in their JSON shape."""
+    """Run a recorded vector's seed through `impl` (the live engine);
+    (expected, actual) traces in their JSON shape."""
     actual = run(vec["seed"], impl, n_ops, gc_mode=vec["mode"] == "gc")
     return vec["trace"], canonical(actual)
-
-
-def record(path, n_ops=VECTOR_N_OPS):
-    """Write :func:`record_vectors` to `path` (tests/fixtures/
-    time_slice_vectors.json.gz; test_time_slice_vectors.py guards it)."""
-    write_vectors(path, dump_vectors(record_vectors(n_ops)))
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--record", metavar="PATH", required=True)
-    ap.add_argument("--ops", type=int, default=VECTOR_N_OPS)
-    a = ap.parse_args(argv)
-    record(a.record, a.ops)
-    return 0
 
 
 # -- named cases --------------------------------------------------------------
 # Ops: ("create", kind, mgr, delay, prio, uses, hold, pmp, script) where pmp is
 # (owner, form "2"|"1", method, owner_holds) and script is a list, one entry
 # per Update call, of the actions that call takes. Ticks: ("tick", dg, dr,
-# managers in order). Each case's "must" rows appear in the oracle's trace in
+# managers in order). Each case's "must" rows appear in its trace in
 # that order; its "must_not" rows never appear.
 
 def _t(dg=F, dr=F, order=("D",)):

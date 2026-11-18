@@ -1,8 +1,8 @@
 // native/src/host/tick_queues.cc -- see tick_queues.h.
 //
-// Statement for statement the Python bodies it replaced (kept frozen in
-// tests/helpers/tick_queue_oracle.py; the differential,
-// tests/unit/test_tick_queue_differential.py, proves this against them):
+// Statement for statement the Python bodies it replaced (their frozen copy
+// retired at Stage 8.end; its traces, tests/fixtures/tick_queue_vectors.json,
+// are replayed by tests/unit/test_tick_queue_vectors.py):
 //   ships.apply_pending_alert_levels    -> drain_alerts
 //   ObjectGroup.deliver_changes         -> drain_groups (its per-group body
 //                                          stays Python: _post_changed)

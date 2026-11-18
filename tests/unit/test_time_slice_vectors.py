@@ -2,45 +2,24 @@
 docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
 §4, "Record").
 
-``tests/fixtures/time_slice_vectors.json.gz`` is the ORACLE's trace
-(tests/helpers/time_slice_oracle.py, frozen) for every named case of
+``tests/fixtures/time_slice_vectors.json.gz`` is the retired ORACLE's trace
+(the frozen Python TimeSlice, deleted at Stage 8.end) for every named case of
 ``time_slice_diff.CASES`` and for seeded op streams in both modes (gc off,
-and the gc mode), the seeds chosen by coverage (``diff.vector_seeds``). It
-pins the C TimeSlice once the oracle is retired (8.end). Gzipped JSON (the
-controller's ruling for large vector files, as 7c's); the drift test
-compares the decompressed text, so a different zlib cannot fail it. No path,
-time or address is stored: objects appear by label.
-
-Re-record, from the project root, with::
-
-    uv run python -m tests.helpers.time_slice_diff --record \\
-        tests/fixtures/time_slice_vectors.json.gz
-
-(or ``DAUNTLESS_TIME_SLICE_RECORD=1`` on the drift test). Never hand-edit it.
+and the gc mode), the seeds chosen by coverage plus
+``time_slice_diff.VECTOR_PINNED_SEEDS``. It pins the C TimeSlice since the
+oracle retired. Gzipped JSON (the controller's ruling for large vector
+files, as 7c's). No path, time or address is stored: objects appear by
+label. It cannot be re-recorded (the oracle is gone); never hand-edit it.
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 from tests.helpers import time_slice_diff as diff
 
 _FILE = (Path(__file__).resolve().parents[1] / "fixtures"
          / "time_slice_vectors.json.gz")
-
-
-def test_the_file_is_what_the_oracle_records():
-    """The drift test: the file's text is byte for byte a fresh recording
-    from the oracle (so it goes with the oracle at 8.end), and a recording
-    is repeatable."""
-    fresh = diff.dump_vectors(diff.record_vectors())
-    if os.environ.get("DAUNTLESS_TIME_SLICE_RECORD") == "1":
-        diff.write_vectors(str(_FILE), fresh)
-    assert diff.read_vectors_text(str(_FILE)) == fresh, (
-        "time_slice_vectors.json.gz drifted from the oracle: re-record it "
-        "(module docstring)")
-    assert diff.dump_vectors(diff.record_vectors()) == fresh
 
 
 def test_the_file_is_clean_and_covers_every_rule():
@@ -51,6 +30,9 @@ def test_the_file_is_clean_and_covers_every_rule():
     assert doc["n_ops"] == diff.VECTOR_N_OPS
     assert sorted(doc["cases"]) == sorted(diff.CASES)
     assert {v["mode"] for v in doc["vectors"]} == set(diff.VECTOR_MODES)
+    for mode, seeds in diff.VECTOR_PINNED_SEEDS.items():
+        got = {v["seed"] for v in doc["vectors"] if v["mode"] == mode}
+        assert set(seeds) <= got, (mode, sorted(set(seeds) - got))
     reach = {mode: set() for mode in diff.VECTOR_MODES}
     for v in doc["vectors"]:
         reach[v["mode"]] |= diff.reach_of(v["seed"], v["mode"], doc["n_ops"])
@@ -79,17 +61,6 @@ def test_the_live_engine_replays_every_vector():
         expected, actual = diff.replay_vector(v, doc["n_ops"])
         where = diff.first_difference(expected, actual)
         assert where is None, "%s seed %d: %s" % (v["mode"], v["seed"], where)
-
-
-def test_record_writes_the_oracle_vectors(tmp_path):
-    path = tmp_path / "vectors.json.gz"
-    assert diff.main(["--record", str(path), "--ops", "20"]) == 0
-    text = diff.read_vectors_text(str(path))
-    assert text == diff.dump_vectors(diff.record_vectors(20))
-    doc = json.loads(text)
-    v = doc["vectors"][0]
-    assert v["trace"] == diff.canonical(
-        diff.run(v["seed"], "oracle", 20, gc_mode=v["mode"] == "gc"))
 
 
 def test_canonical_form_keeps_infinities_and_types():

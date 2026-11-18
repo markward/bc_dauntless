@@ -3,8 +3,10 @@
 ``run(seed, impl)`` drives one seeded, re-entrant op sequence through the two
 timer managers (game and real time) and returns its TRACE; ``impl`` is
 ``"live"`` (whatever engine/appc/timers.py and engine/host_loop.py's
-``_reset_timers`` run: Python today, C++ from 8a.2 on) or ``"oracle"`` (the
-frozen copies, tests/helpers/timer_oracle.py). Two traces are compared with
+``_reset_timers`` run: the C timers since 8a.3). The frozen Python copy it
+was compared with (the oracle) retired at Stage 8.end; its traces live on as
+the recorded vectors (tests/fixtures/timer_vectors.json.gz), which
+:func:`replay_vector` replays. Two traces are compared with
 :func:`first_difference`. Spec docs/superpowers/specs/2026-11-18-native-app-
 stage8-timers-timeslice-proximity-design.md §2.2 (the quirks T1-T12, kept
 like for like) and §4.
@@ -86,13 +88,12 @@ MODES (``run(..., mode=)``), both sides always under the same one:
   log-and-continue (stderr is captured); a ``BaseException`` still aborts
   the walk.
 
-``python -m tests.helpers.timer_diff --record PATH`` writes the oracle's
-traces as vectors (Task 8a.4: tests/fixtures/timer_vectors.json.gz, the live
-engine's pin once the oracle retires at 8.end; :func:`record_vectors`).
+The vectors were recorded from the oracle (Task 8a.4) and cannot be
+re-recorded now that it is retired (8.end): they are the live engine's pin.
+Never hand-edit them.
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import gc
 import gzip
@@ -101,8 +102,6 @@ import json
 import random
 import sys
 import weakref
-
-from tests.helpers import timer_oracle as _oracle
 
 TICK = 1.0 / 60.0
 DEFAULT_OPS = 200
@@ -231,9 +230,6 @@ def _impl(impl):
         from engine.appc import timers
         from engine.host_loop import _reset_timers
         return timers.TGTimer_Create, timers.TGTimerManager, _reset_timers
-    if impl == "oracle":
-        return (_oracle.TGTimer_Create, _oracle.TGTimerManager,
-                _oracle._reset_timers)
     raise ValueError(impl)
 
 
@@ -938,8 +934,8 @@ def _handler_module():
 
 
 def run(seed, impl, n_ops=DEFAULT_OPS, reach=None, mode="plain"):
-    """The trace of fuzz sequence `seed` under `impl` (``"live"`` or
-    ``"oracle"``) in `mode` (:data:`MODES`). `reach`, a dict, accumulates
+    """The trace of fuzz sequence `seed` under `impl` (``"live"``) in
+    `mode` (:data:`MODES`). `reach`, a dict, accumulates
     the run's coverage counts."""
     global _W
     with _handler_module():
@@ -971,7 +967,7 @@ def first_difference(a, b):
     return None
 
 
-# -- recorded vectors (spec §4: oracle -> vectors; the oracle retires at 8.end)
+# -- recorded vectors (spec §4: oracle -> vectors; the oracle retired at 8.end)
 
 VECTORS_FORMAT = 1
 #: Ops per recorded vector: shorter than the fuzz's (a state row lists every
@@ -979,11 +975,9 @@ VECTORS_FORMAT = 1
 #: the situations test_timer_differential.py's _REACH_FLOORS and
 #: _GC_AUTO_FLOORS name to happen.
 VECTOR_N_OPS = 80
-#: Seeds a mode's coverage is measured over (the first `n`).
+#: Seeds a mode's coverage was measured over when the vectors were picked
+#: (the first `n`).
 VECTOR_SEED_LIMIT = 60
-#: Seeds recorded after a mode's coverage is complete (the first seeds after
-#: its last pick), so a stream with nothing new still has company.
-VECTOR_TAIL = 2
 
 
 def _listify(x):
@@ -993,80 +987,14 @@ def _listify(x):
     return x
 
 
-def vector_seeds(mode, n_ops=VECTOR_N_OPS, limit=VECTOR_SEED_LIMIT,
-                 tail=VECTOR_TAIL):
-    """The seeds to record for `mode`: each, in order, whose oracle run
-    reaches a situation (a ``reach`` key: every op, every handler action,
-    every rule the fuzz counts) no earlier pick did, until every key the
-    first `limit` seeds reach is covered; then `tail` more. Deterministic."""
-    reaches = []
-    for seed in range(limit):
-        reach = {}
-        run(seed, "oracle", n_ops, reach=reach, mode=mode)
-        reaches.append(set(reach))
-    want = set().union(*reaches)
-    picked, seen = [], set()
-    for seed, got in enumerate(reaches):
-        if seen >= want:
-            break
-        if got - seen:
-            picked.append(seed)
-            seen |= got
-    last = picked[-1] if picked else -1
-    picked.extend(range(last + 1, last + 1 + tail))
-    return picked
-
-
-def record_vectors(n_ops=VECTOR_N_OPS):
-    """The vectors, recorded from the ORACLE side: [{mode, seed, trace}],
-    each mode's seeds by :func:`vector_seeds`."""
-    out = []
-    for mode in MODES:
-        for seed in vector_seeds(mode, n_ops):
-            out.append({"mode": mode, "seed": seed,
-                        "trace": _listify(run(seed, "oracle", n_ops,
-                                              mode=mode))})
-    return {"format": VECTORS_FORMAT, "n_ops": n_ops, "vectors": out}
-
-
-def dump_vectors(doc):
-    """The file's bytes: compact JSON, keys sorted, gzipped with mtime 0 and
-    no file name (controller ruling, 8a.4 review), so a recording is
-    byte-for-byte repeatable."""
-    text = json.dumps(doc, sort_keys=True, separators=(",", ":"),
-                      allow_nan=False) + "\n"
-    assert json.loads(text) == doc, "a trace value does not survive JSON"
-    return gzip.compress(text.encode("utf-8"), compresslevel=9, mtime=0)
-
-
 def load_vectors(path):
-    """The vectors :func:`record` wrote to `path`."""
+    """The recorded vectors at `path` (gzipped JSON)."""
     with open(path, "rb") as f:
         return json.loads(gzip.decompress(f.read()).decode("utf-8"))
 
 
 def replay_vector(vec, n_ops, impl="live"):
-    """Run a recorded vector's seed through `impl` (the live engine, once
-    the oracle is gone); (expected, actual) traces in their JSON shape."""
+    """Run a recorded vector's seed through `impl` (the live engine);
+    (expected, actual) traces in their JSON shape."""
     actual = run(vec["seed"], impl, n_ops, mode=vec["mode"])
     return vec["trace"], _listify(actual)
-
-
-def record(path, n_ops=VECTOR_N_OPS):
-    """Write :func:`record_vectors` to `path` (tests/fixtures/
-    timer_vectors.json.gz; test_timer_differential.py guards it)."""
-    with open(path, "wb") as f:
-        f.write(dump_vectors(record_vectors(n_ops)))
-
-
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--record", metavar="PATH", required=True)
-    p.add_argument("--ops", type=int, default=VECTOR_N_OPS)
-    a = p.parse_args(argv)
-    record(a.record, a.ops)
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

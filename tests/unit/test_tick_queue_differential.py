@@ -1,12 +1,14 @@
-"""The tick-queue differential (native App layer Stage 8d, Task 1).
+"""The tick-queue differential (native App layer Stage 8d, Tasks 1 and 8.end).
 
-`tests/helpers/tick_queue_oracle.py` is today's three per-tick deferred
-lists, frozen (alert levels, group changes, condition events: spec §2.5
-Q1-Q5); `tests/helpers/tick_queue_diff.py` drives seeded op streams through
-it and through the live engine and returns comparable traces. Here the
-oracle is compared with ``live``: since Stage 8d.2 the native ``TickQueues``
-(native/src/host/tick_queues.cc), and this file stays the authority (spec
-§4).
+`tests/helpers/tick_queue_diff.py` drives seeded op streams and the named
+cases below through the live engine (the native ``TickQueues``,
+native/src/host/tick_queues.cc, since Stage 8d.2) and returns comparable
+traces. The frozen Python oracle of the three per-tick deferred lists (alert
+levels, group changes, condition events: spec §2.5 Q1-Q5) retired at Stage
+8.end: its traces are the recorded vectors, which
+tests/unit/test_tick_queue_vectors.py replays (spec §4). What stays here:
+the rules spelt out on the named cases (each the oracle's own answer), the
+seeded streams' coverage, and where GameLoop drains.
 
 Seed count: ``DAUNTLESS_TICK_QUEUE_SEEDS`` (default 1000), first seed
 ``DAUNTLESS_TICK_QUEUE_SEED0`` (default 0), 200 ops each.
@@ -21,46 +23,16 @@ import textwrap
 import pytest
 
 from tests.helpers import tick_queue_diff as diff
-from tests.helpers import tick_queue_oracle as oracle
 
 _SEEDS = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEEDS", "1000"))
 _SEED0 = int(os.environ.get("DAUNTLESS_TICK_QUEUE_SEED0", "0"))
 
 
 @pytest.fixture
-def impls(monkeypatch):
-    live = diff.LiveImpl(monkeypatch)
-    orc = diff.OracleImpl(live.et_group_changed, live.cond_types)
-    yield live, orc
-    live.clear_all()
-    orc.clear_all()
-
-
-def _assert_same(a, b, what):
-    where = diff.first_difference(a, b)
-    assert where is None, "%s: %s" % (what, where)
-
-
-# -- the oracle is today's Python, verbatim --------------------------------
-
-def test_oracle_bodies_match_the_python_still_in_the_engine():
-    """Every oracle body whose live body is still Python is statement-for-
-    statement the same (AST, docstring and imports aside). A body an 8d
-    task deletes goes in oracle.PORTED, never edited here."""
-    checked, mismatched = diff.compare_with_live()
-    assert not mismatched, mismatched
-    assert checked == 7 - len(oracle.PORTED)
-
-
-def test_oracle_imports_no_engine_code():
-    tree = ast.parse(inspect.getsource(oracle))
-    names = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names += [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            names.append(node.module or "")
-    assert not [n for n in names if n.split(".")[0] in ("engine", "App")], names
+def live(monkeypatch):
+    impl = diff.LiveImpl(monkeypatch)
+    yield impl
+    impl.clear_all()
 
 
 def _calls_in(fn):
@@ -80,19 +52,14 @@ def _calls_in(fn):
     return [name for _, _, name in sorted(out)]
 
 
-_DRAINS = ("apply_pending_alert_levels", "ObjectGroup.deliver_changes",
-           "deliver_condition_events")
-
-
 def test_gameloop_tick_drains_alerts_then_groups_then_conditions():
-    """The oracle's drain_tick is GameLoop's three drains, in that order
+    """GameLoop's three drains run alerts, then groups, then conditions
     (Q4). Since Stage 8d.2 the live GameLoop.tick and LiveImpl.tick make
     the one native call that runs them (``_h.tickq_drain``), so the order
-    inside it is the seeded differential's to prove (LiveImpl.tick IS that
-    call); this pins that both call it, once, and nothing older."""
+    inside it is the recorded vectors' and the named rules' to prove
+    (LiveImpl.tick IS that call); this pins that both call it, once, and
+    nothing older."""
     from engine.core.loop import GameLoop
-    drains = [c for c in _calls_in(oracle.drain_tick) if c in _DRAINS]
-    assert drains == list(_DRAINS), drains
     for fn in (GameLoop.tick, diff.LiveImpl.tick):
         calls = _calls_in(fn)
         assert [c for c in calls if c.endswith("tickq_drain")] == [
@@ -105,17 +72,13 @@ def test_gameloop_tick_drains_alerts_then_groups_then_conditions():
             fn, calls)
 
 
-# -- live == oracle --------------------------------------------------------
+# -- the seeded streams' coverage -----------------------------------------
 
-def test_seeded_streams_live_equals_oracle(impls):
-    live, orc = impls
+def test_seeded_streams_cover_the_rules(live):
     seen = set()
     for seed in range(_SEED0, _SEED0 + _SEEDS):
         ops = diff.gen_ops(seed)
-        a = diff.run(ops, orc)
-        b = diff.run(ops, live)
-        _assert_same(a, b, "seed %d (oracle vs live)" % seed)
-        seen |= diff.coverage(ops, a)
+        seen |= diff.coverage(ops, diff.run(ops, live))
     if _SEEDS >= 200:
         missing = sorted(_REQUIRED - seen)
         assert not missing, missing
@@ -164,7 +127,7 @@ _REQUIRED = {
 }
 
 
-# -- named cases: each rule on its own, both sides -------------------------
+# -- named cases: each rule on its own ------------------------------------
 
 _CASES = {
     # Q1: a level queued by SetAlertLevel waits for the next tick.
@@ -272,21 +235,10 @@ _CASES = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(_CASES))
-def test_named_case_live_equals_oracle(impls, name):
-    live, orc = impls
-    ops = _CASES[name]
-    collect = name.startswith("lifetime_")
-    a = diff.run(ops, orc, collect=collect)
-    b = diff.run(ops, live, collect=collect)
-    _assert_same(a, b, name)
-
-
-def test_named_cases_pin_the_rules(impls):
-    """The oracle's own answers to the named cases, spelt out, so the rules
-    are readable here and a mis-copied oracle cannot agree with a broken
-    live side."""
-    live, orc = impls
+def test_named_cases_pin_the_rules(live):
+    """The retired oracle's own answers to the named cases, spelt out (they
+    held for it and for the live side until 8.end), so the rules are
+    readable here and pin the live side now the oracle is gone."""
     et_g = live.et_group_changed
 
     def rows(t, *kinds):
@@ -296,13 +248,13 @@ def test_named_cases_pin_the_rules(impls):
         return [r[1:] for r in t if r[0] == "queues"]
 
     # Q1: S1's level, queued by S0's SetAlertLevel, applies a tick later.
-    t = diff.run(_CASES["alert_posted_in_handler_waits"], orc)
+    t = diff.run(_CASES["alert_posted_in_handler_waits"], live)
     assert rows(t, "alert") == [("alert", "S0", 1, "S0"),
                                 ("alert", "S1", 2, "S1")]
     assert queues(t)[2:] == [((("S1", 2),), (), ()), ((), (), ())]
 
     # Q1: the raise ends the tick; S1's level is lost, groups not drained.
-    t = diff.run(_CASES["alert_raise_loses_the_batch"], orc)
+    t = diff.run(_CASES["alert_raise_loses_the_batch"], live)
     assert rows(t, "alert", "group", "raised") == [
         ("alert", "S0", 1, "S0"),
         ("raised", "tick", "QueueRaise", "planted 1"),
@@ -310,13 +262,13 @@ def test_named_cases_pin_the_rules(impls):
     assert queues(t)[4] == ((), ("G0",), ())
 
     # Q2: one event per group in first-mark order; G1's own marks wait.
-    t = diff.run(_CASES["group_dedupe_and_swap"], orc)
+    t = diff.run(_CASES["group_dedupe_and_swap"], live)
     assert [r[1] for r in rows(t, "group")] == ["G1", "G0", "G1", "G2"]
     assert queues(t)[4] == ((), ("G1", "G2"), ())
 
     # Q2: Exception logged and G1 still posts; G1's BaseException ends the
     # tick, G2 is lost, the conditions wait for the next tick.
-    t = diff.run(_CASES["group_raises"], orc)
+    t = diff.run(_CASES["group_raises"], live)
     assert rows(t, "group", "group_fail", "raised", "cond") == [
         ("group", "G0", et_g, "G0", None, None, "A"),
         ("group_fail", "ObjectGroup changed -> ObjectGroup", et_g, "G0"),
@@ -326,14 +278,14 @@ def test_named_cases_pin_the_rules(impls):
     assert queues(t)[6] == ((), (), ("E0",))
 
     # Q3: E1, queued by E0's handler, is delivered by the same tick.
-    t = diff.run(_CASES["cond_posted_in_handler_same_drain"], orc)
+    t = diff.run(_CASES["cond_posted_in_handler_same_drain"], live)
     assert [r[1] for r in rows(t, "cond")] == ["E0", "E1"]
     assert queues(t)[2] == ((), (), ())
 
     # Q3: drained to empty (E0's handler queues E1 behind), no dedupe (E0
     # twice), C3 posts nothing; E2's BaseException leaves the rest queued;
     # E1's Exception is logged.
-    t = diff.run(_CASES["cond_drain_to_empty_and_raises"], orc)
+    t = diff.run(_CASES["cond_drain_to_empty_and_raises"], live)
     assert [r[1] for r in rows(t, "cond")] == ["E0", "E0", "E2", "E1", "E1"]
     assert queues(t)[7] == ((), (), ("E0", "E0", "E2", "E1"))
     assert queues(t)[8] == ((), (), ("E1", "E1"))
@@ -342,7 +294,7 @@ def test_named_cases_pin_the_rules(impls):
 
     # Q4: the boundary drains only the conditions; from inside a group
     # handler it delivers E1 before the tick's own condition drain.
-    t = diff.run(_CASES["boundary_drains_conditions_only"], orc)
+    t = diff.run(_CASES["boundary_drains_conditions_only"], live)
     assert queues(t)[3] == ((("S0", 2),), ("G0",), ())
     assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
         ("cond", "E0"), ("alert", "S0"), ("group", "G0"), ("cond", "E1"),
@@ -350,7 +302,7 @@ def test_named_cases_pin_the_rules(impls):
 
     # Q5: reset_mission_state clears groups and conditions, reset_sdk_
     # globals the alerts, and neither the other's.
-    t = diff.run(_CASES["swaps"], orc)
+    t = diff.run(_CASES["swaps"], live)
     q = queues(t)
     assert q[3] == ((("S0", 2),), (), ())
     assert q[4] == ((), (), ())
@@ -362,17 +314,17 @@ def test_named_cases_pin_the_rules(impls):
 
     # I1: alive exactly while queued; the tick, the boundary and the swaps
     # free what they drop.
-    t = diff.run(_CASES["lifetime_drains"], orc, collect=True)
+    t = diff.run(_CASES["lifetime_drains"], live, collect=True)
     assert alive(t) == [("F0.alert",), ("F0.alert", "F1.group"),
                         ("F0.alert", "F1.group", "F2.cond"), (),
                         ("F3.cond",), ()]
-    t = diff.run(_CASES["lifetime_swaps"], orc, collect=True)
+    t = diff.run(_CASES["lifetime_swaps"], live, collect=True)
     assert alive(t)[3:] == [("F0.alert",), ()]
     # A raising alert drain drops its batch (F0 freed) but the groups wait
     # (F1 alive); a raising group drain drops its batch (F2, and F1 with
     # it) while the conditions wait (F3); a raising condition drain leaves
     # the rest queued (F4 alive until the next tick).
-    t = diff.run(_CASES["lifetime_raised_drains"], orc, collect=True)
+    t = diff.run(_CASES["lifetime_raised_drains"], live, collect=True)
     a = alive(t)
     assert a[4] == ("F1.group",)
     assert a[9] == ("F3.cond",)
@@ -383,18 +335,18 @@ def test_named_cases_pin_the_rules(impls):
     # I2: alerts and groups run their batch on past a mid-drain swap (what
     # the handler posts after it waits for the next tick); the condition
     # drain stops at the swap.
-    t = diff.run(_CASES["swap_in_alert_handler"], orc)
+    t = diff.run(_CASES["swap_in_alert_handler"], live)
     assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
         ("alert", "S0"), ("alert", "S1"), ("alert", "S2")]
-    t = diff.run(_CASES["swap_in_group_handler"], orc)
+    t = diff.run(_CASES["swap_in_group_handler"], live)
     assert [r[:2] for r in rows(t, "alert", "group", "cond")] == [
         ("alert", "S0"), ("group", "G0"), ("group", "G1"), ("group", "G2")]
-    t = diff.run(_CASES["swap_in_cond_handler"], orc)
+    t = diff.run(_CASES["swap_in_cond_handler"], live)
     assert [r[1] for r in rows(t, "cond")] == ["E0", "E2"]
 
     # M1: inside the scope the boundary drains nothing, nor does the scope
     # exit; the plain boundary does.
-    t = diff.run(_CASES["scoped_boundary_defers"], orc)
+    t = diff.run(_CASES["scoped_boundary_defers"], live)
     assert queues(t)[1] == ((), (), ("E0",))
     assert queues(t)[2] == ((), (), ())
     assert [r[1] for r in rows(t, "cond")] == ["E0", "E1", "E2"]
@@ -403,7 +355,7 @@ def test_named_cases_pin_the_rules(impls):
 
     # L3: the event after the replacement goes through the new AddEvent,
     # and each event arrives whole.
-    t = diff.run(_CASES["add_event_replaced_mid_drain"], orc)
+    t = diff.run(_CASES["add_event_replaced_mid_drain"], live)
     ct = live.cond_types
     assert rows(t, "group", "cond") == [
         ("group", "G0", et_g, "G0", None, None, "A"),
@@ -455,10 +407,10 @@ def test_gameloop_tick_drains_after_the_ai_window_before_the_crew():
 
 
 def test_conftest_per_test_reset_clears_the_alerts():
-    """tests/conftest.py's autouse reset is a third alert-clear site
-    (oracle.clear_at_conftest_reset): since Stage 8d.2 the native queue's
-    ``tickq_clear("alerts")``, once, and outside any ``try`` (one would
-    hide a missing binding)."""
+    """tests/conftest.py's autouse reset is a third alert-clear site (the
+    retired oracle's clear_at_conftest_reset): since Stage 8d.2 the native
+    queue's ``tickq_clear("alerts")``, once, and outside any ``try`` (one
+    would hide a missing binding)."""
     import tests.conftest as conftest
     fn = ast.parse(textwrap.dedent(inspect.getsource(
         conftest._reset_leakable_engine_globals_body))).body[0]

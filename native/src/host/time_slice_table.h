@@ -3,8 +3,10 @@
 // The TimeSlice process table's Python-free core (native App layer Stage 8,
 // Task 8b.2; spec docs/superpowers/specs/
 // 2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
-// sections 2.3 and 3.2). The authority is the frozen Python manager,
-// tests/helpers/time_slice_oracle.py; the rules below carry its S-numbers.
+// sections 2.3 and 3.2). The authority was the frozen Python manager (the
+// oracle, retired at Stage 8.end; its traces are
+// tests/fixtures/time_slice_vectors.json.gz); the rules below carry its
+// S-numbers.
 //
 // TWO PIECES:
 //   ProcState      one process's scheduling data. It lives on the PROCESS

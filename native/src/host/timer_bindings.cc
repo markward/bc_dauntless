@@ -1,8 +1,9 @@
 // native/src/host/timer_bindings.cc -- see timer_bindings.h.
 //
-// The frozen Python bodies these replace are tests/helpers/timer_oracle.py's
-// (TGTimer, TGTimerManager); tests/unit/test_timer_differential.py proves
-// them against it. Each attribute read the body made per fire (`_event`,
+// The frozen Python bodies these replace (TGTimer, TGTimerManager; the
+// oracle, retired at Stage 8.end) live on as
+// tests/fixtures/timer_vectors.json.gz, which
+// tests/unit/test_timer_differential.py replays. Each attribute read the body made per fire (`_event`,
 // `_event_manager`, `AddEvent`) is made where it made it; the numbers are
 // the record's doubles, stepped by timer_table.cc's advance() (bit for bit).
 //
@@ -185,7 +186,7 @@ void drop_all(std::vector<Ids::Entry>& snap) {
 }
 
 // A walk's snapshot released in the order the frozen walk's locals go when
-// it returns (tests/helpers/timer_oracle.py TGTimerManager.tick): its
+// it returned (the retired oracle's TGTimerManager.tick): its
 // snapshot list last entry to first, except the last timer stepped, whose
 // loop variable outlives the list and goes last. `stepped` is the walk's
 // count (the aborting entry included). SDK-visible: a timer that dies here

@@ -4,9 +4,9 @@
 // (time_slice_table.h): native App layer Stage 8, Task 8b.3 (spec
 // docs/superpowers/specs/
 // 2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md §3.2).
-// The frozen Python bodies these replace are
-// tests/helpers/time_slice_oracle.py's; the differential
-// (tests/unit/test_time_slice_differential.py) proves them equal.
+// The frozen Python bodies these replace (the oracle, retired at Stage
+// 8.end) live on as tests/fixtures/time_slice_vectors.json.gz, which
+// tests/unit/test_time_slice_vectors.py replays.
 //
 // TWO OBJECTS (our design):
 //   ProcessRecord  one process's ProcState (priority, delay, clock flag, next

@@ -2,8 +2,9 @@
 Task 8c.4; spec docs/superpowers/specs/2026-11-18-native-app-stage8-timers-
 timeslice-proximity-design.md section 4: freeze, record, retire).
 
-The vectors (tests/fixtures/proximity_pass_vectors.json.gz) are recorded
-from the ORACLE side of tests/helpers/proximity_pass_diff.py:
+The vectors (tests/fixtures/proximity_pass_vectors.json.gz) were recorded
+from the ORACLE side of tests/helpers/proximity_pass_diff.py (the frozen
+Python pass, retired at Stage 8.end; they are now the contract):
 
 * ``seed/<n>``: the fuzz (``diff.run(n, ...)``, ``OPS`` ops) through
   ``touching``, the frozen pass whose set doors touch: the trace live must
@@ -11,8 +12,8 @@ from the ORACLE side of tests/helpers/proximity_pass_diff.py:
   tests/unit/test_proximity_pass_differential.py);
 * ``gc_seed/<n>``: the same in the gc mode (automatic collections mid-pass);
 * ``ref_seed/<n>``: the SDK-visible rows (``diff.sdk_view``) of the OLD pass
-  (the oracle's ``_reference_pass``, every set, every registered check, its
-  own Evaluate) in the ``ref_safe`` mode: P1 / P2, the SDK-forced part;
+  (``_reference_pass``, every set, every registered check, its own
+  Evaluate) in the ``ref_safe`` mode: P1 / P2, the SDK-forced part;
 * ``case/<name>``: every named case that is not planted (the doors between
   passes and mid-pass, P1-P5, the quirks), through ``touching``;
 * ``meta``: the counts above, so a replay cannot silently shrink.
@@ -27,15 +28,7 @@ proximity_table.py and the C pass do today) and compares with the vectors.
 A difference in an ``op`` / ``act`` row is a drift of the generator
 (tests/helpers/proximity_pass_diff.py), not of the pass.
 
-THE DRIFT TEST (``test_the_vectors_are_the_oracles_recording``) records the
-oracle side again and compares it with the committed vectors. It goes with
-the oracle at 8.end; the replay stays, and the vectors are then the
-contract.
-
-RE-RECORDING (only for an intended, reviewed change; the fixture's diff is
-the review): run the drift test with DAUNTLESS_RECORD_VECTORS=1 (or a path,
-to write there instead of over the fixture). The recording is
-deterministic: today it writes the committed bytes.
+They cannot be re-recorded (the oracle is gone); never hand-edit them.
 
 Non-launch: no mission boots, the sets are built headlessly.
 """
@@ -43,7 +36,6 @@ from __future__ import annotations
 
 import gzip
 import json
-import os
 import zlib
 from pathlib import Path
 
@@ -59,7 +51,6 @@ GC_SEEDS = 8
 REF_SEEDS = 16
 CASE_NAMES = tuple(sorted(n for n, c in diff.CASES.items()
                           if not c["planted"]))
-_RECORD_ENV = "DAUNTLESS_RECORD_VECTORS"
 
 
 # -- the codec -------------------------------------------------------------------
@@ -179,7 +170,7 @@ def _keys():
             | {"case/%s" % n for n in CASE_NAMES})
 
 
-# -- the streams: the oracle records them, live replays them -------------------
+# -- the streams: the oracle recorded them, live replays them ------------------
 
 def stream(key, impl, stats=None):
     """The trace of vector `key` through `impl` (canonical; a ``ref_seed``
@@ -196,20 +187,6 @@ def stream(key, impl, stats=None):
     if kind == "case":
         return canon(diff.run_case(arg, impl, stats=stats))
     raise KeyError(key)
-
-
-def _oracle_impl(key):
-    """touching: what live must equal row for row; reference: the old pass
-    (SDK rows only)."""
-    return "reference" if key.startswith("ref_seed/") else "touching"
-
-
-def record() -> dict:
-    """The ORACLE side, recorded (goes with the oracle at 8.end)."""
-    out = {"meta": _meta()}
-    for key in sorted(_keys() - {"meta"}):
-        out[key] = encode_trace(stream(key, _oracle_impl(key)))
-    return out
 
 
 def _where(got, want):
@@ -281,7 +258,7 @@ def test_the_codec_round_trips():
 
 def test_the_writer_reproduces_the_committed_bytes():
     """Decoding the committed vectors and encoding them again gives the same
-    bytes, so a re-record of unchanged behaviour leaves the file alone."""
+    bytes: the file is in the writer's canonical form."""
     assert encode_vectors(vectors()) == VECTORS.read_bytes()
 
 
@@ -316,32 +293,3 @@ def test_the_vectors_cover_every_op_and_rule():
     assert kinds >= {"op", "act", "tick", "passed", "raise", "fire",
                      "build", "report", "run", "ran", "finish", "state~",
                      "alive", "teardown", "end"}, kinds
-
-
-# -- the drift test (goes with the oracle at 8.end) ------------------------------
-
-def _record_target():
-    v = os.environ.get(_RECORD_ENV)
-    if not v:
-        return None
-    return VECTORS if v == "1" else Path(v)
-
-
-def test_the_vectors_are_the_oracles_recording():
-    """Recording the oracle side again gives the committed vectors (a change
-    of the oracle, the generator or the encoding fails here). In record
-    mode it writes them instead."""
-    got = record()
-    target = _record_target()
-    if target is not None:
-        target.write_bytes(encode_vectors(got))
-        _LOADED.clear()
-    want = vectors()
-    assert set(got) == set(want)
-    for key in sorted(got):
-        if key == "meta":
-            assert got[key] == want[key]
-            continue
-        where = _where(decode_trace(got[key]), decode_trace(want[key]))
-        assert where is None, "%s: %s" % (key, where)
-    assert encode_vectors(got) == VECTORS.read_bytes()

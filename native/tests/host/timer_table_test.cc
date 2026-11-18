@@ -2,8 +2,8 @@
 //
 // The Python-free timer core (spec 2026-11-18-native-app-stage8-timers-
 // timeslice-proximity-design.md §2.2 T3-T9, T12; §3.1 "The Python-free
-// core"). The behavioural authority is the frozen oracle,
-// tests/helpers/timer_oracle.py (TGTimer._advance, TGTimerManager.tick):
+// core"). The behavioural authority was the frozen oracle (TGTimer._advance,
+// TGTimerManager.tick; retired at Stage 8.end):
 // each test pins one of its ruled quirks on the C++ core directly. The
 // table's values are plain ints here (stand-ins for the binding's strong
 // TGTimer references); a "Python exception" is a step returning kAbort.

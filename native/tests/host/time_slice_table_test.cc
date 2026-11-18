@@ -3,8 +3,8 @@
 // The TimeSlice process table's Python-free core (native App layer Stage 8,
 // Task 8b.2; spec 2026-11-18-native-app-stage8-timers-timeslice-proximity
 // sections 2.3 and 3.2). Each rule is pinned on the core directly; the
-// authority is the frozen Python manager, tests/helpers/time_slice_oracle.py,
-// and the expected frame numbers below were produced by running it.
+// authority was the frozen Python manager (the oracle, retired at Stage
+// 8.end), and the expected frame numbers below were produced by running it.
 //
 // The hooks are fakes: a process is a FakeProc whose `strong` count stands
 // for its refcount (the test's own hold is 1; a held process handle adds 1),

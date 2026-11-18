@@ -21,7 +21,8 @@
 // finishes the old way from k and stops; otherwise the rest is re-tested
 // from k + 1 (whatever the handler moved or re-armed) and the pass goes on
 // from that report. Exactly engine/appc/proximity_table.py's former
-// `evaluate` loop (frozen in tests/helpers/proximity_pass_oracle.py).
+// `evaluate` loop (its frozen copy, retired at Stage 8.end, lives on as
+// tests/fixtures/proximity_pass_vectors.json.gz).
 #pragma once
 
 #include <cstddef>

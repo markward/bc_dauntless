@@ -1,10 +1,12 @@
 """The tick-queue differential harness (native App layer Stage 8d, Task 1).
 
 ``gen_ops(seed)`` builds one seeded op stream; ``run(ops, impl)`` drives it
-through an implementation and returns its TRACE. ``OracleImpl`` runs the
-frozen bodies (tests/helpers/tick_queue_oracle.py) over plain doubles;
-``LiveImpl`` runs whatever the engine runs today, through real ships, groups,
-creators and events. Two traces are compared with :func:`first_difference`.
+through an implementation and returns its TRACE. ``LiveImpl`` runs whatever
+the engine runs (the native TickQueues since Stage 8d.2), through real
+ships, groups, creators and events. The frozen Python oracle it was compared
+with retired at Stage 8.end: its traces are the recorded vectors
+(tests/fixtures/tick_queue_vectors.json), which :func:`replay_vector`
+replays. Two traces are compared with :func:`first_difference`.
 
 THE OPS (spec §4, 8d; review fixes I1, I2, M1, L3):
 
@@ -66,15 +68,9 @@ and :meth:`LiveImpl.clear_all`, and the live drains named only by
 """
 from __future__ import annotations
 
-import ast
 import gc
-import inspect
 import random
-import textwrap
-import types
 import weakref
-
-from tests.helpers import tick_queue_oracle as oracle
 
 SHIPS = ("S0", "S1", "S2")
 GROUPS = ("G0", "G1", "G2")          # G2 is an ObjectGroupWithInfo
@@ -343,190 +339,6 @@ def coverage(ops, trace):
     return seen
 
 
-# -- the oracle implementation -------------------------------------------------
-
-class _Event:
-    def __init__(self, payload=None):
-        self._type = None
-        self._dest = None
-        self._source = None
-        self.payload = payload
-
-    def SetEventType(self, t):
-        self._type = t
-
-    def GetEventType(self):
-        return self._type
-
-    def SetDestination(self, d):
-        self._dest = d
-
-    def GetDestination(self):
-        return self._dest
-
-    def SetSource(self, s):
-        self._source = s
-
-    def GetSource(self):
-        return self._source
-
-
-class _Labelled:
-    def __init__(self, label):
-        self.label = label
-
-
-class _Ship(_Labelled):
-    def SetAlertLevel(self, level):
-        self.impl.world.delivered(("alert", self.label, level, self.label),
-                                  self.label)
-
-
-#: The doubles' class names are the live classes' (deliver_changes logs
-#: ``type(group).__name__``).
-ObjectGroup = type("ObjectGroup", (_Labelled,), {})
-ObjectGroupWithInfo = type("ObjectGroupWithInfo", (ObjectGroup,), {})
-
-
-class _Creator(_Labelled):
-    pass
-
-
-class OracleImpl:
-    """The frozen bodies over plain doubles. `et_group_changed` /
-    `cond_types`: the real ``ET_OBJECT_GROUP_CHANGED`` and the three
-    condition events' types, so both sides trace the same numbers."""
-
-    def __init__(self, et_group_changed, cond_types):
-        self.world = None
-        self.cond_types = cond_types
-        self.ships = {}
-        for s in SHIPS:
-            self.ships[s] = self._ship(s)
-        self.groups = {g: (ObjectGroupWithInfo if g == "G2" else ObjectGroup)(g)
-                       for g in GROUPS}
-        self.events = {}
-        for e, t in zip(EVENTS, cond_types):
-            _, payload, dest, source = EVENT_SHAPES[e]
-            evt = _Event(payload)
-            evt.SetEventType(t)
-            evt.SetDestination(self._obj(dest))
-            evt.SetSource(self._obj(source))
-            evt.label = e
-            self.events[e] = evt
-        self.creators = {}
-        for c in CREATORS:
-            cr = _Creator(c)
-            cr._event = self.events.get("E" + c[1:])
-            self.creators[c] = cr
-        impl = self
-
-        class _Manager:
-            def _log_broadcast_failure(self, desc, evt):
-                impl.world.trace.append(
-                    ("group_fail", desc, evt.GetEventType(),
-                     impl._label(evt.GetDestination())))
-
-        self._mgr = _Manager()
-        self._dispatch = {tag: self._make_dispatch(tag) for tag in "AB"}
-        self._tag = "A"
-        self._mgr.AddEvent = self._dispatch["A"]
-        app = types.SimpleNamespace(
-            g_kEventManager=self._mgr, TGEvent_Create=_Event,
-            ET_OBJECT_GROUP_CHANGED=et_group_changed)
-        dev = types.SimpleNamespace(log_swallowed=self._log_swallowed)
-        oracle.configure(app, dev)
-
-    def _ship(self, label):
-        ship = _Ship(label)
-        ship.impl = self
-        return ship
-
-    def _obj(self, label):
-        if label is None:
-            return None
-        return self.ships.get(label) or self.groups[label]
-
-    def _label(self, obj):
-        return None if obj is None else obj.label
-
-    def _log_swallowed(self, context, exc):
-        self.world.trace.append(
-            ("cond_fail", context, type(exc).__name__, str(exc)))
-
-    def _make_dispatch(self, tag):
-        def AddEvent(evt):
-            self._add_event(evt, tag)
-        return AddEvent
-
-    def _add_event(self, evt, tag):
-        label = getattr(evt, "label", None)
-        kind = "cond"
-        if label is None:
-            kind, label = "group", self._label(evt.GetDestination())
-        self.world.delivered(
-            (kind, label, evt.GetEventType(),
-             self._label(evt.GetDestination()),
-             self._label(evt.GetSource()), evt.payload, tag), label)
-
-    def post(self, kind, label, level=None):
-        if kind == "alert":
-            oracle.post_alert(self.ships[label], level)
-        elif kind == "group":
-            oracle.mark_changed_tail(self.groups[label])
-        else:
-            oracle.condition_changed(self.creators[label])
-
-    def fresh(self, kind, level=None):
-        label = self.world.fresh_label(kind)
-        if kind == "alert":
-            ship = self._ship(label)
-            self.world.hold_weakly(label, ship)
-            oracle.post_alert(ship, level)
-        elif kind == "group":
-            group = ObjectGroup(label)
-            self.world.hold_weakly(label, group)
-            oracle.mark_changed_tail(group)
-        else:
-            evt = _Event(int(label[1:].split(".")[0]))
-            evt.SetEventType(self.cond_types[0])
-            evt.label = label
-            creator = _Creator(label)
-            creator._event = evt
-            self.world.hold_weakly(label, evt)
-            oracle.condition_changed(creator)
-
-    def tick(self):
-        oracle.drain_tick()
-
-    def boundary(self):
-        oracle.boundary()
-
-    def scoped_boundary(self):
-        with oracle.scope():
-            oracle.boundary()
-
-    def swap_sdk(self):
-        oracle.clear_at_reset_sdk_globals()
-
-    def swap_mission(self):
-        oracle.clear_at_reset_mission_state()
-
-    def swap_add_event(self):
-        self._tag = "B" if self._tag == "A" else "A"
-        self._mgr.AddEvent = self._dispatch[self._tag]
-
-    def snapshot(self):
-        return (tuple((s.label, lv) for s, lv in oracle._pending_alert_levels),
-                tuple(g.label for g in oracle.ObjectGroup._changed),
-                tuple(e.label for e in oracle._pending_condition_events))
-
-    def clear_all(self):
-        oracle.reset()
-        self._tag = "A"
-        self._mgr.AddEvent = self._dispatch["A"]
-
-
 # -- the live implementation ---------------------------------------------------
 
 #: The name every group post removes (never added to any group).
@@ -745,75 +557,7 @@ class LiveImpl:
         self._mgr.AddEvent = self._dispatch["A"]
 
 
-# -- the drift check: oracle bodies vs the Python still in the engine ---------
-
-def _strip(node):
-    """A function's statements as AST dumps, minus its docstring and its
-    import statements at any depth (the oracle drops the bodies' imports)."""
-    class _NoImports(ast.NodeTransformer):
-        def visit_Import(self, n):
-            return None
-
-        visit_ImportFrom = visit_Import
-
-    body = list(node.body)
-    if (body and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)
-            and isinstance(body[0].value.value, str)):
-        body = body[1:]
-    body = [_NoImports().visit(s) for s in body]
-    return [ast.dump(s) for s in body if s is not None]
-
-
-def _fn_node(obj):
-    return ast.parse(textwrap.dedent(inspect.getsource(obj))).body[0]
-
-
-def _live_pairs():
-    """(name, oracle body, a resolver of the live body's statements). The
-    live side is resolved only for a name not PORTED: a ported body may no
-    longer exist."""
-    from engine.appc import ai, effect_queue, ships
-    from engine.appc.objects import ObjectGroup as LiveGroup
-    o = oracle
-
-    def body(get):
-        return lambda: _strip(_fn_node(get()))
-    pairs = [
-        ("apply_pending_alert_levels", o.apply_pending_alert_levels,
-         body(lambda: ships.apply_pending_alert_levels)),
-        ("ObjectGroup.deliver_changes", o.ObjectGroup.deliver_changes,
-         body(lambda: LiveGroup.deliver_changes)),
-        ("ConditionEventCreator.ConditionChanged",
-         o.ConditionEventCreator.ConditionChanged,
-         body(lambda: ai.ConditionEventCreator.ConditionChanged)),
-        ("deliver_condition_events", o.deliver_condition_events,
-         body(lambda: ai.deliver_condition_events)),
-        ("effect_queue.boundary", o.boundary,
-         body(lambda: effect_queue.boundary)),
-        ("effect_queue.deferring", o.deferring,
-         body(lambda: effect_queue.deferring)),
-        # The tail: the oracle's whole body vs the live method's last
-        # statement.
-        ("ObjectGroup._mark_changed(tail)", o.ObjectGroup._mark_changed_tail,
-         lambda: _strip(_fn_node(LiveGroup._mark_changed))[-1:]),
-    ]
-    return [(n, _strip(_fn_node(a)), live) for n, a, live in pairs]
-
-
-def compare_with_live():
-    """(checked, mismatched names) over the oracle bodies not PORTED."""
-    checked, mismatched = 0, []
-    for name, mine, live in _live_pairs():
-        if name in oracle.PORTED:
-            continue
-        checked += 1
-        if mine != live():
-            mismatched.append(name)
-    return checked, mismatched
-
-
-# -- recorded vectors (spec §4: oracle -> vectors; retired with the oracle) -----
+# -- recorded vectors (spec §4: oracle -> vectors; the oracle retired at 8.end) --
 
 VECTORS_FORMAT = 1
 VECTOR_N_OPS = 200
@@ -830,43 +574,6 @@ def _tuplify(x):
     if isinstance(x, list):
         return tuple(_tuplify(i) for i in x)
     return x
-
-
-def vector_seeds(orc, required, limit=400):
-    """The seeds to record: each (in order) that reaches a coverage item no
-    earlier one did, until `required` is covered, then a fixed tail of 8 more
-    (the first seeds after the last pick) so a stream with no new item still
-    has company. Deterministic."""
-    picked, seen, tail = [], set(), 0
-    for seed in range(limit):
-        ops = gen_ops(seed, VECTOR_N_OPS)
-        got = coverage(ops, run(ops, orc))
-        if not (got - seen):
-            if required <= seen and tail < 8:
-                picked.append(seed)
-                tail += 1
-            if required <= seen and tail >= 8:
-                break
-            continue
-        seen |= got
-        picked.append(seed)
-    assert required <= seen, sorted(required - seen)
-    return picked
-
-
-def record_vectors(orc, required):
-    """The vectors, recorded from the ORACLE side: [{seed, ops, trace}]."""
-    out = []
-    for seed in vector_seeds(orc, required):
-        ops = gen_ops(seed, VECTOR_N_OPS)
-        out.append({"seed": seed, "ops": _listify(ops),
-                    "trace": _listify(run(ops, orc))})
-    return {"format": VECTORS_FORMAT, "n_ops": VECTOR_N_OPS, "vectors": out}
-
-
-def dump_vectors(doc):
-    import json
-    return json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n"
 
 
 def replay_vector(vec, impl):

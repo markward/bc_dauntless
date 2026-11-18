@@ -441,15 +441,14 @@ def test_pmp_update_reads_missing_fields_through_getattr():
     assert p.Update() is None
 
 
-@pytest.mark.parametrize("impl", ["live", "oracle"])
-def test_pmp_update_holds_the_owner_until_its_method_returns(impl):
-    """The oracle's ``instance`` local keeps the owner alive for the whole
-    call (8b.3 review Minor 2). A bound method does that by itself; a
+def test_pmp_update_holds_the_owner_until_its_method_returns():
+    """The retired oracle's ``instance`` local kept the owner alive for the
+    whole call (8b.3 review Minor 2), and so must the C Update. A bound method does that by itself; a
     callable that is NOT bound to the owner (here a plain function stored in
     the owner's instance dict) does not, so when it drops the owner's last
     strong reference the owner must still be alive until it returns."""
     from tests.helpers import time_slice_diff as diff
-    ns = diff.IMPLS[impl]()
+    ns = diff.IMPLS["live"]()
 
     class Owner:
         pass
