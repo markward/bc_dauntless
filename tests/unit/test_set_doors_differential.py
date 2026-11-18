@@ -1,9 +1,19 @@
-"""The set membership doors against their frozen oracle (native App layer
-Stage 7d Task 1; spec docs/superpowers/specs/2026-11-18-native-app-stage7d-
-set-membership-design.md section 6.1).
+"""The set membership doors against RECORDED VECTORS (native App layer
+Stage 7d; spec docs/superpowers/specs/2026-11-18-native-app-stage7d-set-
+membership-design.md sections 6.1-6.2, the oracle policy: freeze, record,
+retire).
 
-Seeded op streams run on real SetClasses and on tests/helpers/
-set_doors_oracle.py side by side, over one shared object pool. The ops:
+The vectors (tests/fixtures/set_doors_vectors.json.gz) were recorded in
+Task 6 from the frozen door oracle (the retired tests/helpers/
+set_doors_oracle.py: verbatim pure-Python copies of the three doors,
+`_index_member`, GetObject / GetFirstObject / GetNextObject and the
+facade's push decisions as they stood on the 7e tip, run over shadow sets)
+while the native doors agreed with it after every op of every stream. This
+test replays the same seeded op streams on real SetClasses and compares
+with them. Objects appear by LABEL (pool position and maker), never by id
+or handle value: ids and handles differ run to run.
+
+The op streams (one per seed, 200 ops, one shared object pool):
   - adds, overwrites (torpedo <-> non-torpedo among them), pop-then-re-add,
     removes, deletes, moves, an object under a second identifier;
   - removal handlers that re-add or remove; the subscriber reads
@@ -14,11 +24,14 @@ set_doors_oracle.py side by side, over one shared object pool. The ops:
     SetDeleteMe flags (likewise);
   - a set the SetManager has dropped, still used by the doors;
   - GetObject / GetFirstObject / GetNextObject walks (-1, a duplicate, an
-    id-less member, a LEAVING entry, wrap).
+    id-less member, a LEAVING entry, wrap, arguments that are not an exact
+    int).
 The pool holds one row-less ship (forget_row), so the Set row's -2 entry
 is exercised.
 
-After every op the real side must equal the oracle:
+After every op the replay must equal the vectors:
+  - the op's plan (the stream itself: a drift of the generator is caught
+    before it can pass for a door change) and its return value;
   - `_objects` and `_non_torpedo` items, in order;
   - every object's `_containing_set` and name;
   - the class list of every CT tag, the contact views (ships_in /
@@ -27,22 +40,28 @@ After every op the real side must equal the oracle:
   - per set, the target counts and targeting lists of every current
     target, and the flagged (SetDeleteMe) identifiers; delete_me_pending;
   - the Set row's `ships` / `nebulae` ids;
-  - the ordered effect log. The real side is spied: subscriber `_fire`,
-    every `AddEvent` (type, source, destination, string, and the
-    destination's containing set and every Set row AT POST TIME),
-    `sensor_contacts.on_exited_set`, ObjectGroup membership,
-    `broadcast_object_deleted`, `publish_added` (each with the object's
-    containing set at the call), `proximity_cache.bump`,
+  - for a door op, the ordered effect log. The real side is spied:
+    subscriber `_fire` (with its probe), every `AddEvent` (type, source,
+    destination, string, and the destination's containing set and every
+    Set row AT POST TIME), `sensor_contacts.on_exited_set`, ObjectGroup
+    membership, `broadcast_object_deleted`, `publish_added` (each with the
+    object's containing set at the call), `proximity_cache.bump`,
     `contact_refresh.mark_dirty`, `hum_allocator.mark_dirty`.
 
-The rules the oracle computes per object (handle, own id, target id,
-delete-me, Set-row entry) are its own frozen copies, never the engine's
-live functions (Stage 7d changes them).
+The four section 2.3 directed cases are vectors too (`directed/<name>`),
+and each also asserts its stale-row shape directly.
+
+A change to the doors' behaviour fails here. If it is MEANT, the vectors
+are re-recorded in the same commit, and the commit says why (there is no
+oracle left to re-record from: the new vectors are the new contract).
 
 Non-launch: no mission boots, the sets are built headlessly.
 """
 import gc
+import gzip
+import json
 import random
+from pathlib import Path
 
 import App
 import pytest
@@ -61,13 +80,16 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.audio import hum_allocator
 from engine.rocks.rock import RockClass, RockClass_Create
 from tests.helpers.rowless import forget_row
-from tests.helpers.set_doors_oracle import (
-    ShadowSet, ShadowWorld, frozen_row_entry,
-)
 
 SEEDS = range(8)
 OPS_PER_SEED = 200
 ABSENT = "<absent>"
+VECTORS = (Path(__file__).resolve().parents[1] / "fixtures"
+           / "set_doors_vectors.json.gz")
+#: native_combat._KIND_SHIFT: a handle's kind is its top bits.
+KIND_SHIFT = 60
+#: native_combat.REF_UNREPRESENTABLE.
+REF_UNREPRESENTABLE = -2
 
 
 class _Bare:
@@ -96,6 +118,36 @@ def _class_for(tag):
     from engine.appc.properties import ShipProperty
     cls = object_types.resolve_class(tag)
     return ShipClass if cls is ShipProperty else cls
+
+
+def _row_entry(obj, object_kind):
+    """The Set row's entry for `obj` (native_combat._list_entry's rule, as
+    the retired oracle froze it): its Object handle, or -2 for an object
+    the mirror cannot name. Used only to OBSERVE stale rows."""
+    d = getattr(obj, "__dict__", None)
+    t = None if d is None else d.get("_nslot")
+    if t is None or (t >> KIND_SHIFT) != object_kind:
+        return REF_UNREPRESENTABLE
+    return t
+
+
+_LOADED = {}
+
+
+def _vectors() -> dict:
+    """The recorded vectors: {case: [step, ...]}; each step is
+    {"op", "plan", "out", "log", "delta"} (`log` None for an op that is no
+    door; `delta` the state paths whose value changed since the last
+    step)."""
+    if not _LOADED:
+        with gzip.open(VECTORS, "rt", encoding="utf-8") as fh:
+            _LOADED.update(json.load(fh))
+    return _LOADED
+
+
+def _json(v):
+    """`v` as the vectors hold it (JSON: tuples are lists)."""
+    return json.loads(json.dumps(v))
 
 
 @pytest.fixture
@@ -172,8 +224,117 @@ def spies(monkeypatch):
     return log
 
 
+# ── Labels: what the vectors hold instead of objects, ids and handles ──────
+
+def _labelled(d, x):
+    """`x` with every pool object as its label and every set as its key."""
+    if isinstance(x, SetClass):
+        return d.key_of[id(x)]
+    if isinstance(x, list):
+        return [_labelled(d, v) for v in x]
+    if isinstance(x, tuple):
+        return tuple(_labelled(d, v) for v in x)
+    if isinstance(x, dict):
+        return {k: _labelled(d, v) for k, v in x.items()}
+    # The pool keeps every object alive, so an id names one object.
+    return d.label.get(id(x), x)
+
+
+def _handle_labels(d):
+    """Each pool object's mirror handle -> its label."""
+    out = {}
+    for o in d.pool:
+        h = getattr(o, "__dict__", {}).get("_nslot")
+        if type(h) is int:
+            out[h] = d.label[id(o)]
+    return out
+
+
+def _id_labels(d):
+    """Each named pool object's GetObjID() -> its label."""
+    return {o.GetObjID(): d.label[id(o)] for o in d.pool if _named(o)}
+
+
+def _norm_handle(v, handles):
+    if not isinstance(v, int) or v < 0:
+        return v
+    return ["handle", handles.get(v, "<not a pool object's>")]
+
+
+def _norm_id(v, ids):
+    if v == -1:
+        return v
+    return ["id", ids.get(v, "<not a pool object's>")]
+
+
+def _norm_arg(a, ids):
+    """A GetNextObject argument: a member's id (or a float built from one)
+    as its label; anything else as a tagged literal."""
+    if type(a) is bool:
+        return ["bool", a]
+    if type(a) is float:
+        if a.is_integer() and int(a) in ids:
+            return ["float", ids[int(a)]]
+        if (a - 0.5).is_integer() and int(a - 0.5) in ids:
+            return ["half", ids[int(a - 0.5)]]
+        return ["float", repr(a)]
+    if type(a) is int:
+        return ["id", ids[a]] if a in ids else ["int", str(a)]
+    return a
+
+
+def _norm_context(c, handles):
+    containing, rows = c
+    return (containing, tuple((k, [_norm_handle(e, handles) for e in ships],
+                               [_norm_handle(e, handles) for e in nebulae])
+                              for k, ships, nebulae in rows))
+
+
+def _norm_log(log, handles):
+    out = []
+    for e in log:
+        if e[0] == "event":
+            e = e[:5] + (_norm_context(e[5], handles),)
+        elif e[0] == "fire":
+            probe = e[5]
+            e = e[:5] + (probe[:6] + (_norm_context(probe[6], handles),),)
+        out.append(e)
+    return out
+
+
+def snapshot(d, plan, out, log, state):
+    """One step as the vectors hold it, from labelled-or-raw values: the
+    plan, the return value, the log (None: not compared) and the state
+    (flattened to {path: value})."""
+    handles, ids = _handle_labels(d), _id_labels(d)
+    out = _labelled(d, out)
+    if plan is not None and plan[0] == "walk":
+        out = [(_norm_arg(k, ids) if k not in ("first", "walk") else k, v)
+               for k, v in out]
+    flat = {"pending": state["delete_me_pending"],
+            "targets": _labelled(d, state["targets"])}
+    for key, st in _labelled(d, state["sets"]).items():
+        for field, v in st.items():
+            if field in ("handles", "row_ships", "row_nebulae"):
+                v = [_norm_handle(e, handles) for e in v]
+            flat["s/%s/%s" % (key, field)] = v
+    for i, (c, held, holding, own_id, name) in enumerate(
+            _labelled(d, state["objects"])):
+        flat["o/%d" % i] = (c, held, holding, _norm_id(own_id, ids), name)
+    for key, tags in _labelled(d, state["classes"]).items():
+        for tag, v in tags.items():
+            flat["c/%s/%s" % (key, tag)] = v
+    return _json({
+        "plan": _labelled(d, plan),
+        "out": out,
+        "log": None if log is None else _norm_log(_labelled(d, log),
+                                                  handles),
+        "state": flat,
+    })
+
+
 class _Diff:
-    """One seed: the real sets, the oracle, the shared pool, the op stream."""
+    """One stream: the real sets, the shared pool, the op stream."""
 
     MAKERS = ("ship", "ship", "ship", "rock", "planet", "sun", "nebula",
               "torpedo", "torpedo", "stub", "waypoint", "bare")
@@ -186,23 +347,15 @@ class _Diff:
                 "remove_absent", "second_name", "move", "handler", "hide",
                 "pm_update", "walk", "get", "dup_overwrite"}
 
-    def __init__(self, seed, real_log, own_sets):
+    def __init__(self, seed, real_log, own_sets, case):
         self.rng = random.Random(seed)
         self.real_log = real_log
         real_log.context = self.real_context
         self.own_sets = own_sets
+        self.steps = _vectors()[case]
+        self.step_no = 0
+        self.expected = {}
         self.object_kind = native_combat._kind("Object")   # captured once
-        self.oracle = ShadowWorld(
-            lambda o: isinstance(o, ShipClass),
-            lambda o: isinstance(o, App.Nebula),
-            lambda o: isinstance(o, Torpedo),
-            lambda o: isinstance(o, Planet),
-            lambda o: isinstance(o, Sun),
-            lambda o: isinstance(o, RockClass),
-            object_kind=self.object_kind,
-            target_of=lambda o: o.GetTarget(),
-            renames=lambda o: not isinstance(o, _Bare),
-            posts_rename=_named)
         self.real = {}      # key -> SetClass
         self.key_of = {}    # id(SetClass) -> key
         self.deleted = set()
@@ -210,7 +363,7 @@ class _Diff:
         self.pool = []
         self.label = {}     # id(obj) -> label
         self.n = 0
-        self.pending = {"real": None, "oracle": None}
+        self.pending = None
         self.reached = set()
         self.counts = dict.fromkeys(
             ("dup_walk", "idless_walk", "wrap", "minus_one", "torp_rebuild",
@@ -227,7 +380,7 @@ class _Diff:
         # base (collected first, so none dies mid-run).
         gc.collect()
         self.pending_base = set_index.delete_me_pending()
-        # One row-less ship (M2), made before anything else: forget_row
+        # One row-less ship, made before anything else: forget_row
         # re-registers every other object, so nothing else exists yet.
         rowless = ShipClass_Create(self.fresh("rowless"))
         forget_row(rowless)
@@ -249,19 +402,15 @@ class _Diff:
         self.own_sets[s.GetName()] = s
         self.real[key] = s
         self.key_of[id(s)] = key
-        self.oracle.new_set(key, s.GetName())
-        s.subscribe(self._subscriber("real", key))
-        self.oracle.subscribe(key, self._subscriber("oracle", key))
+        s.subscribe(self._subscriber(key))
         return key
 
     def adopt(self, obj, what):
         if _named(obj):
-            # The oracle's rename model is ObjectClass.SetName's.
+            # The rename notice the vectors hold is ObjectClass.SetName's.
             assert type(obj).SetName is ObjectClass.SetName, type(obj)
         self.label[id(obj)] = "o%d:%s" % (len(self.pool), what)
         self.pool.append(obj)
-        self.oracle.track(obj, _real_containing(obj),
-                          obj.GetName() if _named(obj) else None)
         return obj
 
     def make(self):
@@ -326,52 +475,34 @@ class _Diff:
                 tuple(rows))
 
     # ── removal handlers ─────────────────────────────────────────────────
-    def _subscriber(self, side, key):
+    def _subscriber(self, key):
         def cb(event, obj, ident):
-            if side == "real":
-                s = self.real[key]
-                walk = (s.GetFirstObject(),
-                        s.GetNextObject(obj.GetObjID()) if _named(obj)
-                        else None)
-                probe = (ident in s._objects, ident in s._non_torpedo,
-                         tuple(set_index.class_objects(s, Torpedo)),
-                         tuple(set_index.ships_in(s)), s.GetObject(ident),
-                         walk, self.real_context(obj))
-                log = self.real_log
-                if event == "removed" and _named(obj):
-                    self.counts["leaving_walk"] += 1
-            else:
-                w = self.oracle
-                sh = w.sets[key]
-                walk = (w.first(key),
-                        w.next(key, obj.GetObjID()) if _named(obj) else None)
-                probe = (ident in sh.objects, ident in sh.non_torpedo,
-                         tuple(w.class_list(key, w.is_torpedo)),
-                         tuple(w.distinct_live(key, w.is_ship)),
-                         w.get(key, ident), walk, w._context(obj))
-                log = self.oracle.log
-            log.append(("fire", key, event, obj, ident, probe))
-            action = self.pending[side]
+            s = self.real[key]
+            walk = (s.GetFirstObject(),
+                    s.GetNextObject(obj.GetObjID()) if _named(obj) else None)
+            probe = (ident in s._objects, ident in s._non_torpedo,
+                     tuple(set_index.class_objects(s, Torpedo)),
+                     tuple(set_index.ships_in(s)), s.GetObject(ident),
+                     walk, self.real_context(obj))
+            if event == "removed" and _named(obj):
+                self.counts["leaving_walk"] += 1
+            self.real_log.append(("fire", key, event, obj, ident, probe))
+            action = self.pending
             if event != "removed" or action is None:
                 return
-            self.pending[side] = None
+            self.pending = None
             what, k2, ident2 = action
             if what == "readd":
-                self._door(side, "add", k2, ident2, obj)
+                self._door("add", k2, ident2, obj)
             else:
-                self._door(side, what, k2, ident2)
+                self._door(what, k2, ident2)
         return cb
 
-    def _door(self, side, door, key, *args):
-        if side == "real":
-            s = self.real[key]
-            fn = {"add": lambda i, o: s.AddObjectToSet(o, i),
-                  "remove": s.RemoveObjectFromSet,
-                  "delete": s.DeleteObjectFromSet}[door]
-        else:
-            fn = {"add": lambda i, o: self.oracle.add(key, i, o),
-                  "remove": lambda i: self.oracle.remove(key, i),
-                  "delete": lambda i: self.oracle.delete(key, i)}[door]
+    def _door(self, door, key, *args):
+        s = self.real[key]
+        fn = {"add": lambda i, o: s.AddObjectToSet(o, i),
+              "remove": s.RemoveObjectFromSet,
+              "delete": s.DeleteObjectFromSet}[door]
         return fn(*args)
 
     # ── one op ───────────────────────────────────────────────────────────
@@ -390,12 +521,10 @@ class _Diff:
         before_stale = self._stale_keys()
         detail = self._stale_detail(name, plan)
         self.real_log.clear()
-        self.oracle.log.clear()
-        real_out = self._run("real", name, plan)
-        oracle_out = self._run("oracle", name, plan)
-        self.pending = {"real": None, "oracle": None}
+        out = self._run(name, plan)
+        self.pending = None
         self.reached.add(name)
-        return before_stale, detail, real_out, oracle_out
+        return before_stale, detail, out
 
     def _plan(self, name, held):
         rng = self.rng
@@ -483,90 +612,70 @@ class _Diff:
         return ("get", rng.choice(keys),
                 rng.choice([i for _k, i in held] + ["nope"]))
 
-    def _run(self, side, name, plan):
+    def _run(self, name, plan):
         what = plan[0]
-        w = self.oracle
         if what in ("add", "remove", "delete"):
             if what == "add":
-                return self._door(side, "add", plan[1], plan[2], plan[3])
-            return self._door(side, what, plan[1], plan[2])
+                return self._door("add", plan[1], plan[2], plan[3])
+            return self._door(what, plan[1], plan[2])
         if what == "readd":
             _, k, i, obj = plan
-            self._door(side, "remove", k, i)
-            return self._door(side, "add", k, i, obj)
+            self._door("remove", k, i)
+            return self._door("add", k, i, obj)
         if what == "move":
             _, k, i, to, i2, obj = plan
-            self._door(side, "remove", k, i)
-            return self._door(side, "add", to, i2, obj)
+            self._door("remove", k, i)
+            return self._door("add", to, i2, obj)
         if what == "handler":
             _, door, k, i, action = plan
-            self.pending[side] = action
-            return self._door(side, door, k, i)
+            self.pending = action
+            return self._door(door, k, i)
         if what == "hide":
-            if side == "real":
-                set_index.hide_contacts(self.real[plan[1]])
-            else:
-                w.hide(plan[1])
+            set_index.hide_contacts(self.real[plan[1]])
             return None
         if what == "reclassify":
             obj = plan[1]
-            if side == "real" and obj is not None:
+            if obj is not None:
                 obj.__class__ = (RockClass if type(obj) is ShipClass
                                  else ShipClass)
                 native_combat.reclassify(obj)
-            return None   # the oracle's class tests are live
+            return None
         if what == "retarget":
             _, ship, target = plan
-            if side == "real":
-                ship.SetTarget(target)
-            else:
-                w.retarget(ship)
+            ship.SetTarget(target)
             return None
         if what == "delete_me":
             _, obj, flag = plan
-            if side == "real":
-                obj.SetDeleteMe(flag)
-            else:
-                w.flag_delete_me(obj)
+            obj.SetDeleteMe(flag)
             return None
         if what == "pm_update":
             _, k, obj = plan
-            if obj is None:
-                return None
-            if side == "real":
+            if obj is not None:
                 self.real[k].GetProximityManager().UpdateObject(obj)
-            else:
-                w.pm_update(k, obj)
             return None
         if what == "delete_set":
             k = plan[1]
-            if side == "real" and k is not None:
+            if k is not None:
                 App.g_kSetManager.DeleteSet(self.real[k].GetName())
                 self.deleted.add(k)
             return None
         if what == "new_set":
-            if side == "real":
-                self.new_set()
+            self.new_set()
             return None
         if what == "walk":
-            return self._walk(side, plan[1])
-        return (w.get(plan[1], plan[2]) if side == "oracle"
-                else self.real[plan[1]].GetObject(plan[2]))
+            return self._walk(plan[1])
+        return self.real[plan[1]].GetObject(plan[2])
 
-    def _walk(self, side, key):
+    def _walk(self, key):
         """GetFirstObject, GetNextObject on every member's id (a duplicate
         among them), -1, an absent id, and the SDK's walk-until-wrap; and
         the arguments that are not an exact int (Stage 7d Task 4: they take
         the Python body): bool, a float equal to a member's id, a fractional
         float, and ints past int64."""
-        if side == "real":
-            s = self.real[key]
-            first, nxt = s.GetFirstObject, s.GetNextObject
-        else:
-            first = lambda: self.oracle.first(key)        # noqa: E731
-            nxt = lambda i: self.oracle.next(key, i)      # noqa: E731
+        s = self.real[key]
+        first, nxt = s.GetFirstObject, s.GetNextObject
         out = [("first", first())]
-        members = list(self.real[key]._objects.values())
+        members = list(s._objects.values())
         ids = [o.GetObjID() for o in members if _named(o)]
         shapes = [True, False, 2 ** 70, -(2 ** 70)]
         if ids:
@@ -580,11 +689,10 @@ class _Diff:
             obj = nxt(obj.GetObjID())
             out.append(("walk", obj))
             steps += 1
-        if side == "real":
-            self._count_walk(key, members)
+        self._count_walk(s, members)
         return out
 
-    def _count_walk(self, key, members):
+    def _count_walk(self, s, members):
         c = self.counts
         c["minus_one"] += 1
         if any(isinstance(o, _Bare) for o in members):
@@ -594,28 +702,19 @@ class _Diff:
             c["dup_walk"] += 1
         if len(members) > 1:
             c["wrap"] += 1
-        if self.oracle.sets[key].leaving:   # hidden entries (hide)
+        # A member every entry of which is LEAVING (a hidden set): the set
+        # is held but does not show it.
+        if any(not any(x is s for x in set_index.sets_holding(o))
+               for o in members):
             c["leaving_walk"] += 1
         if any(_named(o) for o in members):  # a float equal to a member's id
             c["float_walk"] += 1
 
     # ── the comparison ───────────────────────────────────────────────────
-    def lab(self, x):
-        if isinstance(x, ShadowSet):
-            return x.key
-        if isinstance(x, SetClass):
-            return self.key_of[id(x)]
-        if isinstance(x, list):
-            return [self.lab(v) for v in x]
-        if isinstance(x, tuple):
-            return tuple(self.lab(v) for v in x)
-        if isinstance(x, dict):
-            return {k: self.lab(v) for k, v in x.items()}
-        # The pool keeps every object alive, so an id names one object.
-        return self.label.get(id(x), x)
-
-    def real_state(self, targets):
+    def state(self):
+        targets = self.targets()
         sets = {}
+        classes = {}
         for key, s in self.real.items():
             pm = s.__dict__.get("_proximity_manager")
             row = _h.combat_dump(s._nslot)
@@ -637,55 +736,60 @@ class _Diff:
                 "targeting": [set_index.targeting(s, t) for t in targets],
                 "flagged": set_index.flagged_identifiers(s),
             }
+            classes[key] = {str(tag): s.GetClassObjectList(tag)
+                            for tag in self.tags}
         per_obj = []
         for o in self.pool:
             c = _real_containing(o)
             per_obj.append((
-                self.key_of[id(c)] if isinstance(c, SetClass) else c,
-                [self.key_of[id(x)] for x in set_index.held_sets(o)],
-                [self.key_of[id(x)] for x in set_index.sets_holding(o)],
+                c, list(set_index.held_sets(o)),
+                list(set_index.sets_holding(o)),
                 _h.set_index_obj_id(o),
                 o.GetName() if _named(o) else None))
-        return {"sets": sets, "objects": per_obj,
+        return {"sets": sets, "objects": per_obj, "classes": classes,
+                "targets": targets,
                 "delete_me_pending":
                     set_index.delete_me_pending() - self.pending_base}
 
-    def compare(self, where, real_out, oracle_out, compare_log):
-        assert self.lab(real_out) == self.lab(oracle_out), where
-        if compare_log:
-            assert self.lab(list(self.real_log)) == self.lab(
-                self.oracle.log), where
-        targets = self.targets()
-        want = self.lab(self.oracle.state(self.pool, targets))
-        got = self.lab(self.real_state(targets))
-        for key in want["sets"]:
-            for field in want["sets"][key]:
-                assert got["sets"][key][field] == want["sets"][key][field], (
-                    where, key, field)
-        for i, (g, w) in enumerate(zip(got["objects"], want["objects"])):
-            assert g == w, (where, self.label[id(self.pool[i])])
-        assert got["delete_me_pending"] == want["delete_me_pending"], where
-        for key, s in self.real.items():
-            for tag in self.tags:
-                cls = _class_for(tag)
-                assert self.lab(s.GetClassObjectList(tag)) == self.lab(
-                    self.oracle.class_list(
-                        key, lambda o, c=cls: isinstance(o, c))), (
-                    where, key, tag)
+    def compare(self, where, name, plan, out):
+        """The step against the next recorded one."""
+        assert self.step_no < len(self.steps), (where, "past the vectors")
+        want = self.steps[self.step_no]
+        self.step_no += 1
+        got = snapshot(self, plan, out,
+                       list(self.real_log) if name in self.DOOR_OPS
+                       or name == "start" else None,
+                       self.state())
+        assert got["plan"] == want["plan"], (where, "the op stream drifted")
+        assert want["op"] == name, where
+        assert got["out"] == want["out"], (where, "return value")
+        assert got["log"] == want["log"], (where, "effect log")
+        self.expected.update(want["delta"])
+        assert sorted(got["state"]) == sorted(self.expected), (
+            where, "state paths")
+        bad = [p for p in sorted(self.expected)
+               if got["state"][p] != self.expected[p]]
+        assert not bad, (where, bad[:5], [(got["state"][p], self.expected[p])
+                                          for p in bad[:2]])
+        st = got["state"]
         c = self.counts
-        if any(n for st in got["sets"].values() for n in st["targeted_by"]):
+        if any(n for p, v in st.items() if p.endswith("/targeted_by")
+               for n in v):
             c["targets_counted"] += 1
-        if any(st["flagged"] for st in got["sets"].values()):
+        if any(v for p, v in st.items() if p.endswith("/flagged")):
             c["flagged_listed"] += 1
         if any(e[0] == "event" and e[1] == "name_change"
                for e in self.real_log):
             c["renamed"] += 1
-        if any(-2 in st["row_ships"] for st in got["sets"].values()):
+        if any(-2 in v for p, v in st.items() if p.endswith("/row_ships")):
             c["rowless_row"] += 1
+
+    def finish(self, where):
+        assert self.step_no == len(self.steps), (where, "vectors left over")
 
     # ── observations (counted, never asserted against the engine) ───────
     def row_entry(self, obj):
-        return frozen_row_entry(obj, self.object_kind)
+        return _row_entry(obj, self.object_kind)
 
     def _stale_keys(self):
         out = set()
@@ -746,20 +850,27 @@ class _Diff:
 
 
 def _run_seed(seed, real_log, own_sets):
-    d = _Diff(seed, real_log, own_sets)
-    d.compare((seed, "start"), None, None, True)
+    d = _Diff(seed, real_log, own_sets, "seed/%d" % seed)
+    d.compare((seed, "start"), "start", None, None)
     for step in range(OPS_PER_SEED):
-        name, plan, before_stale, detail, real_out, oracle_out = d.op()
-        where = (seed, step, name, d.lab(plan))
-        d.compare(where, real_out, oracle_out, name in _Diff.DOOR_OPS)
+        name, plan, before_stale, detail, out = d.op()
+        d.compare((seed, step, name), name, plan, out)
         d.observe(name, plan, before_stale, detail)
+    d.finish(seed)
     return d
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-def test_doors_match_the_frozen_oracle(seed, spies, _own_sets):
+def test_doors_match_the_recorded_vectors(seed, spies, _own_sets):
     d = _run_seed(seed, spies, _own_sets)
     assert d.reached == set(_Diff.OPS), set(_Diff.OPS) - d.reached
+
+
+def test_every_vector_is_replayed():
+    """The vectors hold exactly the cases this file replays."""
+    want = {"seed/%d" % s for s in SEEDS} | {
+        "directed/" + n for n in DIRECTED}
+    assert set(_vectors()) == want
 
 
 def test_the_seeds_reach_every_case(spies, _own_sets):
@@ -790,7 +901,7 @@ def test_the_seeds_reach_every_case(spies, _own_sets):
     for k, v in total.items():
         assert v > 0, (k, total)
     # Reported, never asserted (spec section 2.3: a pre-existing quirk the
-    # oracle reproduces): how often a Set row went stale, and by what.
+    # vectors hold): how often a Set row went stale, and by what.
     by_kind = {}
     for name, detail, _key in stale:
         by_kind[detail] = by_kind.get(detail, 0) + 1
@@ -803,23 +914,75 @@ def test_the_seeds_reach_every_case(spies, _own_sets):
 # ── The section 2.3 family, directed (pre-existing, inferred; kept by 7d,
 #    a follow-up). In each, the contact view changes ORDER while every
 #    object in it stays visible, so no push happens and the Set row keeps
-#    the old order until the next push. The oracle reproduces each exactly;
-#    a door that pushes on any contact-view change fails these. ──────────
+#    the old order until the next push. The vectors hold each exactly; a
+#    door that pushes on any contact-view change fails these. ──────────
 
-def _directed(spies, own_sets, objs, steps):
-    """Adopt `objs` (name -> object) into a fresh _Diff, run `steps` on
-    both sides in set S0, comparing after each; return (diff, set)."""
-    d = _Diff(0, spies, own_sets)
+def _case_first_entry_overwritten_by_a_non_contact():
+    """A has two entries, B between them; A's FIRST entry is overwritten by
+    a non-contact. A stays visible: no push."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    return ((("ship", a), ("ship", b), ("waypoint", way)),
+            [("add", "S0", "a1", a), ("add", "S0", "b", b),
+             ("add", "S0", "a2", a), ("add", "S0", "a1", way)],
+            (a, b), (b, a))
+
+
+def _case_first_entry_removed():
+    """A has two entries, B between them; A's FIRST entry is removed. A
+    stays visible through the later one: the leaving and pop doors write
+    no row."""
+    a, b = ShipClass_Create("A"), ShipClass_Create("B")
+    return ((("ship", a), ("ship", b)),
+            [("add", "S0", "a1", a), ("add", "S0", "b", b),
+             ("add", "S0", "a2", a), ("remove", "S0", "a1")],
+            (a, b), (b, a))
+
+
+def _case_first_entry_removed_by_a_handler():
+    """The same removal, run from a removal handler of another entry."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    return ((("ship", a), ("ship", b), ("waypoint", way)),
+            [("add", "S0", "a1", a), ("add", "S0", "b", b),
+             ("add", "S0", "a2", a), ("add", "S0", "w", way),
+             ("handler", "remove", "S0", "w", ("remove", "S0", "a1"))],
+            (a, b), (b, a))
+
+
+def _case_visible_contact_added_under_an_earlier_slot():
+    """B and A are visible (row [B, A]); A is added under an EARLIER
+    identifier that held a non-contact. `seen_new` is true and the previous
+    object is no contact: no push, though ships_in is now (A, B)."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    return ((("ship", a), ("ship", b), ("waypoint", way)),
+            [("add", "S0", "x", way), ("add", "S0", "b", b),
+             ("add", "S0", "a", a), ("add", "S0", "x", a)],
+            (b, a), (a, b))
+
+
+DIRECTED = {
+    "first_entry_overwritten_by_a_non_contact":
+        _case_first_entry_overwritten_by_a_non_contact,
+    "first_entry_removed": _case_first_entry_removed,
+    "first_entry_removed_by_a_handler":
+        _case_first_entry_removed_by_a_handler,
+    "visible_contact_added_under_an_earlier_slot":
+        _case_visible_contact_added_under_an_earlier_slot,
+}
+
+
+def _directed(spies, own_sets, name):
+    """Adopt the case's objects into a fresh _Diff, run its steps in set
+    S0, comparing each with the vectors; assert the stale-row shape."""
+    objs, steps, old_order, view = DIRECTED[name]()
+    d = _Diff(0, spies, own_sets, "directed/" + name)
     for what, obj in objs:
         d.adopt(obj, what)
     for plan in steps:
-        name = plan[0]
-        before, detail, real_out, oracle_out = d.run(name, plan)
-        d.compare(("directed", d.lab(plan)), real_out, oracle_out, True)
-    return d, d.real["S0"]
-
-
-def _assert_row_kept(d, s, old_order, view):
+        op = plan[0]
+        _before, _detail, out = d.run(op, plan)
+        d.compare(("directed", name, op), op, plan, out)
+    d.finish(name)
+    s = d.real["S0"]
     assert set_index.ships_in(s) == tuple(view)
     row = list(_h.combat_dump(s._nslot)["ships"])
     assert row == [d.row_entry(o) for o in old_order]
@@ -827,49 +990,6 @@ def _assert_row_kept(d, s, old_order, view):
     assert d._stale_keys() == {"S0"}
 
 
-def test_stale_order_first_entry_overwritten_by_a_non_contact(
-        spies, _own_sets):
-    """A has two entries, B between them; A's FIRST entry is overwritten by
-    a non-contact. A stays visible: no push."""
-    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
-    d, s = _directed(spies, _own_sets,
-                     (("ship", a), ("ship", b), ("waypoint", way)),
-                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
-                      ("add", "S0", "a2", a), ("add", "S0", "a1", way)])
-    _assert_row_kept(d, s, (a, b), (b, a))
-
-
-def test_stale_order_first_entry_removed(spies, _own_sets):
-    """A has two entries, B between them; A's FIRST entry is removed. A
-    stays visible through the later one: on_leaving and on_removed push
-    nothing."""
-    a, b = ShipClass_Create("A"), ShipClass_Create("B")
-    d, s = _directed(spies, _own_sets, (("ship", a), ("ship", b)),
-                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
-                      ("add", "S0", "a2", a), ("remove", "S0", "a1")])
-    _assert_row_kept(d, s, (a, b), (b, a))
-
-
-def test_stale_order_first_entry_removed_by_a_handler(spies, _own_sets):
-    """The same removal, run from a removal handler of another entry."""
-    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
-    d, s = _directed(spies, _own_sets,
-                     (("ship", a), ("ship", b), ("waypoint", way)),
-                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
-                      ("add", "S0", "a2", a), ("add", "S0", "w", way),
-                      ("handler", "remove", "S0", "w",
-                       ("remove", "S0", "a1"))])
-    _assert_row_kept(d, s, (a, b), (b, a))
-
-
-def test_stale_order_visible_contact_added_under_an_earlier_slot(
-        spies, _own_sets):
-    """B and A are visible (row [B, A]); A is added under an EARLIER
-    identifier that held a non-contact. `seen_new` is true and the previous
-    object is no contact: no push, though ships_in is now (A, B)."""
-    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
-    d, s = _directed(spies, _own_sets,
-                     (("ship", a), ("ship", b), ("waypoint", way)),
-                     [("add", "S0", "x", way), ("add", "S0", "b", b),
-                      ("add", "S0", "a", a), ("add", "S0", "x", a)])
-    _assert_row_kept(d, s, (b, a), (a, b))
+@pytest.mark.parametrize("name", sorted(DIRECTED))
+def test_stale_order_family(name, spies, _own_sets):
+    _directed(spies, _own_sets, name)

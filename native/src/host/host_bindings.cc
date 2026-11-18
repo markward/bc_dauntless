@@ -6266,9 +6266,11 @@ static PyMethodDef g_get_point_def = {
     "raises SystemError."};
 
 // ── The native set index (engine/appc/set_index.py) ─────────────────────────
-// One SetIndex (native/src/combat/.../set_index.h) mirrors every
-// SetClass._objects. Keys are object addresses. Its lifetime per set is the
-// set's own:
+// One SetIndex (native/src/combat/.../set_index.h) holds every
+// SetClass._objects, written in the same call as the dict by the membership
+// doors below (si::door_*; Stage 7d: one writer, so no audit; the Set row's
+// contact ids are written here too, si::write_contacts, with no Python round
+// trip). Keys are object addresses. Its lifetime per set is the set's own:
 //  - Members are BORROWED; the door that writes the index writes the dict
 //    that owns them (Stage 7d: the set's read-only `_objects`, written only
 //    by the native membership doors below, si::door_*), so a key in the
@@ -6708,7 +6710,8 @@ PyObject* dict_pop(PyObject* d, PyObject* key, PyObject* deflt) {
 
 // AddObjectToSet's door: `_objects[ident] = obj`, the index add and its
 // bucket reassessment, and `_non_torpedo`'s three branches (the former
-// sets._index_member, exactly). CONTACT is today's on_added push condition.
+// sets._index_member, exactly). CONTACT is the deleted set_index.on_added's
+// push condition.
 int door_add(py::handle set, py::handle ident_h, py::handle obj, py::handle rec_h) {
     auto& h = host();
     if (h.ship_cls == nullptr) throw std::logic_error("set index: set_index_configure first");
@@ -6806,7 +6809,8 @@ int door_add(py::handle set, py::handle ident_h, py::handle obj, py::handle rec_
 }
 
 // A removal door's first step, before its handlers: the entry LEAVING
-// (hidden from the contact view only). CONTACT is today's on_leaving push.
+// (hidden from the contact view only). CONTACT is the deleted
+// set_index.on_leaving's push condition.
 int door_leaving(py::handle set, py::handle ident_h) {
     auto& h = host();
     members_of(set);  // a rebound dict is refused here too
@@ -6825,7 +6829,10 @@ int door_leaving(py::handle set, py::handle ident_h) {
 // A removal door's pop, after its handlers: `_non_torpedo.pop(name, None)`,
 // `_objects.pop(name, absent)`, the index remove. A non-str or absent name
 // changes nothing (an entry found has a str key: the add door requires
-// one). CONTACT is today's on_removed push condition.
+// one). CONTACT is the deleted set_index.on_removed's push condition. The
+// three doors' behaviour is pinned by the vectors in
+// tests/unit/test_set_doors_differential.py (recorded from the retired frozen
+// door oracle).
 py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
     auto& h = host();
     Members m = members_of(set);

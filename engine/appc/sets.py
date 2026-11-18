@@ -257,12 +257,15 @@ class SetClass(TGEventHandlerObject):
                 else hasattr(obj, "SetName")):
             obj.SetName(identifier)
         if hasattr(obj, "_containing_set"):
+            # C++-owned (an OwnedRef: the Object row; off the main thread
+            # the write queues for the drain. Stage 7d spec section 2.5).
             obj._containing_set = self
         # One native call writes `_objects`, `_non_torpedo`, the set index
         # and (when the contact view changed) the Set row (Stage 7d spec
-        # sections 2.2-2.3); then its follow-ups, in today's order: the
-        # contact view's (an off-main door's queued row push, the mark),
-        # then the proximity bump.
+        # sections 2.2-2.3); then its follow-ups, in the order the Python
+        # doors ran them (tests/unit/test_set_doors_differential.py's
+        # recorded vectors pin it): the contact view's (an off-main door's
+        # queued row push, the mark), then the proximity bump.
         set_index = _set_index or _load_set_index()
         # Held to the end, as before the door moved native: an overwritten
         # member is released after this add's broadcasts (Task 2 review M2).
@@ -347,8 +350,8 @@ class SetClass(TGEventHandlerObject):
     def _pop_member(self, set_index, name):
         """A removal door's pop, after its handlers: one native call pops
         `_non_torpedo` and `_objects` and removes the index entry; then its
-        follow-ups, in today's order. The removed object, or None for an
-        absent (or non-str) name."""
+        follow-ups, in the Python doors' order. The removed object, or None
+        for an absent (or non-str) name."""
         removed, flags = _h.set_door_pop(self, name, _ABSENT)
         if flags & set_index.NT_CHANGED:
             proximity_cache.bump()  # after the handlers, at the index pop

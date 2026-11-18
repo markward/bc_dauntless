@@ -1,6 +1,6 @@
 # Native App layer Stage 7d — set membership written by native doors
 
-**Status:** design, 2026-11-18. Branch `ws/native-app-stage7d-set-membership`
+**Status:** built, 2026-11-18 (Outcome §10). Designed 2026-11-18. Branch `ws/native-app-stage7d-set-membership`
 off the Stage 7c tip (order 7a → 7e → 7b → 7c → **7d**). Recon: session
 scratchpad `s7/recon-next/r-7de.md` §7d (its line numbers are from the stage0
 branch; this spec cites the 7e tip, `~` = re-anchor by name). The 4d recon
@@ -615,3 +615,94 @@ grep) before §2.5 lands. Show the vectors catch a planted mutation of
 2. **The door oracle.** Default: retire it at the end of 7d (the policy).
    It imports no engine code, so keeping it live would cost nothing to
    maintain.
+
+## 10. Outcome (2026-11-18)
+
+Built on `ws/native-app-stage7d-set-membership`, design B as ruled, the
+section 9 defaults taken (both oracles recorded and retired):
+
+| Task | Commits | What |
+|---|---|---|
+| 1 | `af0a691c0`, `ada78b04f` | Frozen door oracle + seeded differential (8 seeds × 200 ops, 4 directed §2.3 cases); review fixes: post-time context, record args, frozen rules. 11 planted mutations caught. |
+| 2 | `779c9bf7d` | `_h.SetMembers`; the three doors are one native call each (`set_door_add` / `_leaving` / `_pop`); `DAUNTLESS_SET_INDEX_AUDIT` and the facade's `on_*` deleted. |
+| 3 | `7aed35828` | The doors (and the hides) write the Set row's contact ids natively (`si::write_contacts`); off main they return `DEFERRED` and Python queues `push_set_members`; `nc._members` deleted. |
+| 4 | `ba15c36a8` | `GetObject` / `GetFirstObject` / `GetNextObject` as C fixed getters; `GetNextObject` with an exact int asks the index's `by_id`. |
+| — | `cdf3f8454` | 7b tip merged forward (registration-table conflicts, both sides kept). |
+| 5 | `f5a39dabd`, `f9b392cb1`, `80a02e5a6` | `oracle_k2_planets.py` recorded to `tests/fixtures/k2_planets_vectors.json` (56 cases) and retired; `_containing_set` is an `OwnedRef("Set")`; C++ readers share `cset::read`, k2 falls back to the descriptor (§2.5 Outcome). |
+| 6 | this commit | The door oracle recorded to vectors and retired; the docs. |
+
+**The door vectors (Task 6).** `tests/fixtures/set_doors_vectors.json.gz`
+(gzip, mtime 0, no stored name; 117 KB, 1.4 MB raw): the 8 seeded streams
+and the 4 directed §2.3 cases, recorded from the frozen oracle while the
+native doors agreed with it after every step (the recorder asserted both).
+Each step holds the op's plan, its return value, the effect log (door ops)
+and the state paths that changed. Objects are labels (pool position and
+maker); handles and object ids are the label of the pool object they name;
+`GetNextObject` arguments are tagged by shape. Recording twice, in two
+process orders, gave byte-identical files.
+`tests/unit/test_set_doors_differential.py` replays the streams on real
+SetClasses and compares every step; it also asserts the stream itself (the
+plan), so a generator drift cannot pass for a door change. The coverage
+counts are unchanged from Task 1's (the hidden-set part of `leaving_walk`
+is now read from `sets_holding`, a lower bound: 380 against 381).
+
+**Mutation proof (Task 6).** Task 1's 11 mutations, re-planted in the code
+they now live in (`sets.py`, `set_index.py`, hb `si::door_*` /
+`write_contacts`, `set_index.cc` `next_after_id`), each run against the
+oracle-backed differential and the vector replay side by side (backup and
+restore by `cp`, `diff` empty, C++ touched and rebuilt each time). Every one
+failed the SAME tests on both sides: the `_non_torpedo` rebuild as an
+append (6 seeds + coverage), the pop before the handlers (8 seeds, 2
+directed, coverage), `GetNextObject` after the last match (all 13), the
+containing set written after the ENTERED broadcast (all 13), the record
+target from the ship itself (8 + coverage), `is_sun` / `delete_me` swapped
+(8 + coverage), the add door writing the row on any contact (all 13), the
+leaving door writing it whenever the entry was seen (8, 2 directed,
+coverage), `GetNextObject` skipping LEAVING entries (8, 2 directed,
+coverage), SetName after the containing-set write (all 13), and a row-less
+entry as -1 (4 seeds + coverage; the directed -2 case is
+`test_set_row_contacts_native.py`). None escaped the vectors, so no new
+directed test was needed. `tests/helpers/set_doors_oracle.py` was then
+deleted.
+
+**Exit (§8):** one writer by construction; no `DAUNTLESS_SET_INDEX_AUDIT`;
+`push_set_members` called by a Set's registration and the off-main replay
+only; `_containing_set` off the mirrored ledger, one descriptor read left
+in `native/src/host` (listed in the ratchet); the door oracle retired.
+
+**Parked findings (reviews; test-only or unreachable):**
+- Task 3 L1: a stale Set handle raising in `door_pop` (the row write) loses
+  the returned flags, so the `proximity_cache.bump()` and the hum mark are
+  skipped. Before, `_push` raised after both ran. The trigger is a test's
+  `combat_clear` without `forget_rows` (§4.3).
+- Task 3 I1: the same raise inside `set_index_hide_all`'s write loses the
+  `(changed, flags)` return, so no set gets its mark; before, the earlier
+  sets' marks were made.
+- Task 4 lows: `SetIndex::rekey_id` is exercised only by ctest (an add that
+  changes an object's id; engine classes cannot); `exact()` treats a failed
+  `SetMembers` type lookup as "not exact" and takes the slower generic path.
+  `GetNextObject(-1)` answers None (§3 #8, unreachable with engine ids).
+
+**Follow-up for Mark: the §2.3 stale-order family (pre-existing, inferred,
+not seen in play).** §2.3 named one case; Task 1 showed it is a family. In
+each the contact view changes ORDER while every object in it stays
+visible, so no door writes the Set row, and the row keeps the old order
+until the next write:
+1. a contact's first entry overwritten by a non-contact (§2.3's case);
+2. a contact's first entry removed while a later entry keeps it visible
+   (directly, or from another entry's removal handler);
+3. a visible contact added under an EARLIER identifier that held a
+   non-contact (`seen_new` stops the write).
+
+The four directed vector cases cover all three (two for the removal); the
+seeds hit 2 stale-row transitions (one `dup_overwrite`, one `handler`) and
+17 stale (set, op) states. Order-sensitive readers of the row (occlusion
+iterates it) see the old order. A fix would have each door write the row
+when the view's ORDER changed, not only its membership (inferred); it
+moves those readers, so it needs a golden A/B and Mark's call, and the
+door vectors would be re-recorded in the same commit.
+
+**Owed:** the end-of-7d headless golden A/B against the 7c tip and 7d's
+launch-tier tests (the plan's list); at the end of stage 7, the perf
+capture (`combat_stress` 128 Release), the merge gate and Mark's live check
+(§8).

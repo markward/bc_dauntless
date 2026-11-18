@@ -1,8 +1,9 @@
 """Ships and nebulae by the set that contains them — the contact view of the
 native set index.
 
-There is ONE set index (engine/appc/set_index.py, native/src/combat/): it
-mirrors every SetClass's `_objects` slot for slot and answers both
+There is ONE set index (engine/appc/set_index.py, native/src/combat/): the
+same native door call that writes a SetClass's `_objects` writes it, slot
+for slot (native App layer Stage 7d), and it answers both
 `GetClassObjectList` and this contact view. This module is a thin reader over
 it; it stores nothing. (It used to keep its own per-set buckets, kept in step
 by a second pair of calls beside the index's, which is how the two could
@@ -37,8 +38,11 @@ native_combat.push_set_members queues the write for the drain.
 
 This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY
-writers of a set's `_objects`, and each calls the set index right beside the
-write (tests/unit/test_set_index.py guards it). Three call sites still bypass
+writers of a set's `_objects`, and each is ONE native call that writes the
+dict and the index together (Stage 7d), so there is no second write to
+miss. `_objects` is a read-only `_h.SetMembers` (every Python mutator
+raises), and the writer guard in tests/unit/test_set_index.py catches a
+`dict.__setitem__` bypass or a rebinding. Three call sites still bypass
 the view and read the set's members directly instead of `nebulae_in` —
 host_loop.py (nebula rendering, twice, `GetClassObjectList(App.CT_NEBULA)`)
 and the native nebula tracker (native/src/combat nebula_track.h, the set

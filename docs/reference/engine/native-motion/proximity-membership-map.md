@@ -4,6 +4,8 @@ Branch read: `project/combat_threading` at `2369cba41`, through `git show` / `gi
 Abbreviations: PL = `engine/appc/planet.py`, SETS = `engine/appc/sets.py`, OBJ = `engine/appc/objects.py`, NC = `engine/appc/native_combat.py`, CI = `engine/appc/contact_index.py`, PT = `engine/appc/proximity_table.py`, PRJ = `engine/appc/projectiles.py`, SD = `engine/appc/ship_death.py`, HL = `engine/host_loop.py`, LP = `engine/core/loop.py`, MH = `native/src/combat/include/dauntless/combat/mirror.h`.
 Line numbers are this branch's. Anything I did not read directly in code is marked **inferred**. Nothing was run.
 
+> *Native App layer Stage 7d (2026-11-18, spec `2026-11-18-native-app-stage7d-set-membership-design.md`):* §1 and §8 describe the Python doors this map was read from. Since 7d each door is ONE native call (`_h.set_door_add` / `set_door_leaving` / `set_door_pop`) that writes the read-only `_h.SetMembers` dicts (`_objects`, `_non_torpedo`, including the torpedo → non-torpedo rebuild, now in place) and the native SetIndex together, and writes the Set row's `ships` / `nebulae` itself when the contact view changes (no `contact_index` buckets, no `push_set_members` round trip; that call is left for a Set's registration and an off-main door). `_containing_set` is C++-owned. The dict order, the multiplicity and the removal timing (pop after the handlers) are unchanged, pinned by the recorded vectors in `tests/unit/test_set_doors_differential.py`.
+
 Goal: name every event that changes what `ProximityManager._candidates()` (PL:319-363) returns, or the order it returns it in, so a native per-set table can stay identical to it (minus ProximityChecks, ruling 1).
 
 ---

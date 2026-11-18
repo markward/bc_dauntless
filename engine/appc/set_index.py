@@ -54,7 +54,15 @@ that writes `_objects`, `_non_torpedo` and the index together, so they
 cannot drift. Both dicts are `_h.SetMembers`: every Python mutator raises;
 `dict.__setitem__(s._objects, ...)` and a rebinding are caught by the writer
 guard (tests/unit/test_set_index.py), and a door refuses a rebound dict.
-There is no Python copy to fall back to.
+There is no Python copy to fall back to, and no audit: one writer leaves
+nothing to compare (`DAUNTLESS_SET_INDEX_AUDIT` is deleted). When a door
+changes a set's contact view it also writes the Set row's ship and nebula
+ids itself (si::write_contacts), with no Python round trip; only a Set's
+registration and an off-main door's queued push still go through
+`native_combat.push_set_members`. The doors' observable behaviour (dicts,
+index, Set row, containing set, broadcast order) is pinned by the vectors
+the retired frozen door oracle recorded
+(tests/unit/test_set_doors_differential.py).
 
 Lifetime: exactly each set's own, never a reset call. Members are BORROWED;
 the door that writes the index writes the dict that owns them, and each set
