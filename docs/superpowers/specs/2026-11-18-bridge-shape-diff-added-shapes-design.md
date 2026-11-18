@@ -1,6 +1,6 @@
 # Bridge shape diff: added shapes
 
-Status: design, awaiting Mark's approval (2026-11-18). Reviewed by a
+Status: approved by Mark 2026-11-18 and built (branch `worktree-ebridge-shape-diff`). Reviewed by a
 builder check; its four questions are answered here (§1, §4, §5, §6).
 Extends `2026-10-09-bridge-shape-diff-design.md` (the base spec; its §11 is
 the runbook) and `2026-10-27-bridge-authored-smoothing-design.md`.
@@ -242,10 +242,11 @@ on added shapes are verified like any other (`smoothing_report`).
   whose texture op is beaten by an inherited NiMultiTextureProperty Base
   stage. Check it and report it; fixing it is out of scope here, because it
   would change how the committed DBridge fix renders (anti-goal).
-- **Verify can't see which texture wins.** `nif_shapes` lists every texture
-  on a shape's own links, so `want in textures` passes regardless. Add a
-  check on the texture the model actually builds for added shapes (e.g.
-  the Base texture in `host_io.model_identity`).
+- **Verify can't see which texture wins (closed, as built).** Verify checks
+  membership only (`want in textures`). The risk is removed by construction
+  instead: a copy drops its template's texture links, and the model builder
+  skips ancestor texture stages for added shapes, pinned by
+  `ModelBuildTest.AddedShapeIgnoresInheritedTextureStages`.
 - **Material names.** `.mtl` names in this export include `missops_u.tga.`,
   `Floorlight` and `lm.tga`; only the `map_Kd` basename counts (base spec
   §5.3), and it must resolve in the replacements overlay or the stock dir.
@@ -257,7 +258,7 @@ on added shapes are verified like any other (`smoothing_report`).
   with a test.
 - **Exact duplicates.** `b0292_Normal.001` duplicates b0292's surface. It is
   what Blender shows, so it is kept; the tool prints a warning for an added
-  shape whose triangles all coincide with a stock shape's.
+  shape any of whose triangles coincide with a still-drawn stock triangle, with the count per block.
 - **Vertex limit.** u16 indices: ≤ 65,535 vertices per added shape.
 
 ## 10. Testing
