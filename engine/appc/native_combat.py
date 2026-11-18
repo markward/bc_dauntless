@@ -76,7 +76,6 @@ import collections
 import functools
 import importlib
 import math
-import operator
 import os
 import random
 import sys
@@ -170,30 +169,14 @@ _class_hidden: dict = {}
 #: NativeField type for a flag the reader tests with ``is True`` (identity,
 #: not truthiness): engine.appc.subsystems._is_offline on _radiation_out.
 IS_TRUE = "is True"
-#: NativeField type for an optional 3-tuple of floats (MetaNebula ``_fbm``,
-#: ``_seed``): None pushes "unset".
-VEC3 = "vec3"
-#: NativeField type for an RGBA colour (a beam's shell / core colour): a
-#: 4-tuple of real numbers pushes 4 doubles; anything else (None, a 3-tuple,
-#: a tuple holding a string) pushes "unset" -- unrepresentable, the row stays;
-#: a 4-tuple holding an int float() refuses raises TypeError at the setter.
-RGBA = "rgba"
 #: NativeField type for an aim offset (`_target_offset`, `_held_offset`):
 #: every Python reader tests `isinstance(offset, TGPoint3)`, so anything
 #: else -- None, a plain tuple -- pushes "unset", exactly as it reads; a
 #: TGPoint3 whose components float() refuses raises TypeError at the setter.
 OFFSET = "offset"
-#: NativeField type for MetaNebula ``_spheres``: a list of (x, y, z, r).
-SPHERES = "spheres"
 #: NativeField type for an int-or-None (``TorpedoSystem._selected_slot``):
 #: None pushes -1 (slots are never negative).
 OPT_INT = "opt int"
-#: NativeField type for a value the reader uses as a SEQUENCE INDEX
-#: (``PhaserSystem._power_level``, PHASER_DISCHARGE_BY_POWER_LEVEL[level]):
-#: pushes ``operator.index(value)``, so a float, which the index would
-#: reject (TypeError: rate 0.0), raises TypeError at the setter instead of
-#: reading as an int (Stage 3e; before it the row was dropped).
-INDEX = "index"
 
 # system name -> (the map's Profile object, its Profile row handle). One row
 # per system map, registered lazily at the first frame push that needs it.
@@ -215,10 +198,10 @@ _PUSH_CODE_NAMES = {float: "PUSH_FLOAT", int: "PUSH_INT", bool: "PUSH_BOOL",
 # types a NativeField of each type accepts with no check, because its row
 # encodes every value of them. A type absent here is checked by the field's
 # _validate; a type in _TOTAL_TYPES encodes every value (IS_TRUE tests
-# `is True`), so it is never checked. RGBA and OFFSET map a value of the wrong shape to unset but
-# are checked all the same (final fix wave): a colour holding an int past
-# float's range, or a TGPoint3 whose component float() refuses, raises at
-# the setter, before anything is written.
+# `is True`), so it is never checked. OFFSET maps a value of the wrong
+# shape to unset but is checked all the same (final fix wave): a TGPoint3
+# whose component float() refuses raises at the setter, before anything is
+# written.
 _TRUSTED = {float: (float, bool), bool: (bool, int, float, type(None))}
 _TOTAL_TYPES = (IS_TRUE,)
 _push_codes: dict = {}
@@ -1043,12 +1026,9 @@ class NativeField:
     without a row, before anything is written (before 3e it dropped the
     object's row). What a field accepts is exactly what its encoding takes
     (`_validate`): float() for float, int() within int64 for int and
-    OPT_INT (None too), a truth value for bool, operator.index within int64
-    for INDEX, x/y/z or three items of float()s (or None) for VEC3, (x, y,
-    z, r) float()s for SPHERES, an iterable of int()s within int64 for list
-    and set; RGBA and OFFSET every value but a 4-tuple of numbers float()
-    refuses (an int past its range) and a TGPoint3 whose components float()
-    refuses (any other value is unset); IS_TRUE, and a
+    OPT_INT (None too), a truth value for bool, an iterable of int()s
+    within int64 for list and set; OFFSET every value but a TGPoint3 whose
+    components float() refuses (any other value is unset); IS_TRUE, and a
     subclass whose encoding is total (`_total`), take every value. The value
     is stored as given."""
 
@@ -1130,33 +1110,10 @@ class NativeField:
             return int(value)
         if t is OPT_INT:
             return -1 if value is None else int(value)
-        if t is INDEX:
-            v = operator.index(value)
-            # combat_set_i takes an int64: a bigger int would escape _call
-            # as pybind's TypeError and leave the row stale.
-            if not -_INT64_LIMIT <= v < _INT64_LIMIT:
-                raise OverflowError("index %d does not fit the int64 row" % v)
-            return v
         if t is OFFSET:
             if isinstance(value, TGPoint3):
                 return [float(value.x), float(value.y), float(value.z)]
             return []
-        if t is VEC3:
-            if value is None:
-                return []
-            try:
-                x, y, z = value.x, value.y, value.z     # a TGPoint3
-            except AttributeError:
-                x, y, z = value
-            return [float(x), float(y), float(z)]
-        if t is RGBA:
-            if (isinstance(value, tuple) and len(value) == 4
-                    and all(isinstance(c, (int, float)) for c in value)):
-                return [float(c) for c in value]
-            return []
-        if t is SPHERES:
-            return [(float(x), float(y), float(z), float(r))
-                    for (x, y, z, r) in value]
         return [int(i) for i in value]
 
     def _push(self, obj, h, value) -> None:
@@ -1167,14 +1124,11 @@ class NativeField:
             # it (an in-place edit before push_field) raises, never drops.
             raise _cannot_hold(self, value, e, count=False) from None
         t = self._type
-        if t is SPHERES:
-            _call(obj, _h.combat_set_spheres, h, v)
-            return
         if t is float:
             fn = _h.combat_set_f
         elif t is list or t is set:
             fn = _h.combat_set_ids
-        elif t is VEC3 or t is OFFSET or t is RGBA:
+        elif t is OFFSET:
             fn = _h.combat_set_fv
         else:
             fn = _h.combat_set_i
@@ -1189,13 +1143,10 @@ class NativeField:
             return v.hex() == float(mirrored).hex()
         if self._type is set:
             return sorted(set(v)) == mirrored
-        if self._type is VEC3 or self._type is OFFSET \
-                or self._type is RGBA:
+        if self._type is OFFSET:
             if mirrored is None:
                 return v == []
             return _hexes(v) == _hexes(mirrored)
-        if self._type is SPHERES:
-            return [_hexes(s) for s in v] == [_hexes(s) for s in mirrored]
         return v == mirrored
 
 
@@ -2133,9 +2084,9 @@ class OwnedRefList(_OwnedRefKind):
         values = list(value)
         ids = [_handle_of(v, self._target) for v in values]
         if self._key == "_children":
-            # As NativeRefList's push (native_render_feed's glow item
-            # re-checks a controller's region classes): every write,
-            # registration's included; a queued one at the drain.
+            # `_children_gen` (native_render_feed's glow item re-checks a
+            # controller's region classes): every write, registration's
+            # included; a queued one at the drain.
             global _children_gen
             _children_gen += 1
         _h.combat_set_ids(h, self._id(), ids)
@@ -2920,8 +2871,8 @@ def _handle_of(value, target: str) -> int:
     return t
 
 
-# Bumped by every push of a ShipSubsystem._children list (an assignment,
-# push_field after an in-place append, a registration). Our design:
+# Bumped by every write of ShipSubsystem._children (OwnedRefList._write:
+# an assignment, a registration, a queued write at the drain). Our design:
 # native_render_feed's glow item re-checks a controller's region classes
 # when it moved since the controller's last check, because render_feed.cc
 # walks an aggregate's LIVE children with the stock IsDisabled/IsDestroyed
@@ -2931,10 +2882,10 @@ _children_gen = 0
 
 class NativeRefList(NativeField):
     """An ORDERED list of references to mirrored objects of kind `target`
-    (WeaponSystem._target_list, ShipSubsystem._children). Each entry pushes
+    (ConditionalAI._conditions, the one left: 7c owns it). Each entry pushes
     its handle, or -2 for a referent the mirror cannot name. An in-place
     ``append`` is invisible to a descriptor: the site calls ``push_field``.
-    A ``_children`` push bumps ``_children_gen``. A write must be iterable
+    A write must be iterable
     (every member then encodes): anything else raises TypeError at the
     setter (Stage 3e; before it the write dropped the row)."""
 
@@ -2954,9 +2905,6 @@ class NativeRefList(NativeField):
         return value
 
     def _push(self, obj, h, value) -> None:
-        if self._key == "_children":
-            global _children_gen
-            _children_gen += 1
         try:
             v = self._encode(value)
         except (TypeError, ValueError, OverflowError, AttributeError) as e:
@@ -2990,80 +2938,6 @@ class NotifiedSetField(NativeField):
                        and (k >> _KIND_SHIFT) == sub})
 
 
-class NativeFloatList(NativeField):
-    """An ordered list of floats (TorpedoTube._reload_timers /
-    _reload_advanced_at), pushed whole, every bit kept. The value must be a
-    list (its readers store into it by index: a tuple is refused, not
-    converted) of ints and floats (its readers do arithmetic on them; a str
-    is refused); anything else raises TypeError at the setter, with or
-    without a row (Stage 3e; before it the write dropped the row). An
-    in-place ``list[i] = v`` is invisible to a descriptor: each such
-    writer calls ``push_field`` after mutating (a bad element raises
-    there)."""
-
-    def __init__(self, key=None) -> None:
-        super().__init__(list, key)
-
-    def _encode(self, value):
-        if type(value) is not list:
-            raise TypeError("not a list: %r" % type(value).__name__)
-        out = []
-        for x in value:
-            if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
-                raise TypeError("not a number: %r" % type(x).__name__)
-            out.append(float(x))
-        return out
-
-    def _push(self, obj, h, value) -> None:
-        try:
-            v = self._encode(value)
-        except (TypeError, ValueError, OverflowError) as e:
-            # A push of a value no setter checked: not a setter refusal.
-            raise _cannot_hold(self, value, e, count=False) from None
-        _call(obj, _h.combat_set_floats, h, _fid(self._key), v)
-
-    def _matches(self, value, mirrored) -> bool:
-        try:
-            v = self._encode(value)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        return _hexes(v) == _hexes(mirrored)
-
-
-class NativeOptionalField(NativeField):
-    """A mirrored attribute that may be ABSENT from the instance (its readers
-    use ``getattr(obj, name, default)``; NativeClassDefault's fields).
-    Without a __get__ the class's descriptor itself would answer such a
-    read, so this one reads the instance dict and raises AttributeError
-    when the name is absent, as a plain attribute would. `absent` is the
-    value the row holds meanwhile (the readers' default); ``del`` pushes it
-    again."""
-
-    def __init__(self, type_, absent) -> None:
-        super().__init__(type_)
-        self._absent = absent
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        try:
-            return obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
-
-    def __delete__(self, obj) -> None:
-        try:
-            del obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
-        h = obj.__dict__.get("_nslot")
-        if h is not None:
-            if _get_ident() != _MAIN_IDENT:
-                _queue_push(obj, _repush_absent, self, self._name)
-            else:
-                self._push(obj, h, self._absent)
-
-
 class TruthField(NativeField):
     """An attribute the kernel reads only as its truthiness
     (ShipClass._target as the row's ``has_target``, Stage 3c Task 11):
@@ -3087,30 +2961,6 @@ class TruthField(NativeField):
                 d[name] = value
                 return
         NativeField.__set__(self, obj, value)
-
-
-class NativeClassDefault(NativeOptionalField):
-    """A class constant an instance may override (PoweredSubsystem.
-    POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
-    CLOAK_RESERVE_DRAIN_PER_SECOND: the native power piece reads them per
-    consumer, subsystem_step.h THE POWER PIECE). A read answers the
-    instance's own value, else `default` (on the class too: ``PoweredSubsystem
-    .POWER_MODE`` is the constant); an instance write pushes it, and the row
-    holds `default` while there is none (NativeOptionalField's absent). A
-    subclass with its own default declares its own NativeClassDefault: a
-    plain class attribute would hide this one (and registering the object
-    would raise, _hidden_fields)."""
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self._absent
-        return obj.__dict__.get(self._name, self._absent)
-
-
-def _repush_absent(obj, field) -> None:
-    h = obj.__dict__.get("_nslot")
-    if h is not None and field._name not in obj.__dict__:
-        field._push(obj, h, field._absent)
 
 
 class SpeedSetpointField(NativeField):
@@ -3865,64 +3715,6 @@ class AiRootField(NativeRefField):
                 and row["has_ai"] == (0 if value is None else 1))
 
 
-class NebulaDamageField(NativeField):
-    """MetaNebula._damage, ``(hull, shields)`` (SetupDamage's two values):
-    pushed as two doubles in one ``combat_set_floats`` call, the native
-    nebula tracker's GetDamage (native App layer Stage 4d Task 1). A write
-    must be a pair whose items float(): anything else raises TypeError at
-    the setter (the Stage 3e rule). The value is stored as given."""
-
-    def __init__(self) -> None:
-        super().__init__(list, key="_damage")
-
-    def _encode(self, value):
-        hull, shields = value
-        return [float(hull), float(shields)]
-
-    def _validate(self, value):
-        try:
-            self._encode(value)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise _cannot_hold(self, value, e) from None
-        return value
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_floats, h, _fid(self._key),
-              self._encode(value))
-
-    def _matches(self, value, mirrored) -> bool:
-        return _hexes(self._encode(value)) == _hexes(mirrored)
-
-
-class NativeSlotMap(NativeRefList):
-    """TorpedoSystem._ammo_by_slot, a {slot: ammo} dict: pushed as the
-    interleaved list [slot, Ammo handle, slot, Ammo handle, ...] in dict
-    order; a slot holding None pushes -1 (GetCurrentAmmoType() reads None:
-    no ammo, never exhausted). An in-place ``d[k] = v`` / ``del d[k]``
-    calls ``push_field``. A write must have ``items()`` whose slots int()
-    within int64: anything else raises TypeError at the setter (Stage 3e;
-    before it a non-dict's AttributeError escaped the push)."""
-
-    def __init__(self) -> None:
-        super().__init__("Ammo")
-
-    def _validate(self, value):
-        try:
-            for i in self._encode(value)[0::2]:
-                _int64(i)
-        except (TypeError, ValueError, OverflowError, AttributeError) as e:
-            raise _cannot_hold(self, value, e) from None
-        return value
-
-    def _encode(self, value):
-        out = []
-        for slot, ammo in value.items():
-            out.append(int(slot))
-            out.append(REF_NONE if ammo is None
-                       else _handle_of(ammo, self._target))
-        return out
-
-
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
 #: refuses the cannon (`watcher`, k0_charging.h REFUSALS), whatever it is.
 WATCH_ALWAYS = -1
@@ -4284,68 +4076,6 @@ class CondWatcherField:
         push_cond_watch(obj, self._which)
 
 
-class PartKeyField(NativeField):
-    """A subsystem attribute the part-slot resolution reads (``_position``:
-    `part_for_mount` keys on the mount point): a write pushes like any
-    NativeField and bumps the part-map generation, so every slot resolved
-    before it reads stale (spec 2026-11-01 §4.3)."""
-
-    def __set__(self, obj, value) -> None:
-        NativeField.__set__(self, obj, value)
-        bump_part_gen()
-
-
-class PartKeyRefField(NativeRefField):
-    """``ShipSubsystem._property``: `physical_parents.property_of(sub)`
-    reads it, so a write bumps the part-map generation (PartKeyField)."""
-
-    def __set__(self, obj, value) -> None:
-        NativeRefField.__set__(self, obj, value)
-        bump_part_gen()
-
-
-class MountSlotField:
-    """A ship's top-level subsystem slot (`ShipClass.GetSubsystems`) that is
-    not otherwise mirrored: a write re-pushes the ship's mount order
-    (`push_mount_order`). No __get__: reads stay plain instance-dict
-    reads."""
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        old = d.get(self._name)
-        d[self._name] = value
-        if old is not value:
-            push_mount_order(obj)
-
-
-class NativeMountRefField(NativeRefField):
-    """A mirrored subsystem slot of the ship (`_hull`, `_phaser_system`,
-    ...): pushes its ref, then the ship's mount order (MountSlotField)."""
-
-    def __set__(self, obj, value) -> None:
-        old = obj.__dict__.get(self._name)
-        NativeRefField.__set__(self, obj, value)
-        if old is not value:
-            push_mount_order(obj)
-
-
-class WarpSlotField(NativeMountRefField):
-    """ShipClass._warp_engine_subsystem: a NativeMountRefField (the ref is
-    what coll_is_warping reads) whose every write also re-pushes the ship's
-    `arriving` flag (Weapon.FireDumb's warp-in hold reads the slot's slide;
-    launch deferral)."""
-
-    def __init__(self) -> None:
-        super().__init__("Subsystem")
-
-    def __set__(self, obj, value) -> None:
-        super().__set__(obj, value)
-        push_arriving(obj)
-
-
 class OwnedPoseMap(_OwnedAggregate):
     """``ShipClass._articulation_poses`` ({name: (R rows, t)}) or, with
     `transitions`, ``ShipClass._articulation_transitions`` ({name: (pose0,
@@ -4558,78 +4288,6 @@ def art_transitions(ship):
     return getattr(ship, "_articulation_transitions", None)
 
 
-class HullBoxField(NativeField):
-    """``ShipClass._shield_hull_box``: ``((cx, cy, cz), (hx, hy, hz))`` or
-    absent/None. Pushed as two vectors plus ``hull_box_set``, which is 1 only
-    for exactly that shape -- parsed with the same unpacking and ``float()``
-    calls as ``combat._hull_box_for``, so anything that function rejects as
-    malformed reads unset here. (The degenerate-extent and scale rules stay
-    in the reader; the raw numbers are what is mirrored.) The attribute may
-    be absent, so unlike the other fields this one needs a __get__. Every
-    value is representable (malformed reads unset), so a write is never
-    checked."""
-
-    _total = True
-
-    def __init__(self) -> None:
-        super().__init__(None)
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        try:
-            return obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
-
-    def __delete__(self, obj) -> None:
-        """`del ship._shield_hull_box`: the attribute goes absent, as a plain
-        attribute's would, and the row reads unset (the same encoding as a
-        malformed value)."""
-        try:
-            del obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
-        h = obj.__dict__.get("_nslot")
-        if h is not None:
-            self._push(obj, h, None)
-
-    @staticmethod
-    def _parse(value):
-        if not isinstance(value, (tuple, list)) or len(value) != 2:
-            return None
-        try:
-            centre, half = value
-            c = [float(v) for v in centre]
-            hh = [float(v) for v in half]
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if len(c) != 3 or len(hh) != 3:
-            return None
-        return c, hh
-
-    def _push(self, obj, h, value) -> None:
-        parsed = self._parse(value)
-        c, hh = parsed if parsed is not None else ([0.0] * 3, [0.0] * 3)
-        _call(obj, _h.combat_set_fv, h, _fid("_shield_hull_box_center"), c)
-        if "_nslot" in obj.__dict__:
-            _call(obj, _h.combat_set_fv, h, _fid("_shield_hull_box_half"), hh)
-        if "_nslot" in obj.__dict__:
-            _call(obj, _h.combat_set_i, h, _fid("hull_box_set"),
-                  0 if parsed is None else 1)
-
-    def audit(self, value, row) -> bool:
-        parsed = self._parse(value)
-        if parsed is None:
-            return (row["hull_box_set"] == 0
-                    and _hexes(row["_shield_hull_box_center"]) == _hexes(_ZERO)
-                    and _hexes(row["_shield_hull_box_half"]) == _hexes(_ZERO))
-        c, hh = parsed
-        return (row["hull_box_set"] == 1
-                and _hexes(row["_shield_hull_box_center"]) == _hexes(c)
-                and _hexes(row["_shield_hull_box_half"]) == _hexes(hh))
-
-
 #: EngageStateField's encodings: engage_kind (mirror.h).
 ENGAGE_NONE, ENGAGE_HOLD, ENGAGE_TOW = 0, 1, 2
 _ENGAGE_KEYS = {ENGAGE_HOLD: "hold_point", ENGAGE_TOW: "tow_offset"}
@@ -4681,31 +4339,6 @@ class EngageStateField(_OwnedAggregate):
                 return kind, (float(p.x), float(p.y), float(p.z))
         raise TypeError("engage state: %r" % (value,))
 
-
-
-class MaxReadyField(NativeField):
-    """``TorpedoTube._max_ready``: a mirrored int whose write also resizes
-    both slot lists (`_reload_timers`, `_reload_advanced_at`, owned by the
-    row) to it, in the same main-thread block, rebuilding them all loaded
-    when the length changes (TorpedoTube._resize_slots, the rule
-    `_ensure_slots` applies). So no kernel meets lists of another length
-    than `_max_ready` (Stage 3b spec §4.4, Review Focus 1: K0's `slot_heal`
-    refusal stays 0). Our design. During construction (no slot lists yet)
-    it is a plain store."""
-
-    def __init__(self) -> None:
-        super().__init__(int)
-
-    def __set__(self, obj, value) -> None:
-        super().__set__(obj, value)
-        try:
-            n = max(0, int(value))
-            timers = obj._reload_timers
-            advanced = obj._reload_advanced_at
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            return              # constructing, or not a count
-        if len(timers) != n or len(advanced) != n:
-            obj._resize_slots()
 
 
 class OwnedMaxReady(OwnedScalar):
@@ -5699,7 +5332,7 @@ def _main_or_queue(label, replay=None):
     re-running it at the drain writes what they hold THEN -- the row state
     a main-thread call at the drain makes, never an older value over a
     newer main-thread write. A push whose arguments carry state or order
-    (push_ids' ids, push_torpedo_field's value, the torpedo table's
+    (push_torpedo_field's value, the torpedo table's
     append/remove) has a `replay` that reads it at the drain instead.
 
     The entry is held by the first argument, weakly (a collected object's
@@ -6782,7 +6415,7 @@ def _mount_order(ship) -> list:
 @_main_or_queue("push_mount_order")
 def push_mount_order(ship) -> None:
     """Push the ship's mount order: a subsystem slot of the ship was written
-    (MountSlotField / NativeMountRefField) or a subsystem gained a child
+    (OwnedMountRef) or a subsystem gained a child
     (ShipSubsystem.AddChildSubsystem). Also bumps the part-map generation:
     the subsystem attached may have come from another ship, and its slot,
     resolved against THAT ship's leaf and names, must not read fresh here.
@@ -7219,7 +6852,7 @@ def _push_all(obj, h, owned: bool = True) -> None:
             continue
         if name in d:
             field._push(obj, h, d[name])
-        elif isinstance(field, (NativeOptionalField, OwnedClassDefault)):
+        elif isinstance(field, OwnedClassDefault):
             field._push(obj, h, field._absent)  # the absent value
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):
@@ -7253,27 +6886,11 @@ def reclassify(ship) -> None:
 
 @_main_or_queue("push_field")
 def push_field(obj, name: str) -> None:
-    """A mirrored attribute was mutated IN PLACE (MetaNebula._spheres'
-    ``append``): re-push its current value through its descriptor."""
+    """A mirrored attribute was mutated IN PLACE (the AI nodes' `_ais`
+    and `_conditions` lists, engine.appc.ai): re-push its current value
+    through its descriptor. An owned field is no mirrored attribute (its
+    row is the only copy): it is skipped."""
     _repush_field(obj, name)
-
-
-def _push_ids_at_drain(obj, field: str, _ids) -> None:
-    """push_ids queued off the main thread: the id container the object
-    holds AT THE DRAIN (its attribute is the mirror field's name at every
-    caller: _known_objects, _probe_ids), never the ids the call carried --
-    a main-thread AddKnownObject in between must not be undone."""
-    if field in obj.__dict__:
-        push_ids.__wrapped__(obj, field, obj.__dict__[field])
-
-
-@_main_or_queue("push_ids", replay=_push_ids_at_drain)
-def push_ids(obj, field: str, ids) -> None:
-    """An id list or set was mutated IN PLACE (``.add``, ``.append``,
-    ``.clear``), which a descriptor cannot see: push the whole thing."""
-    h = obj.__dict__.get("_nslot")
-    if h is not None:
-        _call(obj, _h.combat_set_ids, h, _fid(field), [int(i) for i in ids])
 
 
 @_main_or_queue("push_property")
@@ -7986,16 +7603,17 @@ def _torp_lost(t) -> None:
 
 
 def _torp_push(t, h, name, value) -> None:
+    """`value` into field `name` of torpedo row `h`. Every value that
+    reaches here is one the row holds (Stage 7b Task 6; our design): an
+    owned field's setter validated it, its row-less __dict__ value
+    included, and the two pushed refs (`_source_ship`, `_containing_set`)
+    encode any value (-2 at worst). So the old "unrepresentable" mark is
+    never set from Python (the kernel's rule for it stays: the binding
+    can still set it), and an encoder's _Unrepresentable is a bug that
+    escapes."""
     enc, how, _ = _TORP_FIELDS[name]
     fid = _tfid(name)
-    try:
-        v = enc(t, value)
-    except _Unrepresentable:
-        try:
-            _h.combat_torp_set_unrepresentable(h, fid)
-        except ValueError:
-            _torp_lost(t)
-        return
+    v = enc(t, value)
     try:
         if how == "f":
             _h.combat_torp_set_f(h, fid, v)
@@ -8534,45 +8152,6 @@ def _torp_hand_back(t, h) -> None:
                 return
 
 
-class TorpedoField:
-    """A Torpedo attribute the K3 kernel reads: like NativeField (no
-    __get__, the value lives in the instance dict) but pushed into the
-    torpedo's TABLE row, `_k3_row`, while the mirror is live (the table
-    follows the mirror: the render feed and K3 read it).
-
-    With no __get__, reading a field never set on the instance returns
-    this descriptor object (the class attribute) instead of raising
-    AttributeError. Torpedo.__init__ sets every one, so a real
-    torpedo never reads one unset; code that hasattr/getattr-probes a
-    half-built torpedo must not rely on AttributeError."""
-
-    __slots__ = ("_name",)
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        d[self._name] = value
-        h = d.get("_k3_row")
-        if h is not None:
-            if _get_ident() != _MAIN_IDENT:     # Stage 3e §2.6
-                _queue_push(obj, _repush_torp_field, self, self._name)
-            else:
-                _torp_push(obj, h, self._name, value)
-
-
-def _repush_torp_field(t, field) -> None:
-    """A TorpedoField write queued off the main thread: the value the
-    torpedo holds AT THE DRAIN, into the row it has then (none, or one no
-    longer its own: nothing to push; a rebuild pushes every field)."""
-    d = t.__dict__
-    h = d.get("_k3_row")
-    if (h is not None and _k3_rows.get(h) is t
-            and field._name in d):
-        _torp_push(t, h, field._name, d[field._name])
-
-
 def _push_torpedo_field_at_drain(t, name: str, _value) -> None:
     """push_torpedo_field queued off the main thread: the property's value
     AT THE DRAIN (_torp_value), into the row the torpedo has then."""
@@ -8606,9 +8185,10 @@ def _torp_put(t) -> None:
             value = _torp_value(t, name)
             if value is not _UNSET_FIELD and d.get("_k3_row") == h:
                 _torp_push(t, h, name, value)
-    except _StaleReferent:
+    except (_StaleReferent, _Unrepresentable):
         # A referent's stale handle (a test bug: spec 2026-11-18 §8 item
-        # 6): the new row is dropped before the error escapes, so no owned
+        # 6), or a value no setter checked (_torp_push): the new row is
+        # dropped before the error escapes, so no owned
         # field reads its defaults while __dict__ holds the real value
         # (Stage 7b Task 5 review L2): the torpedo stays row-less.
         try:
@@ -8924,12 +8504,7 @@ def _audit_torpedoes() -> None:
             value = _torp_value(t, name)
             if value is _UNSET_FIELD:
                 continue
-            try:
-                want = enc(t, value)
-            except _Unrepresentable:
-                if name not in row["unrepresentable"]:
-                    _failures.append(("Torpedo", name))
-                continue
+            want = enc(t, value)    # a ref: every value encodes (-2)
             if name in row["unrepresentable"] or \
                     not _torp_matches(how, key, want, row):
                 _failures.append(("Torpedo", name))
@@ -9057,12 +8632,9 @@ def audit_mirror() -> None:
         for attr, field in _fields_of(type(obj)):
             if isinstance(field, OwnedField):
                 continue        # the row is the only copy (Stage 3a)
-            if attr in d:
-                value = d[attr]
-            elif isinstance(field, NativeOptionalField):
-                value = field._absent           # the row holds the default
-            else:
+            if attr not in d:
                 continue
+            value = d[attr]
             audit = getattr(field, "audit", None)   # a field of several rows
             if audit is not None:
                 ok = audit(value, row)

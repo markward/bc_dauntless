@@ -106,11 +106,14 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
 
 
 def test_stale_call_site_raises_and_keeps_the_handle():
-    """`_call`, the funnel of 58 pushes: push_ids here."""
+    """`_call`, the funnel of the module-level pushes: push_cond_watch here
+    (push_ids, this test's site until Stage 7b, is deleted: its containers
+    are owned)."""
+    from engine.appc import effect_queue
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        nc.push_ids(sub, "_known_objects", [1, 2])
+        nc.push_cond_watch(sub, effect_queue.WATCH_CONDITION)
     _assert_kept(sub, h)
 
 
@@ -290,9 +293,8 @@ _PUSHES = [
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
     ("push_property", lambda s: (s[2],)),
-    # push_ids is gone from this list: its two containers (`_known_objects`,
-    # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push);
-    # no engine code calls it, and 7b Task 6 deletes it.
+    # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
+    # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
     # A field mirrored through 7b and 7c (spec 2026-11-18 §9; the subsystem
     # `_radius` it named is owned since 7b Task 2, so push_field skips it).
     ("push_field", lambda s: (s[0], "_containing_set")),
@@ -364,19 +366,6 @@ def test_the_gil_release_checklist_names_no_unqueued_push():
     block = src[start:src.index("enum class ComputeSite")]
     assert "_main_or_queue" in block
     assert "[ ] register" not in block
-
-
-def test_a_queued_push_ids_pushes_the_ids_held_at_the_drain():
-    """Review I1: sensor_contacts' clear pushes `()`; a main-thread
-    AddKnownObject before the drain must not be undone by it."""
-    sub = _sensors("Ids")
-    other = App.ShipClass_Create("Known")
-    out = _on_thread(lambda: nc.push_ids(sub, "_known_objects", ()))
-    assert "error" not in out, out
-    sub.AddKnownObject(other)
-    nc.drain()
-    row = _h.combat_dump(_slot(sub))["_known_objects"]
-    assert sorted(row) == sorted(sub._known_objects) != []
 
 
 # ── The torpedo table's writers (review I2) ──────────────────────────────────

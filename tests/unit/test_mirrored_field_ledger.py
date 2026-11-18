@@ -4,15 +4,18 @@ docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 
 A MIRRORED field is one Python still owns: its value sits in the instance
 `__dict__` and a copy is pushed into the row (the NativeField family that is
-not an OwnedField, plus the adoption slots and the torpedo fields that are
-no NativeField). Stage 7 removes them family by family, so this ledger is
+not an OwnedField, plus the watcher adoption slots and the articulation
+leaf, which are no NativeField; the torpedo's last two pushed values,
+`_source_ship` / `_containing_set`, are properties, not descriptors).
+Stage 7 removes them family by family, so this ledger is
 the explicit list of every one still declared in `engine.appc`, as
 "<module> <Class>.<attribute> <descriptor class>". A field converted to an
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
 after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
-and the 8 of spec §9). Boots nothing."""
+and the 8 of spec §9; Task 6 deleted the mirrored descriptor classes
+left with no field). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -60,8 +63,7 @@ LEDGER = frozenset([
 ])
 
 #: The mirrored descriptor classes that are no NativeField.
-_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField,
-               nc.TorpedoField, nc.MountSlotField)
+_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField)
 
 
 def _declared() -> set:

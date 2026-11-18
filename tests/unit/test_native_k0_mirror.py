@@ -126,7 +126,8 @@ def _setup_cooling_progress(tube, clock):
 
 def _setup_capacity(tube, clock):
     # A capacity change resizes both lists in the setter (Stage 3b,
-    # MaxReadyField: never a desynced length), all loaded; one then cools.
+    # OwnedMaxReady since 7b: never a desynced length), all loaded; one
+    # then cools.
     tube._max_ready = 3
     assert len(tube._reload_timers) == len(tube._reload_advanced_at) == 3
     tube._set_slot(2, 1.5, 4.0)
