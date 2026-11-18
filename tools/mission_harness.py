@@ -918,8 +918,18 @@ def setup_sdk() -> None:
     # harnesses and the bake tools then build every object with its row
     # pushed. Needs App imported whole first (platform: the self-check
     # imports engine.appc.nebula, which imports App); needs no game, set or
-    # ship. Idempotent: GameLoop.__init__ calls it again. Before the
-    # baseline, so purge_run_modules() never drops what it imported.
+    # ship. Idempotent: GameLoop.__init__ calls it again.
+    # Before the baseline ON PURPOSE: the ~13 engine modules configure and
+    # its self-check import (engine.appc.combat, tractor, sensor_detection,
+    # sensor_dials, sensor_occlusion, articulation, part_pose, pose_sink,
+    # contact_index, nebula_density, engine.dev_nebula_dials, host_io,
+    # input_map) join the harness baseline, so purge_run_modules() keeps
+    # them and their module-level state CARRIES between harness missions.
+    # That is correct: native_combat (already in the baseline) stays
+    # configured across missions and the harness never resets it, as the
+    # game's mission swap never does; purging them would leave the live
+    # native_combat re-importing second copies of modules it already holds.
+    # A harness-only cross-mission leak in one of them starts here.
     import App  # noqa: F401
     from engine.appc import native_combat
     native_combat.configure()

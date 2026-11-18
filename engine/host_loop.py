@@ -11919,7 +11919,17 @@ def run(mission_name: Optional[str] = None,
     r.set_asset_overrides(
         _mods.renderer_overrides_with_replacements(_mods.current()))
 
-    _setup_sdk()
+    # setup_sdk() makes the native combat mirror live (Stage 7a), so a stale
+    # build or a failed self-check raises HERE, ahead of the try/finally
+    # below that tears down every later exit. Like the unresolved-paths exit
+    # above, CEF and the GL window come down explicitly (no audio yet: its
+    # backend starts just below), then the same error propagates unchanged.
+    try:
+        _setup_sdk()
+    except BaseException:
+        r.cef_shutdown()
+        r.shutdown()
+        raise
 
     # The audio backend must be live BEFORE Foundation plugins run: an
     # Autoload SoundDef goes TGSoundManager.LoadSound -> _audio.load_sound,

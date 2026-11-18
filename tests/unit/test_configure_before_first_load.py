@@ -41,8 +41,47 @@ def _is_configure(call):
             and isinstance(f.value, ast.Name) and f.value.id in _NC_NAMES)
 
 
+# Nodes under which a call may not run every time the function does.
+_CONDITIONAL = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While,
+                ast.BoolOp, ast.ExceptHandler, ast.comprehension, ast.Match,
+                ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef,
+                ast.ClassDef)
+
+
+def _function(root):
+    """`root` itself when it is a function def, else the one def in it."""
+    if isinstance(root, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return root
+    defs = [n for n in root.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    assert len(defs) == 1, defs
+    return defs[0]
+
+
+def _unconditional_calls(root):
+    """The calls in the function that run whenever it runs: none sits under
+    an if, a loop, a boolean short-circuit, an except handler, a try's else,
+    a nested def or a lambda."""
+    out = []
+
+    def walk(node):
+        for field, value in ast.iter_fields(node):
+            if isinstance(node, (ast.Try, ast.TryStar)) and field == "orelse":
+                continue
+            for child in value if isinstance(value, list) else [value]:
+                if not isinstance(child, ast.AST) \
+                        or isinstance(child, _CONDITIONAL):
+                    continue
+                if isinstance(child, ast.Call):
+                    out.append(child)
+                walk(child)
+
+    walk(_function(root))
+    return out
+
+
 def _configures(tree):
-    return any(_is_configure(c) for c in _calls(tree))
+    return any(_is_configure(c) for c in _unconditional_calls(tree))
 
 
 def _host_setup_configures():
@@ -54,12 +93,13 @@ def _host_setup_configures():
     via_harness = any(
         isinstance(c.func, ast.Attribute) and c.func.attr == "setup_sdk"
         and isinstance(c.func.value, ast.Name)
-        and c.func.value.id == "mission_harness" for c in _calls(tree))
+        and c.func.value.id == "mission_harness"
+        for c in _unconditional_calls(tree))
     return via_harness and _configures(_tree(mh.setup_sdk))
 
 
-def _first_line(tree, pred):
-    lines = [c.lineno for c in _calls(tree) if pred(c)]
+def _first_line(tree, pred, calls=_calls):
+    lines = [c.lineno for c in calls(tree) if pred(c)]
     assert lines, "no matching call in host_loop.run()"
     return min(lines)
 
@@ -69,6 +109,20 @@ def test_setup_sdk_source_calls_configure():
     host, both harnesses and the bake tools)."""
     assert _configures(_tree(mh.setup_sdk))
     assert _host_setup_configures()
+
+
+def test_setup_sdk_configures_before_its_module_baseline():
+    """configure() runs before `_BASELINE_MODULES = ...`, so the engine
+    modules its self-check imports join the harness baseline and
+    purge_run_modules() never drops them (a purge would leave the
+    baseline's native_combat re-importing second copies)."""
+    fn = _function(_tree(mh.setup_sdk))
+    conf = min(c.lineno for c in _unconditional_calls(fn) if _is_configure(c))
+    baseline = [n.lineno for n in fn.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name)
+                        and t.id == "_BASELINE_MODULES" for t in n.targets)]
+    assert len(baseline) == 1, baseline
+    assert conf < baseline[0]
 
 
 def test_host_run_configures_before_plugins_prewarm_and_first_load():
@@ -100,10 +154,71 @@ def test_host_run_configures_before_plugins_prewarm_and_first_load():
                     or (isinstance(f, ast.Attribute) and f.attr == name))
         return pred
 
-    live_at = _first_line(tree, configure_reaching)
+    live_at = _first_line(tree, configure_reaching, _unconditional_calls)
     assert live_at < _first_line(tree, first_load)
     assert live_at < _first_line(tree, named("load_plugins"))
     assert live_at < _first_line(tree, named("_prewarm_sdk_modules"))
+
+
+def _ancestry(fn, target):
+    """[(node, field)] from `fn` down to `target`'s parent."""
+    def walk(node, path):
+        for field, value in ast.iter_fields(node):
+            for child in value if isinstance(value, list) else [value]:
+                if child is target:
+                    return path + [(node, field)]
+                if isinstance(child, ast.AST):
+                    found = walk(child, path + [(node, field)])
+                    if found is not None:
+                        return found
+        return None
+    found = walk(fn, [])
+    assert found is not None
+    return found
+
+
+def _tears_down(stmts):
+    """`stmts` call r.cef_shutdown() then r.shutdown() (CEF first: it must
+    go while the GL context is alive)."""
+    lines = {}
+    for c in _calls(ast.Module(body=list(stmts), type_ignores=[])):
+        f = c.func
+        if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+                and f.value.id == "r"
+                and f.attr in ("cef_shutdown", "shutdown")):
+            lines.setdefault(f.attr, c.lineno)
+    return ("cef_shutdown" in lines and "shutdown" in lines
+            and lines["cef_shutdown"] < lines["shutdown"])
+
+
+def _covered_by_teardown(fn, call):
+    """`call` sits in the body of a try whose finally tears CEF and GL down,
+    or whose catch-all handler tears them down and re-raises."""
+    for node, field in _ancestry(fn, call):
+        if not isinstance(node, ast.Try) or field != "body":
+            continue
+        if _tears_down(node.finalbody):
+            return True
+        for h in node.handlers:
+            catch_all = h.type is None or (
+                isinstance(h.type, ast.Name) and h.type.id == "BaseException")
+            reraises = (h.body and isinstance(h.body[-1], ast.Raise)
+                        and h.body[-1].exc is None)
+            if catch_all and reraises and _tears_down(h.body):
+                return True
+    return False
+
+
+def test_host_run_tears_down_when_sdk_setup_raises():
+    """A configure() raise at boot (a stale build, a failed self-check) comes
+    out of _setup_sdk() now, ahead of run()'s main try/finally: CEF and the
+    GL window must still come down before it propagates, as they did when
+    it came from GameLoop() inside that try."""
+    fn = _function(ast.parse(host_frame_source.run_source()))
+    setups = [c for c in _calls(fn)
+              if isinstance(c.func, ast.Name) and c.func.id == "_setup_sdk"]
+    assert len(setups) == 1, setups
+    assert _covered_by_teardown(fn, setups[0])
 
 
 def test_setup_sdk_leaves_the_mirror_live():
@@ -168,9 +283,9 @@ def _is_load(c):
 
 
 def _check_configure_first(module, path):
-    calls = _calls(_helper_def(module, path))
-    loads = [c.lineno for c in calls if _is_load(c)]
-    confs = [c.lineno for c in calls if _is_configure(c)]
+    fn = _helper_def(module, path)
+    loads = [c.lineno for c in _calls(fn) if _is_load(c)]
+    confs = [c.lineno for c in _unconditional_calls(fn) if _is_configure(c)]
     assert loads, (module, path, "no load")
     assert confs and min(confs) < min(loads), (module, path)
 
@@ -198,7 +313,8 @@ def test_subsystems_world_configures_before_load():
 def test_native_ai_ab_child_setup_stays_configured():
     """The A/B child's reset is followed by a configure: every scene it then
     runs loads live, as production does."""
-    calls = _calls(_helper_def("native_ai_ab", "_child_setup"))
+    fn = _helper_def("native_ai_ab", "_child_setup")
+    calls = _unconditional_calls(fn)
 
     def is_reset(c):
         f = c.func
