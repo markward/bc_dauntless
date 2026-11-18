@@ -19,6 +19,7 @@
 #include "instance_dict.h"
 #include "method_getters.h"
 #include "set_members.h"
+#include "set_iteration.h"
 
 #include <algorithm>
 #include <cstring>
@@ -7378,6 +7379,108 @@ std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
 }
 
 }  // namespace dauntless::host::native_roster
+
+// ── SDK set iteration and lookup (set_iteration.h; Stage 7d Task 4) ─────────
+namespace dauntless::host::set_iteration {
+namespace {
+
+// An interned name, retry-safe: nullptr (MemoryError set) leaves the slot
+// empty for the next call.
+PyObject* name(PyObject*& slot, const char* s) {
+    if (slot == nullptr) slot = PyUnicode_InternFromString(s);
+    return slot;
+}
+
+// `self._objects`, a new reference, or nullptr with the error.
+PyObject* members_of(PyObject* self) {
+    static PyObject* s = nullptr;
+    PyObject* n = name(s, "_objects");
+    return n == nullptr ? nullptr : PyObject_GetAttr(self, n);
+}
+
+// The set's own read-only member dict (not a subclass: a subclass may
+// override a read).
+bool exact(PyObject* objects) {
+    PyTypeObject* t = set_members::type();
+    if (t == nullptr) {
+        PyErr_Clear();  // readied at module init; never fails here
+        return false;
+    }
+    return Py_IS_TYPE(objects, t);
+}
+
+}  // namespace
+
+PyObject* get_object(PyObject* self, PyObject* key) {
+    PyObject* objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    PyObject* out = nullptr;
+    if (exact(objects)) {
+        // dict.get: the lookup's own hooks (a key's __eq__) run as there.
+        out = PyDict_GetItemWithError(objects, key);
+        if (out != nullptr) Py_INCREF(out);
+        else if (!PyErr_Occurred()) out = Py_NewRef(Py_None);
+    } else {
+        static PyObject* s_get = nullptr;
+        PyObject* n = name(s_get, "get");
+        if (n != nullptr) out = PyObject_CallMethodOneArg(objects, n, key);
+    }
+    Py_DECREF(objects);
+    return out;
+}
+
+PyObject* get_first_object(PyObject* self, PyObject*) {
+    PyObject* objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    if (exact(objects)) {
+        Py_ssize_t pos = 0;
+        PyObject *k = nullptr, *v = nullptr;
+        PyObject* out = PyDict_Next(objects, &pos, &k, &v) ? v : Py_None;
+        Py_INCREF(out);  // before the dict can go
+        Py_DECREF(objects);
+        return out;
+    }
+    // The body's own steps: `if not self._objects: return None`, then
+    // `next(iter(self._objects.values()))` (a second read, as the body's).
+    const int truth = PyObject_IsTrue(objects);
+    Py_DECREF(objects);
+    if (truth < 0) return nullptr;
+    if (truth == 0) Py_RETURN_NONE;
+    objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    static PyObject* s_values = nullptr;
+    PyObject* n = name(s_values, "values");
+    PyObject* values = n == nullptr ? nullptr : PyObject_CallMethodNoArgs(objects, n);
+    Py_DECREF(objects);
+    if (values == nullptr) return nullptr;
+    PyObject* it = PyObject_GetIter(values);
+    Py_DECREF(values);
+    if (it == nullptr) return nullptr;
+    PyObject* out = PyIter_Next(it);
+    Py_DECREF(it);
+    if (out == nullptr && !PyErr_Occurred()) PyErr_SetNone(PyExc_StopIteration);
+    return out;
+}
+
+PyObject* get_next_object(PyObject* self, PyObject* obj_id) {
+    if (PyLong_CheckExact(obj_id)) {
+        int overflow = 0;
+        const long long id = PyLong_AsLongLongAndOverflow(obj_id, &overflow);
+        if (overflow == 0) {  // an exact int raises nothing else here
+            // The index keys a set by address and holds its members
+            // borrowed from the dict that owns them: the key found is a live
+            // object, owned before anything else can run.
+            const auto k = si::host().ix.next_after_id(si::key_of(self), id);
+            if (!k) Py_RETURN_NONE;
+            return Py_NewRef(si::member(*k));
+        }
+    }
+    static PyObject* s_body = nullptr;
+    PyObject* n = name(s_body, "_get_next_object_py");
+    return n == nullptr ? nullptr : PyObject_CallMethodOneArg(self, n, obj_id);
+}
+
+}  // namespace dauntless::host::set_iteration
 
 // ── The AI memos: version guard, self-test and switch ───────────────────────
 // The native AI keeps two memos of verdicts Python decided (`stockmemo`,

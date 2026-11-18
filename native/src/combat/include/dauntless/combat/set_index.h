@@ -100,6 +100,14 @@ public:
     bool holds(IndexKey set, IndexKey obj) const;
     // The object `set`'s entry `ident` holds; nullopt for none (Stage 7d).
     std::optional<IndexKey> object_at(IndexKey set, std::string_view ident) const;
+    // SetClass.GetNextObject(id) for an exact int `id` (Stage 7d Task 4,
+    // spec 2026-11-18-native-app-stage7d-set-membership section 2.4): the
+    // object of the entry after the FIRST entry, in slot order, whose
+    // object's own id (as `add` recorded it) is `id`, wrapping to the first
+    // entry; LEAVING entries included. nullopt for no such entry (kNoId never
+    // matches: an id-less member is never recorded) or an unknown set.
+    // O(log n): each set keeps `by_id`, own id -> its entries' seqs.
+    std::optional<IndexKey> next_after_id(IndexKey set, int64_t id) const;
     // True if bucket `cls` of `set` lists `obj` (every entry of an object is
     // in the same buckets); false for no such set or bucket (Stage 7d: the
     // doors' contact test of a replaced, leaving or removed object).
@@ -221,6 +229,9 @@ private:
         std::unordered_map<std::string, uint64_t> by_ident;
         std::unordered_map<IndexKey, std::vector<uint64_t>> by_obj;
         std::unordered_map<IndexKey, std::set<uint64_t>> buckets;
+        // Own id -> the seqs of the entries whose object `add` recorded it
+        // for (LEAVING included; kNoId never a key): next_after_id.
+        std::unordered_map<int64_t, std::set<uint64_t>> by_id;
         std::unordered_map<int64_t, int64_t> counts;
         std::size_t dup_objs = 0;  // objects held by more than one entry
     };
@@ -240,6 +251,9 @@ private:
 
     static void link_entry(SetData& sd, IndexKey obj, uint64_t seq);
     static void unlink_entry(SetData& sd, IndexKey obj, uint64_t seq);
+    static void link_id(SetData& sd, int64_t id, uint64_t seq);
+    static void unlink_id(SetData& sd, int64_t id, uint64_t seq);
+    void rekey_id(IndexKey obj, int64_t from, int64_t to);
     void bump(SetData& sd, int64_t target, int64_t delta);
     void hold(IndexKey obj, IndexKey set, int64_t delta);
     void drop_entry_contrib(SetData& sd, IndexKey set, IndexKey obj);

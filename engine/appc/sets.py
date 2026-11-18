@@ -5,6 +5,7 @@ from functools import lru_cache
 import _dauntless_host as _h
 
 import engine.dev_mode as dev_mode
+from engine.appc import c_getters as _c_getters
 from engine.appc import proximity_cache
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
@@ -321,8 +322,8 @@ class SetClass(TGEventHandlerObject):
         if pGame is not None and pGame.GetPlayer() is not obj:
             pGame.SetPlayer(obj)
 
-    def GetObject(self, name: str):
-        return self._objects.get(name)
+    # GetObject(name) is a C fixed getter (`self._objects.get(name)`;
+    # engine/appc/c_getters.py, Stage 7d Task 4).
 
     def RemoveObjectFromSet(self, name: str):
         set_index = _set_index or _load_set_index()
@@ -448,13 +449,14 @@ class SetClass(TGEventHandlerObject):
     #           pObject = App.CharacterClass_CreateNull()  # exit
     # Real iteration must terminate — empty sets return None, populated sets
     # walk and wrap so the wrap-detection branch fires.
+    #
+    # GetFirstObject and GetNextObject are C fixed getters (c_getters.py,
+    # native/src/host/set_iteration.h; Stage 7d Task 4). GetNextObject with
+    # an exact int asks the set index's `by_id`; any other argument runs
+    # this body, kept verbatim (argument-shape dispatch, not an override
+    # gate; spec 2026-11-18-native-app-stage7d-set-membership section 2.4).
 
-    def GetFirstObject(self):
-        if not self._objects:
-            return None
-        return next(iter(self._objects.values()))
-
-    def GetNextObject(self, obj_id):
+    def _get_next_object_py(self, obj_id):
         # Iterate _objects in insertion order, find the one whose GetObjID()
         # matches obj_id, and return the next one (wrapping to first).
         items = list(self._objects.values())
@@ -720,6 +722,9 @@ class SetClass(TGEventHandlerObject):
                 continue
             results.append(obj)
         return results
+
+
+_c_getters.install(SetClass)
 
 
 # The manager whose dict feeds the native set order (our design): the

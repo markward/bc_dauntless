@@ -216,7 +216,7 @@ class _Diff:
             ("dup_walk", "idless_walk", "wrap", "minus_one", "torp_rebuild",
              "handler_readd", "handler_remove", "door_on_dropped_set",
              "reshown", "fire_probe_held", "leaving_walk", "targets_counted",
-             "flagged_listed", "renamed", "rowless_row"), 0)
+             "flagged_listed", "renamed", "rowless_row", "float_walk"), 0)
         self.stale = []     # (op, detail, set key): a Set row turned stale
         self.stale_states = 0
         self.quirk_candidates = 0   # overwrites of section 2.3's shape
@@ -555,7 +555,10 @@ class _Diff:
 
     def _walk(self, side, key):
         """GetFirstObject, GetNextObject on every member's id (a duplicate
-        among them), -1, an absent id, and the SDK's walk-until-wrap."""
+        among them), -1, an absent id, and the SDK's walk-until-wrap; and
+        the arguments that are not an exact int (Stage 7d Task 4: they take
+        the Python body): bool, a float equal to a member's id, a fractional
+        float, and ints past int64."""
         if side == "real":
             s = self.real[key]
             first, nxt = s.GetFirstObject, s.GetNextObject
@@ -565,7 +568,10 @@ class _Diff:
         out = [("first", first())]
         members = list(self.real[key]._objects.values())
         ids = [o.GetObjID() for o in members if _named(o)]
-        for obj_id in ids + [-1, 10 ** 9]:
+        shapes = [True, False, 2 ** 70, -(2 ** 70)]
+        if ids:
+            shapes += [float(ids[0]), ids[0] + 0.5]
+        for obj_id in ids + [-1, 10 ** 9] + shapes:
             out.append((obj_id, nxt(obj_id)))
         obj, steps = first(), 0
         while obj is not None and steps <= len(members) + 1:
@@ -590,6 +596,8 @@ class _Diff:
             c["wrap"] += 1
         if self.oracle.sets[key].leaving:   # hidden entries (hide)
             c["leaving_walk"] += 1
+        if any(_named(o) for o in members):  # a float equal to a member's id
+            c["float_walk"] += 1
 
     # ── the comparison ───────────────────────────────────────────────────
     def lab(self, x):
@@ -761,7 +769,8 @@ def test_the_seeds_reach_every_case(spies, _own_sets):
     non-torpedo rebuild of a slot that is not last, both handler kinds, a
     handler that read its entry still in `_objects`, a door on a set the
     SetManager dropped, a hidden set shown again, a non-zero target count, a
-    flagged identifier, a rename notice, a -2 Set-row entry."""
+    flagged identifier, a rename notice, a -2 Set-row entry, a walk with a
+    float equal to a member's id."""
     total = {}
     stale = []
     stale_states = 0

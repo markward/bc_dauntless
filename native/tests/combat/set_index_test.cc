@@ -624,3 +624,113 @@ TEST(SetIndex, HoldsObjectAtAndBucketHolds) {
     EXPECT_FALSE(ix.holds(S, A));
     EXPECT_TRUE(ix.holds(S, B));
 }
+
+// by_id / next_after_id (Stage 7d Task 4): SetClass.GetNextObject with an
+// exact int. The entry after the FIRST entry (slot order) whose object's own
+// id matches, wrapping to the first entry; LEAVING entries included; kNoId
+// never matches.
+namespace {
+void add_id(SetIndex& ix, IndexKey set, const char* ident, IndexKey o, int64_t id) {
+    ix.add(set, ident, o, false, kNoTarget, id);
+}
+}  // namespace
+
+TEST(SetIndex, NextAfterIdFollowsSlotOrderAndWraps) {
+    SetIndex ix;
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());  // an unknown set
+    add_id(ix, S, "a", A, 10);
+    EXPECT_EQ(ix.next_after_id(S, 10), A);  // one entry: wraps to itself
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), C);
+    EXPECT_EQ(ix.next_after_id(S, 30), A);  // wrap
+    EXPECT_FALSE(ix.next_after_id(S, 99).has_value());
+    EXPECT_FALSE(ix.next_after_id(S, kNoId).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+}
+
+TEST(SetIndex, NextAfterIdIsTheEntryAfterTheFirstMatch) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "a2", A, 10);
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);  // the first of A's two entries
+    ix.remove(S, "a");
+    EXPECT_EQ(ix.next_after_id(S, 10), C);  // now "a2" is the first
+    ix.remove(S, "a2");
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 20), C);
+}
+
+TEST(SetIndex, NextAfterIdIncludesLeavingEntries) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    ix.mark_leaving(S, "b");
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), A);
+    ix.hide_contacts(S);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), A);
+}
+
+TEST(SetIndex, NextAfterIdFollowsOverwritePopAndReAdd) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "c", C, 30);
+    add_id(ix, S, "b", D, 40);  // an overwrite keeps the slot
+    EXPECT_FALSE(ix.next_after_id(S, 20).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 10), D);
+    EXPECT_EQ(ix.next_after_id(S, 40), C);
+    ix.remove(S, "a");  // pop then re-add: to the end
+    add_id(ix, S, "a", A, 10);
+    EXPECT_EQ(ix.next_after_id(S, 30), A);
+    EXPECT_EQ(ix.next_after_id(S, 10), D);  // wraps to "b"
+}
+
+TEST(SetIndex, NextAfterIdNeverMatchesNoIdButReturnsAnIdLessNext) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "e", B, kNoId);  // an id-less member
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);  // returned as the next entry
+    EXPECT_FALSE(ix.next_after_id(S, kNoId).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 30), A);
+}
+
+TEST(SetIndex, NextAfterIdForgetSetAndReset) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S2, "a", A, 10);
+    ix.forget_set(S);
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S2, 10), A);
+    add_id(ix, S, "a", A, 10);  // a forgotten set starts again
+    EXPECT_EQ(ix.next_after_id(S, 10), A);
+    ix.reset();
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+}
+
+// The record's id is the object's (one per object, the last add's): an add
+// that records another id re-keys every entry of the object in every set.
+TEST(SetIndex, NextAfterIdFollowsTheObjectsRecordedId) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S2, "a", A, 10);
+    add_id(ix, S2, "c", C, 30);
+    add_id(ix, S2, "a2", A, 11);
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 11), B);
+    EXPECT_EQ(ix.next_after_id(S2, 11), C);  // "a" is still A's first entry
+    EXPECT_EQ(ix.obj_id(A), 11);
+    add_id(ix, S, "a", A, kNoId);  // an overwrite to no id
+    EXPECT_FALSE(ix.next_after_id(S, 11).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 11).has_value());
+    EXPECT_EQ(ix.next_after_id(S2, 30), A);  // still a member, just id-less
+}

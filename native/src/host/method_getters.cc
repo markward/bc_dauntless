@@ -3,6 +3,7 @@
 #include "getters_internal.h"
 
 #include "event_bus.h"  // the instance handler chain (Stage 4d)
+#include "set_iteration.h"  // SetClass iteration and lookup (Stage 7d)
 
 #include <array>
 #include <cstddef>
@@ -584,6 +585,10 @@ const Fixed kFixed[] = {
      fast<event_bus::remove_all_broadcast_handlers>(), METH_FASTCALL | METH_KEYWORDS},
     {"TGEventManager.RemoveBroadcastHandlersIf", fast<event_bus::remove_broadcast_handlers_if>(),
      METH_FASTCALL | METH_KEYWORDS},
+    // SDK set iteration and lookup (Stage 7d Task 4, set_iteration.h).
+    {"SetClass.GetObject", &set_iteration::get_object, METH_O},
+    {"SetClass.GetFirstObject", &set_iteration::get_first_object, METH_NOARGS},
+    {"SetClass.GetNextObject", &set_iteration::get_next_object, METH_O},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

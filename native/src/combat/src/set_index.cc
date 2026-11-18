@@ -73,6 +73,36 @@ void SetIndex::unlink_entry(SetData& sd, IndexKey obj, uint64_t seq) {
     if (v.empty()) sd.by_obj.erase(obj);
 }
 
+void SetIndex::link_id(SetData& sd, int64_t id, uint64_t seq) {
+    if (id != kNoId) sd.by_id[id].insert(seq);
+}
+
+void SetIndex::unlink_id(SetData& sd, int64_t id, uint64_t seq) {
+    if (id == kNoId) return;
+    auto it = sd.by_id.find(id);
+    if (it == sd.by_id.end()) return;
+    it->second.erase(seq);
+    if (it->second.empty()) sd.by_id.erase(it);
+}
+
+// The object's recorded id changed (an add recording another one): every
+// entry of it, in every set holding it, moves to the new id, and the record
+// takes it.
+void SetIndex::rekey_id(IndexKey obj, int64_t from, int64_t to) {
+    auto oi = objs_.find(obj);
+    if (oi == objs_.end() || from == to) return;
+    oi->second.id = to;
+    for (auto& [set, mult] : oi->second.held) {
+        SetData& sd = sets_.at(set);
+        auto bo = sd.by_obj.find(obj);
+        if (bo == sd.by_obj.end()) continue;
+        for (uint64_t seq : bo->second) {
+            unlink_id(sd, from, seq);
+            link_id(sd, to, seq);
+        }
+    }
+}
+
 bool SetIndex::has_duplicates(IndexKey set) const {
     auto si = sets_.find(set);
     return si != sets_.end() && si->second.dup_objs != 0;
@@ -92,6 +122,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
         // contract holds; applied through the re-counting path regardless.
         set_target(obj, target_id);
         set_is_ship(obj, is_ship);
+        rekey_id(obj, found->second.id, obj_id);
     }
     if (!sets_.count(set)) set_order_.push_back(set);
     SetData& sd = sets_[set];
@@ -103,6 +134,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
         seq = bi->second;
         Entry& e = sd.entries[seq];
         replaced = e.obj;
+        unlink_id(sd, objs_.at(e.obj).id, seq);  // before its record may go
         drop_entry_contrib(sd, set, e.obj);
         unlink_entry(sd, e.obj, seq);
         for (auto& [cls, seqs] : sd.buckets) seqs.erase(seq);
@@ -114,6 +146,7 @@ std::optional<IndexKey> SetIndex::add(IndexKey set, std::string_view ident, Inde
         sd.by_ident[key] = seq;
     }
     link_entry(sd, obj, seq);
+    link_id(sd, obj_id, seq);
     if (!objs_.count(obj)) {
         ObjInfo& fresh = objs_[obj];
         fresh.serial = held_serial ? *held_serial : next_serial_++;
@@ -169,6 +202,19 @@ std::optional<IndexKey> SetIndex::object_at(IndexKey set, std::string_view ident
     return si->second.entries.at(bi->second).obj;
 }
 
+std::optional<IndexKey> SetIndex::next_after_id(IndexKey set, int64_t id) const {
+    if (id == kNoId) return std::nullopt;
+    auto si = sets_.find(set);
+    if (si == sets_.end()) return std::nullopt;
+    const SetData& sd = si->second;
+    auto bi = sd.by_id.find(id);
+    if (bi == sd.by_id.end() || bi->second.empty()) return std::nullopt;
+    auto it = sd.entries.find(*bi->second.begin());  // the first match
+    ++it;
+    if (it == sd.entries.end()) it = sd.entries.begin();  // wrap
+    return it->second.obj;
+}
+
 bool SetIndex::bucket_holds(IndexKey set, IndexKey cls, IndexKey obj) const {
     auto si = sets_.find(set);
     if (si == sets_.end()) return false;
@@ -188,6 +234,7 @@ std::optional<IndexKey> SetIndex::remove(IndexKey set, std::string_view ident) {
     if (bi == sd.by_ident.end()) return std::nullopt;
     uint64_t seq = bi->second;
     IndexKey obj = sd.entries[seq].obj;
+    unlink_id(sd, objs_.at(obj).id, seq);  // before its record may go
     drop_entry_contrib(sd, set, obj);
     unlink_entry(sd, obj, seq);
     for (auto& [cls, seqs] : sd.buckets) seqs.erase(seq);
