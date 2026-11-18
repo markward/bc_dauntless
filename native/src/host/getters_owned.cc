@@ -40,6 +40,10 @@ namespace dauntless::host::method_getters::detail {
 //   is pushed (Stage 7a D1, spec §2.2), so the descriptor tests none.
 // * kGetSet: a getset descriptor (an object's `__dict__`); only the class
 //   fact is used.
+// * kRefList (Stage 7b): an OwnedRefList; owned_ref_list_row gives its
+//   row handle where the fast replica applies (the child getters read the
+//   ids themselves and leave every case the descriptor's read decides --
+//   a -2 member, its side list, a tidy -- to the Python body).
 //
 // THE FAST PATH (our design) is taken only where it is provably the same
 // answer and runs no Python code at all: the receiver's type resolves
@@ -121,10 +125,11 @@ int resolve_field(FieldRef& f) {
             ok = 0;
             break;
         }
-        const char* cls_name = f.kind == FieldKind::kScalar  ? "OwnedScalar"
-                               : f.kind == FieldKind::kPoint ? "OwnedPoint"
-                               : f.kind == FieldKind::kRef   ? "OwnedRef"
-                                                             : "OwnedOptTuple";
+        const char* cls_name = f.kind == FieldKind::kScalar    ? "OwnedScalar"
+                               : f.kind == FieldKind::kPoint   ? "OwnedPoint"
+                               : f.kind == FieldKind::kRef     ? "OwnedRef"
+                               : f.kind == FieldKind::kRefList ? "OwnedRefList"
+                                                               : "OwnedOptTuple";
         PyObject* cls = attr_of(nc, cls_name);
         if (cls == nullptr) break;
         // Exactly that class: a subclass (TurnGoalSetpoint) may read
@@ -442,6 +447,13 @@ PyObject* dict_field(FieldRef& f, PyObject* self) {
     if (v != nullptr) return Py_NewRef(v);
     if (PyErr_Occurred()) return nullptr;
     return Py_NewRef(f.descr);
+}
+
+int owned_ref_list_row(FieldRef& f, PyObject* self, PyObject** d, long long* h) {
+    int has = 0;
+    const int fast = owned_fast(f, self, d, &has, h);
+    if (fast <= 0) return fast;
+    return has ? 1 : 0;  // row-less: the descriptor reads the dict
 }
 
 // The Python value combat_get_scalar returns for a row value.

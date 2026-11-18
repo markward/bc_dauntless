@@ -59,6 +59,7 @@ enum FastSite : int {
     kFastPointDoubles,   // a stock TGPoint3's coordinates read as doubles
     kFastRelposDoubles,  // GetRelativePositionInfo's all-doubles branch
     kFastHiddenBody,     // IsHidden's `return self._hidden` read inline
+    kFastChildrenRow,    // a child getter answered from the `_children` row
     kFastSiteCount
 };
 extern std::uint64_t g_fast_hits[kFastSiteCount];  // method_getters.cc
@@ -340,7 +341,9 @@ PyObject* store_column(PyObject* self, PyObject*);
 
 namespace cb = dauntless::combat;
 
-enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef };
+// kRefList (Stage 7b Task 2): an OwnedRefList (owned_fast's dict and
+// `_nslot`; the child getters read its row).
+enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList };
 enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
 
 struct FieldRef {
@@ -371,6 +374,10 @@ int owned_scalar(FieldRef& f, PyObject* self, RowScalar* row, PyObject** obj);
 int owned_point(FieldRef& f, PyObject* self, double xyz[3], PyObject** obj);
 int owned_opt_tuple(FieldRef& f, PyObject* self, std::vector<double>* vals, PyObject** obj);
 PyObject* dict_field(FieldRef& f, PyObject* self);
+// owned_fast for an OwnedRefList `f`: 1 with the instance dict (*d,
+// borrowed) and the row handle in *h when the fast replica applies and the
+// object has a row; 0 the descriptor's own read decides; -1 an error.
+int owned_ref_list_row(FieldRef& f, PyObject* self, PyObject** d, long long* h);
 PyObject* scalar_object(const RowScalar& r);
 PyObject* owned_scalar_object(FieldRef& f, PyObject* self);
 PyObject* owned_point_object(FieldRef& f, PyObject* self);
@@ -426,6 +433,13 @@ PyObject* condition_register_property(PyObject*, PyObject* cls);
 PyObject* get_max_condition(PyObject* self, PyObject*);
 PyObject* get_condition_percentage(PyObject* self, PyObject*);
 PyObject* is_disabled(PyObject* self, PyObject*);
+// The child getters (Stage 7b Task 2): GetNumChildSubsystems /
+// GetChildSubsystem over the `_children` row, the registered Python bodies
+// for every other call.
+PyObject* children_register(PyObject*, PyObject* const* args, Py_ssize_t nargs);
+PyObject* get_num_child_subsystems(PyObject* self, PyObject*);
+PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                              PyObject* kwnames);
 
 // ── GetRelativePositionInfo (getters_relpos.cc) ────────────────────────────
 

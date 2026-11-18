@@ -907,7 +907,9 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         assert nc.counts()["k1_no_fire"].get("stale_row", 0) > before
         # Its row back: charged again.
         nc.register(bank, "Subsystem")
-        nc.push_field(system, "_children")
+        # Re-push the system's list whole (owned since Stage 7b): the bank
+        # read from its side list (-2) now has a handle.
+        system._children = list(system._children)
         system.StopFiring()
         host_loop._advance_weapons(ships, TICK_DELTA)
         assert bank.GetChargeLevel() > level

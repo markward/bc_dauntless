@@ -86,7 +86,7 @@ class TacticalControlWindow(TGPane):
             # when TGObject's catch-all, removed in Stage 4d, answered a
             # truthy _Stub, and iterating a _Stub is infinite). STButton has
             # no _children; this must yield [].
-            children = container.__dict__.get("_children", [])
+            children = container.__dict__.get("_children", [])  # owned-guard: UI widget, not a subsystem
             for item in children:
                 # TGPane stores tuples (child, x, y); _STStylizedWindow/STMenu
                 # stores plain objects.

@@ -10,8 +10,8 @@ the explicit list of every one still declared in `engine.appc`, as
 "<module> <Class>.<attribute> <descriptor class>". A field converted to an
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
-point: it should be owned. 138 at the 7e tip; 7b's exit is 34 (7c's 26 and
-the 8 of spec §9). Boots nothing."""
+point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2; 7b's
+exit is 34 (7c's 26 and the 8 of spec §9). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -104,49 +104,16 @@ LEDGER = frozenset([
     "subsystems ShieldSubsystem._charge_per_second NativeFloatList",
     "subsystems ShieldSubsystem._max_shields NativeFloatList",
     "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",
-    "subsystems ShipSubsystem._arc_height_hi NativeField",
-    "subsystems ShipSubsystem._arc_height_lo NativeField",
-    "subsystems ShipSubsystem._arc_set NativeField",
-    "subsystems ShipSubsystem._arc_width_hi NativeField",
-    "subsystems ShipSubsystem._arc_width_lo NativeField",
-    "subsystems ShipSubsystem._children NativeRefList",
     "subsystems ShipSubsystem._combined_watcher CondWatcherField",
     "subsystems ShipSubsystem._condition_watcher CondWatcherField",
-    "subsystems ShipSubsystem._core_scale NativeField",
-    "subsystems ShipSubsystem._damage_radius_factor NativeField",
-    "subsystems ShipSubsystem._direction NativeField",
-    "subsystems ShipSubsystem._inner_core_color NativeField",
-    "subsystems ShipSubsystem._length NativeField",
-    "subsystems ShipSubsystem._length_texture_tile_per_unit NativeField",
-    "subsystems ShipSubsystem._main_radius NativeField",
-    "subsystems ShipSubsystem._max_damage NativeField",
-    "subsystems ShipSubsystem._max_damage_distance NativeField",
-    "subsystems ShipSubsystem._num_sides NativeField",
-    "subsystems ShipSubsystem._outer_shell_color NativeField",
-    "subsystems ShipSubsystem._parent_ship NativeRefField",
-    "subsystems ShipSubsystem._parent_subsystem NativeRefField",
-    "subsystems ShipSubsystem._perimeter_tile NativeField",
-    "subsystems ShipSubsystem._phaser_width NativeField",
-    "subsystems ShipSubsystem._position PartKeyField",
-    "subsystems ShipSubsystem._property PartKeyRefField",
-    "subsystems ShipSubsystem._radius NativeField",
-    "subsystems ShipSubsystem._right NativeField",
-    "subsystems ShipSubsystem._taper_max_length NativeField",
-    "subsystems ShipSubsystem._taper_min_length NativeField",
-    "subsystems ShipSubsystem._taper_radius NativeField",
-    "subsystems ShipSubsystem._taper_ratio NativeField",
-    "subsystems ShipSubsystem._texture_speed NativeField",
-    "subsystems ShipSubsystem._up NativeField",
     "weapon_subsystems PhaserSystem._power_level NativeField",
     "weapon_subsystems PulseWeapon._charge_watcher ChargeWatcherField",
     "weapon_subsystems PulseWeapon._cooldown_time NativeField",
-    "weapon_subsystems PulseWeapon._damage_radius_factor NativeField",
     "weapon_subsystems PulseWeapon._watch_checks NativeField",
     "weapon_subsystems TorpedoAmmoType._max_torpedoes NativeField",
     "weapon_subsystems TorpedoAmmoType._unlimited NativeField",
     "weapon_subsystems TorpedoSystem._ammo_by_slot NativeSlotMap",
     "weapon_subsystems TorpedoSystem._selected_slot NativeField",
-    "weapon_subsystems TorpedoTube._damage_radius_factor NativeField",
     "weapon_subsystems TorpedoTube._immediate_delay NativeField",
     "weapon_subsystems TorpedoTube._max_ready MaxReadyField",
     "weapon_subsystems TorpedoTube._reload_delay NativeField",

@@ -74,6 +74,33 @@ ALLOWED = {
     ("host_bindings.cc", "_velocity"): (
         1, "the K3 guide result's field names, written back through the "
            "torpedo's descriptors"),
+    # Stage 7b Task 2 (B1 + B2).
+    ("getters_rows.cc", "_children"): (
+        1, "FieldRef g_children (kRefList): the child getters read the "
+           "OwnedRefList's ROW through owned_fast (the stock descriptor's "
+           "identity checked); every other case calls the Python body"),
+    ("getters_rows.cc", "_property"): (
+        1, _KEY + " (kRef: GetMaxCondition's property read)"),
+    ("getters_rows.cc", "_radius"): (
+        1, "FieldRef g_radius: ObjectClass's `_radius` (mirrored until 7b "
+           "Task 3), not the subsystem's owned one"),
+    ("host_bindings.cc", "_radius"): (
+        2, "ObjectClass's `_radius` (mirrored until 7b Task 3): read_radius's "
+           "float_attr is PyObject_GetAttr, and fast_radius reads the dict "
+           "only under ObjectClass's own descriptor with no __get__ (a "
+           "subsystem's owned `_radius` is another descriptor)"),
+    ("host_bindings.cc", "_position"): (
+        1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
+           "OwnedPoint's C get runs"),
+    ("host_bindings.cc", "_direction"): (
+        1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
+           "OwnedPoint's C get runs"),
+    ("host_bindings.cc", "_parent_ship"): (
+        1, "startfire's climb_to_ship: attr() / lookup() (PyObject_GetAttr, "
+           "lookup_attr), the OwnedRef's C get runs"),
+    ("host_bindings.cc", "_parent_subsystem"): (
+        1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
+           "OwnedRef's C get runs"),
 }
 
 

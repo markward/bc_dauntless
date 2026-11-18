@@ -353,9 +353,9 @@ def test_radius_in_every_mode(mode, monkeypatch):
     ints = 0
     for o in _build(mode, monkeypatch, make):
         out = _assert_same(o, ("ObjectClass", "GetRadius"),
-                           (mode, o.__dict__.get("_radius"),
+                           (mode, o.__dict__.get("_radius"),  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
                             o.__dict__.get("_scale")))
-        r = o.__dict__.get("_radius")
+        r = o.__dict__.get("_radius")  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
         if out[1] == "object" and type(out[2]) is int and out[2] == r:
             assert out[2] is r
             ints += 1
@@ -378,7 +378,7 @@ def test_a_scale_the_row_cannot_hold_is_the_bodys_arithmetic(s):
     o = ObjectClass()
     o.__dict__["_scale"] = s
     for r in (2.0, 3):
-        o.__dict__["_radius"] = r
+        o.__dict__["_radius"] = r  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
         _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
 
 
@@ -395,7 +395,7 @@ def test_a_numeric_subclass_runs_its_own_operators():
             return "mul"
     o = ObjectClass()
     for r, s in ((2.0, F(3.0)), (R(2.0), 3.0), (2.0, F(-1.0))):
-        o.__dict__["_radius"], o.__dict__["_scale"] = r, s
+        o.__dict__["_radius"], o.__dict__["_scale"] = r, s  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
         _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
 
 
@@ -424,7 +424,7 @@ def test_a_class_shadowing_radius_takes_the_generic_read():
         def _radius(self):
             return 9.0
     s = Shadow.__new__(Shadow)
-    s.__dict__["_radius"] = 1.0
+    s.__dict__["_radius"] = 1.0  # owned-guard: ObjectClass._radius, mirrored until 7b Task 3
     s.__dict__["_scale"] = 2.0
     assert s.GetRadius() == 18.0
     _assert_same(s, ("ObjectClass", "GetRadius"), "shadow")

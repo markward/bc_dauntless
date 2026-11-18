@@ -228,7 +228,7 @@ class _Scene:
             o = rng.choice(self.objs)
             if isinstance(o, ObjectClass) and not isinstance(o, ProximityCheck):
                 if rng.random() < 0.2:
-                    o.__dict__["_radius"] = rng.choice([3, -2])   # an int
+                    o.__dict__["_radius"] = rng.choice([3, -2])   # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; an int
                 else:
                     o.SetRadius(rng.choice([0.0, 0.0, 2.5, -1.0]))
         elif op == 10 and self.objs:                     # move

@@ -129,7 +129,7 @@ def _ensure_heading_entry(menu):
 def _set_course_enabled(menu, entry_labels) -> bool:
     """Whether the Helm's "Set Course" entry is enabled (absent: True)."""
     label = entry_labels[_ENTRY_KEYS.index("Set Course")]
-    for child in menu.__dict__.get("_children", []):
+    for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
         if hasattr(child, "GetLabel") and child.GetLabel() == label:
             return bool(child.IsEnabled())
     return True
@@ -156,7 +156,7 @@ def sync(player) -> None:
         # * an entry disabled at the press, or disabled by the SDK mid-dash,
         #   is never touched, so the drop-out leaves it as the SDK wants it.
         if dash.is_dashing(player):
-            for child in menu.__dict__.get("_children", []):
+            for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
                 if (hasattr(child, "GetLabel")
                         and child.GetLabel() in entry_labels
                         and child.IsEnabled()

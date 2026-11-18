@@ -28,7 +28,7 @@ from engine.appc.subsystems import ShipSubsystem
 
 _SITES = ("slot_dict", "xform_dict", "store_read", "owned_fast", "dict_field",
           "ship_dict", "bag_read", "own_body", "reaches_fixed",
-          "point_doubles", "relpos_doubles", "hidden_body")
+          "point_doubles", "relpos_doubles", "hidden_body", "children_row")
 
 
 def _sites(obj, getter_id, *args):
@@ -99,7 +99,10 @@ def test_condition_percentage_runs_its_own_max_and_reads_the_bag():
     out, sites = _sites(sub, "ShipSubsystem.GetConditionPercentage")
     # own_body: `self.GetMaxCondition()` reached this unit's own getter,
     # found through the descriptor list method_getters.cc fills at install.
-    assert {"own_body", "bag_read", "dict_field", "owned_fast"} <= sites
+    # `_property` is owned since Stage 7b Task 2: the kRef replica
+    # (owned_fast), never the dict field.
+    assert {"own_body", "bag_read", "owned_fast"} <= sites
+    assert "dict_field" not in sites
     assert out == sub.GetConditionPercentage() == 0.2
 
 

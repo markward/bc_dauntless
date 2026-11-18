@@ -549,6 +549,10 @@ const Fixed kFixed[] = {
     {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
     {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},
     {"ShipSubsystem.IsDisabled", &is_disabled, METH_NOARGS},
+    // The child getters (Stage 7b Task 2).
+    {"ShipSubsystem.GetNumChildSubsystems", &get_num_child_subsystems, METH_NOARGS},
+    {"ShipSubsystem.GetChildSubsystem", fast<get_child_subsystem>(),
+     METH_FASTCALL | METH_KEYWORDS},
     // GetRelativePositionInfo (Task 6).
     {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},
     // The event bus (Stage 4d, event_bus.h): the instance handler chain.
@@ -662,6 +666,7 @@ const char* const kFastSiteNames[] = {
     "slot_dict",   "xform_dict",    "store_read",     "owned_fast",
     "dict_field",  "ship_dict",     "bag_read",       "own_body",
     "reaches_fixed", "point_doubles", "relpos_doubles", "hidden_body",
+    "children_row",
 };
 static_assert(sizeof(kFastSiteNames) / sizeof(kFastSiteNames[0]) == kFastSiteCount);
 
@@ -908,6 +913,10 @@ PyMethodDef kDefs[] = {
      "condition_register_property(cls): hold TGModelProperty's __getattr__ / "
      "_field_value for the condition getters' data-bag read "
      "(properties.py, after the class body)."},
+    {"children_register", fast<children_register>(), METH_FASTCALL,
+     "children_register(num_body, child_body): hold subsystems.py's "
+     "GetNumChildSubsystems / GetChildSubsystem bodies for the child "
+     "getters' non-row calls (subsystems.py, after the class body)."},
     {"relpos_register_vectors", fast<relpos_register_vectors>(), METH_FASTCALL,
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "

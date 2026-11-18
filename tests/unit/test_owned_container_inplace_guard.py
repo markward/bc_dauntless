@@ -33,7 +33,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _ESCAPE = "# owned-guard:"
 
 #: The owned container attributes (Tasks 2-5 add theirs).
-CONTAINER_NAMES: frozenset = frozenset()
+CONTAINER_NAMES: frozenset = frozenset({
+    "_children",            # Task 2: ShipSubsystem (AddChildSubsystem)
+})
 
 #: Methods that change a list, set or dict in place.
 _MUTATORS = frozenset({

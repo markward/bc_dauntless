@@ -326,7 +326,7 @@ def test_bubble_bound_unreadable_radius_is_python_inf(world):
         w.tgt_none._radius = "unreadable"
     assert _slot(w.tgt_none) == h
     assert _h.combat_test_bubble_bound_radius(h) == want
-    w.tgt_none.__dict__["_radius"] = "unreadable"   # bypasses the setter
+    w.tgt_none.__dict__["_radius"] = "unreadable"   # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; bypasses the setter
     assert combat.bubble_bound_radius(w.tgt_none) == INF
 
 

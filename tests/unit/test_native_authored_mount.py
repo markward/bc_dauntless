@@ -320,7 +320,7 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
     assert _mounts(galaxy)[0][0] is first
     ghost_at = (31.5, 32.5, 33.5)
     ghost = _Unnamed(ghost_at)
-    first._children.insert(0, ghost)
+    first._children = [ghost] + list(first._children)    # a whole write
     nc.push_mount_order(galaxy)
     order = _row(galaxy)["mount_order"]
     assert order[0] == _slot(first) and order[1] == ASK
