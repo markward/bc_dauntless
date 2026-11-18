@@ -32,10 +32,20 @@ The trace, as plain values, never the objects themselves:
   still alive (always ``()`` with gc off); ``owners`` the labels of the
   owners still alive, dropped ones included (LIFETIME: a process or owner
   that a manager keeps alive, or frees early, shows here);
-* at the end of a run, ``("end", processes, owners, managers)``: after the
-  run drops everything it holds and collects, the process and owner labels
-  still alive and each manager's ``_live()`` labels. Today all three are
-  empty: the managers hold processes weakly.
+* after each ``state`` row, ``("refs", processes, owners)``: for each
+  process and owner the run still holds, its ``sys.getrefcount`` minus a
+  per-run baseline (:meth:`_World.refs`), so a strong reference too many or
+  too few (a missing INCREF, an extra DECREF, a leak of +1 in a C table) is
+  a difference at the op that made it, not a crash later. Run the
+  differential once under ``PYTHONMALLOC=debug`` after a port: an over-
+  DECREF that frees an object the run still holds is a use-after-free,
+  which only the debug allocator makes deterministic;
+* at the end of a run, ``("end", processes, owners, managers, alive
+  managers)``: after the run drops everything it holds and collects, the
+  process and owner labels still alive and each manager's ``_live()``
+  labels; then, after the run drops managers ``A`` and ``B`` and collects
+  again, those still alive. Today all are empty: the managers hold
+  processes weakly, and nothing holds a manager but the run.
 
 Objects are named by creation order (``P0`` processes, ``O0`` owners;
 managers ``D`` = the impl's ``g_kAIManager``, ``A`` and ``B`` made by the
@@ -79,6 +89,12 @@ move: liveness after a collection.
 The fuzz's gc-off mode keeps every drop visible (a dropped process still
 runs mid-tick, a cycle runs until the ``gc`` action); the gc mode keeps the
 manager honest while collections run at points no script chose.
+
+Beyond the rules, for the C ``Update`` of 8b.3 (review F3): an owner
+method REBOUND on the instance after ``SetFunction`` (``rebind``), a
+process whose ``Update`` is replaced on the instance after it was Added
+(``override_update``), a non-str method name (``SetFunction`` str()s it),
+and owner methods that raise.
 
 What it covers (the rules of spec section 2.3, S1-S13): construction with
 the default or an explicit manager (S1); dropping the last strong ref,
@@ -149,16 +165,20 @@ BOUNDARY_EPS = (0.0, 5e-7, 1e-6, 2e-6)
 OUTSIDE = (
     "tick", "boundary", "create", "new_owner", "drop_owner", "remove", "add",
     "move", "clear", "drop", "set_delay", "set_priority", "set_uses",
-    "set_function", "count", "gc",
+    "set_function", "count", "gc", "rebind", "override_update",
 )
-_OUTSIDE_W = (30, 4, 14, 3, 2, 4, 4, 3, 1, 4, 5, 4, 2, 2, 1, 1.5)
+_OUTSIDE_W = (30, 4, 14, 3, 2, 4, 4, 3, 1, 4, 5, 4, 2, 2, 1, 1.5, 0.7, 0.7)
 #: Actions an Update (or an owner method) may take, and their weights.
 INSIDE = (
     "none", "create", "new_owner", "drop_owner", "remove", "add", "move",
     "clear", "drop", "set_delay", "set_priority", "set_uses", "set_function",
-    "count", "gc", "raise",
+    "count", "gc", "raise", "rebind", "override_update",
 )
-_INSIDE_W = (10, 3, 0.5, 1, 3, 2, 2, 0.4, 3, 3, 2, 1, 0.7, 0.5, 0.3, 1)
+_INSIDE_W = (10, 3, 0.5, 1, 3, 2, 2, 0.4, 3, 3, 2, 1, 0.7, 0.5, 0.3, 1, 0.4,
+             0.4)
+#: SetFunction forms: two-arg, SetInstance + one-arg, and SetInstance +
+#: one-arg with a non-str name (PythonMethodProcess.SetFunction str()s it).
+SET_FUNCTION_FORMS = ("2", "1", "s")
 _ACTIONS_PER_UPDATE = (0, 0, 1, 1, 1, 2)
 _ACTION_BUDGET = 400
 _ALIVE_CAP = 24
@@ -173,7 +193,8 @@ COVERAGE_KEYS = tuple(
        "add_noop", "readd_after_clear", "boundary:1e-06:held",
        "boundary:2e-06:fired", "weak_owner_died", "noweak_owner_dropped",
        "noweak_collected", "default_manager", "explicit_manager",
-       "cyclic_dropped", "cyclic_collected"])
+       "cyclic_dropped", "cyclic_collected", "rebound_called",
+       "instance_update_called", "str_name"])
 
 #: What the gc mode must reach: a forgotten process freed by an AUTOMATIC
 #: collection inside a tick, and processes and owners forgotten. (Also
@@ -190,6 +211,55 @@ _W = None
 
 class _Boom(Exception):
     """The exception an Update's ``raise`` action raises."""
+
+
+class _Name:
+    """A non-str method name: SetFunction's one-arg form str()s it."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __str__(self):
+        return self.name
+
+
+def _rc(holder, key):
+    """``sys.getrefcount`` of ``holder[key]``, always through this one call
+    shape, so the harness's own references are the same for every object
+    measured and cancel against the run's baseline probe (F1)."""
+    return sys.getrefcount(holder[key])
+
+
+def _rebound(owner_label, attr):
+    """What the ``rebind`` action puts on an owner INSTANCE in place of its
+    method ``attr``: a function (never a bound method, so no owner cycle)
+    that logs ``("own", ..., "rebound:<attr>", dt)``. A PythonMethodProcess
+    must look the method up on every call (F3)."""
+    def rebound(dTimeAvailable):
+        w = _W
+        if owner_label in w.forgotten:
+            return
+        w.stats.note("rebound_called")
+        w.row(("own", w.tick_no, w.cur_mgr, owner_label, "rebound:" + attr,
+               dTimeAvailable))
+        w.run_actions(None, None)
+    return rebound
+
+
+def _instance_update(label):
+    """What the ``override_update`` action puts on a process INSTANCE as
+    ``Update``, after it was Added: logs ``("inst", ...)``. The manager must
+    call ``proc.Update`` by attribute every time (F3), so this wins over the
+    class's Update."""
+    def Update(dTimeAvailable=0.0):
+        w = _W
+        if label in w.forgotten:
+            return
+        w.stats.note("instance_update_called")
+        w.row(("inst", w.tick_no, w.cur_mgr, label, dTimeAvailable))
+        w.note_ran(label)
+        w.run_actions(w.proc(label), None)
+    return Update
 
 
 class _Life:
@@ -337,6 +407,7 @@ class _World:
         self.auto_gc = False        # inside an automatic collection
         self.watch = []             # weakrefs (with _died) to forgotten
         self.cyclic_dropped = []    # weakrefs to dropped cyclic processes
+        self.rc_probe = {"probe": object()}   # the refcount baseline (F1)
         self.stats = stats if stats is not None else _NullStats()
         self.kinds = _classes(ns)
         self.trace = []
@@ -435,20 +506,41 @@ class _World:
                                if r() is not None]
         self.row(("state", tuple(mgrs), tuple(procs), tuple(forgotten),
                   self.owners_alive()))
+        self.row(self.refs())
+
+    def refs(self):
+        """F1: ``("refs", processes, owners)``, each the run's HELD objects
+        in creation order with ``sys.getrefcount`` minus the baseline (an
+        object held only by one dict entry, measured the same way), so 0 =
+        nothing but the run's own hold. A manager or record that takes a
+        strong reference it should not (or drops one it should hold) moves
+        a count here at once, before any lifetime row can show it."""
+        base = _rc(self.rc_probe, "probe")
+        procs = tuple((label, _rc(self.strong, label) - base)
+                      for label, _ref in self.procs if label in self.strong)
+        owners = tuple((label, _rc(self.owners, label) - base)
+                       for label, _life in self.owner_life
+                       if label in self.owners)
+        return ("refs", procs, owners)
 
     def finish(self):
         """The run's closing LIFETIME row: drop everything the run holds,
         collect, and record what is still alive. A manager that held a
         process strongly (or a record that kept one in a cycle the
-        collector cannot see) leaves it here."""
+        collector cannot see) leaves it here; so does a manager ``A`` or
+        ``B`` that something (a record's mark, a registry) keeps alive."""
         self.forgotten.update(self.strong)
         self.forgotten.update(self.owners)
         self.strong.clear()
         self.owners.clear()
         self.collect()
         procs = tuple(label for label, ref in self.procs if ref() is not None)
-        self.row(("end", procs, self.owners_alive(),
-                  tuple((k, self.live_labels(k)) for k in MGRS)))
+        live = tuple((k, self.live_labels(k)) for k in MGRS)
+        # F2: the run's own managers die with the run (D is the module's).
+        mgr_refs = [(k, weakref.ref(self.mgrs.pop(k))) for k in ("A", "B")]
+        self.collect()
+        mgrs = tuple(k for k, ref in mgr_refs if ref() is not None)
+        self.row(("end", procs, self.owners_alive(), live, mgrs))
 
     def forget(self, label, proc_or_owner, what):
         """Gc mode: the run drops ``label``; from now on nothing in the run
@@ -569,6 +661,17 @@ class _World:
             raise _Boom("raise action")
         if kind == "none":
             return None
+        if kind == "rebind":
+            owner = self.owners.get(action[1])
+            ok = owner is not None
+            if ok:
+                try:
+                    setattr(owner, action[2], _rebound(action[1], action[2]))
+                except AttributeError:      # NoWeakOwner: __slots__
+                    ok = "slots"
+            self.row(("act", action, ok))
+            del owner
+            return None
         # The rest act on one process.
         p = self.proc(action[1], self_proc)
         self.row(("act", action, None if p is None else p.fz_label))
@@ -613,6 +716,8 @@ class _World:
         elif kind == "set_function":
             if isinstance(p, self.ns.PythonMethodProcess):
                 self.set_function(p, *action[2:])
+        elif kind == "override_update":
+            p.Update = _instance_update(label)
         else:
             raise AssertionError(action)
         return None
@@ -621,6 +726,10 @@ class _World:
         owner = self.owners.get(owner_label)
         if form == "2":
             p.SetFunction(owner, method)
+        elif form == "s":
+            self.stats.note("str_name")
+            p.SetInstance(owner)
+            p.SetFunction(_Name(method))
         else:
             p.SetInstance(owner)
             p.SetFunction(method)
@@ -754,7 +863,8 @@ class _World:
                 owners = sorted(self.owners)
                 owner = rng.choice(owners) if owners and rng.random() < 0.9 \
                     else None
-                pmp = (owner, rng.choice(("2", "1")), rng.choice(self.methods),
+                pmp = (owner, rng.choice(SET_FUNCTION_FORMS),
+                       rng.choice(self.methods),
                        rng.random() < 0.6)
             return ("create", k, rng.choice((None, None, "D", "A", "B")),
                     rng.choice(DELAYS) if rng.random() < 0.85 else None,
@@ -766,6 +876,11 @@ class _World:
         if kind == "drop_owner":
             owners = sorted(self.owners)
             return ("drop_owner", rng.choice(owners)) if owners else ("none",)
+        if kind == "rebind":
+            owners = sorted(self.owners)
+            if not owners:
+                return ("none",)
+            return ("rebind", rng.choice(owners), rng.choice(("Run", "Run2")))
         if kind in ("clear", "count"):
             return (kind, self.pick_mgr())
         if kind in ("gc", "raise", "none"):
@@ -790,7 +905,9 @@ class _World:
             owner = rng.choice(owners) if owners and rng.random() < 0.9 \
                 else None
             return (kind, target, owner, rng.choice(self.methods),
-                    rng.choice(("2", "1")))
+                    rng.choice(SET_FUNCTION_FORMS))
+        if kind == "override_update":
+            return (kind, target)
         raise AssertionError(kind)
 
     # -- one top-level op ----------------------------------------------------
@@ -977,7 +1094,7 @@ def _state(mgrs, procs, forgotten=(), owners=()):
 
 
 #: The closing lifetime row of a run that leaked nothing.
-EMPTY_END = ("end", (), (), (("D", ()), ("A", ()), ("B", ())))
+EMPTY_END = ("end", (), (), (("D", ()), ("A", ()), ("B", ())), ())
 
 
 CASES = {
@@ -1185,6 +1302,76 @@ CASES = {
         # Dropped by P0 at tick 2, P1 still runs that tick (S10), silently:
         # the gc mode forgets what the run drops.
         "must_not": [_call(2, "P1", H), _call(3, "P1", H)],
+    },
+    "pmp_method_rebound_after_set_function": {
+        # F3: PythonMethodProcess.Update looks the method up at each call,
+        # so a method replaced on the instance after SetFunction is the one
+        # called (a C Update caching the bound method would still call Run).
+        "ops": [("new_owner", True),
+                ("create", "pmp", None, H, None, None, True,
+                 ("O0", "2", "Run", False), None),
+                _t(), _t(), ("rebind", "O0", "Run"), _t()],
+        "must": [("own", 2, "D", "O0", "Run", H),
+                 ("act", ("rebind", "O0", "Run"), True),
+                 ("own", 3, "D", "O0", "rebound:Run", H)],
+        "must_not": [("own", 3, "D", "O0", "Run", H)],
+    },
+    "update_overridden_on_the_instance_after_add": {
+        # F3: the manager calls proc.Update by attribute each time, so an
+        # Update put on the instance after Add wins over the class's (an
+        # Actor's override and a PythonMethodProcess's C Update alike).
+        "ops": [_actor(script=[[], []]),
+                ("new_owner", True),
+                ("create", "pmp", None, H, 3, None, True,
+                 ("O0", "2", "Run", False), None),
+                _t(), _t(), ("override_update", "P0"),
+                ("override_update", "P1"), _t()],
+        "must": [_call(2, "P0", H), ("own", 2, "D", "O0", "Run", H),
+                 ("inst", 3, "D", "P0", H), ("inst", 3, "D", "P1", H)],
+        "must_not": [_call(3, "P0", H), ("own", 3, "D", "O0", "Run", H)],
+    },
+    "owner_method_raises": {
+        # F3 / S11: an owner method's exception leaves PythonMethodProcess.
+        # Update and the tick; the rest of the tick is skipped and the
+        # raiser, not restamped, runs again next tick.
+        "ops": [("new_owner", True, [[("raise",)], []]),
+                ("create", "pmp", None, H, None, None, True,
+                 ("O0", "2", "Run", False), None),
+                _actor(prio=3), _t(), _t(), _t()],
+        "must": [("own", 2, "D", "O0", "Run", H),
+                 ("ticked", 2, "D", "raise:_Boom"),
+                 ("own", 3, "D", "O0", "Run", H), _call(3, "P1", H),
+                 ("ticked", 3, "D", "ok")],
+        "must_not": [_call(2, "P1", H)],
+    },
+    "set_function_name_through_str": {
+        # F3: the one-arg SetFunction str()s a non-str name.
+        "ops": [("new_owner", True),
+                ("create", "pmp", None, H, None, None, True,
+                 ("O0", "s", "Run2", False), None),
+                _t(), _t()],
+        "must": [("own", 2, "D", "O0", "Run2", H)],
+    },
+    "refcounts_count_only_the_runs_holds": {
+        # F1: after each op, a held object's references beyond the run's
+        # own hold: P0 is also in its owner's list, P1 refers to itself,
+        # O0 is held strongly by P0 (it cannot be weakly referenced), P2 is
+        # held by nothing else, though two managers list it. The managers
+        # add nothing: their entries are weak.
+        "ops": [("new_owner", False),
+                ("create", "pmp", None, H, None, None, True,
+                 ("O0", "2", "Run", True), None),
+                ("create", "cyclic", "A", H, None, None, True, None,
+                 [[], []]),
+                _actor(mgr="B", script=[[], []]), ("add", "P2", "D"),
+                _t(order=("D", "A", "B")), _t(order=("D", "A", "B"))],
+        "must": [("refs", (("P0", 1), ("P1", 1), ("P2", 0)), (("O0", 1),)),
+                 ("own", 2, "D", "O0", "Run", H), ("call", 2, "D", "P2", H),
+                 ("call", 2, "A", "P1", H),
+                 ("refs", (("P0", 1), ("P1", 1), ("P2", 0)), (("O0", 1),))],
+        # P2 is in D and B with ONE _next_fire (S12): D's run restamps it,
+        # so B's tick, right after, does not find it due.
+        "must_not": [("call", 2, "B", "P2", H)],
     },
     "owner_method_acts_mid_tick": {
         "ops": [("new_owner", True, [[("remove", "P1", "D"),

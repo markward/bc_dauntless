@@ -667,6 +667,24 @@ by backup and restore by copy:
 **Seeds:** about 1,000-2,000 × 200 ops each, sized in Task 1 to run in a
 few seconds.
 
+**8b additions (Task 8b.1 and its review; our design):**
+- **A gc mode.** Automatic gc is on at a low threshold, so cyclic garbage
+  dies wherever a collection lands. Whatever the run drops is "forgotten"
+  at the drop, so the trace does not depend on when a collection runs; a
+  control test checks one trace with gc off and at three thresholds. This
+  stays exact after the C table, whose compaction allocates nothing
+  (§3.2 "Platform").
+- **Refcount rows.** After every op, each held process and owner's
+  `sys.getrefcount` is recorded relative to a per-run baseline and
+  compared with the oracle. This turns a missing INCREF, an extra
+  reference or a +1 leak into a diff at the op that made it.
+- **Lifetime rows.** A closing row lists what is still alive after the
+  run drops everything, the run's managers `A` and `B` included.
+- **After the port, run the differential once under
+  `PYTHONMALLOC=debug`.** An over-DECREF that frees a process the run still
+  holds is a use-after-free; only the debug allocator makes it
+  deterministic.
+
 **Record**, in each sub-stage's last task:
 - `tests/fixtures/{timer,time_slice,proximity_pass,tick_queue}_vectors.json`
   (7d's convention; the recon's `tests/vectors/` does not exist);
