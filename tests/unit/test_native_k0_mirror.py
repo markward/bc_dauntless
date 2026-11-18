@@ -198,19 +198,24 @@ def test_scalar_inputs_push(clock):
 
 
 def test_power_level_is_an_index(clock):
-    """PHASER_DISCHARGE_BY_POWER_LEVEL[level] indexes a tuple: a float level
-    raises TypeError in Python (rate 0.0), so the mirror must not read it as
-    an int. The setter refuses it (TypeError) and changes nothing (Stage 3e;
-    before it the row dropped). SetPowerLevel int()s first."""
+    """PHASER_DISCHARGE_BY_POWER_LEVEL[level] indexes a tuple. Owned by the
+    row since Stage 7b (an OwnedScalar(int)): Python reads the row's int,
+    so the level always indexes. A bool or an integral float stores its
+    int; a fraction is refused (TypeError, counted) and changes nothing
+    (Stage 3e: the row is kept). SetPowerLevel int()s first."""
     nc.configure({})
     system = PhaserSystem("Phasers")
     system._power_level = True                  # a bool indexes: 1
     assert _dump(system)["_power_level"] == 1
+    assert system._power_level == 1 and type(system._power_level) is int
+    system._power_level = 2.0
+    assert system._power_level == 2 and type(system._power_level) is int
     with pytest.raises(TypeError):
-        system._power_level = 1.0
+        system._power_level = 1.5
     assert "_nslot" in system.__dict__
-    assert system._power_level is True
-    assert _dump(system)["_power_level"] == 1
+    assert system._power_level == 2
+    assert _dump(system)["_power_level"] == 2
+    assert nc.setter_refusals() == {"_power_level": 1}
 
 
 def test_ship_property_copy_pushes():
@@ -233,11 +238,11 @@ def test_ship_property_copy_pushes():
         assert banks.GetNumWeapons() and tubes.GetNumWeapons()
         for i in range(banks.GetNumWeapons()):
             bank = banks.GetWeapon(i)
-            assert bank.__dict__["_recharge_rate"] > 0.0
+            assert bank._recharge_rate > 0.0    # owned (Stage 7b)
             _assert_scalar(bank, "_recharge_rate")
         for i in range(tubes.GetNumWeapons()):
             tube = tubes.GetWeapon(i)
-            assert tube.__dict__["_reload_delay"] > 0.0
+            assert tube._reload_delay > 0.0     # owned (Stage 7b)
             _assert_scalar(tube, "_reload_delay")
             _assert_lists(tube)
         _assert_scalar(banks, "_power_level")
@@ -371,7 +376,7 @@ def test_mirror_off_never_pushes(clock, monkeypatch):
     weapon.GetChargeWatcher().RemoveRangeCheck(i)
     PhaserSystem("Phasers").SetPowerLevel(0)
     assert calls == []
-    assert weapon.__dict__["_watch_checks"] == 0
+    assert weapon._watch_checks == 0        # owned (Stage 7b)
     assert not nc._enabled
 
 

@@ -8,7 +8,7 @@ hold, pushed at every writer.
                     SetCurrentShields, the charge tick's ramp refresh, the
                     offline drain, the regen and ApplyDamage
   ShipSubsystem     _threshold_state, _invincible, _critical,
-                    _in_repair_queue (kept by _RepairQueue), and each
+                    _in_repair_queue (kept by the queue's writes), and each
                     condition watcher's check count and value
                     (`cond_watch_*` / `comb_watch_*`: -2 no watcher; a
                     foreign one raises at its assignment, Stage 3e)
@@ -190,7 +190,7 @@ def test_repair_queue_membership_is_mirrored():
     effect_queue.boundary()             # REPAIR_ADD delivered: queued
     assert sensor._in_repair_queue is True
     assert _row(sensor)["_in_repair_queue"] == 1
-    bay._queue.clear()
+    bay._queue = ()                     # owned (Stage 7b): a whole write
     assert _row(sensor)["_in_repair_queue"] == 0
     _clean()
 

@@ -145,7 +145,8 @@ def _check_system(system):
     for f in SYSTEM_FIELDS:
         _assert_field(system, f)
     _assert_field(system, "_held_offset", none=None)
-    if "_ammo_by_slot" in system.__dict__:
+    # Owned since Stage 7b: the class declares it, the dict never holds it.
+    if hasattr(type(system), "_ammo_by_slot"):
         for f in TORPEDO_SYSTEM_FIELDS:
             _assert_field(system, f)
 
@@ -155,7 +156,7 @@ def _check_leaf(leaf):
         _assert_field(leaf, f)
     _assert_field(leaf, "_target_offset", none=None)
     for f in BANK_FIELDS + PULSE_FIELDS + TUBE_FIELDS:
-        if f in leaf.__dict__:
+        if hasattr(type(leaf), f):      # owned fields: never in the dict
             _assert_field(leaf, f)
 
 
@@ -169,7 +170,7 @@ def _check_all(ship):
         _check_system(system)
         for i in range(system.GetNumWeapons()):
             _check_leaf(system.GetWeapon(i))
-        for ammo in system.__dict__.get("_ammo_by_slot", {}).values():
+        for ammo in getattr(system, "_ammo_by_slot", {}).values():
             for f in AMMO_FIELDS:
                 assert _native(_h.combat_dump(_slot(ammo))[f]) == _py(
                     getattr(ammo, f)), f

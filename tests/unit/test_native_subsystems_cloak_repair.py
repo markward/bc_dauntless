@@ -170,12 +170,13 @@ def test_a_handler_editing_the_queue_lands_next_stage():
 
             def edit(evt):
                 if evt.GetObjPtr() is x and any(s is y for s in bay._queue):
-                    bay._queue.remove(y)
+                    # Owned (Stage 7b): a whole write without y.
+                    bay._queue = tuple(s for s in bay._queue if s is not y)
             _HANDLER["edit"] = edit
             App.g_kEventManager.AddBroadcastPythonFuncHandler(
                 App.ET_REPAIR_CANNOT_BE_COMPLETED, ship,
                 __name__ + ".RepairCannotHandler")
-            bay._queue.extend([x, y, z, w])
+            bay._queue = tuple(bay._queue) + (x, y, z, w)
             x.SetCondition(0.0)
             _damage(y, 0.5)
             _damage(z, 0.9995)          # completes within the run
@@ -269,27 +270,28 @@ def test_the_mirror_agrees_after_native_repairs_and_cloaks():
 
 
 def test_every_queue_reordering_pushes_the_mirrored_order():
-    """The mirror holds the queue's ORDER (the native walk's): the in-place
-    reorderings list inherits -- sort, reverse, *= -- push it like every
-    other mutator, and keep each member's _in_repair_queue."""
+    """The mirror holds the queue's ORDER (the native walk's). Owned by the
+    row since Stage 7b (a read is a tuple): every reordering is a whole
+    write -- reversed, sorted, repeated, emptied -- the row holds its order,
+    and each member's _in_repair_queue follows membership."""
     from engine.appc.subsystems import RepairSubsystem, ShipSubsystem
     nc.configure({})
     bay = RepairSubsystem("Repair")
     subs = [ShipSubsystem("S%d" % i) for i in range(3)]
-    bay._queue.extend(subs)
+    bay._queue = subs
 
     def mirrored():
         return nc._h.combat_dump(bay.__dict__["_nslot"])["_queue"]
 
     def handles():
         return [s.__dict__["_nslot"] for s in bay._queue]
-    bay._queue.reverse()
+    bay._queue = tuple(reversed(bay._queue))
     assert mirrored() == handles() == [s.__dict__["_nslot"]
                                        for s in reversed(subs)]
-    bay._queue.sort(key=lambda s: s.GetName())
+    bay._queue = sorted(bay._queue, key=lambda s: s.GetName())
     assert mirrored() == handles() == [s.__dict__["_nslot"] for s in subs]
-    bay._queue *= 2
+    bay._queue = bay._queue * 2
     assert mirrored() == handles() and len(handles()) == 6
     assert all(s._in_repair_queue for s in subs)
-    bay._queue *= 0
+    bay._queue = ()
     assert mirrored() == [] and not any(s._in_repair_queue for s in subs)

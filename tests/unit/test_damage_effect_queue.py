@@ -344,9 +344,9 @@ def test_the_repair_list_is_added_to_at_delivery(events):
     hull = ship.GetHull()
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(900.0)
-    assert bay._queue == []
+    assert bay._queue == ()                 # owned: a tuple
     eq.boundary()
-    assert bay._queue == [hull]
+    assert bay._queue == (hull,)
     assert (App.ET_ADD_TO_REPAIR_LIST, bay) in events
 
 
@@ -371,7 +371,7 @@ def test_a_repair_bay_tick_emits_no_repair_add():
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(500.0)
     eq.boundary()
-    assert bay._queue == [hull] and hull._in_repair_queue is True
+    assert bay._queue == (hull,) and hull._in_repair_queue is True
     tick_subsystem(bay, 1.0)
     assert 500.0 < hull.GetCondition() < 1000.0      # repaired, still below
     assert "REPAIR_ADD" not in [k for k, _ in _queued()]
@@ -388,14 +388,14 @@ def test_leaving_the_repair_queue_clears_the_membership():
     hull.SetCondition(999.0)
     eq.boundary()
     tick_subsystem(bay, 1.0)                                   # completes it
-    assert bay._queue == [] and hull._in_repair_queue is False
+    assert bay._queue == () and hull._in_repair_queue is False
     hull.SetCondition(500.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1
     hull.SetCondition(500.0)
     eq.boundary()
     bay.HandleIncreasePriority(hull)                  # demoted, still queued
     assert hull._in_repair_queue is True
-    bay._queue.clear()                                # as repair_ship_fully
+    bay._queue = ()                                   # as repair_ship_fully
     assert hull._in_repair_queue is False
     hull.SetCondition(400.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1

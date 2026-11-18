@@ -254,7 +254,7 @@ def test_unusual_attribute_reads_match(cls, fallback):
     K1 session reads its target list in Python (session_target_list)."""
     def swap(w, mp):
         ph = w.galaxy.GetPhaserSystem()
-        on = ph.__dict__.get("_is_on")
+        on = ph._is_on      # owned by the row (Stage 7b): the descriptor
         ph.__class__ = cls
         if cls is _OnProperty:
             ph.__dict__["_is_on_raw"] = on

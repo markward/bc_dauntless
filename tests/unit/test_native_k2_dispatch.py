@@ -1305,7 +1305,7 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
         g = w.ships["Galaxy"].GetPhaserSystem()
         mp.setattr(g, "__class__", FixedLevel)
         nc.reclassify(g)
-        assert g.__dict__["_power_level"] == g.PP_HIGH
+        assert g._power_level == g.PP_HIGH  # owned (Stage 7b): the row
 
     def script(w, t):
         if t == 0:

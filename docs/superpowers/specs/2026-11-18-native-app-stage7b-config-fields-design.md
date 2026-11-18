@@ -471,6 +471,23 @@ but not run until the end of the stage.
    it returned the referent. A stale `_nslot` left in place happens only by
    a test bug (a `combat_unregister` or clear without `forget_rows`), so
    stock play is unchanged.
+7. An owned write made OFF the main thread is queued with its value, so a
+   later MAIN-thread write of the same field is overwritten by it at the
+   drain (the older value wins: a lost update). Before 7b a mirrored field
+   kept the main thread's later write (the drain re-pushed what the object
+   held then). It is the owned rule since 3a, met by every 7b field (first
+   by `_radius`, Task 3). No engine Python thread writes these fields today
+   (only `log_tee` runs a thread), so stock play is unchanged; the
+   threading stage owns it (with the Task 2 R6 items).
+8. Task 4 (B5 + B6): the id containers read a tuple (`_probe_ids`) or a
+   frozenset (`_known_objects`), the repair queue a tuple, the ammo map a
+   fresh dict; `_is_on`, `_unlimited`, `_skew_fire` read bool. An int
+   field takes an integral float as its int (`_power_level = 2.0` stored 2;
+   INDEX refused it: the row's int always indexes now). The selected ammo
+   slot refuses -1 (the row's None), counted; no engine writer reaches it
+   (slots are AddAmmoType's keys, never negative). `AddKnownObject` with an
+   id the row cannot hold (not an int) raises instead of being swallowed
+   half-applied.
 
 Cost if wrong: an invisible mis-read shows up in the golden A/B and the
 stock counters.

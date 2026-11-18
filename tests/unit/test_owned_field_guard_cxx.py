@@ -118,6 +118,14 @@ ALLOWED = {
                     "_repair_subsystem", "_sensor_subsystem",
                     "_shield_subsystem", "_torpedo_system",
                     "_tractor_beam_system", "_warp_engine_subsystem")},
+    # Stage 7b Task 4 (B5 + B6).
+    ("host_bindings.cc", "_is_on"): (
+        1, "startfire's attr(sys, s_is_on): a type's own attribute WITH a "
+           "__get__ takes the generic read (PyObject_GetAttr), the "
+           "OwnedScalar's C get runs"),
+    ("host_bindings.cc", "_unlimited"): (
+        1, "startfire's lookup_attr(ammo, s_unlimited): "
+           "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
 }
 
 

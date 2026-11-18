@@ -879,7 +879,7 @@ def _repair_cannot(bay, member):
 
 
 def _repair_done(bay, item):
-    bay._queue.discard(item)
+    bay._discard(item)
     bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
 
 

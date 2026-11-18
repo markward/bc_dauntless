@@ -76,13 +76,14 @@ CASES = [
      [1, 2]),
     ("slot-map-bad-slot", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      {"x": None}),
-    # Float lists: exactly a list of numbers.
-    ("float-list-tuple", lambda: ShieldSubsystem("V"), "_charge_per_second",
-     [1.0] * 6, (1.0,) * 6),
+    # Float lists: a list or tuple of numbers (owned since Stage 7b, so a
+    # read is a tuple and a tuple writes back; anything else is refused).
+    ("float-list-set", lambda: ShieldSubsystem("V"), "_charge_per_second",
+     [1.0] * 6, {1.0}),
     ("float-list-str", lambda: ShieldSubsystem("V"), "_charge_per_second",
      [1.0] * 6, ["x"] * 6),
-    ("has-shields-tuple", lambda: ShieldSubsystem("V"), "_max_shields",
-     [1.0] * 6, (1.0,) * 6),
+    ("has-shields-set", lambda: ShieldSubsystem("V"), "_max_shields",
+     [1.0] * 6, {1.0}),
     # Each _OwnedAggregate subclass.
     ("owned-float-list", lambda: ShieldSubsystem("V"), "_current_shields",
      [1.0] * 6, ["x"] * 6),
