@@ -811,3 +811,66 @@ def compare_with_live():
         if mine != live():
             mismatched.append(name)
     return checked, mismatched
+
+
+# -- recorded vectors (spec §4: oracle -> vectors; retired with the oracle) -----
+
+VECTORS_FORMAT = 1
+VECTOR_N_OPS = 200
+
+
+def _listify(x):
+    """The JSON shape of a trace or op list (tuples become lists)."""
+    if isinstance(x, (tuple, list)):
+        return [_listify(i) for i in x]
+    return x
+
+
+def _tuplify(x):
+    if isinstance(x, list):
+        return tuple(_tuplify(i) for i in x)
+    return x
+
+
+def vector_seeds(orc, required, limit=400):
+    """The seeds to record: each (in order) that reaches a coverage item no
+    earlier one did, until `required` is covered, then a fixed tail of 8 more
+    (the first seeds after the last pick) so a stream with no new item still
+    has company. Deterministic."""
+    picked, seen, tail = [], set(), 0
+    for seed in range(limit):
+        ops = gen_ops(seed, VECTOR_N_OPS)
+        got = coverage(ops, run(ops, orc))
+        if not (got - seen):
+            if required <= seen and tail < 8:
+                picked.append(seed)
+                tail += 1
+            if required <= seen and tail >= 8:
+                break
+            continue
+        seen |= got
+        picked.append(seed)
+    assert required <= seen, sorted(required - seen)
+    return picked
+
+
+def record_vectors(orc, required):
+    """The vectors, recorded from the ORACLE side: [{seed, ops, trace}]."""
+    out = []
+    for seed in vector_seeds(orc, required):
+        ops = gen_ops(seed, VECTOR_N_OPS)
+        out.append({"seed": seed, "ops": _listify(ops),
+                    "trace": _listify(run(ops, orc))})
+    return {"format": VECTORS_FORMAT, "n_ops": VECTOR_N_OPS, "vectors": out}
+
+
+def dump_vectors(doc):
+    import json
+    return json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n"
+
+
+def replay_vector(vec, impl):
+    """Run a recorded vector's ops through `impl`; (expected, actual) traces
+    in their JSON shape."""
+    ops = [_tuplify(o) for o in vec["ops"]]
+    return vec["trace"], _listify(run(ops, impl))
