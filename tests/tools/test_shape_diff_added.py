@@ -326,10 +326,13 @@ def test_added_object_duplicating_a_stock_shape_is_flagged(tmp_path):
     rec = match.diff_added(_added("b0003_x.002", 1, 3), off, shapes, index,
                            _dirs(tmp_path, "wall.tga"))
     assert "duplicates" not in rec
-    # A duplicate of a shape that no longer draws (deleted) is no duplicate.
+    # A duplicate of triangles that no longer draw (removed, deleted) is no duplicate.
     rec = match.diff_added(_added("b0003_x.001", 1, 3), dup, shapes, index,
-                           _dirs(tmp_path, "wall.tga"), live=set())
+                           _dirs(tmp_path, "wall.tga"), gone={3: {0}})
     assert "duplicates" not in rec
+    rec = match.diff_added(_added("b0003_x.001", 1, 3), dup, shapes, index,
+                           _dirs(tmp_path, "wall.tga"), gone={3: {1}})
+    assert rec["duplicates"] == [3]
 
 
 def _two_shape_export(tmp_path):
@@ -357,6 +360,67 @@ def test_partial_refuses_run_when_skipped_object_absorbed_a_delete(tmp_path):
     edits, added, skipped = match.diff(shapes, base, edit, partial=True, texture_dirs=dirs)
     assert [e["block"] for e in edits] == [12] and added == []
     assert [n for n, _ in skipped] == ["joined"]
+
+
+def _separated(tmp_path, copy_uv=(0.1, 0.2)):
+    """Blender's Separate (P) on stock S (block 11, two triangles): S keeps
+    its first face, `S.001` holds the second (same positions, own albedo)."""
+    from tools.shape_diff import obj_io
+    shapes, base = _two_shape_export(tmp_path)
+    s = obj_io.object_name(shapes[0])
+    kept, moved = base[s].faces
+    edit = dict(base)
+    edit[s] = _mesh(base[s].positions, [kept], [None])
+    pos = [base[s].positions[v] for v, _ in moved]
+    edit[s + ".001"] = _tri(pos, uvs=[(0.1, 0.1), (0.2, 0.1), copy_uv])
+    return shapes, base, edit, s
+
+
+def test_skipped_separated_copy_keeps_its_stock_removal_out(tmp_path):
+    from tools.shape_diff import ShapeDiffError, match
+    shapes, base, edit, s = _separated(tmp_path, copy_uv=None)      # the copy is refused
+    dirs = _dirs(tmp_path, "wall.tga")
+    with pytest.raises(ShapeDiffError, match=r"\.001: .*no UV"):
+        match.diff(shapes, base, edit, texture_dirs=dirs)
+    edits, added, skipped = match.diff(shapes, base, edit, partial=True, texture_dirs=dirs)
+    assert edits == [] and added == []                               # no hole lands
+    why = dict(skipped)
+    assert "no UV" in why[s + ".001"]
+    assert f"depends on skipped {s}.001" in why[s]
+
+
+def test_skipped_stock_keeps_its_separated_copy_out(tmp_path):
+    from tools.shape_diff import ShapeDiffError, match
+    shapes, base, edit, s = _separated(tmp_path)
+    dirs = _dirs(tmp_path, "wall.tga")
+    edits, added = match.diff(shapes, base, edit, texture_dirs=dirs)
+    assert [e["block"] for e in edits] == [11] and [r["name"] for r in added] == [s + ".001"]
+    assert "duplicates" not in added[0]          # the face it copies, S removes
+    # S refused (its kept face flipped): S draws stock, so the copy would draw twice
+    edit[s] = _mesh(base[s].positions, [list(reversed(edit[s].faces[0]))], [None])
+    edits, added, skipped = match.diff(shapes, base, edit, partial=True, texture_dirs=dirs)
+    assert edits == [] and added == []
+    why = dict(skipped)
+    assert "winding" in why[s] and f"skipped {s}" in why[s + ".001"]
+    # S excluded: same, and without --partial it is refused naming both
+    edit[s] = _mesh(base[s].positions, [base[s].faces[0]], [None])
+    edits, added, skipped = match.diff(shapes, base, edit, partial=True, exclude=[11],
+                                       texture_dirs=dirs)
+    assert added == [] and f"excluded {s}" in dict(skipped)[s + ".001"]
+    with pytest.raises(ShapeDiffError, match=rf"{s}\.001: .*excluded {s}"):
+        match.diff(shapes, base, edit, exclude=[11], texture_dirs=dirs)
+
+
+def test_skipped_stock_keeps_a_true_duplicate_copy(tmp_path):
+    # S refused but still has every face: a copy duplicating one doubles
+    # nothing the export doesn't already show (b0292_Normal.001), so it lands.
+    from tools.shape_diff import match
+    shapes, base, edit, s = _separated(tmp_path)
+    edit[s] = _mesh(base[s].positions, [base[s].faces[0], list(reversed(base[s].faces[1]))],
+                    [None, None])
+    edits, added, skipped = match.diff(shapes, base, edit, partial=True,
+                                       texture_dirs=_dirs(tmp_path, "wall.tga"))
+    assert [r["name"] for r in added] == [s + ".001"] and [n for n, _ in skipped] == [s]
 
 
 def test_added_records_are_sorted_by_name(tmp_path, capsys):

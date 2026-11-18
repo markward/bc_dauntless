@@ -168,9 +168,10 @@ class NifIndex:
                 for k in self._uv_cells.get((cu + du, cv + dv), ())
                 if _uv_equal(self._uv_of(k), uv)]
 
-    def triangle_blocks(self, pts):
-        """Blocks holding a triangle whose corners sit (POS_TOL) one on each
-        of the three model-space `pts`, in any order or winding."""
+    def coincident_triangles(self, pts):
+        """(block, triangle) of every original triangle whose corners sit
+        (POS_TOL) one on each of the three model-space `pts`, in any order
+        or winding."""
         at = [self._at(q) for q in pts]
         out = set()
         for b in set.intersection(*({blk for blk, _ in a} for a in at)):
@@ -179,8 +180,7 @@ class NifIndex:
             for t in {t for v in corners[0] for t in tris.get(v, ())}:
                 tri = self.shapes[b]["triangles"][t]
                 if _distinct_corners([{c for c in range(3) if tri[c] in s} for s in corners]):
-                    out.add(b)
-                    break
+                    out.add((b, t))
         return out
 
     def _triangles_of(self, block):
@@ -1224,7 +1224,7 @@ def _missing_message(base_objs, edit_objs, missing):
 
 
 def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
-               texture_dirs, flipbook_fps=5.0, live=None) -> dict:
+               texture_dirs, flipbook_fps=5.0, gone=None) -> dict:
     """Added-shapes spec §5-§6: edit object `obj` as a whole new shape in
     its own frame (a copy: its template's; plain: model space). One vertex
     per distinct (vertex, UV) corner, positioned by reference to an original
@@ -1232,8 +1232,9 @@ def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
     UV0 by reference when any original carries it; n-gons ear-clipped,
     zero-area triangles as in a stock edit. Refuses a corner with no UV, no
     triangle with area, and an albedo that is missing, refused or not the
-    only one. "duplicates": the stock blocks (of `live`, None = all) every
-    triangle coincides with -- for a warning, never encoded."""
+    only one. "duplicates": the stock blocks whose still-drawn triangles
+    (not in `gone`, block -> removed triangle indices) every triangle
+    coincides with -- for a warning, never encoded."""
     name = obj.name
     for f in mesh.faces:
         for k, uv in f:
@@ -1251,8 +1252,8 @@ def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
         if not _has_area(name, [k for k, _ in f], local):
             continue
         triangles.append(tuple(added.index_of(k, p, uv) for (k, uv), p in zip(f, corners)))
-        blocks = index.triangle_blocks(corners)
-        dup_of.append(blocks if live is None else blocks & set(live))
+        dup_of.append({b for b, t in index.coincident_triangles(corners)
+                       if t not in (gone or {}).get(b, ())})
     if not triangles:
         raise ShapeDiffError(f"{name}: no face with area; nothing to add")
     out = {"kind": obj.kind, "template": obj.template, "name": name,
@@ -1265,17 +1266,15 @@ def diff_added(obj: AddedObject, mesh, shapes_by_block: dict, index: NifIndex,
     return out
 
 
-def _refuse_absorbed(name, reason, mesh, base_objs, edit_objs, stock, edits):
-    """Added-shapes spec §4: `--partial` skipped added object `name`. If a
-    --delete'd stock shape whose deletion lands (its edit object is the
-    empty stand-in) has a base vertex on one of `name`'s, `name` absorbed
+def _refuse_absorbed(name, reason, mesh, base_objs, deleted):
+    """Added-shapes spec §4: added object `name` is left out of the fix
+    (`reason`). If a --delete'd stock shape whose deletion lands (`deleted`:
+    [(name, block)]) has a base vertex on one of `name`'s, `name` absorbed
     it: landing the deletion opens a hole, dropping it draws stock geometry
     Blender doesn't show. Refuse the run."""
-    landed = {e["block"] for e in edits}
     grid = _grid(mesh.positions)
-    for other, block in sorted(stock.items(), key=lambda kv: kv[1]):
-        if (block in landed and not edit_objs[other].positions
-                and any(_near(grid, mesh.positions, p) for p in base_objs[other].positions)):
+    for other, block in deleted:
+        if any(_near(grid, mesh.positions, p) for p in base_objs[other].positions):
             raise ShapeDiffError(
                 f"{name} was skipped ({reason}) but absorbed deleted {other} (block {block}): "
                 "landing the deletion would leave a hole and dropping it would draw stock "
@@ -1294,9 +1293,12 @@ def diff(shapes: list, base_objs: dict, edit_objs: dict, partial: bool = False,
     texture, an added object's refusal) is caught and recorded instead of
     raising, so the supported objects still get written; the return becomes
     (edits, added, skipped), skipped being a list of (object_name,
-    reason_str): stock objects in block order, then added ones by name. A
-    skipped added object that absorbed a deleted block refuses the run
-    (`_refuse_absorbed`). Face-less added objects are skipped with a printed
+    reason_str): stock objects in block order, then added ones by name, then
+    the objects that depend on a left-out one (`_without_orphaned_removals`:
+    a removal whose replacement is left out, an added record drawing faces
+    a left-out stock shape still draws; without partial, the first one
+    raises). A left-out added object that absorbed a deleted block refuses
+    the run (`_refuse_absorbed`). Face-less added objects are skipped with a printed
     note. Blocks in `exclude` are left out entirely, before any diffing (so
     even a refused object can be excluded); excluding a block with no object
     is refused. File-level problems (a base object missing from the edit,
@@ -1342,58 +1344,122 @@ def diff(shapes: list, base_objs: dict, edit_objs: dict, partial: bool = False,
             continue
         if e is not None:
             edits.append(e)
-    edits, dependents = _without_orphaned_removals(
-        by_block, base_objs, edit_objs, edits,
-        [(n, "skipped") for n, _ in skipped]
-        + [(n, "excluded") for n in base_objs if obj_io.block_of(n) in exclude])
-    if dependents and not partial:
-        name, reason = dependents[0]
-        raise ShapeDiffError(f"object {name}: {reason}; exclude it too")
-    skipped += dependents
-    live = {b for n, b in stock.items() if edit_objs[n].positions}   # deleted ones don't draw
+    gone = {e["block"]: set(e["remove_triangles"]) for e in edits}
     added = []
     for obj in added_objs:
-        mesh = edit_objs[obj.name]
         try:
-            added.append(diff_added(obj, mesh, by_block, index, texture_dirs, flipbook_fps,
-                                    live=live))
+            added.append(diff_added(obj, edit_objs[obj.name], by_block, index, texture_dirs,
+                                    flipbook_fps, gone=gone))
         except ShapeDiffError as exc:
             if not partial:
                 raise
-            _refuse_absorbed(obj.name, str(exc), mesh, base_objs, edit_objs, stock, edits)
             skipped.append((obj.name, str(exc)))
+    edits, added, dependents = _without_orphaned_removals(
+        by_block, base_objs, edit_objs, edits, added,
+        [(n, "skipped", why) for n, why in skipped]
+        + [(n, "excluded", "excluded") for n in base_objs if obj_io.block_of(n) in exclude])
+    if dependents and not partial:
+        name, reason = dependents[0]
+        tail = "exclude it too" if name in base_objs else "leave it out of the export too"
+        raise ShapeDiffError(f"object {name}: {reason}; {tail}")
+    skipped += dependents
     if partial:
         return edits, added, skipped
     return edits, added
 
 
-def _without_orphaned_removals(by_block, base_objs, edit_objs, edits, left_out):
-    """An object left out of the fix (skipped or excluded) whose edit puts a
-    vertex where a triangle REMOVED by an included block had a corner was
-    that removal's replacement (b0392's faces, re-made by b0395): landing
-    the removal alone would open a hole. Such blocks are left out too, with
-    the reason, until nothing changes. Returns (kept edits, [(name, why)])."""
+def _removed_faces(base, edit):
+    """Corner positions of each base triangle `edit` no longer draws: no edit
+    face holds a distinct corner on each of its corners (POS_TOL; winding
+    ignored, so a flipped face still counts as drawn)."""
+    cover = _FaceCover(edit)
+    out = []
+    for f in base.faces:
+        pts = [base.positions[v] for v, _ in f]
+        if len(pts) == 3 and not cover.covers(pts):
+            out.append(pts)
+    return out
+
+
+class _FaceCover:
+    """The faces of `mesh`, looked up by position."""
+
+    def __init__(self, mesh):
+        self.mesh = mesh
+        self.grid = _grid(mesh.positions)
+        self.faces_of = {}
+        for k, f in enumerate(mesh.faces):
+            for v, _ in f:
+                self.faces_of.setdefault(v, set()).add(k)
+
+    def covers(self, pts):
+        """True if one face has a distinct corner on each of the three
+        model-space `pts` (POS_TOL)."""
+        at = [set(_near(self.grid, self.mesh.positions, p)) for p in pts]
+        for k in {k for v in at[0] for k in self.faces_of.get(v, ())}:
+            vs = [v for v, _ in self.mesh.faces[k]]
+            if _distinct_corners([{j for j, v in enumerate(vs) if v in s} for s in at]):
+                return True
+        return False
+
+
+def _without_orphaned_removals(by_block, base_objs, edit_objs, edits, added, left_out):
+    """Objects left out of the fix ((name, how, why): skipped or excluded)
+    take what depends on them out too, until nothing changes:
+    - a stock edit that REMOVES a triangle with a corner where the left-out
+      object puts a vertex its base didn't have (an added object: any of its
+      vertices) -- that object was the removal's replacement (b0392's faces,
+      re-made by b0395; a stock shape's faces Separated into `S.001`):
+      landing the removal alone would open a hole;
+    - an added record with a face on a triangle a left-out STOCK object's
+      edit no longer draws -- with that stock shape drawn unedited, the
+      record would draw those faces a second time;
+    - a left-out added object that absorbed a landing --delete refuses the
+      run instead (`_refuse_absorbed`): spec §4 wants a refusal, not a drop.
+    Returns (kept edits, kept added records, [(name, why)])."""
     name_of = {obj_io.block_of(n): n for n in base_objs}
+    landed = {e["block"] for e in edits}
+    deleted = [(n, b) for b, n in sorted(name_of.items())
+               if b in landed and not edit_objs[n].positions]     # the --delete stand-ins
+    covers = {}
     pending = list(left_out)
     out = []
     while pending:
-        other, how = pending.pop()
-        base_pts = base_objs[other].positions
+        other, how, why = pending.pop()
+        stock = other in base_objs
+        if not stock:
+            _refuse_absorbed(other, why, edit_objs[other], base_objs, deleted)
+        base_pts = base_objs[other].positions if stock else []
         grid = _grid(base_pts)
         touch = [p for p in edit_objs[other].positions if not _near(grid, base_pts, p)]
-        if not touch:
-            continue
-        tgrid = _grid(touch)
-        keep = []
-        for e in edits:
-            shape = by_block[e["block"]]
-            corners = {v for t in e.get("remove_triangles", ()) for v in shape["triangles"][t]}
-            if any(_near(tgrid, touch, shape["vertices"][v]) for v in corners):
-                name = name_of[e["block"]]
-                out.append((name, f"block {e['block']}: depends on {how} {other} -- its "
-                                  "edit meets triangles this block removes"))
-                pending.append((name, "skipped"))
-            else:
-                keep.append(e)
-        edits = keep
-    return edits, out
+        if touch:
+            tgrid = _grid(touch)
+            keep = []
+            for e in edits:
+                shape = by_block[e["block"]]
+                corners = {v for t in e.get("remove_triangles", ()) for v in shape["triangles"][t]}
+                if any(_near(tgrid, touch, shape["vertices"][v]) for v in corners):
+                    name = name_of[e["block"]]
+                    reason = (f"block {e['block']}: depends on {how} {other} -- its "
+                              "edit meets triangles this block removes")
+                    out.append((name, reason))
+                    pending.append((name, "skipped", reason))
+                else:
+                    keep.append(e)
+            edits = keep
+        removed = _removed_faces(base_objs[other], edit_objs[other]) if stock else []
+        if removed:
+            keep = []
+            for r in added:
+                name = r["name"]
+                if name not in covers:
+                    covers[name] = _FaceCover(edit_objs[name])
+                if any(covers[name].covers(t) for t in removed):
+                    reason = (f"{name}: depends on {how} {other} -- it draws faces "
+                              f"{other}'s edit gives up, which stay in {other}")
+                    out.append((name, reason))
+                    pending.append((name, "skipped", reason))
+                else:
+                    keep.append(r)
+            added = keep
+    return edits, added, out
