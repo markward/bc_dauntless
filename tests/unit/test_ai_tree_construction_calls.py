@@ -16,7 +16,8 @@ recorded on the code before the change (base db387fb59).
 Normalised so the record is a fact of the tree, not of the process: a row
 handle is ``h<n>`` by first appearance, a field id its field name, a kind id
 its kind name, an object its type name, an int that is an address (an
-``id()``) ``<addr>``, and ``combat_register``'s Object arguments past the
+``id()``) ``<addr>``, a method-name id its name (``method:<name>``), and
+``combat_register``'s Object arguments past the
 kind (transform slot, object id, address) are dropped. Our design: a test
 pin, not BC behaviour.
 
@@ -119,6 +120,12 @@ def _normalise(calls):
             norm[1] = fields[args[1]]
             if name == "combat_set_ref":
                 norm[2] = handle(args[2])
+            elif name == "combat_set_i" and \
+                    norm[1] == "ain_pre_method_id" and args[2] >= 0:
+                # An index into the process-wide, append-only method-name
+                # table: which id a name gets depends on what interned
+                # names earlier in the process, so the pin names it.
+                norm[2] = "method:" + nc._method_names[args[2]]
             elif name == "combat_set_ids" and \
                     not norm[1].endswith("_priority"):
                 norm[2] = tuple(handle(x) for x in args[2])
@@ -413,7 +420,7 @@ EXPECTED_ROOT_CALLS = [
     ('combat_push_scalar', 'h0', 'ain_is_active_in_tree', 2, False, None),
     ('combat_set_ref', 'h0', 'ain_contained', -1, None),
     ('combat_set_i', 'h0', 'ain_pre_method_truth', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_method_id', 0, None),
+    ('combat_set_i', 'h0', 'ain_pre_method_id', 'method:', None),
     ('combat_set_i', 'h0', 'ain_pre_inst_set', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_addr', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_damage_event', 0, None),
@@ -451,12 +458,22 @@ EXPECTED_CONDITION_CALLS = [
 # dropped and handles renumbered both sequences are the same 2438 calls
 # (ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32):
 # no write, registration or push moved.
+#
+# Stage 7b Task 5 (Task 4 review L1): `ain_pre_method_id` is an index into
+# native_combat's process-wide, append-only method-name table, so its value
+# depended on what interned names earlier in the process (after
+# tests/integration/test_ai_driver_preprocess_arg.py, "Update" was 2, not
+# 1). The pin now names it ("method:<name>"). Proved before the re-pin: the
+# 13 named writes mapped back to the ids of a lone run ("" -> 0,
+# "Update" -> 1) reproduce cd56b3...ddd7b and ca9796...6b32 exactly, and
+# the lone run and the run after test_ai_driver_preprocess_arg give the
+# same digests below.
 EXPECTED_SEQUENCE_SHA256 = (
-    "cd56b3f5ac8184167aff538014033ea3620fe7ce95306bc9b5e379f2c82ddd7b")
+    "224ff0cad4d4e7d37f6301c7e60c8ef467e690a02e43c17ca23158c682d666f7")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
 # identical before and after Stage 7b moved the reads into C.
 EXPECTED_READ_FREE_CALLS = 2438
 EXPECTED_READ_FREE_SHA256 = (
-    "ca9796fa9de72f12f4f8b57a2df7e4857f88e295c212e52275995ecbb9076b32")
+    "777c9d15497347b4fee9d709914f4607ecb9335d22c1f294e23439fc781bf19c")
