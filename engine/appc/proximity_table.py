@@ -20,8 +20,27 @@ can change what later pairs in the same pass see:
   - it moves something, or re-arms a later pair: the pairs after it are
     re-tested from the store before the pass goes on;
   - it changes a check list, a radius, an anchor or a registration
-    (`touch`): the rest of the pass runs the old way, from exactly where it
-    stopped, and the table is rebuilt next tick.
+    (`touch`), or a set dict or a set's manager (`touch_sets`): the rest of
+    the pass runs the old way, from exactly where it stopped, and the table
+    is rebuilt next tick.
+
+The pass LOOP is C (native App layer Stage 8c, spec 2026-11-18-native-app-
+stage8-timers-timeslice-proximity sections 2.4 and 3.3; our design):
+`_h.proximity_pass`, bound as planet.evaluate_proximity_checks
+(native/src/host/proximity_pass.{h,cc}, its loop proximity_pass_core.h).
+It holds the table between passes and calls back into this module only
+for what needs Python: the build (`_build_pass`, after a door), and each
+reported row (`_run`) or the old-way finish (`_finish_old_way`), both
+unchanged. `install_pass` registers them, once, at import. A quiet pass is
+one C call with no Python frame.
+
+When to rebuild is the EPOCH's call. It lives in C (`_h.proximity_epoch`),
+and every door moves it: `touch` (planet.py, ai.py) and `touch_sets`
+(sets.py: every `_SetDict` write on any owner, the `SetManager._sets`
+setter, any write of a set's `_proximity_manager`). The table is reused
+while the epoch is the one its build recorded and App.g_kSetManager's set
+dict is the one it was built from (a manager swap is not a write). No
+per-tick key: a quiet pass reads no set.
 
 Pairs the store cannot test -- an object or anchor that answers
 GetWorldLocation itself, a check registered with an explicit anchor -- are
@@ -29,7 +48,7 @@ always reported, and Python runs them in their place in the order.
 """
 from array import array
 
-from engine.appc.transform_store import get_store
+import _dauntless_host as _h
 
 # want bytes, as TransformStore.proximity_report reads them.
 _WANT_INSIDE = 0
@@ -41,8 +60,15 @@ _NEVER = 3
 # ProximityCheck.Evaluate(anchor) -- a check registered with its anchor.
 _WHOLE_CHECK = object()
 
-_epoch = 0
+# The epoch is C's (_h.proximity_epoch / _h.proximity_touch; native/src/host/
+# proximity_pass.h): every door moves it, and a table is reusable only at the
+# epoch its build recorded.
 _table = None
+
+
+def epoch() -> int:
+    """The proximity epoch (C's)."""
+    return _h.proximity_epoch()
 
 
 def location_is_stored(obj) -> bool:
@@ -58,12 +84,33 @@ def location_is_stored(obj) -> bool:
             is ObjectClass.GetWorldLocation)
 
 
+def _touch_epoch() -> None:
+    h = _h
+    # None only at interpreter teardown, once this module's globals are
+    # cleared: a ConditionInRange.__del__ there reaches RemoveAndDelete ->
+    # GetProximityManager's lazy creation (a door). No pass runs again.
+    if h is not None:
+        h.proximity_touch()       # moves the epoch; C drops its table too
+
+
 def touch() -> None:
-    """A check list, radius, anchor or registration changed: drop the table.
+    """A check list, radius, anchor or registration changed (door iii): move
+    the epoch and drop the table.
 
     Mid-pass, this also tells the running pass to finish the old way."""
-    global _epoch, _table
-    _epoch += 1
+    global _table
+    _touch_epoch()
+    _table = None
+
+
+def touch_sets() -> None:
+    """A set door: a `_SetDict` write, the `SetManager._sets` setter (door
+    i), or a set's `_proximity_manager` written, its lazy creation included
+    (door ii). The same as touch(); its own name so the differential can
+    tell the set doors, which the frozen pass did not have, from touch()'s
+    (tests/helpers/proximity_pass_diff.py)."""
+    global _table
+    _touch_epoch()
     _table = None
 
 
@@ -125,10 +172,6 @@ class _Table:
         self.r2.append(r2)
         self.want.append(want)
 
-    def report(self, start):
-        return get_store().proximity_report(
-            self.anchors, self.objects, self.r2, self.want, start)
-
 
 def _levels(sets):
     """(set, its manager's check list) per set, as the old pass read them --
@@ -139,12 +182,6 @@ def _levels(sets):
         out.append((pSet, None if pm is None
                     else getattr(pm, "_proximity_checks", ())))
     return out
-
-
-def _key(levels):
-    # The table holds every set and list in it, so these ids cannot be
-    # reused while it lives. The length catches an append that skipped touch.
-    return tuple((id(s), id(c), -1 if c is None else len(c)) for s, c in levels)
 
 
 def _build(levels, key) -> _Table:
@@ -211,26 +248,38 @@ def _finish_old_way(t, k) -> None:
             c.Evaluate(a)
 
 
-def evaluate() -> None:
-    """One pass over every ProximityCheck. See the module docstring."""
+def reusable_table():
+    """The table the next pass reuses, or None when it rebuilds: C's answer
+    (the table it holds, if no door has moved the epoch since its build and
+    App.g_kSetManager's set dict is still the one it was built from)."""
+    return _h.proximity_reusable_table()
+
+
+def _rebuild(set_dict) -> _Table:
+    """The build. `_levels` creates any missing manager (each creation a
+    door), and only then is the epoch read and recorded, so the build's own
+    creations do not invalidate the table it is building."""
+    levels = _levels(list(set_dict.values()))
+    return _build(levels, (set_dict, _h.proximity_epoch()))
+
+
+def _build_pass(set_dict) -> None:
+    """The C pass's build (stale table): rebuild from `set_dict`, keep the
+    table here (`retrigger` patches it) and hand it, its buffers and its
+    epoch to C."""
     global _table
-    import App
-    levels = _levels(list(App.g_kSetManager._sets.values()))
-    key = _key(levels)
-    t = _table
-    if t is None or t.key != key:
-        t = _table = _build(levels, key)
-    epoch = _epoch
-    todo = t.report(0)
-    i = 0
-    while i < len(todo):
-        k = todo[i]
-        i += 1
-        if not _run(t, k):
-            continue
-        if _epoch != epoch:
-            _finish_old_way(t, k)
-            return
-        # A handler ran: whatever it moved or re-armed, test the rest again.
-        todo = t.report(k + 1)
-        i = 0
+    t = _table = _rebuild(set_dict)
+    _h.proximity_set_table(t, set_dict, t.key[1], t.anchors, t.objects,
+                           t.r2, t.want, len(t.want))
+
+
+def install_pass(observe=None) -> None:
+    """Register the C pass's callables as this module holds them NOW:
+    `_build_pass`, `_run` and `_finish_old_way`. Called once, below. The
+    differential (tests/helpers/proximity_pass_diff.py) calls it again after
+    wrapping them, with `observe(start, rows)` to log each report, and once
+    more after unwrapping (a test seam; None in the engine)."""
+    _h.proximity_install(_build_pass, _run, _finish_old_way, observe)
+
+
+install_pass()

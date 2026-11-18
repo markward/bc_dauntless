@@ -18,6 +18,7 @@
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
+#include "proximity_pass.h"
 #include "set_members.h"
 #include "set_iteration.h"
 #include "owned_descr.h"
@@ -22509,6 +22510,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // three doors, each one call writing the read-only member dicts and the
     // index (si::door_*). The read-only type itself: set_members.h.
     if (dauntless::host::set_members::add_to_module(m.ptr()) < 0)
+        throw py::error_already_set();
+    // THE PROXIMITY EPOCH (native App layer Stage 8c, spec
+    // 2026-11-18-native-app-stage8-timers-timeslice-proximity section 3.3):
+    // `proximity_touch()` / `proximity_epoch()` (proximity_pass.h).
+    if (dauntless::host::proxpass::install(m.ptr()) < 0)
         throw py::error_already_set();
     m.def("set_door_add",
           [](py::handle set, py::handle ident, py::handle obj, py::handle rec) {

@@ -7,6 +7,7 @@ import _dauntless_host as _h
 import engine.dev_mode as dev_mode
 from engine.appc import c_getters as _c_getters
 from engine.appc import proximity_cache
+from engine.appc import proximity_table
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
 from engine.core.ids import TGObject, implements
@@ -474,7 +475,7 @@ class SetClass(TGEventHandlerObject):
     # Lazy-create a single per-set instance so AddObject calls accumulate
     # rather than dropping into fresh stubs each call.
     def GetProximityManager(self):
-        if not hasattr(self, "_proximity_manager") or self._proximity_manager is None:
+        if self.__dict__.get("_proximity_manager") is None:
             # Lazy import can raise at interpreter shutdown: GC'd SDK
             # conditions (ConditionInRange.__del__) call RemoveAndDelete →
             # GetProximityManager after sys.meta_path is torn down
@@ -485,7 +486,26 @@ class SetClass(TGEventHandlerObject):
             except ImportError:
                 return None
             self._proximity_manager = ProximityManager(self)
-        return self._proximity_manager
+        return self.__dict__["_proximity_manager"]
+
+    # A set's manager is a proximity door (ii): the pass's table holds each
+    # set's check list, so any write of it -- GetProximityManager's lazy
+    # creation, or a direct assignment -- moves the proximity epoch
+    # (proximity_table.touch_sets; spec 2026-11-18-native-app-stage8-timers-
+    # timeslice-proximity section 3.3; our design). Stored in the instance
+    # dict under its own name, so `__dict__.get("_proximity_manager")`
+    # reads (no creation) are unchanged. Writing the manager a set already
+    # has changes nothing, so it does not touch (ProximityCheck._anchor's
+    # rule).
+    @property
+    def _proximity_manager(self):
+        return self.__dict__.get("_proximity_manager")
+
+    @_proximity_manager.setter
+    def _proximity_manager(self, value) -> None:
+        if value is not self.__dict__.get("_proximity_manager"):
+            proximity_table.touch_sets()
+        self.__dict__["_proximity_manager"] = value
 
     # ── Cameras ──────────────────────────────────────────────────────────────
     # Mirror sdk/.../App.py:3548-3555.  CutsceneCameraBegin/End rely on the
@@ -767,7 +787,8 @@ class _SetDict(dict):
     Only the CURRENT manager's dict pushes (``App.g_kSetManager``; a test's
     own SetManager does not), and the dict is never swapped unseen:
     ``SetManager._sets`` assignments wrap a plain dict in one and push.
-    Writes are rare (a set added or removed), so the whole list is pushed."""
+    Writes are rare (a set added or removed), so the whole list is pushed.
+    Every write, on any owner, is also a proximity door (``_written``)."""
 
     __slots__ = ("_owner",)
 
@@ -785,40 +806,49 @@ class _SetDict(dict):
             from engine.appc import set_index
             set_index.push_set_order(list(dict.values(self)))
 
+    def _written(self) -> None:
+        """Every write: a proximity door (i), on ANY owner (the pass's table
+        holds the current dict's sets; touching on every owner needs no
+        "which manager is current" question; spec 2026-11-18-native-app-
+        stage8-timers-timeslice-proximity section 3.3, our design), then the
+        native set order."""
+        proximity_table.touch_sets()
+        self._push()
+
     def __setitem__(self, key, value) -> None:
         super().__setitem__(key, value)
-        self._push()
+        self._written()
 
     def __delitem__(self, key) -> None:
         super().__delitem__(key)
-        self._push()
+        self._written()
 
     def pop(self, *args):
         out = super().pop(*args)
-        self._push()
+        self._written()
         return out
 
     def popitem(self):
         out = super().popitem()
-        self._push()
+        self._written()
         return out
 
     def clear(self) -> None:
         super().clear()
-        self._push()
+        self._written()
 
     def update(self, *args, **kwargs) -> None:
         super().update(*args, **kwargs)
-        self._push()
+        self._written()
 
     def setdefault(self, key, default=None):
         out = super().setdefault(key, default)
-        self._push()
+        self._written()
         return out
 
     def __ior__(self, other):
         super().__ior__(other)
-        self._push()
+        self._written()
         return self
 
 
@@ -838,7 +868,7 @@ class SetManager:
         if not (isinstance(value, _SetDict) and value._owner is self):
             value = _SetDict(self, value)
         self.__dict__["_set_dict"] = value
-        value._push()
+        value._written()
 
     def AddSet(self, pSet: SetClass, name: str) -> None:
         pSet.SetName(name)

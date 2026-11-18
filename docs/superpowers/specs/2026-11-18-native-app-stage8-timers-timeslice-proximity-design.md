@@ -818,6 +818,12 @@ replay the vectors.
 
 1. **The exit check's attribution.** Covered by 8.0's `"delivery"` label.
    The launched exit run at each sub-stage end confirms it.
+   **Ruling (controller, 8c.3; as for 8d): the proximity pass pushes NO
+   native context.** The old Python pass (`proximity_table.evaluate`) was
+   not a DRIVER, so its reported-row frames counted as "plain" and were
+   judged as per-ship growers. The C pass keeps exactly that: its build,
+   run and finish callbacks run with no context, and `"delivery"` stays
+   reserved for 8a / 8b, whose Python walks were DRIVERS.
 2. **A missed proximity door.** It would give a stale table, so a missed or
    an extra fire. Mitigation: the frozen `_key` runs beside every pass in
    the differential, and the door seeds.
@@ -995,3 +1001,51 @@ Verified as the recon stated (code-read): `timers.py:9-125`,
 ## 11. Outcome
 
 (To be written at 8.end.)
+
+**8c amendment to §2.4 P5 (controller ruling on the 8c.2 review, L1;
+recorded at 8c.3).** P5's "exactly when today's `_key` or epoch would
+trigger a rebuild, no more and no less" overstates what live does. Live
+rebuilds **never less often, and more often only on a door that changed
+nothing the frozen key could see**, by design (§3.3):
+- a write on any owner (a non-current manager's `_SetDict`, a new
+  `SetManager()`);
+- a no-op write (`pop("absent", None)`, `m._sets = m._sets`);
+- a swap to a manager holding identical sets in the same order;
+- after a mid-pass set door, the rest of that pass runs the old way
+  (`_finish_old_way`) where the frozen pass carried on from its table.
+
+None of these moves an SDK-visible row: the differential compares live with
+`touching` (the frozen oracle whose set doors touch) row for row, and with
+the frozen oracle on the SDK rows (`tests/unit/
+test_proximity_pass_differential.py`). The one exception is designed: a raw
+`_proximity_manager` write mid-pass (no engine writer) now fires as the old
+pass did, where the frozen table missed it (`pm_raw_swap_with_check_mid_pass`,
+`frozen_stale`).
+
+**8c ruling on the exit check's attribution (controller, 8c.3; §6 risk 1).**
+The C proximity pass pushes no native context around its callbacks: a frame
+it enters with no SDK or driver frame above stays "plain" in
+`tests/unit/test_stage4_exit_no_python_ship_pass.py`, as under the old
+Python pass, which was not a DRIVER. `"delivery"` is the timers' and
+TimeSlice's only. Pinned by `tests/unit/test_native_proximity_pass_quiet.py`
+(`native_context()` is None in the build, run and finish).
+
+**8c vectors (Task 8c.4; our design).** `tests/fixtures/proximity_pass_vectors.json.gz`
+(gzipped by controller ruling: over ~200 KB; mtime 0, no stored name, OS
+byte 0xff) holds the ORACLE side: 32 fuzz seeds and 8 gc-mode seeds through
+`touching` (what live equals row for row), 16 `ref_safe` seeds as the old
+pass's SDK rows, and every non-planted named case. Each `state` row is a
+delta against the previous one, and its body locations (the generator's
+input; the pass never writes one) are compared as one crc32 digest instead
+of raw floats, which were three quarters of the file. Replay:
+`tests/unit/test_proximity_pass_vectors.py` (live against the vectors);
+its drift test (re-recording the oracle gives the committed bytes) goes
+with the oracle at 8.end. The 30 planted mutations of 8c.1-8c.4, mapped
+onto today's code: 26 fail the replay; the 4 no trace can show fail a named
+directed test (`test_native_proximity_pass_quiet.py`): the Python `_table`
+kept after a check door (`test_a_check_door_releases_both_holds_of_the_table`),
+a native context pushed (`test_reported_rows_run_through_the_installed_callables`),
+`proximity_always_rows` not counted (`test_always_rows_are_counted`) and no
+release at interpreter exit (`test_the_held_table_is_released_at_interpreter_exit`,
+the 8c.3 review L1 fix: an atexit hook releases C's held table and
+callables while the interpreter is alive).

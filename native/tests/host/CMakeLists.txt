@@ -7,6 +7,7 @@ add_executable(host_tests
     combat_effect_queue_test.cc
     timer_table_test.cc
     time_slice_table_test.cc
+    proximity_pass_core_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

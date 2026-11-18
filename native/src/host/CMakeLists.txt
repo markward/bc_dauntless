@@ -19,6 +19,7 @@ set(HOST_BINDINGS_SOURCES
     set_members.cc
     owned_descr.cc
     tick_queues.cc
+    proximity_pass.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -39,6 +40,9 @@ set(HOST_BINDINGS_SOURCES
 #                        pass through
 #   tick_queues.cc       the per-tick deferred queues (Stage 8d; no float
 #                        arithmetic, built alike)
+#   proximity_pass.cc    the proximity pass loop (Stage 8c; no float
+#                        arithmetic: listed for the Debug -O2, as it runs
+#                        every tick; spec 2026-11-18 section 9)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -68,6 +72,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     time_slice_table.cc
     time_slice_bindings.cc
     tick_queues.cc
+    proximity_pass.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

@@ -14,7 +14,11 @@ processes' deliveries, under the "delivery" native context, are (c)'s
 family (the ("<native>", "delivery") driver). TGTimerManager.tick and
 TimeSliceProcessManager.tick have no Python body any more, so they are not
 in NATIVE_ENTRIES either: that table pins Python bodies the probe traces
-(Stage 8 spec §3.1).
+(Stage 8 spec §3.1). The C proximity pass (8c) and the C tick queues (8d)
+push NO native context, by ruling: the Python passes they replaced were
+never DRIVERS, so the engine frames their callbacks enter stay judged
+"plain", as before; "delivery" is reserved for the timer and TimeSlice
+walks (Stage 8 spec §3.3, §3.4).
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
