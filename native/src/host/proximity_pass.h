@@ -34,8 +34,11 @@
 //      locked), and each reported row k goes to the installed RUN(table, k)
 //      (Python `_run`, unchanged); an epoch move after a handler goes to
 //      FINISH(table, k) (Python `_finish_old_way`, unchanged).
-//   RUN and FINISH are called under the "delivery" native context
-//   (native_context.h): they deliver into SDK handlers.
+//   RUN and FINISH (and BUILD) are called with NO native context pushed
+//   (controller ruling, 8c.3): the old Python pass was not a Stage 4 exit
+//   DRIVER, so the frames a reported row enters stay "plain" in
+//   tests/unit/test_stage4_exit_no_python_ship_pass.py, as before.
+//   "delivery" (native_context.h) is the timers' and TimeSlice's (8a / 8b).
 //
 // A quiet pass is one C call with no Python frame. `proximity_install`
 // registers the three callables (engine/appc/proximity_table.py's

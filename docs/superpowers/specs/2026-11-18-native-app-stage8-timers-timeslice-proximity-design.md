@@ -701,6 +701,12 @@ replay the vectors.
 
 1. **The exit check's attribution.** Covered by 8.0's `"delivery"` label.
    The launched exit run at each sub-stage end confirms it.
+   **Ruling (controller, 8c.3; as for 8d): the proximity pass pushes NO
+   native context.** The old Python pass (`proximity_table.evaluate`) was
+   not a DRIVER, so its reported-row frames counted as "plain" and were
+   judged as per-ship growers. The C pass keeps exactly that: its build,
+   run and finish callbacks run with no context, and `"delivery"` stays
+   reserved for 8a / 8b, whose Python walks were DRIVERS.
 2. **A missed proximity door.** It would give a stale table, so a missed or
    an extra fire. Mitigation: the frozen `_key` runs beside every pass in
    the differential, and the door seeds.
@@ -898,3 +904,11 @@ test_proximity_pass_differential.py`). The one exception is designed: a raw
 `_proximity_manager` write mid-pass (no engine writer) now fires as the old
 pass did, where the frozen table missed it (`pm_raw_swap_with_check_mid_pass`,
 `frozen_stale`).
+
+**8c ruling on the exit check's attribution (controller, 8c.3; §6 risk 1).**
+The C proximity pass pushes no native context around its callbacks: a frame
+it enters with no SDK or driver frame above stays "plain" in
+`tests/unit/test_stage4_exit_no_python_ship_pass.py`, as under the old
+Python pass, which was not a DRIVER. `"delivery"` is the timers' and
+TimeSlice's only. Pinned by `tests/unit/test_native_proximity_pass_quiet.py`
+(`native_context()` is None in the build, run and finish).

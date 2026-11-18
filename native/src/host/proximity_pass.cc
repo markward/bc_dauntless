@@ -1,7 +1,6 @@
 // native/src/host/proximity_pass.cc -- see proximity_pass.h.
 #include "proximity_pass.h"
 
-#include "native_context.h"
 #include "proximity_pass_core.h"
 
 #include "dauntless/transform_store.h"
@@ -182,13 +181,10 @@ private:
 PyObject* call_row(PyObject* fn, PyObject* table, std::uint32_t k) {
     PyObject* key = PyLong_FromUnsignedLong(k);
     if (key == nullptr) return nullptr;
-    PyObject* r;
-    {
-        // Into SDK handlers: the Stage 4 exit probe attributes what runs
-        // here to the delivery driver (spec section 3.0).
-        const nativectx::Scope scope(nativectx::kDelivery);
-        r = PyObject_CallFunctionObjArgs(fn, table, key, nullptr);
-    }
+    // No native context (controller ruling, 8c.3): the old Python pass was
+    // not a Stage 4 exit DRIVER, so what a reported row enters stays
+    // "plain" there, as before; "delivery" is the timers' and TimeSlice's.
+    PyObject* r = PyObject_CallFunctionObjArgs(fn, table, key, nullptr);
     Py_DECREF(key);
     return r;
 }

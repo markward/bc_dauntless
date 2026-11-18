@@ -8,7 +8,9 @@ it holds while the epoch is the build's and ``App.g_kSetManager``'s set dict
 is the one it was built from; it asks the transform store which pairs could
 fire, and only those reach Python, through the callables
 ``proximity_table.install_pass`` registers (``_run`` / ``_finish_old_way``,
-unchanged; the build is ``_build_pass``).
+unchanged; the build is ``_build_pass``). The pass pushes NO native
+context around them (controller ruling, 8c.3): the old Python pass was not
+a Stage 4 exit DRIVER, so the frames a reported row enters stay "plain".
 
 THE PIN. 300 quiet (check, watched object) pairs, the table built: a pass
 makes no Python call of any kind -- ``sys.setprofile`` sees nothing between
@@ -151,7 +153,10 @@ def test_reported_rows_run_through_the_installed_callables(manager, fires):
         planet.evaluate_proximity_checks()
     finally:
         proximity_table.install_pass()
-    assert seen == [("run", True, True, "delivery")]
+    # No native context (controller ruling, 8c.3): the old Python pass was
+    # not a Stage 4 exit DRIVER, so what a reported row runs stays "plain"
+    # there; "delivery" is the timers' and TimeSlice's (8a / 8b).
+    assert seen == [("run", True, True, None)]
     assert fires == [(c, b)]
 
 
@@ -182,7 +187,7 @@ def test_an_epoch_move_in_a_handler_finishes_through_the_installed_finish(
         planet.evaluate_proximity_checks()
     finally:
         proximity_table.install_pass()
-    assert finished == [(True, "delivery")]
+    assert finished == [(True, None)]
     assert got == [c1, c2]
 
 
@@ -191,6 +196,7 @@ def test_the_build_is_called_with_the_managers_set_dict(manager):
     built = []
 
     def build(set_dict):
+        assert _h.native_context() is None
         built.append(set_dict)
         return proximity_table._build_pass(set_dict)
     _h.proximity_install(build, proximity_table._run,
