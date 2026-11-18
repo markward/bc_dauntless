@@ -44,8 +44,9 @@ def _run(monkeypatch, ship, dest_name="dest"):
     import App
     dest = _Set()
 
-    class _SetMgr:
-        _sets: dict = {}
+    from engine.appc.sets import SetManager
+
+    class _SetMgr(SetManager):  # a SetManager: the proximity pass reads its _set_dict
         def GetSet(self, name): return dest if name == dest_name else None
 
     monkeypatch.setattr(App, "g_kSetManager", _SetMgr(), raising=False)

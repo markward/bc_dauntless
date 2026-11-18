@@ -297,6 +297,37 @@ def test_a_touch_releases_the_held_table(manager):
     assert ref() is None
 
 
+def test_a_check_door_releases_both_holds_of_the_table(manager):
+    """A check door (touch(): here RemoveObjectFromCheckList) drops the
+    table C holds AND proximity_table's own `_table` (retrigger's), so an
+    object only the old table still lists dies at the door. No trace row
+    shows this (the differential's worlds keep their bodies to the end), so
+    it is pinned here."""
+    s = SetClass_Create()
+    manager.AddSet(s, "S")
+    a = _body(s, "A", 0.0)
+
+    class _Loose:
+        """Not a TGObject (no id registry holds it) and in no set: only
+        c's check list and the table list it (an `_ALWAYS` row)."""
+
+        def GetWorldLocation(self):
+            return TGPoint3(500.0, 0.0, 0.0)
+    loose = _Loose()
+    c = _check(s, a, [loose], 10.0)
+    planet.evaluate_proximity_checks()
+    t = proximity_table.reusable_table()
+    assert t is not None and loose in t.objs
+    del t
+    ref = weakref.ref(loose)
+    c.RemoveObjectFromCheckList(loose)      # a door: touch()
+    del loose
+    gc.collect()
+    assert proximity_table.reusable_table() is None
+    assert proximity_table._table is None
+    assert ref() is None
+
+
 def test_a_pass_run_from_inside_a_handler_is_safe(manager, monkeypatch):
     """Re-entrancy: a handler that runs a whole pass (nothing in the engine
     does; the loop must still hold its own references). The inner pass runs

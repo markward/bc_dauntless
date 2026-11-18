@@ -912,3 +912,23 @@ it enters with no SDK or driver frame above stays "plain" in
 Python pass, which was not a DRIVER. `"delivery"` is the timers' and
 TimeSlice's only. Pinned by `tests/unit/test_native_proximity_pass_quiet.py`
 (`native_context()` is None in the build, run and finish).
+
+**8c vectors (Task 8c.4; our design).** `tests/fixtures/proximity_pass_vectors.json.gz`
+(gzipped by controller ruling: over ~200 KB; mtime 0, no stored name, OS
+byte 0xff) holds the ORACLE side: 32 fuzz seeds and 8 gc-mode seeds through
+`touching` (what live equals row for row), 16 `ref_safe` seeds as the old
+pass's SDK rows, and every non-planted named case. Each `state` row is a
+delta against the previous one, and its body locations (the generator's
+input; the pass never writes one) are compared as one crc32 digest instead
+of raw floats, which were three quarters of the file. Replay:
+`tests/unit/test_proximity_pass_vectors.py` (live against the vectors);
+its drift test (re-recording the oracle gives the committed bytes) goes
+with the oracle at 8.end. The 30 planted mutations of 8c.1-8c.4, mapped
+onto today's code: 26 fail the replay; the 4 no trace can show fail a named
+directed test (`test_native_proximity_pass_quiet.py`): the Python `_table`
+kept after a check door (`test_a_check_door_releases_both_holds_of_the_table`),
+a native context pushed (`test_reported_rows_run_through_the_installed_callables`),
+`proximity_always_rows` not counted (`test_always_rows_are_counted`) and no
+release at interpreter exit (`test_the_held_table_is_released_at_interpreter_exit`,
+the 8c.3 review L1 fix: an atexit hook releases C's held table and
+callables while the interpreter is alive).

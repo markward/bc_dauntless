@@ -25,6 +25,11 @@ From 8c.3 live's pass loop is C (``_h.proximity_pass``); the harness logs
 its mechanics through the callables it registers (``proximity_table.
 install_pass``) and asserts that the audit really checked the C-held table.
 
+From 8c.4 the oracle side is also RECORDED (tests/fixtures/
+proximity_pass_vectors.json.gz; tests/unit/test_proximity_pass_vectors.py
+replays live against it). At 8.end the oracle is retired and the vectors
+are the contract (spec section 4).
+
 Seed count: ``DAUNTLESS_PROXIMITY_PASS_SEEDS`` (default 600), first seed
 ``DAUNTLESS_PROXIMITY_PASS_SEED0`` (default 0), ops per seed
 ``DAUNTLESS_PROXIMITY_PASS_OPS`` (default 200); the reference mode runs
