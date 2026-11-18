@@ -12,6 +12,7 @@ set(HOST_BINDINGS_SOURCES
     getters_relpos.cc
     getters_rosters.cc
     event_bus.cc
+    time_slice_bindings.cc
     frame_dump.cc
     combat_write_apply.cc
 )
@@ -26,6 +27,9 @@ set(HOST_BINDINGS_SOURCES
 #                        into these units in Stage 4d Task 6
 #   event_bus.cc         the event bus in C (Stage 4d; no float arithmetic
 #                        today, built alike: our design, spec 4d R8)
+#   time_slice_*.cc      the TimeSlice scheduler (Stage 8b): the core's
+#                        sums and compares, and the doubles its bindings
+#                        pass through
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -38,7 +42,7 @@ set(HOST_BINDINGS_SOURCES
 # ONE list: a host source that must be exact goes here, never into a
 # per-file set_source_files_properties (which would replace these flags).
 # tests/tools/test_exact_fp_sources.py fails if a getters_*.cc,
-# method_getters.cc, event_bus.cc, aitree.cc or time_slice_table.cc is
+# method_getters.cc, event_bus.cc, aitree.cc or time_slice_*.cc is
 # missing from it.
 set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     aitree.cc
@@ -50,6 +54,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     getters_rosters.cc
     event_bus.cc
     time_slice_table.cc
+    time_slice_bindings.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

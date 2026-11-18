@@ -3,6 +3,7 @@
 #include "getters_internal.h"
 
 #include "event_bus.h"  // the instance handler chain (Stage 4d)
+#include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
 
 #include <array>
 #include <cstddef>
@@ -583,6 +584,24 @@ const Fixed kFixed[] = {
     {"TGEventManager.RemoveAllBroadcastHandlers",
      fast<event_bus::remove_all_broadcast_handlers>(), METH_FASTCALL | METH_KEYWORDS},
     {"TGEventManager.RemoveBroadcastHandlersIf", fast<event_bus::remove_broadcast_handlers_if>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    // The TimeSlice scheduler (Stage 8b, time_slice_bindings.h).
+    {"TimeSliceProcess.SetPriority", &timeslice::set_priority, METH_O},
+    {"TimeSliceProcess.GetPriority", &timeslice::get_priority, METH_NOARGS},
+    {"TimeSliceProcess.SetDelay", &timeslice::set_delay, METH_O},
+    {"TimeSliceProcess.GetDelay", &timeslice::get_delay, METH_NOARGS},
+    {"TimeSliceProcess.SetDelayUsesGameTime", &timeslice::set_delay_uses_game_time, METH_O},
+    {"TimeSliceProcess.GetDelayUsesGameTime", &timeslice::get_delay_uses_game_time,
+     METH_NOARGS},
+    {"TimeSliceProcess.Update", fast<timeslice::process_update>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"PythonMethodProcess.Update", fast<timeslice::pmp_update>(), METH_FASTCALL | METH_KEYWORDS},
+    {"TimeSliceProcessManager.Add", &timeslice::manager_add, METH_O},
+    {"TimeSliceProcessManager.Remove", &timeslice::manager_remove, METH_O},
+    {"TimeSliceProcessManager.clear", &timeslice::manager_clear, METH_NOARGS},
+    {"TimeSliceProcessManager._live", &timeslice::manager_live, METH_NOARGS},
+    {"TimeSliceProcessManager.count", &timeslice::manager_count, METH_NOARGS},
+    {"TimeSliceProcessManager.tick", fast<timeslice::manager_tick>(),
      METH_FASTCALL | METH_KEYWORDS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},

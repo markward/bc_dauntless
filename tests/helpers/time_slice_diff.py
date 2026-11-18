@@ -5,8 +5,8 @@ TimeSlice implementation and returns its TRACE; ``run_case(name, impl)`` does
 the same for a named, deterministic case (:data:`CASES`). ``impl`` names an
 entry of :data:`IMPLS`, a function returning the module whose
 ``TimeSliceProcess`` / ``PythonMethodProcess`` / ``TimeSliceProcessManager`` /
-``g_kAIManager`` the run uses: ``"live"`` is engine/appc/time_slice.py (Python
-today, the C table from Task 8b.2 on), ``"oracle"`` the frozen copy
+``g_kAIManager`` the run uses: ``"live"`` is engine/appc/time_slice.py (the C
+record and table from Task 8b.3 on), ``"oracle"`` the frozen copy
 (tests/helpers/time_slice_oracle.py). Two traces are compared with
 :func:`first_difference`. Spec: docs/superpowers/specs/2026-11-18-native-app-
 stage8-timers-timeslice-proximity-design.md sections 2.3 and 4.
@@ -223,6 +223,13 @@ class _Name:
         return self.name
 
 
+def _epoch_of(mgr):
+    """How many times ``mgr`` has been cleared: the oracle's ``_epoch``, or
+    (Task 8b.3) its C ``_process_table``'s ``epoch``."""
+    table = getattr(mgr, "_process_table", None)
+    return mgr._epoch if table is None else table.epoch
+
+
 def _rc(holder, key):
     """``sys.getrefcount`` of ``holder[key]``, always through this one call
     shape, so the harness's own references are the same for every object
@@ -415,7 +422,7 @@ class _World:
         self.mgrs = {"D": ns.g_kAIManager,
                      "A": ns.TimeSliceProcessManager(),
                      "B": ns.TimeSliceProcessManager()}
-        self.base_epoch = {k: m._epoch for k, m in self.mgrs.items()}
+        self.base_epoch = {k: _epoch_of(m) for k, m in self.mgrs.items()}
         self.procs = []         # [(label, weakref)] in creation order
         self.strong = {}        # label -> process the world holds
         self.owners = {}        # label -> owner the world holds
@@ -439,8 +446,19 @@ class _World:
 
     def mark_of(self, proc):
         """The dedupe mark (S12) as (manager label, epoch since the run
-        began). The only reader of ``_manager``: a port that moves the mark
-        into C changes this function, nothing else."""
+        began). The only reader of the mark: the oracle's ``_manager``
+        ``(manager, epoch)``, or (Task 8b.3) the C record's ``mark``
+        ``(table serial, epoch)``, whose manager is the one whose
+        ``_process_table`` has that serial."""
+        if "_process_record" in getattr(proc, "__dict__", ()):
+            mark = proc.__dict__["_process_record"].mark
+            if mark is None:
+                return None
+            serial, epoch = mark
+            for k, m in self.mgrs.items():
+                if m._process_table.serial == serial:
+                    return (k, epoch - self.base_epoch[k])
+            return ("?", epoch)
         mark = getattr(proc, "_manager", None)
         if mark is None:
             return None
@@ -685,7 +703,7 @@ class _World:
         elif kind == "add":
             mgr = self.mgrs[action[2]]
             mark = self.mark_of(p)
-            cur = (action[2], mgr._epoch - self.base_epoch[action[2]])
+            cur = (action[2], _epoch_of(mgr) - self.base_epoch[action[2]])
             if mark == cur:
                 self.stats.note("add_noop")
             elif mark is not None and mark[0] == action[2]:

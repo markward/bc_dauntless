@@ -36,7 +36,11 @@ FROZEN = ("_EXCEED", "TimeSliceProcess", "PythonMethodProcess",
           "TimeSliceProcessManager", "g_kAIManager")
 
 #: Names of FROZEN whose time_slice.py definition a port has replaced.
-PORTED = frozenset()
+#: Task 8b.3: the record, the table and every method body are C
+#: (native/src/host/time_slice_bindings.h); _EXCEED is the core's kExceed
+#: (time_slice_table.h). g_kAIManager's line is unchanged and still checked.
+PORTED = frozenset(("_EXCEED", "TimeSliceProcess", "PythonMethodProcess",
+                    "TimeSliceProcessManager"))
 
 # -- engine/appc/time_slice.py:24-27, verbatim ----------------------------
 import weakref

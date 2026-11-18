@@ -34,7 +34,11 @@
 //      An Update that fails stops the tick: the raiser is NOT restamped and
 //      the rest do not run (S11). The due list is local, so a process
 //      Removed, cleared or dropped during the tick still runs (S10), and
-//      one added during it is first seen next tick.
+//      one added during it is first seen next tick. Every due handle is
+//      held until the tick ends, as time_slice.py's `due` list and `proc`
+//      local hold them (a process that ran stays alive, and live, for the
+//      rest of the tick), and given back as CPython frees those locals: in
+//      reverse order, then the last one reached (Task 8b.3).
 //
 // RE-ENTRANCY. Hook callbacks may call back into the table (a dealloc's
 // __del__, a collection during a list build, an Update). Two rules keep

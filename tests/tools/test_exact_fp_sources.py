@@ -27,7 +27,7 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # getters, wherever they are split, and the other exact-arithmetic files
 # (the TimeSlice table's due / restamp sums: Stage 8 Task 8b.2).
 _MUST = re.compile(
-    r"^(getters_.*|method_getters|event_bus|aitree|time_slice_table)\.cc$")
+    r"^(getters_.*|method_getters|event_bus|aitree|time_slice_table|time_slice_bindings)\.cc$")
 
 
 def _code(text):

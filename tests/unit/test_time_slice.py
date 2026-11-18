@@ -253,25 +253,18 @@ def test_add_does_not_scan_the_process_list():
     """Add used to walk every registered process twice (a liveness sweep and
     an identity scan), so a burst of timer starts cost the square of the
     queue: SDK ConditionIncomingTorps starts one per instance per torpedo
-    launch. Counted, not timed."""
-    from engine.appc import time_slice
-
+    launch. Counted, not timed: every walk of the C table (Stage 8 Task
+    8b.3) compacts its dead entries, so dead entries surviving an Add show
+    that it walked nothing."""
     mgr = TimeSliceProcessManager()
-    kept = [TimeSliceProcess(manager=mgr) for _ in range(200)]
-
-    class _CountingList(list):
-        walks = 0
-
-        def __iter__(self):
-            _CountingList.walks += 1
-            return super().__iter__()
-
-    mgr._procs = _CountingList(mgr._procs)
+    dead = [TimeSliceProcess(manager=mgr) for _ in range(200)]
+    del dead
+    table = mgr._process_table
+    assert table.size == 200
     extra = TimeSliceProcess(manager=mgr)
     mgr.Add(extra)                     # a repeat Add stays a no-op
-    assert _CountingList.walks == 0
-    assert mgr.count() == 201
-    del kept
+    assert table.size == 201
+    assert mgr.count() == 1
 
 
 def test_add_after_remove_registers_again():

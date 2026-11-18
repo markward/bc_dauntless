@@ -97,21 +97,31 @@ std::size_t ProcessTable::compact() {
 
 namespace {
 
-// The tick's due list: every handle not yet given back is dropped on exit,
-// whichever way the tick leaves (S11: the raiser and the rest).
+// The tick's due list: every handle is held until the tick ends, whichever
+// way it leaves (S10, S11). time_slice.py's `due` list and its loop variable
+// `proc` hold every due process until tick returns (or, after a raise,
+// until its traceback goes), so one that ran and lost every other
+// reference stays alive -- and live in a _live() -- for the rest of the
+// tick. The handles are given back as CPython frees those locals: the list
+// in reverse order (list_dealloc), then the last process the loop reached
+// (`proc`: the last one run, or the raiser).
 class DueList {
 public:
     explicit DueList(ProcessHooks& hooks) : hooks_(hooks) {}
     ~DueList() {
-        for (std::size_t i = next_; i < due_.size(); ++i) {
-            hooks_.drop(due_[i].proc);
+        const std::size_t n = due_.size();
+        if (n == 0) return;
+        const std::size_t last = reached_ < n ? reached_ : n - 1;
+        for (std::size_t i = n; i-- > 0;) {
+            if (i != last) hooks_.drop(due_[i].proc);
         }
+        hooks_.drop(due_[last].proc);
     }
     DueList(const DueList&) = delete;
     DueList& operator=(const DueList&) = delete;
 
     std::vector<DueEntry> due_;
-    std::size_t next_ = 0;   // due_[next_:] are still held
+    std::size_t reached_ = 0;   // the last entry whose Update was called
 
 private:
     ProcessHooks& hooks_;
@@ -151,14 +161,13 @@ bool ProcessTable::tick(double game_time, double real_time) {
         }
     }
     stable_order(list.due_);                // S8
-    while (list.next_ < list.due_.size()) {
-        const DueEntry d = list.due_[list.next_];
+    for (std::size_t i = 0; i < list.due_.size(); ++i) {
+        list.reached_ = i;
+        const DueEntry d = list.due_[i];
         if (!hooks_.update(d.proc, d.state->delay)) {   // S3
             return false;                   // S11: not restamped
         }
         restamp(*d.state, d.t);             // S9
-        ++list.next_;
-        hooks_.drop(d.proc);
     }
     return true;
 }

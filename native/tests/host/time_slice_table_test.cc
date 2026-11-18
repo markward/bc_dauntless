@@ -74,7 +74,9 @@ public:
         ++held;
         return ref.target;
     }
+    std::vector<std::string> drops;                     // names, in drop order
     void drop(void* p) override {
+        drops.push_back(static_cast<FakeProc*>(p)->name);
         --static_cast<FakeProc*>(p)->strong;
         --held;
     }
@@ -422,6 +424,54 @@ TEST_F(ProcessTableTest, RemovedOrDroppedMidTickStillRunsIfDue) {
     hooks.runs.clear();
     ASSERT_TRUE(table.tick(3.0, 3.0));
     EXPECT_EQ(ran(), Names{"a"});
+}
+
+// The oracle's `due` list (and its loop variable `proc`) hold every due
+// process until tick returns, so one that ran and lost its last other
+// reference is still alive, and still counted live, for the rest of the
+// tick (Task 8b.3; the differential's `count` inside an Update saw it).
+// They are given back as CPython frees those locals: the list in reverse
+// order, then the loop variable's process (the last one reached).
+TEST_F(ProcessTableTest, EveryDueProcessIsHeldUntilTheTickEnds) {
+    FakeProc& a = made("a", 0.5);
+    FakeProc& b = made("b", 0.5);
+    FakeProc& c = made("c", 0.5);
+    int a_strong_in_b = -1;
+    int a_strong_in_c = -1;
+    std::vector<std::string> live_in_c;
+    a.on_update = [&](FakeProc& self, double) { kill(self); };
+    b.on_update = [&](FakeProc&, double) { a_strong_in_b = a.strong; };
+    c.on_update = [&](FakeProc&, double) {
+        a_strong_in_c = a.strong;
+        live_in_c = live(table);
+    };
+    ASSERT_TRUE(table.tick(1.0, 1.0));
+    hooks.drops.clear();
+    ASSERT_TRUE(table.tick(2.0, 2.0));
+    EXPECT_EQ(ran(), (Names{"a", "b", "c"}));
+    EXPECT_EQ(a_strong_in_b, 1);         // the due list's hold only
+    EXPECT_EQ(a_strong_in_c, 1);
+    EXPECT_EQ(live_in_c, (Names{"a", "b", "c"}));
+    EXPECT_EQ(a.strong, 0);              // given back when the tick ended
+    EXPECT_EQ(hooks.held, 0);
+    // The last drops are the due list's: b, a (reverse), then c (`proc`).
+    ASSERT_GE(hooks.drops.size(), 3u);
+    EXPECT_EQ(Names(hooks.drops.end() - 3, hooks.drops.end()), (Names{"b", "a", "c"}));
+}
+
+TEST_F(ProcessTableTest, AFailedTickGivesBackTheRaiserLast) {
+    FakeProc& a = made("a", 0.5);
+    FakeProc& b = made("b", 0.5);
+    FakeProc& c = made("c", 0.5);
+    ASSERT_TRUE(table.tick(1.0, 1.0));
+    b.raises = true;
+    hooks.drops.clear();
+    EXPECT_FALSE(table.tick(2.0, 2.0));
+    EXPECT_EQ(ran(), (Names{"a", "b"}));
+    EXPECT_EQ(hooks.held, 0);
+    // The due list in reverse (c, a), then the raiser (`proc` = b).
+    ASSERT_GE(hooks.drops.size(), 3u);
+    EXPECT_EQ(Names(hooks.drops.end() - 3, hooks.drops.end()), (Names{"c", "a", "b"}));
 }
 
 TEST_F(ProcessTableTest, AProcessAddedMidTickIsFirstSeenNextTick) {
