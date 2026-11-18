@@ -111,7 +111,7 @@ Readers rewritten whatever the choice:
 
 | Reader | Today | After |
 |---|---|---|
-| `getters_rows.cc` `g_transit` (`IsDoingInSystemWarp`, kDict, `:28, :222`) | dict value `is not None` | `owned_truth` on the row's presence int (the `g_has_focus` pattern, `:441`) |
+| `getters_rows.cc` `g_transit` (`IsDoingInSystemWarp`, kDict, `:28, :222`) | dict value `is not None` | the row's presence int (Task 2 as built: a new FieldKind `kPresence` and `owned_presence`, the `g_has_focus` pattern but `is not None`, not the flight's truth; the keep is checked to match) |
 | `getters_rows.cc` `ai_is_interruptable` (`truth_of_attr`, `:446`) | generic read | `owned_truth` on `ain_interruptable` (as `ai_has_focus`) |
 | aitree `capture_visits` (`own_dict_value` of `_preprocessing_instance` / `_preprocessing_method`, ~1694-1696) | dict | the `_keep` slot, gated by the row's presence (§4.4) |
 | aitree `method_is_current` (~853) | dict identity | the `_preprocessing_method_keep` identity |
@@ -437,8 +437,11 @@ The C arm runs only when all of these hold; otherwise it calls `setattr`,
 so the descriptor runs:
 - the stock-descriptor check passes: `type(d) is OwnedRef` (exactly, so
   under 7b's Option A that is the subclass, not `OwnedDescr`), with
-  `_name`, `_key`, `_target`, `_keep` and (if 7b added it) `lazy is False`
-  matching, cached per class version tag as today;
+  `_name`, `_key`, `_target`, `_keep`, `_lazy is False` and `_part_key is
+  False` (7b added both) matching, cached per class version tag as today
+  (Task 2 as built: the check is the caller's, `ref_store` is declared in
+  `namespace dauntless::host::owned`, since host_bindings.cc's own `owned`
+  namespace is anonymous);
 - the holder has a built str-keyed dict and an exact-int `_nslot`;
 - the code is on the main thread;
 - the value is None or a handle of the right kind. Anything else is a -2,
@@ -997,3 +1000,83 @@ oracle's verdicts. The restored baseline is 0.
   and the Python-side `counted_entry` / `release_root_scratch`, and
   `_focus_depth` / `release_walk_state`'s Python branches);
 - `test_awake_scene_walks_identically`'s static Python-side `run_side`.
+
+### Task 2 (the 9 control inputs; 2026-11-18)
+
+**Pre-flight against 7b as built (merged at `7b543d443`).** 7b ruled
+Q5 = A: `_h.OwnedDescr`'s C `tp_descr_get` serves OwnedField / OwnedScalar /
+OwnedClassDefault / OwnedPoint / OwnedRef / OwnedMountRef (each kind's
+Python body is `_get_slow`); the C getters' replicas are `kRef` / `kScalar`
+(no kGeneric); `_cannot_hold` counts `setter_refusals()`; `OwnedField._set_row`
+carries a kind's side effect into a queued write; an off-main read sees its
+object's queued writes (7b §5.4, `_owned_pending` / `_queued_view`). The
+deltas from this spec's text:
+- `OwnedTargetRef` is an OwnedRef subclass that does not override
+  `_get_slow`, so it keeps the C read (`_c_shape`: C_REF): GetTarget's slot
+  getter and startfire's `attr(ship, "_target")` are C gets.
+- The new non-C kinds (`OwnedSpeedSetpoint`, `OwnedTurnGoal`, `OwnedKept`,
+  `OwnedKeptPresence`) define `_get_slow` and point `__get__` at it, with the
+  read-your-writes overlay first, as 7b's aggregates do.
+  `test_owned_descr_base.py` lists them.
+- `g_transit`: `owned_truth` needs an exact OwnedScalar and tests the
+  value's truth; the flight is tested `is not None`. So a new FieldKind
+  `kPresence` and `owned_presence` (§3 table).
+- 7b's OwnedRef has `_lazy` and `_part_key`: firesync's stock check
+  requires both False (§7).
+- The ledger here: this branch is at 7b Task 2 (105 rows), so Task 2 takes
+  it to 96; against 7b's exit it is 34 -> 25.
+- `ref_store` is `dauntless::host::owned::ref_store` (host_bindings.h): the
+  `owned` namespace in host_bindings.cc is anonymous, so Task 3's aitree
+  call needs a named one.
+
+**Built.** `ships.py`: `_target_subsystem` OwnedRef, `_use_target_offset`
+OwnedScalar(bool), `_manual_target_offset` OwnedOffset, `_speed_setpoint`
+OwnedSpeedSetpoint, `_turn_goal` OwnedTurnGoal, `_stationary`
+OwnedScalar(int), `_insystem_warp_transit` OwnedKeptPresence, `_target`
+OwnedTargetRef (`ship_target` + `has_target`), `_alert_level`
+OwnedScalar(int, "alert_level"). SetTarget resolves, then writes once (the
+`is not old_target` compare kept); GetTargetOffsetTG reads the offset once
+(and still copies it: a row-less ship's read is its stored point).
+`_steer_turn_goal` already read the goal once. Readers: `ship_death.py`,
+`ai_inspector_model.py` (attribute reads). C++: ObjectRow `ship_target`
+(Ref, -1); kernel M's speed-setpoint size arm, `goal_representable` and
+`MotionReason::TurnGoal` deleted (Python `REASONS` / `turn_goal` key too);
+`g_transit` -> `kPresence`; firesync's store -> `ref_store`.
+
+**Decisions taken here (our design).**
+- A target with no truth value (a raising `__bool__`) is REFUSED at the
+  setter, TypeError, counted (Q4): the row cannot hold its has_target. Before
+  7c, TruthField's `bool` validation raised TypeError for it too.
+- A turn goal's second slot must be None (the row holds no second slot):
+  `[spec, X]` is refused.
+- The speed setpoint's frame must be exact as a double (an int past 2**53
+  is refused) so it reads back as written.
+- Row-less, both views store the normalised value and read a fresh copy, so
+  a row-less ship reads the same shapes.
+
+**Tests.** `tests/unit/test_stage7c_control_fields.py` (66 cases): every field
+owned and no name in `__dict__`; non-default setter + read for the five
+fields the vectors never vary (the I3 ruling; `IsStationary` an int); SetTarget's
+three resolutions and the event only on a resolved change; spec §10.4's
+dropped `oracle_motion` values (str frame, int / bool / str speed) and the
+rest as setter refusals; engine writers never refuse; the views' shapes;
+the owns bit; the kept transit and IsDoingInSystemWarp's C read (no Python
+frame, left-over / missing keep -> the descriptor); hand back and
+re-registration; off-main queued writes and reads. `test_fire_sync_native.py`
+gains the ref_store pins (order; exact-type check; -2, off-main). Mutation
+check: dropping the keep write and accepting an OwnedRef subclass in the
+stock check each failed the new pins (5 failures); restored by `cp`, `diff`
+identical, rebuilt.
+
+**Not run (launch tier), edited:** `test_native_motion_driver.py` (the
+`_ODD` cases and `test_odd_values_are_refused`, the speed half of
+`test_odd_value_encodings` and `test_a_string_speed_is_refused` dropped;
+`test_a_refusal_says_so_once` on DroppedRef), `test_native_motion_differential.py`,
+`test_native_motion_mirror.py`, `test_golden_fights.py` (the turn_goal key),
+`tests/host/test_native_beam_feed.py`, `tests/host/test_native_k2_differential.py`,
+`tests/helpers/motion_fight.py` (four reads: three dict reads and the `d`
+alias of `_speed_setpoint`, which the guard cannot see). The gtest
+`native/tests/combat/motion_step_test.cc` lost its two TurnGoal-refusal
+blocks: not built here (the build rule names only dauntless and
+_dauntless_host).
+
