@@ -87,7 +87,10 @@ from collections.abc import Sequence
 
 import pytest
 
-_ABSENT = "<absent>"
+#: A field that does not exist (no attribute, no dict key). Not a str, so
+#: no real field value can collide with it; a one-item tuple, which no
+#: :func:`_norm`'d value is (every normalised sequence starts with its tag).
+_ABSENT = ("<absent>",)
 
 #: The (AI id, object id) bases of the side running now: ids are recorded
 #: as offsets from them (Stage 7c, spec §10.2), so a record does not depend
@@ -113,11 +116,64 @@ def _cond_key(cond):
     return cond.GetObjID() - _BASES[1]
 
 
+class _Identities:
+    """The running side's identity table: each unnamed object gets its
+    first-seen index, so a vector sees an object swapped for another of the
+    same type (Stage 7c's kept fields must keep identity, spec §4.4). Held
+    by weak reference with a callback that drops the entry, so the table
+    keeps nothing alive and a reused ``id()`` gets a new index."""
+
+    def __init__(self):
+        self.by_id = {}
+        self.n = 0
+
+    def token(self, v):
+        key = id(v)
+        held = self.by_id.get(key)
+        if held is not None:
+            return held[0]
+        by_id = self.by_id
+
+        def drop(ref, key=key):
+            if by_id.get(key, (None, None))[1] is ref:
+                del by_id[key]
+        try:
+            ref = weakref.ref(v, drop)
+        except TypeError:
+            return None                 # not weakly referenceable: type only
+        k = self.n
+        self.n += 1
+        by_id[key] = (k, ref)
+        return k
+
+
+#: The identity table in use (a one-slot stack: a side, or
+#: :func:`identities`, puts a fresh one in).
+_IDENT = [_Identities()]
+
+
+class identities:
+    """``with identities():`` a fresh identity table for the block (a side
+    uses one per run)."""
+
+    def __enter__(self):
+        self._outer = _IDENT[0]
+        _IDENT[0] = _Identities()
+        return _IDENT[0]
+
+    def __exit__(self, *exc):
+        _IDENT[0] = self._outer
+        return False
+
+
 def _norm(v, depth=0):
     """A value as a comparable, repr-stable tuple/scalar: floats by hex, AI
     nodes and conditions by id offset (:data:`_BASES`), ships by name, points
     by component, lists and tuples alike (one ``"tuple"`` tag), containers
-    element-wise, anything else by type name."""
+    element-wise, anything else by type name and first-seen identity
+    (:class:`_Identities`)."""
+    if v is _ABSENT:
+        return v
     # Never the value object itself: a log entry holding it would keep it
     # alive, and a scene's finaliser probes (mark) watch exactly that. A
     # subclass of int / str is named and copied (by the C slot, no Python).
@@ -159,7 +215,9 @@ def _norm(v, depth=0):
             return ("obj", type(v).__name__, v.GetName())
         except Exception:                                   # noqa: BLE001
             pass
-    return ("type", type(v).__name__)
+    k = _IDENT[0].token(v)
+    return ("type", type(v).__name__) if k is None else (
+        "type", type(v).__name__, k)
 
 
 class _EvalWrap:
@@ -563,11 +621,11 @@ class _Recorder:
         "_manual_target_offset", "_speed_setpoint", "_turn_goal",
         "_stationary", "_insystem_warp_transit", "_alert_level")
     #: The five truth fields (spec §4.5): stored as ``bool`` (spec §10.2).
+    #: `_stationary` and `_alert_level` are NOT coerced: _norm'd, so an int
+    #: read turning into a bool shows (spec §2 row 6).
     TRUTH_FIELDS = frozenset((
         "_use_target_offset", "_interruptable", "_skip_dormant",
         "_activated", "_activation_failed"))
-    #: Int fields (spec §4.5): stored as an int when the value is integral.
-    INT_FIELDS = frozenset(("_stationary", "_alert_level"))
 
     def snapshot(self):
         from engine.appc import ai_driver
@@ -623,14 +681,12 @@ class _Recorder:
 
     def _field(self, obj, name):
         """`obj.<name>` in the canonical form (spec §10.2): a truth field as
-        ``bool``, an int field as an int, anything else :func:`_norm`'d."""
+        ``bool``, anything else :func:`_norm`'d."""
         v = _attr(obj, name)
         if v is _ABSENT:
             return v
         if name in self.TRUTH_FIELDS:
             return bool(v)
-        if name in self.INT_FIELDS:
-            return _status_value(v)
         return _norm(v)
 
 
@@ -647,8 +703,9 @@ def _attr(obj, name):
 
 
 def _status_value(v):
-    """An int-valued field in the canonical form: an int (a bool or an
-    integral float included) as an exact int; anything else _norm'd."""
+    """A TGCondition's status in the canonical form (spec §10.2; Stage 7c
+    stores ``int(value)``, so a bool reads 1): an int (a bool or an integral
+    float included) as an exact int; anything else _norm'd."""
     if isinstance(v, int) or (isinstance(v, float) and v.is_integer()):
         return int(v)
     return _norm(v)
@@ -900,6 +957,8 @@ def run_side(scene, ticks, native, bases=None, arm=None):
         raise ValueError("a Python side needs its walker arm")
     py_entries = arm.ENTRIES if arm is not None else _NO_PYTHON_ENTRIES
     outer_bases = list(_BASES)
+    outer_ident = _IDENT[0]
+    _IDENT[0] = _Identities()
     with pytest.MonkeyPatch.context() as mp:
         base_ai, base_obj = bases or _bases()
         _BASES[:] = [base_ai, base_obj]
@@ -990,6 +1049,7 @@ def run_side(scene, ticks, native, bases=None, arm=None):
             ArtificialIntelligence._next_id = top_ai
             ids._counter = itertools.count(top_obj + 1)
             _BASES[:] = outer_bases
+            _IDENT[0] = outer_ident
         return Record(out, entries)
 
 
@@ -1002,9 +1062,10 @@ def run_side(scene, ticks, native, bases=None, arm=None):
 
 FORMAT = 1
 
-#: Where a case is recorded (the module a differential test runs in) -> its
-#: group (the module its vector check runs in), and back: a vector's name is
-#: the same whether it was recorded or is checked.
+#: Test module stem -> the group its cases' vectors are filed under, so a
+#: case has one name whether it is recorded or checked. The first two map a
+#: recording module to its vector module; the last two map a vector module
+#: to the module its cases are recorded in (which keeps its name).
 _GROUPS = {
     "test_ai_walk_differential": "test_ai_walk_vectors",
     "test_ai_sdk_scripts_differential": "test_ai_sdk_scripts_vectors",
@@ -1123,7 +1184,6 @@ def load(case, root=None):
 
 def all_vectors(root=None):
     """``[(case, vector), ...]`` of every vector on disk, sorted."""
-    from urllib.parse import unquote  # noqa: F401 -- names stay quoted
     root = root or vector_root()
     out = []
     for path in sorted(root.glob("*/*.json.gz")):
@@ -1258,20 +1318,55 @@ def recording_root():
     return Path(where) if where else None
 
 
+#: The recording plugin (``-p tests.helpers.ai_walk_vectors``, which
+#: tools/record_ai_walk_vectors.py passes): it writes a test's vectors only
+#: once that test's call has PASSED, its own assertions included.
+RECORD_PLUGIN = "tests.helpers.ai_walk_vectors"
+_PLUGIN = {"active": False}
+#: node id -> [(case, vector)] held until the test's call reports.
+_PENDING = {}
+
+
+def _hold(vector):
+    import os
+    if not _PLUGIN["active"]:
+        raise RuntimeError(
+            "%s is set but the recording plugin is not loaded: record "
+            "through tools/record_ai_walk_vectors.py" % RECORD_ENV)
+    nodeid = os.environ["PYTEST_CURRENT_TEST"].rsplit(" (", 1)[0]
+    _PENDING.setdefault(nodeid, []).append((next_case(), vector))
+
+
 def recorded(rec):
-    """In a recording run, write the native `rec` of a walk the oracle has
-    just agreed with as the running test's next case. Else nothing."""
-    root = recording_root()
-    if root is not None:
-        write(next_case(), vector_of(rec), root)
+    """In a recording run, hold the native `rec` of a walk the oracle has
+    just agreed with as the running test's next case (written if the test
+    passes). Else nothing."""
+    if recording_root() is not None:
+        _hold(vector_of(rec))
 
 
 def recorded_value(value):
-    """In a recording run, write `value` (both walkers agreed on it) as the
-    running test's next case. Else nothing."""
+    """In a recording run, hold `value` (both walkers agreed on it) as the
+    running test's next case (written if the test passes). Else nothing."""
+    if recording_root() is not None:
+        _hold(value_vector(value))
+
+
+def pytest_configure(config):
+    """Plugin hook: recording is possible."""
+    _PLUGIN["active"] = True
+
+
+def pytest_runtest_logreport(report):
+    """Plugin hook: a test's held vectors are written when its call passed,
+    and dropped otherwise."""
+    if report.when != "call":
+        return
+    held = _PENDING.pop(report.nodeid, [])
     root = recording_root()
-    if root is not None:
-        write(next_case(), value_vector(value), root)
+    if report.passed and root is not None:
+        for case, vector in held:
+            write(case, vector, root)
 
 
 def replay(mp, harness):

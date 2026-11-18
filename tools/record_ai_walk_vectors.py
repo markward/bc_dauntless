@@ -65,8 +65,9 @@ def _run(runs, case, out_dir):
     env[awv.RECORD_ENV] = str(out_dir)
     failed = False
     for path, base_k in runs:
+        # The plugin writes a test's vectors only once its call passed.
         cmd = [sys.executable, "-m", "pytest", path, "-p", "no:cacheprovider",
-               "-q"]
+               "-p", awv.RECORD_PLUGIN, "-q"]
         k = _k(base_k, case)
         if k:
             cmd += ["-k", k]

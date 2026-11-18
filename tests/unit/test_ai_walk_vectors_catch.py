@@ -379,3 +379,86 @@ def test_catches_a_run_that_never_ran_the_native_walk_or_conditions(
     assert msg is not None and "never ran the native walk" in msg, msg
     msg = awv.verify(vector, ticks, dict(entries, native_s2=0))
     assert msg is not None and "native condition evaluation" in msg, msg
+
+
+# ── review fixes (m1, m3, m5, nits) ──────────────────────────────────────────
+
+class _Unnamed:
+    """An object with no GetName: recorded by type and identity."""
+
+
+def test_an_unnamed_object_carries_its_first_seen_identity():
+    with awv.identities():
+        a, b = _Unnamed(), _Unnamed()
+        na, nb, na2 = awv._norm(a), awv._norm(b), awv._norm(a)
+    assert na[:2] == nb[:2] == ("type", "_Unnamed")
+    assert na == na2 and na != nb, (na, nb)
+    with awv.identities():                    # a fresh side counts afresh
+        assert awv._norm(b) == na
+
+
+def test_a_kept_object_swapped_for_an_equal_one_is_seen(monkeypatch):
+    ship = _ship("K")
+    pre = ai.PreprocessingAI_Create(ship, "Pre")
+    pre._preprocessing_instance = _Unnamed()
+    ship.SetAI(pre)
+    rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [ship]),
+                           native=True)
+    with awv.identities():
+        first = rec.snapshot()
+        pre._preprocessing_instance = _Unnamed()      # same type, new object
+        second = rec.snapshot()
+    key = awv.node_key(pre)
+    assert (first["ships"] != second["ships"]), "identity swap unseen"
+    one = first["ships"][repr(awv._norm(ship))]["nodes"][key]
+    assert one["_preprocessing_instance"][:2] == ("type", "_Unnamed")
+
+
+def test_the_int_fields_keep_their_raw_type(monkeypatch):
+    ship = _ship("I")
+    ship.SetAI(ai.PlainAI_Create(ship, "P"))
+    ship._stationary = True
+    fields = _snapshot_of(ship, monkeypatch)["fields"]
+    assert fields["_stationary"] is True              # not 1: a bool shows
+    assert fields["_alert_level"] == awv._norm(ship._alert_level)
+
+
+def test_the_absent_sentinel_is_not_a_string():
+    assert not isinstance(awv._ABSENT, str)
+    assert awv._norm(awv._ABSENT) is awv._ABSENT
+    assert awv._norm("<absent>") != awv._ABSENT
+
+
+def test_a_recording_writes_only_for_a_passing_test(tmp_path):
+    """The recording plugin: a test's vectors are written after its call
+    passed, and dropped when it failed (its own assertions included)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    probe = tmp_path / "test_probe_recording.py"
+    probe.write_text(
+        "from tests.helpers import ai_walk_vectors as awv\n"
+        "def test_passes():\n"
+        "    awv.recorded_value(1)\n"
+        "def test_fails_after_recording():\n"
+        "    awv.recorded_value(2)\n"
+        "    assert False\n")
+    out_dir = tmp_path / "out"
+    env = dict(__import__("os").environ)
+    env[awv.RECORD_ENV] = str(out_dir)
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", str(probe), "-q",
+         "-p", "no:cacheprovider", "-p", awv.RECORD_PLUGIN,
+         "--rootdir", str(root), "-c", str(root / "pyproject.toml")],
+        cwd=root, env=env, capture_output=True, text=True)
+    assert "1 failed, 1 passed" in run.stdout, run.stdout + run.stderr
+    written = sorted(p.name for p in out_dir.rglob("*.json.gz"))
+    assert written == ["test_passes.json.gz"], written
+
+
+def test_recording_without_the_plugin_refuses(monkeypatch, tmp_path):
+    monkeypatch.setenv(awv.RECORD_ENV, str(tmp_path))
+    monkeypatch.setattr(awv, "_PLUGIN", {"active": False})
+    with pytest.raises(RuntimeError, match="record_ai_walk_vectors"):
+        awv.recorded_value(1)

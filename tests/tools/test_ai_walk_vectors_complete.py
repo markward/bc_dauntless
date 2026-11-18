@@ -46,14 +46,32 @@ def _vector_cases():
             for p in root.glob("*/*.json.gz")}
 
 
-def test_every_case_has_a_vector_and_every_vector_a_case():
-    cases = _collected_cases()
-    vectors = _vector_cases()
-    bases = {v.split("#", 1)[0] for v in vectors}
-    assert not cases - bases, "cases without a vector (record them with " \
-        "tools/record_ai_walk_vectors.py): %s" % sorted(cases - bases)
-    assert not bases - cases, "vectors without a case: %s" % sorted(
-        bases - cases)
+def _launch(case):
+    return case.split("/", 1)[0] == awv.LAUNCH_GROUP
+
+
+def test_every_vector_has_a_case():
+    bases = {v.split("#", 1)[0] for v in _vector_cases()}
+    orphans = bases - _collected_cases()
+    assert not orphans, "vectors without a case: %s" % sorted(orphans)
+
+
+def test_every_non_launch_case_has_a_vector():
+    bases = {v.split("#", 1)[0] for v in _vector_cases()}
+    missing = {c for c in _collected_cases() - bases if not _launch(c)}
+    assert not missing, "cases without a vector (record them with " \
+        "tools/record_ai_walk_vectors.py): %s" % sorted(missing)
+
+
+def test_the_two_launch_cases_have_vectors():
+    """Red until the controller records them under the oracle at the end
+    of Stage 7c (``tools/record_ai_walk_vectors.py --write --launch``, a
+    launch): the only expected red of Task 1."""
+    bases = {v.split("#", 1)[0] for v in _vector_cases()}
+    launch = {c for c in _collected_cases() if _launch(c)}
+    assert len(launch) == 2, launch
+    assert not launch - bases, "launch cases without a vector: %s" % sorted(
+        launch - bases)
 
 
 def test_a_second_walk_vector_follows_its_first():

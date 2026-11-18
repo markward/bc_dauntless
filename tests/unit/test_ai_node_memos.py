@@ -188,12 +188,16 @@ def test_native_misses_write_the_rows_without_the_descriptors():
 
 def _memo_entries_run():
     """The EvalFunc memo's entries over a status sequence: (EvalFunc calls,
-    each refresh's memo key and result)."""
+    each refresh's memo key and result). Exact ints only: a bool status
+    (P14's no-entry today) becomes ``int(True)`` in Stage 7c by design
+    (spec §9 trap 4, §11.1), so it stays out of this recorded sequence; its
+    behaviour is pinned by unit tests (test_a_non_int_key_stores_no_entry,
+    and Stage 7c Task 3's)."""
     f = _Counted()
     t, u = _cond(1), _cond(2)
     c = _conditional([t, u], f)
     views = []
-    for status in (1, 0, True, 0, 5):
+    for status in (1, 0, 0, 5):
         t._status = status
         _refresh(c)
         views.append(getattr(c, "_evalfn_cache", None))
@@ -208,7 +212,7 @@ def test_both_walkers_keep_the_same_entries(monkeypatch):
         oracle.install(mp)
         python = _memo_entries_run()
     assert native == python
-    assert native[1][2] is None and native[1][3] == ((0, 2), US_ACTIVE)
+    assert native[1][1] == native[1][2] == ((0, 2), US_ACTIVE)
     awv.recorded_value(native)        # a recording run: the vector (7c T1)
 
 

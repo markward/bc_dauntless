@@ -51,6 +51,9 @@ AWAKE_TICKS = 360
 def _game_and_sets():
     from engine.core.game import Game, Episode, Mission, _set_current_game
     mission = Mission()
+    # RECORDED: CallDamageAI's tree stores this name (sMissionModuleName),
+    # so it is in that case's vector. Keep the literal through any rename of
+    # this file (Stage 7c Task 1 review m4).
     mission.SetScript("tests.unit.test_ai_sdk_scripts_differential")
     episode = Episode()
     episode.SetCurrentMission(mission)
