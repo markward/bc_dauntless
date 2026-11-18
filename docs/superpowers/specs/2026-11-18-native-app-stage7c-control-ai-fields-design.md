@@ -1,0 +1,845 @@
+# Native App layer Stage 7c — control inputs and the AI tree become C++-owned
+
+**Status:** design, 2026-11-18. Branch `ws/native-app-stage7c-control-ai-fields`
+off the Stage 7b tip (order 7a → 7e → 7b → **7c** → 7d). Recon: session
+scratchpad `s7/recon-next/r-7bc.md` §1 (7c tables), §2.3, §3, §4 (+
+`census_now.tsv`, `xref.txt`, `c605_rates.tsv`). **Rulings 2026-11-18
+(binding):** scope = 9 ship control inputs + `ShipClass._ai` + 16 AI node
+fields (26); Q1 a field whose value is a Python object keeps the "keep"
+pattern; Q2 `_ais` is OWNED, with a row version so mid-walk edits are
+detected (5c R7); Q4 a value the row cannot hold is refused at the setter,
+counted; oracle policy freeze → record → retire, and
+`tests/helpers/ai_walker_oracle.py` and `tests/helpers/ai_walk_diff.py`
+retire in 7c. Labels: **SDK-forced**, **our design**, **platform**. "nc" =
+`engine/appc/native_combat.py`, "hb" = `native/src/host/host_bindings.cc`.
+Line numbers are at the 7e tip `2cf0533de`; 7b moves some, and Task 1's
+pre-flight re-reads them.
+
+7c builds on 7b as built and reuses its names: the read path Task 1 of 7b
+chose (Option A, `_h.OwnedDescr` with a C `tp_descr_get` and
+`OwnedField._get_slow`; or Option B, the `kRef` FieldKind and a row-read
+slot-getter kind), `setter_refusals()` / `_cannot_hold`, `OwnedRef` with its
+-2 referent in `<name>_keep`, the ledger `tests/unit/test_mirrored_field_ledger.py`,
+the in-place guard `tests/unit/test_owned_container_inplace_guard.py`, the
+C++ name ratchet `tests/unit/test_owned_field_guard_cxx.py`, and the
+invariant **"while a row lives, no owned field's own name is a key of the
+object's `__dict__`"**. 7c also relies on 7e: every handle → object read
+goes through 7e's one native weak table (`_registry` and aitree's
+`RowEntry` table are gone).
+
+## 1. Why
+
+After 7b, 34 fields are still mirrored: 7c's 26, plus 8 that stay (§12).
+A mirrored field keeps two copies (the `__dict__` value and the row) and
+pushes on every write. 7c moves the 26 that remain on the ship's control
+surface and in the AI tree into the row, so that after 7c the only mirrored
+fields are `_containing_set` (7d) and the adoption slots.
+
+Two parts of 7c are not field swaps:
+
+1. **The AI walker oracle cannot follow.** It reads `n.__dict__.get(...)`
+   for `_contained_ai`, `_ais` and `_preprocessing_instance`
+   (`ai_walker_oracle.py:331, :334, :376-379`) and iterates the live `_ais`
+   list object. Once those fields are owned, it reads nothing and would
+   agree with any native walk. So it is recorded and retired first (§10).
+2. **`_ais` list identity (5c R7).** The walk iterates a child list as
+   Python's list iterator does: an in-place edit mid-loop is seen, a rebind
+   is not. Today that rests on the list object's `id()` and a pin of the
+   list object. An owned `_ais` has no list object, so the row carries a
+   version instead (§5).
+
+Reads matter as in 7b. Measured (C-605, Release, 64 ships; SIG-237 for the C
+getters):
+
+| Reader | Rate | Today |
+|---|---|---|
+| `GetAI` slot getter | 170/tick | C, generic read of a descriptor with no `__get__` |
+| `GetTarget` slot getter | 71/tick | same |
+| AI `GetShip` slot getter | 1.83% of main-thread own time at 128 | same |
+| `_target` Python reads | 23/tick (`gl.ai` 13.9) | dict |
+| `_target_subsystem` | 6.2/tick | dict |
+| `_insystem_warp_transit` | 4.1/tick (SDK `IsDoingInSystemWarp`, C `g_transit` kDict) | dict |
+| `_turn_goal` | 3.5 reads + 3.5 writes/tick | dict + push |
+| `_speed_setpoint` | 3.5 writes/tick | push |
+
+AI node fields are invisible to C-605 (nodes are not TGObjects). The walk
+reads them from rows already (5c); their Python readers are bridge ops,
+the inspector and `GetAllAIsInTree` (inferred low rate: SelectTarget
+changes, FireScript updates; not per node visit).
+
+## 2. Scope: 26 fields
+
+| # | Field (class, file:line) | Today | Becomes |
+|---|---|---|---|
+| 1 | `_target_subsystem` (ShipClass, `ships.py:89`) | `NativeRefField("Subsystem")` | `OwnedRef("Subsystem")` |
+| 2 | `_use_target_offset` (`:90`) | `NativeField(bool)` | `OwnedScalar(bool)` |
+| 3 | `_manual_target_offset` (`:91`) | `NativeField(OFFSET)` | `OwnedOffset()` (exists) |
+| 4 | `_speed_setpoint` (`:141`) | `SpeedSetpointField` | **`OwnedSpeedSetpoint`** (§4.2) |
+| 5 | `_turn_goal` (`:142`) | `TurnGoalField` | **`OwnedTurnGoal`** (§4.3) |
+| 6 | `_stationary` (`:143`) | `NativeField(bool)` | `OwnedScalar(int)`: `IsStationary` keeps returning an int; every kernel reader tests truth (`motion_step.cc:496, 752`, `collision_geometry.cc:187`) |
+| 7 | `_insystem_warp_transit` (`:163`) | `PresenceField` | **`OwnedKeptPresence`** (§4.4) |
+| 8 | `_target` (`:181`) | `TruthField(key="has_target")` | **`OwnedTargetRef`** over a new row field `ship_target` (§6) |
+| 9 | `_alert_level` (`:182`) | `NativeField(int, key="alert_level")` | `OwnedScalar(int, key="alert_level")` |
+| 10 | `_ai` (ShipClass, `:172`) | `AiRootField` | **`OwnedAiRoot`**: `OwnedRef("AiNode", key="ai_root")` that also writes `has_ai` |
+| 11 | `_status` (TGCondition, `ai.py:116`) | `ConditionStatusField` | `OwnedScalar(int, key="cond_status")` |
+| 12 | `_ship` (ArtificialIntelligence, `:512`) | `NativeRefField("Object", key="ain_ship")` | `OwnedRef("Object", key="ain_ship")` |
+| 13 | `_interruptable` (`:513`) | `TruthField` | `OwnedScalar(bool, key="ain_interruptable")` |
+| 14-16 | `_ais` (PriorityListAI `:890`, SequenceAI `:930`, RandomAI `:1009`) | `AiChildList` | **`OwnedChildList(priority=…)`** (§5) |
+| 17 | `_skip_dormant` (SequenceAI `:931`) | `NativeField(int)` | `OwnedScalar(bool, key="ain_skip_dormant")` (the writer stores `bool(v)`; the core tests `!= 0`, `ai_walk.cc:1343`) |
+| 18 | `_current_child` (RandomAI `:1010`) | `NativeRefField("AiNode")` | `OwnedRef("AiNode", key="ain_current_child")` |
+| 19, 22 | `_contained_ai` (PreprocessingAI `:1062`, ConditionalAI `:1210`) | `NativeRefField("AiNode")` | `OwnedRef("AiNode", key="ain_contained")` |
+| 20 | `_preprocessing_instance` (`:1063`) | `ScriptInstanceField` | **`OwnedKeptInstance`** (§4.4) |
+| 21 | `_preprocessing_method` (`:1064`) | `MethodNameField` | **`OwnedKeptMethod`** (§4.4) |
+| 23 | `_evaluation_function` (`:1211`) | `CallableAddressField` | **`OwnedKeptCallable`** (§4.4) |
+| 24 | `_conditions` (`:1212`) | `NativeRefList("Condition")` | `OwnedRefList("Condition", key="ain_conditions")` |
+| 25-26 | `_activated`, `_activation_failed` (BuilderAI `:1387-1388`) | `TruthField` | `OwnedScalar(bool, key=…)` |
+
+Total 9 + 1 + 16 = 26.
+
+## 3. Read paths
+
+7c adds no read-path mechanism of its own. It uses 7b's:
+- under **A**, every generic `PyObject_GetAttr` of an owned field from C
+  is a C get. That covers the slot getters `GetAI`, `GetTarget` and AI
+  `GetShip`, startfire's `attr(ship, "_target")`,
+  `attr(ship, "_target_subsystem")` and `attr(code_ai, "_ship")`, and
+  `hb` ~13167 / ~15418;
+- under **B**, those slot getters take the `kRef` slot kind, and the host
+  reads above read the row.
+
+Readers rewritten whatever the choice:
+
+| Reader | Today | After |
+|---|---|---|
+| `getters_rows.cc` `g_transit` (`IsDoingInSystemWarp`, kDict, `:28, :222`) | dict value `is not None` | `owned_truth` on the row's presence int (the `g_has_focus` pattern, `:441`) |
+| `getters_rows.cc` `ai_is_interruptable` (`truth_of_attr`, `:446`) | generic read | `owned_truth` on `ain_interruptable` (as `ai_has_focus`) |
+| aitree `capture_visits` (`own_dict_value` of `_preprocessing_instance` / `_preprocessing_method`, ~1694-1696) | dict | the `_keep` slot, gated by the row's presence (§4.4) |
+| aitree `method_is_current` (~853) | dict identity | the `_preprocessing_method_keep` identity |
+| aitree `focus_instance_of_impl` (~2072-2096) | `d.get("_preprocessing_instance")` | the keep, gated by `ain_pre_inst_set` |
+| aitree `retain_subtree_focus_impl` (~2221, ~2233) | `n.__dict__.get("_contained_ai" / "_ais")` | `getattr(n, name, None)`: only container classes declare the descriptors, so a PlainAI still reads None |
+| aitree `pin_object` for a list pin (~1500-1515), `child_entry` (~3899-3960) | the dict's list object | §5.4 |
+| `ai.py:641` `Reset` | `d.get("_preprocessing_instance")` | `getattr(self, "_preprocessing_instance", None)` (never `GetPreprocessingInstance`, which creates one) |
+| `ai_driver.py:94` (`_timed_dispatch`), `ai_inspector_model.py:181` | dict | `getattr(ai, "_preprocessing_instance", None)` |
+| `ai_inspector_model.py:492` | `ship.__dict__.get("_speed_setpoint")` | `getattr(ship, "_speed_setpoint", None)` |
+| `ai_inspector_model.py:171, :201` | `isinstance(conditions / children, list)` | `(list, tuple)`: `_conditions` and `_ais` read tuples (§4.5) |
+| `ai.py:597` `GetAllAIsInTree` | `isinstance(children, list)` | `(list, tuple)` |
+| `ship_death.py:223, :241`, `ai_teardown.py:28` | `ship.__dict__.get(...)` | `getattr(ship, "_ai" / "_insystem_warp_transit", None)`. Since Stage 4d no class answers these through a catch-all `__getattr__`, so this is the same "the ship's own slot" read |
+| `ShipClass.GetTargetOffsetTG` | `_manual_target_offset` read twice | read once |
+
+Not rewritten: `GetAllAIsInTree` stays Python. It reads `_ais` and
+`_contained_ai` once per node. Its rate is measured in the stage-7 census,
+and a C getter is added only if that census shows a cost (not speculative).
+
+## 4. The kinds
+
+### 4.1 Reused, unchanged
+
+These kinds are reused as they are (7b final forms): `OwnedScalar`,
+`OwnedOffset`, `OwnedRef` (its -2 referent goes in `<name>_keep`) and
+`OwnedRefList` (reads a tuple; -2 members go in `<name>_unnamed`;
+`_row_state` drops `*_unnamed`).
+
+### 4.2 `OwnedSpeedSetpoint` (our design)
+
+- **Row.** The existing FloatList `_speed_setpoint`: `[]` for None, or
+  `[speed, dx, dy, dz, frame]`.
+- **Accepts:** None, or a 3-item sequence `(speed, direction, frame)` in
+  which:
+  - `type(speed) is float`;
+  - `direction` has `.x/.y/.z` that `float()` takes;
+  - `frame` is an int, a bool or an integral float.
+- **Refused (counted):** anything else. That includes an int or bool
+  speed, a str speed and a non-integral or str frame. Today each of these is
+  `[0]*6` and kernel M refuses the row.
+- **Reads:** a fresh `(float, TGPoint3, int)`, or None.
+- **Engine writers already produce exactly this:** `SetSpeed` (`ships.py:460`:
+  `float()`, `TGPoint3(...)`, `int()`), `:635`, `dash.py:287, :338` and
+  `host_loop.py:2872` (None).
+
+### 4.3 `OwnedTurnGoal` (our design)
+
+- **Row.** The existing FloatList `_turn_goal`, in `TurnGoalField`'s
+  encoding minus `[0]`.
+- **Accepts:** None, or `[spec, None]` in exactly the shape
+  `TurnGoalField._encode` maps to a non-`[0]` list (every point an exact
+  `TGPoint3`).
+- **Refused (counted):** anything else.
+- **Reads:** a fresh `[spec, None]`. The spec is `("loc", TGPoint3)` or
+  `("dirs", pf, pt, sf | None, st | None)`, with fresh points.
+- **Side effect.** Every write still clears `_turn_goal_owns_setpoint`.
+- **Writers.** `_begin_turn_goal` (`:685`) builds every point with
+  `TGPoint3(...)`, which `float()`s each component (`math.py:24-27`), so
+  engine writes never refuse.
+
+### 4.4 The keep-backed kinds (Q1; our design)
+
+A **kept** field holds a Python object that the row cannot hold. The row
+holds what C++ reads:
+
+| Field | Row fields |
+|---|---|
+| `_insystem_warp_transit` | its presence |
+| `_preprocessing_instance` | `ain_pre_inst_set`, `ain_pre_inst_addr`, `ain_pre_inst_damage_event` |
+| `_preprocessing_method` | a **new** `ain_pre_method_set`, plus `ain_pre_method_truth` and `ain_pre_method_id` |
+| `_evaluation_function` | `ain_eval_fn_set`, `ain_eval_fn_addr` |
+
+The object sits in `<name>_keep`.
+
+**Read:** the row's presence is 0 → None; 1 → the keep. A presence of 0
+beside a keep cannot happen, because only Python writes these fields; if
+it did, the read would return None and drop the keep.
+
+**Write:**
+1. Compute the row values. A raising truth test raises here, and nothing
+   is written.
+2. Write the row.
+3. Store the keep, or pop it for None.
+
+Every write is accepted, because a keep can hold any object. Off the main
+thread the write is queued with its value, as for `OwnedField`.
+
+Kind-specific behaviour:
+- `OwnedKeptInstance` keeps `ScriptInstanceField`'s write-time
+  `_damage_event_flag` and its clear of `ain_select_latched`
+  (nc ~2850-2857).
+- `OwnedKeptMethod` keeps every value, including an exact str. It does
+  **not** read the str back from `_method_names[id]`, as the recon
+  proposed: that would change the object's identity, and
+  `method_is_current` and the visit locals compare identity. The id
+  table stays the walk's key.
+
+Why `ain_pre_method_set` is new: today `-1` means both None and "not an
+exact str", so the row alone cannot answer "present".
+
+Kind names: `OwnedKept` (base), `OwnedKeptPresence`, `OwnedKeptInstance`,
+`OwnedKeptMethod`, `OwnedKeptCallable`. Each is an `OwnedField` subclass,
+so `_owned_fields_of`, `hand_back_owned`, `_row_state` and the ledger see
+it.
+- `_hand_back` puts the keep back as `__dict__[name]`.
+- `_release` moves a dict value into the row and the keep.
+
+Identity is preserved, which `dash.py:450, :493, :568`
+(`player._insystem_warp_transit is st.flight`) needs. The keep also holds
+the object strongly, so `ain_*_addr` cannot be reused while the row names
+it.
+
+### 4.5 Read shapes
+
+| Field | Reads |
+|---|---|
+| `_ais` | a **tuple** (§5.1) |
+| `_conditions` | a **tuple** (OwnedRefList) |
+| truth fields | `bool` |
+| `_stationary`, `_alert_level`, `_status` | `int` |
+
+Why a tuple, not a list: an in-place edit then raises `AttributeError`
+instead of silently editing a copy. The `isinstance(..., list)` readers are
+ours (§3 table), and the SDK never reads underscore fields (programme
+§3.2).
+
+## 5. `_ais`: owned, with a row version (Q2, 5c R7)
+
+### 5.1 Storage
+
+`OwnedChildList(priority)` is an `OwnedRefList` relative. It owns these row
+fields:
+- `ain_ais`: handles, in list order;
+- `ain_ais_priority`: one per entry, for a PriorityList;
+- **`ain_ais_version`** (new): it replaces `ain_ais_list_id`.
+
+`ain_ais_shape_ok` is deleted. Every value the row holds is well formed,
+and anything else is refused at the setter.
+
+Members:
+- A member with an AiNode row is its handle.
+- Any other member (None, a row-less object) is `-2` and is kept, in order,
+  in `_ais_unnamed`, as `OwnedRefList` does.
+- The members are kept alive by `_ais_keep` (a tuple).
+
+The value must be iterable:
+- A PriorityList entry must be an exact `tuple` of two, the first an exact
+  `int` within int64. That is the 5c `shape_ok` rule, which `AddAI`'s
+  `int(priority)` always meets.
+- A Sequence or Random entry may be any object.
+
+Anything else raises `TypeError` and is counted.
+
+**Read:** a fresh tuple. A PriorityList read is `((prio, node), ...)`; any
+other is `(node, ...)`. The -2 entries are drawn from the side list.
+
+### 5.2 Two kinds of write: rebind and edit
+
+Python's semantics are two operations, so the row has two writes:
+
+- **Rebind.** This is assignment through the descriptor: `self._ais = ...`
+  in `__init__`, `PriorityListAI.RemoveAI` and `RemoveAIByPriority`, plus
+  unpickling and `_release`. It writes the new content and gives the row a
+  **fresh version**. That is Python's "a new list object".
+- **Edit.** This is `OwnedChildList.edit(obj, entries)`, called as
+  `type(self)._ais.edit(self, entries)`. It writes the new content and
+  **keeps the version**. That is Python's in-place `append` / `sort` /
+  `remove` / `pop`. The `ai.py` call sites:
+  - `PriorityListAI.AddAI`: the current entries plus `(int(priority), ai)`,
+    then a stable sort by priority. That equals the in-place append then
+    sort.
+  - `SequenceAI.AddAI`, `RandomAI.AddAI`: append.
+  - `SequenceAI.RemoveAI`: `list.remove(ai)` on a list copy, which keeps
+    equality semantics.
+  - `SequenceAI.RemoveAIByIndex`: `pop(int(index))` on a copy.
+
+  The four `native_combat.push_field(self, "_ais")` calls go.
+
+**The version** is a process-global counter in the C++ mirror. It is never
+0 and never reused, so two nodes or two generations can never collide (no
+ABA). One host binding performs both writes and the stash below:
+`_h.aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed)`.
+
+### 5.3 Who checks the version
+
+| Who | When | What |
+|---|---|---|
+| the core's `loop_next` (`ai_walk.cc` ~1024) | each loop step | row version == the loop's: read item `i` from the row by index, ending at the row's current length. So an edit is seen exactly as a Python list iterator sees it. Different: the loop has **diverged** (a rebind happened inside a bridge call); read item `i` through the bridge `child_entry`, from the stash (§5.4) |
+| the core's `subscript` (Sequence's fresh `ai._ais[idx]`, ~1038) | each read | the row; an out-of-range index or a -2 entry goes to the bridge, which reads the attribute (the tuple's IndexError, or R3's TypeError naming the type) |
+| `retain_subtree_focus`'s `rows_follow` (~575) | each node | a -2 entry → the bridge op (today's `shape_ok == 0` arm) |
+| host `pin_object` for a list pin | first bridge op of a loop's frame | the row version still equals the pin's version, else SystemError (today's `id()` check) |
+| host `aitree_set_children` | a rebind | a list pin on the row's **current** version → stash (§5.4) |
+
+Every walk loop that today records `ain_ais_list_id` records
+`ain_ais_version` instead: `all_done`, `priority_list_body` and Sequence's
+re-arm loop. `Loop.list_id`, `hold_list` and `PinRef.list` carry the
+version; the rename is mechanical. Deleted with `shape_ok`:
+- `exact_list`;
+- `bad_ref`'s "not a list" arm (aitree ~3693-3703);
+- `child_entry`'s `PyList_Check`.
+
+### 5.4 The rebind stash: how the walk reacts to a rebind mid-loop
+
+**Today.** A diverged loop goes on over the old list object, which its pin
+holds. That is Python's iterator going on over the list it was created
+from.
+
+**Owned.** There is no list object, so the old content is saved at the
+moment it stops being the row's:
+
+1. A loop pins its node's list at its frame's first bridge op. In the host
+   that pin is `g_list_pins[version]`, which holds no object yet.
+2. A rebind can only happen while Python runs, and every bridge op pins
+   first, so any loop open across a rebind is already pinned.
+   `aitree_set_children(..., rebind=1, old_keep, old_unnamed)` then finds
+   the pin for the row's current version and moves into it:
+   - the row's old handles and priorities;
+   - a new reference to `old_keep` and `old_unnamed`, the members the old
+     list held.
+
+   After that it writes the new content and the new version.
+3. The diverged loop's `child_entry(node, version, i)` reads item `i` from
+   the stash. A -2 entry resolves from the stashed side list, then R3's
+   TypeError, as today. A diverged loop with no stash raises SystemError:
+   that is the invariant, not a fallback.
+4. `release_pin` at count 0 releases the stash. So the members of the old
+   list are released where Python's iterator releases the old list (R6).
+
+**Why this is exact:**
+- After a rebind, nothing can reach or edit the old list. Reads return
+  fresh tuples, and `_ais` is only written through the descriptor. So the
+  stash is exactly what the old list object would hold.
+- Nested walks share the pin key and its count.
+- A second rebind gives a new version. Only a loop that started on that
+  version pins it.
+
+**Cost.** A rebind with no open loop pays one hash lookup. A diverged
+loop pays one bridge op per remaining step, as today. Counted:
+`aitree_list_counts()` → `{"stashed": n}` (test-only reads).
+
+**Ordering note** (accepted, our design). `Sequence.RemoveAI` today
+releases the removed member inside `list.remove`, before `push_field`. With
+an edit, the member is released when the new keep tuple replaces the old,
+after the row write. Both happen inside `RemoveAI`. Only a finaliser that
+reads that node's row could tell the difference, and none does (5c R6's
+finaliser cases cover the walk).
+
+### 5.5 Coverage that decides Q2 (recorded in Task 1, before conversion)
+
+The recon recommended Q2-A only if the vectors cover mid-walk AddAI and
+RemoveAI. The existing differential covers:
+- PriorityList AddAI in place and RemoveAI rebind mid-loop
+  (`test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it`);
+- AddAI during a scan (`test_add_ai_on_a_priority_list_being_scanned`);
+- Sequence live reads (`test_sequence_takes_n_once_and_reads_its_list_live`).
+
+Task 1 adds these scenes, under the **live** oracle, before recording:
+- Sequence `RemoveAI` mid-loop;
+- `RemoveAIByIndex` mid-loop;
+- `RemoveAIByPriority` mid-loop;
+- two rebinds in one loop;
+- a rebind that drops the last reference to a member that has a
+  finaliser probe;
+- RandomAI `AddAI` mid-draw;
+- `AddAI` inside `all_done`'s generator;
+- a nested root walk over the same list while the outer loop has
+  diverged.
+
+If the oracle and native disagree on any of them, it is **BLOCKED**: a 5c
+bug, reported, not recorded.
+
+## 6. `_target`: a new row field
+
+`ShipClass._target` gets a new Object-row Ref field, `ship_target`
+(`mirror.h` ObjectRow, `mirror.cc` `kInfo` `{"ship_target", Kind::Object,
+FieldType::Ref}`). `OwnedTargetRef(OwnedRef("Object", key="ship_target"))`
+writes, in one main-thread block:
+- the referent's handle (-1 for None; -2 for an unnameable referent, kept);
+- `has_target`, which is `1 if value else 0`.
+
+`has_target` stays a row field that this setter writes, rather than one C++
+derives from the handle. A -2 referent's truth is Python's: `bridge_set.py:47`,
+`characters.py:1784` and others define `__bool__`. So the truth is computed
+where the value is.
+
+**Readers:**
+- `articulation_step.cc:118` and `defensive_cloak.cc:180` keep reading
+  `has_target`;
+- `GetTarget` and startfire read the ref (§3).
+
+`TruthField`'s "push only on a truth change" goes. Every write now pushes
+two row fields. C-605 shows ShipClass `_target` writes at 0.02/tick, so the
+cost is nil. **SDK-forced:** `GetTarget` returns what `SetTarget` resolved,
+which is the keep for -2. `SetTarget`'s `self._target is not old_target`
+compare still works: a registered referent comes back from the weak table
+as the same object, and a -2 one from the keep.
+
+## 7. C stores that replicate a descriptor (type-checked): rewritten
+
+There are two of them. Each is today a copy of `NativeRefField.__set__`'s
+main-thread store, guarded by an exact-type check of the descriptor:
+
+- **Startfire, `hb` namespace `firesync`:**
+  - `Host::NativeRefField` (~15323);
+  - `stock_descr` (~15508), which requires `type(d) is NativeRefField`
+    with `_name == _key == "_target_subsystem"`, `_target == "Subsystem"`
+    and `_lazy is False`;
+  - `set_target_subsystem` (~15538), which does `__dict__[name] = value`,
+    then `set_ref`.
+- **aitree `current_child_set`** (~686-779, the RandomAI draw's
+  `ai._current_child = child`, 5c final review M1). It has the same shape,
+  through `owned_fast(g_current_child_slot, ...)`. The recon did not list
+  this one.
+
+Both become one shared helper, `owned::ref_store(obj, descr, field, kind,
+value)` (declared in `host_bindings.h`), which replicates `OwnedRef._write`'s
+main-thread store, in its order:
+1. `set_ref(row, field, handle)`;
+2. pop `__dict__[name]` (absent by the invariant, kept for exactness);
+3. `__dict__[<name>_keep] = value`, or pop the keep for None. The old
+   keep's release happens here, where the descriptor releases it.
+
+The C arm runs only when all of these hold; otherwise it calls `setattr`,
+so the descriptor runs:
+- the stock-descriptor check passes: `type(d) is OwnedRef` (exactly, so
+  under 7b's Option A that is the subclass, not `OwnedDescr`), with
+  `_name`, `_key`, `_target`, `_keep` and (if 7b added it) `lazy is False`
+  matching, cached per class version tag as today;
+- the holder has a built str-keyed dict and an exact-int `_nslot`;
+- the code is on the main thread;
+- the value is None or a handle of the right kind. Anything else is a -2,
+  and -2 goes through `setattr`.
+
+That `setattr` path covers a -2 value, a stale handle (the descriptor
+raises), off-main writes and a row-less holder.
+
+**Pins:**
+- `test_fire_sync_native.py::test_sync_enters_no_python_frame_on_a_stock_ship`
+  stays green (no Python frame for a stock ship).
+- `test_start_firing_kinds_native.py::test_the_stock_descriptor_check_follows_the_class`
+  checks the new type.
+- `test_ai_walk_core.py`'s `current_child` store test (~939) checks that the
+  C arm equals the descriptor, -2 included.
+
+**Must not regress:** 7b §6.8 forbade touching `NativeRefField`. After 7c,
+`NativeRefField` is still `_containing_set`'s kind (7d), so it is **not**
+deleted in 7c (§12). The recon's 7c T4 deleted it.
+
+## 8. Rules
+
+**8.1 Q1 keep.** As defined in §4.4. Tested invariant: no owned name in
+`__dict__` while the row lives. This includes the kept kinds, OwnedRef -2,
+and `_ais`.
+
+**8.2 Q4 refuse at the setter, counted.** Through 7b's `_cannot_hold` →
+`setter_refusals()[name]`. 7c's refusals are:
+- an exotic `_speed_setpoint` or `_turn_goal` (§4.2-4.3);
+- a malformed `_ais` (non-iterable, or a bad PriorityList entry);
+- a non-iterable `_conditions`;
+- a `TGCondition._status`, or an int field, that `OwnedScalar(int)`
+  refuses (a non-integral float, a str, or out of int64);
+- an `OFFSET` TGPoint3 whose components `float()` refuses.
+
+Stock reads 0 (pinned by the stage-end stock counters).
+
+**8.3 Writers stay total.** Checked engine writers:
+- `SetSpeed`, `SetImpulse` → `SetSpeed`, `:635`, `dash.py`, `host_loop.py:2872`;
+- `_begin_turn_goal`;
+- `SetStationary` (`int(v)`);
+- `SetAlertLevel` (`int(v)`);
+- `TGCondition.SetStatus` (`int(status)`);
+- `SetInterruptable` / `SetSkipDormant` (`bool(v)`);
+- `_activate_builder` (True);
+- `AddAI` (`int(priority)`);
+- `set_manual_target_offset` (a TGPoint3).
+
+`SetSpeed` with a str speed raises today in `float()`, and still does.
+Task 2 and Task 3 each list the writers they checked.
+
+**8.4 In-place → whole write.** These are the sites:
+- `_ais`: §5.2's edits;
+- `ConditionalAI.AddCondition` (`ai.py:1239-1240`): a whole write of
+  `self._conditions + (cond,)`, and its `push_field` goes.
+
+7b's in-place guard gains `_ais` and `_conditions`. Its scope is
+`engine/appc/ai.py`, `engine/appc/ai_driver.py`,
+`engine/ui/ai_inspector_model.py` and `tests/helpers/`. Its blind spot:
+`actions.py:1252` and `ConditionEventCreator` (`ai.py:1303`) have plain
+`_conditions` lists, which are unrelated, so the guard does not scan those
+classes.
+
+## 9. Traps
+
+1. **Silent dict reads.** A missed `__dict__` read of a kept or owned name
+   reads None. Two such reads are not in the recon:
+   - `ai.py:641` `Reset`: preprocessors' `Reset` would stop being called.
+     That is SDK-visible: `AI/Compound/TractorDockTargets.py:20`.
+   - aitree `focus_instance_of_impl`: preprocessors' GotFocus and
+     LostFocus would stop.
+
+   7b's guard (Python) and its C++ ratchet (string literals of owned names
+   in `native/src/host/`) catch new ones. The C++ ratchet's allowlist
+   loses `_ais`, `_contained_ai`, `_preprocessing_instance`,
+   `_preprocessing_method`, `_current_child` and `_target_subsystem` as
+   dict keys, and gains the `_keep` names with a reason.
+2. **Name collisions in `test_owned_field_guard.py` `OWNED_NAMES`:**
+   - `_ship`: WarpSequence `host_loop.py:4684`, `warp.py:1232`;
+     STSubsystemMenu, 26 reads/tick in C-605.
+   - `_status`, `_conditions`: `actions.py:1252`, ConditionEventCreator.
+   - `_target` is already listed (weapons).
+
+   These take per-line `# owned-guard: <reason>` escapes, as in 7b (no
+   receiver heuristic). 5c's owned AI scalars (`_status`, `_has_focus`, …)
+   were never added to the list; 7c adds them with its own.
+3. **Snapshot blindness** (5c risk 1). The harness reads mirrored node
+   fields from `__dict__` (`ai_walk_diff.py:588`). Once they are owned, it
+   reads `_ABSENT` on both sides. Task 1 switches the snapshot to attribute
+   reads **before** recording (identical today), and the vector checker
+   asserts each class's fields read non-absent (§10.3).
+4. **`TGCondition._status` exactness.** `OwnedScalar(int)` stores
+   `int(value)`, so a bool reads 1. Deleted with `ConditionStatusField`:
+   - the `cond_status_exact` row field;
+   - the core's P14 arms (`ai_walk.cc` ~854, ~882);
+   - the bridge op `condition_status` (`ai_walk.cc` ~1470) and its host
+     body.
+
+   Not in the recon.
+5. **Kernel M's dead refusals.** These become unreachable:
+   - the speed-setpoint size arm (`motion_step.cc:513-515`);
+   - `MotionReason::TurnGoal` with `goal_representable` (~685).
+
+   Both are deleted, and the setter tests pin the invariant. The
+   `Unrepresentable` reason itself stays: other arms use it (`:399, :427,
+   :435, :528, :558, :625, :698, :838`). Tests that read the
+   `motion_refusals["turn_goal"]` key change (§10.5).
+6. **Pickling** (nodes and conditions only, R13). `_row_state` reads every
+   owned field through its descriptor and drops `*_keep`, `*_unnamed` and
+   7e's token. `_set_row_state` writes back through `setattr`, so `_ais`
+   rebinds (a fresh version), and kept values come back as themselves. A
+   round-trip test covers each kept kind and `_ais` with a -2 member.
+7. **AI mutation is main-thread** (5c §7.6). Owned writes still queue off
+   the main thread, with the value. A queued `_ais` rebind is applied at
+   the drain, where no walk loop is open, so it needs no stash.
+8. **The roster's -2 root.** `ai_root == -2` still asks `GetAI` through
+   the bridge (R11). `GetAI` now resolves the keep.
+9. **Deep test tier.** `tests/gate_tiers/deep_pytest.txt` lists 66 entries
+   in the retiring files. A deleted or renamed test leaves a stale entry,
+   which `test_gate_tiers.py` fails on. Entries are renamed or removed **in
+   place** in the same commit, per the precedent `82f208580` (a rename kept
+   its sorted position). New vector tests that replace a deep entry take
+   its slot. Nothing else is hand-edited; the next full gate regenerates.
+
+## 10. Oracle retirement (freeze → record → retire)
+
+### 10.1 What retires
+
+- `tests/helpers/ai_walker_oracle.py` (1,343 lines) is deleted.
+- `tests/helpers/ai_walk_diff.py` (1,068 lines) is deleted **as a
+  differential**:
+  - its Python side, `run_walk_diff`, `first_difference` and the
+    oracle-entry counters go;
+  - its native-side recorder moves, stripped of every oracle reference,
+    to **`tests/helpers/ai_walk_vectors.py`**. That covers `_Recorder`,
+    `_norm`, `Scene`, `synthetic_scene`, `recorder_for`, `glue_gate`,
+    `current`, `release_walk_state` and `walked_ticks`.
+  - Our reading of "retire": the recorder is needed to check vectors and
+    is not an oracle.
+- CLAUDE.md's "a change to the native walk changes the oracle in the same
+  commit" rule ends. The new rule: **a change that moves a recorded vector
+  is BLOCKED unless Mark rules it a behaviour change**, as with goldens.
+
+### 10.2 The vectors
+
+- **Location.** One file per case:
+  `tests/fixtures/ai_walk_vectors/<module>/<case>.json.gz`.
+- **Content.** Per tick:
+  - the normalised call log;
+  - the snapshot;
+  - the native-entry invariants that `run_walk_diff` asserted on the
+    native side: the roster ran on every entry, the native walk ran
+    whenever the recorded side walked, and the conditional count. Op
+    counts are **not** compared, because 7c legitimately removes bridge
+    ops (the P14 op).
+- **Canonical form, so a vector does not depend on the order tests run
+  in:**
+  - AI ids and object ids are stored as offsets from the side's bases
+    (`_bases()`), because both counters are process-global;
+  - list and tuple tags are unified;
+  - the five truth fields are stored as `bool`;
+  - `TGCondition._status` is stored as an int;
+  - floats are stored by hex, as today.
+- **What normalising gives up.** The oracle could see "stored as given"
+  differences in these fields, and the vectors cannot. 7c removes that
+  distinction on purpose.
+- **Size and commit gate (Mark 2026-11-18).** Task 1 records the vectors
+  into a gitignored scratch location first and reports the exact size (plain
+  and compressed) and whether per-tick digests would suffice. **Nothing is
+  committed until Mark has seen the size and approved committing
+  SDK-derived recorded values.** Over 8 MB compressed: per-tick digests plus
+  full records only for named cases.
+
+The checker, `ai_walk_vectors.check(case, scene, ticks)`:
+- runs the native side;
+- compares each tick against the vector;
+- raises AssertionError naming the tick and the first difference;
+- returns the record, so each test's own scene assertions (e.g.
+  `updated(5)`) still run.
+
+`tools/record_ai_walk_vectors.py --write [--case …]` re-records. It is used
+only in Task 1, or after a ruling that names the case. A completeness test,
+`tests/tools/test_ai_walk_vectors_complete.py`, fails on a vector without a
+case, or a case without a vector.
+
+### 10.3 Record, then prove, then delete (Task 1, all before any 7c field moves)
+
+1. **Harness, no behaviour change.**
+   - The snapshot reads every 7c name by attribute.
+   - `run_walk_diff` returns both records.
+   - The canonical normaliser goes in.
+   - The non-launch differential is still green.
+2. **R7 scenes** (§5.5) are added to the live differential, and must
+   agree.
+3. **Record** every case of these files:
+   - `test_ai_walk_differential.py`: its 59 non-launch tests, minus the 7
+     `test_harness_catches_*` tests, which become the perturbation tests
+     of step 4;
+   - `test_ai_sdk_scripts_differential.py` (33 SDK trees + the awake
+     scenes);
+   - `test_stage5a_preprocessor_kinds.py`'s `run_walk_diff`;
+   - the walker-vs-walker comparisons that assert no concrete value:
+     `test_ai_node_memos.py::test_both_walkers_keep_the_same_entries`
+     (~188) and its second comparison (~643).
+
+   A case is recorded only when its `run_walk_diff` agrees, so every vector
+   equals the oracle's verdict. The two launch cases (`k1_gameloop`,
+   `sdk_dumb_fire`) are recorded **only with Mark's consent** for that
+   run. This is outside the standing end-of-sub-stage consent. Without it,
+   they are dropped, and the reason is stated in the commit:
+   `test_golden_fights.py` and `test_native_ai_ab.py` run real k1 trees at
+   stage end.
+4. **Prove the vectors catch what the oracle caught.**
+   - **(a) Perturbations, kept as tests.** For each recorded case, a test
+     perturbs the vector in memory and checks that `check` fails on it:
+     - drop a call;
+     - swap two calls;
+     - change one node status;
+     - move one float by 1 ulp;
+     - drop a tick;
+     - change the walk-due stamp.
+
+     This includes the 7 `test_harness_catches_*` intents: a node status
+     mutated, an extra call, a wrong sleep stamp, a native side that never
+     entered the native walker or the native roster (via the entry
+     invariants), and Python bodies run natively. The last one is gone with
+     the bodies; `test_ai_no_python_walker.py` pins their absence.
+   - **(b) Native mutations, one-off, recorded in the Outcome.** Each
+     mutation below is a temporary C++ or Python edit. Back the file up
+     with `cp`, rebuild with `cmake --build build -j 6 --target dauntless
+     _dauntless_host`, run the live differential (non-launch files) and the
+     vector checks, then restore by `cp` and `diff` to prove it is
+     byte-identical. Record the set of failing cases for each side; for
+     every mutation, the vectors' set must be **⊇** the oracle's.
+
+     | # | Mutation |
+     |---|---|
+     | M1 | `loop_next` never diverges: a rebind is read from the row |
+     | M2 | `loop_next` snapshots at loop start: an edit is unseen |
+     | M3 | `dispatch_priority_child` skips the rollback |
+     | M4 | the not-due test uses `<` for `<=` |
+     | M5 | a memo hit ignores the key |
+     | M6 | Sequence wrap does not decrement `_loops_remaining` |
+     | M7 | Python: `random.choice` draws from a second stream |
+     | M8 | Python: `_report_script_error` swallows |
+
+     A mutation that **neither** side catches is reported, as a coverage
+     gap. It is not a blocker.
+5. **Delete, and convert the users.**
+   - Delete the two helpers.
+   - Rename `test_ai_walk_differential.py` → `test_ai_walk_vectors.py` and
+     `test_ai_sdk_scripts_differential.py` → `test_ai_sdk_scripts_vectors.py`.
+   - Move the two launch cases to `tests/unit/test_ai_walk_vectors_launch.py`
+     (the controller adds it to the launch list, so the `-k` exception
+     ends).
+   - The python/native walker fixtures lose their python arm, and their
+     concrete assertions stay: `test_ai_due_time_walking`,
+     `test_ai_node_memos`, `test_ai_scheduler_invariants`,
+     `test_conditional_eval_memo`, `test_priority_list_refreshes_conditional`,
+     `test_stage5a_walk_seams` (`params=["native", "oracle"]`), and
+     `test_ai_walk_core` ~719-735.
+   - `ai_walk_spy.py` loses its oracle-roster signal.
+   - Docstrings: `ai_rows.py`, `ai_driver.py:23, 150, 344, 649, 720`,
+     `event_bus_oracle.py:24` (it stays; only its "as the walker oracle"
+     note changes), and `test_presentation_rng_falsifier.py:154` (comment).
+   - `test_ai_node_owned_fields.py` and `test_stage5a_glue_gates.py` import
+     `ai_walk_vectors`.
+
+### 10.4 The `oracle_motion` cases: dropped (ruling: record or drop)
+
+`oracle_motion.py` itself stays. It reads `_speed_setpoint`, `_turn_goal`
+and `_insystem_warp_transit` by attribute, and the views rebuild the shapes
+it reads (`(float, TGPoint3, int)`; `[spec, None]`).
+
+Its **exotic-value cases** become unreachable, and they are **dropped**,
+not recorded:
+- `test_native_motion_driver.py` `_ODD`:
+  - `frame_string_0`;
+  - `speed_int`;
+  - `speed_int_on_a_bare_ship`;
+  - `speed_bool`.
+- From the same file:
+  - the speed half of `test_odd_value_encodings`;
+  - `test_a_string_speed_is_refused`.
+- From `test_native_motion_kernel.py`: `test_unrepresentable_goal_is_refused`.
+
+Why drop:
+- Each compared kernel M's refusal of a row against Python flying that
+  row. The setter now refuses the input, so no row can hold it.
+- A recorded vector of an unreachable state tests nothing.
+- The same inputs move to setter-refusal tests in the non-launch
+  `tests/unit/test_stage7c_control_fields.py`: each one raises, counts,
+  and writes nothing.
+
+Two tests keep their intent through reasons that are still reachable:
+- `test_a_refusal_says_so_once` switches from `frame_string_0` to a reason
+  that can still happen (DroppedRef, a dropped impulse ref).
+- `test_native_motion_differential.py:321` loses the `turn_goal` key.
+
+Both files are launch-tier: they are edited, not run (Final).
+
+## 11. Behaviour changes (none changes a stock fight; golden A/B and AI A/B must stay identical)
+
+1. **Reads are normalised.**
+   - Truth fields read as `bool`.
+   - `_ais` and `_conditions` read tuples, and `_speed_setpoint` and
+     `_turn_goal` fresh views.
+   - A non-TGPoint3 `_manual_target_offset` reads None.
+   - A bool written to `TGCondition._status` reads 1.
+
+   The SDK sees none of these (it reads no underscore field). Our readers
+   are fixed in §3.
+2. **A malformed direct write raises and is counted** (§8.2). Engine
+   writers never reach this (§8.3).
+3. **An in-place edit of a read container raises `AttributeError`** (it was
+   a mutation). The 7b guard keeps such edits out of `engine/`.
+4. **`aitree.h`'s "KNOWN, ACCEPTED DIVERGENCES" shrinks.**
+   - These go: "Mirrored fields: a `__dict__` write never reaches the row,
+     `del` is refused…"; the P14 bridge path; and the "not an exact list"
+     TypeError.
+   - New: the `Sequence.RemoveAI` release order (§5.4).
+
+## 12. Out of scope
+
+What stays mirrored after 7c is the ledger's 8 entries:
+- `_containing_set`, which is 7d's and is a `NativeRefField`, so
+  `NativeRefField`, `NativeField` and `_repush_native` stay;
+- the 6 watcher adoption slots (Q3);
+- `_articulation_leaf` (Q3).
+
+Also out of scope:
+- threading the walk;
+- a C `GetAllAIsInTree` (§3);
+- `PythonTorpedoScan`.
+
+**Deleted in Task 4** (nothing else uses them; grep first):
+- `TruthField`, `PresenceField`, `SpeedSetpointField`, `TurnGoalField`,
+  `AiRootField`;
+- `_MirroredMulti` and its five subclasses (`AiChildList`,
+  `ScriptInstanceField`, `MethodNameField`, `CallableAddressField`,
+  `ConditionStatusField`);
+- `NativeRefList`;
+- `push_field` and `push_ids`, if no caller is left;
+- the row fields `ain_ais_shape_ok`, `ain_ais_list_id` and
+  `cond_status_exact`.
+
+## 13. Verification
+
+- **Per task:** the focused non-launch tests (plan) and the tree guards:
+  `tests/docs`, `test_path_indirection`, `test_install_write_guard`,
+  `test_gate_tiers`, `test_owned_field_guard`, the 7b ledger, the in-place
+  guard and the C++ ratchet.
+- **Task 1:** the perturbation tests, plus the M1-M8 table in this spec's
+  Outcome.
+- **End of 7c (standing consent: the headless golden A/B and 7c's own
+  launch-tier tests):**
+  - golden A/B against the 7b tip, zero diff;
+  - `test_native_ai_ab.py`, identical;
+  - `test_ai_walk_vectors_launch.py` (if recorded);
+  - `test_golden_fights.py`;
+  - `test_native_motion_driver.py`, `test_native_motion_differential.py`;
+  - `tests/host/test_wings_tree.py` (it reads `root._ais` as pairs: a tuple
+    serves it), `tests/host/test_qb_km_targeting.py`,
+    `tests/host/test_native_beam_feed.py`,
+    `tests/host/test_native_k2_differential.py`,
+    `tests/host/test_native_combat_scene_audit.py`;
+  - `test_native_k2_dispatch.py`;
+  - `test_stage3e_roster_handles.py`;
+  - `test_stage4_exit_no_python_ship_pass.py`;
+  - `test_ai_freed_after_scene.py`;
+  - `test_quickbattle_end_frees_battle.py` (if launch-listed);
+  - `test_presentation_rng_falsifier.py`;
+  - stock counters 3c/3d/3e, with `setter_refusals` at 0.
+- **End of stage 7 (Mark):**
+  - the C-605 census: the 7c names leave the Python read list; record
+    `GetAllAIsInTree`'s rate;
+  - a SIG-237-style sampler: `GetAI` / `GetTarget` / `GetShip` own time
+    must not rise;
+  - Release `combat_stress` at 128 against SIG-248;
+  - the merge gate;
+  - Mark's live check:
+    - E1M1 (AI, Manual Aim with `UseTargetOffsetTG`, target cycling);
+    - a Quick Battle with wings;
+    - an in-system dash;
+    - a conditions mission (E2M0 / E3M1).
+- **Exit:**
+  - the ledger lists exactly the 8 of §12;
+  - `audit_mirror` covers only `_containing_set`;
+  - the oracle files are gone;
+  - CLAUDE.md's "Native AI tree engine" and "Native combat mirror" rows
+    are updated within budget.
+
+## 14. Points for the controller
+
+1. §10.1's reading of "`ai_walk_diff.py` retires": the differential is
+   deleted, and its native recorder moves to `ai_walk_vectors.py`.
+2. The two launch cases need consent at Task 1, or they are dropped (§10.3
+   step 3).
+3. The vectors hold normalised call names and values that stock SDK
+   scripts produce (no source text). Are they OK to commit?
+4. `deep_pytest.txt` is renamed in place, per the precedent (§9 trap 9).
+5. The vector size cap (§10.2).
+6. Q1 is applied to `_preprocessing_method` for every value, str included
+   (§4.4).
