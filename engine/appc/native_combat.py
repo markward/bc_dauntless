@@ -511,13 +511,17 @@ def _self_check_passed_for(key) -> bool:
 def _require_live() -> None:
     """A native entry's one check (our design; Stage 7a spec §2.4): the
     kernels (k0_weapons, k2_phasers, step_scan, k4_update, run_k3, the
-    tractor force, the SDK weapon routes), the render feeds, the four
-    damage entries and the subsystem, nebula and radiation steps. Raises
-    RuntimeError before configure(): configure() runs in setup_sdk, before
-    the first load, so nothing makes the mirror live lazily and nothing
-    runs a Python copy instead (none exists since Stage 3b). A no-op once
-    configured."""
-    if not _enabled:
+    tractor force, the SDK weapon routes), the beam and torpedo feeds
+    (_feed_ready), the four damage entries and the subsystem, motion
+    publish, nebula and radiation steps. Raises RuntimeError before
+    configure(): configure() runs in setup_sdk, before the first load, so
+    nothing makes the mirror live lazily and nothing runs a Python copy
+    instead (none exists since Stage 3b). A no-op once configured.
+
+    Configured means `_enabled is True`, exactly the C entries' test
+    (host_bindings.cc require_configured): a truthy stand-in is not
+    configured on either side. The message is shared with them."""
+    if _enabled is not True:
         raise RuntimeError(
             "native combat: configure() has not run (it runs in setup_sdk, "
             "before the first load); every native entry needs the mirror "

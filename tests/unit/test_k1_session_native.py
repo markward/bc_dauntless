@@ -416,6 +416,30 @@ def test_a_session_before_configure_raises(side):
     assert tractor._fire_held is True and tractor._held_target is target
 
 
+class _TruthyFlag:
+    """Truthy, but not True: not a configured mirror on either side."""
+
+    def __bool__(self):
+        return True
+
+
+@pytest.mark.parametrize("side", ["engine", "oracle"])
+def test_a_truthy_flag_that_is_not_true_is_not_configured(side, monkeypatch):
+    """Both sides test the flag the same way (Stage 7a Task 5, review L1):
+    the C session's require_configured accepts only `is True`, and so does
+    the oracle's `_require_live`, so a truthy non-True flag raises on both
+    instead of running the session on one side only."""
+    from tests.helpers import start_firing_oracle
+    nc._unconfigure()
+    phasers = ws.PhaserSystem("Phasers")
+    monkeypatch.setattr(nc, "_enabled", _TruthyFlag())
+    with contextlib.ExitStack() as stack:
+        if side == "oracle":
+            stack.enter_context(start_firing_oracle.installed())
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            nc.k1_system(phasers, 0.0)
+
+
 def test_tractor_start_writes_intent_before_the_session():
     def act(w, mp):
         tractor = w.firer.GetTractorBeamSystem()

@@ -45,6 +45,19 @@ def _subsystem_stage():
     native_subsystems.step_all(DT)
 
 
+def _motion_publish():
+    from engine.appc import native_motion
+    native_motion.publish_stage()
+
+
+def _a(cls_name):
+    """A bare weapon of `cls_name` (no __init__, so no row and no write):
+    the SDK routes check configure() before they look at it."""
+    from engine.appc import weapon_subsystems as ws
+    cls = getattr(ws, cls_name)
+    return cls.__new__(cls)
+
+
 ENTRIES = {
     "k0_weapons": lambda: nc.k0_weapons([], DT),
     "k2_phasers": lambda: nc.k2_phasers([], DT, None),
@@ -58,6 +71,11 @@ ENTRIES = {
     "damage_system": lambda: nc.damage_system(None, None, 1.0),
     "set_max_condition": lambda: nc.set_max_condition(None, 1.0),
     "subsystem_stage": _subsystem_stage,
+    "motion_publish": _motion_publish,
+    # The SDK weapon routes (Weapon.Fire, CanFire, FireDumb; _sdk_leaf).
+    "k1_fire": lambda: nc.k1_fire(_a("PhaserBank"), None, None),
+    "k1_can_fire": lambda: nc.k1_can_fire(_a("PhaserBank")),
+    "k1_dumb_fire": lambda: nc.k1_dumb_fire(_a("TorpedoTube")),
     "nebula_step": _nebula,
     "radiation_step": _radiation,
 }
@@ -72,6 +90,21 @@ def test_an_entry_before_configure_raises(name):
     with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
         ENTRIES[name]()
     assert not nc._enabled
+
+
+class _TruthyFlag:
+    def __bool__(self):
+        return True
+
+
+def test_only_true_is_configured(monkeypatch):
+    """`_require_live` accepts only `_enabled is True`, as the C entries'
+    require_configured does (review L1): a truthy non-True flag (a test's
+    stand-in) is not a configured mirror."""
+    nc._unconfigure()
+    monkeypatch.setattr(nc, "_enabled", _TruthyFlag())
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        nc._require_live()
 
 
 def test_the_lazy_go_live_is_gone():
@@ -90,7 +123,13 @@ def test_after_configure_an_entry_runs():
     assert nc.counts()["k0_records"]["DONE"] == before + 1
 
 
-ENGINE = Path(__file__).resolve().parents[2] / "engine"
+ROOT = Path(__file__).resolve().parents[2]
+# Where a reader may live: the engine, the tools and the test helpers
+# (review L5). tools/probes holds Python 1.5 sources injected into the
+# original stbc.exe, which modern `ast` cannot parse (test_path_indirection
+# skips it the same way).
+_SCANNED = ("engine", "tools", "tests/helpers")
+_UNPARSED = ROOT / "tools" / "probes"
 # How a module other than native_combat reaches it (`from engine.appc import
 # native_combat`, `... as _nc` / `as _native_combat`, `import ... as nc`).
 _NC_NAMES = ("native_combat", "_native_combat", "_nc", "nc")
@@ -101,25 +140,66 @@ _GONE = ("_enabled", "fire_control_native")
 
 
 def _configured_reads(tree: ast.AST) -> list:
-    return [(node.lineno, "%s.%s" % (node.value.id, node.attr))
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in _NC_NAMES and node.attr in _GONE]
+    """`<nc>.<gone>`, `getattr(<nc>, "<gone>"...)` and `from
+    ...native_combat import <gone>`. A read inside an `assert` is a
+    helper checking its own setup (configure() ran), not a branch, and is
+    allowed."""
+    asserted = {id(n) for a in ast.walk(tree) if isinstance(a, ast.Assert)
+                for n in ast.walk(a)}
+    found = []
+    for node in ast.walk(tree):
+        if id(node) in asserted:
+            continue
+        if (isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in _NC_NAMES and node.attr in _GONE):
+            found.append((node.lineno,
+                          "%s.%s" % (node.value.id, node.attr)))
+        elif (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr" and len(node.args) >= 2
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id in _NC_NAMES
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _GONE):
+            found.append((node.lineno, "getattr(%s, %r)"
+                          % (node.args[0].id, node.args[1].value)))
+        elif (isinstance(node, ast.ImportFrom)
+                and (node.module or "").endswith("native_combat")):
+            found += [(node.lineno, "from %s import %s"
+                       % (node.module, a.name))
+                      for a in node.names if a.name in _GONE]
+    return found
+
+
+def _scanned_files():
+    for top in _SCANNED:
+        for path in sorted((ROOT / top).rglob("*.py")):
+            if path.name == "native_combat.py" \
+                    or _UNPARSED in path.parents:
+                continue
+            yield path
 
 
 def test_no_reader_asks_whether_the_mirror_is_live():
-    """No engine module but native_combat reads `_enabled` or calls the lazy
-    go-live: a row's presence decides native vs the `_py_*` rule, and a
-    native step raises on its own before configure() (_require_live)."""
+    """No module but native_combat -- in the engine, the tools or the test
+    helpers -- reads `_enabled` or calls the lazy go-live: a row's presence
+    decides native vs the `_py_*` rule, and a native step raises on its own
+    before configure() (_require_live)."""
     found = []
-    for path in sorted(ENGINE.rglob("*.py")):
-        if path.name == "native_combat.py":
-            continue
+    for path in _scanned_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
-        found += ["%s:%d: %s" % (path.relative_to(ENGINE.parent), line, what)
+        found += ["%s:%d: %s" % (path.relative_to(ROOT), line, what)
                   for line, what in _configured_reads(tree)]
     assert not found, "\n".join(found)
+
+
+def test_the_scan_reaches_tools_and_helpers():
+    """The scan is not vacuous: it parses the tools and the helpers too."""
+    files = [p.relative_to(ROOT).as_posix() for p in _scanned_files()]
+    for top in _SCANNED:
+        assert any(f.startswith(top + "/") for f in files), top
+    assert not any(f.startswith("tools/probes/") for f in files)
 
 
 def test_the_scan_sees_a_configured_read():
@@ -127,6 +207,10 @@ def test_the_scan_sees_a_configured_read():
     src = ("from engine.appc import native_combat as _nc\n"
            "if _nc._enabled: pass\n"
            "native_combat.fire_control_native()\n"
-           "if _prof._enabled: pass\n")
+           "if _prof._enabled: pass\n"
+           "if getattr(nc, '_enabled', False): pass\n"
+           "from engine.appc.native_combat import _enabled\n"
+           "assert nc._enabled, 'a helper checking its own setup'\n"
+           "if getattr(_prof, '_enabled'): pass\n")
     got = _configured_reads(ast.parse(src))
-    assert sorted(line for line, _ in got) == [2, 3]
+    assert sorted(line for line, _ in got) == [2, 3, 5, 6]
