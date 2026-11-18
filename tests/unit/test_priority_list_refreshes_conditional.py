@@ -20,21 +20,10 @@ from engine.appc.ai import (
     ArtificialIntelligence, ConditionalAI, PlainAI, PriorityListAI,
     TGCondition,
 )
-import pytest
 
 from engine.appc import ai_driver
-from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-
-
-@pytest.fixture(autouse=True, params=["python", "native"])
-def walker(request, monkeypatch):
-    """Both condition evaluations: the frozen Python walker's (the test
-    oracle, installed over ai_driver) and the native one."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
-    return request.param
 
 
 class _Leaf:

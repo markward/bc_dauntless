@@ -2,11 +2,14 @@
 docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
 §10.2-§10.3).
 
-Runs the walk differential's tests (the walker oracle against the native
-walk) with ``DAUNTLESS_AI_WALK_VECTORS_RECORD`` set: every walk the oracle
-agrees with writes its native record as the case's vector
-(``tests/helpers/ai_walk_vectors.py``), so every vector equals the oracle's
-verdict. A case whose sides disagree fails its test and writes nothing.
+Runs the walk vector tests with ``DAUNTLESS_AI_WALK_VECTORS_RECORD`` set:
+each test's walk (``ai_walk_vectors.walk_case`` / ``value_case``) writes its
+native record as the case's vector instead of checking it, once the test's
+own assertions have passed (``tests/helpers/ai_walk_vectors.py``). Until the
+walker oracle was retired at Stage 7c's close (Task 4), the recording ran the
+oracle against the native walk and wrote only what the oracle agreed with:
+the committed vectors are that verdict. Since then a recording writes the
+native walk as it is, with nothing to compare it to.
 
     uv run python tools/record_ai_walk_vectors.py            # dry run
     uv run python tools/record_ai_walk_vectors.py --write    # record
@@ -24,7 +27,9 @@ per-tick digests (Mark 2026-11-18: full, they would be 8.2 MB and 4.4 MB;
 ``ai_walk_vectors.DIGEST_GROUPS``); every other case is a full vector.
 
 A re-record moves a vector: BLOCKED unless Mark has ruled that case a
-behaviour change (spec §10.1).
+behaviour change (spec §10.1). The two launch cases are first recorded at
+the end of Stage 7c, by the controller (a launch); both had agreed with the
+oracle on the controller's consented run before it was retired.
 """
 import argparse
 import gzip
@@ -39,20 +44,17 @@ sys.path.insert(0, str(ROOT))
 
 from tests.helpers import ai_walk_vectors as awv  # noqa: E402
 
-_LAUNCH_K = "k1_gameloop or sdk_dumb_fire"
-
 #: (test file, -k expression) of every non-launch recording.
 RUNS = (
-    ("tests/unit/test_ai_walk_differential.py",
-     "not k1_gameloop and not sdk_dumb_fire and not harness_catches"),
-    ("tests/unit/test_ai_sdk_scripts_differential.py", None),
+    ("tests/unit/test_ai_walk_vectors.py", None),
+    ("tests/unit/test_ai_sdk_scripts_vectors.py", None),
     ("tests/unit/test_stage5a_preprocessor_kinds.py",
      "both_kinds_walk_identically"),
     ("tests/unit/test_ai_node_memos.py",
      "both_walkers_keep_the_same_entries or "
      "asks_python_every_visit_in_both_walkers"),
 )
-LAUNCH_RUNS = (("tests/unit/test_ai_walk_differential.py", _LAUNCH_K),)
+LAUNCH_RUNS = (("tests/unit/test_ai_walk_vectors_launch.py", None),)
 
 
 def _k(base, case):

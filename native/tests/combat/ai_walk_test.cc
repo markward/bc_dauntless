@@ -11,8 +11,8 @@
 // body (the host pins there too). Child lists (R7): the fake keeps every
 // list object by its id (`lists`), so a test can edit one in place or
 // rebind a node to another, and `child_entry` reads the list it is given.
-// The Python side, against the frozen oracle, is
-// tests/unit/test_ai_walk_differential.py.
+// The Python side is tests/unit/test_ai_walk_vectors.py (the walk held to
+// the vectors the frozen oracle agreed with; the oracle is retired).
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

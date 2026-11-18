@@ -1,7 +1,8 @@
 """A small world for walking stock SDK AI trees with no mission launch.
 
 Moved from ``tests/unit/test_ai_sdk_scripts_differential.py`` (native App
-layer Stage 5a Task 7), so the Stage 5a glue pin
+layer Stage 5a Task 7; the file is ``test_ai_sdk_scripts_vectors.py`` since
+Stage 7c Task 4), so the Stage 5a glue pin
 (``tests/unit/test_stage5a_glue_pin.py``) walks the same scene for N ships.
 Our design: a test scene, not SDK behaviour.
 
@@ -233,7 +234,7 @@ def _intercept(inst):
 
 
 #: name -> tree builder `build(ours, target)`; one per AI module with a
-#: smoke file (tests/unit/test_ai_sdk_scripts_differential.py's guard parses
+#: smoke file (tests/unit/test_ai_sdk_scripts_vectors.py's guard parses
 #: the smoke files and requires each module here or in its
 #: EXCLUDED_MODULES). Moved here from that file (Stage 5c Task 9).
 CASES = {

@@ -20,30 +20,18 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import ai_driver
-from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import (_memoisable_evalfunc,
                                    US_ACTIVE, US_DORMANT, US_DONE)
 from engine.appc.ai import ArtificialIntelligence, ConditionalAI, TGCondition
 
 
 def _eval_conditional(*args):
-    """Resolved at call time: the walker fixture may have installed the
-    oracle's over ai_driver's."""
+    """Resolved at call time (a test may patch ai_driver's)."""
     return ai_driver._eval_conditional(*args)
 
 
 def _refresh_conditional_status(ai):
     return ai_driver._refresh_conditional_status(ai)
-
-
-@pytest.fixture(autouse=True, params=["python", "native"])
-def walker(request, monkeypatch):
-    """Every test here runs against both condition evaluations: the frozen
-    Python walker's (tests/helpers/ai_walker_oracle.py, installed over
-    ai_driver) and the native one (aitree.cc)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
-    return request.param
 
 
 def _memo_set(ai):
@@ -445,7 +433,7 @@ def test_a_nested_function_touching_nothing_global_is_still_admitted():
     assert _memoisable_evalfunc(ns["outer"])
 
 
-# ── condition reads and the rules around the memo (both walkers) ─────────────
+# ── condition reads and the rules around the memo ───────────────────────────
 
 def test_an_evalfunc_raising_a_base_exception_propagates():
     """`except Exception` is the catch: a BaseException that is not an
@@ -474,7 +462,7 @@ def test_an_unparseable_status_escapes_int():
         _refresh_conditional_status(ai)
 
 
-def test_a_status_written_directly_is_seen(walker):
+def test_a_status_written_directly_is_seen():
     """A test (or an SDK script reaching past SetStatus) writes `_status`
     directly: no handler runs and no event is posted, and the next refresh
     still sees it. Natively that is the direct read of a stock condition."""
@@ -494,10 +482,7 @@ def test_a_status_written_directly_is_seen(walker):
     _refresh_conditional_status(ai)              # memo hit on (3,)
     assert EvalFunc.__defaults__[0] == [0, 3]
     after = _native_counts()
-    if walker == "native":
-        assert after[0] - before[0] == 3 and after[1] - before[1] == 3
-    else:
-        assert after == before
+    assert after[0] - before[0] == 3 and after[1] - before[1] == 3
 
 
 @pytest.mark.parametrize("statuses, expected", [
@@ -620,13 +605,12 @@ def test_eval_conditional_returns_the_pre_fold_answer():
     assert _eval_conditional(ai, EvalFunc, [1]) == 1
 
 
-def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
+def test_tick_conditional_reads_and_evaluates_through_s2(monkeypatch):
     """_tick_conditional's status reads: the EvalFunc path and the
     any-non-zero path, with the contained AI ticked only when ACTIVE. The
     contained AI is a foreign node type whose `_DISPATCH_BY_TYPE` handler
-    records each walk of it (both walkers dispatch a foreign type through
-    that table; the native walk does not look `tick_ai` up, Stage 5a Task
-    6a)."""
+    records each walk of it (the walk dispatches a foreign type through
+    that table; it does not look `tick_ai` up, Stage 5a Task 6a)."""
     from engine.appc.ai_driver import _tick_conditional
 
     class _Child(ArtificialIntelligence):
@@ -658,7 +642,7 @@ def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
     assert _tick_conditional(bare, 0.0) == US_ACTIVE
     assert ticked == [monkey_child, monkey_child]
     after = _native_counts()
-    assert (after[0] > before[0]) == (walker == "native")
+    assert after[0] > before[0]
 
 
 def test_a_nan_status_never_enters_the_memo():

@@ -1,9 +1,11 @@
 // native/src/host/aitree.cc -- see aitree.h.
 //
-// THE REFERENCE is the Python oracle, tests/helpers/ai_walker_oracle.py (the
-// former engine/appc/ai_driver.py `_tick_all_ai_python`, `_tick_ai_python`
-// and the rest, verbatim at commit 1a9aa97af, kept equal to this walk since)
-// and `_note_due`'s former Python body;
+// THE REFERENCE was the Python oracle, tests/helpers/ai_walker_oracle.py
+// (the former engine/appc/ai_driver.py `_tick_all_ai_python`,
+// `_tick_ai_python` and the rest, verbatim at commit 1a9aa97af, kept equal
+// to this walk until native App layer Stage 7c retired it; the walk is held
+// to the vectors it recorded since, tests/fixtures/ai_walk_vectors/) and
+// `_note_due`'s former Python body;
 // each step below names the statement it stands for. The arithmetic is Python's, in its operand order,
 // with no multiply-add contracted (the pragma here; -ffp-contract=off from
 // CMake for other compilers).
@@ -1105,7 +1107,7 @@ int manager_sync() {
 PyObject* tick_all_impl(PyObject* game_time, PyObject* g);
 
 // ── S2: the condition evaluation ────────────────────────────────────────────
-// THE REFERENCE is the oracle's (tests/helpers/ai_walker_oracle.py)
+// THE REFERENCE is the (retired) oracle's
 // `_refresh_conditional_status_python`, `_eval_conditional_python`,
 // `_condition_statuses_python` and `_any_condition_python`; each step names the statement (and, where the
 // order of effects matters, the bytecode) it stands for. Every frame-local

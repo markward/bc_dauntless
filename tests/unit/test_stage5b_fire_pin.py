@@ -359,7 +359,7 @@ def _retire():
         gc.collect()
     # Conditions that outlive the collection give their reference back now,
     # while the shared entry exists, and are told their finaliser has
-    # nothing left to do (as tests/unit/test_ai_sdk_scripts_differential.py's
+    # nothing left to do (as tests/unit/test_ai_sdk_scripts_vectors.py's
     # _retire_previous_side).
     mod = sys.modules.get("Conditions.ConditionIncomingTorps")
     if mod is not None:

@@ -26,7 +26,7 @@ import _dauntless_host as _h
 from engine.appc import native_combat
 from engine.appc.ai import (ArtificialIntelligence, PlainAI,
                             PreprocessingAI, SequenceAI)
-from tests.helpers import ai_walk_diff as awd
+from tests.helpers import ai_walk_vectors as awv
 
 fid = native_combat._fid
 
@@ -225,7 +225,7 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
     s = _ship("Snap")
     plain = PlainAI(s, "Plain")
     s.SetAI(plain)
-    rec = awd.recorder_for(awd.synthetic_scene(monkeypatch, [s]), native=True)
+    rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [s]))
     snap0 = rec.snapshot()
     _h.combat_set_i(plain.__dict__["_nslot"], fid("ain_status"), 2)
     assert rec.snapshot() != snap0
@@ -244,13 +244,13 @@ def test_the_snapshot_reads_an_owned_field_by_attribute(monkeypatch):  # h2
     rand.AddAI(leaf)
     rand._current_child = leaf
     assert "_current_child" not in rand.__dict__  # owned-guard: the owned invariant
-    rec = awd.recorder_for(awd.synthetic_scene(monkeypatch, [s]), native=True)
+    rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [s]))
     (row,) = rec.snapshot()["ships"].values()
-    state = row["nodes"][awd.node_key(rand)]
-    assert state["_current_child"] == awd._norm(leaf)
-    assert state["_ais"] == awd._norm((leaf,))
-    assert state["_status"] != awd._ABSENT
-    assert row["nodes"][awd.node_key(leaf)]["_current_child"] == awd._ABSENT
+    state = row["nodes"][awv.node_key(rand)]
+    assert state["_current_child"] == awv._norm(leaf)
+    assert state["_ais"] == awv._norm((leaf,))
+    assert state["_status"] != awv._ABSENT
+    assert row["nodes"][awv.node_key(leaf)]["_current_child"] == awv._ABSENT
 
 
 # ── the walk reads and writes them by handle (brief: aitree.cc) ─────────────
@@ -374,6 +374,6 @@ def test_the_snapshot_reads_exactly_the_owned_fields_by_attribute():   # h2
     for cls in (PlainAI, PriorityListAI, SequenceAI, RandomAI, ConditionalAI,
                 PreprocessingAI, BuilderAI):
         owned |= {name for name, _f in native_combat._owned_fields_of(cls)}
-    rec = awd._Recorder
+    rec = awv._Recorder
     assert rec._OWNED_NODE_FIELDS == owned & set(rec._NODE_FIELDS)
     assert rec._OWNED_NODE_FIELDS <= set(rec._NODE_FIELDS)

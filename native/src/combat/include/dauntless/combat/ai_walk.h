@@ -14,8 +14,10 @@
 // script run by a bridge op may build AI and grow the tables (R5). Every arm
 // that needs Python is one `Bridge` method, implemented in
 // native/src/host/aitree.cc (`HostBridge`) with the GIL held, which makes the
-// Python calls of that arm in the oracle's statement order
-// (tests/helpers/ai_walker_oracle.py, frozen).
+// Python calls of that arm in the oracle's statement order (the frozen
+// Python walker, tests/helpers/ai_walker_oracle.py, retired at native App
+// layer Stage 7c's close for the vectors it recorded,
+// tests/fixtures/ai_walk_vectors/).
 //
 // THE RULES (each labelled: SDK-forced, our design, platform):
 //  - tick() is the oracle's `_tick_ai_python`; dispatch is its

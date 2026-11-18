@@ -1,10 +1,14 @@
 """The AI walk's recorded vectors (native App layer Stage 7c, Task 1).
 
-The native side of the tree-walk recorder, and the vectors it is checked
-against. Spec docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
-§10.
+The tree-walk recorder, and the vectors a native walk is checked against.
+Spec docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
+§10. The vectors were recorded while the frozen Python walker (the walker
+oracle) agreed with the native walk; the oracle was retired at Stage 7c's
+close (Task 4), and the vectors are now the walk's contract: a change that
+moves one is BLOCKED unless Mark rules it a behaviour change, as with the
+goldens.
 
-What a side records, per tick (:class:`_Recorder`):
+What a run records, per tick (:class:`_Recorder`):
 
 * the CALL LOG: every call the walk makes into Python, in order, with its
   arguments and its result (or the exception it raised); and
@@ -63,18 +67,19 @@ The walk state. Only what something OUTSIDE the walker can observe is
 compared: the depth (``aitree_focus_depth()``), and the walk's effects
 through the root lists, the hook order, ``_ai_next_walk_due``, the
 ``root.walk`` marks and the scenes' finaliser marks.
-:func:`release_walk_state` drops it, for a scene, on the side running.
+:func:`release_walk_state` drops it, for a scene.
 
 Nodes created mid-tick (SetAI / AddAI / SetContainedAI / BuilderCreateN) are
 instrumented the moment they are attached, so their calls are logged in that
 tick.
 
-Fresh state per side: the AI and object id counters restart at the side's
-bases, the reported-error log and the dispatch cache are replaced, and every
-RNG is seeded with ``k1_fight._seed_every_rng``.
+Fresh state per run (:func:`run_scene`): the AI and object id counters
+restart at the run's bases, the reported-error log and the dispatch cache
+are replaced, and every RNG is seeded with ``k1_fight._seed_every_rng``.
 
-A side with ``native=False`` runs a Python ARM (``tests/helpers/ai_walk_diff``:
-the frozen oracle walker, while it exists); this module never imports it.
+A test walks a scene through :func:`walk_case` (and holds a plain value
+through :func:`value_case`): checked against the case's vector, or, in a
+recording run (``tools/record_ai_walk_vectors.py``), recorded as it.
 """
 import functools
 import itertools
@@ -92,22 +97,22 @@ import pytest
 #: :func:`_norm`'d value is (every normalised sequence starts with its tag).
 _ABSENT = ("<absent>",)
 
-#: The (AI id, object id) bases of the side running now: ids are recorded
+#: The (AI id, object id) bases of the run in progress: ids are recorded
 #: as offsets from them (Stage 7c, spec §10.2), so a record does not depend
-#: on how many ids the process allocated before the side started. (0, 0)
-#: outside a side.
+#: on how many ids the process allocated before the run started. (0, 0)
+#: outside a run.
 _BASES = [0, 0]
 
 
 def node_key(node):
     """The key `node` has in a snapshot's ``nodes``, and the int a call-log
-    `who` carries for it: its AI id as an offset from the side's base."""
+    `who` carries for it: its AI id as an offset from the run's base."""
     return node.GetID() - _BASES[0]
 
 
 def ai_id(offset):
     """An AI id a scene fixes for a node it builds itself, as an `offset`
-    from the side's AI base, so the node's key (:func:`node_key`) is the
+    from the run's AI base, so the node's key (:func:`node_key`) is the
     same in every process."""
     return _BASES[0] + offset
 
@@ -117,7 +122,7 @@ def _cond_key(cond):
 
 
 class _Identities:
-    """The running side's identity table: each unnamed object gets its
+    """The current run's identity table: each unnamed object gets its
     first-seen index, so a vector sees an object swapped for another of the
     same type (Stage 7c's kept fields must keep identity, spec §4.4). Held
     by weak reference with a callback that drops the entry, so the table
@@ -147,14 +152,14 @@ class _Identities:
         return k
 
 
-#: The identity table in use (a one-slot stack: a side, or
+#: The identity table in use (a one-slot stack: a run, or
 #: :func:`identities`, puts a fresh one in).
 _IDENT = [_Identities()]
 
 
 class identities:
-    """``with identities():`` a fresh identity table for the block (a side
-    uses one per run)."""
+    """``with identities():`` a fresh identity table for the block (each
+    run uses its own)."""
 
     def __enter__(self):
         self._outer = _IDENT[0]
@@ -266,7 +271,6 @@ class _Recorder:
     def __init__(self, mp, scene):
         self.mp = mp
         self.scene = scene
-        self.native = False             # set by run_side
         self.log = []
         self.ticks = []                 # [(log_slice, snapshot)]
         self._seen_modules = set()
@@ -318,11 +322,11 @@ class _Recorder:
 
     def _wrap_root(self, ship, root):
         """The walk marker (Stage 5a Task 1; Stage 5c plan P6): wrap
-        ``GetShip`` on `ship`'s current root to log ``("mark", "root.walk",
-        <ship>)`` and call through. The oracle calls it first at every
-        dispatch of that node, so every root walk of the ship's tree logs it
-        once; natively the walk observer (:meth:`_observe`) logs the same
-        mark for a node carrying this wrapper. The ship is held weakly, so
+        ``GetShip`` on `ship`'s current root to carry ``("mark",
+        "root.walk", <ship>)``: the walk observer (:meth:`_observe`) logs
+        that mark for a node carrying this wrapper, once per root walk of
+        the ship's tree (a call of the wrapper itself logs it too, as the
+        retired oracle's call did). The ship is held weakly, so
         the wrapper adds no reference to it (a lifetime scene watches when
         objects are released)."""
         own = getattr(root, "__dict__", None)
@@ -343,11 +347,9 @@ class _Recorder:
         root.GetShip = wrapped
 
     def _observe(self, node):
-        """The native side's walk observer (``aitree_set_walk_observer``,
-        Stage 5c plan P6): called where ``_dispatch_ai`` calls
-        ``ai.GetShip()``; logs the walk mark for a node whose GetShip
-        carries :meth:`_wrap_root`'s wrapper, exactly where the oracle's
-        call of that wrapper logs it."""
+        """The walk observer (``aitree_set_walk_observer``, Stage 5c plan
+        P6): called at each node dispatch; logs the walk mark for a node
+        whose GetShip carries :meth:`_wrap_root`'s wrapper."""
         wrapped = getattr(node, "__dict__", {}).get("GetShip")
         if getattr(wrapped, "_diff_wrapped", False):
             self.log.append(("mark", "root.walk", _norm(wrapped._diff_ship())))
@@ -469,12 +471,12 @@ class _Recorder:
     def _walk_kind_methods(self, inst):
         """The methods not to wrap on a preprocessing instance of one of our
         kinds the native walk runs itself (Stage 5a Task 5): an instance
-        wrapper would SHADOW them and send the native side back to calling
+        wrapper would SHADOW them and send the native walk back to calling
         our Python wrappers. ``Update`` and ``GetNextUpdateTime`` on a
         ``ManagePower`` (compared by effect: the node's
         ``_last_preprocess_status`` and ``_next_update_time``) or on a phased
         avoidance instance, whose SDK ``Update`` is wrapped at CLASS level
-        instead (:meth:`_wrap_avoid_base`), so both sides log the SDK call."""
+        instead (:meth:`_wrap_avoid_base`), so the SDK call is logged."""
         tp = type(inst)
         if getattr(tp, "_dauntless_walk_kind", None) == "manage_power":
             return ("Update", "GetNextUpdateTime")
@@ -486,9 +488,8 @@ class _Recorder:
 
     def _wrap_avoid_base(self, base):
         """Wrap the SDK class's ``Update`` once per run, logged as
-        ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``.
-        Both walkers look it up on the base at call time (the oracle through
-        ``_non_lethal_class``'s body, the native walk directly)."""
+        ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``
+        (the native walk looks it up on the base at call time)."""
         if getattr(base.__dict__.get("Update"), "_diff_wrapped", False):
             return
         fn = base.Update
@@ -547,18 +548,18 @@ class _Recorder:
             def wrapped(*args, **kwargs):
                 if gated and not glue_gate(name, args):
                     # Stage 5a Task 3: the native walk decides these two in
-                    # C and does not call; the oracle does, so an entry the
-                    # C gate would have refused calls through unlogged.
+                    # C and does not call; a call the C gate would have
+                    # refused (a scene's own) calls through unlogged, as
+                    # when the vectors were recorded.
                     return orig(*args, **kwargs)
                 return self._record(name, who_of(args), orig, args, kwargs)
             wrapped._diff_wrapped = True
             mp.setattr(mod, attr, wrapped)
 
         # ship_death._out_of_action is not wrapped: since Stage 5a Task 1 the
-        # native walk decides the fact in C and never calls it (the oracle
-        # still does, unlogged, through the ship_death oracle.install binds),
-        # so it is compared by its effect: which nodes ran (their calls and
-        # states), and `root.walk`, the walk marker (_wrap_root).
+        # native walk decides the fact in C and never calls it, so it is
+        # held by its effect: which nodes ran (their calls and states), and
+        # `root.walk`, the walk marker (_wrap_root).
         glue(ai_driver, "_ensure_select_target_initialized",
              "_ensure_select_target_initialized", lambda a: None, gated=True)
         glue(ai_driver, "_sync_fire_script_target_subsystem",
@@ -567,12 +568,10 @@ class _Recorder:
              lambda a: a[1] if len(a) > 1 else None)
         glue(random, "choice", "random.choice", lambda a: None)
 
-        # Stage 5a Task 4: both walkers report a script step's Exception
-        # through this module global (the oracle from `_run_script_step`,
-        # the native walk directly), so it is logged on both sides. Logged as
-        # (type name, message), never the traceback: the oracle's holds the
-        # `_run_script_step` frame and the native one does not (aitree.h),
-        # and a script raised from C (a wrong-arity call) has none natively.
+        # Stage 5a Task 4: the walk reports a script step's Exception
+        # through this module global. Logged as (type name, message), never
+        # the traceback (a script raised from C, a wrong-arity call, has
+        # none).
         report = ai_driver._report_script_error
 
         def report_wrapped(ai, exc_type, exc, tb):
@@ -648,7 +647,7 @@ class _Recorder:
                     # An owned field through the attribute, not the dict:
                     # since Stage 5c the walk's scheduling scalars live in
                     # the node's mirror row (owned descriptors), so a dict
-                    # read would see `_ABSENT` on both sides and agree
+                    # read would see `_ABSENT` and agree with the vector
                     # vacuously (spec risk 1;
                     # tests/unit/test_ai_node_owned_fields.py pins it), and
                     # Stage 7c's fields join them (_ATTR_NODE_FIELDS).
@@ -675,7 +674,7 @@ class _Recorder:
             row["nodes"] = nodes
             ships[repr(_norm(ship))] = row
         return {"ships": ships,
-                "focus_depth": _focus_depth(self.native),
+                "focus_depth": _focus_depth(),
                 "errors": sorted((k[0] - _BASES[0],) + tuple(k[1:])
                                  for k in ai_driver._reported_script_errors)}
 
@@ -711,20 +710,18 @@ def _status_value(v):
     return _norm(v)
 
 
-def recorder_for(scene, native=False):
+def recorder_for(scene):
     """A :class:`_Recorder` over a built `scene` (a :class:`Scene`), outside
-    any side: for a test of the harness itself (its snapshot reads, Stage 5c
+    any run: for a test of the harness itself (its snapshot reads, Stage 5c
     risk 1). Nothing is instrumented."""
-    rec = _Recorder(None, scene)
-    rec.native = bool(native)
-    return rec
+    return _Recorder(None, scene)
 
 
 def _pack(snap):
     """A tick's snapshot as compressed pickle bytes. Kept as live dicts, a
     600-tick fight's snapshots (every ship's whole AI tree, per tick) cost
-    ~0.5 GB per run, and run_walk_diff holds three runs. A snapshot holds
-    only _norm values (tuples and scalars), so it pickles."""
+    ~0.5 GB per run. A snapshot holds only _norm values (tuples and
+    scalars), so it pickles."""
     return zlib.compress(pickle.dumps(snap, pickle.HIGHEST_PROTOCOL), 1)
 
 
@@ -751,15 +748,16 @@ class _Ticks(Sequence):
 
 
 class Record:
-    """What one side saw: per tick, the call-log slice and the state, and how
-    often each walker entry point ran (``entries``: python / native).
+    """What one run saw: per tick, the call-log slice and the state, and
+    how often each native walker entry point ran (``entries``, see
+    :func:`run_scene`).
     ``ticks`` reads as ``[(log, snapshot), ...]``; the snapshots are held
     packed (``packed``: ``[(log, bytes), ...]``, see _pack)."""
 
     def __init__(self, packed, entries=None):
         self.packed = packed
         self.ticks = _Ticks(packed)
-        self.entries = entries or {"python": 0, "native": 0}
+        self.entries = entries or {"native": 0}
 
     def calls(self):
         """Counter of ``("call", name)`` entries over the whole run."""
@@ -816,10 +814,10 @@ class Scene:
 
 
 def synthetic_scene(mp, ships, step=None, extra_ships=()):
-    """A :class:`Scene` over hand-built `ships`. Both rosters read the real
-    sets (the native one through the set index, Stage 3c Task 10), so: when
-    no ship is in a set yet, one set holding exactly `ships`, in order,
-    becomes the whole of ``App.g_kSetManager._sets`` (for the side); when
+    """A :class:`Scene` over hand-built `ships`. The roster reads the real
+    sets (through the set index, Stage 3c Task 10), so: when no ship is in
+    a set yet, one set holding exactly `ships`, in order, becomes the whole
+    of ``App.g_kSetManager._sets`` (for the run); when
     each is already in a registered set (a scene that built its own world),
     the sets are left as they are and the roster is everything they hold."""
     import App
@@ -855,65 +853,51 @@ def _fresh_state(mp, base_ai, base_obj):
     k1_fight._seed_every_rng(0)
 
 
-#: The recorder of the side running now (a one-slot stack; empty between
-#: sides).
+#: The recorder of the run in progress (a one-slot stack; empty between
+#: runs).
 _ACTIVE = []
 
 
 def current():
-    """The running side's recorder (an opaque owner token), or None."""
+    """The current run's recorder (an opaque owner token), or None."""
     return _ACTIVE[-1] if _ACTIVE else None
-
-
-def is_native():
-    """True while the native side runs, False on the Python (oracle) side:
-    what a scene reads where it used to read ``ai_driver._native_walker``."""
-    return bool(_ACTIVE and _ACTIVE[-1].native)
 
 
 def mark(owner, *entry):
     """Append ``("mark", *entry)`` to the call log of `owner` (a token from
-    :func:`current`, taken when the scene built the object) while that side
-    is still the one running. For a scene's own probes, such as a
-    ``__del__``: an object of one side finalised later (by the cyclic
-    collector, during the other side) is dropped, not misfiled."""
+    :func:`current`, taken when the scene built the object) while that run
+    is still the one in progress. For a scene's own probes, such as a
+    ``__del__``: an object of one run finalised later (by the cyclic
+    collector, during another run) is dropped, not misfiled."""
     if _ACTIVE and _ACTIVE[-1] is owner:
         owner.log.append(("mark",) + entry)
 
 
-def _focus_depth(native):
-    """A side's walk depth: the oracle's ``_focus_depth`` global on the
-    Python side, the native walk state's counter otherwise."""
-    if native:
-        import _dauntless_host
-        return _dauntless_host.aitree_focus_depth()
-    from engine.appc import ai_driver
-    return ai_driver._focus_depth
+def _focus_depth():
+    """The walk depth: the native walk state's counter."""
+    import _dauntless_host
+    return _dauntless_host.aitree_focus_depth()
 
 
 def release_walk_state():
-    """Drop the running side's walk state as its roster's return does (5a spec
-    §2 item 6): ``aitree_release_walk_state()`` natively, the oracle's frozen
-    ``release_root_scratch()`` on the Python side. False, dropping nothing,
-    inside a walk; else whether it dropped something."""
-    if is_native():
-        import _dauntless_host
-        return _dauntless_host.aitree_release_walk_state()
-    from engine.appc import ai_driver
-    return ai_driver.release_root_scratch()
+    """Drop the walk state as the roster's return does (5a spec §2 item 6):
+    ``aitree_release_walk_state()``. False, dropping nothing, inside a
+    walk; else whether it dropped something."""
+    import _dauntless_host
+    return _dauntless_host.aitree_release_walk_state()
 
 
 def _native_roster_count():
     """How many times the native roster (``aitree_tick_all``) has started, in
-    this process. Read around a side to prove which roster ran."""
+    this process. Read around a run to prove the native roster ran."""
     import _dauntless_host
     return _dauntless_host.aitree_roster_count()
 
 
 def _native_conditional_counts():
     """(native condition-evaluation entries, TGCondition ``_status`` reads)
-    in this process (``aitree_conditional_counts``). Read around a side to
-    prove which condition evaluation ran."""
+    in this process (``aitree_conditional_counts``). Read around a run to
+    prove the native condition evaluation ran."""
     import _dauntless_host
     return tuple(_dauntless_host.aitree_conditional_counts())
 
@@ -922,8 +906,8 @@ def _native_walk_counts():
     """(native walks started, (native runs of each stock handler kind, in
     aitree_walk_counts' order: plain, priority list, sequence, random,
     conditional, preprocessing, builder)) in this process
-    (``aitree_walk_counts``).
-    Read around a side to prove which walk ran."""
+    (``aitree_walk_counts``). Read around a run to prove the native walk
+    ran."""
     import _dauntless_host
     ticks, *kinds = _dauntless_host.aitree_walk_counts()
     return ticks, tuple(kinds)
@@ -933,29 +917,31 @@ def _native_reconcile_counts():
     """(native runs of _reconcile_focus, _flush_pending_got_focus and
     _reconcile_active, then native SetActive / SetInactive edge tests on an
     ArtificialIntelligence that found no edge) in this process
-    (``aitree_reconcile_counts``). Read around a side to prove which
+    (``aitree_reconcile_counts``). Read around a run to prove the native
     reconciliation ran."""
     import _dauntless_host
     return tuple(_dauntless_host.aitree_reconcile_counts())
 
 
-_NO_PYTHON_ENTRIES = {"roster": 0, "walk": 0, "s2": 0}
+def run_scene(scene, ticks, bases=None):
+    """Run `scene` (a factory ``scene(mp)`` taking the run's MonkeyPatch and
+    returning a :class:`Scene`; called once, after the fresh state is set)
+    for `ticks` ticks under the native walk, recording it: returns its
+    :class:`Record`. `bases` is the (AI id, object id) pair the run starts
+    its counters from (default: where the process is now).
 
-
-def run_side(scene, ticks, native, bases=None, arm=None):
-    """One side: returns its :class:`Record`. `bases` is the (AI id, object
-    id) pair the side starts its counters from.
-
-    `arm`: the Python walker a ``native=False`` side runs (required there),
-    an object with ``install(mp)`` and ``ENTRIES`` (its entry counts:
-    ``roster``, ``walk``, ``s2``), read around EITHER side to prove which
-    walker ran. None on a native side: no Python walker exists to count."""
+    ``entries`` on the record: ``native`` (entries into
+    ``ai_driver.tick_all_ai``), ``native_roster`` (native rosters started),
+    ``native_s2`` (native condition evaluations), ``native_walk`` (native
+    walks started), ``native_handlers`` (per stock handler kind, in
+    ``aitree_walk_counts``' order), ``native_reconcile`` (native runs of
+    _reconcile_focus, _flush_pending_got_focus, _reconcile_active) and
+    ``activation_skips`` (native SetActive / SetInactive edge tests on an
+    ArtificialIntelligence that found no edge)."""
     from engine.appc import ai_driver
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
-    if not native and arm is None:
-        raise ValueError("a Python side needs its walker arm")
-    py_entries = arm.ENTRIES if arm is not None else _NO_PYTHON_ENTRIES
+    import _dauntless_host
     outer_bases = list(_BASES)
     outer_ident = _IDENT[0]
     _IDENT[0] = _Identities()
@@ -963,49 +949,26 @@ def run_side(scene, ticks, native, bases=None, arm=None):
         base_ai, base_obj = bases or _bases()
         _BASES[:] = [base_ai, base_obj]
         _fresh_state(mp, base_ai, base_obj)
-        if not native:
-            arm.install(mp)
-        entries = {"python": 0, "native": 0, "native_roster": 0,
-                   "python_s2": 0, "native_s2": 0,
-                   "python_s4": 0, "native_walk": 0,
-                   "native_handlers": (0,) * 7,
+        entries = {"native": 0, "native_roster": 0, "native_s2": 0,
+                   "native_walk": 0, "native_handlers": (0,) * 7,
                    "native_reconcile": (0, 0, 0), "activation_skips": 0}
         roster_before = _native_roster_count()
         s2_before = _native_conditional_counts()
         s4_before = _native_walk_counts()
         s3_before = _native_reconcile_counts()
-        py_before = dict(py_entries)
 
-        # "native" counts entries into the roster by either side's
-        # tick_all_ai (the arm's on the Python side, the forwarder to
-        # aitree_tick_all otherwise); the native roster itself is counted
-        # natively, so a stand-in for it shows as an entry that never started
-        # one.
-        #
-        # The Python side then drops the arm's walk state, where the game
-        # loop called release_root_scratch() and where the native roster
-        # drops its own (5a spec §2 item 6), whether the roster returned or
-        # raised.
-        if native:
-            def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
-                entries["native"] += 1
-                return _orig(game_time)
-        else:
-            def counted_entry(game_time, _orig=ai_driver.tick_all_ai,
-                              _release=ai_driver.release_root_scratch):
-                entries["native"] += 1
-                try:
-                    return _orig(game_time)
-                finally:
-                    _release()
+        # "native" counts entries into the roster through tick_all_ai (the
+        # forwarder to aitree_tick_all); the native roster itself is
+        # counted natively, so a stand-in for it shows as an entry that
+        # never started one.
+        def counted_entry(game_time, _orig=ai_driver.tick_all_ai):
+            entries["native"] += 1
+            return _orig(game_time)
         mp.setattr(ai_driver, "tick_all_ai", counted_entry)
         rec = _Recorder(mp, None)
-        rec.native = bool(native)
         out = []
         _ACTIVE.append(rec)
-        if native:
-            import _dauntless_host
-            _dauntless_host.aitree_set_walk_observer(rec._observe)
+        _dauntless_host.aitree_set_walk_observer(rec._observe)
         try:
             built = scene(mp)
             rec.scene = built
@@ -1020,13 +983,7 @@ def run_side(scene, ticks, native, bases=None, arm=None):
                 out.append((rec.log[start:], _pack(rec.snapshot())))
         finally:
             _ACTIVE.remove(rec)
-            if native:
-                import _dauntless_host
-                _dauntless_host.aitree_set_walk_observer(None)
-            py_after = py_entries
-            entries["python"] = py_after["roster"] - py_before["roster"]
-            entries["python_s4"] = py_after["walk"] - py_before["walk"]
-            entries["python_s2"] = py_after["s2"] - py_before["s2"]
+            _dauntless_host.aitree_set_walk_observer(None)
             entries["native_roster"] = _native_roster_count() - roster_before
             s2_after = _native_conditional_counts()
             entries["native_s2"] = s2_after[0] - s2_before[0]
@@ -1040,12 +997,10 @@ def run_side(scene, ticks, native, bases=None, arm=None):
             entries["activation_skips"] = s3[3]
             top_obj = next(ids._counter)
             top_ai = ArtificialIntelligence._next_id
-            mp.undo()          # the arm's walk globals go with it
-            if native:
-                # Symmetric with that: the native walk state a scene's own
-                # direct root walk left does not outlive its side.
-                import _dauntless_host
-                _dauntless_host.aitree_release_walk_state()
+            mp.undo()
+            # The walk state a scene's own direct root walk left does not
+            # outlive its run.
+            _dauntless_host.aitree_release_walk_state()
             ArtificialIntelligence._next_id = top_ai
             ids._counter = itertools.count(top_obj + 1)
             _BASES[:] = outer_bases
@@ -1062,20 +1017,7 @@ def run_side(scene, ticks, native, bases=None, arm=None):
 
 FORMAT = 1
 
-#: Test module stem -> the group its cases' vectors are filed under, so a
-#: case has one name whether it is recorded or checked. The first two map a
-#: recording module to its vector module; the last two map a vector module
-#: to the module its cases are recorded in (which keeps its name).
-_GROUPS = {
-    "test_ai_walk_differential": "test_ai_walk_vectors",
-    "test_ai_sdk_scripts_differential": "test_ai_sdk_scripts_vectors",
-    "test_stage5a_preprocessor_kinds_vectors":
-        "test_stage5a_preprocessor_kinds",
-    "test_ai_node_memos_vectors": "test_ai_node_memos",
-}
-#: The launch cases (they boot the k1 fight): their own group.
-_LAUNCH_TESTS = frozenset(("test_k1_gameloop_ai_trees",
-                           "test_sdk_dumb_fire_trees"))
+#: The launch cases' module (they boot the k1 fight): their group.
 LAUNCH_GROUP = "test_ai_walk_vectors_launch"
 
 #: The environment variable naming the directory a recording run writes
@@ -1090,9 +1032,10 @@ def vector_root():
 
 
 def case_base(nodeid=None):
-    """The case a pytest test's vector is named by: ``<group>/<test name>``
-    (the name URL-quoted, so a parameter's ``/`` stays one file). `nodeid`
-    defaults to the running test (``PYTEST_CURRENT_TEST``)."""
+    """The case a pytest test's vector is named by: ``<group>/<test name>``,
+    the group being the test module's stem (the name URL-quoted, so a
+    parameter's ``/`` stays one file). `nodeid` defaults to the running
+    test (``PYTEST_CURRENT_TEST``)."""
     import os
     from urllib.parse import quote
     if nodeid is None:
@@ -1103,10 +1046,7 @@ def case_base(nodeid=None):
     stem = path.rsplit("/", 1)[-1]
     if stem.endswith(".py"):
         stem = stem[:-3]
-    group = _GROUPS.get(stem, stem)
-    if name.split("[", 1)[0] in _LAUNCH_TESTS:
-        group = LAUNCH_GROUP
-    return group + "/" + quote(name, safe="[]-_.,=+")
+    return stem + "/" + quote(name, safe="[]-_.,=+")
 
 
 #: The running test's node id and how many cases it has named so far.
@@ -1165,7 +1105,7 @@ def vector_of(rec):
 # the run's own record of that tick in full.
 
 #: The groups whose cases are stored as digests: the launch cases.
-DIGEST_GROUPS = frozenset(("test_ai_walk_vectors_launch",))
+DIGEST_GROUPS = frozenset((LAUNCH_GROUP,))
 
 
 def is_digest_case(case):
@@ -1369,17 +1309,15 @@ def verify_digests(vector, digests, entries, ticks):
 def check(case, scene, ticks, warm_ticks=0, root=None):
     """Run `scene` natively and hold it to the vector of `case` (full or
     digest): raise AssertionError naming the case, the tick and the first
-    difference. Returns the run's :class:`Record` (``native_entries`` and
-    ``native_record`` on it), so a test's own assertions on the scene still
-    run."""
+    difference.
+    Returns the run's :class:`Record`, so a test's own assertions on the
+    scene still run."""
     vector = load(case, root)
     if warm_ticks:
         # A discarded first run: the first load of a heavy scene touches
         # process-lifetime caches.
-        run_side(scene, warm_ticks, native=True)
-    rec = run_side(scene, ticks, native=True)
-    rec.native_entries = rec.entries
-    rec.native_record = rec
+        run_scene(scene, warm_ticks)
+    rec = run_scene(scene, ticks)
     if "digests" in vector:
         msg = verify_digests(vector, [tick_digest(t) for t in _run_ticks(rec)],
                              rec.entries, _run_ticks(rec))
@@ -1405,8 +1343,8 @@ def record(case, scene, ticks, warm_ticks=0, root=None, digest=None):
     `digest`: store per-tick digests; default :func:`is_digest_case`.
     Returns the vector."""
     if warm_ticks:
-        run_side(scene, warm_ticks, native=True)
-    rec = run_side(scene, ticks, native=True)
+        run_scene(scene, warm_ticks)
+    rec = run_scene(scene, ticks)
     if digest is None:
         digest = is_digest_case(case)
     vector = digest_vector_of(rec) if digest else vector_of(rec)
@@ -1445,17 +1383,17 @@ def _hold(make):
 
 
 def recorded(rec):
-    """In a recording run, hold the native `rec` of a walk the oracle has
-    just agreed with as the running test's next case (written if the test
-    passes; a digest case as its digests). Else nothing."""
+    """In a recording run, hold `rec` as the running test's next case
+    (written if the test passes; a digest case as its digests). Else
+    nothing."""
     if recording_root() is not None:
         _hold(lambda case: digest_vector_of(rec) if is_digest_case(case)
               else vector_of(rec))
 
 
 def recorded_value(value):
-    """In a recording run, hold `value` (both walkers agreed on it) as the
-    running test's next case (written if the test passes). Else nothing."""
+    """In a recording run, hold `value` as the running test's next case
+    (written if the test passes). Else nothing."""
     if recording_root() is not None:
         _hold(lambda case: value_vector(value))
 
@@ -1477,13 +1415,28 @@ def pytest_runtest_logreport(report):
             write(case, vector, root)
 
 
-def replay(mp, harness):
-    """For a vector test module's autouse fixture: route `harness`'s
-    ``run_walk_diff`` (a differential test re-exported into the module) to
-    :func:`check` of the running test's next case."""
-    def run(scene, ticks, warm_ticks=0, aba=False):
+def walk_case(scene, ticks, warm_ticks=0):
+    """A test's walk of `scene` for `ticks` ticks (after a discarded
+    `warm_ticks` run): held to the running test's next case's vector
+    (:func:`check`), or, in a recording run, recorded as it (the tool
+    only; a re-record moves a vector, BLOCKED without a ruling naming the
+    case). Returns the run's :class:`Record`."""
+    if recording_root() is None:
         return check(next_case(), scene, ticks, warm_ticks)
-    mp.setattr(harness, "run_walk_diff", run)
+    if warm_ticks:
+        run_scene(scene, warm_ticks)
+    rec = run_scene(scene, ticks)
+    recorded(rec)
+    return rec
+
+
+def value_case(value):
+    """A test's plain `value`: held to the running test's next case's value
+    vector (:func:`check_value`), or, in a recording run, recorded as it."""
+    if recording_root() is None:
+        check_value(next_case(), value)
+    else:
+        recorded_value(value)
 
 
 # ── perturbations (spec §10.3 step 4a) ──────────────────────────────────────

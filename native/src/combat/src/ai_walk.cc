@@ -1,6 +1,8 @@
 // The AI walk's core (native App layer Stage 5c Tasks 5-8) -- see ai_walk.h.
 //
-// THE REFERENCE is the frozen oracle, tests/helpers/ai_walker_oracle.py:
+// THE REFERENCE was the frozen oracle, tests/helpers/ai_walker_oracle.py
+// (retired at native App layer Stage 7c's close; the walk is held to the
+// vectors it recorded, tests/fixtures/ai_walk_vectors/):
 // `_tick_ai_python`, `_dispatch_ai`, `_reconcile_focus`,
 // `_flush_pending_got_focus`, `_reconcile_active`, `release_root_scratch`;
 // (Task 6) `_tick_plain`, `_tick_preprocessing`, `_tick_builder`,

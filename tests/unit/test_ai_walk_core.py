@@ -704,13 +704,12 @@ def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
     assert _delta(d0).get("held_ships", -1) == 2
 
 
-@pytest.mark.parametrize("roster", ["native", "oracle"])
-def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
+def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch):
     """Task 8 review (fix round 1): B is removed from every set by A's
     script, earlier in
     the same run, and is then only cyclic garbage (ship._ai -> root -> the
-    ship, as an AI's `_ship` holds it). The oracle's generator list holds it, so it is
-    walked; the native roster finds it through the weak row object table
+    ship, as an AI's `_ship` holds it). The retired oracle's generator list
+    held it, so it was walked; the native roster finds it through the weak row object table
     (Stage 7e Task 3: a C lookup, no Python, where `_registry.get` was a
     Python call that could collect) and keeps that reference from the
     yield (the held `ship` slot), so a collection at its walk's first op
@@ -718,9 +717,6 @@ def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
     the run: A's slot at its script, and B from its yield."""
     from engine.appc.ships import ShipClass
     from tests.helpers.ai_rows import roster_sets
-    if roster == "oracle":
-        from tests.helpers import ai_walker_oracle as oracle
-        oracle.install(monkeypatch)
     monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
     made = {}
 
@@ -751,11 +747,8 @@ def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
     assert scripts["A"].runs == 1
-    assert scripts["B"].runs == 1             # walked, as the oracle walks it
-    if roster == "native":
-        assert _delta(d0)["held_ships"] == 2  # A's slot, B from its yield
-    else:
-        ai_driver.release_root_scratch()      # the native roster's return
+    assert scripts["B"].runs == 1             # walked, as the oracle walked it
+    assert _delta(d0)["held_ships"] == 2      # A's slot, B from its yield
     gc.collect()
     assert b_ref() is None                    # released when the run ended
 

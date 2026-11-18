@@ -506,7 +506,7 @@ def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
     the 33 SDK trees walk. Each root's handle is the ship's ai_root."""
     from engine.appc.time_slice import g_kAIManager
     from tests.helpers.motion_stage import step_motion
-    from tests.unit.test_ai_sdk_scripts_differential import CASES
+    from tests.helpers.sdk_ai_world import CASES
     native_combat.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     assert native_combat.audit_enabled()
     g_kAIManager.clear()

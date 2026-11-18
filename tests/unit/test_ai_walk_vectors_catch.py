@@ -84,8 +84,8 @@ def _small_scene(mp):
 # ── the canonical form ───────────────────────────────────────────────────────
 
 def test_a_record_does_not_depend_on_the_id_bases():
-    first = awv.run_side(_small_scene, 6, native=True)
-    second = awv.run_side(_small_scene, 6, native=True)
+    first = awv.run_scene(_small_scene, 6)
+    second = awv.run_scene(_small_scene, 6)
     assert awv._bases() != (0, 0)
     assert [log for log, _s in first.ticks] == [
         log for log, _s in second.ticks]
@@ -102,7 +102,7 @@ def test_lists_and_tuples_carry_one_tag():
 
 
 def _snapshot_of(ship, mp):
-    rec = awv.recorder_for(awv.synthetic_scene(mp, [ship]), native=True)
+    rec = awv.recorder_for(awv.synthetic_scene(mp, [ship]))
     (row,) = rec.snapshot()["ships"].values()
     return row
 
@@ -206,7 +206,7 @@ def test_a_vector_round_trips_and_checks_its_own_run(tmp_path):
     assert (tmp_path / "group" / "case.json.gz").is_file()
     assert awv.load("group/case", root=tmp_path) == vector
     rec = awv.check("group/case", _small_scene, 6, root=tmp_path)
-    assert rec.native_entries["native"] == 6
+    assert rec.entries["native"] == 6
     assert vector["entries"] == {"native": 6, "walked": True,
                                  "conditional": True}
 
@@ -233,27 +233,27 @@ def test_a_value_vector_round_trips(tmp_path):
 
 
 @pytest.mark.parametrize("nodeid,case", [
-    ("tests/unit/test_ai_walk_differential.py::test_x[2-0] (call)",
-     "test_ai_walk_vectors/test_x[2-0]"),
     ("tests/unit/test_ai_walk_vectors.py::test_x[2-0] (call)",
      "test_ai_walk_vectors/test_x[2-0]"),
-    ("tests/unit/test_ai_sdk_scripts_differential.py::"
+    ("tests/unit/test_ai_sdk_scripts_vectors.py::"
      "test_sdk_script_walks_identically[compound/FedAttack] (call)",
      "test_ai_sdk_scripts_vectors/"
      "test_sdk_script_walks_identically[compound%2FFedAttack]"),
-    ("tests/unit/test_ai_walk_differential.py::test_k1_gameloop_ai_trees "
+    ("tests/unit/test_ai_walk_vectors_launch.py::test_k1_gameloop_ai_trees "
      "(call)", "test_ai_walk_vectors_launch/test_k1_gameloop_ai_trees"),
     ("tests/unit/test_ai_walk_vectors_launch.py::test_sdk_dumb_fire_trees "
      "(call)", "test_ai_walk_vectors_launch/test_sdk_dumb_fire_trees"),
-    ("tests/unit/test_stage5a_preprocessor_kinds_vectors.py::"
+    ("tests/unit/test_stage5a_preprocessor_kinds.py::"
      "test_both_kinds_walk_identically[plain] (call)",
      "test_stage5a_preprocessor_kinds/test_both_kinds_walk_identically[plain]"),
-    ("tests/unit/test_ai_node_memos_vectors.py::"
+    ("tests/unit/test_ai_node_memos.py::"
      "test_both_walkers_keep_the_same_entries (call)",
      "test_ai_node_memos/test_both_walkers_keep_the_same_entries"),
 ])
-def test_a_case_is_named_alike_where_recorded_and_where_checked(nodeid,
-                                                                  case):
+def test_a_case_is_named_by_its_module_and_test(nodeid, case):
+    """The group is the test module's stem: the modules that hold the
+    cases since Stage 7c Task 4 carry the group names the vectors were
+    recorded under."""
     assert awv.case_base(nodeid) == case
 
 
@@ -411,8 +411,7 @@ def test_a_kept_object_swapped_for_an_equal_one_is_seen(monkeypatch):
     pre = ai.PreprocessingAI_Create(ship, "Pre")
     pre._preprocessing_instance = _Unnamed()
     ship.SetAI(pre)
-    rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [ship]),
-                           native=True)
+    rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [ship]))
     with awv.identities():
         first = rec.snapshot()
         pre._preprocessing_instance = _Unnamed()      # same type, new object
@@ -531,7 +530,7 @@ def test_a_digest_vector_file_is_deterministic(tmp_path):
 def test_a_digest_vector_checks_its_own_run(tmp_path):
     awv.record("g/d", _small_scene, 6, root=tmp_path, digest=True)
     rec = awv.check("g/d", _small_scene, 6, root=tmp_path)
-    assert rec.native_entries["native"] == 6
+    assert rec.entries["native"] == 6
 
 
 def _mutated_small_scene(tick):

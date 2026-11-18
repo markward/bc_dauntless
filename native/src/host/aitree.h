@@ -3,11 +3,15 @@
 // The AI tree engine (phase 6 AI part 4, A5), built in seams. THE PYTHON
 // WALKER IS GONE FROM THE ENGINE (Task 8): what this file calls
 // `_tick_all_ai_python`, `_tick_ai_python`, the `_tick_*` bodies and the
-// `*_python` condition bodies lives only in
+// `*_python` condition bodies lived, until native App layer Stage 7c
+// retired it, only in the frozen test oracle
 // tests/helpers/ai_walker_oracle.py (verbatim as of commit 1a9aa97af, then
-// kept equal to this walk: a change here changes the oracle in the same
-// commit), the reference the differential harness
-// (tests/helpers/ai_walk_diff.py) holds this walker equal to. In ai_driver
+// kept equal to this walk). This walk is now held to the vectors recorded
+// while the oracle agreed with it (tests/fixtures/ai_walk_vectors/, checked
+// by tests/unit/test_ai_walk_vectors.py and its siblings; Stage 7c spec
+// §10): a change here that moves a vector is BLOCKED unless Mark rules it a
+// behaviour change. "The oracle's" below names the retired Python
+// statement a step stands for (it is in git history). In ai_driver
 // the names with a Python caller outside the walk are one-statement
 // FORWARDERS into this unit (`aitree_run` for the ones without a binding of
 // their own): Python entry points, not patch points (Stage 5a Task 6a, spec

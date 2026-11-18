@@ -19,8 +19,9 @@ ArtificialIntelligence dispatch semantics (sdk/Build/scripts/App.py:4922-5232):
 The driver is *not* TimeSliceProcess-based. PlainAI carries its own
 _next_update_time field; the driver consults it each tick.
 
-The Python walker itself is gone from the engine: it is frozen as the test
-oracle tests/helpers/ai_walker_oracle.py (see the forwarders section below).
+The Python walker itself is gone from the engine (see the forwarders
+section below); the native walk is held to recorded vectors
+(tests/fixtures/ai_walk_vectors/, Stage 7c).
 The walk's death check, node getters, script steps, avoidance / ManagePower
 kinds and walk state are C++ (5a spec §2); dispatch is by stock node class
 (R9), `_DISPATCH_BY_TYPE` only for a foreign type.
@@ -148,8 +149,7 @@ def _run_script_step(ai, call):
 
     The native walk no longer calls this (it calls the script directly and
     reports through `_report_script_error`, Stage 5a Task 4); it stays the
-    name for Python callers and the frozen walker oracle
-    (tests/helpers/ai_walker_oracle.py), on the same reporter.
+    name for Python callers, on the same reporter.
     """
     try:
         return call()
@@ -342,8 +342,9 @@ _MEMO_KEY_TYPES = (bool, int, float, str, type(None))
 # _refresh_conditional_status and _eval_conditional forward to those
 # bindings, for Python callers; the walk runs the same bodies without
 # looking either name up, so a patch of one is not seen by the walk (Stage
-# 5a Task 6a, spec R8 class i). The Python reference they were proven
-# against is the frozen test oracle, tests/helpers/ai_walker_oracle.py.
+# 5a Task 6a, spec R8 class i). They were proven against the frozen Python
+# walker (the test oracle, retired at Stage 7c's close); the walk is held to
+# its recorded vectors since (tests/unit/test_ai_walk_vectors.py).
 #
 # A TGCondition's status is read from `_status` (TGCondition.GetStatus's
 # body); its GetStatus is never called by the walk, so an override of it is
@@ -648,8 +649,7 @@ _TICK_SECONDS = 1.0 / 60.0
 # since phase 6 AI part 4 task 2, so the native roster reads the slot directly.
 # The native walk runs that body itself, with no lookup of this name (Stage 5a
 # Task 6a, spec R8 class i): this name is the Python entry point into the
-# slot, and what the frozen test oracle (tests/helpers/ai_walker_oracle.py)
-# calls.
+# slot.
 #
 # Called from every site that gates on game_time >= _next_update_time and can
 # still ACT on that gate, so the tree's sleep can never outlast the soonest
@@ -689,8 +689,8 @@ def _note_due_ret(when: float) -> bool:
     The native walk runs this body itself (the walk core's priority-list
     body, native/src/combat/src/ai_walk.cc, since Stage 5c Task 7), with no
     lookup of this name or of _note_due (Stage 5a Task 6a, spec R8 class
-    i). It stays defined, by name, as the frozen oracle's callee and
-    for the scheduler-invariant scans (spec R7)."""
+    i). It stays defined, by name, for the scheduler-invariant scans
+    (spec R7)."""
     _note_due(when)
     return True
 
@@ -710,8 +710,7 @@ def _note_due_ret(when: float) -> bool:
 # What stays here is what a Python caller outside the walk uses: the roster
 # and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
 # (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
-# `_timed_dispatch` calls them, the oracle and a foreign type's handler may
-# too), `_dispatch_lost_focus` (ships._deactivate_ai_tree) and the two S2
+# `_timed_dispatch` calls them, a foreign type's handler may too), `_dispatch_lost_focus` (ships._deactivate_ai_tree) and the two S2
 # entry points. The forwarders with no Python caller (`_dispatch_ai`, the
 # focus helpers, the reconcilers, `_dispatch_priority_child`,
 # `_condition_statuses`, `_any_condition`) are gone with the gates that read
@@ -719,11 +718,13 @@ def _note_due_ret(when: float) -> bool:
 #
 # The Python walker that used to stand behind these names is gone from the
 # engine (Mark, 2026-11-07: ported code keeps no permanent Python copy). It
-# is frozen as a test oracle, tests/helpers/ai_walker_oracle.py, which the
-# differential harness (tests/helpers/ai_walk_diff.py) runs on its "Python
-# side"; `oracle.install` binds the names it needs. Adding a node type or a
-# hook to the walk means adding it to the native walker, or dispatching it
-# to Python through _DISPATCH_BY_TYPE.
+# was frozen as a test oracle that the native walk was proven against, until
+# native App layer Stage 7c retired it for the vectors it recorded
+# (tests/fixtures/ai_walk_vectors/, checked by tests/unit/test_ai_walk_vectors.py
+# and its siblings): a change that moves a vector is BLOCKED unless Mark
+# rules it a behaviour change. Adding a node type or a hook to the walk
+# means adding it to the native walker, or dispatching it to Python through
+# _DISPATCH_BY_TYPE.
 _aitree_run = _aitree("aitree_run")
 
 
