@@ -19,7 +19,9 @@ new), nothing in the checkout changes. ``--case`` narrows the run to the
 tests whose name contains the substring (pytest ``-k``). ``--launch``
 records ONLY the two launch cases (``test_k1_gameloop_ai_trees``,
 ``test_sdk_dumb_fire_trees``), which boot the k1 fight headless: run it only
-with consent for a launch. Without it they are never run.
+with consent for a launch. Without it they are never run. They are stored as
+per-tick digests (Mark 2026-11-18: full, they would be 8.2 MB and 4.4 MB;
+``ai_walk_vectors.DIGEST_GROUPS``); every other case is a full vector.
 
 A re-record moves a vector: BLOCKED unless Mark has ruled that case a
 behaviour change (spec §10.1).

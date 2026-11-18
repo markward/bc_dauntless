@@ -81,3 +81,16 @@ def test_a_second_walk_vector_follows_its_first():
             base, n = v.split("#", 1)
             assert base in vectors and int(n) >= 1, v
             assert int(n) == 1 or "%s#%d" % (base, int(n) - 1) in vectors, v
+
+
+def test_the_launch_vectors_are_digests_and_no_other_is():
+    """Mark 2026-11-18: the two launch cases are stored as per-tick digests
+    (full, they would be 8.2 MB and 4.4 MB); every other case is full."""
+    wrong = []
+    for case, vector in awv.all_vectors():
+        digest = "digests" in vector
+        if digest != awv.is_digest_case(case) or (
+                digest and "ticks" in vector):
+            wrong.append(case)
+    assert not wrong, "stored in the wrong form: %s" % wrong
+    assert awv.DIGEST_GROUPS == {awv.LAUNCH_GROUP}

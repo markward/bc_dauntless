@@ -1142,14 +1142,65 @@ def _ticks_of(rec):
     return canon([[log, snap] for log, snap in rec.ticks])
 
 
+def _entry_invariants(rec):
+    e = rec.entries
+    return {"native": e["native"], "walked": e["native_walk"] > 0,
+            "conditional": e["native_s2"] > 0}
+
+
 def vector_of(rec):
     """A native :class:`Record` as a vector: its ticks, canonical, and the
     entry invariants ``check`` holds a run to."""
-    e = rec.entries
     return {"format": FORMAT, "ticks": _ticks_of(rec),
-            "entries": {"native": e["native"],
-                        "walked": e["native_walk"] > 0,
-                        "conditional": e["native_s2"] > 0}}
+            "entries": _entry_invariants(rec)}
+
+
+# ── digest vectors (Mark 2026-11-18) ────────────────────────────────────────
+#
+# The two launch cases would be 8.2 MB and 4.4 MB as full vectors, so they
+# are stored as one sha256 per tick of the SAME canonical record a full
+# vector holds (``[log, snapshot]`` through :func:`canon`, then sorted-key
+# compact JSON), plus the same entry invariants. Every other case stays
+# full. A digest says only WHICH tick first differs; the check then shows
+# the run's own record of that tick in full.
+
+#: The groups whose cases are stored as digests: the launch cases.
+DIGEST_GROUPS = frozenset(("test_ai_walk_vectors_launch",))
+
+
+def is_digest_case(case):
+    """Whether `case` (``<group>/<name>``) is stored as per-tick digests."""
+    return case.split("/", 1)[0] in DIGEST_GROUPS
+
+
+def _tick_json(tick):
+    import json
+    return json.dumps(tick, sort_keys=True, separators=(",", ":"))
+
+
+def tick_digest(tick):
+    """The sha256 (hex) of one canonical tick, ``[log, snapshot]``."""
+    import hashlib
+    return hashlib.sha256(_tick_json(tick).encode()).hexdigest()
+
+
+def _run_ticks(rec):
+    """A run's ticks, canonical, ONE at a time (a launch fight's whole
+    canonical record would be hundreds of MB of Python objects)."""
+    for log, snap in rec.ticks:
+        yield canon([log, snap])
+
+
+def digest_vector(vector):
+    """The digest form of a full walk `vector`."""
+    return {"format": FORMAT, "entries": dict(vector["entries"]),
+            "digests": [tick_digest(t) for t in vector["ticks"]]}
+
+
+def digest_vector_of(rec):
+    """A native :class:`Record` as a digest vector."""
+    return {"format": FORMAT, "entries": _entry_invariants(rec),
+            "digests": [tick_digest(t) for t in _run_ticks(rec)]}
 
 
 def value_vector(value):
@@ -1159,13 +1210,17 @@ def value_vector(value):
 
 
 def write(case, vector, root=None):
+    """Write `vector` as the case's file: sorted-key compact JSON, gzipped
+    deterministically (mtime 0, no file name in the header), so the same
+    walk re-recorded is the same bytes."""
     import gzip
     import json
     path = case_path(case, root)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(vector, sort_keys=True, separators=(",", ":"))
     tmp = path.with_name(path.name + ".tmp")
-    with gzip.GzipFile(tmp, "wb", mtime=0) as f:
+    with open(tmp, "wb") as raw, gzip.GzipFile(
+            filename="", mode="wb", fileobj=raw, mtime=0) as f:
         f.write(data.encode())
     tmp.replace(path)
 
@@ -1228,10 +1283,8 @@ def _first_path(a, b, path=""):
     return None if a == b else (path, a, b)
 
 
-def verify(vector, ticks, entries):
-    """None, or a message naming the tick and the first difference between
-    `vector` and a run (its canonical `ticks` and its `entries`), or the
-    entry invariant the run broke."""
+def _verify_entries(vector, entries):
+    """None, or the entry invariant a run (its `entries`) broke."""
     if entries["native"] < 1:
         return "the run never entered the native walker: %r" % (entries,)
     if entries["native_roster"] != entries["native"]:
@@ -1249,6 +1302,16 @@ def verify(vector, ticks, entries):
     if entries["native_walk"] and not any(entries["native_reconcile"]):
         return ("the run never ran the native reconciliation: %r"
                 % (entries,))
+    return None
+
+
+def verify(vector, ticks, entries):
+    """None, or a message naming the tick and the first difference between
+    `vector` and a run (its canonical `ticks` and its `entries`), or the
+    entry invariant the run broke."""
+    msg = _verify_entries(vector, entries)
+    if msg is not None:
+        return msg
     expect = vector["ticks"]
     if len(expect) != len(ticks):
         return "tick counts differ: vector %d, run %d" % (len(expect),
@@ -1270,21 +1333,58 @@ def verify(vector, ticks, entries):
     return None
 
 
+#: How much of the run's tick a digest mismatch shows.
+_SHOW_CHARS = 6000
+
+
+def verify_digests(vector, digests, entries, ticks):
+    """:func:`verify` for a digest `vector`: None, or a message naming the
+    entry invariant the run broke or the first tick whose digest differs.
+    `digests` are the run's per-tick digests; `ticks` its canonical ticks
+    (a sequence or an iterable read once, up to the differing tick), whose
+    differing one the message shows in full (truncated past
+    :data:`_SHOW_CHARS`): the digest cannot say what the vector held."""
+    msg = _verify_entries(vector, entries)
+    if msg is not None:
+        return msg
+    expect = vector["digests"]
+    first = next((t for t, (a, b) in enumerate(zip(expect, digests))
+                  if a != b), None)
+    if first is None:
+        if len(expect) != len(digests):
+            return "tick counts differ: vector %d, run %d" % (
+                len(expect), len(digests))
+        return None
+    tick = next(itertools.islice(iter(ticks), first, None))
+    shown = _tick_json(tick)
+    if len(shown) > _SHOW_CHARS:
+        shown = shown[:_SHOW_CHARS] + "... (%d more chars)" % (
+            len(shown) - _SHOW_CHARS)
+    return ("tick %d: digest differs (vector %s, run %s); ticks 0-%d agree. "
+            "The run's tick %d in full:\n  %s"
+            % (first, expect[first][:16], digests[first][:16], first - 1,
+               first, shown))
+
+
 def check(case, scene, ticks, warm_ticks=0, root=None):
-    """Run `scene` natively and hold it to the vector of `case`: raise
-    AssertionError naming the case, the tick and the first difference.
-    Returns the run's :class:`Record` (``native_entries`` and
-    ``native_record`` on it, as ``run_walk_diff``'s), so a test's own
-    assertions on the scene still run."""
+    """Run `scene` natively and hold it to the vector of `case` (full or
+    digest): raise AssertionError naming the case, the tick and the first
+    difference. Returns the run's :class:`Record` (``native_entries`` and
+    ``native_record`` on it), so a test's own assertions on the scene still
+    run."""
     vector = load(case, root)
     if warm_ticks:
         # A discarded first run: the first load of a heavy scene touches
-        # process-lifetime caches (run_walk_diff's warm-up).
+        # process-lifetime caches.
         run_side(scene, warm_ticks, native=True)
     rec = run_side(scene, ticks, native=True)
     rec.native_entries = rec.entries
     rec.native_record = rec
-    msg = verify(vector, _ticks_of(rec), rec.entries)
+    if "digests" in vector:
+        msg = verify_digests(vector, [tick_digest(t) for t in _run_ticks(rec)],
+                             rec.entries, _run_ticks(rec))
+    else:
+        msg = verify(vector, _ticks_of(rec), rec.entries)
     assert msg is None, "case %s: %s" % (case, msg)
     return rec
 
@@ -1299,13 +1399,17 @@ def check_value(case, value, root=None):
                              "%r" % (case, where, a, b))
 
 
-def record(case, scene, ticks, warm_ticks=0, root=None):
+def record(case, scene, ticks, warm_ticks=0, root=None, digest=None):
     """Record `scene`'s native run as the vector of `case` (the tool only;
     a re-record moves a vector, BLOCKED without a ruling naming the case).
+    `digest`: store per-tick digests; default :func:`is_digest_case`.
     Returns the vector."""
     if warm_ticks:
         run_side(scene, warm_ticks, native=True)
-    vector = vector_of(run_side(scene, ticks, native=True))
+    rec = run_side(scene, ticks, native=True)
+    if digest is None:
+        digest = is_digest_case(case)
+    vector = digest_vector_of(rec) if digest else vector_of(rec)
     write(case, vector, root)
     return vector
 
@@ -1327,29 +1431,33 @@ _PLUGIN = {"active": False}
 _PENDING = {}
 
 
-def _hold(vector):
+def _hold(make):
+    """Hold ``make(case)``, the vector of the running test's next case,
+    until the test's call reports."""
     import os
     if not _PLUGIN["active"]:
         raise RuntimeError(
             "%s is set but the recording plugin is not loaded: record "
             "through tools/record_ai_walk_vectors.py" % RECORD_ENV)
     nodeid = os.environ["PYTEST_CURRENT_TEST"].rsplit(" (", 1)[0]
-    _PENDING.setdefault(nodeid, []).append((next_case(), vector))
+    case = next_case()
+    _PENDING.setdefault(nodeid, []).append((case, make(case)))
 
 
 def recorded(rec):
     """In a recording run, hold the native `rec` of a walk the oracle has
     just agreed with as the running test's next case (written if the test
-    passes). Else nothing."""
+    passes; a digest case as its digests). Else nothing."""
     if recording_root() is not None:
-        _hold(vector_of(rec))
+        _hold(lambda case: digest_vector_of(rec) if is_digest_case(case)
+              else vector_of(rec))
 
 
 def recorded_value(value):
     """In a recording run, hold `value` (both walkers agreed on it) as the
     running test's next case (written if the test passes). Else nothing."""
     if recording_root() is not None:
-        _hold(value_vector(value))
+        _hold(lambda case: value_vector(value))
 
 
 def pytest_configure(config):

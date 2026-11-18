@@ -268,6 +268,15 @@ def test_a_case_is_named_alike_where_recorded_and_where_checked(nodeid,
 _VECTORS = []
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _drop_the_loaded_vectors():
+    """The loaded vectors (~120 MB of JSON as Python objects) are dropped
+    when this module ends: held for the session, every later test's
+    ``gc.collect`` walks them."""
+    yield
+    _VECTORS.clear()
+
+
 def _all_vectors():
     """Every recorded vector, loaded once for this module."""
     if not _VECTORS:
@@ -473,3 +482,117 @@ def test_recording_without_the_plugin_refuses(monkeypatch, tmp_path):
     monkeypatch.setattr(awv, "_PLUGIN", {"active": False})
     with pytest.raises(RuntimeError, match="record_ai_walk_vectors"):
         awv.recorded_value(1)
+
+
+# ── digest vectors (Mark 2026-11-18: the two launch cases) ───────────────────
+#
+# The k1 game-loop fight and the SDK dumb-fire trees would be 8.2 MB and
+# 4.4 MB as full vectors, so they are stored as one sha256 per tick of the
+# same canonical record a full vector holds, plus the entry invariants.
+
+def _sha256_hex(s):
+    import hashlib
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def test_only_the_launch_cases_are_digest_cases():
+    assert awv.is_digest_case(
+        "test_ai_walk_vectors_launch/test_k1_gameloop_ai_trees")
+    assert awv.is_digest_case(
+        "test_ai_walk_vectors_launch/test_sdk_dumb_fire_trees")
+    assert not awv.is_digest_case("test_ai_walk_vectors/test_x")
+    assert not awv.is_digest_case("test_ai_node_memos/test_y")
+
+
+def test_a_digest_is_the_sha256_of_the_canonical_tick(tmp_path):
+    import json
+    full = awv.record("g/full", _small_scene, 6, root=tmp_path, digest=False)
+    dig = awv.record("g/dig", _small_scene, 6, root=tmp_path, digest=True)
+    assert "ticks" not in dig and len(dig["digests"]) == 6
+    assert dig["entries"] == full["entries"]
+    for tick, digest in zip(full["ticks"], dig["digests"]):
+        assert digest == _sha256_hex(
+            json.dumps(tick, sort_keys=True, separators=(",", ":")))
+    assert awv.digest_vector(full) == dig
+
+
+def test_a_digest_vector_file_is_deterministic(tmp_path):
+    """gzip with mtime 0 and no stored file name: a re-record of the same
+    walk is byte-identical."""
+    awv.record("g/a", _small_scene, 6, root=tmp_path, digest=True)
+    first = awv.case_path("g/a", tmp_path).read_bytes()
+    awv.record("g/a", _small_scene, 6, root=tmp_path, digest=True)
+    assert awv.case_path("g/a", tmp_path).read_bytes() == first
+    flags, mtime = first[3], first[4:8]
+    assert mtime == b"\0\0\0\0"
+    assert not flags & 0x08, "a file name is stored in the gzip header"
+
+
+def test_a_digest_vector_checks_its_own_run(tmp_path):
+    awv.record("g/d", _small_scene, 6, root=tmp_path, digest=True)
+    rec = awv.check("g/d", _small_scene, 6, root=tmp_path)
+    assert rec.native_entries["native"] == 6
+
+
+def _mutated_small_scene(tick):
+    """`_small_scene` with one planted change at `tick`: the "Plain" leaf
+    is forced once (one extra ForceUpdate call, then a different schedule)."""
+    def build(mp):
+        scene = _small_scene(mp)
+        (ship,) = scene.ships()
+        plain = [n for n in _all_nodes(ship.GetAI())
+                 if n.GetName() == "Plain"][0]
+        inner = scene.step
+
+        def step(i):
+            if i == tick:
+                plain.ForceUpdate()
+            inner(i)
+        scene.step = step
+        return scene
+    return build
+
+
+def _all_nodes(root):
+    out, todo = [], [root]
+    while todo:
+        n = todo.pop()
+        out.append(n)
+        todo.extend(awv._Recorder.children(n))
+    return out
+
+
+def test_digest_mode_catches_what_full_mode_catches(tmp_path):
+    """One planted mutation, held to the full and the digest vector of the
+    same walk: both fail, at the same tick."""
+    awv.record("g/full", _small_scene, 8, root=tmp_path, digest=False)
+    awv.record("g/dig", _small_scene, 8, root=tmp_path, digest=True)
+    with pytest.raises(AssertionError) as full_err:
+        awv.check("g/full", _mutated_small_scene(4), 8, root=tmp_path)
+    with pytest.raises(AssertionError) as dig_err:
+        awv.check("g/dig", _mutated_small_scene(4), 8, root=tmp_path)
+    assert "tick 4" in str(full_err.value), full_err.value
+    assert "tick 4" in str(dig_err.value), dig_err.value
+    # The digest failure shows the run's tick in full: the planted call.
+    assert "ForceUpdate" in str(dig_err.value), dig_err.value
+
+
+@pytest.mark.parametrize("how", awv.PERTURBATIONS)
+def test_a_digest_vector_fails_where_its_full_vector_fails(how, tmp_path):
+    full = _one_vector(tmp_path)
+    bad = awv.digest_vector(awv.perturb(full, how))
+    ticks, entries = _as_run(full)
+    assert awv.verify_digests(bad, awv.digest_vector(full)["digests"],
+                              entries, ticks) is not None
+    assert awv.verify_digests(awv.digest_vector(full),
+                              awv.digest_vector(full)["digests"],
+                              entries, ticks) is None
+
+
+def test_a_digest_vector_holds_the_entry_invariants(tmp_path):
+    full = _one_vector(tmp_path)
+    dig = awv.digest_vector(full)
+    ticks, entries = _as_run(full)
+    entries.update(native=0, native_roster=0)
+    msg = awv.verify_digests(dig, dig["digests"], entries, ticks)
+    assert msg is not None and "never entered the native walker" in msg
