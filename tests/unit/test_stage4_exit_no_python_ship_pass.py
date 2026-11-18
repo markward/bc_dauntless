@@ -184,6 +184,14 @@ _CANT_FIRE = ("5b spec B10: _post_cant_fire stays Python, in position -- on "
 DRIVERS[("engine/appc/weapon_subsystems.py",
          "TorpedoSystem._post_cant_fire")] = (True, _CANT_FIRE)
 
+# Stage 8 (8.0.1): the native delivery loops (a due timer or process into its
+# handlers) push the "delivery" native context; a frame entered under it with
+# no SDK or driver frame above is attributed here.
+_DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
+             "EXCEPTION (c)'s family, one delivery per due timer or "
+             "process, into SDK-visible handlers (Stage 8; our design)")
+DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
+
 REMAINING = {
     ("engine/appc/ai.py", "ArtificialIntelligence._on_activated"): (
         False, _EDGE),
@@ -283,8 +291,13 @@ class _Probe:
             f = f.f_back
         # No SDK frame and no driver above: entered under a native SDK
         # stand-in, it is the SDK body's own call (B11).
-        if _h.native_context() == "stand-in":
+        ctx = _h.native_context()
+        if ctx == "stand-in":
             return "sdk"
+        # Entered under a Stage 8 delivery loop (a due timer or process into
+        # its handlers): the delivery driver's own call (8.0.1).
+        if ctx == "delivery":
+            return ("<native>", "delivery")
         return "plain"
 
     def trace(self, frame, event, _arg):
