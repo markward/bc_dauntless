@@ -598,7 +598,8 @@ MaterialInputs gather_material_inputs(
     const std::unordered_set<std::uint32_t>& normal_image_links,
     const std::unordered_map<std::uint32_t, int>& sibling_normal_for_image,
     const std::unordered_map<std::uint32_t, int>& sibling_orm_for_image,
-    const LinkResolver& resolver)
+    const LinkResolver& resolver,
+    bool added)
 {
     MaterialInputs in;
     in.image_to_texture = &image_to_texture;
@@ -609,6 +610,9 @@ MaterialInputs gather_material_inputs(
     in.sibling_normal_for_image = &sibling_normal_for_image;
     in.sibling_orm_for_image = &sibling_orm_for_image;
 
+    // An added shape takes only its OWN texture: texture and multi-texture
+    // properties on ancestors are skipped (spec 2026-11-18 added shapes §5).
+    bool own_links = true;
     auto consider = [&](std::uint32_t link) {
         auto idx = resolver.resolve(link);
         if (idx == LinkResolver::kInvalidIndex) return;
@@ -620,11 +624,13 @@ MaterialInputs gather_material_inputs(
         if (auto* p = std::get_if<nif::NiMaterialProperty>(&b)) {
             if (!in.material) in.material = p;
         } else if (auto* p = std::get_if<nif::NiTextureProperty>(&b)) {
+            if (added && !own_links) return;
             if (!in.texture) {
                 in.texture = p;
                 in.texture_link_id = link;
             }
         } else if (auto* p = std::get_if<nif::NiMultiTextureProperty>(&b)) {
+            if (added && !own_links) return;
             if (!in.multi_texture) in.multi_texture = p;
         } else if (auto* p = std::get_if<nif::NiAlphaProperty>(&b)) {
             if (!in.alpha) in.alpha = p;
@@ -636,6 +642,7 @@ MaterialInputs gather_material_inputs(
     };
 
     for (auto link : shape.av.property_links) consider(link);
+    own_links = false;
 
     if (shape_block_index >= f.block_ids.size()) return in;
     std::uint32_t cur_id = f.block_ids[shape_block_index];
@@ -1165,6 +1172,7 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
         MeshCpu cpu;
         std::string shape_name;
         int block = -1;
+        bool added = false;
         glm::mat4 to_model{1.0f};
         bool has_authored_normals = true;
         std::vector<glm::vec4> source_colours;  // NIF float colours; only for normal-less shapes
@@ -1203,7 +1211,10 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
             tex_result.sibling_specular_for_image,
             tex_result.normal_image_links,
             tex_result.sibling_normal_for_image,
-            tex_result.sibling_orm_for_image, resolver);
+            tex_result.sibling_orm_for_image, resolver,
+            std::binary_search(f.added_shape_blocks.begin(),
+                               f.added_shape_blocks.end(),
+                               static_cast<std::uint32_t>(i)));
         mat_inputs.image_filename_for_link = &tex_result.image_filename_for_link;
         mat_inputs.glow_alpha_image_links = &tex_result.glow_alpha_image_links;
         mat_inputs.sibling_emissive_for_image = &tex_result.sibling_emissive_for_image;
@@ -1375,6 +1386,9 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
         pm.cpu = std::move(cpu);
         pm.shape_name = shape->av.obj.name;
         pm.block = static_cast<int>(i);
+        pm.added = std::binary_search(f.added_shape_blocks.begin(),
+                                      f.added_shape_blocks.end(),
+                                      static_cast<std::uint32_t>(i));
         pm.to_model = shape_verts_for_sampling.back().to_model;
         pm.has_authored_normals = data->has_normals;
         if (data->authored_edges) pm.authored = &*data->authored_edges;
@@ -1416,11 +1430,13 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
             mesh.set_cpu_data(std::move(pm.cpu));
             mesh.set_shape_name(pm.shape_name);
             mesh.set_source_block(pm.block);
+            mesh.set_added(pm.added);
             model.meshes.push_back(std::move(mesh));
         } else {
             Mesh mesh = mesh_upload(std::move(pm.cpu));
             mesh.set_shape_name(pm.shape_name);
             mesh.set_source_block(pm.block);
+            mesh.set_added(pm.added);
             model.meshes.push_back(std::move(mesh));
         }
     }
