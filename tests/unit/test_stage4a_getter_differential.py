@@ -308,7 +308,7 @@ def test_a_property_of_that_name_goes_through_the_property():
     from engine.appc.projectiles import Torpedo
     t = Torpedo.__new__(Torpedo)
     t._cset = marker = object()                # the property's __slots__ slot
-    t.__dict__["_containing_set"] = object()  # the property wins over it
+    t.__dict__["_containing_set"] = object()  # owned-guard: the property wins over it
     assert t.GetContainingSet() is marker is oracle.ObjectClass_GetContainingSet(t)
     assert _h.slot_getter_path(t, ObjectClass, "GetContainingSet") == "getattr"
 

@@ -314,11 +314,9 @@ def preprocessor_is_stock(inst, sdk_class_name: str,
 # ── Counters ─────────────────────────────────────────────────────────────────
 
 #: Why a CALL ran the SDK's code (note): the instance or the SDK
-#: environment of its module is not stock ("not_stock"); a value the native
-#: code reads is not of a shape it reproduces ("no_mirror"); or
-#: DAUNTLESS_SET_INDEX_AUDIT=1 ("audit": SelectTarget, whose native
-#: popularity reads the set index the audit checks in GetClassObjectList).
-REASONS = ("not_stock", "no_mirror", "audit")
+#: environment of its module is not stock ("not_stock"); or a value the
+#: native code reads is not of a shape it reproduces ("no_mirror").
+REASONS = ("not_stock", "no_mirror")
 
 _counts: dict = {}
 

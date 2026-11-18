@@ -117,8 +117,8 @@ int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject*
 int radius_positive(PyObject* obj);
 
 // THE BLOCKER's per-planet reads (Stage 4c Task 4; combat_k2_planets in
-// host_bindings.cc), each exactly the frozen walk's
-// (tests/helpers/oracle_k2_planets._k2_planet_rows), in its order:
+// host_bindings.cc), each exactly the walk's (_k2_planet_rows, recorded as
+// tests/fixtures/k2_planets_vectors.json), in its order:
 //   k2_planet_contained   `frames.containing_set(obj) is pset`: 1 / 0 / -1
 //   k2_planet_location    `c = obj.GetWorldLocation()`, then c.x, c.y, c.z
 //                         as new references in xyz[]: 0 / -1

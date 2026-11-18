@@ -111,6 +111,9 @@ OWNED_NAMES = frozenset({
     # collides with particle and thunder seeds (attribute reads only).
     "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
     "_damage", "_spheres", "_fbm", "_seed",
+    # Stage 7d Task 5: an object's containing set (objects.py ObjectClass).
+    # DebrisChunk's plain `_containing_set` (no ObjectClass) carries escapes.
+    "_containing_set",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

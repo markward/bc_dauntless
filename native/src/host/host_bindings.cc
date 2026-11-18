@@ -18,7 +18,10 @@
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
+#include "set_members.h"
+#include "set_iteration.h"
 #include "owned_descr.h"
+#include "getters_internal.h"  // str_keys_only (cset::read)
 
 #include <algorithm>
 #include <cstring>
@@ -6263,13 +6266,15 @@ static PyMethodDef g_get_point_def = {
     "raises SystemError."};
 
 // ── The native set index (engine/appc/set_index.py) ─────────────────────────
-// One SetIndex (native/src/combat/.../set_index.h) mirrors every
-// SetClass._objects. Keys are object addresses. Its lifetime per set is the
-// set's own:
-//  - Members are BORROWED. The set's `_objects` dict keeps each one alive,
-//    and the index mirrors that dict exactly (three doors in sets.py, the
-//    writer guard and the audit in tests/unit/test_set_index.py), so a key
-//    in the index is a live object. A replaced or removed key is never
+// One SetIndex (native/src/combat/.../set_index.h) holds every
+// SetClass._objects, written in the same call as the dict by the membership
+// doors below (si::door_*; Stage 7d: one writer, so no audit; the Set row's
+// contact ids are written here too, si::write_contacts, with no Python round
+// trip). Keys are object addresses. Its lifetime per set is the set's own:
+//  - Members are BORROWED; the door that writes the index writes the dict
+//    that owns them (Stage 7d: the set's read-only `_objects`, written only
+//    by the native membership doors below, si::door_*), so a key in the
+//    index is a live object. A replaced or removed key is never
 //    dereferenced.
 //  - Each set is held by a WEAKREF whose callback forgets it. CPython clears
 //    weakrefs (running callbacks) before it clears the dying set's __dict__,
@@ -6479,6 +6484,405 @@ bool contact_nonempty(Host& h, Key set) {
         if (cls != nullptr && !h.ix.distinct_live(set, reinterpret_cast<Key>(cls)).empty())
             return true;
     return false;
+}
+
+// ── The membership doors (native App layer Stage 7d, spec
+// 2026-11-18-native-app-stage7d-set-membership section 2.2; our design) ──
+// Each sets.py door is ONE call that writes the set's read-only member
+// dicts (`_objects`, `_non_torpedo`: set_members.h) and the index core, so
+// the two cannot drift. Each returns flags for the Python follow-ups.
+//
+// Re-entrancy: Python may run only BEFORE the first write (the attribute
+// reads, a new set's weakref, a contact bucket rebuilt) or AFTER the dicts
+// and the index core agree (the bucket isinstance tests of reassess, the
+// returned tuple). In between only PyDict_* writes run: on an existing
+// dict they allocate keys tables, never a GC object, so no collection
+// starts (platform). Every reference a door drops (an overwritten value,
+// a popped value, `_non_torpedo`'s cleared items) is parked in a local and
+// released when the door returns. The hooks in between are a `str`
+// subclass key's __hash__ / __eq__: the identifier's, which runs exactly as
+// today's `_objects[ident] = obj` did, on the same key object, and, in the
+// add door's `_non_torpedo` rebuild (branch 2), every `_objects` key's
+// __hash__, re-hashed into the rebuilt dict as the old comprehension did. A
+// plain str runs no Python there, and neither do the engine's str
+// subclasses (`_TGString`, `Race`), which override neither. A raise among
+// the `_non_torpedo` writes drops the set's buckets (rebuilt on the next
+// read), so the new entry is never left in no bucket.
+//
+// The Set row's contact ids (spec section 2.3): a door whose contact view
+// changed writes them itself (write_contacts), on the main thread only; off
+// it (a finaliser on another thread) no mirror write is made, and the door
+// returns DEFERRED for Python's queued native_combat.push_set_members.
+constexpr int kNtChanged = 1;  // set_index.NT_CHANGED: proximity_cache.bump()
+constexpr int kContact = 2;    // set_index.CONTACT: the contact view changed
+constexpr int kDeferred = 4;   // set_index.DEFERRED: the Set row left to Python
+
+// native_combat's own main-thread test (`_get_ident() != _MAIN_IDENT`
+// queues): PyThread_get_thread_ident() against the module's `_MAIN_IDENT`,
+// read at each call (aitree's on_descriptor_main_thread; our design: the
+// same test, not an equivalent one). The module is imported once and held;
+// the import may run Python, so only where a door may. Throws with the
+// Python error on failure.
+bool on_main_thread() {
+    static PyObject* mod = nullptr;
+    static PyObject* name = PyUnicode_InternFromString("_MAIN_IDENT");
+    if (mod == nullptr) {
+        mod = PyImport_ImportModule("engine.appc.native_combat");
+        if (mod == nullptr) throw py::error_already_set();
+    }
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        throw std::logic_error("set index: engine.appc.native_combat has no _MAIN_IDENT");
+    }
+    if (!PyLong_CheckExact(v)) return false;  // the module's != then queues
+    const unsigned long ident = PyLong_AsUnsignedLong(v);
+    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();  // out of range: never this thread
+        return false;
+    }
+    return PyThread_get_thread_ident() == ident;
+}
+
+void ensure_contact_buckets(Host& h, Key s);  // below
+
+// The Set row's `ships` / `nebulae` ids: the native twin of the deleted
+// native_combat._members + push_set_members (spec section 2.3). The row is
+// the set's `__dict__["_nslot"]` when that is an exact int naming a Set
+// row, else nothing is written (`_slot_of(pSet) is None`). Each id is the
+// member's RECORD handle (equal to its `_nslot` at every write: register
+// pushes it, forget_rows clears it), -2 for kNoHandle or a handle of
+// another kind (`_list_entry`'s rule). A stale Set handle raises the
+// mirror's ValueError, as combat_set_ids does. May run Python (the
+// `__dict__` read, a contact bucket rebuilt) before the core is read; none
+// after.
+void write_contacts(Host& h, py::handle set) {
+    namespace cb = dauntless::combat;
+    static PyObject* s_dict = PyUnicode_InternFromString("__dict__");
+    static PyObject* s_nslot = PyUnicode_InternFromString("_nslot");
+    py::object d = py::reinterpret_steal<py::object>(PyObject_GetAttr(set.ptr(), s_dict));
+    if (!d) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
+        PyErr_Clear();  // getattr(pSet, "__dict__", None)
+        return;
+    }
+    if (!PyDict_Check(d.ptr())) return;
+    PyObject* v = PyDict_GetItemWithError(d.ptr(), s_nslot);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return;
+    }
+    if (!PyLong_CheckExact(v)) return;
+    int overflow = 0;
+    const long long slot = PyLong_AsLongLongAndOverflow(v, &overflow);
+    if (overflow != 0 || slot < 0 ||
+        static_cast<cb::Kind>((slot >> 60) & 7) != cb::Kind::Set)
+        return;
+    const Key s = key_of(set);
+    if (h.ix.has_set(s)) ensure_contact_buckets(h, s);
+    // ── From here no Python runs: the core read, then the mirror writes.
+    auto ids = [&](PyObject* cls) {
+        std::vector<std::int64_t> out;
+        if (cls == nullptr) return out;
+        for (Key k : h.ix.distinct_live(s, reinterpret_cast<Key>(cls))) {
+            const auto r = h.ix.record(k);
+            const std::int64_t t = r ? r->handle : cb::kNoHandle;
+            out.push_back(t < 0 || static_cast<cb::Kind>((t >> 60) & 7) != cb::Kind::Object
+                              ? cb::kRefUnrepresentable
+                              : t);
+        }
+        return out;
+    };
+    const std::vector<std::int64_t> ships = ids(h.ship_cls), nebulae = ids(h.nebula_cls);
+    cb::mirror().set_ids(slot, cb::Field::ships, ships);
+    cb::mirror().set_ids(slot, cb::Field::nebulae, nebulae);
+}
+
+// A door's contact view changed: the Set row written now on the main
+// thread (0), or DEFERRED off it. Only once the dicts and the index agree.
+int write_or_defer(Host& h, py::handle set) {
+    if (!on_main_thread()) return kDeferred;
+    write_contacts(h, set);
+    return 0;
+}
+
+// The set's two member dicts, owned. Anything but a SetMembers (or a
+// subtype: tests) raises: a rebinding is loud, never a silent desync.
+struct Members {
+    py::object objects, non_torpedo;
+};
+Members members_of(py::handle set) {
+    static PyObject* s_objects = PyUnicode_InternFromString("_objects");
+    static PyObject* s_non_torpedo = PyUnicode_InternFromString("_non_torpedo");
+    Members m;
+    m.objects = py::reinterpret_steal<py::object>(PyObject_GetAttr(set.ptr(), s_objects));
+    if (!m.objects) throw py::error_already_set();
+    m.non_torpedo =
+        py::reinterpret_steal<py::object>(PyObject_GetAttr(set.ptr(), s_non_torpedo));
+    if (!m.non_torpedo) throw py::error_already_set();
+    if (!dauntless::host::set_members::check(m.objects.ptr()) ||
+        !dauntless::host::set_members::check(m.non_torpedo.ptr())) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        throw py::type_error(
+            "a rebound _objects or _non_torpedo: a set's member dicts are the "
+            "_dauntless_host.SetMembers SetClass.__init__ made");
+    }
+    return m;
+}
+
+// The identifier's text for the index core (the dict keys the object).
+std::string ident_text(PyObject* ident) {
+    if (!PyUnicode_Check(ident)) throw py::type_error("set door: the identifier must be a str");
+    Py_ssize_t n = 0;
+    const char* u = PyUnicode_AsUTF8AndSize(ident, &n);
+    if (u == nullptr) throw py::error_already_set();
+    return std::string(u, static_cast<std::size_t>(n));
+}
+
+// set_index.record_args(obj): read before any write.
+struct Rec {
+    bool is_contact = false, is_ship = false;
+    std::int64_t target = dauntless::combat::kNoTarget, own_id = dauntless::combat::kNoId;
+    bool is_rock = false;
+    std::int64_t handle = dauntless::combat::kNoHandle;
+    bool is_planet = false, is_sun = false, delete_me = false, is_torpedo = false;
+};
+Rec rec_of(py::handle r) {
+    PyObject* t = r.ptr();
+    if (!PyTuple_Check(t) || PyTuple_GET_SIZE(t) != 10)
+        throw py::type_error("set_door_add: rec is set_index.record_args(obj), a 10-tuple");
+    auto flag = [t](Py_ssize_t i) {
+        int v = PyObject_IsTrue(PyTuple_GET_ITEM(t, i));
+        if (v < 0) throw py::error_already_set();
+        return v == 1;
+    };
+    auto num = [t](Py_ssize_t i) {
+        long long v = PyLong_AsLongLong(PyTuple_GET_ITEM(t, i));
+        if (v == -1 && PyErr_Occurred()) throw py::error_already_set();
+        return static_cast<std::int64_t>(v);
+    };
+    Rec x;
+    x.is_contact = flag(0);
+    x.is_ship = flag(1);
+    x.target = num(2);
+    x.own_id = num(3);
+    x.is_rock = flag(4);
+    x.handle = num(5);
+    x.is_planet = flag(6);
+    x.is_sun = flag(7);
+    x.delete_me = flag(8);
+    x.is_torpedo = flag(9);
+    return x;
+}
+
+// Every contact bucket of a set the index holds exists (only a raising
+// class test erases one): its contact test is a bucket read. May run
+// Python, so only before a door's first write.
+void ensure_contact_buckets(Host& h, Key s) {
+    for (PyObject* cls : {h.ship_cls, h.nebula_cls})
+        if (!h.ix.has_bucket(s, reinterpret_cast<Key>(cls))) create_bucket(h, s, cls);
+}
+
+// Is `obj` (an entry's object in `s`) a ship or a nebula? Its buckets'
+// answer, the class test it was added (or reclassified) with.
+bool contact(Host& h, Key s, Key obj) {
+    return h.ix.bucket_holds(s, reinterpret_cast<Key>(h.ship_cls), obj) ||
+           h.ix.bucket_holds(s, reinterpret_cast<Key>(h.nebula_cls), obj);
+}
+
+// `d.pop(key, deflt)` (one lookup, as dict.pop): a new reference.
+PyObject* dict_pop(PyObject* d, PyObject* key, PyObject* deflt) {
+#if PY_VERSION_HEX >= 0x030D0000
+    PyObject* out = nullptr;
+    int r = PyDict_Pop(d, key, &out);
+    if (r < 0) throw py::error_already_set();
+    if (r == 0) {
+        Py_INCREF(deflt);
+        return deflt;
+    }
+    return out;
+#else
+    PyObject* out = _PyDict_Pop(d, key, deflt);
+    if (out == nullptr) throw py::error_already_set();
+    return out;
+#endif
+}
+
+// AddObjectToSet's door: `_objects[ident] = obj`, the index add and its
+// bucket reassessment, and `_non_torpedo`'s three branches (the former
+// sets._index_member, exactly). CONTACT is the deleted set_index.on_added's
+// push condition.
+int door_add(py::handle set, py::handle ident_h, py::handle obj, py::handle rec_h) {
+    auto& h = host();
+    if (h.ship_cls == nullptr) throw std::logic_error("set index: set_index_configure first");
+    Members m = members_of(set);
+    PyObject* ident = ident_h.ptr();
+    const std::string id = ident_text(ident);
+    const Rec rec = rec_of(rec_h);
+    const Key s = key_of(set), o = key_of(obj);
+    // Before any write (each may run Python): a new set is watched (first: a
+    // set that cannot be weakly referenced is refused) and gets its contact
+    // buckets, empty; an existing one has them.
+    if (!h.ix.has_set(s)) {
+        watch(h, set);
+        create_bucket(h, s, h.ship_cls);
+        create_bucket(h, s, h.nebula_cls);
+    } else {
+        ensure_contact_buckets(h, s);
+    }
+    PyObject* prev = PyDict_GetItemWithError(m.objects.ptr(), ident);
+    if (prev == nullptr && PyErr_Occurred()) throw py::error_already_set();
+    // Parked: every reference this door drops, released as it returns.
+    std::vector<py::object> dead;
+    py::object previous = py::reinterpret_borrow<py::object>(prev);  // kept: compared below
+    const bool has_prev = prev != nullptr && prev != Py_None;  // `previous is not None`
+    const bool contact_prev = has_prev && prev != obj.ptr() && contact(h, s, key_of(prev));
+    const bool seen_prev = contact_prev && h.ix.visible(s, key_of(prev));
+    const bool seen_new = rec.is_contact && h.ix.visible(s, o);
+    // Read before the core add, which may erase previous's record.
+    const bool prev_torpedo = has_prev && h.ix.torpedo(key_of(prev));
+
+    // ── The writes: no Python between them (but a str subclass key's hooks).
+    if (PyDict_SetItem(m.objects.ptr(), ident, obj.ptr()) < 0) throw py::error_already_set();
+    h.ix.add(s, id, o, rec.is_ship, rec.target, rec.own_id, rec.is_rock, rec.handle,
+             rec.is_planet, rec.is_sun, rec.delete_me, rec.is_torpedo);
+    int flags = 0;
+    PyObject* nt = m.non_torpedo.ptr();
+    try {
+        if (rec.is_torpedo) {
+            // 1. A torpedo: `_non_torpedo.pop(ident, None) is not None`.
+            PyObject* v = dict_pop(nt, ident, Py_None);
+            dead.push_back(py::reinterpret_steal<py::object>(v));
+            if (v != Py_None) flags |= kNtChanged;
+        } else if (has_prev && prev_torpedo) {
+            // 2. A non-torpedo over a torpedo: the identifier kept its slot in
+            // `_objects` but is new to `_non_torpedo`, which would append it:
+            // rebuilt IN PLACE from `_objects` in slot order without torpedoes.
+            Py_ssize_t pos = 0;
+            PyObject *k = nullptr, *v = nullptr;
+            while (PyDict_Next(nt, &pos, &k, &v)) {
+                dead.push_back(py::reinterpret_borrow<py::object>(k));
+                dead.push_back(py::reinterpret_borrow<py::object>(v));
+            }
+            PyDict_Clear(nt);
+            std::vector<std::pair<py::object, py::object>> items;  // a snapshot:
+            items.reserve(static_cast<std::size_t>(PyDict_GET_SIZE(m.objects.ptr())));
+            pos = 0;  // a key hook below cannot change what is copied
+            while (PyDict_Next(m.objects.ptr(), &pos, &k, &v))
+                if (!h.ix.torpedo(key_of(v)))
+                    items.emplace_back(py::reinterpret_borrow<py::object>(k),
+                                       py::reinterpret_borrow<py::object>(v));
+            for (auto& [key, val] : items)
+                if (PyDict_SetItem(nt, key.ptr(), val.ptr()) < 0) throw py::error_already_set();
+            for (auto& kv : items) {
+                dead.push_back(std::move(kv.first));
+                dead.push_back(std::move(kv.second));
+            }
+            flags |= kNtChanged;
+        } else {
+            // 3. Otherwise: `_non_torpedo[ident] = obj` (an overwrite keeps its
+            // slot).
+            PyObject* v = PyDict_GetItemWithError(nt, ident);
+            if (v == nullptr && PyErr_Occurred()) throw py::error_already_set();
+            if (v != nullptr) dead.push_back(py::reinterpret_borrow<py::object>(v));
+            if (PyDict_SetItem(nt, ident, obj.ptr()) < 0) throw py::error_already_set();
+            flags |= kNtChanged;
+        }
+    } catch (...) {
+        // The new entry is in no bucket yet (an overwrite took the slot out
+        // of all of them): every bucket goes, to be rebuilt on the next read
+        // (as reassess's own failure path relies on). `_non_torpedo` may be
+        // part-written (Task 2 review M3).
+        std::vector<py::object> gone;  // released here, before `dead`
+        for (Key cls : h.ix.bucket_classes(s)) drop_bucket(h, s, cls, gone);
+        throw;
+    }
+    // ── The dicts and the index core agree: Python may run from here.
+    // An overwrite took the slot out of every bucket; a new entry is in
+    // none yet.
+    reassess(h, s, obj.ptr());
+    if ((rec.is_contact && !seen_new) || (seen_prev && !h.ix.visible(s, key_of(prev)))) {
+        flags |= kContact;
+        flags |= write_or_defer(h, set);
+    }
+    return flags;
+}
+
+// A removal door's first step, before its handlers: the entry LEAVING
+// (hidden from the contact view only). CONTACT is the deleted
+// set_index.on_leaving's push condition.
+int door_leaving(py::handle set, py::handle ident_h) {
+    auto& h = host();
+    members_of(set);  // a rebound dict is refused here too
+    const std::string id = ident_text(ident_h.ptr());
+    const Key s = key_of(set);
+    if (!h.ix.has_set(s)) return 0;
+    ensure_contact_buckets(h, s);
+    auto o = h.ix.object_at(s, id);
+    if (!o) return 0;
+    const bool seen = contact(h, s, *o) && h.ix.visible(s, *o);
+    h.ix.mark_leaving(s, id);
+    if (!seen || h.ix.visible(s, *o)) return 0;
+    return kContact | write_or_defer(h, set);
+}
+
+// A removal door's pop, after its handlers: `_non_torpedo.pop(name, None)`,
+// `_objects.pop(name, absent)`, the index remove. A non-str or absent name
+// changes nothing (an entry found has a str key: the add door requires
+// one). CONTACT is the deleted set_index.on_removed's push condition. The
+// three doors' behaviour is pinned by the vectors in
+// tests/unit/test_set_doors_differential.py (recorded from the retired frozen
+// door oracle).
+py::tuple door_pop(py::handle set, py::handle name_h, py::handle absent) {
+    auto& h = host();
+    Members m = members_of(set);
+    PyObject* name = name_h.ptr();
+    const Key s = key_of(set);
+    if (!PyUnicode_Check(name)) {
+        // `_non_torpedo.pop(name, None)` raises for an unhashable name, as
+        // here; an equal non-str key cannot exist unless a key's __eq__ says
+        // so, which no write of the dicts below may take on trust.
+        for (PyObject* d : {m.non_torpedo.ptr(), m.objects.ptr()}) {
+            int has = PyDict_Contains(d, name);
+            if (has < 0) throw py::error_already_set();
+            if (has) throw py::type_error("set door: a non-str name matches a member");
+        }
+        return py::make_tuple(absent, 0);
+    }
+    // The name's text, before any write. An entry the add door made has
+    // encodable text, so a name that cannot be encoded (a lone surrogate)
+    // names no entry: absent, a silent no-op (spec section 2.2; Task 2
+    // review M1), unless a key's __eq__ claims it, which no write below may
+    // take on trust.
+    std::string id;
+    try {
+        id = ident_text(name);
+    } catch (py::error_already_set&) {
+        for (PyObject* d : {m.non_torpedo.ptr(), m.objects.ptr()}) {
+            int has = PyDict_Contains(d, name);
+            if (has < 0) throw py::error_already_set();
+            if (has) throw;
+        }
+        return py::make_tuple(absent, 0);
+    }
+    if (h.ix.has_set(s)) ensure_contact_buckets(h, s);
+    // ── The writes: no Python between them (but a str subclass key's hooks:
+    // its __hash__ / __eq__, and the dealloc of a stored key whose last
+    // reference a pop drops; a plain str's runs no Python).
+    int flags = 0;
+    py::object nt_val = py::reinterpret_steal<py::object>(
+        dict_pop(m.non_torpedo.ptr(), name, Py_None));  // parked
+    if (nt_val.ptr() != Py_None) flags |= kNtChanged;
+    py::object removed = py::reinterpret_steal<py::object>(
+        dict_pop(m.objects.ptr(), name, absent.ptr()));
+    if (removed.ptr() == absent.ptr()) return py::make_tuple(removed, flags);
+    const Key r = key_of(removed);
+    const bool seen = contact(h, s, r) && h.ix.visible(s, r);
+    h.ix.remove(s, id);
+    // ── The dicts and the index core agree: the row write (and the tuple)
+    // may run Python.
+    if (seen && !h.ix.visible(s, r)) flags |= kContact | write_or_defer(h, set);
+    return py::make_tuple(removed, flags);
 }
 }  // namespace si
 
@@ -6984,6 +7388,108 @@ std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
 }
 
 }  // namespace dauntless::host::native_roster
+
+// ── SDK set iteration and lookup (set_iteration.h; Stage 7d Task 4) ─────────
+namespace dauntless::host::set_iteration {
+namespace {
+
+// An interned name, retry-safe: nullptr (MemoryError set) leaves the slot
+// empty for the next call.
+PyObject* name(PyObject*& slot, const char* s) {
+    if (slot == nullptr) slot = PyUnicode_InternFromString(s);
+    return slot;
+}
+
+// `self._objects`, a new reference, or nullptr with the error.
+PyObject* members_of(PyObject* self) {
+    static PyObject* s = nullptr;
+    PyObject* n = name(s, "_objects");
+    return n == nullptr ? nullptr : PyObject_GetAttr(self, n);
+}
+
+// The set's own read-only member dict (not a subclass: a subclass may
+// override a read).
+bool exact(PyObject* objects) {
+    PyTypeObject* t = set_members::type();
+    if (t == nullptr) {
+        PyErr_Clear();  // readied at module init; never fails here
+        return false;
+    }
+    return Py_IS_TYPE(objects, t);
+}
+
+}  // namespace
+
+PyObject* get_object(PyObject* self, PyObject* key) {
+    PyObject* objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    PyObject* out = nullptr;
+    if (exact(objects)) {
+        // dict.get: the lookup's own hooks (a key's __eq__) run as there.
+        out = PyDict_GetItemWithError(objects, key);
+        if (out != nullptr) Py_INCREF(out);
+        else if (!PyErr_Occurred()) out = Py_NewRef(Py_None);
+    } else {
+        static PyObject* s_get = nullptr;
+        PyObject* n = name(s_get, "get");
+        if (n != nullptr) out = PyObject_CallMethodOneArg(objects, n, key);
+    }
+    Py_DECREF(objects);
+    return out;
+}
+
+PyObject* get_first_object(PyObject* self, PyObject*) {
+    PyObject* objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    if (exact(objects)) {
+        Py_ssize_t pos = 0;
+        PyObject *k = nullptr, *v = nullptr;
+        PyObject* out = PyDict_Next(objects, &pos, &k, &v) ? v : Py_None;
+        Py_INCREF(out);  // before the dict can go
+        Py_DECREF(objects);
+        return out;
+    }
+    // The body's own steps: `if not self._objects: return None`, then
+    // `next(iter(self._objects.values()))` (a second read, as the body's).
+    const int truth = PyObject_IsTrue(objects);
+    Py_DECREF(objects);
+    if (truth < 0) return nullptr;
+    if (truth == 0) Py_RETURN_NONE;
+    objects = members_of(self);
+    if (objects == nullptr) return nullptr;
+    static PyObject* s_values = nullptr;
+    PyObject* n = name(s_values, "values");
+    PyObject* values = n == nullptr ? nullptr : PyObject_CallMethodNoArgs(objects, n);
+    Py_DECREF(objects);
+    if (values == nullptr) return nullptr;
+    PyObject* it = PyObject_GetIter(values);
+    Py_DECREF(values);
+    if (it == nullptr) return nullptr;
+    PyObject* out = PyIter_Next(it);
+    Py_DECREF(it);
+    if (out == nullptr && !PyErr_Occurred()) PyErr_SetNone(PyExc_StopIteration);
+    return out;
+}
+
+PyObject* get_next_object(PyObject* self, PyObject* obj_id) {
+    if (PyLong_CheckExact(obj_id)) {
+        int overflow = 0;
+        const long long id = PyLong_AsLongLongAndOverflow(obj_id, &overflow);
+        if (overflow == 0) {  // an exact int raises nothing else here
+            // The index keys a set by address and holds its members
+            // borrowed from the dict that owns them: the key found is a live
+            // object, owned before anything else can run.
+            const auto k = si::host().ix.next_after_id(si::key_of(self), id);
+            if (!k) Py_RETURN_NONE;
+            return Py_NewRef(si::member(*k));
+        }
+    }
+    static PyObject* s_body = nullptr;
+    PyObject* n = name(s_body, "_get_next_object_py");
+    return n == nullptr ? nullptr : PyObject_CallMethodOneArg(self, n, obj_id);
+}
+
+}  // namespace dauntless::host::set_iteration
 
 // ── The AI memos: version guard, self-test and switch ───────────────────────
 // The native AI keeps two memos of verdicts Python decided (`stockmemo`,
@@ -11050,8 +11556,7 @@ PyMethodDef test_read_radius_def = {
 // times an int is exact, and float(product) rounds as the double product).
 // A call the native path cannot answer exactly returns its reason as a str:
 // "no_mirror" (a value of another shape, a stale handle, or a Python
-// exception, cleared) or "audit" (DAUNTLESS_SET_INDEX_AUDIT=1:
-// GetClassObjectList's audit of the set index runs only on the SDK path).
+// exception, cleared).
 // The caller then runs the SDK body for the whole call, which gives the
 // SDK's answer and raises the SDK's exception; every read here is pure, so
 // reading it twice changes nothing. No ship returns the SDK's int -1.
@@ -11070,7 +11575,7 @@ struct Host {
     PyObject *s_contains, *s_ObjectGroupWithInfo_Cast, *s_pTargetGroup, *s_Priority;
     PyObject *s_bSetShipTarget, *s_sCurrentTarget, *s_fMinimumFullGoodDistance;
     PyObject* s_weights[9];
-    PyObject *r_no_mirror, *r_audit;
+    PyObject* r_no_mirror;
 };
 
 Host& host() {
@@ -11107,7 +11612,6 @@ Host& host() {
                                   "fDamageFactor",   "fPriorityFactor", "fPopularityFactor"};
         for (int i = 0; i < 9; ++i) p->s_weights[i] = intern(weights[i]);
         p->r_no_mirror = intern("no_mirror");
-        p->r_audit = intern("audit");
         return p;
     }();
     return *h;
@@ -11196,13 +11700,6 @@ bool read_forward(PyObject* o, double out[3]) {
 
 py::object reason(PyObject* r) { return py::reinterpret_borrow<py::object>(r); }
 
-// DAUNTLESS_SET_INDEX_AUDIT=1, as engine/appc/sets.py reads it (at use;
-// os.environ writes reach the C environment).
-bool set_index_audit() {
-    const char* v = std::getenv("DAUNTLESS_SET_INDEX_AUDIT");
-    return v != nullptr && std::strcmp(v, "1") == 0;
-}
-
 // GetTargetRating's reads, in the SDK's order. Throws error_already_set on
 // a Python exception (the binding turns an Exception into "no_mirror").
 // `app`: the gated SDK function's __globals__["App"], where its body reads
@@ -11213,11 +11710,6 @@ py::object rate(PyObject* inst, PyObject* target, PyObject* app) {
     py::object code_ai = attr(inst, h.s_pCodeAI);
     py::object ship = call0(code_ai.ptr(), h.s_GetShip);
     if (py_eq(ship.ptr(), Py_None)) return py::int_(-1);
-    // The set index audit checks the index against a scan in
-    // GetClassObjectList, which the native popularity never calls: with it
-    // on, the call is the SDK's.
-    if (set_index_audit()) return reason(h.r_audit);
-
     dauntless::combat::RatingInputs in{};
     // vDifference = pTarget.GetWorldLocation() - pOurShip.GetWorldLocation();
     // vOurForward = pOurShip.GetWorldForwardTG()
@@ -14439,6 +14931,86 @@ PyMethodDef rng_draws_def = {
 }  // namespace fireupd
 }  // namespace
 
+// ── An object's containing set, from its Object row (Stage 7d Task 5) ──────
+// ObjectClass._containing_set is an OwnedRef("Set") (native App layer Stage
+// 7d Task 5, spec 2026-11-18-native-app-stage7d-set-membership-design.md
+// §2.5; our design): while the object has a row, the row holds the only
+// copy -- the Set's handle, -1 for None, -2 for a referent the mirror cannot
+// name, read back from the NON-owned `_containing_set_keep` -- and the
+// instance dict has no copy. cset::read is the descriptor's ROW path
+// (OwnedRef._get_slow; owned_descr.cc's kRef), with no Python: the row's
+// handle through Mirror::get_ref (a freed row reads -1), its live object
+// through THE ROW OBJECT TABLE (Stage 7e), a -2 through the keep. Every case
+// that path does not answer -- no built exact dict holding only str keys, no
+// exact-int Object `_nslot`, a stale handle, a live handle whose object is
+// gone, a -2 with no keep, an owned write queued off the main thread
+// (read-your-writes, Stage 7b §5.4: the Python body overlays it) -- is 0,
+// and each caller says what it does then. No class is checked: a class that
+// hides the field gets no Object row (native_combat._hidden_fields; Torpedo
+// is row-less by design), so an object with one reads it through ObjectClass's
+// own descriptor.
+namespace {
+namespace cset {
+
+namespace cb = dauntless::combat;
+
+// The keep's key, interned (a name of the descriptor's, not an owned field).
+PyObject* keep_name() {
+    static PyObject* n = PyUnicode_InternFromString("_containing_set_keep");
+    return n;
+}
+
+// 1: *out is what `obj._containing_set` reads, BORROWED (Py_None, the row's
+// live set, or at -2 the keep, which `obj`'s dict holds), and *row the row's
+// handle (-1 for None, kRefUnrepresentable at -2, else that live Set row).
+// 0: not answered here (above). Never leaves an error set.
+int read(PyObject* obj, PyObject** out, std::int64_t* row) {
+    if (dauntless::host::owned_descr::pending_off_main()) return 0;
+    PyObject* d = dauntless::host::k1_built_dict(obj);
+    if (d == nullptr || !dauntless::host::method_getters::detail::str_keys_only(d)) return 0;
+    PyObject* hs = PyDict_GetItemWithError(d, dauntless::host::nslot_name());
+    if (hs == nullptr || !PyLong_CheckExact(hs)) {
+        PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
+        return 0;
+    }
+    int overflow = 0;
+    const long long h = PyLong_AsLongLongAndOverflow(hs, &overflow);
+    if (overflow != 0 || h < 0 ||
+        (h >> 60) != static_cast<long long>(cb::Kind::Object)) {
+        PyErr_Clear();
+        return 0;
+    }
+    std::int64_t t = -1;
+    try {
+        t = cb::mirror().get_ref(h, cb::Field::_containing_set);
+    } catch (const std::exception&) {
+        return 0;  // a stale handle: the descriptor reads the dict copy
+    }
+    if (t >= 0) {
+        PyObject* s = dauntless::host::rowobj::borrowed(t);
+        if (s == nullptr) return 0;  // the row outlived its object
+        *out = s;
+        *row = t;
+        return 1;
+    }
+    if (t == -1) {
+        *out = Py_None;
+        *row = -1;
+        return 1;
+    }
+    PyObject* keep = keep_name() ? PyDict_GetItemWithError(d, keep_name()) : nullptr;
+    if (keep == nullptr) {
+        PyErr_Clear();
+        return 0;
+    }
+    *out = keep;
+    *row = cb::kRefUnrepresentable;
+    return 1;
+}
+
+}  // namespace cset
+}  // namespace
+
 // ── subsystems_hidden native (Stage 5b, spec B9 and its §7.2 amendment) ─────
 // combat_subsystems_hidden(obj) answers sensor_media.subsystems_hidden(obj)
 // (the frozen copy is tests/helpers/fire_glue_oracle.py) for the AI's
@@ -14507,7 +15079,7 @@ struct Host {
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
     PyObject *s_g_kSetManager, *s_rendered_set_name, *s_set_dict, *s_bridge;
-    PyObject *s_background_model, *s_player, *s_containing_set, *s_mapped, *s_objects;
+    PyObject *s_background_model, *s_player, *s_mapped, *s_objects;
     PyObject *s_shape, *s_sphere, *s_centre_gu, *s_normal, *s_table;
     PyObject *s_outer_fade_gu, *s_scale_height_frac, *s_scale_height_min_gu;
     PyObject *s_sphere_radius_gu, *s_sphere_edge_frac, *s_ctx_field, *s_ctx_conceal;
@@ -14559,7 +15131,6 @@ Host& host() {
         p->s_bridge = intern("bridge");
         p->s_background_model = intern("_background_model");
         p->s_player = intern("_player");
-        p->s_containing_set = intern("_containing_set");
         p->s_mapped = intern("_system_map_applied");   // region_hooks._FLAG_ATTR
         p->s_objects = intern("_objects");
         p->s_shape = intern("shape");
@@ -14848,12 +15419,12 @@ PyObject* viewing_set_in_place(Host& h) {
     if (player == nullptr) return nullptr;
     if (player == Py_None) return Py_None;
     // player.GetContainingSet(): ObjectClass's getter reads the
-    // `_containing_set` slot, the instance dict's value.
+    // `_containing_set` slot, an OwnedRef its Object row owns (Stage 7d
+    // Task 5): cset::read, else the fallback (a row-less player).
     if (!is_sub(player, h.ObjectClass)) return nullptr;
-    Ref pd = dict_of(player);
-    if (pd.p == nullptr) return nullptr;
-    PyObject* s = item(pd.p, h.s_containing_set);
-    if (s == nullptr) return nullptr;
+    PyObject* s = nullptr;
+    std::int64_t srow = -1;
+    if (cset::read(player, &s, &srow) != 1) return nullptr;
     if (s == Py_None) return Py_None;
     // `pSet is not None and hasattr(pSet, "_objects")`
     if (!is_sub(s, h.SetClass)) return nullptr;
@@ -14978,7 +15549,7 @@ std::variant<const std::vector<cb::FieldSource>*, Key> belt_for(Host& h, std::in
 // What the target is, read once: its Object row and its containing set.
 struct Target {
     std::int64_t row = -1;
-    PyObject* pset = Py_None;   // borrowed: the target's `_containing_set`
+    PyObject* pset = Py_None;   // borrowed: what its containing set reads
     std::int64_t pset_row = -1;
 };
 
@@ -14992,14 +15563,16 @@ bool target_ok(Host& h, PyObject* obj, Target* t) {
     const cb::Mirror& m = cb::mirror();
     const cb::ObjectRow* o = t->row < 0 ? nullptr : m.object(t->row);
     if (o == nullptr || !startfire::xform_ok(m, *o)) return false;
-    Ref d = dict_of(obj);
-    if (d.p == nullptr) return false;
-    PyObject* s = item(d.p, h.s_containing_set);
-    if (s == nullptr) return false;
+    // Its containing set, from the row that owns it (Stage 7d Task 5): None,
+    // or a live Set row and its object; a -2 (a set the mirror cannot name)
+    // and every case cset::read leaves are the fallback.
+    PyObject* s = nullptr;
+    std::int64_t srow = -1;
+    if (cset::read(obj, &s, &srow) != 1) return false;
     t->pset = s;
-    if (s == Py_None) return o->_containing_set == -1;
-    t->pset_row = row_of(s, cb::Kind::Set);
-    return t->pset_row >= 0 && m.set(t->pset_row) != nullptr && o->_containing_set == t->pset_row;
+    if (s == Py_None) return true;
+    t->pset_row = srow;
+    return srow >= 0 && m.set(srow) != nullptr;
 }
 
 // ── field_strength_at ───────────────────────────────────────────────────────
@@ -21953,8 +22526,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "engine.appc.sensor_occlusion._contains(...).");
 
     // ── The native set index: SetClass membership by class, contact view ─
-    // engine/appc/set_index.py is the only caller; sets.py's three doors and
-    // native_combat.reclassify keep it in step with SetClass._objects.
+    // engine/appc/set_index.py and sets.py's three doors are the callers;
+    // the doors write it with SetClass._objects (set_door_*), and
+    // native_combat.reclassify re-tests its classes.
     m.def("set_index_configure",
           [](py::handle ship_cls, py::handle nebula_cls) {
               auto& h = si::host();
@@ -21971,40 +22545,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("ship_cls"), py::arg("nebula_cls"),
           "The ShipClass and Nebula classes the contact view buckets by.");
-    m.def("set_index_add",
-          [](py::handle set, const std::string& ident, py::handle obj, bool is_ship,
-             std::int64_t target_id, std::int64_t obj_id, bool is_rock,
-             std::int64_t handle, bool is_planet, bool is_sun, bool delete_me) {
-              auto& h = si::host();
-              if (h.ship_cls == nullptr)
-                  throw std::logic_error("set index: set_index_configure first");
-              si::Key s = si::key_of(set);
-              bool new_set = !h.ix.has_set(s);
-              if (new_set) si::watch(h, set);  // first: a set that cannot be
-                                               // weakly referenced is refused
-              // The replaced key (an overwrite) may already be freed by the
-              // time this runs: it is never dereferenced.
-              h.ix.add(s, ident, si::key_of(obj), is_ship, target_id, obj_id,
-                       is_rock, handle, is_planet, is_sun, delete_me);
-              if (new_set) {
-                  si::create_bucket(h, s, h.ship_cls);
-                  si::create_bucket(h, s, h.nebula_cls);
-              } else {
-                  // An overwrite took the slot out of every bucket; a new
-                  // entry is in none yet.
-                  si::reassess(h, s, obj.ptr());
-              }
+    // THE MEMBERSHIP DOORS (native App layer Stage 7d, spec
+    // 2026-11-18-native-app-stage7d-set-membership section 2.2): sets.py's
+    // three doors, each one call writing the read-only member dicts and the
+    // index (si::door_*). The read-only type itself: set_members.h.
+    if (dauntless::host::set_members::add_to_module(m.ptr()) < 0)
+        throw py::error_already_set();
+    m.def("set_door_add",
+          [](py::handle set, py::handle ident, py::handle obj, py::handle rec) {
+              return si::door_add(set, ident, obj, rec);
           },
-          py::arg("set"), py::arg("ident"), py::arg("obj"), py::arg("is_ship"),
-          py::arg("target_id"), py::arg("obj_id"), py::arg("is_rock") = false,
-          py::arg("handle") = -1, py::arg("is_planet") = false,
-          py::arg("is_sun") = false, py::arg("delete_me") = false,
-          "SetClass.AddObjectToSet, right after `_objects[ident] = obj`. "
-          "`obj_id` is obj's own GetObjID() or -1; `is_rock` "
-          "isinstance(obj, RockClass) (the native rosters' rock flag); "
-          "`handle` obj's mirror handle (`_nslot`) or -1 (the rosters'); "
-          "`is_planet` / `is_sun` isinstance(obj, Planet / Sun) and "
-          "`delete_me` its SetDeleteMe flag (the Stage 4c rosters').");
+          py::arg("set"), py::arg("ident"), py::arg("obj"), py::arg("rec"),
+          "SetClass.AddObjectToSet's write: `_objects[ident] = obj`, the "
+          "index add, `_non_torpedo`. `rec` is set_index.record_args(obj). "
+          "Returns set_index.NT_CHANGED | CONTACT flags.");
+    m.def("set_door_leaving",
+          [](py::handle set, py::handle ident) { return si::door_leaving(set, ident); },
+          py::arg("set"), py::arg("ident"),
+          "A removal door, before its handlers: the entry hidden from the "
+          "contact view. Returns set_index.CONTACT or 0.");
+    m.def("set_door_pop",
+          [](py::handle set, py::handle name, py::handle absent) {
+              return si::door_pop(set, name, absent);
+          },
+          py::arg("set"), py::arg("name"), py::arg("absent"),
+          "A removal door, after its handlers: `_non_torpedo.pop`, "
+          "`_objects.pop`, the index remove. Returns (removed or absent, "
+          "NT_CHANGED | CONTACT flags).");
+    m.def("set_index_holds",
+          [](py::handle set, py::handle obj) {
+              return si::host().ix.holds(si::key_of(set), si::key_of(obj));
+          },
+          py::arg("set"), py::arg("obj"),
+          "Does `set` hold obj under any entry, LEAVING included?");
     m.def("set_index_set_delete_me",
           [](py::handle obj, bool delete_me) {
               si::host().ix.set_delete_me(si::key_of(obj), delete_me);
@@ -22028,21 +22601,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("set_index_handles",
           [](py::handle set) { return si::host().ix.handles(si::key_of(set)); },
           py::arg("set"),
-          "Each entry's object handle in `_objects` order (the audit "
-          "compares it with `_nslot`; tests).");
-    m.def("set_index_leaving",
-          [](py::handle set, const std::string& ident) {
-              si::host().ix.mark_leaving(si::key_of(set), ident);
-          },
-          "A removal door, before its handlers: hidden from the contact view.");
-    m.def("set_index_remove",
-          [](py::handle set, const std::string& ident) {
-              si::host().ix.remove(si::key_of(set), ident);  // key not dereferenced
-          },
-          "A removal door, at `_objects.pop(ident)`.");
+          "Each entry's object handle in `_objects` order (tests).");
     m.def("set_index_reclassified",
           [](py::handle obj, bool is_ship, bool is_rock, bool is_planet,
-             bool is_sun) {
+             bool is_sun, bool is_torpedo) {
               auto& h = si::host();
               si::Key o = si::key_of(obj);
               // A raising class test in one set still re-tests the others
@@ -22060,12 +22622,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
               h.ix.set_is_rock(o, is_rock);
               h.ix.set_is_planet(o, is_planet);
               h.ix.set_is_sun(o, is_sun);
+              h.ix.set_is_torpedo(o, is_torpedo);
               if (first) std::rethrow_exception(first);
           },
           py::arg("obj"), py::arg("is_ship"), py::arg("is_rock") = false,
           py::arg("is_planet") = false, py::arg("is_sun") = false,
+          py::arg("is_torpedo") = false,
           "obj.__class__ changed: re-test it against every bucket holding it, "
-          "and keep its ship, rock, planet and sun flags.");
+          "and keep its ship, rock, planet, sun and torpedo flags.");
     // THE SET ORDER (native App layer Stage 3c, spec 2026-11-14 section
     // 4.5): g_kSetManager._sets' values in its order, with multiplicity,
     // pushed whole by every write of that dict (engine/appc/sets.py
@@ -22389,38 +22953,52 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("set"), py::arg("target_id"),
           "The entries' ships targeting `target_id`, in set order (duplicates kept).");
-    m.def("set_index_visible",
-          [](py::handle set, py::handle obj) {
-              return si::host().ix.visible(si::key_of(set), si::key_of(obj));
-          },
-          "Does obj have an entry in set that is not leaving?");
     m.def("set_index_hide",
           [](py::handle set) {
               auto& h = si::host();
               si::Key s = si::key_of(set);
               bool changed = si::contact_nonempty(h, s);
               h.ix.hide_contacts(s);
-              return changed;
+              return changed ? si::kContact | si::write_or_defer(h, set) : 0;
           },
           "Hide every entry of the set from the contact view (class lists and "
-          "counts untouched). True if the view was not already empty.");
+          "counts untouched). set_index.CONTACT if the view was not already "
+          "empty, its Set row then written (on the main thread) or "
+          "set_index.DEFERRED (off it); else 0.");
     m.def("set_index_hide_all",
           [] {
               auto& h = si::host();
               // Computed INSIDE produce: the output list must exist before
               // any set key is read (its allocation can collect and free
               // sets). produce runs exactly once, so each set hides once.
-              return si::objects([&] {
-                  std::vector<si::Key> changed;
+              py::list changed = si::objects([&] {
+                  std::vector<si::Key> out;
                   for (si::Key s : h.ix.sets()) {
-                      if (si::contact_nonempty(h, s)) changed.push_back(s);
+                      if (si::contact_nonempty(h, s)) out.push_back(s);
                       h.ix.hide_contacts(s);
                   }
-                  return changed;
+                  return out;
               });
+              // Every set hidden; the list owns each changed one while its
+              // row is written (which may run Python).
+              int flags = 0;
+              if (!si::on_main_thread()) {
+                  flags = si::kDeferred;
+              } else {
+                  for (py::handle set : changed) si::write_contacts(h, set);
+              }
+              return py::make_tuple(changed, flags);
           },
-          "Hide every tracked set's contact view; the sets whose view was not "
-          "already empty.");
+          "Hide every tracked set's contact view: (the sets whose view was not "
+          "already empty, flags). Their Set rows are written on the main "
+          "thread; off it flags is set_index.DEFERRED and none is written.");
+    m.def("set_index_write_contacts",
+          [](py::handle set) { si::write_contacts(si::host(), set); },
+          py::arg("set"),
+          "Write the set's Set row `ships` / `nebulae` ids from the index "
+          "(native_combat.push_set_members: a Set's registration and the "
+          "off-main replay). Nothing for a set with no Set row; a stale one "
+          "raises ValueError.");
     m.def("set_index_forget_set",
           [](py::handle set) {
               std::vector<py::object> dead;
@@ -23775,13 +24353,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "-- the Collidables roster with GetRadius() > 0.0, in "
               "iter_collidables' order; `refused` the row-less ones.");
         // THE BLOCKER's planets (Stage 4c Task 4, spec 2026-11-15-native-
-        // app-stage4c-rosters-design.md section 2.4; the frozen walk is
-        // tests/helpers/oracle_k2_planets: _k2_step_sets, _k2_planet_rows):
+        // app-stage4c-rosters-design.md section 2.4; the walk it replaced,
+        // _k2_step_sets / _k2_planet_rows, is recorded as vectors in
+        // tests/fixtures/k2_planets_vectors.json, Stage 7d Task 5):
         // (sets, rows), the walk's exactly, for K2's per-step context and
         // the beam feed (native_combat._K2PhaserContext, beam_feed):
-        //  - sets: [(Set handle, set)] -- each ship's __dict__
-        //    ["_containing_set"] (not None), once, in first-seen order, kept
-        //    when its __dict__["_nslot"] is exactly an int Set handle;
+        //  - sets: [(Set handle, set)] -- each ship's containing set (not
+        //    None), once, in first-seen order, kept when its __dict__
+        //    ["_nslot"] is exactly an int Set handle. The ship's set is
+        //    read from its Object row, which owns it since Stage 7d Task 5
+        //    (cset::read: the row's live set, or at -2 the keep, as the
+        //    descriptor reads it); a ship cset::read leaves (no Object row,
+        //    a dict it cannot read in place, a pending off-main write, a row
+        //    whose object entry is gone) is read by PyObject_GetAttr, the
+        //    descriptor itself (AttributeError: None). Exact in every case;
         //  - rows: for each of those sets, its members from the set index
         //    (`_objects`' slot order, with multiplicity; snapshotted and
         //    owned when the walk reaches the set) whose Planet flag (a Sun
@@ -23807,11 +24392,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   namespace mg = dauntless::host::method_getters;
                   const long long set_kind = static_cast<long long>(cb::Kind::Set);
                   const long long obj_kind = static_cast<long long>(cb::Kind::Object);
-                  static PyObject* s_cset =
-                      PyUnicode_InternFromString("_containing_set");
                   PyObject* nslot = dauntless::host::nslot_name();
-                  if (s_cset == nullptr || nslot == nullptr)
-                      throw py::error_already_set();
+                  if (nslot == nullptr) throw py::error_already_set();
                   // `_slot_of(o)` kept when `type(h) is int and (h >> 60)
                   // == kind`: borrowed, or nullptr (none; no error set).
                   auto kind_handle = [nslot](PyObject* o, long long kind) -> PyObject* {
@@ -23836,15 +24418,33 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   py::object seq = py::reinterpret_steal<py::object>(
                       PySequence_Fast(ships.ptr(), "ships must be iterable"));
                   if (!seq) throw py::error_already_set();
-                  const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.ptr());
-                  for (Py_ssize_t i = 0; i < n; ++i) {
-                      PyObject* ship = PySequence_Fast_GET_ITEM(seq.ptr(), i);
-                      PyObject* d = dauntless::host::k2_dict_of(ship);
-                      if (d == nullptr) continue;
-                      PyObject* ps = PyDict_GetItemWithError(d, s_cset);
-                      if (ps == nullptr) {
-                          if (PyErr_Occurred()) throw py::error_already_set();
-                          continue;
+                  static PyObject* s_cset = PyUnicode_InternFromString("_containing_set");
+                  if (s_cset == nullptr) throw py::error_already_set();
+                  // The size is read per step: the descriptor read below may
+                  // run Python, and a list is walked live, as the walk did.
+                  for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq.ptr()); ++i) {
+                      py::object ship = py::reinterpret_borrow<py::object>(
+                          PySequence_Fast_GET_ITEM(seq.ptr(), i));
+                      PyObject* ps = nullptr;
+                      std::int64_t prow = -1;
+                      py::object read;  // the descriptor read's value, owned
+                      if (cset::read(ship.ptr(), &ps, &prow) != 1) {
+                          // Not answered from the row (a row-less object, a
+                          // dict cset::read cannot read in place, an owned
+                          // write pending off the main thread, a row whose
+                          // object entry is gone): the attribute itself, so
+                          // the OwnedRef descriptor (or a plain attribute)
+                          // answers. AttributeError reads None, as the
+                          // walk's dict .get did.
+                          PyObject* v = PyObject_GetAttr(ship.ptr(), s_cset);
+                          if (v == nullptr) {
+                              if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+                                  throw py::error_already_set();
+                              PyErr_Clear();
+                              continue;
+                          }
+                          read = py::reinterpret_steal<py::object>(v);
+                          ps = v;
                       }
                       if (ps == Py_None) continue;
                       bool dup = false;
@@ -25643,7 +26243,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // [(roster index, why)] for the bodies it could not take (the
         // session is then over); next returns each stop as a dict, None
         // when the walk is done. A roster entry's set is read here from its
-        // row: the object's _containing_set (a NativeRefField, what
+        // row: the object's _containing_set (an OwnedRef since Stage 7d, what
         // GetContainingSet returns), the chunk's pushed set.
         m.def("combat_coll_begin",
               [](const std::vector<int>& kinds,

@@ -320,16 +320,25 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         from engine.appc.ships import ShipClass
 
         class FakeSet:
-            pass
+            # The doors write a set's own read-only member dicts.
+            def __init__(self):
+                self._objects = _h.SetMembers()
+                self._non_torpedo = _h.SetMembers()
 
+        def rec(contact=False, ship=False, target=-1, planet=False):
+            # set_index.record_args' ten values, by hand (no handle).
+            return (contact, ship, target, -1, False, -1, planet, False,
+                    False, False)
+
+        SHIP, NEB = rec(True, True, 7), rec(True)
         ship = object.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
         ship.__dict__["_radius"] = 2.0  # combat_collidables reads GetRadius
         ship.__dict__["_scale"] = 1.0
         neb = object.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
-        _h.set_index_add(keep, "ship", ship, True, 7, -1)
-        _h.set_index_add(keep, "neb", neb, False, -1, -1)
+        _h.set_door_add(keep, "ship", ship, SHIP)
+        _h.set_door_add(keep, "neb", neb, NEB)
         # Stage 4c Task 4: K2's planet rows read a Set-rowed set's planets
         # (a set apart, so the rosters above never see the planet).
         from engine.appc.planet import Planet
@@ -339,10 +348,16 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         planet._xform = _h.transform_alloc()
         planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
                                _containing_set=pkeep)
-        _h.set_index_add(pkeep, "planet", planet, False, -1, -1,
-                         is_planet=True)
+        _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
+        # The step's ship: its containing set is read from its Object row,
+        # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
+        # ObjectClass's OwnedRef does (pkeep's handle names no live row).
+        from engine.appc import native_combat as nc
         carrier = FakeSet()
-        carrier._containing_set = pkeep
+        ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
+        _h.combat_set_ref(ch, nc._fid("_containing_set"),
+                          nc.REF_UNREPRESENTABLE)
+        carrier.__dict__.update(_nslot=ch, _containing_set_keep=pkeep)
 
         def k2_planets():
             sets, rows = _h.combat_k2_planets([carrier], None)
@@ -360,7 +375,7 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
             "nebulae": (lambda: _h.set_index_nebulae(keep), Nebula),
             "targeting": (lambda: _h.set_index_targeting(keep, 7), ShipClass),
             "sets_holding": (lambda: _h.set_index_sets_holding(ship), FakeSet),
-            "hide_all": (lambda: _h.set_index_hide_all(), FakeSet),
+            "hide_all": (lambda: _h.set_index_hide_all()[0], FakeSet),
             # The Stage 4c rosters walk the pushed set order.
             "roster_objects": (lambda: [o for o, _hd in
                                         _h.combat_roster_objects("ships")],
@@ -377,14 +392,14 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         _h.set_index_set_order([keep])
         for name, (call, kind) in CALLS.items():
             for trial in range(20):
-                _h.set_index_add(keep, "ship", ship, True, 7, -1)  # re-shown
-                _h.set_index_add(keep, "neb", neb, False, -1, -1)
+                _h.set_door_add(keep, "ship", ship, SHIP)  # re-shown
+                _h.set_door_add(keep, "neb", neb, NEB)
                 gc.collect()
                 gc.disable()
                 for i in range(6):
                     s = FakeSet()
                     s._cycle = s  # garbage only to the cycle collector
-                    _h.set_index_add(s, "x", ship, True, 7, -1)  # visible: changed
+                    _h.set_door_add(s, "x", ship, SHIP)  # visible: changed
                 del s
                 drain = [[] for _ in range(200)]  # the list freelist, emptied
                 gc.set_threshold(1, 10, 10)
@@ -521,33 +536,41 @@ def test_a_removed_object_is_released():
     assert [r() for r in refs] == [None, None]
 
 
-def test_audit_flags_a_drift(monkeypatch):
-    s = SetClass()
-    s.SetName("AuditTest")
-    s.AddObjectToSet(_ship("A"), "A")
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert len(s.GetClassObjectList(App.CT_SHIP)) == 1
-    s._objects["Poked"] = _ship("Poked")  # bypasses the door
-    with pytest.raises(AssertionError, match="AuditTest"):
-        s.GetClassObjectList(App.CT_SHIP)
-
-
-def test_audit_flags_a_bypassing_pop(monkeypatch):
-    """A pop around the doors leaves the index holding a borrowed key the set
-    no longer keeps alive: the audit reports the length mismatch BEFORE it
-    reads the index. The CT_SHIP lists alone would still agree here."""
+def test_a_write_around_the_doors_is_refused():
+    """Stage 7d (spec 2026-11-18 section 2.1): `_objects` and `_non_torpedo`
+    are read-only `_h.SetMembers`, written only by the native doors, which
+    write the index in the same call. A Python write around them raises, and
+    the dicts and the index stay in step (the audit that used to catch the
+    drift is gone)."""
     from engine.appc.projectiles import Torpedo
     s = SetClass()
-    s.SetName("AuditPop")
-    s.AddObjectToSet(_ship("A"), "A")
-    torp = Torpedo()
+    a, torp = _ship("A"), Torpedo()
+    s.AddObjectToSet(a, "A")
     s.AddObjectToSet(torp, "Torp")
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert len(s.GetClassObjectList(App.CT_SHIP)) == 1
-    s._objects.pop("Torp")  # bypasses the door; `torp` keeps it alive
-    with pytest.raises(AssertionError, match="AuditPop"):
-        s.GetClassObjectList(App.CT_SHIP)
-    s._objects["Torp"] = torp  # back in step for teardown
+    for members in (s._objects, s._non_torpedo):
+        with pytest.raises(TypeError):
+            members["Poked"] = _ship("Poked")
+        with pytest.raises(TypeError):
+            members.pop("A")
+        with pytest.raises(TypeError):
+            del members["A"]
+        with pytest.raises(TypeError):
+            members.clear()
+    assert list(s._objects.items()) == [("A", a), ("Torp", torp)]
+    assert list(s._non_torpedo.items()) == [("A", a)]
+    assert set_index.entry_count(s) == 2
+    assert s.GetClassObjectList(App.CT_SHIP) == [a]
+
+
+def test_dict_setitem_bypasses_the_type_and_only_the_guard_catches_it():
+    """`dict.__setitem__(s._objects, k, v)` writes a dict subtype directly
+    (platform): the type cannot refuse it, so the writer guard flags it."""
+    src = (
+        "def f(s, k, v):\n"
+        "    dict.__setitem__(s._objects, k, v)\n"
+        "    dict.pop(s._non_torpedo, k)\n"
+    )
+    assert _lines(src) == [(2, "item"), (3, "item")]
 
 
 def test_a_non_string_identifier_is_refused_before_any_change():
@@ -596,9 +619,17 @@ def test_a_set_deleted_by_a_mission_change_still_answers_like_its_dict():
 
 # ── Review Focus 5: one writer of SetClass._objects ──────────────────────────
 
-_MUTATORS = {"pop", "clear", "update", "setdefault", "popitem"}
-_DOORS = {"AddObjectToSet", "RemoveObjectFromSet", "DeleteObjectFromSet"}
-# Rebinding `_objects` is allowed only where SetClass creates it, and in
+# `__init__` too: ``dict.__init__(s._objects, {...})`` runs dict's own
+# init, which merges in C past the read-only type (platform: a subtype's
+# tp_init is not consulted when dict's own descriptor is called), so only
+# this guard can refuse it. An alias (``d = s._objects; dict.pop(d, k)``)
+# is beyond any AST guard: that form stays uncatchable.
+_MUTATORS = {"pop", "clear", "update", "setdefault", "popitem",
+             "__setitem__", "__delitem__", "__ior__", "__init__"}
+# The member dicts: `_objects` and `_non_torpedo` (Stage 7d: both written
+# only by the native doors).
+_NAMES = {"_objects", "_non_torpedo"}
+# Rebinding either is allowed only where SetClass creates them, and in
 # classes that own an UNRELATED attribute of the same name (a list, not a
 # set's dict): (file relative to the project root, class, function).
 _REBIND_ALLOWED = {
@@ -610,14 +641,15 @@ _REBIND_ALLOWED = {
 
 
 def _is_objects(node):
-    """`<x>._objects`, or `<x>.__dict__["_objects"]`."""
+    """`<x>._objects` / `<x>._non_torpedo`, or `<x>.__dict__["_objects"]` /
+    `<x>.__dict__["_non_torpedo"]`."""
     if isinstance(node, ast.Attribute):
-        return node.attr == "_objects"
+        return node.attr in _NAMES
     return (isinstance(node, ast.Subscript)
             and isinstance(node.value, ast.Attribute)
             and node.value.attr == "__dict__"
             and isinstance(node.slice, ast.Constant)
-            and node.slice.value == "_objects")
+            and node.slice.value in _NAMES)
 
 
 def _flat(targets):
@@ -631,9 +663,11 @@ def _flat(targets):
 
 
 def _writes(tree):
-    """(line, class, function, kind) for every mutation of `_objects`:
-    kind "item" (an item written, deleted or a mutator called) or "rebind"
-    (the attribute itself assigned, deleted or set via setattr)."""
+    """(line, class, function, kind) for every mutation of `_objects` or
+    `_non_torpedo`: kind "item" (an item written, deleted, a mutator called
+    on it, or an unbound dict mutator called with it: ``dict.pop(s._objects,
+    k)``, which bypasses the read-only type) or "rebind" (the attribute
+    itself assigned, deleted or set via setattr)."""
     out = []
 
     def visit(node, cls, func):
@@ -655,10 +689,13 @@ def _writes(tree):
             if (isinstance(f, ast.Attribute) and f.attr in _MUTATORS
                     and _is_objects(f.value)):
                 kinds.append("item")
+            elif (isinstance(f, ast.Attribute) and f.attr in _MUTATORS
+                    and node.args and _is_objects(node.args[0])):
+                kinds.append("item")  # dict.<mutator>(<x>._objects, ...)
             named = ((isinstance(f, ast.Name) and f.id in ("setattr", "delattr"))
                      or (isinstance(f, ast.Attribute)
                          and f.attr in ("__setattr__", "__delattr__")))
-            if named and any(isinstance(a, ast.Constant) and a.value == "_objects"
+            if named and any(isinstance(a, ast.Constant) and a.value in _NAMES
                              for a in node.args):
                 kinds.append("rebind")
         for kind in kinds:
@@ -689,19 +726,20 @@ def test_get_class_object_list_does_not_import_the_facade_per_call():
 
 
 def test_objects_dict_has_one_writer():
-    bad, door_hits = [], []
+    """Stage 7d: no Python writes an item of `_objects` or `_non_torpedo` at
+    all (the native doors do), and only SetClass.__init__ binds them."""
+    bad, init_binds = [], []
     for path in _sources():
         rel = path.relative_to(PROJECT_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for line, cls, func, kind in _writes(tree):
-            if kind == "item" and rel == "engine/appc/sets.py" and func in _DOORS:
-                door_hits.append(func)
-            elif kind == "rebind" and (rel, cls, func) in _REBIND_ALLOWED:
-                pass
+            if kind == "rebind" and (rel, cls, func) in _REBIND_ALLOWED:
+                if (rel, cls, func) == ("engine/appc/sets.py", "SetClass", "__init__"):
+                    init_binds.append(line)
             else:
                 bad.append(f"{rel}:{line} {cls}.{func} ({kind})")
     assert not bad, "a second write path into SetClass._objects: " + ", ".join(bad)
-    assert set(door_hits) == _DOORS  # the guard still sees the three doors
+    assert len(init_binds) == 2  # the guard still sees both names bound
 
 
 def _lines(src):
@@ -725,6 +763,29 @@ def test_the_writer_guard_catches_each_item_mutation():
     assert _lines(src) == [(n, "item") for n in (2, 3, 4, 5, 6, 7, 8, 10, 11)]
 
 
+def test_the_writer_guard_catches_each_non_torpedo_and_unbound_form():
+    src = (
+        "def f(s, k):\n"
+        "    s._non_torpedo[k] = 1\n"
+        "    del s._non_torpedo[k]\n"
+        "    s._non_torpedo.pop(k)\n"
+        "    s.__dict__['_non_torpedo'][k] = 1\n"
+        "    s._objects.__setitem__(k, 1)\n"
+        "    s._non_torpedo.__delitem__(k)\n"
+        "    dict.__setitem__(s._objects, k, 1)\n"
+        "    dict.__delitem__(s.__dict__['_objects'], k)\n"
+        "    dict.pop(s._objects, k)\n"
+        "    dict.update(s._non_torpedo, {})\n"
+        "    dict.clear(s._objects)\n"
+        "    dict.__ior__(s._objects, {})\n"
+        "    dict.__init__(s._objects, {})\n"
+        "    s._non_torpedo.__init__(k=1)\n"
+        "    dict.get(s._objects, k)\n"
+        "    dict.pop(other, k)\n"
+    )
+    assert _lines(src) == [(n, "item") for n in range(2, 16)]
+
+
 def test_the_writer_guard_catches_each_rebind():
     src = (
         "def f(s, d):\n"
@@ -742,6 +803,19 @@ def test_the_writer_guard_catches_each_rebind():
         "    getattr(s, '_objects')\n"
     )
     assert _lines(src) == [(n, "rebind") for n in range(2, 12)]
+
+
+def test_the_writer_guard_catches_each_non_torpedo_rebind():
+    src = (
+        "def f(s, d):\n"
+        "    s._non_torpedo = {}\n"
+        "    s._non_torpedo |= d\n"
+        "    setattr(s, '_non_torpedo', {})\n"
+        "    s.__dict__['_non_torpedo'] = {}\n"
+        "    del s._non_torpedo\n"
+        "    x = s._non_torpedo\n"
+    )
+    assert _lines(src) == [(n, "rebind") for n in range(2, 7)]
 
 
 def test_the_writer_guard_allows_only_the_listed_rebinds():
@@ -783,16 +857,26 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     """The native combat mirror holds each set's ship and nebula lists. Which
     door pushes them, in which order, and what lists they carry, was recorded
     from contact_index's own buckets before they moved onto the set index;
-    the move must not change a single entry."""
+    the move must not change a single entry. Since Stage 7d Task 3 the door
+    writes the Set row itself and `set_index._push` (the contact mark) is
+    the follow-up at the same points: the spy sits there, and the row it
+    sees is the one the door wrote."""
     from engine.appc import native_combat
     from engine.appc.projectiles import Torpedo
     seen = []
-    real = native_combat.push_set_members
+    real = set_index._push
+
+    def ids(objs):
+        return [o.__dict__.get("_nslot", -2) for o in objs]
 
     def spy(pSet):
-        seen.append((pSet.GetName(),
-                     [o.GetName() for o in contact_index.ships_in(pSet)],
-                     [o.GetName() for o in contact_index.nebulae_in(pSet)]))
+        ships = contact_index.ships_in(pSet)
+        nebulae = contact_index.nebulae_in(pSet)
+        seen.append((pSet.GetName(), [o.GetName() for o in ships],
+                     [o.GetName() for o in nebulae]))
+        if "_nslot" in pSet.__dict__:
+            row = _h.combat_dump(pSet.__dict__["_nslot"])
+            assert (row["ships"], row["nebulae"]) == (ids(ships), ids(nebulae))
         return real(pSet)
 
     pSet = SetClass()
@@ -802,7 +886,9 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     neb = App.MetaNebula_Create(0.6, 0.35, 0.72, 145.0, 10.5, "i.tga", "e.tga")
     neb.SetName("Neb")
-    monkeypatch.setattr(native_combat, "push_set_members", spy)
+    monkeypatch.setattr(set_index, "_push", spy)
+    monkeypatch.setattr(native_combat, "push_set_members",
+                        lambda pSet: pytest.fail("a main-thread round trip"))
 
     pSet.AddObjectToSet(a, "A")
     seen.append("--nebula")
@@ -1043,7 +1129,7 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
 #   planets         the K2 planet walk's class filter (isinstance Planet,
-#                   a Sun included; tests/helpers/oracle_k2_planets)
+#                   a Sun included; tests/fixtures/k2_planets_vectors.json)
 #   planets_no_sun  isinstance Planet and not Sun
 #   delete_me       host_loop._process_object_deletions' selection
 #                   (``obj.__dict__.get("_delete_me", False)``), member order

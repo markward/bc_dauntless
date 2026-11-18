@@ -259,8 +259,11 @@ def _seq(calls):
 
 # The bindings that write native state (the rest -- dumps, gets, the
 # drain's session checks -- only read, and reads are not this file's topic).
+# set_index_write_contacts: the Set row's ids, written natively (Stage 7d
+# Task 3; push_set_members' only binding call).
 _WRITE_PREFIXES = ("combat_set", "combat_push", "combat_register",
-                   "combat_unregister", "combat_coll_set", "combat_torp_set")
+                   "combat_unregister", "combat_coll_set", "combat_torp_set",
+                   "set_index_write_contacts")
 
 
 def _writes(calls):
@@ -295,9 +298,10 @@ _PUSHES = [
     ("push_property", lambda s: (s[2],)),
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
     # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
-    # A field mirrored through 7b and 7c (spec 2026-11-18 §9; the subsystem
-    # `_radius` it named is owned since 7b Task 2, so push_field skips it).
-    ("push_field", lambda s: (s[0], "_containing_set")),
+    # A field mirrored through 7d (7c's `_target_subsystem`; the subsystem
+    # `_radius` it named is owned since 7b Task 2 and `_containing_set`
+    # since 7d Task 5, so push_field skips them).
+    ("push_field", lambda s: (s[0], "_target_subsystem")),
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[1],)),

@@ -1,8 +1,9 @@
 """Ships and nebulae by the set that contains them — the contact view of the
 native set index.
 
-There is ONE set index (engine/appc/set_index.py, native/src/combat/): it
-mirrors every SetClass's `_objects` slot for slot and answers both
+There is ONE set index (engine/appc/set_index.py, native/src/combat/): the
+same native door call that writes a SetClass's `_objects` writes it, slot
+for slot (native App layer Stage 7d), and it answers both
 `GetClassObjectList` and this contact view. This module is a thin reader over
 it; it stores nothing. (It used to keep its own per-set buckets, kept in step
 by a second pair of calls beside the index's, which is how the two could
@@ -28,14 +29,23 @@ The view is observer-independent and keyed by the SetClass OBJECT, not its
 name: QuickBattle renames a set in place when reloading a region
 (QuickBattle.py:2678 appends "Dupe").
 
-Whenever a set's view changes, set_index calls
-native_combat.push_set_members(pSet): the native combat mirror holds each
-set's ship and nebula lists in exactly this order (occlusion iterates it).
+Whenever a set's MEMBERSHIP (visibility) changes, the membership door (or
+hide) that changed it writes the set's ship and nebula ids into the native combat mirror
+itself (host_bindings.cc si::write_contacts; native App layer Stage 7d,
+spec 2026-11-18 section 2.3), in the view's order at that moment (occlusion
+iterates it). A change of ORDER alone, with every member still visible,
+writes no row, so the row can keep an old order (the stale-order family:
+spec section 10, follow-up for Mark). Off the main thread it writes
+nothing and native_combat.push_set_members queues the write for the
+drain.
 
 This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY
-writers of a set's `_objects`, and each calls the set index right beside the
-write (tests/unit/test_set_index.py guards it). Three call sites still bypass
+writers of a set's `_objects`, and each is ONE native call that writes the
+dict and the index together (Stage 7d), so there is no second write to
+miss. `_objects` is a read-only `_h.SetMembers` (every Python mutator
+raises), and the writer guard in tests/unit/test_set_index.py catches a
+`dict.__setitem__` bypass or a rebinding. Three call sites still bypass
 the view and read the set's members directly instead of `nebulae_in` —
 host_loop.py (nebula rendering, twice, `GetClassObjectList(App.CT_NEBULA)`)
 and the native nebula tracker (native/src/combat nebula_track.h, the set

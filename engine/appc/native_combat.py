@@ -4980,7 +4980,9 @@ def _hidden_fields(cls) -> tuple:
     that is not a Native descriptor (Torpedo's ``_containing_set`` and
     ``_radius`` properties): writes to them never reach the row. Returns
     (refs, scalars): ``refs`` is ((name, NativeRefField), ...), ``scalars``
-    (name, ...). Either makes ``register`` give a Torpedo no row (its own
+    (name, ...) every other kind -- Torpedo's ``_containing_set`` is there
+    since it became an OwnedRef (Stage 7d Task 5), which is no
+    NativeRefField. Either makes ``register`` give a Torpedo no row (its own
     table mirrors it) and raise for any other class. Computed once per
     class."""
     plan = _class_hidden.get(cls)
@@ -7123,24 +7125,14 @@ def _list_entry(obj) -> int:
     return t
 
 
-def _members(pSet) -> tuple:
-    from engine.appc import contact_index
-    return ([_list_entry(o) for o in contact_index.ships_in(pSet)],
-            [_list_entry(o) for o in contact_index.nebulae_in(pSet)])
-
-
 @_main_or_queue("push_set_members")
 def push_set_members(pSet) -> None:
-    """Push the set's ordered ship and nebula lists, exactly
-    contact_index.ships_in / nebulae_in. engine/appc/set_index.py calls this
-    on any change to a set's contact view (`_push`)."""
-    h = _slot_of(pSet)
-    if h is None:
-        return
-    ships, nebulae = _members(pSet)
-    _call(pSet, _h.combat_set_ids, h, _fid("ships"), ships)
-    if "_nslot" in pSet.__dict__:
-        _call(pSet, _h.combat_set_ids, h, _fid("nebulae"), nebulae)
+    """Write the set's ordered ship and nebula lists, exactly
+    contact_index.ships_in / nebulae_in as `_list_entry` ids, natively
+    (si::write_contacts, Stage 7d spec section 2.3). The membership doors
+    write them themselves on the main thread; this is a Set's registration
+    and the off-main replay (set_index._defer)."""
+    _h.set_index_write_contacts(pSet)
 
 
 _ZERO = (0.0, 0.0, 0.0)
@@ -8986,7 +8978,9 @@ def _audit_cond_watch(sub, row, name) -> None:
 
 
 def _audit_set(pSet, row, name) -> None:
-    ships, nebulae = _members(pSet)
+    from engine.appc import contact_index
+    ships = [_list_entry(o) for o in contact_index.ships_in(pSet)]
+    nebulae = [_list_entry(o) for o in contact_index.nebulae_in(pSet)]
     if row["ships"] != ships:
         _failures.append((name, "ships"))
     if row["nebulae"] != nebulae:
@@ -9946,7 +9940,8 @@ class _K2PhaserContext(_K2Context):
         if self.stale:
             self.stale = False
             # The step's sets and their planet rows, read natively (Stage 4c
-            # Task 4; the frozen walk is tests/helpers/oracle_k2_planets).
+            # Task 4; the walk's recorded vectors are tests/fixtures/
+            # k2_planets_vectors.json).
             self.sets, d["planets"] = _h.combat_k2_planets(
                 self.ships, self.planet_instances)
         offsets = {REF_NONE: None}
@@ -9959,12 +9954,14 @@ class _K2PhaserContext(_K2Context):
 # _dauntless_host.combat_k2_planets(ships, planet_instances) -> (sets, rows)
 # (native App layer Stage 4c Task 4, spec 2026-11-15-native-app-stage4c-
 # rosters-design.md section 2.4): the step's sets -- every set a ship of the
-# step is in (`_containing_set`), once, in first-seen order, Set-rowed only
+# step is in (`_containing_set`, from its Object row), once, in first-seen
+# order, Set-rowed only
 # -- and, for each, its Planets (a Sun included) in the set's object order,
 # each only when its containing set IS that set, as (set handle, Object
 # handle or -1, cx, cy, cz, collisions.world_radius(planet),
 # planet_instances.get(planet), bool(planet.IsHidden())). The Python walk it
-# replaced is frozen in tests/helpers/oracle_k2_planets.py.
+# replaced was frozen as an oracle, then recorded as vectors and retired
+# (Stage 7d Task 5): tests/fixtures/k2_planets_vectors.json.
 
 
 def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
@@ -10642,8 +10639,10 @@ def _k4_weight(w):
 
 def _k4_player_frame(st, player) -> bool:
     """A player outside ships_list may sit in a set the scan never met: add
-    its frame to this step's table (False if frame_of raised)."""
-    h = _slot_of(player.__dict__.get("_containing_set"))
+    its frame to this step's table (False if frame_of raised). Its set is
+    read through the descriptor: the row's handle (C-owned since Stage 7d
+    Task 5), a -2 from the keep, a row-less object's dict."""
+    h = _slot_of(getattr(player, "_containing_set", None))
     if h is None or h in st.sets or (h >> _KIND_SHIFT) != _kind("Set"):
         return True
     try:

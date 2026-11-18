@@ -15,7 +15,8 @@ rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
 after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
 and the 8 of spec §9; Task 6 deleted the mirrored descriptor classes
-left with no field). Boots nothing."""
+left with no field); 33 after 7d Task 5 (ObjectClass `_containing_set`
+owned by the set index). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -43,7 +44,6 @@ LEDGER = frozenset([
     "ai SequenceAI._skip_dormant NativeField",
     "ai TGCondition._status ConditionStatusField",
     "objects ObjectClass._articulation_leaf PartLeafField",
-    "objects ObjectClass._containing_set NativeRefField",
     "ships ShipClass._ai AiRootField",
     "ships ShipClass._alert_level NativeField",
     "ships ShipClass._insystem_warp_transit PresenceField",

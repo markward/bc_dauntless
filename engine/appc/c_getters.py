@@ -170,7 +170,7 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters() + _event_bus() + _node_getters() + \
+        _computed_getters() + _event_bus() + _node_getters() + _set_getters() + \
         _child_getters() + _torpedo_getters()
 
 
@@ -193,6 +193,29 @@ def _torpedo_getters() -> tuple:
                 "`_Stub`, `_Stub == id` was\nalways False, and the estimate "
                 "silently stayed 0.0 -- the failure being\ninvisible rather "
                 "than loud is exactly why it survived."),
+    )
+
+
+def _set_getters() -> tuple:
+    """SDK set iteration and lookup (native App layer Stage 7d Task 4;
+    native/src/host/set_iteration.h; spec
+    docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
+    section 2.4). A subclass's own method still wins (_NullSet.GetObject)."""
+    sets = ("engine.appc.sets", "SetClass")
+    return (
+        sets + ("GetObject", "SetClass.GetObject",
+                "The member under identifier `name`, or None: "
+                "`self._objects.get(name)`\n(198 SDK call sites)."),
+        sets + ("GetFirstObject", "SetClass.GetFirstObject",
+                "The first member in slot order, or None for an empty set."),
+        sets + ("GetNextObject", "SetClass.GetNextObject",
+                "The member after the FIRST entry whose object's GetObjID() "
+                "is `obj_id`,\nwrapping to the first; None for no match. "
+                "LEAVING entries count (a\nremoval handler walks the entry "
+                "being removed); an id-less member\nnever matches. With an "
+                "exact int this is the set index's by_id lookup\n(O(log n)); "
+                "any other argument runs SetClass._get_next_object_py,\nthe "
+                "Python body (MissionLib.HideCharacters' walk-until-wrap)."),
     )
 
 
