@@ -85,11 +85,13 @@ ALLOWED = {
         1, _KEY + " (kScalar: ObjectClass's `_radius`, owned since 7b Task "
            "3; the subsystem's is another descriptor)"),
     ("host_bindings.cc", "_radius"): (
-        2, "ObjectClass's `_radius` (owned since 7b Task 3): the two "
-           "interned names avoid::row_radius_dict / fast_radius check the "
-           "type resolves to ObjectClass's own OwnedScalar, then read the "
-           "Object row through `_nslot` (a row-less dict's floats); "
-           "read_radius's fallback float_attr is PyObject_GetAttr"),
+        1, "ObjectClass's `_radius` (owned since 7b Task 3): avoid's one "
+           "interned name; avoid::type_reads_row_radius (shared by "
+           "read_radius and prox_near's fast_radius since Task 4) checks "
+           "the type resolves to ObjectClass's own OwnedScalar, then "
+           "row_radius_dict reads the Object row through `_nslot` (a "
+           "row-less dict's floats); read_radius's fallback float_attr is "
+           "PyObject_GetAttr"),
     ("host_bindings.cc", "_position"): (
         1, "the beam / fire glue's read_attr_point: PyObject_GetAttr, the "
            "OwnedPoint's C get runs"),
@@ -108,7 +110,7 @@ ALLOWED = {
         1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
     ("getters_rows.cc", "_scale"): (1, _KEY + " (kScalar)"),
     ("host_bindings.cc", "_scale"): (
-        2, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
+        1, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
     **{("host_bindings.cc", slot): (
         1, "startfire's GetSubsystems slots: attr() (PyObject_GetAttr), "
            "the OwnedMountRef's C get runs")
