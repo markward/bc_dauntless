@@ -17,6 +17,7 @@ Seed count: ``DAUNTLESS_TIMER_SEEDS`` (default 300, about 5 s; the spec's
 from __future__ import annotations
 
 import gc
+import gzip
 import inspect
 import json
 import os
@@ -210,22 +211,30 @@ def test_fuzz_reach_gc_auto():
 
 # -- recorded vectors (spec §4) ---------------------------------------------
 #
-# tests/fixtures/timer_vectors.json is the ORACLE's trace over seeds chosen
-# by coverage (timer_diff.vector_seeds), in every mode, so the native timers
-# stay pinned once the oracle is retired (8.end). Re-record, from the
-# project root, with
+# tests/fixtures/timer_vectors.json.gz is the ORACLE's trace over seeds
+# chosen by coverage (timer_diff.vector_seeds), in every mode, so the native
+# timers stay pinned once the oracle is retired (8.end). Gzipped
+# deterministically (mtime 0, no file name: controller ruling, 8a.4 review),
+# so a re-recording is byte-identical. Re-record, from the project root, with
 #
 #     uv run python -m tests.helpers.timer_diff --record \
-#         tests/fixtures/timer_vectors.json
+#         tests/fixtures/timer_vectors.json.gz
 #
-# (or DAUNTLESS_TIMER_RECORD=1 on the drift test). Never hand-edit it.
+# (or DAUNTLESS_TIMER_RECORD=1 on the drift test). Never hand-edit it. The
+# gc_auto vectors depend on when CPython's collector runs at threshold
+# (1, 1, 1): re-record on a Python change (spec §4).
 
 _VECTORS = (os.path.join(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))), "fixtures", "timer_vectors.json"))
+    os.path.abspath(__file__))), "fixtures", "timer_vectors.json.gz"))
+
+#: Each situation key (_REACH_FLOORS; _GC_AUTO_FLOORS under gc_auto) is
+#: reached at least this often by each mode's recorded vectors (measured
+#: 2026-11-18: the least was 2).
+_VECTOR_SITUATION_FLOOR = 2
 
 
-def _vectors_text():
-    with open(_VECTORS) as f:
+def _vectors_bytes():
+    with open(_VECTORS, "rb") as f:
         return f.read()
 
 
@@ -234,32 +243,54 @@ def test_the_vector_file_is_what_the_oracle_records():
     it goes with the oracle at 8.end), and a recording is repeatable."""
     fresh = diff.dump_vectors(diff.record_vectors())
     if os.environ.get("DAUNTLESS_TIMER_RECORD") == "1":
-        with open(_VECTORS, "w") as f:
+        with open(_VECTORS, "wb") as f:
             f.write(fresh)
-    assert _vectors_text() == fresh, (
-        "timer_vectors.json drifted from the oracle: re-record it (above)")
+    assert _vectors_bytes() == fresh, (
+        "timer_vectors.json.gz drifted from the oracle: re-record it (above)")
     assert diff.dump_vectors(diff.record_vectors()) == fresh
 
 
+def test_the_vector_file_is_a_deterministic_gzip():
+    raw = _vectors_bytes()
+    assert raw[:3] == b"\x1f\x8b\x08"           # gzip, deflate
+    assert raw[3] & 0x08 == 0                     # no file name stored
+    assert raw[4:8] == b"\x00\x00\x00\x00"       # mtime 0
+
+
 def test_the_vector_file_is_clean_and_covers_every_mode():
-    text = _vectors_text()
+    text = gzip.decompress(_vectors_bytes()).decode("utf-8")
     assert "/Users/" not in text and "0x" not in text   # no path, no address
-    doc = json.loads(text)
+    doc = diff.load_vectors(_VECTORS)
     assert doc["format"] == diff.VECTORS_FORMAT
     assert doc["n_ops"] == diff.VECTOR_N_OPS
     assert {v["mode"] for v in doc["vectors"]} == set(diff.MODES)
-    reach = {}
+    by_mode = {m: {} for m in diff.MODES}
     for v in doc["vectors"]:
-        diff.run(v["seed"], "oracle", doc["n_ops"], reach=reach,
+        diff.run(v["seed"], "oracle", doc["n_ops"], reach=by_mode[v["mode"]],
                  mode=v["mode"])
-    for name in diff.OPS:
-        assert reach.get("op:" + name, 0) > 0, name
-    for name in diff.ACTIONS:
-        assert reach.get("act:" + name, 0) > 0, name
+    for mode, reach in by_mode.items():
+        for name in diff.OPS:
+            assert reach.get("op:" + name, 0) > 0, (mode, name)
+        for name in diff.ACTIONS:
+            assert reach.get("act:" + name, 0) > 0, (mode, name)
+        floors = dict(_REACH_FLOORS)
+        if mode == "gc_auto":
+            floors.update(_GC_AUTO_FLOORS)
+        short = {k: reach.get(k, 0) for k in floors
+                 if reach.get(k, 0) < _VECTOR_SITUATION_FLOOR}
+        assert not short, (mode, short)
+        # Every situation the selection was asked to cover: whatever the
+        # first VECTOR_SEED_LIMIT seeds reach in this mode.
+        want = set()
+        for seed in range(diff.VECTOR_SEED_LIMIT):
+            r = {}
+            diff.run(seed, "oracle", doc["n_ops"], reach=r, mode=mode)
+            want |= set(r)
+        assert want <= set(reach), (mode, sorted(want - set(reach)))
 
 
 def test_the_live_engine_replays_every_vector():
-    doc = json.loads(_vectors_text())
+    doc = diff.load_vectors(_VECTORS)
     for v in doc["vectors"]:
         expected, actual = diff.replay_vector(v, doc["n_ops"])
         where = diff.first_difference(expected, actual)
@@ -267,10 +298,10 @@ def test_the_live_engine_replays_every_vector():
 
 
 def test_record_writes_the_oracle_vectors(tmp_path):
-    path = tmp_path / "vectors.json"
+    path = tmp_path / "vectors.json.gz"
     assert diff.main(["--record", str(path), "--ops", "20"]) == 0
-    assert path.read_text() == diff.dump_vectors(diff.record_vectors(20))
-    doc = json.loads(path.read_text())
+    assert path.read_bytes() == diff.dump_vectors(diff.record_vectors(20))
+    doc = diff.load_vectors(str(path))
     v = doc["vectors"][0]
     assert v["trace"] == json.loads(json.dumps(
         diff.run(v["seed"], "oracle", 20, mode=v["mode"])))

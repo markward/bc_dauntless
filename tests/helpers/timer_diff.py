@@ -87,7 +87,7 @@ MODES (``run(..., mode=)``), both sides always under the same one:
   the walk.
 
 ``python -m tests.helpers.timer_diff --record PATH`` writes the oracle's
-traces as vectors (Task 8a.4: tests/fixtures/timer_vectors.json, the live
+traces as vectors (Task 8a.4: tests/fixtures/timer_vectors.json.gz, the live
 engine's pin once the oracle retires at 8.end; :func:`record_vectors`).
 """
 from __future__ import annotations
@@ -95,6 +95,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gc
+import gzip
 import io
 import json
 import random
@@ -975,7 +976,8 @@ def first_difference(a, b):
 VECTORS_FORMAT = 1
 #: Ops per recorded vector: shorter than the fuzz's (a state row lists every
 #: live timer, so a trace grows faster than its op count), long enough for
-#: the situations _REQUIRED_REACH names to happen.
+#: the situations test_timer_differential.py's _REACH_FLOORS and
+#: _GC_AUTO_FLOORS name to happen.
 VECTOR_N_OPS = 80
 #: Seeds a mode's coverage is measured over (the first `n`).
 VECTOR_SEED_LIMIT = 60
@@ -1028,12 +1030,19 @@ def record_vectors(n_ops=VECTOR_N_OPS):
 
 
 def dump_vectors(doc):
-    """The file's text: compact, keys sorted, so a recording is
+    """The file's bytes: compact JSON, keys sorted, gzipped with mtime 0 and
+    no file name (controller ruling, 8a.4 review), so a recording is
     byte-for-byte repeatable."""
     text = json.dumps(doc, sort_keys=True, separators=(",", ":"),
                       allow_nan=False) + "\n"
     assert json.loads(text) == doc, "a trace value does not survive JSON"
-    return text
+    return gzip.compress(text.encode("utf-8"), compresslevel=9, mtime=0)
+
+
+def load_vectors(path):
+    """The vectors :func:`record` wrote to `path`."""
+    with open(path, "rb") as f:
+        return json.loads(gzip.decompress(f.read()).decode("utf-8"))
 
 
 def replay_vector(vec, n_ops, impl="live"):
@@ -1045,8 +1054,8 @@ def replay_vector(vec, n_ops, impl="live"):
 
 def record(path, n_ops=VECTOR_N_OPS):
     """Write :func:`record_vectors` to `path` (tests/fixtures/
-    timer_vectors.json; test_timer_differential.py guards it)."""
-    with open(path, "w") as f:
+    timer_vectors.json.gz; test_timer_differential.py guards it)."""
+    with open(path, "wb") as f:
         f.write(dump_vectors(record_vectors(n_ops)))
 
 
