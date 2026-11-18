@@ -1,8 +1,8 @@
-// native/src/host/owned_descr.h -- the Q5 prototype of a C read for owned
-// fields (native App layer Stage 7b Task 1, spec
+// native/src/host/owned_descr.h -- the C read of an owned field (native App
+// layer Stage 7b Task 1, spec
 // docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
-// §3.1 option A, not taken: test and benchmark only). See owned_descr.cc.
-// GIL held throughout.
+// §3.1 option A, the controller's Q5 ruling). See owned_descr.cc. GIL held
+// throughout.
 #pragma once
 
 #include <Python.h>

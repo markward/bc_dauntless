@@ -1,18 +1,17 @@
-// native/src/host/owned_descr.cc -- `_dauntless_host.OwnedDescr`, the Q5
-// PROTOTYPE of a C read for owned fields (native App layer Stage 7b Task 1,
-// spec docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-
-// design.md §3.1 option A, §3.2; our design). TEST AND BENCHMARK ONLY.
+// native/src/host/owned_descr.cc -- `_dauntless_host.OwnedDescr`, the C read
+// of an owned field (native App layer Stage 7b Task 1, spec
+// docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-
+// design.md §3.1 option A; taken by the controller's Q5 ruling, §3.2
+// Outcome; our design).
 //
-// The §3.2 microbenchmark (tools/bench/owned_read_bench.py) measured this
-// against today's dict read and chose option B (per-getter C replicas,
-// getters_owned.cc): the spec's Q5 Outcome holds the numbers. No engine
-// descriptor takes this base; tests/helpers/owned_descr_proto.py mixes it
-// into copies of the engine kinds so the decision stays reproducible and
-// the prototype exact (tests/unit/test_owned_descr_base.py), together with
-// the CPython behaviour option A rests on (platform: a heap subclass that
-// defines no `__get__` inherits this C slot -- update_one_slot keeps the C
-// function when the `__get__` the MRO resolves is this type's slot wrapper;
-// one that defines a Python `__get__` keeps that).
+// native_combat.OwnedField is `class OwnedField(NativeField, _h.OwnedDescr)`;
+// NativeField never takes it (the mirrored fields keep tp_descr_get == NULL:
+// C++ fast paths read their instance dicts). A heap subclass that defines no
+// `__get__` inherits this C slot (platform: CPython's update_one_slot keeps
+// the C function when the `__get__` the MRO resolves is this type's slot
+// wrapper; one that ASSIGNS the slot wrapper gets it back -- OwnedPoint and
+// OwnedRef under the aggregates' Python `__get__`); one that defines a Python
+// `__get__` keeps that. tests/unit/test_owned_descr_base.py pins both.
 //
 // A descriptor BASE TYPE whose tp_descr_get is C, for the ROW PATH ONLY. The
 // C get answers when, and only when, all of these hold, and then returns

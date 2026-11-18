@@ -103,8 +103,8 @@
   - `:488` becomes an attribute read;
   - `:1413-1440` reads `_children` once.
 - C fixed getters `GetNumChildSubsystems` / `GetChildSubsystem` (`method_getters.cc`, 4b `install_fixed_getter`): the int path in C, any other argument through the Python body.
-- `getters_rows.cc` `g_property`: `kGeneric` (A) or `kRef` (B).
-- `hb` startfire / beam glue: only under B.
+- `getters_rows.cc` `g_property`: `kGeneric` (A; Q5 ruled A, spec §3.2 Outcome).
+- ~~`hb` startfire / beam glue: only under B.~~ Dropped: A serves them (their `attr()` reads reach the C get).
 
 **Tests (non-launch):**
 - New `tests/unit/test_stage7b_subsystem_fields.py`:
@@ -135,7 +135,7 @@
 - `engine/rocks/rock.py:159`.
 - `hb` `fast_radius` (~10450-10480) and the avoidance read (~7475): read the Object row's radius and scale through `_nslot`.
 - `getters_rows.cc` (`g_radius`, `g_scale`, `g_cloaking_subsystem`) and `getters_rosters.cc` (`g_hidden`): the kind per Task 1.
-- Under B only: `c_getters.py` slot kinds and a C `GetSubsystems`.
+- ~~Under B only: `c_getters.py` slot kinds and a C `GetSubsystems`.~~ Dropped: A serves them (Q5 ruled A).
 
 **Tests (non-launch):**
 - New `tests/unit/test_stage7b_ship_object_fields.py`:
@@ -170,7 +170,7 @@
   - SDK-facing int setters coerce with `int()`.
 - `engine/appc/sensor_contacts.py:506`, `engine/appc/bridge_set.py:95-130`, `engine/appc/float_range_watcher.py:206,217` (checked).
 - `tests/helpers/golden_fight.py:238`: an attribute read.
-- `hb` K0 glue: only under B.
+- ~~`hb` K0 glue: only under B.~~ Dropped: A serves it (Q5 ruled A).
 
 **Tests (non-launch):**
 - New `tests/unit/test_stage7b_power_weapon_fields.py`:

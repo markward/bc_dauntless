@@ -22338,9 +22338,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
             if (tt == nullptr) throw py::error_already_set();
             m.attr("RowToken") = py::handle(reinterpret_cast<PyObject*>(tt));
         }
-        // The Q5 prototype C read of an owned field (Stage 7b Task 1;
-        // owned_descr.cc): test and benchmark only, no engine descriptor
-        // takes it (the benchmark chose per-getter replicas).
+        // The C read of an owned field (Stage 7b Task 1; owned_descr.cc):
+        // native_combat.OwnedField's second base.
         {
             PyTypeObject* ot = dauntless::host::owned_descr::type();
             if (ot == nullptr) throw py::error_already_set();

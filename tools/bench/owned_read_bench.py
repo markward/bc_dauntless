@@ -6,13 +6,13 @@ Boots nothing: no game, no mission. It imports App and calls
 native_combat.configure() in this bare process (Stage 7a), registers one
 test-only ShipSubsystem with a Subsystem row, and reads five fields of it:
 
-  d      a mirrored NativeField(float): today's plain instance-dict read
-  p      an OwnedScalar(float): today's Python `__get__` (`_get_slow`)
-  c      the same OwnedScalar with the Q5 prototype's C base (OwnedDescr,
-         option A; tests/helpers/owned_descr_proto.py)
-  p_ref  an OwnedRef: today's Python `__get__` (combat_get_ref, then
+  d      a mirrored NativeField(float): a plain instance-dict read
+  p      an OwnedScalar(float) read by its Python body (`_get_slow`, the
+         `__get__` before Stage 7b), set back as the `__get__`
+  c      an OwnedScalar(float): the C base's read (OwnedDescr, option A)
+  p_ref  an OwnedRef read by its Python body (combat_get_ref, then
          combat_row_object through the 7e row object table)
-  c_ref  the same OwnedRef with the prototype's C base
+  c_ref  an OwnedRef: the C base's read
 
 Each is read N times (default 10**6), median of R runs (default 7), two
 ways: from Python bytecode (`o.f` in a loop) and from C (a PyObject_GetAttr
@@ -43,15 +43,24 @@ import _dauntless_host as _h  # noqa: E402
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
-from tests.helpers.owned_descr_proto import CRef, CScalar  # noqa: E402
+
+
+class _PyScalar(nc.OwnedScalar):
+    """(p): the Python body as the `__get__` (no C slot)."""
+    __get__ = nc.OwnedField._get_slow
+
+
+class _PyRef(nc.OwnedRef):
+    """(p_ref): the Python body as the `__get__` (no C slot)."""
+    __get__ = nc.OwnedRef._get_slow
 
 
 class _Bench(ShipSubsystem):
     d = nc.NativeField(float, key="_length")
-    p = nc.OwnedScalar(float, key="_max_damage_distance")
-    c = CScalar(float, key="_max_damage")
-    p_ref = nc.OwnedRef("Object", key="_held_target")
-    c_ref = CRef("Object", key="_target")
+    p = _PyScalar(float, key="_max_damage_distance")
+    c = nc.OwnedScalar(float, key="_max_damage")
+    p_ref = _PyRef("Object", key="_held_target")
+    c_ref = nc.OwnedRef("Object", key="_target")
 
     def __init__(self) -> None:     # registered by hand below
         pass
@@ -159,6 +168,7 @@ def main(argv=None) -> int:
         print("%-62s %s" % (text, "yes" if held else "NO"))
     print("rule 1-3: %s" % ("A (the C base)" if all(h for _, h in rules)
                             else "B (per-getter replicas)"))
+    print("(ruled A by the controller, 2026-11-18: spec §3.2 Outcome)")
     return 0
 
 

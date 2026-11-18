@@ -154,10 +154,35 @@ median of 7; "py" includes the loop (≈11-13 ns), "C" is the
 |---|---|---|---|---|---|
 | 1 | 16.5 / 9.7 | 116.6 / 102.5 | 30.2 / 19.7 | 154.0 / 141.3 | 40.5 / 29.2 |
 | 2 | 22.4 / 11.3 | 155.8 / 130.6 | 41.0 / 31.3 | 208.8 / 206.3 | 63.0 / 43.3 |
+| 3, engine on the base | 16.9 / 8.5 | 112.5 / 100.9 | 30.3 / 20.1 | 155.4 / 145.7 | 40.4 / 29.4 |
+
+(Runs 1-2: c / c_ref are the prototype; run 3: the engine's own
+OwnedScalar / OwnedRef on the base, p / p_ref their Python body set back as
+`__get__`.)
 
 - Rule 1 fails both ways (run 1: c 30.2 vs 1.5 × d = 24.7 from Python, 19.7
   vs 14.6 from C). Rule 2 holds (3.9× / 5.2×). Rule 3 fails (c_ref 40.5 vs
-  33.0, 29.2 vs 19.4). **Decision: B (per-getter C replicas).**
+  33.0, 29.2 vs 19.4). By the rule as written: B (per-getter C replicas).
+- **Ruling (controller 2026-11-18): A** — the rule's fallback regresses
+  Python reads more than A (B = p ≈ 117 ns vs A ≈ 30 ns vs today's d ≈ 16
+  ns); bounds 1/3 unreachable by any allocating C read (measured floor).
+  Per-kind exactness (rule 4) governs.
+- **Kinds on the base (rule 4 held for each):** OwnedField / OwnedScalar
+  (PreprocessStatusField included), OwnedClassDefault, OwnedPoint
+  (TurnGoalSetpoint included), OwnedRef / OwnedMountRef. Kinds that keep a
+  Python `__get__` are the ones the base never served: the aggregates
+  (OwnedFloatList, OwnedRampField, OwnedNotifiedSet, OwnedOffset,
+  OwnedOptTuple / View / Float, OwnedPoseMap, EngageStateField, the memos,
+  RootNodeList, OwnedVecTuple, OwnedIds, OwnedSlotMap, OwnedHullBox,
+  OwnedSpheres), OwnedRefList and AngularSpaceField. The plan's Task 1
+  list and every other non-launch owned / getter / stage test ran with no
+  edit but one host-call pin, `test_ai_tree_construction_calls.py`: 72 of
+  its 74 recorded `combat_get_scalar` reads are now the C get's (not seen
+  by its `_h` recorder); proved that with every read dropped and handles
+  renumbered the old and new call sequences are identical (2438 calls), and
+  re-pinned.
+- `kRef` (getters_owned.cc, built under the B reading) stays: C getters may
+  use it.
 - Floor, measured: with the mirror read stubbed out the C scalar read still
   costs 15.1 ns from C against 1.5 × d = 12.8; the rest is the `_nslot`
   lookup and the new float. So the bound is out of reach for any C read
@@ -185,7 +210,8 @@ Owned, each would be slow or would silently fall back:
 | `getters_rows.cc` `g_radius`, `g_scale`, `g_cloaking_subsystem`, `g_property`; `getters_rosters.cc` `g_hidden` (`kDict`) | dict | with A: renamed `kGeneric` (state 2, `PyObject_GetAttr` → C get). With B: `kScalar` / new `kRef` |
 
 `GetSubsystems` (12 slots, 6.9/t) gets a C getter over the mount order only
-under B.
+under B. (Ruled A, §3.2 Outcome: the "with B" / "under B" items are
+dropped; the readers above are still rewritten.)
 
 ## 4. Conversion pattern per group (our design)
 

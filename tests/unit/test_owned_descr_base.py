@@ -1,22 +1,22 @@
-"""The Q5 prototype: a C descriptor base for owned fields (native App layer
-Stage 7b Task 1, spec
+"""The C read of an owned field (native App layer Stage 7b Task 1, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
-§3.1 option A, §3.2; our design).
+§3.1 option A, taken by the controller's Q5 ruling, §3.2 Outcome; our
+design).
 
 `_dauntless_host.OwnedDescr` is a descriptor base type whose `tp_descr_get`
-is C (native/src/host/owned_descr.cc). It serves only the ROW path of a
-scalar, a point or a ref (a built, str-keyed instance dict, an exact-int
-`_nslot`, a row read that succeeds) and hands every other case to the
-class's Python body, `_get_slow`. The §3.2 microbenchmark chose option B
-(per-getter C replicas, getters_owned.cc), so NO engine descriptor takes
-the base: these tests pin that, and keep the prototype the benchmark
-measures (tests/helpers/owned_descr_proto.py) exact -- per kind and per
-state, the C answer IS the slow body's, and the row path runs no Python --
-together with the CPython behaviour option A rests on (platform): a heap
-subclass that defines no `__get__` inherits the base's C slot
-(update_one_slot keeps the C function when the resolved `__get__` is the
-base's slot wrapper), one that assigns the base's slot wrapper gets it back,
-and one with a Python `__get__` keeps that.
+is C (native/src/host/owned_descr.cc). `OwnedField` takes it as its second
+base; it serves only the ROW path of a scalar (OwnedScalar and its kin,
+OwnedClassDefault), a point (OwnedPoint) or a ref (OwnedRef, OwnedMountRef)
+-- a built, str-keyed instance dict, an exact-int `_nslot`, a row read that
+succeeds -- and hands every other case to the class's Python body,
+`_get_slow`. These tests pin which kinds take it, that per kind and per
+state the C answer IS the slow body's and the row path runs no Python, and
+the CPython behaviour option A rests on (platform): a heap subclass that
+defines no `__get__` inherits the base's C slot (update_one_slot keeps the
+C function when the resolved `__get__` is the base's slot wrapper), one
+that assigns the base's slot wrapper gets it back, and one with a Python
+`__get__` keeps that. `NativeField` (the mirrored fields) has NO
+`tp_descr_get`: C++ fast paths read those from the instance dict.
 
 Tested on a test-only ShipSubsystem subclass made without __init__ (only a
 ShipSubsystem gets a Subsystem row) holding existing Subsystem field ids.
@@ -30,7 +30,6 @@ import _dauntless_host as _h
 from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import ShipSubsystem
-from tests.helpers.owned_descr_proto import CPoint, CRef, CScalar
 
 
 class _Ship:
@@ -45,12 +44,12 @@ class _Plain:
 
 
 class _Fields(ShipSubsystem):
-    f = CScalar(float, key="_max_damage")
-    i = CScalar(int, key="_num_sides")
-    b = CScalar(bool, key="_is_on")
-    p = CPoint(key="_target_offset")                    # unset reads absent
-    q = CPoint(key="_held_offset", optional=True)
-    t = CRef("Object", key="_target")
+    f = nc.OwnedScalar(float, key="_max_damage")
+    i = nc.OwnedScalar(int, key="_num_sides")
+    b = nc.OwnedScalar(bool, key="_is_on")
+    p = nc.OwnedPoint(key="_target_offset")                    # unset reads absent
+    q = nc.OwnedPoint(key="_held_offset", optional=True)
+    t = nc.OwnedRef("Object", key="_target")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
         pass
@@ -132,33 +131,42 @@ def _slow_calls(fn):
     return len(seen)
 
 
-# ── Option B: no engine descriptor takes the base ─────────────────────────
+# ── Which kinds take the base ─────────────────────────────────────────────
 
-def test_no_engine_descriptor_takes_the_c_base():
+#: The engine kinds whose read is the C base's (rule 4 held for each).
+C_KINDS = (nc.OwnedField, nc.OwnedScalar, nc.PreprocessStatusField,
+           nc.OwnedClassDefault, nc.OwnedPoint, nc.TurnGoalSetpoint,
+           nc.OwnedRef, nc.OwnedMountRef)
+#: Kinds that keep a Python `__get__` of their own (the C base serves none
+#: of their reads).
+PY_KINDS = (nc._OwnedAggregate, nc.OwnedFloatList, nc.OwnedRampField,
+            nc.OwnedNotifiedSet, nc.OwnedRefList, nc.OwnedOffset,
+            nc.OwnedOptTuple, nc.OwnedOptView, nc.OwnedOptFloat,
+            nc.AngularSpaceField, nc.EvalMemoField, nc.ArityCacheField,
+            nc.RootNodeList, nc.OwnedPoseMap, nc.EngageStateField,
+            nc.OwnedVecTuple, nc.OwnedIds, nc.OwnedSlotMap, nc.OwnedHullBox,
+            nc.OwnedSpheres)
+
+
+def test_the_served_kinds_take_the_c_base():
     assert isinstance(_h.OwnedDescr, type)
-    assert not issubclass(nc.NativeField, _h.OwnedDescr)
-    assert not issubclass(nc.OwnedField, _h.OwnedDescr)
-    # The mirrored fields keep tp_descr_get == NULL (C++ fast paths read
-    # their instance dicts: getters_owned.cc kDict, fast_radius).
-    assert not hasattr(nc.NativeField, "__get__")
-    for cls in (nc.NativeField, nc.OwnedField, nc.OwnedScalar, nc.OwnedPoint,
-                nc.OwnedRef, nc.OwnedRefList):
+    assert issubclass(nc.OwnedField, _h.OwnedDescr)
+    for cls in C_KINDS:
+        assert _h._descr_get_is_c(cls), cls.__name__
+    for cls in PY_KINDS:
+        assert issubclass(cls, _h.OwnedDescr), cls.__name__
         assert not _h._descr_get_is_c(cls), cls.__name__
 
 
-def test_the_engine_read_is_the_slow_body():
-    """`_get_slow` is the reference body each C replica is checked
-    against; `__get__` is it."""
-    assert nc.OwnedField.__get__ is nc.OwnedField._get_slow
-    assert nc.OwnedRef.__get__ is nc.OwnedRef._get_slow
-    assert nc.OwnedPoint.__get__ is nc._OwnedAggregate._get_slow
+def test_native_field_has_no_get():
+    """The mirrored fields keep tp_descr_get == NULL (C++ fast paths read
+    their instance dicts: getters_owned.cc kDict, fast_radius)."""
+    assert not issubclass(nc.NativeField, _h.OwnedDescr)
+    assert not hasattr(nc.NativeField, "__get__")
+    assert not _h._descr_get_is_c(nc.NativeField)
 
 
 # ── The slot (platform pins) ──────────────────────────────────────────────
-
-def test_the_prototype_kinds_have_the_c_slot():
-    for cls in (CScalar, CPoint, CRef):
-        assert _h._descr_get_is_c(cls), cls.__name__
 
 
 def test_platform_heap_subclass_without_get_inherits_the_c_slot():
@@ -167,13 +175,13 @@ def test_platform_heap_subclass_without_get_inherits_the_c_slot():
     that assigns the base's slot wrapper gets it back; one with a Python
     `__get__` keeps that."""
 
-    class Plain(CScalar):
+    class Plain(nc.OwnedScalar):
         pass
 
-    class Rewrapped(nc.OwnedFloatList, _h.OwnedDescr):
+    class Rewrapped(nc.OwnedFloatList):
         __get__ = _h.OwnedDescr.__get__
 
-    class Own(CScalar):
+    class Own(nc.OwnedScalar):
         def __get__(self, obj, owner=None):
             return "own"
 

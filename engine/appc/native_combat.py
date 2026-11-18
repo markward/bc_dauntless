@@ -1196,7 +1196,16 @@ def _hexes(values) -> tuple:
 
 
 
-class OwnedField(NativeField):
+#: An armed scalar's Python type in the C read (OwnedDescr's `_c_sub`), by
+#: its push code's name: what combat_get_scalar returns for that code.
+_C_SCALARS = {"PUSH_FLOAT": 0, "PUSH_INT": 1, "PUSH_OPT_INT": 1,
+              "PUSH_BOOL": 2, "PUSH_IS_TRUE": 2}
+#: OwnedDescr's armed kinds (owned_descr.cc): never (every read is the slow
+#: body's), a scalar, a point, a ref.
+_C_NEVER, _C_SCALAR, _C_POINT, _C_REF = -1, 1, 2, 3
+
+
+class OwnedField(NativeField, _h.OwnedDescr):
     """A scalar the C++ mirror row OWNS (native App layer Stage 3a; our
     design). While the object has a row, the row is
     the only copy: a read is combat_get_scalar, a write pushes and stores
@@ -1212,11 +1221,18 @@ class OwnedField(NativeField):
     the stricter OwnedScalar (Stage 3e): this base is the descriptor
     machinery its kin share.
 
-    The read is this Python body, `_get_slow` (Stage 7b Task 1 names it:
-    the reference every C replica of it -- getters_owned.cc's kScalar,
-    kPoint, kRef -- is checked against). The Q5 microbenchmark chose
-    per-getter C replicas over a C descriptor base (spec 2026-11-18 §3.2
-    Outcome), so `__get__` stays Python."""
+    THE READ IS C (Stage 7b Task 1, spec 2026-11-18 §3.1 option A, the
+    controller's Q5 ruling, §3.2 Outcome; our design): the second base,
+    `_dauntless_host.OwnedDescr`, has a C tp_descr_get that answers the ROW
+    path of a scalar (this class), a point (OwnedPoint) or a ref (OwnedRef)
+    with the same mirror read the Python body makes, and calls `_get_slow`
+    -- that body, the `__get__` before 7b and the reference every C replica
+    is checked against -- for every other case (owned_descr.cc). Which kind
+    a descriptor is read as is decided once, by `_arm` at its first
+    instance read: only a class whose read is exactly the replicated body
+    is armed (`_c_shape`), any other "never". A subclass with a Python
+    `__get__` of its own keeps it (the C slot is then never called): the
+    aggregates, OwnedRefList, OwnedOptView, AngularSpaceField, the memos."""
 
     def _get_slow(self, obj, owner=None):
         """The read: the row, a stale handle's dict copy, the dict, or
@@ -1239,7 +1255,31 @@ class OwnedField(NativeField):
         except KeyError:
             return self._off_row(d)
 
-    __get__ = _get_slow
+    def _c_shape(self) -> tuple:
+        """(kind, sub) the C read serves this descriptor as: a scalar when
+        its class reads with exactly OwnedField's body (`_get_slow`,
+        `_read`), else never."""
+        cls = type(self)
+        if cls._get_slow is OwnedField._get_slow \
+                and cls._read is OwnedField._read:
+            sub = _C_SCALARS.get(getattr(self, "_scalar", None))
+            if sub is not None:
+                return _C_SCALAR, sub
+        return _C_NEVER, 0
+
+    def _arm(self) -> None:
+        """Arm the C read (OwnedDescr._c_arm), once, at the first instance
+        read (owned_descr.cc calls it): the kind `_c_shape` names and the
+        field id, or never for a key the build has no field for (the slow
+        body then raises where it always did)."""
+        kind, sub = self._c_shape()
+        fid = 0
+        if kind != _C_NEVER:
+            try:
+                fid = _fid(self._key)
+            except (KeyError, AttributeError):
+                kind, sub = _C_NEVER, 0
+        self._c_arm(kind, fid, sub)
 
     def __set__(self, obj, value) -> None:
         tr = self._trusted
@@ -1484,7 +1524,12 @@ class _OwnedAggregate(OwnedField):
         except KeyError:
             return self._off_row(d)
 
+    # The aggregates keep a Python read (the C base serves none of them);
+    # OwnedPoint and OwnedRef take the C one back.
     __get__ = _get_slow
+
+    def _c_shape(self) -> tuple:
+        return _C_NEVER, 0
 
     def __set__(self, obj, value) -> None:
         self._store(obj, self._validate(value))
@@ -1808,7 +1853,15 @@ class OwnedRef(_OwnedRefKind):
         except KeyError:
             return self._off_row(d)
 
-    __get__ = _get_slow
+    # The C base's read (Stage 7b): the row path in C, else _get_slow.
+    __get__ = _h.OwnedDescr.__get__
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is OwnedRef._get_slow \
+                and cls._id is _OwnedRefKind._id:
+            return _C_REF, 0
+        return _C_NEVER, 0
 
     def _row_referent(self, obj, h):
         """What row `h` names, as a read gives it (ValueError: stale)."""
@@ -2097,9 +2150,20 @@ class OwnedPoint(_OwnedValue):
     make one) reads TypeError, saying so: never a stale handle's fall back to
     the dict, and never None."""
 
+    # The C base's read (Stage 7b): the row path in C, else _get_slow.
+    __get__ = _h.OwnedDescr.__get__
+
     def __init__(self, key=None, optional: bool = False) -> None:
         super().__init__(OFFSET, key)
         self._optional = optional
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is _OwnedAggregate._get_slow \
+                and cls._read is OwnedPoint._read \
+                and cls._read_view is OwnedPoint._read:
+            return _C_POINT, 1 if self._optional else 0
+        return _C_NEVER, 0
 
     def _validate(self, value):
         try:
@@ -2476,7 +2540,18 @@ class OwnedClassDefault(OwnedScalar):
             return self._absent
         return OwnedField._get_slow(self, obj, owner)
 
-    __get__ = _get_slow
+    # The C base's read: an instance's row path in C; the class read and
+    # every other case are _get_slow (its row path is OwnedField's).
+    __get__ = _h.OwnedDescr.__get__
+
+    def _c_shape(self) -> tuple:
+        cls = type(self)
+        if cls._get_slow is OwnedClassDefault._get_slow \
+                and cls._read is OwnedField._read:
+            sub = _C_SCALARS.get(getattr(self, "_scalar", None))
+            if sub is not None:
+                return _C_SCALAR, sub
+        return _C_NEVER, 0
 
     def _off_row(self, d):
         return self._absent
