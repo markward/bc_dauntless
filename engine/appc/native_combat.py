@@ -7116,7 +7116,10 @@ def _push_all(obj, h, owned: bool = True) -> None:
     # A pulse cannon's projectile module, read through its `_property`
     # (row-owned since Stage 7b Task 2: the row holds it only from its own
     # push above, so this runs after the fields, never in _push_extras).
-    if ("_nslot" in d and (h >> _KIND_SHIFT) == _kind("Subsystem")
+    # An AI row is decided by its own kind first: it looks up no other kind
+    # (Stage 5c, spec §3.2 item 3; test_ai_tree_construction_calls).
+    if ("_nslot" in d and (h >> _KIND_SHIFT) not in _ai_kinds()
+            and (h >> _KIND_SHIFT) == _kind("Subsystem")
             and _weapon_kind(obj) == 6):
         push_pulse_params(obj)
 
