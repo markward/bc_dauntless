@@ -30,7 +30,19 @@ Rows live exactly as long as their Python object: ``register`` in
 (``ROW_TOKEN``; Stage 7e). The token is native and untracked by the
 collector; when the ``__dict__`` dies its dealloc records the free in a
 native list, running no Python, and the next drain point frees it
-(``drain``: no row is freed while a kernel computes). An object has a row only while its row is pushed (native
+(``drain``: no row is freed while a kernel computes). A row's handle finds
+its object again through ONE native table for every kind (``row_object`` /
+``row_objects``; one weak reference a row, no callback), which replaced
+``_registry`` (Stage 7e Task 3). One tracked object a row beyond the
+object (``tests/unit/test_native_row_cost_census.py``).
+HAZARDS (nothing in the engine does any of them): rebinding an object's
+``__dict__`` or deleting its ``ROW_TOKEN`` entry frees the row there, and a
+pickle round trip of an AI node or condition makes its own token
+(``tests/unit/test_native_row_tokens.py``); ``copy.copy`` of any other row
+object SHARES the token (the copy's death frees the original's row) and
+``copy.deepcopy`` of one raises TypeError (a token cannot be copied) --
+unguarded by a test.
+An object has a row only while its row is pushed (native
 App layer Stage 7a, D1; our design): one registered before the first
 ``configure()`` (``import App`` builds two; platform: configure() cannot
 run inside that import) gets none until configure() gives it one, handles

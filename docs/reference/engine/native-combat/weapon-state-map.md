@@ -275,7 +275,7 @@ Tests that touch the logged fields directly: **45 files**. Charge/reload fields:
 | Handle | int64 = index, generation << 32, kind << 60; stale handles throw `invalid_argument` (ValueError) | mirror.h:22-28 |
 | Object → handle | `obj.__dict__["_nslot"]` | NC:342-346, 957-959 |
 | Handle → object | `_registry` (WeakValueDictionary) and K1/K2 walk pins | NC:65, 2635-2722 |
-| Registration | `register(obj, kind)` in `__init__` (rows exist whenever bindings are built, even with the switch off; pushes only when enabled); finalizer unregisters | NC:945-973, 999-1005 |
+| Registration | `register(obj, kind)` in `__init__` (rows exist whenever bindings are built, even with the switch off; pushes only when enabled); row token's free (Stage 7e; was a finalizer) unregisters at the drain | NC:945-973, 999-1005 |
 | Switch-on resync | `configure` → `resync()` pushes every row | NC:114-132, 1942 |
 | Python id | Object rows carry `py_id` (K3/K4 name objects back by it) | mirror.h:146-149 |
 
@@ -352,7 +352,7 @@ Tests that touch the logged fields directly: **45 files**. Charge/reload fields:
 | B8 | Types: Python stores real `bool` for `_firing`, `_force_update`, `_depleted` and the kernels log bool. A value read back from an int64 row must come back with the same Python type (`_unchanged` compares types; tests use `is True` style checks via `_t`, inferred). | k1_fire_control.cc:311-316; PS:93-102 |
 | B9 | Rollback: K1/K2 undo only the writes not yet returned. With native-owned fields the mirror is the only copy, so `abandon()` after a Python raise mid-record leaves nothing to compare against (open). | k1_fire_control.h:87-99; NC:2764-2843 |
 | B10 | Row drop: `_drop(obj)` makes an object take the Python path (an unencodable value). A native-owned field on a dropped row would have to be materialised into `__dict__` first, or its value is lost (inferred). | NC:349-380 |
-| B11 | Mission swap and fresh world: rows die with their objects (finalizer), and `combat_clear`/`forget_rows` drop all handles in tests. Native-owned values then vanish with no Python copy (inferred hazard for tests that read fields after a clear). | NC:976-1005; tests/conftest.py:957-967 |
+| B11 | Mission swap and fresh world: rows die with their objects (row token, freed at the drain; Stage 7e), and `combat_clear`/`forget_rows` drop all handles in tests. Native-owned values then vanish with no Python copy (inferred hazard for tests that read fields after a clear). | NC:976-1005; tests/conftest.py:957-967 |
 | B12 | Write-log cost today: per write, one tuple, one `py::str` field name and one boxed value in the binding, plus `_apply_write` (two dict lookups, a ref map, a setter call). Which part of the 0.35 ms is binding construction and which is apply is **not measured**. | host_bindings.cc:10679-10697; NC:2813-2823 |
 | B13 | No save path exists today, but `__dict__`-walking serialisation is the stated assumption (39 SDK classes round-trip via `__getstate__`). Native-owned fields would be invisible to it. | subsystems.py:2101-2106 |
 

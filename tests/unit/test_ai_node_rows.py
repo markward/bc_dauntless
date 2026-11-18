@@ -211,7 +211,7 @@ def test_a_live_row_whose_object_is_gone_raises_runtime_error():
     n = PlainAI()
     h = slot(n)
     del n
-    gc.collect()                # the finaliser recorded the free; no drain
+    gc.collect()                # the row token recorded the free; no drain
     with pytest.raises(RuntimeError,
                        match="aitree: row %d is live but its object is gone"
                        % h):

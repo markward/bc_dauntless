@@ -216,6 +216,8 @@ The kernels' own calls (K1, K2, K3) write the same structures.
 
 The engine never calls `gc.disable`, `freeze` or `set_threshold` (grep), so the default thresholds apply.
 
+> **Superseded 2026-11-18 (Stage 7e), points (1) and (4) below:** no `weakref.finalize` frees a row and `_registry` is gone. Every row's object holds a native `RowToken` in its `__dict__` (`native_combat.ROW_TOKEN`; an ObjectClass's carries its transform slot too). When the `__dict__` dies (refcount or cycle collection) the token's dealloc appends the free to a native list and runs **no Python**: no `unregister_handle`, no `_forget_part_caches`, no `combat_unregister`, no `TransformStore::free` there. The drain (`native_combat.drain`) applies the recorded frees at the points where no kernel computes, so the lines below describing the finalizer's own work now describe the drain's. Handle -> object lookups read ONE native row object table (`rowobj::`, `combat_write_apply.h`: a no-callback weakref a row; `row_object` / `row_objects`), so there are no `KeyedRef` removals and the applier / K1 read no WeakValueDictionary. Points (2) and (3) are unchanged. Spec `2026-11-18-native-app-stage7e-row-tokens-design.md`.
+
 **(1) Mirror row frees.**
 - `register` (NC:1211-1240) installs `weakref.finalize(obj, unregister_handle, h)` (NC:1235-1237).
 - `ObjectClass` instead frees its transform slot **and** its row in one finalizer: `objects.py:69-82`, installed at `:113-124`.

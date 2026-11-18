@@ -1,6 +1,6 @@
 # Native App layer Stage 7e — row lifetime without `weakref.finalize`
 
-**Status:** design, 2026-11-18. Branch `ws/native-app-stage7e-row-tokens`
+**Status:** built 2026-11-18 (Outcome §6); the golden A/B, the launch-tier tests and the Release GC census are owed at the end of 7e. Design 2026-11-18. Branch `ws/native-app-stage7e-row-tokens`
 off the Stage 7a tip. Order: 7a → **7e** → 7b/7c → 7d (ruling 2026-11-18:
 7e pays more than 7d; stage 9's batched row init builds on it). Recon:
 session scratchpad `s7/recon-next/r-7de.md` §7e (probes `probe_finalize.py`,
@@ -71,3 +71,37 @@ events for refcount death, cycle death, frozen-then-thaw (6b), `forget_rows`,
 A/B and native AI A/B identical; Release GC census + spike re-capture
 (`combat_stress` 128) against the 7e base: tracked objects, gen-2 pass ms,
 engagement-cluster dips → new SIG.
+
+## 6. Outcome (2026-11-18)
+
+Built on `ws/native-app-stage7e-row-tokens`: `0b55b24de` (free-event pins and
+the per-row tracked-object census), `6ac9965c3` (row tokens), `2cf0533de`
+(review fixes: no lost batch, a second init keeps its row, no realloc),
+`50dce822b` (one native row object table).
+
+- **Tokens.** Every row's object holds a native `RowToken` in its `__dict__`
+  (`native_combat.ROW_TOKEN`; an ObjectClass's carries its transform slot
+  too). Its dealloc records the free in a native list and runs no Python;
+  the drain applies it. No `weakref.finalize` remains on a row.
+- **Table.** `native_combat._registry` and aitree's `RowEntry` table are gone.
+  ONE native table (`rowobj::`, `native/src/host/combat_write_apply.h`) holds
+  a no-callback weakref a row: `row_object(h)` / `row_objects()` in Python,
+  `combat_row_object` on a hot path, an inline in C++.
+- **Measured** by `tests/unit/test_native_row_cost_census.py` (CPython 3.11,
+  Debug), tracked objects a row beyond the object: Object 5 -> 1, Subsystem
+  4 -> 1, AiNode 5 -> 1, Condition 5 -> 1 (the condition's id-registry weak
+  entry, +3, is excluded: E2M0's lookup, not the row).
+- **Deviations from §2.** `combat_register` still returns an int; the token
+  and the table entry come from one `combat_row_token(h, xi, xg, obj)` call
+  (`combat_row_bind` for an ObjectClass, whose token exists from
+  construction). That is one extra host call per Object row (AI rows: one
+  fewer, `aitree_bind_row` folded in; the host-call pin in
+  `test_ai_tree_construction_calls.py` was adapted and its digest recomputed
+  from the old code). The table follows the mirror: a row freed behind its
+  object's back names nothing at once (the old `_registry` kept answering).
+- **Hazards, documented not guarded:** rebinding `__dict__` or deleting the
+  token frees the row there (guarded by test); `copy.copy` of a non-AI row
+  object shares the token, `copy.deepcopy` raises TypeError.
+- **Owed:** golden A/B and native AI A/B (byte-identical expected: no free
+  order and no handle value moved), the launch-tier tests Tasks 2-3 edited,
+  and the Release GC census + spike re-capture (stage-7 end).

@@ -388,7 +388,7 @@ phases 0-5a took about three days).
      launch batch, the first-load timing A/B and Mark's live boot checks are
      owed.
    - **Next, in this order: 7e → 7b / 7c → 7d.**
-     - 7e: row lifetime without `weakref.finalize`.
+     - 7e: row lifetime without `weakref.finalize`. **Built (2026-11-18, `ws/native-app-stage7e-row-tokens`)**: a native `RowToken` frees each row, one native table replaces `_registry` and aitree's row table; one tracked object a row, measured by the census test (was 4-5). Spec `2026-11-18-native-app-stage7e-row-tokens-design.md` (Outcome §6). The golden A/B, the launch batch and the GC census are owed at the end of 7e.
      - 7b: the static config families become C++-owned.
      - 7c: control inputs, the AI root and the AI node mirrors.
      - 7d: set membership in C++, with `_objects` a read-only view.
