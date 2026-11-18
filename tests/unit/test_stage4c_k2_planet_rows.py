@@ -4,18 +4,26 @@ rows K2's per-step context and the beam feed send -- are read natively
 (`_dauntless_host.combat_k2_planets`) from the set index's members and the
 planets' own reads, not by native_combat's Python walk.
 
-The contract is EQUALITY with the frozen walk
-(tests/helpers/oracle_k2_planets: ``_k2_step_sets`` / ``_k2_planet_rows``):
-the step's sets (first-seen ``_containing_set`` order, Set-rowed only) and
-the rows (each set's Planets, a Sun included, in slot order with
-multiplicity, each only when its containing set is that set; its handle,
-location, world radius, instance entry and hidden flag), float values
-included, for every state: two-set members, hidden planets, overriding
-classes (their methods called exactly as often), a value changed this
-tick, row-less planets, pre-configure.
+The contract is EQUALITY with the walk it replaced, held as RECORDED
+VECTORS (tests/fixtures/k2_planets_vectors.json; native App layer Stage 7d
+Task 5, spec 2026-11-18-native-app-stage7d-set-membership-design.md
+section 6.2, the oracle policy: freeze, record, retire). They were recorded
+from the frozen walk (the retired tests/helpers/oracle_k2_planets:
+``_k2_step_sets`` / ``_k2_planet_rows``) while the native read agreed with
+it, before `_containing_set` became C++-owned: the step's sets
+(first-seen ``_containing_set`` order, Set-rowed only) and the rows (each
+set's Planets, a Sun included, in slot order with multiplicity, each only
+when its containing set is that set; its handle, location, world radius,
+instance entry and hidden flag), float values included (by hex), and the
+overriding classes' call counts, for every state: two-set members, hidden
+planets, overriding classes, a value changed this tick, row-less planets,
+pre-configure. Objects appear by label (their class and name), never by
+handle: handles differ run to run.
 """
+import json
 import math
 import random
+from pathlib import Path
 
 import pytest
 
@@ -38,7 +46,6 @@ from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames  # noqa: E402
-from tests.helpers import oracle_k2_planets as oracle  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 
@@ -111,27 +118,87 @@ def _set(name):
     return s
 
 
-def _norm(v):
-    """A row value compared exactly: a float by its hex (and NaN equal to
-    NaN), anything else by type and value."""
-    if type(v) is float:
-        return ("f", v.hex())
-    if isinstance(v, (tuple, list)):
-        return tuple(_norm(x) for x in v)
-    return (type(v).__name__, v)
+_VECTORS_PATH = (Path(__file__).resolve().parents[1] / "fixtures"
+                 / "k2_planets_vectors.json")
+_cases = []
 
 
-def _both(ships, pi):
-    """(native, oracle): each (sets, rows) normalised, and the overriding
-    classes' call counts each made."""
+def _vectors() -> dict:
+    """The recorded cases, read once."""
+    if not _cases:
+        with open(_VECTORS_PATH, encoding="utf-8") as f:
+            _cases.append(json.load(f)["cases"])
+    return _cases[0]
+
+
+def _label(o) -> str:
+    """An App object by class and name (unique in every world here)."""
+    return "%s:%s" % (type(o).__name__, o.GetName())
+
+
+def _v(x):
+    """A scalar compared exactly, as JSON: a float by its hex (NaN equal to
+    NaN), a bool, int or str with its type, None as null."""
+    if x is None:
+        return None
+    if type(x) is float:
+        return ["float", x.hex()]
+    if type(x) in (bool, int, str):
+        return [type(x).__name__, x]
+    raise TypeError("no vector form for %r" % (x,))
+
+
+class _Labeller:
+    """Handles and instance values as labels: a handle by the live object
+    of its row (THE ROW OBJECT TABLE), else its int; an _Iid by the planet
+    keyed to it in `pi`."""
+
+    def __init__(self, pi):
+        self.iids = {}
+        for p, v in (dict(pi) if pi else {}).items():
+            if isinstance(v, _Iid):
+                self.iids[id(v)] = "iid:" + _label(p)
+
+    def handle(self, h):
+        if type(h) is int and h >= 0:
+            o = _h.combat_row_object(h)
+            if o is not None:
+                return ["row", _label(o)]
+        return _v(h)
+
+    def value(self, v):
+        if isinstance(v, _Iid):
+            return ["iid", self.iids[id(v)]]
+        if isinstance(v, tuple):
+            return ["tuple", [self.value(x) for x in v]]
+        return _v(v)
+
+
+def _labelled(sets, rows, calls, pi) -> dict:
+    lab = _Labeller(pi)
+    return {
+        "sets": [[lab.handle(h), _label(ps)] for h, ps in sets],
+        "rows": [[lab.handle(r[0]), lab.handle(r[1])]
+                 + [_v(x) for x in r[2:6]] + [lab.value(r[6]), _v(r[7])]
+                 for r in rows],
+        "calls": list(calls),
+    }
+
+
+def _native(ships, pi) -> dict:
+    """The native read of (ships, pi), labelled, with the overriding
+    classes' call counts it made."""
     _reset_calls()
     sets, rows = _h.combat_k2_planets(ships, pi)
-    native = (_norm(sets), _norm(rows), _calls())
-    _reset_calls()
-    osets = oracle._k2_step_sets(ships)
-    orows = oracle._k2_planet_rows(ships, pi, osets)
-    want = (_norm(osets), _norm(orows), _calls())
-    return native, want
+    return _labelled(sets, rows, _calls(), pi)
+
+
+def _check(case: str, ships, pi) -> dict:
+    """The native read equals the recorded vector `case` (JSON-normalised:
+    tuples as lists). Returns the native value."""
+    got = json.loads(json.dumps(_native(ships, pi)))
+    assert got == _vectors()[case], case
+    return got
 
 
 class _Iid:
@@ -207,16 +274,22 @@ def _world(seed):
     return ships, pi, planets
 
 
-@pytest.mark.parametrize("seed", range(10))
-def test_rows_equal_the_frozen_walk(seed):
-    ships, pi, planets = _world(seed)
-    native, want = _both(ships, pi)
-    assert native == want
+_PI_FORMS = (
+    ("pi", lambda pi: pi),
     # A plain empty map, None, a TrackedInstances and a map with its own get
     # read the same way.
-    for other in ({}, None, TrackedInstances(pi), _OwnGet(pi)):
-        native, want = _both(ships, other)
-        assert native == want
+    ("empty", lambda pi: {}),
+    ("none", lambda pi: None),
+    ("tracked", lambda pi: TrackedInstances(pi)),
+    ("own_get", lambda pi: _OwnGet(pi)),
+)
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_rows_equal_the_recorded_walk(seed):
+    ships, pi, planets = _world(seed)
+    for form, make in _PI_FORMS:
+        _check("world%d/%s" % (seed, form), ships, make(pi))
 
 
 def test_the_worlds_reach_every_case():
@@ -251,13 +324,11 @@ def test_a_value_changed_this_tick_is_read_now():
     p.SetTranslateXYZ(1.0, 2.0, 3.0)
     p.SetRadius(10.0)
     s.AddObjectToSet(p, "Rock")
-    native, want = _both([ship], {})
-    assert native == want
+    _check("now/before", [ship], {})
     p.SetTranslateXYZ(4.0, 5.0, 6.0)
     p.SetScale(2.0)
     p.SetHidden(1)
-    native, want = _both([ship], {})
-    assert native == want
+    _check("now/after", [ship], {})
     row = _h.combat_k2_planets([ship], {})[1][0]
     assert row[2:6] == (4.0, 5.0, 6.0, 20.0) and row[7] is True
 
@@ -272,8 +343,7 @@ def test_rowless_planets_and_pre_configure():
         o.SetRadius(3.0)
         s.AddObjectToSet(o, "B%d" % i)
     forget_row(p)
-    native, want = _both([ship], {p: _Iid()})
-    assert native == want
+    _check("rowless/planet", [ship], {p: _Iid()})
     assert [r[1] for r in _h.combat_k2_planets([ship], {})[1]][0] == -1
     # A step set with no Set row: left out, its planets with it.
     t = _set("NoRow")
@@ -282,12 +352,11 @@ def test_rowless_planets_and_pre_configure():
     t.AddObjectToSet(Planet(), "Unseen")
     forget_row(t)
     assert nc._slot_of(t) is None
-    native, want = _both([other, ship], {})
-    assert native == want and len(native[0]) == 1
+    got = _check("rowless/set", [other, ship], {})
+    assert len(got["sets"]) == 1
     # Pre-configure: no rows at all, so no set is a step set.
     nc._unconfigure()
-    native, want = _both([ship], {})
-    assert native == want
+    _check("rowless/pre_configure", [ship], {})
 
 
 def test_a_raising_read_propagates():
@@ -316,12 +385,22 @@ def test_the_engine_has_no_python_planet_walk(monkeypatch):
     p = Planet()
     p.SetRadius(4.0)
     s.AddObjectToSet(p, "Rock")
-    want = oracle._k2_planet_rows([ship], {})
+    want = _check("ctx/delta", [ship], {})["rows"]
 
     def _no(_obj):
         raise AssertionError("the Python planet walk ran")
 
     monkeypatch.setattr(frames, "containing_set", _no)
     d = nc._K2PhaserContext(None, [ship], {}).delta()
-    assert d["planets"] == want
+    got = _labelled([], d["planets"], (), {})["rows"]
+    assert json.loads(json.dumps(got)) == want
     assert set(d["view_offsets"]) == {nc.REF_NONE, nc._slot_of(s)}
+
+
+def test_every_vector_is_checked():
+    """The recorded cases are exactly the ones these tests check."""
+    want = {"world%d/%s" % (seed, form)
+            for seed in range(10) for form, _make in _PI_FORMS}
+    want |= {"now/before", "now/after", "rowless/planet", "rowless/set",
+             "rowless/pre_configure", "ctx/delta"}
+    assert set(_vectors()) == want
