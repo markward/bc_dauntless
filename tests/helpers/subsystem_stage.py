@@ -26,7 +26,7 @@ def tick_subsystems(ships, dt: float = TICK_DELTA, ticks: int = 1,
     was skipped, unless `allow_skips`."""
     from engine.appc import effect_queue, native_combat, native_subsystems
     assert native_combat._enabled, (
-        "the native mirror is not live (native_combat.configure())")
+        "configure() has not run (native_combat.configure())")
     ships = list(ships)
     before = native_subsystems.skip_counts()
     for _ in range(ticks):

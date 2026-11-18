@@ -65,8 +65,9 @@ LOG_FORCED_OUT, LOG_REPAIRED, LOG_TIMEOUT, LOG_HIDE = 0, 1, 2, 3
 
 def reset_defensive_cloak_state() -> None:
     """Clear all per-ship state (every row's). For test isolation / mission
-    swap (mirrors collision_avoidance.reset_avoidance_state). Callable with
-    the mirror switched off."""
+    swap (mirrors collision_avoidance.reset_avoidance_state). Takes no
+    native entry: callable on an unconfigured mirror (the test-only
+    `_unconfigure()`)."""
     if _host is not None:
         _host.combat_defensive_cloak_reset()
 

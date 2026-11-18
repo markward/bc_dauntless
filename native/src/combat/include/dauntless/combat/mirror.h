@@ -362,8 +362,8 @@ enum class Field : int32_t {
     // Object: has_target, ShipClass._target's
     // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
     // a write of `_target` only when its truthiness changes
-    // (native_combat.TruthField keyed has_target; register and resync push
-    // it unconditionally);
+    // (native_combat.TruthField keyed has_target; register and configure()
+    // push it unconditionally);
     // alert_level, ShipClass._alert_level (the player rule), pushed by every
     // write of `_alert_level`. Python stays the authority for both; an
     // overridden GetTarget / GetAlertLevel is not read (the Appc contract).

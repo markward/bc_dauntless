@@ -3337,8 +3337,8 @@ class ChargeWatcherField:
     never stands in for it, it refuses the cannon (one naming this weapon
     as its owner is released, so its checks cannot push here). A previous
     watcher this weapon owned is released (its checks no longer push here).
-    Cost: only at assignment; with the mirror not live it stores the
-    same values."""
+    Cost: only at assignment; a weapon with no row stores the same
+    values."""
 
     def __set_name__(self, owner, name) -> None:
         self._name = name

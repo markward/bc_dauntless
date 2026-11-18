@@ -2489,7 +2489,7 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     def SetProperty(self, prop) -> None:
         super().SetProperty(prop)
         # The projectile module is named by the property: resolve it for the
-        # native mirror now (no-op while the mirror is not live).
+        # native mirror now (no-op for a weapon with no row).
         native_combat.push_pulse_params(self)
 
     def GetMaxCharge(self) -> float:                return self._max_charge

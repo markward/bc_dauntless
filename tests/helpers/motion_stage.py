@@ -32,7 +32,7 @@ def step_motion(ship, dt: float) -> None:
     from engine.appc import native_combat, native_motion, ship_motion
     from engine.appc import warp_flight
     assert native_combat._enabled, (
-        "the native mirror is not live (native_combat.configure())")
+        "configure() has not run (native_combat.configure())")
     handle = ship.__dict__.get("_nslot", -1)
     assert type(handle) is int and handle >= 0, (
         "%r has no mirror row" % (ship,))

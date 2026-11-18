@@ -44,8 +44,8 @@ from engine.appc import native_combat as nc
 
 def forget_row(*objs, pending_ok: bool = False) -> None:
     assert nc._enabled, (
-        "forget_row: the mirror is not live; it makes it live at the end "
-        "(native_combat.configure() first)")
+        "forget_row: configure() has not run; it re-registers every object "
+        "and configures again at the end (native_combat.configure() first)")
     nc.drain()
     assert pending_ok or _h.combat_effect_size() == 0, (
         "forget_row: %d native effect-queue entries wait; their handles "

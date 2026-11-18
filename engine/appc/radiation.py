@@ -176,9 +176,10 @@ class RadiationDriver:
 
     def reset(self) -> None:
         """Every accumulator dropped and every outage ended (its subsystem
-        back online), in start order. Callable with the mirror switched off
-        (a mission load resets before configure), as NebulaTracker.reset:
-        the native state is the mirror's, live rows only."""
+        back online), in start order. Takes no native entry, as
+        NebulaTracker.reset: callable on an unconfigured mirror (the
+        test-only `_unconfigure()`; the next test's reset runs it), the
+        native state being the mirror's, live rows only."""
         if _h is not None:
             _h.combat_radiation_reset()
 
