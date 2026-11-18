@@ -430,7 +430,7 @@ def _go_live() -> None:
             "native combat: stale build, missing bindings: %s; fire control "
             "is native only -- rebuild (cmake --build build -j)"
             % ", ".join(missing))
-    if _enabled:
+    if _enabled is True:
         _push_mirror_state()
         return
     key = _self_check_key()
@@ -614,8 +614,8 @@ def reset() -> None:
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
     _effect_queue.reset()
-    # The native nebula tracker's refusal counts and served tracker (its
-    # state is the mirror's, cleared with it).
+    # The native nebula tracker's refusal counts and served tracker (their
+    # state is not the mirror's; reset() does not clear the mirror).
     _neb = sys.modules.get("engine.appc.nebula_runtime")
     if _neb is not None:
         _neb.reset_module()
@@ -4476,7 +4476,7 @@ def register(obj, kind: str, finalize: bool = True) -> None:
             "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
             "Subsystem row (the native chain has no other class's rules)"
             % cls.__name__)
-    if not _enabled:
+    if _enabled is not True:
         _defer(obj, kind)
         return
     _push_all(obj, _register_row(obj, kind, finalize))
@@ -5396,7 +5396,7 @@ def bump_part_gen() -> None:
     global _part_gen, _part_epoch
     _part_gen += 1
     _part_epoch += 1
-    if _enabled:
+    if _enabled is True:
         if _off_main():         # the generation as it stands at the drain
             _queue_push(_PART_GEN, _push_part_gen, None, "part_gen")
             return
@@ -5411,7 +5411,7 @@ _PART_GEN = _PartGen()
 
 
 def _push_part_gen(_owner, _arg) -> None:
-    if _enabled:
+    if _enabled is True:
         _h.combat_set_part_gen(_part_gen)
 
 
@@ -6582,7 +6582,7 @@ def push_globals() -> None:
     Nothing before the first configure(): `_globals()` cannot run inside
     `import App` (platform: a circular import), and configure() pushes
     them all."""
-    if _enabled:
+    if _enabled is True:
         _h.combat_set_globals(_globals())
 
 
@@ -6641,7 +6641,7 @@ def push_rig(leaf, parts) -> None:
     (native_subsystems.articulation_refusals()["rig"]) and holds its pose --
     the Python tick would have raised on it every tick instead (our
     design: the load must not fail; Stage 3c Task 12)."""
-    if not _enabled:
+    if _enabled is not True:
         return
     if _off_main():
         _queue_push(_ART, _push_rig_queued, leaf, "rig")
@@ -6695,7 +6695,7 @@ def _player_handle() -> int:
 def push_player() -> None:
     """The current game's player changed (Game.SetPlayer on it, a switch
     of the current game) or its row registered: push its handle."""
-    if not _enabled:
+    if _enabled is not True:
         return
     if _off_main():
         _queue_push(_ART, _push_player_queued, None, "player")
@@ -6716,7 +6716,7 @@ def _art_dev_override_code() -> int:
 
 def push_art_dev_override() -> None:
     """articulation's dev override changed (set_dev_override, reset)."""
-    if not _enabled:
+    if _enabled is not True:
         return
     if _off_main():
         _queue_push(_ART, _push_dev_override_queued, None, "art_override")
@@ -7508,7 +7508,7 @@ def torpedo_row_add(t) -> None:
     list now holds it twice, so the table is rebuilt). None before the
     first configure(): the table's rows exist only while the mirror is
     live."""
-    if not _enabled or _k3_dirty:
+    if _enabled is not True or _k3_dirty:
         return
     h = t.__dict__.get("_k3_row")
     if h is not None and _k3_rows.get(h) is t:
@@ -7577,7 +7577,7 @@ def torpedo_table_rebuild(active, dedupe=False) -> int:
     refuses the repeated entry, `table`). Returns how many entries of
     `active` were left out as repeats."""
     global _k3_dirty
-    if not _enabled:
+    if _enabled is not True:
         return 0
     from engine.appc.projectiles import Torpedo
     torps, seen = [], set()

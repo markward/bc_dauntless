@@ -695,7 +695,7 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
 // `__dict__["_nslot"]` is an AiNode handle is that handle; any other
 // referent (none, or of another kind) is -2. The C arm applies only where
 // that is provably what the descriptor does with no Python run:
-// owned_fast's conditions for the holder (a live mirror, a plain instance
+// owned_fast's conditions for the holder (a plain instance
 // dict, object's __getattribute__, the type's `_current_child` IS RandomAI's
 // descriptor), the descriptor's main thread, and a referent that is None or
 // has a built str-keyed dict reached through object's __getattribute__ and
@@ -762,7 +762,7 @@ int current_child_set(PyObject* ai, PyObject* value) {
         Ref d(Py_NewRef(k1_built_dict(ai)));
         if (PyDict_SetItem(d.get(), n->current_child, value) < 0) return -1;
     }
-    // if _enabled: h = obj.__dict__.get("_nslot"); ... self._push(obj, h, value)
+    // h = obj.__dict__.get("_nslot"); ... self._push(obj, h, value)
     fast = owned_fast(g_current_child_slot, n, ai, &h);
     if (fast > 0) fast = current_child_ref(value, &t);
     if (fast < 0) return -1;

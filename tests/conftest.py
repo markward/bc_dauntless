@@ -1101,7 +1101,7 @@ def _reset_leakable_engine_globals_body():
     _ml = sys.modules.get("MissionLib")
     if _ml is not None and isinstance(getattr(_ml, "g_dConditionEventTriggers", None), dict):
         _ml.g_dConditionEventTriggers.clear()
-    # Native combat mirror: reset (mirror off), and every C++ row dropped
+    # Native combat mirror: reset, and every C++ row dropped
     # (process-lifetime state). Objects a previous test left alive would keep
     # a stale handle; forget_rows() drops them all at once (one at a time is
     # a quadratic re-push cascade that hung the gate for over an hour).

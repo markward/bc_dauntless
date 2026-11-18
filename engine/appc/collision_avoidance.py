@@ -25,14 +25,14 @@ caller** — ``engine/core/loop.py`` does not call it
 nothing else in ``engine/`` does either. It is reachable only from tests
 (``tests/integration/test_collision_avoidance.py`` and others), which is
 where the duplicate second-controller pass it once represented was retired
-from. The production path is per-AI, inside the ``PreprocessingAI`` node:
-``ai_optimized.py``'s ``AvoidObstacles`` node calls
-``collision_avoidance.course_override_for(self)`` (``ai_optimized.py:269``),
-which is this module's analog of ``AvoidObstacles.Update`` — it returns the
-override (or ``(None, None)`` for ``PS_NORMAL``) for that one node, run in
-place by the AI tree rather than as a second global pass. We record that
-state per ship (``is_overriding``) so the behaviour is observable/testable;
-not overriding == ``PS_NORMAL``.
+from. The production path is per-AI, inside the ``PreprocessingAI`` node: the
+SDK's ``AvoidObstacles.TestCourseOverride`` runs in place in the AI tree
+(not as a second global pass), with its obstacle scan native for a stock
+instance (``ai_optimized.py``'s ``combat_ai_avoid_scan`` path; any other
+instance runs the SDK method itself). The former
+``course_override_for`` override was deleted. This module's per-ship
+override state (``is_overriding``) is kept so the behaviour is
+observable/testable; not overriding == ``PS_NORMAL``.
 
 Gating: only ships with an attached AI (``GetAI()`` is not None) are steered.
 The player ship is driven by _PlayerControl with ``GetAI() == None``, so it

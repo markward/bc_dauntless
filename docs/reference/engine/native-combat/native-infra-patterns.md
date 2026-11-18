@@ -27,8 +27,8 @@ std::uint32_t live_ = 0;
 
 Python side:
 - `engine/appc/transform_store.py`: one backend (the pure-Python `PythonTransformStore` was deleted in Stage 7a, 2026-11-17): `NativeTransformStore(_h)`, which is `__slots__ = ("_h",)` and forwards to `_h.transform_*`.
-- `get_store()` at transform_store.py:313-329 binds Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE, and raises RuntimeError otherwise (Stage 7a).
-- `_reset_store_for_tests()` at :332 only drops the Python wrapper. The C++ singleton and its slots survive.
+- `get_store()` at transform_store.py:147-166 binds Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE, and raises RuntimeError otherwise (Stage 7a).
+- `_reset_store_for_tests()` at :169 only drops the Python wrapper. The C++ singleton and its slots survive.
 
 Registration:
 - `engine/appc/objects.py:100` in `ObjectClass.__init__`: `self._xform = _store.alloc()`.
@@ -136,7 +136,7 @@ Binding styles to copy:
 - The transform and torpedo_scan bindings are NOT called through host_io. They go through `engine/appc/transform_store.py` (`NativeTransformStore(_h)`) and `engine/appc/torpedo_scan.py` (`NativeTorpedoScan(_h)`), each of which does its own `import _dauntless_host`. `torpedo_scan_*` is not in the host_io manifest. A new mirror module should follow the torpedo_scan.py shape.
 - Two-backend selection in `engine/appc/torpedo_scan.py`:
   - `get_scan()` (bottom of the file) is resolved at USE and re-resolved if the store singleton changed. It is always `NativeTorpedoScan(store._h)`: `get_store()` raises without the native module (the Python store was deleted in Stage 7a). `PythonTorpedoScan` survives only as the conformance test's second backend.
-  - The Python backend is a bit-exact twin. A mirror's Python twin is therefore the existing pure-Python combat step, selected by `DAUNTLESS_NATIVE_COMBAT=0` or by the module being absent.
+  - The Python backend is a bit-exact twin. A mirror's Python twin is therefore the existing pure-Python reference step, which survives only for conformance tests; no environment variable selects it (`DAUNTLESS_NATIVE_COMBAT` is not read by `engine/`).
 - Headless pytest gets the `.so` from `tests/conftest.py:60-65`:
   ```python
   _BUILD_PYTHON = PROJECT_ROOT / "build" / "python"
@@ -376,7 +376,7 @@ Added with `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` (§
 - Cost model (Debug): after `6cfde63c5` a K0 write costs ~0.21 µs, almost all CPython calls (pins/dict get and set, the `__dict__` getattr). Handle lookup reads an exact `WeakValueDictionary`'s `data` in C, falling back to `.get` for anything else. K1/K2 records still move a write vector per record (perf register SIG-169, SIG-170).
 
 **One-call scalar push** (`combat_push_scalar(h, fid, code, value)` in `host_bindings.cc`; `NativeField._push_scalar`):
-- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (VEC3, lists) keep `_push`, which also stays as the reference for resync and repush.
+- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (VEC3, lists) keep `_push`, which also stays as the reference for repush.
 - A raw `METH_FASTCALL` function registered with `m.add_object`, not an `m.def`: pybind11's argument dispatch was most of the cost (`m.def` 1,087 → 1,067 ns; raw 135 ns per push, unit microbench, Debug). The only raw CPython entry in `host_bindings.cc`; copy it only where a binding runs hundreds of times a tick.
 - Encodes with the C calls that are the Python builtins (`PyNumber_Float`, `PyNumber_Long`, `PyObject_IsTrue`, `is True`, None → −1) BEFORE the handle check, as `_push` does; `TypeError`/`ValueError`/`OverflowError` → `_drop(obj)`. An int beyond int64 drops the row (ruling W4). Caller bugs (argument count, unknown code, field id out of range) raise `SystemError`, never a silent drop.
 
