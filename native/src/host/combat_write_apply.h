@@ -35,10 +35,17 @@
 // lookup answers the object only while the entry names exactly that handle
 // (THE GENERATION RULE: a stale handle, or one of another kind at the same
 // index, finds nothing) and the referent is alive. Weak, never borrowed
-// (spec §3): CPython clears every weakref to an unreachable object before
-// any callback or finaliser runs, so a lookup never hands out an object
-// that is being collected. GIL held for every touch (platform: CPython
-// 3.11); no lookup runs Python or raises.
+// (spec §3). Platform (CPython 3.11): the CYCLIC collector clears every
+// weakref to an unreachable object before any callback or finaliser runs,
+// so a lookup never hands out cyclic trash. On a REFCOUNT death the
+// object's __del__ (tp_finalize) runs BEFORE its weakrefs are cleared: a
+// lookup from inside that __del__ (or anything it calls) finds the object
+// being finalised. That is safe -- the finaliser has resurrected it for the
+// call -- and is what the KeyedRef of the old _registry answered too. A
+// bind is refused for a handle that is not a live mirror row. GIL held for
+// every touch; no lookup runs Python or raises. The handle layout is
+// decoded here too (kind `(h >> 60) & 7`, index `h & 0xFFFFFFFF`): it
+// changes with mirror.h's (the note there).
 //
 // The resolver's GIL is held throughout. Nothing here writes a Python
 // object: its one store is the pin into the context's own pins dict.
@@ -123,8 +130,10 @@ inline PyObject* get(std::int64_t h) {
 }
 
 // Row `h`'s entry is a weak reference to `obj`, replacing what its index
-// held. 0, or -1 with a Python error set (nothing changed): a negative
-// handle, or an object that cannot be weakly referenced.
+// held. 0, or -1 with a Python error set (nothing changed): ValueError for
+// a handle that is not a live mirror row, TypeError for an object that
+// cannot be weakly referenced, MemoryError. Making the weakref may run a
+// collection (and so Python): the vector is touched only after it.
 int bind(std::int64_t h, PyObject* obj);
 
 // The entry emptied if it names exactly `h` (a freed row).

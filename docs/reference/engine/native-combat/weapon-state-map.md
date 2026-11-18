@@ -274,7 +274,7 @@ Tests that touch the logged fields directly: **45 files**. Charge/reload fields:
 |---|---|---|
 | Handle | int64 = index, generation << 32, kind << 60; stale handles throw `invalid_argument` (ValueError) | mirror.h:22-28 |
 | Object → handle | `obj.__dict__["_nslot"]` | NC:342-346, 957-959 |
-| Handle → object | `_registry` (WeakValueDictionary) and K1/K2 walk pins | NC:65, 2635-2722 |
+| Handle → object | the native row object table (`row_object`; Stage 7e, was `_registry` WeakValueDictionary) and K1/K2 walk pins | NC:65, 2635-2722 |
 | Registration | `register(obj, kind)` in `__init__` (rows exist whenever bindings are built, even with the switch off; pushes only when enabled); row token's free (Stage 7e; was a finalizer) unregisters at the drain | NC:945-973, 999-1005 |
 | Switch-on resync | `configure` → `resync()` pushes every row | NC:114-132, 1942 |
 | Python id | Object rows carry `py_id` (K3/K4 name objects back by it) | mirror.h:146-149 |

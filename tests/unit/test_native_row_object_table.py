@@ -137,8 +137,7 @@ def test_forget_rows_empties_the_table(kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_stale_generation_finds_only_the_new_row(kind):
     """An index freed and reused: the old handle names nothing, the new one
-    its own object. A handle of another kind at the same index names
-    nothing either."""
+    its own object."""
     old = _make(kind)
     old_h = _h_of(old)
     _forget_id(old)
@@ -152,8 +151,149 @@ def test_a_stale_generation_finds_only_the_new_row(kind):
     assert new_h != old_h
     assert _h.combat_row_object(old_h) is None
     assert _h.combat_row_object(new_h) is reused[0]
-    other = (old_h & ~(7 << 60)) | (((old_h >> 60) + 1) % 8) << 60
-    assert _h.combat_row_object(other) is None
+
+
+class _Held:
+    pass
+
+
+_PROPERTY, _AMMO = 2, 5     # mirror.h Kind
+
+
+def _rows_sharing_index_and_generation():
+    """Two LIVE raw rows, a Property and an Ammo, whose handles differ only
+    in the kind bits: rows are made in both tables until a pair shares its
+    index and generation (fresh slots start at the same generation). The
+    rest are freed. Returns (property handle, ammo handle)."""
+    low = (1 << 60) - 1
+    made = {_PROPERTY: [], _AMMO: []}
+    seen = {_PROPERTY: {}, _AMMO: {}}
+    pair = None
+    for _ in range(4096):
+        for kind, other in ((_PROPERTY, _AMMO), (_AMMO, _PROPERTY)):
+            h = _h.combat_register(kind)
+            made[kind].append(h)
+            seen[kind][h & low] = h
+            o = seen[other].get(h & low)
+            if o is not None and pair is None:
+                pair = (h, o) if kind == _PROPERTY else (o, h)
+        if pair is not None:
+            break
+    assert pair is not None
+    for hs in made.values():
+        for h in hs:
+            if h not in pair:
+                _h.combat_unregister(h)
+    return pair
+
+
+def test_two_live_rows_of_different_kinds_at_one_index_each_find_their_own():
+    """THE GENERATION RULE includes the kind: a Property row and an Ammo row
+    with the same index and generation are two entries; each lookup answers
+    its own object."""
+    hp, ha = _rows_sharing_index_and_generation()
+    try:
+        assert hp != ha and hp & _INDEX == ha & _INDEX
+        assert hp & ((1 << 60) - 1) == ha & ((1 << 60) - 1)
+        p, a = _Held(), _Held()
+        _h.combat_row_bind(hp, p)
+        _h.combat_row_bind(ha, a)
+        assert _h.combat_row_object(hp) is p
+        assert _h.combat_row_object(ha) is a
+    finally:
+        _h.combat_unregister(hp)
+        _h.combat_unregister(ha)
+    assert _h.combat_row_object(hp) is None
+    assert _h.combat_row_object(ha) is None
+
+
+# ── Binding refuses what is not a live mirror row (review M2) ───────────────
+
+def test_a_bind_refuses_a_handle_that_is_no_live_row():
+    """combat_row_bind and combat_row_token(obj=) bind only a live mirror
+    row: a never-made index (no huge resize), a freed handle and a negative
+    one raise ValueError and leave nothing behind."""
+    sub = _make("Subsystem")
+    h = _h_of(sub)
+    kind = h >> 60
+    never = (kind << 60) | (h & ~_INDEX & ((1 << 60) - 1)) | 0xFFFFFFF0
+    freed = _h.combat_register(_AMMO)
+    _h.combat_unregister(freed)
+    target = _Held()
+    for bad in (never, freed, -1, -5):
+        with pytest.raises(ValueError):
+            _h.combat_row_bind(bad, target)
+        with pytest.raises(ValueError):
+            _h.combat_row_token(bad, -1, -1, target)
+        assert _h.combat_row_object(bad) is None
+    assert weakref.getweakrefcount(target) == 0
+    assert _h.combat_row_object(h) is sub   # the live row untouched
+
+
+def test_a_lookup_out_of_int64_range_finds_nothing():
+    """As `_registry.get` answered (review M6): None, never OverflowError."""
+    for h in (1 << 63, 1 << 70, -(1 << 63) - 1, -(1 << 80)):
+        assert _h.combat_row_object(h) is None
+
+
+# ── A collection inside a bind that empties the table (review M1) ───────────
+
+_REENTRANT_BIND = """
+import gc
+import _dauntless_host as _h
+
+class Victim:
+    pass
+
+class Bomb2:
+    def __del__(self):
+        print("Bomb2: combat_rows_clear()", flush=True)
+        Bomb2.ran = True
+        _h.combat_rows_clear()
+
+class Bomb1:
+    def __del__(self):
+        print("Bomb1 ran (arming Bomb2)", flush=True)
+        b = Bomb2(); b.self = b
+
+Bomb2.ran = False
+h = _h.combat_register(5)               # a live Ammo row
+_h.combat_rows_clear()
+gc.collect()
+gc.disable()
+b = Bomb1(); b.self = b; del b
+v = Victim()
+gc.set_threshold(1, 1, 1)
+gc.enable()
+_h.combat_row_bind(h, v)
+gc.set_threshold(700, 10, 10)
+assert Bomb2.ran
+assert _h.combat_row_object(h) is v
+print("SURVIVED")
+"""
+
+
+def test_a_finaliser_clearing_the_table_during_a_bind_is_safe():
+    """A collection run by the bind's own allocation (the weakref) may run
+    a finaliser that empties the table (forget_rows): the bind must not
+    write through a stale vector. Run in a child: a regression is a crash
+    (it was SIGSEGV, exit 139), reported here as a failure. The prints
+    are part of the trigger: their allocations run the second collection
+    inside the bind (the reviewer's probe, probe7e3/reentrant_bind2.py)."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(_h.__file__)]
+        + [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x])
+    out = subprocess.run([sys.executable, "-c", _REENTRANT_BIND], cwd=root,
+                         env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, (out.returncode, out.stderr[-2000:])
+    assert out.stdout.strip().splitlines()[-1] == "SURVIVED"
 
 
 def test_row_objects_lists_live_rows_in_registration_order():

@@ -8824,7 +8824,11 @@ void requeue(const py::list& tail) {
 // list) are per field read, so no pybind11 dispatch.
 namespace {
 PyObject* combat_row_object(PyObject*, PyObject* arg) {
-    const long long h = PyLong_AsLongLong(arg);
+    // An int outside int64 names no row: None, as `_registry.get` answered
+    // (review M6). A non-int is still a TypeError.
+    int overflow = 0;
+    const long long h = PyLong_AsLongLongAndOverflow(arg, &overflow);
+    if (overflow != 0) Py_RETURN_NONE;
     if (h == -1 && PyErr_Occurred()) return nullptr;
     PyObject* o = dauntless::host::rowobj::get(h);
     return o != nullptr ? o : Py_NewRef(Py_None);
@@ -22367,13 +22371,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_row_token",
               [](std::int64_t h, std::int64_t xi, std::int64_t xg,
                  py::object obj) {
+                  const bool binds = !obj.is_none();
+                  // A handle that is no live row is refused BEFORE a token
+                  // exists (no free of it is ever recorded; review M2).
+                  if (binds && !cb::mirror().valid(h))
+                      throw std::invalid_argument(
+                          "combat_row_token: handle is not a live row");
                   PyObject* t = rowtok::make_token(h, xi, xg);
                   if (t == nullptr) throw py::error_already_set();
                   auto tok = py::reinterpret_steal<py::object>(t);
-                  // The token first: a bind that fails releases it, which
-                  // records the row's free (nothing leaks).
-                  if (!obj.is_none() && h >= 0 &&
-                      dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
+                  // The token first: a bind that fails (a MemoryError)
+                  // releases it, which records the row's free (nothing
+                  // leaks).
+                  if (binds && dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
                       throw py::error_already_set();
                   return tok;
               },
@@ -22381,9 +22391,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("xform_gen") = -1, py::arg("obj") = py::none(),
               "A RowToken freeing row `handle` (-1: none yet) and the "
               "transform slot (xform_index, xform_gen) (-1: none) when it "
-              "dies: recorded for native_combat.drain(). With `obj` (and a "
-              "handle), row `handle`'s entry in the row object table is "
-              "`obj` (combat_row_bind), in the same call.");
+              "dies: recorded for native_combat.drain(). With `obj`, row "
+              "`handle` (which must be a live row: ValueError) gets its entry "
+              "in the row object table (combat_row_bind), in the same call.");
         m.def("combat_row_bind",
               [](std::int64_t h, py::object obj) {
                   if (dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
@@ -22391,7 +22401,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("obj"),
               "Row `handle`'s entry in the row object table is a weak "
-              "reference to `obj` (no callback), replacing its index's.");
+              "reference to `obj` (no callback), replacing its index's. "
+              "ValueError unless `handle` is a live mirror row.");
         m.add_object("combat_row_object",
                      py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                          &g_row_object_def, nullptr,

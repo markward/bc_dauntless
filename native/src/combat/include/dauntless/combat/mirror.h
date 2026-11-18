@@ -39,7 +39,10 @@ namespace dauntless::combat {
 // (native App layer Stage 5c plan P4; our design): AiNode = 6 and
 // Condition = 7 fill the space. A ninth kind needs a wider kind field (and
 // fewer generation bits): change make_handle, kind_of, find and every
-// `& 7` in mirror.cc together.
+// `& 7` in mirror.cc together, and THE ROW OBJECT TABLE's decoding
+// (native/src/host/combat_write_apply.h, namespace rowobj: kKinds,
+// kIndexMask, the `(h >> 60) & 7` in entry() and bind()), which indexes
+// its per-kind vectors by the same fields (Stage 7e Task 3).
 enum class Kind : int32_t {
     Object = 0, Subsystem, Property, Set, Profile, Ammo,
     // Stage 5c (spec R1): one row per ArtificialIntelligence node and per
