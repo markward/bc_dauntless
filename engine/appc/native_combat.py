@@ -261,6 +261,8 @@ _REQUIRED_BINDINGS = (
     "combat_torp_get_f", "combat_torp_get_v", "combat_torp_reorder",
     # ... and its owned `_mount_key` (Task 3).
     "combat_torp_get_mount",
+    # ... and its owned `_target_ship` (Stage 7b Task 5).
+    "combat_torp_get_ref",
     # ... and the owned motion points, built as TGPoint3 natively (Task 5).
     "combat_get_point",
     # The native rosters: the motion walk over the set index, its set order
@@ -5357,6 +5359,10 @@ def forget_rows() -> None:
 
     The classes K2 has seen go too: with no row left, none has been seen
     (its class flags are pushed with the next row of it)."""
+    # The torpedo table FIRST (Stage 7b Task 5): its owned refs
+    # (`_target_ship`, `_mount_key`'s) are read back through the row object
+    # table, which combat_rows_clear empties below.
+    torpedo_table_clear()   # owned torpedo values handed back first
     for _handle, obj in row_objects():
         hand_back_owned(obj)        # the rows are still readable here
         obj.__dict__.pop("_nslot", None)
@@ -5376,7 +5382,6 @@ def forget_rows() -> None:
     _part_leafed.clear()
     _part_polled.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
-    torpedo_table_clear()   # owned torpedo values handed back first
     _k2_seen.clear()
     _k2_seen_set.clear()
     # Every handle changes (the K2 iids cache is keyed on the map and its
@@ -7798,13 +7803,17 @@ def art_after_step(ship, h, flipped: bool) -> None:
 #
 # A torpedo's row handle is `_k3_row` in its __dict__. The row OWNS what the
 # kernel writes (`_age`, `_velocity`, `_last_seen_target_pos`,
-# `_last_target_vel`: OwnedTorpFloat / OwnedTorpPoint, Stage 3c §3.1).
-# Every other field the kernel reads pushes while the torpedo has a row: the
-# plain fields through TorpedoField, `_source_ship` / `_containing_set` from
-# their Torpedo properties (push_torpedo_field). A pushed value the row
-# cannot hold sets the field's "unrepresentable" bit instead (the kernel
-# refuses such a torpedo); a later good push clears it. An owned field
-# refuses such a value at its setter (TypeError).
+# `_last_target_vel`, `_mount_key`: OwnedTorpFloat / OwnedTorpPoint /
+# OwnedMountKey, Stage 3c §3.1) and, since Stage 7b Task 5, the config it
+# reads (`_ttl`, `_guidance_*`, `_max_angular_accel`, `_damage`,
+# `_damage_radius_factor`, `_target_ship`, `_target_offset`: _TORP_OWNED).
+# The only fields still pushed while the torpedo has a row are
+# `_source_ship` / `_containing_set`, from their Torpedo properties
+# (push_torpedo_field), which can always be named (-2 at worst). A pushed
+# value the row cannot hold sets the field's "unrepresentable" bit instead
+# (the kernel refuses such a torpedo); a later good push clears it. An
+# owned field refuses such a value at its setter (TypeError, counted in
+# setter_refusals).
 
 _k3_dirty = True
 # handle -> torpedo, for every row in the table.
@@ -7916,11 +7925,17 @@ _TORP_FIELDS = {
                               "damage_radius_factor"),
 }
 # The fields the ROW owns while the torpedo has one (native App layer Stage
-# 3c, spec §3.1; our design): OwnedTorpFloat / OwnedTorpPoint /
-# OwnedMountKey descriptors, whose value is in the torpedo's __dict__ only
-# while it has no row.
+# 3c, spec §3.1; since Stage 7b Task 5 the config too, spec 2026-11-18 B7;
+# our design): OwnedTorpFloat / OwnedTorpPoint / OwnedMountKey /
+# OwnedTorpRef / OwnedTorpOffset descriptors, whose value is in the
+# torpedo's __dict__ only while it has no row. In HAND-BACK order:
+# `_mount_key` before `_target_ship`, whose keep an attributed key's target
+# is read from when that target's row is gone (_torp_hand_back).
 _TORP_OWNED = ("_age", "_velocity", "_last_seen_target_pos",
-               "_last_target_vel", "_mount_key")
+               "_last_target_vel", "_mount_key", "_ttl",
+               "_guidance_lifetime", "_guidance_initial",
+               "_max_angular_accel", "_damage", "_damage_radius_factor",
+               "_target_offset", "_target_ship")
 
 
 _UNSET_FIELD = object()
@@ -8020,9 +8035,13 @@ class _OwnedTorp:
     `_torp_hand_back` moves it out before the row is dropped or cleared. A
     value the row cannot hold raises TypeError at the setter, row or not
     (Stage 3c §4.1's rule: the engine writers store only representable
-    values). Off the main thread a write is queued with its value, as
-    OwnedField's. `_enabled` is not read: a torpedo has a row only while the
-    mirror is live (every clear hands back first)."""
+    values), counted in setter_refusals (Stage 7b, spec 2026-11-18 §5.2:
+    `_cannot_hold`). Off the main thread a write is queued with its value,
+    as OwnedField's, and that thread reads its own queued writes back
+    (read-your-writes, Stage 7b §5.4: `_torp_queued_value`); the main
+    thread reads the row until the drain. `_enabled` is not read: a torpedo
+    has a row only while the mirror is live (every clear hands back
+    first)."""
 
     __slots__ = ("_name", "_fid")
 
@@ -8036,6 +8055,10 @@ class _OwnedTorp:
         d = obj.__dict__
         h = d.get("_k3_row")
         if h is not None:
+            if _owned_pending and _get_ident() != _MAIN_IDENT:
+                v = _torp_queued_value(self, obj)   # read-your-writes
+                if v is not _UNSET_FIELD:
+                    return v
             try:
                 return self._value(obj, h)
             except ValueError:
@@ -8049,8 +8072,8 @@ class _OwnedTorp:
         enc = self._encode(value)
         h = obj.__dict__.get("_k3_row")
         if h is not None and _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_torp_owned_queued, (self, value),
-                        self._name)
+            _queue_owned(obj, _push_torp_owned_queued, (self, value),
+                         self._name)
         else:
             self._store(obj, h, value, enc)
 
@@ -8101,8 +8124,8 @@ class OwnedTorpFloat(_OwnedTorp):
         try:
             return _num(value)
         except _Unrepresentable:
-            raise TypeError("%s: %r is not a number the torpedo row can "
-                            "hold" % (self._name, value)) from None
+            raise _cannot_hold(self, value, "not a number the torpedo row "
+                               "holds exactly") from None
 
     def _read(self, h):
         return _h.combat_torp_get_f(h, self._f())
@@ -8132,8 +8155,7 @@ class OwnedTorpPoint(_OwnedTorp):
         try:
             return (True,) + _point(value)
         except _Unrepresentable:
-            raise TypeError("%s: %r is not a TGPoint3%s" % (
-                self._name, value,
+            raise _cannot_hold(self, value, "not a TGPoint3%s" % (
                 " or None" if self._optional else "")) from None
 
     def _read(self, h):
@@ -8185,8 +8207,8 @@ class OwnedMountKey(_OwnedTorp):
             target, x, y, z, sub = value
             xyz = (_num(x), _num(y), _num(z))
         except (TypeError, ValueError, _Unrepresentable):
-            raise TypeError("%s: %r is not None or (target, x, y, z, "
-                            "subsystem)" % (self._name, value)) from None
+            raise _cannot_hold(self, value, "not None or (target, x, y, z, "
+                               "subsystem)") from None
         return (target,) + xyz + (sub,)
 
     def _push(self, obj, h, value, enc) -> None:
@@ -8216,7 +8238,11 @@ class OwnedMountKey(_OwnedTorp):
         d = obj.__dict__
         kept = d.get(self._keep)
         if attributed:
-            target = d.get("_target_ship")
+            # The ROW's `_target_ship` (the key's target is that field's,
+            # by the row's own compare): its object, or its keep for a
+            # target whose row is gone. Never an off-main queued target:
+            # the attribution was decided against the row's.
+            target = type(obj)._target_ship._value(obj, h)
         else:
             target = self._ref(target, kept, 0)
         return (target, x, y, z, self._ref(sub, kept, 4))
@@ -8234,12 +8260,153 @@ class OwnedMountKey(_OwnedTorp):
         obj.__dict__.pop(self._keep, None)  # __dict__[name] holds it now
 
 
+class OwnedTorpRef(_OwnedTorp):
+    """`Torpedo._target_ship`, owned by the torpedo row (native App layer
+    Stage 7b Task 5, spec 2026-11-18 B7 and §5.1; our design), the torpedo
+    flavour of OwnedRef: the row holds the referent's Object handle, -1 for
+    None, or -2 for a referent the mirror cannot name (unregistered, or of
+    another kind).
+
+    Read: a handle -> its object (combat_row_object); -1 -> None; -2 (as
+    written, or a referent whose row has gone since: combat_torp_get_ref
+    re-checks) -> the object kept in `<name>_keep`. So a target the mirror
+    cannot name reads back as itself (SDK-forced: GetTarget returns what
+    SetTarget was given). Write: every value is representable (-2 at
+    worst), so none is refused; the referent written is kept in
+    `<name>_keep` (liveness, and the -2 read), never `__dict__[name]`.
+
+    A referent whose own handle is stale raises past the setter
+    (_StaleReferent, as the old TorpedoField push: Stage 3e), nothing
+    written. ⚠️ A C++ writer must not store -2 here: the keep would name an
+    object the row does not (K3 never writes the target)."""
+
+    __slots__ = ("_keep", "_target")
+
+    def __init__(self, target: str = "Object") -> None:
+        self._target = target
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
+
+    def _encode(self, value):
+        return value
+
+    def _push(self, obj, h, value, enc) -> None:
+        ref = REF_NONE if value is None else _handle_of(value, self._target)
+        try:
+            _torp_push_ref(obj, h, self._f(), value, ref)
+        except _StaleReferent:
+            raise
+        except ValueError:
+            _torp_lost(obj)     # the row is gone: the value stays Python's
+            obj.__dict__[self._name] = value
+
+    def _written(self, obj, value) -> None:
+        d = obj.__dict__
+        if value is None or d.get("_k3_row") is None:
+            d.pop(self._keep, None)     # __dict__[name] holds it, if any
+        else:
+            d[self._keep] = value       # liveness, and the -2 read
+
+    def _moved_in(self, obj, value) -> None:
+        self._written(obj, value)
+
+    def _value(self, obj, h):
+        t = _h.combat_torp_get_ref(h, self._f())
+        if t == REF_NONE:
+            return None
+        if t >= 0:
+            return _h.combat_row_object(t)
+        return obj.__dict__.get(self._keep)
+
+    def _hand_back(self, obj, h) -> None:
+        super()._hand_back(obj, h)
+        obj.__dict__.pop(self._keep, None)  # __dict__[name] holds it now
+
+
+class OwnedTorpOffset(_OwnedTorp):
+    """`Torpedo._target_offset`, owned by the torpedo row (native App layer
+    Stage 7b Task 5, spec 2026-11-18 B7 and §5.1; our design): a TGPoint3
+    the row holds as a set point; anything else is "no offset" to the row,
+    as `_steer_point`'s `isinstance(v, TGPoint3)` test reads it (K3 steers
+    at the hull centre).
+
+    Read: a set point -> a FRESH TGPoint3 (editing it changes nothing: a
+    writer writes a whole value); unset -> the non-TGPoint3 value written,
+    kept in `<name>_keep`, or None. So an offset that is no TGPoint3 reads
+    back as itself, as the old TorpedoField did (the SDK's own setter,
+    SetTargetOffset, stores None for one). A TGPoint3 whose components the
+    row cannot hold exactly (a non-number put in its slot) is refused,
+    counted."""
+
+    __slots__ = ("_keep",)
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
+
+    def _encode(self, value):
+        if not isinstance(value, TGPoint3):
+            return (False,) + _NO_POINT
+        try:
+            return (True,) + _point(value)
+        except _Unrepresentable:
+            raise _cannot_hold(self, value, "a TGPoint3 whose components "
+                               "are not numbers") from None
+
+    def _read(self, h):
+        xyz = _h.combat_torp_get_v(h, self._f())
+        return None if xyz is None else TGPoint3(*xyz)
+
+    def _write(self, h, v) -> None:
+        _h.combat_torp_set_v(h, self._f(), *v)
+
+    def _written(self, obj, value) -> None:
+        d = obj.__dict__
+        if (value is None or isinstance(value, TGPoint3)
+                or d.get("_k3_row") is None):
+            d.pop(self._keep, None)     # __dict__[name] holds it, if any
+        else:
+            d[self._keep] = value       # the unset row's value, as given
+
+    def _moved_in(self, obj, value) -> None:
+        self._written(obj, value)
+
+    def _value(self, obj, h):
+        p = self._read(h)
+        if p is not None:
+            return p
+        return obj.__dict__.get(self._keep)
+
+    def _hand_back(self, obj, h) -> None:
+        super()._hand_back(obj, h)
+        obj.__dict__.pop(self._keep, None)  # __dict__[name] holds it now
+
+
 def _push_torp_owned_queued(obj, arg) -> None:
     field, value = arg
     h = obj.__dict__.get("_k3_row")
     if h is not None and _k3_rows.get(h) is not obj:
         h = None
     field._store(obj, h, value, field._encode(value))
+
+
+def _torp_queued_value(field, obj):
+    """Read-your-writes for a torpedo field off the main thread (Stage 7b
+    Task 5, spec 2026-11-18 §5.4; our design): the value of `obj`'s latest
+    queued write of `field`, or _UNSET_FIELD (none queued: read the row).
+    Every torpedo write is a whole value, so the latest one IS what the
+    drain leaves; a list, dict, set or TGPoint3 is handed out as a copy
+    (_copy_queued: never the caller's object)."""
+    found = _UNSET_FIELD
+    for ref, fn, arg, _label in tuple(_pending_pushes):  # one atomic copy
+        if fn is _push_torp_owned_queued and arg[0] is field \
+                and ref() is obj:
+            found = arg[1]
+    if found is _UNSET_FIELD:
+        return found
+    return _copy_queued(found)
 
 
 def _torp_hand_back(t, h) -> None:

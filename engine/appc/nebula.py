@@ -14,17 +14,20 @@ DEFAULT_FBM_DIALS = (0.02, 1.5, 0.30)
 
 
 class MetaNebula(Nebula):
-    # Mirrored into the native combat row on every write (native_combat).
-    # `_spheres` only ever grows in place, so AddNebulaSphere pushes it.
-    # `_seed` None = not derived yet: native derives seed_for(first sphere
-    # centre), equal to the Python's lazy value because spheres only append;
-    # a value GetSeed already cached is pushed and wins.
-    _spheres = native_combat.NativeField(native_combat.SPHERES, key="spheres")
-    _fbm = native_combat.NativeField(native_combat.VEC3)
-    _seed = native_combat.NativeField(native_combat.VEC3)
+    # OWNED by the nebula's Object row (native App layer Stage 7b Task 5,
+    # spec 2026-11-18 B8; our design): the row is the only copy while it
+    # lives, a plain __dict__ attribute with none. Reads are fresh
+    # immutable values: `_spheres` a tuple of (x, y, z, r) float tuples
+    # (AddNebulaSphere makes a whole write), `_fbm` / `_seed` float
+    # 3-tuples. `_seed` None = not derived yet: native derives
+    # seed_for(first sphere centre), equal to the Python's lazy value
+    # because spheres only append; a value GetSeed already wrote wins.
+    _spheres = native_combat.OwnedSpheres()
+    _fbm = native_combat.OwnedVecTuple(3)
+    _seed = native_combat.OwnedVecTuple(3, optional=True)
     # (hull, shields), SetupDamage's: the native nebula tracker's GetDamage
-    # (native App layer Stage 4d Task 1; nebula_runtime).
-    _damage = native_combat.NebulaDamageField()
+    # (native App layer Stage 4d Task 1; nebula_runtime). Floats.
+    _damage = native_combat.OwnedOptTuple(2, key="_damage")
 
     def __init__(self, r=0.0, g=0.0, b=0.0, visibility=0.0, sensor_density=0.0,
                  internal_tex="", external_tex=""):
@@ -40,8 +43,10 @@ class MetaNebula(Nebula):
         self._seed = None               # lazily derived from first sphere
 
     def AddNebulaSphere(self, x, y, z, radius):
-        self._spheres.append((float(x), float(y), float(z), float(radius)))
-        native_combat.push_field(self, "_spheres")
+        # A whole write (the read is an immutable tuple): off the main thread
+        # the read sees this thread's queued adds (read-your-writes).
+        self._spheres = self._spheres + (
+            (float(x), float(y), float(z), float(radius)),)
 
     def GetNebulaSpheres(self):
         return list(self._spheres)

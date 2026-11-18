@@ -104,10 +104,20 @@ OWNED_NAMES = frozenset({
     "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",
     "_power_level", "_mode", "_cooldown_time", "_watch_checks", "_max_ready",
     "_immediate_delay", "_skew_fire", "_reload_delay",
+    # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
+    # projectiles.py; `_max_angular_accel`, `_target_offset` and
+    # `_damage_radius_factor` are listed above), and MetaNebula's (B8;
+    # nebula.py). `_damage` is both a torpedo's and a nebula's; `_seed`
+    # collides with particle and thunder seeds (attribute reads only).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
+    "_damage", "_spheres", "_fbm", "_seed",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
     "_mount_key",
+    # Stage 7b Task 5: the config (B7).
+    "_ttl", "_guidance_lifetime", "_guidance_initial", "_max_angular_accel",
+    "_target_ship", "_target_offset", "_damage", "_damage_radius_factor",
 })
 
 
@@ -145,12 +155,12 @@ def violations(source: str):
 
 def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
-    the subsystems (3a), the weapons (3b), the ships and objects (3c) and
-    the torpedoes' row-owned descriptors (3c)."""
-    from engine.appc import (native_combat, objects, projectiles, ships,
-                             subsystems, weapon_subsystems)
+    the subsystems (3a), the weapons (3b), the ships and objects (3c), the
+    nebulae (7b) and the torpedoes' row-owned descriptors (3c, 7b)."""
+    from engine.appc import (native_combat, nebula, objects, projectiles,
+                             ships, subsystems, weapon_subsystems)
     derived = set()
-    for module in (subsystems, weapon_subsystems, ships, objects):
+    for module in (subsystems, weapon_subsystems, ships, objects, nebula):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")

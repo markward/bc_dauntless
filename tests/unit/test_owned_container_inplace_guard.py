@@ -42,6 +42,7 @@ CONTAINER_NAMES: frozenset = frozenset({
     "_powered_consumers",   # Task 3: ShipClass (_attach_subsystem)
     "_probe_ids",           # Task 4: SensorSubsystem (AddProbe, probes)
     "_queue",               # Task 4: RepairSubsystem (_RepairQueueField)
+    "_spheres",             # Task 5: MetaNebula (AddNebulaSphere)
 })
 
 #: Methods that change a list, set or dict in place.

@@ -679,7 +679,6 @@ class Recorder:
             return "ask"
 
     def _torp_row(self, t):
-        d = t.__dict__
         key = t._mount_key
         if key is not None:
             key = (self.label(key[0]), hx(key[1]), hx(key[2]), hx(key[3]),
@@ -688,7 +687,9 @@ class Recorder:
                 hx(t.GetTranslate()), hx(t._velocity), hx(t._age),
                 hx(t._last_seen_target_pos),
                 hx(t._last_target_vel), key,
-                self.label(d.get("_target_ship")))
+                # Owned by the torpedo row since Stage 7b Task 5: an
+                # attribute read (the dict holds it only row-less).
+                self.label(getattr(t, "_target_ship", None)))
 
     def _scan_rows(self):
         """Each in-flight torpedo's incoming-torpedo scan velocity, while
@@ -828,12 +829,13 @@ class K3Tally:
                 self.bump("same_ship_hits")
 
     def classify(self, t, h, seen, vel):
-        d = t.__dict__
-        target = d.get("_target_ship")
+        # `_target_ship` / `_guidance_lifetime`: owned by the torpedo row
+        # since Stage 7b Task 5, so attribute reads.
+        target = getattr(t, "_target_ship", None)
         if target is None:
             self.bump("unguided")
             return
-        if not self.ages[h] < d["_guidance_lifetime"]:
+        if not self.ages[h] < t._guidance_lifetime:
             self.bump("window_end")
             return
         tset = frames.containing_set(t)

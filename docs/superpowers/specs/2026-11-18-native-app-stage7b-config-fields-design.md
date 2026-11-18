@@ -336,7 +336,12 @@ which keeps its recorded order. Main-thread cost: one false global test
 (Python bodies) or one false C bool (C get, replicas). Pinned by
 `test_owned_kinds_7b.py` (scalar, ref, point, set_at + del, the flag) and
 `test_stage7b_subsystem_fields.py` (two off-main AddChildSubsystem keep
-both). Not covered: the torpedo table's `_OwnedTorp` kinds (Task 5).
+both). The torpedo table's `_OwnedTorp` kinds (Task 5) test the same flag
+and read the object's LATEST queued write of the field itself (every
+torpedo write is a whole value; a point is handed out as a copy), never a
+shadow; an attributed `_mount_key` still names the ROW's target (the row
+attributed it against that one). Pinned by
+`test_stage7b_torpedo_nebula_fields.py`.
 
 A new guard (plan Task 1, `test_owned_container_inplace_guard.py`) fails on
 any in-place mutator call or subscript store through an owned container
@@ -488,6 +493,27 @@ but not run until the end of the stage.
    (slots are AddAmmoType's keys, never negative). `AddKnownObject` with an
    id the row cannot hold (not an int) raises instead of being swallowed
    half-applied.
+9. Task 5 (B7 + B8): a torpedo's config floats read as floats from the
+   row (a row-less torpedo keeps what was written); a write the row cannot
+   hold (a string, None, an int past a double) is refused and counted
+   where the old TorpedoField stored it and set the row's
+   "unrepresentable" bit (the kernel then refused the torpedo); the SDK
+   setters coerce with `float()`, so no engine writer reaches it. The
+   Stage 3c torpedo kinds' refusals are counted now too. `_target_offset`
+   reads a fresh TGPoint3 (an edit of the one read changes nothing); one
+   that is no TGPoint3 is kept and reads back as itself (§5.1), and a
+   TGPoint3 holding a non-number is refused. `_target_ship` reads back
+   what was written, through the row (§5.1). MetaNebula: `_spheres` reads
+   a tuple of float tuples (`GetNebulaSpheres` still a list), `_fbm` /
+   `_seed` float tuples, `_damage` a float pair; `_damage = None` is now
+   accepted (OwnedOptTuple; NebulaDamageField refused it): the native
+   tracker refuses such a nebula, counted (`DAMAGE`), and no engine writer
+   writes None (SetupDamage always writes a pair). `forget_rows` hands the
+   torpedo table back BEFORE clearing the row object table, so an owned
+   torpedo ref (`_target_ship`, a `_mount_key`'s) reads its object, not
+   None. Item 7's rule now covers the torpedo config too: an off-main
+   write carries its value to the drain (the TorpedoField re-pushed what
+   the torpedo held then); `test_stage3e_offmain.py` pins it.
 
 Cost if wrong: an invisible mis-read shows up in the golden A/B and the
 stock counters.

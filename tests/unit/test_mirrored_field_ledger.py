@@ -11,8 +11,8 @@ the explicit list of every one still declared in `engine.appc`, as
 owned kind must leave the list in the same commit (each 7b task deletes its
 rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
-after Task 3, 46 after Task 4; 7b's exit is 34 (7c's 26 and the 8 of spec §9). Boots
-nothing."""
+after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
+and the 8 of spec §9). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -39,20 +39,8 @@ LEDGER = frozenset([
     "ai SequenceAI._ais AiChildList",
     "ai SequenceAI._skip_dormant NativeField",
     "ai TGCondition._status ConditionStatusField",
-    "nebula MetaNebula._damage NebulaDamageField",
-    "nebula MetaNebula._fbm NativeField",
-    "nebula MetaNebula._seed NativeField",
-    "nebula MetaNebula._spheres NativeField",
     "objects ObjectClass._articulation_leaf PartLeafField",
     "objects ObjectClass._containing_set NativeRefField",
-    "projectiles Torpedo._damage TorpedoField",
-    "projectiles Torpedo._damage_radius_factor TorpedoField",
-    "projectiles Torpedo._guidance_initial TorpedoField",
-    "projectiles Torpedo._guidance_lifetime TorpedoField",
-    "projectiles Torpedo._max_angular_accel TorpedoField",
-    "projectiles Torpedo._target_offset TorpedoField",
-    "projectiles Torpedo._target_ship TorpedoField",
-    "projectiles Torpedo._ttl TorpedoField",
     "ships ShipClass._ai AiRootField",
     "ships ShipClass._alert_level NativeField",
     "ships ShipClass._insystem_warp_transit PresenceField",

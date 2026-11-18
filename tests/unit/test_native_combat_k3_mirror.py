@@ -367,14 +367,22 @@ def test_dropped_target_row_reads_unrepresentable(on, scene):
     assert nc.audit_failures() == [], nc.audit_failures()
 
 
-def test_unrepresentable_value_flags_the_field(on):
+def test_an_owned_field_refuses_a_value_the_row_cannot_hold(on):
+    """Every torpedo field the kernel reads is owned (Stage 3c; the config
+    since Stage 7b Task 5): a value the row cannot hold is refused at the
+    setter, counted, and the row keeps its value -- no "unrepresentable"
+    bit is set (the pushed `_source_ship` / `_containing_set` can always be
+    named, -2 at worst)."""
     t = _fire()
-    t._ttl = "not a number"
-    assert "_ttl" in _row(t)["unrepresentable"]
+    n = nc.setter_refusals().get("_ttl", 0)
+    with pytest.raises(TypeError):
+        t._ttl = "not a number"
+    assert nc.setter_refusals().get("_ttl", 0) == n + 1
+    d = _row(t)
+    assert d["unrepresentable"] == [] and d["ttl"].hex() == (60.0).hex()
     t.SetLifetime(5)
     d = _row(t)
     assert d["unrepresentable"] == [] and d["ttl"].hex() == (5.0).hex()
-    # An owned field (Stage 3c) refuses such a value at the setter.
     with pytest.raises(TypeError):
         t._last_seen_target_pos = (1.0, 2.0, 3.0)   # not None, no TGPoint3
     d = _row(t)
@@ -397,12 +405,15 @@ def test_audit_compares_torpedo_rows(on):
     a, b = _fire(), _fire()
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    a.__dict__["_ttl"] = 9.0             # bypasses the descriptor
+    # The pushed fields left (Stage 7b Task 5 owns the config) are
+    # `_source_ship` / `_containing_set`: one stored past its property.
+    Torpedo._src.__set__(a, App.ShipClass_Create("K3AuditSrc"))
     nc.audit_mirror()
-    assert ("Torpedo", "_ttl") in nc.audit_failures()
+    assert ("Torpedo", "_source_ship") in nc.audit_failures()
     nc.audit_failures().clear()
-    a._ttl = 9.0
+    a._source_ship = a._src
     a.__dict__["_age"] = 9.0             # owned: the row is the only copy  # owned-guard: a row-less or handed-back value, or a test fixture
+    a.__dict__["_ttl"] = 9.0             # owned since 7b: likewise  # owned-guard: a row-less or handed-back value, or a test fixture
     nc.audit_mirror()
     assert nc.audit_failures() == []
     list.append(projectiles._active, Torpedo())   # bypasses the hook

@@ -72,18 +72,16 @@ class Torpedo(ObjectClass):
 
     `__slots__` below is now advisory rather than load-bearing: no class in
     the ObjectClass chain declares slots, so every torpedo carries a __dict__
-    regardless. The fields the native K3 kernel reads (`_ttl`,
-    `_guidance_*`, `_max_angular_accel`, `_target_ship`, `_target_offset`,
-    `_damage`, `_damage_radius_factor`) are NOT slots:
-    they are `native_combat.TorpedoField` descriptors (a slot and a
-    descriptor cannot share a name), so their values live in the instance
-    __dict__ and every write reaches the torpedo's table row. The fields
-    the kernel WRITES (`_age`, `_velocity`, `_last_seen_target_pos`,
-    `_last_target_vel`, `_mount_key`) are owned by the row while the
-    torpedo has one (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint` /
-    `OwnedMountKey`, native App layer Stage 3c): a read is built from the
-    row, and only a row-less torpedo keeps them in its __dict__. The rest
-    keep
+    regardless. The fields the native K3 kernel reads or writes are NOT
+    slots (a slot and a descriptor cannot share a name): they are owned by
+    the torpedo's table row while it has one -- what it writes (`_age`,
+    `_velocity`, `_last_seen_target_pos`, `_last_target_vel`, `_mount_key`)
+    since native App layer Stage 3c, its config (`_ttl`, `_guidance_*`,
+    `_max_angular_accel`, `_target_ship`, `_target_offset`, `_damage`,
+    `_damage_radius_factor`) since Stage 7b Task 5
+    (`native_combat.OwnedTorpFloat` / `OwnedTorpPoint` / `OwnedMountKey` /
+    `OwnedTorpRef` / `OwnedTorpOffset`): a read is built from the row, and
+    only a row-less torpedo keeps them in its __dict__. The rest keep
     their slots, which still bind to real descriptors and document the
     projectile's own state. If torpedo count ever becomes a memory problem,
     this is where it starts. `_position` is deliberately NOT in either list
@@ -100,26 +98,28 @@ class Torpedo(ObjectClass):
         "_bolt_length", "_bolt_width",
     )
 
-    # What the native K3 kernel reads (engine/appc/native_combat.py, the
-    # torpedo table): each write is pushed into the torpedo's table row while
-    # it has one. Not slots: a descriptor and a slot cannot share a name.
-    # `_source_ship` and `_containing_set` push from their properties below.
-    # Owned by the row (Stage 3c): `_age`, `_velocity`, the guide points and
-    # `_mount_key`.
+    # What the native K3 kernel reads and writes (engine/appc/
+    # native_combat.py, the torpedo table): OWNED by the torpedo's table
+    # row while it has one, a plain __dict__ attribute while it has none.
+    # Not slots: a descriptor and a slot cannot share a name. Owned since
+    # Stage 3c: `_age`, `_velocity`, the guide points and `_mount_key`;
+    # since Stage 7b Task 5 the config too (a value the row cannot hold is
+    # refused at the assignment, counted). `_source_ship` and
+    # `_containing_set` push from their properties below.
     _age = _nc.OwnedTorpFloat()
     _velocity = _TorpVelocity(optional=False)
-    _ttl = _nc.TorpedoField()
-    _guidance_lifetime = _nc.TorpedoField()
-    _guidance_initial = _nc.TorpedoField()
-    _max_angular_accel = _nc.TorpedoField()
-    _target_ship = _nc.TorpedoField()
-    _target_offset = _nc.TorpedoField()
+    _ttl = _nc.OwnedTorpFloat()
+    _guidance_lifetime = _nc.OwnedTorpFloat()
+    _guidance_initial = _nc.OwnedTorpFloat()
+    _max_angular_accel = _nc.OwnedTorpFloat()
+    _target_ship = _nc.OwnedTorpRef()
+    _target_offset = _nc.OwnedTorpOffset()
     _last_seen_target_pos = _nc.OwnedTorpPoint(optional=True)
     _last_target_vel = _nc.OwnedTorpPoint(optional=True)
     _mount_key = _nc.OwnedMountKey()
     # The hit K3 applies itself (native damage Task 4).
-    _damage = _nc.TorpedoField()
-    _damage_radius_factor = _nc.TorpedoField()
+    _damage = _nc.OwnedTorpFloat()
+    _damage_radius_factor = _nc.OwnedTorpFloat()
 
     def __init__(self):
         # Before super(): ObjectClass.__init__ assigns _containing_set, whose

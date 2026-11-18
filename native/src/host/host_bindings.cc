@@ -23374,6 +23374,21 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       if (!v) return py::none();
                       return py::make_tuple((*v)[0], (*v)[1], (*v)[2]);
                   });
+            // A ref field (`_target_ship`, owned since Stage 7b Task 5;
+            // `_source_ship`, `_containing_set`): its handle re-checked as
+            // combat_torp_dump's (a since-freed referent row reads -2),
+            // -1 for None. ValueError: a stale torpedo handle or a field
+            // that is no ref (`_mount_key` is read by combat_torp_get_mount).
+            m.def("combat_torp_get_ref",
+                  [tfld](std::int64_t h, int f) {
+                      const cb::TorpField tf = tfld(f);
+                      if (tf == cb::TorpField::_mount_key)
+                          throw std::invalid_argument(
+                              "torpedo table: not a ref field (field "
+                              "_mount_key)");
+                      auto& mi = cb::mirror();
+                      return mi.torpedo_ref(mi.torpedoes().checked(h), tf);
+                  });
             // A reshape of `_active`: the table becomes exactly `handles`
             // in that order, every kept row with its data; rows not named
             // are dropped. New torpedoes are added (combat_torp_add)

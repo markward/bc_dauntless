@@ -424,8 +424,13 @@ def _thread_writes(rec):
     return [c for c in _writes(rec.calls) if c[0] != _MAIN]
 
 
-def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
+def test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain(
         torps, monkeypatch):
+    """`_damage` is owned by the torpedo row since Stage 7b Task 5: an
+    off-main write is queued WITH its value, so a later main-thread write
+    is overwritten by it at the drain (the owned rule, spec 2026-11-18 §8
+    item 7; the mirrored TorpedoField re-pushed what the torpedo held at
+    the drain, 7.0)."""
     projectiles, src = torps
     t = _torpedo(projectiles, src)
     rec = _recording(monkeypatch)
@@ -433,9 +438,10 @@ def test_a_queued_torpedo_field_pushes_the_value_held_at_the_drain(
     assert "error" not in out, out
     assert _thread_writes(rec) == []
     t._damage = 7.0                         # main thread, before the drain
+    assert _torp_row(t)["damage"] == 7.0
     nc.drain()
     assert _thread_writes(rec) == []
-    assert _torp_row(t)["damage"] == 7.0
+    assert _torp_row(t)["damage"] == 5.0
 
 
 def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(
