@@ -116,25 +116,47 @@ def _compare(name, applied, edit_mesh):
                 "which edit.obj doesn't have")
 
 
-def check(stock_shapes, applied_shapes, edited, albedos=None, added=None):
-    """`edited`: block -> (object name, edit ObjMesh) for every block the
-    fix touches; `albedos`: block -> texture name its texture op sets;
-    `added`: block -> number of triangles the fix appends.
-    Raises ShapeDiffError on the first difference; returns len(edited)."""
+def _blocks(blocks):
+    return ", ".join(str(b) for b in sorted(blocks))
+
+
+def check(stock_shapes, applied_shapes, edited, albedos=None, added=None, added_objects=None):
+    """`edited`: block -> (object name, edit ObjMesh) for every stock block
+    the fix touches; `albedos`: block -> texture name its texture op sets;
+    `added`: block -> number of triangles the fix appends to that stock
+    block; `added_objects`: NiTriShape block -> (object name, edit ObjMesh)
+    for every shape the fix adds (added-shapes spec §8). The applied shapes
+    must be the stock ones plus exactly the declared added ones ("added"),
+    each added one named after its object and compared like an edited one.
+    Raises ShapeDiffError on the first difference; returns the number of
+    objects compared."""
+    added_objects = added_objects or {}
     stock = {s["block"]: s for s in stock_shapes}
-    applied = {s["block"]: s for s in applied_shapes}
+    applied = {s["block"]: s for s in applied_shapes if not s.get("added")}
+    new = {s["block"]: s for s in applied_shapes if s.get("added")}
     if set(stock) != set(applied):
         raise ShapeDiffError("verify: the applied fix changed the set of shapes")
+    if set(new) - set(added_objects):
+        raise ShapeDiffError("verify: the applied fix adds shapes the fix does not declare: "
+                             f"blocks {_blocks(set(new) - set(added_objects))}")
+    if set(added_objects) - set(new):
+        raise ShapeDiffError("verify: the applied fix lacks the added shapes at blocks "
+                             f"{_blocks(set(added_objects) - set(new))}")
     for block, s in stock.items():
         if block not in edited and applied[block] != s:
             raise ShapeDiffError(f"verify: block {block} changed but is not in the fix")
-    for block, (name, mesh) in sorted(edited.items()):
+    for block, (name, _) in sorted(added_objects.items()):
+        if new[block]["name"] != name:
+            raise ShapeDiffError(
+                f"verify: block {block} holds added shape {new[block]['name']!r}, not {name!r}")
+    applied.update(new)
+    for block, (name, mesh) in sorted({**edited, **added_objects}.items()):
         _compare(name, applied[block], mesh)
         _no_twin_under_added(name, applied[block], (added or {}).get(block, 0))
         want = (albedos or {}).get(block)
         if want is not None and want not in applied[block]["textures"]:
             raise ShapeDiffError(f"verify: {name}: texture {want} did not bind")
-    return len(edited)
+    return len(edited) + len(added_objects)
 
 
 def _require_host():
@@ -161,9 +183,9 @@ def apply(nif_path, fix_json):
     return _loader(_require_host().nif_shapes, nif_path, fix_json)
 
 
-def run(nif_path, fix_json, stock_shapes, edited, albedos=None, added=None):
+def run(nif_path, fix_json, stock_shapes, edited, albedos=None, added=None, added_objects=None):
     """Apply `fix_json` to `nif_path` with the loader and `check` it."""
-    return check(stock_shapes, apply(nif_path, fix_json), edited, albedos, added)
+    return check(stock_shapes, apply(nif_path, fix_json), edited, albedos, added, added_objects)
 
 
 def _shading(same):

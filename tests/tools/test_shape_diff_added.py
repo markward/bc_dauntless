@@ -437,3 +437,226 @@ def test_added_records_are_sorted_by_name(tmp_path, capsys):
     assert [r["name"] for r in added] == ["alpha", na + ".001", "zeta"]
     assert [r["kind"] for r in added] == [0, 1, 0] and added[1]["template"] == 11
     assert "lonely: no faces, skipped" in capsys.readouterr().out
+
+
+# ---- write, verify and report added shapes (bridge_shape_diff) ----
+
+def _appended(base, edit, name, positions, uvs, faces, albedo=None, normals=(), material=None):
+    """`edit` = the `base` export plus object `name` (OBJ-frame `positions`,
+    `uvs`, `normals`; `faces` = corners (v, vt[, vn]), 0-based within the
+    object). With `albedo`, its faces use a new material mapping that file,
+    in a .mtl beside `edit`; with `material`, that existing one."""
+    lines = base.read_text(encoding="utf-8").splitlines()
+    nv, nt, nn = (sum(1 for ln in lines if ln.startswith(t)) for t in ("v ", "vt ", "vn "))
+    out = lines + [f"o {name}"]
+    out += [f"v {x:.6f} {y:.6f} {z:.6f}" for x, y, z in positions]
+    out += [f"vt {u:.6f} {v:.6f}" for u, v in uvs]
+    out += [f"vn {x:.6f} {y:.6f} {z:.6f}" for x, y, z in normals]
+    if albedo:
+        out[0] = f"mtllib {edit.stem}.mtl"
+        edit.with_suffix(".mtl").write_text(
+            base.with_suffix(".mtl").read_text(encoding="utf-8")
+            + f"newmtl added_mat\nKd 1 1 1\nmap_Kd {albedo}\n", encoding="utf-8")
+        out.append("usemtl added_mat")
+    if material:
+        out.append(f"usemtl {material}")
+    for f in faces:
+        out.append("f " + " ".join(
+            f"{nv + c[0] + 1}/{nt + c[1] + 1}" + (f"/{nn + c[2] + 1}" if len(c) > 2 else "")
+            for c in f))
+    edit.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return edit
+
+
+def _ebridge_cli(tmp_path):
+    host = pytest.importorskip("_dauntless_host")
+    if not (paths.game_root() / EBRIDGE).exists():
+        pytest.skip("BC content not configured")
+    from tools import bridge_shape_diff as cli
+    return host, cli, cli.export(EBRIDGE, tmp_path)
+
+
+def _ebridge_block_count(host):
+    return host.nif_block_count(str(paths.game_root() / EBRIDGE))
+
+
+_QUAD_OBJ = [(80.0, 20.0, -80.0), (81.0, 20.0, -80.0), (81.0, 21.0, -80.0), (80.0, 21.0, -80.0)]
+_QUAD_UV = [(0.1, 0.1), (0.4, 0.1), (0.4, 0.4), (0.1, 0.4)]
+
+
+def test_build_fix_round_trips_an_added_plain_shape(tmp_path, capsys):
+    host, cli, base = _ebridge_cli(tmp_path)
+    n = _ebridge_block_count(host)
+    edit = _appended(base, tmp_path / "edit.obj", "replicator", _QUAD_OBJ, _QUAD_UV,
+                     [[(0, 0), (1, 1), (2, 2)], [(0, 0), (2, 2), (3, 3)]], "stationcolor.tga")
+    fix, edits = cli.build_fix(EBRIDGE, base, edit)
+    assert "added_shapes" in fix and "shape_edits" not in fix
+    assert fix["textures"] == [{"block": n + 1, "albedo": "stationcolor.tga"}]
+    assert [(e["name"], e["block"]) for e in edits] == [("replicator", n + 1)]
+    assert "verified 1 objects" in capsys.readouterr().out
+    applied = host.nif_shapes(str(paths.game_root() / EBRIDGE), cli.fix_text(fix))
+    assert [(s["block"], s["name"]) for s in applied if s["added"]] == [(n + 1, "replicator")]
+
+
+def test_build_fix_round_trips_a_copy(tmp_path, capsys):
+    host, cli, base = _ebridge_cli(tmp_path)
+    n = _ebridge_block_count(host)
+    lines = base.read_text(encoding="utf-8").splitlines()
+    o = next(i for i, ln in enumerate(lines) if ln.startswith("o b0187_"))
+    end = next(k for k in range(o + 1, len(lines)) if lines[k].startswith("o "))
+    body = lines[o + 1:end]
+    v0, t0 = (sum(1 for ln in lines[:o] if ln.startswith(t)) for t in ("v ", "vt "))
+    pos = [tuple(float(c) for c in ln.split()[1:4]) for ln in body if ln.startswith("v ")]
+    uvs = [tuple(float(c) for c in ln.split()[1:3]) for ln in body if ln.startswith("vt ")]
+    faces = [[(int(a) - 1 - v0, int(b) - 1 - t0) for a, b in (t.split("/") for t in ln.split()[1:])]
+             for ln in body if ln.startswith("f ")]
+    [material] = [ln.split(None, 1)[1] for ln in body if ln.startswith("usemtl ")]
+    edit = _appended(base, tmp_path / "edit.obj", lines[o][2:] + ".001",
+                     [(x + 1.0, y, z) for x, y, z in pos], uvs, faces, material=material)
+    fix, edits = cli.build_fix(EBRIDGE, base, edit)
+    assert fix["textures"] == [{"block": n + 1, "albedo": "chair.tga"}]
+    assert [(e["kind"], e["template"], e["block"]) for e in edits] == [(1, 187, n + 1)]
+    assert "verified 1 objects" in capsys.readouterr().out
+    applied = {s["block"]: s for s in host.nif_shapes(str(paths.game_root() / EBRIDGE),
+                                                      cli.fix_text(fix))}
+    assert applied[n + 1]["parent"] == applied[187]["parent"]
+
+
+def test_build_fix_records_smoothing_on_an_added_shape(tmp_path, capsys):
+    from tools.shape_diff import payload
+    host, cli, base = _ebridge_cli(tmp_path)
+    n = _ebridge_block_count(host)
+    folded = _QUAD_OBJ[:3] + [(80.0, 21.0, -79.0)]          # a 55 degree fold on edge 0-2
+    edit = _appended(base, tmp_path / "edit.obj", "replicator", folded, _QUAD_UV,
+                     [[(0, 0, 0), (1, 1, 0), (2, 2, 0)], [(0, 0, 1), (2, 2, 1), (3, 3, 1)]],
+                     "stationcolor.tga", normals=[(0.0, 0.0, 1.0), (0.57735, -0.57735, 0.57735)])
+    fix, edits = cli.build_fix(EBRIDGE, base, edit)
+    [rec] = payload.decode_smoothing_b64(fix["smoothing"])
+    assert (rec["block"], rec["vertex_count"], len(rec["hard"]), rec["soft"]) == (n + 1, 4, 1, [])
+    assert "verified smoothing on 1 edges" in capsys.readouterr().out
+
+
+def _added_shape(block, positions, name="new", texture="wall.tga"):
+    """An added shape as nif_shapes reports it: one triangle over `positions`."""
+    return {"block": block, "name": name, "added": True, "parent": "", "hidden": False,
+            "vertices": list(positions), "uvs": [(0.1, 0.1), (0.2, 0.1), (0.1, 0.2)],
+            "colors": [], "uvs1": [], "triangles": [(0, 1, 2)], "textures": [texture],
+            "world": IDENTITY}
+
+
+_PTS = [(5.0, 0.0, 0.0), (6.0, 0.0, 0.0), (5.0, 1.0, 0.0)]
+
+
+def test_verify_refuses_a_wrong_added_triangle():
+    from tools.shape_diff import ShapeDiffError, verify
+    s = dict(_quad(11), added=False)
+    good = _added_shape(21, _PTS)
+    objs = {21: ("new", _tri(_PTS))}
+    assert verify.check([s], [s, good], {}, {21: "wall.tga"}, added_objects=objs) == 1
+    wrong = dict(good, vertices=[_PTS[0], _PTS[1], (5.0, 2.0, 0.0)])
+    with pytest.raises(ShapeDiffError, match="new: the applied fix lacks edit triangle"):
+        verify.check([s], [s, wrong], {}, {21: "wall.tga"}, added_objects=objs)
+    with pytest.raises(ShapeDiffError, match="new: texture wall.tga did not bind"):
+        verify.check([s], [s, dict(good, textures=["Map 1.tga"])], {}, {21: "wall.tga"},
+                     added_objects=objs)
+    with pytest.raises(ShapeDiffError, match="block 21 holds added shape 'other', not 'new'"):
+        verify.check([s], [s, dict(good, name="other")], {}, {21: "wall.tga"},
+                     added_objects=objs)
+
+
+def test_verify_refuses_an_undeclared_or_missing_added_shape():
+    from tools.shape_diff import ShapeDiffError, verify
+    s = dict(_quad(11), added=False)
+    good = _added_shape(21, _PTS)
+    with pytest.raises(ShapeDiffError, match="adds shapes the fix does not declare: blocks 21"):
+        verify.check([s], [s, good], {})
+    with pytest.raises(ShapeDiffError, match="lacks the added shapes at blocks 23"):
+        verify.check([s], [s, good], {}, {21: "wall.tga"},
+                     added_objects={21: ("new", _tri(_PTS)), 23: ("more", _tri(_PTS))})
+
+
+def test_fix_without_added_objects_is_unchanged(tmp_path):
+    pytest.importorskip("_dauntless_host")
+    dbridge = "data/Models/Sets/DBridge/Dbridge.NIF"
+    if not (paths.game_root() / dbridge).exists():
+        pytest.skip("BC content not configured")
+    from tools import bridge_shape_diff as cli
+    from tools.shape_diff import payload
+    base = cli.export(dbridge, tmp_path)
+    lines = base.read_text(encoding="utf-8").splitlines()
+    i = lines.index("o b0468_Material_D_walls_1") + 1
+    x, y, z = map(float, lines[i].split()[1:4])
+    lines[i] = f"v {x:.6f} {y + 0.5:.6f} {z:.6f}" + "".join(" " + c for c in lines[i].split()[4:])
+    edit = tmp_path / "edit.obj"
+    edit.write_text("\n".join(lines) + "\n")
+    fix, edits = cli.build_fix(dbridge, base, edit)
+    assert list(fix.items()) == [("format", 1), ("source", dbridge),
+                                 ("generator", cli.GENERATOR),
+                                 ("shape_edits", payload.encode_b64(edits))]
+
+
+def _synthetic_cli(monkeypatch, tmp_path, block_count=30):
+    """bridge_shape_diff over two synthetic quads (blocks 11, 12) without
+    the host: `_shapes`, `_block_count` and `_texture_dirs` are stubbed."""
+    from tools import bridge_shape_diff as cli
+    shapes, _ = _two_shape_export(tmp_path)
+    monkeypatch.setattr(cli, "_shapes", lambda rel: shapes)
+    monkeypatch.setattr(cli, "_block_count", lambda rel: block_count)
+    dirs = _dirs(tmp_path, "wall.tga")
+    monkeypatch.setattr(cli, "_texture_dirs", lambda rel: dirs)
+    return cli, tmp_path / "x.obj"
+
+
+_TRI_UV = [(0.1, 0.1), (0.2, 0.1), (0.1, 0.2)]
+
+
+def test_added_blocks_follow_the_diff_order_never_re_sorted(monkeypatch, tmp_path):
+    from tools.shape_diff import match, payload
+    cli, base = _synthetic_cli(monkeypatch, tmp_path)
+    edit = _appended(base, tmp_path / "e1.obj", "alpha", [(0, 3, 0), (1, 3, 0), (1, 4, 0)],
+                     _TRI_UV, [[(0, 0), (1, 1), (2, 2)]], "wall.tga")
+    edit = _appended(edit, tmp_path / "e2.obj", "zeta", [(0, 6, 0), (1, 6, 0), (1, 7, 0)],
+                     _TRI_UV, [[(0, 0), (1, 1), (2, 2)]], "wall.tga")
+    fix, edits = cli.build_fix(EBRIDGE, base, edit, verify=False)
+    assert [(e["name"], e["block"]) for e in edits] == [("alpha", 31), ("zeta", 33)]
+    assert [t["block"] for t in fix["textures"]] == [31, 33]
+    real = match.diff
+
+    def reversed_added(*a, **k):
+        edits, added = real(*a, **k)
+        return edits, added[::-1]
+    monkeypatch.setattr(match, "diff", reversed_added)
+    fix, edits = cli.build_fix(EBRIDGE, base, edit, verify=False)
+    assert [(e["name"], e["block"]) for e in edits] == [("zeta", 31), ("alpha", 33)]
+    assert fix["added_shapes"] == payload.encode_added_b64(edits)
+
+
+def test_cli_reports_each_added_shape_and_warns_on_a_duplicate(monkeypatch, tmp_path, capsys):
+    from tools.shape_diff import frames, obj_io
+    cli, base = _synthetic_cli(monkeypatch, tmp_path)
+    objs = obj_io.read_objects(base)
+    s = next(n for n in objs if n.startswith("b0011"))
+    face = objs[s].faces[0]
+    edit = _appended(base, tmp_path / "e.obj", s + ".001",
+                     [frames.bc_to_obj(objs[s].positions[v]) for v, _ in face],
+                     [(uv[0], 1.0 - uv[1]) for _, uv in face],
+                     [[(0, 0), (1, 1), (2, 2)]], "wall.tga")
+    fix, edits = cli.build_fix(EBRIDGE, base, edit, verify=False)
+    out = capsys.readouterr().out
+    assert (f"warning: added {s}.001: every triangle coincides with a stock triangle "
+            "(block 11); kept, as Blender shows it") in out
+    [rec] = edits
+    assert cli._summary(rec) == (f"added {s}.001: copy of block 11, 3 vertices, 1 triangles, "
+                                 "texture wall.tga")
+    (tmp_path / "fake.nif").write_bytes(b"fake")
+    (tmp_path / "fixes").mkdir()
+    monkeypatch.setattr(cli, "_nif_path", lambda rel: tmp_path / "fake.nif")
+    monkeypatch.setattr(cli, "_fix_dir", lambda: tmp_path / "fixes")
+    monkeypatch.setattr(cli, "build_fix", lambda rel, base, edit: (fix, edits))
+    assert cli.main(["diff", "b.obj", "e.obj"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == cli._summary(rec) and out[-1].startswith("dry run;")
+    plain = dict(rec, kind=0, template=None, name="replicator",
+                 flipbook={"frames": ["a_0.tga", "a_1.tga"], "fps": 5.0})
+    assert cli._summary(plain) == ("added replicator: plain, 3 vertices, 1 triangles, "
+                                   "texture wall.tga (flipbook 2 frames @ 5 fps)")
