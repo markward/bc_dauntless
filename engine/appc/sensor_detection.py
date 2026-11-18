@@ -166,17 +166,14 @@ CLOAK_DETECTION_BASE_GU = 5.0   # Flat bubble floor, added atop the percentage t
 _broken: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 
-def _native_pair(observer, target, *, latch=False):
+def _native_pair(observer, target):
     """(observer row, target row) when native answers for the pair, else
-    None: both have rows and the mirror is live (there is no switch since
-    native App layer Stage 3b, spec 2026-11-13 §4.5). The queries need the
-    mirror live already (before configure() a registered row is not yet
-    pushed: the `_py_*` rule answers); the LATCH (`latch=True`) makes it
-    live (native_combat.fire_control_native), as K1's native can_detect
-    latches broken locks (ruling R7: one owner per pair). A row-less object
-    takes the `_py_*` rule."""
-    if not (_nc.fire_control_native() if latch else _nc._enabled):
-        return None
+    None: both have rows (there is no switch since native App layer Stage
+    3b, spec 2026-11-13 §4.5; an object has a row only once it is pushed,
+    Stage 7a). A row-less object takes the `_py_*` rule; for the LATCH
+    that is the Python dict (ruling R7: one owner per pair, the native one
+    for a registered pair, as K1's native can_detect latches broken
+    locks)."""
     a = _nc.slot(observer)
     if a is None:
         return None
@@ -189,7 +186,7 @@ def _native_pair(observer, target, *, latch=False):
 def _latched(observer, target) -> bool:
     """True iff this pair's lock is currently broken. A registered pair's
     latch is the native one (ruling R7: one owner per pair)."""
-    pair = _native_pair(observer, target, latch=True)
+    pair = _native_pair(observer, target)
     if pair is not None:
         try:
             return _nc._h.combat_latched(*pair)
@@ -200,7 +197,7 @@ def _latched(observer, target) -> bool:
 
 def _set_latched(observer, target, broken: bool) -> None:
     """Record (or clear) this pair's broken-lock latch."""
-    pair = _native_pair(observer, target, latch=True)
+    pair = _native_pair(observer, target)
     if pair is not None:
         try:
             _nc._h.combat_set_latched(pair[0], pair[1], bool(broken))
@@ -291,21 +288,20 @@ def _sensorless_range() -> float:
 
 def effective_sensor_range(ship) -> float:
     """See _py_effective_sensor_range; native for a registered ship."""
-    if _nc._enabled:
-        a = _nc.slot(ship)
-        if a is not None:
-            if _nc.audit_enabled():
-                return _audited(
-                    "effective_sensor_range", ship, None,
-                    lambda: _nc._h.combat_effective_sensor_range(a),
-                    lambda: _py_effective_sensor_range(ship))
-            try:
-                answer = _nc._h.combat_effective_sensor_range(a)
-            except ValueError:
-                _nc._counts["fallbacks"] += 1
-            else:
-                _nc._counts["native_calls"] += 1
-                return answer
+    a = _nc.slot(ship)
+    if a is not None:
+        if _nc.audit_enabled():
+            return _audited(
+                "effective_sensor_range", ship, None,
+                lambda: _nc._h.combat_effective_sensor_range(a),
+                lambda: _py_effective_sensor_range(ship))
+        try:
+            answer = _nc._h.combat_effective_sensor_range(a)
+        except ValueError:
+            _nc._counts["fallbacks"] += 1
+        else:
+            _nc._counts["native_calls"] += 1
+            return answer
     return _py_effective_sensor_range(ship)
 
 
@@ -374,21 +370,20 @@ def _local_concealment(ship) -> float:
 
 def concealment_at(ship) -> float:
     """See _py_concealment_at; native for a registered ship."""
-    if _nc._enabled:
-        a = _nc.slot(ship)
-        if a is not None:
-            if _nc.audit_enabled():
-                return _audited(
-                    "concealment_at", ship, None,
-                    lambda: _nc._h.combat_concealment_at(a, _nc.now()),
-                    lambda: _py_concealment_at(ship))
-            try:
-                answer = _nc._h.combat_concealment_at(a, _nc.now())
-            except ValueError:
-                _nc._counts["fallbacks"] += 1
-            else:
-                _nc._counts["native_calls"] += 1
-                return answer
+    a = _nc.slot(ship)
+    if a is not None:
+        if _nc.audit_enabled():
+            return _audited(
+                "concealment_at", ship, None,
+                lambda: _nc._h.combat_concealment_at(a, _nc.now()),
+                lambda: _py_concealment_at(ship))
+        try:
+            answer = _nc._h.combat_concealment_at(a, _nc.now())
+        except ValueError:
+            _nc._counts["fallbacks"] += 1
+        else:
+            _nc._counts["native_calls"] += 1
+            return answer
     return _py_concealment_at(ship)
 
 
@@ -419,21 +414,20 @@ def _profile_concealment_cap() -> float:
 
 def is_hidden_by_cloak(target) -> bool:
     """See _py_is_hidden_by_cloak; native for a registered target."""
-    if _nc._enabled:
-        b = _nc.slot(target)
-        if b is not None:
-            if _nc.audit_enabled():
-                return _audited(
-                    "is_hidden_by_cloak", None, target,
-                    lambda: _nc._h.combat_is_hidden_by_cloak(b),
-                    lambda: _py_is_hidden_by_cloak(target))
-            try:
-                answer = _nc._h.combat_is_hidden_by_cloak(b)
-            except ValueError:
-                _nc._counts["fallbacks"] += 1
-            else:
-                _nc._counts["native_calls"] += 1
-                return answer
+    b = _nc.slot(target)
+    if b is not None:
+        if _nc.audit_enabled():
+            return _audited(
+                "is_hidden_by_cloak", None, target,
+                lambda: _nc._h.combat_is_hidden_by_cloak(b),
+                lambda: _py_is_hidden_by_cloak(target))
+        try:
+            answer = _nc._h.combat_is_hidden_by_cloak(b)
+        except ValueError:
+            _nc._counts["fallbacks"] += 1
+        else:
+            _nc._counts["native_calls"] += 1
+            return answer
     return _py_is_hidden_by_cloak(target)
 
 

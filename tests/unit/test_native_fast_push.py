@@ -337,6 +337,6 @@ def test_stale_so_without_a_binding_is_unavailable(monkeypatch, name):
     with pytest.raises(RuntimeError, match=name):
         nc.configure({})
     assert not nc._enabled
-    with pytest.raises(RuntimeError, match=name):
-        nc.fire_control_native()
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.k0_weapons([], 1.0 / 60.0)    # no entry makes it live (7a)
     nc.reset()                                  # no AttributeError

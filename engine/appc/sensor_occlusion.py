@@ -150,19 +150,18 @@ def _contains(x, y, z, cx, cy, cz, r) -> bool:
 
 
 def blocked(observer, target) -> bool:
-    if native_combat._enabled:
-        a = native_combat.slot(observer)
-        b = native_combat.slot(target) if a is not None else None
-        if b is not None:
-            if native_combat.audit_enabled():
-                return _audit_blocked(observer, target, a, b)
-            try:
-                answer = native_combat._h.combat_occ_blocked(a, b, _now())
-            except ValueError:  # the mirror cannot answer: Python
-                native_combat._counts["fallbacks"] += 1
-            else:
-                native_combat._counts["native_calls"] += 1
-                return answer
+    a = native_combat.slot(observer)
+    b = native_combat.slot(target) if a is not None else None
+    if b is not None:
+        if native_combat.audit_enabled():
+            return _audit_blocked(observer, target, a, b)
+        try:
+            answer = native_combat._h.combat_occ_blocked(a, b, _now())
+        except ValueError:  # the mirror cannot answer: Python
+            native_combat._counts["fallbacks"] += 1
+        else:
+            native_combat._counts["native_calls"] += 1
+            return answer
     return _py_blocked(observer, target)
 
 

@@ -228,18 +228,14 @@ def _name_of(handle, ship) -> str:
 
 def step_all(dt: float) -> None:
     """One subsystem stage, natively driven over the native roster (module
-    docstring). Raises RuntimeError without the native module or the live
-    mirror."""
+    docstring). Raises RuntimeError without the native module or before
+    configure() (native_combat._require_live)."""
     if _h is None:
         raise RuntimeError(
             "native subsystems: the _dauntless_host module did not import; "
             "the subsystem stage is native only -- build it "
             "(cmake --build build -j)")
-    if not native_combat._enabled:
-        raise RuntimeError(
-            "native subsystems: the native mirror is not live "
-            "(native_combat.configure() first); the subsystem stage is "
-            "native only")
+    native_combat._require_live()
     _counts["stages"] += 1
     roster = _h.combat_subsys_roster
     try:

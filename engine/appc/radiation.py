@@ -126,11 +126,7 @@ def reset_module() -> None:
 
 def _native():
     from engine.appc import native_combat
-    if _h is None or not native_combat._enabled:
-        raise RuntimeError(
-            "radiation driver: the native mirror is not live "
-            "(native_combat.configure() first); the radiation step is "
-            "native only")
+    native_combat._require_live()     # configure() checked the module too
     return _h
 
 

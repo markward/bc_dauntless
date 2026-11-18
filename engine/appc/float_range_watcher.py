@@ -36,24 +36,22 @@ _native_combat = None
 def _push_value(owner, value: float) -> None:
     """An owned watcher's committed `_value` onto its weapon's mirror row
     (`_watch_value`: the old value of the K0 kernel's WATCH entry, combat
-    fire events Task 4). Nothing with native combat off."""
+    fire events Task 4). Nothing for a row-less weapon."""
     global _native_combat
     if _native_combat is None:
         from engine.appc import native_combat
         _native_combat = native_combat
-    if _native_combat._enabled:
-        _native_combat.push_watch_value(owner, value)
+    _native_combat.push_watch_value(owner, value)
 
 
 def _push_cond(sub, which) -> None:
     """An adopted condition watcher's check count changed: the subsystem's
-    mirror row (native damage Task 3). Nothing with native combat off."""
+    mirror row (native damage Task 3). Nothing for a row-less subsystem."""
     global _native_combat
     if _native_combat is None:
         from engine.appc import native_combat
         _native_combat = native_combat
-    if _native_combat._enabled:
-        _native_combat.push_cond_watch(sub, which)
+    _native_combat.push_cond_watch(sub, which)
 
 
 def _push_cond_value(sub, which, value: float) -> None:
@@ -62,21 +60,19 @@ def _push_cond_value(sub, which, value: float) -> None:
     if _native_combat is None:
         from engine.appc import native_combat
         _native_combat = native_combat
-    if _native_combat._enabled:
-        _native_combat.push_cond_watch_value(sub, which, value)
+    _native_combat.push_cond_watch_value(sub, which, value)
 
 
 def _push_owner(sub, values_only: bool) -> None:
     """An adopted watcher's owner (a shield generator through native_combat.
     ShieldWatchersField, a power plant through PowerWatcherField): its
     committed value (`values_only`) or its checks changed, so the owner's
-    row is pushed. Nothing with native combat off."""
+    row is pushed. Nothing for a row-less owner."""
     global _native_combat
     if _native_combat is None:
         from engine.appc import native_combat
         _native_combat = native_combat
-    if _native_combat._enabled:
-        _native_combat.push_owned_watch(sub, values_only)
+    _native_combat.push_owned_watch(sub, values_only)
 
 
 class _WatchedValue:

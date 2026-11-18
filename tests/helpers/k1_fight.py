@@ -206,7 +206,6 @@ class _Scene:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
         assert nc._enabled
-        assert nc.fire_control_native()
         self.native = env is ON
         self.oracle = env is ORACLE
         if self.oracle:

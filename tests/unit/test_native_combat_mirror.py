@@ -330,7 +330,8 @@ def test_game_loop_makes_the_mirror_live():
     nc._unconfigure()
     assert not nc._enabled
     GameLoop()
-    assert nc._enabled and nc.fire_control_native()
+    assert nc._enabled
+    nc._require_live()
 
 
 def test_self_check_passes_on_this_interpreter():

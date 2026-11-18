@@ -75,12 +75,9 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
     return ship
 
 
-def _make_scene(native_on=True):
-    if native_on:
-        nc.configure({})
-        assert nc._enabled
-    else:
-        nc._unconfigure()       # before the first configure(): no rows yet
+def _make_scene():
+    nc.configure({})
+    assert nc._enabled
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_part_slots")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -232,11 +229,15 @@ def test_detached_bit_pushed_synchronously_on_sever(scene):
     _audit_clean()
 
 
-def test_resync_pushes_tables_and_mount_order():
-    bop, _galaxy = _make_scene(native_on=False)
+def test_deferred_registration_pushes_tables_and_mount_order():
+    """Rows given at configure() to objects registered before it (Stage 7a
+    D1; rowless.forget_row re-registers every object that way, a
+    hardpointed ship can no longer be BUILT before configure(): its
+    SetMaxCondition raises) push the part tables and the mount order."""
+    bop, _galaxy = _make_scene()
     try:
         _cruise(bop)
-        nc.configure({})
+        forget_row()                # every row again, by the pending path
         assert nc._enabled
         _assert_table_matches(bop)
         assert _row(bop)["mount_order"] == [
@@ -508,11 +509,13 @@ class _Recorder:
 
 
 def test_before_configure_pushes_nothing(monkeypatch):
-    """Ships built before the first configure() have no rows (Stage 7a
-    D1): no part-slot, mount-order, pose or severance write reaches the
-    mirror. The stale-ship sweep may still ask which ships are stale (a
-    read: none, with no row)."""
-    bop, galaxy = _make_scene(native_on=False)
+    """Ships with no rows (the test-only `_unconfigure` forgets every row;
+    Stage 7a D1: an object has a row only once it is pushed): no
+    part-slot, mount-order, pose or severance write reaches the mirror.
+    The stale-ship sweep may still ask which ships are stale (a read:
+    none, with no row)."""
+    bop, galaxy = _make_scene()
+    nc._unconfigure()
     try:
         extra = ss.ShipSubsystem("Extra")
         cloak = ss.ShipSubsystem("Cloak")

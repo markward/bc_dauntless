@@ -297,8 +297,7 @@ class Torpedo(ObjectClass):
         self._src = src
         if self._scan_live == _scan_gen and not _scan_dirty:
             _scan_table().set_source(self.GetObjID(), *_source_key(src))
-        if _nc._enabled:
-            _nc.push_torpedo_field(self, "_source_ship", src)
+        _nc.push_torpedo_field(self, "_source_ship", src)
 
     @property
     def _radius(self):
@@ -332,8 +331,7 @@ class Torpedo(ObjectClass):
             if not _scan_dirty:
                 _group_leave(old)
                 scan.set_group(self.GetObjID(), _group_join(pSet))
-        if _nc._enabled:
-            _nc.push_torpedo_field(self, "_containing_set", pSet)
+        _nc.push_torpedo_field(self, "_containing_set", pSet)
 
     def GetVelocityTG(self) -> TGPoint3:
         """Current in-flight velocity as a FRESH copy. Mirrors

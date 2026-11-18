@@ -182,9 +182,10 @@ def close_published() -> None:
 
 def publish_stage() -> None:
     """The end of ``ship_motion.tick_all_ship_motion`` (the oracle's stage
-    too), whenever the mirror is live: publish the native roster's ships
-    (no Python roster; native App layer Stage 3c, Task 7)."""
-    if not native_combat._enabled or _h is None:
+    too): publish the native roster's ships (no Python roster; native App
+    layer Stage 3c, Task 7). Before configure() the roster is empty (an
+    object has a row only once it is pushed, Stage 7a)."""
+    if _h is None:
         return
     publish(None)
 

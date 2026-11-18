@@ -643,12 +643,14 @@ def test_a_row_less_ship_is_refused_and_counted():
     assert defensive_cloak.counts()["rowless_ship"] == before + 1
 
 
-def test_the_stage_with_the_mirror_switched_off_never_raises(monkeypatch):
-    """Before configure (the mirror off, the scene built then): reset and
-    the step run without raising, nothing is decided (no event), and
-    is_defensive reads False for both ships that would otherwise hide."""
-    monkeypatch.setattr(native_combat, "_enabled", False)
+def test_the_stage_with_the_mirror_switched_off_never_raises():
+    """Unconfigured (the test-only `_unconfigure`: every row forgotten;
+    Stage 7a builds no scene before configure(), whose damage writes raise
+    then): reset and the step run without raising, nothing is decided (no
+    event), and is_defensive reads False for both ships that would
+    otherwise hide."""
     a, b = _r1_scene()
+    native_combat._unconfigure()
     defensive_cloak.reset_defensive_cloak_state()
     defensive_cloak.tick_defensive_cloak(DT)
     assert [e for e in _LOG if e[0] == "EVT"] == []

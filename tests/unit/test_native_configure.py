@@ -10,9 +10,10 @@ App layer Stage 3b deleted: tests/unit/test_switch_deleted.py).
 * The per-test reset in tests/conftest.py leaves the mirror live (R1).
 * Configure-first (Stage 7a): `reset()` keeps the mirror live, so a test of
   configure()'s failures goes back to the unconfigured state with the
-  test-only `_unconfigure()` (every row forgotten first). The tests of a
-  fire-control call before configure() went with the pre-configure load
-  (spec 2026-11-17-native-app-stage7a-configure-first-design.md §2).
+  test-only `_unconfigure()` (every row forgotten first). A native entry
+  before configure() raises (tests/unit/test_native_entries_require_
+  configure.py; spec 2026-11-17-native-app-stage7a-configure-first-design.md
+  §2.4).
 
 No local reset fixture on purpose: the conftest test needs to see exactly
 what the autouse reset left.
@@ -56,8 +57,8 @@ def test_missing_binding_raises_at_configure(monkeypatch):
                        match="stale build.*combat_k1_begin_tractor"):
         nc.configure({})
     assert not nc._enabled
-    with pytest.raises(RuntimeError, match="stale build"):
-        nc.fire_control_native()        # nor a fire-control call (M10)
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.k0_weapons([], DT)           # no entry makes it live (7a)
     monkeypatch.setattr(nc, "_h", None)
     with pytest.raises(RuntimeError, match="_dauntless_host.*did not import"):
         nc.configure({})
@@ -143,8 +144,8 @@ def test_failed_self_check_raises(monkeypatch):
         nc.configure({})
     assert not nc._enabled
     assert not nc.audit_enabled()
-    with pytest.raises(RuntimeError, match="self-check.*dist3"):
-        nc.fire_control_native()
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        nc.k0_weapons([], DT)           # no entry makes it live (7a)
     with pytest.raises(RuntimeError, match="self-check.*dist3"):
         nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
     assert not nc.audit_enabled()
@@ -157,7 +158,7 @@ def test_conftest_reset_keeps_the_mirror_live(monkeypatch):
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     _reset_leakable_engine_globals()
     assert nc._enabled
-    assert nc.fire_control_native()
+    nc._require_live()
     assert not nc.audit_enabled()
 
 
@@ -190,7 +191,6 @@ def test_tractors_are_native(monkeypatch):
         v.SetTranslateXYZ(0.0, 30.0, 0.0)
         g.GetTractorBeamSystem().TurnOn()
         nc.configure({})
-        assert nc.fire_control_native()
         tractors = g.GetTractorBeamSystem()
         tractors.SetMode(ws.TractorBeamSystem.TBS_PULL)
         tractors.StartFiring(v)

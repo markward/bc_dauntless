@@ -117,17 +117,19 @@ def test_unconfigure_forgets_every_row():
 
 
 def test_an_object_built_unconfigured_has_no_row_until_configure():
+    """A plain field write before configure() takes the dict path; a damage
+    write raises (Stage 7a Task 3: no Python body stands in)."""
     from engine.appc.subsystems import SensorSubsystem
     nc._unconfigure()
     sub = SensorSubsystem("Deferred")
     sub.SetBaseSensorRange(777.25)
-    sub.SetCondition(0.5)
     assert "_nslot" not in sub.__dict__         # no row, so nothing unpushed
-    assert sub.GetCondition() == 0.5            # the dict path
+    assert sub.GetBaseSensorRange() == 777.25   # the dict path
+    with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+        sub.SetCondition(0.5)
     nc.configure({})
     row = _dump(sub)
     assert row["_base_sensor_range"] == 777.25
-    assert row["_condition"] == 0.5
     assert row["power_kind"] == 0               # the class facts, too
     sub.SetBaseSensorRange(555.5)               # live: pushed at once
     assert _dump(sub)["_base_sensor_range"] == 555.5
@@ -136,15 +138,19 @@ def test_an_object_built_unconfigured_has_no_row_until_configure():
 def test_pending_objects_get_rows_sets_first_with_refs_resolved():
     """A ship built before its set, both unconfigured: at configure() every
     reference resolves (the ship's set, the set's ship list, each
-    subsystem's ship), because every handle exists before any push."""
+    subsystem's ship), because every handle exists before any push. (No
+    hardpoint: its SetMaxCondition is a damage write, which raises before
+    configure(); Stage 7a Task 3.)"""
+    from engine.appc.subsystems import SensorSubsystem
     nc._unconfigure()
-    ship = _ship("Deferred Warbird")
+    ship = App.ShipClass_Create("Deferred Warbird")
+    sensors = SensorSubsystem("Sensors")
+    ship.SetSensorSubsystem(sensors)
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "deferred_rows")
     try:
         pset.AddObjectToSet(ship, "Deferred Warbird")
-        sensors = ship.GetSensorSubsystem()
-        assert sensors is not None
+        assert ship.GetSensorSubsystem() is sensors
         for o in (ship, pset, sensors):
             assert "_nslot" not in o.__dict__
         nc.configure({})

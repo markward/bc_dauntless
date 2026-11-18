@@ -43,11 +43,10 @@ docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md §4.1):
 - The module is REQUIRED (M2, M10): a missing binding (a stale build) or a
   failed ``_self_check()`` raises there, naming what is missing or what
   differed. Once it has run, the mirror is live and every kernel is native:
-  fire control (K1, the tractors with it; ``fire_control_native``, M9), K0,
-  K2, K3 and its torpedo table, K4, native damage, the tick's effect scope
-  and the dispatched sensor queries. A fire-control call before it (the
-  host loads the mission before it builds the GameLoop) makes the mirror
-  live itself, or raises the same way.
+  fire control (K1, the tractors with it; M9), K0, K2, K3 and its torpedo
+  table, K4, native damage, the tick's effect scope and the dispatched
+  sensor queries. A native entry called before it raises
+  (``_require_live``, Stage 7a): nothing makes the mirror live lazily.
 - There is no switch (native App layer Stage 3b, spec
   docs/superpowers/specs/2026-11-13-native-app-stage3b-weapons-design.md
   §4.5, Mark's ruling 1): the kernels have no Python copy in the engine
@@ -82,7 +81,7 @@ from engine.core import ids as _ids
 import _dauntless_host as _h
 
 # The mirror is live: configure() found every binding and the self-check
-# passed. Every kernel is native exactly then (fire_control_native).
+# passed. Every kernel is native exactly then (_require_live).
 _enabled = False
 _audit = False
 _failures: list = []
@@ -463,33 +462,20 @@ def _self_check_passed_for(key) -> bool:
             and all(a is b for a, b in zip(_self_check_passed, key)))
 
 
-def fire_control_native() -> bool:
-    """Whether fire control (K1) runs natively: the ONE predicate every
-    fire-control entry gates on -- the held-weapon pump
-    (host_loop._pump_held_weapons), WeaponSystem.StartFiring's session,
-    the SDK's own weapon calls (Weapon.FireDumb, CanFire, Fire: fire
-    control native only, M8.1, M8.6) and the tractors (k1_tractor_start,
-    tractor_force_step). Always true (M9): the first call
-    before configure() makes the mirror live itself (_go_live), so a call
-    in the host's mission load -- which runs before the GameLoop that calls
-    configure() -- is native too, or raises RuntimeError naming the missing
-    binding or the failed self-check (M10). Every entry point reaches this
-    predicate, every loader therefore needs nothing of its own. Fire
-    control has no other copy (M3): this never returns False."""
-    if not _enabled:
-        _go_live()
-    return True
-
-
 def _require_live() -> None:
-    """A weapon kernel's entry (k0_weapons, k2_phasers, step_scan,
-    k4_update, run_k3) before configure() makes the mirror live itself, as
-    fire control does (fire_control_native, M10), or raises the same way:
-    no kernel has a Python copy to stand in since Stage 3b (our design;
-    spec 2026-11-13 §4.5). The host only steps weapons after the GameLoop
-    exists, so in the game this is a no-op."""
+    """A native entry's one check (our design; Stage 7a spec §2.4): the
+    kernels (k0_weapons, k2_phasers, step_scan, k4_update, run_k3, the
+    tractor force, the SDK weapon routes), the render feeds, the four
+    damage entries and the subsystem, nebula and radiation steps. Raises
+    RuntimeError before configure(): configure() runs in setup_sdk, before
+    the first load, so nothing makes the mirror live lazily and nothing
+    runs a Python copy instead (none exists since Stage 3b). A no-op once
+    configured."""
     if not _enabled:
-        _go_live()
+        raise RuntimeError(
+            "native combat: configure() has not run (it runs in setup_sdk, "
+            "before the first load); every native entry needs the mirror "
+            "live")
 
 
 def audit_enabled() -> bool:
@@ -8234,9 +8220,8 @@ def _k1_entry(ships) -> tuple:
     launch cache re-pushed (M8.3: a mission swap's reset, a re-imported
     cannon module), and every part slot the walk reads fresh (a step
     boundary: hits, deaths and damage may have bumped the generation; a
-    resolution that raised is retried, M8.4). Returns the clocks. The
-    mirror is made live first (fire_control_native: a call before
-    configure(), or a loud failure). C since Stage 5b Task 2: each step is
+    resolution that raised is retried, M8.4). Returns the clocks. A call
+    before configure() fails loudly. C since Stage 5b Task 2: each step is
     called only when it has work (drain, _refresh_stale_launches,
     resolve_stale_part_slots), the clocks are _k1_clocks' replicas."""
     return _h.combat_k1_session_entry(ships)
@@ -8285,9 +8270,9 @@ def k1_tractor_start(system, target, offset) -> None:
 def _sdk_leaf(weapon, kinds):
     """`weapon`'s Subsystem handle for its SDK call: a live row of a leaf
     kind in `kinds`. Else None, a no-fire (k1_no_fire no_row, logged once):
-    fire control has no other copy (M3). Makes the mirror live first
-    (fire_control_native)."""
-    fire_control_native()
+    fire control has no other copy (M3). Raises before configure()
+    (_require_live)."""
+    _require_live()
     h = weapon.__dict__.get("_nslot")
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem") \
             or _weapon_kind_of_class(type(weapon)) not in kinds:
@@ -8398,8 +8383,8 @@ def tractor_force_step(ships, dt) -> None:
     order; native App layer Stage 3c, Task 7), read in C++; a list: those
     ships. A ship with no Object row does nothing (k1_no_fire tractor_row,
     logged once); a tractor the mirror cannot name moves nothing (logged
-    once). The mirror is made live first (fire_control_native)."""
-    fire_control_native()
+    once). Raises before configure() (_require_live)."""
+    _require_live()
     handles = None
     row_less = 0
     if ships is not None:
@@ -9168,8 +9153,8 @@ def _feed_ready():
     """The host_loop module the feeds read their knobs from, or None when
     host_io has no native module (nothing to draw into). Imports host_loop
     if it is not yet (its import takes the K2 snapshot, which _K2Context's
-    cheat read needs), and makes the mirror live if it is not (as
-    fire_control_native does)."""
+    cheat read needs). Raises before configure() (_require_live)."""
+    _require_live()
     hl = _k2_hl
     if hl is None:
         from engine import host_loop as hl
@@ -9178,8 +9163,6 @@ def _feed_ready():
         from engine import host_io as hio
     if hio._h is None:
         return None
-    if not _enabled:
-        _go_live()
     return hl
 
 
@@ -9929,9 +9912,8 @@ def _dmg_class_of(cls) -> int:
 # fallback), `reentrant` (the fast entry's
 # "decide in Python" None: no plain dict, a non-int `_nslot`, the reused
 # context in use; counted once, whatever those steps then decide). A call
-# made before configure() (the first mission load) runs the Python body
-# and is not counted: the owned fields sit in `__dict__` until register
-# moves them in. Every reason reads 0 in stock play.
+# made before configure() raises (_require_live; configure() runs before
+# the first load, Stage 7a). Every reason reads 0 in stock play.
 #
 # A ROW-LESS TARGET (the ship or subsystem has no row of its kind: only a
 # test's forget_rows or an unregistered fake since _drop went) is a
@@ -9954,7 +9936,7 @@ def _dmg_class_of(cls) -> int:
 # on a thread other than the main one (an SDK finaliser, a mod's thread)
 # never touches the mirror there: a released compute (THE GIL RELEASE in
 # the bindings) may be writing the same rows, and the reused applier
-# context is process-wide. Checked after `_enabled` and before the context
+# context is process-wide. Checked after _require_live and before the context
 # is made, the whole call is queued for the main thread's drain (keyed on
 # the subsystem, the ship for a hit, so a call aimed at a collected object
 # is dropped, as is everything pending at forget_rows), counted `off_main`,
@@ -10167,12 +10149,11 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
     reference computes them: R_hit (weapon_splash_radius, the splash_radius
     override), the player, the cheats, each operand's float()/bool().
 
-    Before the mirror is live (configure(): the host's mission load runs
-    first) the rows hold nothing yet, so the call is refused and the
-    Python body applies it, as it did before Stage 3b (our design; the
-    same for set_condition and damage_system)."""
-    if not _enabled:
-        return False
+    A call before configure() raises (_require_live; configure() runs
+    before the first load, Stage 7a): no Python body stands in (our
+    design; the same for set_condition, damage_system and
+    set_max_condition)."""
+    _require_live()
     if _off_main():
         return _dmg_defer(ship, _replay_apply_hit, (
             (ship, damage, hit_point, source),
@@ -10262,11 +10243,10 @@ def set_condition(sub, value, killer=None, ship=None) -> bool:
     """ShipSubsystem._set_condition natively (True: done): the binding's
     one-call path (THE FAST DAMAGE ENTRIES), its refusal counted by the
     reason it answers; else -- None: a case it does not decide, counted
-    `reentrant` -- _set_condition_py, the same steps in Python. Refused
-    before the mirror is live (apply_hit); deferred off the main thread
-    (OFF THE MAIN THREAD)."""
-    if not _enabled:
-        return False
+    `reentrant` -- _set_condition_py, the same steps in Python. Raises
+    before configure() (apply_hit); deferred off the main thread (OFF THE
+    MAIN THREAD)."""
+    _require_live()
     if _off_main():
         return _dmg_defer(sub, _replay_set_condition, (value, killer, ship))
     done = _h.combat_dmg_set_condition(sub, value, killer, ship,
@@ -10305,10 +10285,9 @@ def _set_condition_py(sub, value, killer=None, ship=None) -> bool:
 def damage_system(ship, sub, amount: float, source=None) -> bool:
     """DamageableObject.DamageSystem natively, past its None and `amt <= 0`
     returns (`amount` already float()); True: done. The binding's one-call
-    path, else (None) _damage_system_py. Refused before the mirror is live
+    path, else (None) _damage_system_py. Raises before configure()
     (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
-    if not _enabled:
-        return False
+    _require_live()
     if _off_main():
         return _dmg_defer(sub, _replay_damage_system, (ship, amount, source))
     cls = _ship_subsystem_class()
@@ -10351,10 +10330,9 @@ def set_max_condition(sub, value) -> bool:
     counted by its reason; None (a case the binding does not decide) is
     counted `reentrant`; either way the caller runs its Python body (A
     ROW-LESS TARGET excepted: nothing runs). Not
-    counted in damage_counts(). Refused before the mirror is live
-    (apply_hit); deferred off the main thread (OFF THE MAIN THREAD)."""
-    if not _enabled:
-        return False
+    counted in damage_counts(). Raises before configure() (apply_hit);
+    deferred off the main thread (OFF THE MAIN THREAD)."""
+    _require_live()
     if _off_main():
         return _dmg_defer(sub, _replay_set_max_condition, value)
     done = _h.combat_dmg_set_max_condition(sub, value, _dmg_context())
