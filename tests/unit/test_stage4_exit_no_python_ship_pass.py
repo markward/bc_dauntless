@@ -123,8 +123,6 @@ DRIVERS = {
               "with the fleet. Timers were ruled out of Stage 4 (4a spec "
               "section 6); the walk is our design (BC's timer manager is "
               "C++). Follow-up: native timer walk (4d spec section 6)"),
-    ("engine/appc/time_slice.py", "TimeSliceProcessManager.tick"): (
-        True, "per SDK TimeSliceProcess (g_kAIManager), not per ship"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
@@ -186,7 +184,10 @@ DRIVERS[("engine/appc/weapon_subsystems.py",
 
 # Stage 8 (8.0.1): the native delivery loops (a due timer or process into its
 # handlers) push the "delivery" native context; a frame entered under it with
-# no SDK or driver frame above is attributed here.
+# no SDK or driver frame above is attributed here. Stage 8b: the TimeSlice
+# walk is C (native/src/host/time_slice_bindings.h), so its former driver,
+# TimeSliceProcessManager.tick, left DRIVERS; each due process's Update runs
+# under "delivery" and is attributed here.
 _DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
              "EXCEPTION (c)'s family, one delivery per due timer or "
              "process, into SDK-visible handlers (Stage 8; our design)")

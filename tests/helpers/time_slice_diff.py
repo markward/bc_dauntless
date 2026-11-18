@@ -114,11 +114,22 @@ of it can fail this differential, by construction.
 Every run leaves nothing behind: ``g_kAIManager`` is cleared before and
 after, the run's objects are collected, and gc's enabled state and
 thresholds are restored.
+
+RECORDED VECTORS (Task 8b.4, spec section 4 "Record"): ``python -m
+tests.helpers.time_slice_diff --record PATH`` writes the ORACLE's traces of
+every named case and of coverage-chosen seeds in both modes
+(:func:`record_vectors`), gzipped; tests/fixtures/time_slice_vectors.json.gz
+holds them and tests/unit/test_time_slice_vectors.py guards and replays them,
+the live engine's pin once the oracle retires at 8.end.
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import gc
+import gzip
+import json
+import math
 import random
 import sys
 import weakref
@@ -249,7 +260,12 @@ def _rebound(owner_label, attr):
         w.stats.note("rebound_called")
         w.row(("own", w.tick_no, w.cur_mgr, owner_label, "rebound:" + attr,
                dTimeAvailable))
-        w.run_actions(None, None)
+        # A scripted run takes the owner's script, looked up without keeping
+        # a reference to the owner: this function is not bound to it, so
+        # only the caller's hold keeps it alive while it runs (8b.3 review
+        # Minor 2; the case pmp_owner_held_through_an_unbound_method).
+        w.run_actions(None, w.owners[owner_label].fz_script
+                      if owner_label in w.owners else None)
     return rebound
 
 
@@ -679,6 +695,12 @@ class _World:
             raise _Boom("raise action")
         if kind == "none":
             return None
+        if kind == "alive":
+            # Scripted only (never drawn): the owners alive right now, by
+            # their lifetime witnesses, so a case can show an owner kept
+            # alive (or freed) INSIDE a call.
+            self.row(("act", action, self.owners_alive()))
+            return None
         if kind == "rebind":
             owner = self.owners.get(action[1])
             ok = owner is not None
@@ -1082,6 +1104,132 @@ def compare_with_live():
     return checked, mismatched
 
 
+# -- recorded vectors (spec section 4: oracle -> vectors; retired at 8.end) ----
+
+VECTORS_FORMAT = 1
+#: Ops per recorded vector: the fuzz's own length.
+VECTOR_N_OPS = _DEFAULT_OPS
+#: The modes a vector is recorded in: gc off, and the gc mode.
+VECTOR_MODES = ("plain", "gc")
+#: Seeds a mode's coverage is measured over (the first `n`).
+VECTOR_SEED_LIMIT = 300
+#: Seeds recorded after a mode's coverage is complete (the first seeds after
+#: its last pick), so a stream with nothing new still has company.
+VECTOR_TAIL = 2
+#: Seeds recorded besides the coverage picks: ones on which the fuzz showed
+#: a port mutation the picks miss (Task 8b.4 probe, over plain seeds 0-1499
+#: and gc seeds 0-299). plain 15: a due process given back right after its
+#: run instead of at the end of the tick (the 8b.3 core fix; the probe's
+#: first such seed); plain 119 and gc 39: count() without compaction (the
+#: first seed of each mode to show it); gc 73: the early give-back again, in
+#: the gc mode.
+VECTOR_PINNED_SEEDS = {"plain": (15, 119), "gc": (39, 73)}
+
+
+def canonical(x):
+    """A trace's JSON shape: tuples become lists, and a float JSON cannot
+    carry (a spent one-shot's inf) becomes ``{"float": repr}``. Ints, floats
+    and bools keep their JSON types, so ``2`` and ``2.0`` stay apart."""
+    if isinstance(x, (tuple, list)):
+        return [canonical(i) for i in x]
+    if isinstance(x, float) and not math.isfinite(x):
+        return {"float": repr(x)}
+    return x
+
+
+def reach_of(seed, mode, n_ops=VECTOR_N_OPS):
+    """What the oracle's run of `seed` in `mode` reaches (its Stats keys),
+    minus the ``gc:auto_*`` keys: where an automatic collection lands
+    depends on the process's allocations, so those keys could pick
+    different seeds in another process (the trace itself does not depend on
+    it: test_gc_mode_trace_does_not_depend_on_when_collections_run)."""
+    stats = Stats()
+    run(seed, "oracle", n_ops, stats=stats, gc_mode=mode == "gc")
+    return {k for k in stats.counts if not k.startswith("gc:auto")}
+
+
+def vector_seeds(mode, n_ops=VECTOR_N_OPS, limit=VECTOR_SEED_LIMIT,
+                 tail=VECTOR_TAIL):
+    """The seeds to record for `mode`: each, in order, whose oracle run
+    reaches a key (:func:`reach_of`) no earlier pick did, until every key
+    the first `limit` seeds reach is covered; then `tail` more; then the
+    mode's :data:`VECTOR_PINNED_SEEDS`. Sorted, no repeats; deterministic."""
+    reaches = [reach_of(seed, mode, n_ops) for seed in range(limit)]
+    want = set().union(*reaches)
+    picked, seen = [], set()
+    for seed, got in enumerate(reaches):
+        if seen >= want:
+            break
+        if got - seen:
+            picked.append(seed)
+            seen |= got
+    last = picked[-1] if picked else -1
+    picked.extend(range(last + 1, last + 1 + tail))
+    return sorted(set(picked) | set(VECTOR_PINNED_SEEDS.get(mode, ())))
+
+
+def record_vectors(n_ops=VECTOR_N_OPS):
+    """The vectors, recorded from the ORACLE side: every named case's
+    trace, and [{mode, seed, trace}] over :func:`vector_seeds` per mode."""
+    cases = {name: canonical(run_case(name, "oracle")) for name in CASES}
+    out = []
+    for mode in VECTOR_MODES:
+        for seed in vector_seeds(mode, n_ops):
+            out.append({"mode": mode, "seed": seed,
+                        "trace": canonical(run(seed, "oracle", n_ops,
+                                               gc_mode=mode == "gc"))})
+    return {"format": VECTORS_FORMAT, "n_ops": n_ops, "cases": cases,
+            "vectors": out}
+
+
+def dump_vectors(doc):
+    """The file's text: compact, keys sorted, no NaN or inf, so a recording
+    is byte-for-byte repeatable."""
+    text = json.dumps(doc, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False) + "\n"
+    assert json.loads(text) == doc, "a trace value does not survive JSON"
+    return text
+
+
+def write_vectors(path, text):
+    """Write `text` to `path` gzipped (no name, mtime 0: no time stored)."""
+    with open(path, "wb") as f:
+        f.write(gzip.compress(text.encode("utf-8"), compresslevel=9,
+                              mtime=0))
+
+
+def read_vectors_text(path):
+    with open(path, "rb") as f:
+        return gzip.decompress(f.read()).decode("utf-8")
+
+
+def replay_case(name, impl="live"):
+    """Named case `name` under `impl`, in its JSON shape."""
+    return canonical(run_case(name, impl))
+
+
+def replay_vector(vec, n_ops, impl="live"):
+    """Run a recorded vector's seed through `impl` (the live engine, once
+    the oracle is gone); (expected, actual) traces in their JSON shape."""
+    actual = run(vec["seed"], impl, n_ops, gc_mode=vec["mode"] == "gc")
+    return vec["trace"], canonical(actual)
+
+
+def record(path, n_ops=VECTOR_N_OPS):
+    """Write :func:`record_vectors` to `path` (tests/fixtures/
+    time_slice_vectors.json.gz; test_time_slice_vectors.py guards it)."""
+    write_vectors(path, dump_vectors(record_vectors(n_ops)))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--record", metavar="PATH", required=True)
+    ap.add_argument("--ops", type=int, default=VECTOR_N_OPS)
+    a = ap.parse_args(argv)
+    record(a.record, a.ops)
+    return 0
+
+
 # -- named cases --------------------------------------------------------------
 # Ops: ("create", kind, mgr, delay, prio, uses, hold, pmp, script) where pmp is
 # (owner, form "2"|"1", method, owner_holds) and script is a list, one entry
@@ -1391,6 +1539,22 @@ CASES = {
         # so B's tick, right after, does not find it due.
         "must_not": [("call", 2, "B", "P2", H)],
     },
+    "pmp_owner_held_through_an_unbound_method": {
+        # 8b.3 review Minor 2: PythonMethodProcess.Update holds the resolved
+        # owner for the whole call (the Python body's `instance` local). The
+        # rebound Run is a plain function on the instance, which does not
+        # hold the owner; it drops the run's (last strong) hold on O0, and
+        # O0 is still alive until it returns, then freed.
+        "ops": [("new_owner", True, [[("drop_owner", "O0"), ("alive",)]]),
+                ("create", "pmp", None, H, None, None, True,
+                 ("O0", "2", "Run", False), None),
+                ("rebind", "O0", "Run"), _t(), _t()],
+        "must": [("own", 2, "D", "O0", "rebound:Run", H),
+                 ("act", ("drop_owner", "O0"), True),
+                 ("act", ("alive",), ("O0",)),
+                 _state((("D", ("P0",)), ("A", ()), ("B", ())),
+                        (("P0", 2, H, 1, 2 * F + H, ("D", 0)),), (), ())],
+    },
     "owner_method_acts_mid_tick": {
         "ops": [("new_owner", True, [[("remove", "P1", "D"),
                                       ("set_delay", "self", 0.25)]]),
@@ -1401,3 +1565,7 @@ CASES = {
         "must_not": [_call(3, "P1", H)],
     },
 }
+
+
+if __name__ == "__main__":
+    sys.exit(main())
