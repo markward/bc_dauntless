@@ -5222,7 +5222,10 @@ def _register_pending() -> list:
 
 def _push_pending(rows) -> None:
     """Push the rows _register_pending made: Sets first, so their frames'
-    profile rows exist; then each ship's mount order."""
+    profile rows exist; then each ship's mount order and `arriving` flag.
+    Both are derived from fields other rows own (the ship's slots, since
+    Stage 7b Task 3, and the warp engine's slide, Stage 4d), which a row
+    holds only from its own push: so they are pushed once every row is."""
     set_kind = _kind("Set")
     rows = sorted(rows, key=lambda row: (row[0] >> _KIND_SHIFT) != set_kind)
     for h, obj in rows:
@@ -5232,6 +5235,8 @@ def _push_pending(rows) -> None:
     for h, obj in rows:
         if obj.__dict__.get("_nslot") == h and isinstance(obj, ShipClass):
             push_mount_order(obj)
+            if obj.__dict__.get("_nslot") == h:
+                push_arriving(obj)
 
 
 _torpedo_class = [None]
