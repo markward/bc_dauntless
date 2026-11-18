@@ -1032,7 +1032,7 @@ tests/unit/test_native_can_detect.py::test_audit_restores_probe_pair_latches
 tests/unit/test_native_can_detect.py::test_counts_native_answers_and_fallbacks
 tests/unit/test_native_collision_geometry.py
 tests/unit/test_native_combat_frees_ships.py
-tests/unit/test_native_combat_k2_mirror.py::test_a_non_tuple_colour_is_unrepresentable
+tests/unit/test_native_combat_k2_mirror.py::test_a_non_tuple_colour_is_refused_and_counted
 tests/unit/test_native_combat_k2_mirror.py::test_audit_clean_on_combat_stress
 tests/unit/test_native_combat_math.py::test_density_matches_python
 tests/unit/test_native_combat_math.py::test_dist3_matches_math_dist

@@ -29,6 +29,15 @@ bool is_c_get(PyTypeObject* t);
 // replicas then leave the read to the descriptor's Python body, which
 // overlays the queued writes. A main-thread read tests one global bool.
 void set_pending(bool on, unsigned long main_ident);
+// set_pending, and the Python module global `_owned_pending` (`globals`, the
+// module's dict) in the SAME call: no eval breaker lies between the two
+// stores, so no thread switch or finalizer can split them (7b final review
+// N1). `globals` is written through PyDict_SetItemString; false on failure
+// (an error is set).
+bool set_pending_both(bool on, unsigned long main_ident, PyObject* globals);
+// Is `d`'s key table all str (a lookup runs no Python)? getters_internal.h's
+// str_keys_only, for callers outside the getters.
+bool dict_str_keys(PyObject* d);
 bool pending();
 inline bool pending_off_main();
 

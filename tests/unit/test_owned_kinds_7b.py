@@ -980,3 +980,49 @@ def test_an_empty_drain_clears_a_stuck_flag():
     assert not nc._pending_pushes
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
+
+
+# ── 7b final review fixes ─────────────────────────────────────────────────
+
+def test_class_default_hand_back_keeps_the_class_default_a_class_read():
+    """N6: forget_rows hands back only an actual instance override; a row
+    holding the class default is not copied into __dict__."""
+    o = _sub()
+    forget_row(o)
+    assert "MODE" not in o.__dict__ and o.MODE == 2
+    p = _sub()
+    p.MODE = 5
+    forget_row(p)
+    assert p.__dict__["MODE"] == 5
+
+
+def test_the_two_pending_flags_are_set_by_one_call():
+    """N1: one binding call writes C's flag and the module global."""
+    g = {}
+    _h.owned_set_pending(True, _MAIN, g)
+    assert g["_owned_pending"] is True and _h.owned_pending()
+    _h.owned_set_pending(False, _MAIN, g)
+    assert g["_owned_pending"] is False and not _h.owned_pending()
+    nc._set_owned_pending(True)
+    assert nc._owned_pending is True and _h.owned_pending()
+    nc._set_owned_pending(False)
+    assert nc._owned_pending is False and not _h.owned_pending()
+
+
+def test_a_refused_c_arm_degrades_to_the_python_read():
+    """N5: a ValueError from `_c_arm` arms the descriptor never and counts,
+    where it used to make every read raise."""
+    calls = []
+
+    class Fake:
+        _name = "fake_field"
+
+        def _c_arm(self, *a):
+            calls.append(a)
+            if len(calls) == 1:
+                raise ValueError("bad field id")
+
+    before = nc.owned_arm_failures()["arm_refused"]
+    nc._arm_checked(Fake(), 1, 99, 0)
+    assert nc.owned_arm_failures()["arm_refused"] == before + 1
+    assert calls[-1] == (nc._C_NEVER, 0, 0)
