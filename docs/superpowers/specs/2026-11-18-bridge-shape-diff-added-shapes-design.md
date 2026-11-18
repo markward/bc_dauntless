@@ -129,8 +129,11 @@ texture-op blocks:
 - a **NiTriShapeData**: vertices, UV set 0, triangles; no normals, no
   colours (so interior normal generation and authored smoothing apply);
 - a **NiTriShape** named after the Blender object (`walls_and_pillars`,
-  `b0072_Blinking_GlowAlpha.001`), identity local transform, its data_link
-  on the data block above;
+  `b0072_Blinking_GlowAlpha.001`), its data_link on the data block above,
+  and a local transform chosen so the tool knows its frame without reading
+  any node: a copy takes its template's local transform (so its world is
+  the template's world, which `nif_shapes` reports); a plain shape takes
+  the inverse of the root's local transform (so its world is model space);
 
 and adds the NiTriShape to its parent NiNode's `child_links`.
 
@@ -155,8 +158,8 @@ and adds the NiTriShape to its parent NiNode's `child_links`.
   carries and that the result is an opaque, depth-tested, lit surface; if
   the root carries nothing, the model builder's defaults apply.
 
-Positions are stored in the new shape's local frame, which (identity
-transform) is its parent's world frame: `nif_block_world(parent)`.
+Positions are stored in the new shape's local frame: the template's world
+for a copy, model space for a plain shape.
 
 ## 6. The fix file
 
@@ -196,7 +199,7 @@ triangle" is read as "no original geometry", which still holds.
 (0-based, in blob order) is NiTriShapeData `N + 2k` and NiTriShape
 `N + 2k + 1`. Texture ops append after all added shapes. The encoder
 writes shapes **sorted by name**, so the numbering depends only on the set
-of names.
+of names. The tool learns N from a new `_dauntless_host.nif_block_count`.
 
 `textures` and `smoothing` entries may name an added shape's NiTriShape
 block number. Validation of those entries runs against the file as it is
