@@ -32,13 +32,15 @@ The trace, as plain values (objects by label, never ``id()``):
   ConditionTimer's shape: ``DeleteTimer`` from ``__del__``); those of one
   ``gc.collect()`` are sorted, as the collector's finaliser order is the
   collector's, not the managers';
-* ``("act", "probe", alive, registered)`` from inside a handler: which of
-  the run's timers are alive and which are in the id registry, mid-walk
+* ``("act", "probe", alive, registered, events alive, events registered,
+  holders alive)`` from inside a handler: the same membership, mid-walk
   (T11);
 * after every op ``("state", game ids, real ids, fields, clocks, alive,
-  registered)``: each manager's timer ids in order, every live timer's
-  ``(label, start, delay, duration, next_fire, done, event)``, both
-  ``_time``s, and the registry membership, read once any traceback is gone.
+  registered, events alive, events registered, holders alive)``: each
+  manager's timer ids in order, every live timer's ``(label, start, delay,
+  duration, next_fire, done, event)``, both ``_time``s, and which timers,
+  events and holders are alive and in the id registry, read once any
+  traceback is gone (and, under gc_auto, after a collect).
 
 Determinism (so a difference is never harness noise): automatic gc is off
 for a run (``gc.collect`` happens only where the sequence says), every choice
@@ -53,6 +55,37 @@ manager's id order ONLY by :func:`timer_ids` (cleared only by
 :func:`set_clock`: the later tasks that move them into C++
 change those functions, nothing else.
 
+LIFETIMES (review M2): events are labelled by their ``SetCString`` and held
+by the run only sometimes, so most live only through their timer. Some form
+cycles, timer -> event -> timer (``SetSource``) and timer -> event ->
+holder -> timer (a destination holding its timer, a condition's shape), which
+only the cyclic collector frees. The state row compares which timers, events
+and holders are alive and in the id registry, so a timer record that keeps
+its event where the collector cannot see it (or an extra strong reference
+outside the cycle) shows as a timer or event that never dies.
+
+MODES (``run(..., mode=)``), both sides always under the same one:
+
+* ``"plain"``: automatic gc off; ``gc.collect`` only where the sequence
+  says.
+* ``"gc_auto"`` (review M1): automatic gc ON at threshold (1, 1, 1), so any
+  GC-tracked allocation may collect, a walk's included. The ``armed_tick``
+  op drops a ``_Deleter`` (SDK ConditionTimer's ``__del__`` ->
+  ``DeleteTimer``) for a due timer as the last thing before the manager's
+  ``tick``, so it is garbage when the walk starts: today's walk takes its
+  snapshot with the collector paused, so the timer is in the snapshot and
+  fires; a walk that let the collector run while it took the snapshot would
+  skip it. So the trace does not depend on WHERE a correct walk lets the
+  collector run, the run itself collects at fixed points (each delivery,
+  after each handler action and op, after a walk), ``del`` rows are buffered
+  and flushed sorted at those points, and nothing reads the tables between.
+* ``"real_bus"`` (review L1): each manager's event manager is a real
+  ``TGEventManager`` delivering through its class ``AddEvent`` (the native
+  bus) to a broadcast func handler; ``repatch`` toggles an instance
+  ``AddEvent`` over it and back. A handler's ``Exception`` is the bus's
+  log-and-continue (stderr is captured); a ``BaseException`` still aborts
+  the walk.
+
 ``python -m tests.helpers.timer_diff --record PATH`` writes oracle traces as
 vectors (unused until Task 8a.4).
 """
@@ -61,6 +94,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gc
+import io
 import json
 import random
 import sys
@@ -76,6 +110,10 @@ _N_DESTS = 4
 _MAX_ALIVE = 48
 _ACTION_BUDGET = 400
 
+MODES = ("plain", "gc_auto", "real_bus")
+#: The real bus's handler module (resolved by name at every dispatch).
+_HANDLER_MODULE = "_fz_timer_h"
+
 #: Top-level ops: name -> weight.
 OPS = {
     "loop_tick": 26, "tick_one": 6, "jump": 3, "pause": 2,
@@ -83,7 +121,7 @@ OPS = {
     "delete_int": 2, "delete_float": 1, "delete_none": 0.5,
     "set_start": 3, "set_delay": 2, "set_duration": 2, "set_event": 1.5,
     "rearm": 3, "readd": 2, "deleter": 2, "collect": 2, "reset": 0.7,
-    "time_write": 0.7, "drop": 3, "get_time": 0.5,
+    "time_write": 0.7, "drop": 3, "get_time": 0.5, "armed_tick": 3,
 }
 
 #: Handler actions (mid-walk): name -> weight. ``self_*`` act on a timer
@@ -130,6 +168,15 @@ class _Dest:
 
     def __init__(self, label):
         self.label = label
+
+
+class _Holder:
+    """A destination that holds its timer (a condition / wrapper's shape):
+    timer -> event -> holder -> timer is a cycle."""
+
+    def __init__(self, label, timer):
+        self.label = label
+        self.timer = timer
 
 
 class _Deleter:
@@ -197,21 +244,32 @@ def _registered(obj_id, _ids=[]):
 
 
 @contextlib.contextmanager
-def _installed(game, real):
-    """`game` / `real` as App's managers, automatic gc off, the run's gc
-    scans limited to its own objects; everything put back after."""
+def _installed(game, real, mode):
+    """`game` / `real` as App's managers, automatic gc off (on at threshold
+    1 under ``gc_auto``), the run's gc scans limited to its own objects,
+    stderr captured under ``real_bus``; everything put back after."""
     import App
     saved = (App.g_kTimerManager, App.g_kRealtimeTimerManager)
     gc_was = gc.isenabled()
+    threshold = gc.get_threshold()
+    err = sys.stderr
     gc.collect()
     gc.disable()
     freeze = gc.get_freeze_count() == 0
     if freeze:
         gc.freeze()
     App.g_kTimerManager, App.g_kRealtimeTimerManager = game, real
+    if mode == "real_bus":
+        sys.stderr = io.StringIO()
     try:
+        if mode == "gc_auto":
+            gc.set_threshold(1, 1, 1)
+            gc.enable()
         yield
     finally:
+        gc.disable()
+        gc.set_threshold(*threshold)
+        sys.stderr = err
         App.g_kTimerManager, App.g_kRealtimeTimerManager = saved
         if freeze:
             gc.unfreeze()
@@ -222,13 +280,23 @@ def _installed(game, real):
 class World:
     """One run: the managers, the run's objects by label, the trace."""
 
-    def __init__(self, seed, impl):
+    def __init__(self, seed, impl, mode="plain"):
+        assert mode in MODES, mode
+        self.mode = mode
+        self.auto = mode == "gc_auto"
         self.rng = random.Random(seed)
         self.create, manager_cls, self.reset_timers = _impl(impl)
-        self.ems = {"G": _EventManager("G"), "R": _EventManager("R")}
+        if mode == "real_bus":
+            self.ems = {k: _events().TGEventManager() for k in ("G", "R")}
+            for k, em in self.ems.items():
+                for et in _EVENT_TYPES:
+                    em.AddBroadcastPythonFuncHandler(
+                        et, None, "%s.on_%s" % (_HANDLER_MODULE, k))
+        else:
+            self.ems = {"G": _EventManager("G"), "R": _EventManager("R")}
         self.mgrs = {k: manager_cls(em) for k, em in self.ems.items()}
         for k in self.ems:
-            self._patch(k, "a")
+            self._patch(k, "bus" if mode == "real_bus" else "a")
         self.trace = []
         self.tick_no = 0
         self.closed = False
@@ -238,12 +306,17 @@ class World:
         self.held = {}              # label -> timer (strong)
         self.label_of = {}          # obj id -> label
         self.oid_of = {}            # label -> obj id
-        self.events = []            # strong: their ids stay unique
-        self.ev_label = {}          # id(event) -> label
+        self.events = []            # [(label, weakref, obj id)]
+        self.held_events = {}       # label -> event (strong), some only
+        self.holders = []           # [(label, weakref)]
+        self.cyclic = set()         # timer labels a cycle was built through
+        self.prev_alive = set()
+        self.prev_events = set()
         self.dests = [_Dest("D%d" % i) for i in range(_N_DESTS)]
         self.deleters = {}          # label -> _Deleter, until dropped
         self.n_deleters = 0
-        self.collecting = None      # the "del" rows of a collect in progress
+        self.armed = None           # the armed_tick deleter's label
+        self.pending_del = []       # "del" rows not yet flushed
         self.reach = {}
 
     # -- recording --------------------------------------------------------
@@ -254,9 +327,9 @@ class World:
     def _label(self, obj):
         if obj is None:
             return None
-        if isinstance(obj, _Dest):
+        if isinstance(obj, (_Dest, _Holder)):
             return obj.label
-        return self.ev_label.get(id(obj), "?")
+        return obj.GetCString()
 
     def _alive(self):
         """The run's live timers, ``[(label, timer)]`` in creation order."""
@@ -267,13 +340,41 @@ class World:
                 out.append((label, t))
         return out
 
+    def _alive_events(self):
+        out = []
+        for label, ref, _oid in self.events:
+            ev = ref()
+            if ev is not None:
+                out.append((label, ev))
+        return out
+
     def _membership(self):
         alive = [label for label, _t in self._alive()]
         reg = [label for label, _r in self.timers
                if _registered(self.oid_of[label])]
         return alive, reg
 
+    def _event_membership(self):
+        alive = [label for label, ref, _oid in self.events
+                 if ref() is not None]
+        reg = [label for label, _ref, oid in self.events if _registered(oid)]
+        holders = [label for label, ref in self.holders if ref() is not None]
+        return alive, reg, holders
+
+    def settle(self):
+        """Under gc_auto, collect now and flush the buffered ``del`` rows
+        (sorted): a fixed point the run's trace does not depend on how many
+        allocations an implementation made before it."""
+        if self.auto:
+            gc.collect()
+        self.flush()
+
+    def flush(self):
+        rows, self.pending_del = self.pending_del, []
+        self.trace.extend(sorted(rows, key=repr))
+
     def state(self):
+        self.settle()
         fields = []
         for label, t in self._alive():
             f = timer_fields(t)
@@ -285,19 +386,32 @@ class World:
             [self.label_of.get(i, i) for i in timer_ids(self.mgrs["R"])],
             fields,
             (clock(self.mgrs["G"]), clock(self.mgrs["R"])),
-            alive, reg))
+            alive, reg) + self._event_membership())
         g, r = set(timer_ids(self.mgrs["G"])), set(timer_ids(self.mgrs["R"]))
         if g & r:
             self._count("timer_in_both_managers")
+        now = set(alive)
+        for label in self.prev_alive - now:
+            if label in self.cyclic:
+                self._count("cyclic_timer_died")
+        self.prev_alive = now
+        events = set(self._event_membership()[0])
+        if self.prev_events - events:
+            self._count("event_died")
+        self.prev_events = events
 
     def _patch(self, key, variant):
         em = self.ems[key]
-        em.variant = variant
+        em.__dict__["variant"] = variant
+        if variant == "bus":
+            em.__dict__.pop("AddEvent", None)   # the class's (native) AddEvent
+            return
         em.AddEvent = lambda ev, key=key, variant=variant: _W.fire(
             key, variant, ev)
 
     def fire(self, key, variant, ev):
         import App
+        self.settle()
         self.trace.append((
             "fire", self.tick_no, key, variant, self._label(ev),
             ev.GetEventType(), self._label(ev.GetDestination()),
@@ -312,10 +426,9 @@ class World:
         row = ("del", label, self.label_of.get(timer.GetObjID()))
         if self.in_walk:
             self._count("gc_delete_mid_walk")
-        if self.collecting is not None:
-            self.collecting.append(row)
-        else:
-            self.trace.append(row)
+            if label == self.armed:
+                self._count("armed_delete_mid_walk")
+        self.pending_del.append(row)
 
     # -- choices ----------------------------------------------------------
 
@@ -374,14 +487,27 @@ class World:
             return self.rng.uniform(0.0, 0.4)         # small: < start often
         return start + self.rng.uniform(0.0, 0.3)
 
-    def _new_event(self):
+    def _new_event(self, t=None, t_label=None):
+        """A new event, labelled by its CString. For timer `t` it may close
+        a cycle: its source is `t`, or its destination a holder of `t`."""
         ev = _events().TGEvent_Create()
+        label = "E%d" % len(self.events)
+        ev.SetCString(label)
         ev.SetEventType(self.rng.choice(_EVENT_TYPES))
         d = self.rng.randrange(0, _N_DESTS + 1)
-        ev.SetDestination(self.dests[d] if d < _N_DESTS else None)
-        label = "E%d" % len(self.events)
-        self.events.append(ev)
-        self.ev_label[id(ev)] = label
+        if t is not None and self.rng.random() < 0.15:
+            h = _Holder("H%d" % len(self.holders), t)
+            self.holders.append((h.label, weakref.ref(h)))
+            ev.SetDestination(h)
+            self.cyclic.add(t_label)
+        else:
+            ev.SetDestination(self.dests[d] if d < _N_DESTS else None)
+        if t is not None and self.rng.random() < 0.3:
+            ev.SetSource(t)
+            self.cyclic.add(t_label)
+        self.events.append((label, weakref.ref(ev), ev.GetObjID()))
+        if self.rng.random() < 0.2:
+            self.held_events[label] = ev
         return ev
 
     # -- primitives (shared by ops and actions) ----------------------------
@@ -406,7 +532,7 @@ class World:
         t.SetDelay(delay)
         t.SetDuration(duration)
         if self.rng.random() < 0.95:
-            t.SetEvent(self._new_event())
+            t.SetEvent(self._new_event(t, label))
         hold = self.rng.random() < 0.5
         if hold:
             self.held[label] = t
@@ -469,14 +595,17 @@ class World:
             t.SetDuration(v)
         else:
             r = self.rng.random()
+            events = self._alive_events()
             if r < 0.5:
-                ev = self._new_event()
-            elif r < 0.85 and self.events:
-                ev = self.rng.choice(self.events)
+                ev = self._new_event(t, label)
+            elif r < 0.85 and events:
+                ev = self.rng.choice(events)[1]
             else:
                 ev = None
+            del events
             t.SetEvent(ev)
             v = self._label(ev)
+            ev = None
         self._rec(kind, "set_" + field, label, v)
 
     def p_rearm(self, kind, label=None, t=None, key=None):
@@ -524,20 +653,19 @@ class World:
             self._rec(kind, "collect", name)
         else:
             self._rec(kind, "collect", None)
-        self.collecting = rows = []
-        try:
-            gc.collect()
-        finally:
-            self.collecting = None
-        self.trace.extend(sorted(rows, key=repr))
+        gc.collect()
+        self.flush()
 
     def p_reset(self, kind):
         if self.rng.random() < 0.3:
             keep, labels = None, None
         else:
-            chosen = [d for d in self.dests if self.rng.random() < 0.5]
+            pool = list(self.dests) + [h for _l, r in self.holders
+                                       if (h := r()) is not None]
+            chosen = [d for d in pool if self.rng.random() < 0.5]
             keep = {id(d) for d in chosen}
             labels = [d.label for d in chosen]
+            del pool, chosen
         self._rec(kind, "reset", labels)
         before = len(timer_ids(self.mgrs["G"])) + len(timer_ids(
             self.mgrs["R"]))
@@ -557,10 +685,12 @@ class World:
         set_clock(self.mgrs[key], v)
 
     def p_drop(self, kind):
-        if not self.held:
+        pool = self.held if (self.rng.random() < 0.7 or not self.held_events
+                             ) else self.held_events
+        if not pool:
             return
-        label = self.rng.choice(sorted(self.held, key=lambda s: int(s[1:])))
-        del self.held[label]
+        label = self.rng.choice(sorted(pool, key=lambda s: int(s[1:])))
+        del pool[label]
         self._rec(kind, "drop", label)
 
     def p_get_time(self, kind):
@@ -568,16 +698,46 @@ class World:
         self._rec(kind, "get_time", App.g_kUtopiaModule.GetGameTime())
 
     def p_probe(self, kind):
-        self._rec(kind, "probe", *self._membership())
+        self._rec(kind, "probe", *(self._membership()
+                                   + self._event_membership()))
 
     def p_repatch(self, kind, key):
-        variant = "b" if self.ems[key].variant == "a" else "a"
+        cur = self.ems[key].__dict__["variant"]
+        if self.mode == "real_bus":
+            variant = "a" if cur == "bus" else "bus"
+        else:
+            variant = "b" if cur == "a" else "a"
         self._rec(kind, "repatch", key, variant)
         self._patch(key, variant)
 
     # -- ticks --------------------------------------------------------------
 
-    def _tick(self, keys, delta):
+    def p_armed_tick(self, kind):
+        """A ``_Deleter`` for a due timer of one manager, dropped as the
+        last thing before that manager's walk (see MODES, gc_auto)."""
+        key = self._pick_mgr()
+        mgr = self.mgrs[key]
+        table = set(timer_ids(mgr))
+        horizon = clock(mgr) + TICK
+        cands = [(l, t) for l, t in self._alive() if self.oid_of[l] in table]
+        due = [(l, t) for l, t in cands
+               if not timer_fields(t)[4] and timer_fields(t)[3] <= horizon]
+        pick = due or cands
+        if not pick:
+            self._rec(kind, "armed_tick", key, None)
+            return self._tick((key,), TICK)
+        label, t = self.rng.choice(pick)
+        del cands, due, pick
+        name = "C%d" % self.n_deleters
+        self.n_deleters += 1
+        self.deleters[name] = _Deleter(name, mgr, t)
+        self.held.pop(label, None)
+        t = None
+        self._rec(kind, "armed_tick", key, label, name)
+        self.armed = name
+        self._tick((key,), TICK, arm=name)
+
+    def _tick(self, keys, delta, arm=None):
         self.tick_no += 1
         # Labels and numbers only: a strong reference here would keep a
         # timer the walk drops alive past the walk (T11 is compared).
@@ -591,14 +751,21 @@ class World:
                     before[label] = timer_fields(t)[3]
         t = None
         del alive
+        raised = None
         self.in_walk += 1
         try:
-            for k in keys:
+            if arm is not None:
+                del self.deleters[arm]     # garbage from here: no allocation
+            for k in keys:                 # before the walk's snapshot
                 self.mgrs[k].tick(delta)
         except (HandlerError, HandlerAbort) as e:
-            self._rec("raise", type(e).__name__)
+            raised = type(e).__name__
         finally:
             self.in_walk -= 1
+        self.armed = None
+        self.settle()
+        if raised is not None:
+            self._rec("raise", raised)
         for label, t in self._alive():
             nf = before.get(label)
             if nf is not None and (
@@ -618,6 +785,7 @@ class World:
             act = self.rng.choices(names, weights)[0]
             self._count("act:" + act)
             self._act(act, key, ev, owners)
+            self.settle()
 
     def _act(self, act, key, ev, owners):
         own_label, own = (self.rng.choice(owners) if owners
@@ -700,6 +868,8 @@ class World:
                      else self.rng.uniform(0.1, 1.0))
             self._rec("op", "jump", key, delta)
             self._tick((key,), delta)
+        elif name == "armed_tick":
+            self.p_armed_tick("op")
         elif name == "pause":
             self._rec("op", "pause")            # a paused frame: no tick
         elif name in ("remove_int", "remove_obj"):
@@ -724,9 +894,14 @@ class World:
         collected now records nothing."""
         self.closed = True
         self.held.clear()
+        self.held_events.clear()
         self.deleters.clear()
         for k in self.mgrs:
             clear_timers(self.mgrs[k])
+        if self.mode == "real_bus":
+            from engine.core import ids
+            for em in self.ems.values():
+                ids.unregister(em.GetObjID())
         gc.collect()
 
 
@@ -735,18 +910,45 @@ def _events():
     return events
 
 
-def run(seed, impl, n_ops=DEFAULT_OPS, reach=None):
+def _on(key):
+    def handler(_obj, ev):
+        w = _W
+        if w is not None and not w.closed:
+            w.fire(key, w.ems[key].__dict__["variant"], ev)
+    handler.__name__ = "on_" + key
+    return handler
+
+
+@contextlib.contextmanager
+def _handler_module():
+    import types
+    mod = types.ModuleType(_HANDLER_MODULE)
+    mod.on_G, mod.on_R = _on("G"), _on("R")
+    old = sys.modules.get(_HANDLER_MODULE)
+    sys.modules[_HANDLER_MODULE] = mod
+    try:
+        yield
+    finally:
+        if old is None:
+            sys.modules.pop(_HANDLER_MODULE, None)
+        else:
+            sys.modules[_HANDLER_MODULE] = old
+
+
+def run(seed, impl, n_ops=DEFAULT_OPS, reach=None, mode="plain"):
     """The trace of fuzz sequence `seed` under `impl` (``"live"`` or
-    ``"oracle"``). `reach`, a dict, accumulates the run's coverage counts."""
+    ``"oracle"``) in `mode` (:data:`MODES`). `reach`, a dict, accumulates
+    the run's coverage counts."""
     global _W
-    w = World(seed, impl)
-    with _installed(w.mgrs["G"], w.mgrs["R"]):
-        _W = w
-        try:
-            w.fuzz(n_ops)
-        finally:
-            w.close()
-            _W = None
+    with _handler_module():
+        w = World(seed, impl, mode)
+        with _installed(w.mgrs["G"], w.mgrs["R"], mode):
+            _W = w
+            try:
+                w.fuzz(n_ops)
+            finally:
+                w.close()
+                _W = None
     if reach is not None:
         for k, v in w.reach.items():
             reach[k] = reach.get(k, 0) + v

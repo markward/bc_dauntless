@@ -9,8 +9,10 @@ file stays the authority (spec docs/superpowers/specs/2026-11-18-native-app-
 stage8-timers-timeslice-proximity-design.md §2.2, §4).
 
 Seed count: ``DAUNTLESS_TIMER_SEEDS`` (default 300, about 5 s; the spec's
-§4 bar is 1,000-2,000, run by setting it), first seed
-``DAUNTLESS_TIMER_SEED0`` (default 0).
+§4 bar is 1,000-2,000, run by setting it) for the plain mode,
+``DAUNTLESS_TIMER_MODE_SEEDS`` (default 100) for ``gc_auto`` and
+``real_bus`` (timer_diff's MODES), first seed ``DAUNTLESS_TIMER_SEED0``
+(default 0).
 """
 from __future__ import annotations
 
@@ -18,6 +20,9 @@ import gc
 import inspect
 import json
 import os
+import sys
+
+import pytest
 
 from tests.helpers import timer_diff as diff
 from tests.helpers import timer_oracle as oracle
@@ -25,6 +30,7 @@ from tests.helpers import timer_oracle as oracle
 
 _SEEDS = int(os.environ.get("DAUNTLESS_TIMER_SEEDS", "300"))
 _SEED0 = int(os.environ.get("DAUNTLESS_TIMER_SEED0", "0"))
+_MODE_SEEDS = int(os.environ.get("DAUNTLESS_TIMER_MODE_SEEDS", "100"))
 
 #: Bodies a later 8a task has replaced with C++ (``"Class.attr"`` or a
 #: function name): no longer compared with the oracle's text. Empty today.
@@ -74,27 +80,36 @@ def test_oracle_imports_nothing_it_replaces():
     assert "import timers" not in src
 
 
-def test_a_run_restores_the_managers_and_gc():
+@pytest.mark.parametrize("mode", diff.MODES)
+def test_a_run_restores_the_managers_gc_and_registry(mode):
     import App
+    from engine.core import ids
     game, real = App.g_kTimerManager, App.g_kRealtimeTimerManager
-    was = gc.isenabled()
-    diff.run(_SEED0, "oracle", n_ops=50)
-    diff.run(_SEED0, "live", n_ops=50)
+    was, threshold, err = gc.isenabled(), gc.get_threshold(), sys.stderr
+    strong = len(ids._registry)
+    for impl in ("oracle", "live"):
+        diff.run(_SEED0, impl, n_ops=80, mode=mode)
     assert App.g_kTimerManager is game
     assert App.g_kRealtimeTimerManager is real
     assert gc.isenabled() == was
+    assert gc.get_threshold() == threshold
     assert gc.get_freeze_count() == 0
+    assert sys.stderr is err
+    assert diff._HANDLER_MODULE not in sys.modules
+    assert len(ids._registry) == strong     # real_bus's managers released
 
 
 # -- the fuzz -------------------------------------------------------------
 
-def test_fuzz_is_deterministic_per_impl():
+@pytest.mark.parametrize("mode", diff.MODES)
+def test_fuzz_is_deterministic_per_impl(mode):
     """Two runs of one seed under one implementation agree: a difference
     between implementations is never harness noise."""
-    for seed in range(_SEED0, _SEED0 + 20):
+    for seed in range(_SEED0, _SEED0 + 15):
         for impl in ("oracle", "live"):
-            _assert_same(diff.run(seed, impl), diff.run(seed, impl),
-                         "%s vs %s, seed %d" % (impl, impl, seed))
+            _assert_same(diff.run(seed, impl, mode=mode),
+                         diff.run(seed, impl, mode=mode),
+                         "%s vs %s, %s, seed %d" % (impl, impl, mode, seed))
 
 
 def test_fuzz_oracle_matches_live():
@@ -103,12 +118,31 @@ def test_fuzz_oracle_matches_live():
                      "seed %d" % seed)
 
 
+def test_fuzz_oracle_matches_live_gc_auto():
+    """Review M1: automatic gc on at threshold 1, so a walk that lets the
+    collector run while it takes its snapshot (an armed _Deleter's
+    DeleteTimer) differs."""
+    for seed in range(_SEED0, _SEED0 + _MODE_SEEDS):
+        _assert_same(diff.run(seed, "oracle", mode="gc_auto"),
+                     diff.run(seed, "live", mode="gc_auto"),
+                     "gc_auto, seed %d" % seed)
+
+
+def test_fuzz_oracle_matches_live_real_bus():
+    """Review L1: delivery through a real TGEventManager (the native bus)."""
+    for seed in range(_SEED0, _SEED0 + _MODE_SEEDS):
+        _assert_same(diff.run(seed, "oracle", mode="real_bus"),
+                     diff.run(seed, "live", mode="real_bus"),
+                     "real_bus, seed %d" % seed)
+
+
 #: Seeds the reach is measured over (fixed: the minimums below keep their
 #: meaning whatever DAUNTLESS_TIMER_SEEDS is).
 _REACH_SEEDS = range(0, 100)
 
 #: Situations the fuzz must reach, at least this often over _REACH_SEEDS.
-#: Measured 2026-11-18 (Task 8a.1), each floor about a third of the count.
+#: Measured 2026-11-18 (Task 8a.1, review fixes), each floor about a third
+#: of the count or less.
 _REACH_FLOORS = {
     "fired_after_leaving_the_table": 12,   # T4: deleted mid-walk, fires
     "gc_delete_mid_walk": 30,              # T4/T11 via SDK __del__
@@ -124,6 +158,15 @@ _REACH_FLOORS = {
     "act:probe": 45,                       # T11
     "act:time_write": 8, "op:time_write": 50,   # T12
     "op:jump": 230,                        # T6 / T7
+    "cyclic_timer_died": 200,              # M2: a timer in a cycle freed
+    "event_died": 450,                     # M2: an event freed
+}
+
+#: Over _REACH_SEEDS under gc_auto (measured as above).
+_GC_AUTO_FLOORS = {
+    "armed_delete_mid_walk": 80,           # M1: __del__ inside the walk
+    "fired_after_leaving_the_table": 80,   # ... and the timer still fires
+    "cyclic_timer_died": 250,
 }
 
 
@@ -138,6 +181,16 @@ def test_fuzz_reach():
         assert reach.get("op:" + name, 0) > 0, name
     for name in diff.ACTIONS:
         assert reach.get("act:" + name, 0) > 0, name
+
+
+def test_fuzz_reach_gc_auto():
+    reach = {}
+    for seed in _REACH_SEEDS:
+        diff.run(seed, "oracle", reach=reach, mode="gc_auto")
+    short = {k: (reach.get(k, 0), floor)
+             for k, floor in _GC_AUTO_FLOORS.items()
+             if reach.get(k, 0) < floor}
+    assert not short, short
 
 
 def test_record_writes_the_oracle_traces(tmp_path):
