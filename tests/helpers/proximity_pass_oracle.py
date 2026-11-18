@@ -47,7 +47,10 @@ FROZEN = ("_WANT_INSIDE", "_WANT_OUTSIDE", "_ALWAYS", "_NEVER",
           "_build", "_run", "_finish_old_way", "evaluate")
 
 #: Names of FROZEN whose proximity_table.py definition a port has replaced.
-PORTED = frozenset()
+#: 8c.2: the epoch moved to C (``_h.proximity_epoch`` / ``proximity_touch``),
+#: so ``_epoch`` and ``touch`` went; the per-tick key went with it, and
+#: ``evaluate`` rebuilds on the epoch and the manager's set dict instead.
+PORTED = frozenset(("_epoch", "touch", "_key", "evaluate"))
 
 
 # -- engine/appc/proximity_table.py:30-236, verbatim ----------------------

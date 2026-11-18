@@ -12,6 +12,10 @@ for a named, deterministic case (:data:`CASES`). ``impl`` names an entry of
   ``retrigger`` -- the two calls the engine's ProximityCheck /
   ProximityManager / forget_deleted make into the pass -- are routed to the
   oracle's;
+* ``"touching"`` (8c.2): the oracle where every SET door touches too --
+  ``proximity_table.touch_sets`` (the `_SetDict` writes, the `_sets` setter,
+  a set's `_proximity_manager` written) is routed to the oracle's touch, and
+  a manager swap touches at a pass's start. Live must equal it row for row;
 * ``"reference"``: the oracle's ``_reference_pass``, the old pass (every set,
   every registered check, its own ``Evaluate``). It has no table, so it is
   compared on the SDK-visible rows only (:func:`sdk_view`), and only in the
@@ -73,22 +77,28 @@ that table against the FROZEN code:
   patch).
 
 A flagged kind that the impl's ``covers`` names is a failure, a door that
-missed the epoch, and adds an ``("AUDIT", where, kind)`` row. Today's live
-and oracle cover ``("len", "rows")``: the set doors do not exist yet, and
-the key catches what they would. 8c.2 widens live's to ``("len", "ids",
-"rows")`` once the set doors touch. ``audit_covers`` overrides it for the
-control test, which proves the audit flags every set door that today's
-code leaves to the key.
+missed the epoch, and adds an ``("AUDIT", where, kind)`` row. The frozen
+oracle covers ``("len", "rows")``: it has no set doors, and its key catches
+what they would. Live and ``touching`` cover ``("len", "ids", "rows")``
+(8c.2: every set door touches, and live keys nothing per tick).
+``audit_covers`` overrides it for the control tests, which prove the audit
+flags every set door the frozen pass leaves to its key.
 
-WHAT LATER 8c TASKS CHANGE HERE. The table mechanics are logged by
-wrapping module attributes (``_build``, ``_run``, ``_finish_old_way``,
-``_Table.report``): 8c.3's C loop calls callbacks installed once, so it
-must log through them instead. A set door that touches mid-pass (8c.2)
-makes live finish the old way where today's pass, and so the oracle,
-carries on from the table, so the mechanics rows and the ``alive`` rows
-(a table dropped earlier frees a deleted set earlier) can then
-legitimately differ from the oracle's: 8c.2 decides that comparison
-(:func:`sdk_view` is the SDK-visible part).
+8c.2'S COMPARISON (controller ruling; 8c.1 review M2). A set door that
+touches mid-pass makes live finish the old way where the frozen pass
+carries on from its table, so live's mechanics rows and ``alive`` rows (a
+table dropped earlier frees a deleted set earlier) differ from the frozen
+oracle's by design. Live is compared row for row with ``touching``, and
+with the frozen oracle on :func:`sdk_view` only; ``touching`` and the frozen
+oracle agree on :func:`sdk_view` (touching on a set door changes no fire).
+
+WHAT 8c.3 CHANGES HERE. The table mechanics are logged by wrapping module
+attributes (``_build``, ``_run``, ``_finish_old_way``, ``_Table.report``):
+8c.3's C loop calls callbacks installed once, so it must log through them
+instead. Live's audit reads the table through
+``proximity_table.reusable_table()`` and the epoch through
+``proximity_table.epoch()`` (C's); the C-held table needs the same seam,
+and ``audit:checked`` must stay above zero for live (8c.1 review M1).
 
 DETERMINISM (our design, so a difference is never harness noise): by
 default automatic gc is off for a run (``gc.collect`` happens only at the
@@ -301,9 +311,21 @@ class _TableImpl:
 
 class _Live(_TableImpl):
     mod = proximity_table
+    # 8c.2: every set door touches, and the pass keys nothing per tick, so
+    # the audit's "ids" kind (the frozen key changed with no touch) is a
+    # missed door here too.
+    covers = ("len", "ids", "rows")
 
     def run_pass(self):
         planet.evaluate_proximity_checks()
+
+    def fresh_table(self):
+        """The table the next pass reuses (8c.2: no door since its build,
+        and the same manager set dict)."""
+        return proximity_table.reusable_table()
+
+    def epoch(self):
+        return proximity_table.epoch()
 
 
 class _Oracle(_TableImpl):
@@ -321,6 +343,59 @@ class _Oracle(_TableImpl):
 
     def run_pass(self):
         oracle.evaluate()
+
+
+class _Touching(_Oracle):
+    """The frozen oracle where every SET door touches too (8c.1 review M2):
+    the `_SetDict` writes, the `_sets` setter and the `_proximity_manager`
+    writes (``proximity_table.touch_sets``) and the manager swap, seen at a
+    pass's start (it is not a write) as live sees it. Its key stays, so it
+    rebuilds wherever the frozen pass did as well.
+
+    It is what live should be, row for row (mechanics and lifetime
+    included): a set door mid-pass makes both finish the old way where the
+    frozen pass carried on from its table. Its SDK rows equal the frozen
+    pass's (the M2 proof: touching on a set door changes no fire)."""
+
+    covers = ("len", "ids", "rows")
+
+    def install(self):
+        real_touch = oracle.touch
+        self.built_from = None
+
+        def touch():
+            real_touch()
+            self.built_from = None
+        self._touch = touch
+        super().install()
+        # After _Oracle's own routing, which points touch at the original.
+        self._patch(proximity_table, "touch", touch)
+        self._patch(proximity_table, "touch_sets", touch)
+        self._patch(oracle, "touch", touch)
+        logged = oracle._build
+
+        def build(levels, key):
+            t = logged(levels, key)
+            # Read after _levels (inside evaluate): the dict this table is of.
+            self.built_from = App.g_kSetManager._sets
+            return t
+        self._patch(oracle, "_build", build)
+
+    def uninstall(self):
+        super().uninstall()
+        self.built_from = None
+
+    def _swapped(self):
+        return (self.built_from is not None
+                and App.g_kSetManager._sets is not self.built_from)
+
+    def run_pass(self):
+        if self._swapped():
+            self._touch()       # the manager swap door
+        oracle.evaluate()
+
+    def fresh_table(self):
+        return None if self._swapped() else oracle._table
 
 
 class _Reference:
@@ -346,7 +421,8 @@ class _Reference:
         return 0
 
 
-IMPLS = {"live": _Live, "oracle": _Oracle, "reference": _Reference}
+IMPLS = {"live": _Live, "oracle": _Oracle, "touching": _Touching,
+         "reference": _Reference}
 
 
 # -- coverage ----------------------------------------------------------------
@@ -1191,6 +1267,41 @@ def _matches(row, want):
     return row == want
 
 
+class Window:
+    """A ``must_not`` entry: no row ``bad`` accepts (a row or a predicate)
+    between the first ``start`` row and the next ``end`` row."""
+
+    def __init__(self, start, end, bad):
+        self.start, self.end, self.bad = start, end, bad
+
+    def offending(self, trace):
+        """The first offending row, else None. A trace that never reaches
+        ``start`` or ``end`` offends with that marker."""
+        i = next((i for i, r in enumerate(trace)
+                  if _matches(r, self.start)), None)
+        if i is None:
+            return ("missing", self.start)
+        for r in trace[i + 1:]:
+            if _matches(r, self.end):
+                return None
+            if _matches(r, self.bad):
+                return r
+        return ("missing", self.end)
+
+
+def violated(trace, must_not):
+    """The first ``must_not`` entry ``trace`` breaks, else None: a row that
+    must appear nowhere, or a :class:`Window`."""
+    for entry in must_not:
+        if isinstance(entry, Window):
+            r = entry.offending(trace)
+            if r is not None:
+                return (entry.start, entry.end, r)
+        elif entry in trace:
+            return entry
+    return None
+
+
 # -- named cases -----------------------------------------------------------------
 #
 # Each builds its scene by hand (no RNG), passes once to build the table,
@@ -1250,7 +1361,9 @@ def _is_fire(check, obj):
 def _door_case(change, mid=False):
     """A set door: S0's check fires every pass (b0 anchors, b1 at 100 inside
     150). `change(w)` is the door; after it the second pass must rebuild
-    (today through the key) and still fire. With `mid`, the change runs in
+    (the frozen pass through its key, live through the door's touch or, for
+    the swap, its set-dict check) and still fire. With `mid`, the change
+    runs in
     the first fire's handler of the second pass."""
     def script(w):
         _scene(w)
@@ -1348,6 +1461,13 @@ def _ds_pm_recreated(w):
     s.GetProximityManager()
 
 
+def _ds_pm_raw(w):
+    """A raw write of a set's manager (8c.1 review L2; no engine writer):
+    the same property as the lazy creation, so a door (8c.2)."""
+    s = w.sets[1]
+    s._proximity_manager = planet.ProximityManager(s)
+
+
 #: Door name -> (change, does the CURRENT dict or manager change?).
 DOORS = {
     "setitem": _ds_setitem, "overwrite": _ds_overwrite,
@@ -1356,6 +1476,7 @@ DOORS = {
     "ior": _ds_ior, "assign": _ds_assign, "AddSet": _ds_addset,
     "DeleteSet": _ds_deleteset, "RemoveSet": _ds_removeset,
     "swap": _ds_swap, "pm_recreated": _ds_pm_recreated,
+    "pm_raw": _ds_pm_raw,
 }
 
 
@@ -1618,12 +1739,66 @@ def _case_radius_skips_touch(w):
     _pass(w)
 
 
-def _case(script, must, must_not=(), ref=True):
+def _pm_swap_with_check(w, mid):
+    """A raw write of S1's manager to one that already holds a firing check
+    (C1: B2 anchors, B3 inside), between passes or in C0's first handler.
+    The old pass asks each set for its manager as it reaches it, so C1
+    fires on the pass after the write, or on the same pass when the write
+    is mid-pass."""
+    _scene(w)
+    b = w.bodies
+    _check(w, w.sets[0], b[0], [b[1]], 150.0)
+    s1 = w.sets[1]
+    other = planet.ProximityManager(s1)
+    c1 = w.name(ProximityCheck_Create(901), "C")
+    w.checks.append(c1)
+    c1.SetRadius(150.0)
+    other.AddObject(c1)
+    b[2].AttachObject(c1)
+    c1.AddObjectToCheckList(b[3], 0)
+    _pass(w)
+
+    def swap(w):
+        s1._proximity_manager = other
+    if mid:
+        done = []
+
+        def on_fire(w, c, o):
+            if not done:
+                done.append(1)
+                w.row(("act", "pm_raw"))
+                swap(w)
+        w.on_fire = on_fire
+    else:
+        w.row(("op", "pm_raw"))
+        swap(w)
+    _pass(w)
+    w.on_fire = _noop
+    _pass(w)
+
+
+def _case_pm_raw_swap_with_check(w):
+    _pm_swap_with_check(w, mid=False)
+
+
+def _case_pm_raw_swap_with_check_mid_pass(w):
+    _pm_swap_with_check(w, mid=True)
+
+
+def _case(script, must, must_not=(), ref=True, planted=False,
+          frozen_stale=False, must_live=()):
     """``ref``: the old pass can run the case, and its SDK-visible rows must
     agree (False where a handler writes the dict the old pass iterates, or
-    where the case plants a path that skips the epoch)."""
+    where the case plants a path that skips the epoch). ``must`` and
+    ``must_not`` are the FROZEN oracle's expectations; ``must_live`` live's
+    own (8c.2 on). ``planted``: the case writes behind every door (a raw
+    append, a raw radius), an audit control live is not expected to agree
+    with anyone on. ``frozen_stale``: a door 8c.2 added changes what fires
+    against the frozen pass, which missed it (the old pass agrees with
+    live)."""
     return {"script": script, "must": must, "must_not": must_not,
-            "ref": ref}
+            "ref": ref, "planted": planted, "frozen_stale": frozen_stale,
+            "must_live": must_live}
 
 
 CASES = {
@@ -1656,7 +1831,9 @@ CASES = {
     "remove_and_delete_in_handler": _case(
         _case_remove_and_delete_in_handler,
         must=[("tick", 2), ("act", "remove_delete"), ("finish", "C0", "B1"),
-              ("passed",), ("tick", 3), _is_build, _is_fire("C1", "B0")]),
+              ("passed",), ("tick", 3), _is_build, _is_fire("C1", "B0")],
+        # The quirk itself (8c.1 review L1): C1 is skipped on tick 2.
+        must_not=[Window(("tick", 2), ("tick", 3), _is_fire("C1", "B0"))]),
     "condition_dies_in_handler": _case(
         _case_condition_dies_in_handler,
         must=[("tick", 2), ("act", "drop", "D0"), ("finish", "C0", "B1"),
@@ -1678,13 +1855,30 @@ CASES = {
     "append_skips_touch": _case(
         _case_append_skips_touch,
         must=[("op", "raw_append"), ("tick", 2), _is_build,
-              _is_fire("C1", "B1")]),
+              _is_fire("C1", "B1")], planted=True),
     "append_skips_touch_mid_pass": _case(
         _case_append_skips_touch_mid_pass,
-        must=[("tick", 2), ("act", "raw_append"), ("passed",)], ref=False),
+        must=[("tick", 2), ("act", "raw_append"), ("passed",)], ref=False,
+        planted=True),
     "radius_skips_touch": _case(
         _case_radius_skips_touch,
-        must=[("op", "raw_radius"), ("tick", 2), ("passed",)], ref=False),
+        must=[("op", "raw_radius"), ("tick", 2), ("passed",)], ref=False,
+        planted=True),
+    "pm_raw_swap_with_check": _case(
+        _case_pm_raw_swap_with_check,
+        must=[("op", "pm_raw"), ("tick", 2), _is_build,
+              _is_fire("C1", "B3")],
+        must_live=[("op", "pm_raw"), ("tick", 2), _is_build,
+                   _is_fire("C1", "B3")]),
+    "pm_raw_swap_with_check_mid_pass": _case(
+        _case_pm_raw_swap_with_check_mid_pass,
+        # The frozen pass carries on from its table: C1 only on tick 3.
+        must=[("tick", 2), ("act", "pm_raw"), ("passed",), ("tick", 3),
+              _is_build, _is_fire("C1", "B3")],
+        must_not=[Window(("tick", 2), ("tick", 3), _is_fire("C1", "B3"))],
+        must_live=[("tick", 2), ("act", "pm_raw"), ("finish", "C0", "B1"),
+                   _is_fire("C1", "B3"), ("passed",), ("tick", 3)],
+        frozen_stale=True),
     "dropped_set_lifetime": _case(
         _case_dropped_set_lifetime,
         must=[("op", "delete_and_drop", "S1"), ("alive", ("S1", "B3", "B2")),
@@ -1699,4 +1893,8 @@ for _door, _change in DOORS.items():
         _door_case(_change, mid=True),
         must=[_is_build, ("tick", 2), ("act", "door"), ("tick", 3),
               _is_build],
-        ref=_door in ("assign", "swap", "pm_recreated"))
+        # 8c.2: a set door touches, so live finishes the old way (the swap
+        # is no write: live carries on from its table, as the frozen pass).
+        must_live=([] if _door == "swap" else
+                   [("tick", 2), ("act", "door"), ("finish", "C0", "B1")]),
+        ref=_door in ("assign", "swap", "pm_recreated", "pm_raw"))

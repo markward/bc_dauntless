@@ -16,6 +16,7 @@ set(HOST_BINDINGS_SOURCES
     combat_write_apply.cc
     set_members.cc
     owned_descr.cc
+    proximity_pass.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

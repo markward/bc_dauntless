@@ -20,14 +20,27 @@ can change what later pairs in the same pass see:
   - it moves something, or re-arms a later pair: the pairs after it are
     re-tested from the store before the pass goes on;
   - it changes a check list, a radius, an anchor or a registration
-    (`touch`): the rest of the pass runs the old way, from exactly where it
-    stopped, and the table is rebuilt next tick.
+    (`touch`), or a set dict or a set's manager (`touch_sets`): the rest of
+    the pass runs the old way, from exactly where it stopped, and the table
+    is rebuilt next tick.
+
+When to rebuild is the EPOCH's call (native App layer Stage 8c, spec
+2026-11-18-native-app-stage8-timers-timeslice-proximity section 3.3; our
+design). It lives in C (`_h.proximity_epoch`, native/src/host/
+proximity_pass.h), and every door moves it: `touch` (planet.py, ai.py) and
+`touch_sets` (sets.py: every `_SetDict` write on any owner, the
+`SetManager._sets` setter, any write of a set's `_proximity_manager`). The
+table is reused while the epoch is the one its build recorded and
+App.g_kSetManager's set dict is the one it was built from (a manager swap is
+not a write). No per-tick key: a quiet pass reads no set.
 
 Pairs the store cannot test -- an object or anchor that answers
 GetWorldLocation itself, a check registered with an explicit anchor -- are
 always reported, and Python runs them in their place in the order.
 """
 from array import array
+
+import _dauntless_host as _h
 
 from engine.appc.transform_store import get_store
 
@@ -41,8 +54,15 @@ _NEVER = 3
 # ProximityCheck.Evaluate(anchor) -- a check registered with its anchor.
 _WHOLE_CHECK = object()
 
-_epoch = 0
+# The epoch is C's (_h.proximity_epoch / _h.proximity_touch; native/src/host/
+# proximity_pass.h): every door moves it, and a table is reusable only at the
+# epoch its build recorded.
 _table = None
+
+
+def epoch() -> int:
+    """The proximity epoch (C's)."""
+    return _h.proximity_epoch()
 
 
 def location_is_stored(obj) -> bool:
@@ -59,11 +79,23 @@ def location_is_stored(obj) -> bool:
 
 
 def touch() -> None:
-    """A check list, radius, anchor or registration changed: drop the table.
+    """A check list, radius, anchor or registration changed (door iii): move
+    the epoch and drop the table.
 
     Mid-pass, this also tells the running pass to finish the old way."""
-    global _epoch, _table
-    _epoch += 1
+    global _table
+    _h.proximity_touch()
+    _table = None
+
+
+def touch_sets() -> None:
+    """A set door: a `_SetDict` write, the `SetManager._sets` setter (door
+    i), or a set's `_proximity_manager` written, its lazy creation included
+    (door ii). The same as touch(); its own name so the differential can
+    tell the set doors, which the frozen pass did not have, from touch()'s
+    (tests/helpers/proximity_pass_diff.py)."""
+    global _table
+    _h.proximity_touch()
     _table = None
 
 
@@ -141,12 +173,6 @@ def _levels(sets):
     return out
 
 
-def _key(levels):
-    # The table holds every set and list in it, so these ids cannot be
-    # reused while it lives. The length catches an append that skipped touch.
-    return tuple((id(s), id(c), -1 if c is None else len(c)) for s, c in levels)
-
-
 def _build(levels, key) -> _Table:
     t = _Table(key, levels)
     for si, (_pSet, checks) in enumerate(levels):
@@ -211,16 +237,38 @@ def _finish_old_way(t, k) -> None:
             c.Evaluate(a)
 
 
+def reusable_table():
+    """The table the next pass reuses, or None when it rebuilds: when no
+    door has moved the epoch since its build, and App.g_kSetManager's set
+    dict is still the one it was built from (a manager swap is not a write,
+    so no door sees it)."""
+    t = _table
+    if t is None:
+        return None
+    import App
+    set_dict, built_at = t.key
+    if (set_dict is not App.g_kSetManager.__dict__["_set_dict"]
+            or built_at != _h.proximity_epoch()):
+        return None
+    return t
+
+
+def _rebuild(set_dict) -> _Table:
+    """The build. `_levels` creates any missing manager (each creation a
+    door), and only then is the epoch read and recorded, so the build's own
+    creations do not invalidate the table it is building."""
+    levels = _levels(list(set_dict.values()))
+    return _build(levels, (set_dict, _h.proximity_epoch()))
+
+
 def evaluate() -> None:
     """One pass over every ProximityCheck. See the module docstring."""
     global _table
-    import App
-    levels = _levels(list(App.g_kSetManager._sets.values()))
-    key = _key(levels)
-    t = _table
-    if t is None or t.key != key:
-        t = _table = _build(levels, key)
-    epoch = _epoch
+    t = reusable_table()
+    if t is None:
+        import App
+        t = _table = _rebuild(App.g_kSetManager.__dict__["_set_dict"])
+    epoch = t.key[1]
     todo = t.report(0)
     i = 0
     while i < len(todo):
@@ -228,7 +276,7 @@ def evaluate() -> None:
         i += 1
         if not _run(t, k):
             continue
-        if _epoch != epoch:
+        if _h.proximity_epoch() != epoch:
             _finish_old_way(t, k)
             return
         # A handler ran: whatever it moved or re-armed, test the rest again.

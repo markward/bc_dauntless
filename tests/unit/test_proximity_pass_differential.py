@@ -1,4 +1,4 @@
-"""The proximity pass differential (native App layer Stage 8, Task 8c.1).
+"""The proximity pass differential (native App layer Stage 8, Tasks 8c.1-8c.2).
 
 `tests/helpers/proximity_pass_oracle.py` is the frozen proximity pass
 (engine/appc/proximity_table.py:30-236 and test_proximity_table.py's
@@ -10,6 +10,16 @@ engine/appc/proximity_table.py runs today), and the SDK-visible part of
 live with ``reference`` (the old pass, set by set); later 8c tasks move the
 epoch and the loop into C, and this file stays the authority (spec section
 4).
+
+From 8c.2 every set door touches (``proximity_table.touch_sets``) and the
+manager swap is checked at a pass's start, where the frozen pass keyed its
+table instead. A set door mid-pass therefore makes live finish the old way
+where the frozen pass carried on from its table, so live's mechanics and
+lifetime rows can differ from the frozen oracle's by design (controller
+ruling for 8c.2). Live is compared row for row with ``touching``, the frozen
+oracle whose set doors touch (8c.1 review M2), and on the SDK-visible rows
+with the frozen oracle itself; ``touching`` and the frozen oracle must agree
+on those rows too (touching changes no fire).
 
 Seed count: ``DAUNTLESS_PROXIMITY_PASS_SEEDS`` (default 600), first seed
 ``DAUNTLESS_PROXIMITY_PASS_SEED0`` (default 0), ops per seed
@@ -105,6 +115,9 @@ def test_each_side_runs_only_its_own_table(monkeypatch):
         mp.setattr(proximity_table, "_build", boom)
         diff.run(1, "oracle", n_ops=60)
     with monkeypatch.context() as mp:
+        mp.setattr(proximity_table, "_build", boom)
+        diff.run(1, "touching", n_ops=60)
+    with monkeypatch.context() as mp:
         mp.setattr(oracle, "_build", boom)
         diff.run(1, "live", n_ops=60)
 
@@ -114,46 +127,103 @@ def test_the_oracle_has_its_own_epoch_and_table():
     assert oracle.touch is not proximity_table.touch
     assert oracle._Table is not proximity_table._Table
     assert oracle._WHOLE_CHECK is not proximity_table._WHOLE_CHECK
-    was = proximity_table._epoch
+    was = proximity_table.epoch()
     oracle.touch()
-    assert proximity_table._epoch == was
+    assert proximity_table.epoch() == was
 
 
 # -- named cases: the doors, P1-P5 ------------------------------------------
 
+def _check_case_rows(name, trace, must, must_not, who):
+    missing = diff.missing_in_order(trace, must)
+    assert missing is None, "%s (%s): missing (in order) %r" % (
+        name, who, missing)
+    bad = diff.violated(trace, must_not)
+    assert bad is None, "%s (%s): unexpected %r" % (name, who, bad)
+    assert trace[-1] == diff.EMPTY_END, (who, trace[-1])
+
+
 @pytest.mark.parametrize("name", sorted(diff.CASES))
 def test_named_case_matches_the_oracle(name):
-    a = diff.run_case(name, "live")
-    b = diff.run_case(name, "oracle")
-    _assert_same(a, b, name)
-    missing = diff.missing_in_order(b, diff.CASES[name]["must"])
-    assert missing is None, "%s: missing (in order) %r" % (name, missing)
-    for row in diff.CASES[name].get("must_not", ()):
-        assert row not in b, "%s: unexpected %r" % (name, row)
-    assert b[-1] == diff.EMPTY_END, b[-1]
+    """The frozen oracle meets its own expectations (unchanged since 8c.1);
+    live meets its own, matches ``touching`` row for row and the frozen
+    oracle on the SDK-visible rows. A planted case (a write behind every
+    door) is the audit's control: only its frozen expectations are pinned
+    here."""
+    case = diff.CASES[name]
+    frozen = diff.run_case(name, "oracle")
+    _check_case_rows(name, frozen, case["must"], case["must_not"], "frozen")
+    if case["planted"]:
+        return
+    live = diff.run_case(name, "live")
+    _check_case_rows(name, live, case["must_live"],
+                     () if case["frozen_stale"] else case["must_not"], "live")
+    _assert_same(live, diff.run_case(name, "touching"), name + " vs touching")
+    if not case["frozen_stale"]:
+        _assert_same(diff.sdk_view(live), diff.sdk_view(frozen),
+                     name + " (SDK rows) vs frozen")
+
+
+def test_a_frozen_stale_case_really_differs_from_the_frozen_pass():
+    """The raw manager write mid-pass: the frozen pass misses C1's fire on
+    that pass (its table holds S1's old list), the old pass and live do
+    not."""
+    name = "pm_raw_swap_with_check_mid_pass"
+    live = diff.sdk_view(diff.run_case(name, "live"))
+    assert diff.first_difference(
+        live, diff.sdk_view(diff.run_case(name, "oracle")))
+    _assert_same(live, diff.sdk_view(diff.run_case(name, "reference")), name)
 
 
 @pytest.mark.parametrize("name", sorted(n for n, c in diff.CASES.items()
-                                         if c["ref"]))
+                                         if c["ref"] and not c["planted"]))
 def test_named_case_fires_what_the_old_pass_fired(name):
     a = diff.sdk_view(diff.run_case(name, "live"))
     b = diff.sdk_view(diff.run_case(name, "reference"))
     _assert_same(a, b, name)
 
 
+@pytest.mark.parametrize("name", sorted(n for n, c in diff.CASES.items()
+                                         if c["ref"] and not c["frozen_stale"]))
+def test_named_case_frozen_fires_what_the_old_pass_fired(name):
+    """The frozen pass against the old one (planted cases included: an
+    append that skipped touch is caught by the frozen key)."""
+    a = diff.sdk_view(diff.run_case(name, "oracle"))
+    b = diff.sdk_view(diff.run_case(name, "reference"))
+    _assert_same(a, b, name)
+
+
 # -- the seeded fuzz ----------------------------------------------------------
 
+def _finishes(trace):
+    return sum(1 for r in trace if r[0] == "finish")
+
+
 def test_seeded_fuzz_matches_the_oracle():
-    """Every row: the fires, the handlers' actions, the table's builds,
-    reports, runs and finishes, the state after every op, lifetime."""
+    """Live against ``touching``: every row (the fires, the handlers'
+    actions, the table's builds, reports, runs and finishes, the state after
+    every op, lifetime). Live, ``touching`` and the frozen oracle on the
+    SDK-visible rows. Over these seeds a set door mid-pass really does make
+    live's mechanics part from the frozen pass's (the seeds the SDK-row
+    comparison is about), and the audit, which now covers the set doors
+    ("ids"), flags nothing."""
     stats = diff.Stats()
+    parted = 0
     for seed in range(_SEED0, _SEED0 + _SEEDS):
         a = diff.run(seed, "live", n_ops=_OPS, stats=stats)
-        b = diff.run(seed, "oracle", n_ops=_OPS)
-        _assert_same(a, b, "seed %d" % seed)
-        assert b[-1] == diff.EMPTY_END, (seed, b[-1])
-    # Today's key audit (covers "len") never fires on today's code.
+        t = diff.run(seed, "touching", n_ops=_OPS)
+        f = diff.run(seed, "oracle", n_ops=_OPS)
+        _assert_same(a, t, "seed %d vs touching" % seed)
+        sa, sf = diff.sdk_view(a), diff.sdk_view(f)
+        _assert_same(sa, sf, "seed %d (SDK rows) vs frozen" % seed)
+        _assert_same(diff.sdk_view(t), sf, "seed %d touching vs frozen" % seed)
+        # A seed where a set door mid-pass made live finish the old way
+        # where the frozen pass went on from its table.
+        parted += _finishes(a) > _finishes(f)
+        assert a[-1] == diff.EMPTY_END, (seed, a[-1])
+        assert f[-1] == diff.EMPTY_END, (seed, f[-1])
     assert stats.audit_failures == [], stats.audit_failures[:5]
+    assert parted >= max(1, _SEEDS // 6), parted   # 255 of the 600
 
 
 def test_seeded_fuzz_fires_what_the_old_pass_fired():
@@ -194,14 +264,18 @@ def test_ref_safe_mode_still_writes_set_dicts_in_handlers():
 
 def test_gc_mode_fuzz_matches_the_oracle():
     """Automatic gc on at a low threshold: cyclic bodies the run dropped die
-    wherever a collection lands, mid-pass included; traces and lifetime
-    still agree."""
+    wherever a collection lands, mid-pass included; live's traces and
+    lifetime still agree with ``touching``, and its SDK rows with the frozen
+    oracle's."""
     stats = diff.Stats()
     for seed in range(_SEED0, _SEED0 + _GC_SEEDS):
         a = diff.run(seed, "live", n_ops=_OPS, gc_mode=True, stats=stats)
-        b = diff.run(seed, "oracle", n_ops=_OPS, gc_mode=True)
-        _assert_same(a, b, "gc seed %d" % seed)
-        assert b[-1] == diff.EMPTY_END, (seed, b[-1])
+        t = diff.run(seed, "touching", n_ops=_OPS, gc_mode=True)
+        f = diff.run(seed, "oracle", n_ops=_OPS, gc_mode=True)
+        _assert_same(a, t, "gc seed %d vs touching" % seed)
+        _assert_same(diff.sdk_view(a), diff.sdk_view(f),
+                     "gc seed %d (SDK rows) vs frozen" % seed)
+        assert a[-1] == diff.EMPTY_END, (seed, a[-1])
     missing = [k for k in diff.GC_COVERAGE_KEYS
                if stats.counts.get(k, 0) < 3]
     assert not missing, missing
@@ -227,7 +301,7 @@ def test_a_run_leaves_nothing_behind():
     was = (gc.isenabled(), gc.get_threshold(), list(gc.callbacks),
            gc.get_freeze_count())
     em_had = "AddEvent" in App.g_kEventManager.__dict__
-    for impl in ("live", "oracle", "reference"):
+    for impl in ("live", "oracle", "touching", "reference"):
         diff.run(5, impl, n_ops=_OPS)
         diff.run(6, impl, n_ops=_OPS, gc_mode=True)
     assert App.g_kSetManager is mgr
@@ -236,6 +310,9 @@ def test_a_run_leaves_nothing_behind():
     assert ("AddEvent" in App.g_kEventManager.__dict__) == em_had
     assert proximity_table._table is None and oracle._table is None
     assert proximity_table.touch.__module__ == "engine.appc.proximity_table"
+    assert proximity_table.touch_sets.__module__ == "engine.appc.proximity_table"
+    assert oracle.touch.__module__ == oracle.__name__
+    assert oracle._build.__module__ == oracle.__name__
     assert proximity_table._run.__module__ == "engine.appc.proximity_table"
 
 
@@ -275,22 +352,53 @@ def test_the_content_audit_flags_a_stale_row():
 
 
 @pytest.mark.parametrize("door", sorted(diff.DOORS))
-def test_full_audit_flags_every_set_door_todays_epoch_misses(door):
-    """The control for 8c.2 (spec 3.3 doors i and ii, and the manager
-    swap): today no set-dict write, `_sets` assignment, manager swap or
-    manager re-creation moves the epoch -- only the key sees them. So with
-    the audit widened to the set doors ("ids"), every door case is flagged,
-    between passes and mid-pass. That is the planted mutation "a sets-dict
-    write that doesn't bump the epoch", proven caught for every door;
-    8c.2, which adds the doors, flips this to "never flagged"."""
+def test_full_audit_flags_no_set_door_now_that_each_touches(door):
+    """8c.2 flipped this (8c.1's control): every set door, between passes
+    and mid-pass, moves the epoch (or, the swap, is seen by the set-dict
+    check), so live's audit, which now covers "ids", flags none of them.
+    The frozen pass, which has no set doors, is the planted mutation "a
+    sets-dict write that doesn't bump the epoch": with "ids" covered the
+    audit flags every one of its door cases."""
     for name, where in (("door_%s" % door, "pre"),
                         ("door_%s_mid_pass" % door, "run")):
         stats = diff.Stats()
-        diff.run_case(name, "live", audit_covers=("len", "ids"), stats=stats)
+        diff.run_case(name, "live", stats=stats)
+        assert stats.audit_failures == [], (name, stats.audit_failures)
+        stats = diff.Stats()
+        diff.run_case(name, "oracle", audit_covers=("len", "ids"),
+                      stats=stats)
         kinds = {(w, k) for w, k, _op in stats.audit_failures}
         assert (where, "ids") in kinds or ("pre", "ids") in kinds, \
             (name, stats.audit_failures)
-        # ... and today's coverage ("len") flags none of them.
+
+
+@pytest.mark.parametrize("door", sorted(set(diff.DOORS) - {"swap", "assign"}))
+def test_the_audit_flags_a_set_door_whose_touch_is_deleted(door, monkeypatch):
+    """The planted mutation on live itself: with ``touch_sets`` a no-op,
+    every set door that writes in place is flagged "ids". (The swap and the
+    ``_sets`` setter put a new dict in place, which the pass's set-dict
+    check sees with or without a touch.)"""
+    from engine.appc import proximity_table
+    monkeypatch.setattr(proximity_table, "touch_sets", lambda: None)
+    for name in ("door_%s" % door, "door_%s_mid_pass" % door):
         stats = diff.Stats()
         diff.run_case(name, "live", stats=stats)
-        assert stats.audit_failures == [], (name, stats.audit_failures)
+        assert "ids" in {k for _w, k, _op in stats.audit_failures}, \
+            (name, stats.audit_failures)
+
+
+def test_the_audit_flags_a_raw_manager_write_behind_the_property():
+    """L2: were a set's manager written behind the property (straight into
+    its __dict__), live would miss it; the audit flags it "ids"."""
+    def script(w):
+        diff._scene(w)
+        diff._check(w, w.sets[0], w.bodies[0], [w.bodies[1]], 150.0)
+        diff._pass(w)
+        s1 = w.sets[1]
+        s1.__dict__["_proximity_manager"] = diff.planet.ProximityManager(s1)
+        diff._pass(w)
+    stats = diff.Stats()
+    diff._run("live", script, stats)
+    got = [(w, k) for w, k, _op in stats.audit_failures]
+    assert got and got[0] == ("pre", "ids"), got
+    assert {k for _w, k in got} == {"ids"}, got
