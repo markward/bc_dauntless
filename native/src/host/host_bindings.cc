@@ -22349,6 +22349,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
             if (ot == nullptr) throw py::error_already_set();
             m.attr("OwnedDescr") = py::handle(reinterpret_cast<PyObject*>(ot));
         }
+        m.def("owned_set_pending",
+              [](bool on, unsigned long main_ident) {
+                  dauntless::host::owned_descr::set_pending(on, main_ident);
+              },
+              py::arg("on"), py::arg("main_ident"),
+              "Stage 7b read-your-writes: an owned write is queued off the "
+              "main thread (native_combat._queue_owned) or the drain emptied "
+              "the queue; off `main_ident` the C reads then defer to Python.");
+        m.def("owned_pending",
+              []() { return dauntless::host::owned_descr::pending(); },
+              "Test-only: the read-your-writes flag.");
         m.def("_descr_get_is_c",
               [](py::handle t) {
                   return PyType_Check(t.ptr()) != 0 &&

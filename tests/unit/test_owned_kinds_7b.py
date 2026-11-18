@@ -774,3 +774,118 @@ def test_read_bindings_raise_value_error_for_a_stale_handle():
         _h.combat_ids_contains(h, nc._fid("_known_objects"), 1)
     with pytest.raises(ValueError):
         _h.combat_get_spheres(h)
+
+
+# ── Read-your-writes off the main thread (spec §5.4, controller L1) ──────
+# An off-main read of an owned field sees that object's latest QUEUED write
+# of that field, composed over the row (whole writes, set_at, del), so a
+# whole write built from a read never loses an earlier queued one. The
+# main thread reads the row, as before, until the drain.
+
+class _SubRyw(ShipSubsystem):
+    timers = nc.OwnedFloatList(key="_reload_timers", resizable=True)
+    MODE = nc.OwnedClassDefault(int, 2, key="POWER_MODE")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+def _on_thread(fn):
+    out = []
+
+    def run():
+        try:
+            out.append(("ok", fn()))
+        except BaseException as e:  # noqa: BLE001 - reported to the caller
+            out.append(("err", e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    kind, v = out[0]
+    if kind == "err":
+        raise v
+    return v
+
+
+def test_an_off_main_scalar_read_sees_its_queued_write():
+    o = ShipSubsystem("S")
+    o._radius = 1.5
+
+    def write_then_read():
+        o._radius = 2.5
+        return o._radius
+    assert _on_thread(write_then_read) == 2.5
+    assert o._radius == 1.5                 # the main thread: the row
+    assert _on_thread(lambda: o._radius) == 2.5
+    nc.drain()
+    assert o._radius == 2.5
+    assert _on_thread(lambda: o._radius) == 2.5
+
+
+def test_an_off_main_ref_read_sees_its_queued_write():
+    o = ShipSubsystem("S")
+    ship = _ship()
+    nc.register(ship, "Object")
+
+    def write_then_read():
+        o._parent_ship = ship
+        return o._parent_ship
+    assert _on_thread(write_then_read) is ship
+    assert o._parent_ship is None
+    nc.drain()
+    assert o._parent_ship is ship
+
+
+def test_an_off_main_point_read_sees_its_queued_write():
+    o = ShipSubsystem("S")
+
+    def write_then_read():
+        o._direction = TGPoint3(0.0, 0.0, 1.0)
+        d = o._direction
+        return (d.x, d.y, d.z)
+    assert _on_thread(write_then_read) == (0.0, 0.0, 1.0)
+    assert (o._direction.y, o._direction.z) == (1.0, 0.0)
+    nc.drain()
+    assert o._direction.z == 1.0
+
+
+def test_off_main_set_at_and_del_compose_over_the_row():
+    o = _sub(_SubRyw)
+    o.timers = [1.0, 2.0, 3.0]
+    o.MODE = 5
+
+    def edits():
+        nc.OwnedFloatList.set_at(type(o).__dict__["timers"], o, 1, 20.0)
+        first = tuple(o.timers)
+        o.timers = list(o.timers) + [4.0]   # a whole write built from it
+        del o.MODE
+        return first, tuple(o.timers), o.MODE
+    first, after, mode = _on_thread(edits)
+    assert first == (1.0, 20.0, 3.0)
+    assert tuple(after) == (1.0, 20.0, 3.0, 4.0)
+    assert mode == 2                         # the class default again
+    assert tuple(o.timers) == (1.0, 2.0, 3.0) and o.MODE == 5
+    nc.drain()
+    assert tuple(o.timers) == (1.0, 20.0, 3.0, 4.0) and o.MODE == 2
+
+
+def test_an_off_main_read_with_nothing_queued_for_it_reads_the_row():
+    a, b = ShipSubsystem("A"), ShipSubsystem("B")
+    a._radius, b._radius = 1.0, 2.0
+    _on_thread(lambda: setattr(a, "_radius", 9.0))
+    assert _on_thread(lambda: b._radius) == 2.0     # another object
+    assert _on_thread(lambda: a._length) == 0.0     # another field
+    nc.drain()
+
+
+def test_the_pending_flag_follows_the_queue():
+    """The C get and the Python bodies test one flag before anything else:
+    clear (every main-thread read's state but between an off-main owned
+    write and the drain), the read is exactly the old one."""
+    o = ShipSubsystem("S")
+    nc.drain()
+    assert not nc._owned_pending and not _h.owned_pending()
+    _on_thread(lambda: setattr(o, "_radius", 3.0))
+    assert nc._owned_pending and _h.owned_pending()
+    nc.drain()
+    assert not nc._owned_pending and not _h.owned_pending()

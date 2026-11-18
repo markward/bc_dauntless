@@ -103,7 +103,7 @@
   - `:488` becomes an attribute read;
   - `:1413-1440` reads `_children` once.
 - C fixed getters `GetNumChildSubsystems` / `GetChildSubsystem` (`method_getters.cc`, 4b `install_fixed_getter`): the int path in C, any other argument through the Python body.
-- `getters_rows.cc` `g_property`: `kGeneric` (A; Q5 ruled A, spec §3.2 Outcome).
+- `getters_rows.cc` `g_property`: the `kRef` replica. **Ruled (Task 2 review L2):** no `kGeneric`. Ref getters use `kRef` (`g_property` here; `g_cloaking_subsystem` in Task 3) and scalar getters use `kScalar` (`g_radius`, `g_scale`, `g_hidden` in Task 3). This keeps the 4b "the getters run no Python" pin (spec §3.3).
 - ~~`hb` startfire / beam glue: only under B.~~ Dropped: A serves them (their `attr()` reads reach the C get).
 
 **Tests (non-launch):**
@@ -134,7 +134,7 @@
 - `engine/appc/objects.py` `:108-276, 650-760, 955-1062`: setters coerce as the row did.
 - `engine/rocks/rock.py:159`.
 - `hb` `fast_radius` (~10450-10480) and the avoidance read (~7475): read the Object row's radius and scale through `_nslot`.
-- `getters_rows.cc` (`g_radius`, `g_scale`, `g_cloaking_subsystem`) and `getters_rosters.cc` (`g_hidden`): the kind per Task 1.
+- `getters_rows.cc` (`g_radius`, `g_scale`, `g_cloaking_subsystem`) and `getters_rosters.cc` (`g_hidden`): `kScalar` for the scalars, `kRef` for `g_cloaking_subsystem`. No `kGeneric` (ruled at the Task 2 review, spec §3.3).
 - ~~Under B only: `c_getters.py` slot kinds and a C `GetSubsystems`.~~ Dropped: A serves them (Q5 ruled A).
 
 **Tests (non-launch):**

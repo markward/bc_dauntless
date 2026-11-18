@@ -1245,6 +1245,9 @@ class OwnedField(NativeField, _h.OwnedDescr):
         `_off_row`."""
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -1301,7 +1304,7 @@ class OwnedField(NativeField, _h.OwnedDescr):
         if h is None:
             d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_owned_queued, (self, value), self._name)
+            _queue_owned(obj, _push_owned_queued, (self, value), self._name)
         else:
             self._set_row(obj, h, value)
 
@@ -1518,6 +1521,9 @@ class _OwnedAggregate(OwnedField):
     def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -1629,7 +1635,7 @@ class OwnedFloatList(_OwnedAggregate):
         h = d.get("_nslot")
         if h is not None:
             if _get_ident() != _MAIN_IDENT:
-                _queue_push(obj, _set_at_queued, (self, index, value),
+                _queue_owned(obj, _set_at_queued, (self, index, value),
                             self._name)
                 return
             # A stale handle raises ValueError (Stage 3e).
@@ -1684,7 +1690,7 @@ class OwnedRampField(_OwnedAggregate):
         h = d.get("_nslot")
         if h is not None:
             if _get_ident() != _MAIN_IDENT:
-                _queue_push(obj, _set_at_queued, (self, index, value),
+                _queue_owned(obj, _set_at_queued, (self, index, value),
                             self._name)
                 return
             # A stale handle raises ValueError (Stage 3e).
@@ -1855,6 +1861,9 @@ class OwnedRef(_OwnedRefKind):
     def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -1984,6 +1993,9 @@ class OwnedRefList(_OwnedRefKind):
     def __get__(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -2143,7 +2155,7 @@ class _OwnedValue(_OwnedAggregate):
         if h is None:
             d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_owned_queued, (self, value), self._name)
+            _queue_owned(obj, _push_owned_queued, (self, value), self._name)
         else:
             self._set_row(obj, h, value)
 
@@ -2408,7 +2420,7 @@ class OwnedOptFloat(OwnedOptTuple):
                 raise AttributeError(self._name) from None
             return
         if _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _delete_owned_queued, self, self._name)
+            _queue_owned(obj, _delete_owned_queued, self, self._name)
             return
         self._delete_row(obj, h)
 
@@ -2553,7 +2565,8 @@ class OwnedIds(_OwnedAggregate):
         read."""
         h = obj.__dict__.get("_nslot")
         if h is not None and type(id_) is int \
-                and -_INT64_LIMIT <= id_ < _INT64_LIMIT:
+                and -_INT64_LIMIT <= id_ < _INT64_LIMIT \
+                and not (_owned_pending and _get_ident() != _MAIN_IDENT):
             f = self._fast
             if f is None:
                 f = self._fast = _fid(self._key)
@@ -2611,7 +2624,7 @@ class OwnedClassDefault(OwnedScalar):
                 raise AttributeError(self._name) from None
             return
         if _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_owned_queued, (self, self._absent),
+            _queue_owned(obj, _push_owned_queued, (self, self._absent),
                         self._name)
             return
         self._set_row(obj, h, self._absent)
@@ -2650,6 +2663,9 @@ class OwnedSlotMap(_OwnedRefKind):
     def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -2702,7 +2718,8 @@ class OwnedSlotMap(_OwnedRefKind):
         """`obj.<field>.get(slot)` with no dict built (one binding call)."""
         d = obj.__dict__
         h = d.get("_nslot")
-        if h is not None:
+        if h is not None \
+                and not (_owned_pending and _get_ident() != _MAIN_IDENT):
             try:
                 ids = _h.combat_get_ids(h, self._id())
             except ValueError:
@@ -3185,6 +3202,9 @@ class AngularSpaceField(OwnedScalar):
     def __get__(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -3220,7 +3240,7 @@ class AngularSpaceField(OwnedScalar):
                 raise AttributeError(self._name) from None
             return
         if _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _delete_owned_queued, self, self._name)
+            _queue_owned(obj, _delete_owned_queued, self, self._name)
             return
         self._delete_row(obj, h)
 
@@ -3562,6 +3582,9 @@ class _OwnedMemo(_OwnedAggregate):
     def __get__(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -3583,7 +3606,7 @@ class _OwnedMemo(_OwnedAggregate):
             else:
                 d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _store_memo_queued, (self, value), self._name)
+            _queue_owned(obj, _store_memo_queued, (self, value), self._name)
         else:
             self._write(obj, h, value)
 
@@ -4322,6 +4345,9 @@ class OwnedPoseMap(_OwnedAggregate):
     def __get__(self, obj, owner=None):
         if obj is None:
             return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
         d = obj.__dict__
         h = d.get("_nslot")
         if h is not None:
@@ -4345,7 +4371,7 @@ class OwnedPoseMap(_OwnedAggregate):
             else:
                 d[self._name] = value
         elif _get_ident() != _MAIN_IDENT:
-            _queue_push(obj, _push_owned_queued, (self, value), self._name)
+            _queue_owned(obj, _push_owned_queued, (self, value), self._name)
         else:
             self._push(obj, h, value)
 
@@ -5417,6 +5443,89 @@ def _queue_push(obj, fn, arg, label) -> None:
     _pending_pushes.append((weakref.ref(obj), fn, arg, label))
 
 
+# ── Read-your-writes off the main thread (Stage 7b, spec 2026-11-18 §5.4;
+# the controller's L1 ruling; our design) ──────────────────────────────────
+# An owned field's write off the main thread is queued with its value, so the
+# row does not hold it until the drain. A read on that other thread must
+# still see it: a whole write built from a read (AddChildSubsystem's
+# rebuild, §5.4's recipe) would otherwise drop an earlier queued write. So
+# every owned read body, the C get and the C getters' owned replicas test
+# ONE flag first, `_owned_pending` (mirrored to C: owned_set_pending), true
+# from the first queued owned write until a drain empties the queue. Only
+# when it is set, the object has a row and the thread is not the main one,
+# the read runs on `_queued_view`: a row-less SHADOW of the object holding
+# the row's value (the field's own `_hand_back`) with that object's queued
+# writes of that field applied in order by the drain's own functions, which
+# take their row-less path on it (a whole write, set_at, del, a memo
+# store). So the read is what the same object would read row-less after
+# those writes: the kind's row-less shape (a ref list a list, a scalar as
+# given), never the row's normalised one. A queued write the drain would
+# refuse is skipped here (the drain logs it). The main thread is never
+# overlaid: it reads the row until the drain applies the queue, in recorded
+# order, as before.
+_owned_pending = False
+
+
+def _queue_owned(obj, fn, arg, label) -> None:
+    """_queue_push for an owned field's write (`fn` one of
+    _OWNED_QUEUED): sets the read-your-writes flag."""
+    global _owned_pending
+    _queue_push(obj, fn, arg, label)
+    if not _owned_pending:
+        _owned_pending = True
+        _h.owned_set_pending(True, _MAIN_IDENT)
+
+
+def _clear_owned_pending() -> None:
+    global _owned_pending
+    if _owned_pending:
+        _owned_pending = False
+        _h.owned_set_pending(False, _MAIN_IDENT)
+
+
+class _QueuedShadow:
+    """The row-less stand-in `_queued_view` reads: a copy of an object's
+    instance dict without `_nslot`."""
+
+
+def _queued_field(fn, arg):
+    """The owned field a queued entry writes, or None (not an owned write)."""
+    if fn is _push_owned_queued or fn is _set_at_queued \
+            or fn is _store_memo_queued:
+        return arg[0]
+    if fn is _delete_owned_queued:
+        return arg
+    return None
+
+
+def _queued_view(field, obj):
+    """`obj`, or (`field` has queued writes for it) a row-less shadow
+    carrying the row's value with those writes applied in order."""
+    entries = None
+    for ref, fn, arg, _label in tuple(_pending_pushes):  # one atomic copy
+        if _queued_field(fn, arg) is field and ref() is obj:
+            if entries is None:
+                entries = []
+            entries.append((fn, arg))
+    if entries is None:
+        return obj
+    shadow = _QueuedShadow()
+    sd = shadow.__dict__
+    sd.update(obj.__dict__)
+    h = sd.pop("_nslot")
+    sd.pop(field._name, None)
+    try:
+        field._hand_back(shadow, h)     # the row's value, row-less shaped
+    except (ValueError, AttributeError, TypeError):
+        pass                            # stale, or absent: none to start from
+    for fn, arg in entries:
+        try:
+            fn(shadow, arg)             # its row-less path: no row write
+        except Exception:               # noqa: BLE001 - the drain logs it
+            pass
+    return shadow
+
+
 class _NoObject:
     """The weakly referenceable owner of a queued push that takes no object
     (push_globals)."""
@@ -5578,6 +5687,8 @@ def drain(boundary: bool = False) -> None:
                               "drain: %r; the drain carries on"
                               % (site[0], label, e))
                     traceback.print_exception(e, file=sys.stderr)
+    if not pushes:
+        _clear_owned_pending()
 
 
 def _discard_pending_rows() -> None:
@@ -5585,6 +5696,7 @@ def _discard_pending_rows() -> None:
     free or push may reach it. Transform-slot frees still apply: the store
     was not cleared."""
     _pending_pushes.clear()
+    _clear_owned_pending()
     while True:
         frees = _h.combat_take_frees()
         if not frees:

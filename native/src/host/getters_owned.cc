@@ -4,6 +4,7 @@
 #include "getters_internal.h"
 
 #include "combat_write_apply.h"  // rowobj: kRef resolves a handle
+#include "owned_descr.h"         // read-your-writes: pending_off_main
 
 #include <array>
 #include <cstdint>
@@ -264,6 +265,10 @@ int peek_nslot(PyObject* d, long long* h) {
 // imports; Stage 4b Task 4, a Task 3 review carry).
 int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* has, long long* h) {
     if (resolve_field(f) < 0) return -1;
+    // Read-your-writes (Stage 7b, spec §5.4): an owned write queued off the
+    // main thread is seen there only by the descriptor's Python body, so
+    // the replica stands aside on that thread until the drain.
+    if (owned_descr::pending_off_main()) return 0;
     *d = fast_dict(f, self);
     if (*d == nullptr) return 0;
     *has = peek_nslot(*d, h);

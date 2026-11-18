@@ -246,6 +246,24 @@ def test_an_added_child_is_a_whole_write_and_bumps_children_gen():
     assert a._parent_subsystem is parent and b.GetParentSubsystem() is parent
 
 
+def test_two_off_main_adds_before_a_drain_keep_both():
+    """Controller L1 (the review's probe): the second AddChildSubsystem's
+    read sees the first's queued write (read-your-writes off the main
+    thread), so its whole write keeps both."""
+    parent, a, b = ShipSubsystem("P"), ShipSubsystem("A"), ShipSubsystem("B")
+
+    def both():
+        parent.AddChildSubsystem(a)
+        parent.AddChildSubsystem(b)
+        assert tuple(parent._children) == (a, b)        # read-your-writes
+        assert parent.GetNumChildSubsystems() == 2      # the C getter too
+        assert parent.GetChildSubsystem(1) is b
+    _off_main(both)
+    assert parent._children == ()                       # main: the row
+    nc.drain()
+    assert parent._children == (a, b), parent._children
+
+
 def test_an_added_child_off_main_lands_at_the_drain():
     parent, a = ShipSubsystem("P"), ShipSubsystem("A")
     g = nc._children_gen
@@ -341,6 +359,34 @@ def test_a_kernel_written_list_reads_in_row_order():
     assert parent.GetChildSubsystem(0) is None
 
 
+def test_a_collected_member_is_left_out_on_the_c_path():
+    """Review N3: a row whose member's object is gone (a kernel-written list
+    holds no keep) reads it as left out, in C as in the Python body."""
+    import gc
+    from engine.core import ids
+    parent = ShipSubsystem("P")
+    kid = ShipSubsystem("K")
+    parent.AddChildSubsystem(kid)
+    gone = ShipSubsystem("Gone")
+    gone_h = gone.__dict__["_nslot"]
+    _h.combat_set_ids(parent.__dict__["_nslot"], nc._fid("_children"),
+                      [gone_h, kid.__dict__["_nslot"]])
+    ids.unregister(gone.GetObjID())     # what release_ids does for a ship's
+    del gone
+    gc.collect()
+    assert _h.combat_row_object(gone_h) is None
+    out, sites = _h._test_getter_fast_path(
+        parent, "ShipSubsystem.GetNumChildSubsystems")
+    assert out == 1 and "children_row" in sites
+    out, sites = _h._test_getter_fast_path(
+        parent, "ShipSubsystem.GetChildSubsystem", 0)
+    assert out is kid and "children_row" in sites
+    assert parent.GetNumChildSubsystems() == \
+        subsystems._num_child_subsystems_body(parent) == 1
+    for arg in (0, 1, "K", "Gone"):
+        _same(parent, arg)
+
+
 def test_the_int_argument_takes_the_row_path_in_c():
     parent, kids = _family()
     out, sites = _h._test_getter_fast_path(
@@ -422,3 +468,19 @@ def test_a_registered_pulse_cannon_pushes_its_module_from_its_property():
     assert (row["module_ok"], row["launch_speed"], row["lifetime"]) == \
         (ok, speed, life)
     assert ok == 1
+
+
+@pytest.mark.parametrize("method", ["IsDamaged", "IsDisabled", "IsDestroyed"])
+def test_the_weapon_system_predicates_read_children_once(monkeypatch, method):
+    """Review M1 (spec §3.3): each builds the `_children` tuple once."""
+    system, _kids = _family()
+    reads = []
+    real = nc.OwnedRefList.__get__
+
+    def counting(self, obj, owner=None):
+        if obj is system and self._name == "_children":
+            reads.append(1)
+        return real(self, obj, owner)
+    monkeypatch.setattr(nc.OwnedRefList, "__get__", counting)
+    getattr(system, method)()
+    assert len(reads) == 1, (method, len(reads))

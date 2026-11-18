@@ -57,6 +57,18 @@
 
 namespace dauntless::host::owned_descr {
 
+namespace detail {
+bool g_pending = false;
+unsigned long g_main_ident = 0;
+}  // namespace detail
+
+void set_pending(bool on, unsigned long main_ident) {
+    detail::g_pending = on;
+    detail::g_main_ident = main_ident;
+}
+
+bool pending() { return detail::g_pending; }
+
 namespace {
 
 namespace cb = dauntless::combat;
@@ -152,7 +164,10 @@ PyObject* descr_get(PyObject* self, PyObject* obj, PyObject* type) {
         if (r == nullptr) return nullptr;
         Py_DECREF(r);
     }
-    if (instance && d->kind > 0) {
+    // Off the main thread with an owned write queued, the slow body reads
+    // (it overlays the queued writes: read-your-writes). On the main thread
+    // this is one false bool test.
+    if (instance && d->kind > 0 && !pending_off_main()) {
         PyObject* v = row_read(d, obj);
         if (v != nullptr || PyErr_Occurred()) return v;
     }

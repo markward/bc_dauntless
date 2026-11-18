@@ -208,7 +208,7 @@ Owned, each would be slow or would silently fall back:
 | `IsObjectKnown` (`:1619`), 17/t | `in` over a set | `_h.combat_ids_contains(h, fid, id)`: no frozenset is built |
 | `GetPositionTG` (`:966`), emit-direction body (`:1136-1138`) | three point reads | read once |
 | `GetAmmoType` / `GetCurrentAmmoType` (`weapon_subsystems.py:1887, 1899`), 39/t | dict `.get` | the slot map's `_lookup(obj, slot)`: one binding call, no dict built |
-| `getters_rows.cc` `g_radius`, `g_scale`, `g_cloaking_subsystem`, `g_property`; `getters_rosters.cc` `g_hidden` (`kDict`) | dict | with A: renamed `kGeneric` (state 2, `PyObject_GetAttr` → C get). With B: `kScalar` / new `kRef` |
+| `getters_rows.cc` `g_radius`, `g_scale`, `g_cloaking_subsystem`, `g_property`; `getters_rosters.cc` `g_hidden` (`kDict`) | dict | the owned-read replicas: `kRef` for a ref (`g_property`, Task 2; `g_cloaking_subsystem`, Task 3), `kScalar` for a scalar (`g_radius`, `g_scale`, `g_hidden`, Task 3). **Ruled (controller, 2026-11-18, Task 2 review L2): no `kGeneric`.** Reason: kGeneric would run the descriptor's Python slow body for a row-less or pre-configure object, which breaks the 4b pin that the C getters run no Python (`test_stage4b_condition_getters.py::test_the_getters_run_no_python`); the replicas read the row and a row-less dict in C |
 
 `GetSubsystems` (12 slots, 6.9/t) gets a C getter over the mount order only
 under B. (Ruled A, §3.2 Outcome: the "with B" / "under B" items are
@@ -306,6 +306,28 @@ its `push_field` / `push_ids` call goes:
   `set_at`;
 - `_ammo_by_slot[k] =` `weapon_subsystems.py:1824`;
 - `_spheres.append` `nebula.py:43`.
+
+**Read-your-writes off the main thread (controller ruling, Task 2 review
+L1; our design).** A whole write built from a read must never lose an
+earlier queued write: off the main thread an owned write is queued, so the
+row does not hold it until the drain. The rule: an off-main read of an
+owned field sees that object's latest queued writes of that field. Every
+owned read body (and the C get and the C getters' owned replicas, which
+then defer to it) tests one flag first, `native_combat._owned_pending`
+(mirrored to C by `owned_set_pending`). The flag is set by the first queued
+owned write and cleared when a drain empties the queue. Only when it is
+set, the object has a row and the thread is not the main one, does the
+read run on `_queued_view`: a row-less shadow of the object holding the
+row's value (the field's `_hand_back`) with the queued writes applied in
+order by the drain's own functions (whole write, `set_at`, `del`, memo
+store), on their row-less path. So the value has the kind's ROW-LESS shape
+(a ref list reads a list, a scalar as given), not the row's normalised
+one. The main thread is never overlaid: it reads the row until the drain,
+which keeps its recorded order. Main-thread cost: one false global test
+(Python bodies) or one false C bool (C get, replicas). Pinned by
+`test_owned_kinds_7b.py` (scalar, ref, point, set_at + del, the flag) and
+`test_stage7b_subsystem_fields.py` (two off-main AddChildSubsystem keep
+both). Not covered: the torpedo table's `_OwnedTorp` kinds (Task 5).
 
 A new guard (plan Task 1, `test_owned_container_inplace_guard.py`) fails on
 any in-place mutator call or subscript store through an owned container

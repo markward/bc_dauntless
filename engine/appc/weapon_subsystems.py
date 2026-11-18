@@ -1410,35 +1410,40 @@ class WeaponSystem(PoweredSubsystem):
     # constructed parent (condition == max_condition) still reports zero;
     # leaf emitters with damaged condition report the damage themselves.
 
+    # Each reads `_children` ONCE (Stage 7b, spec §3.3): it is row-owned, and
+    # every read builds a tuple.
     def IsDamaged(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter (no sub-hardpoints): use condition-based predicate.
             return ShipSubsystem.IsDamaged(self)
         if self._damaged:
             # Honour the explicit flag set by ShipSubsystem.SetDamaged.
             return 1
-        for c in self._children:
+        for c in children:
             if c.IsDamaged() or c.IsDestroyed():
                 return 1
         return 0
 
     def IsDisabled(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDisabled(self)
-        for c in self._children:
+        for c in children:
             if not c.IsDisabled():
                 return 0
         return 1
 
     def IsDestroyed(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDestroyed(self)
         if self._destroyed:
             # Honour the explicit flag set by ShipSubsystem.SetDestroyed.
             return 1
-        for c in self._children:
+        for c in children:
             if not c.IsDestroyed():
                 return 0
         return 1
