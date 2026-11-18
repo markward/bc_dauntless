@@ -3,6 +3,8 @@
 // Task 6).
 #include "getters_internal.h"
 
+#include "combat_write_apply.h"  // rowobj: kRef resolves a handle
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +22,13 @@ namespace dauntless::host::method_getters::detail {
 //   NativeMountRefField, PresenceField, ...): no __get__, the instance dict
 //   is the truth; a dict miss is the descriptor object itself (generic
 //   attribute lookup).
+// * kRef: OwnedRef (Stage 7b Task 1; spec 2026-11-18 §3.1 option B, the
+//   Q5 microbenchmark's choice), its `_get_slow` replicated: `_nslot` ->
+//   the row's ref -> a handle's object (THE ROW OBJECT TABLE, rowobj; None
+//   for a collected one) or None for -1; a -2 (the referent the row cannot
+//   name, held in `<name>_keep`) is the descriptor's own read
+//   (PyObject_GetAttr); a stale handle falls through to the dict, then
+//   `_off_row` (PyObject_GetAttr), as the descriptor does.
 // * kScalar / kPoint / kOptTuple: OwnedScalar, OwnedPoint, OwnedOptTuple,
 //   whose __get__ (native_combat.OwnedField.__get__ / _off_row,
 //   _OwnedAggregate.__get__, OwnedPoint._off_row / _read,
@@ -113,6 +122,7 @@ int resolve_field(FieldRef& f) {
         }
         const char* cls_name = f.kind == FieldKind::kScalar  ? "OwnedScalar"
                                : f.kind == FieldKind::kPoint ? "OwnedPoint"
+                               : f.kind == FieldKind::kRef   ? "OwnedRef"
                                                              : "OwnedOptTuple";
         PyObject* cls = attr_of(nc, cls_name);
         if (cls == nullptr) break;
@@ -299,6 +309,20 @@ RowRead row_point(const FieldRef& f, long long h, double xyz[3]) {
     return kRowOk;
 }
 
+// combat_get_ref(h, fid) in C (OwnedRef._get_slow): kRowOk with the handle
+// or -1 in *t; kRowAsk for -2 (the keep: the descriptor reads it); kRowStale
+// for the mirror's invalid_argument.
+RowRead row_ref(const FieldRef& f, long long h, std::int64_t* t) {
+    try {
+        *t = cb::mirror().get_ref(h, f.fid);
+    } catch (const std::invalid_argument&) {
+        return kRowStale;
+    } catch (const std::exception&) {
+        return kRowAsk;
+    }
+    return *t == cb::kRefUnrepresentable ? kRowAsk : kRowOk;
+}
+
 // combat_get_floats(h, fid) in C (OwnedOptTuple._read: an empty list is
 // None).
 RowRead row_floats(const FieldRef& f, long long h, std::vector<double>* out) {
@@ -460,6 +484,30 @@ PyObject* float_tuple(const std::vector<double>& vals) {
         PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(k), x);
     }
     return t;
+}
+
+PyObject* owned_ref_object(FieldRef& f, PyObject* self) {
+    PyObject* d;
+    int has = 0;
+    long long h = 0;
+    PyObject* obj = nullptr;
+    const int fast = owned_fast(f, self, &d, &has, &h);
+    if (fast < 0) return nullptr;
+    if (fast == 0) return ask_python(f, self, &obj) < 0 ? nullptr : obj;
+    if (has) {
+        std::int64_t t = -1;
+        const RowRead r = row_ref(f, h, &t);
+        if (r == kRowOk) {
+            if (t >= 0) {
+                PyObject* o = rowobj::get(t);
+                return o != nullptr ? o : Py_NewRef(Py_None);
+            }
+            return Py_NewRef(Py_None);
+        }
+        if (r == kRowAsk) return ask_python(f, self, &obj) < 0 ? nullptr : obj;
+    }
+    if (dict_value(f, d, &obj) == 0) return obj;
+    return ask_python(f, self, &obj) < 0 ? nullptr : obj;  // _off_row
 }
 
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self) {

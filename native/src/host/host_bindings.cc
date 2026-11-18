@@ -8414,10 +8414,11 @@ void set_held_target(PyObject* sys, PyObject* value) {
         } catch (const std::exception&) {
         }
         if (stored) {
-            if (t == cb::kRefUnrepresentable) dict_set(hd.dict.p, h.names[kHeldTarget], value);
-            else dict_pop(hd.dict.p, h.names[kHeldTarget]);
+            // OwnedRef._write (Stage 7b: a -2 referent lives in the keep,
+            // never under the field's own name).
+            dict_pop(hd.dict.p, h.names[kHeldTarget]);
             if (value == Py_None) dict_pop(hd.dict.p, h.held_keep);
-            else dict_set(hd.dict.p, h.held_keep, value);   // liveness only
+            else dict_set(hd.dict.p, h.held_keep, value);   // liveness; the -2 read
             return;
         }
     }
@@ -22555,6 +22556,45 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("field"),
               "An id-list field as a tuple of ints.");
+        // Stage 7b Task 1 (spec 2026-11-18 §4): the reads the new owned
+        // kinds need. A stale handle raises ValueError, as every read.
+        m.def("combat_ids_contains",
+              [fld](std::int64_t h, int f, std::int64_t id) {
+                  const std::vector<std::int64_t> v =
+                      cb::mirror().get_ids(h, fld(f));
+                  return std::find(v.begin(), v.end(), id) != v.end();
+              },
+              py::arg("handle"), py::arg("field"), py::arg("id"),
+              "Is `id` in an id-list field (OwnedIds.contains: no tuple or "
+              "frozenset is built)?");
+        m.def("combat_get_vec",
+              [fld](std::int64_t h, int f) -> py::object {
+                  const std::vector<double> v = cb::mirror().get_fv(h, fld(f));
+                  if (v.empty()) return py::none();
+                  py::tuple t(v.size());
+                  for (size_t i = 0; i < v.size(); ++i)
+                      t[i] = py::float_(v[i]);
+                  return std::move(t);
+              },
+              py::arg("handle"), py::arg("field"),
+              "A Vec3 / Vec4 field (OwnedVecTuple, OwnedHullBox) as a tuple "
+              "of floats, or None when the row holds it unset.");
+        m.def("combat_get_spheres",
+              [](std::int64_t h) {
+                  const cb::ObjectRow* r = cb::mirror().object(h);
+                  if (r == nullptr)
+                      throw std::invalid_argument(
+                          "combat mirror: stale or non-Object handle");
+                  py::tuple t(r->spheres.size());
+                  for (size_t i = 0; i < r->spheres.size(); ++i) {
+                      const cb::Sphere& sp = r->spheres[i];
+                      t[i] = py::make_tuple(sp.x, sp.y, sp.z, sp.r);
+                  }
+                  return t;
+              },
+              py::arg("handle"),
+              "An Object row's spheres (OwnedSpheres) as a tuple of "
+              "(x, y, z, r) float tuples.");
         m.def("combat_set_id_lists",
               [fld](std::int64_t h, int f,
                     const std::vector<std::vector<std::int64_t>>& v) {

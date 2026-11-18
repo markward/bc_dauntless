@@ -514,14 +514,18 @@ def test_owned_ref_reads_the_registry_object():
 
 
 def test_unnameable_ref_survives_in_dict():
-    """Review Focus 2: a referent the mirror cannot name is kept in
-    __dict__ and read back as itself; the row holds -2."""
+    """Review Focus 2: a referent the mirror cannot name is kept (in
+    `<name>_keep` since Stage 7b) and read back as itself; the row holds
+    -2."""
     o, plain = _refs(), _Plain()
     fid = nc._fid("_target")
     o.t = plain
     assert o.t is plain
     assert _h.combat_get_ref(_row(o), fid) == -2
-    assert o.__dict__["t"] is plain     # owned-guard: the descriptor's copy
+    # Stage 7b Task 1 (spec 2026-11-18 §5.1): the keep holds it, never
+    # __dict__[name].
+    assert "t" not in o.__dict__
+    assert o.__dict__["t_keep"] is plain
     s = _object()
     o.t = s                              # nameable again: no dict copy
     assert o.t is s

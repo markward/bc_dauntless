@@ -319,6 +319,7 @@ _REQUIRED_BINDINGS = (
     "combat_get_floats", "combat_push_float_at", "combat_get_ids",
     # Owned refs and offsets (Stage 3b Task 7).
     "combat_get_ref", "combat_get_offset",
+    "combat_get_vec", "combat_get_spheres", "combat_ids_contains",
     # Articulation's inputs, pushed by value (Stage 3c Task 11).
     "combat_set_rig", "combat_get_rig", "combat_set_player",
     "combat_set_art_dev_override", "combat_set_art_leaf",
@@ -615,6 +616,7 @@ def reset() -> None:
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _ai_row_counts["last_status_coerced"] = 0
+    _setter_refusals.clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
     _forget_part_caches()
@@ -985,11 +987,27 @@ def _call(obj, fn, *args) -> None:
     fn(*args)
 
 
+# Every value a setter refused (Stage 7b, spec 2026-11-18 §5.2, the Q4
+# ruling): field name -> count since the last reset(). Stock reads 0.
+_setter_refusals: dict = {}
+
+
+def setter_refusals() -> dict:
+    """{field name: refusals} since the last reset(): each a value a
+    setter raised TypeError for because the row cannot hold it
+    (`_cannot_hold`; spec 2026-11-18 §5.2). A fresh dict; stock reads
+    empty."""
+    return dict(_setter_refusals)
+
+
 def _cannot_hold(field, value, e) -> TypeError:
     """The TypeError a mirrored setter raises for a value its row cannot
-    hold (Stage 3e; our design): nothing has been written."""
+    hold (Stage 3e; our design): nothing has been written. Counted in
+    setter_refusals() under the field's name (Stage 7b)."""
+    name = getattr(field, "_name", "?")
+    _setter_refusals[name] = _setter_refusals.get(name, 0) + 1
     return TypeError("%s cannot hold %r: %s"
-                     % (field._name, type(value).__name__, e))
+                     % (name, type(value).__name__, e))
 
 
 def _int64(v) -> None:
@@ -1239,7 +1257,16 @@ class OwnedField(NativeField):
         elif _get_ident() != _MAIN_IDENT:
             _queue_push(obj, _push_owned_queued, (self, value), self._name)
         else:
-            self._push_scalar(obj, h, value)
+            self._set_row(obj, h, value)
+
+    def _set_row(self, obj, h, value) -> None:
+        """A SETTER's write of a validated value into row `h`, on the main
+        thread (at the assignment, or at the drain for one queued off it):
+        the push, and any side effect a kind attaches to an assignment
+        (Stage 7b: OwnedMountRef's mount order and arriving flag), so a
+        queued write carries its side effect in the same item.
+        Registration's push (`_push`) makes none."""
+        self._push_scalar(obj, h, value)
 
     def _off_row(self, d):
         """A read neither the row nor the dict can answer (no row, or a
@@ -1317,8 +1344,7 @@ class OwnedScalar(OwnedField):
                 raise TypeError("not a number: %r" % type(value).__name__)
             float(value)
         except (TypeError, ValueError, OverflowError) as e:
-            raise TypeError("%s cannot hold %r: %s"
-                            % (self._name, type(value).__name__, e)) from None
+            raise _cannot_hold(self, value, e) from None
 
     def __set__(self, obj, value) -> None:
         t = type(value)
@@ -1401,7 +1427,7 @@ def _push_owned_queued(obj, arg) -> None:
     field, value = arg
     h = obj.__dict__.get("_nslot")
     if h is not None:
-        field._push_scalar(obj, h, value)
+        field._set_row(obj, h, value)
     else:
         obj.__dict__[field._name] = value
 
@@ -1734,18 +1760,29 @@ class OwnedRef(_OwnedRefKind):
     (unregistered, or another kind).
 
     Read: a handle -> its object (row_object); -1 -> None; -2 -> the
-    object kept in `__dict__[name]`. So a script-set target the mirror
+    object kept in `<name>_keep`. So a script-set target the mirror
     cannot name reads back as itself (SDK-forced: GetTarget returns what
-    SetTarget was given). Write: pushes the handle and keeps no dict copy;
-    a referent with no handle pushes -2 and is kept in `__dict__`.
-    forget_rows hands back the object.
+    SetTarget was given). Write: pushes the handle and keeps no
+    `__dict__[name]` copy; a referent with no handle pushes -2. The
+    referent written is kept in `<name>_keep` (_OwnedRefKind: liveness),
+    which is never read for the value except at a -2 entry (Stage 7b
+    Task 1, spec 2026-11-18 §5.1: before it the -2 referent sat in
+    `__dict__[name]`; so no owned name is a key of the dict while the row
+    lives). forget_rows hands back the object. A stale handle reads the
+    dict copy, if any (never the keep).
 
-    The referent written is also kept alive in `<name>_keep`
-    (_OwnedRefKind). ⚠️ A C++ writer must not store -2 here: the getter
-    would find no object."""
+    `lazy=True` (`ShipSubsystem._property`, the old PartKeyRefField's
+    rule): a TGModelProperty referent with no row is registered at the
+    push (subsystem properties are shared templates with no `__init__`
+    hook).
 
-    def __init__(self, target: str, key=None) -> None:
+    ⚠️ A C++ writer must not store -2 here: the keep would name an object
+    the row does not. The startfire glue's `_held_target` store
+    (host_bindings.cc owned::set_held_target) replicates `_write`."""
+
+    def __init__(self, target: str, key=None, lazy: bool = False) -> None:
         super().__init__(target, None, key)
+        self._lazy = lazy
 
     def _get_slow(self, obj, owner=None):
         if obj is None:
@@ -1756,11 +1793,16 @@ class OwnedRef(_OwnedRefKind):
             try:
                 t = _h.combat_get_ref(h, self._id())
             except ValueError:
-                t = REF_UNREPRESENTABLE  # stale: the dict copy, if any
-            if t >= 0:
-                return _h.combat_row_object(t)
-            if t == REF_NONE:
-                return None
+                t = None            # stale: the dict copy, if any
+            if t is not None:
+                if t >= 0:
+                    return _h.combat_row_object(t)
+                if t == REF_NONE:
+                    return None
+                try:
+                    return d[self._keep]    # -2: the referent, kept
+                except KeyError:
+                    return self._off_row(d)
         try:
             return d[self._name]
         except KeyError:
@@ -1768,36 +1810,69 @@ class OwnedRef(_OwnedRefKind):
 
     __get__ = _get_slow
 
+    def _row_referent(self, obj, h):
+        """What row `h` names, as a read gives it (ValueError: stale)."""
+        t = _h.combat_get_ref(h, self._id())
+        if t >= 0:
+            return _h.combat_row_object(t)
+        if t == REF_NONE:
+            return None
+        return obj.__dict__.get(self._keep)
+
+    def _handle(self, value) -> int:
+        if value is None:
+            return REF_NONE
+        if self._lazy and _slot_of(value) is None and _is_property(value):
+            register(value, "Property")
+        return _handle_of(value, self._target)
+
     def _write(self, obj, h, value) -> None:
-        t = REF_NONE if value is None else _handle_of(value, self._target)
+        t = self._handle(value)
         # A stale holder or referent raises ValueError, nothing written
         # (Stage 3e; before it a stale referent was dropped).
         _h.combat_set_ref(h, self._id(), t)
         d = obj.__dict__
-        if t == REF_UNREPRESENTABLE:
-            d[self._name] = value
-        else:
-            d.pop(self._name, None)
+        d.pop(self._name, None)
         if value is None:
             d.pop(self._keep, None)
         else:
-            d[self._keep] = value   # liveness only, never read
+            d[self._keep] = value   # liveness; at a -2 entry, the read
 
     def _hand_back(self, obj, h) -> None:
         d = obj.__dict__
         t = _h.combat_get_ref(h, self._id())
-        d.pop(self._keep, None)     # __dict__[name] holds it from here
+        keep = d.pop(self._keep, None)  # __dict__[name] holds it from here
         if t == REF_UNREPRESENTABLE:
-            return                  # the referent is in __dict__ already
+            if keep is not None:
+                d[self._name] = keep
+            return
         d[self._name] = None if t == REF_NONE else _h.combat_row_object(t)
 
-    def _release(self, obj, h) -> None:
-        try:
-            if _h.combat_get_ref(h, self._id()) == REF_UNREPRESENTABLE:
-                return              # the dict keeps the unnameable referent
-        except ValueError:
-            return
-        obj.__dict__.pop(self._name, None)
+
+class OwnedMountRef(OwnedRef):
+    """A ship's subsystem slot the row OWNS (`_hull`, `_phaser_system`, ...;
+    native App layer Stage 7b, spec 2026-11-18 §4; our design): an
+    OwnedRef("Subsystem") whose ASSIGNMENT also re-pushes the ship's mount
+    order when the slot's identity changes (the old NativeMountRefField's
+    rule: the same object again pushes none), and with `arriving=True`
+    (`_warp_engine_subsystem`, the old WarpSlotField) the ship's
+    `arriving` flag on every assignment. Both side effects run in
+    `_set_row`: at the assignment on the main thread, or in the SAME queued
+    item as the write off it; registration's push makes neither (a ship's
+    mount order is pushed once its rows exist: _push_pending)."""
+
+    def __init__(self, target: str = "Subsystem", key=None,
+                 arriving: bool = False) -> None:
+        super().__init__(target, key)
+        self._arriving = arriving
+
+    def _set_row(self, obj, h, value) -> None:
+        old = self._row_referent(obj, h)
+        self._write(obj, h, value)
+        if old is not value:
+            push_mount_order(obj)
+        if self._arriving:
+            push_arriving(obj)
 
 
 _NO_MEMBER = object()
@@ -1907,6 +1982,12 @@ class OwnedRefList(_OwnedRefKind):
     def _write(self, obj, h, value) -> None:
         values = list(value)
         ids = [_handle_of(v, self._target) for v in values]
+        if self._key == "_children":
+            # As NativeRefList's push (native_render_feed's glow item
+            # re-checks a controller's region classes): every write,
+            # registration's included; a queued one at the drain.
+            global _children_gen
+            _children_gen += 1
         _h.combat_set_ids(h, self._id(), ids)
         unnamed = [v for v, t in zip(values, ids) if t == REF_UNREPRESENTABLE]
         d = obj.__dict__
@@ -1988,7 +2069,7 @@ class _OwnedValue(_OwnedAggregate):
         elif _get_ident() != _MAIN_IDENT:
             _queue_push(obj, _push_owned_queued, (self, value), self._name)
         else:
-            self._push_scalar(obj, h, value)
+            self._set_row(obj, h, value)
 
     def _push(self, obj, h, value) -> None:
         # A validated value always encodes: a ValueError is a stale handle,
@@ -2021,17 +2102,21 @@ class OwnedPoint(_OwnedValue):
         self._optional = optional
 
     def _validate(self, value):
-        if value is None:
-            if self._optional:
-                return None
-            raise TypeError("%s is not optional" % self._name)
-        if not isinstance(value, TGPoint3):
-            raise TypeError("not a TGPoint3: %r" % type(value).__name__)
-        for c in (value.x, value.y, value.z):
-            # As OwnedOptTuple: a number, never a numeric string.
-            if isinstance(c, (str, bytes)) or not isinstance(c, (int, float)):
-                raise TypeError("TGPoint3 component is not a number: %r"
-                                % type(c).__name__)
+        try:
+            if value is None:
+                if self._optional:
+                    return None
+                raise TypeError("%s is not optional" % self._name)
+            if not isinstance(value, TGPoint3):
+                raise TypeError("not a TGPoint3: %r" % type(value).__name__)
+            for c in (value.x, value.y, value.z):
+                # As OwnedOptTuple: a number, never a numeric string.
+                if isinstance(c, (str, bytes)) \
+                        or not isinstance(c, (int, float)):
+                    raise TypeError("TGPoint3 component is not a number: %r"
+                                    % type(c).__name__)
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
         return value
 
     def _off_row(self, d):
@@ -2081,14 +2166,18 @@ class OwnedOptTuple(_OwnedValue):
     def _validate(self, value):
         if value is None:
             return None
-        if type(value) not in (list, tuple) or len(value) != self._n:
-            raise TypeError("%s needs None or %d numbers"
-                            % (self._name, self._n))
-        out = []
-        for x in value:
-            if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
-                raise TypeError("not a number: %r" % type(x).__name__)
-            out.append(float(x))
+        try:
+            if type(value) not in (list, tuple) or len(value) != self._n:
+                raise TypeError("%s needs None or %d numbers"
+                                % (self._name, self._n))
+            out = []
+            for x in value:
+                if isinstance(x, (str, bytes)) \
+                        or not isinstance(x, (int, float)):
+                    raise TypeError("not a number: %r" % type(x).__name__)
+                out.append(float(x))
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
         return tuple(out)
 
     def _read(self, h):
@@ -2129,8 +2218,7 @@ class OwnedOptView(OwnedOptTuple):
         try:
             items = self._encode_value(value)
         except (AttributeError, TypeError, ValueError) as e:
-            raise TypeError("%s cannot hold %r: %s"
-                            % (self._name, type(value).__name__, e)) from None
+            raise _cannot_hold(self, value, e) from None
         return super()._validate(tuple(items))
 
     def __get__(self, obj, owner=None):
@@ -2166,9 +2254,11 @@ class OwnedOptFloat(OwnedOptTuple):
             return None
         if isinstance(value, (str, bytes)) or not isinstance(value,
                                                              (int, float)):
-            raise TypeError("%s needs None or a number, not %r"
-                            % (self._name, type(value).__name__))
-        return float(value)
+            raise _cannot_hold(self, value, "needs None or a number")
+        try:
+            return float(value)
+        except OverflowError as e:
+            raise _cannot_hold(self, value, e) from None
 
     def _present(self, h) -> bool:
         """Row `h`'s presence flag (ValueError: a stale handle)."""
@@ -2233,6 +2323,358 @@ class TurnGoalSetpoint(OwnedPoint):
     def __set__(self, obj, value) -> None:
         super().__set__(obj, value)
         obj._turn_goal_owns_setpoint = False
+
+
+# ── Stage 7b kinds (spec 2026-11-18 §4; our design) ─────────────────────────
+# The owned kinds the static config families convert to. Each is an
+# OwnedField subclass (so _owned_fields_of, hand_back_owned and _row_state
+# see it), refuses a value its row cannot hold through _cannot_hold (counted
+# in setter_refusals()), reads a FRESH immutable value, and with no row is a
+# plain __dict__ attribute holding the normalised value.
+
+def _numbers(value, n: int, what: str) -> tuple:
+    """`value` as an n-tuple of floats: a list or tuple of n ints and floats
+    (never a str). TypeError otherwise."""
+    if type(value) not in (list, tuple) or len(value) != n:
+        raise TypeError("%s needs %d numbers, not %r"
+                        % (what, n, type(value).__name__))
+    out = []
+    for x in value:
+        if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
+            raise TypeError("not a number: %r" % type(x).__name__)
+        out.append(float(x))
+    return tuple(out)
+
+
+class OwnedVecTuple(_OwnedValue):
+    """An n-tuple of floats over a Vec3 (n=3: MetaNebula `_fbm`, `_seed`)
+    or Vec4 (n=4: a beam's `_outer_shell_color`, `_inner_core_color`) row
+    field. Reads a tuple of floats. A write takes a list or tuple of n ints
+    and floats (None too when `optional`); anything else is refused. A
+    non-optional field the row holds unset (never written) reads
+    AttributeError; an optional one reads None, with or without a row
+    (`_seed`: None is "not derived yet")."""
+
+    def __init__(self, n: int, key=None, optional: bool = False) -> None:
+        super().__init__(list, key)
+        self._n = n
+        self._optional = optional
+
+    def _validate(self, value):
+        if value is None and self._optional:
+            return None
+        try:
+            if value is None:
+                raise TypeError("%s is not optional" % self._name)
+            return _numbers(value, self._n, self._name)
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _off_row(self, d):
+        if self._optional and "_nslot" not in d:
+            return None
+        raise AttributeError(self._name) from None
+
+    def _read(self, h):
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        v = _h.combat_get_vec(h, f)
+        if v is None and not self._optional:
+            raise AttributeError(self._name)
+        return v
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        _h.combat_set_fv(h, f, [] if value is None else list(value))
+
+    def _hand_back(self, obj, h) -> None:
+        try:
+            super()._hand_back(obj, h)
+        except AttributeError:
+            pass                    # never written: it stays absent
+
+
+class OwnedIds(_OwnedAggregate):
+    """An id list (`list`: SensorSubsystem `_probe_ids`) or set (`set`:
+    `_known_objects`) the row owns. Reads a tuple / a frozenset (an
+    in-place edit raises: assign the whole value). A write takes an
+    iterable of ints within int64; anything else is refused. `contains`
+    answers membership from the row without building the container."""
+
+    def __init__(self, type_, key=None) -> None:
+        if type_ not in (list, set):
+            raise TypeError("OwnedIds is list or set")
+        super().__init__(type_, key)
+
+    def _validate(self, value):
+        try:
+            ids = []
+            for i in value:
+                if not isinstance(i, int):
+                    raise TypeError("not an int id: %r" % type(i).__name__)
+                _int64(i)
+                ids.append(int(i))
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return tuple(ids) if self._type is list else frozenset(ids)
+
+    def _read(self, h):
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        ids = _h.combat_get_ids(h, f)
+        return ids if self._type is list else frozenset(ids)
+
+    _read_view = _read
+
+    def _write(self, obj, h, value) -> None:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        _h.combat_set_ids(h, f, list(value))
+
+    def contains(self, obj, id_) -> bool:
+        """`id_ in obj.<field>`, answered from the row (combat_ids_contains)
+        for an exact int; any other value, or no row, by `in` on the
+        read."""
+        h = obj.__dict__.get("_nslot")
+        if h is not None and type(id_) is int \
+                and -_INT64_LIMIT <= id_ < _INT64_LIMIT:
+            f = self._fast
+            if f is None:
+                f = self._fast = _fid(self._key)
+            try:
+                return _h.combat_ids_contains(h, f, id_)
+            except ValueError:
+                pass                # a stale handle: the dict copy
+        return id_ in self.__get__(obj)
+
+
+class OwnedClassDefault(OwnedScalar):
+    """A class constant an instance may override, the row OWNS
+    (PoweredSubsystem.POWER_MODE, DRAWS_DIRECT_FROM_MAIN, the cloak's
+    CLOAK_RESERVE_DRAIN_PER_SECOND: the native power piece reads them per
+    consumer). Read on the CLASS it is the constant `default`. On an
+    instance it is the row's value: registration pushes `default` when the
+    instance has no override (_push_all), an instance write writes the row
+    (validated as OwnedScalar), and `del` pushes `default` again. With no
+    row it is the instance's override, else `default`; `del` removes the
+    override (AttributeError when there is none). A subclass with its own
+    default declares its own OwnedClassDefault."""
+
+    def __init__(self, type_, default, key=None) -> None:
+        super().__init__(type_, key)
+        self._absent = default
+
+    def _get_slow(self, obj, owner=None):
+        if obj is None:
+            return self._absent
+        return OwnedField._get_slow(self, obj, owner)
+
+    __get__ = _get_slow
+
+    def _off_row(self, d):
+        return self._absent
+
+    def __delete__(self, obj) -> None:
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is None:
+            try:
+                del d[self._name]
+            except KeyError:
+                raise AttributeError(self._name) from None
+            return
+        if _get_ident() != _MAIN_IDENT:
+            _queue_push(obj, _push_owned_queued, (self, self._absent),
+                        self._name)
+            return
+        self._set_row(obj, h, self._absent)
+
+
+class OwnedSlotMap(_OwnedRefKind):
+    """TorpedoSystem._ammo_by_slot, a {slot: ammo} dict the row OWNS, as
+    the interleaved ids [slot, Ammo handle, ...] in dict order (-1: a slot
+    holding None; -2: an ammo the mirror cannot name, kept in order in the
+    side dict `<name>_unnamed` {slot: ammo}, spec §5.1). Reads a FRESH dict
+    (editing it changes nothing: assign the whole value). `_lookup(obj,
+    slot)` is the dict's `.get(slot)` from the row, with no dict built. A
+    write takes a mapping whose slots are ints within int64; anything else
+    is refused. The ammo written is kept alive in `<name>_keep`."""
+
+    def __init__(self, target: str = "Ammo", key=None) -> None:
+        super().__init__(target, list, key)
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._side = name + "_unnamed"
+
+    def _validate(self, value):
+        try:
+            out = {}
+            for slot, ammo in value.items():
+                if not isinstance(slot, int):
+                    raise TypeError("not an int slot: %r"
+                                    % type(slot).__name__)
+                _int64(slot)
+                out[int(slot)] = ammo
+        except (TypeError, OverflowError, AttributeError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return out
+
+    def _get_slow(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._read_dict(obj, h)
+            except ValueError:
+                pass                # a stale handle: the dict copy, if any
+        try:
+            return dict(d[self._name])
+        except KeyError:
+            return self._off_row(d)
+
+    __get__ = _get_slow
+
+    @staticmethod
+    def _resolve(t, slot, side):
+        if t == REF_NONE:
+            return None
+        if t == REF_UNREPRESENTABLE:
+            return side.get(slot)
+        return _h.combat_row_object(t)
+
+    def _read_dict(self, obj, h) -> dict:
+        """The row's map as a fresh dict (ValueError: a stale handle)."""
+        ids = _h.combat_get_ids(h, self._id())
+        side = obj.__dict__.get(self._side, {})
+        return {ids[i]: self._resolve(ids[i + 1], ids[i], side)
+                for i in range(0, len(ids), 2)}
+
+    def _write(self, obj, h, value) -> None:
+        ids, unnamed = [], {}
+        for slot, ammo in value.items():
+            t = REF_NONE if ammo is None else _handle_of(ammo, self._target)
+            ids.append(slot)
+            ids.append(t)
+            if t == REF_UNREPRESENTABLE:
+                unnamed[slot] = ammo
+        _h.combat_set_ids(h, self._id(), ids)
+        d = obj.__dict__
+        if unnamed:
+            d[self._side] = unnamed
+        else:
+            d.pop(self._side, None)
+        if value:
+            d[self._keep] = dict(value)     # liveness only
+        else:
+            d.pop(self._keep, None)
+
+    def _lookup(self, obj, slot):
+        """`obj.<field>.get(slot)` with no dict built (one binding call)."""
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                ids = _h.combat_get_ids(h, self._id())
+            except ValueError:
+                pass                # a stale handle: the dict copy
+            else:
+                for i in range(0, len(ids), 2):
+                    if ids[i] == slot:
+                        return self._resolve(ids[i + 1], slot,
+                                             d.get(self._side, {}))
+                return None
+        return self.__get__(obj).get(slot)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            d[self._name] = self._read_dict(obj, h)
+        d.pop(self._side, None)
+        d.pop(self._keep, None)
+
+
+class OwnedHullBox(_OwnedValue):
+    """ShipClass._shield_hull_box, the row OWNS: None, or
+    ``((cx, cy, cz), (hx, hy, hz))``, in the two Vec3 fields
+    `_shield_hull_box_center` / `_shield_hull_box_half` with `hull_box_set`
+    (spec §8.4). Reads None or that shape as floats, with or without a row,
+    never written included (so `hasattr` is always true). A write takes None
+    or exactly that shape (two lists or tuples of three ints and floats);
+    anything else is refused (the old "malformed reads unset" is gone).
+    ``del`` writes None. The degenerate-extent and scale rules stay in the
+    reader (combat._hull_box_for)."""
+
+    def __init__(self) -> None:
+        super().__init__(None, "_shield_hull_box_center")
+
+    def _validate(self, value):
+        if value is None:
+            return None
+        try:
+            if type(value) not in (list, tuple) or len(value) != 2:
+                raise TypeError("needs (centre, half extents)")
+            return (_numbers(value[0], 3, "a hull box centre"),
+                    _numbers(value[1], 3, "a hull box half extent"))
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _off_row(self, d):
+        return None
+
+    def _read(self, h):
+        if not _h.combat_get_scalar(h, _fid("hull_box_set"),
+                                    _push_code("PUSH_INT")):
+            return None
+        return (_h.combat_get_vec(h, _fid("_shield_hull_box_center")),
+                _h.combat_get_vec(h, _fid("_shield_hull_box_half")))
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        c, hh = ((0.0,) * 3, (0.0,) * 3) if value is None else value
+        _h.combat_set_fv(h, _fid("_shield_hull_box_center"), list(c))
+        _h.combat_set_fv(h, _fid("_shield_hull_box_half"), list(hh))
+        _h.combat_set_i(h, _fid("hull_box_set"), 0 if value is None else 1)
+
+    def __delete__(self, obj) -> None:
+        self.__set__(obj, None)
+
+
+class OwnedSpheres(_OwnedValue):
+    """MetaNebula._spheres, the row OWNS: reads a tuple of (x, y, z, r)
+    float tuples (an in-place `append` raises: assign the whole value). A
+    write takes a list or tuple of 4-sequences of ints and floats; anything
+    else is refused."""
+
+    def __init__(self) -> None:
+        super().__init__(list, "spheres")
+
+    def _validate(self, value):
+        try:
+            if type(value) not in (list, tuple):
+                raise TypeError("needs a list of spheres, not %r"
+                                % type(value).__name__)
+            return tuple(_numbers(sp, 4, "a sphere") for sp in value)
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _read(self, h):
+        return _h.combat_get_spheres(h)
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        _h.combat_set_spheres(h, list(value))
 
 
 class NativeRefField(NativeField):
@@ -3735,8 +4177,7 @@ class OwnedPoseMap(_OwnedAggregate):
         try:
             items = list(value.items())
         except AttributeError:
-            raise TypeError("%s needs a mapping, not %r"
-                            % (self._name, type(value).__name__)) from None
+            raise _cannot_hold(self, value, "needs a mapping") from None
         out = {}
         try:
             for name, v in items:
@@ -3753,8 +4194,8 @@ class OwnedPoseMap(_OwnedAggregate):
                                       _art_float(u), _art_float(duration))
                 else:
                     out[str(name)] = _art_pose_norm(v)
-        except (ValueError, OverflowError) as e:
-            raise TypeError("%s: %s" % (self._name, e)) from None
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
         return out
 
     def __get__(self, obj, owner=None):
@@ -6153,9 +6594,11 @@ def _arriving_flag(ship) -> int:
     from engine.appc.subsystems import WarpEngineSubsystem
     if not isinstance(ship, ShipClass):
         return 0
-    sub = ship.__dict__.get("_warp_engine_subsystem")
-    # The slide is owned by the sub's row (Stage 4d Task 5): read through
-    # its descriptor (the row, or the dict with none).
+    # Read through the slot's descriptor (Stage 7b: an OwnedMountRef reads
+    # its row; a mirrored one its dict, a never-set one the descriptor,
+    # which is no WarpEngineSubsystem). The slide is owned by the sub's row
+    # (Stage 4d Task 5): read through its descriptor too.
+    sub = getattr(ship, "_warp_engine_subsystem", None)
     return int(isinstance(sub, WarpEngineSubsystem)
                and getattr(sub, "_dewarp_drive", None) is not None)
 
@@ -6361,7 +6804,7 @@ def _push_all(obj, h, owned: bool = True) -> None:
             continue
         if name in d:
             field._push(obj, h, d[name])
-        elif isinstance(field, NativeOptionalField):
+        elif isinstance(field, (NativeOptionalField, OwnedClassDefault)):
             field._push(obj, h, field._absent)  # the absent value
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):

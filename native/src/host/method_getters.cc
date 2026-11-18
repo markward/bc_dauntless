@@ -495,6 +495,12 @@ PyObject* test_owned_cloak_state(PyObject* self, PyObject*) {
 PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
     return owned_opt_tuple_object(g_acceleration, self);
 }
+// kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py).
+FieldRef g_test_held_target{"engine.appc.weapon_subsystems", "WeaponSystem", "_held_target",
+                            FieldKind::kRef};
+PyObject* test_owned_held_target(PyObject* self, PyObject*) {
+    return owned_ref_object(g_test_held_target, self);
+}
 
 
 template <auto F>
@@ -591,6 +597,7 @@ const Fixed kFixed[] = {
     {"_test_owned_destroyed", &test_owned_destroyed, METH_NOARGS},
     {"_test_owned_cloak_state", &test_owned_cloak_state, METH_NOARGS},
     {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
+    {"_test_owned_held_target", &test_owned_held_target, METH_NOARGS},
 };
 
 // install_fixed_getter(cls, method_name, getter_id, doc) -> None

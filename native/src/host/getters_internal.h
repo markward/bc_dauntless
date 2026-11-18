@@ -340,7 +340,7 @@ PyObject* store_column(PyObject* self, PyObject*);
 
 namespace cb = dauntless::combat;
 
-enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet };
+enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef };
 enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
 
 struct FieldRef {
@@ -352,7 +352,7 @@ struct FieldRef {
     int state = 0;                  // 0 unresolved, 1 fast-capable, 2 always generic
     PyObject* name_str = nullptr;   // interned (strong)
     PyObject* descr = nullptr;      // what the owner's MRO resolves the name to (strong)
-    cb::Field fid{};                // kScalar / kPoint / kOptTuple
+    cb::Field fid{};                // kScalar / kPoint / kOptTuple / kRef
     ScalarType scalar = ScalarType::kFloat;  // kScalar
     bool optional = false;          // kPoint
     Verdicts verdicts{};
@@ -376,6 +376,9 @@ PyObject* owned_scalar_object(FieldRef& f, PyObject* self);
 PyObject* owned_point_object(FieldRef& f, PyObject* self);
 PyObject* float_tuple(const std::vector<double>& vals);
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self);
+// `self.<f>` for an OwnedRef (Stage 7b Task 1, option B's kRef): a new
+// reference, or nullptr with an error.
+PyObject* owned_ref_object(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 
