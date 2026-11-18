@@ -18,6 +18,7 @@
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
+#include "owned_descr.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22336,6 +22337,33 @@ PYBIND11_MODULE(_dauntless_host, m) {
             if (tt == nullptr) throw py::error_already_set();
             m.attr("RowToken") = py::handle(reinterpret_cast<PyObject*>(tt));
         }
+        // The Q5 prototype C read of an owned field (Stage 7b Task 1;
+        // owned_descr.cc): test and benchmark only, no engine descriptor
+        // takes it (the benchmark chose per-getter replicas).
+        {
+            PyTypeObject* ot = dauntless::host::owned_descr::type();
+            if (ot == nullptr) throw py::error_already_set();
+            m.attr("OwnedDescr") = py::handle(reinterpret_cast<PyObject*>(ot));
+        }
+        m.def("_descr_get_is_c",
+              [](py::handle t) {
+                  return PyType_Check(t.ptr()) != 0 &&
+                         dauntless::host::owned_descr::is_c_get(
+                             reinterpret_cast<PyTypeObject*>(t.ptr()));
+              },
+              py::arg("cls"),
+              "Test-only: is `cls`'s tp_descr_get OwnedDescr's C get?");
+        m.def("_bench_getattr",
+              [](py::handle obj, py::handle name, long long n) {
+                  PyObject* r = dauntless::host::owned_descr::bench_getattr(
+                      obj.ptr(), name.ptr(), n);
+                  if (r == nullptr) throw py::error_already_set();
+                  return py::reinterpret_steal<py::object>(r);
+              },
+              py::arg("obj"), py::arg("name"), py::arg("n"),
+              "Test-only (the Stage 7b Q5 microbenchmark): n "
+              "PyObject_GetAttr(obj, name) reads in a C loop; the elapsed "
+              "nanoseconds.");
         m.def("combat_row_token",
               [](std::int64_t h, std::int64_t xi, std::int64_t xg,
                  py::object obj) {

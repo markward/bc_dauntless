@@ -1192,9 +1192,17 @@ class OwnedField(NativeField):
     first, as NativeField's (Stage 3e): a value the row cannot hold raises
     TypeError and changes nothing. Every engine declaration is
     the stricter OwnedScalar (Stage 3e): this base is the descriptor
-    machinery its kin share."""
+    machinery its kin share.
 
-    def __get__(self, obj, owner=None):
+    The read is this Python body, `_get_slow` (Stage 7b Task 1 names it:
+    the reference every C replica of it -- getters_owned.cc's kScalar,
+    kPoint, kRef -- is checked against). The Q5 microbenchmark chose
+    per-getter C replicas over a C descriptor base (spec 2026-11-18 §3.2
+    Outcome), so `__get__` stays Python."""
+
+    def _get_slow(self, obj, owner=None):
+        """The read: the row, a stale handle's dict copy, the dict, or
+        `_off_row`."""
         if obj is None:
             return self
         d = obj.__dict__
@@ -1212,6 +1220,8 @@ class OwnedField(NativeField):
             return d[self._name]
         except KeyError:
             return self._off_row(d)
+
+    __get__ = _get_slow
 
     def __set__(self, obj, value) -> None:
         tr = self._trusted
@@ -1433,7 +1443,7 @@ class _OwnedAggregate(OwnedField):
     `_hand_back`. A read is a fresh immutable value (a tuple, a frozenset),
     so an in-place write raises rather than being lost."""
 
-    def __get__(self, obj, owner=None):
+    def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
         d = obj.__dict__
@@ -1447,6 +1457,8 @@ class _OwnedAggregate(OwnedField):
             return d[self._name]
         except KeyError:
             return self._off_row(d)
+
+    __get__ = _get_slow
 
     def __set__(self, obj, value) -> None:
         self._store(obj, self._validate(value))
@@ -1735,7 +1747,7 @@ class OwnedRef(_OwnedRefKind):
     def __init__(self, target: str, key=None) -> None:
         super().__init__(target, None, key)
 
-    def __get__(self, obj, owner=None):
+    def _get_slow(self, obj, owner=None):
         if obj is None:
             return self
         d = obj.__dict__
@@ -1753,6 +1765,8 @@ class OwnedRef(_OwnedRefKind):
             return d[self._name]
         except KeyError:
             return self._off_row(d)
+
+    __get__ = _get_slow
 
     def _write(self, obj, h, value) -> None:
         t = REF_NONE if value is None else _handle_of(value, self._target)

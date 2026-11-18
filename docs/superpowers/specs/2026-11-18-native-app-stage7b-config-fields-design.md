@@ -145,6 +145,30 @@ The script prints ns/read and the build type. It runs on the build in
 The numbers go in this spec's Outcome. The rule decides, and no ruling is
 needed. Either way, the reads in §3.3 are rewritten.
 
+**Outcome (Task 1, 2026-11-18, measured; Debug build, Python 3.11.15, this
+Mac, shared with another worktree's launch batch).** ns per read, 10⁶ reads,
+median of 7; "py" includes the loop (≈11-13 ns), "C" is the
+`_bench_getattr` loop:
+
+| Run | d py / C | p py / C | c py / C | p_ref py / C | c_ref py / C |
+|---|---|---|---|---|---|
+| 1 | 16.5 / 9.7 | 116.6 / 102.5 | 30.2 / 19.7 | 154.0 / 141.3 | 40.5 / 29.2 |
+| 2 | 22.4 / 11.3 | 155.8 / 130.6 | 41.0 / 31.3 | 208.8 / 206.3 | 63.0 / 43.3 |
+
+- Rule 1 fails both ways (run 1: c 30.2 vs 1.5 × d = 24.7 from Python, 19.7
+  vs 14.6 from C). Rule 2 holds (3.9× / 5.2×). Rule 3 fails (c_ref 40.5 vs
+  33.0, 29.2 vs 19.4). **Decision: B (per-getter C replicas).**
+- Floor, measured: with the mirror read stubbed out the C scalar read still
+  costs 15.1 ns from C against 1.5 × d = 12.8; the rest is the `_nslot`
+  lookup and the new float. So the bound is out of reach for any C read
+  that allocates its result, B's replicas included (inferred: they make the
+  same reads).
+- The prototype stays, test and benchmark only: `owned_descr.cc`
+  (`_h.OwnedDescr`), `tests/helpers/owned_descr_proto.py`,
+  `tests/unit/test_owned_descr_base.py` (exactness against `_get_slow` and
+  the CPython slot-inheritance pin). No engine descriptor takes the base;
+  `OwnedField.__get__` is its Python body, named `_get_slow`.
+
 ### 3.3 Readers rewritten whatever the choice
 
 These readers build a container per read or test `tp_descr_get == NULL`.
