@@ -755,7 +755,7 @@ def counts() -> dict:
     The fire path (Stage 5b, spec B13): "fire_fallbacks" ({name: n}, zeros
     included; _dauntless_host.fire_fallback_counts): every hand-back of a
     native fire body to the Python it stands for -- StartFiring's prescan
-    (prescan_disabled, _pending, _system_row, _ship_row, _target_row,
+    (prescan_pending, _system_row, _ship_row, _target_row,
     _probe_walk, _audit, _sets, _kind, _gate_row: the rows could not answer
     every gate, so the old body called them by name), the K1 session's
     target-list read made in Python (session_target_list), TargetVisible's

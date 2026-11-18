@@ -112,10 +112,11 @@
 // table's size is bounded by the peak row count, not by the rows alive now
 // (Task 1 review g3). The walk's entries (`aitree_tick_all`, `aitree_tick`,
 // `aitree_run`, `aitree_refresh_conditional`, `aitree_eval_conditional`)
-// make nothing live (P13 retired by Stage 7a, spec §2.4; our design): a
-// node has a row only once configure() has pushed it, so before configure()
-// an entry given a node raises R3's TypeError (no AiNode row) and the
-// roster, which walks rows, has nothing to walk.
+// make nothing live (P13 retired by Stage 7a, spec §2.4; our design):
+// before configure() each raises the native entries' shared RuntimeError
+// naming configure() (aitree.cc require_configured: `native_combat.
+// _enabled` exactly True, read with no Python run), before it walks or
+// writes anything. A node has a row only once configure() has pushed it.
 //
 // THE OWNED NODE SCALARS (Stage 5c Task 2; spec §1 row 1, R2, R9, R16;
 // plan P9, P17; pre-flight PF2, PF8; our design). `_status`, `_has_focus`,

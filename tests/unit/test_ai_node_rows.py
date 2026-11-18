@@ -6,9 +6,9 @@ Nothing moves yet: every node and condition registers a row of its own kind
 as the first statement of its constructor, the row records the node's
 handler kind and stock-class bits (P5), and a host-side table maps a row's
 handle back to its live object (R4). Since Stage 7a the walk's five entries
-no longer make the mirror live (P13 retired): before configure() a node has
-no row, so an entry given one raises (R3) and the roster has nothing to
-walk.
+no longer make the mirror live (P13 retired): before configure() each
+raises the native entries' shared "configure() has not run" error, before
+it walks or writes anything.
 
 Helpers shared with Tasks 2-8: slot(o) is the row handle, read(o, key) a
 field of its row, ids(o, key) an Ids field of it, live(h) whether a handle
@@ -250,40 +250,36 @@ def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
     assert read(b, "ain_isa") == (1 << 5) | (1 << 6)
 
 
-@pytest.mark.parametrize("entry", ["tick", "run_tick", "refresh", "eval"])
-def test_a_walk_entry_before_configure_raises_on_its_rowless_node(entry):
-    """Stage 7a (spec §2.4; our design): the walk entries no longer make the
-    mirror live. Before configure() a node has no row (deferred, D1), so the
-    walk refuses it loudly (R3) and the mirror stays unconfigured."""
-    native_combat._unconfigure()
-    with pytest.raises(TypeError, match="no AiNode row"):
-        call_entry(entry)
-    assert native_combat._enabled is False
+NOT_CONFIGURED = r"configure\(\) has not run"
 
 
-def test_lost_focus_before_configure_takes_the_rowless_dict_path():
-    """`_dispatch_lost_focus` walks nothing: on a row-less node (here, one
-    built before configure()) it writes the focus latches through the
-    descriptors, into the dict, as for any row-less node, and the mirror
-    stays unconfigured (Stage 7a)."""
-    native_combat._unconfigure()
+def call_lost_focus() -> None:
     n = PlainAI()
     n._has_focus = True
     _h.aitree_run("_dispatch_lost_focus", ai_driver.__dict__, n)
-    assert n.__dict__["_has_focus"] is False   # owned-guard: no row yet
-    assert n.__dict__["_got_focus_called"] is False   # owned-guard: no row yet
-    assert native_combat._enabled is False
 
 
-def test_tick_all_before_configure_walks_nothing():
-    """The roster walks rows; before configure() no node has one, so a
-    walk is impossible: nothing is walked and the mirror stays
-    unconfigured (Stage 7a)."""
+ENTRIES = ["tick", "tick_all", "run_tick", "refresh", "eval", "lost_focus"]
+
+
+def _call(entry) -> None:
+    if entry == "lost_focus":
+        call_lost_focus()
+    else:
+        call_entry(entry)
+
+
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_a_walk_entry_before_configure_raises_naming_configure(entry):
+    """Stage 7a (spec §2.4; our design; Task 5, review L3): the walk entries
+    make nothing live. Before configure() each raises the native entries'
+    shared RuntimeError naming configure() (aitree require_configured, the
+    text of native_combat._require_live), before it walks anything or
+    writes a latch, and the mirror stays unconfigured."""
     native_combat._unconfigure()
-    n = PlainAI()
-    assert "_nslot" not in n.__dict__
     walks = _h.aitree_walk_counts()[0]
-    call_entry("tick_all")
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        _call(entry)
     assert _h.aitree_walk_counts()[0] == walks
     assert native_combat._enabled is False
 
@@ -295,23 +291,15 @@ class _TruthyFlag:
         return True
 
 
-def test_the_walk_goes_by_handle_whatever_the_mirror_flag_holds(monkeypatch):
-    """Stage 7a (spec §2.4; our design): a node has `_nslot` only while its
-    row is pushed (D1), so the walk's owned-field access tests no mirror
-    flag: a `_enabled` that is not exactly True still reads and writes the
-    rows by handle, never through the descriptors."""
-    from tests.unit.test_ai_node_owned_fields import (_owned_counts,
-                                                      _stock_tree)
-    root, _pre, _seq, leaf = _stock_tree()
+@pytest.mark.parametrize("entry", ENTRIES)
+def test_a_truthy_flag_that_is_not_true_is_not_configured(entry,
+                                                          monkeypatch):
+    """The walk tests the flag as the K1 session and _require_live do:
+    only exactly True is configured."""
+    native_combat._unconfigure()
     monkeypatch.setattr(native_combat, "_enabled", _TruthyFlag())
-    before = _owned_counts()
-    for t in range(4):
-        ai_driver.tick_ai(root, t * 1.0)
-    after = _owned_counts()
-    delta = {k: after[k] - before[k] for k in after}
-    assert delta["row_reads"] > 0 and delta["row_writes"] > 0, delta
-    assert delta["generic_reads"] == 0 and delta["generic_writes"] == 0, delta
-    assert leaf._script_instance.updates == 4
+    with pytest.raises(RuntimeError, match=NOT_CONFIGURED):
+        _call(entry)
 
 
 def test_a_node_built_off_the_main_thread_raises():              # Review Focus 3

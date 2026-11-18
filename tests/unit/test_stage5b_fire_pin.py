@@ -221,7 +221,7 @@ if not _MEMOS_LIVE:
 #: TargetVisible gate's and subsystems_hidden's. ``hidden_belt_fill``
 #: (combat_field_counts) is a cache fill, not a fallback (PF12), so not here.
 B13_COUNTERS = frozenset({
-    "prescan_disabled", "prescan_pending", "prescan_system_row",
+    "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
     "session_target_list", "target_visible_python",

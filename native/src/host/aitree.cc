@@ -448,7 +448,8 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // nullptr with the import's error (tried again next time). Test-only
 // staleness (our design): a test that deletes engine.appc.native_combat from
 // sys.modules and imports it again leaves this the OLD module, whose
-// `_MAIN_IDENT` the walk then reads; the engine never re-imports it.
+// `_MAIN_IDENT` and `_enabled` the walk then reads; the engine never
+// re-imports it.
 PyObject* combat_module() {
     static PyObject* mod = nullptr;
     if (mod == nullptr) mod = PyImport_ImportModule("engine.appc.native_combat");
@@ -483,6 +484,30 @@ int on_descriptor_main_thread() {
         return 0;
     }
     return PyThread_get_thread_ident() == ident ? 1 : 0;
+}
+
+// The walk's entries before configure() (Stage 7a spec §2.4; Task 5,
+// review L3; our design): `native_combat._enabled` exactly True, else the
+// native entries' shared RuntimeError naming configure() (the text of
+// native_combat._require_live and host_bindings.cc require_configured),
+// raised before anything is walked or written. It makes nothing live (P13
+// retired): configure() runs in setup_sdk, before the first load. Read
+// with no Python run once the module is imported. 0, or -1 with an error.
+int require_configured() {
+    static PyObject* name = nullptr;
+    if (name == nullptr) {
+        name = PyUnicode_InternFromString("_enabled");
+        if (name == nullptr) return -1;
+    }
+    PyObject* mod = combat_module();
+    if (mod == nullptr) return -1;
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
+    if (v == Py_True) return 0;
+    if (v == nullptr && PyErr_Occurred()) return -1;
+    PyErr_SetString(PyExc_RuntimeError,
+                    "native combat: configure() has not run (it runs in setup_sdk, "
+                    "before the first load); every native entry needs the mirror live");
+    return -1;
 }
 
 enum OwnedType { kOwnedInt, kOwnedFloat, kOwnedBool, kOwnedStatus };
@@ -4332,6 +4357,7 @@ PyObject* tick(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick(ai, game_time, globals: dict)");
         return nullptr;
     }
+    if (require_configured() < 0) return nullptr;
     try {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4403,6 +4429,7 @@ PyObject* refresh_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs
         PyErr_SetString(PyExc_TypeError, "aitree_refresh_conditional(ai, globals: dict)");
         return nullptr;
     }
+    if (require_configured() < 0) return nullptr;
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4416,6 +4443,7 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                         "aitree_eval_conditional(ai, eval_fn, args, globals: dict)");
         return nullptr;
     }
+    if (require_configured() < 0) return nullptr;
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;
@@ -4457,6 +4485,8 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
     }
+    // Before the roster, which has touched no walk state yet.
+    if (require_configured() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);
@@ -4611,6 +4641,7 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                      e->name, e->arity, nargs - 2);
         return nullptr;
     }
+    if (require_configured() < 0) return nullptr;
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;

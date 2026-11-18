@@ -8003,7 +8003,7 @@ namespace {
 namespace firefb {
 
 enum class Key : int {
-    prescan_disabled, prescan_pending, prescan_system_row, prescan_ship_row,
+    prescan_pending, prescan_system_row, prescan_ship_row,
     prescan_target_row, prescan_probe_walk, prescan_audit, prescan_sets,
     prescan_kind, prescan_gate_row, target_visible_python, hidden_target_row,
     hidden_frame_row, hidden_view, hidden_belt_miss, hidden_source_stale,
@@ -8011,7 +8011,7 @@ enum class Key : int {
 };
 
 constexpr const char* kNames[] = {
-    "prescan_disabled", "prescan_pending", "prescan_system_row",
+    "prescan_pending", "prescan_system_row",
     "prescan_ship_row", "prescan_target_row", "prescan_probe_walk",
     "prescan_audit", "prescan_sets", "prescan_kind", "prescan_gate_row",
     "target_visible_python", "hidden_target_row", "hidden_frame_row",
@@ -8109,8 +8109,9 @@ PyMethodDef reset_def = {
 // `__dict__` side entries the descriptor keeps (`<name>_keep`, liveness
 // only; `_target_list_unnamed`, the members the mirror cannot name). It is
 // made only when every condition the descriptor tests holds, read in place:
-//   * native_combat._enabled is exactly True, the holder's `__dict__` holds
-//     an exact int `_nslot`, and this is the main thread (`_MAIN_IDENT`);
+//   * the holder's `__dict__` holds an exact int `_nslot` (an object has
+//     one only while its row is pushed, Stage 7a D1, so no mirror flag is
+//     read), and this is the main thread (`_MAIN_IDENT`);
 //   * the holder's class resolves the name to the stock descriptor itself
 //     (WeaponSystem's own, checked once to be the stock kind and settings)
 //     and sets attributes generically (no __setattr__ of its own);
@@ -8151,7 +8152,7 @@ struct Host {
     PyObject* nc_d;   // native_combat's globals (the module is held)
     PyObject* ws_d;   // weapon_subsystems' (held)
     PyObject* names[kCount];
-    PyObject *s_enabled, *s_main_ident, *s_nslot, *s_registry, *s_data;
+    PyObject *s_main_ident, *s_nslot, *s_registry, *s_data;
     PyObject *s_pending_removals, *s_TGPoint3, *s_x, *s_y, *s_z, *s_dict;
     PyObject *s_WeaponSystem, *s__name, *s__key, *s__type, *s__target, *s__side, *s__keep;
     PyObject *side, *keep, *held_keep, *object, *s_getattribute;
@@ -8176,7 +8177,6 @@ Host& host() {
         p->nc_d = globals_of("engine.appc.native_combat");
         p->ws_d = globals_of("engine.appc.weapon_subsystems");
         for (int i = 0; i < kCount; ++i) p->names[i] = intern(kName[i]);
-        p->s_enabled = intern("_enabled");
         p->s_main_ident = intern("_MAIN_IDENT");
         p->s_nslot = intern("_nslot");
         p->s_registry = intern("_registry");
@@ -8342,10 +8342,6 @@ bool main_thread(Host& h) {
 // Whether `sys.<f> = value`'s descriptor stores into the row here (see the
 // header); `out` its holder.
 bool native_store(Host& h, PyObject* sys, int f, Holder& out) {
-    {
-        Ref en = global(h.nc_d, h.s_enabled);
-        if (en.p != Py_True) return false;
-    }
     if (!capture(h)) return false;
     PyTypeObject* t = Py_TYPE(sys);
     if (t->tp_setattro != PyObject_GenericSetAttr) return false;
@@ -8499,10 +8495,6 @@ struct ListRead {
 ListRead read_list(PyObject* sys) {
     Host& h = host();
     ListRead r;
-    {
-        Ref en = global(h.nc_d, h.s_enabled);
-        if (en.p != Py_True) return r;
-    }
     if (!capture(h)) return r;
     PyTypeObject* t = Py_TYPE(sys);
     // object's __getattribute__ finds the data descriptor first (a
@@ -9002,11 +8994,8 @@ bool weak_nonempty(Host& h, PyObject* wvd) {
 }
 
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
-// early outs, read in place).
+// early outs, read in place). Called past require_configured.
 bool parts_stale(Host& h) {
-    Ref en = global(h.nc_d, h.s_enabled);
-    if (en.p == Py_False) return false;
-    if (en.p != Py_True) return true;
     {
         Ref polled = global(h.nc_d, h.s_part_polled);
         if (weak_nonempty(h, polled.p)) return true;
@@ -9647,7 +9636,7 @@ struct Host {
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
     PyObject *s_GetCurrentAmmoType, *s_unlimited, *s_GetAvailable;
-    PyObject *s_enabled, *s_pending_pushes, *s_audit;
+    PyObject *s_pending_pushes, *s_audit;
     PyObject *s_walking_probes, *s_counts, *s_native_calls, *s_fallbacks;
     PyObject *s_py_can_detect, *s_App, *s_g_kUtopiaModule, *s_GetGameTime, *s_now;
     PyObject *s_getattribute, *s_nslot;
@@ -9682,7 +9671,6 @@ Host& host() {
         p->s_GetCurrentAmmoType = intern("GetCurrentAmmoType");
         p->s_unlimited = intern("_unlimited");
         p->s_GetAvailable = intern("GetAvailable");
-        p->s_enabled = intern("_enabled");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_audit = intern("_audit");
         p->s_walking_probes = intern("_walking_probes");
@@ -9870,10 +9858,6 @@ std::int64_t row_of(Host& h, PyObject* obj, cb::Kind kind) {
 // The rows answer every gate of `kind` (nullopt, `r` filled), or the key
 // of the first thing they cannot answer. Reads only; runs no Python.
 std::optional<Key> prescan(Host& h, PyObject* sys, PyObject* target, Kind kind, Rows& r) {
-    {
-        Ref en = global(h.nc_d, h.s_enabled);
-        if (en.p != Py_True) return Key::prescan_disabled;
-    }
     {
         // A queued push (a write made off the main thread, waiting for the
         // drain) leaves its row behind its Python copy. The gates read rows
@@ -13125,8 +13109,6 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
     {
         pyhelp::Ref walking = pyhelp::global(sh.sd_d, sh.s_walking_probes);
         if (walking.p != Py_False) return std::nullopt;
-        pyhelp::Ref enabled = pyhelp::global(sh.nc_d, sh.s_enabled);
-        if (enabled.p != Py_True) return std::nullopt;
     }
     const std::int64_t a = startfire::row_of(sh, ship, cb::Kind::Object);
     if (a < 0) return std::nullopt;
@@ -13153,7 +13135,7 @@ std::optional<bool> gate_can_detect(PyObject* ship, PyObject* target) {
 // GetShip is the `_ship` slot getter for an ArtificialIntelligence (a type
 // test, not an override check: programme spec §3.2), a
 // call for any other object. When can_detect is not native for the pair
-// (no rows, the mirror off, a probe walk, the audit), the gate's own
+// (a row-less ship or target, a probe walk, the audit), the gate's own
 // can_detect is called (counted target_visible_python, B13): every read
 // before it was the gate's, so nothing runs twice.
 void gate_body(PyObject* self, PyObject* target) {
@@ -14183,7 +14165,7 @@ struct Host {
     PyObject *nc_d, *sd_d, *sm_d, *ft_d, *game_d, *dm_d;
     PyObject *SetManager, *SetDict, *SetClass, *BridgeSet, *Game, *ObjectClass, *DiscSource;
     PyObject* UNSET;
-    PyObject *s_enabled, *s_audit, *s_profiles, *s_native_calls, *s_fallbacks;
+    PyObject *s_audit, *s_profiles, *s_native_calls, *s_fallbacks;
     PyObject *s_py_is_hidden_by_cloak, *s_py_concealment_at, *s_concealment_at;
     PyObject *s_subsystems_hidden, *s_tiles, *s_belt_cache, *s_fill_belt;
     PyObject *s_field_strength_at, *s_swallow, *s_log_swallowed, *s_current_game;
@@ -14219,7 +14201,6 @@ Host& host() {
         p->DiscSource = cls("engine.rocks.density", "DiscSource");
         p->UNSET = need(PyDict_GetItemString(p->ft_d, "_UNSET"));
         Py_INCREF(p->UNSET);
-        p->s_enabled = intern("_enabled");
         p->s_audit = intern("_audit");
         p->s_profiles = intern("_profiles");
         p->s_native_calls = intern("native_calls");
@@ -14664,11 +14645,11 @@ struct Target {
     std::int64_t pset_row = -1;
 };
 
-// The target answers natively (else hidden_target_row): native combat on
-// and not audited (is_hidden_by_cloak / concealment_at take the kernel), a
-// live, positioned Object row, a containing set the mirror names.
+// The target answers natively (else hidden_target_row): not audited
+// (is_hidden_by_cloak / concealment_at take the kernel), a live,
+// positioned Object row, a containing set the mirror names.
 bool target_ok(Host& h, PyObject* obj, Target* t) {
-    if (glob(h.nc_d, h.s_enabled) != Py_True || glob(h.nc_d, h.s_audit) != Py_False) return false;
+    if (glob(h.nc_d, h.s_audit) != Py_False) return false;
     if (!is_sub(obj, h.ObjectClass)) return false;
     t->row = row_of(obj, cb::Kind::Object);
     const cb::Mirror& m = cb::mirror();
@@ -14844,8 +14825,7 @@ bool concealed(Host& h, PyObject* obj, const Target& t, double threshold) {
         return 0.0 >= threshold;
     };
     try {
-        if (glob(h.nc_d, h.s_enabled) == Py_True && glob(h.nc_d, h.s_audit) == Py_False &&
-            cb::mirror().object(t.row) != nullptr) {
+        if (glob(h.nc_d, h.s_audit) == Py_False && cb::mirror().object(t.row) != nullptr) {
             // concealment_at: _nc._h.combat_concealment_at(a, _nc.now())
             const double now = k1session::drift_now(k1session::host());
             std::optional<double> c;
@@ -15362,15 +15342,16 @@ void set_target_subsystem(PyObject* ship, PyObject* value) {
     std::int64_t row = -1;
     std::int64_t ref = -1;   // REF_NONE, the handle `_ref(None)` pushes
     if (native) {
-        // `if _enabled:`; `h = obj.__dict__.get("_nslot")`; `if h is not None:`
-        Ref en = pyhelp::global(oh.nc_d, oh.s_enabled);
+        // `h = obj.__dict__.get("_nslot")`; `if h is not None:` (no mirror
+        // flag: an object has `_nslot` only while its row is pushed, Stage
+        // 7a D1)
         PyObject* slot = PyDict_GetItemWithError(d.p, oh.s_nslot);
         if (slot == nullptr && PyErr_Occurred()) throw py::error_already_set();
-        if (en.p == Py_False || (en.p == Py_True && (slot == nullptr || slot == Py_None))) {
+        if (slot == nullptr || slot == Py_None) {
             owned::dict_set(d.p, h.s_target_subsystem, value);   // no push
             return;
         }
-        native = en.p == Py_True && PyLong_CheckExact(slot) && owned::main_thread(oh) &&
+        native = PyLong_CheckExact(slot) && owned::main_thread(oh) &&
                  (value == Py_None || owned::handle_of_kind(oh, value, cb::Kind::Subsystem, &ref));
         if (native) {
             int overflow = 0;
