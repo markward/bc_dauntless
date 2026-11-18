@@ -3,28 +3,45 @@ Stage 7d Task 1; spec docs/superpowers/specs/2026-11-18-native-app-stage7d-
 set-membership-design.md section 6.1).
 
 Seeded op streams run on real SetClasses and on tests/helpers/
-set_doors_oracle.py side by side, over one shared object pool: adds,
-overwrites (torpedo <-> non-torpedo among them), pop-then-re-add, removes,
-deletes, moves, an object under a second identifier, removal handlers that
-re-add or remove (the subscriber reads membership while it runs),
-ProximityManager members, a set deleted by the SetManager and used after,
-hide_contacts, rock reclassification, and GetObject / GetFirstObject /
-GetNextObject walks (-1, a duplicate, an id-less member, wrap).
+set_doors_oracle.py side by side, over one shared object pool. The ops:
+  - adds, overwrites (torpedo <-> non-torpedo among them), pop-then-re-add,
+    removes, deletes, moves, an object under a second identifier;
+  - removal handlers that re-add or remove; the subscriber reads
+    membership, the containing set, the Set row and walks the set
+    (GetFirstObject / GetNextObject on the leaving object) while it runs;
+  - ProximityManager members, hide_contacts, rock reclassification;
+  - ships' targets (set before an add and changed between ops) and
+    SetDeleteMe flags (likewise);
+  - a set the SetManager has dropped, still used by the doors;
+  - GetObject / GetFirstObject / GetNextObject walks (-1, a duplicate, an
+    id-less member, a LEAVING entry, wrap).
+The pool holds one row-less ship (forget_row), so the Set row's -2 entry
+is exercised.
 
 After every op the real side must equal the oracle:
   - `_objects` and `_non_torpedo` items, in order;
-  - every object's `_containing_set`;
+  - every object's `_containing_set` and name;
   - the class list of every CT tag, the contact views (ships_in /
     nebulae_in), the torpedo / planet / sun / rock lists, the index
     handles, held_sets, sets_holding and recorded own ids;
+  - per set, the target counts and targeting lists of every current
+    target, and the flagged (SetDeleteMe) identifiers; delete_me_pending;
   - the Set row's `ships` / `nebulae` ids;
   - the ordered effect log. The real side is spied: subscriber `_fire`,
-    `AddEvent`, `sensor_contacts.on_exited_set`, ObjectGroup membership,
-    `broadcast_object_deleted`, `publish_added`, `proximity_cache.bump`,
+    every `AddEvent` (type, source, destination, string, and the
+    destination's containing set and every Set row AT POST TIME),
+    `sensor_contacts.on_exited_set`, ObjectGroup membership,
+    `broadcast_object_deleted`, `publish_added` (each with the object's
+    containing set at the call), `proximity_cache.bump`,
     `contact_refresh.mark_dirty`, `hum_allocator.mark_dirty`.
+
+The rules the oracle computes per object (handle, own id, target id,
+delete-me, Set-row entry) are its own frozen copies, never the engine's
+live functions (Stage 7d changes them).
 
 Non-launch: no mission boots, the sets are built headlessly.
 """
+import gc
 import random
 
 import App
@@ -35,7 +52,7 @@ from engine.appc import (
     contact_refresh, native_combat, object_types, objects as objects_mod,
     proximity_cache, sensor_contacts, set_index, ship_lifecycle,
 )
-from engine.appc.objects import ObjectGroup
+from engine.appc.objects import ObjectClass, ObjectGroup
 from engine.appc.placement import Waypoint
 from engine.appc.planet import Planet, Planet_Create, Sun, Sun_Create
 from engine.appc.projectiles import Torpedo
@@ -43,7 +60,10 @@ from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.audio import hum_allocator
 from engine.rocks.rock import RockClass, RockClass_Create
-from tests.helpers.set_doors_oracle import ShadowSet, ShadowWorld
+from tests.helpers.rowless import forget_row
+from tests.helpers.set_doors_oracle import (
+    ShadowSet, ShadowWorld, frozen_row_entry,
+)
 
 SEEDS = range(8)
 OPS_PER_SEED = 200
@@ -56,6 +76,12 @@ class _Bare:
 
 def _is_stub(obj):
     return isinstance(obj, App._NamedStub)
+
+
+def _named(obj):
+    """A TGObject of the pool: its SetName is ObjectClass.SetName (checked
+    at make), it has an id and a name. Not a _NamedStub, not a _Bare."""
+    return not (_is_stub(obj) or isinstance(obj, _Bare))
 
 
 def _real_containing(obj):
@@ -85,12 +111,23 @@ def _own_sets():
         sets.update(saved)
 
 
+class _Log(list):
+    """The real side's effect log. `context(obj)` is what a handler of a
+    broadcast about `obj` sees (set by _Diff)."""
+    context = None
+
+
 @pytest.fixture
 def spies(monkeypatch):
     """The real side's effect log: every spied call, in order."""
-    log = []
+    log = _Log()
     bump, mark, hum = (proximity_cache.bump, contact_refresh.mark_dirty,
                        hum_allocator.mark_dirty)
+    kinds = {App.ET_ENTERED_SET: "entered", App.ET_EXITED_SET: "exited",
+             App.ET_NAME_CHANGE: "name_change"}
+
+    def containing(obj):
+        return log.context(obj)[0]
 
     def spy_bump():
         log.append(("bump",))
@@ -105,30 +142,30 @@ def spies(monkeypatch):
         hum()
 
     def spy_event(event):
-        # The door's own set-transition broadcasts. Any other event a door
-        # causes is the object's own behaviour (SetName's ET_NAME_CHANGE on
-        # a rename), not membership: left out, as the oracle leaves out
-        # SetName.
         t = event.GetEventType()
-        if t in (App.ET_ENTERED_SET, App.ET_EXITED_SET):
-            log.append(("event",
-                        "entered" if t == App.ET_ENTERED_SET else "exited",
-                        event.GetDestination(), event.GetCString()))
+        dest = event.GetDestination()
+        log.append(("event", kinds.get(t, t), event.GetSource(), dest,
+                    event.GetCString(), log.context(dest)))
 
     monkeypatch.setattr(proximity_cache, "bump", spy_bump)
     monkeypatch.setattr(contact_refresh, "mark_dirty", spy_mark)
     monkeypatch.setattr(hum_allocator, "mark_dirty", spy_hum)
     monkeypatch.setattr(ship_lifecycle, "publish_added",
-                        lambda ship: log.append(("published", ship)))
+                        lambda ship: log.append(
+                            ("published", ship, containing(ship))))
     monkeypatch.setattr(sensor_contacts, "on_exited_set",
                         lambda pSet, obj: log.append(
-                            ("sensor_exited", pSet, obj)))
+                            ("sensor_exited", pSet, obj, containing(obj))))
     monkeypatch.setattr(ObjectGroup, "broadcast_membership", classmethod(
-        lambda cls, obj, *, entered: log.append(("group", obj, entered))))
+        lambda cls, obj, *, entered: log.append(
+            ("group", obj, entered, containing(obj)))))
     monkeypatch.setattr(objects_mod, "broadcast_object_deleted",
-                        lambda obj: log.append(("deleted", obj)))
-    # A set the SetManager deletes keeps its members and their ids (the
-    # door differential is about the doors; the release is not one).
+                        lambda obj: log.append(
+                            ("deleted", obj, containing(obj))))
+    # SetManager.DeleteSet's release (forget_deleted_with_sets) marks the
+    # objects deleted and releases ids and AI (objects.py:1679-1746); it
+    # touches no door state. Spied out, so the members keep their ids and
+    # rows and the set can be used by the doors after it was dropped.
     monkeypatch.setattr(objects_mod, "forget_deleted_with_sets",
                         lambda sets, spare_in_transit: None)
     monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy_event)
@@ -143,7 +180,8 @@ class _Diff:
     OPS = ("add", "add", "add", "overwrite", "torp_flip", "readd", "remove",
            "delete", "remove_absent", "second_name", "second_name", "move",
            "handler", "handler", "hide", "reclassify", "pm_update",
-           "delete_set", "new_set", "walk", "walk", "get", "dup_overwrite")
+           "delete_set", "new_set", "walk", "walk", "get", "dup_overwrite",
+           "retarget", "delete_me")
     DOOR_OPS = {"add", "overwrite", "torp_flip", "readd", "remove", "delete",
                 "remove_absent", "second_name", "move", "handler", "hide",
                 "pm_update", "walk", "get", "dup_overwrite"}
@@ -151,7 +189,9 @@ class _Diff:
     def __init__(self, seed, real_log, own_sets):
         self.rng = random.Random(seed)
         self.real_log = real_log
+        real_log.context = self.real_context
         self.own_sets = own_sets
+        self.object_kind = native_combat._kind("Object")   # captured once
         self.oracle = ShadowWorld(
             lambda o: isinstance(o, ShipClass),
             lambda o: isinstance(o, App.Nebula),
@@ -159,8 +199,10 @@ class _Diff:
             lambda o: isinstance(o, Planet),
             lambda o: isinstance(o, Sun),
             lambda o: isinstance(o, RockClass),
-            own_id=set_index.target_id, handle=set_index._handle,
-            row_entry=native_combat._list_entry)
+            object_kind=self.object_kind,
+            target_of=lambda o: o.GetTarget(),
+            renames=lambda o: not isinstance(o, _Bare),
+            posts_rename=_named)
         self.real = {}      # key -> SetClass
         self.key_of = {}    # id(SetClass) -> key
         self.deleted = set()
@@ -172,13 +214,26 @@ class _Diff:
         self.reached = set()
         self.counts = dict.fromkeys(
             ("dup_walk", "idless_walk", "wrap", "minus_one", "torp_rebuild",
-             "handler_readd", "handler_remove", "used_after_delete",
-             "reshown", "fire_probe_held"), 0)
-        self.stale = []     # (op, detail): a Set row turned stale
+             "handler_readd", "handler_remove", "door_on_dropped_set",
+             "reshown", "fire_probe_held", "leaving_walk", "targets_counted",
+             "flagged_listed", "renamed", "rowless_row"), 0)
+        self.stale = []     # (op, detail, set key): a Set row turned stale
         self.stale_states = 0
         self.quirk_candidates = 0   # overwrites of section 2.3's shape
         self.tags = [t for t in list(object_types.registered_tags())
                      + [App.CT_SHIP] if isinstance(_class_for(t), type)]
+        # delete_me_pending counts every set the index tracks: the flagged
+        # objects of sets still alive from before this test are a constant
+        # base (collected first, so none dies mid-run).
+        gc.collect()
+        self.pending_base = set_index.delete_me_pending()
+        # One row-less ship (M2), made before anything else: forget_row
+        # re-registers every other object, so nothing else exists yet.
+        rowless = ShipClass_Create(self.fresh("rowless"))
+        forget_row(rowless)
+        assert "_nslot" not in rowless.__dict__
+        self.rowless = rowless
+        self.adopt(rowless, "rowless")
         for _ in range(4):
             self.new_set()
 
@@ -199,8 +254,19 @@ class _Diff:
         self.oracle.subscribe(key, self._subscriber("oracle", key))
         return key
 
+    def adopt(self, obj, what):
+        if _named(obj):
+            # The oracle's rename model is ObjectClass.SetName's.
+            assert type(obj).SetName is ObjectClass.SetName, type(obj)
+        self.label[id(obj)] = "o%d:%s" % (len(self.pool), what)
+        self.pool.append(obj)
+        self.oracle.track(obj, _real_containing(obj),
+                          obj.GetName() if _named(obj) else None)
+        return obj
+
     def make(self):
-        what = self.rng.choice(self.MAKERS)
+        rng = self.rng
+        what = rng.choice(self.MAKERS)
         name = self.fresh(what)
         if what == "ship":
             obj = ShipClass_Create(name)
@@ -221,10 +287,13 @@ class _Diff:
             obj = Waypoint()
         else:
             obj = _Bare()
-        self.label[id(obj)] = "o%d:%s" % (len(self.pool), what)
-        self.pool.append(obj)
-        self.oracle.track(obj, _real_containing(obj))
-        return obj
+        # Record args a door reads off the object: a target and the
+        # SetDeleteMe flag, set before the object first joins a set.
+        if isinstance(obj, ShipClass) and self.pool and rng.random() < 0.5:
+            obj.SetTarget(rng.choice(self.pool))
+        if hasattr(type(obj), "SetDeleteMe") and rng.random() < 0.2:
+            obj.SetDeleteMe(1)
+        return self.adopt(obj, what)
 
     def pick_obj(self):
         if self.pool and self.rng.random() < 0.5:
@@ -234,22 +303,52 @@ class _Diff:
     def held(self):
         return [(k, i) for k, s in self.real.items() for i in list(s._objects)]
 
+    def targets(self):
+        """Every distinct current target of a pool ship, in pool order, and
+        one object nobody targets (a count of 0)."""
+        out = []
+        for o in self.pool:
+            if isinstance(o, ShipClass):
+                t = o.GetTarget()
+                if t is not None and not any(x is t for x in out):
+                    out.append(t)
+        spare = [o for o in self.pool if not any(x is o for x in out)]
+        return out + spare[:1]
+
+    # ── context a handler sees ───────────────────────────────────────────
+    def real_context(self, obj):
+        c = _real_containing(obj)
+        rows = []
+        for k, s in self.real.items():
+            row = _h.combat_dump(s._nslot)
+            rows.append((k, tuple(row["ships"]), tuple(row["nebulae"])))
+        return (self.key_of[id(c)] if isinstance(c, SetClass) else c,
+                tuple(rows))
+
     # ── removal handlers ─────────────────────────────────────────────────
     def _subscriber(self, side, key):
         def cb(event, obj, ident):
             if side == "real":
                 s = self.real[key]
+                walk = (s.GetFirstObject(),
+                        s.GetNextObject(obj.GetObjID()) if _named(obj)
+                        else None)
                 probe = (ident in s._objects, ident in s._non_torpedo,
                          tuple(set_index.class_objects(s, Torpedo)),
-                         tuple(set_index.ships_in(s)), s.GetObject(ident))
+                         tuple(set_index.ships_in(s)), s.GetObject(ident),
+                         walk, self.real_context(obj))
                 log = self.real_log
+                if event == "removed" and _named(obj):
+                    self.counts["leaving_walk"] += 1
             else:
                 w = self.oracle
                 sh = w.sets[key]
+                walk = (w.first(key),
+                        w.next(key, obj.GetObjID()) if _named(obj) else None)
                 probe = (ident in sh.objects, ident in sh.non_torpedo,
                          tuple(w.class_list(key, w.is_torpedo)),
                          tuple(w.distinct_live(key, w.is_ship)),
-                         w.get(key, ident))
+                         w.get(key, ident), walk, w._context(obj))
                 log = self.oracle.log
             log.append(("fire", key, event, obj, ident, probe))
             action = self.pending[side]
@@ -285,6 +384,9 @@ class _Diff:
                 and not held:
             name = "add"
         plan = self._plan(name, held)
+        return (name, plan) + self.run(name, plan)
+
+    def run(self, name, plan):
         before_stale = self._stale_keys()
         detail = self._stale_detail(name, plan)
         self.real_log.clear()
@@ -293,7 +395,7 @@ class _Diff:
         oracle_out = self._run("oracle", name, plan)
         self.pending = {"real": None, "oracle": None}
         self.reached.add(name)
-        return name, plan, before_stale, detail, real_out, oracle_out
+        return before_stale, detail, real_out, oracle_out
 
     def _plan(self, name, held):
         rng = self.rng
@@ -356,8 +458,7 @@ class _Diff:
             cands = [o for o in self.pool if type(o) in (ShipClass, RockClass)]
             return ("reclassify", rng.choice(cands) if cands else None)
         if name == "pm_update":
-            cands = [o for o in self.pool
-                     if not (_is_stub(o) or isinstance(o, _Bare))]
+            cands = [o for o in self.pool if _named(o)]
             return ("pm_update", rng.choice(keys),
                     rng.choice(cands) if cands else None)
         if name == "delete_set":
@@ -365,6 +466,13 @@ class _Diff:
             return ("delete_set", rng.choice(live) if live else None)
         if name == "new_set":
             return ("new_set",)
+        if name == "retarget":
+            ships = [o for o in self.pool if isinstance(o, ShipClass)]
+            target = (rng.choice(self.pool) if rng.random() < 0.8 else None)
+            return ("retarget", rng.choice(ships), target)
+        if name == "delete_me":
+            cands = [o for o in self.pool if hasattr(type(o), "SetDeleteMe")]
+            return ("delete_me", rng.choice(cands), rng.choice((0, 1)))
         if name == "walk":
             # Half the time a set holding an object twice, when there is one.
             dups = [k for k, s in self.real.items()
@@ -407,6 +515,20 @@ class _Diff:
                                  else ShipClass)
                 native_combat.reclassify(obj)
             return None   # the oracle's class tests are live
+        if what == "retarget":
+            _, ship, target = plan
+            if side == "real":
+                ship.SetTarget(target)
+            else:
+                w.retarget(ship)
+            return None
+        if what == "delete_me":
+            _, obj, flag = plan
+            if side == "real":
+                obj.SetDeleteMe(flag)
+            else:
+                w.flag_delete_me(obj)
+            return None
         if what == "pm_update":
             _, k, obj = plan
             if obj is None:
@@ -442,22 +564,21 @@ class _Diff:
             nxt = lambda i: self.oracle.next(key, i)      # noqa: E731
         out = [("first", first())]
         members = list(self.real[key]._objects.values())
-        ids = [o.GetObjID() for o in members
-               if not (_is_stub(o) or isinstance(o, _Bare))]
+        ids = [o.GetObjID() for o in members if _named(o)]
         for obj_id in ids + [-1, 10 ** 9]:
             out.append((obj_id, nxt(obj_id)))
         obj, steps = first(), 0
         while obj is not None and steps <= len(members) + 1:
-            if _is_stub(obj) or isinstance(obj, _Bare):
+            if not _named(obj):
                 break
             obj = nxt(obj.GetObjID())
             out.append(("walk", obj))
             steps += 1
         if side == "real":
-            self._count_walk(key, members, ids)
+            self._count_walk(key, members)
         return out
 
-    def _count_walk(self, key, members, ids):
+    def _count_walk(self, key, members):
         c = self.counts
         c["minus_one"] += 1
         if any(isinstance(o, _Bare) for o in members):
@@ -467,6 +588,8 @@ class _Diff:
             c["dup_walk"] += 1
         if len(members) > 1:
             c["wrap"] += 1
+        if self.oracle.sets[key].leaving:   # hidden entries (hide)
+            c["leaving_walk"] += 1
 
     # ── the comparison ───────────────────────────────────────────────────
     def lab(self, x):
@@ -483,7 +606,7 @@ class _Diff:
         # The pool keeps every object alive, so an id names one object.
         return self.label.get(id(x), x)
 
-    def real_state(self):
+    def real_state(self, targets):
         sets = {}
         for key, s in self.real.items():
             pm = s.__dict__.get("_proximity_manager")
@@ -501,6 +624,10 @@ class _Diff:
                 "row_ships": list(row["ships"]),
                 "row_nebulae": list(row["nebulae"]),
                 "pm": None if pm is None else list(pm._objects),
+                "targeted_by": [set_index.targeted_by_count(s, t)
+                                for t in targets],
+                "targeting": [set_index.targeting(s, t) for t in targets],
+                "flagged": set_index.flagged_identifiers(s),
             }
         per_obj = []
         for o in self.pool:
@@ -509,21 +636,27 @@ class _Diff:
                 self.key_of[id(c)] if isinstance(c, SetClass) else c,
                 [self.key_of[id(x)] for x in set_index.held_sets(o)],
                 [self.key_of[id(x)] for x in set_index.sets_holding(o)],
-                _h.set_index_obj_id(o)))
-        return {"sets": sets, "objects": per_obj}
+                _h.set_index_obj_id(o),
+                o.GetName() if _named(o) else None))
+        return {"sets": sets, "objects": per_obj,
+                "delete_me_pending":
+                    set_index.delete_me_pending() - self.pending_base}
 
     def compare(self, where, real_out, oracle_out, compare_log):
         assert self.lab(real_out) == self.lab(oracle_out), where
         if compare_log:
-            assert self.lab(self.real_log) == self.lab(self.oracle.log), where
-        want = self.lab(self.oracle.state(self.pool))
-        got = self.lab(self.real_state())
+            assert self.lab(list(self.real_log)) == self.lab(
+                self.oracle.log), where
+        targets = self.targets()
+        want = self.lab(self.oracle.state(self.pool, targets))
+        got = self.lab(self.real_state(targets))
         for key in want["sets"]:
             for field in want["sets"][key]:
                 assert got["sets"][key][field] == want["sets"][key][field], (
                     where, key, field)
         for i, (g, w) in enumerate(zip(got["objects"], want["objects"])):
             assert g == w, (where, self.label[id(self.pool[i])])
+        assert got["delete_me_pending"] == want["delete_me_pending"], where
         for key, s in self.real.items():
             for tag in self.tags:
                 cls = _class_for(tag)
@@ -531,16 +664,27 @@ class _Diff:
                     self.oracle.class_list(
                         key, lambda o, c=cls: isinstance(o, c))), (
                     where, key, tag)
+        c = self.counts
+        if any(n for st in got["sets"].values() for n in st["targeted_by"]):
+            c["targets_counted"] += 1
+        if any(st["flagged"] for st in got["sets"].values()):
+            c["flagged_listed"] += 1
+        if any(e[0] == "event" and e[1] == "name_change"
+               for e in self.real_log):
+            c["renamed"] += 1
+        if any(-2 in st["row_ships"] for st in got["sets"].values()):
+            c["rowless_row"] += 1
 
     # ── observations (counted, never asserted against the engine) ───────
+    def row_entry(self, obj):
+        return frozen_row_entry(obj, self.object_kind)
+
     def _stale_keys(self):
         out = set()
         for key, s in self.real.items():
             row = _h.combat_dump(s._nslot)
-            fresh_ships = [native_combat._list_entry(o)
-                           for o in set_index.ships_in(s)]
-            fresh_neb = [native_combat._list_entry(o)
-                         for o in set_index.nebulae_in(s)]
+            fresh_ships = [self.row_entry(o) for o in set_index.ships_in(s)]
+            fresh_neb = [self.row_entry(o) for o in set_index.nebulae_in(s)]
             if (list(row["ships"]) != fresh_ships
                     or list(row["nebulae"]) != fresh_neb):
                 out.add(key)
@@ -574,8 +718,10 @@ class _Diff:
               else "handler_remove"] += 1
         key = plan[2] if plan[0] == "handler" else (
             plan[1] if len(plan) > 1 and isinstance(plan[1], str) else None)
+        # A door on a set SetManager.DeleteSet dropped from `_sets` (its
+        # release spied out: see `spies`): the doors keep working on it.
         if key in self.deleted and name in self.DOOR_OPS:
-            c["used_after_delete"] += 1
+            c["door_on_dropped_set"] += 1
         if name == "hide":
             self.hidden.add(key)
         elif plan[0] == "add" and key in self.hidden:
@@ -609,11 +755,13 @@ def test_doors_match_the_frozen_oracle(seed, spies, _own_sets):
 
 
 def test_the_seeds_reach_every_case(spies, _own_sets):
-    """Over all seeds: every op, a walk over a set holding an object twice,
-    an id-less member, -1, a wrap, the torpedo -> non-torpedo rebuild of a
-    slot that is not last, both handler kinds, a handler that read its
-    entry still in `_objects`, a deleted set used after, and a hidden set
-    shown again."""
+    """Over all seeds, each at least once: a walk over a set holding an
+    object twice, an id-less member, -1, a wrap, a walk over LEAVING
+    entries (in a removal handler, or a hidden set), the torpedo ->
+    non-torpedo rebuild of a slot that is not last, both handler kinds, a
+    handler that read its entry still in `_objects`, a door on a set the
+    SetManager dropped, a hidden set shown again, a non-zero target count, a
+    flagged identifier, a rename notice, a -2 Set-row entry."""
     total = {}
     stale = []
     stale_states = 0
@@ -643,29 +791,76 @@ def test_the_seeds_reach_every_case(spies, _own_sets):
     print("counts: %r" % (sorted(total.items()),))
 
 
-def test_the_stale_row_order_quirk_is_reproduced(spies, _own_sets):
-    """Spec section 2.3 (pre-existing, inferred; kept by 7d, a follow-up):
-    A has two entries and its FIRST is overwritten by a non-contact. A stays
-    visible, so nothing is pushed, and the Set row keeps the old order until
-    the next push. The oracle reproduces it exactly."""
-    d = _Diff(0, spies, _own_sets)
-    a, b = ShipClass_Create("A"), ShipClass_Create("B")
-    for obj in (a, b):
-        d.label[id(obj)] = "o%d:ship" % len(d.pool)
-        d.pool.append(obj)
-        d.oracle.track(obj, _real_containing(obj))
-    way = Waypoint()
-    d.label[id(way)] = "o%d:waypoint" % len(d.pool)
-    d.pool.append(way)
-    d.oracle.track(way, _real_containing(way))
-    for ident, obj in (("a1", a), ("b", b), ("a2", a), ("a1", way)):
-        spies.clear()
-        d.oracle.log.clear()
-        real_out = d._run("real", "add", ("add", "S0", ident, obj))
-        oracle_out = d._run("oracle", "add", ("add", "S0", ident, obj))
-        d.compare(("quirk", ident), real_out, oracle_out, True)
-    s = d.real["S0"]
-    assert set_index.ships_in(s) == (b, a)
+# ── The section 2.3 family, directed (pre-existing, inferred; kept by 7d,
+#    a follow-up). In each, the contact view changes ORDER while every
+#    object in it stays visible, so no push happens and the Set row keeps
+#    the old order until the next push. The oracle reproduces each exactly;
+#    a door that pushes on any contact-view change fails these. ──────────
+
+def _directed(spies, own_sets, objs, steps):
+    """Adopt `objs` (name -> object) into a fresh _Diff, run `steps` on
+    both sides in set S0, comparing after each; return (diff, set)."""
+    d = _Diff(0, spies, own_sets)
+    for what, obj in objs:
+        d.adopt(obj, what)
+    for plan in steps:
+        name = plan[0]
+        before, detail, real_out, oracle_out = d.run(name, plan)
+        d.compare(("directed", d.lab(plan)), real_out, oracle_out, True)
+    return d, d.real["S0"]
+
+
+def _assert_row_kept(d, s, old_order, view):
+    assert set_index.ships_in(s) == tuple(view)
     row = list(_h.combat_dump(s._nslot)["ships"])
-    assert row == [native_combat._list_entry(a), native_combat._list_entry(b)]
+    assert row == [d.row_entry(o) for o in old_order]
+    assert row != [d.row_entry(o) for o in view]
     assert d._stale_keys() == {"S0"}
+
+
+def test_stale_order_first_entry_overwritten_by_a_non_contact(
+        spies, _own_sets):
+    """A has two entries, B between them; A's FIRST entry is overwritten by
+    a non-contact. A stays visible: no push."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    d, s = _directed(spies, _own_sets,
+                     (("ship", a), ("ship", b), ("waypoint", way)),
+                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
+                      ("add", "S0", "a2", a), ("add", "S0", "a1", way)])
+    _assert_row_kept(d, s, (a, b), (b, a))
+
+
+def test_stale_order_first_entry_removed(spies, _own_sets):
+    """A has two entries, B between them; A's FIRST entry is removed. A
+    stays visible through the later one: on_leaving and on_removed push
+    nothing."""
+    a, b = ShipClass_Create("A"), ShipClass_Create("B")
+    d, s = _directed(spies, _own_sets, (("ship", a), ("ship", b)),
+                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
+                      ("add", "S0", "a2", a), ("remove", "S0", "a1")])
+    _assert_row_kept(d, s, (a, b), (b, a))
+
+
+def test_stale_order_first_entry_removed_by_a_handler(spies, _own_sets):
+    """The same removal, run from a removal handler of another entry."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    d, s = _directed(spies, _own_sets,
+                     (("ship", a), ("ship", b), ("waypoint", way)),
+                     [("add", "S0", "a1", a), ("add", "S0", "b", b),
+                      ("add", "S0", "a2", a), ("add", "S0", "w", way),
+                      ("handler", "remove", "S0", "w",
+                       ("remove", "S0", "a1"))])
+    _assert_row_kept(d, s, (a, b), (b, a))
+
+
+def test_stale_order_visible_contact_added_under_an_earlier_slot(
+        spies, _own_sets):
+    """B and A are visible (row [B, A]); A is added under an EARLIER
+    identifier that held a non-contact. `seen_new` is true and the previous
+    object is no contact: no push, though ships_in is now (A, B)."""
+    a, b, way = ShipClass_Create("A"), ShipClass_Create("B"), Waypoint()
+    d, s = _directed(spies, _own_sets,
+                     (("ship", a), ("ship", b), ("waypoint", way)),
+                     [("add", "S0", "x", way), ("add", "S0", "b", b),
+                      ("add", "S0", "a", a), ("add", "S0", "x", a)])
+    _assert_row_kept(d, s, (b, a), (a, b))
