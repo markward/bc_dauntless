@@ -843,3 +843,95 @@ Also out of scope:
 5. The vector size cap (§10.2).
 6. Q1 is applied to `_preprocessing_method` for every value, str included
    (§4.4).
+
+## Outcome
+
+### Task 1 (record the oracle; 2026-11-18)
+
+**What was built.** The native-side recorder is
+`tests/helpers/ai_walk_vectors.py` (no oracle import); `ai_walk_diff.py` keeps
+the oracle arm, `run_walk_diff` and `first_difference`. Canonical form as
+§10.2, plus points by component. The snapshot reads the 12 Stage 7c node
+fields and the 9 ship control fields through the attribute (a class's own
+descriptor object reads `_ABSENT`, as the dict read did), and each
+ConditionalAI's condition statuses as ints. Recorder:
+`tools/record_ai_walk_vectors.py` (dry run / `--write` / `--case` /
+`--launch`); replay modules `test_ai_walk_vectors.py`,
+`test_ai_sdk_scripts_vectors.py`, `test_stage5a_preprocessor_kinds_vectors.py`,
+`test_ai_node_memos_vectors.py` and (launch tier) `test_ai_walk_vectors_launch.py`
+re-export the differential tests with `run_walk_diff` routed to `check`, until
+the oracle is deleted (controller ruling: deletion moves to the close-out).
+
+**Not yet done in Task 1 (controller rulings).** The vectors are written to
+`tests/fixtures/ai_walk_vectors/` and NOT committed (Mark's gate, §10.2). The
+oracle helpers and the differential files are not deleted, and the users are
+not converted. The two launch cases are recorded by the controller at the end
+of 7c: `uv run python tools/record_ai_walk_vectors.py --write --launch`.
+
+**§5.5 R7 scenes.** All eight agree under the live oracle. One deviation:
+"`AddAI` inside `all_done`'s generator" is unreachable. Neither walker runs
+Python inside the generator. The native core reads each row's `ain_status`.
+The oracle reads `c._status` through the owned descriptor. Every member is
+held by the list the generator iterates, so no finaliser can fire there. The
+scene records the closest reachable edits: the last probe's, just before the
+generator. It covers an in-place AddAI, and a rebind that leaves only DONE
+children, so the root latches DONE.
+
+**Scenes made process-independent** (found by replaying in a fresh process):
+- the lifetime scenes' fixed `_ProbeRoot` ids are now relative to the side's
+  AI base (`awd.ai_id`);
+- the preprocessor-kinds scene keys avoidance phases by ship name
+  (`k1_fight._deterministic_loop`). The phase hashes the process-wide ObjID,
+  so with a different id base it scheduled differently.
+
+The replay is green in a fresh process, after the whole differential (higher
+bases), and per module.
+
+**Sizes.** 103 vectors:
+
+| | Size |
+|---|---|
+| On disk (`.json.gz`) | 2,326,608 bytes (2.3 MB) |
+| Decompressed JSON | 119,727,818 bytes (120 MB) |
+| `tar -czf` of the directory | 1,054,380 bytes (1.05 MB) |
+
+The largest vector is `test_awake_scene_walks_identically[FedAttack]` at
+724 KB. The vectors hold only normalised names, ids, statuses and float hex:
+no string longer than 30 characters other than three module and function
+names.
+
+**Step 4b, the native mutation table.** Each mutation was backed up with
+`cp`, rebuilt (`cmake --build build -j 6 --target dauntless _dauntless_host`)
+and run: the live differential (the recorder's four non-launch runs) and the
+four replay modules. Each was then restored with `cp`, `diff` proved the file
+byte-identical, and the tree was rebuilt clean. "Oracle" is the failing
+differential cases and "vectors" the failing vector cases, both by case name.
+
+| # | Mutation (site) | Oracle | Vectors | Vectors ⊇ oracle |
+|---|---|---|---|---|
+| M1 | `loop_next` never diverges (`ai_walk.cc`, the `list_id` compare removed) | 5 | 5 | yes (equal) |
+| M2 | `loop_next` reads a snapshot taken at the loop's first step | 2 | 2 | yes (equal) |
+| M3 | `dispatch_priority_child` skips the rollback | 17 | 17 | yes (equal) |
+| M4 | PlainAI not-due test `gt <= next` for `gt < next` | 28 | 28 | yes (equal) |
+| M5 | `memo_hit_row` ignores the key | 9 | 9 | yes (equal) |
+| M6 | `wrap_or_finish` does not decrement `_loops_remaining` | 4 | 4 | yes (equal) |
+| M7 | `ai_driver.random` = `random.Random(0x5EC0D)` (a second stream) | 8 | 8 | yes (equal) |
+| M8 | `_report_script_error` returns at once (swallows) | 2 | 2 | yes (equal) |
+
+No mutation went uncaught by both sides. M1 was caught by
+`test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it` and by
+four of the new R7 scenes (rebind by priority, two rebinds, the dropped
+member, the nested walk while diverged). M2 was caught by the in-place edits
+(`...mid_loop...`, `test_add_ai_on_a_priority_list_being_scanned`). The
+baseline before and after the table is 0 / 0.
+
+**Perturbations (step 4a).** Each of the 101 walk vectors fails each of the
+six perturbations. The one exemption is checked: four SDK trees
+(`parts/EvadeTorps`, `parts/WarpBeforeDeath`, `plain/RunScript`,
+`plain/TriggerEvent`) end on tick 0, so no snapshot holds a node and
+`node_status` has no place. Their statuses are in the call log. Both value
+vectors fail when their value changes.
+
+**Pre-flight.** 7b is not built on this branch (Task 1 ran alongside it), so
+the read path, the kind names and the ledger count are still to be checked
+when 7b lands.
