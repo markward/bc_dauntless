@@ -1827,13 +1827,30 @@ class OwnedRef(_OwnedRefKind):
     push (subsystem properties are shared templates with no `__init__`
     hook).
 
+    `part_key=True` (`ShipSubsystem._property`: physical_parents.property_of
+    reads it): every assignment bumps the part-map generation
+    (bump_part_gen; the old PartKeyRefField's rule), as OwnedPoint's
+    `part_key`.
+
     ⚠️ A C++ writer must not store -2 here: the keep would name an object
     the row does not. The startfire glue's `_held_target` store
     (host_bindings.cc owned::set_held_target) replicates `_write`."""
 
-    def __init__(self, target: str, key=None, lazy: bool = False) -> None:
+    def __init__(self, target: str, key=None, lazy: bool = False,
+                 part_key: bool = False) -> None:
         super().__init__(target, None, key)
         self._lazy = lazy
+        self._part_key = part_key
+
+    def __set__(self, obj, value) -> None:
+        self._store(obj, self._validate(value))
+        if self._part_key and "_nslot" not in obj.__dict__:
+            bump_part_gen()     # a row-less store: at once (_set_row's twin)
+
+    def _set_row(self, obj, h, value) -> None:
+        self._write(obj, h, value)
+        if self._part_key:
+            bump_part_gen()
 
     def _get_slow(self, obj, owner=None):
         if obj is None:
@@ -2154,14 +2171,36 @@ class OwnedPoint(_OwnedValue):
     AttributeError, as a never-set attribute. A row holding the point as
     unrepresentable (point-or-none state 2: only a direct native write can
     make one) reads TypeError, saying so: never a stale handle's fall back to
-    the dict, and never None."""
+    the dict, and never None.
+
+    `part_key=True` (`ShipSubsystem._position`: part_for_mount keys on the
+    mount point; Stage 7b, spec 2026-11-18 §4 and trap §6.2; our design):
+    every assignment bumps the part-map generation (bump_part_gen; the old
+    PartKeyField's rule), the same value again included, so every slot
+    resolved before it reads stale. The bump follows the row write: at the
+    assignment on the main thread, in the SAME queued item off it (so a slot
+    resolved between the write and the drain is the old value at the old
+    generation), at once for a row-less store. A refused value and
+    registration's push bump nothing."""
 
     # The C base's read (Stage 7b): the row path in C, else _get_slow.
     __get__ = _h.OwnedDescr.__get__
 
-    def __init__(self, key=None, optional: bool = False) -> None:
+    def __init__(self, key=None, optional: bool = False,
+                 part_key: bool = False) -> None:
         super().__init__(OFFSET, key)
         self._optional = optional
+        self._part_key = part_key
+
+    def __set__(self, obj, value) -> None:
+        _OwnedValue.__set__(self, obj, value)
+        if self._part_key and "_nslot" not in obj.__dict__:
+            bump_part_gen()     # a row-less store: at once (_set_row's twin)
+
+    def _set_row(self, obj, h, value) -> None:
+        self._write(h, value)
+        if self._part_key:
+            bump_part_gen()
 
     def _c_shape(self) -> tuple:
         cls = type(self)
@@ -6286,6 +6325,11 @@ def _push_pose_table(ship, h, flag, names=None) -> bool:
     return True
 
 
+def _ship_subsystem_class():
+    from engine.appc.subsystems import ShipSubsystem
+    return ShipSubsystem
+
+
 def _slot_subsystems(ship) -> list:
     """Every subsystem of `ship` a slot may be read for: its top-level
     subsystems (hull included) and their children, depth first."""
@@ -6301,8 +6345,14 @@ def _slot_subsystems(ship) -> list:
             continue
         seen.add(id(sub))
         out.append(sub)
-        children = sub.__dict__.get("_children") if hasattr(
-            sub, "__dict__") else None
+        # A subsystem's `_children` through its descriptor: owned (Stage
+        # 7b), it is not in the instance dict while the row lives. Anything
+        # else (a test's stand-in) by its dict, as before.
+        if isinstance(sub, _ship_subsystem_class()):
+            children = getattr(sub, "_children", None)    # never set: none
+        else:
+            children = sub.__dict__.get("_children") if hasattr(
+                sub, "__dict__") else None
         if children:
             stack.extend(reversed(list(children)))
     return out

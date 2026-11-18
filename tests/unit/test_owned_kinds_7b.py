@@ -616,6 +616,120 @@ def test_owned_ref_lazy_registers_a_property_referent():
     assert o.prop is prop
 
 
+# ── part_key=: a write bumps the part-map generation (spec §6.2) ─────────
+
+class _SubPart(ShipSubsystem):
+    pos = nc.OwnedPoint(key="_position", part_key=True)
+    pprop = nc.OwnedRef("Property", key="_property", lazy=True, part_key=True)
+    plain_pos = nc.OwnedPoint(key="_direction")
+    plain_ref = nc.OwnedRef("Object", key="_target")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+def _part_value(name):
+    from engine.appc.properties import TGModelProperty
+    if name in ("pos", "plain_pos"):
+        return TGPoint3(1.0, 2.0, 3.0)
+    return TGModelProperty("a template") if name == "pprop" else _ship()
+
+
+@pytest.mark.parametrize("name", ["pos", "pprop"])
+def test_a_part_key_write_bumps_the_part_generation(name):
+    o = _sub(_SubPart)
+    value = _part_value(name)
+    g = nc.part_gen()
+    setattr(o, name, value)
+    assert nc.part_gen() == g + 1
+    assert getattr(o, name) == value if name == "pos" else \
+        getattr(o, name) is value
+    setattr(o, name, value)                 # the same value: bumps again
+    assert nc.part_gen() == g + 2
+    _no_owned_name_in_dict(o)
+
+
+@pytest.mark.parametrize("name", ["pos", "pprop"])
+def test_a_part_key_write_off_main_bumps_at_the_drain(name):
+    """The bump is in the queued item, after the row holds the value: a
+    slot resolved between the write and the drain reads the old value at
+    the old generation, never the old value at a new one."""
+    o = _sub(_SubPart)
+    value = _part_value(name)
+    g = nc.part_gen()
+
+    def write():
+        setattr(o, name, value)
+    _off_main(write)
+    assert nc.part_gen() == g
+    nc.drain()
+    assert nc.part_gen() == g + 1
+    assert getattr(o, name) == value if name == "pos" else \
+        getattr(o, name) is value
+
+
+@pytest.mark.parametrize("name", ["pos", "pprop"])
+def test_a_part_key_write_rowless_bumps_at_once_and_registration_none(name):
+    o = _SubPart()
+    value = _part_value(name)
+    g = nc.part_gen()
+
+    def write():
+        setattr(o, name, value)
+    _off_main(write)                        # row-less: a plain store
+    assert nc.part_gen() == g + 1
+    nc.drain()
+    assert nc.part_gen() == g + 1
+    nc.register(o, "Subsystem")             # registration's push: none
+    assert nc.part_gen() == g + 1
+    _no_owned_name_in_dict(o)
+
+
+def test_a_refused_part_key_write_bumps_nothing():
+    o = _sub(_SubPart)
+    g = nc.part_gen()
+    _refused(o, "pos", (1.0, 2.0, 3.0))     # not a TGPoint3
+    assert nc.part_gen() == g
+
+
+@pytest.mark.parametrize("name", ["plain_pos", "plain_ref"])
+def test_no_part_key_no_bump(name):
+    o = _sub(_SubPart)
+    g = nc.part_gen()
+    setattr(o, name, _part_value(name))
+    assert nc.part_gen() == g
+
+
+def test_part_key_kinds_keep_the_c_read():
+    for name, kind in (("pos", nc._C_POINT), ("pprop", nc._C_REF)):
+        d = _SubPart.__dict__[name]
+        assert _h._descr_get_is_c(type(d)), name
+        assert d._c_shape()[0] == kind, name
+
+
+# ── native_combat's own readers of a 7b name read the descriptor ─────────
+
+class _SubKids(ShipSubsystem):
+    _children = nc.OwnedRefList("Subsystem")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+def test_slot_subsystems_reads_owned_children():
+    """`_slot_subsystems` walks each subsystem's `_children`: an owned list
+    is not in the instance dict while the row lives (the guard does not
+    scan native_combat.py, its authority)."""
+    top, kid = _sub(_SubKids), _sub(_SubKids)
+    kid._children = []
+    top._children = [kid]
+
+    class _Ship:
+        def GetSubsystems(self):
+            return [top]
+    assert nc._slot_subsystems(_Ship()) == [top, kid]
+
+
 # ── OwnedRefList: the _children generation ────────────────────────────────
 
 def test_children_writes_bump_the_children_generation():
