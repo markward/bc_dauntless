@@ -22,7 +22,8 @@ docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md).
 
 WHEN (our design; Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
-engine/appc/{events,objects,ships,subsystems,ai,timers}.py, App.py), so a getter exists
+engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice}.py,
+App.py), so a getter exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
 long before App.py finishes; a getter installed later would leave them an
@@ -170,7 +171,8 @@ def _fixed() -> tuple:
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
         _computed_getters() + _event_bus() + _node_getters() + _set_getters() + \
-        _child_getters() + _torpedo_getters() + _timers()
+        _child_getters() + _torpedo_getters() + _timers() + \
+        _time_slice()
 
 
 def _torpedo_getters() -> tuple:
@@ -547,6 +549,81 @@ def _event_bus() -> tuple:
         mgr + ("RemoveBroadcastHandlerForInstance",
                "TGEventManager.RemoveBroadcastHandler", remove),
     ) + _event_tables()
+
+
+def _time_slice() -> tuple:
+    """The TimeSlice scheduler's C methods (native App layer Stage 8, Task
+    8b.3; native/src/host/time_slice_bindings.h, over the Python-free core
+    time_slice_table.h). Not getters: the same descriptor binding, for
+    method bodies that are C. The frozen Python bodies are
+    tests/helpers/time_slice_oracle.py's (spec
+    docs/superpowers/specs/2026-11-18-native-app-stage8-timers-timeslice-proximity-design.md
+    §2.3, §3.2). Each process field lives in the process's ProcessRecord
+    (`_process_record`); a process with none raises AttributeError."""
+    proc = ("engine.appc.time_slice", "TimeSliceProcess")
+    pmp = ("engine.appc.time_slice", "PythonMethodProcess")
+    mgr = ("engine.appc.time_slice", "TimeSliceProcessManager")
+    return (
+        proc + ("SetPriority", "TimeSliceProcess.SetPriority",
+                "Set the priority band: int(p) (lower runs first; NORMAL 2, "
+                "LOW 3). Past int64 raises OverflowError."),
+        proc + ("GetPriority", "TimeSliceProcess.GetPriority",
+                "The priority band, an int."),
+        proc + ("SetDelay", "TimeSliceProcess.SetDelay",
+                "Set the delay: float(d) seconds. A spent one-shot is not "
+                "re-armed\n(the next fire time is not touched)."),
+        proc + ("GetDelay", "TimeSliceProcess.GetDelay",
+                "The delay, a float in seconds."),
+        proc + ("SetDelayUsesGameTime", "TimeSliceProcess.SetDelayUsesGameTime",
+                "1 if int(v) else 0: run on the game clock (1) or the real "
+                "clock (0)."),
+        proc + ("GetDelayUsesGameTime", "TimeSliceProcess.GetDelayUsesGameTime",
+                "1: the game clock; 0: the real clock."),
+        proc + ("Update", "TimeSliceProcess.Update",
+                "Update(dTimeAvailable=0.0): the default, a no-op. "
+                "PythonMethodProcess and\nSDK subclasses override it; the "
+                "manager dispatches every due\nprocess as "
+                "proc.Update(proc._delay)."),
+        pmp + ("Update", "PythonMethodProcess.Update",
+               "Update(dTimeAvailable=0.0): getattr(instance, "
+               "method_name)(dTimeAvailable).\n\nThe instance is "
+               "`self._instance` (a weakref.ref is called; anything\nelse "
+               "is used as is); nothing happens when it is None or "
+               "`self._method_name`\nis empty. BC passes the process delay "
+               "as the time-available budget\n(HelmMenuHandlers."
+               "ProcessWrapper.ProcessFunc(self, dTimeAvailable))."),
+        mgr + ("Add", "TimeSliceProcessManager.Add",
+               "Register `proc` once. Constant time: the process's record "
+               "carries its\nmanager's mark (serial, epoch), so nothing "
+               "walks the table (SDK\nConditionIncomingTorps starts a "
+               "process per instance per torpedo\nlaunch). Dead entries go "
+               "at the next walk. A process with no record\nis a "
+               "TypeError."),
+        mgr + ("Remove", "TimeSliceProcessManager.Remove",
+               "Drop every entry for `proc` and every dead entry; clear "
+               "`proc`'s mark,\nwhichever manager set it. A process in the "
+               "running tick's due list\nstill runs."),
+        mgr + ("clear", "TimeSliceProcessManager.clear",
+               "Forget every process. One that outlives this can be added "
+               "again\n(its mark is from an older epoch); its next fire time "
+               "is kept."),
+        mgr + ("_live", "TimeSliceProcessManager._live",
+               "Drop the dead entries; a new list of the live processes, in "
+               "order.\nThe only way to read the queue."),
+        mgr + ("count", "TimeSliceProcessManager.count",
+               "How many live entries the table holds (dead ones dropped)."),
+        mgr + ("tick", "TimeSliceProcessManager.tick",
+               "tick(game_time, real_time): fire every due process in "
+               "priority order.\n\nBC's rule, measured on the original "
+               "(stbc-oracle sched probe): a\nprocess runs on the first "
+               "frame whose time since its last run EXCEEDS\nits delay "
+               "(by more than 1e-6), and its clock restarts at that run.\n"
+               "The first tick that sees a process only schedules it. Due "
+               "processes\nrun stable-sorted by priority; an Update that "
+               "raises stops the tick\n(it is not restamped). Each Update "
+               "runs under the \"delivery\" native\ncontext "
+               "(native/src/host/time_slice_bindings.h)."),
+    )
 
 
 def _event_tables() -> tuple:

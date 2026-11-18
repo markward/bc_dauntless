@@ -8,11 +8,13 @@ deliveries. The other two are closed: (b) the AI tree's engine glue per AI
 ship left with Stage 5 (5a: the walk's glue native; 5b: the fire path
 native), and the AI walk's entry stays pinned flat in NATIVE_ENTRIES; (a)
 the SDK timer walk left with Stage 8a (the walk is C:
-native/src/host/timer_bindings.h), and its due timers' deliveries, under
-the "delivery" native context, are (c)'s family (the ("<native>",
-"delivery") driver). TGTimerManager.tick has no Python body any more, so
-it is not in NATIVE_ENTRIES either: that table pins Python bodies the probe
-traces (Stage 8 spec §3.1).
+native/src/host/timer_bindings.h) and the TimeSlice walk with Stage 8b
+(native/src/host/time_slice_bindings.h), and their due timers' and
+processes' deliveries, under the "delivery" native context, are (c)'s
+family (the ("<native>", "delivery") driver). TGTimerManager.tick and
+TimeSliceProcessManager.tick have no Python body any more, so they are not
+in NATIVE_ENTRIES either: that table pins Python bodies the probe traces
+(Stage 8 spec §3.1).
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -122,8 +124,6 @@ DRIVERS = {
               "radiation zone RAD_ENV is the same 16 Hz per-ship stream "
               "(our design; not exercised by this scene). Not removable "
               "while the handlers are Python"),
-    ("engine/appc/time_slice.py", "TimeSliceProcessManager.tick"): (
-        True, "per SDK TimeSliceProcess (g_kAIManager), not per ship"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
@@ -185,7 +185,10 @@ DRIVERS[("engine/appc/weapon_subsystems.py",
 
 # Stage 8 (8.0.1): the native delivery loops (a due timer or process into its
 # handlers) push the "delivery" native context; a frame entered under it with
-# no SDK or driver frame above is attributed here.
+# no SDK or driver frame above is attributed here. Stage 8b: the TimeSlice
+# walk is C (native/src/host/time_slice_bindings.h), so its former driver,
+# TimeSliceProcessManager.tick, left DRIVERS; each due process's Update runs
+# under "delivery" and is attributed here.
 _DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
              "EXCEPTION (c)'s family, one delivery per due timer or "
              "process, into SDK-visible handlers (Stage 8; our design)")

@@ -457,6 +457,25 @@ after each op: each manager's `_live()` labels in order, and each process's
 - `tests/unit/test_c_getters.py`
 - the tree guards
 
+**Once, after the build:** run
+`PYTHONMALLOC=debug uv run pytest tests/unit/test_time_slice_differential.py -p no:cacheprovider`.
+The debug allocator turns a use-after-free (an over-DECREF in the table or
+the tick) into a deterministic crash; the refcount rows catch the rest.
+
+**The harness reads these private names** (`tests/helpers/time_slice_diff.py`):
+- manager `_live()`, which every state row reads;
+- manager `_epoch`, in three places: the run's per-manager baseline
+  (`_World.__init__`), `mark_of`, and the `add` action's coverage note;
+- process `_next_fire`, in state rows and the `boundary` op;
+- process `_manager`, the mark. `_World.mark_of` is its only reader.
+
+Processes are otherwise read only through their getters.
+
+Deleting `_epoch` and `_manager` (above) means those readers change in
+this same task. `mark_of` must read the mark from the record and keep the
+`(manager, epoch since the run began)` form. The C manager needs a
+readable epoch, or the baseline moves into the record API.
+
 - [ ] Write failing tests → implement → build → focused runs → commit.
 
 ### Task 8b.4: Callers, tests, exit check, vectors (S)

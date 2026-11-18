@@ -24,6 +24,7 @@
 #include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
 #include "timer_bindings.h"
+#include "time_slice_bindings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22737,6 +22738,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         if (fn == nullptr) throw py::error_already_set();
         m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
     }
+    // ── The TimeSlice records and tables (Stage 8b; time_slice_bindings.h) ─
+    if (dauntless::host::timeslice::install(m.ptr()) < 0) throw py::error_already_set();
     // ── FireScript's Update (the `fire` namespace above) ─────────────────
     m.def("combat_ai_fire_update",
           [](py::handle inst, py::handle end_time, py::dict globals) -> py::object {

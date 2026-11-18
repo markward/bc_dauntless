@@ -13,6 +13,7 @@ set(HOST_BINDINGS_SOURCES
     getters_rosters.cc
     event_bus.cc
     timer_bindings.cc
+    time_slice_bindings.cc
     frame_dump.cc
     combat_write_apply.cc
     set_members.cc
@@ -32,6 +33,9 @@ set(HOST_BINDINGS_SOURCES
 #   owned_descr.cc       the C read of every owned scalar, point and ref
 #                        (Stage 7b; no float arithmetic: listed for the
 #                        Debug -O2, as it runs on every such read)
+#   time_slice_*.cc      the TimeSlice scheduler (Stage 8b): the core's
+#                        sums and compares, and the doubles its bindings
+#                        pass through
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -44,8 +48,8 @@ set(HOST_BINDINGS_SOURCES
 # ONE list: a host source that must be exact goes here, never into a
 # per-file set_source_files_properties (which would replace these flags).
 # tests/tools/test_exact_fp_sources.py fails if a getters_*.cc,
-# method_getters.cc, event_bus.cc, aitree.cc, timer_table.cc or
-# timer_bindings.cc is missing from it.
+# method_getters.cc, event_bus.cc, aitree.cc, timer_table.cc,
+# timer_bindings.cc or time_slice_*.cc is missing from it.
 set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     aitree.cc
     method_getters.cc
@@ -58,6 +62,8 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     owned_descr.cc
     timer_table.cc
     timer_bindings.cc
+    time_slice_table.cc
+    time_slice_bindings.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
@@ -77,6 +83,7 @@ add_library(dauntless_host_core STATIC
     model_identity_maps.cc
     combat_effect_queue.cc
     timer_table.cc
+    time_slice_table.cc
 )
 target_compile_features(dauntless_host_core PUBLIC cxx_std_20)
 target_include_directories(dauntless_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
