@@ -19,9 +19,17 @@ overriding classes' call counts, for every state: two-set members, hidden
 planets, overriding classes, a value changed this tick, row-less planets,
 pre-configure. Objects appear by label (their class and name), never by
 handle: handles differ run to run.
+
+RE-RECORDING (only for an intended, reviewed change to the read; the diff
+of the fixture is the review): run this file with DAUNTLESS_RECORD_VECTORS=1
+(or a path, to write there instead). The LIVE read is then recorded, not
+compared, and the fixture is written once every case has run, so run the
+whole file and review the fixture's diff before committing. The recording
+is deterministic: today it writes the committed bytes.
 """
 import json
 import math
+import os
 import random
 from pathlib import Path
 
@@ -122,6 +130,45 @@ _VECTORS_PATH = (Path(__file__).resolve().parents[1] / "fixtures"
                  / "k2_planets_vectors.json")
 _cases = []
 
+#: Record mode (see the module docstring): a path, or "1" for the fixture.
+_RECORD_ENV = "DAUNTLESS_RECORD_VECTORS"
+_RECORDED = {}
+
+
+def _record_target():
+    v = os.environ.get(_RECORD_ENV)
+    if not v:
+        return None
+    return _VECTORS_PATH if v == "1" else Path(v)
+
+
+def encode_vectors(about, cases) -> str:
+    """The fixture's text: the about line, then one case per line, cases
+    sorted, compact JSON."""
+    lines = ",\n".join(
+        "  %s: %s" % (json.dumps(k), json.dumps(cases[k],
+                                                 separators=(",", ":")))
+        for k in sorted(cases))
+    return '{"about": %s,\n "cases": {\n%s\n }}\n' % (
+        json.dumps(about), lines)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _write_recording():
+    """Record mode: once every case has run, write the vectors."""
+    yield
+    target = _record_target()
+    if target is None:
+        return
+    want = {"world%d/%s" % (seed, form)
+            for seed in range(10) for form, _make in _PI_FORMS}
+    want |= {"now/before", "now/after", "rowless/planet", "rowless/set",
+             "rowless/pre_configure", "ctx/delta"}
+    if set(_RECORDED) == want:
+        with open(_VECTORS_PATH, encoding="utf-8") as f:
+            about = json.load(f)["about"]
+        target.write_text(encode_vectors(about, _RECORDED), encoding="utf-8")
+
 
 def _vectors() -> dict:
     """The recorded cases, read once."""
@@ -197,6 +244,9 @@ def _check(case: str, ships, pi) -> dict:
     """The native read equals the recorded vector `case` (JSON-normalised:
     tuples as lists). Returns the native value."""
     got = json.loads(json.dumps(_native(ships, pi)))
+    if _record_target() is not None:
+        _RECORDED[case] = got
+        return got
     assert got == _vectors()[case], case
     return got
 
@@ -397,6 +447,14 @@ def test_the_engine_has_no_python_planet_walk(monkeypatch):
     got = _labelled([], d["planets"], (), {})["rows"]
     assert json.loads(json.dumps(got)) == want
     assert set(d["view_offsets"]) == {nc.REF_NONE, nc._slot_of(s)}
+
+
+def test_the_writer_reproduces_the_committed_bytes():
+    """The recorder's encoding is the fixture's, byte for byte."""
+    with open(_VECTORS_PATH, encoding="utf-8", newline="") as f:
+        raw = f.read()
+    d = json.loads(raw)
+    assert encode_vectors(d["about"], d["cases"]) == raw
 
 
 def test_every_vector_is_checked():

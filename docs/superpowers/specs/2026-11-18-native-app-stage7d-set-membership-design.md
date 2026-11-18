@@ -191,7 +191,10 @@ the new entry is never left in no bucket (Task 2 review M3).
      `_clear_containing_set`.
   3. `set_door_pop`. If it returns `absent`, return None.
   4. Otherwise `hum_allocator.mark_dirty()`, the contact mark, then
-     `_forget_in_proximity(removed)`.
+     `_forget_in_proximity(removed)`. The `proximity_cache.bump()` on
+     `NT_CHANGED` runs before step 3's absent check (`sets.py` 356-359), as
+     the old code did, so an absent pop that changed `_non_torpedo` still
+     bumps.
 
   An index read, `_h.set_index_holds(set, obj)`, replaces `_forget_in_proximity`'s
   `any(o is obj for o in self._objects.values())`. It counts every entry,
@@ -332,14 +335,20 @@ property, a `_NamedStub`'s plain attribute), and that costs more than the
 one call saves.
 
 **Off the main thread,** an owned write is queued with its value (the
-OwnedField rule). An off-main door's own handlers would therefore read the
-*old* set until the drain. Today the dict held the new set at once. The
+OwnedField rule). An off-main door's own handlers read the NEW set (7b's
+read-your-writes overlay; probed in the final review: `GetContainingSet`,
+`_containing_set`, `GetNextObject` and `GetObject` all saw the new set). The
+stale window is on the MAIN thread, between the off-main door and the
+drain: `GetContainingSet()` and the C++ readers (`player_set`, `target_ok`)
+still read the old set while the new set's `_objects` already holds the
+object. Before 7d the dict held the new set at once for every reader. The
 only way to reach this is a door run by a finalizer on a non-main thread.
 None was found (inferred). It is accepted and labelled in §5.
 
 **After 7c.** If `_containing_set` is the last `NativeRefField` user on the
 7c tip, 7d deletes `NativeRefField`. Check it in Task 5, because 7b §6.8
-kept `NativeRefField` for 7c's `_target_subsystem`. The mirrored-field
+kept `NativeRefField` for 7c's `_target_subsystem`. (Closed, §10: it was
+not the last user, so `NativeRefField` stays.) The mirrored-field
 ledger (`test_mirrored_field_ledger.py`, 7b) loses `_containing_set`.
 
 ### 2.6 Deletions
@@ -427,8 +436,10 @@ own `_objects` list, and the read-only `set_index.handles` / `entry_count`
      longer recorded.
 
    None is reachable with engine classes. Our design.
-2. **An off-main door's `_containing_set` reads stale until the drain**
-   (§2.5). Unreached (inferred). Our design (the owned rule).
+2. **Main-thread readers between an off-main door and the drain read the
+   old `_containing_set`** (Python and the C++ row readers; the door's own
+   off-main handlers read the new one, 7b §5.4) (§2.5). Unreached
+   (inferred). Our design (the owned rule).
 3. **A stale Set handle raises after a consistent state** (§4.3). It is
    test-only.
 4. **Rebinding `_objects` / `_non_torpedo` to a non-`SetMembers` makes the
@@ -682,6 +693,10 @@ in `native/src/host` (listed in the ratchet); the door oracle retired.
   changes an object's id; engine classes cannot); `exact()` treats a failed
   `SetMembers` type lookup as "not exact" and takes the slower generic path.
   `GetNextObject(-1)` answers None (§3 #8, unreachable with engine ids).
+
+**§2.5 "After 7c" check (closed):** `_containing_set` was not the last
+`NativeRefField` user (`ai.py` node refs, at 515/1013/1065/1213, still use
+it), so `NativeRefField` is kept; its deletion belongs to 7c's close-out.
 
 **Follow-up for Mark: the §2.3 stale-order family (pre-existing, inferred,
 not seen in play).** §2.3 named one case; Task 1 showed it is a family. In

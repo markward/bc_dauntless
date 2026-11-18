@@ -55,11 +55,21 @@ A change to the doors' behaviour fails here. If it is MEANT, the vectors
 are re-recorded in the same commit, and the commit says why (there is no
 oracle left to re-record from: the new vectors are the new contract).
 
+RE-RECORDING (only for an intended, reviewed door change; the diff of the
+fixture is the review): run this file with DAUNTLESS_RECORD_VECTORS=1 (or a
+path, to write there instead of over the fixture). The LIVE doors are then
+recorded, not compared, and the fixture is written once every seed and
+directed case has run. Run the whole file, then review the fixture's
+diff (`git diff --stat`, then decode it) before committing. The recording
+is deterministic: today it writes the committed bytes
+(`test_the_writer_reproduces_the_committed_bytes` pins the encoding).
+
 Non-launch: no mission boots, the sets are built headlessly.
 """
 import gc
 import gzip
 import json
+import os
 import random
 from pathlib import Path
 
@@ -132,6 +142,29 @@ def _row_entry(obj, object_kind):
 
 
 _LOADED = {}
+#: Record mode (see the docstring): the value is a path, or "1" for the
+#: fixture itself.
+_RECORD_ENV = "DAUNTLESS_RECORD_VECTORS"
+_RECORDED = {}
+
+
+def _record_target():
+    v = os.environ.get(_RECORD_ENV)
+    if not v:
+        return None
+    return VECTORS if v == "1" else Path(v)
+
+
+def encode_vectors(cases) -> bytes:
+    """The fixture's bytes: compact sorted JSON, gzip level 9, mtime 0 and
+    no file name and the OS byte pinned to 0xff ("unknown", which zlib's
+    gzip writes; this platform's gzip module writes its own), so the same
+    vectors always give the same file."""
+    text = json.dumps(cases, sort_keys=True, separators=(",", ":"))
+    blob = bytearray(gzip.compress(text.encode("utf-8"), compresslevel=9,
+                                   mtime=0))
+    blob[9] = 0xFF
+    return bytes(blob)
 
 
 def _vectors() -> dict:
@@ -352,7 +385,12 @@ class _Diff:
         self.real_log = real_log
         real_log.context = self.real_context
         self.own_sets = own_sets
-        self.steps = _vectors()[case]
+        self.recording = _record_target() is not None
+        if self.recording:
+            self.steps = []
+            self.recorded = _RECORDED[case] = []
+        else:
+            self.steps = _vectors()[case]
         self.step_no = 0
         self.expected = {}
         self.object_kind = native_combat._kind("Object")   # captured once
@@ -752,14 +790,27 @@ class _Diff:
                     set_index.delete_me_pending() - self.pending_base}
 
     def compare(self, where, name, plan, out):
-        """The step against the next recorded one."""
-        assert self.step_no < len(self.steps), (where, "past the vectors")
-        want = self.steps[self.step_no]
-        self.step_no += 1
+        """The step against the next recorded one (in record mode: the
+        step is recorded, not compared)."""
         got = snapshot(self, plan, out,
                        list(self.real_log) if name in self.DOOR_OPS
                        or name == "start" else None,
                        self.state())
+        if self.recording:
+            st = got["state"]
+            assert set(self.expected) <= set(st), (where, "a state path went")
+            delta = {p: v for p, v in st.items()
+                     if p not in self.expected or self.expected[p] != v}
+            self.expected.update(delta)
+            self.recorded.append({"op": name, "plan": got["plan"],
+                                  "out": got["out"], "log": got["log"],
+                                  "delta": delta})
+            self.step_no += 1
+            self._count(got["state"])
+            return
+        assert self.step_no < len(self.steps), (where, "past the vectors")
+        want = self.steps[self.step_no]
+        self.step_no += 1
         assert got["plan"] == want["plan"], (where, "the op stream drifted")
         assert want["op"] == name, where
         assert got["out"] == want["out"], (where, "return value")
@@ -771,7 +822,9 @@ class _Diff:
                if got["state"][p] != self.expected[p]]
         assert not bad, (where, bad[:5], [(got["state"][p], self.expected[p])
                                           for p in bad[:2]])
-        st = got["state"]
+        self._count(got["state"])
+
+    def _count(self, st):
         c = self.counts
         if any(n for p, v in st.items() if p.endswith("/targeted_by")
                for n in v):
@@ -785,6 +838,8 @@ class _Diff:
             c["rowless_row"] += 1
 
     def finish(self, where):
+        if self.recording:
+            return
         assert self.step_no == len(self.steps), (where, "vectors left over")
 
     # ── observations (counted, never asserted against the engine) ───────
@@ -864,6 +919,26 @@ def _run_seed(seed, real_log, own_sets):
 def test_doors_match_the_recorded_vectors(seed, spies, _own_sets):
     d = _run_seed(seed, spies, _own_sets)
     assert d.reached == set(_Diff.OPS), set(_Diff.OPS) - d.reached
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _write_recording():
+    """Record mode: once every case has run, write the vectors."""
+    yield
+    target = _record_target()
+    if target is None:
+        return
+    want = {"seed/%d" % s for s in SEEDS} | {
+        "directed/" + n for n in DIRECTED}
+    if set(_RECORDED) == want:
+        target.write_bytes(encode_vectors(_RECORDED))
+
+
+def test_the_writer_reproduces_the_committed_bytes():
+    """The recorder's encoding is the fixture's: decoding the committed
+    vectors and encoding them again gives the same bytes, so a re-record
+    changes the file only where a door changed."""
+    assert encode_vectors(_vectors()) == VECTORS.read_bytes()
 
 
 def test_every_vector_is_replayed():
