@@ -11,19 +11,29 @@ A Set row holds the set's ordered ship and nebula lists, pushed from
 contact_index's own buckets after every mutation, and its RESOLVED profile
 frame (``push_set_frame``): native never sees a set name (CDM §9.15).
 
-How a row stays in sync: every mirrored attribute is a data descriptor with a
-``__set__`` and NO ``__get__`` -- reads stay plain instance-dict reads -- and
-each write is pushed into the row at once.
-A write that does not go through ``__set__`` (an in-place ``.add`` on a set, a
+How a row holds a field. Most fields are OWNED (the Owned* descriptors,
+native App layer Stages 3a-7b): the row is the only copy, a write pushes
+and stores nothing in ``__dict__``, and a read comes from the row, in C for
+the scalar, point and ref kinds (``OwnedField``'s second base,
+``_dauntless_host.OwnedDescr``; Stage 7b). The few left MIRRORED (the
+NativeField family that is no OwnedField: the AI nodes' fields, the ship's
+control inputs and AI root, ``_containing_set``, ``_articulation_leaf``,
+the watcher slots; listed by
+``tests/unit/test_mirrored_field_ledger.py``) keep their value in
+``__dict__``: a data descriptor with a ``__set__`` and NO ``__get__`` --
+reads stay plain instance-dict reads -- pushes each write into the row at
+once. A write to one that does not go through ``__set__`` (a
 ``list.append``, a direct ``obj.__dict__[...] =``) is NOT seen: those sites
-call ``push_ids`` themselves, and ``audit_mirror`` exists to catch a missed one.
+call ``push_field`` themselves, and ``audit_mirror`` exists to catch a
+missed one. An owned container reads an immutable fresh value, so an
+in-place edit raises instead of being lost (Stage 7b spec §5.4).
 A subclass that HIDES a mirrored attribute behind its own property is caught
 per class at registration (``_hidden_fields``): Torpedo (its
 ``_containing_set`` and ``_radius`` are properties) is the one class that
 gets no row, by design, and any other class hiding a mirrored field raises
-TypeError there (Stage 3e spec §3). Torpedoes are
-mirrored instead by their own TABLE, kept in ``projectiles._active`` order
-(the K3 section below: ``TorpedoField``, ``torpedo_row_add``).
+TypeError there (Stage 3e spec §3). A torpedo's fields live instead in its
+row of the torpedo TABLE, kept in ``projectiles._active`` order (the K3
+section below: the ``_OwnedTorp`` kinds, ``torpedo_row_add``).
 
 Rows live exactly as long as their Python object: ``register`` in
 ``__init__`` puts the row's ``RowToken`` in the object's ``__dict__``

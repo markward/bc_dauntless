@@ -389,7 +389,7 @@ phases 0-5a took about three days).
      owed.
    - **Next, in this order: 7e → 7b / 7c → 7d.**
      - 7e: row lifetime without `weakref.finalize`. **Built (2026-11-18, `ws/native-app-stage7e-row-tokens`)**: a native `RowToken` frees each row, one native table replaces `_registry` and aitree's row table; one tracked object a row, measured by the census test (was 4-5). Spec `2026-11-18-native-app-stage7e-row-tokens-design.md` (Outcome §6). The golden A/B, the launch batch and the GC census are owed at the end of 7e.
-     - 7b: the static config families become C++-owned.
+     - 7b: the static config families become C++-owned. **Built (2026-11-18, `ws/native-app-stage7b-config-fields`)**: 104 load-time config fields are row-owned. Owned scalars, points and refs are read in C (`OwnedDescr`, the C read base; the torpedo table's too), off-main reads see their own queued writes, and the setters refuse a value the row cannot hold, counted (`setter_refusals`). The mirrored-field ledger is 34 (7c's 26 and 8 out of scope), and the descriptor classes left with no field are deleted. Spec `2026-11-18-native-app-stage7b-config-fields-design.md` (Outcome §11). The golden A/B, the launch tier and the bench over real names are owed at the end of 7b. The aggregate kinds' reads (≈ 1.1-1.3 µs on Debug) wait for the end-of-stage-7 census and the Release perf run.
      - 7c: control inputs, the AI root and the AI node mirrors.
      - 7d: set membership in C++, with `_objects` a read-only view.
 

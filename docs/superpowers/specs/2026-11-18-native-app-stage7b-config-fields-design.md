@@ -1,7 +1,8 @@
 # Native App layer Stage 7b — the static config families become C++-owned
 
-**Status:** design, 2026-11-18. Branch `ws/native-app-stage7b-config-fields`
-off the Stage 7e tip (order 7a → 7e → **7b** → 7c → 7d). Recon: session
+**Status:** built, 2026-11-18 (Tasks 1-6; the Outcome is §11; the golden
+A/B, the launch tier and the perf checks are owed, §11.6). Branch
+`ws/native-app-stage7b-config-fields` off the Stage 7e tip (order 7a → 7e → **7b** → 7c → 7d). Recon: session
 scratchpad `s7/recon-next/r-7bc.md` (+ `census_now.tsv`, `xref.txt`,
 `c605_rates.tsv`). **Rulings 2026-11-18 (binding):** Q1 a field whose value
 is a Python object keeps the "keep" pattern; Q3 the watcher slots and
@@ -534,8 +535,10 @@ but not run until the end of the stage.
    the torpedo held then); `test_stage3e_offmain.py` pins it. A
    torpedo whose new row meets a stale referent while its values move in
    (a test bug, item 6) drops that row before `_StaleReferent` escapes: it
-   stays row-less (review L2). The host's hull discharge reads a nebula
-   with `_damage` None as no damage (review L1).
+   stays row-less (review L2), and the table's rebuilds do not put it again
+   until the table is cleared (`_k3_refused`, Task 6: so `_StaleReferent`
+   is raised once, not at every rebuild). The host's hull discharge reads
+   a nebula with `_damage` None as no damage (review L1).
 
 Cost if wrong: an invisible mis-read shows up in the golden A/B and the
 stock counters.
@@ -566,6 +569,13 @@ stock counters.
     (`--fields _radius,_children,…`): no 7b field read from Python or C
     slower than 2.5 × (d) on the bench (A measured ≈ 1.8-1.9×), and every
     owned read at least 3× faster than today's Python `__get__` (p).
+  - **Ruling (controller, 2026-11-18, Task 5 re-review; our design): a
+    REF read** (OwnedRef, OwnedMountRef, the torpedo refs) must be ≥ 3×
+    faster than today's Python `__get__` (p) and ≤ **4 ×** (d). A ref read
+    resolves its handle through the row object table (7e), which the
+    scalar read does not: c_ref measured 30.1 / 8.4 = 3.6× (d) from C,
+    t_ref_c 27.1 / 8.4 = 3.2×. **Every other kind keeps ≤ 2.5 × (d)** and
+    ≥ 3× faster than (p). Results: §11.3.
 - **End of stage 7 (Mark):**
   - a C-605-style census: converted names off the Python read list,
     `setter_refusals` 0;
@@ -582,3 +592,172 @@ stock counters.
     `WarpSlotField`, `MountSlotField` (already unused), `TorpedoField`,
     `NativeFloatList` and `NativeClassDefault` are deleted;
   - `audit_mirror` keeps only what remains mirrored.
+  - Met (Task 6, §11.1): the ledger lists 34, every class above is deleted,
+    and `audit_mirror` lost its optional-field and torpedo
+    "unrepresentable" branches.
+
+## 11. Outcome (2026-11-18)
+
+### 11.1 Tasks and commits
+
+Base `a2a6ca2d9` (the 7e tip). "Ledger" is the mirrored-field ledger
+(`tests/unit/test_mirrored_field_ledger.py`).
+
+| Task | What | Commits | Ledger |
+|---|---|---|---|
+| 1 | Q5 microbenchmark; the C read base (`OwnedDescr`, ruled A); kRef; the 7b owned kinds; `setter_refusals`; the guards | `7cee03451`, `04318ba22`, `1431d8bf0`, `96f263dfa` | 138 |
+| 2 | B1 + B2, subsystem geometry, visuals and structure (31 fields); read-your-writes off the main thread | `13e019083`, `e6c56c781`, `8743bc48c`, `3925444c4`, `7b543d443` | 105 |
+| 3 | B3 + B4, ship mounts and object core (21 fields); a Task 2 regression fixed (an AI row's registration looked up the Subsystem kind) | `53c51935c`, `5ccbeeb1f`, `eb4de2006`, `14c20f18d` | 84 |
+| 4 | B5 + B6, power, sensor, impulse, shield, repair, cloak and weapon config (38 fields); two launch tests' `__dict__` reads fixed | `790f706d8`, `be1205d0a`, `b2af99af9`, `b552c64ea` | 46 |
+| 5 | B7 + B8, torpedo and MetaNebula config (12 fields); the order-dependent AI construction pin; torpedo reads in C | `ab9ea724f`, `75dd2635c`, `d43009942`, `9acbb816b` | 34 |
+| 6 | Close: dead code, nits, docs, the exit bench | `e5ab8ffdb`, `d186adfd9`, this docs commit | 34 |
+
+104 fields converted (§2). The ledger lists **34** mirrored fields: 7c's 26
+(9 control inputs, `ShipClass._ai`, 16 AI-node fields) and the 8 of §9 (the
+6 watcher slots, `_articulation_leaf`, `_containing_set`).
+
+### 11.2 Rulings (controller, 2026-11-18; all our design)
+
+- **Q5 = A** (§3.2 Outcome): one C read base for the scalar, point and ref
+  kinds, against the rule's B. Per-kind exactness (rule 4) governs.
+- **kRef / kScalar, no kGeneric** (§3.3, Task 2 review L2).
+- **Read-your-writes off the main thread** (§5.4, Task 2 review L1).
+- **7c Task 2 and 7d Task 5 start on the 7b tip after Task 2.** Ledger
+  conflicts are resolved at the merge. 7c and 7d carry `14c20f18d` until
+  their next 7b merge.
+- **The torpedo kinds read in C** (§3.2 Outcome, Task 5 review M1).
+  `Torpedo.GetDamage` / `GetTargetID` are C method descriptors.
+- **The REF-read exit bound** (§10): ≥ 3× (p) and ≤ 4× (d).
+
+### 11.3 The exit bench
+
+`tools/bench/owned_read_bench.py --torpedo`. It boots nothing. Debug build,
+Python 3.11.15, this Mac, shared (load ≈ 2). ns per read, 10⁶ reads, median
+of 7, two runs. "py" includes the Python loop (≈ 11 ns).
+
+| Read | Kind | Run 1 py / C | Run 2 py / C | Bound (py / C) | Held |
+|---|---|---|---|---|---|
+| d (dict) | baseline | 16.4 / 8.5 | 16.2 / 8.8 | | |
+| p (Python body) | baseline | 116.0 / 104.4 | 114.5 / 102.8 | | |
+| c | OwnedScalar | 31.7 / 21.2 | 30.8 / 20.9 | ≤ 2.5 d: 41.0 / 21.25, 40.5 / 22.0 | yes (C in run 1 by 0.05 ns) |
+| p_ref | baseline | 153.7 / 144.3 | 152.0 / 141.2 | | |
+| c_ref | OwnedRef | 40.8 / 30.3 | 40.1 / 29.9 | ≤ 4 d: 65.6 / 34.0, 64.8 / 35.2 | yes |
+| t_c | OwnedTorpFloat | 26.8 / 16.5 | 26.3 / 16.3 | ≤ 2.5 d | yes |
+| t_ref_c | OwnedTorpRef | 36.8 / 26.5 | 36.1 / 26.0 | ≤ 4 d | yes |
+| GetDamage() | C method | 36.6 | 35.9 | ≥ 3× its body (929-932) | yes, 25× |
+| GetTargetID() | C method | 60.3 | 59.3 | ≥ 3× its body (983-985) | yes, 16× |
+
+"≥ 3× faster than (p)" holds for every row: c 3.7× / 4.9×, c_ref 3.8× /
+4.8×, t_c 35× / 55×, t_ref_c 26× / 35×. Two calls are no field reads, and
+the (d) bound is not theirs: GetDamage() 36.6 is within 2.5 d anyway, and
+GetTargetID() 60.3 is a ref read plus a `GetObjID()` call.
+
+**The real names (measured, scratch, not a tool).** The bench reads
+test-only fields. A scratch run read real 7b names on real engine objects
+in the same bare process (3 × 10⁵ reads, median of 5, d = 17.2 / 8.9):
+
+| Field | Kind | py / C ns | × d (py / C) |
+|---|---|---|---|
+| ship `_radius`, `_scale`; subsystem `_radius`, `_is_on` | OwnedScalar | 27.8-30.4 / 17.6-21.0 | 1.6-1.8 / 2.0-2.4 |
+| `POWER_MODE` | OwnedClassDefault | 29.6 / 20.1 | 1.7 / 2.3 |
+| `_position` | OwnedPoint | 68.5 / 56.6 | 4.0 / 6.4 |
+| `_parent_subsystem`, ship `_hull` | OwnedRef, OwnedMountRef | 37.8-39.4 / 26.8-28.6 | 2.2-2.3 / 3.0-3.2 |
+| `_children`, `_outer_shell_color`, `_max_shields`, `_known_objects`, `_ammo_by_slot`, nebula `_damage` | the aggregates (a Python `__get__`) | 1128-1337 / 1102-1329 | 65-78 / 124-150 |
+
+So two kinds miss §10's bound on this Debug build:
+
+- **OwnedPoint** (4.0× / 6.4× d) builds a TGPoint3 per read, a Python
+  class (programme §5.4: points stay Python values). It is still ≥ 3×
+  faster than a Python body would be.
+- **The aggregates** (≈ 1.1-1.3 µs, against ≈ 115 ns for a scalar's
+  Python body) keep a Python `__get__` (§3.2 Outcome), and its binding
+  dominates. Measured: `combat_get_ids` alone costs 911 ns a call, and
+  `combat_get_scalar` 40 ns. Inferred, not measured: the first is a
+  pybind11 `m.def`, slow in Debug; the second is a plain fast call.
+  - §3.3 moved the hot readers off them: the child getters are C, and
+    `IsObjectKnown` and the ammo lookups read the row without building
+    the container.
+  - Each remaining read builds a container, as the Task 4 report listed:
+    `GetMaxShields`, `GetNumAmmoTypes` / `GetCurrentAmmoSlot`, and
+    `OwnedOptInt _selected_slot`.
+  - **The census and the Release `combat_stress` at the end of stage 7
+    decide whether this matters.** No tick-level cost has been measured.
+
+The bench has no `--fields` option yet. The plan's Final step 4 names one,
+so it is owed with that step.
+
+### 11.4 Behaviour changes
+
+§8 lists them all (items 1-9), and none changes a stock fight. In short:
+
+- reads are normalised: floats, bools, tuples, frozensets and fresh points;
+- a write the row cannot hold is refused at the setter and counted
+  (`setter_refusals`, 0 in stock);
+- a malformed mod colour keeps the default;
+- `_shield_hull_box` is always present (None when unset);
+- the -2 referent sits in the keep, so a stale handle raises
+  AttributeError;
+- an off-main owned write beats a later main-thread write at the drain;
+- Tasks 4 and 5 have their own items (8, 9).
+
+Task 6 adds two, both on test-bug paths only:
+
+- a torpedo whose put met a stale referent is put again only after the
+  table is cleared (`_k3_refused`, §8 item 9);
+- an encoder `_Unrepresentable` in `_torp_push` is now a bug that escapes
+  (the setters validate every value), where it used to set the row's
+  "unrepresentable" bit. The kernel's rule for that bit stays.
+
+### 11.5 Inputs for the threading stage (stage T)
+
+The off-main machinery is correct only **under the GIL**:
+
+- The flags are plain globals: `_owned_pending`, C's `detail::g_pending`
+  and `g_main_ident`. They need atomics: release after the append, acquire
+  before the scan. `g_main_ident` should be set once, at configure.
+- `tuple(_pending_pushes)` races the drain's `popleft`. Free-threaded, a
+  deque iterator raises.
+- The `_queued_view` shadow copies `obj.__dict__` while the drain's
+  `_write` updates it.
+- Multi-call row writes can be seen torn (Task 2 re-review R6):
+  `OwnedRefList` (ids, then its side list), `OwnedRampField` and
+  `_OwnedMemo`.
+- `getters_owned.cc owned_fast` and `owned_descr.cc descr_get` have no
+  `Py_GIL_DISABLED` branch for the flag. aitree's `owned_fast` has one.
+- An off-main owned write beats a later main-thread write (§8 item 7).
+- An off-main read of `_max_ready` sees the old-length slot lists: the
+  resize is a drain side effect, not a queued write.
+
+### 11.6 Owed at the end of 7b, and parked findings
+
+**Owed** (plan Final; standing consent for the first two):
+
+- the golden A/B against the 7e tip, zero diff expected;
+- 7b's launch tier (plan Final §3), including the two launch tests Task 4
+  fixed (`test_native_off_lock_stress`,
+  `test_native_combat_weapons_mirror`) and the one it edited
+  (`test_native_motion_mirror`);
+- the bench over the real hot names, with `--fields` (§11.3);
+- at the end of stage 7: the census, the Release perf at 128 ships, the
+  merge gate and Mark's live check (§10).
+
+**Parked** (recorded, not fixed):
+
+- **Part-key bumps at the drain.** OwnedPoint and OwnedRef with
+  `part_key` do not bump the part generation on the drain's row-less
+  branch (`_store_rowless`). That branch is unreachable: forget_rows
+  discards the queue.
+- **7c and the audit tests.** `test_native_combat_mirror`'s audit-bypass
+  tests use the mirrored `ShipClass._stationary`. 7c converts it, so 7c
+  must pick another stand-in (Task 4 review N4).
+- **Unused import.** `subsystems.py` still imports `NativeRefField`
+  (noqa).
+- **The torpedo "unrepresentable" bit stays native.** The binding
+  `combat_torp_set_unrepresentable` and the kernel's rule for the bit are
+  kept: `test_native_projectile_geometry` pins the rule, and Python no
+  longer sets the bit.
+- **Kept on purpose.** `NativeRefField` (ai.py,
+  `ShipClass._target_subsystem`, `ObjectClass._containing_set`; §6.8:
+  startfire type-checks it), `NativeRefList` (`ConditionalAI._conditions`)
+  and `NotifiedSetField` (its `_encode` is OwnedNotifiedSet's). All three
+  are 7c's or 7d's.
