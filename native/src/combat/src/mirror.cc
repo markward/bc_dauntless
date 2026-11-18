@@ -301,18 +301,17 @@ constexpr FieldInfo kInfo[] = {
     {"ain_current_child", Kind::AiNode, FieldType::Ref},
     {"ain_ais", Kind::AiNode, FieldType::Ids},
     {"ain_ais_priority", Kind::AiNode, FieldType::Ids},
-    {"ain_ais_shape_ok", Kind::AiNode, FieldType::I},
-    {"ain_ais_list_id", Kind::AiNode, FieldType::I},
+    {"ain_ais_version", Kind::AiNode, FieldType::I},
     {"ain_conditions", Kind::AiNode, FieldType::Ids},
     {"ain_pre_inst_set", Kind::AiNode, FieldType::I},
     {"ain_pre_inst_addr", Kind::AiNode, FieldType::I},
     {"ain_pre_inst_damage_event", Kind::AiNode, FieldType::I},
+    {"ain_pre_method_set", Kind::AiNode, FieldType::I},
     {"ain_pre_method_truth", Kind::AiNode, FieldType::I},
     {"ain_pre_method_id", Kind::AiNode, FieldType::I},
     {"ain_eval_fn_set", Kind::AiNode, FieldType::I},
     {"ain_eval_fn_addr", Kind::AiNode, FieldType::I},
     {"cond_status", Kind::Condition, FieldType::I},
-    {"cond_status_exact", Kind::Condition, FieldType::I},
     {"ai_root", Kind::Object, FieldType::Ref},
     {"ain_memo_set", Kind::AiNode, FieldType::I},
     {"ain_memo_fn_addr", Kind::AiNode, FieldType::I},
@@ -880,11 +879,11 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_skip_dormant: return &r.ain_skip_dormant;
         case Field::ain_activated: return &r.ain_activated;
         case Field::ain_activation_failed: return &r.ain_activation_failed;
-        case Field::ain_ais_shape_ok: return &r.ain_ais_shape_ok;
-        case Field::ain_ais_list_id: return &r.ain_ais_list_id;
+        case Field::ain_ais_version: return &r.ain_ais_version;
         case Field::ain_pre_inst_set: return &r.ain_pre_inst_set;
         case Field::ain_pre_inst_addr: return &r.ain_pre_inst_addr;
         case Field::ain_pre_inst_damage_event: return &r.ain_pre_inst_damage_event;
+        case Field::ain_pre_method_set: return &r.ain_pre_method_set;
         case Field::ain_pre_method_truth: return &r.ain_pre_method_truth;
         case Field::ain_pre_method_id: return &r.ain_pre_method_id;
         case Field::ain_eval_fn_set: return &r.ain_eval_fn_set;
@@ -931,7 +930,6 @@ std::vector<int64_t>* idptr(AiNodeRow& r, Field f) {
 int64_t* iptr(ConditionRow& r, Field f) {
     switch (f) {
         case Field::cond_status: return &r.cond_status;
-        case Field::cond_status_exact: return &r.cond_status_exact;
         default: return nullptr;
     }
 }
@@ -1128,12 +1126,44 @@ int64_t Mirror::register_row(Kind kind, int64_t xform_index, int64_t xform_gen,
         case Kind::Set: h = alloc(sets_, kind); break;
         case Kind::Profile: h = alloc(profiles_, kind); break;
         case Kind::Ammo: h = alloc(ammo_, kind); break;
-        case Kind::AiNode: h = alloc(ai_nodes_, kind); break;
+        case Kind::AiNode:
+            h = alloc(ai_nodes_, kind);
+            // Its `_ais` identity from birth (Stage 7c §5.2): never 0, so a
+            // list pin (PinRef.version != 0) is never a node pin.
+            ai_nodes_.rows[h & kIndexMask].ain_ais_version = next_ais_version();
+            break;
         case Kind::Condition: h = alloc(conditions_, kind); break;
         default: throw std::invalid_argument("combat mirror: bad kind");
     }
     ++epoch_;
     return h;
+}
+
+int64_t Mirror::next_ais_version() {
+    // Main thread only (rows are built and written there); process-wide
+    // and never reset, so no version is ever reused (no ABA).
+    static int64_t last = 0;
+    return ++last;
+}
+
+int64_t Mirror::set_ai_children(int64_t h, std::vector<int64_t> ids,
+                                std::vector<int64_t> prios, bool rebind) {
+    refuse_during_compute("set_ai_children");
+    for (int64_t x : ids)
+        if (x != kRefUnrepresentable &&
+            (x < 0 || static_cast<Kind>((x >> 60) & 7) != Kind::AiNode))
+            throw std::invalid_argument(
+                "combat mirror: ain_ais: list entry is not an AiNode handle");
+    if (!prios.empty() && prios.size() != ids.size())
+        throw std::invalid_argument(
+            "combat mirror: ain_ais_priority: one priority per entry, or none");
+    AiNodeRow& r = checked(ai_nodes_, h, Kind::AiNode);
+    const int64_t old = r.ain_ais_version;
+    r.ain_ais = std::move(ids);
+    r.ain_ais_priority = std::move(prios);
+    if (rebind) r.ain_ais_version = next_ais_version();
+    ++epoch_;
+    return old;
 }
 
 void Mirror::unregister_row(int64_t h) {

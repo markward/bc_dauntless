@@ -185,11 +185,14 @@ def test_the_bridge_counts_its_ops():
     names = {"walks", "bridge_free_walks", "foreign", "timed",
              "lost_focus", "flush_got_focus", "pending_truncate",
              "activation_hook", "observe_root", "unpin",
-             "eval_conditional", "condition_status", "random_draw",
+             "eval_conditional", "random_draw",
              "child_entry", "store_root_keep", "get_ai", "root_done",
              "held_ships"}
     before = _h.aitree_bridge_counts()
     assert names <= set(before)
+    # Stage 7c Task 3: P14's op is gone (a condition status is the row's
+    # int, OwnedScalar(int)).
+    assert "condition_status" not in before
     assert "run_kind" not in before        # Task 7: the transitional op is gone
     assert "root_list" not in before       # Task 8: P21's op is gone
     tick_ai(_CountingNode(), 0.0)
@@ -364,11 +367,12 @@ def _conditional(conds, fn):
     return ai
 
 
-@pytest.mark.parametrize("value", [True, 2.0])
-def test_a_non_exact_condition_status_is_read_through_the_bridge(value):
-    """P14 (Review Focus 5): a condition whose `_status` is not exactly an
-    int (a bool, a float) has no exact row value, so the walk reads it
-    through the bridge, once, and the EvalFunc gets the Python value."""
+@pytest.mark.parametrize("value,stored", [(True, 1), (2.0, 2)])
+def test_a_bool_or_integral_status_is_the_rows_int(value, stored):
+    """Stage 7c Task 3 (spec §9 trap 4): a condition's `_status` is
+    OwnedScalar(int), so a bool or an integral float is stored as its int
+    and the walk reads the row (P14's bridge read is gone): the EvalFunc
+    gets the int."""
     c = TGCondition()
     c._status = value
     f = _Counted()
@@ -376,8 +380,8 @@ def test_a_non_exact_condition_status_is_read_through_the_bridge(value):
     d0 = _h.aitree_bridge_counts()
     ai_driver._refresh_conditional_status(ai)
     d = _delta(d0)
-    assert d["condition_status"] == 1 and d["eval_conditional"] == 1
-    assert f.args == [(value,)] and type(f.args[0][0]) is type(value)
+    assert d["eval_conditional"] == 1
+    assert f.args == [(stored,)] and type(f.args[0][0]) is int
     assert ai._status == US_ACTIVE
 
 
@@ -390,7 +394,7 @@ def test_an_exact_condition_status_is_read_from_its_row():
     d0 = _h.aitree_bridge_counts()
     ai_driver._refresh_conditional_status(ai)          # a memo hit
     d = _delta(d0)
-    assert d["condition_status"] == 0 and d["eval_conditional"] == 0
+    assert d["eval_conditional"] == 0
     assert f.args == [(1,)]
 
 
@@ -528,7 +532,7 @@ def _rostered(monkeypatch, *names, sleep=0, then=None, interval=1.0):
 
 
 def _runs(ship):
-    return ship.__dict__["_ai"]._script_instance.runs
+    return ship._ai._script_instance.runs
 
 
 def _row(node):
@@ -551,7 +555,7 @@ def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
     row = _row(root)
     assert row["ain_active"] == [root.__dict__["_nslot"]]
     assert row["ain_active_set"] == 1 and row["ain_focused_set"] == 1
-    assert "_active_nodes" not in root.__dict__     # the row is the only copy
+    assert "_active_nodes" not in root.__dict__     # owned-guard: the row is the only copy
     ShipClass._deactivate_ai_tree(root)
     assert root._active_nodes == [] and root._focused_preprocessors == []
 
@@ -637,7 +641,7 @@ def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
     """The oracle's US_DONE tail is one op (`root_done`): the flag, the
     still-installed check, ClearAI."""
     (ship,) = _rostered(monkeypatch, "A")
-    root = ship.__dict__["_ai"]
+    root = ship._ai
     root._status = ai_driver.US_DONE
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
@@ -853,47 +857,6 @@ def test_the_unpin_op_pins_what_the_walk_holds_first():
     assert r() is None
 
 
-class _DelFloat(float):
-    """A non-exact condition status that logs its own release."""
-    log: list = []
-
-    def __del__(self):
-        _DelFloat.log.append("del status")
-
-
-class _FreshStatus(TGCondition):
-    """`_status` read through Python (the `condition_status` op, P14)
-    answers a fresh _DelFloat, kept by the bridge as the EvalFunc's first
-    argument; the read also runs `then` once."""
-
-    def __getattribute__(self, name):
-        if name == "_status":
-            then = object.__getattribute__(self, "__dict__").pop("then", None)
-            if then is not None:
-                then()
-            return _DelFloat(2.0)
-        return object.__getattribute__(self, name)
-
-
-def test_a_core_failure_drops_the_kept_condition_statuses(monkeypatch):
-    """o6: a status `condition_status` kept for an EvalFunc call the core
-    then never makes (its own error: here the node's handle went stale
-    under the read, a test's forget_row) is released when the core fails,
-    not held until some later evaluation."""
-    from tests.helpers.rowless import forget_row
-    monkeypatch.setattr(_DelFloat, "log", [])
-    c1 = _FreshStatus()
-    c1._status = 2.0                       # non-exact: read through Python
-    c2 = TGCondition()
-    c2._status = 1
-    ai = _conditional([c1, c2], _Counted())
-    c1.__dict__["then"] = lambda: forget_row(c2)
-    with pytest.raises(RuntimeError, match="stale"):
-        ai_driver._refresh_conditional_status(ai)
-    assert _DelFloat.log == ["del status"]
-    assert ai._evaluation_function.args == []
-
-
 def _engine_frames(fn):
     """The engine Python frames `fn()` enters (sys.setprofile 'call'
     events whose code lives under engine/)."""
@@ -917,10 +880,10 @@ def _engine_frames(fn):
 
 
 def test_a_random_draw_enters_no_engine_python_frame():
-    """Final review M1: the draw's `ai._current_child = child` writes the
-    instance dict and the AiNode row in C, as the NativeRefField's
-    main-thread store does (dict first, then the row), so a draw runs no
-    descriptor `__set__` / `_push` frame. One child, already active and
+    """Final review M1: the draw's `ai._current_child = child` is the
+    OwnedRef's main-thread store made in C (Stage 7c Task 3, spec §7: the
+    shared ref_store -- the row, the name popped, the keep), so a draw runs
+    no descriptor `__set__` / `_write` frame. One child, already active and
     settled, finished: the second tick's re-draw is the only arm with work
     (no activation edge, no step, no GotFocus), so the only engine frame is
     the `tick_ai` forwarder the test calls."""
@@ -934,7 +897,8 @@ def test_a_random_draw_enters_no_engine_python_frame():
     r._untried = []                        # the refill path too
     frames = _engine_frames(lambda: tick_ai(r, 1.0))
     assert (r._current_child, a._status) == (a, US_ACTIVE)   # re-drawn
-    assert r.__dict__["_current_child"] is a
+    assert r.__dict__["_current_child_keep"] is a
+    assert "_current_child" not in r.__dict__  # owned-guard: the owned invariant
     assert _row(r)["ain_current_child"] == a.__dict__["_nslot"]
     assert frames == [("ai_driver.py", "tick_ai")], frames
 
@@ -1002,7 +966,7 @@ def test_retain_does_not_follow_a_plain_contained_attribute():
     carrier = _PlainCarrier(None, "carrier")
     carrier._script_instance = _Every(100.0, US_ACTIVE)
     deep = _leaf()
-    carrier.__dict__["_contained_ai"] = deep
+    carrier.__dict__["_contained_ai"] = deep  # owned-guard: a plain attribute (M4)
     carrier._has_focus = True
     deep._has_focus = True
     pre = PreprocessingAI(None, "pre")

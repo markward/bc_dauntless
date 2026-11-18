@@ -149,17 +149,17 @@ def test_forget_rows_hands_owned_values_back():
     n._status = 2
     native_combat.forget_rows()
     _h.combat_clear()
-    assert n.__dict__["_status"] == 2
+    assert n.__dict__["_status"] == 2  # owned-guard: row-less: the dict
 
 
 def test_a_node_built_before_configure_moves_its_values_into_the_row():
     native_combat._unconfigure()
     s = SequenceAI()
     s._current_index = 2
-    assert s.__dict__["_current_index"] == 2      # no row yet: the dict
+    assert s.__dict__["_current_index"] == 2      # owned-guard: no row yet: the dict
     native_combat.configure({})
     assert s._current_index == 2 and s._loops_remaining == 1
-    assert "_current_index" not in s.__dict__
+    assert "_current_index" not in s.__dict__  # owned-guard: the owned invariant
     assert _h.combat_dump(s.__dict__["_nslot"])["ain_current_index"] == 2
 
 
@@ -231,21 +231,26 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
     assert rec.snapshot() != snap0
 
 
-def test_the_snapshot_reads_a_mirrored_field_from_the_dict(monkeypatch):  # h2
-    """A mirrored field's truth is the __dict__ (Task 3): a key missing
-    there is `_ABSENT`, never the class's descriptor object (which a bare
-    getattr would return; since Stage 7c Task 1 the snapshot reads the 7c
-    fields through the attribute, and maps that descriptor to `_ABSENT`)."""
+def test_the_snapshot_reads_an_owned_field_by_attribute(monkeypatch):  # h2
+    """Since Stage 7c Task 3 the 7c node fields are owned too: the snapshot
+    reads them through the attribute (a dict read would see `_ABSENT` on
+    both sides and agree vacuously), and a field the node's class does not
+    declare reads `_ABSENT` (no attribute)."""
     from engine.appc.ai import RandomAI
     s = _ship("Snap")
     rand = RandomAI(s, "Rand")
     s.SetAI(rand)
-    del rand.__dict__["_current_child"]
+    leaf = PlainAI(s, "Leaf")
+    rand.AddAI(leaf)
+    rand._current_child = leaf
+    assert "_current_child" not in rand.__dict__  # owned-guard: the owned invariant
     rec = awd.recorder_for(awd.synthetic_scene(monkeypatch, [s]), native=True)
     (row,) = rec.snapshot()["ships"].values()
-    (state,) = row["nodes"].values()
-    assert state["_current_child"] == awd._ABSENT
+    state = row["nodes"][awd.node_key(rand)]
+    assert state["_current_child"] == awd._norm(leaf)
+    assert state["_ais"] == awd._norm((leaf,))
     assert state["_status"] != awd._ABSENT
+    assert row["nodes"][awd.node_key(leaf)]["_current_child"] == awd._ABSENT
 
 
 # ── the walk reads and writes them by handle (brief: aitree.cc) ─────────────
@@ -327,7 +332,7 @@ def test_a_value_the_row_cannot_hold_goes_through_the_descriptor():
     leaf._script_instance = _Script(leaf, status=2**70)
     with pytest.raises(TypeError, match="_status"):
         ai_driver.tick_ai(leaf, 0.0)
-    assert leaf._status == 0 and "_status" not in leaf.__dict__
+    assert leaf._status == 0 and "_status" not in leaf.__dict__  # owned-guard: the owned invariant
 
 
 def test_a_coerced_preprocessor_result_is_counted_by_the_walk():

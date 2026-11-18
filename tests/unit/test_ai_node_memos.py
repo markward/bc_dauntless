@@ -81,6 +81,7 @@ class _Counted:
     def __init__(self, answer=US_ACTIVE):
         self.calls = 0
         self.answer = answer
+        self.args = []
 
     @staticmethod
     def _pure(*statuses):
@@ -96,6 +97,7 @@ class _Counted:
 
     def __call__(self, *statuses):
         self.calls += 1
+        self.args.append(statuses)
         return self.answer
 
 
@@ -253,28 +255,44 @@ def test_the_view_reads_back_fn_key_status(walker):
     assert read(c, "ain_memo_fn_addr") == id(f)
     assert read(c, "ain_memo_key") == [1, -7]
     assert read(c, "ain_memo_status") == US_ACTIVE
-    assert "_evalfn_cache" not in c.__dict__            # the row owns it
+    assert "_evalfn_cache" not in c.__dict__            # owned-guard: the row owns it
     assert c.__dict__["_evalfn_cache_keep"] is f
 
 
-@pytest.mark.parametrize("value", [True, 1.5, 2 ** 70])
-def test_a_non_int_key_stores_no_entry(walker, value):                # P14
+def test_a_bool_status_is_its_int_in_the_key(walker):
+    """Stage 7c Task 3 (spec §9 trap 4, §11.1; the Task 1 ruling I2): a
+    condition's `_status` is OwnedScalar(int), so a bool stores int(True)
+    and the key holds the int: P14's "a bool status writes no memo" is
+    gone by design. The status reads 1 and the entry is kept."""
     f = _Counted()
     t = _cond(0)
     c = _conditional([t], f)
     _refresh(c)
+    t._status = True
+    assert t._status == 1 and type(t._status) is int
+    _refresh(c)
+    assert f.calls == 2 and f.args[-1] == (1,)
+    assert type(f.args[-1][0]) is int
+    assert c._evalfn_cache[1] == (1,)
     assert read(c, "ain_memo_set") == 1
-    t._status = value
     _refresh(c)
-    assert f.calls == 2
-    # The write of an entry whose key the row cannot hold leaves no entry:
-    # the previous one is gone too, as the dict write replaced it.
-    with pytest.raises(AttributeError):
-        c._evalfn_cache
-    assert read(c, "ain_memo_set") == 0
-    assert "_evalfn_cache_keep" not in c.__dict__
+    assert f.calls == 2                         # a hit on (1,)
+
+
+@pytest.mark.parametrize("value", [1.5, 2 ** 70])
+def test_a_status_the_row_cannot_hold_is_refused(walker, value):
+    """A status int() would lose (a fraction, past int64) is refused at the
+    write (TypeError, counted), so no key can hold it: the memo is
+    untouched."""
+    f = _Counted()
+    t = _cond(0)
+    c = _conditional([t], f)
     _refresh(c)
-    assert f.calls == 3
+    with pytest.raises(TypeError):
+        t._status = value
+    assert t._status == 0
+    _refresh(c)
+    assert f.calls == 1 and c._evalfn_cache[1] == (0,)
 
 
 def test_a_status_the_row_cannot_hold_stores_no_entry(walker):
@@ -323,9 +341,9 @@ def test_a_memo_written_before_configure_moves_into_the_row():
     f = _Counted()
     c = ConditionalAI()
     c._evalfn_cache = (f, (3, 4), US_ACTIVE)
-    assert c.__dict__["_evalfn_cache"] == (f, (3, 4), US_ACTIVE)
+    assert c.__dict__["_evalfn_cache"] == (f, (3, 4), US_ACTIVE)  # owned-guard: row-less: the dict
     native_combat.configure({})
-    assert "_evalfn_cache" not in c.__dict__
+    assert "_evalfn_cache" not in c.__dict__  # owned-guard: the owned invariant
     assert read(c, "ain_memo_key") == [3, 4]
     assert c._evalfn_cache == (f, (3, 4), US_ACTIVE)
     assert c.__dict__["_evalfn_cache_keep"] is f
@@ -336,7 +354,7 @@ def test_forget_rows_hands_the_memo_back():
     c = ConditionalAI()
     c._evalfn_cache = (f, (1,), US_DORMANT)
     native_combat.forget_rows()
-    assert c.__dict__["_evalfn_cache"] == (f, (1,), US_DORMANT)
+    assert c.__dict__["_evalfn_cache"] == (f, (1,), US_DORMANT)  # owned-guard: row-less: the dict
     assert "_evalfn_cache_keep" not in c.__dict__
     assert c._evalfn_cache[0] is f
 
@@ -403,7 +421,7 @@ def test_arity_hit_after_one_probe(walker, monkeypatch):
     assert read(pre, "ain_arity_inst_addr") == id(pre._preprocessing_instance)
     assert read(pre, "ain_arity_method_id") == read(pre, "ain_pre_method_id")
     assert read(pre, "ain_arity") == 1
-    assert "_preprocess_arity_cache" not in pre.__dict__
+    assert "_preprocess_arity_cache" not in pre.__dict__  # owned-guard: the owned invariant
 
 
 def test_arity_misses_on_a_new_instance_or_method(walker, monkeypatch):
@@ -501,7 +519,7 @@ def test_forget_rows_hands_the_arity_cache_back():
     inst = _Inst()
     pre._preprocess_arity_cache = (inst, "Update", 1)
     native_combat.forget_rows()
-    assert pre.__dict__["_preprocess_arity_cache"] == (inst, "Update", 1)
+    assert pre.__dict__["_preprocess_arity_cache"] == (inst, "Update", 1)  # owned-guard: row-less: the dict
     assert "_preprocess_arity_cache_keep" not in pre.__dict__
 
 

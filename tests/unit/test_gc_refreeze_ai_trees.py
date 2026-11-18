@@ -157,7 +157,7 @@ def _tracked(before):
             add("node %s %s" % (type(o).__name__, o.GetName()), o)
             add("script of %s" % o.GetName(), d.get("_script_instance"))
             add("preprocessor of %s" % o.GetName(),
-                d.get("_preprocessing_instance"))
+                getattr(o, "_preprocessing_instance", None))  # owned (7c)
         elif isinstance(o, ai.ConditionScript):
             add("condition %s" % o.GetClassName(), o)
             add("instance %s" % o.GetClassName(), o._instance)

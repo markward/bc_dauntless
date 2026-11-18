@@ -1031,8 +1031,12 @@ def _reset_leakable_engine_globals():
     """
     import _dauntless_host
     from engine.core import ids as _ids_scan
+    from engine.appc.ships import ShipClass as _ShipClass
+    # A ship's `_ai` by attribute: the row owns it since Stage 7c Task 3 (a
+    # `__dict__` read would see nothing); only ShipClass (rocks included)
+    # declares it.
     had_ai_ship = any(
-        getattr(o, "__dict__", {}).get("_ai") is not None
+        isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
         for o in list(_ids_scan._registry.values()))
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()

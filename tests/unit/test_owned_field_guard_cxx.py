@@ -126,6 +126,54 @@ ALLOWED = {
            "the read by attribute (the OwnedRef's C get), and the store "
            "through owned::ref_store (the row, the name popped, the keep) "
            "else setattr: never an instance-dict key"),
+    # Stage 7c Task 3 (the AI tree; 5c's owned node scalars were never
+    # listed: OWNED_NAMES gained them with 7c's, spec §9 trap 1).
+    ("host_bindings.cc", "_ship"): (
+        2, "startfire's and firesync's code AI `_ship`: attr() "
+           "(PyObject_GetAttr), the OwnedRef's C get runs"),
+    ("getters_rows.cc", "_has_focus"): (1, _KEY + " (kScalar, owned_truth)"),
+    ("getters_rows.cc", "_interruptable"): (
+        1, _KEY + " (kScalar, owned_truth; owned since 7c Task 3)"),
+    **{("aitree.cc", name): (
+        1, "Names: the walk's owned node scalars, read and written through "
+           "owned_get / owned_set (the row behind owned_fast's stock-"
+           "descriptor check) else PyObject_Get/SetAttr; never a dict key")
+       for name in ("_status", "_has_focus", "_got_focus_called",
+                    "_next_update_time", "_is_active_in_tree",
+                    "_last_preprocess_status", "_current_index",
+                    "_loops_remaining")},
+    **{("aitree.cc", name): (
+        1, "Names: the memo views' names, written through the row arm "
+           "(memo_row: the stock descriptor checked) or the attribute; "
+           "the keeps are `<name>_keep`")
+       for name in ("_evalfn_cache", "_preprocess_arity_cache")},
+    ("aitree.cc", "_ais"): (
+        1, "Names: PyObject_GetAttr / lookup_attr (the OwnedChildList's "
+           "tuple read); the row is read by handle (ain_ais, the side list "
+           "`_ais_unnamed`), never `_ais` as a dict key"),
+    ("aitree.cc", "_conditions"): (
+        1, "Names: bad_ref's PyObject_GetAttr (the OwnedRefList's read)"),
+    ("aitree.cc", "_contained_ai"): (
+        1, "Names: PyObject_GetAttr / lookup_attr (the OwnedRef's C get)"),
+    ("aitree.cc", "_current_child"): (
+        2, "Names (bad_ref's PyObject_GetAttr; the draw's store through "
+           "ref_store behind the stock-OwnedRef check, else setattr) and "
+           "that check's `_name` value: never a dict key"),
+    ("aitree.cc", "_evaluation_function"): (
+        1, "Names: kept_value's fallback name (PyObject_GetAttr); the C "
+           "read is the row's ain_eval_fn_set and `_evaluation_function_"
+           "keep`"),
+    ("aitree.cc", "_preprocessing_instance"): (
+        1, "Names: kept_value's fallback name (PyObject_GetAttr); the C "
+           "read is the row's ain_pre_inst_set and "
+           "`_preprocessing_instance_keep`"),
+    ("aitree.cc", "_preprocessing_method"): (
+        1, "Names: kept_value's fallback name (PyObject_GetAttr); the C "
+           "read is the row's ain_pre_method_set and "
+           "`_preprocessing_method_keep`"),
+    ("aitree.cc", "_target"): (
+        1, "not a field: the stock `_current_child` descriptor's `_target` "
+           "attribute (its referent kind), read from the descriptor"),
 }
 
 

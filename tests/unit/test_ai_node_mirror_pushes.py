@@ -1,17 +1,20 @@
-"""The AI tree's links and flags are mirrored into rows (native App layer
-Stage 5c Task 3; spec
+"""The AI tree's links and flags are written into rows (native App layer
+Stage 5c Task 3, spec
 docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design.md
-§1 rows 3-4, R2, R7, R11; plan rulings P10, P14, P16).
+§1 rows 3-4, R2, R7, R11; plan rulings P10, P16), and since Stage 7c Task 3
+the row OWNS them (spec
+docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
+§2 rows 10-26, §5, §8.2): nothing is in ``__dict__`` while the row lives,
+and every write is an owned write.
 
-A node field only Python writes but the walk reads is MIRRORED: the
-``__dict__`` stays the truth and every write pushes into the row. The
-in-place list mutators (``AddAI`` / ``RemoveAI`` / ``RemoveAIByIndex`` /
-``AddCondition``) push after their edit, so a list edited in place keeps its
-identity (``ain_ais_list_id``) while a rebinding mutator pushes a new one
-(R7). ``ShipClass._ai`` pushes the root's handle and ``has_ai`` together
-(P10). A condition's ``_status`` carries an exact-int flag (P14). The walk
-itself still reads these fields through Python (Task 3 changes no walk
-logic); the audit holds every row equal to its object over the 33 SDK trees.
+Pinned here: every App mutator's row effect; the `_ais` version (spec
+§5.2): AddAI, Sequence RemoveAI and RemoveAIByIndex are EDITS (the version
+kept), PriorityList RemoveAI, RemoveAIByPriority and an assignment are
+REBINDS (a fresh one); malformed values refused (TypeError) and counted in
+``setter_refusals()``, the row unchanged; ``ShipClass._ai`` writes the
+root's handle and ``has_ai`` together (P10); a tree built before configure
+is pushed at go-live; and the mirror audit stays clean over the 33 SDK
+trees (the AI fields are owned: it has nothing of theirs to compare).
 """
 import pytest
 
@@ -39,53 +42,78 @@ def ids(o, key):
     return read(o, key)
 
 
+def version(o):
+    return read(o, "ain_ais_version")
+
+
 def _ship():
     from engine.appc.ships import ShipClass
     return ShipClass()
 
 
-# ── the child lists (R7) ─────────────────────────────────────────────────────
+def _refused(o, name, bad):
+    """Writing `bad` raises TypeError, counts once and changes nothing (the
+    read and the row)."""
+    before = native_combat.setter_refusals().get(name, 0)
+    was, row = repr(getattr(o, name)), repr(_h.combat_dump(slot(o)))
+    with pytest.raises(TypeError):
+        setattr(o, name, bad)
+    assert native_combat.setter_refusals().get(name, 0) == before + 1
+    assert repr(getattr(o, name)) == was
+    assert repr(_h.combat_dump(slot(o))) == row
 
-def test_priority_add_ai_pushes_sorted_handles_and_keeps_list_identity():
+
+# ── the child lists (R7; spec §5) ─────────────────────────────────────────
+
+def test_priority_add_ai_writes_sorted_handles_and_keeps_the_version():
     p = PriorityListAI()
     a, b = PlainAI(), PlainAI()
-    lst = p._ais
+    v = version(p)
     p.AddAI(a, 2)
     p.AddAI(b, 1)
     assert ids(p, "ain_ais") == [slot(b), slot(a)]
     assert ids(p, "ain_ais_priority") == [1, 2]
-    assert read(p, "ain_ais_shape_ok") == 1
-    assert read(p, "ain_ais_list_id") == id(lst) and p._ais is lst
+    assert p._ais == ((1, b), (2, a))
+    assert version(p) == v                  # an edit
 
 
-def test_priority_remove_ai_rebinds_and_pushes_a_new_list_id():
+def test_priority_remove_ai_rebinds_and_takes_a_new_version():
     p = PriorityListAI()
     a, b = PlainAI(), PlainAI()
-    lst = p._ais
     p.AddAI(a, 2)
     p.AddAI(b, 1)
+    v = version(p)
     p.RemoveAI(a)
     assert ids(p, "ain_ais") == [slot(b)]
     assert ids(p, "ain_ais_priority") == [1]
-    assert read(p, "ain_ais_list_id") == id(p._ais) != id(lst)
+    assert version(p) not in (0, v)
 
 
-def test_priority_remove_by_priority_rebinds_and_pushes():
+def test_priority_remove_by_priority_rebinds():
     p = PriorityListAI()
     a, b = PlainAI(), PlainAI()
     p.AddAI(a, 2)
     p.AddAI(b, 1)
-    lst = p._ais
+    v = version(p)
     p.RemoveAIByPriority(1)
     assert ids(p, "ain_ais") == [slot(a)]
     assert ids(p, "ain_ais_priority") == [2]
-    assert read(p, "ain_ais_list_id") == id(p._ais) != id(lst)
+    assert version(p) not in (0, v)
 
 
-def test_sequence_add_remove_and_remove_by_index_push():
+def test_an_assignment_rebinds():
+    s = SequenceAI()
+    a = PlainAI()
+    v = version(s)
+    s._ais = [a]
+    assert ids(s, "ain_ais") == [slot(a)]
+    assert version(s) not in (0, v)
+
+
+def test_sequence_add_remove_and_remove_by_index_are_edits():
     s = SequenceAI()
     a, b = PlainAI(), PlainAI()
-    lst = s._ais
+    v = version(s)
     s.AddAI(a)
     s.AddAI(b)
     assert ids(s, "ain_ais") == [slot(a), slot(b)]
@@ -93,111 +121,135 @@ def test_sequence_add_remove_and_remove_by_index_push():
     assert ids(s, "ain_ais") == [slot(b)]
     s.RemoveAIByIndex(0)
     assert ids(s, "ain_ais") == []
-    # Every one of them edits in place: the list keeps its identity.
-    assert s._ais is lst and read(s, "ain_ais_list_id") == id(lst)
+    assert s._ais == ()
+    # Every one of them edits in place: the list keeps its version.
+    assert version(s) == v
     # A Sequence's entries carry no priorities.
     assert ids(s, "ain_ais_priority") == []
-    assert read(s, "ain_ais_shape_ok") == 1
 
 
-def test_random_add_ai_pushes():
+def test_sequence_remove_of_a_missing_member_writes_nothing():
+    s = SequenceAI()
+    a = PlainAI()
+    s.AddAI(a)
+    row = repr(_h.combat_dump(slot(s)))
+    s.RemoveAI(PlainAI())
+    s.RemoveAIByIndex(5)
+    assert repr(_h.combat_dump(slot(s))) == row
+
+
+def test_random_add_ai_is_an_edit():
     r = RandomAI()
     a = PlainAI()
+    v = version(r)
     r.AddAI(a)
     assert ids(r, "ain_ais") == [slot(a)]
-    assert read(r, "ain_ais_list_id") == id(r._ais)
-    assert read(r, "ain_ais_shape_ok") == 1
+    assert r._untried == [a]
+    assert version(r) == v
+
+
+def test_every_node_has_its_own_version():
+    seen = {version(n) for n in (PriorityListAI(), SequenceAI(), RandomAI(),
+                                 PlainAI())}
+    assert 0 not in seen and len(seen) == 4
 
 
 def test_random_get_ais_is_a_copy():                    # Task 3 review i5
     """As PriorityListAI's: an edit of the returned list cannot reach the
-    node's mirrored `_ais` behind its push."""
+    node's owned `_ais`."""
     r = RandomAI()
     a, b = PlainAI(), PlainAI()
     r.AddAI(a)
     got = r.GetAIs()
-    assert got == [a] and got is not r._ais
+    assert got == [a]
     got.append(b)
-    assert r._ais == [a] and ids(r, "ain_ais") == [slot(a)]
-
-
-def test_a_malformed_priority_entry_clears_shape_ok():
-    p = PriorityListAI()
-    a = PlainAI()
-    p._ais = [("x", a)]
-    assert read(p, "ain_ais_shape_ok") == 0
-    assert ids(p, "ain_ais") == [native_combat.REF_UNREPRESENTABLE]
-    p._ais = [(1, a)]
-    assert read(p, "ain_ais_shape_ok") == 1
-    assert ids(p, "ain_ais") == [slot(a)]
+    assert r._ais == (a,) and ids(r, "ain_ais") == [slot(a)]
 
 
 @pytest.mark.parametrize("entry", [
     lambda a: (True, a),            # a bool priority is not an exact int
     lambda a: (2**70, a),           # nor one the int64 row cannot hold
+    lambda a: ("x", a),
     lambda a: (1, a, 0),            # a 3-tuple
     lambda a: [1, a],               # a list, not a tuple
-    lambda a: (1, object()),        # a row-less entry
-    lambda a: (1, None),
 ])
-def test_every_malformed_priority_shape_clears_shape_ok(entry):
+def test_a_malformed_priority_entry_is_refused(entry):
     p = PriorityListAI()
-    a = PlainAI()
-    p._ais = [(0, PlainAI()), entry(a)]
-    assert read(p, "ain_ais_shape_ok") == 0
-    assert len(ids(p, "ain_ais")) == 2
+    p.AddAI(PlainAI(), 0)
+    _refused(p, "_ais", [(0, PlainAI()), entry(PlainAI())])
 
 
-@pytest.mark.parametrize("entry", [None, object(), (1, "pair")])
-def test_a_sequence_entry_that_is_not_a_node_clears_shape_ok(entry):
-    s = SequenceAI()
-    s._ais = [PlainAI(), entry]
-    assert read(s, "ain_ais_shape_ok") == 0
-    assert ids(s, "ain_ais")[1] == native_combat.REF_UNREPRESENTABLE
+def test_a_child_list_that_is_not_iterable_is_refused():
+    _refused(SequenceAI(), "_ais", 5)
+    _refused(PriorityListAI(), "_ais", None)
 
 
-def test_a_child_list_that_is_not_a_list_clears_shape_ok():
+@pytest.mark.parametrize("member", [None, object(), (1, "pair")])
+def test_a_sequence_member_that_is_not_a_node_is_minus_two_and_kept(member):
     s = SequenceAI()
     a = PlainAI()
-    t = (a,)
-    s._ais = t
-    assert read(s, "ain_ais_shape_ok") == 0
-    assert read(s, "ain_ais_list_id") == id(t)
+    s._ais = [a, member]
+    assert ids(s, "ain_ais") == [slot(a), native_combat.REF_UNREPRESENTABLE]
+    assert s._ais == (a, member) and s._ais[1] is member
+
+
+def test_a_priority_member_with_no_row_is_minus_two():
+    p = PriorityListAI()
+    a, plain = PlainAI(), object()
+    p._ais = [(0, a), (1, plain)]
+    assert ids(p, "ain_ais") == [slot(a), native_combat.REF_UNREPRESENTABLE]
+    assert ids(p, "ain_ais_priority") == [0, 1]
+    assert p._ais[1][1] is plain
+
+
+def test_add_ai_with_an_int_priority_never_refuses():
+    p = PriorityListAI()
+    p.AddAI(PlainAI(), 2.0)                 # AddAI's int(priority)
+    p.AddAI(PlainAI(), True)
+    assert ids(p, "ain_ais_priority") == [1, 2]
+    assert native_combat.setter_refusals().get("_ais", 0) == 0
 
 
 # ── conditions ───────────────────────────────────────────────────────────────
 
-def test_add_condition_pushes_condition_handles():
+def test_add_condition_writes_condition_handles():
     c = ConditionalAI()
     t, u = TGCondition(), TGCondition()
     c.AddCondition(t)
     assert ids(c, "ain_conditions") == [slot(t)]
     c.AddCondition(u)
     assert ids(c, "ain_conditions") == [slot(t), slot(u)]
+    assert c._conditions == (t, u)
 
 
-@pytest.mark.parametrize("value,exact", [(1, 1), (True, 0), (2.0, 0),
-                                         (2**70, 0)])
-def test_condition_status_exact_flag(value, exact):                  # P14
+@pytest.mark.parametrize("value,stored", [(1, 1), (True, 1), (2.0, 2),
+                                          (-3, -3)])
+def test_condition_status_is_the_rows_int(value, stored):
     t = TGCondition()
     t._status = value
-    assert read(t, "cond_status_exact") == exact
-    if exact:
-        assert read(t, "cond_status") == value
+    assert read(t, "cond_status") == stored
+    assert t._status == stored and type(t._status) is int
 
 
-def test_set_status_pushes_the_condition_status():
+def test_set_status_writes_the_condition_status():
     t = TGCondition()
-    assert (read(t, "cond_status"), read(t, "cond_status_exact")) == (0, 1)
+    assert read(t, "cond_status") == 0
     t.SetStatus(1)
-    assert (read(t, "cond_status"), read(t, "cond_status_exact")) == (1, 1)
+    assert read(t, "cond_status") == 1
     t.SetStatus(-3)
-    assert (read(t, "cond_status"), read(t, "cond_status_exact")) == (-3, 1)
+    assert read(t, "cond_status") == -3
+
+
+@pytest.mark.parametrize("bad", [2.5, 2**70, "1", None])
+def test_a_condition_status_the_row_cannot_hold_is_refused(bad):
+    t = TGCondition()
+    t.SetStatus(2)
+    _refused(t, "_status", bad)
 
 
 # ── single references ────────────────────────────────────────────────────────
 
-def test_set_contained_and_current_child_push():
+def test_set_contained_and_current_child_write_the_row():
     pre = PreprocessingAI()
     a = PlainAI()
     pre.SetContainedAI(a)
@@ -211,30 +263,34 @@ def test_set_contained_and_current_child_push():
     assert read(r, "ain_current_child") == -1
     r._current_child = a
     assert read(r, "ain_current_child") == slot(a)
+    assert r._current_child is a
 
 
-def test_the_node_ship_pushes_its_object_handle():
+def test_the_node_ship_writes_its_object_handle():
     ship = _ship()
     n = PlainAI(ship)
     assert read(n, "ain_ship") == slot(ship)
     assert read(PlainAI(), "ain_ship") == -1
-    n._ship = object()
+    plain = object()
+    n._ship = plain
     assert read(n, "ain_ship") == native_combat.REF_UNREPRESENTABLE
+    assert n.GetShip() is plain             # kept, read back as itself
 
 
 # ── scalar flags ─────────────────────────────────────────────────────────────
 
-def test_the_scalar_flags_push():
+def test_the_scalar_flags_write_the_row():
     n = PlainAI()
     assert read(n, "ain_interruptable") == 1
     n.SetInterruptable(0)
     assert read(n, "ain_interruptable") == 0
+    assert n._interruptable is False
     s = SequenceAI()
     assert read(s, "ain_skip_dormant") == 0
     s.SetSkipDormant(1)
     assert read(s, "ain_skip_dormant") == 1
-    s._skip_dormant = 7
-    assert read(s, "ain_skip_dormant") == 7
+    s._skip_dormant = 7                     # a truth: the row holds a bool
+    assert read(s, "ain_skip_dormant") == 1 and s._skip_dormant is True
     b = BuilderAI()
     assert (read(b, "ain_activated"), read(b, "ain_activation_failed")) == \
         (0, 0)
@@ -251,11 +307,11 @@ def test_a_raising_flag_truth_raises_at_the_write_and_stores_nothing():
     n = PlainAI()
     with pytest.raises(ZeroDivisionError):
         n._interruptable = Bad()
-    assert n.__dict__["_interruptable"] is True
+    assert n._interruptable is True
     assert read(n, "ain_interruptable") == 1
 
 
-# ── the preprocessor and the EvalFunc ────────────────────────────────────────
+# ── the preprocessor and the EvalFunc (kept) ─────────────────────────────────
 
 class _WithDamageEvent:
     def DamageEvent(self, evt):
@@ -291,17 +347,23 @@ def test_an_instance_level_damage_event_is_not_the_class_flag():
     assert read(pre, "ain_pre_inst_damage_event") == 0
 
 
-def test_preprocessing_method_records_truth_and_a_stable_id():
+def test_preprocessing_method_records_set_truth_and_a_stable_id():
     pre, q = PreprocessingAI(), PreprocessingAI()
     pre._preprocessing_method = "Update"
     i1 = read(pre, "ain_pre_method_id")
-    assert read(pre, "ain_pre_method_truth") == 1
+    assert (read(pre, "ain_pre_method_set"),
+            read(pre, "ain_pre_method_truth")) == (1, 1)
     q._preprocessing_method = "Update"
     assert read(q, "ain_pre_method_id") == i1
     q._preprocessing_method = "Other"
     assert read(q, "ain_pre_method_id") != i1
     pre._preprocessing_method = ""
-    assert read(pre, "ain_pre_method_truth") == 0
+    assert (read(pre, "ain_pre_method_set"),
+            read(pre, "ain_pre_method_truth")) == (1, 0)
+    pre._preprocessing_method = None
+    assert (read(pre, "ain_pre_method_set"),
+            read(pre, "ain_pre_method_truth"),
+            read(pre, "ain_pre_method_id")) == (0, 0, -1)
 
 
 def test_a_method_that_is_not_a_str_has_no_id():
@@ -309,6 +371,20 @@ def test_a_method_that_is_not_a_str_has_no_id():
     pre._preprocessing_method = 5
     assert read(pre, "ain_pre_method_id") == -1
     assert read(pre, "ain_pre_method_truth") == 1
+    assert pre._preprocessing_method == 5
+
+
+def test_a_raising_method_truth_raises_and_writes_nothing():
+    class Bad:
+        def __bool__(self):
+            raise ZeroDivisionError("bad truth")
+    pre = PreprocessingAI()
+    pre._preprocessing_method = "Update"
+    row = repr(_h.combat_dump(slot(pre)))
+    with pytest.raises(ZeroDivisionError):
+        pre._preprocessing_method = Bad()
+    assert pre._preprocessing_method == "Update"
+    assert repr(_h.combat_dump(slot(pre))) == row
 
 
 def test_evaluation_function_records_presence_and_address():
@@ -330,14 +406,15 @@ def test_teardown_drops_the_preprocessing_instance_through_the_row():
     pre.SetPreprocessingMethod(_Plain(), "Update")
     ship.SetAI(pre)
     ai_teardown.tear_down(ship)
-    assert pre.__dict__["_preprocessing_instance"] is None
+    assert pre._preprocessing_instance is None
+    assert "_preprocessing_instance_keep" not in pre.__dict__
     assert (read(pre, "ain_pre_inst_set"), read(pre, "ain_pre_inst_addr")) \
         == (0, 0)
 
 
 # ── the ship's root (R11, P10) ───────────────────────────────────────────────
 
-def test_set_ai_and_clear_ai_push_ai_root_and_has_ai():
+def test_set_ai_and_clear_ai_write_ai_root_and_has_ai():
     ship = _ship()
     a = PlainAI(ship)
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
@@ -349,23 +426,28 @@ def test_set_ai_and_clear_ai_push_ai_root_and_has_ai():
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
 
 
-def test_both_ai_root_writes_go_through_the_mirror_write_hook(monkeypatch):
-    """Task 3 review i2: AiRootField's two writes (ai_root, has_ai) are both
-    mirror writes through `_call`, the one hook every field's write takes."""
+def test_the_root_write_sets_the_ref_then_has_ai(monkeypatch):
+    """Task 3 review i2's pin, as an owned write (Stage 7c): one write of
+    `_ai` is the OwnedRef's ref store, then `has_ai`."""
     ship = _ship()
     a = PlainAI(ship)
     seen = []
-    real = native_combat._call
+    real_ref, real_i = native_combat._h.combat_set_ref, \
+        native_combat._h.combat_set_i
 
-    def call(obj, fn, *args):
-        seen.append((obj, fn, args[1]))
-        return real(obj, fn, *args)
-    monkeypatch.setattr(native_combat, "_call", call)
+    def set_ref(h, f, v):
+        seen.append(("ref", h, f))
+        return real_ref(h, f, v)
+
+    def set_i(h, f, v):
+        seen.append(("i", h, f))
+        return real_i(h, f, v)
+    monkeypatch.setattr(_h, "combat_set_ref", set_ref)
+    monkeypatch.setattr(_h, "combat_set_i", set_i)
     ship.SetAI(a)
     fid = native_combat._fid
-    assert [(o, f) for o, f, _k in seen] == [
-        (ship, _h.combat_set_ref), (ship, _h.combat_set_i)]
-    assert [k for _o, _f, k in seen] == [fid("ai_root"), fid("has_ai")]
+    assert [s for s in seen if s[1] == slot(ship)] == [
+        ("ref", slot(ship), fid("ai_root")), ("i", slot(ship), fid("has_ai"))]
 
 
 # ── before configure, and the walk's own writes ──────────────────────────────
@@ -380,12 +462,15 @@ def test_a_tree_built_before_configure_is_pushed_at_go_live():
     native_combat.configure({})
     assert ids(p, "ain_ais") == [slot(a)]
     assert ids(p, "ain_ais_priority") == [3]
-    assert read(p, "ain_ais_list_id") == id(p._ais)
+    assert version(p) != 0
     assert read(p, "ain_ship") == slot(ship)
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (slot(p), 1)
+    for name in ("_ais", "_ship"):
+        assert name not in p.__dict__, name
+    assert "_ai" not in ship.__dict__  # owned-guard: the owned invariant
 
 
-def test_the_walk_pushes_a_random_pick():
+def test_the_walk_writes_a_random_pick():
     r = RandomAI()
     a = PlainAI()
     r.AddAI(a)
@@ -415,6 +500,10 @@ def _game():
 
 
 def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
+    """The mirror audit compares the fields Python still mirrors; the AI
+    node fields are owned since Stage 7c Task 3 (the row the only copy), so
+    the audit has nothing of theirs to compare and must stay clean while
+    the 33 SDK trees walk. Each root's handle is the ship's ai_root."""
     from engine.appc.time_slice import g_kAIManager
     from tests.helpers.motion_stage import step_motion
     from tests.unit.test_ai_sdk_scripts_differential import CASES
@@ -428,6 +517,7 @@ def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
         ship.SetAI(CASES[name](ship, target))
     for ship in ships:
         assert read(ship, "ai_root") == slot(ship.GetAI())
+        assert "_ai" not in ship.__dict__  # owned-guard: the owned invariant
     native_combat.audit_failures().clear()
     for i in range(60):
         ai_driver.tick_all_ai((i + 1) / 60.0)
@@ -435,30 +525,12 @@ def test_the_audit_is_clean_over_the_33_sdk_trees(_game):
             step_motion(s, 1.0 / 60.0)
     native_combat.audit_mirror()
     assert native_combat.audit_failures() == []
-    # The audit compared the mirrored node fields: a stale row is seen.
-    root = ships[0].GetAI()
-    _h.combat_set_ref(slot(ships[0]), native_combat._fid("ai_root"), -1)
-    native_combat.audit_mirror()
-    assert ("ShipClass", "_ai") in native_combat.audit_failures()
-    native_combat.audit_failures().clear()
-    assert root is ships[0].GetAI()
-    _h.combat_set_i(slot(root), native_combat._fid("ain_interruptable"),
-                    0 if root._interruptable else 1)
-    native_combat.audit_mirror()
-    assert (type(root).__name__, "_interruptable") in \
-        native_combat.audit_failures()
-    native_combat.audit_failures().clear()
-    # ... and a stale slot of a field the row holds as several (the audit
-    # compares every slot): a child list's identity, a preprocessor's id().
     nodes = [n for s in ships if s.GetAI() is not None
              for n in s.GetAI().GetAllAIsInTree()]
-    lister = next(n for n in nodes if n.__dict__.get("_ais"))
-    pre = next(n for n in nodes
-               if n.__dict__.get("_preprocessing_instance") is not None)
-    _h.combat_set_i(slot(lister), native_combat._fid("ain_ais_list_id"), 0)
-    _h.combat_set_i(slot(pre), native_combat._fid("ain_pre_inst_addr"), 0)
-    native_combat.audit_mirror()
-    failures = native_combat.audit_failures()
-    assert (type(lister).__name__, "_ais") in failures
-    assert (type(pre).__name__, "_preprocessing_instance") in failures
-    native_combat.audit_failures().clear()
+    owned = {"_ship", "_interruptable", "_ais", "_skip_dormant",
+             "_current_child", "_contained_ai", "_preprocessing_instance",
+             "_preprocessing_method", "_evaluation_function", "_conditions",
+             "_activated", "_activation_failed", "_status"}
+    for n in nodes:
+        assert not owned & set(n.__dict__), (type(n).__name__,
+                                             owned & set(n.__dict__))

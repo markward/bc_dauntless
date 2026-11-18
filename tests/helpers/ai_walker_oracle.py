@@ -14,6 +14,19 @@ changes this oracle in the same commit, so the two stay statement-for-
 statement equal and the differential harness keeps meaning something. The
 oracle is not frozen against the walk; it is frozen against drift.
 
+Stage 7c Task 3 (the AI node fields became row-OWNED; spec
+2026-11-18-native-app-stage7c §3, §5): the oracle's three `__dict__` reads
+of them read the attribute (`_retain_subtree_focus`'s `_contained_ai` /
+`_ais`, `_focus_instance_of`'s `_preprocessing_instance`: only the classes
+that declare them answer, as the dict did), and `_tick_priority_list`'s
+`for _prio, child in ai._ais` iterates `_live_children(ai)`, Python's list
+iterator over an owned `_ais` (which reads a fresh tuple): re-read at each
+step while the row keeps the loop's version (an in-place edit is seen), the
+content it last read once a rebind took a new one. Its one blind spot: an
+edit and a rebind inside ONE step (the native stash holds the edit, this
+snapshot does not); the recorded vectors, not this oracle, are the authority
+(spec §10).
+
 It cannot be imported as a standalone module: the bodies read ai_driver's
 module globals (``_DISPATCH_BY_TYPE``, ``_ooa_cache``, ``_reached_this_tick``,
 ``_note_due``, ``_run_script_step``, ``US_*``, ...) exactly as they did when
@@ -70,6 +83,7 @@ WALKER_NAMES = (
     "_tick_preprocessing",
     "_tick_builder",
     "release_root_scratch",
+    "_live_children",
 )
 
 #: ai_driver's module globals the bodies below read that the engine itself no
@@ -328,10 +342,10 @@ def _retain_subtree_focus(ai) -> None:
         n = stack.pop()
         if n._has_focus:
             _reached_this_tick.append(n)
-        child = n.__dict__.get("_contained_ai")
+        child = getattr(n, "_contained_ai", None)
         if child is not None:
             stack.append(child)
-        for c in (n.__dict__.get("_ais") or ()):
+        for c in (getattr(n, "_ais", None) or ()):
             stack.append(c[1] if isinstance(c, tuple) else c)
 
 
@@ -375,7 +389,7 @@ def _focus_instance_of(node):
     script_inst = d.get("_script_instance")
     if script_inst is not None:
         return script_inst
-    return d.get("_preprocessing_instance")
+    return getattr(node, "_preprocessing_instance", None)
 
 
 def _dispatch_lost_focus(node) -> None:
@@ -611,7 +625,7 @@ def _tick_priority_list(ai: PriorityListAI, game_time: float) -> int:
     # PreprocessingAI now gets a re-evaluation probe: if it reactivates it takes
     # the list; if it stays dormant we roll back its focus bookkeeping and keep
     # walking to lower-priority siblings, just as skipping it would have.
-    for _prio, child in ai._ais:
+    for _prio, child in _live_children(ai):
         # Re-evaluate each ConditionalAI child's status against its
         # current condition values *before* deciding eligibility.
         # Condition scripts (ConditionInRange, etc.) update their own
@@ -660,6 +674,30 @@ def _tick_priority_list(ai: PriorityListAI, game_time: float) -> int:
     if ai._ais and all(c._status == US_DONE for _p, c in ai._ais):
         ai._status = US_DONE
     return ai._status
+
+
+def _live_children(ai):
+    """Python's list iterator over `ai._ais` (Stage 7c Task 3; see the module
+    docstring): the row's `ain_ais_version` decides an edit (re-read) from
+    a rebind (go on over the last content read)."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat as _nc
+    h = ai.__dict__.get("_nslot")
+    if h is None:
+        yield from ai._ais
+        return
+    fid, code = _nc._fid("ain_ais_version"), _nc._push_code("PUSH_INT")
+    version = _h.combat_get_scalar(h, fid, code)
+    items = ai._ais
+    i = 0
+    while True:
+        if _h.combat_get_scalar(h, fid, code) == version:
+            items = ai._ais
+        if i >= len(items):
+            return
+        item = items[i]
+        i += 1
+        yield item
 
 
 def _eval_conditional(ai, eval_fn, args):

@@ -91,7 +91,9 @@ def _timed_dispatch(handler, ai, game_time):
         total = _time.perf_counter() - t0
         self_time = total - _AI_CHILD_TIME[0]
         key = type(ai).__name__
-        _inst = ai.__dict__.get("_preprocessing_instance")
+        # An attribute read: owned since Stage 7c Task 3 (a class that
+        # declares no such field reads None).
+        _inst = getattr(ai, "_preprocessing_instance", None)
         if _inst is not None:
             key = "pp:" + type(_inst).__name__
         rec = _AI_BREAKDOWN.get(key)

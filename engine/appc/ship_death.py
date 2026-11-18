@@ -218,9 +218,9 @@ def _mark_dead(ship) -> None:
     gate beats on it. A ship that died did not finish its orders."""
     if hasattr(ship, "SetDead"):
         ship.SetDead()
-    # ship.__dict__.get, not getattr: only the ship's own _ai counts (before
-    # Stage 4d a catch-all stub could masquerade as one).
-    ai = ship.__dict__.get("_ai")
+    # The attribute: owned since Stage 7c Task 3 (ShipClass's own slot;
+    # since Stage 4d no catch-all stub can masquerade as one).
+    ai = getattr(ship, "_ai", None)
     if ai is not None:
         try:
             ship._deactivate_ai_tree(ai)

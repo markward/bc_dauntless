@@ -382,6 +382,9 @@ _REQUIRED_BINDINGS = (
     # The FireScript target-subsystem sync in C (Stage 5b Task 7, B8):
     # ai_driver._sync_fire_script_target_subsystem is this binding.
     "fire_sync_target_subsystem",
+    # A container node's owned `_ais` with its version and the rebind
+    # stash (Stage 7c Task 3, spec §5).
+    "aitree_set_children", "aitree_list_counts",
 )
 
 
@@ -3121,6 +3124,254 @@ class OwnedKeptPresence(OwnedKept):
         _h.combat_set_i(h, self._id(), 0 if value is None else 1)
 
 
+class OwnedKeptInstance(OwnedKept):
+    """PreprocessingAI._preprocessing_instance, the preprocessor's script
+    instance (Stage 7c Task 3, spec §4.4; our design): the row holds its
+    presence (ain_pre_inst_set), its `id()` (ain_pre_inst_addr; the keep
+    holds the object, so the address is not reused while the row names it)
+    and what the SelectTarget gate's DamageEvent test is for its CLASS
+    (ain_pre_inst_damage_event, `_damage_event_flag`, decided at the write;
+    spec R14: an instance-level DamageEvent is not seen); the object sits in
+    the keep. Every write also clears the walk's SelectTarget latch
+    (ain_select_latched; 5c Task 4, PF10): a new instance is gated
+    afresh."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_pre_inst_set")
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        if value is None:
+            vals = (0, 0, DAMAGE_EVENT_NONE)
+        else:
+            vals = (1, id(value), _damage_event_flag(value))
+        _h.combat_set_i(h, self._id(), vals[0])
+        _h.combat_set_i(h, _fid("ain_pre_inst_addr"), vals[1])
+        _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), vals[2])
+        _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+
+
+class OwnedKeptMethod(OwnedKept):
+    """PreprocessingAI._preprocessing_method (Stage 7c Task 3, spec §4.4;
+    our design): EVERY value is kept as itself, an exact str included (its
+    identity is what aitree's method_is_current and the visit locals
+    compare, so it is never read back from `_method_names`). The row holds
+    whether it is set (ain_pre_method_set, new in 7c: -1 alone could not
+    tell None from a value that is not an exact str), its truth
+    (ain_pre_method_truth) and an exact str's id in the append-only
+    method-name table (ain_pre_method_id; -1 any other value). A truth
+    test that raises raises at the assignment and writes nothing."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_pre_method_set")
+
+    def _validate(self, value):
+        bool(value)         # a raising truth test raises here (not counted)
+        return value
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        truth = 1 if value else 0           # first: a raise writes nothing
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid("ain_pre_method_truth"), truth)
+        _h.combat_set_i(h, _fid("ain_pre_method_id"), _method_id(value))
+
+
+class OwnedKeptCallable(OwnedKept):
+    """ConditionalAI._evaluation_function, the EvalFunc (Stage 7c Task 3,
+    spec §4.4; our design): the row holds its presence (ain_eval_fn_set)
+    and its `id()` (ain_eval_fn_addr, 0 for None; the keep holds the
+    function, so the address is not reused while the row names it)."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_eval_fn_set")
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid("ain_eval_fn_addr"),
+                        0 if value is None else id(value))
+
+
+class OwnedAiRoot(OwnedRef):
+    """ShipClass._ai, the AI tree's root (Stage 7c Task 3, spec §2 row 10;
+    our design): an OwnedRef("AiNode") over the Object row's `ai_root`
+    whose every write also writes `has_ai` (`0 if value is None else 1`,
+    which the defensive-cloak step reads). The AI roster reads ai_root; a
+    -2 root (an AI with no AiNode row) asks GetAI through the bridge (R11),
+    which reads the keep. Registration's push writes both."""
+
+    def __init__(self) -> None:
+        super().__init__("AiNode", key="ai_root")
+        self._has_fid = None
+
+    def _write(self, obj, h, value) -> None:
+        f = self._has_fid
+        if f is None:
+            f = self._has_fid = _fid("has_ai")
+        super()._write(obj, h, value)   # the ref and the keep (or raises)
+        _h.combat_set_i(h, f, 0 if value is None else 1)
+
+
+def _edit_children_queued(obj, arg) -> None:
+    field, entries = arg
+    h = obj.__dict__.get("_nslot")
+    if h is not None:
+        field._set(obj, h, entries, False)
+    else:
+        obj.__dict__[field._name] = entries
+
+
+class OwnedChildList(_OwnedRefKind):
+    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI),
+    OWNED by the row with a VERSION (Stage 7c Task 3, spec §5; our design).
+
+    Row: ain_ais (each member's AiNode handle in list order; -2 a member
+    with no AiNode row, None included, kept in order in the side list
+    `_ais_unnamed`), ain_ais_priority (a PriorityList's priorities, one per
+    entry) and ain_ais_version (the list's identity: a REBIND takes a fresh
+    one, an EDIT keeps it). The entries are kept alive in `_ais_keep` (a
+    tuple, the value as written).
+
+    Reads a fresh TUPLE: `((prio, node), ...)` for a PriorityList, else
+    `(node, ...)` (an in-place edit then raises AttributeError, §4.5).
+
+    Two writes (§5.2), both through `aitree_set_children`:
+    - a REBIND is an assignment through the descriptor (`self._ais = ...`:
+      __init__, PriorityList RemoveAI / RemoveAIByPriority, unpickling,
+      registration): a fresh version, Python's "a new list object". A loop
+      the walk has open on the old version has its pin take the old content
+      first (the stash, aitree.cc).
+    - an EDIT is `type(self)._ais.edit(self, entries)` (AddAI, Sequence
+      RemoveAI / RemoveAIByIndex): the version is kept, Python's in-place
+      append / sort / remove / pop.
+
+    Accepts any iterable; a PriorityList entry must be an exact tuple of
+    two whose first item is an exact int within int64 (5c's shape rule,
+    which AddAI's `int(priority)` always meets). Anything else raises
+    TypeError and is counted (setter_refusals). Off the main thread a write
+    is queued with its value (an edit stays an edit). forget_rows hands
+    back the tuple."""
+
+    def __init__(self, priority: bool = False) -> None:
+        super().__init__("AiNode", list, "ain_ais")
+        self._priority = priority
+        self._prio_fid = None
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._side = name + "_unnamed"
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._row_value(d, h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            return self._off_row(d)
+
+    def _row_value(self, d, h) -> tuple:
+        """The row's entries as a tuple (ValueError: a stale handle)."""
+        ids = _h.combat_get_ids(h, self._id())
+        if not ids:
+            return ()
+        unnamed = iter(d.get(self._side, ()))
+        members = [next(unnamed, None) if t == REF_UNREPRESENTABLE
+                   else _h.combat_row_object(t) for t in ids]
+        if not self._priority:
+            return tuple(members)
+        f = self._prio_fid
+        if f is None:
+            f = self._prio_fid = _fid("ain_ais_priority")
+        return tuple(zip(_h.combat_get_ids(h, f), members))
+
+    def _validate(self, value):
+        """The entries as a tuple, or TypeError (counted) for a value that
+        is not iterable or a PriorityList entry of another shape."""
+        try:
+            entries = tuple(value)
+            if self._priority:
+                for e in entries:
+                    if not (type(e) is tuple and len(e) == 2
+                            and type(e[0]) is int):
+                        raise TypeError(
+                            "a PriorityList entry is an exact (int, node) "
+                            "pair, not %r" % (e,))
+                    _int64(e[0])
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return entries
+
+    def _write(self, obj, h, value) -> None:
+        self._set(obj, h, value, True)          # an assignment: a rebind
+
+    def edit(self, obj, entries) -> None:
+        """An in-place edit of `obj`'s list: the new entries written, the
+        version kept. Validated as an assignment is."""
+        value = self._validate(entries)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is None:
+            d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_owned(obj, _edit_children_queued, (self, value),
+                         self._name)
+        else:
+            self._set(obj, h, value, False)
+
+    def _set(self, obj, h, entries, rebind: bool) -> None:
+        entries = tuple(entries)
+        if self._priority:
+            members = [e[1] for e in entries]
+            prios = [e[0] for e in entries]
+        else:
+            members = list(entries)
+            prios = []
+        ids = [_handle_of(m, "AiNode") for m in members]
+        d = obj.__dict__
+        # The old keep and side list go to the binding first: a rebind of a
+        # version a loop holds stashes them (aitree.cc, spec §5.4).
+        _h.aitree_set_children(h, ids, prios, rebind, d.get(self._keep),
+                               d.get(self._side))
+        d.pop(self._name, None)
+        unnamed = [m for m, t in zip(members, ids)
+                   if t == REF_UNREPRESENTABLE]
+        if unnamed:
+            d[self._side] = unnamed
+        else:
+            d.pop(self._side, None)
+        if entries:
+            d[self._keep] = entries     # liveness; replaced last
+        else:
+            d.pop(self._keep, None)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            d[self._name] = self._row_value(d, h)
+        d.pop(self._side, None)
+        d.pop(self._keep, None)     # __dict__[name] holds them from here
+
+
 class NativeRefField(NativeField):
     """A reference to another mirrored object: pushes the referent's handle,
     -1 for None, or -2 (REF_UNREPRESENTABLE) for a referent the mirror cannot
@@ -3677,50 +3928,6 @@ class _MirroredMulti(NativeField):
         return all(row[key] == v for (key, _how), v in zip(self._slots, vals))
 
 
-class AiChildList(_MirroredMulti):
-    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI;
-    Stage 5c Task 3, spec R7): the entries' handles (ain_ais), a
-    PriorityList's priorities (ain_ais_priority), whether the walk may
-    follow the handles alone (ain_ais_shape_ok) and the list object's
-    `id()` (ain_ais_list_id: an in-place edit keeps it, a rebinding
-    changes it).
-
-    Shape (our design): ok only for an exact list whose every entry is
-    well formed. A PriorityList's entry is an exact tuple of two: an exact
-    int within int64, then a node holding an AiNode row (its priority and
-    handle are pushed; a malformed entry pushes priority 0 and handle -2).
-    A Sequence's or a Random's entry is a node holding an AiNode row (else
-    -2). Any other value (a tuple, a list subclass, an iterator) pushes no
-    entries and is never iterated here. Every value is stored."""
-
-    _slots = (("ain_ais", "ids"), ("ain_ais_priority", "ids"),
-              ("ain_ais_shape_ok", "i"), ("ain_ais_list_id", "i"))
-
-    def __init__(self, priority: bool = False) -> None:
-        super().__init__()
-        self._priority = priority
-
-    def _values(self, value) -> tuple:
-        if type(value) is not list:
-            return ([], [], 0, id(value))
-        handles, prios, ok = [], [], 1
-        for e in value:
-            if self._priority:
-                if (type(e) is tuple and len(e) == 2 and type(e[0]) is int
-                        and -_INT64_LIMIT <= e[0] < _INT64_LIMIT):
-                    t = _node_handle(e[1], "AiNode")
-                    prio = e[0]
-                else:
-                    t, prio = None, 0
-                prios.append(prio)
-            else:
-                t = _node_handle(e, "AiNode")
-            if t is None:
-                t, ok = REF_UNREPRESENTABLE, 0
-            handles.append(t)
-        return (handles, prios, ok, id(value))
-
-
 _NO_CLASS_ATTR = object()
 _OBJECT_GETATTRIBUTE = object.__dict__["__getattribute__"]
 
@@ -3821,20 +4028,6 @@ class CallableAddressField(_MirroredMulti):
 
     def _values(self, value) -> tuple:
         return (0, 0) if value is None else (1, id(value))
-
-
-class ConditionStatusField(_MirroredMulti):
-    """TGCondition `_status` (Stage 5c Task 3, plan P14): the value and an
-    exact flag, 1 when it is exactly an `int` within int64 (the row then
-    holds it), else 0 with status 0 (a bool, a float, a bigger int: a reader
-    must ask Python). Every value is stored as given."""
-
-    _slots = (("cond_status", "i"), ("cond_status_exact", "i"))
-
-    def _values(self, value) -> tuple:
-        if type(value) is int and -_INT64_LIMIT <= value < _INT64_LIMIT:
-            return (value, 1)
-        return (0, 0)
 
 
 # ── The AI node table's native memos (native App layer Stage 5c Task 4) ────
@@ -5833,7 +6026,7 @@ class _QueuedShadow:
 def _queued_field(fn, arg):
     """The owned field a queued entry writes, or None (not an owned write)."""
     if fn is _push_owned_queued or fn is _set_at_queued \
-            or fn is _store_memo_queued:
+            or fn is _store_memo_queued or fn is _edit_children_queued:
         return arg[0]
     if fn is _delete_owned_queued:
         return arg

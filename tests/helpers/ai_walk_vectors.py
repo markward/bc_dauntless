@@ -593,27 +593,27 @@ class _Recorder:
         "_active_nodes", "_done_event_fired", "_ship", "_skip_dormant",
         "_preprocessing_instance", "_preprocessing_method",
         "_evaluation_function", "_conditions")
-    # The fields a node's mirror row OWNS (Stage 5c Task 2; a root's lists
-    # since Task 8, R10): read through the attribute (an unset list raises
-    # AttributeError: `_ABSENT`).
-    _OWNED_NODE_FIELDS = frozenset((
-        "_status", "_has_focus", "_got_focus_called", "_next_update_time",
-        "_last_preprocess_status", "_is_active_in_tree", "_current_index",
-        "_loops_remaining", "_focused_preprocessors", "_active_nodes"))
     # Stage 7c's AI node fields (spec §2, rows 10-26): read through the
-    # attribute too, BEFORE 7c makes them owned (spec §9 trap 3), so the
-    # vectors recorded now see them after. A class's descriptor object
-    # itself (a mirrored field with no __get__ and no dict entry) reads
-    # `_ABSENT`, as the dict read did.
+    # attribute since Task 1, BEFORE 7c made them owned (spec §9 trap 3), so
+    # the vectors recorded then see them now (owned since Task 3). A
+    # class's descriptor object itself reads `_ABSENT` (_attr).
     STAGE7C_NODE_FIELDS = frozenset((
         "_ship", "_interruptable", "_ais", "_skip_dormant", "_current_child",
         "_contained_ai", "_preprocessing_instance", "_preprocessing_method",
         "_evaluation_function", "_conditions", "_activated",
         "_activation_failed"))
+    # The fields a node's mirror row OWNS (Stage 5c Task 2; a root's lists
+    # since Task 8, R10; Stage 7c's since 7c Task 3): read through the
+    # attribute (an unset list raises AttributeError: `_ABSENT`).
+    _OWNED_NODE_FIELDS = frozenset((
+        "_status", "_has_focus", "_got_focus_called", "_next_update_time",
+        "_last_preprocess_status", "_is_active_in_tree", "_current_index",
+        "_loops_remaining", "_focused_preprocessors",
+        "_active_nodes")) | STAGE7C_NODE_FIELDS
     #: Read through the attribute; every other node field is read from the
     #: __dict__, which is its truth, so a missing key reads `_ABSENT` rather
     #: than a class attribute.
-    _ATTR_NODE_FIELDS = _OWNED_NODE_FIELDS | STAGE7C_NODE_FIELDS
+    _ATTR_NODE_FIELDS = _OWNED_NODE_FIELDS
     #: Stage 7c's ship control inputs (spec §2, rows 1-9), read through the
     #: attribute into each ship row's ``fields``.
     STAGE7C_SHIP_FIELDS = (

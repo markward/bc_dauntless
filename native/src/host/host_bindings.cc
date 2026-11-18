@@ -8797,6 +8797,16 @@ bool ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
     return true;
 }
 
+int try_ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
+                  dauntless::combat::Kind k, PyObject* value) {
+    try {
+        return ref_store(obj, descr, f, k, value) ? 1 : 0;
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return -1;
+    }
+}
+
 }  // namespace dauntless::host::owned
 
 // ── Row tokens and the pending-free list (Stage 7e Task 2; spec

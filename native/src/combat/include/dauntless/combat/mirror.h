@@ -486,16 +486,16 @@ enum class Field : int32_t {
     // AiNode refs: ain_ship (`_ship`, an Object), ain_contained
     // (`_contained_ai`) and ain_current_child (RandomAI `_current_child`),
     // both AiNodes; -1 None, -2 an object with no row of that kind.
-    // The child list `_ais` (R7): ain_ais, one handle per entry in list order
-    // (-2 an entry that is not a row-holding node or, for a PriorityList, not
-    // an exact (int, node) 2-tuple); ain_ais_priority, a PriorityList's
-    // priorities in the same order (0 for a malformed entry; empty for a
-    // Sequence / Random); ain_ais_shape_ok, 1 when the value is an exact list
-    // and every entry is well formed (a PriorityList: an exact tuple of two,
-    // an exact int within int64, then a row-holding node; a Sequence /
-    // Random: a row-holding node), else 0, and the walk may then not follow
-    // the handles alone; ain_ais_list_id, `id()` of the list object (an
-    // in-place edit keeps it, a rebinding changes it).
+    // The child list `_ais` (R7; OWNED since Stage 7c Task 3, spec
+    // 2026-11-18-native-app-stage7c §5, native_combat.OwnedChildList):
+    // ain_ais, one handle per entry in list order (-2 a member with no
+    // AiNode row, None included: the descriptor keeps it, in order, in
+    // `_ais_unnamed`); ain_ais_priority, a PriorityList's priorities in the
+    // same order (empty for a Sequence / Random); ain_ais_version, the
+    // list's identity as Python's list object was: a REBIND (an assignment)
+    // takes a fresh one (next_ais_version), an EDIT (an in-place AddAI /
+    // RemoveAI) keeps it. Every value the row holds is well formed: the
+    // setter refuses anything else.
     // ain_conditions: ConditionalAI `_conditions`, Condition handles (-2 a
     // non-condition).
     // The preprocessor (`_preprocessing_instance`): ain_pre_inst_set (not
@@ -505,24 +505,28 @@ enum class Field : int32_t {
     // 1 a class-level plain function or callable, 2 ask Python -- a
     // `__getattr__` / non-object `__getattribute__` or a descriptor
     // DamageEvent; native_combat._damage_event_flag, Task 4. An
-    // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`: ain_pre_method_truth (its
+    // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`:
+    // ain_pre_method_set (not None; Stage 7c: -1 alone could not tell None
+    // from a value that is not an exact str), ain_pre_method_truth (its
     // truth) and ain_pre_method_id (an exact str's id in native_combat's
     // append-only intern table; -1 any other value).
     // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
     // ain_eval_fn_addr (`id()`, 0 for None).
+    // Since Stage 7c Task 3 the row OWNS all of these (the kept kinds hold
+    // the Python objects in `<name>_keep`, spec §4.4).
     ain_interruptable, ain_skip_dormant, ain_activated, ain_activation_failed,
     ain_ship, ain_contained, ain_current_child, ain_ais, ain_ais_priority,
-    ain_ais_shape_ok, ain_ais_list_id, ain_conditions, ain_pre_inst_set,
-    ain_pre_inst_addr, ain_pre_inst_damage_event, ain_pre_method_truth,
-    ain_pre_method_id, ain_eval_fn_set, ain_eval_fn_addr,
-    // Condition (plan P14): TGCondition `_status` as cond_status, and
-    // cond_status_exact, 1 when the value is exactly an `int` within int64
-    // (cond_status is then that value), else 0 (cond_status 0): a reader
-    // must then ask Python.
-    cond_status, cond_status_exact,
+    ain_ais_version, ain_conditions, ain_pre_inst_set,
+    ain_pre_inst_addr, ain_pre_inst_damage_event, ain_pre_method_set,
+    ain_pre_method_truth, ain_pre_method_id, ain_eval_fn_set, ain_eval_fn_addr,
+    // Condition: TGCondition `_status` as cond_status, OWNED by the row
+    // (Stage 7c Task 3: OwnedScalar(int), which stores int(value), so the
+    // row always holds it; P14's exact flag is gone).
+    cond_status,
     // Object (spec R11, plan P10): ShipClass `_ai` as the root node's
-    // AiNode handle (-1 None, -2 an AI with no AiNode row), pushed in the
-    // same write as has_ai (native_combat.AiRootField). The AI roster reads
+    // AiNode handle (-1 None, -2 an AI with no AiNode row, kept in
+    // `_ai_keep`), written in the same write as has_ai; OWNED by the row
+    // since Stage 7c Task 3 (native_combat.OwnedAiRoot). The AI roster reads
     // ai_root since Task 8 (spec R11); has_ai stays for the defensive-cloak
     // step.
     ai_root,
@@ -937,10 +941,12 @@ struct AiNodeRow {
             ain_activation_failed = 0;
     int64_t ain_ship = -1, ain_contained = -1, ain_current_child = -1;
     std::vector<int64_t> ain_ais, ain_ais_priority, ain_conditions;
-    int64_t ain_ais_shape_ok = 0, ain_ais_list_id = 0;
+    // Never 0: register_row gives every AiNode row a fresh version.
+    int64_t ain_ais_version = 0;
     int64_t ain_pre_inst_set = 0, ain_pre_inst_addr = 0,
             ain_pre_inst_damage_event = 0;
-    int64_t ain_pre_method_truth = 0, ain_pre_method_id = -1;
+    int64_t ain_pre_method_set = 0, ain_pre_method_truth = 0,
+            ain_pre_method_id = -1;
     int64_t ain_eval_fn_set = 0, ain_eval_fn_addr = 0;
     // The native memos and the latch (Task 4; the Field comment above).
     int64_t ain_memo_set = 0, ain_memo_fn_addr = 0, ain_memo_status = 0;
@@ -955,7 +961,7 @@ struct AiNodeRow {
 
 // A TGCondition's row (the Field comment above).
 struct ConditionRow {
-    int64_t cond_status = 0, cond_status_exact = 0;
+    int64_t cond_status = 0;
 };
 
 struct SetRow {
@@ -1165,6 +1171,17 @@ public:
     void set_i(int64_t handle, Field f, int64_t v);
     void set_ref(int64_t handle, Field f, int64_t target_or_minus1);
     void set_ids(int64_t handle, Field f, const std::vector<int64_t>& ids);
+    // A container node's `_ais` in ONE write (Stage 7c Task 3, spec §5.2):
+    // `ids` (AiNode handles or kRefUnrepresentable) and `prios` (one per
+    // entry for a PriorityList, else empty: invalid_argument for any other
+    // size). `rebind`: an assignment, the row takes a fresh version
+    // (next_ais_version); else an in-place edit, the version is kept.
+    // Returns the version the row held BEFORE the write.
+    int64_t set_ai_children(int64_t handle, std::vector<int64_t> ids,
+                            std::vector<int64_t> prios, bool rebind);
+    // The process-wide `_ais` version counter: never 0, never reused (not
+    // reset by clear()), so two nodes or two generations never collide.
+    static int64_t next_ais_version();
     // 3 doubles; an empty vector clears _fbm / _seed / _held_offset /
     // _target_offset to "unset". A point-or-none field (kernel M's four
     // vectors) takes 0 (state 0), 3 (state 1) or 4 (state 2, the vector

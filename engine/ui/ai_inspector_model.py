@@ -167,8 +167,11 @@ def serialize_ai_tree(ai) -> dict:
 
     # ConditionalAI: conditions + single contained AI. Checked before the
     # generic _contained_ai branch so its conditions are captured.
+    # `_conditions` and `_ais` read tuples since Stage 7c Task 3 (a
+    # row-less node's may be a list).
     conditions = getattr(ai, "_conditions", None)
-    if isinstance(conditions, list) and _has_attr_chain(ai, "_contained_ai"):
+    if isinstance(conditions, (list, tuple)) and \
+            _has_attr_chain(ai, "_contained_ai"):
         out["conditions"] = [_condition_entry(c) for c in conditions]
         contained = getattr(ai, "_contained_ai", None)
         out["contained"] = serialize_ai_tree(contained) if contained is not None else None
@@ -178,7 +181,7 @@ def serialize_ai_tree(ai) -> dict:
     if _has_attr_chain(ai, "_contained_ai") and hasattr(ai, "_preprocessing_method"):
         out["preprocessing_method"] = getattr(ai, "_preprocessing_method", "") or ""
         out["preprocessor"] = _preprocessor_state(
-            ai.__dict__.get("_preprocessing_instance"))
+            getattr(ai, "_preprocessing_instance", None))
         contained = getattr(ai, "_contained_ai", None)
         out["contained"] = serialize_ai_tree(contained) if contained is not None else None
         return out
@@ -199,7 +202,7 @@ def serialize_ai_tree(ai) -> dict:
     # PriorityListAI: ._ais is a list of (priority, ai) tuples.
     # SequenceAI: ._ais is a list of plain AIs.
     children = getattr(ai, "_ais", None)
-    if isinstance(children, list):
+    if isinstance(children, (list, tuple)):
         if children and isinstance(children[0], tuple):
             # PriorityListAI — mark first dispatchable child as active.
             active_marked = False

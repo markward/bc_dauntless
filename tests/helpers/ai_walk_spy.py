@@ -75,7 +75,7 @@ def _observe(node):
         if s is None:
             _WATCHED.remove(ref)
             continue
-        if s.__dict__.get("_ai") is not node:
+        if getattr(s, "_ai", None) is not node:     # owned (Stage 7c)
             continue
         wrapper = s.__dict__.get("GetAI")
         for token in list(getattr(wrapper, "_ai_walk_spy_tokens", ())):

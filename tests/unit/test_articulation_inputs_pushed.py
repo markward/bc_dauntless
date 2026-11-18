@@ -213,26 +213,26 @@ def test_set_target_flips_the_has_target_bit(scene):
     assert _row(bop)["has_target"] == 1
 
 
-def test_a_set_target_keeping_the_bit_makes_no_push(scene):
-    """SetTarget runs on every AI walk (SelectTarget passes a name), so the
-    bit is pushed only when the target's truthiness changes. A sentinel
-    poked into the row survives every write that keeps the bit."""
+def test_every_set_target_writes_has_target(scene):
+    """Since Stage 7c Task 2 (spec 2026-11-18-native-app-stage7c §6)
+    `_target` is an OwnedTargetRef: SetTarget makes ONE write of the
+    resolved target, which writes `ship_target` and `has_target` together
+    every time (TruthField's push-only-on-a-truth-change is gone; C-605
+    measured 0.02 writes/tick). So a sentinel poked into the row is
+    overwritten by every call, the same target's included."""
     bop, galaxy = scene
     h = bop.__dict__["_nslot"]
     fid = nc._fid("has_target")
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1
-    _h.combat_set_i(h, fid, 7)
-    bop.SetTarget(galaxy)               # the same target
-    bop.SetTarget("Galaxy1")            # the same, by name
-    bop.SetTarget(bop)                  # another target: still has one
-    assert _row(bop)["has_target"] == 7
-    bop.SetTarget(None)
-    assert _row(bop)["has_target"] == 0
-    _h.combat_set_i(h, fid, 7)
-    bop.SetTarget(None)
-    bop.SetTarget("NoSuchShip")         # resolves to None
-    assert _row(bop)["has_target"] == 7
+    for again in (galaxy, "Galaxy1", bop):  # the same, by name, another
+        _h.combat_set_i(h, fid, 7)
+        bop.SetTarget(again)
+        assert _row(bop)["has_target"] == 1, again
+    for none in (None, "NoSuchShip"):       # resolves to None
+        _h.combat_set_i(h, fid, 7)
+        bop.SetTarget(none)
+        assert _row(bop)["has_target"] == 0, none
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1
 

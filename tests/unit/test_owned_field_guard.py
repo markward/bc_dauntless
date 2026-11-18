@@ -94,6 +94,19 @@ OWNED_NAMES = frozenset({
     "_alert_level", "_insystem_warp_transit", "_manual_target_offset",
     "_speed_setpoint", "_stationary", "_target_subsystem", "_turn_goal",
     "_use_target_offset",
+    # Stage 7c Task 3: the AI tree (ai.py; ShipClass `_ai`), with Stage 5c's
+    # owned node scalars, lists and memos, which were never listed (spec
+    # §9 trap 2). `_ship`, `_status`, `_conditions`, `_name`-like
+    # collisions (WarpSequence / STSubsystemMenu `_ship`, actions.py and
+    # ConditionEventCreator `_conditions`, UI `_status`) carry escapes.
+    "_ai", "_ship", "_interruptable", "_ais", "_skip_dormant",
+    "_current_child", "_contained_ai", "_preprocessing_instance",
+    "_preprocessing_method", "_evaluation_function", "_conditions",
+    "_activated", "_activation_failed", "_status", "_has_focus",
+    "_got_focus_called", "_next_update_time", "_is_active_in_tree",
+    "_focused_preprocessors", "_active_nodes", "_current_index",
+    "_loops_remaining", "_last_preprocess_status",
+    "_preprocess_arity_cache", "_evalfn_cache",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
@@ -137,10 +150,10 @@ def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
     the subsystems (3a), the weapons (3b), the ships and objects (3c) and
     the torpedoes' row-owned descriptors (3c)."""
-    from engine.appc import (native_combat, objects, projectiles, ships,
+    from engine.appc import (ai, native_combat, objects, projectiles, ships,
                              subsystems, weapon_subsystems)
     derived = set()
-    for module in (subsystems, weapon_subsystems, ships, objects):
+    for module in (subsystems, weapon_subsystems, ships, objects, ai):
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")

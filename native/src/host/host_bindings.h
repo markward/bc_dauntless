@@ -35,4 +35,9 @@ PyMODINIT_FUNC PyInit__dauntless_host();
 namespace dauntless::host::owned {
 bool ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
                dauntless::combat::Kind k, PyObject* value);
+// ref_store for a caller with no pybind11 (aitree.cc's RandomAI draw, Stage
+// 7c Task 3): 1 stored, 0 not (the caller then calls setattr), -1 with the
+// Python error ref_store's reads raised set.
+int try_ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
+                  dauntless::combat::Kind k, PyObject* value);
 }  // namespace dauntless::host::owned
