@@ -18,7 +18,8 @@ CONTAINER_NAMES starts EMPTY: Tasks 2-5 add each container name in the
 commit that converts it, with every site it names rewritten.
 
 Scope: engine/appc/{subsystems,weapon_subsystems,ships,nebula,
-sensor_contacts,bridge_set}.py and tests/helpers/. Blind spots (stated, a
+sensor_contacts,bridge_set,ai,ai_driver}.py, engine/ui/ai_inspector_model.py
+(Stage 7c Task 3) and tests/helpers/. Blind spots (stated, a
 hole is not a licence): every other file, because these names collide with
 UI and speech classes elsewhere (`windows.py`'s `_children`, the dash
 helm's, `foundation/quickbattle.py`'s; a name-keyed scan there would flag
@@ -43,6 +44,18 @@ CONTAINER_NAMES: frozenset = frozenset({
     "_probe_ids",           # Task 4: SensorSubsystem (AddProbe, probes)
     "_queue",               # Task 4: RepairSubsystem (_RepairQueueField)
     "_spheres",             # Task 5: MetaNebula (AddNebulaSphere)
+    # Stage 7c Task 3 (spec 2026-11-18-native-app-stage7c §8.4): a
+    # container node's `_ais` (AddAI / RemoveAI: OwnedChildList.edit) and
+    # a ConditionalAI's `_conditions` (AddCondition: a whole write).
+    # ConditionEventCreator's and actions.py's `_conditions` are plain
+    # lists of their own: ai.py's one site carries an escape, actions.py
+    # is out of scope.
+    "_ais", "_conditions",
+    # Stage 7c Task 2: ShipClass `_turn_goal` (OwnedTurnGoal) reads a fresh
+    # `[spec, None]` list, so an in-place edit would change a copy
+    # (`_steer_turn_goal` rebinds the whole goal). `_speed_setpoint` reads a
+    # tuple: an edit raises.
+    "_turn_goal",
 })
 
 #: Methods that change a list, set or dict in place.
@@ -55,7 +68,8 @@ _MUTATORS = frozenset({
 _APPC = PROJECT_ROOT / "engine" / "appc"
 SCOPE = tuple(_APPC / (n + ".py") for n in (
     "subsystems", "weapon_subsystems", "ships", "nebula", "sensor_contacts",
-    "bridge_set"))
+    "bridge_set", "ai", "ai_driver")) + (
+    PROJECT_ROOT / "engine" / "ui" / "ai_inspector_model.py",)
 
 
 def _container(node, names):

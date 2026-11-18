@@ -418,7 +418,7 @@ _NATIVE_REF_KEYS = {
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
 #: Row fields that are an address: the process's, the transform store's.
 _DROPPED_KEYS = frozenset({"py_id", "xform_index", "xform_gen"})
-_REF_DESCRIPTORS = (nc.NativeRefField, nc.NativeRefList, nc._OwnedRefKind)
+_REF_DESCRIPTORS = (nc.NativeRefField, nc._OwnedRefKind)
 
 
 def _ref_keys(obj) -> dict:
@@ -428,6 +428,9 @@ def _ref_keys(obj) -> dict:
         for k, v in vars(klass).items():
             if isinstance(v, _REF_DESCRIPTORS):
                 names[k] = v._target
+                # The row field, where the descriptor's key differs from
+                # its name (ShipClass._target is `ship_target`, Stage 7c).
+                names[getattr(v, "_dump_key", k)] = v._target
     return {k: nc._kind(t) for k, t in names.items()}
 
 

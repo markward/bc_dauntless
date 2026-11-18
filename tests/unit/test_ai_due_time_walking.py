@@ -21,7 +21,6 @@ import pytest
 
 from engine.appc import ai_driver
 from engine.appc.ai import ArtificialIntelligence
-from tests.helpers import ai_walker_oracle as oracle
 from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 from engine.appc.ships import ShipClass
@@ -63,12 +62,10 @@ def _handler(ai, game_time):
     return US_ACTIVE
 
 
-@pytest.fixture(params=["python", "native"])
-def scene(monkeypatch, request):
-    """One ship, one node, driven through the real tick_all_ai -- under each
-    roster (phase 6 AI part 4: the native roster must keep every contract)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
+@pytest.fixture
+def scene(monkeypatch):
+    """One ship, one node, driven through the real tick_all_ai (the native
+    roster; phase 6 AI part 4: it keeps every contract)."""
     made = {}
 
     def build(interval, max_sleep=4):
@@ -77,8 +74,7 @@ def scene(monkeypatch, request):
         node._ship = ship
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
-        # The roster is the real sets (both rosters read them: the oracle
-        # through iter_non_rock_ships, the native one through the set index).
+        # The roster is the real sets (read through the set index).
         roster_sets(monkeypatch, [("S", [ship])])
         made["node"] = node
         made["ship"] = ship

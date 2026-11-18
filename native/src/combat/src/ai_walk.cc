@@ -1,6 +1,8 @@
 // The AI walk's core (native App layer Stage 5c Tasks 5-8) -- see ai_walk.h.
 //
-// THE REFERENCE is the frozen oracle, tests/helpers/ai_walker_oracle.py:
+// THE REFERENCE was the frozen oracle, tests/helpers/ai_walker_oracle.py
+// (retired at native App layer Stage 7c's close; the walk is held to the
+// vectors it recorded, tests/fixtures/ai_walk_vectors/):
 // `_tick_ai_python`, `_dispatch_ai`, `_reconcile_focus`,
 // `_flush_pending_got_focus`, `_reconcile_active`, `release_root_scratch`;
 // (Task 6) `_tick_plain`, `_tick_preprocessing`, `_tick_builder`,
@@ -27,13 +29,13 @@ namespace dauntless::combat::ai_walk {
 namespace {
 
 // A handle a frame holds (a Python frame's local, or a loaded list's item
-// while its loop runs), and whether a bridge op pinned it (P3). `list` != 0:
-// not the node `h` but its child list whose `id()` is `list` (a loop's
-// iterator, R7).
+// while its loop runs), and whether a bridge op pinned it (P3). `version` !=
+// 0: not the node `h` but its child list of that `ain_ais_version` (a
+// loop's iterator, R7; Stage 7c §5.3).
 struct Held {
     int64_t h;
     bool pinned;
-    int64_t list = 0;
+    int64_t version = 0;
 };
 
 // A walk-state list (`_reached_this_tick` / `_reached_this_tick_all`): its
@@ -56,11 +58,10 @@ struct Visit {
     bool captured;
 };
 
-// A condition-status key in the making (`args`): the statuses, and which
-// are exact ints the row held (else `condition_status` kept the value).
+// A condition-status key in the making (`args`): the statuses, each the
+// Condition row's int (Stage 7c Task 3: the row always holds it).
 struct KeyBuf {
     std::vector<int64_t> key;
-    std::vector<uint8_t> exact;
 };
 
 struct State {
@@ -169,10 +170,10 @@ int unuse(Bridge& b, HList* l) {
 
 void hold(int64_t h) { st().frames.push_back({h, false, 0}); }
 
-// A loop's iterator over node `h`'s child list `list` (R7).
-void hold_list(int64_t h, int64_t list) { st().frames.push_back({h, false, list}); }
+// A loop's iterator over node `h`'s child list of version `version` (R7).
+void hold_list(int64_t h, int64_t version) { st().frames.push_back({h, false, version}); }
 
-PinRef pin_ref(const Held& e) { return {e.h, e.list}; }
+PinRef pin_ref(const Held& e) { return {e.h, e.version}; }
 
 // Frame entries [from, to) released (pinned ones through unpin, in the
 // given order) and erased; `to` is the top of the stack.
@@ -538,9 +539,9 @@ int plain(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
 }
 
 // `_retain_subtree_focus(ai)`: the stack walk on the rows, its pushes held
-// back until the walk is done; a node the rows cannot follow (a -2, a
-// NotStock node, a malformed `_ais`) hands the whole statement to the
-// bridge. A stock-kind node's `_contained_ai` / `_ais` are followed only
+// back until the walk is done; a node the rows cannot follow (a -2 -- a
+// `_contained_ai` or a `_ais` member with no AiNode row, None included --
+// or a NotStock node) hands the whole statement to the bridge. A stock-kind node's `_contained_ai` / `_ais` are followed only
 // where its class declares the mirrored descriptor (`ain_isa`); a plain
 // instance attribute of either name on another stock-kind class is not
 // (ai_walk.h, THE LEAF KINDS: a divergence only test types reach).
@@ -577,13 +578,10 @@ int retain_subtree_focus(const Mirror& m, Bridge& b, int64_t ai) {
         if ((x->ain_isa & kIsaContained) != 0 && x->ain_contained != -1)
             stack.push_back(x->ain_contained);
         // for c in (n.__dict__.get("_ais") or ()): push c[1] / c
-        if ((x->ain_isa & kIsaAis) != 0) {
-            if (x->ain_ais_shape_ok == 0) {
-                rows_follow = false;
-                break;
-            }
+        // (a -2 member is pushed and sends the statement to the bridge when
+        // it is popped: the finds are held back until the walk is done)
+        if ((x->ain_isa & kIsaAis) != 0)
             for (int64_t c : x->ain_ais) stack.push_back(c);
-        }
     }
     if (!rows_follow) {
         // The op runs Python, which may walk (and reuse the scratch): its
@@ -792,12 +790,6 @@ constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
 constexpr const char* kStaleCondition =
     "aitree: the AI walk reached a stale Condition handle";
 
-// `_ais` holds an exact list (well formed or not): its length and items
-// are the row's. Any other value (a tuple, a list subclass) pushes no
-// entries and no shape (AiChildList), so it is not walked: bad_ref's
-// TypeError (our design; the engine's mutators only ever store a list).
-bool exact_list(const AiNodeRow& r) { return r.ain_ais_shape_ok != 0 || !r.ain_ais.empty(); }
-
 // R8's hit: `cache[0] is eval_fn and cache[1] == key` on the row (the
 // keep holds the entry's function, so its address is not reused while
 // the entry lives; every key held is exact ints, P14).
@@ -819,7 +811,6 @@ public:
         if (s_.keys_used == s_.keys.size()) s_.keys.push_back(std::make_unique<KeyBuf>());
         k_ = s_.keys[s_.keys_used++].get();
         k_->key.clear();
-        k_->exact.clear();
     }
     ~KeyScope() { --s_.keys_used; }
     KeyScope(const KeyScope&) = delete;
@@ -832,16 +823,15 @@ private:
 };
 
 // `args = [c.GetStatus() for c in ai._conditions]` (`_condition_statuses`):
-// the condition list read live from the row, item by item; a status the
-// row holds as an exact int is that int, any other is the bridge's read,
-// kept as the argument at its index (P14); a member that is not a
-// condition (or None) raises through bad_ref (P7). *all_exact: every
-// status was the row's. A status read runs no script (TGCondition.GetStatus
-// is `return self._status`, which the walk reads; 5a Task 6c), so the
-// comprehension holds nothing a release could reach.
-int read_statuses(const Mirror& m, Bridge& b, int64_t node, KeyBuf& k, bool* all_exact) {
+// the condition list read live from the row, item by item, each status the
+// Condition row's int (Stage 7c Task 3: `_status` is OwnedScalar(int), the
+// row always holds it; P14's bridge read is gone); a member that is not a
+// condition (or None) raises through bad_ref (P7). A status read runs no
+// script (TGCondition.GetStatus is `return self._status`, which the walk
+// reads; 5a Task 6c), so the comprehension holds nothing a release could
+// reach.
+int read_statuses(const Mirror& m, Bridge& b, int64_t node, KeyBuf& k) {
     State& s = st();
-    *all_exact = true;
     for (size_t i = 0;; ++i) {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
@@ -851,17 +841,7 @@ int read_statuses(const Mirror& m, Bridge& b, int64_t node, KeyBuf& k, bool* all
         const ConditionRow* cr = m.condition(c);
         if (cr == nullptr) return fail(kStaleCondition);
         ++s.counts.status_reads;
-        if (cr->cond_status_exact != 0) {
-            k.key.push_back(cr->cond_status);
-            k.exact.push_back(1);
-            continue;
-        }
-        int64_t ignored = 0;
-        note_op(Op::ConditionStatus);
-        if (b.condition_status(c, static_cast<int64_t>(i), &ignored) < 0) return -1;
-        k.key.push_back(0);
-        k.exact.push_back(0);
-        *all_exact = false;
+        k.key.push_back(cr->cond_status);
     }
 }
 
@@ -878,14 +858,7 @@ int any_condition(const Mirror& m, Bridge& b, int64_t node, bool* any) {
         const ConditionRow* cr = m.condition(c);
         if (cr == nullptr) return fail(kStaleCondition);
         ++s.counts.status_reads;
-        int64_t nonzero = 0;
-        if (cr->cond_status_exact != 0) {
-            nonzero = cr->cond_status != 0 ? 1 : 0;
-        } else {
-            note_op(Op::ConditionStatus);
-            if (b.condition_status(c, -1, &nonzero) < 0) return -1;
-        }
-        if (nonzero != 0) {
+        if (cr->cond_status != 0) {
             *any = true;
             return 0;
         }
@@ -895,16 +868,13 @@ int any_condition(const Mirror& m, Bridge& b, int64_t node, bool* any) {
 }
 
 // `_eval_conditional(ai, eval_fn, args)` with eval_fn the node's
-// `_evaluation_function`: the memo's hit on the row when every status was
-// the row's (R8), else the op (a key with a non-exact status gets Python's
-// `==` there).
-int evaluate(const Mirror& m, Bridge& b, int64_t node, const KeyBuf& k, bool all_exact,
-             int64_t* v) {
+// `_evaluation_function`: the memo's hit on the row (R8), else the op.
+int evaluate(const Mirror& m, Bridge& b, int64_t node, const KeyBuf& k, int64_t* v) {
     const AiNodeRow* r = m.ai_node(node);
     if (r == nullptr) return fail(kStale);
-    if (all_exact && memo_hit_row(*r, r->ain_eval_fn_addr, k.key, v)) return 0;
+    if (memo_hit_row(*r, r->ain_eval_fn_addr, k.key, v)) return 0;
     note_op(Op::EvalConditional);
-    return b.eval_conditional(node, k.key, k.exact, v);
+    return b.eval_conditional(node, k.key, v);
 }
 
 // `_refresh_conditional_status_python(ai)`.
@@ -920,9 +890,8 @@ int refresh_body(Mirror& m, Bridge& b, int64_t node) {
         int64_t v = 0;
         {
             KeyScope k;
-            bool all_exact = true;
-            if (read_statuses(m, b, node, *k, &all_exact) < 0) return -1;
-            if (evaluate(m, b, node, *k, all_exact, &v) < 0) return -1;
+            if (read_statuses(m, b, node, *k) < 0) return -1;
+            if (evaluate(m, b, node, *k, &v) < 0) return -1;
         }
         if (set_row(m, node, Field::ain_status, v) < 0) return -1;
         //     if (ai._status == US_ACTIVE and ai._contained_ai is not None
@@ -961,11 +930,10 @@ int conditional(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) 
         int64_t v = 0;
         {
             KeyScope k;
-            bool all_exact = true;
             ++s.counts.s2_runs;
-            if (read_statuses(m, b, node, *k, &all_exact) < 0) return -1;
+            if (read_statuses(m, b, node, *k) < 0) return -1;
             ++s.counts.s2_runs;
-            if (evaluate(m, b, node, *k, all_exact, &v) < 0) return -1;
+            if (evaluate(m, b, node, *k, &v) < 0) return -1;
         }
         if (set_row(m, node, Field::ain_status, v) < 0) return -1;
         // if ai._status == US_ACTIVE and ai._contained_ai is not None:
@@ -1009,42 +977,55 @@ int conditional(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) 
     return status_of(m, node, status);
 }
 
-// A loop over node `node`'s child list (R7): the list's `id()` when the
-// loop began, and whether a rebinding has taken the row off it.
+// A loop over node `node`'s child list (R7): the list's `ain_ais_version`
+// when the loop began (Stage 7c §5.3), and whether a rebind has taken the
+// row off it.
 struct Loop {
     int64_t node;
-    int64_t list_id;
+    int64_t version;
     bool diverged = false;
 };
 
 // The loop's item `i` (the list iterator's next): read from the row by
-// index while the row still holds the loop's list and is well formed, so an
-// in-place edit is seen; else (the row rebound, or a malformed list) the
-// bridge's read of the loop's own list object, which its pin holds.
+// index while the row still holds the loop's version, ending at the row's
+// current length, so an in-place edit is seen exactly as Python's list
+// iterator sees it; a -2 entry there (a member with no AiNode row, None
+// included) is the bridge's read of the attribute. Once a rebind has taken
+// the row off the loop's version the loop has DIVERGED for good: every step
+// is the bridge's read of the stash its pin holds (the old content, saved
+// at the rebind, aitree_set_children).
 int loop_next(const Mirror& m, Bridge& b, Loop& l, int64_t i, int64_t* child, bool* end) {
     const AiNodeRow* r = m.ai_node(l.node);
     if (r == nullptr) return fail(kStale);
-    if (!l.diverged && r->ain_ais_list_id != l.list_id) l.diverged = true;
-    if (!l.diverged && r->ain_ais_shape_ok != 0) {
+    if (!l.diverged && r->ain_ais_version != l.version) l.diverged = true;
+    if (!l.diverged) {
         *end = i >= static_cast<int64_t>(r->ain_ais.size());
-        if (!*end) *child = r->ain_ais[static_cast<size_t>(i)];
-        return 0;
+        if (*end) return 0;
+        const int64_t c = r->ain_ais[static_cast<size_t>(i)];
+        if (c != kRefUnrepresentable) {
+            *child = c;
+            return 0;
+        }
     }
     note_op(Op::ChildEntry);
-    return b.child_entry(l.node, l.list_id, i, child, end);
+    return b.child_entry(l.node, l.version, i, child, end);
 }
 
-// `child = ai._ais[idx]` (a fresh read of the current list).
+// `child = ai._ais[idx]` (a fresh read of the current list): the row's
+// entry, else (out of range, or a -2 entry) the bridge's read of the
+// attribute, which raises Python's IndexError or R3's TypeError.
 int subscript(const Mirror& m, Bridge& b, int64_t node, int64_t idx, int64_t* child) {
     const AiNodeRow* r = m.ai_node(node);
     if (r == nullptr) return fail(kStale);
-    if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
-    if (r->ain_ais_shape_ok != 0 && idx >= 0 && idx < static_cast<int64_t>(r->ain_ais.size())) {
-        *child = r->ain_ais[static_cast<size_t>(idx)];
-        return 0;
+    if (idx >= 0 && idx < static_cast<int64_t>(r->ain_ais.size())) {
+        const int64_t c = r->ain_ais[static_cast<size_t>(idx)];
+        if (c != kRefUnrepresentable) {
+            *child = c;
+            return 0;
+        }
     }
     note_op(Op::ChildEntry);
-    return b.child_entry(node, r->ain_ais_list_id, idx, child, nullptr);
+    return b.child_entry(node, r->ain_ais_version, idx, child, nullptr);
 }
 
 // `del _reached_this_tick[focus_n:]`, `del _reached_this_tick_all[all_n:]`
@@ -1112,8 +1093,8 @@ int all_done(const Mirror& m, Bridge& b, int64_t node, bool* all) {
     const AiNodeRow* r = m.ai_node(node);
     if (r == nullptr) return fail(kStale);
     const size_t gbase = s.frames.size();
-    Loop l{node, r->ain_ais_list_id};
-    hold_list(node, l.list_id);  // `.0`
+    Loop l{node, r->ain_ais_version};
+    hold_list(node, l.version);  // `.0`
     *all = true;
     int rc = 0;
     for (int64_t i = 0;; ++i) {
@@ -1147,10 +1128,9 @@ int priority_list_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t bas
     {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
-        if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
-        l.list_id = r->ain_ais_list_id;
+        l.version = r->ain_ais_version;
     }
-    hold_list(node, l.list_id);
+    hold_list(node, l.version);
     for (int64_t i = 0;; ++i) {
         int64_t child = -1;
         bool end = false;
@@ -1201,7 +1181,6 @@ int priority_list_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t bas
     {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
-        if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
         if (!r->ain_ais.empty()) {
             bool all = false;
             if (all_done(m, b, node, &all) < 0) return -1;
@@ -1256,11 +1235,10 @@ int wrap_or_finish(Mirror& m, Bridge& b, int64_t node, int64_t i, int64_t* next,
     {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
-        if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
-        l.list_id = r->ain_ais_list_id;
+        l.version = r->ain_ais_version;
     }
     const size_t wbase = s.frames.size();
-    hold_list(node, l.list_id);
+    hold_list(node, l.version);
     int rc = 0;
     for (int64_t k = 0;; ++k) {
         int64_t c = -1;
@@ -1288,7 +1266,6 @@ int sequence_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t base, in
     {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
-        if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
         if (r->ain_ais.empty()) {
             if (set_row(m, node, Field::ain_status, kUsDone) < 0) return -1;
             return status_of(m, node, status);
@@ -1403,7 +1380,6 @@ int random_body(Mirror& m, Bridge& b, int64_t node, double gt, size_t base, int6
     {
         const AiNodeRow* r = m.ai_node(node);
         if (r == nullptr) return fail(kStale);
-        if (!exact_list(*r)) return bad_ref(b, node, Field::ain_ais);
         if (r->ain_ais.empty()) {
             if (set_row(m, node, Field::ain_status, kUsDone) < 0) return -1;
             return status_of(m, node, status);
@@ -1467,7 +1443,7 @@ const char* const kOpNames[] = {
     "activation_hook", "observe_root", "unpin",
     "queue_got_focus", "plain_step", "preprocess_step",
     "select_target_init", "arity_probe", "activate_builder",
-    "eval_conditional", "condition_status", "random_draw", "child_entry",
+    "eval_conditional", "random_draw", "child_entry",
     "store_root_keep", "get_ai", "root_done",
     "retain_subtree_focus", "bad_ref",
 };

@@ -4682,7 +4682,7 @@ def _stop_orphaned_actions(keep=None) -> None:
             # Its ship is no longer flying the flythrough: drop it from the
             # registry the host's animator sync would only clear once every
             # warp (the player's carried one included) had ended.
-            ship = action.__dict__.get("_ship")
+            ship = action.__dict__.get("_ship")  # owned-guard: WarpSequence's
             if ship is not None and warp_state.is_flythrough(ship):
                 warp_state.end_flythrough(ship)
         if isinstance(action, TGSequence):

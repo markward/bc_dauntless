@@ -152,8 +152,9 @@ def test_conditions_have_a_condition_row():
         h = slot(c)
         assert h >> 60 == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
-        # Its fields are a condition's own (Task 3: the status, P14).
-        assert _h.combat_dump(h) == {"cond_status": 0, "cond_status_exact": 1}
+        # Its fields are a condition's own (Task 3: the status; Stage 7c
+        # Task 3 deleted P14's exact flag: the row OWNS an int status).
+        assert _h.combat_dump(h) == {"cond_status": 0}
 
 
 def test_the_kinds_are_named_in_order():

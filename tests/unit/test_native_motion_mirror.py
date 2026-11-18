@@ -86,21 +86,21 @@ POINTS = ("_current_angular_velocity", "_drift_velocity",
 
 def _ship_expect(ship):
     """{dump key: expected} for every motion input of `ship`'s row."""
-    d = ship.__dict__
     out = {}
     for name in POINTS:
         vec, state = _point(getattr(ship, name, None))
         out[name] = vec
         out[name + "_state"] = state
     out["_current_speed"] = float(ship._current_speed).hex()
-    out["_speed_setpoint"] = _setpoint(d.get("_speed_setpoint"))
+    # Owned since Stage 7c Task 2: through the descriptors.
+    out["_speed_setpoint"] = _setpoint(ship._speed_setpoint)
     # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
     out["_angular_space"] = int(getattr(ship, "_angular_space", 1))
-    # Owned (Stage 7b Task 3): read through the descriptors.
+    # Owned (Stage 7b Task 3 / 7c Task 2): read through the descriptors.
     out["_static"] = 1 if ship._static else 0
-    out["_stationary"] = 1 if d["_stationary"] else 0
+    out["_stationary"] = int(ship._stationary)     # an int since 7c
     out["_insystem_warp_transit"] = (
-        0 if d["_insystem_warp_transit"] is None else 1)
+        0 if ship._insystem_warp_transit is None else 1)
     ies = ship._impulse_engine_subsystem
     out["_impulse_engine_subsystem"] = -1 if ies is None else _slot(ies)
     return out
@@ -245,6 +245,8 @@ def test_absent_optional_fields_read_like_plain_attributes():
 
 
 def test_speed_setpoint_none_tuple_and_garbage():
+    """Since Stage 7c Task 2 garbage is refused at the setter (TypeError,
+    counted) and the row keeps its value: no row holds the old [0]*6."""
     ship = App.ShipClass_Create("Setpoint")
     assert _dump(ship)["_speed_setpoint"] == []
     ship.SetSpeed(-1.25, TGPoint3(0.0, 1.0, 0.0), 0)
@@ -252,9 +254,10 @@ def test_speed_setpoint_none_tuple_and_garbage():
         (-1.25, 0.0, 1.0, 0.0, 0.0))
     for garbage in ("garbage", (1.0, 2.0), (1.0, (0.0, 1.0, 0.0), 0),
                     (1.0, TGPoint3(0.0, 1.0, 0.0), "model"), 7):
-        ship._speed_setpoint = garbage
-        assert _hex(_dump(ship)["_speed_setpoint"]) == _hex((0.0,) * 6), \
-            garbage
+        with pytest.raises(TypeError):
+            ship._speed_setpoint = garbage
+        assert _hex(_dump(ship)["_speed_setpoint"]) == _hex(
+            (-1.25, 0.0, 1.0, 0.0, 0.0)), garbage
         assert "_nslot" in ship.__dict__
     ship._speed_setpoint = None
     assert _dump(ship)["_speed_setpoint"] == []

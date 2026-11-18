@@ -298,10 +298,13 @@ _PUSHES = [
     ("push_property", lambda s: (s[2],)),
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
     # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
-    # A field mirrored through 7d (7c's `_target_subsystem`; the subsystem
-    # `_radius` it named is owned since 7b Task 2 and `_containing_set`
-    # since 7d Task 5, so push_field skips them).
-    ("push_field", lambda s: (s[0], "_target_subsystem")),
+    # push_field is not listed since Stage 7 (7c + 7d integrated): no
+    # mirrored NativeField is left for it to re-push (the ledger,
+    # test_mirrored_field_ledger.py, holds only the watcher slots and the
+    # articulation leaf, which push through their own calls), so on the
+    # main thread it writes nothing. The fields it last named are owned:
+    # the subsystem `_radius` (7b Task 2), `_target_subsystem` (7c Task 2),
+    # `_containing_set` (7d Task 5).
     ("reclassify", lambda s: (s[0],)),
     ("push_posed_parts", lambda s: (s[0],)),
     ("push_pulse_params", lambda s: (s[1],)),

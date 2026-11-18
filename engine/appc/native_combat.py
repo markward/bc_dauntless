@@ -11,21 +11,24 @@ A Set row holds the set's ordered ship and nebula lists, pushed from
 contact_index's own buckets after every mutation, and its RESOLVED profile
 frame (``push_set_frame``): native never sees a set name (CDM §9.15).
 
-How a row holds a field. Most fields are OWNED (the Owned* descriptors,
-native App layer Stages 3a-7b): the row is the only copy, a write pushes
-and stores nothing in ``__dict__``, and a read comes from the row, in C for
-the scalar, point, ref and container kinds (``OwnedField``'s second base,
-``_dauntless_host.OwnedDescr``; Stage 7b, the containers Task 6b). The few left MIRRORED (the
-NativeField family that is no OwnedField: the AI nodes' fields, the ship's
-control inputs and AI root, ``_containing_set``, ``_articulation_leaf``,
-the watcher slots; listed by
+How a row holds a field. Almost every field is OWNED (the Owned*
+descriptors, native App layer Stages 3a-7c): the row is the only copy, a
+write pushes and stores nothing in ``__dict__``, and a read comes from the
+row, in C for the scalar, point, ref and container kinds (``OwnedField``'s
+second base, ``_dauntless_host.OwnedDescr``; Stage 7b, the containers Task
+6b). Stage 7c owned the ship's control inputs and AI root and the AI nodes'
+fields (spec 2026-11-18-native-app-stage7c-control-ai-fields-design.md),
+and deleted the mirrored kinds they used. The 8 left MIRRORED
+(``_containing_set``, 7d's, a ``NativeRefField``; the 6 watcher adoption
+slots; ``_articulation_leaf``; listed by
 ``tests/unit/test_mirrored_field_ledger.py``) keep their value in
 ``__dict__``: a data descriptor with a ``__set__`` and NO ``__get__`` --
 reads stay plain instance-dict reads -- pushes each write into the row at
-once. A write to one that does not go through ``__set__`` (a
-``list.append``, a direct ``obj.__dict__[...] =``) is NOT seen: those sites
-call ``push_field`` themselves, and ``audit_mirror`` exists to catch a
-missed one. An owned container reads an immutable fresh value, so an
+once. A write to one that does not go through ``__set__`` (a direct
+``obj.__dict__[...] =``) is NOT seen: such a site calls ``push_field``
+itself, and ``audit_mirror`` exists to catch a missed one (its per-field
+loop now compares ``_containing_set``; the watcher slots have their own
+audits). An owned container reads an immutable fresh value, so an
 in-place edit raises instead of being lost (Stage 7b spec §5.4).
 A subclass that HIDES a mirrored attribute behind its own property is caught
 per class at registration (``_hidden_fields``): Torpedo (its
@@ -377,6 +380,9 @@ _REQUIRED_BINDINGS = (
     # The FireScript target-subsystem sync in C (Stage 5b Task 7, B8):
     # ai_driver._sync_fire_script_target_subsystem is this binding.
     "fire_sync_target_subsystem",
+    # A container node's owned `_ais` with its version and the rebind
+    # stash (Stage 7c Task 3, spec §5).
+    "aitree_set_children", "aitree_list_counts",
 )
 
 
@@ -3029,6 +3035,577 @@ class OwnedSpheres(_OwnedValue):
         _h.combat_set_spheres(h, list(value))
 
 
+# ── Stage 7c kinds: a ship's control inputs (spec 2026-11-18 stage 7c §4.2-
+# §4.4, §6; our design) ──────────────────────────────────────────────────────
+# Like the 7b kinds: OwnedField subclasses (so _owned_fields_of,
+# hand_back_owned and the ledger see them) that refuse a value the row cannot
+# hold through _cannot_hold, and read a FRESH value.
+
+class OwnedTargetRef(OwnedRef):
+    """ShipClass._target, the row OWNS (Stage 7c, spec §6): an OwnedRef over
+    the Object row's `ship_target` whose every write also writes
+    `has_target`, the referent's Python truth (`1 if value else 0`: a -2
+    referent's `__bool__` is Python's, so the truth is computed where the
+    value is). A value with no truth value (a raising `__bool__`) is refused
+    at the setter, TypeError, counted; the write takes the truth FIRST, so
+    one that raises there (at a queued write's drain) writes nothing.
+    Registration's push writes both. The read is
+    OwnedRef's (the C base's): a registered referent comes back from the row
+    object table as the same object, a -2 one from the keep, so SetTarget's
+    `is not old_target` compare holds (SDK-forced: GetTarget returns what
+    SetTarget resolved)."""
+
+    def __init__(self, target: str = "Object", key: str = "ship_target",
+                 truth_key: str = "has_target") -> None:
+        super().__init__(target, key)
+        self._truth_key = truth_key
+        self._truth_fid = None
+
+    def _validate(self, value):
+        """`value`, or TypeError (counted) for one with no truth value: the
+        row cannot hold its has_target (as OwnedScalar(bool) refuses it)."""
+        try:
+            bool(value)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return value
+
+    def _write(self, obj, h, value) -> None:
+        truth = 1 if value else 0
+        f = self._truth_fid
+        if f is None:
+            f = self._truth_fid = _fid(self._truth_key)
+        super()._write(obj, h, value)   # the ref and the keep (or raises)
+        _h.combat_set_i(h, f, truth)
+
+
+def _speed_row(value) -> list:
+    """OwnedSpeedSetpoint's row encoding of `value`: [] for None, else
+    [speed, dx, dy, dz, frame]. TypeError (or the ValueError, AttributeError
+    or OverflowError the unpacking or float() raises) for a value the row
+    cannot hold: not a 3-item sequence, a speed that is not exactly a float,
+    a direction without .x/.y/.z that float() takes, a frame that is not an
+    int, a bool or an integral float exactly representable as a double."""
+    if value is None:
+        return []
+    speed, direction, frame = value
+    if type(speed) is not float:
+        raise TypeError("the speed is not a float: %r" % type(speed).__name__)
+    dx = float(direction.x)
+    dy = float(direction.y)
+    dz = float(direction.z)
+    t = type(frame)
+    if t is int or t is bool:
+        f = float(frame)
+        if f != frame:
+            raise TypeError("the frame %d is not exact as a double" % frame)
+    elif t is float:
+        if frame != frame or frame in (float("inf"), float("-inf")) \
+                or frame != int(frame):
+            raise TypeError("the frame is not integral: %r" % frame)
+        f = frame
+    else:
+        raise TypeError("the frame is not a number: %r" % t.__name__)
+    return [speed, dx, dy, dz, f]
+
+
+class OwnedSpeedSetpoint(_OwnedValue):
+    """ShipClass._speed_setpoint, kernel M's commanded speed, the row OWNS
+    (Stage 7c, spec §4.2; our design): the FloatList `_speed_setpoint`, []
+    for None or [speed, dx, dy, dz, frame]. Accepts None or a 3-item
+    `(speed, direction, frame)` (`_speed_row`'s rule: SetSpeed's own
+    `float()`, `TGPoint3(...)`, `int()` always meets it); refuses, counted,
+    anything else -- an int, bool or str speed, a str or fractional frame --
+    each of which the old SpeedSetpointField pushed as [0]*6 for kernel M to
+    refuse. Reads a FRESH `(float, TGPoint3, int)`, or None, with or without
+    a row."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(list, key)
+
+    def _validate(self, value):
+        try:
+            return self._decode(_speed_row(value))
+        except (TypeError, ValueError, AttributeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    @staticmethod
+    def _decode(v):
+        if not v:
+            return None
+        return (v[0], TGPoint3(v[1], v[2], v[3]), int(v[4]))
+
+    def _get_slow(self, obj, owner=None):
+        if obj is None:
+            return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._read(h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
+        try:
+            v = d[self._name]
+        except KeyError:
+            return self._off_row(d)
+        return self._fresh(v)     # a row-less value read as a fresh copy
+
+    __get__ = _get_slow
+
+    def _fresh(self, v):
+        return self._decode(_speed_row(v))
+
+    def _id(self) -> int:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        return f
+
+    def _read(self, h):
+        return self._decode(_h.combat_get_floats(h, self._id()))
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        _h.combat_set_floats(h, self._id(), _speed_row(value))
+
+
+def _goal_row(value) -> list:
+    """OwnedTurnGoal's row encoding of `value` (the old TurnGoalField's
+    encoding less its [0]): [] for None; [1, p] for `[("loc", p), None]`;
+    [2, pf, pt, 0] for `[("dirs", pf, pt, None, None), None]`; [2, pf, pt,
+    1, sf, st] with both secondaries; every point a TGPoint3 of floats
+    (_goal_point). TypeError for anything else, the second slot not None
+    included (the row holds no second slot)."""
+    if value is None:
+        return []
+    if type(value) is not list or len(value) != 2 or value[1] is not None:
+        raise TypeError("a turn goal is [spec, None]")
+    spec = value[0]
+    if type(spec) is not tuple or not spec or type(spec[0]) is not str:
+        raise TypeError("the spec is not a (kind, ...) tuple")
+    if spec[0] == "loc" and len(spec) == 2 and _goal_point(spec[1]):
+        p = spec[1]
+        return [1.0, p.x, p.y, p.z]
+    if spec[0] != "dirs" or len(spec) != 5:
+        raise TypeError("the spec is neither a loc nor a dirs goal")
+    _kind, pf, pt, sf, st = spec
+    if not (_goal_point(pf) and _goal_point(pt)):
+        raise TypeError("a primary is not a TGPoint3 of floats")
+    out = [2.0, pf.x, pf.y, pf.z, pt.x, pt.y, pt.z]
+    if sf is None and st is None:
+        return out + [0.0]
+    if _goal_point(sf) and _goal_point(st):
+        return out + [1.0, sf.x, sf.y, sf.z, st.x, st.y, st.z]
+    raise TypeError("the secondaries are not both TGPoint3s of floats")
+
+
+def _goal_of(v):
+    """A fresh `[spec, None]` (or None) from a turn-goal row."""
+    if not v:
+        return None
+    if v[0] == 1.0:
+        return [("loc", TGPoint3(v[1], v[2], v[3])), None]
+    pf = TGPoint3(v[1], v[2], v[3])
+    pt = TGPoint3(v[4], v[5], v[6])
+    if v[7] == 0.0:
+        return [("dirs", pf, pt, None, None), None]
+    return [("dirs", pf, pt, TGPoint3(v[8], v[9], v[10]),
+             TGPoint3(v[11], v[12], v[13])), None]
+
+
+class OwnedTurnGoal(OwnedSpeedSetpoint):
+    """ShipClass._turn_goal, the stored turn goal kernel M steers, the row
+    OWNS (Stage 7c, spec §4.3; our design): the FloatList `_turn_goal` in
+    `_goal_row`'s encoding. Accepts None or `[spec, None]` of exactly that
+    shape (`_begin_turn_goal` builds every point with TGPoint3(...), which
+    float()s each component, so engine writes never refuse); refuses,
+    counted, anything else (the old TurnGoalField pushed [0], which kernel M
+    refused). Reads a FRESH `[spec, None]` (fresh points), with or without a
+    row. Every write still clears `_turn_goal_owns_setpoint` (a new goal
+    owns no setpoint until it steers one); a refused one clears nothing."""
+
+    def __set__(self, obj, value) -> None:
+        super().__set__(obj, value)
+        obj._turn_goal_owns_setpoint = False
+
+    def _validate(self, value):
+        try:
+            return _goal_of(_goal_row(value))
+        except TypeError as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _fresh(self, v):
+        return _goal_of(_goal_row(v))
+
+    def _read(self, h):
+        return _goal_of(_h.combat_get_floats(h, self._id()))
+
+    _read_view = _read
+
+    def _write(self, h, value) -> None:
+        _h.combat_set_floats(h, self._id(), _goal_row(value))
+
+
+class OwnedKept(_OwnedAggregate):
+    """A field whose value is a Python object the row cannot hold (Stage 7c,
+    spec §4.4, Q1; our design): the row holds what C++ reads (at least a
+    presence), the object sits in `<name>_keep`. Read: presence 0 -> None
+    (a keep beside it, which only a C++ write could leave, is dropped);
+    presence 1 -> the keep, as itself (identity: dash.py's `is st.flight`).
+    Write: the row values computed first (a raising truth test raises with
+    nothing written), the row, then the keep stored (popped for None).
+    Every value is accepted. Off the main thread a write is queued with its
+    value. forget_rows hands the object back as `__dict__[name]`;
+    registration moves it into the row and the keep. A subclass supplies
+    `_present(h)` and `_row_write(h, value)`."""
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._keep = name + "_keep"
+
+    def _id(self) -> int:
+        f = self._fast
+        if f is None:
+            f = self._fast = _fid(self._key)
+        return f
+
+    def _present(self, h) -> bool:
+        raise NotImplementedError
+
+    def _row_write(self, h, value) -> None:
+        raise NotImplementedError
+
+    def _get_slow(self, obj, owner=None):
+        if obj is None:
+            return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                present = self._present(h)
+            except ValueError:
+                present = None      # a stale handle: the dict copy, if any
+            if present is not None:
+                if not present:
+                    d.pop(self._keep, None)
+                    return None
+                try:
+                    return d[self._keep]
+                except KeyError:
+                    return self._off_row(d)
+        try:
+            return d[self._name]
+        except KeyError:
+            return self._off_row(d)
+
+    __get__ = _get_slow
+
+    def _write(self, obj, h, value) -> None:
+        self._row_write(h, value)
+        d = obj.__dict__
+        d.pop(self._name, None)
+        if value is None:
+            d.pop(self._keep, None)
+        else:
+            d[self._keep] = value
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        present = self._present(h)      # ValueError: stale, nothing read
+        keep = d.pop(self._keep, None)  # __dict__[name] holds it from here
+        if self._name not in d:
+            d[self._name] = keep if present else None
+
+
+class OwnedKeptPresence(OwnedKept):
+    """ShipClass._insystem_warp_transit, the in-system warp flight (Stage
+    7c, spec §4.4): the row holds only its presence (`value is not None`,
+    what kernel M and IsDoingInSystemWarp test), the flight object sits in
+    the keep."""
+
+    def __init__(self, key=None) -> None:
+        super().__init__(int, key)
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+
+
+class OwnedKeptInstance(OwnedKept):
+    """PreprocessingAI._preprocessing_instance, the preprocessor's script
+    instance (Stage 7c Task 3, spec §4.4; our design): the row holds its
+    presence (ain_pre_inst_set), its `id()` (ain_pre_inst_addr; the keep
+    holds the object, so the address is not reused while the row names it)
+    and what the SelectTarget gate's DamageEvent test is for its CLASS
+    (ain_pre_inst_damage_event, `_damage_event_flag`, decided at the write;
+    spec R14: an instance-level DamageEvent is not seen); the object sits in
+    the keep. Every write also clears the walk's SelectTarget latch
+    (ain_select_latched; 5c Task 4, PF10): a new instance is gated
+    afresh."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_pre_inst_set")
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        if value is None:
+            vals = (0, 0, DAMAGE_EVENT_NONE)
+        else:
+            vals = (1, id(value), _damage_event_flag(value))
+        _h.combat_set_i(h, self._id(), vals[0])
+        _h.combat_set_i(h, _fid("ain_pre_inst_addr"), vals[1])
+        _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), vals[2])
+        _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+
+
+class OwnedKeptMethod(OwnedKept):
+    """PreprocessingAI._preprocessing_method (Stage 7c Task 3, spec §4.4;
+    our design): EVERY value is kept as itself, an exact str included (its
+    identity is what aitree's method_is_current and the visit locals
+    compare, so it is never read back from `_method_names`). The row holds
+    whether it is set (ain_pre_method_set, new in 7c: -1 alone could not
+    tell None from a value that is not an exact str), its truth
+    (ain_pre_method_truth) and an exact str's id in the append-only
+    method-name table (ain_pre_method_id; -1 any other value). A truth
+    test that raises raises at the assignment and writes nothing."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_pre_method_set")
+
+    def __set__(self, obj, value) -> None:
+        # The truth test runs ONCE per write, at the assignment (Task 3
+        # review M3): a raise writes nothing. On the main thread with a row
+        # it is handed to the row write; row-less or off the main thread
+        # the value is stored or queued as OwnedField's, and a queued
+        # write's drain takes the truth there (_row_write).
+        truth = 1 if value else 0
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None and _get_ident() == _MAIN_IDENT:
+            self._row_write(h, value, truth)
+            d.pop(self._name, None)
+            if value is None:
+                d.pop(self._keep, None)
+            else:
+                d[self._keep] = value
+        else:
+            self._store(obj, value)
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value, truth=None) -> None:
+        if truth is None:
+            truth = 1 if value else 0       # first: a raise writes nothing
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid("ain_pre_method_truth"), truth)
+        _h.combat_set_i(h, _fid("ain_pre_method_id"), _method_id(value))
+
+
+class OwnedKeptCallable(OwnedKept):
+    """ConditionalAI._evaluation_function, the EvalFunc (Stage 7c Task 3,
+    spec §4.4; our design): the row holds its presence (ain_eval_fn_set)
+    and its `id()` (ain_eval_fn_addr, 0 for None; the keep holds the
+    function, so the address is not reused while the row names it)."""
+
+    def __init__(self) -> None:
+        super().__init__(int, key="ain_eval_fn_set")
+
+    def _present(self, h) -> bool:
+        return _h.combat_get_scalar(h, self._id(),
+                                    _push_code("PUSH_INT")) != 0
+
+    def _row_write(self, h, value) -> None:
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid("ain_eval_fn_addr"),
+                        0 if value is None else id(value))
+
+
+class OwnedAiRoot(OwnedRef):
+    """ShipClass._ai, the AI tree's root (Stage 7c Task 3, spec §2 row 10;
+    our design): an OwnedRef("AiNode") over the Object row's `ai_root`
+    whose every write also writes `has_ai` (`0 if value is None else 1`,
+    which the defensive-cloak step reads). The AI roster reads ai_root; a
+    -2 root (an AI with no AiNode row) asks GetAI through the bridge (R11),
+    which reads the keep. Registration's push writes both."""
+
+    def __init__(self) -> None:
+        super().__init__("AiNode", key="ai_root")
+        self._has_fid = None
+
+    def _write(self, obj, h, value) -> None:
+        f = self._has_fid
+        if f is None:
+            f = self._has_fid = _fid("has_ai")
+        super()._write(obj, h, value)   # the ref and the keep (or raises)
+        _h.combat_set_i(h, f, 0 if value is None else 1)
+
+
+def _edit_children_queued(obj, arg) -> None:
+    field, entries = arg
+    h = obj.__dict__.get("_nslot")
+    if h is not None:
+        field._set(obj, h, entries, False)
+    else:
+        obj.__dict__[field._name] = entries
+
+
+class OwnedChildList(_OwnedRefKind):
+    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI),
+    OWNED by the row with a VERSION (Stage 7c Task 3, spec §5; our design).
+
+    Row: ain_ais (each member's AiNode handle in list order; -2 a member
+    with no AiNode row, None included, kept in order in the side list
+    `_ais_unnamed`), ain_ais_priority (a PriorityList's priorities, one per
+    entry) and ain_ais_version (the list's identity: a REBIND takes a fresh
+    one, an EDIT keeps it). The entries are kept alive in `_ais_keep` (a
+    tuple, the value as written).
+
+    Reads a fresh TUPLE: `((prio, node), ...)` for a PriorityList, else
+    `(node, ...)` (an in-place edit then raises AttributeError, §4.5).
+
+    Two writes (§5.2), both through `aitree_set_children`:
+    - a REBIND is an assignment through the descriptor (`self._ais = ...`:
+      __init__, PriorityList RemoveAI / RemoveAIByPriority, unpickling,
+      registration): a fresh version, Python's "a new list object". A loop
+      the walk has open on the old version has its pin take the old content
+      first (the stash, aitree.cc).
+    - an EDIT is `type(self)._ais.edit(self, entries)` (AddAI, Sequence
+      RemoveAI / RemoveAIByIndex): the version is kept, Python's in-place
+      append / sort / remove / pop.
+
+    Accepts any iterable; a PriorityList entry must be an exact tuple of
+    two whose first item is an exact int within int64 (5c's shape rule,
+    which AddAI's `int(priority)` always meets). Anything else raises
+    TypeError and is counted (setter_refusals). Off the main thread a write
+    is queued with its value (an edit stays an edit). forget_rows hands
+    back the tuple."""
+
+    def __init__(self, priority: bool = False) -> None:
+        super().__init__("AiNode", list, "ain_ais")
+        self._priority = priority
+        self._prio_fid = None
+
+    def __set_name__(self, owner, name) -> None:
+        super().__set_name__(owner, name)
+        self._side = name + "_unnamed"
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        if _owned_pending and "_nslot" in obj.__dict__ \
+                and _get_ident() != _MAIN_IDENT:
+            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is not None:
+            try:
+                return self._row_value(d, h)
+            except ValueError:
+                pass            # a stale handle: the dict copy, if any
+        try:
+            return d[self._name]
+        except KeyError:
+            return self._off_row(d)
+
+    def _row_value(self, d, h) -> tuple:
+        """The row's entries as a tuple (ValueError: a stale handle)."""
+        ids = _h.combat_get_ids(h, self._id())
+        if not ids:
+            return ()
+        unnamed = iter(d.get(self._side, ()))
+        members = [next(unnamed, None) if t == REF_UNREPRESENTABLE
+                   else _h.combat_row_object(t) for t in ids]
+        if not self._priority:
+            return tuple(members)
+        f = self._prio_fid
+        if f is None:
+            f = self._prio_fid = _fid("ain_ais_priority")
+        return tuple(zip(_h.combat_get_ids(h, f), members))
+
+    def _validate(self, value):
+        """The entries as a tuple, or TypeError (counted) for a value that
+        is not iterable or a PriorityList entry of another shape."""
+        try:
+            entries = tuple(value)
+            if self._priority:
+                for e in entries:
+                    if not (type(e) is tuple and len(e) == 2
+                            and type(e[0]) is int):
+                        raise TypeError(
+                            "a PriorityList entry is an exact (int, node) "
+                            "pair, not %r" % (e,))
+                    _int64(e[0])
+        except (TypeError, OverflowError) as e:
+            raise _cannot_hold(self, value, e) from None
+        return entries
+
+    def _write(self, obj, h, value) -> None:
+        self._set(obj, h, value, True)          # an assignment: a rebind
+
+    def edit(self, obj, entries) -> None:
+        """An in-place edit of `obj`'s list: the new entries written, the
+        version kept. Validated as an assignment is."""
+        value = self._validate(entries)
+        d = obj.__dict__
+        h = d.get("_nslot")
+        if h is None:
+            d[self._name] = value
+        elif _get_ident() != _MAIN_IDENT:
+            _queue_owned(obj, _edit_children_queued, (self, value),
+                         self._name)
+        else:
+            self._set(obj, h, value, False)
+
+    def _set(self, obj, h, entries, rebind: bool) -> None:
+        entries = tuple(entries)
+        if self._priority:
+            members = [e[1] for e in entries]
+            prios = [e[0] for e in entries]
+        else:
+            members = list(entries)
+            prios = []
+        ids = [_handle_of(m, "AiNode") for m in members]
+        d = obj.__dict__
+        # The old keep and side list go to the binding first: a rebind of a
+        # version a loop holds stashes them (aitree.cc, spec §5.4).
+        _h.aitree_set_children(h, ids, prios, rebind, d.get(self._keep),
+                               d.get(self._side))
+        d.pop(self._name, None)
+        unnamed = [m for m, t in zip(members, ids)
+                   if t == REF_UNREPRESENTABLE]
+        if unnamed:
+            d[self._side] = unnamed
+        else:
+            d.pop(self._side, None)
+        if entries:
+            d[self._keep] = entries     # liveness; replaced last
+        else:
+            d.pop(self._keep, None)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            d[self._name] = self._row_value(d, h)
+        d.pop(self._side, None)
+        d.pop(self._keep, None)     # __dict__[name] holds them from here
+
+
 class NativeRefField(NativeField):
     """A reference to another mirrored object: pushes the referent's handle,
     -1 for None, or -2 (REF_UNREPRESENTABLE) for a referent the mirror cannot
@@ -3082,183 +3659,10 @@ def _handle_of(value, target: str) -> int:
 _children_gen = 0
 
 
-class NativeRefList(NativeField):
-    """An ORDERED list of references to mirrored objects of kind `target`
-    (ConditionalAI._conditions, the one left: 7c owns it). Each entry pushes
-    its handle, or -2 for a referent the mirror cannot name. An in-place
-    ``append`` is invisible to a descriptor: the site calls ``push_field``.
-    A write must be iterable
-    (every member then encodes): anything else raises TypeError at the
-    setter (Stage 3e; before it the write dropped the row)."""
-
-    def __init__(self, target: str, key=None) -> None:
-        super().__init__(list, key)
-        self._target = target
-
-    def _encode(self, value):
-        return [_handle_of(v, self._target) for v in value]
-
-    def _validate(self, value):
-        # iter(), not _encode: a one-shot iterator is not consumed here.
-        try:
-            iter(value)
-        except TypeError as e:
-            raise _cannot_hold(self, value, e) from None
-        return value
-
-    def _push(self, obj, h, value) -> None:
-        try:
-            v = self._encode(value)
-        except (TypeError, ValueError, OverflowError, AttributeError) as e:
-            # A push of a value no setter checked: not a setter refusal.
-            raise _cannot_hold(self, value, e, count=False) from None
-        _call(obj, _h.combat_set_ids, h, _fid(self._key), v)
-
-    def _matches(self, value, mirrored) -> bool:
-        try:
-            return self._encode(value) == mirrored
-        except (TypeError, ValueError, OverflowError, AttributeError):
-            return False
-
-
-class TruthField(NativeField):
-    """An attribute the kernel reads only as its truthiness
-    (ShipClass._target as the row's ``has_target``, Stage 3c Task 11):
-    pushes ``1 if value else 0``, and only when that bit changes -- SetTarget
-    runs on every AI walk with the same target. A write keeping the bit
-    stores the value and pushes nothing (the row holds the bit of the value
-    it replaces). Registration pushes unconditionally (_push_all)."""
-
-    def __init__(self, key=None) -> None:
-        super().__init__(bool, key)
-
-    def __set__(self, obj, value) -> None:
-        d = obj.__dict__
-        name = self._name
-        if name in d:
-            try:
-                same = (not d[name]) == (not value)
-            except Exception:  # noqa: BLE001 - the setter's check raises
-                same = False
-            if same:
-                d[name] = value
-                return
-        NativeField.__set__(self, obj, value)
-
-
-class SpeedSetpointField(NativeField):
-    """ShipClass._speed_setpoint, kernel M's commanded speed: None, or
-    SetSpeed's ``(speed, direction, frame)``. Pushed as a float list in one
-    ``combat_set_floats`` call: None is [], the tuple
-    [float(speed), float(d.x), float(d.y), float(d.z), float(frame)], and
-    anything that does not unpack and convert so is [0.0] * 6
-    (unrepresentable: kernel M refuses the row, Stage 3c). Never drops the
-    row; every value is representable, so a write is never checked. Always
-    rebound, never mutated."""
-
-    _total = True
-
-    def __init__(self) -> None:
-        super().__init__(list)
-
-    def _encode(self, value):
-        if value is None:
-            return []
-        try:
-            speed, d, frame = value
-            # Python uses the speed AS IS (compares and ramps it: a str
-            # raises there, an int is compared exactly and can come back as
-            # the new _current_speed), and compares the frame with
-            # ``frame == DIRECTION_MODEL_SPACE`` ("0" is not 0): only a
-            # float speed and a number frame (whose float() compares the
-            # same) are the kernel's. The direction is float()ed by Python
-            # itself (TGPoint3(direction.x, ...)), as here.
-            if type(speed) is not float or type(frame) not in _NUMBERS:
-                return [0.0] * 6
-            return [speed, float(d.x), float(d.y), float(d.z),
-                    float(frame)]
-        except (TypeError, ValueError, AttributeError, OverflowError):
-            return [0.0] * 6
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_floats, h, _fid(self._key),
-              self._encode(value))
-
-    def _matches(self, value, mirrored) -> bool:
-        return _hexes(self._encode(value)) == _hexes(mirrored)
-
-
 def _goal_point(p) -> bool:
     """A TGPoint3 whose three components are floats (what kernel M reads)."""
     return (type(p) is TGPoint3 and type(p.x) is float
             and type(p.y) is float and type(p.z) is float)
-
-
-class TurnGoalField(NativeField):
-    """ShipClass._turn_goal, the stored turn goal kernel M steers
-    (ShipClass._steer_turn_goal): None, or ``[spec, None]`` (the second slot
-    once held the setpoint the goal owned; since Stage 3c that relation is
-    the row bit ShipClass._turn_goal_owns_setpoint, and the slot is unused).
-    A pushed INPUT, not owned: only the SPEC is mirrored, as a float list
-    pushed in one ``combat_set_floats`` call:
-
-      []                                  None
-      [1, px, py, pz]                     ("loc", TGPoint3)
-      [2, pf(3), pt(3), 0]                ("dirs", body_pf, pt, None, None)
-      [2, pf(3), pt(3), 1, sf(3), st(3)]  ("dirs", body_pf, pt, body_sf, st)
-      [0]                                 anything else: unrepresentable,
-                                          kernel M refuses the row while
-                                          the goal owns the setpoint
-                                          (turn_goal, Stage 3c)
-
-    The goal must be a list of two, the spec a tuple of exactly that
-    shape, every point a TGPoint3 of floats. Pushed on rebind only. A
-    rebind (a new goal, or None) clears `_turn_goal_owns_setpoint`: a new
-    goal owns no setpoint until it steers one (Python's former ``goal[1] is
-    setpoint`` was False for ``[spec, None]``). Never drops the row; every
-    value is representable, so a write is never checked."""
-
-    _total = True
-
-    def __init__(self) -> None:
-        super().__init__(list)
-
-    def __set__(self, obj, value) -> None:
-        super().__set__(obj, value)
-        obj._turn_goal_owns_setpoint = False
-
-    def _encode(self, value):
-        if value is None:
-            return []
-        if type(value) is not list or len(value) != 2:
-            return [0.0]
-        spec = value[0]
-        if type(spec) is not tuple or not spec or type(spec[0]) is not str:
-            return [0.0]
-        if spec[0] == "loc" and len(spec) == 2 and _goal_point(spec[1]):
-            p = spec[1]
-            return [1.0, p.x, p.y, p.z]
-        if spec[0] != "dirs" or len(spec) != 5:
-            return [0.0]
-        _kind, pf, pt, sf, st = spec
-        if not (_goal_point(pf) and _goal_point(pt)):
-            return [0.0]
-        out = [2.0, pf.x, pf.y, pf.z, pt.x, pt.y, pt.z]
-        if sf is None and st is None:
-            return out + [0.0]
-        if _goal_point(sf) and _goal_point(st):
-            return out + [1.0, sf.x, sf.y, sf.z, st.x, st.y, st.z]
-        return [0.0]
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_floats, h, _fid(self._key),
-              self._encode(value))
-
-    def _matches(self, value, mirrored) -> bool:
-        return _hexes(self._encode(value)) == _hexes(mirrored)
-
-
-_NUMBERS = (int, float, bool)
 
 
 class AngularSpaceField(OwnedScalar):
@@ -3357,29 +3761,15 @@ def _delete_owned_queued(obj, field) -> None:
         obj.__dict__.pop(field._name, None)
 
 
-class PresenceField(NativeField):
-    """An attribute the kernel reads only as ``is not None``
-    (ShipClass._insystem_warp_transit, the in-system warp flight):
-    pushes ``0 if value is None else 1``, for every value."""
-
-    _total = True
-
-    def __init__(self, key=None) -> None:
-        super().__init__(int, key)
-
-    def _encode(self, value):
-        return 0 if value is None else 1
-
-
-# ── The AI node table's mirrored fields (native App layer Stage 5c Task 3) ──
+# ── The AI node table's encodings (native App layer Stage 5c Task 3) ───────
 # Spec docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design
-# .md §1 rows 3-4, R2, R7, R11; plan P10, P14 (our design). A node field
-# only Python writes but the walk reads is MIRRORED: the instance __dict__
-# stays the truth (reads are plain dict reads: no __get__) and every write
-# pushes into the node's AiNode row. An in-place edit of a list field calls
-# push_field after it (engine/appc/ai.py's AddAI / RemoveAI /
-# RemoveAIByIndex / AddCondition). The fields' meanings are mirror.h's
-# Field comment.
+# .md §1 rows 3-4, R2, R7, R11; plan P10, P14 (our design). The method-name
+# table and the SelectTarget class flag the AI node's row holds. Stage 5c
+# mirrored the node fields (the __dict__ the truth, each write pushed);
+# since Stage 7c Task 3 the row OWNS them (OwnedKeptInstance /
+# OwnedKeptMethod / OwnedKeptCallable, OwnedChildList, OwnedRefList,
+# OwnedAiRoot), and 7c Task 4 deleted the mirrored kinds. The fields'
+# meanings are mirror.h's Field comment.
 
 #: `_preprocessing_method` name -> ain_pre_method_id (our design).
 #: Append-only for the process: an id is never reused or dropped (reset()
@@ -3410,103 +3800,6 @@ def _node_handle(value, target: str):
     if t is None or (t >> _KIND_SHIFT) != _kind(target):
         return None
     return t
-
-
-class _MirroredMulti(NativeField):
-    """A mirrored attribute the row holds as several fields (Stage 5c Task 3;
-    our design). ``_slots`` is ((row key, how), ...), how "i"
-    (combat_set_i), "ref" (combat_set_ref) or "ids" (combat_set_ids);
-    ``_values(value)`` encodes one value per slot. The encoding runs BEFORE
-    the instance dict is written, so a value whose encoding raises (a truth
-    test that raises) raises at the assignment and changes nothing; every
-    other value is stored as given. ``audit`` compares every slot."""
-
-    _total = True
-    _slots: tuple = ()
-
-    def __init__(self) -> None:
-        super().__init__(None, key=self._slots[0][0])
-
-    def _values(self, value) -> tuple:
-        raise NotImplementedError
-
-    def __set__(self, obj, value) -> None:
-        vals = self._values(value)
-        obj.__dict__[self._name] = value
-        h = obj.__dict__.get("_nslot")
-        if h is not None:
-            if _get_ident() != _MAIN_IDENT:
-                _queue_push(obj, _repush_native, self, self._name)
-            else:
-                self._push_values(obj, h, vals)
-
-    def _push(self, obj, h, value) -> None:
-        self._push_values(obj, h, self._values(value))
-
-    def _push_values(self, obj, h, vals) -> None:
-        for (key, how), v in zip(self._slots, vals):
-            if how == "ids":
-                fn = _h.combat_set_ids
-            elif how == "ref":
-                fn = _h.combat_set_ref
-            else:
-                fn = _h.combat_set_i
-            _call(obj, fn, h, _fid(key), v)
-
-    def _matches(self, value, mirrored) -> bool:
-        raise TypeError("%s spans several row fields: audit() compares "
-                        "them" % type(self).__name__)
-
-    def audit(self, value, row) -> bool:
-        try:
-            vals = self._values(value)
-        except Exception:   # noqa: BLE001 - a value that cannot encode
-            return False
-        return all(row[key] == v for (key, _how), v in zip(self._slots, vals))
-
-
-class AiChildList(_MirroredMulti):
-    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI;
-    Stage 5c Task 3, spec R7): the entries' handles (ain_ais), a
-    PriorityList's priorities (ain_ais_priority), whether the walk may
-    follow the handles alone (ain_ais_shape_ok) and the list object's
-    `id()` (ain_ais_list_id: an in-place edit keeps it, a rebinding
-    changes it).
-
-    Shape (our design): ok only for an exact list whose every entry is
-    well formed. A PriorityList's entry is an exact tuple of two: an exact
-    int within int64, then a node holding an AiNode row (its priority and
-    handle are pushed; a malformed entry pushes priority 0 and handle -2).
-    A Sequence's or a Random's entry is a node holding an AiNode row (else
-    -2). Any other value (a tuple, a list subclass, an iterator) pushes no
-    entries and is never iterated here. Every value is stored."""
-
-    _slots = (("ain_ais", "ids"), ("ain_ais_priority", "ids"),
-              ("ain_ais_shape_ok", "i"), ("ain_ais_list_id", "i"))
-
-    def __init__(self, priority: bool = False) -> None:
-        super().__init__()
-        self._priority = priority
-
-    def _values(self, value) -> tuple:
-        if type(value) is not list:
-            return ([], [], 0, id(value))
-        handles, prios, ok = [], [], 1
-        for e in value:
-            if self._priority:
-                if (type(e) is tuple and len(e) == 2 and type(e[0]) is int
-                        and -_INT64_LIMIT <= e[0] < _INT64_LIMIT):
-                    t = _node_handle(e[1], "AiNode")
-                    prio = e[0]
-                else:
-                    t, prio = None, 0
-                prios.append(prio)
-            else:
-                t = _node_handle(e, "AiNode")
-            if t is None:
-                t, ok = REF_UNREPRESENTABLE, 0
-            handles.append(t)
-        return (handles, prios, ok, id(value))
 
 
 _NO_CLASS_ATTR = object()
@@ -3564,65 +3857,6 @@ def _damage_event_flag(value) -> int:
 
 
 _FUNCTION_TYPE = type(_damage_event_flag)
-
-
-class ScriptInstanceField(_MirroredMulti):
-    """PreprocessingAI `_preprocessing_instance` (Stage 5c Task 3): whether
-    it is set (not None), its `id()` (0 for None) and what the SelectTarget
-    gate's DamageEvent test is for its CLASS (`_damage_event_flag`, decided
-    at the write; spec R14: an instance-level DamageEvent is not seen).
-    Every write also clears the walk's SelectTarget latch
-    (ain_select_latched; Stage 5c Task 4, pre-flight PF10): a new instance
-    is gated afresh. The latch is the walk's own, so the audit does not
-    compare it."""
-
-    _slots = (("ain_pre_inst_set", "i"), ("ain_pre_inst_addr", "i"),
-              ("ain_pre_inst_damage_event", "i"))
-
-    def _values(self, value) -> tuple:
-        if value is None:
-            return (0, 0, DAMAGE_EVENT_NONE)
-        return (1, id(value), _damage_event_flag(value))
-
-    def _push_values(self, obj, h, vals) -> None:
-        super()._push_values(obj, h, vals)
-        _call(obj, _h.combat_set_i, h, _fid("ain_select_latched"), 0)
-
-
-class MethodNameField(_MirroredMulti):
-    """PreprocessingAI `_preprocessing_method` (Stage 5c Task 3): its truth
-    and its id in the append-only method-name table (`_method_id`; -1 for a
-    value that is not an exact str). A truth test that raises raises at the
-    assignment."""
-
-    _slots = (("ain_pre_method_truth", "i"), ("ain_pre_method_id", "i"))
-
-    def _values(self, value) -> tuple:
-        return (1 if value else 0, _method_id(value))
-
-
-class CallableAddressField(_MirroredMulti):
-    """ConditionalAI `_evaluation_function` (Stage 5c Task 3): whether it is
-    set (not None) and its `id()` (0 for None)."""
-
-    _slots = (("ain_eval_fn_set", "i"), ("ain_eval_fn_addr", "i"))
-
-    def _values(self, value) -> tuple:
-        return (0, 0) if value is None else (1, id(value))
-
-
-class ConditionStatusField(_MirroredMulti):
-    """TGCondition `_status` (Stage 5c Task 3, plan P14): the value and an
-    exact flag, 1 when it is exactly an `int` within int64 (the row then
-    holds it), else 0 with status 0 (a bool, a float, a bigger int: a reader
-    must ask Python). Every value is stored as given."""
-
-    _slots = (("cond_status", "i"), ("cond_status_exact", "i"))
-
-    def _values(self, value) -> tuple:
-        if type(value) is int and -_INT64_LIMIT <= value < _INT64_LIMIT:
-            return (value, 1)
-        return (0, 0)
 
 
 # ── The AI node table's native memos (native App layer Stage 5c Task 4) ────
@@ -3875,27 +4109,6 @@ class RootNodeList(_OwnedAggregate):
             except AttributeError:
                 pass                # never set: nothing to hand back
         d.pop(self._keep, None)     # __dict__[name] holds them from here
-
-
-class AiRootField(NativeRefField):
-    """ShipClass `_ai` (Stage 5c Task 3, spec R11, plan P10): one write
-    pushes the root's AiNode handle (`ai_root`: -1 None, -2 an AI with no
-    AiNode row), which the AI roster reads (Stage 5c Task 8: -2 asks GetAI
-    through the bridge), and `has_ai` (``0 if value is None else 1``),
-    which the defensive-cloak step reads (Stage 4d Task 3). Every value is
-    representable."""
-
-    def __init__(self) -> None:
-        super().__init__("AiNode", key="ai_root")
-
-    def _push(self, obj, h, value) -> None:
-        _call(obj, _h.combat_set_ref, h, _fid("ai_root"), self._ref(value))
-        _call(obj, _h.combat_set_i, h, _fid("has_ai"),
-              0 if value is None else 1)
-
-    def audit(self, value, row) -> bool:
-        return (row["ai_root"] == self._ref(value)
-                and row["has_ai"] == (0 if value is None else 1))
 
 
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
@@ -5455,7 +5668,7 @@ class _QueuedShadow:
 def _queued_field(fn, arg):
     """The owned field a queued entry writes, or None (not an owned write)."""
     if fn is _push_owned_queued or fn is _set_at_queued \
-            or fn is _store_memo_queued:
+            or fn is _store_memo_queued or fn is _edit_children_queued:
         return arg[0]
     if fn is _delete_owned_queued:
         return arg
@@ -7384,8 +7597,9 @@ def push_globals() -> None:
 #   * each leaf's RIG (push_rig), by every writer of articulated_part's
 #     snapshot store (a dict that pushes on write) and by every pose-shaping
 #     setter of a template the store holds;
-#   * a ship's has-target bit and alert level (ShipClass._target /
-#     _alert_level are NativeFields keyed has_target / alert_level);
+#   * a ship's has-target bit and alert level (owned since Stage 7c:
+#     ShipClass._target's OwnedTargetRef writes has_target with its
+#     ship_target, `_alert_level` is an OwnedScalar keyed alert_level);
 #   * the player (push_player): Game.SetPlayer on the current game, a switch
 #     of the current game, and the player's row registering;
 #   * the dev override (push_art_dev_override);

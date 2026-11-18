@@ -14,8 +14,10 @@
 // script run by a bridge op may build AI and grow the tables (R5). Every arm
 // that needs Python is one `Bridge` method, implemented in
 // native/src/host/aitree.cc (`HostBridge`) with the GIL held, which makes the
-// Python calls of that arm in the oracle's statement order
-// (tests/helpers/ai_walker_oracle.py, frozen).
+// Python calls of that arm in the oracle's statement order (the frozen
+// Python walker, tests/helpers/ai_walker_oracle.py, retired at native App
+// layer Stage 7c's close for the vectors it recorded,
+// tests/fixtures/ai_walk_vectors/).
 //
 // THE RULES (each labelled: SDK-forced, our design, platform):
 //  - tick() is the oracle's `_tick_ai_python`; dispatch is its
@@ -55,11 +57,11 @@
 //    which raises Python's error there (R3's TypeError naming the type, P7:
 //    5a's IsInterruptable type-test arm is gone). `_retain_subtree_focus`
 //    follows the rows while every node it meets is a stock kind (not
-//    NotStock) and every `_ais` it follows is well formed
-//    (`ain_ais_shape_ok`); a -2, a NotStock node or a malformed `_ais`
-//    hands the whole statement to the `retain_subtree_focus` op, before
-//    the core pushed anything. On the rows a node's `_contained_ai` is
-//    followed only when its class declares that mirrored descriptor
+//    NotStock) and has a row; a -2 (a `_contained_ai` or a `_ais` member
+//    with no AiNode row, None included) or a NotStock node hands the whole
+//    statement to the `retain_subtree_focus` op, before the core pushed
+//    anything. On the rows a node's `_contained_ai` is
+//    followed only when its class declares that owned descriptor
 //    (`ain_isa`: ConditionalAI, PreprocessingAI) and its `_ais` only when
 //    its class declares that one (PriorityListAI, SequenceAI, RandomAI).
 //    A DIVERGENCE (Stage 5c final review M4; our design): the oracle's
@@ -78,36 +80,37 @@
 //    `_tick_conditional`, statement by statement on the rows. A Python arm
 //    is one op: the RandomAI draw (`random_draw`: `random.choice` stays a
 //    Python call, the shared stream, one per draw in the walk's order), an
-//    EvalFunc call (`eval_conditional`, a memo miss), a condition status
-//    the row does not hold as an exact int (`condition_status`, P14), and a
-//    child-list read the row cannot make (`child_entry`, R7 below).
-//  - THE CONDITION EVALUATION (Task 7, R8, P14; our design): a status is
-//    the Condition row's `cond_status` when `cond_status_exact`, else the
-//    op's read (kept by the bridge as the EvalFunc's argument at its index,
-//    or tested `!= 0` for `any`). The memo's hit (`cache[0] is eval_fn and
-//    cache[1] == key`) is tested on the row when every status was exact:
-//    the entry's function address against `ain_eval_fn_addr` and the key
-//    element for element (memo_hit_row); otherwise the op tests it with
-//    Python's `==`. The contained-DONE fold stays outside the memo. A
-//    condition list member with no row (or None) raises through bad_ref
-//    (P7: 5a's `GetStatus` type-test arm is gone). SDK-forced: the EvalFunc
-//    and the RNG stream are Python's.
-//  - R7, LIVE CHILD LISTS (Task 7; SDK-forced fidelity, scripts edit trees
-//    mid-walk; the design is ours): a `for` over `ai._ais` (the priority
-//    list's loop, its all-done generator, `_wrap_or_finish`'s re-arm)
-//    records `ain_ais_list_id` at its start and holds the list (the
-//    iterator's reference: pinned by the bridge at the next op, released
-//    where Python's iterator lets it go). Each step reads `ain_ais[i]` from
-//    the row while the row is still on that list and well formed, so an
-//    in-place AddAI (append + sort) is seen at the next index. Once an op
-//    rebinds the list (RemoveAI), or while the list is malformed
-//    (`ain_ais_shape_ok` 0), the step is `child_entry` on the recorded list
-//    id: the bridge reads the pinned old list object, unpacking as Python
-//    does and raising its errors. The Sequence's `ai._ais[idx]`, `len` and
-//    every truth test are fresh row reads. A child list that is not an
-//    exact list at all (a tuple, a list subclass: AiChildList pushes no
-//    entries for one) raises our TypeError through bad_ref (an accepted
-//    divergence: the engine only ever stores a list).
+//    EvalFunc call (`eval_conditional`, a memo miss), and a child-list read
+//    the row cannot make (`child_entry`, R7 below).
+//  - THE CONDITION EVALUATION (Task 7, R8; our design): a status is the
+//    Condition row's `cond_status` (Stage 7c Task 3: TGCondition `_status`
+//    is OwnedScalar(int), so the row always holds it; P14's bridge read and
+//    its op are gone, and a bool status reads as int(True)). The memo's hit
+//    (`cache[0] is eval_fn and cache[1] == key`) is tested on the row: the
+//    entry's function address against `ain_eval_fn_addr` and the key
+//    element for element (memo_hit_row). The contained-DONE fold stays
+//    outside the memo. A condition list member with no row (or None) raises
+//    through bad_ref (P7: 5a's `GetStatus` type-test arm is gone).
+//    SDK-forced: the EvalFunc and the RNG stream are Python's.
+//  - R7, LIVE CHILD LISTS (Task 7; Stage 7c Task 3 §5; SDK-forced fidelity,
+//    scripts edit trees mid-walk; the design is ours): `_ais` is OWNED by
+//    the row with a version (`ain_ais_version`): an assignment (a REBIND:
+//    RemoveAI on a PriorityList, RemoveAIByPriority) takes a fresh one, an
+//    in-place AddAI / Sequence RemoveAI / RemoveAIByIndex (an EDIT) keeps
+//    it. A `for` over `ai._ais` (the priority list's loop, its all-done
+//    generator, `_wrap_or_finish`'s re-arm) records the version at its
+//    start and holds the list (the iterator's reference: pinned by the
+//    bridge at the next op, released where Python's iterator lets it go).
+//    Each step reads `ain_ais[i]` from the row while the row is still on
+//    that version, ending at its current length, so an in-place AddAI
+//    (append + sort) is seen at the next index; a -2 entry there is
+//    `child_entry`'s read of the attribute. Once an op rebinds the list the
+//    loop has DIVERGED: every step is `child_entry` on the recorded version,
+//    which reads the STASH the rebind saved into the loop's pin (the old
+//    handles and members, aitree_set_children), unpacking as Python does
+//    and raising its errors. The Sequence's `ai._ais[idx]`, `len` and every
+//    truth test are fresh row reads (a -2 entry or an index out of range:
+//    `child_entry`'s read of the attribute).
 //  - THE VISIT LOCALS (Task 6; our design): a PreprocessingAI visit's
 //    Python locals -- `inst` and `method`, which a later statement uses
 //    (the arity test, the step) after an op may have rebound the node's
@@ -116,7 +119,8 @@
 //    until it returns -- live in a bridge-side record. The core keeps a
 //    stack of live visits; the bridge captures a record for each one at
 //    the first op entered while it is live (its `inst` / `method` read from
-//    the node's `__dict__`: no Python ran between the visit's start and
+//    the node's kept fields -- the row's presence, then its `<name>_keep`,
+//    Stage 7c Task 3: no Python ran between the visit's start and
 //    that op), and the leaf ops work on the top record. A captured record
 //    is released at the visit's return, through `unpin(handles, 1)`: its
 //    locals up to `contained` in co_varnames order, then the frame's held
@@ -220,7 +224,7 @@ enum class Op : int {
     ActivationHook, ObserveRoot, Unpin,
     /* Task 6 */ QueueGotFocus, PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
-    /* Task 7 */ EvalConditional, ConditionStatus, RandomDraw, ChildEntry,
+    /* Task 7 */ EvalConditional, RandomDraw, ChildEntry,
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
     /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef, kCount
 };
@@ -235,12 +239,13 @@ inline constexpr char kDepthError[] =
 const char* op_name(Op op);
 
 // One item the core holds that the bridge pins (THE PINS): the object of
-// AiNode row `h` (`list` 0), or the child-list object whose `id()` is
-// `list`, which node `h`'s `_ais` held when a loop over it began (R7: a
-// loop's iterator holds its list).
+// AiNode row `h` (`version` 0), or node `h`'s child list of `version`, the
+// `ain_ais_version` its row held when a loop over it began (R7: a loop's
+// iterator holds its list; Stage 7c §5.4: the bridge stashes that list's
+// content into the pin if a rebind replaces it while the pin lives).
 struct PinRef {
     int64_t h;
-    int64_t list = 0;
+    int64_t version = 0;
 };
 
 // Each op: 0, or -1 with a Python error pending (the core unwinds at that
@@ -312,40 +317,34 @@ public:
     // `node`'s reference `field` cannot be followed: read it through Python
     // and raise there (R3's TypeError naming a row-less object's type --
     // `ain_contained`, `ain_current_child`, a member of `ain_conditions` --
-    // the AttributeError of `None._status`, or, for `ain_ais`, our
-    // TypeError for a child list that is not an exact list). Always -1.
+    // or the AttributeError of `None._status`). Always -1.
     virtual int bad_ref(int64_t node, Field field) = 0;
 
-    // ── Task 7: the containers' Python arms (R7, R8, P14). ──
-    // `_eval_conditional(ai, ai._evaluation_function, args)` on a memo the
-    // core could not prove a hit (R8): args are `statuses[i]` where
-    // `exact[i]`, else the value `condition_status` kept at index i; a key
-    // that is not all exact ints first gets Python's hit test (`cache[1] ==
-    // key`). The miss body: the call, its fallbacks, `int(status)`, the
-    // verdict and the memo write. *pre_fold the answer; one the int64 row
-    // cannot hold is written through `ai._status` (the descriptor raises
-    // TypeError, as Python's next statement would).
+    // ── Task 7: the containers' Python arms (R7, R8). ──
+    // `_eval_conditional(ai, ai._evaluation_function, args)` on a memo miss
+    // the core proved on the row (R8): args are `statuses` (each the
+    // Condition row's int). The miss body: the call, its fallbacks,
+    // `int(status)`, the verdict and the memo write. *pre_fold the answer;
+    // one the int64 row cannot hold is written through `ai._status` (the
+    // descriptor raises TypeError, as Python's next statement would).
     virtual int eval_conditional(int64_t node, std::span<const int64_t> statuses,
-                                 std::span<const uint8_t> exact, int64_t* pre_fold) = 0;
-    // P14: Condition `cond` holds no exact int (cond_status_exact == 0):
-    // `c._status` read through Python. `index` >= 0: kept as the EvalFunc's
-    // argument `index` (*status 0); -1: `any`'s test, *status the truth of
-    // `status != 0` (Python's comparison).
-    virtual int condition_status(int64_t cond, int64_t index, int64_t* status) = 0;
+                                 int64_t* pre_fold) = 0;
     // `_tick_random`'s draw: `if not ai._untried: ai._untried =
     // list(ai._ais)`, `child = random.choice(ai._untried)` (the shared
     // stream: one call per draw, in the walk's order), `ai._untried.remove(
     // child)`, `child._status = US_ACTIVE`, `ai._current_child = child`;
     // *child its handle (R3's TypeError for a row-less one).
     virtual int random_draw(int64_t node, int64_t* child) = 0;
-    // R7: item `index` of `node`'s child list whose `id()` is `list_id` --
-    // the list a loop's pin holds (after a rebinding, or for a malformed
-    // list), else the node's current `_ais` -- read as Python reads it: a
-    // PriorityList's entry unpacked as `_prio, child` (its errors), the
-    // child's handle (R3's TypeError for a row-less one). `end` non-null:
-    // an iteration step, *end true past the end; nullptr: the subscript
+    // R7: item `index` of `node`'s child list of `version` -- while the
+    // row still holds that version, its current `_ais` read through the
+    // attribute (a -2 entry, an index out of range); after a rebind (the
+    // loop diverged), the stash the rebind saved into the loop's pin (no
+    // stash: SystemError, the invariant) -- read as Python reads it: a
+    // PriorityList's entry unpacked as `_prio, child`, the child's handle
+    // (R3's TypeError for a row-less one or None). `end` non-null: an
+    // iteration step, *end true past the end; nullptr: the subscript
     // `ai._ais[index]` (IndexError past the end, a negative index from it).
-    virtual int child_entry(int64_t node, int64_t list_id, int64_t index, int64_t* child,
+    virtual int child_entry(int64_t node, int64_t version, int64_t index, int64_t* child,
                             bool* end) = 0;
 
     // ── Task 8: the roster's ops (R11; made by the host's roster in

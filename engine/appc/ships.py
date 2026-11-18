@@ -91,9 +91,12 @@ class ShipClass(DamageableObject):
     _repair_subsystem = native_combat.OwnedMountRef("Subsystem")
     # What the K2 beam kernel reads: the lock, the Manual Aim offset, the
     # shield generator and the cached hull box (all rebound, never mutated).
-    _target_subsystem = native_combat.NativeRefField("Subsystem")
-    _use_target_offset = native_combat.NativeField(bool)
-    _manual_target_offset = native_combat.NativeField(native_combat.OFFSET)
+    # The lock and the Manual Aim pair are OWNED by the row (native App
+    # layer Stage 7c Task 2, spec 2026-11-18 §2; our design): the offset
+    # reads a fresh TGPoint3 (or None), the flag a bool.
+    _target_subsystem = native_combat.OwnedRef("Subsystem")
+    _use_target_offset = native_combat.OwnedScalar(bool)
+    _manual_target_offset = native_combat.OwnedOffset()
     _shield_subsystem = native_combat.OwnedMountRef("Subsystem")
     # None, or ((cx, cy, cz), (hx, hy, hz)): reads None when unset, `del`
     # writes None (OwnedHullBox; spec 2026-11-18 §8.4).
@@ -140,14 +143,19 @@ class ShipClass(DamageableObject):
     # which fresh-copy reads cannot keep. Set by the goal's steering
     # (_steer_turn_goal; kernel M's steer in C++), cleared by any other
     # setpoint write and by a new goal (native_combat.TurnGoalSetpoint,
-    # TurnGoalField).
+    # OwnedTurnGoal).
     _turn_goal_owns_setpoint = native_combat.OwnedScalar(
         bool, key="turn_goal_owns_setpoint")
-    # Kernel M's pushed inputs: SetSpeed's command, and the stored turn
-    # goal's spec (kernel M steers it: native_combat.TurnGoalField).
-    _speed_setpoint = native_combat.SpeedSetpointField()
-    _turn_goal = native_combat.TurnGoalField()
-    _stationary = native_combat.NativeField(bool)
+    # Kernel M's inputs, OWNED by the row (native App layer Stage 7c Task 2,
+    # spec 2026-11-18 §4.2-4.3; our design): SetSpeed's command, read as a
+    # fresh (float, TGPoint3, int) or None, and the stored turn goal, read
+    # as a fresh [spec, None] or None (kernel M steers it). A value the row
+    # cannot hold raises TypeError at the setter, counted
+    # (native_combat.OwnedSpeedSetpoint, OwnedTurnGoal). `_stationary` is an
+    # int (IsStationary returns it; the kernels test its truth).
+    _speed_setpoint = native_combat.OwnedSpeedSetpoint()
+    _turn_goal = native_combat.OwnedTurnGoal()
+    _stationary = native_combat.OwnedScalar(int)
     # The AI roster's due stamp (an absolute game time), OWNED by the row
     # (native App layer Stage 3c Task 9, spec 5.1; our design): aitree.cc
     # reads and writes it, the row is the only copy while the ship has one.
@@ -167,26 +175,33 @@ class ShipClass(DamageableObject):
         bool, key="nebula_sensor_saved")
     _nebula_sensor_base = native_combat.OwnedScalar(
         float, key="nebula_sensor_base")
-    _insystem_warp_transit = native_combat.PresenceField()
+    # The in-system warp flight, KEPT (Stage 7c, spec §4.4): the row holds
+    # its presence (kernel M, IsDoingInSystemWarp), the WarpFlight sits in
+    # `_insystem_warp_transit_keep` and reads back as itself
+    # (native_combat.OwnedKeptPresence).
+    _insystem_warp_transit = native_combat.OwnedKeptPresence()
     # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
     # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
     # holds an AI, so the native AI roster skips a ship without one (the
     # player, stations, derelicts) with no Python GetAI. Since Stage 5c Task
     # 3 (spec R11, plan P10) the same write also pushes the root's AiNode
-    # handle as ai_root (-1 None, -2 an AI with no row). Reads stay plain
-    # __dict__ reads. A write straight into __dict__ would bypass it: write
-    # the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks do).
-    _ai = native_combat.AiRootField()
+    # handle as ai_root (-1 None, -2 an AI with no row). Since Stage 7c
+    # Task 3 the row OWNS it (native_combat.OwnedAiRoot: nothing in
+    # __dict__ while the row lives, a -2 root kept in `_ai_keep`): read and
+    # write the attribute (ai_teardown, ship_death, SetAI, ClearAI, rocks
+    # do), never __dict__.
+    _ai = native_combat.OwnedAiRoot()
     # What the articulation state rule reads (articulation_step.cc; native
     # App layer Stage 3c Task 11, spec 6.2; our design): the NPC rule's "has
     # a target" as the row's has_target (`_target`'s truthiness, GetTarget()
     # as the rule tests it) and the player rule's alert level as its
-    # alert_level. Every write of either attribute pushes (SetTarget's three
-    # resolutions, SetAlertLevel, __init__, a test's direct write); the
-    # target only when its truthiness changes (SetTarget runs on every AI
-    # walk: native_combat.TruthField). Reads stay plain __dict__ reads.
-    _target = native_combat.TruthField(key="has_target")
-    _alert_level = native_combat.NativeField(int, key="alert_level")
+    # alert_level. Both OWNED by the row since Stage 7c Task 2 (spec
+    # 2026-11-18 §6): `_target` is the Object row's `ship_target` ref, and
+    # every write of it also writes has_target
+    # (native_combat.OwnedTargetRef; a referent the mirror cannot name is
+    # kept and reads back as itself); `_alert_level` an int.
+    _target = native_combat.OwnedTargetRef()
+    _alert_level = native_combat.OwnedScalar(int, key="alert_level")
 
     def __init__(self):
         super().__init__()
@@ -1999,7 +2014,7 @@ class ShipClass(DamageableObject):
         if isinstance(target, str):
             pSet = self.GetContainingSet()
             if pSet is not None:
-                self._target = pSet.GetObject(target)
+                resolved = pSet.GetObject(target)
             else:
                 # No containing set — fall back to the target menu's ship rows.
                 resolved = None
@@ -2017,9 +2032,11 @@ class ShipClass(DamageableObject):
                             child = menu.GetNextChild(child)
                 except Exception as _e:
                     dev_mode.log_swallowed("resolve target via target menu", _e)
-                self._target = resolved
         else:
-            self._target = target
+            resolved = target
+        # ONE write (Stage 7c Task 2): the row's ship_target and has_target
+        # (native_combat.OwnedTargetRef).
+        self._target = resolved
         # Fire ET_TARGET_WAS_CHANGED only on an actual change of the
         # RESOLVED object (not the raw name/object passed in — SelectTarget
         # calls this every tick with a string, and re-resolving the same
@@ -2065,9 +2082,12 @@ class ShipClass(DamageableObject):
 
         While Manual Aim has a hull pick live (is_using_target_offset()),
         the cursor-picked target-local point wins over the subsystem lock."""
-        if self._use_target_offset and self._manual_target_offset is not None:
+        if self._use_target_offset:
+            # Read once (Stage 7c: an owned offset reads a fresh point; a
+            # row-less ship's is its stored one, so copied all the same).
             m = self._manual_target_offset
-            return TGPoint3(m.x, m.y, m.z)
+            if m is not None:
+                return TGPoint3(m.x, m.y, m.z)
         sub = self._target_subsystem
         pos = sub.GetPositionTG() if (sub is not None and hasattr(sub, "GetPositionTG")) else None
         if isinstance(pos, TGPoint3):

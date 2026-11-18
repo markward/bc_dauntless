@@ -1,15 +1,19 @@
-"""Every SDK AI script that has a smoke test, walked by both walkers
-(phase 6 AI part 4, Task 6).
+"""Every SDK AI script that has a smoke test, walked natively and held to
+its recorded vector (phase 6 AI part 4, Task 6; native App layer Stage 7c,
+spec docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
+§10).
 
 Each case builds the script's tree on a ship in a small scene (the ship
 carries the subsystems the smoke tests give it: hull, impulse engine, sensors,
 shields, phasers, torpedoes, warp engine; a second ship and a waypoint are the
 targets; ``tests.helpers.sdk_ai_world``) and runs
-``tests.helpers.ai_walk_diff.run_walk_diff`` for 120 ticks:
-the call log into Python and the state of every node must agree tick for tick
-between the Python walker and the native one. The step also advances the
-ships' motion, as the smokes that run several ticks do, so the scripts see a
-changing scene.
+``tests.helpers.ai_walk_vectors.walk_case`` for 120 ticks: the call log into
+Python and the state of every node must equal, tick for tick, the vector
+recorded while the frozen Python walker (the walker oracle, retired at 7c's
+close) agreed with the native walk
+(``tests/fixtures/ai_walk_vectors/test_ai_sdk_scripts_vectors/``). The step
+also advances the ships' motion, as the smokes that run several ticks do, so
+the scripts see a changing scene.
 
 PlainAI scripts are the root node of the ship (a PlainAI is walkable on its
 own); compound scripts are built through their own ``CreateAI``. Covered
@@ -25,7 +29,7 @@ import pytest
 
 import App
 
-from tests.helpers import ai_walk_diff as awd
+from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import sdk_ai_world
 # The 33 cases live in the helper since Stage 5c Task 9 (the exit pin,
 # tests/unit/test_ai_walk_nothing_due_no_python.py, walks them too).
@@ -37,7 +41,7 @@ except ImportError:
     _h = None
 
 # A stale or missing build fails the collection loudly: a module-level skip
-# would silently turn the whole SDK differential off.
+# would silently turn the whole SDK walk check off.
 assert _h is not None and hasattr(_h, "aitree_roster_count"), (
     "stale build: rebuild build/ (cmake --build build -j)")
 
@@ -51,6 +55,10 @@ AWAKE_TICKS = 360
 def _game_and_sets():
     from engine.core.game import Game, Episode, Mission, _set_current_game
     mission = Mission()
+    # RECORDED: CallDamageAI's tree stores this name (sMissionModuleName),
+    # so it is in that case's vector. The literal is this file's name before
+    # Stage 7c Task 4 renamed it: keep it, or the vector moves (Stage 7c
+    # Task 1 review m4). Mission.SetScript only stores the name.
     mission.SetScript("tests.unit.test_ai_sdk_scripts_differential")
     episode = Episode()
     episode.SetCurrentMission(mission)
@@ -99,13 +107,13 @@ def _scene(build_tree, target_y=400.0, torpedo=False, actions=None,
                 # boundary.
                 from engine import host_loop
                 host_loop._combat_tick_boundary()
-        return awd.synthetic_scene(mp, [ours], step)
+        return awv.synthetic_scene(mp, [ours], step)
     return scene
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_sdk_script_walks_identically(name):
-    rec = awd.run_walk_diff(_scene(CASES[name]), TICKS, warm_ticks=TICKS)
+    rec = awv.walk_case(_scene(CASES[name]), TICKS, warm_ticks=TICKS)
     # The scene must have walked something: the root was visited natively.
     assert rec.calls(), "%s: no Python call was ever logged" % name
 
@@ -239,7 +247,7 @@ def _tree_movement(rec):
                     deactivations += not act
                 prev_active[key] = act
                 for field in ("_current_child", "_current_index"):
-                    if st[field] != awd._ABSENT:
+                    if st[field] != awv._ABSENT:
                         children.setdefault((key, field), set()).add(
                             st[field])
                 if st["_has_focus"] is True or st["_has_focus"] == 1:
@@ -256,13 +264,13 @@ def _tree_movement(rec):
 @pytest.mark.parametrize("name", sorted(_awake_cases()))
 def test_awake_scene_walks_identically(name):
     build, kw = _awake_cases()[name]
-    rec = awd.run_walk_diff(_scene(build, **kw), AWAKE_TICKS,
-                            warm_ticks=AWAKE_TICKS)
+    rec = awv.walk_case(_scene(build, **kw), AWAKE_TICKS,
+                        warm_ticks=AWAKE_TICKS)
     awake = _tree_movement(rec)
     # The same tree in the static scene (400 GU target, nothing happening),
-    # for the same number of ticks, on the Python side.
-    static = _tree_movement(awd.run_side(_scene(build), AWAKE_TICKS,
-                                         native=False))
+    # for the same number of ticks (a plain native run, no vector; it ran on
+    # the oracle until the oracle was retired, Stage 7c Task 4).
+    static = _tree_movement(awv.run_scene(_scene(build), AWAKE_TICKS))
     detail = (name, awake, static)
     if name == "SweepPhasers":
         # PhaserSweep polls every 0.3 s whenever it has focus, in the static

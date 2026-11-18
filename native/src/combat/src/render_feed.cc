@@ -336,8 +336,9 @@ constexpr double kPulseAmp = 0.15;
 constexpr Vec3 kImpulseAftAxis{0.0, -1.0, 0.0};
 constexpr Vec3 kWarpWholeAxis{0.0, 0.0, 0.0};
 constexpr double kPi = 3.141592653589793;  // math.pi
-// native_combat.SpeedSetpointField: [] is None, five floats the tuple,
-// anything else unrepresentable.
+// native_combat.OwnedSpeedSetpoint's row (Stage 7c Task 2; the
+// SpeedSetpointField encoding before it): [] is None, five floats the
+// tuple, any other length unrepresentable.
 constexpr size_t kSpeedSetpointLen = 5;
 
 // subsystem_glow._clamp01.

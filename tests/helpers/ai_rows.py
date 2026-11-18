@@ -5,9 +5,7 @@ is read from the native set index, in ``iter_non_rock_ships``' order: a ship
 is ticked only while a set in ``App.g_kSetManager._sets`` holds it, and only
 a ShipClass (the index's ship flag) that is not a rock. So a test's ship must
 be a real ShipClass in a real set; a patched ``iter_non_rock_ships`` or a
-fake ship object is no longer seen by the native roster (the frozen oracle,
-tests/helpers/ai_walker_oracle.py, still walks ``iter_non_rock_ships``,
-which reads the same sets)."""
+fake ship object is not seen by the native roster."""
 
 
 def roster_sets(mp, layout):

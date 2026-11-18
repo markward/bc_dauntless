@@ -342,8 +342,10 @@ PyObject* store_column(PyObject* self, PyObject*);
 namespace cb = dauntless::combat;
 
 // kRefList (Stage 7b Task 2): an OwnedRefList (owned_fast's dict and
-// `_nslot`; the child getters read its row).
-enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList };
+// `_nslot`; the child getters read its row). kPresence (Stage 7c Task 2): an
+// OwnedKeptPresence (owned_presence: the row's presence int beside the
+// `<name>_keep` the object is kept in).
+enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList, kPresence };
 enum class ScalarType { kFloat, kInt, kBool };  // combat_get_scalar's result type
 
 struct FieldRef {
@@ -355,9 +357,10 @@ struct FieldRef {
     int state = 0;                  // 0 unresolved, 1 fast-capable, 2 always generic
     PyObject* name_str = nullptr;   // interned (strong)
     PyObject* descr = nullptr;      // what the owner's MRO resolves the name to (strong)
-    cb::Field fid{};                // kScalar / kPoint / kOptTuple / kRef
+    cb::Field fid{};                // kScalar / kPoint / kOptTuple / kRef / kPresence
     ScalarType scalar = ScalarType::kFloat;  // kScalar
     bool optional = false;          // kPoint
+    PyObject* keep_str = nullptr;   // kPresence: "<name>_keep", interned (strong)
     Verdicts verdicts{};
 };
 
@@ -387,6 +390,9 @@ PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self);
 // the C getters: spec 2026-11-18 §3.2 Outcome): a new
 // reference, or nullptr with an error.
 PyObject* owned_ref_object(FieldRef& f, PyObject* self);
+// `self.<f> is not None` for an OwnedKeptPresence (Stage 7c Task 2): 1 / 0,
+// or -1 with an error.
+int owned_presence(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 

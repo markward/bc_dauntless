@@ -504,7 +504,7 @@ def test_a_manage_power_instance_shadow_is_called():
     assert tick_ai(node, 0.0) == ArtificialIntelligence.US_DONE
 
 
-# ── the walk differential over both kinds ───────────────────────────────────
+# ── the walk over both kinds, held to its recorded vectors ──────────────────
 
 def _kinds_scene(profile=False, shadow=False):
     """Three ships, each: the SDK AvoidObstacles (phased) over the SDK
@@ -515,7 +515,12 @@ def _kinds_scene(profile=False, shadow=False):
         import AI.Preprocessors
         from engine.appc.ai_driver import tick_all_ai
         from engine.appc.subsystems import HullSubsystem
-        from tests.helpers import ai_walk_diff as awd
+        from tests.helpers import ai_walk_vectors as awv
+        from tests.helpers import k1_fight
+        # The avoidance phase hashes the ship's process-wide ObjID: keyed on
+        # the name instead, as the k1 fights do, so the walk is the same in
+        # every process (its recorded vector, Stage 7c Task 1).
+        k1_fight._deterministic_loop(mp)
         if profile:
             mp.setattr(frame_profiler, "_frame_calls", {})
             mp.setattr(frame_profiler, "_frame_acc", {})
@@ -546,20 +551,22 @@ def _kinds_scene(profile=False, shadow=False):
 
         def step(i):
             tick_all_ai((i + 1) / 60.0)
-        return awd.synthetic_scene(mp, ships, step)
+        return awv.synthetic_scene(mp, ships, step)
     return scene
 
 
 @pytest.mark.parametrize("profile,shadow", [(False, False), (True, False), (False, True)],
                          ids=["plain", "profiling", "instance_shadow"])
 def test_both_kinds_walk_identically(profile, shadow):
-    from tests.helpers import ai_walk_diff as awd
-    rec = awd.run_walk_diff(_kinds_scene(profile, shadow), 240)
+    """The native walk over both kinds, held to the vector recorded while
+    the walker oracle agreed with it (Stage 7c, spec §10;
+    tests/fixtures/ai_walk_vectors/test_stage5a_preprocessor_kinds/)."""
+    from tests.helpers import ai_walk_vectors as awv
+    rec = awv.walk_case(_kinds_scene(profile, shadow), 240)
     calls = rec.calls()
-    # The SDK Update is logged on both sides (the harness's class-level
-    # wrapper); our kinds' Update / GetNextUpdateTime are not wrapped, so the
-    # native side runs its own path and only the three leaves log a script
-    # step, every tick.
+    # The SDK Update is logged (the recorder's class-level wrapper); our
+    # kinds' Update / GetNextUpdateTime are not wrapped, so the walk runs its
+    # own path and only the three leaves log a script step, every tick.
     assert calls["sdk.AvoidObstacles.Update"] > 0
     assert calls["script.Update"] == 3 * 240
     assert calls["script.GetNextUpdateTime"] == 3 * 240
@@ -586,7 +593,7 @@ def _named_phased(name, obj_id):
 
 
 def _python_first_interval(name, obj_id):
-    """What the Python wrapper (the oracle's call) gives a fresh twin."""
+    """What the Python wrapper gives a fresh twin."""
     _node2, twin = _named_phased(name, obj_id)
     return twin.GetNextUpdateTime()
 

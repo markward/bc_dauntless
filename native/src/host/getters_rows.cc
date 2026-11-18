@@ -31,7 +31,7 @@ FieldRef g_velocity{"engine.appc.objects", "PhysicsObjectClass", "_velocity",
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
                         FieldKind::kOptTuple};
 FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
-                   FieldKind::kDict};
+                   FieldKind::kPresence};
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
 FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
                               FieldKind::kRef};
@@ -265,12 +265,12 @@ PyObject* instance_dict_of(PyObject* self) {
 
 // ShipClass.IsDoingInSystemWarp: `if self._insystem_warp_transit is not
 // None: return 1; return 1 if self.__dict__.get("_doing_in_system_warp",
-// False) else 0`.
+// False) else 0`. The flight is an OwnedKeptPresence since Stage 7c Task 2:
+// its `is not None` is the row's presence (owned_presence, the
+// g_has_focus pattern), no Python run.
 PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
-    PyObject* t = dict_field(g_transit, self);
-    if (t == nullptr) return nullptr;
-    const bool transit = t != Py_None;
-    Py_DECREF(t);
+    const int transit = owned_presence(g_transit, self);
+    if (transit < 0) return nullptr;
     if (transit) return PyLong_FromLong(1);
     static PyObject* key_slot = nullptr;
     static PyObject* get_slot = nullptr;
@@ -496,12 +496,13 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
 // NODE_GETTERS): one attribute read, one truth test, an int. Errors
 // propagate. No override is looked for (the Appc contract; spec
 // 2026-11-16-native-app-stage5a-walk-glue-design.md R4). Our design.
-// `_interruptable` and `_paused` are plain attributes: a generic read
-// (PyObject_GetAttr, so a property, a class attribute or __getattr__ answers
-// as Python's LOAD_ATTR would). `_has_focus` is an owned scalar since Stage
-// 5c Task 2 (the node's AiNode row owns it): read as is_dead reads `_dead`
-// (owned_truth: the row with no Python run where that is provably the
-// descriptor's answer, else PyObject_GetAttr).
+// `_paused` is a plain attribute: a generic read (PyObject_GetAttr, so a
+// property, a class attribute or __getattr__ answers as Python's LOAD_ATTR
+// would). `_has_focus` is an owned scalar since Stage 5c Task 2 and
+// `_interruptable` since Stage 7c Task 3 (OwnedScalar(bool, key=
+// "ain_interruptable")): each read as is_dead reads `_dead` (owned_truth:
+// the row with no Python run where that is provably the descriptor's
+// answer, else PyObject_GetAttr).
 
 namespace {
 
@@ -514,15 +515,17 @@ PyObject* truth_of_attr(PyObject* self, PyObject*& name, const char* attr) {
     return t < 0 ? nullptr : PyLong_FromLong(t);
 }
 
-PyObject* g_n_interruptable = nullptr;  // "_interruptable"
 PyObject* g_n_paused = nullptr;         // "_paused"
 FieldRef g_has_focus{"engine.appc.ai", "ArtificialIntelligence", "_has_focus",
                      FieldKind::kScalar};
+FieldRef g_interruptable{"engine.appc.ai", "ArtificialIntelligence", "_interruptable",
+                         FieldKind::kScalar};
 
 }  // namespace
 
 PyObject* ai_is_interruptable(PyObject* self, PyObject*) {
-    return truth_of_attr(self, g_n_interruptable, "_interruptable");
+    const int t = owned_truth(g_interruptable, self);
+    return t < 0 ? nullptr : PyLong_FromLong(t);
 }
 
 PyObject* ai_has_focus(PyObject* self, PyObject*) {

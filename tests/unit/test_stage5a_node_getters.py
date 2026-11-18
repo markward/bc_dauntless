@@ -304,24 +304,27 @@ def test_an_instance_override_of_is_interruptable_is_not_seen():
 
 
 def test_a_raising_interruptable_truth_test_raises_at_the_write():
-    """`_interruptable` is mirrored as its truth (Stage 5c Task 3): a value
-    whose truth test raises raises at the assignment and is not stored, so
-    the walk reads the value the node had."""
+    """`_interruptable` is owned as a bool (OwnedScalar(bool), Stage 7c
+    Task 3; mirrored as its truth since 5c Task 3): a value whose truth test
+    raises raises at the assignment and is not stored, so the walk reads
+    the value the node had."""
     node, pre, child, child_ai = _preprocessed(1)
     with pytest.raises(ZeroDivisionError, match="bad truth"):
         child_ai._interruptable = _BadBool()
-    assert child_ai.__dict__["_interruptable"] is True
+    assert child_ai._interruptable is True
+    assert "_interruptable" not in child_ai.__dict__  # owned-guard: the owned invariant
     ai_driver.tick_ai(node, 0.0)
     assert (child.updates, pre.updates) == (0, 1)
 
 
 def test_deleting_interruptable_is_refused():
-    """`_interruptable` is mirrored (Stage 5c Task 3): its descriptor has no
-    __delete__, so it can never go missing, and the row keeps its value."""
+    """`_interruptable` is owned (Stage 7c Task 3; mirrored since 5c Task
+    3): its descriptor has no __delete__, so it can never go missing, and
+    the row keeps its value."""
     node, pre, child, child_ai = _preprocessed(0)
     with pytest.raises(AttributeError):
         del child_ai._interruptable
-    assert child_ai.__dict__["_interruptable"] is False
+    assert child_ai._interruptable is False
     row = _h.combat_dump(child_ai.__dict__["_nslot"])
     assert row["ain_interruptable"] == 0
     ai_driver.tick_ai(node, 0.0)

@@ -20,30 +20,18 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import ai_driver
-from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import (_memoisable_evalfunc,
                                    US_ACTIVE, US_DORMANT, US_DONE)
 from engine.appc.ai import ArtificialIntelligence, ConditionalAI, TGCondition
 
 
 def _eval_conditional(*args):
-    """Resolved at call time: the walker fixture may have installed the
-    oracle's over ai_driver's."""
+    """Resolved at call time (a test may patch ai_driver's)."""
     return ai_driver._eval_conditional(*args)
 
 
 def _refresh_conditional_status(ai):
     return ai_driver._refresh_conditional_status(ai)
-
-
-@pytest.fixture(autouse=True, params=["python", "native"])
-def walker(request, monkeypatch):
-    """Every test here runs against both condition evaluations: the frozen
-    Python walker's (tests/helpers/ai_walker_oracle.py, installed over
-    ai_driver) and the native one (aitree.cc)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
-    return request.param
 
 
 def _memo_set(ai):
@@ -360,32 +348,24 @@ def test_a_stub_condition_status_is_never_written_into_the_memo_key():
     GetStatus fell through to TGObject.__getattr__ would make every later key
     compare equal to the cached one and pin the memo permanently.
 
-    Theoretical today -- ConditionScript always returns a real int -- but it is
-    precisely the shape docs/stub_heatmap.md exists for, and the cheap fix is to
-    refuse to build a key out of anything but a scalar. That also retires the
-    general hazard: no object with a sloppy __eq__ can enter the key.
+    Since Stage 7c Task 3 a condition's `_status` is OwnedScalar(int) (spec
+    2026-11-18-native-app-stage7c §2 row 11, §8.2): a stub is REFUSED at the
+    write (TypeError, counted), so no key can ever hold one.
     """
     from engine.core.ids import _Stub
 
-    class _StubCond(TGCondition):
-        """A condition whose status fell through to a stub (Stage 5c Task 7:
-        a TGCondition, so its `_status` is what the walk reads)."""
-        def __init__(self):
-            super().__init__()
-            self._status = _Stub("GetStatus", "ConditionScript")
+    cond = TGCondition()
+    with pytest.raises(TypeError):
+        cond._status = _Stub("GetStatus", "ConditionScript")
+    assert cond._status == 0
 
     def EvalFunc(a, ACTIVE=US_ACTIVE):
         return ACTIVE
 
     assert _memoisable_evalfunc(EvalFunc)
-    ai = _conditional([_StubCond()], EvalFunc)
+    ai = _conditional([cond], EvalFunc)
     _refresh_conditional_status(ai)
-    _refresh_conditional_status(ai)
-    with pytest.raises(AttributeError):
-        ai._evalfn_cache
-    assert _memo_set(ai) == 0, (
-        "a _Stub was written into the memo key; every later key will compare "
-        "equal to it and the node's status is frozen")
+    assert ai._evalfn_cache[1] == (0,) and type(ai._evalfn_cache[1][0]) is int
 
 
 def test_scalar_condition_statuses_still_reach_the_memo():
@@ -453,7 +433,7 @@ def test_a_nested_function_touching_nothing_global_is_still_admitted():
     assert _memoisable_evalfunc(ns["outer"])
 
 
-# ── condition reads and the rules around the memo (both walkers) ─────────────
+# ── condition reads and the rules around the memo ───────────────────────────
 
 def test_an_evalfunc_raising_a_base_exception_propagates():
     """`except Exception` is the catch: a BaseException that is not an
@@ -482,7 +462,7 @@ def test_an_unparseable_status_escapes_int():
         _refresh_conditional_status(ai)
 
 
-def test_a_status_written_directly_is_seen(walker):
+def test_a_status_written_directly_is_seen():
     """A test (or an SDK script reaching past SetStatus) writes `_status`
     directly: no handler runs and no event is posted, and the next refresh
     still sees it. Natively that is the direct read of a stock condition."""
@@ -502,10 +482,7 @@ def test_a_status_written_directly_is_seen(walker):
     _refresh_conditional_status(ai)              # memo hit on (3,)
     assert EvalFunc.__defaults__[0] == [0, 3]
     after = _native_counts()
-    if walker == "native":
-        assert after[0] - before[0] == 3 and after[1] - before[1] == 3
-    else:
-        assert after == before
+    assert after[0] - before[0] == 3 and after[1] - before[1] == 3
 
 
 @pytest.mark.parametrize("statuses, expected", [
@@ -593,11 +570,13 @@ def test_a_cached_answer_for_other_args_is_not_reused():
     assert calls == [0, 1] and ai._status == US_ACTIVE
 
 
-def test_a_non_int_key_stores_no_entry():
-    """A key the row cannot hold (a float here; any status that is not an
-    exact int within int64) stores no entry, and drops the one before it,
-    as the dict write replaced it (plan P14): the next call runs the
-    EvalFunc again. A lost saving, never a wrong answer."""
+def test_a_status_int_would_lose_is_refused_at_the_write():
+    """Stage 7c Task 3 (spec §8.2, §9 trap 4): a condition status is
+    OwnedScalar(int), so a value int() would lose (a fraction here) is
+    refused at the write (TypeError, counted) and the row, the status and
+    the memo are left as they were. (Before 7c it was stored and P14 kept it
+    out of the key, re-running the EvalFunc.) A bool stores int(True):
+    test_stage7c_ai_fields.py, test_ai_node_memos.py."""
     calls = []
 
     def EvalFunc(a, calls=calls, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT):
@@ -608,14 +587,12 @@ def test_a_non_int_key_stores_no_entry():
     ai = _conditional([c], EvalFunc)
     _refresh_conditional_status(ai)
     assert _memo_set(ai) == 1
-    c.status = 1.5
+    with pytest.raises(TypeError):
+        c.status = 1.5
+    assert c.status == 0
     _refresh_conditional_status(ai)
-    assert calls == [0, 1.5] and ai._status == US_ACTIVE
-    with pytest.raises(AttributeError):
-        ai._evalfn_cache
-    assert _memo_set(ai) == 0
-    _refresh_conditional_status(ai)
-    assert calls == [0, 1.5, 1.5]
+    assert calls == [0] and ai._status == US_DORMANT
+    assert ai._evalfn_cache == (EvalFunc, (0,), US_DORMANT)
 
 
 def test_eval_conditional_returns_the_pre_fold_answer():
@@ -628,13 +605,12 @@ def test_eval_conditional_returns_the_pre_fold_answer():
     assert _eval_conditional(ai, EvalFunc, [1]) == 1
 
 
-def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
+def test_tick_conditional_reads_and_evaluates_through_s2(monkeypatch):
     """_tick_conditional's status reads: the EvalFunc path and the
     any-non-zero path, with the contained AI ticked only when ACTIVE. The
     contained AI is a foreign node type whose `_DISPATCH_BY_TYPE` handler
-    records each walk of it (both walkers dispatch a foreign type through
-    that table; the native walk does not look `tick_ai` up, Stage 5a Task
-    6a)."""
+    records each walk of it (the walk dispatches a foreign type through
+    that table; it does not look `tick_ai` up, Stage 5a Task 6a)."""
     from engine.appc.ai_driver import _tick_conditional
 
     class _Child(ArtificialIntelligence):
@@ -666,28 +642,17 @@ def test_tick_conditional_reads_and_evaluates_through_s2(walker, monkeypatch):
     assert _tick_conditional(bare, 0.0) == US_ACTIVE
     assert ticked == [monkey_child, monkey_child]
     after = _native_counts()
-    assert (after[0] > before[0]) == (walker == "native")
+    assert after[0] > before[0]
 
 
 def test_a_nan_status_never_enters_the_memo():
-    """A NaN condition status is a float: since Stage 5c Task 4 the memo key
-    is the row's int64 statuses, so no entry is stored (plan P14) and every
-    refresh runs the EvalFunc, the same NaN object or a fresh one. (Before,
-    the key was a tuple whose identity shortcut made the same NaN object a
-    hit and a fresh one a miss.) The same answer from both walkers."""
-    nan = float("nan")
-    cond = _Cond(nan)
-    calls = []
-
-    def EvalFunc(a, calls=calls, ACTIVE=US_ACTIVE):
-        calls.append(a)
-        return ACTIVE
-    ai = _conditional([cond], EvalFunc)
-    _refresh_conditional_status(ai)
-    _refresh_conditional_status(ai)              # the same NaN object
-    assert len(calls) == 2
-    cond.status = float("nan")                   # equal-looking, not the same
-    _refresh_conditional_status(ai)
-    assert len(calls) == 3
-    assert _memo_set(ai) == 0
-    assert ai._status == US_ACTIVE
+    """A NaN condition status is refused at the write since Stage 7c Task 3
+    (OwnedScalar(int): NaN is not integral), so it never reaches a key.
+    (Before 7c the row stored it with the exact flag clear and every
+    refresh re-ran the EvalFunc, plan P14.)"""
+    with pytest.raises(TypeError):
+        _Cond(float("nan"))
+    cond = _Cond(0)
+    with pytest.raises(TypeError):
+        cond.status = float("nan")
+    assert cond.status == 0

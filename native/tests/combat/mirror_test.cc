@@ -1269,9 +1269,9 @@ TEST(Mirror, AiNodeMirrorsItsLinksAndFlags) {
     // Scalars: each has its own slot.
     const Field ints[] = {Field::ain_interruptable, Field::ain_skip_dormant,
                           Field::ain_activated, Field::ain_activation_failed,
-                          Field::ain_ais_shape_ok, Field::ain_ais_list_id,
+                          Field::ain_ais_version,
                           Field::ain_pre_inst_set, Field::ain_pre_inst_addr,
-                          Field::ain_pre_inst_damage_event,
+                          Field::ain_pre_inst_damage_event, Field::ain_pre_method_set,
                           Field::ain_pre_method_truth, Field::ain_pre_method_id,
                           Field::ain_eval_fn_set, Field::ain_eval_fn_addr};
     int64_t v = 11;
@@ -1283,9 +1283,7 @@ TEST(Mirror, AiNodeMirrorsItsLinksAndFlags) {
     for (Field fld : ints) EXPECT_EQ(f.m.get_i(n, fld), v++);
     // The condition's status, not on a node.
     f.m.set_i(c, Field::cond_status, -3);
-    f.m.set_i(c, Field::cond_status_exact, 1);
     EXPECT_EQ(f.m.condition(c)->cond_status, -3);
-    EXPECT_EQ(f.m.get_i(c, Field::cond_status_exact), 1);
     EXPECT_THROW(f.m.set_i(n, Field::cond_status, 1), std::invalid_argument);
     // A reference to a freed row reads -1.
     f.m.unregister_row(child);

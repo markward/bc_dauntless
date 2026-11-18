@@ -105,10 +105,12 @@ def _find_named(ai, name, seen=None):
     if callable(getname) and getname() == name:
         return ai
     kids = []
-    contained = ai.__dict__.get("_contained_ai")
+    # Attribute reads: owned since Stage 7c Task 3 (only the classes that
+    # declare them answer, as the dict did).
+    contained = getattr(ai, "_contained_ai", None)
     if contained is not None:
         kids.append(contained)
-    for entry in ai.__dict__.get("_ais", []) or []:
+    for entry in getattr(ai, "_ais", None) or ():
         kids.append(entry[1] if isinstance(entry, tuple) else entry)
     for kid in kids:
         found = _find_named(kid, name, seen)

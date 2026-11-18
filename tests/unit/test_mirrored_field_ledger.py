@@ -15,7 +15,10 @@ rows); a new mirrored field fails here until it is listed, which is the
 point: it should be owned. 138 at the 7e tip, 105 after 7b Task 2, 84
 after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
 and the 8 of spec §9; Task 6 deleted the mirrored descriptor classes
-left with no field); 33 after 7d Task 5 (ObjectClass `_containing_set`
+left with no field); 7c Task 2 removes its 9 control inputs (34 -> 25 at
+7b's exit), 7c Task 3 its 17 AI fields (`ShipClass._ai` and the 16 node
+fields: 25 -> 8); 7c Task 4 deleted the mirrored descriptor classes 7c
+left with no field; 7 after 7d Task 5 (ObjectClass `_containing_set`
 owned by the set index). Boots nothing."""
 import importlib
 import inspect
@@ -27,33 +30,7 @@ from engine.appc import native_combat as nc
 
 #: Every mirrored field declared in engine.appc.
 LEDGER = frozenset([
-    "ai ArtificialIntelligence._interruptable TruthField",
-    "ai ArtificialIntelligence._ship NativeRefField",
-    "ai BuilderAI._activated TruthField",
-    "ai BuilderAI._activation_failed TruthField",
-    "ai ConditionalAI._conditions NativeRefList",
-    "ai ConditionalAI._contained_ai NativeRefField",
-    "ai ConditionalAI._evaluation_function CallableAddressField",
-    "ai PreprocessingAI._contained_ai NativeRefField",
-    "ai PreprocessingAI._preprocessing_instance ScriptInstanceField",
-    "ai PreprocessingAI._preprocessing_method MethodNameField",
-    "ai PriorityListAI._ais AiChildList",
-    "ai RandomAI._ais AiChildList",
-    "ai RandomAI._current_child NativeRefField",
-    "ai SequenceAI._ais AiChildList",
-    "ai SequenceAI._skip_dormant NativeField",
-    "ai TGCondition._status ConditionStatusField",
     "objects ObjectClass._articulation_leaf PartLeafField",
-    "ships ShipClass._ai AiRootField",
-    "ships ShipClass._alert_level NativeField",
-    "ships ShipClass._insystem_warp_transit PresenceField",
-    "ships ShipClass._manual_target_offset NativeField",
-    "ships ShipClass._speed_setpoint SpeedSetpointField",
-    "ships ShipClass._stationary NativeField",
-    "ships ShipClass._target TruthField",
-    "ships ShipClass._target_subsystem NativeRefField",
-    "ships ShipClass._turn_goal TurnGoalField",
-    "ships ShipClass._use_target_offset NativeField",
     "subsystems PowerSubsystem._backup_battery_watcher PowerWatcherField",
     "subsystems PowerSubsystem._main_battery_watcher PowerWatcherField",
     "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",

@@ -217,12 +217,16 @@ enum class Field : int32_t {
     // <name>_state beside it (0 None or absent, 1 a TGPoint3, 2 anything
     // else: unrepresentable, kernel M refuses the row; an owned
     // point's setter never writes it), written by set_fv from 0, 3 or 4
-    // doubles; _speed_setpoint as a FloatList
-    // ([] None, [speed, dx, dy, dz, frame], or 6 zeros: unrepresentable);
+    // doubles; _speed_setpoint as a FloatList ([] None, or [speed, dx, dy,
+    // dz, frame]; owned since Stage 7c, its setter refuses anything else:
+    // native_combat.OwnedSpeedSetpoint);
     // _angular_space (row default 1, DIRECTION_WORLD_SPACE; owned since
     // Stage 4d Task 4, the exact int Python wrote, kernel M reading 0 as
     // MODEL and any other int as WORLD, Python's `== MODEL_SPACE`); _static,
-    // _stationary; _insystem_warp_transit (1 while a flight is set);
+    // _stationary (owned since Stage 7c, an int); _insystem_warp_transit
+    // (1 while a flight is set; owned since Stage 7c, the flight itself
+    // kept in the ship's `_insystem_warp_transit_keep`:
+    // native_combat.OwnedKeptPresence);
     // and _impulse_engine_subsystem. Subsystem:
     // PoweredSubsystem._power_percentage_wanted and ImpulseEngineSubsystem's
     // authored limits. (The motion class flags motion_stock,
@@ -324,16 +328,16 @@ enum class Field : int32_t {
     // unrepresentable); _target_angular_velocity_fraction, a point-or-none
     // with its _state as the others above (the keyboard turn fraction); and
     // _turn_goal, the stored turn goal's spec (ShipClass._turn_goal,
-    // native_combat.TurnGoalField), as a FloatList: [] None; [1, px, py, pz]
+    // native_combat.OwnedTurnGoal), as a FloatList: [] None; [1, px, py, pz]
     // a "loc" goal; [2, pf(3), pt(3), 0] a "dirs" goal, or [2, pf(3), pt(3),
-    // 1, sf(3), st(3)] with its secondaries; [0] unrepresentable (kernel M
-    // refuses an owning goal's row, Stage 3c). _acceleration, the
+    // 1, sf(3), st(3)] with its secondaries (Stage 7c: the setter refuses
+    // any other goal, so no row holds one). _acceleration, the
     // acceleration the law last commanded (ShipClass._acceleration,
     // GetAccelerationTG), as a FloatList ([] None, [ax, ay, az], or 4
     // zeros: unrepresentable); kernel M writes it only when its new value
     // differs bitwise. _motion_vel, _target_angular_velocity_fraction and
     // _acceleration are OWNED by the row since Stage 3c (the Python setters
-    // take only representable values); _turn_goal is pushed.
+    // take only representable values); _turn_goal since Stage 7c.
     _motion_vel, _target_angular_velocity_fraction,
     _target_angular_velocity_fraction_state, _turn_goal, _acceleration,
     // Stage 1 collisions (collision_frames.h). Object: ShipClass's
@@ -353,8 +357,9 @@ enum class Field : int32_t {
     // (the ship is walked: `game_time < NaN` is false, exactly the old
     // "no stamp" outcome). An integer written from Python reads back a float.
     ai_next_walk_due,
-    // Stage 3c Task 10 (spec 5.2). Object: ShipClass._ai is not None, pushed
-    // by every write of the AI slot (native_combat.PresenceField): the AI
+    // Stage 3c Task 10 (spec 5.2). Object: ShipClass._ai is not None,
+    // written by every write of the AI slot (native_combat.OwnedAiRoot since
+    // Stage 7c Task 3): the AI
     // roster skips a ship with 0 without a Python GetAI (an overridden GetAI
     // is ignored: the Appc contract).
     has_ai,
@@ -363,13 +368,13 @@ enum class Field : int32_t {
     // articulation.state_for it ports is deleted, frozen in
     // tests/helpers/oracle_articulation.py).
     // Object: has_target, ShipClass._target's
-    // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), pushed by
-    // a write of `_target` only when its truthiness changes
-    // (native_combat.TruthField keyed has_target; register and configure()
-    // push it unconditionally);
-    // alert_level, ShipClass._alert_level (the player rule), pushed by every
-    // write of `_alert_level`. Python stays the authority for both; an
-    // overridden GetTarget / GetAlertLevel is not read (the Appc contract).
+    // truthiness (the NPC rule: "red" if GetTarget() else "cruise"), written
+    // with ship_target by every write of `_target` (Stage 7c:
+    // native_combat.OwnedTargetRef; Python computes the truth, a referent's
+    // `__bool__` included);
+    // alert_level, ShipClass._alert_level (the player rule), OWNED by the
+    // row since Stage 7c (an OwnedScalar(int)). An overridden GetTarget /
+    // GetAlertLevel is not read (the Appc contract).
     has_target, alert_level,
     // Stage 3e Task 3 (spec 2026-11-14 §2.4; our design). Property: one ok
     // flag per hardpoint value a mod script may set to something the row
@@ -482,16 +487,16 @@ enum class Field : int32_t {
     // AiNode refs: ain_ship (`_ship`, an Object), ain_contained
     // (`_contained_ai`) and ain_current_child (RandomAI `_current_child`),
     // both AiNodes; -1 None, -2 an object with no row of that kind.
-    // The child list `_ais` (R7): ain_ais, one handle per entry in list order
-    // (-2 an entry that is not a row-holding node or, for a PriorityList, not
-    // an exact (int, node) 2-tuple); ain_ais_priority, a PriorityList's
-    // priorities in the same order (0 for a malformed entry; empty for a
-    // Sequence / Random); ain_ais_shape_ok, 1 when the value is an exact list
-    // and every entry is well formed (a PriorityList: an exact tuple of two,
-    // an exact int within int64, then a row-holding node; a Sequence /
-    // Random: a row-holding node), else 0, and the walk may then not follow
-    // the handles alone; ain_ais_list_id, `id()` of the list object (an
-    // in-place edit keeps it, a rebinding changes it).
+    // The child list `_ais` (R7; OWNED since Stage 7c Task 3, spec
+    // 2026-11-18-native-app-stage7c §5, native_combat.OwnedChildList):
+    // ain_ais, one handle per entry in list order (-2 a member with no
+    // AiNode row, None included: the descriptor keeps it, in order, in
+    // `_ais_unnamed`); ain_ais_priority, a PriorityList's priorities in the
+    // same order (empty for a Sequence / Random); ain_ais_version, the
+    // list's identity as Python's list object was: a REBIND (an assignment)
+    // takes a fresh one (next_ais_version), an EDIT (an in-place AddAI /
+    // RemoveAI) keeps it. Every value the row holds is well formed: the
+    // setter refuses anything else.
     // ain_conditions: ConditionalAI `_conditions`, Condition handles (-2 a
     // non-condition).
     // The preprocessor (`_preprocessing_instance`): ain_pre_inst_set (not
@@ -501,24 +506,28 @@ enum class Field : int32_t {
     // 1 a class-level plain function or callable, 2 ask Python -- a
     // `__getattr__` / non-object `__getattribute__` or a descriptor
     // DamageEvent; native_combat._damage_event_flag, Task 4. An
-    // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`: ain_pre_method_truth (its
+    // instance-level DamageEvent is not seen, spec R14). `_preprocessing_method`:
+    // ain_pre_method_set (not None; Stage 7c: -1 alone could not tell None
+    // from a value that is not an exact str), ain_pre_method_truth (its
     // truth) and ain_pre_method_id (an exact str's id in native_combat's
     // append-only intern table; -1 any other value).
     // The EvalFunc (`_evaluation_function`): ain_eval_fn_set (not None) and
     // ain_eval_fn_addr (`id()`, 0 for None).
+    // Since Stage 7c Task 3 the row OWNS all of these (the kept kinds hold
+    // the Python objects in `<name>_keep`, spec §4.4).
     ain_interruptable, ain_skip_dormant, ain_activated, ain_activation_failed,
     ain_ship, ain_contained, ain_current_child, ain_ais, ain_ais_priority,
-    ain_ais_shape_ok, ain_ais_list_id, ain_conditions, ain_pre_inst_set,
-    ain_pre_inst_addr, ain_pre_inst_damage_event, ain_pre_method_truth,
-    ain_pre_method_id, ain_eval_fn_set, ain_eval_fn_addr,
-    // Condition (plan P14): TGCondition `_status` as cond_status, and
-    // cond_status_exact, 1 when the value is exactly an `int` within int64
-    // (cond_status is then that value), else 0 (cond_status 0): a reader
-    // must then ask Python.
-    cond_status, cond_status_exact,
+    ain_ais_version, ain_conditions, ain_pre_inst_set,
+    ain_pre_inst_addr, ain_pre_inst_damage_event, ain_pre_method_set,
+    ain_pre_method_truth, ain_pre_method_id, ain_eval_fn_set, ain_eval_fn_addr,
+    // Condition: TGCondition `_status` as cond_status, OWNED by the row
+    // (Stage 7c Task 3: OwnedScalar(int), which stores int(value), so the
+    // row always holds it; P14's exact flag is gone).
+    cond_status,
     // Object (spec R11, plan P10): ShipClass `_ai` as the root node's
-    // AiNode handle (-1 None, -2 an AI with no AiNode row), pushed in the
-    // same write as has_ai (native_combat.AiRootField). The AI roster reads
+    // AiNode handle (-1 None, -2 an AI with no AiNode row, kept in
+    // `_ai_keep`), written in the same write as has_ai; OWNED by the row
+    // since Stage 7c Task 3 (native_combat.OwnedAiRoot). The AI roster reads
     // ai_root since Task 8 (spec R11); has_ai stays for the defensive-cloak
     // step.
     ai_root,
@@ -551,6 +560,12 @@ enum class Field : int32_t {
     // other than the root itself are held strongly by the instance's
     // `<name>_keep` tuple (P20: a root lists itself in `_active_nodes`).
     ain_focused, ain_focused_set, ain_active, ain_active_set,
+    // Object, Stage 7c Task 2 (spec 2026-11-18-native-app-stage7c §6; our
+    // design): ShipClass `_target` as the referent's Object handle, OWNED
+    // by the row (native_combat.OwnedTargetRef): -1 None, -2 a referent the
+    // mirror cannot name (kept in the ship's `_target_keep`). The same
+    // write sets has_target, the referent's Python truth.
+    ship_target,
     kCount
 };
 
@@ -730,6 +745,7 @@ struct ObjectRow {
     int64_t _repair_subsystem = -1;
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
+    int64_t ship_target = -1;  // Stage 7c Task 2 (Field comment above)
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
     // combat_dump): the ship's hardpoint leaf as an interned leaf id
     // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is
@@ -926,10 +942,12 @@ struct AiNodeRow {
             ain_activation_failed = 0;
     int64_t ain_ship = -1, ain_contained = -1, ain_current_child = -1;
     std::vector<int64_t> ain_ais, ain_ais_priority, ain_conditions;
-    int64_t ain_ais_shape_ok = 0, ain_ais_list_id = 0;
+    // Never 0: register_row gives every AiNode row a fresh version.
+    int64_t ain_ais_version = 0;
     int64_t ain_pre_inst_set = 0, ain_pre_inst_addr = 0,
             ain_pre_inst_damage_event = 0;
-    int64_t ain_pre_method_truth = 0, ain_pre_method_id = -1;
+    int64_t ain_pre_method_set = 0, ain_pre_method_truth = 0,
+            ain_pre_method_id = -1;
     int64_t ain_eval_fn_set = 0, ain_eval_fn_addr = 0;
     // The native memos and the latch (Task 4; the Field comment above).
     int64_t ain_memo_set = 0, ain_memo_fn_addr = 0, ain_memo_status = 0;
@@ -944,7 +962,7 @@ struct AiNodeRow {
 
 // A TGCondition's row (the Field comment above).
 struct ConditionRow {
-    int64_t cond_status = 0, cond_status_exact = 0;
+    int64_t cond_status = 0;
 };
 
 struct SetRow {
@@ -1154,6 +1172,17 @@ public:
     void set_i(int64_t handle, Field f, int64_t v);
     void set_ref(int64_t handle, Field f, int64_t target_or_minus1);
     void set_ids(int64_t handle, Field f, const std::vector<int64_t>& ids);
+    // A container node's `_ais` in ONE write (Stage 7c Task 3, spec §5.2):
+    // `ids` (AiNode handles or kRefUnrepresentable) and `prios` (one per
+    // entry for a PriorityList, else empty: invalid_argument for any other
+    // size). `rebind`: an assignment, the row takes a fresh version
+    // (next_ais_version); else an in-place edit, the version is kept.
+    // Returns the version the row held BEFORE the write.
+    int64_t set_ai_children(int64_t handle, std::vector<int64_t> ids,
+                            std::vector<int64_t> prios, bool rebind);
+    // The process-wide `_ais` version counter: never 0, never reused (not
+    // reset by clear()), so two nodes or two generations never collide.
+    static int64_t next_ais_version();
     // 3 doubles; an empty vector clears _fbm / _seed / _held_offset /
     // _target_offset to "unset". A point-or-none field (kernel M's four
     // vectors) takes 0 (state 0), 3 (state 1) or 4 (state 2, the vector

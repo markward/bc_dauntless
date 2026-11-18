@@ -1,11 +1,18 @@
-"""The tree-walk differential harness proves itself (phase 6 AI part 4, Task 1).
+"""The AI tree walk, held to its recorded vectors (phase 6 AI part 4,
+Task 1; native App layer Stage 7c, spec
+docs/superpowers/specs/2026-11-18-native-app-stage7c-control-ai-fields-design.md
+§10).
 
-The native side runs the native roster (Task 2), the native condition
-evaluation (Task 3) and the native walk (Task 4). What
-these tests pin, besides the two sides agreeing, is that the harness is
-deterministic (two Python runs agree call for call and field for field), that
-each scene reaches the driver paths it claims (asserted on the recorded call
-log, not on the scene's intent), and that it fails when the sides differ.
+Each scene runs under the native walk (the roster, the walk and the
+condition evaluation in aitree.cc) and is held, tick for tick, to the vector
+recorded while the frozen Python walker (the walker oracle, retired at 7c's
+close) agreed with it: the call log into Python and the state of every node
+(``tests/fixtures/ai_walk_vectors/test_ai_walk_vectors/``), plus the
+native-entry invariants. Each test's own assertions on the scene still run,
+on the run's record. A moved vector is BLOCKED unless Mark rules it a
+behaviour change (spec §10.1). The two scenes over the k1 fight are
+``test_ai_walk_vectors_launch.py`` (launch tier); the harness's own catch
+tests are ``test_ai_walk_vectors_catch.py``.
 """
 import gc
 import sys
@@ -17,8 +24,7 @@ import pytest
 
 import App
 
-from tests.helpers import ai_walk_diff as awd
-from tests.helpers import ai_walker_oracle as oracle
+from tests.helpers import ai_walk_vectors as awv
 
 try:
     import _dauntless_host as _h
@@ -29,36 +35,6 @@ except ImportError:
 # collection loudly instead of skipping the walk's only tests.
 assert _h is not None and hasattr(_h, "aitree_roster_count") and hasattr(
     _h, "combat_k1_next"), "stale build: rebuild build/ (cmake --build build -j)"
-
-
-def _k1_scene(dumb_fire=False):
-    def build(mp):
-        from engine import host_loop
-        from engine.appc import sensor_contacts
-        from engine.appc.ship_iter import iter_ships
-        from engine.core.loop import TICK_DELTA
-        from tests.helpers import k1_fight as k1d
-        import App
-        if dumb_fire:
-            from engine.dev_missions import combat_stress
-            mp.setattr(combat_stress, "_AI_DIFFICULTY", 0.0)
-        gc.collect()
-        scene, loop = k1d._loop_setup(mp, k1d.ON)
-
-        def step(i):
-            loop.tick()
-            ships = list(iter_ships())
-            with host_loop._combat_effect_scope():
-                host_loop._advance_weapons(ships, TICK_DELTA)
-                host_loop._advance_combat(ships, TICK_DELTA,
-                                          player=scene.player,
-                                          push_render_data=False)
-            host_loop._combat_tick_boundary()
-            sensor_contacts.tick(scene.player,
-                                 App.g_kUtopiaModule.GetGameTime())
-        return awd.Scene(lambda: list(iter_ships()), step)
-    return build
-
 
 
 # ── synthetic trees ──────────────────────────────────────────────────────────
@@ -187,7 +163,7 @@ def _scene_of(mp, ships, actions=None, **kw):
         if i in actions:
             actions[i]()
         _driver().tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, ships, step, **kw)
+    return awv.synthetic_scene(mp, ships, step, **kw)
 
 
 def _count(rec, name):
@@ -228,7 +204,7 @@ def _random_evasive(mp):
 
 
 def test_random_ai_tree_no_sensors_evasive_shape():
-    rec = awd.run_walk_diff(_random_evasive, 300)
+    rec = awv.walk_case(_random_evasive, 300)
     assert _count(rec, "random.choice") >= 6, rec.calls()
     assert _count(rec, "eval") > 0
     assert _count(rec, "cond.SetActive") >= 2        # re-gated by the toggle
@@ -260,12 +236,12 @@ def _sequence(skip_dormant, loops):
 @pytest.mark.parametrize("skip_dormant", [0, 1])
 @pytest.mark.parametrize("loops", [2, -1])
 def test_sequence_ai_skip_dormant_and_loops(skip_dormant, loops):
-    rec = awd.run_walk_diff(_sequence(skip_dormant, loops), 360)
+    rec = awv.walk_case(_sequence(skip_dormant, loops), 360)
     indices = {s for s in _states(rec, "_current_index")
-               if s != awd._ABSENT}
+               if s != awv._ABSENT}
     assert len(indices) >= 3, indices                # walked the whole list
     remaining = {s for s in _states(rec, "_loops_remaining")
-                 if s != awd._ABSENT}
+                 if s != awv._ABSENT}
     if loops == 2:
         assert ("int", 1) in remaining, remaining     # wrapped once
         assert _count(rec, "ship.ClearAI") == 1        # US_DONE tears down
@@ -327,7 +303,7 @@ def _builder_scene(mp):
 
 
 def test_builder_ai_whose_builder_create_raises():
-    rec = awd.run_walk_diff(_builder_scene, 120)
+    rec = awv.walk_case(_builder_scene, 120)
     assert _count(rec, "builder.BuilderCreate1") == 2          # both ships
     assert _count(rec, "builder.BuilderCreate2") == 2
     failed = [s for s in _states(rec, "_activation_failed") if s is True]
@@ -359,7 +335,7 @@ def _forceupdate_scene(mp):
 
 
 def test_script_update_calls_force_update_on_another_node():
-    rec = awd.run_walk_diff(_forceupdate_scene, 200)
+    rec = awv.walk_case(_forceupdate_scene, 200)
     assert _count(rec, "node.ForceUpdate") >= 6, rec.calls()
     assert _count(rec, "script.Update") > 5
 
@@ -378,7 +354,7 @@ def _reset_scene(mp):
 
 
 def test_preprocessor_resets_its_contained_ai():
-    rec = awd.run_walk_diff(_reset_scene, 200)
+    rec = awv.walk_case(_reset_scene, 200)
     resets = _count(rec, "node.Reset")
     assert resets >= 15, rec.calls()
     assert _count(rec, "script.Reset") == resets     # the script heard each
@@ -410,11 +386,11 @@ def _set_ai_scene(mp):
     def step(i):
         clock["t"] = (i + 1) / 60.0
         _driver().tick_all_ai(clock["t"])
-    return awd.synthetic_scene(mp, [ship], step)
+    return awv.synthetic_scene(mp, [ship], step)
 
 
 def test_script_sets_and_clears_the_ai_of_its_own_ship():
-    rec = awd.run_walk_diff(_set_ai_scene, 80)
+    rec = awv.walk_case(_set_ai_scene, 80)
     assert _count(rec, "ship.SetAI") == 1
     assert _count(rec, "ship.ClearAI") == 1
     assert _count(rec, "fire_ai_done") == 2          # the old tree, then the new
@@ -458,10 +434,10 @@ def _add_ai_scene(mp):
 
 
 def test_add_ai_on_a_priority_list_being_scanned():
-    rec = awd.run_walk_diff(_add_ai_scene, 120)
+    rec = awv.walk_case(_add_ai_scene, 120)
     assert _count(rec, "eval") >= 9, rec.calls()
     sizes = [len(s) - 1 for s in _states(rec, "_ais")
-             if s != awd._ABSENT]               # ('list', child, ...)
+             if s != awv._ABSENT]               # ('list', child, ...)
     assert max(sizes) == 4 and min(sizes) == 3, set(sizes)
     assert sizes[-1] == 3, "the extra child was never removed again"
     assert _count(rec, "script.Update") > 4
@@ -536,7 +512,7 @@ def _escape_scene(mp):
 
 
 def test_exceptions_escaping_the_walk_and_swallowed_ones():
-    rec = awd.run_walk_diff(_escape_scene, 80)
+    rec = awv.walk_case(_escape_scene, 80)
     escaped = [e[1] for e in rec.log() if e[0] == "escaped"]
     assert sorted(escaped) == ["ValueError", "_Boom"], escaped
     assert [e[2] for e in rec.log() if e[0] == "escaped" and e[1] == "_Boom"] \
@@ -545,7 +521,7 @@ def test_exceptions_escaping_the_walk_and_swallowed_ones():
     assert any(k[1] == "_Boom" for k in errors), errors      # swallowed once
     assert len([k for k in errors if k[1] == "_Boom"]) == 1
     # Stage 5a Task 4: every swallowed raise goes through the module global
-    # `_report_script_error` on both sides (logged by the harness).
+    # `_report_script_error` (logged by the recorder).
     reports = {e[3] for e in rec.log()
                if e[:2] == ("call", "_report_script_error")}
     assert reports == {("tuple", "_Boom", "Update")}, reports
@@ -593,12 +569,12 @@ def _nested_scene(mp):
         if i == 60:                     # the pre drops off the path: LostFocus
             gate._status = US_ACTIVE
         drv.tick_all_ai(clock["t"])
-    return awd.synthetic_scene(mp, [ship, follower], step,
+    return awv.synthetic_scene(mp, [ship, follower], step,
                                extra_ships=[other])
 
 
 def test_nested_root_walk_from_focus_and_update_hooks():
-    rec = awd.run_walk_diff(_nested_scene, 120)
+    rec = awv.walk_case(_nested_scene, 120)
     assert _count(rec, "script.GotFocus") >= 1, rec.calls()
     assert _count(rec, "script.LostFocus") >= 1, rec.calls()
     assert _count(rec, "script.Update") > 10
@@ -612,7 +588,7 @@ def test_nested_root_walk_from_focus_and_update_hooks():
                 depth += 1
             elif e[:2] in (("ret", hook), ("raise", hook)):
                 depth -= 1
-            elif depth and awd.is_walk_of(e, "Other"):
+            elif depth and awv.is_walk_of(e, "Other"):
                 found += 1
         return found
     assert nested("script.GotFocus") >= 1      # a root walk from GotFocus
@@ -625,11 +601,11 @@ def test_nested_root_walk_from_focus_and_update_hooks():
 # Since Stage 5a Task 6a (spec R9) a stock node type is dispatched by its
 # kind and a handler in _DISPATCH_BY_TYPE for it is not looked at
 # (tests/unit/test_stage5a_walk_seams.py); a foreign type still goes through
-# _DISPATCH_BY_TYPE on both sides.
+# _DISPATCH_BY_TYPE.
 
 def _injected_scene(mp):
     drv = _driver()
-    owner = awd.current()
+    owner = awv.current()
     ArtificialIntelligence = _ai().ArtificialIntelligence
 
     class Gate(ArtificialIntelligence):
@@ -640,7 +616,7 @@ def _injected_scene(mp):
             self._contained_ai = child       # so the harness finds the subtree
 
     def gate_handler(ai, game_time):
-        awd.mark(owner, "gate", "Gate")           # proves it ran
+        awv.mark(owner, "gate", "Gate")           # proves it ran
         drv.tick_ai(ai._child, game_time)
         ai._status = ai._child._status
         return ai._status
@@ -655,7 +631,7 @@ def _injected_scene(mp):
 
 
 def test_an_injected_node_type_is_honoured():
-    rec = awd.run_walk_diff(_injected_scene, 120)
+    rec = awv.walk_case(_injected_scene, 120)
     # The Gate handler marks every run.
     walks = _count(rec, "script.Update")
     assert walks >= 20, rec.calls()
@@ -677,10 +653,10 @@ def _sleeper_scene(mp):
 
 
 def test_scheduler_skips_a_ship_while_it_sleeps():
-    rec = awd.run_walk_diff(_sleeper_scene, 60)
-    slept = awd.walked_ticks(rec, "Sleeper")
+    rec = awv.walk_case(_sleeper_scene, 60)
+    slept = awv.walked_ticks(rec, "Sleeper")
     assert 12 <= len(slept) <= 16, slept               # capped at 4 ticks
-    assert awd.walked_ticks(rec, "Awake") == list(range(60))
+    assert awv.walked_ticks(rec, "Awake") == list(range(60))
     stamps = {s["ships"][repr(("obj", "ShipClass", "Sleeper"))]["walk_due"]
               for _l, s in rec.ticks}
     assert len(stamps) >= 12, stamps                   # stamped each walk
@@ -702,8 +678,8 @@ def _stale_stamp_scene(mp):
 
 
 def test_scheduler_ignores_a_stale_stamp_above_the_upper_bound():
-    rec = awd.run_walk_diff(_stale_stamp_scene, 40)
-    walked = awd.walked_ticks(rec, "Stale")
+    rec = awv.walk_case(_stale_stamp_scene, 40)
+    walked = awv.walked_ticks(rec, "Stale")
     assert 0 in walked and 10 in walked, walked        # the stale stamp
     assert 30 not in walked and 31 not in walked, walked   # honoured
     assert any(t > 31 for t in walked), walked
@@ -723,8 +699,8 @@ def _set_ai_while_asleep_scene(mp):
 
 
 def test_scheduler_set_ai_on_a_sleeping_ship():
-    rec = awd.run_walk_diff(_set_ai_while_asleep_scene, 20)
-    walked = awd.walked_ticks(rec, "Swap")
+    rec = awv.walk_case(_set_ai_while_asleep_scene, 20)
+    walked = awv.walked_ticks(rec, "Swap")
     assert walked[0] == 0 and 2 not in walked, walked  # asleep at the SetAI
     assert _count(rec, "ship.SetAI") == 1
     assert _count(rec, "fire_ai_done") == 1            # the old tree's
@@ -775,7 +751,7 @@ def _done_scene(mp):
 
 
 def test_scheduler_clear_ai_fires_ai_done_once():
-    rec = awd.run_walk_diff(_done_scene, 40)
+    rec = awv.walk_case(_done_scene, 40)
     calls = rec.log()
     clears = [e for e in calls if e[:2] == ("call", "ship.ClearAI")]
     assert [e[2] for e in clears] == [("tuple", "ship", "Done")], clears
@@ -822,12 +798,12 @@ def _roster_glue_scene(mp):
             # an int due time between now and the cap: the stamp keeps it
             leaf._next_update_time = 1
         drv.tick_all_ai(0.3 + (i + 1) / 60.0 if i >= 40 else (i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [hidden, timed], step)
+    return awv.synthetic_scene(mp, [hidden, timed], step)
 
 
 def test_scheduler_defensive_skip_patched_cap_and_int_due_time():
-    rec = awd.run_walk_diff(_roster_glue_scene, 60)
-    hidden = awd.walked_ticks(rec, "Hidden")
+    rec = awv.walk_case(_roster_glue_scene, 60)
+    hidden = awv.walked_ticks(rec, "Hidden")
     assert not set(range(5, 12)) & set(hidden), hidden
     assert set(range(0, 5)) <= set(hidden), hidden
     stamps = [s["ships"][repr(("obj", "ShipClass", "Timed"))]["walk_due"]
@@ -840,7 +816,7 @@ def _min_tie_scene(mp):
     """The stamp's min() on a tie: an int due time equal to the float cap is
     kept (builtin min returns its FIRST argument unless the second is
     smaller). The owned stamp is a double since Stage 3c Task 9, so it reads
-    back as 1.0 on both sides."""
+    back as 1.0."""
     drv = _driver()
     ship = _ship("Tie")
     leaf = _leaf(ship, "L", interval=0.5)
@@ -851,11 +827,11 @@ def _min_tie_scene(mp):
 
     def step(i):
         drv.tick_all_ai(0.5 + i)
-    return awd.synthetic_scene(mp, [ship], step)
+    return awv.synthetic_scene(mp, [ship], step)
 
 
 def test_scheduler_min_keeps_the_noted_due_on_a_tie():
-    rec = awd.run_walk_diff(_min_tie_scene, 2)
+    rec = awv.walk_case(_min_tie_scene, 2)
     stamp = rec.ticks[0][1]["ships"][repr(("obj", "ShipClass", "Tie"))]
     # Stage 3c Task 9 (spec section 8 item 3): the owned stamp is a double,
     # so the int due time reads back as a float.
@@ -913,14 +889,14 @@ def _roster_escape_scene(mp):
         if i == 9:
             arm()
         _driver().tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [a, b, c], step)
+    return awv.synthetic_scene(mp, [a, b, c], step)
 
 
 def test_scheduler_exceptions_escaping_the_roster():
-    rec = awd.run_walk_diff(_roster_escape_scene, 14)
+    rec = awv.walk_case(_roster_escape_scene, 14)
     escaped = [e[2] for e in rec.log() if e[0] == "escaped"]
     assert escaped == ["walk", "ClearAI"], escaped
-    c_walked = awd.walked_ticks(rec, "C")
+    c_walked = awv.walked_ticks(rec, "C")
     assert 6 not in c_walked and 9 not in c_walked
     assert 3 in c_walked and 7 in c_walked
 
@@ -1046,17 +1022,17 @@ def _mid_roster_scene(mp):
             s4.AddObjectToSet(z, "Z")
     _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
     made.update(roster_sets(mp, [("S1", [a]), ("S2", [y]), ("S3", [])]))
-    return awd.Scene([a, x, y, z])
+    return awv.Scene([a, x, y, z])
 
 
 def test_ship_added_mid_roster_ticked_this_tick():
-    rec = awd.run_walk_diff(_mid_roster_scene, 5)
-    assert awd.walked_ticks(rec, "X")[:1] == [2], awd.walked_ticks(rec, "X")
+    rec = awv.walk_case(_mid_roster_scene, 5)
+    assert awv.walked_ticks(rec, "X")[:1] == [2], awv.walked_ticks(rec, "X")
     tick2 = rec.ticks[2][0]
-    x_walks = [e for e in tick2 if awd.is_walk_of(e, "X")]
+    x_walks = [e for e in tick2 if awv.is_walk_of(e, "X")]
     assert len(x_walks) == 2, tick2              # once per set
-    assert awd.walked_ticks(rec, "Y") == [0, 1], awd.walked_ticks(rec, "Y")
-    assert awd.walked_ticks(rec, "Z") == [3, 4], awd.walked_ticks(rec, "Z")
+    assert awv.walked_ticks(rec, "Y") == [0, 1], awv.walked_ticks(rec, "Y")
+    assert awv.walked_ticks(rec, "Z") == [3, 4], awv.walked_ticks(rec, "Z")
 
 
 def _reclassify_mid_set_scene(mp):
@@ -1078,14 +1054,14 @@ def _reclassify_mid_set_scene(mp):
             native_combat.reclassify(r)
     _install(a, _plist(a, "ARoot", (1, _leaf(a, "AL", on_update=on_update))))
     roster_sets(mp, [("S1", [a, r, b])])
-    return awd.Scene([a, r, b])
+    return awv.Scene([a, r, b])
 
 
 def test_a_member_reclassified_mid_set_is_tested_when_reached():
-    rec = awd.run_walk_diff(_reclassify_mid_set_scene, 4)
-    walked_r = awd.walked_ticks(rec, "R")
+    rec = awv.walk_case(_reclassify_mid_set_scene, 4)
+    walked_r = awv.walked_ticks(rec, "R")
     assert walked_r == [0, 1], walked_r
-    assert awd.walked_ticks(rec, "B") == [0, 1, 2, 3]
+    assert awv.walked_ticks(rec, "B") == [0, 1, 2, 3]
 
 
 def test_a_replaced_set_manager_is_seen_by_the_ai_roster(monkeypatch):
@@ -1121,14 +1097,14 @@ class _Status(int):
     """A tick status that records its own release."""
 
     def __del__(self):
-        awd.mark(self.owner, "del status", self.tag)
+        awv.mark(self.owner, "del status", self.tag)
 
 
 class _Stamp(float):
     """A sleep stamp that records its own release."""
 
     def __del__(self):
-        awd.mark(self.owner, "del stamp", self.tag)
+        awv.mark(self.owner, "del stamp", self.tag)
 
 
 class _ProbeRoot(_ai().ArtificialIntelligence):
@@ -1144,7 +1120,7 @@ class _ProbeRoot(_ai().ArtificialIntelligence):
         object.__setattr__(self, "_id", ident)
         object.__setattr__(self, "_name", name)
         object.__setattr__(self, "_script", script)
-        object.__setattr__(self, "_owner", awd.current())
+        object.__setattr__(self, "_owner", awv.current())
 
     def __setattr__(self, k, v):
         if callable(v):
@@ -1152,7 +1128,7 @@ class _ProbeRoot(_ai().ArtificialIntelligence):
         object.__setattr__(self, k, v)
 
     def __del__(self):
-        awd.mark(self._owner, "del root", self._name)
+        awv.mark(self._owner, "del root", self._name)
 
 
 def _lifetime_scene(mp):
@@ -1172,7 +1148,7 @@ def _lifetime_scene(mp):
 
     def b_script(root, n):
         if n == 2:
-            b.SetAI(_ProbeRoot(9_100_003, "PB2", b_script))
+            b.SetAI(_ProbeRoot(awv.ai_id(9_100_003), "PB2", b_script))
         return US_ACTIVE
 
     calls = {}
@@ -1181,8 +1157,8 @@ def _lifetime_scene(mp):
         calls[ai._id] = calls.get(ai._id, 0) + 1
         return ai._script(ai, calls[ai._id])
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_100_001, "PA", a_script))
-    b.SetAI(_ProbeRoot(9_100_002, "PB", b_script))
+    a.SetAI(_ProbeRoot(awv.ai_id(9_100_001), "PA", a_script))
+    b.SetAI(_ProbeRoot(awv.ai_id(9_100_002), "PB", b_script))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
 
     def stamp(ship, i):
@@ -1195,11 +1171,11 @@ def _lifetime_scene(mp):
         stamp(a, i)
         stamp(b, i)
         drv.tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [a, b, c], step)
+    return awv.synthetic_scene(mp, [a, b, c], step)
 
 
 def test_roster_locals_are_released_where_python_releases_them():
-    rec = awd.run_walk_diff(_lifetime_scene, 6)
+    rec = awv.walk_case(_lifetime_scene, 6)
     marks = [e[1:] for e in rec.log() if e[0] == "mark" and e[1] != "root.walk"]
     kinds = {m[0] for m in marks}
     assert kinds == {"del root"}, marks
@@ -1212,7 +1188,7 @@ def test_roster_locals_are_released_where_python_releases_them():
     b_set = next(k for k, e in enumerate(tick1)
                  if e[:3] == ("call", "ship.SetAI", ("tuple", "ship", "B")))
     del_pb = tick1.index(("mark", "del root", "PB"))
-    c_walk = next(k for k, e in enumerate(tick1) if awd.is_walk_of(e, "C"))
+    c_walk = next(k for k, e in enumerate(tick1) if awv.is_walk_of(e, "C"))
     assert b_set < del_pb < c_walk, tick1
     assert ("del root", "PA") in marks and ("del root", "PB") in marks
 
@@ -1224,7 +1200,7 @@ def _release_at_clear(ship, owner):
 
     def clear_ai(*args):
         real_clear(*args)
-        awd.mark(owner, "release", awd.release_walk_state())
+        awv.mark(owner, "release", awv.release_walk_state())
     ship.ClearAI = clear_ai
 
 
@@ -1237,34 +1213,32 @@ def _root_lifetime_scene(mp):
     A root walk keeps the root in the walk state (`_reached_this_tick_all`)
     until the next root walk rebinds it, which would mask the roster's `ai`
     local release, so A's ClearAI (the roster calls it at depth 0, between
-    root walks) also drops the walk state (`awd.release_walk_state`, the
-    side's own: Stage 5a Task 6b). A's root is then held only by the
-    roster's `ai` local, which lets it go at B's GetAI statement (the
-    oracle's call; natively the `ai_root` read, Stage 5c Task 8: the native
-    roster calls no GetAI, so a GetAI wrapper marking the point would log on
-    the oracle side alone)."""
+    root walks) also drops the walk state (`awv.release_walk_state`:
+    Stage 5a Task 6b). A's root is then held only by the roster's `ai`
+    local, which lets it go at B's root read (the `ai_root` row, Stage 5c
+    Task 8: the native roster calls no GetAI)."""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     made = {"n": 0}
-    owner = awd.current()
+    owner = awv.current()
     _release_at_clear(a, owner)
 
     def handler(ai, game_time):
-        awd.mark(owner, "walk", ai._name)
+        awv.mark(owner, "walk", ai._name)
         if ai._name.startswith("PB"):
             made["n"] += 1
-            b.SetAI(_ProbeRoot(9_200_010 + made["n"], "PB%d" % made["n"],
-                               None))
+            b.SetAI(_ProbeRoot(awv.ai_id(9_200_010 + made["n"]),
+                               "PB%d" % made["n"], None))
         return US_DONE
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_200_001, "PA", None))
-    b.SetAI(_ProbeRoot(9_200_002, "PB0", None))
+    a.SetAI(_ProbeRoot(awv.ai_id(9_200_001), "PA", None))
+    b.SetAI(_ProbeRoot(awv.ai_id(9_200_002), "PB0", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
     return _scene_of(mp, [a, b, c])
 
 
 def test_roster_releases_a_cleared_or_replaced_root_where_python_does():
-    rec = awd.run_walk_diff(_root_lifetime_scene, 4)
+    rec = awv.walk_case(_root_lifetime_scene, 4)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
     # A's ClearAI dropped the walk state (it held A's root), so Python's
@@ -1298,22 +1272,22 @@ def _ai_less_lifetime_scene(mp):
     statement and C's walk.)"""
     drv = _driver()
     a, b, c = _ship("A"), _ship("B"), _ship("C")
-    owner = awd.current()
+    owner = awv.current()
     _release_at_clear(a, owner)
 
     def handler(ai, game_time):
         return US_DONE
     mp.setitem(drv._DISPATCH_BY_TYPE, _ProbeRoot, handler)
-    a.SetAI(_ProbeRoot(9_300_001, "PA", None))
+    a.SetAI(_ProbeRoot(awv.ai_id(9_300_001), "PA", None))
     _install(c, _plist(c, "CRoot", (1, _leaf(c, "CL"))))
     return _scene_of(mp, [a, b, c])
 
 
 def test_roster_releases_the_ai_local_at_an_ai_less_ship():
-    rec = awd.run_walk_diff(_ai_less_lifetime_scene, 2)
+    rec = awv.walk_case(_ai_less_lifetime_scene, 2)
     tick0 = rec.ticks[0][0]
     del_pa = tick0.index(("mark", "del root", "PA"))
-    c_walk = next(k for k, e in enumerate(tick0) if awd.is_walk_of(e, "C"))
+    c_walk = next(k for k, e in enumerate(tick0) if awv.is_walk_of(e, "C"))
     a_clear = tick0.index(("ret", "ship.ClearAI", ("tuple", "ship", "A"),
                            None))
     # The roster's `ai` local, rebound at the AI-less B (the docstring).
@@ -1334,7 +1308,7 @@ def _finaliser_drop_scene(mp):
     was on the path until this tick, so the root end deactivates it: its
     condition's SetInactive (logged) comes after the finaliser."""
     ai = _ai()
-    owner = awd.current()
+    owner = awv.current()
     ship = _ship("F")
 
     def refuse_wrappers(self, k, v):
@@ -1346,7 +1320,7 @@ def _finaliser_drop_scene(mp):
         __setattr__ = refuse_wrappers
 
         def __del__(self):
-            awd.mark(owner, "cond del")
+            awv.mark(owner, "cond del")
 
     class Gated(ai.ConditionalAI):
         __setattr__ = refuse_wrappers
@@ -1379,14 +1353,14 @@ def _finaliser_drop_scene(mp):
         if i == 5:
             other_cond.SetStatus(0)    # the Remover takes the path
         _driver().tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [ship], step)
+    return awv.synthetic_scene(mp, [ship], step)
 
 
 def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
-    """run_walk_diff compares the call logs entry by entry, so the mark's
-    index is the same on both sides; here it is pinned between the removing
-    script's return and the root end's first condition SetInactive."""
-    rec = awd.run_walk_diff(_finaliser_drop_scene, 8)
+    """The vector holds the call log entry by entry, so the mark's index
+    is held too; here it is pinned between the removing script's return
+    and the root end's first condition SetInactive."""
+    rec = awv.walk_case(_finaliser_drop_scene, 8)
     t = next(k for k, (log, _snap) in enumerate(rec.ticks)
              if ("mark", "cond del") in log)
     assert t == 5, t
@@ -1403,8 +1377,8 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
 #    Focus 1) ────────────────────────────────────────────────────────────────
 
 PS_SKIP_DORMANT = 2
-#: The scene's node IDs by name, written by each side's build (the two
-#: sides allocate the same IDs: the logs name nodes by them).
+#: The scene's node keys by name (``awv.node_key``: the id offset from the
+#: side's base, as the logs name nodes), written by each side's build.
 _MID_IDS = {}
 
 
@@ -1424,7 +1398,7 @@ def _mid_loop_edit_scene(mp):
     def add(n):
         if n == 2:
             new = _leaf(holder["m"], "NewLeaf")
-            _MID_IDS["NewLeaf"] = new.GetID()
+            _MID_IDS["NewLeaf"] = awv.node_key(new)
             holder["mroot"].AddAI(new, 3)
 
     def remove(n):
@@ -1441,7 +1415,7 @@ def _mid_loop_edit_scene(mp):
     _install(m, holder["mroot"])
     r = _ship("R")
     other = _leaf(r, "Other")
-    _MID_IDS["Other"] = other.GetID()
+    _MID_IDS["Other"] = awv.node_key(other)
     holder["other"] = other
     holder["rroot"] = _plist(
         r, "RRoot",
@@ -1456,10 +1430,10 @@ def _mid_loop_edit_scene(mp):
 
 def test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it():
     """Review Focus 1 (spec R7): the walk iterates a child list as Python's
-    list iterator does. run_walk_diff compares every tick's call log and
-    node states; here the scene's claims are pinned on the log."""
+    list iterator does. The vector holds every tick's call log and node
+    states; here the scene's claims are pinned on the log."""
     _MID_IDS.clear()
-    rec = awd.run_walk_diff(_mid_loop_edit_scene, 8)
+    rec = awv.walk_case(_mid_loop_edit_scene, 8)
 
     def updated(tick):
         return {e[2] for e in rec.ticks[tick][0]
@@ -1476,12 +1450,388 @@ def test_a_script_editing_the_list_mid_loop_is_seen_as_python_sees_it():
     assert other not in updated(6)
 
 
+# ── R7: more mid-loop edits of a child list (Stage 7c Task 1, spec §5.5) ────
+#
+# Recorded under the live oracle before Stage 7c replaces the list object's
+# identity with a row version: every way a script can edit or rebind a child
+# list while a walk loop is reading it.
+
+#: Node keys by name, written by each run's build (``awv.node_key``).
+_R7 = {}
+
+
+def _who(name):
+    return ("int", _R7[name])
+
+
+def _r7(node):
+    _R7[node.GetName()] = awv.node_key(node)
+    return node
+
+
+def _updated(rec, tick):
+    return {e[2] for e in rec.ticks[tick][0]
+            if e[:2] == ("call", "script.Update")}
+
+
+def _ais_sizes(rec):
+    return [len(s) - 1 for s in _states(rec, "_ais") if s != awv._ABSENT]
+
+
+def _seq_remove_scene(mp):
+    """A Sequence child's script RemoveAIs, in place, first an EARLIER
+    member (the list shifts under the sequence's index) and later itself."""
+    s = _ship("SR")
+    seq = _r7(_ai().SequenceAI_Create(s, "Seq"))
+    seq.SetLoopCount(-1)
+    holder = {}
+
+    def remove(n):
+        if n == 1:
+            seq.RemoveAI(holder["a"])
+        if n == 2:
+            seq.RemoveAI(holder["b"])
+    holder["a"] = _r7(_leaf(s, "A", done_after=1))
+    holder["b"] = _r7(_leaf(s, "B", done_after=2, on_update=remove))
+    for child in (holder["a"], holder["b"], _r7(_leaf(s, "C", done_after=1)),
+                  _r7(_leaf(s, "D", done_after=1))):
+        seq.AddAI(child)
+    _install(s, seq)
+    return _scene_of(mp, [s])
+
+
+def test_r7_sequence_remove_ai_mid_loop():
+    _R7.clear()
+    rec = awv.walk_case(_seq_remove_scene, 40)
+    sizes = _ais_sizes(rec)
+    assert sizes[0] == 4 and 2 in sizes, sizes
+    assert sizes[-1] == 2, sizes
+    assert any(_who("D") in _updated(rec, t) for t in range(20, 40))
+
+
+def _seq_remove_by_index_scene(mp):
+    """A Sequence scan's refresh calls an EvalFunc that RemoveAIByIndex-es a
+    member AFTER the gate, then one BEFORE it (the list shifts under the
+    scan), then an out-of-range index (a no-op)."""
+    s = _ship("SI")
+    seq = _r7(_ai().SequenceAI_Create(s, "Seq"))
+    seq.SetLoopCount(-1)
+    seq.SetSkipDormant(1)
+    holder = {"k": 0}
+
+    def eval_fn(bOn):
+        holder["k"] += 1
+        k = holder["k"]
+        if k == 2:
+            seq.RemoveAIByIndex(2)
+        if k == 4:
+            seq.RemoveAIByIndex(0)
+        if k == 6:
+            seq.RemoveAIByIndex(9)
+        return US_ACTIVE if k % 3 == 0 else US_DORMANT
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Gated", done_after=1)))
+    for child in (_r7(_leaf(s, "L1", done_after=1)), gate,
+                  _r7(_leaf(s, "L2", done_after=1)),
+                  _r7(_leaf(s, "L3", done_after=1))):
+        seq.AddAI(child)
+    _install(s, seq)
+    return _scene_of(mp, [s])
+
+
+def test_r7_remove_ai_by_index_mid_loop():
+    _R7.clear()
+    rec = awv.walk_case(_seq_remove_by_index_scene, 40)
+    sizes = _ais_sizes(rec)
+    assert {4, 3, 2} <= set(sizes), sizes
+    assert _count(rec, "eval") >= 6, rec.calls()
+
+
+def _probe_root(s, name, probes, rest):
+    """A PriorityList whose first children are dormant, due preprocessor
+    probes (`probes`: (priority, name, on_update)), probed at ticks 0 and 5
+    (interval 0.075 s) and rejected (PS_SKIP_DORMANT), then `rest`."""
+    children = [(prio, _r7(_pre(s, pname, interval=0.075,
+                                result=PS_SKIP_DORMANT, on_update=hook)))
+                for prio, pname, hook in probes]
+    return _r7(_plist(s, name, *(children + list(rest))))
+
+
+def _remove_by_priority_scene(mp):
+    """A probe RemoveAIByPriority-s `Other` (priority 2): a REBIND, so the
+    loop goes on over the old list and still walks `Other` that tick."""
+    holder = {}
+
+    def remove(n):
+        if n == 2:
+            holder["root"].RemoveAIByPriority(2)
+    s = _ship("RP")
+    other = _r7(_leaf(s, "Other"))
+    holder["root"] = _probe_root(s, "Root", [(1, "Probe", remove)],
+                                 [(2, other), (5, _r7(_leaf(s, "Fallback")))])
+    del other
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_remove_ai_by_priority_mid_loop():
+    _R7.clear()
+    rec = awv.walk_case(_remove_by_priority_scene, 8)
+    assert _who("Other") in _updated(rec, 4)
+    assert _who("Other") in _updated(rec, 5)          # the old list
+    assert _who("Other") not in _updated(rec, 6)
+    assert _who("Fallback") in _updated(rec, 6)
+
+
+def _two_rebinds_scene(mp):
+    """Two REBINDS in one loop: a probe RemoveAIByPriority-s `Y` (list L0
+    becomes L1) and arms the gate behind it, whose EvalFunc (the loop's
+    refresh of that child) RemoveAIByPriority-s `Z` (L1 becomes L2). The
+    loop goes on over the ORIGINAL list L0, so `Y` is still walked that
+    tick (over L1 it would be `Z`, over L2 `F`)."""
+    holder = {"armed": False}
+
+    def remove_y(n):
+        if n == 2:
+            holder["armed"] = True
+            holder["root"].RemoveAIByPriority(5)
+
+    def eval_fn(bOn):
+        if holder["armed"]:
+            holder["armed"] = False
+            holder["root"].RemoveAIByPriority(6)
+        return US_DORMANT
+    s = _ship("TR")
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Hidden")))
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "P1", remove_y)],
+        [(2, gate), (5, _r7(_leaf(s, "Y"))), (6, _r7(_leaf(s, "Z"))),
+         (7, _r7(_leaf(s, "F")))])
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_two_rebinds_in_one_loop():
+    _R7.clear()
+    rec = awv.walk_case(_two_rebinds_scene, 8)
+    assert _who("Y") in _updated(rec, 4)
+    assert _updated(rec, 5) & {_who("Y"), _who("Z"), _who("F")} == {
+        _who("Y")}                                    # the original list
+    assert _who("F") in _updated(rec, 6)
+    sizes = _ais_sizes(rec)
+    assert sizes[4] == 5 and sizes[5] == 3, sizes
+
+
+def _rebind_drop_scene(mp):
+    """A probe RemoveAIByPriority-s `Gated`, a ConditionalAI whose only
+    reference is the list and whose condition marks the log when it is
+    finalised (both refuse the harness's instance wrappers, which would make
+    each a reference cycle). The loop goes on over the old list, walks
+    `Gated`, and the old list's release drops it: the mark lands where
+    Python releases it."""
+    ai = _ai()
+    owner = awv.current()
+    holder = {}
+
+    def refuse_wrappers(self, k, v):
+        if callable(v) and not k.startswith("_"):
+            return
+        object.__setattr__(self, k, v)
+
+    class DroppedCond(ai.TGCondition):
+        __setattr__ = refuse_wrappers
+
+        def __del__(self):
+            awv.mark(owner, "cond del")
+
+    class Gated(ai.ConditionalAI):
+        __setattr__ = refuse_wrappers
+
+    def remove(n):
+        if n == 2:
+            holder["root"].RemoveAIByPriority(3)
+    s = _ship("RD")
+    cond = DroppedCond()
+    cond.SetStatus(1)
+    gated = _r7(Gated(s, "Gated"))
+    gated.AddCondition(cond)
+    gated.SetEvaluationFunction(lambda a: US_ACTIVE if a else US_DORMANT)
+    del cond
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "Probe", remove)],
+        [(2, _r7(_leaf(s, "X", dormant=True))), (3, gated),
+         (4, _r7(_leaf(s, "F")))])
+    del gated
+    _install(s, holder["root"])
+    return _scene_of(mp, [s])
+
+
+def test_r7_a_rebind_drops_the_last_reference_to_a_member():
+    _R7.clear()
+    rec = awv.walk_case(_rebind_drop_scene, 8)
+    t = next(k for k, (log, _snap) in enumerate(rec.ticks)
+             if ("mark", "cond del") in log)
+    assert t >= 5, t
+    log = rec.ticks[5][0]
+    probe = next(k for k, e in enumerate(log)
+                 if e[:2] == ("ret", "script.PreUpdate"))
+    evals = [k for k, e in enumerate(log) if e[:2] == ("call", "eval")]
+    assert any(k > probe for k in evals), log    # walked from the old list
+    assert _who("F") in _updated(rec, 6)
+
+
+def _random_add_scene(mp):
+    """A RandomAI's draw (``random.choice`` over ``_untried``) AddAIs a new
+    child while the draw is in progress: the draw sees it (AddAI appends to
+    the same ``_untried`` list the draw was handed)."""
+    import random as _random
+    s = _ship("RA")
+    rand = _r7(_ai().RandomAI_Create(s, "Rand"))
+    for name in ("R1", "R2"):
+        rand.AddAI(_r7(_leaf(s, name, done_after=1)))
+    orig = _random.choice
+    count = {"n": 0}
+
+    def choice(seq):
+        count["n"] += 1
+        if count["n"] in (3, 6):
+            rand.AddAI(_r7(_leaf(s, "New%d" % count["n"], done_after=1)))
+        return orig(seq)
+    mp.setattr(_random, "choice", choice)
+    _install(s, rand)
+    return _scene_of(mp, [s])
+
+
+def test_r7_random_add_ai_mid_draw():
+    _R7.clear()
+    rec = awv.walk_case(_random_add_scene, 40)
+    assert _count(rec, "random.choice") >= 6, rec.calls()
+    assert {2, 3, 4} <= set(_ais_sizes(rec)), set(_ais_sizes(rec))
+    assert any(_who("New3") in _updated(rec, t) for t in range(40))
+
+
+def _all_done_scene(mp):
+    """The edits made just before a PriorityList's ``all(...)`` generator:
+    no Python code runs INSIDE the generator in either walker (it reads each
+    child's status), so the closest reachable edit is the last probe's,
+    after which the loop ends and the generator reads the list. Ship AE:
+    the probe AddAIs a DONE child in place ahead of itself (the generator
+    reads the edited list). Ship RE: the probe REBINDS the list without
+    itself, leaving only DONE children: the generator reads the NEW list,
+    so the root latches US_DONE (over the old list it would not)."""
+    holder = {}
+
+    def done_leaf(s, name):
+        leaf = _r7(_leaf(s, name))
+        leaf._status = US_DONE
+        return leaf
+
+    def add(n):
+        if n == 2:
+            holder["aroot"].AddAI(done_leaf(holder["a"], "AddedDone"), 3)
+
+    def rebind(n):
+        if n == 2:
+            holder["rroot"].RemoveAIByPriority(9)
+    a = _ship("AE")
+    holder["a"] = a
+    holder["aroot"] = _r7(_plist(
+        a, "ARoot", (1, done_leaf(a, "ADone")),
+        (9, _r7(_pre(a, "AProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                     on_update=add)))))
+    _install(a, holder["aroot"])
+    r = _ship("RE")
+    holder["rroot"] = _r7(_plist(
+        r, "RRoot", (1, done_leaf(r, "RDone")),
+        (9, _r7(_pre(r, "RProbe", interval=0.075, result=PS_SKIP_DORMANT,
+                     on_update=rebind)))))
+    _install(r, holder["rroot"])
+    return _scene_of(mp, [a, r])
+
+
+def test_r7_edits_just_before_all_done():
+    _R7.clear()
+    rec = awv.walk_case(_all_done_scene, 8)
+    snap = rec.ticks[5][1]
+    rows = {name: row for name, row in snap["ships"].items()}
+    (rrow,) = [row for name, row in rows.items() if "'RE'" in name]
+    (arow,) = [row for name, row in rows.items() if "'AE'" in name]
+    # RE: the generator read the rebound list, all DONE: the root latched
+    # US_DONE and the roster cleared the ship's AI (fire_ai_done).
+    assert rrow["ai"] is None and rec.ticks[4][1]["ships"][
+        repr(("obj", "ShipClass", "RE"))]["ai"] == ("ai", _R7["RRoot"])
+    assert any(e[:2] == ("call", "fire_ai_done") for e in rec.ticks[5][0])
+    # AE: the generator read the in-place edit and stopped at the probe.
+    aroot = arow["nodes"][_R7["ARoot"]]
+    assert aroot["_status"] != ("int", US_DONE)
+    assert len(aroot["_ais"]) - 1 == 3
+
+
+def _nested_diverged_scene(mp):
+    """While the outer loop has DIVERGED (P1 rebound the list without `X`
+    and armed the gate behind it), the gate's EvalFunc, reached on the old
+    list, starts a nested walk of the SAME root: it walks the NEW list (P1
+    probed again, the gate dormant, then `F`), and the outer loop then goes
+    on over the old list and walks `X`."""
+    drv = _driver()
+    clock = {"t": 1 / 60.0}
+    holder = {"armed": False}
+
+    def remove_x(n):
+        if n == 2:
+            holder["armed"] = True
+            holder["root"].RemoveAI(holder.pop("x"))
+
+    def eval_fn(bOn):
+        if holder["armed"]:
+            holder["armed"] = False
+            drv.tick_ai(holder["root"], clock["t"])
+        return US_DORMANT
+    s = _ship("ND")
+    gate = _r7(_ai().ConditionalAI_Create(s, "Gate"))
+    gate.AddCondition(_cond(1))
+    gate.SetEvaluationFunction(eval_fn)
+    gate.SetContainedAI(_r7(_leaf(s, "Hidden")))
+    holder["x"] = _r7(_leaf(s, "X"))
+    holder["root"] = _probe_root(
+        s, "Root", [(1, "P1", remove_x)],
+        [(2, gate), (3, holder["x"]), (5, _r7(_leaf(s, "F")))])
+    _install(s, holder["root"])
+
+    def step(i):
+        clock["t"] = (i + 1) / 60.0
+        drv.tick_all_ai(clock["t"])
+    return awv.synthetic_scene(mp, [s], step)
+
+
+def test_r7_a_nested_walk_over_the_same_list_while_diverged():
+    _R7.clear()
+    rec = awv.walk_case(_nested_diverged_scene, 8)
+    log5 = rec.ticks[5][0]
+    walks = [k for k, e in enumerate(log5) if awv.is_walk_of(e, "ND")]
+    assert len(walks) >= 2, log5                    # the nested walk
+    assert _who("F") in _updated(rec, 5)            # the new list, nested
+    assert _who("X") in _updated(rec, 5)            # the old list, outer
+    nested_f = next(k for k, e in enumerate(log5)
+                    if e[:2] == ("call", "script.Update")
+                    and e[2] == _who("F"))
+    outer_x = next(k for k, e in enumerate(log5)
+                   if e[:2] == ("call", "script.Update")
+                   and e[2] == _who("X"))
+    assert nested_f < outer_x, log5
+    assert _who("X") not in _updated(rec, 6)
+
 # ── condition evaluation (S2) ────────────────────────────────────────────────
 #
-# The native side evaluates conditions natively from Task 3 on: the priority
-# list's and the sequence's refresh, _tick_conditional's status reads and
-# _eval_conditional (memo included). The harness proves the native side ran it
-# (aitree_conditional_counts) and never the Python bodies.
+# Conditions are evaluated natively from Task 3 on: the priority list's and
+# the sequence's refresh, _tick_conditional's status reads and
+# _eval_conditional (memo included). The vector check proves the run ran it
+# (aitree_conditional_counts).
 
 def _s2_scene_of(mp, ships, actions=None):
     actions = actions or {}
@@ -1490,7 +1840,7 @@ def _s2_scene_of(mp, ships, actions=None):
         if i in actions:
             actions[i]()
         _driver().tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, ships, step)
+    return awv.synthetic_scene(mp, ships, step)
 
 
 def _gated(ship, name, conds, fn, contained):
@@ -1552,13 +1902,13 @@ def _raising_eval_scene(mp):
 
 
 def test_conditional_an_evalfunc_that_raises():
-    rec = awd.run_walk_diff(_raising_eval_scene, 40)
+    rec = awv.walk_case(_raising_eval_scene, 40)
     raised = [e for e in rec.log() if e[0] == "raise" and e[1] == "eval"]
     assert [e[3] for e in raised].count("_Boom") == 3, raised
     assert [e[3] for e in raised].count("KeyError") >= 2, raised
     escaped = [e[1] for e in rec.log() if e[0] == "escaped"]
     assert escaped == ["ValueError"], escaped
-    assert rec.native_entries["native_s2"] > 0, rec.native_entries
+    assert rec.entries["native_s2"] > 0, rec.entries
 
 
 def _chainfollow_scene(mp):
@@ -1591,12 +1941,12 @@ def _chainfollow_scene(mp):
 
 
 def test_conditional_a_non_memoisable_evalfunc():
-    rec = awd.run_walk_diff(_chainfollow_scene, 30)
+    rec = awv.walk_case(_chainfollow_scene, 30)
     assert _count(rec, "eval") >= 30, rec.calls()
     caches = [st["_evalfn_cache"] for _log, snap in rec.ticks
               for ship in snap["ships"].values()
               for st in ship["nodes"].values() if st["type"] == "ConditionalAI"]
-    assert any(c != awd._ABSENT for c in caches)        # Pure is cached
+    assert any(c != awv._ABSENT for c in caches)        # Pure is cached
     statuses = _states(rec, "_status")
     assert ("int", US_DORMANT) in statuses and ("int", US_ACTIVE) in statuses
 
@@ -1653,7 +2003,7 @@ def _direct_status_scene(mp):
 
 
 def test_conditional_status_written_directly_by_a_test():
-    rec = awd.run_walk_diff(_direct_status_scene, 40)
+    rec = awv.walk_case(_direct_status_scene, 40)
     statuses = _states(rec, "_status")
     assert ("int", US_DONE) in statuses          # the fold, and leaves ending
     assert _count(rec, "eval") > 0
@@ -1671,7 +2021,7 @@ def _s2_lifetime_scene(mp):
     points (the `c*` probes, which pinned the `args` lists' lifetime) are
     gone from this scene."""
     ai = _ai()
-    owner = awd.current()
+    owner = awv.current()
     made = {"n": 0}
 
     def status(v, tag):
@@ -1705,7 +2055,7 @@ def _s2_lifetime_scene(mp):
 
 
 def test_conditional_locals_are_released_where_python_releases_them():
-    rec = awd.run_walk_diff(_s2_lifetime_scene, 6)
+    rec = awv.walk_case(_s2_lifetime_scene, 6)
     marks = [e for e in rec.log() if e[0] == "mark"]
     assert len(marks) >= 6, marks
     tick0 = rec.ticks[0][0]
@@ -1718,31 +2068,13 @@ def test_conditional_locals_are_released_where_python_releases_them():
     assert tick0.index(("mark", "del status", "e2")) < upd, tick0
 
 
-def test_harness_catches_a_native_side_that_runs_the_python_s2():
-    def build(mp):
-        ship = _ship()
-        cond = _cond(1)
-        gated = _gated(ship, "G", [cond], lambda b: US_ACTIVE,
-                       _leaf(ship, "L"))
-        _install(ship, _plist(ship, "Root", (1, gated)))
-        drv = _driver()
-
-        def step(i):
-            drv.tick_all_ai((i + 1) / 60.0)
-            if awd.is_native():
-                _oracle_call("_refresh_conditional_status_python", gated)
-        return awd.synthetic_scene(mp, [ship], step)
-    with pytest.raises(AssertionError,
-                       match="ran the Python condition evaluation"):
-        awd.run_walk_diff(build, 5)
-
-
 # ── the walk (Task 4: S4 native) ─────────────────────────────────────────────
 #
-# From Task 4 the native side walks natively: tick_ai, _dispatch_ai and every
-# stock _tick_* handler (aitree_tick). The harness proves the native side ran
-# the native walk and never the Python body (_tick_ai_python). The scenes
-# below pin each Review Focus item of the plan on a tree built for it.
+# From Task 4 the walk is native: tick_ai, _dispatch_ai and every stock
+# _tick_* handler (aitree_tick). The vector check proves the run entered the
+# native walk; tests/unit/test_ai_no_python_walker.py pins the Python bodies'
+# absence. The scenes below pin each Review Focus item of the plan on a tree
+# built for it.
 
 class ScriptedLeaf(Leaf):
     """A PlainAI script whose Update returns `results[n % len]` and marks
@@ -1755,7 +2087,7 @@ class ScriptedLeaf(Leaf):
 
     def Update(self):
         self.n += 1
-        awd.mark(self.owner, "focus in Update", self.pCodeAI.GetName(),
+        awv.mark(self.owner, "focus in Update", self.pCodeAI.GetName(),
                  self.pCodeAI.HasFocus())
         if self.on_update is not None:
             self.on_update(self.n)
@@ -1779,7 +2111,7 @@ class ScriptedPre(Pre):
 
     def PreUpdate(self, dEndTime):
         self.n += 1
-        awd.mark(self.owner, "focus in PreUpdate", self.pCodeAI.GetName(),
+        awv.mark(self.owner, "focus in PreUpdate", self.pCodeAI.GetName(),
                  self.pCodeAI.HasFocus())
         if self.on_update is not None:
             self.on_update(self.n)
@@ -1836,7 +2168,7 @@ def _rollback_scene(mp):
     list still stops at it that tick. C: every child DONE, so the list is
     DONE. D: a dormant ConditionalAI and a dormant PlainAI child are skipped
     without a dispatch."""
-    owner = awd.current()
+    owner = awv.current()
     holder = {}
     a = _ship("A")
     probe = _spre(a, "AProbe", [US_DORMANT] * 3 + [0] * 4 + [US_DORMANT] * 2,
@@ -1878,7 +2210,7 @@ def _rollback_scene(mp):
 
 
 def test_priority_child_rollback_and_the_priority_rules():
-    rec = awd.run_walk_diff(_rollback_scene, 150)
+    rec = awv.walk_case(_rollback_scene, 150)
     pre = _marks(rec, "focus in PreUpdate")
     assert ("AProbe", 1) in pre and ("AProbe", 0) not in pre, pre
     assert _count(rec, "script.PreUpdate") >= 8, rec.calls()
@@ -1896,7 +2228,7 @@ def _bypass_scene(mp):
     not interruptable, the preprocessor is not consulted at all (neither
     arm); the contained node's hook toggles SetInterruptable, and its DONE
     ends the bypass and folds into the preprocessor."""
-    owner = awd.current()
+    owner = awv.current()
     holder = {}
     s = _ship("S")
 
@@ -1917,7 +2249,7 @@ def _bypass_scene(mp):
 
 
 def test_the_non_interruptable_bypass():
-    rec = awd.run_walk_diff(_bypass_scene, 160)
+    rec = awv.walk_case(_bypass_scene, 160)
     # The flag took both values (the walk reads `_interruptable` itself since
     # Stage 5a Task 2; compared in the node state every tick).
     assert len(set(_states(rec, "_interruptable"))) == 2, \
@@ -1940,7 +2272,7 @@ def _ps_scene(mp):
     PS_NORMAL replaces None, and the stored value is an exact int 0-4 (the
     row owns it since Stage 5c: plan P17, any other result is stored as the
     PS_* it equals, else PS_INVALID, which gives the same decision)."""
-    owner = awd.current()
+    owner = awv.current()
     ships = []
     for k, value in enumerate(_PS_VALUES):
         s = _ship("PS%d" % k)
@@ -1957,14 +2289,12 @@ def _ps_scene(mp):
 def test_ps_status_mapping_in_both_arms():
     from engine.appc import native_combat
     before = native_combat.ai_row_counts()["last_status_coerced"]
-    rec = awd.run_walk_diff(_ps_scene, 90)
+    rec = awv.walk_case(_ps_scene, 90)
     seen = set(_states(rec, "_last_preprocess_status"))
     # Only exact ints 0-4 are ever stored (P17): 7, -1, 1.0, True and "x"
     # were stored as the PS_* they equal, else PS_INVALID ...
-    assert seen - {awd._ABSENT} == {("int", k) for k in range(5)}, seen
-    # ... and coercions were counted: at least ten over the two runs (the
-    # counter is shared by both sides, so this does not show that each side
-    # counted its own).
+    assert seen - {awv._ABSENT} == {("int", k) for k in range(5)}, seen
+    # ... and coercions were counted: at least ten over the run.
     coerced = native_combat.ai_row_counts()["last_status_coerced"] - before
     assert coerced >= 2 * 5, coerced
     assert _count(rec, "ship.ClearAI") == 0
@@ -1975,7 +2305,7 @@ def _retain_scene(mp):
     on the way in, no second GotFocus on the way out), found through a
     PriorityList's (priority, node) tuples, a Sequence's plain list and a
     preprocessor's contained node; a node without focus is not re-recorded."""
-    owner = awd.current()
+    owner = awv.current()
     s = _ship("R")
     deep = _sleaf(s, "Deep", owner=owner, interval=0.02)
     inner_pre = _spre(s, "InnerPre", [0], deep, owner=owner, interval=0.04)
@@ -1993,7 +2323,7 @@ def _retain_scene(mp):
 
 
 def test_skip_active_retains_the_subtree_focus():
-    rec = awd.run_walk_diff(_retain_scene, 150)
+    rec = awv.walk_case(_retain_scene, 150)
     assert ("int", 1) in set(_states(rec, "_last_preprocess_status"))
     assert _count(rec, "script.GotFocus") >= 2, rec.calls()
     assert _count(rec, "script.LostFocus") == 0, rec.calls()
@@ -2038,8 +2368,8 @@ def _sequence_live_scene(mp):
 
 
 def test_sequence_takes_n_once_and_reads_its_list_live():
-    rec = awd.run_walk_diff(_sequence_live_scene, 60)
-    sizes = {len(st) - 1 for st in _states(rec, "_ais") if st != awd._ABSENT}
+    rec = awv.walk_case(_sequence_live_scene, 60)
+    sizes = {len(st) - 1 for st in _states(rec, "_ais") if st != awv._ABSENT}
     assert {3, 4} <= sizes, sizes
     assert _count(rec, "eval") >= 12, rec.calls()
 
@@ -2051,8 +2381,8 @@ _OOA_Y_DIES = 20
 def _ooa_scene(mp):
     """The one-slot out-of-action cache: X's preprocessor walks Y's tree mid-walk (a
     nested, non-root tick_ai), which moves the slot to Y, so X's next node
-    re-decides; the hook also asks for the walk state's release, which both
-    walkers refuse inside a walk (False, nothing dropped). Y dies
+    re-decides; the hook also asks for the walk state's release, which the
+    walk refuses inside a walk (False, nothing dropped). Y dies
     (SetDying) at tick _OOA_Y_DIES while X lives, so from then on the slot
     holds (Y, dead) when X's contained nodes are dispatched: a walk serving
     Y's verdict to them would leave XLeaf unrun. X dies at tick 40. Since
@@ -2060,25 +2390,25 @@ def _ooa_scene(mp):
     effect: which leaves ran (marked per tick), the walks, and the ClearAI
     that follows X's root US_DONE."""
     drv = _driver()
-    owner = awd.current()
+    owner = awv.current()
     clock = {"i": 0}
     x, y = _ship("X"), _ship("Y")
     y_root = _plist(y, "YRoot", (1, _leaf(
-        y, "YLeaf", on_update=lambda n: awd.mark(owner, "yleaf", clock["i"]))))
+        y, "YLeaf", on_update=lambda n: awv.mark(owner, "yleaf", clock["i"]))))
     _install(y, y_root)
 
     def x_hook(n):
         if n % 3 == 0:
             drv.tick_ai(y_root, (clock["i"] + 1) / 60.0)
         if n % 5 == 0:
-            awd.mark(owner, "release", awd.release_walk_state())
+            awv.mark(owner, "release", awv.release_walk_state())
 
     # The hook runs in the preprocessor, so X's contained nodes are still
     # dispatched after the slot has moved (and re-decide).
     _install(x, _plist(x, "XRoot", (1, _pre(x, "XPre", _plist(
         x, "XInner", (1, _leaf(
             x, "XLeaf",
-            on_update=lambda n: awd.mark(owner, "xleaf", clock["i"])))),
+            on_update=lambda n: awv.mark(owner, "xleaf", clock["i"])))),
         on_update=x_hook))))
 
     def step(i):
@@ -2088,28 +2418,28 @@ def _ooa_scene(mp):
         if i == 40:
             x.SetDying(1)
         drv.tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [x], step, extra_ships=[y])
+    return awv.synthetic_scene(mp, [x], step, extra_ships=[y])
 
 
 def test_the_out_of_action_slot():
-    rec = awd.run_walk_diff(_ooa_scene, 50)
-    walked = awd.walked_ticks(rec, "X")
+    rec = awv.walk_case(_ooa_scene, 50)
+    walked = awv.walked_ticks(rec, "X")
     # Walked every tick up to its death: at tick 40 the root is US_DONE, the
     # roster clears the AI, and nothing is walked after.
     assert walked == list(range(41)), walked
     assert _count(rec, "ship.ClearAI") == 1             # X died at tick 40
     # Y's tree was walked (nested, from X's hook) while it was dying, so the
     # slot held (Y, dead) before X's contained nodes ran on those ticks...
-    y_dying_walks = [t for t in awd.walked_ticks(rec, "Y")
+    y_dying_walks = [t for t in awv.walked_ticks(rec, "Y")
                      if _OOA_Y_DIES <= t < 40]
-    assert len(y_dying_walks) >= 5, awd.walked_ticks(rec, "Y")
+    assert len(y_dying_walks) >= 5, awv.walked_ticks(rec, "Y")
     marks = [e[1:] for e in rec.log() if e[0] == "mark"]
     assert sorted({t for k, t in marks if k == "yleaf"}) \
         == list(range(2, _OOA_Y_DIES, 3)), marks        # Y ran until dying
     # ... and X's leaf still ran on every tick X lived, those included.
     assert sorted(t for k, t in marks if k == "xleaf") == list(range(40)), \
         marks
-    # Asked inside the walk, the release drops nothing, on both sides.
+    # Asked inside the walk, the release drops nothing.
     releases = [t for k, t in marks if k == "release"]
     assert len(releases) >= 8 and set(releases) == {False}, marks
 
@@ -2155,7 +2485,7 @@ def _walk_lifetime_scene(mp):
     `had_focus` / `idx` locals read the row) and it is released at its
     write."""
     drv = _driver()
-    owner = awd.current()
+    owner = awv.current()
     s = _ship("L")
     leaf = _ai().PlainAI_Create(s, "StampLeaf")
     leaf._script_instance = _StampLeaf(leaf, owner, 0.02)
@@ -2177,7 +2507,7 @@ def _walk_lifetime_scene(mp):
         pre._has_focus = _probe(_Status(0), owner, "had_focus %d" % i)
         seq._current_index = _probe(_Status(0), owner, "idx %d" % i)
         drv.tick_all_ai((i + 1) / 60.0)
-    return awd.synthetic_scene(mp, [s], step)
+    return awv.synthetic_scene(mp, [s], step)
 
 
 def _probe(value, owner, tag):
@@ -2186,14 +2516,14 @@ def _probe(value, owner, tag):
 
 
 def test_walk_locals_are_released_where_python_releases_them():
-    rec = awd.run_walk_diff(_walk_lifetime_scene, 12)
+    rec = awv.walk_case(_walk_lifetime_scene, 12)
     tags = [m[0].split()[0] for m in _marks(rec, "del status")]
     tags += [m[0].split()[0] for m in _marks(rec, "del stamp")]
     for kind in ("plain", "pre", "had_focus", "idx"):
         assert kind in tags, (kind, tags)
     # The rows hold ints, so the had_focus and idx probes are released AT
-    # their writes: before that tick's first script call, on both sides
-    # (the logs are compared call for call).
+    # their writes: before that tick's first script call (the vector holds
+    # the log call for call).
     scripted = 0
     for t, (log, _snap) in enumerate(rec.ticks):
         first = next((k for k, e in enumerate(log)
@@ -2212,18 +2542,18 @@ def _sink_scene(patched=None, breakdown=False):
     preprocessing probe (rollback) over a gated sequence holding a random
     node; a builder; a SKIP_ACTIVE preprocessor; a condition-only gate. With
     `patched`, that ai_driver global is replaced by a pass-through that marks
-    each call, so both walkers must call it where Python does."""
+    each call, so the walk must call it where Python did (the oracle)."""
     def build(mp):
         drv = _driver()
-        owner = awd.current()
+        owner = awv.current()
         if breakdown:
             mp.setattr(drv, "_AI_BREAKDOWN", {})
         if patched is not None:
             orig = getattr(drv, patched)
 
             def through(*a, _orig=orig, _name=patched):
-                if awd.glue_gate(_name, a):
-                    awd.mark(owner, "patched", _name)
+                if awv.glue_gate(_name, a):
+                    awv.mark(owner, "patched", _name)
                 return _orig(*a)
             mp.setattr(drv, patched, through)
         s1 = _ship("P")
@@ -2270,8 +2600,8 @@ def _sink_scene(patched=None, breakdown=False):
 
 
 def test_every_stock_handler_runs_natively():
-    rec = awd.run_walk_diff(_sink_scene(), 90)
-    kinds = rec.native_entries["native_handlers"]
+    rec = awv.walk_case(_sink_scene(), 90)
+    kinds = rec.entries["native_handlers"]
     assert len(kinds) == 7 and all(k > 0 for k in kinds), kinds
     assert _count(rec, "random.choice") >= 2 and _count(rec, "eval") > 0
 
@@ -2292,7 +2622,7 @@ _PATCHABLE = (
 
 @pytest.mark.parametrize("name", _PATCHABLE)
 def test_a_patched_driver_function_is_called_by_both_walkers(name):
-    rec = awd.run_walk_diff(_sink_scene(name), 90)
+    rec = awv.walk_case(_sink_scene(name), 90)
     assert ("patched", name) in {e[1:3] for e in rec.log()
                                  if e[0] == "mark"}, name
 
@@ -2319,7 +2649,7 @@ def test_a_stock_walk_never_enters_a_forwarder():
 
     sys.setprofile(prof)
     try:
-        rec = awd.run_side(_sink_scene(), 90, native=True)
+        rec = awv.run_scene(_sink_scene(), 90)
     finally:
         sys.setprofile(None)
     handlers = rec.entries["native_handlers"]
@@ -2329,45 +2659,20 @@ def test_a_stock_walk_never_enters_a_forwarder():
 
 
 def test_the_ai_breakdown_path_dispatches_through_timed_dispatch():
-    rec = awd.run_walk_diff(_sink_scene("_timed_dispatch", breakdown=True), 60)
+    rec = awv.walk_case(_sink_scene("_timed_dispatch", breakdown=True), 60)
     assert any(e[:3] == ("mark", "patched", "_timed_dispatch")
                for e in rec.log())
-
-
-def _oracle_call(name, *args):
-    """The oracle's `name` run on the native side, inside ``oracle.install``
-    (5a spec §2 item 6: its globals bound fresh, so the ai_driver names the
-    engine deleted are never read bare), undone at once."""
-    with pytest.MonkeyPatch.context() as m2:
-        oracle.install(m2)
-        return oracle.clone(name)(*args)
-
-
-def test_harness_catches_a_native_side_that_runs_the_python_walk():
-    def build(mp):
-        ship = _ship()
-        _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
-        drv = _driver()
-
-        def step(i):
-            t = (i + 1) / 60.0
-            drv.tick_all_ai(t)
-            if awd.is_native():
-                _oracle_call("_tick_ai_python", ship.GetAI(), t)
-        return awd.synthetic_scene(mp, [ship], step)
-    with pytest.raises(AssertionError, match="ran the Python walk"):
-        awd.run_walk_diff(build, 5)
 
 
 # ── focus and activation bookkeeping (Task 5: S3 native) ─────────────────────
 #
 # From Task 5 the root end of a native walk is native too: _reconcile_focus
 # (with _dispatch_lost_focus), _flush_pending_got_focus and _reconcile_active.
-# The harness proves the native side ran them natively. Since Stage 5a Task
+# The vector check proves the run ran them natively. Since Stage 5a Task
 # 6c an ArtificialIntelligence's SetActive / SetInactive edge is native too
 # (the edge test, the store and, on an edge, _on_activated / _on_deactivated;
-# the methods are never called), so the harness does not wrap them: the
-# reconciliation is compared through `_is_active_in_tree`, the conditions'
+# the methods are never called), so the recorder does not wrap them: the
+# reconciliation is held through `_is_active_in_tree`, the conditions'
 # SetActive / SetInactive (made by ConditionalAI's hooks, Python) and the
 # node states.
 
@@ -2407,7 +2712,7 @@ def _handover_scene(latch=False):
     `latch`: APre's GotFocus latches ALeaf (queued after it) by hand, so the
     flush must skip ALeaf's GotFocus at that arrival."""
     def build(mp):
-        owner = awd.current()
+        owner = awv.current()
         s = _ship("H")
         cond = _cond(0)
         a_leaf = _sleaf(s, "ALeaf", owner=owner, interval=0.02)
@@ -2420,10 +2725,10 @@ def _handover_scene(latch=False):
         _install(s, _plist(s, "HRoot", (1, gate), (2, b)))
         if latch:
             def got_focus():
-                awd.mark(owner, "APre GotFocus")
+                awv.mark(owner, "APre GotFocus")
                 a_leaf._got_focus_called = True
             a._preprocessing_instance.GotFocus = got_focus
-            a_leaf._script_instance.GotFocus = lambda: awd.mark(
+            a_leaf._script_instance.GotFocus = lambda: awv.mark(
                 owner, "ALeaf GotFocus")
         t = _ship("T")
         t_cond = _cond(1)
@@ -2445,8 +2750,8 @@ def _handover_ticks(rec):
 
 
 def test_the_root_end_runs_its_four_phases_natively_in_order():
-    rec = awd.run_walk_diff(_handover_scene(), 90)
-    assert all(rec.native_entries["native_reconcile"]), rec.native_entries
+    rec = awv.walk_case(_handover_scene(), 90)
+    assert all(rec.entries["native_reconcile"]), rec.entries
     checked = 0
     for t in _handover_ticks(rec):
         pos = _phase_positions(rec, t, "H")
@@ -2465,7 +2770,7 @@ def test_the_root_end_runs_its_four_phases_natively_in_order():
 
 
 def test_a_got_focus_latched_before_the_flush_is_skipped():
-    rec = awd.run_walk_diff(_handover_scene(latch=True), 90)
+    rec = awv.walk_case(_handover_scene(latch=True), 90)
     assert len(_marks(rec, "APre GotFocus")) >= 2
     # ALeaf arrives with APre each time, queued after it; APre's GotFocus
     # latches it first, so the flush skips it
@@ -2474,10 +2779,10 @@ def test_a_got_focus_latched_before_the_flush_is_skipped():
 
 
 def test_stock_node_activation_tests_with_no_edge_are_counted_natively():
-    rec = awd.run_walk_diff(_handover_scene(), 90)
+    rec = awv.walk_case(_handover_scene(), 90)
     calls = rec.calls()
     assert calls["cond.SetInactive"] >= 2 and calls["cond.SetActive"] >= 2
-    assert rec.native_entries["activation_skips"] > 50, rec.native_entries
+    assert rec.entries["activation_skips"] > 50, rec.entries
 
 
 def _patched_activation_scene(mp):
@@ -2485,13 +2790,13 @@ def _patched_activation_scene(mp):
     the stock body does (the harness wraps no node's SetActive /
     SetInactive; the native side never calls them, Stage 5a Task 6c). Since
     Stage 5c the node's row owns the flag (a subclass may not shadow it,
-    pre-flight PF2, and the row holds a bool, plan P9), so what both sides
-    must agree on is the row, compared in the snapshot every tick: a
+    pre-flight PF2, and the row holds a bool, plan P9), so what the vector
+    holds is the row, compared in the snapshot every tick: a
     sequence moving along (Plain, Truthy) and a gate (`cond`) that closes
     and reopens over Falsy, so edges happen both ways; the flag is also
     written from outside the walk (Truthy's True at tick 5, Falsy's False at
     tick 12, as its gate closes), which the edge tests then read."""
-    owner = awd.current()
+    owner = awv.current()
     s = _ship("P")
     steps = (US_ACTIVE, US_DONE)            # so the sequence moves along
     plain = _sleaf(s, "Plain", steps, owner=owner, interval=0.03)
@@ -2539,7 +2844,7 @@ def _activation_edges(rec, ship_name):
 
 
 def test_the_activation_edge_reads_and_writes_like_the_stock_body():
-    rec = awd.run_walk_diff(_patched_activation_scene, 90)
+    rec = awv.walk_case(_patched_activation_scene, 90)
     p = _activation_edges(rec, "P")
     assert p["on"] >= 10 and p["off"] >= 10, p     # the sequence moves along
     g = _activation_edges(rec, "G")
@@ -2547,14 +2852,14 @@ def test_the_activation_edge_reads_and_writes_like_the_stock_body():
     calls = rec.calls()
     assert calls["cond.SetInactive"] >= 1 and calls["cond.SetActive"] >= 2, \
         calls
-    assert rec.native_entries["activation_skips"] > 0, rec.native_entries
+    assert rec.entries["activation_skips"] > 0, rec.entries
 
 
 def _raising_activate_scene(mp):
     """A ConditionalAI whose ConditionScripts' Activate / Deactivate raise:
     swallowed inside ConditionScript.SetActive / SetInactive (as today), so
     the reconciliation goes on to the next node."""
-    owner = awd.current()
+    owner = awv.current()
     ai = _ai()
 
     class Raising:
@@ -2582,7 +2887,7 @@ def _raising_activate_scene(mp):
 
 
 def test_a_condition_activate_that_raises_is_swallowed():
-    rec = awd.run_walk_diff(_raising_activate_scene, 50)
+    rec = awv.walk_case(_raising_activate_scene, 50)
     log = rec.log()
     assert not [e for e in log if e[0] == "escaped"]
     raised = Counter(e[1] for e in log if e[0] == "raise")
@@ -2623,7 +2928,7 @@ def _nested_reconcile_scene(mp):
     c = ai.ConditionScript()
     c._instance = Hook()
     c.SetStatus(1)
-    owner = awd.current()
+    owner = awv.current()
     leaf = _sleaf(s, "Leaf", owner=owner, interval=0.02)
     pre = _spre(s, "Pre", [0], leaf, owner=owner, interval=0.05)
     pre._preprocessing_instance.GotFocus = lambda: walk_own("got")
@@ -2642,11 +2947,11 @@ def _nested_reconcile_scene(mp):
         if i == 40:
             c.SetStatus(1)
         drv.tick_all_ai(clock["t"])
-    return awd.synthetic_scene(mp, [s], step, extra_ships=[other])
+    return awv.synthetic_scene(mp, [s], step, extra_ships=[other])
 
 
 def test_a_nested_root_walk_from_the_root_end():
-    rec = awd.run_walk_diff(_nested_reconcile_scene, 60)
+    rec = awv.walk_case(_nested_reconcile_scene, 60)
     calls = rec.calls()
     assert calls["cond.Activate"] >= 2 and calls["cond.Deactivate"] >= 1
     assert calls["script.GotFocus"] >= 1 and calls["script.LostFocus"] >= 1
@@ -2658,7 +2963,7 @@ def test_a_nested_root_walk_from_the_root_end():
                 depth += 1
             elif e[:2] in (("ret", hook), ("raise", hook)):
                 depth -= 1
-            elif depth and awd.is_walk_of(e, ship):
+            elif depth and awv.is_walk_of(e, ship):
                 found += 1
         return found
     assert nested_walks("cond.Activate", "Other") >= 1
@@ -2678,7 +2983,7 @@ class _BadSig:
         self.inst = inst
 
     def __call__(self, *a):
-        awd.mark(self.inst.owner, "arity", "Weird", len(a))
+        awv.mark(self.inst.owner, "arity", "Weird", len(a))
         return 0
 
 
@@ -2689,11 +2994,11 @@ class _Multi:
         self.Weird = _BadSig(self)
 
     def One(self, dEndTime):
-        awd.mark(self.owner, "arity", "One", 1)
+        awv.mark(self.owner, "arity", "One", 1)
         return 0
 
     def Zero(self):
-        awd.mark(self.owner, "arity", "Zero", 0)
+        awv.mark(self.owner, "arity", "Zero", 0)
         return 0
 
     def GetNextUpdateTime(self):
@@ -2708,7 +3013,7 @@ def _arity_scene(mp):
     taken (assumed 0-arg), the stale method named again after another (a
     miss: re-probed, 1), and a new instance under the same method name whose
     method takes no argument (a miss on the instance alone: 0)."""
-    owner = awd.current()
+    owner = awv.current()
     s = _ship("A")
     pre = _ai().PreprocessingAI_Create(s, "Pre")
     inst = _Multi(pre, owner)
@@ -2722,7 +3027,7 @@ def _arity_scene(mp):
 
     def stale():
         def zero_now_one(dEndTime):
-            awd.mark(owner, "arity", "Stale", 1)
+            awv.mark(owner, "arity", "Stale", 1)
             return 0
         inst.Zero = zero_now_one
 
@@ -2736,7 +3041,7 @@ def _arity_scene(mp):
 
 
 def test_the_preprocessor_arity_cache_paths():
-    rec = awd.run_walk_diff(_arity_scene, 60)
+    rec = awv.walk_case(_arity_scene, 60)
     by_tick = [(t, e[2:]) for t, (log, _s) in enumerate(rec.ticks)
                for e in log if e[:2] == ("mark", "arity")]
     for lo, hi, want in ((0, 10, ("One", 1)), (10, 20, ("Zero", 0)),
@@ -2754,7 +3059,7 @@ class _SelectLike(Pre):
     """A SelectTarget-shaped preprocessor: a callable DamageEvent and a bound
     pCodeAI, so _tick_preprocessing calls _ensure_select_target_initialized.
     Uninitialised (the sentinel is never set: the scene's flaky stand-in
-    does not call the real one), so both walkers call it every visit; also
+    does not call the real one), so the walk calls it every visit; also
     FireScript-shaped (`lWeapons`, `idTargetedSubsystem` in its own
     __dict__), so `_sync_fire_script_target_subsystem` is called too."""
 
@@ -2779,11 +3084,10 @@ def _glue_escape_scene(mp):
 
     def flaky(name, nth, glue, orig):
         # Counts and raises only for a call the native walk would make
-        # (awd.glue_gate): the frozen oracle calls both names
-        # unconditionally. `_ensure`'s stand-in never calls the real one, so
-        # the sentinel stays unset and both sides call it every visit.
+        # (awv.glue_gate). `_ensure`'s stand-in never calls the real one,
+        # so the sentinel stays unset and the walk calls it every visit.
         def fn(*a):
-            if not awd.glue_gate(glue, a):
+            if not awv.glue_gate(glue, a):
                 return orig(*a)
             counts[name] += 1
             if counts[name] == nth:
@@ -2827,125 +3131,6 @@ def _glue_escape_scene(mp):
 
 
 def test_engine_glue_raising_escapes_the_walk():
-    rec = awd.run_walk_diff(_glue_escape_scene, 40)
+    rec = awv.walk_case(_glue_escape_scene, 40)
     escaped = sorted(e[2] for e in rec.log() if e[0] == "escaped")
     assert escaped == ["_ensure_select", "_sync_fire"], escaped
-
-
-# ── the real fights ──────────────────────────────────────────────────────────
-
-def test_k1_gameloop_ai_trees():
-    # The warm-up runs the whole fight (as test_ai_sdk_scripts_differential
-    # does): each side's load now deletes the world before it (tests/helpers/
-    # fresh_world.py), but the SDK's module-level Conditions/
-    # ConditionIncomingTorps g_dInternalInstances keeps the entries of AI
-    # trees a ship lost without a teardown (ShipClass.ClearAI / SetAI
-    # deactivate the old tree, they do not tear it down; Friend-3 and
-    # Enemy-3 are cleared in every run of this fight), so a side starts with
-    # the keys every earlier full fight left. A 2-tick warm-up left none: the
-    # Python side then built an internal instance (one more object id) where
-    # the native side reused the one the Python side left.
-    rec = awd.run_walk_diff(_k1_scene(), 600, warm_ticks=600, aba=True)
-    calls = rec.calls()
-    assert calls["script.Update"] > 100, calls
-    # Condition reads and node activation edges are native (Stage 5a Task
-    # 6c): compared by effect, the EvalFunc arguments, the conditions' own
-    # SetActive (made by their ConditionalAI's _on_activated) and the node
-    # states.
-    assert calls["eval"] > 0 and calls["cond.SetActive"] > 0, calls
-    assert calls["script.GotFocus"] > 0
-    assert rec.native_entries["activation_skips"] > 1000, rec.native_entries
-    assert calls["_sync_fire_script_target_subsystem"] > 0
-    assert calls["_ensure_select_target_initialized"] > 0
-
-
-def test_sdk_dumb_fire_trees():
-    rec = awd.run_walk_diff(_k1_scene(dumb_fire=True), 300, warm_ticks=2,
-                            aba=True)
-    assert rec.calls()["script.Update"] > 100
-
-
-# ── the harness fails when the sides differ ──────────────────────────────────
-
-def _negative_scene(kind):
-    def build(mp):
-        ship = _ship()
-        leaf = _leaf(ship, "Leaf", interval=0.05)
-        root = _plist(ship, "Root", (1, leaf))
-        _install(ship, root)
-        drv = _driver()
-
-        def step(i):
-            if awd.is_native():
-                if kind == "state" and i == 7:
-                    leaf._status = US_DORMANT
-                if kind == "log" and i == 9:
-                    leaf.ForceUpdate()
-            drv.tick_all_ai((i + 1) / 60.0)
-            if awd.is_native() and kind == "stamp" and i == 11:
-                ship._ai_next_walk_due += 1 / 120.0
-        return awd.synthetic_scene(mp, [ship], step)
-    return build
-
-
-def test_harness_catches_a_node_status_mutated_in_the_second_run():
-    with pytest.raises(AssertionError) as err:
-        awd.run_walk_diff(_negative_scene("state"), 30)
-    assert "tick 7" in str(err.value) and "_status" in str(err.value), err.value
-
-
-def test_harness_catches_an_extra_call_in_the_second_run():
-    with pytest.raises(AssertionError) as err:
-        awd.run_walk_diff(_negative_scene("log"), 30)
-    assert "tick 9" in str(err.value) and "ForceUpdate" in str(err.value), \
-        err.value
-
-
-def test_harness_catches_a_native_side_that_never_enters_the_native_walker():
-    def build(mp):
-        ship = _ship()
-        _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
-
-        def step(i):
-            if not awd.is_native():                 # the native entry is skipped
-                _driver().tick_all_ai((i + 1) / 60.0)
-        return awd.synthetic_scene(mp, [ship], step)
-    with pytest.raises(AssertionError, match="never entered the native walker"):
-        awd.run_walk_diff(build, 5)
-
-
-def test_harness_catches_a_native_side_that_runs_the_python_walker():
-    def build(mp):
-        ship = _ship()
-        _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
-        drv = _driver()
-
-        def step(i):
-            t = (i + 1) / 60.0
-            if awd.is_native() and i > 0:
-                _oracle_call("_tick_all_ai_python", t)     # the oracle's roster
-            else:
-                drv.tick_all_ai(t)
-        return awd.synthetic_scene(mp, [ship], step)
-    with pytest.raises(AssertionError, match="ran the Python walker"):
-        awd.run_walk_diff(build, 5)
-
-
-def test_harness_catches_a_native_entry_that_never_starts_the_native_roster():
-    def build(mp):
-        ship = _ship()
-        _install(ship, _plist(ship, "Root", (1, _leaf(ship, "Leaf"))))
-        drv = _driver()
-        # The entry point runs, but its roster is a Python stand-in.
-        mp.setattr(drv, "_aitree_tick_all",
-                   lambda t, g: drv.tick_ai(ship.GetAI(), t))
-        return awd.synthetic_scene(mp, [ship])
-    with pytest.raises(AssertionError, match="native roster never ran"):
-        awd.run_walk_diff(build, 5)
-
-
-def test_harness_catches_a_wrong_sleep_stamp():
-    with pytest.raises(AssertionError) as err:
-        awd.run_walk_diff(_negative_scene("stamp"), 30)
-    assert "tick 11" in str(err.value) and "walk_due" in str(err.value), \
-        err.value

@@ -3,11 +3,15 @@
 // The AI tree engine (phase 6 AI part 4, A5), built in seams. THE PYTHON
 // WALKER IS GONE FROM THE ENGINE (Task 8): what this file calls
 // `_tick_all_ai_python`, `_tick_ai_python`, the `_tick_*` bodies and the
-// `*_python` condition bodies lives only in
+// `*_python` condition bodies lived, until native App layer Stage 7c
+// retired it, only in the frozen test oracle
 // tests/helpers/ai_walker_oracle.py (verbatim as of commit 1a9aa97af, then
-// kept equal to this walk: a change here changes the oracle in the same
-// commit), the reference the differential harness
-// (tests/helpers/ai_walk_diff.py) holds this walker equal to. In ai_driver
+// kept equal to this walk). This walk is now held to the vectors recorded
+// while the oracle agreed with it (tests/fixtures/ai_walk_vectors/, checked
+// by tests/unit/test_ai_walk_vectors.py and its siblings; Stage 7c spec
+// §10): a change here that moves a vector is BLOCKED unless Mark rules it a
+// behaviour change. "The oracle's" below names the retired Python
+// statement a step stands for (it is in git history). In ai_driver
 // the names with a Python caller outside the walk are one-statement
 // FORWARDERS into this unit (`aitree_run` for the ones without a binding of
 // their own): Python entry points, not patch points (Stage 5a Task 6a, spec
@@ -142,20 +146,36 @@
 // IsDead reads `_dead` (getters_rows.cc owned_truth). The oracle's and
 // the harness's reads of these are attribute reads (R16, risk 1).
 //
-// THE MIRRORED NODE FIELDS (Stage 5c Task 3; spec §1 rows 3-4, R2, R7, R11;
-// plan P10, P14; our design). The fields only Python writes but the walk
-// reads -- `_ship`, `_interruptable`, `_contained_ai`, `_current_child`,
-// `_ais` (handles, PriorityList priorities, shape, list identity),
-// `_skip_dormant`, `_conditions`, BuilderAI `_activated` /
-// `_activation_failed`, the preprocessing instance (presence, id(), class
-// DamageEvent flag) and method (truth, interned id), the EvalFunc
-// (presence, id()), TGCondition `_status` (with an exact-int flag) and
-// ShipClass `_ai` (ai_root with has_ai) -- are MIRRORED into the rows: the
-// __dict__ stays the truth and every write pushes (the descriptors; an
-// in-place list edit in ai.py calls push_field). The walk core reads them
-// from the rows (Task 5 `_ship`, Task 6 the leaf kinds' fields, Task 7 the
-// containers'), and the roster reads `ai_root` (Task 8). A write the walk
-// makes (RandomAI `_current_child`) is PyObject_SetAttr, so it pushes.
+// THE OWNED NODE FIELDS (Stage 5c Task 3 mirrored them; Stage 7c Task 3,
+// spec 2026-11-18-native-app-stage7c §2 rows 10-26, §4.4, §5, §7, OWNS
+// them; our design). The fields only Python writes but the walk reads --
+// `_ship`, `_interruptable`, `_contained_ai`, `_current_child`, `_ais`
+// (handles, PriorityList priorities, a VERSION), `_skip_dormant`,
+// `_conditions`, BuilderAI `_activated` / `_activation_failed`, the
+// preprocessing instance (presence, id(), class DamageEvent flag) and
+// method (presence, truth, interned id), the EvalFunc (presence, id()),
+// TGCondition `_status` (an int) and ShipClass `_ai` (ai_root with has_ai)
+// -- are OWNED by the rows: nothing is in __dict__ while the row lives. A
+// reference's -2 referent and a kept field's object (the preprocessing
+// instance and method, the EvalFunc: native_combat.OwnedKept*) sit in
+// `<name>_keep`; a child list's unnamed members in `_ais_unnamed`. The
+// walk core reads them from the rows; the host reads a kept field as its
+// descriptor does, with no Python run (kept_value: the row's presence, then
+// the keep). The walk's one write, RandomAI's `_current_child`, is the
+// OwnedRef's main-thread store made in C by owned::ref_store behind the
+// whole stock-descriptor check (current_child_set), else setattr.
+//
+// THE CHILD-LIST VERSION AND THE REBIND STASH (Stage 7c Task 3, spec §5;
+// our design). A container's `_ais` has no list object: the row's
+// `ain_ais_version` is its identity. An assignment (a REBIND) takes a
+// fresh, never-reused version; an in-place AddAI / Sequence RemoveAI /
+// RemoveAIByIndex (an EDIT) keeps it. Both are `aitree_set_children`. A
+// loop's list pin is keyed by the version it began on; a rebind of a
+// pinned version first STASHES the old content into the pin (the row's
+// old handles and priorities, a reference to the old `_ais_keep` /
+// `_ais_unnamed`), which the diverged loop's `child_entry` reads and the
+// pin's last release lets go (R6). A rebind with no open loop stashes
+// nothing. `aitree_list_counts()` counts the stashes (test-only).
 //
 // THE ROOT LISTS (Stage 5c Task 8; spec R10, plan P20; our design). A
 // root's `_focused_preprocessors` / `_active_nodes` are OWNED by its row
@@ -193,11 +213,12 @@
 // tuple of exact ints are compared in place, with no key tuple built; any
 // other key item is compared as tuple equality compares it, `int == item`),
 // and `cache[0] is not inst or cache[1] != method` is the address and, for
-// an exact str method, ain_pre_method_id (the mirrored
+// an exact str method, ain_pre_method_id (the owned
 // `_preprocessing_method`'s id) against the recorded id. It WRITES them
 // into the row in C by the descriptors' rule (write_memo; the arity write
 // only while the method is still the node's `_preprocessing_method`
-// object), else through the attribute. A memo hit runs no Python. The
+// object -- method_is_current: the row's ain_pre_method_set, then the
+// identity of `_preprocessing_method_keep`), else through the attribute. A memo hit runs no Python. The
 // oracle reads and writes through the views (R16), so both walkers keep the
 // same entries. The SelectTarget gate reads the instance's class flag
 // (ain_pre_inst_damage_event, native_combat._damage_event_flag) for the
@@ -269,22 +290,21 @@
 // PriorityListAI, SequenceAI, RandomAI and ConditionalAI run in the core
 // (ai_walk.h THE CONTAINERS, THE CONDITION EVALUATION, R7), and with them
 // `_dispatch_priority_child`'s rollback and the condition evaluation: the
-// child lists, the condition statuses a Condition row holds as an exact
-// int, and the EvalFunc memo's hit are read from rows. The transitional
-// `run_kind` op and the old per-kind handlers are gone. The Python arms,
-// one op each: `eval_conditional` (an EvalFunc on a memo miss: eval_impl's
-// miss body, after Python's `==` hit test for a key with a non-exact
-// status; an answer the int64 row cannot hold is written through the
-// descriptor, which raises), `condition_status` (`c._status` read through
-// Python for a status that is not an exact int, kept by index as the
-// EvalFunc's argument, or tested `!= 0` for `any`), `random_draw` (the
-// untried refill, `random.choice` through ai_driver's `random` -- the
+// child lists, the condition statuses (every Condition row holds an int
+// since Stage 7c Task 3), and the EvalFunc memo's hit are read from rows.
+// The transitional `run_kind` op, the old per-kind handlers and P14's
+// `condition_status` op are gone. The Python arms, one op each:
+// `eval_conditional` (an EvalFunc on a memo miss: eval_impl's miss body;
+// an answer the int64 row cannot hold is written through the descriptor,
+// which raises), `random_draw` (the untried refill -- `list(ai._ais)` built
+// from the row --, `random.choice` through ai_driver's `random` -- the
 // shared stream, one call per draw in the walk's order --, the remove, the
 // re-arm, `_current_child`) and `child_entry` (R7: a loop's step after its
-// list was rebound, or over a malformed list, read from the pinned old
-// list object with Python's unpacking and errors; the Sequence's
-// subscript when the row cannot answer). THE PINS keep a loop's child
-// list (by its `id()`) as a Python iterator keeps it. ai_driver's
+// list was rebound, read from the pin's stash, or at a -2 entry, read
+// through the attribute, with Python's unpacking and errors; the
+// Sequence's subscript when the row cannot answer). THE PINS keep a loop's
+// child list (by its version, with the stash) as a Python iterator keeps
+// it. ai_driver's
 // container forwarders, `_refresh_conditional_status` and
 // `_eval_conditional` reach the core through aitree_run,
 // aitree_refresh_conditional and aitree_eval_conditional (the last tests
@@ -298,8 +318,9 @@
 // returns; a later statement uses `inst` / `method` even if an earlier op
 // rebound the node's fields. The host keeps one record per live visit
 // that the bridge has seen: captured at the first op entered while the
-// visit is live (its `inst` / `method` read from the node's __dict__, as
-// no Python ran since the visit started), written by the leaf ops, and
+// visit is live (its `inst` / `method` read as the kept fields' descriptors
+// read them -- the row's presence, then the keep: kept_value --, as no
+// Python ran since the visit started), written by the leaf ops, and
 // released at the visit's return through `unpin`, in co_varnames order
 // around the core's `contained`. A visit in which no op ran has no record.
 //
@@ -505,8 +526,9 @@
 // function, so the row memo needs no invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
 // 6c; spec R1; our design): the walk runs TGCondition's body, `return
 // self._status`, and never looks the method up: since Stage 5c Task 7 it
-// reads the Condition row (`cond_status` when `cond_status_exact`, else
-// the `condition_status` op's `c._status`); an object in a condition list
+// reads the Condition row (`cond_status`; an int since Stage 7c Task 3,
+// OwnedScalar(int) storing int(value), so a bool status reads 1); an
+// object in a condition list
 // with no Condition row (a test double, None) raises (plan P7: 5a's arm
 // calling a double's own GetStatus() is gone).
 //
@@ -623,11 +645,12 @@
 //      root walk (Python's lists would keep it). Since Task 8 a settled
 //      walk makes no op (the root lists are rows), so this is live.
 //    * `_retain_subtree_focus` on the rows follows a stock-kind node's
-//      `_contained_ai` / `_ais` only where its class declares the mirrored
-//      descriptor; the oracle's `n.__dict__.get(...)` also follows a plain
-//      instance attribute of either name on another stock-kind class (a
-//      PlainAI subclass carrying `_contained_ai`). Only test types do that
-//      (final review M4; ai_walk.h THE LEAF KINDS).
+//      `_contained_ai` / `_ais` only where its class declares the owned
+//      descriptor; the oracle's `getattr(n, ...)` (its `n.__dict__.get`
+//      before Stage 7c) also follows a plain instance attribute of either
+//      name on another stock-kind class (a PlainAI subclass carrying
+//      `_contained_ai`). Only test types do that (final review M4; ai_walk.h
+//      THE LEAF KINDS).
 //  - The root lists (Stage 5c Task 8, spec R10, P20): a member with no
 //    AiNode row is refused at the write (TypeError), where Python stored
 //    anything and its root end raised at the read; the keep leaves the
@@ -647,41 +670,42 @@
 //    FireScript sync and `GetNextUpdateTime`, where before 5c it raised at
 //    the mapping after them; both walkers store through the descriptor, so
 //    they agree.
-//  - The mirrored node fields (Stage 5c Task 3) are pushed by their
-//    descriptors: a `__dict__` write of one never reaches the row (no
-//    engine code makes one; the audit catches one), `del` of one is
-//    refused, and a value whose truth or encoding raises (`_interruptable`,
+//  - The owned node fields (Stage 5c Task 3 mirrored them; Stage 7c Task 3
+//    owns them): a value whose truth or encoding raises (`_interruptable`,
 //    `_activated`, `_preprocessing_method`, `_skip_dormant`) raises at the
-//    assignment, where before it raised at the walk's read. A subclass
-//    property or class attribute of one of those names is refused at
-//    construction. The leaf kinds read them from the rows since Task 6,
-//    the containers since Task 7.
-//  - The containers in the core (Stage 5c Task 7; spec R7, R8; plan P7,
-//    P14; our design):
-//    * a child list that is not an exact list (a tuple, a list subclass:
-//      native_combat.AiChildList pushes no entries for one) raises our
-//      TypeError when a container reaches it, where Python would walk any
-//      sequence (the engine's mutators only ever store a list); a child or
-//      `_current_child` with no AiNode row raises R3's TypeError at the
-//      read (a malformed priority entry: Python's unpacking error first);
-//    * a Sequence's `ai._ais[idx]` on a malformed list or out of the
-//      row's range is Python's subscript (`child_entry`); a negative index
-//      reads from the end, as Python's;
+//    assignment, where before 5c it raised at the walk's read; a value the
+//    row cannot hold (a malformed `_ais`, a non-iterable `_conditions`, a
+//    `_status` int() would lose) is refused (TypeError, counted), and reads
+//    are normalised (truth fields read bool, `_ais` / `_conditions` a
+//    tuple; spec §11.1). `del` of one is refused. A subclass property or
+//    class attribute of one of those names is refused at construction.
+//  - The `Sequence.RemoveAI` release order (Stage 7c Task 3, spec §5.4):
+//    before 7c `list.remove` released the removed member inside the edit,
+//    before the push; now the member is released when the new
+//    `_ais_keep` tuple replaces the old, after the row write. Both happen
+//    inside RemoveAI; only a finaliser reading that node's row could tell,
+//    and none does.
+//  - The containers in the core (Stage 5c Task 7; spec R7, R8; plan P7;
+//    our design):
+//    * a child or `_current_child` with no AiNode row raises R3's
+//      TypeError at the read (Stage 7c: a malformed `_ais` is refused at
+//      its write, so P14's "not an exact list" TypeError is gone);
+//    * a Sequence's `ai._ais[idx]` at a -2 entry or out of the row's
+//      range is Python's subscript of the attribute's tuple
+//      (`child_entry`); a negative index reads from the end, as Python's;
 //    * the frame's `eval_fn` local is not held across the contained AI's
 //      tick: a script rebinding the EvalFunc mid-walk drops the frame's
 //      hold at the rebinding, not at the frame's return; the old function
 //      is still held by the node's `_evalfn_memoisable` verdict (and the
 //      memo's keep) until the node's next evaluation, so its release is not
-//      observable there (Task 7 review o3), and `args` holds no Python object
-//      but the statuses the bridge read for non-exact conditions, released
-//      when the EvalFunc returns rather than at the frame's return (the
-//      `c*` status probes that pinned it are gone, PF1);
-//    * the memo's hit is tested on the row against the node's mirrored
+//      observable there (Task 7 review o3), and `args` holds no Python
+//      object (the `c*` status probes that pinned it are gone, PF1);
+//    * the memo's hit is tested on the row against the node's owned
 //      `_evaluation_function` and the condition rows, never through the
 //      `_evalfn_cache` attribute, so a node class with a `__getattribute__`
 //      of its own is not asked (no engine class has one);
-//    * a condition's status is read with no Python unless it is not an
-//      exact int (P14); the comprehension holds no condition reference of
+//    * a condition's status is read with no Python (Stage 7c: always an
+//      int in the row); the comprehension holds no condition reference of
 //      its own (a status read runs no script, so nothing can be released
 //      under it);
 //    * `_refresh_conditional_status` called from Python on a node that is

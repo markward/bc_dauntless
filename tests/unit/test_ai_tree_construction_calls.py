@@ -108,6 +108,19 @@ def _normalise(calls):
             out.append((name, handle(args[0]), value(args[1]),
                         value(result)))
             continue
+        if name == "combat_row_object":
+            # Stage 7c Task 3: an owned child list's Python read resolves
+            # its members' handles (a read, as combat_get_*).
+            out.append((name, handle(args[0]), value(result)))
+            continue
+        if name == "aitree_set_children":
+            # Stage 7c Task 3: a container node's owned `_ais` in one write
+            # (h, ids, prios, rebind, old keep, old side list).
+            out.append((name, handle(args[0]),
+                        tuple(handle(x) for x in args[1]),
+                        value(args[2]), args[3], value(args[4]),
+                        value(args[5]), value(result)))
+            continue
         norm = [value(a) for a in args]
         if name == "set_index_set_handle":
             norm[1] = handle(args[1])
@@ -147,7 +160,8 @@ def _read_free(seq):
             return tuple(renum(y) for y in x)
         return x
     return [tuple(renum(x) for x in c) for c in seq
-            if not c[0].startswith("combat_get_")]
+            if not c[0].startswith("combat_get_")
+            and c[0] != "combat_row_object"]
 
 
 def _row_calls(seq, token):
@@ -389,16 +403,33 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
     assert seen == [kind]           # register's own combat_register
 
 
+# Stage 7c Task 3 (the AI node fields became row-OWNED; spec
+# 2026-11-18-native-app-stage7c §5, §9 trap 4): a container node's `_ais`
+# is one `aitree_set_children` write (71; before, a combat_set_ids pair and
+# a shape / list-id combat_set_i pair per push), a TGCondition's `_status`
+# is an OwnedScalar(int) push (combat_push_scalar; P14's exact flag and its
+# combat_set_i are gone), the flags are OwnedScalar(bool) pushes, and an
+# owned list's Python read resolves its members (combat_get_ids,
+# combat_row_object: reads, dropped by _read_free).
+# The merge of the 7b final tip (Tasks 4-6b): 7b Task 6b made the owned
+# container reads C (owned_descr.cc aggregate_read), so a ConditionalAI's
+# `_conditions` (an OwnedRefList) is read without the recorder seeing it:
+# combat_get_ids 147 -> 81 (only ain_ais / ain_ais_priority, the
+# OwnedChildList's Python read, are left) and combat_row_object 106 -> 57.
+# Reads only: every other count, and the read-free sequence, unchanged.
 EXPECTED_COUNTS = {
     'combat_register': 169,
     'set_index_set_handle': 169,
     'aitree_kind_of': 97,
-    'combat_set_i': 916,
+    'combat_set_i': 499,
     'combat_set_ref': 191,
-    'combat_push_scalar': 611,
-    'combat_get_scalar': 2,
+    'combat_push_scalar': 847,
     'combat_set_f': 12,
-    'combat_set_ids': 245,
+    'combat_get_scalar': 4,
+    'combat_set_ids': 103,
+    'combat_get_ids': 81,
+    'combat_row_object': 57,
+    'aitree_set_children': 71,
     'combat_get_floats': 72,
     'combat_set_floats': 18,
     'combat_set_art_leaf': 5,
@@ -419,6 +450,8 @@ EXPECTED_ROOT_CALLS = [
     ('combat_push_scalar', 'h0', 'ain_next_update_time', 0, 0.0, None),
     ('combat_push_scalar', 'h0', 'ain_is_active_in_tree', 2, False, None),
     ('combat_set_ref', 'h0', 'ain_contained', -1, None),
+    # Stage 7c Task 3: OwnedKeptMethod's presence ("" is set, and falsy).
+    ('combat_set_i', 'h0', 'ain_pre_method_set', 1, None),
     ('combat_set_i', 'h0', 'ain_pre_method_truth', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_method_id', 'method:', None),
     ('combat_set_i', 'h0', 'ain_pre_inst_set', 0, None),
@@ -438,10 +471,13 @@ EXPECTED_ROOT_CALLS = [
 EXPECTED_CONDITION_CALLS = [
     ('combat_register', 'Condition', 'h3'),
     ('set_index_set_handle', 'ConditionScript', 'h3', None),
-    ('combat_set_i', 'h3', 'cond_status', 0, None),
-    ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
-    ('combat_set_i', 'h3', 'cond_status', 0, None),
-    ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
+    # Stage 7c Task 3: OwnedScalar(int) pushes (P14's exact flag gone).
+    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    # 7c Task 3 also pinned the owned `_conditions` reads naming it here
+    # (AddCondition's whole write reads the tuple first: two
+    # combat_row_object calls); since the merge of the 7b final tip that
+    # read is OwnedRefList's C read (Task 6b), which the recorder never sees.
 ]
 
 # The whole normalised sequence, in call order (2584 calls), without the
@@ -467,13 +503,26 @@ EXPECTED_CONDITION_CALLS = [
 # 13 named writes mapped back to the ids of a lone run ("" -> 0,
 # "Update" -> 1) reproduce cd56b3...ddd7b and ca9796...6b32 exactly, and
 # the lone run and the run after test_ai_driver_preprocess_arg give the
-# same digests below.
+# same digests.
+#
+# Stage 7c Task 3 re-pinned it (before, cd56b3...dd7b): the AI node fields
+# became owned (the counts above say how the calls changed). The root
+# BuilderAI's and the first condition's own calls are pinned in full above.
+#
+# Re-pinned again by the merge of the 7b final tip (Tasks 4-6b) into 7c
+# (2400 calls; 7c alone 639070...65ae, 7b alone 224ff0...66f7): only the
+# reads 7b Task 6b moved into C left it (the counts above); the read-free
+# sequence below is 7c's, call for call. The lone run and the run after
+# tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
 EXPECTED_SEQUENCE_SHA256 = (
-    "224ff0cad4d4e7d37f6301c7e60c8ef467e690a02e43c17ca23158c682d666f7")
+    "39a381e3d2ef7cff1201008684b5fbd5dd78e162abb0c43f42d6553a6e3b4e15")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
 # identical before and after Stage 7b moved the reads into C.
-EXPECTED_READ_FREE_CALLS = 2438
+# Re-pinned by Stage 7c Task 3 (2186 calls; before, 2438, ca9796...6b32):
+# combat_row_object is a read too since then. Unchanged by the merge of
+# the 7b final tip (7b alone, 777c9d...f19c).
+EXPECTED_READ_FREE_CALLS = 2186
 EXPECTED_READ_FREE_SHA256 = (
-    "777c9d15497347b4fee9d709914f4607ecb9335d22c1f294e23439fc781bf19c")
+    "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")
