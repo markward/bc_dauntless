@@ -213,14 +213,13 @@ def test_memo_and_root_list_refusals_are_counted():
 
 class _Mirrored(ShipSubsystem):
     m = nc.NativeField(float, key="_length")
-    rl = nc.NativeRefList("Subsystem", key="_children")
 
     def __init__(self) -> None:
         pass
 
 
 @pytest.mark.parametrize("name, bad", [
-    ("m", "not a number"), ("rl", 5)])
+    ("m", "not a number")])     # NativeRefList's ("rl", 5): deleted in 7c
 def test_a_push_of_an_unchecked_value_raises_but_is_no_setter_refusal(
         name, bad):
     """Review M1: a registration's push of a value that reached the dict

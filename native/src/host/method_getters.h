@@ -10,8 +10,8 @@
 // method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
 // `obj.method_name()` takes CPython's method-descriptor call path: no Python
 // frame for the method itself, no bound-method object. (The read it makes
-// may still run Python: a Python data descriptor of that name, such as
-// GetTarget's TruthField.__get__, a property or __getattr__ runs as it
+// may still run Python: a Python data descriptor of that name with a
+// Python __get__, a property or __getattr__ runs as it
 // would under the Python body.) Its result is EXACTLY
 // PyObject_GetAttr(obj, attr_name), the Python body `return self.<attr>`:
 // instance dict, the type's descriptors, __getattribute__ and __getattr__,

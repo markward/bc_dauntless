@@ -415,7 +415,7 @@ _NATIVE_REF_KEYS = {
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
 #: Row fields that are an address: the process's, the transform store's.
 _DROPPED_KEYS = frozenset({"py_id", "xform_index", "xform_gen"})
-_REF_DESCRIPTORS = (nc.NativeRefField, nc.NativeRefList, nc._OwnedRefKind)
+_REF_DESCRIPTORS = (nc.NativeRefField, nc._OwnedRefKind)
 
 
 def _ref_keys(obj) -> dict:

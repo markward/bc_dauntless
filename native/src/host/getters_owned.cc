@@ -19,8 +19,8 @@ namespace dauntless::host::method_getters::detail {
 // `self.<field>` for the engine's mirrored fields, read in C exactly as the
 // field's descriptor reads it (spec 4b §2.2; recon §0):
 //
-// * kDict: a NativeField-family field (NativeField, NativeRefField,
-//   PresenceField, ...): no __get__, the instance dict
+// * kDict: a NativeField-family field (NativeField, NativeRefField, ...):
+//   no __get__, the instance dict
 //   is the truth; a dict miss is the descriptor object itself (generic
 //   attribute lookup).
 // * kRef: OwnedRef, or OwnedMountRef which reads as it does (Stage 7b

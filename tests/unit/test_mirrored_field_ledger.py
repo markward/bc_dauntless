@@ -17,7 +17,8 @@ after Task 3, 46 after Task 4, 34 after Task 5; 7b's exit is 34 (7c's 26
 and the 8 of spec §9; Task 6 deleted the mirrored descriptor classes
 left with no field); 7c Task 2 removes its 9 control inputs (34 -> 25 at
 7b's exit), 7c Task 3 its 17 AI fields (`ShipClass._ai` and the 16 node
-fields: 25 -> 8). Boots nothing."""
+fields: 25 -> 8); 7c Task 4 deleted the mirrored descriptor classes 7c
+left with no field. Boots nothing."""
 import importlib
 import inspect
 import pkgutil

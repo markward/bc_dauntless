@@ -357,8 +357,9 @@ enum class Field : int32_t {
     // (the ship is walked: `game_time < NaN` is false, exactly the old
     // "no stamp" outcome). An integer written from Python reads back a float.
     ai_next_walk_due,
-    // Stage 3c Task 10 (spec 5.2). Object: ShipClass._ai is not None, pushed
-    // by every write of the AI slot (native_combat.PresenceField): the AI
+    // Stage 3c Task 10 (spec 5.2). Object: ShipClass._ai is not None,
+    // written by every write of the AI slot (native_combat.OwnedAiRoot since
+    // Stage 7c Task 3): the AI
     // roster skips a ship with 0 without a Python GetAI (an overridden GetAI
     // is ignored: the Appc contract).
     has_ai,
