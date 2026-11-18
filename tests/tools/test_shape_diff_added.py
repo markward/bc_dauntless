@@ -53,3 +53,54 @@ def test_nif_shapes_reports_an_added_shape(host_and_nif):
     assert len(added) == 1
     assert added[0]["block"] == n + 1
     assert added[0]["name"] == "t"
+
+
+# ---- BSA1 encoder (pure Python, no host) ----
+
+_CPP_GOLDEN_BSA1 = (
+    "QlNBMQIAAQcAAAALAGIwMDA3X3guMDAxAwABAAEHAAAAAAAAAACAPgAAQD8CBwAAAAEAAAAAPwAAAAAAAAAAAQcAAAABAAEDAAAAAgABAwAAAAIAAAABAAIAAP////8DAG5ldwMAAQACAwAAAAAAAACAPwAAAEAAAEBAAAAAAAAAAAAAAQMAAAABAAAAAIA/AAAAAAEDAAAAAgAAAAAAAAAAgD8AAAEAAgA=")
+
+
+def _golden_shapes():
+    from tools.shape_diff.payload import Ref
+    return [
+        {"kind": 1, "template": 7, "name": "b0007_x.001",
+         "vertices": [(Ref(7, 0), (0.25, 0.75)),
+                      (Ref(7, 1, (0.5, 0.0, 0.0)), Ref(7, 1)),
+                      (Ref(3, 2), Ref(3, 2))],
+         "triangles": [(0, 1, 2)]},
+        {"kind": 0, "template": None, "name": "new",
+         "vertices": [(Ref(3, 0, (1.0, 2.0, 3.0)), (0.0, 0.0)),
+                      (Ref(3, 1), (1.0, 0.0)),
+                      (Ref(3, 2), (0.0, 1.0))],
+         "triangles": [(0, 1, 2)]},
+    ]
+
+
+def test_added_payload_matches_cpp_golden():
+    from tools.shape_diff import payload
+    assert payload.encode_added_b64(_golden_shapes()) == _CPP_GOLDEN_BSA1
+
+
+def test_added_payload_refuses_literal_position():
+    from tools.shape_diff import ShapeDiffError, payload
+    shapes = _golden_shapes()
+    shapes[1]["vertices"][0] = ((1.0, 2.0, 3.0), (0.0, 0.0))
+    with pytest.raises(ShapeDiffError, match="literal position"):
+        payload.encode_added(shapes)
+
+
+def test_added_payload_refuses_copy_without_template():
+    from tools.shape_diff import ShapeDiffError, payload
+    shapes = _golden_shapes()
+    shapes[0]["template"] = None
+    with pytest.raises(ShapeDiffError, match="template"):
+        payload.encode_added(shapes)
+
+
+def test_added_payload_refuses_name_over_65535_bytes():
+    from tools.shape_diff import ShapeDiffError, payload
+    shapes = _golden_shapes()
+    shapes[1]["name"] = "n" * 65536
+    with pytest.raises(ShapeDiffError, match="16 bits"):
+        payload.encode_added(shapes)
