@@ -25,9 +25,17 @@ Stage 7e Task 2 added ONE call per row, its token (which replaced its
 ``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
 right before it (made at construction; registration sets the handle into
 it, no call). Its transform-slot arguments are dropped, as
-``combat_register``'s are. The pin checks exactly that, and that the
-sequence WITHOUT those calls is still the one recorded before (the same
-digest).
+``combat_register``'s are.
+
+Stage 7e Task 3 merged the row -> object entries into ONE native table:
+the token call makes the row's entry too (``combat_row_token(h, -1, -1,
+obj)``), so an AI row's ``aitree_bind_row`` is gone, and an ObjectClass
+row (whose token already exists) makes its entry with ONE
+``combat_row_bind(h, obj)`` right after its ``combat_register``. The pin
+checks exactly those, and that the sequence WITHOUT the token and bind
+calls is the one recorded before Task 3 WITHOUT its ``aitree_bind_row``
+calls (that digest was computed from the Task 2 code, 2cf0533de, whose
+sequence still matched the original recorded digest f52e00...dbee).
 """
 import collections
 import gc
@@ -94,13 +102,16 @@ def _normalise(calls):
         if name == "combat_row_token":
             out.append((name, handle(args[0]), value(result)))
             continue
+        if name == "combat_row_bind":
+            out.append((name, handle(args[0]), value(args[1]),
+                        value(result)))
+            continue
         norm = [value(a) for a in args]
         if name == "set_index_set_handle":
             norm[1] = handle(args[1])
         elif name == "aitree_kind_of":
             pass
-        elif name in ("aitree_bind_row", "combat_set_art_leaf",
-                      "combat_set_art_detached"):
+        elif name in ("combat_set_art_leaf", "combat_set_art_detached"):
             norm[0] = handle(args[0])
         elif name.startswith(_FIELD_CALLS):
             norm[0] = handle(args[0])
@@ -151,19 +162,26 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
     builder, seq = _build_fed_attack(monkeypatch)
     try:
         counts = dict(collections.Counter(c[0] for c in seq))
+        objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))
+        assert objects > 0
         assert counts == dict(EXPECTED_COUNTS,
                               combat_row_token=EXPECTED_COUNTS[
-                                  "combat_register"])
-        # Stage 7e: each row's token, made at once, naming its handle (an
-        # Object's: just before, handle -1); no other call moved.
+                                  "combat_register"],
+                              combat_row_bind=objects)
+        # Stage 7e: each row's token, made at once, naming its handle and
+        # making its row object entry (an Object's: just before, handle -1;
+        # its entry bound just after); no other call moved.
         for i, c in enumerate(seq):
             if c[0] != "combat_register":
                 continue
             if c[1] == "Object":
                 assert seq[i - 1] == ("combat_row_token", -1, "RowToken")
+                assert seq[i + 1][:2] == ("combat_row_bind", c[-1])
+                assert seq[i + 1][3] is None
             else:
                 assert seq[i + 1] == ("combat_row_token", c[-1], "RowToken")
-        seq = [c for c in seq if c[0] != "combat_row_token"]
+        seq = [c for c in seq
+               if c[0] not in ("combat_row_token", "combat_row_bind")]
         root = seq[0][-1]
         assert seq[0][:2] == ("combat_register", "AiNode")
         assert _row_calls(seq, root) == EXPECTED_ROOT_CALLS
@@ -344,7 +362,6 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 EXPECTED_COUNTS = {
     'combat_register': 169,
     'set_index_set_handle': 169,
-    'aitree_bind_row': 164,
     'aitree_kind_of': 97,
     'combat_set_i': 916,
     'combat_set_ref': 191,
@@ -362,7 +379,6 @@ EXPECTED_COUNTS = {
 EXPECTED_ROOT_CALLS = [
     ('combat_register', 'AiNode', 'h0'),
     ('set_index_set_handle', 'BuilderAI', 'h0', None),
-    ('aitree_bind_row', 'h0', 'BuilderAI', None),
     ('combat_set_i', 'h0', 'ain_kind', 7, None),
     ('combat_set_i', 'h0', 'ain_isa', 96, None),
     ('combat_set_ref', 'h0', 'ain_ship', 'h1', None),
@@ -390,14 +406,15 @@ EXPECTED_ROOT_CALLS = [
 EXPECTED_CONDITION_CALLS = [
     ('combat_register', 'Condition', 'h3'),
     ('set_index_set_handle', 'ConditionScript', 'h3', None),
-    ('aitree_bind_row', 'h3', 'ConditionScript', None),
     ('combat_set_i', 'h3', 'cond_status', 0, None),
     ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
     ('combat_set_i', 'h3', 'cond_status', 0, None),
     ('combat_set_i', 'h3', 'cond_status_exact', 1, None),
 ]
 
-# The whole normalised sequence, in call order (2748 calls), without the
-# Stage 7e row-token calls (one after each combat_register, checked above).
+# The whole normalised sequence, in call order (2584 calls), without the
+# Stage 7e row-token and row-bind calls (checked above): the sequence
+# recorded before Stage 7e (2748 calls, f52e00...dbee) without its 164
+# aitree_bind_row calls, which Task 3 folded into the token call.
 EXPECTED_SEQUENCE_SHA256 = (
-    "f52e0044bea7af7a78ab817a61b179e399e147f726a0037b80504d178127dbee")
+    "4a5e7e8a0ca575c63ec0f261b9f9668bf975563673052bc865a23b15b20d6c50")

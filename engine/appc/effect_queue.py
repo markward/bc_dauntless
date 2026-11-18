@@ -743,7 +743,7 @@ def _resolve(kind, ops):
                     layout[i] == "H":
                 v = None
             else:
-                o = native_combat._registry.get(v)
+                o = native_combat.row_object(v)
                 if o is None or o.__dict__.get("_nslot") != v:
                     return None
                 v = o

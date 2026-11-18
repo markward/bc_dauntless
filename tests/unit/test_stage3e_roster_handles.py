@@ -7,9 +7,9 @@ pushed at the door (`set_index.on_added` passes `_nslot`), by
 `forget_rows` (`set_index_clear_handles`). A roster member is plain data
 (key, handle, ship and rock flags) with NO reference held: the motion, rock
 drift, tractor and publish walks touch no Python object; a motion stop
-hands Python a handle, which it resolves through the weak
-`native_combat._registry`. The AI roster owns a reference only to the ship
-it admits, taken in next().
+hands Python a handle, which it resolves through the weak row object
+table (`native_combat.row_object`). The AI roster owns a reference only to
+the ship it admits, taken in next().
 
 Ruling (binding): a ship collected mid-walk is still stepped natively (its
 row lives until the next drain); only its Python hand-off (a warp row's
@@ -191,7 +191,7 @@ def _trace(name, ai, monkeypatch):
         out = real_ms(player, dt, mode)
         stop, ship, refused, calls = out
         if isinstance(ship, int):
-            ship = nc._registry.get(ship) if ship >= 0 else None
+            ship = nc.row_object(ship) if ship >= 0 else None
         ticks.append(["seg", mode, stop, None if ship is None else canon(ship),
                       calls, len(refused)])
         return out

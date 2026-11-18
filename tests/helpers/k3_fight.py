@@ -818,7 +818,7 @@ class K3Tally:
             if is_bubble:
                 self.bump("hit_is_bubble")
             ships[sh] = ships.get(sh, 0) + 1
-            t, ship = rows[th], nc._registry.get(sh)
+            t, ship = rows[th], nc.row_object(sh)
             off = frames.offset_between(frames.containing_set(ship),
                                         frames.containing_set(t))
             if off is not None and off != _ZERO:

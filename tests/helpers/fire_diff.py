@@ -536,7 +536,7 @@ def _nc_counts():
 def state(world, objects, dicts=True) -> dict:
     """The game-visible state: rows, ``__dict__``s (unless `dicts` is
     False), owned fields and latch rows, by label."""
-    handles = {h: label(world, o) for h, o in list(nc._registry.items())}
+    handles = {h: label(world, o) for h, o in nc.row_objects()}
     rows, owned, latch = {}, {}, {}
     dicts = {} if dicts else None
     for name, obj in sorted(objects.items()):

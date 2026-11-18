@@ -254,7 +254,7 @@ class NebulaTracker:
         from engine.appc import native_combat
         out = set()
         for h in _native().combat_nebula_ships_in_armed():
-            obj = native_combat._registry.get(h)
+            obj = native_combat.row_object(h)
             if obj is not None and obj.__dict__.get("_nslot") == h:
                 out.add(id(obj))
         return out
@@ -291,7 +291,7 @@ def _log_once(why) -> None:
 def _log_not_stock(handle) -> None:
     """The NOT_STOCK line, once per class, naming it."""
     from engine.appc import native_combat
-    obj = native_combat._registry.get(handle)
+    obj = native_combat.row_object(handle)
     name = type(obj).__name__ if obj is not None else "?"
     native_combat._log_once(
         ("nebula", "not_stock", name),

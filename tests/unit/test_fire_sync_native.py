@@ -148,7 +148,7 @@ def _row_target_subsystem(ship):
     the int, a handle as the object it names (labels compare by what it
     is)."""
     h = _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
-    return h if h < 0 else nc._registry.get(h)
+    return h if h < 0 else nc.row_object(h)
 
 
 #: scene -> (setup(w, mp) -> the inst to sync, expected lock label after).

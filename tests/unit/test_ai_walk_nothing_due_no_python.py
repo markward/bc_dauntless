@@ -357,6 +357,7 @@ def test_bridge_free_walks_scale_with_ships():
 _ROOT = Path(__file__).resolve().parents[2]
 _AITREE_CC = _ROOT / "native" / "src" / "host" / "aitree.cc"
 _HOST_BINDINGS_CC = _ROOT / "native" / "src" / "host" / "host_bindings.cc"
+_WRITE_APPLY_H = _ROOT / "native" / "src" / "host" / "combat_write_apply.h"
 #: The CPython C API's call entries (abstract.h / ceval.h / methodobject.h).
 _CALL = re.compile(
     r"(py_call\()?\b(_?PyObject_(?:Call|Vectorcall)\w*|PyVectorcall_Call"
@@ -383,13 +384,18 @@ def test_every_call_into_python_in_the_host_walk_is_counted():
     bare, total = _uncounted_calls(_AITREE_CC.read_text(encoding="utf-8"))
     assert total >= 39, total               # the scan found the call sites
     assert bare == [], bare
-    # The roster's registry lookup (host_bindings.cc `registered`) counts
-    # its call too, before making it.
+    # The roster's lookup of a ship that left every set (host_bindings.cc
+    # `registered`) makes NO call since Stage 7e Task 3: it reads the row
+    # object table in C (combat_write_apply.h `rowobj`), whose lookups make
+    # none either. (Until then it was `_registry.get`, counted.)
     hb = _code(_HOST_BINDINGS_CC.read_text(encoding="utf-8"))
     body = hb[hb.index("PyObject* registered(std::int64_t handle)"):]
     body = body[:body.index("\n}\n")]
-    assert body.index("aitree::note_python_call();") < body.index(
-        "PyObject_CallMethodOneArg(")
+    assert "rowobj::get(" in body
+    assert _uncounted_calls(body) == ([], 0)
+    header = _code(_WRITE_APPLY_H.read_text(encoding="utf-8"))
+    table = header[header.index("namespace rowobj {"):]
+    assert _uncounted_calls(table) == ([], 0)
 
 
 def test_the_call_site_scan_bites():

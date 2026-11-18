@@ -48,8 +48,9 @@ tests/helpers/subsystem_stage.py. Per set:
    ship whose pose moved, its table's names recorded and, on a flag flip,
    its hull pieces re-synced (``native_combat.art_after_step``), then the
    render push (``pose_sink.notify``). Ships are found by the handles the
-   walk ran with, through the weak ``native_combat._registry`` (the roster
-   holds no Python object, Stage 3e Task 7): a ship collected since its
+   walk ran with, through the weak row object table
+   (``native_combat.row_object``; the roster holds no Python object,
+   Stage 3e Task 7): a ship collected since its
    set was reached is still walked natively (its row lives until the
    drain) and only its Python after the walk is lost (the ruling), counted
    ``native_motion.counts()["collected_skips"]``.
@@ -207,13 +208,13 @@ _SKIP_TEXT = {
 # ── The stage ────────────────────────────────────────────────────────────────
 
 def _ship_of(handle):
-    """The object under a roster handle, from the weak
-    ``native_combat._registry``, only while that object's own row is still
-    `handle` (``_nslot``); None for -1 (no row) or a ship collected (or
+    """The object under a roster handle, from the weak row object table
+    (``native_combat.row_object``), only while that object's own row is
+    still `handle` (``_nslot``); None for -1 (no row) or a ship collected (or
     left row-less by a test's forget_rows) since its set was reached."""
     if handle < 0:
         return None
-    ship = native_combat._registry.get(handle)
+    ship = native_combat.row_object(handle)
     if ship is None or ship.__dict__.get("_nslot") != handle:
         return None
     return ship
@@ -385,7 +386,7 @@ def _resync(handles) -> None:
             if sub is None:
                 continue
             h = getattr(sub, "__dict__", {}).get("_nslot")
-            if h is None or nc._registry.get(h) is not sub:
+            if h is None or nc.row_object(h) is not sub:
                 continue
             try:
                 nc._push_all(sub, h, owned=False)

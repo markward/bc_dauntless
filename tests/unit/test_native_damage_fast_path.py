@@ -96,25 +96,22 @@ def test_a_call_inside_the_reused_context_runs_with_its_own():
     assert sensor.GetCondition() == 25.0
 
 
-def test_the_reused_context_is_a_resolver_that_follows_the_registry(
-        monkeypatch):
-    """_dmg_context is (pins, registry): the resolver of the entries'
-    operands, with nothing about writes in it (Stage 3d: the row owns every
-    value a condition write makes, so none is applied). It is made once and
-    reused, and rebuilt when native_combat's registry is another one, as a
-    fresh context per call would see it."""
-    import weakref
+def test_the_reused_context_is_a_resolver_of_the_row_object_table():
+    """_dmg_context is (pins, None): the resolver of the entries' operands
+    through THE ROW OBJECT TABLE (None names it; Stage 7e Task 3), with
+    nothing about writes in it (Stage 3d: the row owns every value a
+    condition write makes, so none is applied). It is made once and reused,
+    and rebuilt after reset()."""
     ship, sensor = _ship()
     nc.configure({})
     sensor.SetCondition(40.0)                 # the context is made
     first = nc._dmg_context()
     assert len(first) == 2
-    assert type(first[0]) is dict and first[1] is nc._registry
+    assert type(first[0]) is dict and first[1] is None
     sensor.SetCondition(30.0)
     assert nc._dmg_context() is first
-    monkeypatch.setattr(nc, "_registry",
-                        weakref.WeakValueDictionary(nc._registry))
-    rebuilt = nc._dmg_context()
-    assert rebuilt is not first and rebuilt[1] is nc._registry
     assert nc.damage_counts()["conditions"] == 2
     assert sensor.GetCondition() == 30.0
+    nc.reset()
+    rebuilt = nc._dmg_context()
+    assert rebuilt is not first and rebuilt[1] is None

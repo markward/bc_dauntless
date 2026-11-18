@@ -46,11 +46,11 @@ differentials install.
   The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
   native-app-stage3e-close section 5; our design): its members are the set
   index's keys, handles and flags, and a stop or a refusal comes back as a
-  handle, resolved here through the weak ``native_combat._registry``. A
-  ship collected mid-walk (only a warp row's Python can drop its last
-  reference) is still stepped natively, its row living until the drain;
-  only its warp step is skipped that tick (the ruling), counted
-  ``collected_skips``.
+  handle, resolved here through the weak row object table
+  (``native_combat.row_object``). A ship collected mid-walk (only a warp
+  row's Python can drop its last reference) is still stepped natively,
+  its row living until the drain; only its warp step is skipped that tick
+  (the ruling), counted ``collected_skips``.
   The player's handle is read before every call. After a warp row's
   Python ran, the native walk re-reads the rest of the set from that
   set's snapshot (class, handle), so a handler inside a warp row's Python
@@ -211,10 +211,11 @@ def counts() -> dict:
 
 
 def _ship_of(handle):
-    """The object under a roster handle, from the weak
-    ``native_combat._registry`` (the native roster holds no Python object:
-    Stage 3e Task 7); None for -1 or an object collected mid-walk."""
-    return native_combat._registry.get(handle) if handle >= 0 else None
+    """The object under a roster handle, from the weak row object table
+    (``native_combat.row_object``; the native roster holds no Python
+    object: Stage 3e Task 7); None for -1 or an object collected
+    mid-walk."""
+    return native_combat.row_object(handle) if handle >= 0 else None
 
 
 def _refused(refused) -> None:
@@ -359,7 +360,7 @@ def warp_refused(refused) -> None:
     for handle, why, not_stock in refused:
         _warp_refusals[why] += 1
         if why == "not_stock":
-            obj = native_combat._registry.get(not_stock)
+            obj = native_combat.row_object(not_stock)
             name = type(obj).__name__ if obj is not None else "?"
             native_combat._log_once(
                 ("warp-refusal", why, name),

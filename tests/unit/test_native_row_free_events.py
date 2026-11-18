@@ -405,7 +405,7 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     monkeypatch.undo()
     assert len(made) == 1
     h, xform = made[0]
-    half = nc._registry.get(h)
+    half = nc.row_object(h)
     if half is not None:                    # a TGObject: the id registry
         _forget_id(half)                    # held it
     del half

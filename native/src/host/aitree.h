@@ -86,9 +86,8 @@
 //                                         (the test reset)
 //   aitree_kind_of(type) -> int           the handler kind of a node type
 //                                         (below; native_combat._flags)
-//   aitree_bind_row(handle, obj)          THE ROW TABLE's entry (below)
-//   aitree_object_of(handle) -> object    its live object (below)
-//   aitree_rows_clear()                   every entry dropped (forget_rows)
+//   aitree_object_of(handle) -> object    an AI row's live object (THE ROW
+//                                         TABLE, below)
 //   aitree_owned_counts() -> tuple        (row reads, row writes, descriptor
 //                                         reads, descriptor writes) of the
 //                                         owned node scalars (below; tests)
@@ -102,15 +101,17 @@
 // and the stock classes the type subclasses (`ain_isa`), pushed at
 // registration (a node built before configure() is registered, and pushed,
 // by configure(): Stage 7a D1). THE ROW TABLE maps a row's handle back to its
-// object: per kind, a vector indexed by row index of (handle, weak
-// reference), filled at registration and read only by bridge code (the
-// ops, the pins and the handle check of THE BRIDGE below, since Task 5); a
-// stale or unknown handle is a ValueError, a live row whose
-// object is gone a RuntimeError (a row waits for the drain after its object
-// dies). An entry whose object died stays in the table (a dead weak
-// reference) until its index is bound again or the table is cleared, so the
-// table's size is bounded by the peak row count, not by the rows alive now
-// (Task 1 review g3). The walk's entries (`aitree_tick_all`, `aitree_tick`,
+// object: since Stage 7e Task 3 it is THE ROW OBJECT TABLE every row kind
+// shares (combat_write_apply.h; per kind a vector indexed by row index of
+// (handle, weak reference)), filled at registration; here read only by
+// bridge code (the ops, the pins and the handle check of THE BRIDGE below,
+// since Task 5); a stale or unknown handle (or a row of another kind) is a
+// ValueError, a live row whose object is gone a RuntimeError (a row waits
+// for the drain after its object dies). An entry whose object died stays
+// in the table (a dead weak reference) until its row is freed (the drain's
+// combat_unregister empties it), its index is bound again or the table is
+// cleared, so the table's size is bounded by the peak row count, not by the
+// rows alive now (Task 1 review g3). The walk's entries (`aitree_tick_all`, `aitree_tick`,
 // `aitree_run`, `aitree_refresh_conditional`, `aitree_eval_conditional`)
 // make nothing live (P13 retired by Stage 7a, spec §2.4; our design):
 // before configure() each raises the native entries' shared RuntimeError
@@ -845,12 +846,5 @@ std::span<PyMethodDef> method_defs();
 // native roster, before it reads the set order. GIL held; -1: a Python
 // error is set.
 int sets_manager_sync();
-
-// THE PYTHON CALL COUNT (aitree.cc; native App layer Stage 5c Task 9, plan
-// PF10; our design, a test count): one call into Python the AI roster
-// makes outside aitree.cc: host_bindings.cc's registry lookup of a ship
-// that left every set (the other rosters' lookups share that function and
-// are counted too). aitree_bridge_counts()["python_calls"].
-void note_python_call();
 
 }  // namespace dauntless::host::aitree

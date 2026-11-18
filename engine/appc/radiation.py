@@ -147,7 +147,7 @@ def _log_once(why, name=None) -> None:
 def _log_not_stock(handle) -> None:
     """The NOT_STOCK line, once per class, naming it."""
     from engine.appc import native_combat
-    obj = native_combat._registry.get(handle)
+    obj = native_combat.row_object(handle)
     _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 
@@ -188,7 +188,7 @@ class RadiationDriver:
         from engine.appc import native_combat
         out = {}
         for h, secs in _native().combat_radiation_outages():
-            sub = native_combat._registry.get(h)
+            sub = native_combat.row_object(h)
             if sub is not None and _slot(sub) == h:
                 out[id(sub)] = secs
         return out
@@ -198,7 +198,7 @@ class RadiationDriver:
         from engine.appc import native_combat
         out = {}
         for h, acc in _native().combat_radiation_accumulators():
-            ship = native_combat._registry.get(h)
+            ship = native_combat.row_object(h)
             if ship is not None and _slot(ship) == h:
                 out[id(ship)] = acc
         return out

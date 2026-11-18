@@ -700,34 +700,18 @@ def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
     assert _delta(d0).get("held_ships", -1) == 2
 
 
-class _CollectingRegistry(weakref.WeakValueDictionary):
-    """native_combat._registry for one test: the second lookup of `key`
-    runs a full collection first (a collection the registry's own Python
-    could trigger by allocating, made certain)."""
-
-    def __init__(self, other, key):
-        super().__init__(other)
-        self.key = key
-        self.calls = 0
-
-    def get(self, key, default=None):
-        if key == self.key:
-            self.calls += 1
-            if self.calls == 2:
-                gc.collect()
-        return super().get(key, default)
-
-
 @pytest.mark.parametrize("roster", ["native", "oracle"])
 def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
     """Task 8 review (fix round 1): B is removed from every set by A's
     script, earlier in
     the same run, and is then only cyclic garbage (ship._ai -> root -> the
     ship, as an AI's `_ship` holds it). The oracle's generator list holds it, so it is
-    walked; the native roster finds it through the weak registry and keeps
-    that reference from the yield (the held `ship` slot), so a collection
-    at its walk's first op cannot take it: it is walked too, with no
-    SystemError."""
+    walked; the native roster finds it through the weak row object table
+    (Stage 7e Task 3: a C lookup, no Python, where `_registry.get` was a
+    Python call that could collect) and keeps that reference from the
+    yield (the held `ship` slot), so a collection at its walk's first op
+    cannot take it: it is walked too, with no SystemError. Held twice in
+    the run: A's slot at its script, and B from its yield."""
     from engine.appc.ships import ShipClass
     from tests.helpers.ai_rows import roster_sets
     if roster == "oracle":
@@ -759,15 +743,13 @@ def test_a_ship_out_of_every_set_is_held_from_its_yield(monkeypatch, roster):
         ships.append(s)
     made.update(roster_sets(monkeypatch, [("S", ships)]))
     b_ref = weakref.ref(ships[1])
-    reg = _CollectingRegistry(native_combat._registry,
-                              ships[1].__dict__["_nslot"])
-    monkeypatch.setattr(native_combat, "_registry", reg)
     del ships, s, leaf
+    d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(0.0)
     assert scripts["A"].runs == 1
     assert scripts["B"].runs == 1             # walked, as the oracle walks it
     if roster == "native":
-        assert reg.calls == 1                 # looked up once, at the yield
+        assert _delta(d0)["held_ships"] == 2  # A's slot, B from its yield
     else:
         ai_driver.release_root_scratch()      # the native roster's return
     gc.collect()

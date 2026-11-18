@@ -12,6 +12,7 @@
 #endif
 
 #include "aitree.h"
+#include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "native_roster.h"
 
@@ -69,10 +70,11 @@ private:
 // design, a test count: no answer depends on it). Every call this file makes
 // into a Python callable -- each PyObject_Call* / PyObject_Vectorcall* site,
 // inside a bridge op or not: manager_sync's Python fallback, the roster's
-// prologue, the ops' bodies -- is wrapped in py_call(), which counts it;
-// the roster's registry lookup in host_bindings.cc counts through
-// note_python_call() (aitree.h). A tick that enters no Python therefore
-// reads 0 here
+// prologue, the ops' bodies -- is wrapped in py_call(), which counts it.
+// The roster's lookup of a ship that left every set (host_bindings.cc
+// `registered`) reads THE ROW OBJECT TABLE in C and calls no Python (Stage
+// 7e Task 3; until then `_registry.get`, counted here). A tick that enters
+// no Python therefore reads 0 here
 // (aitree_bridge_counts()["python_calls"]; process lifetime). The exit pin's
 // source guard (tests/unit/test_ai_walk_nothing_due_no_python.py) fails on
 // a call site here that is not wrapped. Not counted: the PyImport_* calls
@@ -3291,55 +3293,31 @@ void kind_cache_clear() {
 
 // ── THE ROW TABLE (native App layer Stage 5c Task 1, spec R4; our design) ──
 // From an AiNode or Condition row's handle back to its Python object, for
-// the bridge code only (later tasks): per kind, a vector indexed by the
-// row's index of (handle, weak reference), filled by `aitree_bind_row` at
-// registration (native_combat.register). Weak, not the row's py_id: a row
-// whose object died waits for the drain (spec R3), and the mirror cannot
-// tell. A live row whose referent is gone is a bug (RuntimeError); a stale
-// handle, or a live row this table was never told of, is a ValueError. An
-// entry is overwritten when its index is bound again;
-// `aitree_rows_clear()` (native_combat.forget_rows) drops them all.
-struct RowEntry {
-    std::int64_t handle = -1;
-    PyObject* ref = nullptr;  // owned weak reference, or nullptr
-};
-std::vector<RowEntry>* g_rows[2] = {nullptr, nullptr};  // AiNode, Condition
+// the bridge code. Since Stage 7e Task 3 it is THE ROW OBJECT TABLE
+// (combat_write_apply.h), the one native handle -> object weak table every
+// row kind shares, filled at registration (native_combat._register_row): an
+// AI row costs one weakref, not two. Weak, not the row's py_id: a row whose
+// object died waits for the drain (spec R3), and the mirror cannot tell. A
+// live row whose referent is gone is a bug (RuntimeError); a stale handle,
+// a row of another kind, or a live row the table was never told of, is a
+// ValueError. combat_unregister empties a freed row's entry;
+// combat_rows_clear() (native_combat.forget_rows) empties them all.
 
-// The table of `h`'s kind, or nullptr when `h` is not a live AiNode or
-// Condition row.
-std::vector<RowEntry>* row_table_of(std::int64_t h) {
+// Whether `h` is a live AiNode or Condition row.
+bool is_ai_row(std::int64_t h) {
     namespace cb = dauntless::combat;
-    int which;
-    if (cb::mirror().ai_node(h) != nullptr) which = 0;
-    else if (cb::mirror().condition(h) != nullptr) which = 1;
-    else return nullptr;
-    if (g_rows[which] == nullptr) g_rows[which] = new std::vector<RowEntry>();
-    return g_rows[which];
-}
-
-constexpr std::int64_t kRowIndexMask = 0xFFFFFFFFLL;
-
-// Every entry dropped (each table emptied first: a release may run Python).
-void rows_clear() {
-    for (auto*& table : g_rows) {
-        if (table == nullptr || table->empty()) continue;
-        std::vector<RowEntry> old;
-        old.swap(*table);
-        for (RowEntry& e : old) Py_XDECREF(e.ref);
-    }
+    return cb::mirror().ai_node(h) != nullptr || cb::mirror().condition(h) != nullptr;
 }
 
 PyObject* live_object(std::int64_t h) {
-    std::vector<RowEntry>* table = row_table_of(h);
-    const auto index = static_cast<std::size_t>(h & kRowIndexMask);
-    if (table == nullptr || table->size() <= index || (*table)[index].handle != h ||
-        (*table)[index].ref == nullptr) {
+    const rowobj::Entry* e = is_ai_row(h) ? rowobj::entry(h) : nullptr;
+    if (e == nullptr) {
         PyErr_Format(PyExc_ValueError, "aitree: stale or unknown AI row handle %lld",
                      static_cast<long long>(h));
         return nullptr;
     }
     // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
-    PyObject* o = PyWeakref_GetObject((*table)[index].ref);  // borrowed
+    PyObject* o = PyWeakref_GetObject(e->ref);  // borrowed
     if (o == nullptr) return nullptr;
     if (o == Py_None) {
         PyErr_Format(PyExc_RuntimeError, "aitree: row %lld is live but its object is gone",
@@ -4664,37 +4642,6 @@ PyObject* kind_of_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     return PyLong_FromLong(kind);
 }
 
-// aitree_bind_row(handle, obj): THE ROW TABLE's entry for live AiNode or
-// Condition row `handle` is a weak reference to `obj` (Stage 5c, spec R4).
-PyObject* bind_row(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2) {
-        PyErr_SetString(PyExc_TypeError, "aitree_bind_row(handle, obj)");
-        return nullptr;
-    }
-    const long long h = PyLong_AsLongLong(args[0]);
-    if (h == -1 && PyErr_Occurred()) return nullptr;
-    return guarded([&]() -> PyObject* {
-        std::vector<RowEntry>* table = row_table_of(h);
-        if (table == nullptr) {
-            PyErr_Format(PyExc_ValueError,
-                         "aitree: %lld is not a live AiNode or Condition row", h);
-            return nullptr;
-        }
-        // Grown BEFORE the weak reference is made: a bad_alloc here
-        // (guarded's MemoryError) then leaks nothing (Task 1 review g1).
-        const auto index = static_cast<std::size_t>(h & kRowIndexMask);
-        if (table->size() <= index) table->resize(index + 1);
-        PyObject* ref = PyWeakref_NewRef(args[1], nullptr);
-        if (ref == nullptr) return nullptr;
-        RowEntry& e = (*table)[index];
-        PyObject* old = e.ref;
-        e.handle = h;
-        e.ref = ref;
-        Py_XDECREF(old);  // stored first: a release may run Python
-        Py_RETURN_NONE;
-    });
-}
-
 // aitree_object_of(handle) -> object: the live object of AiNode or
 // Condition row `handle` (spec R4). ValueError for a stale or unknown
 // handle (a row of another kind, or one this table was never told of);
@@ -4707,16 +4654,6 @@ PyObject* object_of(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     const long long h = PyLong_AsLongLong(args[0]);
     if (h == -1 && PyErr_Occurred()) return nullptr;
     return guarded([&]() -> PyObject* { return live_object(h); });
-}
-
-// aitree_rows_clear(): THE ROW TABLE emptied (native_combat.forget_rows).
-PyObject* rows_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
-    if (nargs != 0) {
-        PyErr_SetString(PyExc_TypeError, "aitree_rows_clear()");
-        return nullptr;
-    }
-    rows_clear();
-    Py_RETURN_NONE;
 }
 
 // aitree_owned_counts() -> (row reads, row writes, reads left to the
@@ -4847,18 +4784,12 @@ PyMethodDef kDefs[] = {
     {"aitree_kind_of", fast<kind_of_py>(), METH_FASTCALL,
      "aitree_kind_of(type) -> the walk's handler kind of a node type (0 "
      "NotStock, 1 Plain ... 7 Builder)"},
-    {"aitree_bind_row", fast<bind_row>(), METH_FASTCALL,
-     "aitree_bind_row(handle, obj): map live AiNode / Condition row handle "
-     "to obj, weakly (native_combat.register)"},
     {"aitree_object_of", fast<object_of>(), METH_FASTCALL,
      "aitree_object_of(handle) -> the live object of an AiNode / Condition "
      "row; ValueError stale or unknown, RuntimeError object gone"},
     {"aitree_owned_counts", fast<owned_counts>(), METH_FASTCALL,
      "aitree_owned_counts() -> (row reads, row writes, descriptor reads, "
      "descriptor writes) of the walk's owned node scalars (Stage 5c)."},
-    {"aitree_rows_clear", fast<rows_clear_py>(), METH_FASTCALL,
-     "aitree_rows_clear(): drop every handle -> object entry "
-     "(native_combat.forget_rows)"},
     {"aitree_set_phase_key_fn", fast<set_phase_key_fn>(), METH_FASTCALL,
      "aitree_set_phase_key_fn(fn_or_None): TEST-ONLY. With a callable, the "
      "walk's avoidance phase factor keys on fn(node), where "
@@ -4891,7 +4822,5 @@ PyMethodDef kDefs[] = {
 std::span<PyMethodDef> method_defs() { return kDefs; }
 
 int sets_manager_sync() { return manager_sync(); }
-
-void note_python_call() { ++g_python_calls; }
 
 }  // namespace dauntless::host::aitree

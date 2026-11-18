@@ -187,7 +187,7 @@ def _stage_trace(scene, monkeypatch):
         return "%s#%d" % (o.GetName(), seen.setdefault(id(o), len(seen)))
 
     def name_of(h):
-        o = nc._registry.get(h) if h >= 0 else None
+        o = nc.row_object(h) if h >= 0 else None
         return "row-less" if o is None else canon(o)
 
     real_run = nc._h.combat_subsys_run

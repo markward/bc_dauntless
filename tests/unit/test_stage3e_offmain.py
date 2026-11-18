@@ -77,8 +77,14 @@ def _lists():
 
 
 def _assert_kept(obj, h):
+    """Python dropped nothing: the object keeps its handle and its row
+    token still names it. The row object table follows the MIRROR (Stage
+    7e Task 3): a live row finds the object, a row freed behind the
+    object's back names nothing (until then the Python `_registry` kept
+    its entry either way)."""
     assert obj.__dict__["_nslot"] == h      # no drop
-    assert nc._registry.get(h) is obj
+    assert obj.__dict__[nc.ROW_TOKEN].handle == h
+    assert nc.row_object(h) is (obj if nc._live(h) else None)
 
 
 # ── A stale handle raises (spec §2.2) ────────────────────────────────────────
@@ -203,12 +209,12 @@ def _on_thread(fn):
 
 def test_register_off_the_main_thread_raises_and_gives_no_row():
     o = _Bare()
-    before = dict(nc._registry)
+    before = nc.row_objects()
     out = _on_thread(lambda: nc.register(o, "Subsystem"))
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
     assert "_nslot" not in o.__dict__
-    assert nc._registry == before
+    assert nc.row_objects() == before
     nc.register(o, "Subsystem")             # the main thread still can
     assert "_nslot" in o.__dict__
 

@@ -362,7 +362,7 @@ def tick_ship(ship, dt: float) -> None:
 def _step_set(handles, dt, native_roster=False) -> None:
     """native_subsystems._step_set with the articulation piece run here:
     the walk without it, then ``tick_ship`` for every ship, roster order
-    (each found by its handle through ``native_combat._registry``, as the
+    (each found by its handle through ``native_combat.row_object``, as the
     native roster holds no Python object: Stage 3e Task 8; a row-less ship
     has no handle to find it by, and none is in these scenes)."""
     from engine.appc import native_subsystems as ns

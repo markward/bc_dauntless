@@ -6527,7 +6527,7 @@ bool contact_nonempty(Host& h, Key set) {
 // collected: that member is still a row (its mirror row lives until the
 // next drain, which no stage runs), stepped natively; only its Python
 // hand-off is lost (ruling: the motion WARP_ROW resolves the handle through
-// native_combat._registry and skips a collected ship's warp step). The AI
+// the row object table and skips a collected ship's warp step). The AI
 // roster (Task 10) shares these rules with one difference, its own cursor
 // (native_roster.h): it tests each member's flags when it reaches that
 // member, as the AI walk runs Python between every two ships, and it owns
@@ -6778,40 +6778,15 @@ Handles handles_of(Kind kind, bool object_rows_only) {
     return out;
 }
 
-// The object under `handle` in native_combat._registry (the weak handle ->
-// object map) as a NEW reference, or nullptr: none (collected, or never
-// registered) with no error set, or a raise with the error set. For a
-// member whose key can no longer be trusted (it left every set since the
-// snapshot): the handle is unique to its object, so this never finds
-// another.
+// The object under `handle` in THE ROW OBJECT TABLE (combat_write_apply.h;
+// the weak handle -> object table, Stage 7e Task 3) as a NEW reference, or
+// nullptr with no error set: none (collected, freed or never registered).
+// For a member whose key can no longer be trusted (it left every set since
+// the snapshot): the handle is unique to its row, so this never finds
+// another. No Python runs (until Task 3 it was native_combat._registry's
+// `.get`, a counted Python call).
 PyObject* registered(std::int64_t handle) {
-    static PyObject* s_mod = PyUnicode_InternFromString("engine.appc.native_combat");
-    static PyObject* s_reg = PyUnicode_InternFromString("_registry");
-    static PyObject* s_get = PyUnicode_InternFromString("get");
-    if (!s_mod || !s_reg || !s_get) {
-        // Interning failed at the first call (a MemoryError): every call
-        // raises, never reads as "collected" (final fix wave).
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_RuntimeError,
-                            "native roster: the registry's names could not "
-                            "be interned");
-        return nullptr;
-    }
-    py::object key = py::reinterpret_steal<py::object>(PyLong_FromLongLong(handle));
-    if (!key) return nullptr;
-    py::object mod = py::reinterpret_steal<py::object>(PyImport_Import(s_mod));
-    if (!mod) return nullptr;
-    py::object reg = py::reinterpret_steal<py::object>(PyObject_GetAttr(mod.ptr(), s_reg));
-    if (!reg) return nullptr;
-    // A call into Python the AI roster makes too (aitree.h
-    // note_python_call; the exit pin's count, Stage 5c Task 9).
-    dauntless::host::aitree::note_python_call();
-    PyObject* o = PyObject_CallMethodOneArg(reg.ptr(), s_get, key.ptr());
-    if (o == Py_None) {
-        Py_DECREF(o);
-        return nullptr;
-    }
-    return o;
+    return dauntless::host::rowobj::get(handle);
 }
 
 // A roster for a walk that runs Python between two members (the AI roster,
@@ -6820,7 +6795,7 @@ PyObject* registered(std::int64_t handle) {
 // begin(); each set is snapshotted when the walk reaches it; each member's
 // flags are read when the walk reaches the member; a yielded member is
 // OWNED (a new reference); a member that left every set since its set was
-// reached is found through native_combat._registry by its handle, and
+// reached is found through the row object table by its handle, and
 // passed over when collected (R2) or row-less (counted).
 struct Lazy {
     Lazy() = default;
@@ -6879,9 +6854,9 @@ struct Lazy {
                     return Py_NewRef(si::member(mb.key));
                 }
                 // It left every set since its set was reached: the key may
-                // be freed (or reused). The registry finds it while it is
-                // alive; a collected member (or a row-less one, which the
-                // registry never had) is passed over (the ruling). The
+                // be freed (or reused). The row object table finds it while
+                // it is alive; a collected member (or a row-less one, which
+                // the table never had) is passed over (the ruling). The
                 // row-less one is counted (passed_row_less).
                 if (mb.handle < 0) {
                     ++row_less_passed;
@@ -6908,10 +6883,10 @@ struct Lazy {
     // member yielded (`last` records it), 0 the end (the set order
     // released), -1 the registry raised (the error set). A member a set
     // holds is yielded with no reference taken (*owned nullptr). One that
-    // left every set is looked up in the registry, as next() does, and the
-    // NEW reference found is handed back in *owned: nothing but a cycle may
-    // hold it any more, and the registry's own Python (or the walk's) can
-    // run a collection before its walk would fetch it (fix round 1).
+    // left every set is looked up in the row object table, as next() does,
+    // and the NEW reference found is handed back in *owned: nothing but a
+    // cycle may hold it any more, and the walk's Python can run a
+    // collection before its walk would fetch it (fix round 1).
     int next_handle(std::int64_t* handle, PyObject** owned) {
         *owned = nullptr;
         for (;;) {
@@ -8152,8 +8127,8 @@ struct Host {
     PyObject* nc_d;   // native_combat's globals (the module is held)
     PyObject* ws_d;   // weapon_subsystems' (held)
     PyObject* names[kCount];
-    PyObject *s_main_ident, *s_nslot, *s_registry, *s_data;
-    PyObject *s_pending_removals, *s_TGPoint3, *s_x, *s_y, *s_z, *s_dict;
+    PyObject *s_main_ident, *s_nslot;
+    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s_dict;
     PyObject *s_WeaponSystem, *s__name, *s__key, *s__type, *s__target, *s__side, *s__keep;
     PyObject *side, *keep, *held_keep, *object, *s_getattribute;
     PyObject* object_getattribute;  // object.__getattribute__ (borrowed: static)
@@ -8179,9 +8154,6 @@ Host& host() {
         for (int i = 0; i < kCount; ++i) p->names[i] = intern(kName[i]);
         p->s_main_ident = intern("_MAIN_IDENT");
         p->s_nslot = intern("_nslot");
-        p->s_registry = intern("_registry");
-        p->s_data = intern("data");
-        p->s_pending_removals = intern("_pending_removals");
         p->s_TGPoint3 = intern("TGPoint3");
         p->s_x = intern("x");
         p->s_y = intern("y");
@@ -8522,8 +8494,7 @@ ListRead read_list(PyObject* sys) {
     } catch (...) {
         return r;   // a stale handle: the Python read decides
     }
-    // `_members`' inputs: the side list, and `_registry` with no removals
-    // pending (its get() would commit them).
+    // `_members`' inputs: the side list, and the row object table.
     std::size_t n_unnamed = 0;
     for (std::int64_t id : ids)
         if (id == cb::kRefUnrepresentable) ++n_unnamed;
@@ -8534,13 +8505,6 @@ ListRead read_list(PyObject* sys) {
     const Py_ssize_t n_side = side ? PySequence_Fast_GET_SIZE(side) : 0;
     const bool unnamed_ok = n_unnamed == static_cast<std::size_t>(n_side) || n_unnamed == 0;
     if (!unnamed_ok) return r;   // the Python read counts and logs it
-    Ref reg = global(h.nc_d, h.s_registry);
-    Ref data, removals;
-    if (!plain_attr(reg.p, h.s_data, data) || !plain_attr(reg.p, h.s_pending_removals, removals))
-        return r;
-    if (!PyDict_CheckExact(data.p) || !PyList_CheckExact(removals.p) ||
-        PyList_GET_SIZE(removals.p) != 0)
-        return r;
     // `if not ids or (side in d and -2 not in ids): _tidy(d, ids)`.
     if (ids.empty() || (side != nullptr && n_unnamed == 0)) {
         if (n_unnamed == 0) dict_pop(d.p, h.side);
@@ -8557,16 +8521,9 @@ ListRead read_list(PyObject* sys) {
             }
             continue;
         }
-        // `_registry.get(t, _NO_MEMBER)`: a dead or missing one left out.
-        Ref key = own(PyLong_FromLongLong(id));
-        PyObject* wr = PyDict_GetItemWithError(data.p, key.p);   // borrowed
-        if (wr == nullptr) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            continue;
-        }
-        Ref held = borrow(wr);
-        Ref o = own(PyObject_CallNoArgs(held.p));
-        if (o.p != Py_None && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
+        // `row_object(t)`: a dead, freed or missing one left out.
+        Ref o = own(dauntless::host::rowobj::get(id));
+        if (o.p != nullptr && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
     }
     r.ok = true;
     r.members = std::move(members);
@@ -8859,6 +8816,26 @@ void requeue(const py::list& tail) {
 }  // namespace rowtok
 }  // namespace
 
+// combat_row_object(h) -> object or None: THE ROW OBJECT TABLE's lookup
+// (combat_write_apply.h; Stage 7e Task 3), as a METH_O C function: the
+// readers it serves (an owned ref's read, every member of an owned ref
+// list) are per field read, so no pybind11 dispatch.
+namespace {
+PyObject* combat_row_object(PyObject*, PyObject* arg) {
+    const long long h = PyLong_AsLongLong(arg);
+    if (h == -1 && PyErr_Occurred()) return nullptr;
+    PyObject* o = dauntless::host::rowobj::get(h);
+    return o != nullptr ? o : Py_NewRef(Py_None);
+}
+
+PyMethodDef g_row_object_def = {
+    "combat_row_object", &combat_row_object, METH_O,
+    "combat_row_object(handle): the live object of mirror row `handle`, or "
+    "None (no such row: never registered, freed, forgotten or a stale "
+    "generation; or its object is gone). One native table for every row "
+    "kind (Stage 7e Task 3)."};
+}  // namespace
+
 // ── The K1 session, natively (engine/appc/native_combat.py; Stage 5b B4) ────
 // native_combat's k1_system, k1_tractor_start, _k1_entry, run_k1 and _run_k1
 // with effect_queue.session / session_ended around the run, statement for
@@ -8966,7 +8943,7 @@ struct Host {
     PyObject *s_g_kTimerManager, *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_now, *s_k1_compute, *s_k1_compute_enter;
     PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
-    PyObject *s_registry, *s_k1_log_kernel_no_fires, *s_k1_no_fire;
+    PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
     PyObject *s_nslot, *s_sessions, *s_draining, *s_epoch, *s_deferring;
     PyObject *s_flush, *s_boundary, *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
@@ -9020,7 +8997,6 @@ Host& host() {
         p->s_prof = intern("_prof");
         p->s_open_scope = intern("open_scope");
         p->s_compute_record = intern("_compute_record");
-        p->s_registry = intern("_registry");
         p->s_k1_log_kernel_no_fires = intern("_k1_log_kernel_no_fires");
         p->s_k1_no_fire = intern("_k1_no_fire");
         p->s_nslot = intern("_nslot");
@@ -9507,9 +9483,9 @@ Ref body(Host& h, PyObject* sys) {
     std::uint64_t fresh = 0;
     std::int64_t result = 0;
     try {
-        // _applier_context(walk): (pins, _registry), built inside the try.
-        Ref registry = global(h.nc_d, h.s_registry);
-        Ref ctx = own(PyTuple_Pack(2, pins.p, registry.p));
+        // _applier_context(walk): (pins, None -- the row object table),
+        // built inside the try.
+        Ref ctx = own(PyTuple_Pack(2, pins.p, Py_None));
         prev = set_applier(ctx.p);
         have_prev = true;
         fresh = kernel([] { return k1_step().no_fire_new; });   // combat_k1_next
@@ -22361,16 +22337,52 @@ PYBIND11_MODULE(_dauntless_host, m) {
             m.attr("RowToken") = py::handle(reinterpret_cast<PyObject*>(tt));
         }
         m.def("combat_row_token",
-              [](std::int64_t h, std::int64_t xi, std::int64_t xg) {
+              [](std::int64_t h, std::int64_t xi, std::int64_t xg,
+                 py::object obj) {
                   PyObject* t = rowtok::make_token(h, xi, xg);
                   if (t == nullptr) throw py::error_already_set();
-                  return py::reinterpret_steal<py::object>(t);
+                  auto tok = py::reinterpret_steal<py::object>(t);
+                  // The token first: a bind that fails releases it, which
+                  // records the row's free (nothing leaks).
+                  if (!obj.is_none() && h >= 0 &&
+                      dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
+                      throw py::error_already_set();
+                  return tok;
               },
               py::arg("handle"), py::arg("xform_index") = -1,
-              py::arg("xform_gen") = -1,
+              py::arg("xform_gen") = -1, py::arg("obj") = py::none(),
               "A RowToken freeing row `handle` (-1: none yet) and the "
               "transform slot (xform_index, xform_gen) (-1: none) when it "
-              "dies: recorded for native_combat.drain().");
+              "dies: recorded for native_combat.drain(). With `obj` (and a "
+              "handle), row `handle`'s entry in the row object table is "
+              "`obj` (combat_row_bind), in the same call.");
+        m.def("combat_row_bind",
+              [](std::int64_t h, py::object obj) {
+                  if (dauntless::host::rowobj::bind(h, obj.ptr()) < 0)
+                      throw py::error_already_set();
+              },
+              py::arg("handle"), py::arg("obj"),
+              "Row `handle`'s entry in the row object table is a weak "
+              "reference to `obj` (no callback), replacing its index's.");
+        m.add_object("combat_row_object",
+                     py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                         &g_row_object_def, nullptr,
+                         m.attr("__name__").ptr())));
+        m.def("combat_row_objects",
+              [] {
+                  PyObject* l = dauntless::host::rowobj::live_list();
+                  if (l == nullptr) throw py::error_already_set();
+                  return py::reinterpret_steal<py::list>(l);
+              },
+              "[(handle, object)] for every row whose object is alive, in "
+              "registration order.");
+        m.def("combat_row_forget",
+              [](std::int64_t h) { dauntless::host::rowobj::forget(h); },
+              py::arg("handle"),
+              "Empty row `handle`'s entry in the row object table (a row "
+              "taken back before its free: native_combat._take_back_rows).");
+        m.def("combat_rows_clear", [] { dauntless::host::rowobj::clear(); },
+              "Empty the row object table (native_combat.forget_rows).");
         m.def("combat_defer_free",
               [](std::int64_t h, std::int64_t xi, std::int64_t xg) {
                   rowtok::record(h < 0 ? -1 : h, xi < 0 ? -1 : xi,
@@ -22418,6 +22430,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::glow_cache().forget_handle(h);
                   cb::emitter_store().forget_handle(h);
                   cb::dark_state().forget(h);
+                  // Its row object entry (combat_write_apply.h): from here
+                  // the handle finds nothing, the object alive or not.
+                  dauntless::host::rowobj::forget(h);
                   cb::mirror().unregister_row(h);
               });
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
@@ -23302,7 +23317,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // a raise left behind. Returns (stop, the stopped row's handle or
         // -1, [(handle, reason) refused], kernel calls made): handles, not
         // ships (Stage 3e Task 7: the roster holds no Python object; the
-        // driver resolves a handle through native_combat._registry).
+        // driver resolves a handle through native_combat.row_object).
         m.def("combat_motion_step",
               [](std::int64_t player, double dt, int mode) {
                   roster::Cursor& w = roster::motion_walk();

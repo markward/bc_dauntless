@@ -197,12 +197,14 @@ def test_a_freed_slot_is_reused_with_a_new_generation():
 
 
 def test_object_of_raises_for_a_handle_of_another_kind():
+    """Stage 7e Task 3: the AI walk shares THE ROW OBJECT TABLE with every
+    kind, so a Subsystem row IS in it; aitree_object_of still refuses its
+    handle (the AI-kind check, not a missing entry)."""
     from engine.appc.subsystems import ShipSubsystem
     sub = ShipSubsystem("probe")
+    assert _h.combat_row_object(slot(sub)) is sub
     with pytest.raises(ValueError):
         _h.aitree_object_of(slot(sub))
-    with pytest.raises(ValueError):
-        _h.aitree_bind_row(slot(sub), sub)
 
 
 def test_a_live_row_whose_object_is_gone_raises_runtime_error():
@@ -230,10 +232,16 @@ def test_forget_rows_drops_every_ai_row_and_the_object_table():
 
 
 def test_rows_clear_empties_the_object_table():
+    """The AI table is THE ROW OBJECT TABLE (Stage 7e Task 3): its own bind
+    and clear bindings are gone; combat_rows_clear (forget_rows) empties
+    the one table."""
+    assert not hasattr(_h, "aitree_bind_row")
+    assert not hasattr(_h, "aitree_rows_clear")
     n = PlainAI()
     h = slot(n)
-    _h.aitree_rows_clear()
+    _h.combat_rows_clear()
     assert live(h)              # the row is the mirror's: still live
+    assert _h.combat_row_object(h) is None
     with pytest.raises(ValueError):
         _h.aitree_object_of(h)
 

@@ -594,7 +594,7 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     nc.forget_rows()
     _h.combat_clear()
     assert not any("_nslot" in s.__dict__ for s in ships)
-    assert len(nc._registry) == 0
+    assert nc.row_objects() == []
     nc.configure({})
     assert nc._enabled
 

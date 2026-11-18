@@ -56,7 +56,7 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
         nc._kind("Object")              # fills the kind table
     names = {v: k for k, v in nc._kind_ids.items()}
     keep = [(names[h >> nc._KIND_SHIFT], o)
-            for h, o in list(nc._registry.items())
+            for h, o in nc.row_objects()
             if o.__dict__.get("_nslot") == h
             and not any(o is x for x in objs)]
     audit = nc._audit

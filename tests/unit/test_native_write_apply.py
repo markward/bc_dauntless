@@ -76,18 +76,24 @@ def _subject(entries, kind):
 
 
 def test_set_context_takes_pins_and_registry_only():
-    for bad in ((), ({}, nc._registry, None), ([], nc._registry), 5):
+    for bad in ((), ({}, None, None), ([], None), 5):
         with pytest.raises(TypeError):
             _h.combat_set_applier(bad)
-    ctx = ({}, nc._registry)
+    ctx = ({}, None)
     assert _h.combat_set_applier(ctx) is None
     assert _h.combat_set_applier(None) is ctx
+
+
+def test_native_combat_s_context_names_the_row_object_table():
+    """Stage 7e Task 3: the context's registry is None, THE ROW OBJECT
+    TABLE (no Python registry is left to name)."""
+    assert nc._applier_context(nc._K1Walk())[1] is None
 
 
 def test_an_entry_resolves_through_the_registry_and_pins_it():
     _ship, sensor = _sensor()
     pins = {}
-    entries = _disable(sensor, (pins, nc._registry))
+    entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
     assert _subject(entries, "REPAIR_ADD") is sensor
     assert pins == {sensor.__dict__["_nslot"]: sensor}
@@ -97,7 +103,7 @@ def test_the_pins_win_over_the_registry():
     _ship, sensor = _sensor()
     stand_in = object()
     pins = {sensor.__dict__["_nslot"]: stand_in}
-    entries = _disable(sensor, (pins, nc._registry))
+    entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is stand_in
 
 
@@ -118,9 +124,9 @@ def test_a_handle_naming_no_live_object_stays_a_handle():
     assert pins == {}
 
 
-def test_a_registry_that_is_not_exact_is_asked_through_get():
-    """The real registry (an exact WeakValueDictionary) is read in C; any
-    other is asked through its `.get`, as the reference asks it."""
+def test_a_registry_that_is_not_the_table_is_asked_through_get():
+    """The row object table (None) is read in C; any other registry is
+    asked through its `.get`, as the reference asks it."""
     _ship, sensor = _sensor()
     asked = []
 
@@ -129,7 +135,7 @@ def test_a_registry_that_is_not_exact_is_asked_through_get():
             asked.append(key)
             return super().get(key, default)
 
-    registry = Asked(nc._registry)
+    registry = Asked(dict(nc.row_objects()))
     entries = _disable(sensor, ({}, registry))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
     assert asked == [sensor.__dict__["_nslot"]]
@@ -143,7 +149,7 @@ def test_the_damage_chain_writes_no_python_object():
                  "combat_apply_reset_kinds"):
         assert not hasattr(_h, name), name
     _ship, sensor = _sensor()
-    _disable(sensor, ({}, nc._registry))
+    _disable(sensor, ({}, None))
     assert "_condition" not in sensor.__dict__  # owned-guard: no copy
     assert sensor.GetCondition() == 10.0
 

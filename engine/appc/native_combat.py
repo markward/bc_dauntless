@@ -114,9 +114,15 @@ _k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
 # The drain's native presentation constants as last sent
 # (combat_k2_present_constants): (intensity, default radius), None unsent.
 _k2_present_sent = [None]
-# handle -> object, for the audit and forget_rows. Weak: the row's lifetime
-# is the object's, and its row token unregisters the row.
-_registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDictionary()
+# THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
+# row-tokens-design.md §2.2; our design): handle -> object for every row
+# kind is ONE native table (native/src/host/combat_write_apply.h), one weak
+# reference a row with no callback, made at registration beside the row's
+# token (_register_row). It replaced `_registry` (a WeakValueDictionary: a
+# KeyedRef a row) and aitree's own row table (AI rows' second weakref). Read
+# through row_object(h) / row_objects() here, `_h.combat_row_object` on a
+# hot path, its C++ inline natively. A freed row's entry is emptied by the
+# drain's combat_unregister; forget_rows empties the table.
 # The `__dict__` key of a row's RowToken (_dauntless_host.RowToken; Stage
 # 7e Task 2, spec 2026-11-18-native-app-stage7e-row-tokens-design.md §2.1):
 # the row handle and, for an ObjectClass, its transform slot. Its dealloc
@@ -126,6 +132,22 @@ _registry: "weakref.WeakValueDictionary[int, object]" = weakref.WeakValueDiction
 # either; tests/unit/test_native_row_tokens.py). `_nslot` stays the int
 # every reader uses.
 ROW_TOKEN = "_nrow"
+
+
+def row_object(h):
+    """The live object of row `h` (THE ROW OBJECT TABLE), or None: -1 or
+    any handle no live row of the table names (never registered, freed,
+    forgotten, a stale generation), or a row whose object is gone (before
+    the drain frees it too)."""
+    return _h.combat_row_object(h)
+
+
+def row_objects() -> list:
+    """[(handle, object)] for every row whose object is alive, in
+    registration order (a fresh list: safe to mutate the table under)."""
+    return _h.combat_row_objects()
+
+
 _field_ids: dict = {}
 _kind_ids: dict = {}
 _class_fields: dict = {}
@@ -320,9 +342,12 @@ _REQUIRED_BINDINGS = (
     # (Stage 4d Task 8).
     "combat_part_stale_ships", "combat_roster_object_list",
     # The AI node table's rows (Stage 5c Task 1): the handler kind of a
-    # type, and the handle -> object table (spec R4).
-    "aitree_kind_of", "aitree_bind_row", "aitree_object_of",
-    "aitree_rows_clear",
+    # type, and an AI row's object (spec R4; THE ROW OBJECT TABLE since
+    # Stage 7e Task 3).
+    "aitree_kind_of", "aitree_object_of",
+    # THE ROW OBJECT TABLE (Stage 7e Task 3).
+    "combat_row_bind", "combat_row_object", "combat_row_objects",
+    "combat_row_forget", "combat_rows_clear",
     # The K1 session in C (Stage 5b Task 2): run_k1, _run_k1, _k1_entry,
     # k1_system and k1_tractor_start forward to these.
     "combat_k1_session_system", "combat_k1_session_tractor",
@@ -453,7 +478,7 @@ def _go_live() -> None:
                 "native combat: self-check failed: %s; fire control is "
                 "native only" % reason)
         _self_check_passed[:] = key
-    before = set(_registry.keys())
+    before = {h for h, _ in row_objects()}
     # Live while the rows are made and pushed: a Property one of them
     # references registers (and pushes) at once, and the global pushes run.
     _enabled = True
@@ -463,8 +488,7 @@ def _go_live() -> None:
         _push_pending(rows)
     except BaseException:
         _enabled = False
-        _take_back_rows([h for h in list(_registry.keys())
-                         if h not in before])
+        _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
     _pending_rows.clear()
 
@@ -486,7 +510,7 @@ def _take_back_rows(handles) -> None:
     of the handle, keeping an Object's transform slot, so the object's
     death does not free it again). Objects still pending stay pending."""
     for h in handles:
-        obj = _registry.get(h)
+        obj = _h.combat_row_object(h)
         if obj is None:
             continue
         d = obj.__dict__
@@ -498,7 +522,7 @@ def _take_back_rows(handles) -> None:
             d.pop("_nslot", None)
             d.pop("_native_pieces_state", None)
             _h.set_index_set_handle(obj, -1)
-        _registry.pop(h, None)
+        _h.combat_row_forget(h)
         _forget_part_caches(h)
         defer_free(h)
 
@@ -1652,8 +1676,9 @@ class _OwnedRefKind(_OwnedAggregate):
 
     Liveness (controller ruling, spec §3.3; SDK-forced, the design ours):
     before 3b a ref field's `__dict__` copy kept its referent alive, and
-    `_registry` is weak, so a handle alone would let a target nothing else
-    holds be collected and GetTarget / GetNumTargets change on GC timing.
+    the row object table is weak, so a handle alone would let a target
+    nothing else holds be collected and GetTarget / GetNumTargets change on
+    GC timing.
     So every descriptor write also stores what it was given, strongly, in
     the NON-owned key `<name>_keep`, replaced by the next write. It is
     never read for the value: reads always resolve from the row (and -2 by
@@ -1684,7 +1709,7 @@ class OwnedRef(_OwnedRefKind):
     (REF_UNREPRESENTABLE) for a referent the mirror cannot name
     (unregistered, or another kind).
 
-    Read: a handle -> its object in `_registry`; -1 -> None; -2 -> the
+    Read: a handle -> its object (row_object); -1 -> None; -2 -> the
     object kept in `__dict__[name]`. So a script-set target the mirror
     cannot name reads back as itself (SDK-forced: GetTarget returns what
     SetTarget was given). Write: pushes the handle and keeps no dict copy;
@@ -1709,7 +1734,7 @@ class OwnedRef(_OwnedRefKind):
             except ValueError:
                 t = REF_UNREPRESENTABLE  # stale: the dict copy, if any
             if t >= 0:
-                return _registry.get(t)
+                return _h.combat_row_object(t)
             if t == REF_NONE:
                 return None
         try:
@@ -1738,7 +1763,7 @@ class OwnedRef(_OwnedRefKind):
         d.pop(self._keep, None)     # __dict__[name] holds it from here
         if t == REF_UNREPRESENTABLE:
             return                  # the referent is in __dict__ already
-        d[self._name] = None if t == REF_NONE else _registry.get(t)
+        d[self._name] = None if t == REF_NONE else _h.combat_row_object(t)
 
     def _release(self, obj, h) -> None:
         try:
@@ -1812,7 +1837,7 @@ class OwnedRefList(_OwnedRefKind):
             d.pop(self._keep, None)
 
     def _members(self, ids, unnamed) -> tuple:
-        """The row's ids as objects: a handle from `_registry` (a collected
+        """The row's ids as objects: a handle's row_object (a collected
         one is left out), each -2 the next of `unnamed` (None included).
         When the -2 entries and `unnamed` differ in number, the -2 members
         are all left out (none is guessed), counted and logged once. A row
@@ -1837,7 +1862,9 @@ class OwnedRefList(_OwnedRefKind):
                     continue
                 x = next(it, _NO_MEMBER)
             else:
-                x = _registry.get(t, _NO_MEMBER)
+                x = _h.combat_row_object(t)
+                if x is None:
+                    continue
             if x is not _NO_MEMBER:
                 out.append(x)
         return tuple(out)
@@ -4446,12 +4473,12 @@ def register(obj, kind: str) -> None:
     "Set", "Ammo", "AiNode", "Condition"; Profile rows are owned by this
     module, one per system map). An "AiNode" / "Condition" row (Stage 5c,
     spec R1/R3: every ArtificialIntelligence and TGCondition, as the first
-    statement of its constructor) is also entered in the AI walk's handle
-    -> object table (aitree_bind_row, spec R4); it takes none of the
-    Object-only steps (the posed-part registration, K2's seen classes).
-    The row's RowToken goes into the object's __dict__ (ROW_TOKEN); an
-    ObjectClass already holds one from construction (its transform slot,
-    handle -1), and the row's handle is set into it.
+    statement of its constructor) takes none of the Object-only steps
+    (the posed-part registration, K2's seen classes). Every row is entered
+    in THE ROW OBJECT TABLE (row_object; the AI walk reads the same table,
+    spec R4). The row's RowToken goes into the object's __dict__
+    (ROW_TOKEN); an ObjectClass already holds one from construction (its
+    transform slot, handle -1), and the row's handle is set into it.
 
     Live mirror: the row is made and pushed at once. Before the first
     configure() (`import App` builds two objects; a test's `_unconfigure`)
@@ -4512,19 +4539,19 @@ def _register_row(obj, kind: str) -> int:
         h = _h.combat_register(_kind(kind))
     tok = d.get(ROW_TOKEN)
     if tok is None:
-        d[ROW_TOKEN] = _h.combat_row_token(h)
+        # The token and the row object entry in one call (a failed entry
+        # releases the token, which frees the row).
+        d[ROW_TOKEN] = _h.combat_row_token(h, -1, -1, obj)
     else:
         tok.handle = h
+        _h.combat_row_bind(h, obj)
     d["_nslot"] = h
-    _registry[h] = obj
     # The native rosters read the handle from the set index (Stage 3e Task
     # 7): a no-op unless obj joined a set before it had a row (a deferred
     # registration, _register_pending; a re-registration after
     # forget_rows).
     _h.set_index_set_handle(obj, h)
-    if kind == "AiNode" or kind == "Condition":
-        _h.aitree_bind_row(h, obj)
-    else:
+    if kind != "AiNode" and kind != "Condition":
         if kind == "Object":
             _part_registered(obj, h)
         if cls not in _k2_seen_set:
@@ -4621,11 +4648,13 @@ def forget_rows() -> None:
 
     The classes K2 has seen go too: with no row left, none has been seen
     (its class flags are pushed with the next row of it)."""
-    for obj in list(_registry.values()):
+    for _handle, obj in row_objects():
         hand_back_owned(obj)        # the rows are still readable here
         obj.__dict__.pop("_nslot", None)
         obj.__dict__.pop("_native_pieces_state", None)
-    _registry.clear()
+    # THE ROW OBJECT TABLE (every kind, the AI walk's included): no row is
+    # left for it to name.
+    _h.combat_rows_clear()
     _pending_rows.clear()           # row-less from here too
     # The Profile rows go with the clear too: no set row is left to name
     # one, and the next set push registers its system's row afresh.
@@ -4648,9 +4677,6 @@ def forget_rows() -> None:
     _k2_iids_sent[:] = [_K2_UNSENT, -1]
     _k3_iids_sent[:] = [_K2_UNSENT, -1]
     _beam_iids_sent[:] = [_K2_UNSENT, -1]
-    # The AI walk's handle -> object table (Stage 5c, spec R4): no AI row is
-    # left for it to name.
-    _h.aitree_rows_clear()
     # The hand-backs above filled the field cache for every class still
     # alive, a test's own node classes included (every AI node has a row
     # since Stage 5c), and it keys each class strongly: drop it, as reset()
@@ -6086,7 +6112,7 @@ def _refresh_stale_launches() -> None:
         ws._pulse_modules.pop(script, None)
         ws._pulse_params_cache.pop(script, None)
     stale = set(stale)
-    for h, obj in list(_registry.items()):
+    for h, obj in row_objects():
         if (obj.__dict__.get("_nslot") == h
                 and (h >> _KIND_SHIFT) == _kind("Subsystem")
                 and _weapon_kind(obj) == 6
@@ -6129,7 +6155,7 @@ def refresh_stale_pulse_params() -> None:
 def refresh_pulse_params() -> None:
     """Every pulse bank, ammo type and torpedo property already built
     re-reads its module."""
-    for h, obj in list(_registry.items()):
+    for h, obj in row_objects():
         if obj.__dict__.get("_nslot") != h:
             continue
         k = h >> _KIND_SHIFT
@@ -7259,7 +7285,7 @@ class OwnedMountKey(_OwnedTorp):
     Read: a FRESH tuple built from the row. An attributed key's target IS
     the torpedo's `_target_ship`, read from that field (so a target with no
     row of its own still reads as itself); otherwise each ref is its
-    handle's object in `_registry`, None for -1, and for a ref the row reads
+    handle's row_object, None for -1, and for a ref the row reads
     -2 (a referent the mirror could not name when Python wrote it) the
     object at that place of the key
     Python last wrote, kept in `<name>_keep`.
@@ -7328,7 +7354,7 @@ class OwnedMountKey(_OwnedTorp):
         if handle == REF_NONE:
             return None
         if handle >= 0:
-            return _registry.get(handle)
+            return _h.combat_row_object(handle)
         return None if kept is None else kept[i]
 
     def _hand_back(self, obj, h) -> None:
@@ -7803,7 +7829,7 @@ def _torp_matches(how, key, want, row) -> bool:
 def audit_mirror() -> None:
     """Compare every live row with its Python object; each disagreeing field
     appends (type name, field) to the failures."""
-    for h, obj in list(_registry.items()):
+    for h, obj in row_objects():
         d = obj.__dict__
         if d.get("_nslot") != h:
             continue
@@ -8269,7 +8295,7 @@ class _K1Walk:
             return None
         o = self.pins.get(h)
         if o is None:
-            o = _registry.get(h)
+            o = _h.combat_row_object(h)
             if o is None or o.__dict__.get("_nslot") != h:
                 return None
             self.pins[h] = o
@@ -8294,9 +8320,10 @@ class _K1Walk:
 
 def _applier_context(walk) -> tuple:
     """combat_set_applier's context for a session walking with `walk`:
-    (pins, registry). The binding resolves a handle through the walk's pins,
-    then the registry (pinning what it finds), as `walk.live` does."""
-    return (walk.pins, _registry)
+    (pins, None). The binding resolves a handle through the walk's pins,
+    then the row object table (None names it; pinning what it finds), as
+    `walk.live` does."""
+    return (walk.pins, None)
 
 
 def run_k1(dt, system=None) -> int:
@@ -8304,11 +8331,11 @@ def run_k1(dt, system=None) -> int:
     k1_tractor_start or THE SDK ROUTES) whole: its writes are made in the
     row only (Stage 3b: the row owns every field it writes) and its queue
     entries appended, their operands resolved through the session's applier
-    context ((pins, _registry); the previous context -- an outer session's
-    -- is restored at the end). `system`, a system session's, is pinned.
-    Returns the session's result (combat_k1_result: a Fire session's). The
-    kernel's no-fire whys counted for the first time are logged, one line
-    each.
+    context ((pins, None): the row object table; the previous context --
+    an outer session's -- is restored at the end). `system`, a system
+    session's, is pinned. Returns the session's result (combat_k1_result:
+    a Fire session's). The kernel's no-fire whys counted for the first time
+    are logged, one line each.
 
     THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1, ruling F3):
     begun while nothing defers (StartFiring from gl.ai, from a delivered
@@ -9563,7 +9590,7 @@ def _step_frames(sets, keys) -> list:
     frame_of = _frames().frame_of
     table = []
     for h in sets:
-        pSet = _registry.get(h)
+        pSet = _h.combat_row_object(h)
         if pSet is None:
             continue
         f = frame_of(pSet)
@@ -9875,7 +9902,7 @@ class _K3Context(_K2Context):
         frames = _frames()
         offsets = {REF_NONE: None}
         for h in self.scan.sets:
-            pSet = _registry.get(h)
+            pSet = _h.combat_row_object(h)
             if pSet is None:
                 continue
             try:
@@ -10219,13 +10246,12 @@ _dmg_ctx = [None]
 def _dmg_context() -> tuple:
     """The native damage calls' applier context (the resolver of their
     entries' operands), made once and reused (each call used to make its
-    own _K1Walk's): rebuilt after reset() and whenever the registry it
-    holds is no longer native_combat's. Its pins are emptied after every
+    own _K1Walk's): rebuilt after reset(). Its pins are emptied after every
     call (_dmg_call; the binding's THE FAST DAMAGE ENTRIES), so between
     calls it holds nothing alive and each call resolves its handles afresh,
     as a fresh walk did."""
     ctx = _dmg_ctx[0]
-    if ctx is None or ctx[1] is not _registry:
+    if ctx is None:
         ctx = _dmg_ctx[0] = _applier_context(_K1Walk())
     return ctx
 

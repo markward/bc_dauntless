@@ -275,9 +275,8 @@ class _Tally:
         """The damage pulses the kernel applied in its walk since the last
         record (native damage Task 4: no CONTACT record), each tallied as a
         pulse of its bank, target and ship."""
-        reg = nc._registry
         for bh, th, bubble, tier in _h.combat_k2_last_hits():
-            bank, target = reg.get(bh), reg.get(th)
+            bank, target = nc.row_object(bh), nc.row_object(th)
             self.bump("native_pulse")
             self.bump("tier:" + tier)
             if bubble:
@@ -300,8 +299,7 @@ class _Tally:
         what its bank, target and ship say (the capture has no trace tier or
         bubble)."""
         bh, th = item[0], item[1]
-        reg = nc._registry
-        bank, target = reg.get(bh), reg.get(th)
+        bank, target = nc.row_object(bh), nc.row_object(th)
         self.bump("native_contact")
         self.bump("shields:True")
         self.objects(bh, bank, target, bank.GetParentShip(), 0.0)
@@ -311,8 +309,8 @@ class _Tally:
         `flush_dwell` (a CONTACT record's, or a drained rest's)."""
         (bh, th, sh, _yh, _e, _tp, _dist, _aim, _impact, normal, tier,
          bubble, shields, flush) = c
-        reg = nc._registry
-        bank, target, ship = reg.get(bh), reg.get(th), reg.get(sh)
+        bank, target = nc.row_object(bh), nc.row_object(th)
+        ship = nc.row_object(sh)
         self.bump("tier:" + tier)
         if bubble is not None:
             self.bump("bubble")

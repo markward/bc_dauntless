@@ -90,7 +90,7 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
         nc.configure({})
         hm = menu.__dict__["_nslot"]
         hs = null_set.__dict__["_nslot"]
-        assert nc._registry[hm] is menu and nc._registry[hs] is null_set
+        assert nc.row_object(hm) is menu and nc.row_object(hs) is null_set
         assert h.combat_dump(hm)["obj_id"] == menu.GetObjID()
         assert h.combat_dump(hm)["py_id"] == id(menu)
         nc.audit_mirror()
@@ -112,7 +112,7 @@ def test_unconfigure_forgets_every_row():
     nc._unconfigure()
     assert not nc._enabled and not nc.audit_enabled()
     assert "_nslot" not in sub.__dict__
-    assert len(nc._registry) == 0
+    assert nc.row_objects() == []
     assert sub._base_sensor_range == 321.5      # its value, handed back
 
 
@@ -194,7 +194,7 @@ def test_a_collected_pending_object_gets_no_row():
     gc.collect()
     assert not nc._pending_rows
     nc.configure({})
-    assert len(nc._registry) == 0
+    assert nc.row_objects() == []
 
 
 def test_reset_keeps_the_mirror_live():

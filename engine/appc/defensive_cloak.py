@@ -140,7 +140,7 @@ def _log_once(why, name=None) -> None:
 def _log_not_stock(handle) -> None:
     """The NOT_STOCK line, once per class, naming it."""
     from engine.appc import native_combat
-    obj = native_combat._registry.get(handle)
+    obj = native_combat.row_object(handle)
     _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 

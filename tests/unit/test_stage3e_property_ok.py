@@ -155,7 +155,7 @@ def test_stock_properties_set_every_ok_flag(monkeypatch):
     w = k1.World(monkeypatch, True, _TUBES, "prop_ok_stock",
                  player="Galaxy")
     try:
-        props = [o for h, o in nc._registry.items()
+        props = [o for h, o in nc.row_objects()
                  if (h >> nc._KIND_SHIFT) == nc._kind("Property")
                  and o.__dict__.get("_nslot") == h]
         assert props

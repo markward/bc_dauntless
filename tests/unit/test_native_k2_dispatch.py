@@ -2087,8 +2087,8 @@ def test_drained_rest_naming_a_freed_object_is_skipped(monkeypatch):
     walk = nc._K2Walk()
     live = App.ShipClass_Create("Live")
     h = nc.slot(live)
-    gone = h + 1 if nc._registry.get(h + 1) is None else h + 2
-    assert nc._registry.get(gone) is None
+    gone = h + 1 if nc.row_object(h + 1) is None else h + 2
+    assert nc.row_object(gone) is None
     row = (h, h, h, h) + (None,) * 10 + (2, None, None)
     dead = (h, gone, h, h) + (None,) * 10 + (2, None, None)
     nc._k2_present_batch([dead, row], walk, DT, None)
@@ -2318,16 +2318,17 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
     holds (combat_write_apply.h, WriteApplier::live). Nothing is written to
     Python there any more (Stage 3b: weapon fields; Stage 3d: every value a
     damage pulse writes), but the resolution may still run Python: a
-    registry that is not an exact WeakValueDictionary is asked through its
-    `.get` (combat_write_apply.cc registry_get). Here the first pulse on
-    the Vor'cha's hull queues an entry naming the hull (REPAIR_ADD, the
-    hull below max), and the hooked registry's `.get` for the hull's handle
+    context registry that is not the row object table (None) is asked
+    through its `.get` (combat_write_apply.cc registry_get). Here the
+    session's context holds a hooked registry answering as the table does
+    (native_combat.row_object), the first pulse on the Vor'cha's hull
+    queues an entry naming the hull (REPAIR_ADD, the hull below max), and
+    the hooked registry's `.get` for the hull's handle
     calls combat_k2_next / _end / _abandon / _drain, which would step, free
     or drain the session under the append: each must raise the delivery
     protocol error instead (THE DELIVERY guard, K2Delivering, up for the
     entry append); the session is abandoned and the next tick runs
     natively."""
-    import weakref
     seen = []
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k2_reenter")
@@ -2339,8 +2340,11 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
 
-            class Hooked(weakref.WeakValueDictionary):
+            class Hooked:
+                asked = 0
+
                 def get(self, key, default=None):
+                    Hooked.asked += 1
                     if (key == hull_h and not seen
                             and _h.combat_k2_open()):
                         try:
@@ -2349,16 +2353,19 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
                             seen.append(str(e))
                             raise
                         seen.append("re-entered")
-                    return super().get(key, default)
+                    o = nc.row_object(key)
+                    return default if o is None else o
 
-            registry = nc._registry
-            registry.__class__ = Hooked
+            real_context = nc._applier_context
+            mp.setattr(nc, "_applier_context",
+                       lambda walk: (real_context(walk)[0], Hooked()))
             try:
                 with pytest.raises(RuntimeError, match="deliver"):
                     for _ in range(600):
                         w.tick()
             finally:
-                registry.__class__ = weakref.WeakValueDictionary
+                mp.setattr(nc, "_applier_context", real_context)
+            assert Hooked.asked > 0
             assert len(seen) == 1 and "deliver" in seen[0], seen
             assert not _h.combat_k2_open()
             nc.audit_mirror()

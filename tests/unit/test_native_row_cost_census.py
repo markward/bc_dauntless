@@ -6,16 +6,15 @@ Before Stage 7e every row was freed by a Python ``weakref.finalize``
 (4-5 tracked objects a row; SIG-246 measured about 16.5k finalize sets and
 80k weakrefs at 128 ships). Since Task 2 a row is freed by its native
 ``RowToken`` (``native_combat.ROW_TOKEN`` in the object's ``__dict__``),
-which the collector does not track; rows are still found again through
-``_registry``, a WeakValueDictionary, and AI rows also hold a weakref in
-aitree's row table (Task 3 merges both into one native table).
+which the collector does not track; since Task 3 a row is found again
+through ONE native handle -> object table for every kind (one weakref a
+row, no callback; ``combat_row_object``), which replaced ``_registry`` (a
+WeakValueDictionary: a KeyedRef a row) and aitree's row table (AI rows'
+second weakref).
 
 THE 7e TARGET is at most ``ROW_COST_TARGET`` (1) tracked object per row
-beyond the object: the one handle -> object weakref. The test asserts it
-for the kinds in ``MET`` (Object and Subsystem since Task 2: only their
-``_registry`` KeyedRef is left) and pins TODAY's exact counts for the rest
-(AiNode, Condition: the KeyedRef and aitree's weakref). Task 3 flips it to
-``MET = KINDS`` (then TODAY can go).
+beyond the object: the one handle -> object weakref. Every kind in
+``KINDS`` meets it (Task 3).
 
 What counts: every tracked object made while N objects of a kind are built
 that is NOT part of an object's own state, per object, as a slope between
@@ -47,22 +46,10 @@ ROW_COST_TARGET = 1
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
 
-# The kinds whose rows meet ROW_COST_TARGET. Task 3: KINDS.
-MET = ("Object", "Subsystem")
-
 # Row bookkeeping an object keeps in its own __dict__: the row token's key,
 # so a token that turned out to be tracked would be counted, not taken for
 # the object's own state.
 ROW_KEYS = (nc.ROW_TOKEN,)
-
-# Per row, by type, for the kinds not yet in MET (Task 2, CPython 3.11,
-# Debug build): the _registry KeyedRef + aitree's row-table weakref. Task 1
-# measured 5 for each (the finalize, its _Info and its weakref on top).
-TODAY = {
-    "AiNode": {"KeyedRef": 1, "ReferenceType": 1},
-    "Condition": {"KeyedRef": 1, "ReferenceType": 1},
-}
-
 
 @pytest.fixture(autouse=True)
 def _switch():
@@ -162,19 +149,15 @@ def _per_row(kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_row_bookkeeping_per_row_meets_the_7e_target(kind):
     """At most ROW_COST_TARGET tracked objects per row beyond the object,
-    for the kinds in MET; TODAY's exact cost for the rest (the module
-    docstring has the flip)."""
+    for every kind."""
     per_row = _per_row(kind)
-    if kind in MET:
-        assert sum(per_row.values()) <= ROW_COST_TARGET, per_row
-    else:
-        assert per_row == TODAY[kind], per_row
+    assert sum(per_row.values()) <= ROW_COST_TARGET, per_row
 
 
 def test_the_census_counts_a_tracked_object_held_only_by_a_registry(
         monkeypatch):
     """The census is not blind: a tracked object per row that the object
-    does not reach (a registry's weakref, as _registry's KeyedRef) is
+    does not reach (a registry's weakref, as the native row table's) is
     counted, one per row; the object's own state is not."""
     import sys
     import weakref

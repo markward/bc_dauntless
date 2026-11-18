@@ -1097,7 +1097,7 @@ def test_row_less_ship_mid_set():
     def spy(player, dt, mode):
         out = real(player, dt, mode)
         stop, handle, _refused, calls = out     # a handle (Stage 3e Task 7)
-        ship = nc._registry.get(handle) if handle >= 0 else None
+        ship = nc.row_object(handle) if handle >= 0 else None
         seen.append((mode, stop, None if ship is None else ship.GetName(),
                      calls))
         return out
