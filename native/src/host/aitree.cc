@@ -15,6 +15,7 @@
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "native_roster.h"
+#include "owned_descr.h"  // read-your-writes: pending_off_main
 
 #include "instance_dict.h"
 
@@ -589,6 +590,10 @@ int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
 #else
     namespace mg = method_getters::detail;
     if (resolve_owned(s, n) < 0) return -1;
+    // Read-your-writes (Stage 7b, spec §5.4): off the main thread with an
+    // owned write queued, the descriptor's Python body reads (it overlays
+    // the queue). On the main thread: one false bool.
+    if (owned_descr::pending_off_main()) return 0;
     PyObject* d = k1_built_dict(node);
     if (d == nullptr || !mg::str_keys_only(d)) return 0;
     PyObject* const name = n->*s.name;

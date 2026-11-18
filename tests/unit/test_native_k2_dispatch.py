@@ -218,7 +218,7 @@ class World:
             # its effect is in the per-tick record.
             self.sys_stops.append((self.n, self.label(sys_)))
             if any(getattr(b, "_firing", None)
-                   for b in sys_.__dict__.get("_children", ())) \
+                   for b in getattr(sys_, "_children", ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.n, self.label(sys_)))
             return _orig(sys_, *args)

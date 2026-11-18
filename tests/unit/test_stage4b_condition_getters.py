@@ -225,14 +225,14 @@ def test_a_fake_property_is_called(mode, fn, monkeypatch):
     def make():
         return [_subsystem(ShipSubsystem, None, st) for st in _SUB_STATES[:6]]
     for o in _build(mode, monkeypatch, make):
-        o.__dict__["_property"] = _fake(fn)  # a fake template, not mirrored
+        o._property = _fake(fn)  # a fake template: -2, kept
         _assert_all(o, (mode, fn))
 
 
 def test_a_base_exception_from_the_property_propagates():
     """`except Exception` does not catch a BaseException-only type."""
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(_raise(_Halt("stop")))
+    s._property = _fake(_raise(_Halt("stop")))
     for fn in (oracle.ShipSubsystem_GetMaxCondition,
                oracle.ShipSubsystem_GetConditionPercentage,
                ShipSubsystem.GetMaxCondition,
@@ -245,7 +245,7 @@ def test_a_base_exception_from_the_property_propagates():
 
 def test_the_exception_is_cleared_after_it_is_caught():
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(_raise(KeyError("k")))
+    s._property = _fake(_raise(KeyError("k")))
     assert s.GetMaxCondition() == 100.0
     import sys
     assert sys.exc_info() == (None, None, None)
@@ -348,7 +348,7 @@ def test_float_runs_python_where_the_body_ran_it():
                    ShipSubsystem.GetMaxCondition):
             calls.clear()
             s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-            s.__dict__["_property"] = _fake(lambda: F(v))
+            s._property = _fake(lambda: F(v))
             r = fn(s)
             assert len(calls) == n, (fn, v, calls)
             assert float.hex(r) == float.hex(v if n == 2 else 100.0)
@@ -358,7 +358,7 @@ def test_an_exact_float_max_is_returned_as_is():
     """`float(pm)` of an exact float is pm itself: the same object."""
     pm = 1234.5
     s = _subsystem(ShipSubsystem, None, (100.0, 50.0, 0.5))
-    s.__dict__["_property"] = _fake(lambda: pm)
+    s._property = _fake(lambda: pm)
     assert oracle.ShipSubsystem_GetMaxCondition(s) is pm
     assert s.GetMaxCondition() is pm
 
@@ -465,7 +465,7 @@ def test_every_inheriting_class_agrees_on_a_bare_instance():
 def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
     o = ShipSubsystem.__new__(ShipSubsystem)
     o.__dict__["_nslot"] = _stale_handle()
-    o.__dict__["_property"] = None
+    o.__dict__["_property"] = None  # owned-guard: a stale-row fixture
     if dict_value:
         o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: a stale-row fixture
                           _disabled_percentage=0.5)

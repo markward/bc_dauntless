@@ -201,7 +201,7 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
         obj._radius = 3.5
         obj._scale = 2.25
     _in_thread(write)
-    assert obj.__dict__["_radius"] == 3.5          # Python at once
+    assert obj.__dict__["_radius"] == 3.5          # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; Python at once
     assert _h.combat_dump(h)["_radius"] == 0.0     # the mirror not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
         (True, "_radius"), (True, "_scale")]

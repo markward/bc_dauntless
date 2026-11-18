@@ -360,50 +360,61 @@ class ShipSubsystem(TGEventHandlerObject):
     # Read with `is True` by _is_offline, so the row holds identity with
     # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
     _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
-    _radius = NativeField(float, key="Subsystem._radius")
-    _parent_subsystem = NativeRefField("Subsystem")
-    _parent_ship = NativeRefField("Object")
+    # Geometry, beam visuals and structure (B1 + B2) are row-OWNED too
+    # (native App layer Stage 7b Task 2, spec 2026-11-18 §4; our design):
+    # the row is the only copy, read in C (OwnedDescr) on the row path. A
+    # point reads a fresh TGPoint3, `_children` a tuple, a colour a float
+    # tuple; a value the row cannot hold raises TypeError at the setter,
+    # counted (setter_refusals). Every engine writer is total (§5.3: the
+    # copies below float() / int() / TGPoint3(); the colour gate in
+    # SetProperty catches a malformed mod colour).
+    _radius = native_combat.OwnedScalar(float, key="Subsystem._radius")
+    _parent_subsystem = native_combat.OwnedRef("Subsystem")
+    _parent_ship = native_combat.OwnedRef("Object")
     # Properties are shared templates with no hook at construction: a
-    # property gets its row the first time a subsystem references it.
-    # A write bumps the part-map generation too: physical_parents.property_of
-    # reads it (native_combat.PartKeyRefField).
-    _property = native_combat.PartKeyRefField("Property", lazy=True)
+    # property gets its row the first time a subsystem references it
+    # (lazy). A write bumps the part-map generation too:
+    # physical_parents.property_of reads it (part_key).
+    _property = native_combat.OwnedRef("Property", lazy=True, part_key=True)
     # Weapon-fire inputs (phase 1b): the ordered children (a weapon system's
-    # banks / tubes), the mount geometry and the firing arc.
-    _children = native_combat.NativeRefList("Subsystem")
+    # banks / tubes), the mount geometry and the firing arc. `_children`
+    # reads a tuple: AddChildSubsystem writes a whole list.
+    _children = native_combat.OwnedRefList("Subsystem")
     # The mount point part_for_mount keys on: a write bumps the part-map
-    # generation (native_combat.PartKeyField).
-    _position = native_combat.PartKeyField(native_combat.VEC3)
-    _direction = NativeField(native_combat.VEC3)
-    _up = NativeField(native_combat.VEC3)
-    _right = NativeField(native_combat.VEC3)
-    _arc_width_lo = NativeField(float)
-    _arc_width_hi = NativeField(float)
-    _arc_height_lo = NativeField(float)
-    _arc_height_hi = NativeField(float)
-    _arc_set = NativeField(bool)
+    # generation (part_key).
+    _position = native_combat.OwnedPoint(part_key=True)
+    _direction = native_combat.OwnedPoint()
+    _up = native_combat.OwnedPoint()
+    _right = native_combat.OwnedPoint()
+    _arc_width_lo = native_combat.OwnedScalar(float)
+    _arc_width_hi = native_combat.OwnedScalar(float)
+    _arc_height_lo = native_combat.OwnedScalar(float)
+    _arc_height_hi = native_combat.OwnedScalar(float)
+    _arc_set = native_combat.OwnedScalar(bool)
     # Phaser-strip length (K2 reads it for the emitter position).
-    _length = NativeField(float)
+    _length = native_combat.OwnedScalar(float)
     # A beam emitter's visuals, copied from its property: what the native
     # beam feed reads (phase 6 follow-up 1). Only the two colours it uses.
-    _length_texture_tile_per_unit = NativeField(float)
-    _phaser_width = NativeField(float)
-    _main_radius = NativeField(float)
-    _core_scale = NativeField(float)
-    _taper_radius = NativeField(float)
-    _taper_ratio = NativeField(float)
-    _taper_min_length = NativeField(float)
-    _taper_max_length = NativeField(float)
-    _perimeter_tile = NativeField(float)
-    _texture_speed = NativeField(float)
-    _num_sides = NativeField(int)
-    _outer_shell_color = NativeField(native_combat.RGBA)
-    _inner_core_color = NativeField(native_combat.RGBA)
+    _length_texture_tile_per_unit = native_combat.OwnedScalar(float)
+    _phaser_width = native_combat.OwnedScalar(float)
+    _main_radius = native_combat.OwnedScalar(float)
+    _core_scale = native_combat.OwnedScalar(float)
+    _taper_radius = native_combat.OwnedScalar(float)
+    _taper_ratio = native_combat.OwnedScalar(float)
+    _taper_min_length = native_combat.OwnedScalar(float)
+    _taper_max_length = native_combat.OwnedScalar(float)
+    _perimeter_tile = native_combat.OwnedScalar(float)
+    _texture_speed = native_combat.OwnedScalar(float)
+    _num_sides = native_combat.OwnedScalar(int)
+    _outer_shell_color = native_combat.OwnedVecTuple(4)
+    _inner_core_color = native_combat.OwnedVecTuple(4)
     # A phaser bank's pulse damage and R_hit (K2 applies the pulse in the
-    # walk: native damage Task 4), copied from its property.
-    _max_damage = NativeField(float)
-    _max_damage_distance = NativeField(float)
-    _damage_radius_factor = NativeField(float)
+    # walk: native damage Task 4), copied from its property. ONE
+    # `_damage_radius_factor` for every subsystem (spec trap §6.1): K1's
+    # native launch reads a pulse cannon's and a tube's override from it.
+    _max_damage = native_combat.OwnedScalar(float)
+    _max_damage_distance = native_combat.OwnedScalar(float)
+    _damage_radius_factor = native_combat.OwnedScalar(float)
     # In its bay's repair queue (RepairSubsystem._queue keeps it, ruling I3):
     # a write below max emits REPAIR_ADD only when this is False.
     # Native damage (Task 3) reads these through the mirror too: the
@@ -659,7 +670,15 @@ class ShipSubsystem(TGEventHandlerObject):
             if hasattr(prop, getter):
                 v = getattr(prop, getter)()
                 if isinstance(v, tuple) and len(v) == 4:
-                    setattr(self, attr, v)
+                    # The two owned colours refuse a 4-tuple that is not
+                    # four numbers (a mod's malformed colour): the default
+                    # stays, the refusal counted (setter_refusals; Stage 7b
+                    # spec §5.3, our design). Before 7b the row read it as
+                    # unset and the beam feed drew a default.
+                    try:
+                        setattr(self, attr, v)
+                    except TypeError:
+                        pass
         if hasattr(prop, "GetTextureName"):
             v = prop.GetTextureName()
             if isinstance(v, str):
@@ -790,9 +809,6 @@ class ShipSubsystem(TGEventHandlerObject):
 
     def GetParentSubsystem(self):
         return self._parent_subsystem
-
-    def GetChildSubsystem(self):
-        return self._child_subsystem
 
     def GetCondition(self) -> float:
         return self._condition
@@ -963,28 +979,34 @@ class ShipSubsystem(TGEventHandlerObject):
     def SetRadius(self, value: float) -> None:
         self._radius = float(value)
 
+    # Each point is read ONCE (Stage 7b): an owned point read builds a fresh
+    # TGPoint3, and a row-less one is the stored object, so the copy stays.
     def GetPositionTG(self) -> TGPoint3:
-        return TGPoint3(self._position.x, self._position.y, self._position.z)
+        p = self._position
+        return TGPoint3(p.x, p.y, p.z)
 
     def GetPosition(self) -> TGPoint3:
         return self.GetPositionTG()
 
     def GetDirection(self) -> TGPoint3:
-        return TGPoint3(self._direction.x, self._direction.y, self._direction.z)
+        d = self._direction
+        return TGPoint3(d.x, d.y, d.z)
 
     def SetDirection(self, v) -> None:
         if isinstance(v, TGPoint3):
             self._direction = TGPoint3(v.x, v.y, v.z)
 
     def GetRight(self) -> TGPoint3:
-        return TGPoint3(self._right.x, self._right.y, self._right.z)
+        r = self._right
+        return TGPoint3(r.x, r.y, r.z)
 
     def SetRight(self, v) -> None:
         if isinstance(v, TGPoint3):
             self._right = TGPoint3(v.x, v.y, v.z)
 
     def GetUp(self) -> TGPoint3:
-        return TGPoint3(self._up.x, self._up.y, self._up.z)
+        u = self._up
+        return TGPoint3(u.x, u.y, u.z)
 
     def SetUp(self, v) -> None:
         if isinstance(v, TGPoint3):
@@ -1133,9 +1155,11 @@ class ShipSubsystem(TGEventHandlerObject):
             return center
 
         # Body-frame basis rotated into world space.
-        world_forward = TGPoint3(self._direction.x, self._direction.y, self._direction.z)
+        # Each owned point read once (Stage 7b): the read is a fresh copy.
+        fwd_body, up_body = self._direction, self._up
+        world_forward = TGPoint3(fwd_body.x, fwd_body.y, fwd_body.z)
         world_forward.MultMatrixLeft(rot)
-        world_up = TGPoint3(self._up.x, self._up.y, self._up.z)
+        world_up = TGPoint3(up_body.x, up_body.y, up_body.z)
         world_up.MultMatrixLeft(rot)
         # Right = forward × up. Under the right-handed convention (post
         # 2026-06-18 un-mirror) this is R·(forward×up) = R·GetCol(0) = true
@@ -1250,27 +1274,17 @@ class ShipSubsystem(TGEventHandlerObject):
     # WeaponSystemProperty; SetupProperties Pass 4 materialises live children
     # from those property templates.
 
-    def GetNumChildSubsystems(self) -> int:
-        return len(self._children)
-
-    def GetChildSubsystem(self, arg=None):
-        if arg is None:
-            return None
-        if isinstance(arg, int):
-            if 0 <= arg < len(self._children):
-                return self._children[arg]
-            return None
-        if isinstance(arg, str):
-            for c in self._children:
-                if c.GetName() == arg:
-                    return c
-            return None
-        return None
+    # GetNumChildSubsystems / GetChildSubsystem are C fixed getters
+    # (c_getters._fixed(); Stage 7b Task 2, spec 2026-11-18 §3.3): an int
+    # argument is answered in C from the row's ids; every other call runs
+    # the module bodies `_num_child_subsystems_body` /
+    # `_child_subsystem_body` below the class, which are their reference.
 
     def AddChildSubsystem(self, sub: "ShipSubsystem") -> None:
         sub._parent_subsystem = self
-        self._children.append(sub)
-        native_combat.push_field(self, "_children")   # an in-place append
+        # A whole write (Stage 7b, spec §5.4): `_children` reads a tuple
+        # (a list while row-less).
+        self._children = list(self._children) + [sub]
         # A system not yet attached has no ship; attaching it pushes the
         # order then.
         ship = self._climb_to_ship()
@@ -1368,7 +1382,35 @@ class ShipSubsystem(TGEventHandlerObject):
         return 1.0
 
 
+def _num_child_subsystems_body(self) -> int:
+    """ShipSubsystem.GetNumChildSubsystems's body: what the C getter runs
+    for every call it does not answer from the row (its reference)."""
+    return len(self._children)
+
+
+def _child_subsystem_body(self, arg=None):
+    """ShipSubsystem.GetChildSubsystem's body (the C getter's reference and
+    its path for every argument but an int it answers from the row): the
+    child at index `arg`, the first child named `arg`, or None. `_children`
+    is read once."""
+    if arg is None:
+        return None
+    if isinstance(arg, int):
+        children = self._children
+        if 0 <= arg < len(children):
+            return children[arg]
+        return None
+    if isinstance(arg, str):
+        for c in self._children:
+            if c.GetName() == arg:
+                return c
+        return None
+    return None
+
+
 _c_getters.install(ShipSubsystem)
+_c_getters.register_child_bodies(_num_child_subsystems_body,
+                                 _child_subsystem_body)
 
 
 # BC draw modes (ship-subsystems.md:164-189).  Per-class assignment below.

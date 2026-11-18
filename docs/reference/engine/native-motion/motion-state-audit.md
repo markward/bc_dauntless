@@ -268,7 +268,7 @@ None of these fields is serialised.
 
 None.
 - The only Python thread in `engine/` is the log tee follower (`log_tee.py:310`).
-- The finalizers are `objects.py:110` (`_release_transform_slot` → `native_combat.defer_free`, record only), NC:1459 (`unregister_handle`) and `hum_allocator.py:170` (stops a sound). None touches motion state.
+- (Superseded by Stage 7e: the `objects.py` free is now a `RowToken` dealloc plus drain, not a finalizer.) The finalizers were `objects.py:110` (`_release_transform_slot` → `native_combat.defer_free`, record only), NC:1459 (`unregister_handle`) and `hum_allocator.py:170` (stops a sound). None touches motion state.
 - `NativeField.__set__` already queues an off-main push (NC:656-657), so a future off-main writer would not corrupt a row. But it would apply only at the next drain.
 
 ### 2.6 The `_PlayerControl` hand-off, the dewarp drive and collisions

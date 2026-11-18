@@ -3,6 +3,9 @@
 // Task 6).
 #include "getters_internal.h"
 
+#include "combat_write_apply.h"  // rowobj: kRef resolves a handle
+#include "owned_descr.h"         // read-your-writes: pending_off_main
+
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +23,14 @@ namespace dauntless::host::method_getters::detail {
 //   NativeMountRefField, PresenceField, ...): no __get__, the instance dict
 //   is the truth; a dict miss is the descriptor object itself (generic
 //   attribute lookup).
+// * kRef: OwnedRef (Stage 7b Task 1; built while the Q5 rule read B, kept
+//   under the A ruling as a kind available to the C getters: spec
+//   2026-11-18 §3.2 Outcome), its `_get_slow` replicated: `_nslot` ->
+//   the row's ref -> a handle's object (THE ROW OBJECT TABLE, rowobj; None
+//   for a collected one) or None for -1; a -2 (the referent the row cannot
+//   name, held in `<name>_keep`) is the descriptor's own read
+//   (PyObject_GetAttr); a stale handle falls through to the dict, then
+//   `_off_row` (PyObject_GetAttr), as the descriptor does.
 // * kScalar / kPoint / kOptTuple: OwnedScalar, OwnedPoint, OwnedOptTuple,
 //   whose __get__ (native_combat.OwnedField.__get__ / _off_row,
 //   _OwnedAggregate.__get__, OwnedPoint._off_row / _read,
@@ -30,6 +41,10 @@ namespace dauntless::host::method_getters::detail {
 //   is pushed (Stage 7a D1, spec §2.2), so the descriptor tests none.
 // * kGetSet: a getset descriptor (an object's `__dict__`); only the class
 //   fact is used.
+// * kRefList (Stage 7b): an OwnedRefList; owned_ref_list_row gives its
+//   row handle where the fast replica applies (the child getters read the
+//   ids themselves and leave every case the descriptor's read decides --
+//   a -2 member, its side list, a tidy -- to the Python body).
 //
 // THE FAST PATH (our design) is taken only where it is provably the same
 // answer and runs no Python code at all: the receiver's type resolves
@@ -111,9 +126,11 @@ int resolve_field(FieldRef& f) {
             ok = 0;
             break;
         }
-        const char* cls_name = f.kind == FieldKind::kScalar  ? "OwnedScalar"
-                               : f.kind == FieldKind::kPoint ? "OwnedPoint"
-                                                             : "OwnedOptTuple";
+        const char* cls_name = f.kind == FieldKind::kScalar    ? "OwnedScalar"
+                               : f.kind == FieldKind::kPoint   ? "OwnedPoint"
+                               : f.kind == FieldKind::kRef     ? "OwnedRef"
+                               : f.kind == FieldKind::kRefList ? "OwnedRefList"
+                                                               : "OwnedOptTuple";
         PyObject* cls = attr_of(nc, cls_name);
         if (cls == nullptr) break;
         // Exactly that class: a subclass (TurnGoalSetpoint) may read
@@ -248,6 +265,10 @@ int peek_nslot(PyObject* d, long long* h) {
 // imports; Stage 4b Task 4, a Task 3 review carry).
 int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* has, long long* h) {
     if (resolve_field(f) < 0) return -1;
+    // Read-your-writes (Stage 7b, spec §5.4): an owned write queued off the
+    // main thread is seen there only by the descriptor's Python body, so
+    // the replica stands aside on that thread until the drain.
+    if (owned_descr::pending_off_main()) return 0;
     *d = fast_dict(f, self);
     if (*d == nullptr) return 0;
     *has = peek_nslot(*d, h);
@@ -297,6 +318,20 @@ RowRead row_point(const FieldRef& f, long long h, double xyz[3]) {
     xyz[1] = v[1];
     xyz[2] = v[2];
     return kRowOk;
+}
+
+// combat_get_ref(h, fid) in C (OwnedRef._get_slow): kRowOk with the handle
+// or -1 in *t; kRowAsk for -2 (the keep: the descriptor reads it); kRowStale
+// for the mirror's invalid_argument.
+RowRead row_ref(const FieldRef& f, long long h, std::int64_t* t) {
+    try {
+        *t = cb::mirror().get_ref(h, f.fid);
+    } catch (const std::invalid_argument&) {
+        return kRowStale;
+    } catch (const std::exception&) {
+        return kRowAsk;
+    }
+    return *t == cb::kRefUnrepresentable ? kRowAsk : kRowOk;
 }
 
 // combat_get_floats(h, fid) in C (OwnedOptTuple._read: an empty list is
@@ -419,6 +454,13 @@ PyObject* dict_field(FieldRef& f, PyObject* self) {
     return Py_NewRef(f.descr);
 }
 
+int owned_ref_list_row(FieldRef& f, PyObject* self, PyObject** d, long long* h) {
+    int has = 0;
+    const int fast = owned_fast(f, self, d, &has, h);
+    if (fast <= 0) return fast;
+    return has ? 1 : 0;  // row-less: the descriptor reads the dict
+}
+
 // The Python value combat_get_scalar returns for a row value.
 PyObject* scalar_object(const RowScalar& r) {
     switch (r.type) {
@@ -460,6 +502,30 @@ PyObject* float_tuple(const std::vector<double>& vals) {
         PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(k), x);
     }
     return t;
+}
+
+PyObject* owned_ref_object(FieldRef& f, PyObject* self) {
+    PyObject* d;
+    int has = 0;
+    long long h = 0;
+    PyObject* obj = nullptr;
+    const int fast = owned_fast(f, self, &d, &has, &h);
+    if (fast < 0) return nullptr;
+    if (fast == 0) return ask_python(f, self, &obj) < 0 ? nullptr : obj;
+    if (has) {
+        std::int64_t t = -1;
+        const RowRead r = row_ref(f, h, &t);
+        if (r == kRowOk) {
+            if (t >= 0) {
+                PyObject* o = rowobj::get(t);
+                return o != nullptr ? o : Py_NewRef(Py_None);
+            }
+            return Py_NewRef(Py_None);
+        }
+        if (r == kRowAsk) return ask_python(f, self, &obj) < 0 ? nullptr : obj;
+    }
+    if (dict_value(f, d, &obj) == 0) return obj;
+    return ask_python(f, self, &obj) < 0 ? nullptr : obj;  // _off_row
 }
 
 PyObject* owned_opt_tuple_object(FieldRef& f, PyObject* self) {

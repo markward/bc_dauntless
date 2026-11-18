@@ -42,7 +42,7 @@ def _entry(menu, key):
         label = db.GetString(key)
     finally:
         App.g_kLocalizationManager.Unload(db)
-    for child in menu.__dict__.get("_children", []):
+    for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
         if hasattr(child, "GetLabel") and child.GetLabel() == label:
             return child
     raise AssertionError("no Helm entry %r" % key)

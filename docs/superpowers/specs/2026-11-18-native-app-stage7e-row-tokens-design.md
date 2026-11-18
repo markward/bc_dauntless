@@ -1,6 +1,6 @@
 # Native App layer Stage 7e — row lifetime without `weakref.finalize`
 
-**Status:** built 2026-11-18 (Outcome §6); the golden A/B, the launch-tier tests and the Release GC census are owed at the end of 7e. Design 2026-11-18. Branch `ws/native-app-stage7e-row-tokens`
+**Status:** built 2026-11-18 (Outcome §6), review fixes a8d708976 (M1 bind ordering, M2 handle validation raises ValueError, M6 None for an out-of-range handle) and the final-review docs commit; the golden A/B, the launch-tier tests and the Release GC census are owed at the end of 7e. Design 2026-11-18. Branch `ws/native-app-stage7e-row-tokens`
 off the Stage 7a tip. Order: 7a → **7e** → 7b/7c → 7d (ruling 2026-11-18:
 7e pays more than 7d; stage 9's batched row init builds on it). Recon:
 session scratchpad `s7/recon-next/r-7de.md` §7e (probes `probe_finalize.py`,
@@ -94,8 +94,10 @@ the per-row tracked-object census), `6ac9965c3` (row tokens), `2cf0533de`
 - **Deviations from §2.** `combat_register` still returns an int; the token
   and the table entry come from one `combat_row_token(h, xi, xg, obj)` call
   (`combat_row_bind` for an ObjectClass, whose token exists from
-  construction). That is one extra host call per Object row (AI rows: one
-  fewer, `aitree_bind_row` folded in; the host-call pin in
+  construction). Against PRE-7e code (016ac4b40) that is +2 host calls per Object
+  row (`combat_row_token(-1, slot)` at construction, plus `combat_row_bind`),
+  +1 per Subsystem, Set, Ammo or Property row, and +-0 per AI row
+  (`aitree_bind_row` folded in; the host-call pin in
   `test_ai_tree_construction_calls.py` was adapted and its digest recomputed
   from the old code). The table follows the mirror: a row freed behind its
   object's back names nothing at once (the old `_registry` kept answering).

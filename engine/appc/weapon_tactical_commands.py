@@ -236,7 +236,7 @@ def sync(player) -> None:
             return
         cfg = weapon_config.read_weapon_config(player)
         tracked = _tracked_for(menu)
-        children = menu.__dict__.get("_children", [])
+        children = menu.__dict__.get("_children", [])  # owned-guard: UI widget, not a subsystem
         for cmd in _COMMANDS:
             gated = cmd.gate(cfg)
             btn = tracked.get(cmd.key)

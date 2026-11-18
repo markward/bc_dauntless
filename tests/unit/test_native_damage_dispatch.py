@@ -424,8 +424,10 @@ def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     nc.configure({})
-    sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
     forget_row(sensor)
+    # Row-less (forget_row): the dict is the store, and only a value that
+    # bypassed the setter can be one.
+    sensor.__dict__["_position"] = "not a point"   # owned-guard: row-less; GetPosition() raises
     if python:          # the reference: the Python damage path
         from tests.helpers.k1_fight import refuse_native_damage
         refuse_native_damage(monkeypatch)

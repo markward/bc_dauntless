@@ -483,9 +483,10 @@ def tube_launch_params(mod) -> tuple:
 
 def pulse_module_script(bank) -> str:
     """The projectile script PulseWeapon.Fire would import for `bank`: its
-    property's GetModuleName(), or "" (Fire then refuses). Read from the
-    instance dict, so it is safe while the bank is still being constructed."""
-    prop = bank.__dict__.get("_property")
+    property's GetModuleName(), or "" (Fire then refuses). `_property` is
+    row-owned (Stage 7b): read by attribute, None when never set, so it is
+    safe while the bank is still being constructed."""
+    prop = getattr(bank, "_property", None)
     script = prop.GetModuleName() if (
         prop is not None and hasattr(prop, "GetModuleName")) else ""
     return script or ""
@@ -1409,35 +1410,40 @@ class WeaponSystem(PoweredSubsystem):
     # constructed parent (condition == max_condition) still reports zero;
     # leaf emitters with damaged condition report the damage themselves.
 
+    # Each reads `_children` ONCE (Stage 7b, spec §3.3): it is row-owned, and
+    # every read builds a tuple.
     def IsDamaged(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter (no sub-hardpoints): use condition-based predicate.
             return ShipSubsystem.IsDamaged(self)
         if self._damaged:
             # Honour the explicit flag set by ShipSubsystem.SetDamaged.
             return 1
-        for c in self._children:
+        for c in children:
             if c.IsDamaged() or c.IsDestroyed():
                 return 1
         return 0
 
     def IsDisabled(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDisabled(self)
-        for c in self._children:
+        for c in children:
             if not c.IsDisabled():
                 return 0
         return 1
 
     def IsDestroyed(self) -> int:
-        if not self._children:
+        children = self._children
+        if not children:
             # Leaf emitter: use condition-based predicate.
             return ShipSubsystem.IsDestroyed(self)
         if self._destroyed:
             # Honour the explicit flag set by ShipSubsystem.SetDestroyed.
             return 1
-        for c in self._children:
+        for c in children:
             if not c.IsDestroyed():
                 return 0
         return 1
@@ -2465,9 +2471,9 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     # Assigning a watcher (construction, or a later replacement) re-derives
     # _watch_checks from it (native_combat.ChargeWatcherField).
     _charge_watcher = native_combat.ChargeWatcherField()
-    # K1's native launch reads the cannon's DamageRadiusFactor override
-    # (written by ShipSubsystem's property copy), as a tube's.
-    _damage_radius_factor = NativeField(float)
+    # K1's native launch reads the cannon's DamageRadiusFactor override:
+    # ShipSubsystem's one owned `_damage_radius_factor` (Stage 7b, spec
+    # 2026-11-18 trap §6.1; the subclass copy only shadowed it).
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -2712,9 +2718,8 @@ class TorpedoTube(Weapon):
     _reload_delay = NativeField(float)
     _reload_timers = OwnedFloatList(resizable=True)
     _reload_advanced_at = OwnedFloatList(resizable=True)
-    # K1's native launch reads the launcher's DamageRadiusFactor override
-    # (written by ShipSubsystem's property copy).
-    _damage_radius_factor = NativeField(float)
+    # K1's native launch reads the launcher's DamageRadiusFactor override:
+    # ShipSubsystem's one owned `_damage_radius_factor` (Stage 7b trap §6.1).
 
     def __init__(self, name: str = ""):
         super().__init__(name)          # Weapon.__init__ seeds _firing/_target

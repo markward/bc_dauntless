@@ -32,7 +32,8 @@ Python side:
 
 Registration:
 - `engine/appc/objects.py:100` in `ObjectClass.__init__`: `self._xform = _store.alloc()`.
-- Free path, objects.py:104-110: `weakref.finalize(self, _release_transform_slot, _store, self._xform)`, with `.atexit = False`. `_release_transform_slot` (objects.py:68-77) swallows every exception.
+- Superseded by Stage 7e: the free path is now a native `RowToken` in the object's `__dict__`, freed at the next drain; the finalizer below is history.
+- Free path (pre-7e), objects.py:104-110: `weakref.finalize(self, _release_transform_slot, _store, self._xform)`, with `.atexit = False`. `_release_transform_slot` (objects.py:68-77) swallows every exception.
 - Not `__del__`, because ObjectClass instances sit in reference cycles (event handlers).
 - Writes: `get_store().set_position(*self._xform, x, y, z)` (objects.py:321 etc.) and `set_rotation(*self._xform, m.as_tuple())` (:402). Reads are `get_position`, `get_rotation`, `get_rotation_col`.
 - Renderer binding: `host_io.set_instance_transform_slot(iid, idx, gen, scale)` (host_loop.py:6514).
