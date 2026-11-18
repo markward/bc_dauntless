@@ -691,14 +691,19 @@ def test_bubble_without_a_box_is_none(world):
     assert combat.shield_bubble_entry(w.galaxy, o, d, 1000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 1000.0) is None
-    w.galaxy._shield_hull_box = "malformed"
+    # Owned since Stage 7b Task 3: a malformed box is refused (counted) and
+    # the row keeps its unset box (spec 2026-11-18 §5.2).
+    with pytest.raises(TypeError):
+        w.galaxy._shield_hull_box = "malformed"
+    assert w.galaxy._shield_hull_box is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 1000.0) is None
 
 
 def test_deleting_the_hull_box_unsets_the_row(world):
-    """`del ship._shield_hull_box` (test_shield_bubble_entry does it) removes
-    the attribute AND clears the mirrored box, so the kernel reads no box."""
+    """`del ship._shield_hull_box` (test_shield_bubble_entry does it) writes
+    None (owned since Stage 7b Task 3, spec 2026-11-18 §8.4: the attribute
+    always exists and reads None when unset), so the kernel reads no box."""
     w = world
     o, d = TGPoint3(0.0, 5000.0, 0.0), TGPoint3(0.0, -1.0, 0.0)
     w.galaxy._shield_hull_box = ((0.0, 0.0, 0.0), (10.0, 10.0, 10.0))
@@ -706,14 +711,14 @@ def test_deleting_the_hull_box_unsets_the_row(world):
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is not None
     del w.galaxy._shield_hull_box
-    assert not hasattr(w.galaxy, "_shield_hull_box")
+    assert w.galaxy._shield_hull_box is None
     assert combat.shield_bubble_entry(w.galaxy, o, d, 10000.0) is None
     assert _h.combat_test_shield_bubble_entry(
         _slot(w.galaxy), _xyz(o), _xyz(d), 10000.0) is None
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
-    with pytest.raises(AttributeError):
-        del w.galaxy._shield_hull_box
+    del w.galaxy._shield_hull_box           # again: still None, no raise
+    assert w.galaxy._shield_hull_box is None
 
 
 def test_stale_handle_throws(world):

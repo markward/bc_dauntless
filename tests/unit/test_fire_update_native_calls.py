@@ -546,7 +546,12 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
         avoid.pCodeAI = _Code()
         odd = ShipClass()
         odd.SetTranslateXYZ(3.0, 0.0, 0.0)
-        odd._radius = 1             # not a plain float: the SDK's NeedToAvoid
+        # Not a plain float: the SDK's NeedToAvoid. `_radius` is owned by
+        # the row since Stage 7b Task 3 (an int reads a float there), so
+        # only a row-less object's dict holds the int.
+        from tests.helpers.rowless import forget_row
+        forget_row(odd)
+        odd.__dict__["_radius"] = 1  # owned-guard: row-less, the dict is the truth
 
         def prof(frame, event, arg):
             if event == "call" and frame.f_code.co_name == "NeedToAvoid":

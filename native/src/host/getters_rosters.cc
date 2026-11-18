@@ -35,35 +35,18 @@ PyObject* get_radius_name() {
 
 // `self.GetRadius()`, the one body behind radius_positive_of and
 // planet_world_radius. Where the call would reach ObjectClass.GetRadius
-// (reaches_fixed) its body runs here on its two reads: 1 with *d set when
-// both are exact floats (in doubles, no allocation), else 0 with *v a new
-// reference (radius_of on the values read). Anything else is the method
+// (reaches_fixed) its body runs here on its two reads (radius_reads): 1
+// with *d set when both are floats (in doubles, no allocation), else 0 with
+// *v a new reference (radius_of on the values read). Anything else is the method
 // call itself: 0 with *v its result. -1 with the error.
 int radius_value(PyObject* self, double* d, PyObject** v) {
     *v = nullptr;
     PyObject* name = get_radius_name();
     if (name == nullptr) return -1;
-    if (reaches_fixed(g_radius_verdicts, self, name, "ObjectClass.GetRadius")) {
-        PyObject* r = dict_field(g_radius, self);
-        if (r == nullptr) return -1;
-        PyObject* s = dict_field(g_scale, self);
-        if (s == nullptr) {
-            Py_DECREF(r);
-            return -1;
-        }
-        if (PyFloat_CheckExact(r) && PyFloat_CheckExact(s)) {
-            const double rv = PyFloat_AS_DOUBLE(r);
-            const double sv = PyFloat_AS_DOUBLE(s);
-            Py_DECREF(s);
-            Py_DECREF(r);
-            *d = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
-            return 1;
-        }
-        *v = radius_of(r, s);
-    } else {
-        if (PyErr_Occurred()) return -1;  // the instance dict's lookup raised
-        *v = PyObject_CallMethodNoArgs(self, name);
-    }
+    if (reaches_fixed(g_radius_verdicts, self, name, "ObjectClass.GetRadius"))
+        return radius_reads(self, d, v);
+    if (PyErr_Occurred()) return -1;  // the instance dict's lookup raised
+    *v = PyObject_CallMethodNoArgs(self, name);
     return *v == nullptr ? -1 : 0;
 }
 
@@ -235,7 +218,8 @@ struct HiddenFacts {
 
 LazyHolder<HiddenFacts> g_hidden_facts;
 
-FieldRef g_hidden{"engine.appc.objects", "ObjectClass", "_hidden", FieldKind::kDict};
+// Owned since Stage 7b Task 3: the kScalar replica (spec 2026-11-18 §3.3).
+FieldRef g_hidden{"engine.appc.objects", "ObjectClass", "_hidden", FieldKind::kScalar};
 
 // The facts, or nullptr when they cannot be had (the caller makes the call;
 // the resolve's own error is cleared, never the body's: as property_facts).
@@ -265,7 +249,7 @@ int planet_hidden(PyObject* obj) {
                 if (PyErr_Occurred()) return -1;
                 // The body: `return self._hidden`, then bool() of it.
                 fast_hit(kFastHiddenBody);
-                PyObject* v = dict_field(g_hidden, obj);
+                PyObject* v = owned_scalar_object(g_hidden, obj);
                 if (v == nullptr) return -1;
                 const int t = PyObject_IsTrue(v);
                 Py_DECREF(v);

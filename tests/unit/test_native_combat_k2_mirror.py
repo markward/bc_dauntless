@@ -130,7 +130,9 @@ def test_k2_fields_write_through(arena):
     galaxy.SetShieldSubsystem(shields)
     assert _dump(galaxy)["_shield_subsystem"] == _slot(shields)
 
-    # Hull box: exactly ((3),(3)) is set; anything else reads unset.
+    # Hull box (owned since Stage 7b Task 3, spec 2026-11-18 §5.2, §8.4):
+    # exactly ((3),(3)) is set and None unsets; anything else is refused,
+    # counted, and the row keeps what it held.
     from engine import host_loop
     assert _dump(galaxy)["hull_box_set"] == 0
     host_loop._cache_shield_hull_box(galaxy, (0.5, -1.0, 0.25), (3.0, 7.0, 1.5))
@@ -139,11 +141,16 @@ def test_k2_fields_write_through(arena):
     assert d["hull_box_set"] == 1
     assert _vec(d["_shield_hull_box_center"]) == _hex(*c)
     assert _vec(d["_shield_hull_box_half"]) == _hex(*hh)
-    for bad in (None, ((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
+    for bad in (((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
                 ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)),
                 ((1.0, "x", 3.0), (4.0, 5.0, 6.0))):
-        galaxy._shield_hull_box = bad
-        assert _dump(galaxy)["hull_box_set"] == 0, bad
+        n = nc.setter_refusals().get("_shield_hull_box", 0)
+        with pytest.raises(TypeError):
+            galaxy._shield_hull_box = bad
+        assert nc.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
+        assert _dump(galaxy)["hull_box_set"] == 1, bad
+    galaxy._shield_hull_box = None
+    assert _dump(galaxy)["hull_box_set"] == 0
     galaxy._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
     assert _dump(galaxy)["hull_box_set"] == 1
 

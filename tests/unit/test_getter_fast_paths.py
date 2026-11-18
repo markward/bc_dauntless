@@ -67,18 +67,22 @@ def test_store_getters_read_the_store_directly(getter_id):
     assert out == getattr(ship, method)()
 
 
-def test_get_radius_reads_the_instance_dict():
+def test_get_radius_reads_the_row():
+    # `_radius` / `_scale` are owned since Stage 7b Task 3: the kScalar
+    # replica (owned_fast), never the dict field.
     ship = _ship()
     ship.SetRadius(2.5)
+    ship.SetScale(2.0)
     out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert "dict_field" in sites
-    assert out == ship.GetRadius()
+    assert "owned_fast" in sites
+    assert "dict_field" not in sites
+    assert out == ship.GetRadius() == 5.0
 
 
 @pytest.mark.parametrize("getter_id", [
     "PhysicsObjectClass.GetVelocityTG", "PhysicsObjectClass.GetAccelerationTG",
     "DamageableObject.IsDead", "DamageableObject.IsDying",
-    "DamageableObject.GetLifeTime"])
+    "DamageableObject.GetLifeTime", "ShipClass.IsCloaked"])
 def test_owned_reads_take_the_replica(getter_id):
     ship = _ship()
     method = getter_id.split(".")[1]
@@ -119,7 +123,8 @@ def test_the_radius_filter_reaches_get_radius():
     ship = _ship()
     ship.SetRadius(1.0)
     out, sites = _sites(ship, "radius_positive")
-    assert {"reaches_fixed", "dict_field"} <= sites
+    assert {"reaches_fixed", "owned_fast"} <= sites
+    assert "dict_field" not in sites
     assert out is True
 
 
@@ -130,10 +135,11 @@ def test_the_planet_rows_take_their_fast_paths():
     assert {"reaches_fixed", "xform_dict", "store_read"} <= sites
     assert out == (7.0, 8.0, 9.0)
     out, sites = _sites(p, "k2_planet_world_radius")
-    assert {"reaches_fixed", "dict_field"} <= sites
+    assert {"reaches_fixed", "owned_fast"} <= sites
     assert out == float(p.GetRadius())
     out, sites = _sites(p, "k2_planet_hidden")
-    assert {"hidden_body", "dict_field"} <= sites
+    assert {"hidden_body", "owned_fast"} <= sites
+    assert "dict_field" not in sites
     assert out is False
 
 
@@ -161,7 +167,7 @@ def test_a_dict_with_a_non_str_key_is_reported_generic():
     ship.SetRadius(3.0)
     ship.__dict__[1] = "a non-str key"
     out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert "dict_field" not in sites
+    assert not {"dict_field", "owned_fast"} & sites
     assert out == ship.GetRadius() == 3.0
 
 

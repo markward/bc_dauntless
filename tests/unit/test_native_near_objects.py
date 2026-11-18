@@ -228,7 +228,9 @@ class _Scene:
             o = rng.choice(self.objs)
             if isinstance(o, ObjectClass) and not isinstance(o, ProximityCheck):
                 if rng.random() < 0.2:
-                    o.__dict__["_radius"] = rng.choice([3, -2])   # owned-guard: ObjectClass._radius, mirrored until 7b Task 3; an int
+                    # An int through the descriptor: the owned row reads a
+                    # float (Stage 7b Task 3), a row-less dict the int.
+                    o._radius = rng.choice([3, -2])
                 else:
                     o.SetRadius(rng.choice([0.0, 0.0, 2.5, -1.0]))
         elif op == 10 and self.objs:                     # move
@@ -532,3 +534,31 @@ def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):
                            planet._radius_participates.__code__)
     assert list(got) == want
     assert calls[0] == 0 and sized == []
+
+
+@pytest.mark.parametrize("scale", [0.0, -2.0, float("nan"), float("inf"),
+                                   1.0, 3.0])
+def test_the_row_read_radius_equals_get_radius(scale):
+    """`_radius` / `_scale` are owned by the Object row (Stage 7b Task 3):
+    fast_radius reads the row's two doubles through `_nslot` (counted by
+    the test hook), and the radius it sizes by is GetRadius's, for every
+    scale its guard tells apart."""
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    a.SetTranslateXYZ(0.0, 0.0, 0.0)
+    a.SetRadius(2.0)
+    a.SetScale(scale)
+    assert "_nslot" in a.__dict__ and "_radius" not in a.__dict__  # owned-guard: the row owns it
+    want = a.GetRadius()
+    assert want == (2.0 * scale if scale > 0.0 and math.isfinite(scale)
+                    else 2.0)
+    pm = pSet.GetProximityManager()
+    pm.GetNearObjects(_origin(), 1.0)          # build the cache
+    point = TGPoint3(want + 1.0, 0.0, 0.0)
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 + 1e-9)) == [a]
+    assert _h._test_radius_row_reads() > before
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 - 1e-6)) == []
+    assert _h._test_radius_row_reads() > before

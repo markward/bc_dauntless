@@ -21,8 +21,11 @@ namespace dauntless::host::method_getters::detail {
 // taken once and held: a later patch of them is not followed (the Appc
 // contract). Float maths stays in this file (-ffp-contract=off).
 
-FieldRef g_radius{"engine.appc.objects", "ObjectClass", "_radius", FieldKind::kDict};
-FieldRef g_scale{"engine.appc.objects", "ObjectClass", "_scale", FieldKind::kDict};
+// `_radius` / `_scale` / `_cloaking_subsystem` are owned since Stage 7b Task
+// 3 (spec 2026-11-18 §3.3: kScalar for a scalar, kRef for a ref, never
+// kGeneric): the replicas read the row, and a row-less dict, in C.
+FieldRef g_radius{"engine.appc.objects", "ObjectClass", "_radius", FieldKind::kScalar};
+FieldRef g_scale{"engine.appc.objects", "ObjectClass", "_scale", FieldKind::kScalar};
 FieldRef g_velocity{"engine.appc.objects", "PhysicsObjectClass", "_velocity",
                     FieldKind::kPoint};
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
@@ -31,7 +34,7 @@ FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
                    FieldKind::kDict};
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
 FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
-                              FieldKind::kDict};
+                              FieldKind::kRef};
 FieldRef g_cloak_state{"engine.appc.subsystems", "CloakingSubsystem", "_cloak_state",
                        FieldKind::kScalar};
 
@@ -104,16 +107,55 @@ PyObject* radius_of(PyObject* r, PyObject* s) {
     return out;
 }
 
+// ObjectClass.GetRadius's two reads, then its body (radius_of): 1 with *d
+// when both values are floats (two row reads, or two exact floats: in
+// doubles, no allocation), else 0 with *v a new reference; -1 with the
+// error. The reads in the body's order, `_radius` first.
+int radius_reads(PyObject* self, double* d, PyObject** v) {
+    *v = nullptr;
+    RowScalar rr, rs;
+    PyObject* r = nullptr;
+    PyObject* s = nullptr;
+    const int a = owned_scalar(g_radius, self, &rr, &r);
+    if (a < 0) return -1;
+    const int b = owned_scalar(g_scale, self, &rs, &s);
+    if (b < 0) {
+        Py_XDECREF(r);
+        return -1;
+    }
+    double rv = 0.0, sv = 0.0;
+    bool doubles = true;
+    if (a == 1 && rr.type == ScalarType::kFloat) rv = rr.f;
+    else if (a == 0 && PyFloat_CheckExact(r)) rv = PyFloat_AS_DOUBLE(r);
+    else doubles = false;
+    if (b == 1 && rs.type == ScalarType::kFloat) sv = rs.f;
+    else if (b == 0 && PyFloat_CheckExact(s)) sv = PyFloat_AS_DOUBLE(s);
+    else doubles = false;
+    if (doubles) {
+        Py_XDECREF(r);
+        Py_XDECREF(s);
+        *d = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
+        return 1;
+    }
+    if (a == 1 && (r = scalar_object(rr)) == nullptr) {
+        Py_XDECREF(s);
+        return -1;
+    }
+    if (b == 1 && (s = scalar_object(rs)) == nullptr) {
+        Py_DECREF(r);
+        return -1;
+    }
+    *v = radius_of(r, s);
+    return *v == nullptr ? -1 : 0;
+}
+
 // ObjectClass.GetRadius: `r = self._radius; s = self._scale; ...` (radius_of).
 PyObject* get_radius(PyObject* self, PyObject*) {
-    PyObject* r = dict_field(g_radius, self);
-    if (r == nullptr) return nullptr;
-    PyObject* s = dict_field(g_scale, self);
-    if (s == nullptr) {
-        Py_DECREF(r);
-        return nullptr;
-    }
-    return radius_of(r, s);
+    double d;
+    PyObject* v;
+    const int got = radius_reads(self, &d, &v);
+    if (got < 0) return nullptr;
+    return got == 1 ? PyFloat_FromDouble(d) : v;
 }
 
 namespace {
@@ -264,7 +306,7 @@ PyObject* ship_is_cloaked(PyObject* self, PyObject*) {
     static PyObject* method_slot = nullptr;
     PyObject* method = interned(method_slot, "IsCloaked");
     if (method == nullptr) return nullptr;
-    PyObject* cloak = dict_field(g_cloaking_subsystem, self);
+    PyObject* cloak = owned_ref_object(g_cloaking_subsystem, self);
     if (cloak == nullptr) return nullptr;
     if (cloak == Py_None) {
         Py_DECREF(cloak);

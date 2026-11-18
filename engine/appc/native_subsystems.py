@@ -375,11 +375,14 @@ def _resync(handles) -> None:
         ship = _ship_of(h)
         if ship is None:
             continue
-        d = ship.__dict__
-        objs = [d.get("_shield_subsystem"), d.get("_power_subsystem"),
-                d.get("_cloaking_subsystem"), d.get("_repair_subsystem")]
-        objs += list(d.get("_powered_consumers") or ())
-        bay = d.get("_repair_subsystem")
+        # Read through the descriptors: the slots and the consumers are
+        # owned by the ship's row (Stage 7b Task 3), never in its __dict__.
+        objs = [getattr(ship, "_shield_subsystem", None),
+                getattr(ship, "_power_subsystem", None),
+                getattr(ship, "_cloaking_subsystem", None),
+                getattr(ship, "_repair_subsystem", None)]
+        objs += list(getattr(ship, "_powered_consumers", None) or ())
+        bay = objs[3]
         if bay is not None:
             objs += list(getattr(bay, "__dict__", {}).get("_queue") or ())
         for sub in objs:

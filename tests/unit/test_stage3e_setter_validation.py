@@ -250,16 +250,17 @@ def test_set_at_without_a_row_stores_what_the_row_would_hold():
     (lambda: WeaponSystem("V"), "_target_offset", "x"),
     (_ship, "_speed_setpoint", "x"),
     (_ship, "_turn_goal", "x"),
-    (_ship, "_shield_hull_box", "x"),
     (_ship, "_target_subsystem", 5),
     (lambda: ShipSubsystem("V"), "_parent_ship", 5),
 ], ids=["owned-ref", "owned-offset", "speed-setpoint", "turn-goal",
-        "hull-box", "ref", "parent-ref"])
+        "ref", "parent-ref"])
 def test_total_encoders_accept_every_value(factory, name, value, row):
     """Descriptors whose encoding is total (an unnameable referent is -2, a
-    non-point offset is unset, a malformed goal or box is unrepresentable)
-    have no bad value: the write keeps the row (our design: their readers
-    already handle every value)."""
+    non-point offset is unset, a malformed goal is unrepresentable) have no
+    bad value: the write keeps the row (our design: their readers already
+    handle every value). The hull box left this list in Stage 7b Task 3: it
+    is owned and refuses a malformed box, counted (spec 2026-11-18 §5.2;
+    test_stage7b_ship_object_fields)."""
     obj = factory()
     _maybe_forget(row)
     h = obj.__dict__.get("_nslot")
