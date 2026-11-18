@@ -14,6 +14,7 @@ set(HOST_BINDINGS_SOURCES
     event_bus.cc
     frame_dump.cc
     combat_write_apply.cc
+    tick_queues.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -26,6 +27,8 @@ set(HOST_BINDINGS_SOURCES
 #                        into these units in Stage 4d Task 6
 #   event_bus.cc         the event bus in C (Stage 4d; no float arithmetic
 #                        today, built alike: our design, spec 4d R8)
+#   tick_queues.cc       the per-tick deferred queues (Stage 8d; no float
+#                        arithmetic, built alike)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -48,6 +51,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     getters_relpos.cc
     getters_rosters.cc
     event_bus.cc
+    tick_queues.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

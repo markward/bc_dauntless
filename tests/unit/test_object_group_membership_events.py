@@ -6,6 +6,7 @@ ObjectGroup.SetEventFlag stored the flag and nothing ever posted the event:
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
@@ -281,7 +282,7 @@ def test_several_watching_groups_hear_it_in_live_order():
 #
 # The rules are the original's, as PR #24 measured them (stbc-oracle music
 # probe): the event goes out after the edit, at the tick boundary
-# (ObjectGroup.deliver_changes, from GameLoop.tick), one per group however
+# (the native tick-queue drain, from GameLoop.tick), one per group however
 # many edits; tests/integration/test_enemy_group_change_reaches_conditions.py
 # covers them through real ticks.
 
@@ -302,7 +303,7 @@ def _watch_changes(group, arm=True):
 
 
 def _boundary():
-    ObjectGroup.deliver_changes()
+    _h.tickq_drain()
 
 
 def test_add_name_posts_group_changed_to_the_group_at_the_boundary():

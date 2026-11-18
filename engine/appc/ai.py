@@ -38,12 +38,16 @@ import weakref
 
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
-from engine.appc.objects import ObjectClass
+from engine.appc.objects import ObjectClass, ObjectGroup
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
 from engine.appc.events import TGEvent
 from engine.core.ids import unregister as _release_id
 import engine.dev_mode as dev_mode
+
+# A plain import: c_getters (imported above) already requires the host
+# extension. The tick queues (Stage 8d) hold the queued condition events.
+import _dauntless_host as _h
 
 
 # ── Mirror rows: pickling (native App layer Stage 5c, spec R13) ───────────────
@@ -1338,35 +1342,34 @@ class ConditionEventCreator(TGConditionHandler):
         return self._event
 
     def ConditionChanged(self, cond: TGCondition) -> None:
-        # Queue the stored event; deliver_condition_events posts it at the
-        # tick boundary. BC's event queue delivers it after the code that
-        # changed the condition has finished, so a handler reads the status
-        # that code left, not a passing one. ConditionInRange.SetObjects
-        # (run on every ET_OBJECT_GROUP_CHANGED of its group) sets its status
-        # to 0, then back to 1 for each object already in range. Posted at
-        # once, DynamicMusic read the 0 and switched to Starting Ambient
-        # mid-fight, then back to a new combat track.
+        # Queue the stored event in the native tick queues
+        # (native/src/host/tick_queues.cc); their condition drain posts it
+        # at the tick boundary. BC's event queue delivers it after the code
+        # that changed the condition has finished, so a handler reads the
+        # status that code left, not a passing one.
+        # ConditionInRange.SetObjects (run on every ET_OBJECT_GROUP_CHANGED
+        # of its group) sets its status to 0, then back to 1 for each object
+        # already in range. Posted at once, DynamicMusic read the 0 and
+        # switched to Starting Ambient mid-fight, then back to a new combat
+        # track.
         if self._event is None:
             return
-        _pending_condition_events.append(self._event)
+        _h.tickq_post_condition(self._event)
 
 
-# Events queued by ConditionEventCreator.ConditionChanged, oldest first.
-_pending_condition_events: list = []
+def _log_condition_event_failure(e) -> None:
+    """The condition drain's ``except Exception`` arm (tick_queues.cc): an
+    AddEvent of a queued condition event raised `e` (an Exception; anything
+    else propagates and the rest stay queued). The drain pops the events
+    one at a time, GameLoop.tick right after the group changes (whose
+    handlers are the usual source of a passing status) and
+    effect_queue.boundary; an event queued meanwhile goes out in the same
+    drain, as a queue drained to empty would."""
+    dev_mode.log_swallowed("AI add activation event", e)
 
 
-def deliver_condition_events() -> None:
-    """Post every queued condition event, in order. GameLoop.tick calls it
-    right after ObjectGroup.deliver_changes, whose handlers are the usual
-    source of a passing status. An event queued while these are delivered
-    goes out in the same call, as a queue drained to empty would."""
-    import App
-    while _pending_condition_events:
-        evt = _pending_condition_events.pop(0)
-        try:
-            App.g_kEventManager.AddEvent(evt)
-        except Exception as _e:
-            dev_mode.log_swallowed("AI add activation event", _e)
+# The two Python bodies the native drains call (Stage 8d).
+_h.tickq_install(ObjectGroup._post_changed, _log_condition_event_failure)
 
 
 # ── BuilderAI ────────────────────────────────────────────────────────────────

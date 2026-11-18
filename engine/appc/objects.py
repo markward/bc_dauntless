@@ -1296,8 +1296,10 @@ class ObjectGroup(TGEventHandlerObject):
         self._mark_changed(None, set().union(*old.values()) if old else None)
 
     # ── ET_OBJECT_GROUP_CHANGED ──────────────────────────────────────────────
-    # Groups changed since the last tick boundary, in first-change order.
-    _changed: "list" = []
+    # Groups changed since the last tick boundary are queued, once each in
+    # first-change order, in the native tick queues
+    # (native/src/host/tick_queues.cc, Stage 8d); GameLoop.tick's drain
+    # posts each through _post_changed.
 
     def _mark_changed(self, name, flags=None) -> None:
         """Queue this group's ET_OBJECT_GROUP_CHANGED for the tick boundary
@@ -1316,29 +1318,26 @@ class ObjectGroup(TGEventHandlerObject):
             flags = self._event_flags.get(name, ()) if name is not None else ()
         if self.GROUP_CHANGED not in flags and self.GROUP_CHANGED not in self._default_flags:
             return
-        if not any(g is self for g in ObjectGroup._changed):
-            ObjectGroup._changed.append(self)
+        _host_mod.tickq_post_group(self)
 
-    @classmethod
-    def deliver_changes(cls) -> None:
-        """Post one ET_OBJECT_GROUP_CHANGED per group changed since the last
-        call (GameLoop.tick, after the AI window, where BC drained its event
-        queue). Destination = the group, as broadcast_membership. A handler's
-        own edits queue for the next boundary. Each post is isolated: a
-        handler failure must not stop the next group's event."""
-        if not cls._changed:
-            return
-        groups, cls._changed = cls._changed, []
+    @staticmethod
+    def _post_changed(group) -> None:
+        """Post one changed group's ET_OBJECT_GROUP_CHANGED: the per-group
+        body of the native drain (tick_queues.cc), which calls it for each
+        group changed since the last drain (GameLoop.tick, after the AI
+        window, where BC drained its event queue). Destination = the group,
+        as broadcast_membership. A handler's own edits queue for the next
+        drain. Each post is isolated: a handler failure must not stop the
+        next group's event."""
         import App
-        for group in groups:
-            evt = App.TGEvent_Create()
-            evt.SetEventType(App.ET_OBJECT_GROUP_CHANGED)
-            evt.SetDestination(group)
-            try:
-                App.g_kEventManager.AddEvent(evt)
-            except Exception:
-                App.g_kEventManager._log_broadcast_failure(
-                    "ObjectGroup changed -> %s" % type(group).__name__, evt)
+        evt = App.TGEvent_Create()
+        evt.SetEventType(App.ET_OBJECT_GROUP_CHANGED)
+        evt.SetDestination(group)
+        try:
+            App.g_kEventManager.AddEvent(evt)
+        except Exception:
+            App.g_kEventManager._log_broadcast_failure(
+                "ObjectGroup changed -> %s" % type(group).__name__, evt)
 
     def IsNameInGroup(self, name: str) -> int:
         return 1 if name in self._names else 0

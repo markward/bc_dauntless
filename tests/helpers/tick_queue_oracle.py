@@ -287,7 +287,15 @@ def clear_at_reset_mission_state() -> None:
 # -- the drift check's bookkeeping -------------------------------------------
 
 #: Oracle bodies whose live Python body an 8d task has deleted (see the
-#: evolution rule). Empty on today's code. The check itself is
-#: tick_queue_diff.compare_with_live (it imports the engine; this file
-#: never does).
-PORTED: "set[str]" = set()
+#: evolution rule). The check itself is tick_queue_diff.compare_with_live
+#: (it imports the engine; this file never does). Stage 8d.2 (the native
+#: TickQueues): the three drains are deleted, and the three posts and the
+#: boundary now call the native queue, so only ``deferring`` stays Python.
+PORTED: "set[str]" = {
+    "apply_pending_alert_levels",
+    "ObjectGroup.deliver_changes",
+    "ConditionEventCreator.ConditionChanged",
+    "deliver_condition_events",
+    "effect_queue.boundary",
+    "ObjectGroup._mark_changed(tail)",
+}

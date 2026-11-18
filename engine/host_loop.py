@@ -4460,9 +4460,9 @@ def reset_sdk_globals() -> None:
     # conditions register handlers on g_kEventManager during mission init.
     App.g_kEventManager.RemoveAllBroadcastHandlers()
     register_input_handlers(App.g_kEventManager)
-    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships.
-    from engine.appc import ships as _ships
-    del _ships._pending_alert_levels[:]
+    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships
+    # (the native tick queues, Stage 8d).
+    _native_host.tickq_clear("alerts")
     # Reset the TopWindow shim so cutscene/fade/view/input flags don't
     # bleed across missions or in-process swaps. See
     # docs/superpowers/specs/2026-06-03-top-window-shim-design.md.
@@ -7798,13 +7798,11 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import mission_goals as _mission_goals
     _mission_goals.reset()
     # Group changes and condition events queued for the next tick boundary
-    # (ObjectGroup.deliver_changes, ai.deliver_condition_events): an edit or
-    # a condition flip in the old mission's last tick must not be posted
-    # into the new mission, nor keep the old groups and events alive.
-    from engine.appc.objects import ObjectGroup as _ObjectGroup
-    _ObjectGroup._changed = []
-    from engine.appc import ai as _ai_queue
-    _ai_queue._pending_condition_events.clear()
+    # (the native tick queues, Stage 8d): an edit or a condition flip in the
+    # old mission's last tick must not be posted into the new mission, nor
+    # keep the old groups and events alive.
+    _native_host.tickq_clear("groups")
+    _native_host.tickq_clear("conditions")
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked

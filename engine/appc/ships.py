@@ -5,6 +5,10 @@ from engine.appc.subsystems import PoweredSubsystem, impulse_output_fraction
 from engine.appc import native_combat
 import engine.dev_mode as dev_mode
 
+# A plain import: c_getters (imported above) already requires the host
+# extension. The tick queues (Stage 8d) hold the queued alert levels.
+import _dauntless_host as _h
+
 
 def _frame_rotation(f0, u0, f1, u1):
     """World rotation vector (axis * angle) taking the orthonormal frame
@@ -1286,9 +1290,10 @@ class ShipClass(DamageableObject):
         cancels it, like every BC default. The level is QUEUED, not applied
         here: our AddEvent dispatches synchronously, BC's queued
         (docs/gap_analysis.md OQ-4.2), and MissionLib.RedAlert posts the
-        event and THEN reads pShields.IsOn() to pick the XO's line.
-        apply_pending_alert_levels applies it on the next GameLoop tick. No
-        sound here: the SDK scripts play the klaxon themselves.
+        event and THEN reads pShields.IsOn() to pick the XO's line. The
+        native tick queues (native/src/host/tick_queues.cc) apply it on the
+        next GameLoop tick, after the AI window. No sound here: the SDK
+        scripts play the klaxon themselves.
         """
         import App
         if event.GetEventType() != App.ET_SET_ALERT_LEVEL:
@@ -1297,7 +1302,7 @@ class ShipClass(DamageableObject):
         event._chain_passed = True          # no handlers = passes
         super().ProcessEvent(event)
         if event._chain_passed is True:
-            _pending_alert_levels.append((self, int(event.GetInt())))
+            _h.tickq_post_alert(self, int(event.GetInt()))
 
     def SetAlertLevel(self, v) -> None:
         """Apply the alert-level → power policy for weapons and shields.
@@ -2323,20 +2328,6 @@ def _resolve_torpedo_ammo(ts_prop, slot: int):
                                power_cost=PHOTON_POWER_COST,
                                max_torpedoes=declared_max,
                                script=_FALLBACK_PROJECTILE)
-
-
-# (ship, level) from ET_SET_ALERT_LEVEL events whose chain passed, in posting
-# order. See ShipClass.ProcessEvent.
-_pending_alert_levels: list = []
-
-
-def apply_pending_alert_levels() -> None:
-    """Apply the queued ET_SET_ALERT_LEVEL levels. GameLoop.tick calls this
-    once per tick, after the AI window, where BC drained its event queue."""
-    pending = list(_pending_alert_levels)
-    del _pending_alert_levels[:]
-    for ship, level in pending:
-        ship.SetAlertLevel(level)
 
 
 # R5's stock identity for the native radiation driver (native App layer

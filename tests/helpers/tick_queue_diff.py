@@ -22,7 +22,7 @@ THE OPS (spec §4, 8d; review fixes I1, I2, M1, L3):
   event's ``AddEvent``) runs `actions`, one-shot, in order: any op below
   but ``arm``, and a ``raise`` of ``QueueRaise(Exception)`` or
   ``QueueAbort(BaseException)``, which ends the action list;
-* ``("tick",)``: GameLoop.tick's three drains; ``("boundary",)``:
+* ``("tick",)``: GameLoop.tick's drain (``_h.tickq_drain``); ``("boundary",)``:
   effect_queue.boundary; ``("scoped_boundary",)``: a boundary inside
   ``effect_queue.scope()``, where ``deferring()`` is True (M1);
   ``("swap_sdk",)`` / ``("swap_mission",)``: the two mission-swap reset
@@ -534,8 +534,9 @@ _ABSENT_NAME = "tick queue differential: never added"
 
 
 class LiveImpl:
-    """Today's engine: real ShipClass / ObjectGroup / ConditionEventCreator /
-    TGEvent objects, the real drains and reset sites. AddEvent,
+    """The engine: real ShipClass / ObjectGroup / ConditionEventCreator /
+    TGEvent objects, the real drains and reset sites (since Stage 8d.2 the
+    native TickQueues, native/src/host/tick_queues.cc). AddEvent,
     ``_log_broadcast_failure`` and ``dev_mode.log_swallowed`` are wrapped
     (through `monkeypatch`) to trace; an ``ET_SET_ALERT_LEVEL`` post goes on
     to the real AddEvent, so it reaches ShipClass.ProcessEvent's queue.
@@ -701,14 +702,11 @@ class LiveImpl:
             creator.ConditionChanged(self._cond)
 
     def tick(self):
-        # engine/core/loop.py:69-80's three drains, in its order (the
-        # differential's test file pins that order and position in loop.py).
-        from engine.appc.ships import apply_pending_alert_levels
-        apply_pending_alert_levels()
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup.deliver_changes()
-        from engine.appc.ai import deliver_condition_events
-        deliver_condition_events()
+        # engine/core/loop.py's one drain (Stage 8d.2: the native TickQueues
+        # drain alerts, then groups, then conditions; the differential's test
+        # file pins its position in loop.py).
+        import _dauntless_host as _h
+        _h.tickq_drain()
 
     def boundary(self):
         from engine.appc import effect_queue
@@ -732,19 +730,17 @@ class LiveImpl:
         self._mgr.AddEvent = self._dispatch[self._tag]
 
     def snapshot(self):
-        from engine.appc import ai, ships
-        from engine.appc.objects import ObjectGroup
+        import _dauntless_host as _h
         return (tuple((self._label(s), lv)
-                      for s, lv in ships._pending_alert_levels),
-                tuple(self._label(g) for g in ObjectGroup._changed),
-                tuple(self._label(e) for e in ai._pending_condition_events))
+                      for s, lv in _h.tickq_snapshot("alerts")),
+                tuple(self._label(g) for g in _h.tickq_snapshot("groups")),
+                tuple(self._label(e)
+                      for e in _h.tickq_snapshot("conditions")))
 
     def clear_all(self):
-        from engine.appc import ai, ships
-        from engine.appc.objects import ObjectGroup
-        del ships._pending_alert_levels[:]
-        ObjectGroup._changed = []
-        del ai._pending_condition_events[:]
+        import _dauntless_host as _h
+        for kind in ("alerts", "groups", "conditions"):
+            _h.tickq_clear(kind)
         self._tag = "A"
         self._mgr.AddEvent = self._dispatch["A"]
 
@@ -774,28 +770,35 @@ def _fn_node(obj):
 
 
 def _live_pairs():
+    """(name, oracle body, a resolver of the live body's statements). The
+    live side is resolved only for a name not PORTED: a ported body may no
+    longer exist."""
     from engine.appc import ai, effect_queue, ships
     from engine.appc.objects import ObjectGroup as LiveGroup
     o = oracle
+
+    def body(get):
+        return lambda: _strip(_fn_node(get()))
     pairs = [
         ("apply_pending_alert_levels", o.apply_pending_alert_levels,
-         ships.apply_pending_alert_levels),
+         body(lambda: ships.apply_pending_alert_levels)),
         ("ObjectGroup.deliver_changes", o.ObjectGroup.deliver_changes,
-         LiveGroup.deliver_changes),
+         body(lambda: LiveGroup.deliver_changes)),
         ("ConditionEventCreator.ConditionChanged",
          o.ConditionEventCreator.ConditionChanged,
-         ai.ConditionEventCreator.ConditionChanged),
+         body(lambda: ai.ConditionEventCreator.ConditionChanged)),
         ("deliver_condition_events", o.deliver_condition_events,
-         ai.deliver_condition_events),
-        ("effect_queue.boundary", o.boundary, effect_queue.boundary),
-        ("effect_queue.deferring", o.deferring, effect_queue.deferring),
+         body(lambda: ai.deliver_condition_events)),
+        ("effect_queue.boundary", o.boundary,
+         body(lambda: effect_queue.boundary)),
+        ("effect_queue.deferring", o.deferring,
+         body(lambda: effect_queue.deferring)),
+        # The tail: the oracle's whole body vs the live method's last
+        # statement.
+        ("ObjectGroup._mark_changed(tail)", o.ObjectGroup._mark_changed_tail,
+         lambda: _strip(_fn_node(LiveGroup._mark_changed))[-1:]),
     ]
-    out = [(n, _strip(_fn_node(a)), _strip(_fn_node(b))) for n, a, b in pairs]
-    # The tail: the oracle's whole body vs the live method's last statement.
-    out.append(("ObjectGroup._mark_changed(tail)",
-                _strip(_fn_node(o.ObjectGroup._mark_changed_tail)),
-                _strip(_fn_node(LiveGroup._mark_changed))[-1:]))
-    return out
+    return [(n, _strip(_fn_node(a)), live) for n, a, live in pairs]
 
 
 def compare_with_live():
@@ -805,6 +808,6 @@ def compare_with_live():
         if name in oracle.PORTED:
             continue
         checked += 1
-        if mine != live:
+        if mine != live():
             mismatched.append(name)
     return checked, mismatched

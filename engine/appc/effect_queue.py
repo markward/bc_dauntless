@@ -540,8 +540,7 @@ def boundary() -> None:
     so the handler reads the status the boundary left."""
     if not deferring():
         flush()
-        from engine.appc.ai import deliver_condition_events
-        deliver_condition_events()
+        _h.tickq_drain_conditions()
 
 
 def emit(kind: int, *operands) -> None:

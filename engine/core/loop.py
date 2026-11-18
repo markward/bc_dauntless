@@ -3,6 +3,8 @@ import App
 from engine.appc import native_combat, native_subsystems
 from engine.core import frame_profiler as _prof
 
+import _dauntless_host as _h
+
 TICK_RATE = 60
 TICK_DELTA = 1.0 / TICK_RATE
 
@@ -66,18 +68,14 @@ class GameLoop:
             # Returns with the walk state dropped (aitree.cc, P3): nothing
             # pins the last-walked ship's tree past the AI window.
             tick_all_ai(game_time=game_time)
-        # ET_SET_ALERT_LEVEL levels posted since the last tick land here, after
-        # the AI window, where BC drained its event queue (ShipClass.ProcessEvent).
-        from engine.appc.ships import apply_pending_alert_levels
-        apply_pending_alert_levels()
-        # ET_OBJECT_GROUP_CHANGED for groups edited since the last tick, one
-        # each, at the same boundary (ObjectGroup.deliver_changes).
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup.deliver_changes()
-        # Condition events (ConditionEventCreator) queued since the last tick,
-        # after the group changes that so often cause them.
-        from engine.appc.ai import deliver_condition_events
-        deliver_condition_events()
+        # The tick queues (native/src/host/tick_queues.cc, Stage 8d), after
+        # the AI window, where BC drained its event queue: the
+        # ET_SET_ALERT_LEVEL levels posted since the last tick
+        # (ShipClass.ProcessEvent), then one ET_OBJECT_GROUP_CHANGED per group
+        # edited (ObjectGroup._mark_changed), then the condition events
+        # (ConditionEventCreator), after the group changes that so often
+        # cause them.
+        _h.tickq_drain()
         # Drive each bridge officer's CharacterClass animation queue one step --
         # the headless equivalent of host_loop._pump_character_queues. A
         # re-pointed CharacterAction (turn / glance / gesture / breathe / menu)

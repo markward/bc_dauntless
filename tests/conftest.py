@@ -1166,13 +1166,11 @@ def _reset_leakable_engine_globals_body():
         _ship_catalog.reset_session()
     except Exception:
         pass
-    # Queued ET_SET_ALERT_LEVEL levels (engine/appc/ships.py): a test that
-    # posts without ticking would land its level on a later test's ship.
-    try:
-        from engine.appc import ships as _ships
-        del _ships._pending_alert_levels[:]
-    except Exception:
-        pass
+    # Queued ET_SET_ALERT_LEVEL levels (the native tick queues, Stage 8d): a
+    # test that posts without ticking would land its level on a later test's
+    # ship. No try: a missing binding must fail, not hide.
+    import _dauntless_host as _tickq_host
+    _tickq_host.tickq_clear("alerts")
     # Attach queue (engine/appc/attach_templates.py): a test that queues
     # without draining would attach its template to a later test's ship, and
     # the per-leaf attach record decides which SPV lights are renameable.

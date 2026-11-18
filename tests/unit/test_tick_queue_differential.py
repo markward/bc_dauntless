@@ -4,9 +4,9 @@
 lists, frozen (alert levels, group changes, condition events: spec §2.5
 Q1-Q5); `tests/helpers/tick_queue_diff.py` drives seeded op streams through
 it and through the live engine and returns comparable traces. Here the
-oracle is compared with ``live`` (today's Python lists); 8d's later tasks
-make ``live`` the native ``TickQueues``, and this file stays the authority
-(spec §4).
+oracle is compared with ``live``: since Stage 8d.2 the native ``TickQueues``
+(native/src/host/tick_queues.cc), and this file stays the authority (spec
+§4).
 
 Seed count: ``DAUNTLESS_TICK_QUEUE_SEEDS`` (default 1000), first seed
 ``DAUNTLESS_TICK_QUEUE_SEED0`` (default 0), 200 ops each.
@@ -85,13 +85,24 @@ _DRAINS = ("apply_pending_alert_levels", "ObjectGroup.deliver_changes",
 
 
 def test_gameloop_tick_drains_alerts_then_groups_then_conditions():
-    """The live side's tick is loop.py's three drains (LiveImpl.tick); this
-    pins that GameLoop.tick calls exactly those, once each, in that order
-    (Q4), and that LiveImpl.tick and the oracle's drain_tick agree."""
+    """The oracle's drain_tick is GameLoop's three drains, in that order
+    (Q4). Since Stage 8d.2 the live GameLoop.tick and LiveImpl.tick make
+    the one native call that runs them (``_h.tickq_drain``), so the order
+    inside it is the seeded differential's to prove (LiveImpl.tick IS that
+    call); this pins that both call it, once, and nothing older."""
     from engine.core.loop import GameLoop
-    for fn in (GameLoop.tick, diff.LiveImpl.tick, oracle.drain_tick):
-        drains = [c for c in _calls_in(fn) if c in _DRAINS]
-        assert drains == list(_DRAINS), (fn, drains)
+    drains = [c for c in _calls_in(oracle.drain_tick) if c in _DRAINS]
+    assert drains == list(_DRAINS), drains
+    for fn in (GameLoop.tick, diff.LiveImpl.tick):
+        calls = _calls_in(fn)
+        assert [c for c in calls if c.endswith("tickq_drain")] == [
+            "_h.tickq_drain"], (fn, calls)
+        assert not [c for c in calls
+                    if c.split(".")[-1] in ("apply_pending_alert_levels",
+                                            "deliver_changes",
+                                            "deliver_condition_events",
+                                            "tickq_drain_conditions")], (
+            fn, calls)
 
 
 # -- live == oracle --------------------------------------------------------
@@ -422,10 +433,11 @@ def _is_call_to(name):
 
 
 def test_gameloop_tick_drains_after_the_ai_window_before_the_crew():
-    """Each drain is a bare top-level statement of GameLoop.tick (so
+    """The drain (``_h.tickq_drain``, alerts then groups then conditions
+    inside it) is a bare top-level statement of GameLoop.tick (so
     unconditional), called once in the whole body, after the statement
     that runs tick_all_ai and before the character pump and the proximity
-    pass, in the order alerts, groups, conditions."""
+    pass."""
     from engine.core.loop import GameLoop
     fn = ast.parse(textwrap.dedent(inspect.getsource(GameLoop.tick))).body[0]
     body = fn.body
@@ -434,30 +446,25 @@ def test_gameloop_tick_drains_after_the_ai_window_before_the_crew():
     prox = _top_level_index(body, _is_call_to("evaluate_proximity_checks"))
     assert len(ai) == 1 and len(chars) == 1 and len(prox) == 1, (ai, chars,
                                                                   prox)
-    at = []
-    for name in ("apply_pending_alert_levels", "deliver_changes",
-                 "deliver_condition_events"):
-        calls = [n for n in ast.walk(fn) if _is_call_to(name)(n)]
-        assert len(calls) == 1, (name, len(calls))
-        where = [i for i, stmt in enumerate(body)
-                 if isinstance(stmt, ast.Expr) and stmt.value is calls[0]]
-        assert len(where) == 1, "%s is not a bare top-level call" % name
-        at.append(where[0])
-    assert ai[0] < at[0] < at[1] < at[2] < chars[0] < prox[0], (
-        ai, at, chars, prox)
+    calls = [n for n in ast.walk(fn) if _is_call_to("tickq_drain")(n)]
+    assert len(calls) == 1, len(calls)
+    at = [i for i, stmt in enumerate(body)
+          if isinstance(stmt, ast.Expr) and stmt.value is calls[0]]
+    assert len(at) == 1, "tickq_drain is not a bare top-level call"
+    assert ai[0] < at[0] < chars[0] < prox[0], (ai, at, chars, prox)
 
 
 def test_conftest_per_test_reset_clears_the_alerts():
     """tests/conftest.py's autouse reset is a third alert-clear site
-    (oracle.clear_at_conftest_reset). Its ``except Exception: pass`` would
-    hide a deleted list, so the clear is pinned here; 8d.2 moves both to
-    the native queue's clear."""
+    (oracle.clear_at_conftest_reset): since Stage 8d.2 the native queue's
+    ``tickq_clear("alerts")``, once, and outside any ``try`` (one would
+    hide a missing binding)."""
     import tests.conftest as conftest
     fn = ast.parse(textwrap.dedent(inspect.getsource(
         conftest._reset_leakable_engine_globals_body))).body[0]
     clears = [n for n in ast.walk(fn)
-              if isinstance(n, ast.Delete)
-              and isinstance(n.targets[0], ast.Subscript)
-              and isinstance(n.targets[0].value, ast.Attribute)
-              and n.targets[0].value.attr == "_pending_alert_levels"]
-    assert len(clears) == 1
+              if _is_call_to("tickq_clear")(n)]
+    assert len(clears) == 1, len(clears)
+    assert [a.value for a in clears[0].args] == ["alerts"]
+    assert not [t for t in ast.walk(fn) if isinstance(t, ast.Try)
+                and any(n is clears[0] for n in ast.walk(t))]
