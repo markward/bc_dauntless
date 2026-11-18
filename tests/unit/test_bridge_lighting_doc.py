@@ -240,6 +240,42 @@ def test_match_shapes_warns_on_a_missing_block():
     assert matched == {} and "999" in warnings[0]
 
 
+def _added_doc():
+    d = ld.empty_doc("x")
+    ld.object_entry(d, 700, "walls_and_pillars")["material"] = "m"
+    return d
+
+
+def test_added_shape_matches_by_name_after_renumbering():
+    meshes = [{"mesh": 5, "block": 702, "name": "walls_and_pillars", "added": True}]
+    matched, warnings = ld.match_shapes(_added_doc(), meshes)
+    assert matched == {"700:walls_and_pillars": 5}
+    assert warnings == []
+
+
+def test_stock_shape_does_not_fall_back_to_name():
+    meshes = [{"mesh": 5, "block": 702, "name": "walls_and_pillars", "added": False}]
+    matched, warnings = ld.match_shapes(_added_doc(), meshes)
+    assert matched == {} and len(warnings) == 1
+
+
+def test_ambiguous_added_name_is_not_matched():
+    meshes = [{"mesh": 5, "block": 702, "name": "walls_and_pillars", "added": True},
+              {"mesh": 6, "block": 703, "name": "walls_and_pillars", "added": True}]
+    matched, warnings = ld.match_shapes(_added_doc(), meshes)
+    assert matched == {} and len(warnings) == 1
+
+
+def test_renumber_rewrites_a_name_matched_entrys_block_and_key():
+    d = _added_doc()
+    meshes = [{"mesh": 5, "block": 702, "name": "walls_and_pillars", "added": True}]
+    ld.renumber_added(d, meshes)
+    assert list(d["objects"]) == ["702:walls_and_pillars"]
+    assert d["objects"]["702:walls_and_pillars"] == {
+        "block": 702, "name": "walls_and_pillars", "material": "m"}
+    assert ld.match_shapes(d, meshes)[0] == {"702:walls_and_pillars": 5}
+
+
 def test_the_spec_example_validates():
     assert ld.validate(full_doc())["format"] == ld.FORMAT
 

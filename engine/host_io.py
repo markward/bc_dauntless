@@ -605,6 +605,7 @@ def model_identity(instance_id):
         m["textures"] = [_lossy_str(t) for t in m.get("textures", ())]
         if "maps" not in m:
             m["maps"] = dict(_NO_MAPS)
+        m["added"] = bool(m.get("added", False))
     return info
 
 

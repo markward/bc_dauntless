@@ -567,22 +567,66 @@ def load(content_hash, source) -> LoadResult:
     return LoadResult(doc, path, None)
 
 
+def _added_by_name(meshes):
+    """{name: [mesh, ...]} over the shapes a mesh fix ADDED (their block
+    numbers shift when an earlier-named one is added; stock ones never do)."""
+    out = {}
+    for m in meshes:
+        if m.get("added") and m["block"] >= 0:
+            out.setdefault(m["name"], []).append(m)
+    return out
+
+
+def _match_one(s, by_block, added):
+    """(mesh dict or None, warning or None) for one entry. A stock shape needs
+    its (block, name); an added shape whose block moved matches the ONE added
+    mesh of that name."""
+    m = by_block.get(s["block"])
+    if m is not None and m["name"] == s["name"]:
+        return m, None
+    cands = added.get(s["name"], ())
+    if len(cands) == 1:
+        return cands[0], None
+    if m is None:
+        return None, f"no shape at block {s['block']}; skipped"
+    return None, (f"block {s['block']} is {m['name']!r}, "
+                  f"file says {s['name']!r}; skipped")
+
+
 def match_shapes(doc, meshes):
     """{shape_key: mesh_index} for every entry whose block holds a shape of
-    the same name; one warning per entry that does not -- never applied to a
+    the same name (or, for a shape a mesh fix added, the single added shape of
+    that name); one warning per entry that does not -- never applied to a
     different shape."""
     by_block = {m["block"]: m for m in meshes if m["block"] >= 0}
+    added = _added_by_name(meshes)
     matched, warnings = {}, []
     for key, s in doc["objects"].items():
-        m = by_block.get(s["block"])
+        m, w = _match_one(s, by_block, added)
         if m is None:
-            warnings.append(f"{key}: no shape at block {s['block']}; skipped")
-        elif m["name"] != s["name"]:
-            warnings.append(f"{key}: block {s['block']} is {m['name']!r}, "
-                            f"file says {s['name']!r}; skipped")
+            warnings.append(f"{key}: {w}")
         else:
             matched[key] = m["mesh"]
     return matched, warnings
+
+
+def renumber_added(doc, meshes) -> None:
+    """Rewrite every entry matched to an added shape by name to that shape's
+    current block (and its `<block>:<name>` key), so the next save stores the
+    new number. A rewrite that would collide with an existing key is skipped."""
+    by_block = {m["block"]: m for m in meshes if m["block"] >= 0}
+    added = _added_by_name(meshes)
+    objects = doc["objects"]
+    for key in list(objects):
+        s = objects[key]
+        m, _w = _match_one(s, by_block, added)
+        if m is None or m["block"] == s["block"]:
+            continue
+        new_key = f"{m['block']}:{s['name']}"
+        if new_key in objects:
+            continue
+        s["block"] = int(m["block"])
+        objects[new_key] = objects.pop(key)
 
 
 # ── texture materials (Mark 2026-10-11: each TGA is a material) ─────────────
