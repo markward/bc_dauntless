@@ -382,6 +382,7 @@ def test_no_row_system_is_a_logged_no_fire():
         err = io.StringIO()
         mp.setattr(sys, "stderr", err)
         loose = ws.PhaserSystem("Loose")
+        nc.hand_back_owned(loose)       # its owned values into its dict
         mp.delitem(loose.__dict__, "_nslot")
         nc.k1_system(loose, 0.0)
         nc.k1_system(loose, 0.0)
@@ -452,20 +453,27 @@ def test_tractor_start_writes_intent_before_the_session():
         nc._queue_push(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
-        # A row-less tractor: its intent's first write (_add_target reads
-        # the owned _target_list) raises, before any session.
+        # A row-less tractor (its owned values handed back to its dict, the
+        # one way an engine object is row-less: forget_rows' hand-back):
+        # its intent is written to the dict, then it engages nothing,
+        # counted k1_no_fire tractor_row.
         loose = ws.TractorBeamSystem("Loose")
+        nc.hand_back_owned(loose)       # its owned values into its dict
         mp.delitem(loose.__dict__, "_nslot")
+        no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
             lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
-        return seen, list(tractor._target_list), tractor._held_offset, raised
+        intent = (loose._fire_held, loose._held_target is w.target,
+                  nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
+        return (seen, list(tractor._target_list), tractor._held_offset,
+                raised, intent)
     run = _pair(_world(tractor_on=True), act)
-    seen, targets, offset, raised = _result(run)[0]
+    seen, targets, offset, raised, intent = _result(run)[0]
     assert seen == [(("bool", True), "Vorcha", ("pt", 1.0, 2.0, 3.0),
                      ("int", 0))]
     assert targets == ["Vorcha"] and offset == ("NoneType", None)
-    assert raised[:3] == (("str", "raised"), ("str", "AttributeError"),
-                          ("str", "_target_list")), raised
+    assert raised == (("str", "returned"),), raised
+    assert intent == (("bool", True), ("bool", True), ("int", 1)), intent
 
 
 def test_a_failing_clock_falls_back_to_the_python_clock():
