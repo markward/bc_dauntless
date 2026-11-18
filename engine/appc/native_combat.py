@@ -6911,10 +6911,11 @@ def _push_extras(obj, h) -> None:
         if "_nslot" in obj.__dict__:
             push_slot0_launch(obj)
     elif k == _kind("Subsystem"):
+        # A pulse cannon's module params are pushed by _push_all AFTER the
+        # fields (Stage 7b Task 2): the module is named by `_property`,
+        # row-owned, which reads its row's None until its own push.
         if "_nslot" in obj.__dict__ and _weapon_kind(obj) == 6:
-            push_pulse_params(obj)
-            if "_nslot" in obj.__dict__:
-                _push_watch_value_of(obj)
+            _push_watch_value_of(obj)
         for which in _COND_WATCH_SLOTS:
             if "_nslot" in obj.__dict__:
                 push_cond_watch(obj, which)
@@ -6941,6 +6942,12 @@ def _push_all(obj, h, owned: bool = True) -> None:
     if "_nslot" in d:
         for name, field in _owned_fields_of(type(obj)):
             field._release(obj, h)  # the row owns it now
+    # A pulse cannon's projectile module, read through its `_property`
+    # (row-owned since Stage 7b Task 2: the row holds it only from its own
+    # push above, so this runs after the fields, never in _push_extras).
+    if ("_nslot" in d and (h >> _KIND_SHIFT) == _kind("Subsystem")
+            and _weapon_kind(obj) == 6):
+        push_pulse_params(obj)
 
 
 @_main_or_queue("reclassify")
