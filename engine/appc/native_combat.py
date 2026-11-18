@@ -39,9 +39,10 @@ HAZARDS (nothing in the engine does any of them): rebinding an object's
 ``__dict__`` or deleting its ``ROW_TOKEN`` entry frees the row there, and a
 pickle round trip of an AI node or condition makes its own token
 (``tests/unit/test_native_row_tokens.py``); ``copy.copy`` of any other row
-object SHARES the token (the copy's death frees the original's row) and
-``copy.deepcopy`` of one raises TypeError (a token cannot be copied) --
-unguarded by a test.
+object SHARES the one token, so the row lives until BOTH die; the hazard
+is that the row object table names only the original, so once it dies a
+handle lookup returns None while the copy lives. ``copy.deepcopy`` of one
+raises TypeError (a token cannot be copied). Unguarded by a test.
 An object has a row only while its row is pushed (native
 App layer Stage 7a, D1; our design): one registered before the first
 ``configure()`` (``import App`` builds two; platform: configure() cannot
