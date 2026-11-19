@@ -623,11 +623,19 @@ def test_hit_feedback_hands_every_query_a_relative_point(sibling_target, monkeyp
     monkeypatch.setattr(damage_decals, "current_game_time", lambda: 1.0)
     monkeypatch.setattr(damage_eligibility, "is_eligible", lambda s: True)
     hit = TGPoint3(*_plus(local, (-3.0, 0.0, 0.0)))
-    hit_feedback.dispatch(
-        ship=target, source=None, point=hit, normal=TGPoint3(-1.0, 0.0, 0.0),
-        damage=10.0, subsystem=None, absorbed_shields=5.0,
-        absorbed_subsystem=0.0, absorbed_hull=5.0, sub_transition=None,
-        ship_instances={target: 3}, weapon_type="torpedo", radius=0.2)
+    # A real (headless) instance id: the native hit-VFX table holds only an
+    # InstanceId (Stage 9+10 D2); the recorder answers every query anyway.
+    import _dauntless_host
+    iid = _dauntless_host.create_instance(0)
+    try:
+        hit_feedback.dispatch(
+            ship=target, source=None, point=hit,
+            normal=TGPoint3(-1.0, 0.0, 0.0), damage=10.0, subsystem=None,
+            absorbed_shields=5.0, absorbed_subsystem=0.0, absorbed_hull=5.0,
+            sub_transition=None, ship_instances={target: iid},
+            weapon_type="torpedo", radius=0.2)
+    finally:
+        _dauntless_host.destroy_instance(iid)
     names = {n for n, _ in native.points}
     assert {"shield_hit", "damage_decal_add", "hull_damage_add",
             "world_to_body"} <= names, names

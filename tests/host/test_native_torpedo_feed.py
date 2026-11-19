@@ -364,10 +364,13 @@ def _native_feed(scene, spied=None):
         returned["feed"].append(r)
         return r
 
-    def budgeted_spy(explosions, emitters, caps):
-        r = budgeted(explosions, emitters, caps)
+    def budgeted_spy(emitters, caps):
+        # The explosion group is the native table's (Stage 9+10 D2), built
+        # by combat_torpedo_feed: its size is the explosion feed's, read
+        # back in the same frame (nothing moves between the two calls).
+        r = budgeted(emitters, caps)
         returned["lights"].append(r)
-        returned["groups"] = (len(explosions), len(emitters))
+        returned["groups"] = (len(nc.vfx_feeds_debug()[4]), len(emitters))
         return r
 
     _h.combat_torpedo_feed = feed_spy
