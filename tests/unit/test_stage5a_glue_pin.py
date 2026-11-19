@@ -56,7 +56,6 @@ ALLOWED = {
     ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
     ("engine.appc.ai_driver", "_activate_builder"): "once per BuilderAI",
-    ("engine.appc.ai_driver", "_memoisable_evalfunc"): "once per (node, EvalFunc)",
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
     ("engine.appc.ships", "ShipClass.ClearAI"): "root done",
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
@@ -88,7 +87,6 @@ ALLOWED = {
 
 _SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
 _BUILDER = ("engine.appc.ai_driver", "_activate_builder")
-_MEMO = ("engine.appc.ai_driver", "_memoisable_evalfunc")
 _FID = ("engine.appc.native_combat", "_fid")
 _ARM = ("engine.appc.native_combat", "OwnedField._arm")
 _MEMO_FILLS = frozenset({
@@ -113,17 +111,18 @@ FIRE_STEPS_LATE = 10
 
 #: One ship's direct engine callees over the whole run (measured on this
 #: scene, 2026-11-16; 5b's chain left it 2026-11-17): the first walk's
-#: activation edges, one builder, one SelectTarget init, one memo check per
-#: EvalFunc reached. The FireScript's Update and its sync are C (Stage 5b)
+#: activation edges, one builder, one SelectTarget init. The FireScript's Update and its sync are C (Stage 5b)
 #: and enter no engine Python. Stage 9+10 Task B1 made the activation edges
 #: native (spec 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's
 #: `_on_activated` (ArtificialIntelligence's empty one: 10 a ship) and a
 #: ConditionalAI's condition loop (2 a ship) are no longer entered; ALLOWED
-#: keeps them for a class with hooks of its own.
+#: keeps them for a class with hooks of its own. Task B3 made the EvalFunc
+#: memo verdict C (§5.2 B-memo): `_memoisable_evalfunc` (9 a ship, once per
+#: (node, EvalFunc)) is a forwarder the walk never enters, so it left
+#: ALLOWED and PER_SHIP.
 PER_SHIP = {
     _SELECT: 1,
     _BUILDER: 1,
-    _MEMO: 9,
 }
 
 
@@ -264,10 +263,6 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     assert _ids(args[_SELECT]) == _ids(selects)
     # Each builder activates once.
     assert _ids(args[_BUILDER]) == _ids(builders)
-    # The EvalFunc memo check runs once per (node, EvalFunc): never twice for
-    # one function.
-    memo_fns = [id(fn) for fn in args[_MEMO]]
-    assert len(memo_fns) == len(set(memo_fns))
     # Each row field id is resolved at most once (once per process: 0 calls
     # when an earlier test resolved them, so no exact count here); each memo
     # fill of the C FireScript Update likewise.

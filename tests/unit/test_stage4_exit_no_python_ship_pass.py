@@ -179,6 +179,9 @@ _EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
 # SetInactive, TGCondition.SetActive / SetInactive by an SDK or engine
 # caller, as one-line forwarders). The entries stay (not every tick, so not
 # held by the staleness check).
+# Stage 9+10 Task B3 made the EvalFunc memo verdict C (§5.2 B-memo):
+# `_memoisable_evalfunc` is a forwarder the walk never enters and its
+# genexpr is gone, so both entries left REMAINING.
 # An AI torpedo system that runs dry: its fire attempt posts ET_CANT_FIRE.
 # A DRIVER, not REMAINING entries: _origin attributes every frame entered under
 # the post (its TGEvent build, the destination ship's ProcessEvent, the id
@@ -216,11 +219,6 @@ REMAINING = {
     ("engine/appc/ai.py", "ConditionScript.SetInactive"): (False, _EDGE),
     ("engine/appc/ai.py", "TGCondition.SetActive"): (False, _EDGE),
     ("engine/appc/ai.py", "TGCondition.SetInactive"): (False, _EDGE),
-    ("engine/appc/ai_driver.py", "_memoisable_evalfunc"): (
-        False, "once per (node, EvalFunc), on a node's first visit: whether "
-               "the EvalFunc's answer may be memoised (5a glue pin)"),
-    ("engine/appc/ai_driver.py", "_memoisable_evalfunc.<locals>.<genexpr>"): (
-        False, "the same check's scan of the EvalFunc's names"),
     ("engine/appc/effect_queue.py", "flush"): (
         False, "a K1 session's end delivers its held effects "
               "(session_ended's flush(boundary=False), 5b spec B5): one "

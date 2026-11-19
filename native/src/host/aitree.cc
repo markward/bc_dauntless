@@ -23,6 +23,7 @@
 #include "instance_dict.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
+#include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -116,11 +117,9 @@ struct Names {
     PyObject* get_status;           // "GetStatus"
     PyObject* us_active;            // "US_ACTIVE"
     PyObject* us_dormant;           // "US_DORMANT"
-    PyObject* memoisable;           // "_memoisable_evalfunc"
     PyObject* memo_key_types;       // "_MEMO_KEY_TYPES"
     PyObject* evalfn_cache;         // "_evalfn_cache"
     PyObject* evalfn_cache_keep;    // "_evalfn_cache_keep"
-    PyObject* evalfn_memoisable;    // "_evalfn_memoisable"
     // S4, the walk.
     PyObject* get_ship;              // "GetShip"
     PyObject* dispatch_by_type;      // "_DISPATCH_BY_TYPE"
@@ -245,11 +244,9 @@ const Names* names() {
         {&n->get_status, "GetStatus"},
         {&n->us_active, "US_ACTIVE"},
         {&n->us_dormant, "US_DORMANT"},
-        {&n->memoisable, "_memoisable_evalfunc"},
         {&n->memo_key_types, "_MEMO_KEY_TYPES"},
         {&n->evalfn_cache, "_evalfn_cache"},
         {&n->evalfn_cache_keep, "_evalfn_cache_keep"},
-        {&n->evalfn_memoisable, "_evalfn_memoisable"},
         {&n->get_ship, "GetShip"},
         {&n->dispatch_by_type, "_DISPATCH_BY_TYPE"},
         {&n->unresolved, "_UNRESOLVED"},
@@ -1145,27 +1142,6 @@ int compare_owned(Ref a, Ref b, int op) {
     return PyObject_IsTrue(r.get());
 }
 
-// `obj.__dict__.get(key)`: the attribute each time (Python looks it up each
-// time; an EvalFunc may even rebind it), then dict.get. Owned.
-PyObject* own_dict_get(PyObject* obj, PyObject* key, const Names* n) {
-    Ref d(PyObject_GetAttr(obj, n->dict));
-    if (!d) return nullptr;
-    if (PyDict_CheckExact(d.get())) {
-        PyObject* v = PyDict_GetItemWithError(d.get(), key);
-        if (v != nullptr) return Py_NewRef(v);
-        if (PyErr_Occurred()) return nullptr;
-        Py_RETURN_NONE;
-    }
-    return py_call(PyObject_CallMethodOneArg(d.get(), n->get, key));
-}
-
-// `obj.__dict__[key] = value` (STORE_SUBSCR: the value is already built).
-int own_dict_set(PyObject* obj, PyObject* key, PyObject* value, const Names* n) {
-    Ref d(PyObject_GetAttr(obj, n->dict));
-    if (!d) return -1;
-    return PyObject_SetItem(d.get(), key, value);
-}
-
 // `all(type(a) in _MEMO_KEY_TYPES for a in args)`: 1, 0, or -1 (error).
 // `_MEMO_KEY_TYPES` is looked up per element, as the generator does.
 int all_key_types(PyObject* args, PyObject* g, const Names* n) {
@@ -1226,14 +1202,14 @@ void chain_exceptions(PyObject* et, PyObject* ev, PyObject* etb) {
 PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g,
                     const Names* n, bool row_tested = false) {
     // The frame's own locals (co_varnames: ai, eval_fn, args, key, cache,
-    // raised, status, verdict), released at return in that order.
+    // raised, status; the verdict is the row's since Stage 9+10 Task B3),
+    // released at return in that order.
     struct Frame {
-        Ref key, cache, status, verdict;
+        Ref key, cache, status;
         void release() {
             key = Ref();
             cache = Ref();
             status = Ref();
-            verdict = Ref();
         }
         ~Frame() { release(); }
     } f;
@@ -1378,43 +1354,51 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
         if (!as_int) return nullptr;
         f.status = std::move(as_int);
     }
-    // verdict = ai.__dict__.get("_evalfn_memoisable")
-    f.verdict = Ref(own_dict_get(ai, n->evalfn_memoisable, n));
-    if (!f.verdict) return nullptr;
-    // if verdict is None or verdict[0] is not eval_fn:
-    //     verdict = (eval_fn, _memoisable_evalfunc(eval_fn))
-    //     ai.__dict__["_evalfn_memoisable"] = verdict
-    bool take = f.verdict.get() == Py_None;
-    if (!take) {
-        Ref v0(subscript(f.verdict.get(), 0, n->zero));
-        if (!v0) return nullptr;
-        take = v0.get() != eval_fn;
-    }
-    if (take) {
-        Ref fresh;
-        {
-            Ref fn(load_global(g, n->memoisable));
-            if (!fn) return nullptr;
-            Ref ok(py_call(PyObject_CallOneArg(fn.get(), eval_fn)));
-            if (!ok) return nullptr;
-            fresh = Ref(PyTuple_Pack(2, eval_fn, ok.get()));
-            if (!fresh) return nullptr;
+    // The verdict (Stage 9+10 Task B3, spec §5.2 B-memo; our design):
+    // Python's `ai.__dict__["_evalfn_memoisable"] = (eval_fn,
+    // _memoisable_evalfunc(eval_fn))`, taken again when `verdict[0] is not
+    // eval_fn`, is the row's ain_memo_verdict_fn_addr + ain_memo_verdict.
+    // Taken (evalfunc_verdict::memoisable, the former Python body; a patch
+    // of the `_memoisable_evalfunc` forwarder is not seen) when the row has
+    // none for this very function, and stored only for the node's OWN kept
+    // EvalFunc (ain_eval_fn_addr): `_evaluation_function_keep` holds that
+    // function while the row names it, and OwnedKeptCallable drops the
+    // verdict when the EvalFunc is rebound to another object, so the
+    // address cannot outlive its function. Any other function (a direct
+    // `_eval_conditional` call; a node the row arm does not admit) has its
+    // verdict taken at each miss and not stored: the answer is the same.
+    int memoise = -1;
+    {
+        namespace cb = dauntless::combat;
+        const std::int64_t fn_addr = addr_of(eval_fn);
+        long long vh = 0;
+        int vrow = memo_row(kEvalMemo, n, ai, &vh);  // Python ran since the top
+        if (vrow < 0) return nullptr;
+        const cb::AiNodeRow* vr = vrow ? memo_node(vh) : nullptr;
+        if (vr != nullptr && vr->ain_memo_verdict_fn_addr == fn_addr)
+            memoise = vr->ain_memo_verdict != 0 ? 1 : 0;
+        if (memoise < 0) {
+            memoise = evalfunc_verdict::memoisable(eval_fn);
+            if (memoise < 0) return nullptr;
+            vrow = memo_row(kEvalMemo, n, ai, &vh);  // a duck EvalFunc's reads ran Python
+            if (vrow < 0) return nullptr;
+            vr = vrow ? memo_node(vh) : nullptr;
+            if (vr != nullptr && vr->ain_eval_fn_set != 0 && vr->ain_eval_fn_addr == fn_addr) {
+                try {
+                    cb::mirror().set_i(vh, cb::Field::ain_memo_verdict_fn_addr, fn_addr);
+                    cb::mirror().set_i(vh, cb::Field::ain_memo_verdict, memoise);
+                } catch (const std::exception& e) {
+                    PyErr_Format(PyExc_ValueError, "aitree: the verdict's row: %s", e.what());
+                    return nullptr;
+                }
+            }
         }
-        f.verdict = std::move(fresh);
-        if (own_dict_set(ai, n->evalfn_memoisable, f.verdict.get(), n) < 0) return nullptr;
     }
     // if verdict[1] and not raised and all(type(a) in _MEMO_KEY_TYPES
     //                                      for a in args):
     //     ai._evalfn_cache = (eval_fn, key, status)
     // (write_memo: into the row by the descriptor's rule, or through the
     // attribute.)
-    int memoise;
-    {
-        Ref v1(subscript(f.verdict.get(), 1, n->one));
-        if (!v1) return nullptr;
-        memoise = PyObject_IsTrue(v1.get());
-    }
-    if (memoise < 0) return nullptr;
     if (memoise && !raised) {
         memoise = all_key_types(args, g, n);
         if (memoise < 0) return nullptr;
@@ -1447,7 +1431,7 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
 //    kind (Stage 5c P5); glue with a Python body of its own
-//    (`_activate_builder`, `_memoisable_evalfunc`, `fire_ai_done`, ...) is
+//    (`_activate_builder`, `fire_ai_done`, ...) is
 //    still called by its module-global name at the call (R8 class ii);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order

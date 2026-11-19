@@ -1362,6 +1362,14 @@ void Mirror::set_i(int64_t h, Field f, int64_t v) {
         // present (Stage 4d Task 4; Field::_angular_space_set).
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>)
             if (f == Field::_angular_space) row._angular_space_set = 1;
+        // The EvalFunc memo verdict is the kept EvalFunc's (Stage 9+10 Task
+        // B3): rebound to another address, the old function may die and its
+        // address be reused, so the verdict is dropped with it.
+        if constexpr (std::is_same_v<std::decay_t<decltype(row)>, AiNodeRow>)
+            if (f == Field::ain_eval_fn_addr && row.ain_memo_verdict_fn_addr != v) {
+                row.ain_memo_verdict_fn_addr = 0;
+                row.ain_memo_verdict = 0;
+            }
     });
     ++epoch_;
 }

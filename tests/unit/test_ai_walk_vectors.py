@@ -2702,10 +2702,11 @@ def test_every_stock_handler_runs_natively():
 #: seen (tests/unit/test_stage5a_walk_seams.py); `_resolve_dispatch` is
 #: class ii but this scene's node types are all stock, which the native walk
 #: dispatches by kind without it (test_ai_scheduler_invariants.py patches
-#: it for a foreign type).
+#: it for a foreign type). `_memoisable_evalfunc` left this list in Stage
+#: 9+10 Task B3: its body is C, which the walk runs directly, so a patch of
+#: the name is not seen (test_evalfunc_verdict_native.py).
 _PATCHABLE = (
-    "_activate_builder", "_ensure_select_target_initialized",
-    "_memoisable_evalfunc")
+    "_activate_builder", "_ensure_select_target_initialized")
 
 
 @pytest.mark.parametrize("name", _PATCHABLE)

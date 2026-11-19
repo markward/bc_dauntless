@@ -245,9 +245,11 @@
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
 // `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
-// behind their C gates, `_activate_builder`, `_memoisable_evalfunc`,
-// `fire_ai_done`, `_report_script_error`, `_resolve_dispatch`,
-// `_timed_dispatch`) is still called by its module-global name at the call.
+// behind their C gates, `_activate_builder`, `fire_ai_done`,
+// `_report_script_error`, `_resolve_dispatch`, `_timed_dispatch`) is still
+// called by its module-global name at the call. `_memoisable_evalfunc` left
+// class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
+// directly; the name is a forwarder for test callers.
 //
 // THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
 // R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
@@ -525,10 +527,13 @@
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
 // The oracle still calls both methods.
 //
-// S2 resolves at call time, through `globals`: `_memoisable_evalfunc`
-// (called on a verdict miss, exactly as Python; the verdict itself is
-// Python's, in `ai.__dict__["_evalfn_memoisable"]`, stored with its
-// function, so the row memo needs no invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
+// S2 resolves at call time, through `globals`: `_MEMO_KEY_TYPES`, `US_*`.
+// The EvalFunc memo verdict (Stage 9+10 Task B3) is C
+// (evalfunc_verdict::memoisable), taken on a verdict miss and kept in the
+// node's row (ain_memo_verdict_fn_addr + ain_memo_verdict) for the node's
+// own kept EvalFunc only; the mirror drops it when ain_eval_fn_addr is
+// rebound to another address (the old function may die and its address be
+// reused). `c.GetStatus()` (Stage 5a Task
 // 6c; spec R1; our design): the walk runs TGCondition's body, `return
 // self._status`, and never looks the method up: since Stage 5c Task 7 it
 // reads the Condition row (`cond_status`; an int since Stage 7c Task 3,
@@ -700,11 +705,15 @@
 //      (`child_entry`); a negative index reads from the end, as Python's;
 //    * the frame's `eval_fn` local is not held across the contained AI's
 //      tick: a script rebinding the EvalFunc mid-walk drops the frame's
-//      hold at the rebinding, not at the frame's return; the old function
-//      is still held by the node's `_evalfn_memoisable` verdict (and the
-//      memo's keep) until the node's next evaluation, so its release is not
-//      observable there (Task 7 review o3), and `args` holds no Python
-//      object (the `c*` status probes that pinned it are gone, PF1);
+//      hold at the rebinding, not at the frame's return; until Stage 9+10
+//      Task B3 the old function was still held by the node's
+//      `_evalfn_memoisable` verdict tuple until the node's next evaluation,
+//      so its release was not observable there (Task 7 review o3). The
+//      verdict is the row's since B3 and holds nothing: the old function
+//      is held on by the memo's keep when it has an entry, else it is
+//      released at the rebinding (seen only by a finaliser or weakref on
+//      the function or what it alone holds; our design). `args` holds no
+//      Python object (the `c*` status probes that pinned it are gone, PF1);
 //    * the memo's hit is tested on the row against the node's owned
 //      `_evaluation_function` and the condition rows, never through the
 //      `_evalfn_cache` attribute, so a node class with a `__getattribute__`

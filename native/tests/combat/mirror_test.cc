@@ -1447,3 +1447,32 @@ TEST(Mirror, AiAndConditionEdgeFields) {
         EXPECT_EQ(f.m.get_i(own, s.field), s.initial) << s.name;
     }
 }
+
+// Native App layer Stage 9+10 Task B3 (spec §5.2 B-memo; our design): the
+// EvalFunc memo verdict is stored by the function's address, for the node's
+// own kept EvalFunc only. A write of ain_eval_fn_addr (the EvalFunc
+// rebound) to another address drops it (address and verdict), since the
+// old function may then die and its address be reused; the same address
+// (the same function written again) keeps it.
+TEST(Mirror, RebindingTheEvalFuncDropsTheVerdict) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const AiNodeRow* r = f.m.ai_node(n);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict, 1);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);       // the same function
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 4096);
+    EXPECT_EQ(r->ain_memo_verdict, 1);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 8192);       // another one
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    EXPECT_EQ(r->ain_memo_verdict, 0);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);       // a reused address
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    // None (address 0) drops it too.
+    f.m.set_i(n, Field::ain_memo_verdict_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict, 0);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 0);
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    EXPECT_EQ(f.m.get_i(n, Field::ain_eval_fn_addr), 0);
+}

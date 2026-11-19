@@ -46,9 +46,9 @@ scripts, with no mission launch (our design):
   ``c_return``.
 
 A tree is left out (:data:`EXCLUDED`, each with its reason) only when, after
-the warm-up, it holds a ConditionalAI whose ``_evalfn_memoisable`` verdict is
-False (its EvalFunc is called on every poll: SDK-forced Python) or a
-NotStock node (its handler is Python by definition). The test checks both
+the warm-up, it holds a ConditionalAI whose memo verdict (its row's
+``ain_memo_verdict``, Stage 9+10 Task B3) is False (its EvalFunc is called
+on every poll: SDK-forced Python) or a NotStock node (its handler is Python by definition). The test checks both
 directions: an excluded tree meets its reason, a kept tree meets neither.
 None does today, so :data:`EXCLUDED` is empty.
 
@@ -181,9 +181,9 @@ def _exclusion_reasons(roots):
             if kind == _NOT_STOCK:
                 reasons.add("NotStock node")
             elif kind == _CONDITIONAL:
-                node = _h.aitree_object_of(h)
-                verdict = node.__dict__.get("_evalfn_memoisable")
-                if verdict is not None and not verdict[1]:
+                # The verdict is the row's (Stage 9+10 Task B3).
+                if row.get("ain_memo_verdict_fn_addr") and \
+                        not row.get("ain_memo_verdict"):
                     reasons.add("ConditionalAI EvalFunc not memoisable")
     return reasons
 

@@ -278,45 +278,29 @@ def _resolve_dispatch(node_type):
 def _memoisable_evalfunc(fn) -> bool:
     """True when `fn` provably depends only on its arguments (and App).
 
+    A forwarder for test callers (Stage 9+10 Task B3, spec §5.2 B-memo): the
+    body is C, `_dauntless_host.aitree_memoisable`
+    (native/src/host/evalfunc_verdict.cc), and the walk calls it directly,
+    so a patch of this name is not seen by the walk. Its rule:
+
     co_names holds global reads AND attribute names indistinguishably, so the
     test asks a narrower question that is decidable: does the name resolve to
     something in the function's own module globals, and if so, is it App? An
     attribute name like US_ACTIVE is not a module global, so it is ignored;
     ChainFollow's `iIndex` IS one, so it is caught. Erring toward declining is
     the safe direction -- a declined function just keeps the old behaviour.
+    Nested code objects (a lambda or nested def compiles to its own code
+    object in co_consts, whose LOAD_GLOBALs never reach the outer co_names)
+    are walked too, and any free variable declines. An object without
+    `__code__` or `__globals__` (a builtin, a callable object) is declined.
 
     Conservative in one way worth knowing: a function reading a US_* constant
     imported directly into its module is declined too. Real SDK EvalFuncs reach
     those through App.ArtificialIntelligence, an attribute chain, which is why
-    450 of 458 pass.
+    450 of 458 pass. The verdicts over the corpus are a recorded contract
+    (tests/fixtures/evalfunc_memoisable_vectors.json, R4).
     """
-    code = getattr(fn, "__code__", None)
-    if code is None:
-        return False                     # builtin / callable object: decline
-    g = getattr(fn, "__globals__", None)
-    if g is None:
-        return False
-    app = g.get("App")
-
-    # Walk nested code objects too. A lambda or nested def inside the EvalFunc
-    # compiles to its OWN code object stored in co_consts, so its LOAD_GLOBALs
-    # never reach the outer co_names -- without this the gate would admit a
-    # function that reads live module state through one level of indirection
-    # and the memo would pin its first answer forever. No shipped SDK EvalFunc
-    # nests a function today; the gate is the only thing standing between the
-    # memo and a stall, so it should be as strong as its docstring claims.
-    import types as _types
-    pending = [code]
-    while pending:
-        c = pending.pop()
-        if c.co_freevars:
-            return False                 # closes over something live
-        for name in c.co_names:
-            if name in g and g[name] is not app:
-                return False
-        pending.extend(k for k in c.co_consts
-                       if isinstance(k, _types.CodeType))
-    return True
+    return _aitree_memoisable(fn)
 
 
 # Types a memo key may be built from. The key comparison below is the one `==`
@@ -677,6 +661,8 @@ _aitree_tick_all = _aitree("aitree_tick_all")
 # The native condition evaluation.
 _aitree_refresh_conditional = _aitree("aitree_refresh_conditional")
 _aitree_eval_conditional = _aitree("aitree_eval_conditional")
+# The EvalFunc memo verdict (`_memoisable_evalfunc`'s body, Stage 9+10 B3).
+_aitree_memoisable = _aitree("aitree_memoisable")
 # The native walk (aitree_tick): tick_ai, _dispatch_ai and every stock
 # _tick_* handler.
 _aitree_tick = _aitree("aitree_tick")

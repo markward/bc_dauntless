@@ -23,6 +23,7 @@ set(HOST_BINDINGS_SOURCES
     ai_row_init.cc
     condition_edges.cc
     focus_edges.cc
+    evalfunc_verdict.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
