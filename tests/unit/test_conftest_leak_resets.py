@@ -215,3 +215,21 @@ def test_h6_hit_present_state_did_not_leak():
     assert _h.hit_present_throttles() == {"audio": {}, "decal": {},
                                           "smoke": {}}
     assert _h.hull_wear_pending() == []
+
+
+def test_g7_leaves_hit_present_constants_pushed_from_a_patch(monkeypatch):
+    """HIT_PRESENT's constants are pushed into C by hit_feedback.
+    _install_native (Track D+E review Minor 6). A test that re-installs
+    under a monkeypatch and never re-installs after (or fails before its
+    `finally`) leaves C holding its values once the patch is undone."""
+    from engine.appc import hit_feedback, hull_hit_smoke
+    monkeypatch.setattr(hit_feedback, "SHIELD_IMPACT_INTENSITY", 9.5)
+    monkeypatch.setattr(hull_hit_smoke, "SMOKE_EMIT_INTERVAL", 123.0)
+    hit_feedback._install_native()
+    assert hit_feedback.shield_impact_intensity("phaser") == 9.5
+
+
+def test_h7_hit_present_constants_did_not_leak():
+    from engine.appc import hit_feedback
+    assert hit_feedback.shield_impact_intensity("phaser") == \
+        hit_feedback.SHIELD_IMPACT_INTENSITY == 0.325

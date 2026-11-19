@@ -1441,6 +1441,14 @@ def _reset_leakable_engine_globals_body():
         _hw.reset()
     except Exception:
         pass
+    # HIT_PRESENT's constants live in C, pushed from Python by
+    # hit_feedback._install_native at import (Track D+E review Minor 6). A
+    # test that re-installs under a monkeypatch and fails before its
+    # `finally` re-install would leave C holding its patched values for
+    # every later test: re-push the modules' own values (install replaces
+    # them all). NOT swallowed: a failed push must fail loudly.
+    from engine.appc import hit_feedback as _hf_install
+    _hf_install._install_native()
     # Developer Options -> "Hull damage" rows mutate module globals
     # (hull_wear.PHASER_RATE / COLLISION_MIN_HULL_DAMAGE, death_cascade's
     # BLAST_SIZE_TIERS, plating_dials' _defaults / _dials, the tuning
@@ -1490,9 +1498,11 @@ def _reset_leakable_engine_globals_body():
         _host.set_bridge_probe_scales((1.0,) * 5)
     except Exception:
         pass
-    # Hull-hit smoke beam throttle: keyed by (id(target), id(source)), and
-    # ids of short-lived test doubles get recycled, so a stale entry can
-    # silence a later test's first puff.
+    # Hull-hit smoke beam throttle (native since Stage 9+10 Task D5): keyed
+    # by row handle, but a row-less double by its address, which is
+    # recycled, so a stale entry can silence a later test's first puff
+    # (also reset by reset_mission_state above; pinned by
+    # test_conftest_leak_resets.py's g6 / h6 pair).
     try:
         from engine.appc import hull_hit_smoke as _hhs
         _hhs.reset()
