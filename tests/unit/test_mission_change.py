@@ -352,8 +352,10 @@ def test_a_mission_change_clears_dying_rocks_and_queued_breakup_specs():
     _install("_t.Old", Terminate=lambda m: None)
     _install("_t.New", Initialize=lambda m: None)
     rock = App.ShipClass_Create()
-    death._dying.append({"rock": rock, "time_left": 0.5})
+    import _dauntless_host as _h
+    _h.rock_death_begin(rock, 0.5)
+    assert death.entries() != []
     death._vfx_specs.append(object())
     assert mission_change.change(mission="_t.New") is True
-    assert death._dying == []
+    assert death.entries() == []
     assert death.drain_death_vfx() == []

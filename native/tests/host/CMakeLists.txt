@@ -11,6 +11,7 @@ add_executable(host_tests
     presentation_rng_test.cc
     vfx_tables_test.cc
     death_walk_test.cc
+    countdown_walks_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

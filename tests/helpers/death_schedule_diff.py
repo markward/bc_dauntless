@@ -59,9 +59,11 @@ WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
 callouts up by name at every call (``death_install``'s (holder, name)
 pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
 ``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
-``_remove``, ``dev_mode.log_swallowed``), so the module attributes
-:func:`install` replaces are the ones the native walk calls and nothing is
-re-installed; the rows must not change.
+``_remove``, ``dev_mode.log_swallowed``), and so do C2's
+(``object_lifetime._expire``, ``subsystem_cascade._fire``,
+``ship_death.retire``), so the module attributes :func:`install` replaces
+are the ones the native walks call and nothing is re-installed; only
+:func:`tables` moved, to the native readbacks; the rows must not change.
 """
 from __future__ import annotations
 
@@ -111,14 +113,16 @@ def tables(w) -> list:
                 c["last_sound_at"]), c["final_fired"]]
         deaths.append([w.label(e["ship"]), e["phase"],
                        cv.hexf(e["time_left"]), casc])
+    # Task C2: the lifetime, cascade and rock death tables' readbacks (the
+    # objects; the same {ship / rock, time_left} keys the deleted dicts held).
     timed = []
-    for o in object_lifetime._timed:
+    for o in object_lifetime.entries():
         life = getattr(o, "_life_time", None)
         timed.append([w.label(o), None if life is None else cv.hexf(life)])
     casc = [[w.label(e["ship"]), cv.hexf(e["time_left"])]
-            for e in subsystem_cascade._active]
+            for e in subsystem_cascade.entries()]
     rocks = [[w.label(e["rock"]), cv.hexf(e["time_left"])]
-             for e in rock_death._dying]
+             for e in rock_death.entries()]
     return [deaths, timed, casc, rocks, locks(w), watch(w)]
 
 

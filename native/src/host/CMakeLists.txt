@@ -29,6 +29,7 @@ set(HOST_BINDINGS_SOURCES
     presentation_rng.cc
     vfx_bindings.cc
     death_walk.cc
+    countdown_walks.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -62,6 +63,9 @@ set(HOST_BINDINGS_SOURCES
 #   death_walk.cc        the ship death walk (Stage 9+10 C1): the throes'
 #                        -= dt, the cascade's += dt and its compares
 #                        (death_walk_core.h compiles here)
+#   countdown_walks.cc   the lifetime, subsystem cascade and rock death
+#                        countdowns (Stage 9+10 C2): their -= dt and > 0.0
+#                        (countdown_walks_core.h compiles here)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -96,6 +100,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     vfx_tables.cc
     vfx_bindings.cc
     death_walk.cc
+    countdown_walks.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

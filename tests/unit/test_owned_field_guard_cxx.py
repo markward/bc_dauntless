@@ -263,6 +263,18 @@ ALLOWED = {
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
        for name in ("_ai", "_insystem_warp_transit", "_target")},
+    # Stage 9+10 Task C2 (the lifetime, cascade and rock death countdowns).
+    **{("countdown_walks.cc", name): (
+        1, _KEY + ": the lifetime step's read and the rock skip's "
+           "`GetContainingSet() is None or IsDead()` state reads (the row, "
+           "else the dict through owned_fast's stock-descriptor verdict, "
+           "else PyObject_GetAttr)")
+       for name in ("_containing_set", "_dead")},
+    ("countdown_walks.cc", "_life_time"): (
+        1, _KEY + " (the read), and the stock OwnedScalar(float)'s store "
+           "made in C behind the same verdict (the row by handle on the "
+           "main thread; the dict only when `_nslot` is absent, as "
+           "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
 }
 
 

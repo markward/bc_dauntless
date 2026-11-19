@@ -302,7 +302,7 @@ def test_a_handlers_invincibility_saves_the_ship_from_a_same_tick_kill(
         apply_hit(ship, 5000.0, away, source=None)
     assert hull.GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
@@ -488,7 +488,7 @@ def test_an_invincible_ship_at_hull_zero_is_not_killed_retroactively():
     eq.boundary()
     assert ship.GetHull().GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     ship.SetInvincible(0)
     eq.boundary()
     assert not ship.IsDying()

@@ -294,7 +294,7 @@ def test_reset_drops_pending_and_removed_rock_is_skipped(monkeypatch):
     assert App.ET_OBJECT_DESTROYED not in seen
     death.begin(_make(App.GENUS_ASTEROID))
     death.reset()
-    assert death._dying == []
+    assert death.entries() == []
     assert death.drain_death_vfx() == []
 
 

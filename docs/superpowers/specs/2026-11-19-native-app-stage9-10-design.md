@@ -747,6 +747,54 @@ identity-removal semantics, the "no set or dead" skip from row reads
 (`_containing_set` row-owned since 7d; `_dead` owned), callout
 `ship_death.retire(rock)`. Rock ghost pairs stay Python (§2.2).
 
+As built (Task C2; our design unless labelled; native/src/host/
+countdown_walks.h, the Python-free core countdown_walks_core.h, gtest
+`CountdownWalks`):
+- A NEW TU (countdown_walks.cc, on `DAUNTLESS_HOST_EXACT_FP_SOURCES`), not
+  death_walk.cc as the plan said: the stage rule "new native code in new
+  files". Each module installs its one callout as a `(holder, name)` pair
+  looked up at every call (`lifetime_install((object_lifetime, "_expire"))`,
+  `subsys_cascade_install((subsystem_cascade, "_fire"))`,
+  `rock_death_install((ship_death, "retire"))`), so R6's spies need no
+  re-install; only its `tables()` moved, to the readbacks
+  `object_lifetime.entries()` (the objects), `subsystem_cascade.entries()`
+  and `rocks.death.entries()` (fresh `{ship|rock, time_left}` dicts).
+- Kept names: `object_lifetime.register` / `advance` / `reset` and
+  `subsystem_cascade.advance` / `reset` ARE the bindings;
+  `subsystem_cascade.schedule` keeps its None check and its
+  `IsDestroyBrokenSystems` gate in Python and calls
+  `_h.subsys_cascade_schedule` (identity dedupe, append);
+  `CASCADE_DELAY = _h.SUBSYS_CASCADE_DELAY` (1.5). `rocks.death.begin`
+  appends at the old position (`_h.rock_death_begin(rock, _life(rock))`,
+  after the death script, before the breakup); `is_dying_rock` is the
+  binding; `advance` stays a Python function: the ghosts, then
+  `_h.rock_death_advance(dt)`.
+- Each list's quirk: lifetime and cascade walk the LIVE table then write
+  the survivors (an entry added by a callout is visited; a re-registration
+  of an object still listed is deduped, then dropped by the survivors
+  write; a reset by a callout ends the walk and the survivors come back);
+  rocks walk a SNAPSHOT of shared entries and remove what they processed by
+  identity (an entry a callout adds survives unvisited; one a reset dropped
+  is still walked). An exception escaping a callout aborts the walk with no
+  survivors write / removal, as the loop did.
+- The lifetime step: the read is the C getters' owned-scalar replica (the
+  row, else the dict, else PyObject_GetAttr; an AttributeError is
+  `getattr`'s None: dropped); `life -= dt` in C for a float, else
+  `PyNumber_InPlaceSubtract`; the write is the stock `OwnedScalar(float)`'s
+  store made in C (the row by handle on the main thread; the dict when
+  `_nslot` is absent, as `OwnedField._store`), else `PyObject_SetAttr`;
+  `> 0.0` in C for a float, else the rich compare. The first walk in a
+  process resolves the field once (`native_combat._fid`, a Python call).
+- The rock skip reads `_containing_set` and `_dead` through the getters'
+  replicas: the state `GetContainingSet` / `IsDead` (C getters) read, so
+  a patch of either method is not seen (the patch rule: a state read).
+- GC (Review Focus 3): as C1's, each table and callout pair is a
+  process-wide C root reachable from no Python object, as the module lists
+  were; emptied where they were (`reset_mission_state`, `mission_change`,
+  conftest through `tests/helpers/in_flight.py`'s `IN_FLIGHT_RESETS`).
+- No profiler scope is folded: `death.lifetime`, `dmg.cascade` and
+  `gl.rock_death` are the callers' and stay. No native context is pushed.
+
 **C3 damage-system queues.** `warp_core_breach` (FIFO + breached set +
 wounds), `visible_damage` (queue + age + budget), `internal_blast` (queue
 cap 64 + age) become native tables walked at their lines. The record

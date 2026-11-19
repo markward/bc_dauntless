@@ -11,16 +11,12 @@ write's or a hit's effects awaiting the tick boundary, the death check among
 them). tests/conftest.py drops them through native_combat.reset();
 headless_mission.clear_in_flight through effect_queue.reset(). Nor the
 native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
-explosion lights): both clear them through :data:`IN_FLIGHT_RESETS`.
+explosion lights), the ship death walk (C1), the subsystem cascade and the
+lifetime countdown (C2): both clear them through :data:`IN_FLIGHT_RESETS`.
 """
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    # A hull-0 ship's pending subsystem cascade: left queued, it destroys
-    # the dead arm's ship's subsystems in the next arm (or test), posting
-    # ET_SUBSYSTEM_DESTROYED there.
-    ("engine.appc.subsystem_cascade", "_active"),
-    ("engine.appc.object_lifetime", "_timed"),
     ("engine.appc.visible_damage", "_pending"),
     ("engine.appc.internal_blast", "_pending"),
     ("engine.appc.warp_core_breach", "_growing"),
@@ -46,6 +42,12 @@ IN_FLIGHT = (
 # arguments, by the same two users as IN_FLIGHT.
 IN_FLIGHT_RESETS = (
     ("engine.appc.ship_death", "reset"),
+    # A hull-0 ship's pending subsystem cascade: left queued, it destroys
+    # the dead arm's ship's subsystems in the next arm (or test), posting
+    # ET_SUBSYSTEM_DESTROYED there. Native since Stage 9+10 Task C2, with
+    # the lifetime countdown.
+    ("engine.appc.subsystem_cascade", "reset"),
+    ("engine.appc.object_lifetime", "reset"),
     ("engine.appc.hit_vfx", "reset"),
     ("engine.appc.shockwaves", "reset"),
     ("engine.appc.explosion_lights", "reset"),

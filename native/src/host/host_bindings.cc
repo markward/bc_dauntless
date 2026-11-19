@@ -36,6 +36,7 @@
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
 #include "death_walk.h"
+#include "countdown_walks.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22877,6 +22878,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
     dauntless::host::vfx::install(m);
     dauntless::host::death_walk::install(m);
+    dauntless::host::countdown_walks::install(m);
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

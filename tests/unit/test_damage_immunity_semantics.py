@@ -100,7 +100,7 @@ def test_invincible_ship_at_hull_zero_keeps_its_systems():
     ship.SetInvincible(1)
     ship.DamageSystem(ship.GetHull(), 5000.0)
     effect_queue.boundary()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach(monkeypatch):
@@ -175,9 +175,9 @@ def test_set_condition_percentage_zero_on_the_hull_kills_at_the_boundary():
 def test_hull_zero_crossing_schedules_the_cascade_at_the_boundary():
     ship = _ship()
     ship.GetHull().SetCondition(0.0)
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     effect_queue.boundary()
-    assert [e["ship"] for e in subsystem_cascade._active] == [ship]
+    assert [e["ship"] for e in subsystem_cascade.entries()] == [ship]
 
 
 def test_non_critical_subsystem_at_zero_does_not_kill():
@@ -197,7 +197,7 @@ def test_hull_zeroed_then_made_invincible_survives():
     ship.SetInvincible(1)
     effect_queue.boundary()
     assert ship.IsDying() == 0
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_hull_restored_before_the_boundary_does_not_die():
@@ -209,7 +209,7 @@ def test_hull_restored_before_the_boundary_does_not_die():
     ship.GetHull().SetCondition(500.0)
     effect_queue.boundary()
     assert ship.IsDying() == 0
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.5)
     effect_queue.boundary()
     assert ship.GetHull().GetCondition() == 500.0
