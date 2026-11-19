@@ -118,7 +118,7 @@ instance defines no hook makes no Python call.
 | `RandomAI` draw op; SelectTarget first-visit init op | ours (ruling 5) | S2 is a Python object shared with gameplay; the init's body is App surface that is Python (TGPythonInstanceWrapper, `SetTarget`) |
 | `ShipClass.ClearAI` / `SetAI`, `fire_ai_done` | ours (App surface) | in-system warp end, TGEvent post |
 | `ai_teardown.release_tree` (one call per tree released) | ours | touches Python structures by design: TGCondition handler weakref lists, SDK instance `__dict__`s (`_event_creators_of`), the broadcast predicate (Q2) |
-| `ship_death.begin` (incl. `roll_duration` / `plan`: S1 draws), `death_cascade._fire` per blast (S1/S2 draws, `AddDamage`, SDK `Effects`), `_fire_final`, `_remove` | ours + SDK-forced inside | gameplay draws stay on Python's streams (decision 3) |
+| `ship_death.begin` (incl. `roll_duration` / `plan`: S1 draws), `death_cascade._fire_blast(ship, sound_ok, rand)` per blast (was `_fire`) (S1/S2 draws, `AddDamage`, SDK `Effects`), `_fire_final`, `_remove` | ours + SDK-forced inside | gameplay draws stay on Python's streams (decision 3) |
 | `SetDead`, `_end_in_system_warp`, `_broadcast_destroyed` / `_exploding`, `SetTarget(None)` on a lock match | ours (App surface) | event posts |
 | `object_lifetime._expire`, `subsystem_cascade._fire`, `ship_death.retire` | ours (gameplay) | splash, `DestroySystem` |
 | `splash_damage.apply`, `death_check._check`, every non-presentation `_DELIVER` body | ours / SDK | events, gameplay |
@@ -866,7 +866,9 @@ mesh_queries.h):
   The constants stay in their modules (their only home) and are pushed at
   import; `plating_dials` pushes `breach_wear` / `deck_break_wear` on every
   change of `_dials` (`_mirror`).
-- Callouts, each `getattr(module, name)` at EVERY call (C1's scheme):
+- Callouts, each a module lookup by name plus `getattr(module, name)` at
+  EVERY call (`PyImport_ImportModule(name)`, i.e. `sys.modules[name]`,
+  then the attribute; NOT C1's / C2's install-time `(holder, name)` pair):
   `hull_breakup.after_wear`, `dev_mode.log_swallowed` (every logging
   `except Exception`, same context strings; BaseException propagates),
   `warp_core_breach.detonate` (the drain's call: the module's patch point
@@ -875,6 +877,24 @@ mesh_queries.h):
   `hit_vfx.spawn` (an exit's flash; the golden and R7 spies see it
   unchanged) and `builtins.print` (internal_blast's two lines, formatted
   with Python's own `%`). No native context is pushed.
+- (Track C review M1.) So Track C has TWO callout mechanisms, both looked
+  up at every call, so a `monkeypatch.setattr(module, name, ...)` reaches
+  either: C1 / C2 call `getattr(holder, name)` on the holder object
+  installed once (`death_install`, `*_install`); C3 imports the module by
+  name at each call and needs no install. They differ when a module is
+  REPLACED in `sys.modules` (a delete-and-reimport, or
+  `monkeypatch.setitem(sys.modules, ...)`): C3 follows it, C1 / C2 keep
+  the module object they were installed with; C3 also pays an import
+  lookup per callout and per `mount` (`step_memo._depth`). Not unified:
+  C3 has a dozen lookup sites (callouts and module constants) and no
+  install step, and no caller or queue test replaces these modules
+  (grepped; only a shutdown-lookup test poisons `engine.appc.subsystems`,
+  driving no queue). (A third
+  variant: countdown_walks.cc's main-thread test caches the
+  `engine.appc.native_combat` module object for good and reads
+  `_MAIN_IDENT` from it at each call.) The swallow's
+  `log_swallowed` is looked up each walk's own way, with one semantics
+  (native/src/host/walk_support.h).
 - State reads come from the rows (the patch rule): the pose through the
   read window (`combat_pose`, what the mount and the hit pose read), a
   mount from `combat::subsystem_world_position` (its step memo while

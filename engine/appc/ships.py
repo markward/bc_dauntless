@@ -425,7 +425,10 @@ class ShipClass(DamageableObject):
         stay 1 on nodes on no focus path (``GetFocusAIs``).
 
         Called from both detach points (``ClearAI`` and the old-AI branch of
-        ``SetAI``) and from ``ship_death._mark_dead``."""
+        ``SetAI``). A death does NOT come through here: the native death
+        walk calls ``aitree::deactivate_tree`` directly (Stage 9+10 C1;
+        spec 2026-11-19 §6.2), so a patch of this method does not affect
+        deaths."""
         _h.aitree_deactivate_tree(ai)
 
     # GetAI is a C method descriptor: engine/appc/c_getters.py.

@@ -41,8 +41,11 @@ The two are kept apart on purpose.
 > **Note 2026-11-19 (not a signal): `death.ship` no longer has the
 > `death.cascade`, `death.mark_dead` and `death.clear_locks` sub-scopes.**
 > Native App layer Stage 9+10 Task C1 moved the ship death walk into C
-> (`native/src/host/death_walk.h`), and the frame profiler has no C entry,
-> so their time is now inside `death.ship` (spec 2026-11-19 §6.4). The
+> (`native/src/host/death_walk.h`), so their time is now inside
+> `death.ship` (spec 2026-11-19 §6.2 C1). The profiler can time C work
+> (`frame_profiler.record()` with a `ComputeSpan`, the `k*.compute` rows),
+> but a recorded span is a leaf and cannot parent the Python `casc.*`
+> scopes the walk calls back into, so the sub-scopes fold. The
 > blast's own `casc.*` scopes stay (`death_cascade._fire_blast` is Python),
 > now direct children of `death.ship`. Compare a `death.ship` row against
 > the sum of the three old rows plus their parent's own time (SIG-043 read
@@ -51,9 +54,10 @@ The two are kept apart on purpose.
 > **Note 2026-11-19 (not a signal): `dmg.visible` no longer has the
 > `vd.resolve` and `vd.after_wear` sub-scopes.** Native App layer Stage
 > 9+10 Task C3 moved the visible-damage queue into C
-> (`native/src/host/damage_queues.h`), and the frame profiler has no C
-> entry, so the resolve (and its first-trace BVH build, SIG-039) and the
-> part check are now inside `dmg.visible`. `hb.*` scopes the part check
+> (`native/src/host/damage_queues.h`), so the resolve (and its
+> first-trace BVH build, SIG-039) and the part check are now inside
+> `dmg.visible`: a `record()` span is a leaf and could not parent the
+> Python `hb.*` scopes the part check opens. `hb.*` scopes the part check
 > opens stay (`hull_breakup.after_wear` is Python), now direct children of
 > `dmg.visible`. Compare a `dmg.visible` row against the old row with its
 > two children (SIG-039 / SIG-040 read `vd.resolve`).

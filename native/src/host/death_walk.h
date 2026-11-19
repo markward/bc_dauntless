@@ -61,8 +61,11 @@
 //
 // NO NATIVE CONTEXT is pushed around any callout (Stage 8 ruling: these
 // walks were never Stage 4 exit drivers; spec §6.2). The frame profiler's
-// death.cascade / death.mark_dead / death.clear_locks sub-scopes are gone:
-// the profiler has no C entry, so their time is in death.ship (spec §6.4).
+// death.cascade / death.mark_dead / death.clear_locks sub-scopes are gone,
+// their time is in death.ship: a C span recorded through
+// frame_profiler.record() (ComputeSpan, the k*.compute rows) is a leaf and
+// cannot parent the Python casc.* scopes the blasts open, so they fold
+// (perf-register.md note 2026-11-19).
 //
 // GC (our design; Review Focus 3): the table and the callout pairs are a
 // process-wide C root, never reachable from a Python object, exactly as the
