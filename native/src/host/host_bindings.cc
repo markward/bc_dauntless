@@ -16597,6 +16597,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // index carries a new generation, so a stale id never equals a live one.
     py::class_<scenegraph::InstanceId>(m, "InstanceId")
         .def(py::init<>())
+        // A given value (tests: distinct ids that name no live instance --
+        // generation 0 never does, the world's generations start at 1).
+        .def(py::init([](std::uint32_t index, std::uint32_t generation) {
+                 return scenegraph::InstanceId{index, generation};
+             }),
+             py::arg("index"), py::arg("generation"))
         .def_readonly("index", &scenegraph::InstanceId::index)
         .def_readonly("generation", &scenegraph::InstanceId::generation)
         .def(py::self == py::self)

@@ -34,8 +34,9 @@ Bird of Prey: the defensive cloak), a real fight, and a DEATH WINDOW (Stage
 (DEATH_SHIPS, one per side, the same types in both runs) are destroyed on
 the window's first tick, through the `]` dev key's death path
 (DestroySystem of the hull), with a short fixed death (DEATH_THROES_S and
-DEATH_PLAN stand in for BC's 5-15 s roll and its random blast spacing, both
-S1 draws, so both runs fire the same blasts: test scaffolding, our design),
+DEATH_PLAN stand in for BC's 5-15 s roll and its random blast spacing, and
+the cascade's S1 helper answers 0, so both runs fire the same blasts: test
+scaffolding, our design),
 so the throes, every blast, the final barrage, the end of the throes
 (SetDead, the AI teardown, the lock scan, ET_OBJECT_DESTROYED) and the hulk
 all run inside the traced window. A death's own Python is per EVENT and the
@@ -81,9 +82,9 @@ Python and not counted; the render stand-ins of host_frame_fight
 (_reconcile_scene, _sync_instance_transforms: GL) and the frame's render
 half are outside the sim path and not run; a pass that never fires in the
 window (a warp) is not seen -- the per-stage differentials cover those
-bodies. Deaths are in the window since Stage 9+10 Task D6 (above); a death's
-Python that differs only by S1's draws in each blast (whether a blast
-damages, where) is not held flat by anything but the growth floor.
+bodies. Deaths are in the window since Stage 9+10 Task D6 (above); a
+damaging blast's point (S2, GetRandomPointOnModel) still differs between
+the runs, held flat only by the growth floor.
 """
 import collections
 import dis
@@ -137,7 +138,10 @@ GROWTH_FLOOR = ADDED
 # draws), so the window (72 ticks, 1.2 s) holds the whole death -- the
 # throes, five blasts, the final barrage (due at once: the throes are
 # shorter than its lead), the end of the throes and the hulk -- and both
-# runs fire the same blasts.
+# runs fire the same blasts. The cascade's own S1 helper (death_cascade.
+# _rand: each blast's damage roll and its size tier, whose pick loop runs
+# a roll-dependent number of lines) answers 0, so the blasts are the same
+# in both runs too (every one damages, at the smallest tier).
 DEATH_SHIPS = ("Friend-2", "Enemy-3")
 DEATH_THROES_S = 0.75
 DEATH_PLAN = (0.0, 0.15, 0.3, 0.45, 0.6)
@@ -243,8 +247,48 @@ DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 # Stage 9+10 Task D4: effect_queue.flush (a K1 session's end delivering its
 # held effects, ruled here at the Stage 5 exit) is the C drain's
 # (effect_drain.h): no Python body, so it left REMAINING; its deliveries are
-# the ("<native>", "delivery") driver's. Nothing is ruled in today.
-REMAINING: dict = {}
+# the ("<native>", "delivery") driver's.
+#
+# Stage 9+10 Task D6 (the death window's first launched run): the AI tree a
+# dying ship releases at the end of its throes is ONE Python call per tree,
+# ai_teardown.release_tree (spec 2026-11-19-native-app-stage9-10 §14 Q2,
+# controller ruling): its silence walk over the tree's conditions and
+# handlers grows with the fleet (a tree's target lists and condition
+# handlers are sized by it). Each entry below was verified a DESCENDANT of
+# release_tree by the probe's call stacks (every call, in the 16-ship run;
+# GetPyWrapper's but 2, from the tick boundary, the same in both runs).
+# release_tree is reached from the dying ships' teardown AND from ClearAI
+# (tick_all_ai: a tree ending, as trees whose target died do), both per
+# event, not every tick.
+_RELEASE_TREE = ("§14 Q2: release_tree stays Python per tree (native "
+                 "release is a follow-up)")
+_PROX_BUILD = ("Stage 8c P2 deferred: the proximity table build stays Python, "
+               "rebuilt on an epoch move (native build: Stage 11 input)")
+REMAINING: dict = {
+    ("engine/appc/ai_teardown.py", "silence"): (False, _RELEASE_TREE),
+    ("engine/appc/ai_teardown.py", "silence.<locals>.owned"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/ai_teardown.py", "silence.<locals>.teardown"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/events.py", "TGPythonInstanceWrapper.GetPyWrapper"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/time_slice.py", "PythonMethodProcess._resolve_instance"): (
+        False, _RELEASE_TREE),
+    # The proximity table's Python BUILD (GameLoop.tick -> proximity_table.
+    # _build_pass -> _rebuild -> _build), run when the proximity epoch moves:
+    # it walks every ProximityCheck and every object it checks. Stage 8 made
+    # the per-tick pass native and deferred the build (8c P2); the deaths in
+    # this window move the epoch (inferred, not traced), so the build shows
+    # here first. Controller ruling 2026-11-19: pre-existing Python, listed;
+    # a native build (and whether deaths moved the epoch at the base too) is
+    # a Stage 11 input.
+    ("engine/appc/proximity_table.py", "_build"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "_Table.add"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "_want"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "location_is_stored"): (
+        False, _PROX_BUILD),
+    ("engine/appc/ai.py", "ProximityCheck._anchor"): (False, _PROX_BUILD),
+}
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
 # in the window with a Python body that does not grow with the fleet.
@@ -365,6 +409,7 @@ def _run(mp, ships):
                lambda ship, rand=None: DEATH_THROES_S)
     mp.setattr(death_cascade, "plan",
                lambda duration, rand=None: list(DEATH_PLAN))
+    mp.setattr(death_cascade, "_rand", lambda n: 0)
     doomed = [player.GetContainingSet().GetObject(n) for n in DEATH_SHIPS]
     assert all(s is not None for s in doomed), DEATH_SHIPS
     kill = {"armed": False}
@@ -490,9 +535,9 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Empty since Stage 9+10 Task D4 (it held
-    effect_queue.flush, now C); the per-event entries are not checked. Its
-    shape is checked so a malformed entry cannot slip past the loop."""
+    has been fixed; delete it. Since Stage 9+10 Task D6 it holds only the
+    per-event release_tree entries (not checked here); its shape is checked
+    so a malformed entry cannot slip past the loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2
                 and all(isinstance(k, str) for k in key)), key

@@ -63,8 +63,11 @@ _IIDS: dict = {}
 
 
 def _iid(label):
+    """The scene's id for `label`: a distinct VALUE per label (InstanceId
+    compares and hashes by (index, generation) since Stage 9+10 Task D6),
+    generation 0 so it names no live instance, as the default id did."""
     if label not in _IIDS:
-        _IIDS[label] = _h.InstanceId()
+        _IIDS[label] = _h.InstanceId(1000 + len(_IIDS), 0)
     return _IIDS[label]
 
 
@@ -668,17 +671,17 @@ def test_ships_row_the_binding_keeps_rejecting_resets_once(monkeypatch,
 
 
 def test_real_instance_ids_keep_identity():
-    """Production iids are `_dauntless_host.InstanceId` objects compared by
-    identity (hull_visibility, set_cloak_ships, the session dicts key on
-    them). With the switch on, both items run natively and hand back the
-    caller's ORIGINAL objects. Default-constructed ids all share index and
-    generation, so only identity can tell them apart."""
+    """Production iids are `_dauntless_host.InstanceId` objects
+    (hull_visibility, set_cloak_ships, the session dicts key on them; since
+    Stage 9+10 Task D6 they compare and hash by value, and every live
+    instance's value is its own). With the switch on, both items run
+    natively and hand back the caller's ORIGINAL objects, not copies."""
     s = _Session()
     player = _ship(s, "Player", 0, cloak=True)
     enemy = _ship(s, "Enemy", 1, cloak=True)
     _ship(s, "Lit", 2)
     ids = [_iid(0), _iid(1), _iid(2)]
-    assert ids[0] is not ids[1] and ids[0].index == ids[1].index
+    assert ids[0] is not ids[1] and ids[0] != ids[1]
     player.GetCloakingSubsystem().InstantCloak()
     enemy.GetCloakingSubsystem().InstantCloak()
     rec = rd.Recorder()
