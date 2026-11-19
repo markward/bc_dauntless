@@ -190,6 +190,17 @@ ALLOWED = {
         1, "Names: kept_value's fallback name (PyObject_GetAttr); the C "
            "read is the row's ain_pre_method_set and "
            "`_preprocessing_method_keep`"),
+    ("aitree.cc", "_script_instance"): (
+        1, "Names: PlainAI's OwnedKeptInstance (Stage 9+10 Task A2) is read "
+           "through kept_value (the row's ain_script_inst_set, then "
+           "`_script_instance_keep`) or PyObject_GetAttr (the descriptor "
+           "runs); the one dict_get of the name is the NON-PlainAI arm, "
+           "whose class declares no such field, so its instance dict is "
+           "the truth"),
+    ("time_slice_bindings.cc", "_instance"): (
+        1, "not an owned field: PythonMethodProcess's own plain `_instance` "
+           "(time_slice.py), read by PyObject_GetAttr; collides with "
+           "ConditionScript's owned `_instance`, a different class"),
     ("aitree.cc", "_target"): (
         1, "not a field: the stock `_current_child` descriptor's `_target` "
            "attribute (its referent kind), read from the descriptor"),
