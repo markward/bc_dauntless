@@ -515,9 +515,9 @@ def _emitter_native_arm(scene):
     h = native_combat._h
     real = h.set_dynamic_lights_budgeted
 
-    def spy(explosions, emitters, caps):
+    def spy(emitters, caps):
         got.append(list(emitters))
-        return real(explosions, emitters, caps)
+        return real(emitters, caps)
     h.set_dynamic_lights_budgeted = spy
     try:
         assert native_combat.torpedo_feed(scene.ship_instances,

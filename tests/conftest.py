@@ -1646,13 +1646,23 @@ def _reset_leakable_engine_globals_body():
                 getattr(_m, _attr).clear()
         except Exception:
             pass
-    # Explosion lights (engine.appc.explosion_lights): blasts and pending
-    # death sequences; a rock's crack flash (register_at) or a ship death
-    # left glowing by one test would light every later test's scene.
+    # The native VFX tables (Stage 9+10 Task D2; tests/helpers/in_flight.py
+    # IN_FLIGHT_RESETS): hit VFX, shockwaves and the explosion lights'
+    # blasts and pending death sequences -- a rock's crack flash
+    # (register_at) or a ship death left glowing by one test would light
+    # every later test's scene. The camera shake's energy too.
+    from tests.helpers.in_flight import IN_FLIGHT_RESETS as _in_flight_resets
+    for _mod, _fn in _in_flight_resets:
+        try:
+            _m = sys.modules.get(_mod)
+            if _m is not None:
+                getattr(_m, _fn)()
+        except Exception:
+            pass
     try:
-        _el = sys.modules.get("engine.appc.explosion_lights")
-        if _el is not None:
-            _el.reset()
+        _cs = sys.modules.get("engine.appc.camera_shake")
+        if _cs is not None:
+            _cs.reset()
     except Exception:
         pass
     # Rock death registry + the render-side chunk/VFX queues it fills: a rock
@@ -1901,9 +1911,14 @@ def _reset_leakable_engine_globals_body():
         pass
     # The presentation generator (engine/appc/presentation_rng.py): reseeded
     # at every mission load in play, so per test here, for the same reason.
+    # Its TEST-ONLY hooks too (Stage 9+10 D1 review): a script or a draw log
+    # a test left set would answer, or log, every later test's draws.
     try:
         from engine.appc import presentation_rng
         presentation_rng.reset()
+        import _dauntless_host as _presrng_h
+        _presrng_h.presrng_script(None)
+        _presrng_h.presrng_set_log(None)
     except Exception:
         pass
     # Defensive-cloak controller: per-ship DEFENSIVE mode set (mirrors

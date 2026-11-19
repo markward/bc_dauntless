@@ -27,6 +27,7 @@ set(HOST_BINDINGS_SOURCES
     ai_mutators.cc
     ai_ids.cc
     presentation_rng.cc
+    vfx_bindings.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -54,6 +55,9 @@ set(HOST_BINDINGS_SOURCES
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
 #                        contracted uniform / gauss would not round alike
+#   vfx_tables.cc,       the VFX tables (Stage 9+10 D2): their ageing, the
+#   vfx_bindings.cc      camera shake and the explosion-light envelope
+#                        replace Python float arithmetic
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -85,6 +89,8 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     tick_queues.cc
     proximity_pass.cc
     presentation_rng.cc
+    vfx_tables.cc
+    vfx_bindings.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
@@ -105,10 +111,11 @@ add_library(dauntless_host_core STATIC
     combat_effect_queue.cc
     timer_table.cc
     time_slice_table.cc
+    vfx_tables.cc
 )
 target_compile_features(dauntless_host_core PUBLIC cxx_std_20)
 target_include_directories(dauntless_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(dauntless_host_core PUBLIC renderer assets)
+target_link_libraries(dauntless_host_core PUBLIC renderer assets dauntless_combat)
 set_target_properties(dauntless_host_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Python extension module (.so / .pyd / .dylib) for pytest.

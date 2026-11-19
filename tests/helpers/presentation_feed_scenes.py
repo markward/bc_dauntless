@@ -51,24 +51,24 @@ def _set(s):
 
 
 def tables(w) -> list:
-    from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
-                             explosion_lights, camera_shake, particles)
-    hv = [[_pt(e["position"]), _pt(e["normal"]), e["severity"], _f(e["age"]),
-           w.iid(e["instance_id"]), _pt(e["body_point"]),
-           _pt(e["body_normal"]),
-           e["weapon_kind"], e["spark_count"], _set(e["set"])]
-          for e in hit_vfx._active]
-    sw = [[_pt(e["center"]), _set(e["set"]), _f(e["max_radius"]),
-           _f(e["age"]), _f(e["lifetime"]), _pt(e["tint"])]
-          for e in shockwaves._active]
-    wf = [[f.set_name, _pt(f.center), _pt(f.forward), _f(f.radius),
-           _f(f.age), _f(f.lifetime)] for f in warp_in_flash._active]
-    seqs = [[w.labels.get(s["ship"]), _f(s["size_gu"]), s["remaining"],
-             _f(s["spacing_s"]), _f(s["life_s"]), _f(s["next_at"])]
-            for s in explosion_lights._sequences]
-    lights = [[_pt(b["position"]), _set(b["set"]), _f(b["size_gu"]),
-               _f(b["age"]), _f(b["life"])] for b in explosion_lights._active]
-    shake = [_f(camera_shake._energy), _f(camera_shake._phase)]
+    """The tables, from the native readbacks (Task D2: the hit VFX,
+    shockwaves, warp-in flashes, explosion lights and camera shake are C
+    tables, vfx_bindings.h); the particle controllers are D3's."""
+    import _dauntless_host as _h
+    from engine.appc import warp_in_flash, particles
+    hv = [[_pt(e[0]), _pt(e[1]), e[2], _f(e[3]), w.iid(e[4]), _pt(e[5]),
+           _pt(e[6]), e[7], e[8], _set(e[9])]
+          for e in _h.hit_vfx_rows()]
+    sw = [[_pt(e[0]), _set(e[1]), _f(e[2]), _f(e[3]), _f(e[4]), _pt(e[5])]
+          for e in _h.shockwaves_rows()]
+    wf = [[f[0], _pt(f[2]), _pt(f[3]), _f(f[4]), _f(f[5]), _f(f[6])]
+          for f in _h.warp_in_flash_rows()]
+    seq_rows, blast_rows = _h.explosion_lights_rows()
+    seqs = [[w.labels.get(s[0]), _f(s[1]), s[2], _f(s[3]), _f(s[4]),
+             _f(s[5])] for s in seq_rows]
+    lights = [[_pt(b[0]), _set(b[1]), _f(b[2]), _f(b[3]), _f(b[4])]
+              for b in blast_rows]
+    shake = [_f(v) for v in _h.camera_shake_state()]
     parts = [[w.labels.get(c), type(c).__name__, _f(c._effect_age),
               _f(c._effective_stop_age()), bool(c.has_live_particles())]
              for c in particles.active()]
@@ -77,20 +77,24 @@ def tables(w) -> list:
 
 
 def feeds(w) -> list:
+    """The feeds: the native builders' output in doubles (Task D2:
+    native_combat.vfx_feeds_debug, the four builders host_loop deleted)
+    and D3's particle descriptors."""
     from engine import host_loop as hl
+    from engine.appc import native_combat
     parts = hl._build_particle_render_data(w.instances)
     for d in parts:
         d.pop("seed", None)
         d["instance_id"] = w.iid(d["instance_id"])
-    hits = hl._build_hit_vfx_render_data()
+    shocks, warps, params, hits, lights = native_combat.vfx_feeds_debug()
     for d in hits:
         d["instance_id"] = w.iid(d["instance_id"])
-    return cv.canon([cv.norm(hl._build_shockwave_render_data()),
-                     cv.norm(hl._build_warp_in_flash_render_data()),
-                     cv.norm(hl._warp_in_flash_params()),
+    return cv.canon([cv.norm(shocks),
+                     cv.norm(warps),
+                     cv.norm(params),
                      cv.norm(hits),
                      cv.norm(parts),
-                     cv.norm(hl._build_explosion_light_render_data())])
+                     cv.norm(lights)])
 
 
 def advance(dt) -> None:
@@ -107,7 +111,7 @@ def advance(dt) -> None:
 def reset() -> None:
     from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
                              explosion_lights, camera_shake, particles)
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     shockwaves.reset()
     warp_in_flash.reset()
     explosion_lights.reset()

@@ -44,7 +44,7 @@ def _isolate():
         App.g_kSetManager.ClearRenderedSet()
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
     _clear()
     yield
@@ -343,7 +343,8 @@ def test_render_feeds_exclude_ona_and_starbase_when_xientrades4_viewed(
         explosion_lights.register(sentinels[name], size_gu=10.0, count=1,
                                   spacing_s=1.0, life_s=100.0)
     explosion_lights.advance(1.0 / 60.0)
-    exp_out = host_loop._build_explosion_light_render_data()
+    from engine.appc import native_combat
+    exp_out = native_combat.vfx_feeds_debug()[4]
     assert len(exp_out) == 1, "an explosion light from Ona/Starbase12 leaked in"
 
     # -- lens flares.

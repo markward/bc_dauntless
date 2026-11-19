@@ -94,7 +94,7 @@ class _ShieldHitSpy:
 @pytest.fixture
 def setup(monkeypatch):
     """Build ship + host_io shield-hit spy + camera-shake calls."""
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     camera_shake.reset()
 
     hull = _HullMarker()

@@ -1,0 +1,68 @@
+// native/src/host/vfx_bindings.h
+//
+// The VFX tables' Python surface and their render feeds (native App layer
+// Stage 9+10 Task D2; spec docs/superpowers/specs/2026-11-19-native-app-
+// stage9-10-design.md §7.2 D2). The tables are vfx_tables.h's; this file
+// owns the ONE process-wide instance of each and binds it into
+// _dauntless_host, where engine/appc/{hit_vfx,shockwaves,warp_in_flash,
+// explosion_lights,camera_shake}.py take their functions (names kept).
+//
+//   hit_vfx_spawn / _update_ages / _reset / _configure / _rows
+//   shockwaves_spawn / _advance / _reset / _rows
+//   warp_in_flash_spawn / _advance / _reset / _rows / _spawned_count /
+//     _set_params / _params
+//   explosion_lights_register / _register_at / _advance / _reset / _rows /
+//     _render_rows / _configure / _set_tuning / _test_set_age (TEST-ONLY)
+//   camera_shake_apply_kick / _update / _perturb / _reset / _energy /
+//     _state / _enabled / _set_enabled / _configure
+//   vfx_feed(ctx)          the hit-VFX, shockwave and warp-in flash feeds
+//                          (and the dial look) pushed into the renderer's
+//                          lists: host_loop's deleted _build_* builders.
+//                          ctx {"view": Set handle or -1, "origin": (x, y,
+//                          z), "frames": native_combat._beam_frames()}.
+//                          Returns {skip reason: n} for this call.
+//   vfx_take_explosion_skips()  {skip reason: n} the explosion-light builds
+//                          (combat_torpedo_feed's) counted since the last
+//                          take, zeroed
+//   vfx_feeds_debug(ctx)   TEST-ONLY: the four feeds as the deleted
+//                          builders' dicts, in doubles (the R10 observer)
+//   hit_vfx_debug / shockwaves_debug / warp_in_flashes_debug: the lists the
+//                          renderer holds, as pushed (floats widened)
+//
+// The explosion lights are built by combat_torpedo_feed (host_bindings.cc)
+// through explosion_light_descriptors below and blended by
+// set_dynamic_lights_budgeted. Main thread only, the GIL held.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include <pybind11/pybind11.h>
+
+#include "dauntless/combat/frames_table.h"
+#include "renderer/frame.h"
+#include "renderer/warp_in_flash_shape.h"
+
+namespace dauntless::host::vfx {
+
+// Add the bindings to `m`. Throws (pybind) on failure.
+void install(pybind11::module_& m);
+
+// The explosion lights in render space as point-light descriptors (into
+// `out`, cleared), as host_loop's deleted _build_explosion_light_render_data
+// + set_dynamic_lights parsed them; `view` -1: none. Items the frames table
+// cannot answer are counted until vfx_take_explosion_skips() takes them.
+void explosion_light_descriptors(
+    std::int64_t view, const std::array<double, 3>& origin,
+    const dauntless::combat::FrameTable& frames,
+    std::vector<renderer::DynamicLightDescriptor>& out);
+
+// The renderer's per-frame lists the feeds fill (host_bindings.cc owns
+// them; frame() reads them).
+std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx();
+std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves();
+std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes();
+renderer::WarpInFlashParams& sink_warp_in_flash_params();
+
+}  // namespace dauntless::host::vfx

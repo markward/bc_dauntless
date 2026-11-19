@@ -34,6 +34,7 @@
 #include "ai_mutators.h"
 #include "ai_ids.h"
 #include "presentation_rng.h"
+#include "vfx_bindings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -506,6 +507,10 @@ std::vector<renderer::DynamicLightDescriptor> g_dynamic_lights;
 // follows it in the same frame; `ready` is consumed by that call, so a light
 // list is never blended twice or from a feed that threw.
 std::vector<renderer::DynamicLightDescriptor> g_torpedo_lights_pending;
+// The explosion lights the same combat_torpedo_feed built from the native
+// explosion-light table (vfx_bindings.h; Stage 9+10 Task D2), blended with
+// the torpedo lights by set_dynamic_lights_budgeted under the same `ready`.
+std::vector<renderer::DynamicLightDescriptor> g_explosion_lights_pending;
 bool g_torpedo_lights_ready = false;
 std::vector<renderer::ShockwaveDescriptor> g_shockwaves;
 std::unique_ptr<renderer::ShockwavePass>   g_shockwave_pass;
@@ -1328,6 +1333,7 @@ void reset_frame_state() {
     g_particle_emitters.clear();
     g_dynamic_lights.clear();
     g_torpedo_lights_pending.clear();
+    g_explosion_lights_pending.clear();
     g_torpedo_lights_ready = false;
     g_lens_flares.clear();
     g_hull_discharges.clear();
@@ -2989,6 +2995,19 @@ void resolve_ambient_gradient() {
 }
 
 }  // namespace
+
+// The renderer's per-frame VFX lists, for the native VFX feeds
+// (vfx_bindings.h; Stage 9+10 Task D2).
+namespace dauntless::host::vfx {
+std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx() { return g_hit_vfx; }
+std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves() { return g_shockwaves; }
+std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes() {
+    return g_warp_in_flashes;
+}
+renderer::WarpInFlashParams& sink_warp_in_flash_params() {
+    return g_warp_in_flash_params;
+}
+}  // namespace dauntless::host::vfx
 
 // Toggle for the opaque-pass Fresnel rim term. Defined in frame.cc.
 namespace dauntless_rim {
@@ -22836,6 +22855,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::ai_ids::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The presentation generator P (presentation_rng.h; Stage 9+10 D1) ──
     if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
+    dauntless::host::vfx::install(m);
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
@@ -26753,6 +26774,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       l.intensity = f(o.intensity);
                       lout.push_back(l);
                   }
+                  // The explosion lights, from the native table in the
+                  // same frame space (vfx_bindings.h), for the blend.
+                  dauntless::host::vfx::explosion_light_descriptors(
+                      c.view, c.origin, c.frames, g_explosion_lights_pending);
                   g_torpedoes = std::move(out);
                   g_torpedo_lights_pending = std::move(lout);
                   g_torpedo_lights_ready = true;
@@ -26767,10 +26792,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ctx"),
               "Build this frame's torpedo descriptors (into the render feed) "
-              "and torpedo lights (held for set_dynamic_lights_budgeted) from "
-              "the torpedo table; returns (n_torpedoes, n_torpedo_lights, "
-              "{skip reason: count}). A torpedo the table cannot answer is "
-              "skipped and counted, never raised.");
+              "and torpedo lights from the torpedo table, and the explosion "
+              "lights from the explosion-light table (both held for "
+              "set_dynamic_lights_budgeted); returns (n_torpedoes, "
+              "n_torpedo_lights, {skip reason: count}). An item the tables "
+              "cannot answer is skipped and counted, never raised.");
         // The native render feed (native App layer Stage 2, render_feed.h):
         // glow_maps.is_dark's state, pushed by glow_maps on every change.
         m.def("render_feed_set_dark",
@@ -27209,18 +27235,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
-        // set_dynamic_lights, with the
-        // torpedo group the lights the combat_torpedo_feed just before this
-        // call built. `explosions` / `emitters` are the Python builders'
-        // lists of set_dynamic_lights dicts; caps (_LIGHT_CAP,
+        // set_dynamic_lights, with the explosion and torpedo groups the
+        // lights the combat_torpedo_feed just before this call built (the
+        // explosion-light table's, Stage 9+10 D2). `emitters` is the
+        // emitter feed's list of set_dynamic_lights dicts; caps (_LIGHT_CAP,
         // _LIGHT_BUDGET_EXPLOSIONS, _LIGHT_BUDGET_TORPEDOES,
         // _LIGHT_BUDGET_EMITTERS). Only the dicts the blend keeps are parsed,
         // in blend order (as set_dynamic_lights parses the blended list),
         // clamped to kMaxDynamicLightsPerFrame; g_dynamic_lights is assigned
         // only once all are. ValueError when no feed is pending.
         m.def("set_dynamic_lights_budgeted",
-              [](const py::list& explosions, const py::list& emitters,
-                 const py::tuple& caps) {
+              [](const py::list& emitters, const py::tuple& caps) {
                   if (!g_torpedo_lights_ready)
                       throw py::value_error(
                           "set_dynamic_lights_budgeted: no torpedo feed "
@@ -27231,8 +27256,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   const cb::LightBudget b{std::get<0>(c), std::get<1>(c),
                                           std::get<2>(c), std::get<3>(c)};
                   const std::vector<cb::LightPick> picks = cb::budget_lights(
-                      explosions.size(), g_torpedo_lights_pending.size(),
-                      emitters.size(), b);
+                      g_explosion_lights_pending.size(),
+                      g_torpedo_lights_pending.size(), emitters.size(), b);
                   const std::size_t n = std::min(
                       picks.size(), static_cast<std::size_t>(
                                         renderer::kMaxDynamicLightsPerFrame));
@@ -27250,7 +27275,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   for (std::size_t k = 0; k < n; ++k) {
                       const cb::LightPick& p = picks[k];
                       if (p.group == 0)
-                          out.push_back(parse(explosions, p.index));
+                          out.push_back(g_explosion_lights_pending[p.index]);
                       else if (p.group == 1)
                           out.push_back(g_torpedo_lights_pending[p.index]);
                       else
@@ -27259,10 +27284,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   g_dynamic_lights = std::move(out);
                   return g_dynamic_lights.size();
               },
-              py::arg("explosions"), py::arg("emitters"), py::arg("caps"),
-              "Blend the explosion and emitter light dicts with the pending "
-              "native torpedo lights under the per-category budget, into "
-              "the dynamic-light feed; returns its length.");
+              py::arg("emitters"), py::arg("caps"),
+              "Blend the emitter light dicts with the pending native "
+              "explosion and torpedo lights under the per-category budget, "
+              "into the dynamic-light feed; returns its length.");
         // The driver's per-ship check (k2_scan_rows), answered from the
         // mirror. Its name is native_combat._REQUIRED_BINDINGS' stale-build
         // marker for the mirror scan (phase 6 follow-up 3b).

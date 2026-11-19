@@ -2,9 +2,19 @@
 
 WarpFlash_Create / WarpFlash_CreateWithoutShip are the SDK's flash calls.
 Each makes a plain game-time record (not a set object, not targetable); the
-renderer draws it from render data. `advance(dt)` is run by GameLoop.tick.
+renderer draws it from the native render feed (native_combat.vfx_feed).
+`advance(dt)` is run by GameLoop.tick.
+
+The table is NATIVE (native/src/host/vfx_tables.h, vfx_bindings.h; native
+App layer Stage 9+10 Task D2): ``advance``, ``reset`` and
+``spawned_count`` ARE the C bindings. A record holds its set by row handle
+(and the set's name at spawn); ``spawn`` returns a WarpInFlash VALUE (the
+record as made; the SDK discards it, Actions/EffectScriptActions.py) and
+``active()`` reads the table back as values.
 """
 from dataclasses import dataclass
+
+import _dauntless_host as _h
 
 
 @dataclass
@@ -17,16 +27,6 @@ class WarpInFlash:
     lifetime: float
 
 
-_active: list = []
-_spawned = 0
-
-
-def _xyz(p):
-    if hasattr(p, "x"):
-        return (float(p.x), float(p.y), float(p.z))
-    return (float(p[0]), float(p[1]), float(p[2]))
-
-
 def _default_lifetime():
     from engine.appc import warp_in_dials
     from engine.appc.subsystems import WarpEngineSubsystem_GetWarpEffectTime
@@ -34,42 +34,30 @@ def _default_lifetime():
 
 
 def spawn(pSet, center, forward, radius, lifetime=None) -> WarpInFlash:
-    global _spawned
-    flash = WarpInFlash(
-        set_name=pSet.GetName() if pSet is not None else "",
-        center=_xyz(center),
-        forward=_xyz(forward),
-        radius=float(radius),
-        age=0.0,
-        lifetime=float(_default_lifetime() if lifetime is None else lifetime),
-    )
-    _active.append(flash)
-    _spawned += 1
-    return flash
+    name = pSet.GetName() if pSet is not None else ""
+    life = _default_lifetime() if lifetime is None else lifetime
+    _h.warp_in_flash_spawn(pSet, name, center, forward, radius, life)
+    return _value(_h.warp_in_flash_rows()[-1])
 
 
-def advance(dt: float) -> None:
-    dt = float(dt)
-    if dt <= 0.0 or not _active:
-        return
-    for f in _active:
-        f.age += dt
-    # 1e-9 slack: 90 ticks of 1/60 sum to 1.4999999999999996, not 1.5.
-    _active[:] = [f for f in _active if f.age < f.lifetime - 1e-9]
+def _value(row) -> WarpInFlash:
+    name, _set, center, forward, radius, age, life = row
+    return WarpInFlash(set_name=name, center=center, forward=forward,
+                       radius=radius, age=age, lifetime=life)
+
+
+#: ``advance(dt)``: age every flash (nothing for dt <= 0); retire those at
+#: their lifetime, with a 1e-9 slack (90 ticks of 1/60 sum to
+#: 1.4999999999999996, not 1.5).
+advance = _h.warp_in_flash_advance
+spawned_count = _h.warp_in_flash_spawned_count
+#: ``reset()``: drop every flash and zero the spawned count.
+reset = _h.warp_in_flash_reset
 
 
 def active() -> list:
-    return list(_active)
-
-
-def spawned_count() -> int:
-    return _spawned
-
-
-def reset() -> None:
-    global _spawned
-    _active.clear()
-    _spawned = 0
+    """The live flashes as WarpInFlash values, in order (a readback)."""
+    return [_value(row) for row in _h.warp_in_flash_rows()]
 
 
 def WarpFlash_CreateWithoutShip(pSet, pLocation, pRotation, fRadius, fTime=None):

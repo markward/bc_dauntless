@@ -57,7 +57,7 @@ def galaxy_red(combat_set):
     """Galaxy at RED alert with hardpoint loaded + input chain wired."""
     from engine.appc import projectiles, hit_vfx
     projectiles._active.clear()
-    hit_vfx._active.clear()
+    hit_vfx.reset()
 
     ship = ShipClass_Create("Galaxy")
     _load_galaxy_hardpoint(ship)
@@ -69,7 +69,7 @@ def galaxy_red(combat_set):
     yield ship
 
     projectiles._active.clear()
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
     for k in list(sys.modules):
         if k == "ships" or k.startswith("ships."):

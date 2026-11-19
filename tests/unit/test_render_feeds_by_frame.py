@@ -34,7 +34,7 @@ def _isolate():
         App.g_kSetManager.ClearRenderedSet()
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
     _clear()
     yield
@@ -58,6 +58,13 @@ def world():
 
 def _shifted(p, off):
     return (p[0] + off[0], p[1] + off[1], p[2] + off[2])
+
+
+def _vfx_feeds():
+    """The native VFX feeds in doubles (native_combat.vfx_feeds_debug:
+    shockwaves, warp-in flashes, params, hit VFX, explosion lights)."""
+    from engine.appc import native_combat
+    return native_combat.vfx_feeds_debug()
 
 
 A, B, C = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)
@@ -252,7 +259,7 @@ def test_explosion_lights_by_frame(world):
     _dying_ship(ona2, "b", B)
     _dying_ship(other, "c", C)
     explosion_lights.advance(1.0 / 60.0)
-    out = host_loop._build_explosion_light_render_data()
+    out = _vfx_feeds()[4]
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -266,11 +273,14 @@ def test_explosion_lights_by_frame(world):
 # ── hit VFX ─────────────────────────────────────────────────────────────────
 
 def test_hit_vfx_by_frame(world):
+    import _dauntless_host as _h
     ona1, ona2, other, off = world
-    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=3)
+    iid = _h.create_instance(0)
+    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=iid)
     hit_vfx.spawn(TGPoint3(*B), pSet=ona2)
     hit_vfx.spawn(TGPoint3(*C), pSet=other)
-    out = host_loop._build_hit_vfx_render_data()
+    out = _vfx_feeds()[3]
+    _h.destroy_instance(iid)
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -288,7 +298,7 @@ def test_a_hull_hit_records_the_ships_set(world, monkeypatch):
         ship=ship, point=TGPoint3(*B), normal=None,
         severity=hit_feedback.Severity.HULL, weapon_type="phaser",
         absorbed_hull=1.0, ship_instances=None)
-    (entry,) = hit_vfx._active
+    (entry,) = hit_vfx.snapshot()
     assert entry["set"] is ona2
 
 
@@ -420,7 +430,7 @@ def test_shockwaves_by_frame(world):
         shockwaves.spawn(TGPoint3(*A), 1.0, 5.0, pSet=ona1)
         shockwaves.spawn(TGPoint3(*B), 2.0, 5.0, pSet=ona2)
         shockwaves.spawn(TGPoint3(*C), 3.0, 5.0, pSet=other)
-        out = host_loop._build_shockwave_render_data()
+        out = _vfx_feeds()[0]
     finally:
         shockwaves.reset()
     by_r = {e["max_radius"]: e["world_center"] for e in out}

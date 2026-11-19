@@ -692,6 +692,7 @@ def reset() -> None:
     _beam_iids_sent[:] = [_K2_UNSENT, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
+    reset_vfx_feed_counts()
     # Entries a previous test left queued, and a scope it left open, go
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
@@ -11147,10 +11148,14 @@ def reset_torpedo_feed_counts() -> None:
 def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
-    is pushed). The explosion lights are the Python builder's; the emitter
-    lights the native render feed's (`ship_instances`, `ship_emitters`,
-    `player` are theirs). `frames` is the frame's _beam_frames() table when
-    the caller built it (built here otherwise, once, for both)."""
+    is pushed). The explosion lights are the native explosion-light
+    table's, built in the same call (vfx_bindings.h; an explosion the frames
+    table cannot answer is skipped, counted in vfx_feed_counts as
+    "explosion_set_row" / "explosion_frames"); the emitter lights the
+    native render feed's
+    (`ship_instances`, `ship_emitters`, `player` are theirs). `frames` is
+    the frame's _beam_frames() table when the caller built it (built here
+    otherwise, once, for both)."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -11194,16 +11199,18 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
         skipped = dict(skipped, duplicate=repeats)
     if skipped:
         _count_skips(_torp_skips, skipped, "torpedo feed")
+    lights_skipped = _h.vfx_take_explosion_skips()
+    if lights_skipped:
+        _count_skips(_vfx_skips, lights_skipped, "vfx feed")
     # The torpedo descriptors are pushed; the lights blend with the
-    # explosion lights (Python) and the emitter lights (the native render
-    # feed's item E, native_render_feed.emitter_lights: per ship, its Python
-    # body the fallback). An error
-    # in those is today's, raised as set_dynamic_lights raises it.
+    # explosion lights (native, built above) and the emitter lights (the
+    # native render feed's item E, native_render_feed.emitter_lights: per
+    # ship, its Python body the fallback). An error in those is today's,
+    # raised as set_dynamic_lights raises it.
     from engine.appc import native_render_feed
     emitters = native_render_feed.emitter_lights(
         ship_instances, ship_emitters, player, frames=frames)
     _h.set_dynamic_lights_budgeted(
-        hl._build_explosion_light_render_data(),
         emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
          hl._LIGHT_BUDGET_TORPEDOES, hl._LIGHT_BUDGET_EMITTERS))
@@ -11215,6 +11222,74 @@ def torpedo_feed_counts() -> dict:
     """Since the last reset(): {"native": frames built natively,
     "skips": {reason: torpedoes skipped}} (every reason, zeros included)."""
     return {"native": torpedo_feed_native, "skips": dict(_torp_skips)}
+
+
+# ── The VFX feeds (native App layer Stage 9+10 Task D2) ─────────────────────
+#
+# native/src/host/vfx_bindings.h is the contract. The hit VFX, the
+# shockwaves and the warp-in flashes (and the "warp in" dial look) are built
+# natively from the native VFX tables and pushed into the renderer's lists:
+# host_loop's _build_shockwave / _warp_in_flash / _hit_vfx render-data
+# builders and _warp_in_flash_params are deleted, with no Python copy. An
+# entry the frames table cannot answer (a set with no Set row, a live set
+# outside the set manager) is skipped and counted (vfx_feed_counts), its
+# reason logged once; every other entry is drawn. The explosion lights are
+# built by torpedo_feed's binding (they blend with its lights) and their
+# skips counted here too.
+
+vfx_feed_native = 0
+_VFX_SKIPS = ("hit_vfx_set_row", "hit_vfx_frames", "shockwaves_set_row",
+              "shockwaves_frames", "warp_in_set_row", "warp_in_frames",
+              "explosion_set_row", "explosion_frames", "view_row")
+_vfx_skips = dict.fromkeys(_VFX_SKIPS, 0)
+
+
+def reset_vfx_feed_counts() -> None:
+    global vfx_feed_native
+    vfx_feed_native = 0
+    for k in _VFX_SKIPS:
+        _vfx_skips[k] = 0
+    _h.vfx_take_explosion_skips()
+
+
+def _vfx_ctx(skips, frames):
+    """The feeds' frame context: the viewed set's handle (-1 none), the
+    render origin and the frames table (built when `frames` is None)."""
+    fr = _frames()
+    _view, vh = _view_handle(fr, skips, "vfx feed")
+    if vh != -1 and frames is None:
+        frames = _beam_frames()
+    return {"view": vh, "origin": fr.render_origin(),
+            "frames": frames if vh != -1 else {}}
+
+
+def vfx_feed(frames=None) -> bool:
+    """This frame's hit-VFX, shockwave and warp-in flash feeds, built
+    natively from the VFX tables and pushed: True. False only when host_io
+    has no native module (nothing is pushed). `frames` is the frame's
+    _beam_frames() table when the caller built it."""
+    global vfx_feed_native
+    if _feed_ready() is None:
+        return False
+    skipped = _h.vfx_feed(_vfx_ctx(_vfx_skips, frames))
+    if skipped:
+        _count_skips(_vfx_skips, skipped, "vfx feed")
+    vfx_feed_native += 1
+    return True
+
+
+def vfx_feeds_debug() -> tuple:
+    """TEST-ONLY: (shockwaves, warp_in_flashes, warp_in_params, hit_vfx,
+    explosion_lights) as host_loop's deleted builders returned them, in
+    doubles, for this frame's view (the R10 observer)."""
+    _require_live()
+    return _h.vfx_feeds_debug(_vfx_ctx({}, None))
+
+
+def vfx_feed_counts() -> dict:
+    """Since the last reset(): {"native": frames pushed, "skips": {reason:
+    entries skipped}} (every reason, zeros included)."""
+    return {"native": vfx_feed_native, "skips": dict(_vfx_skips)}
 
 
 # ── The per-step scan and frame table (phase 3: shared by K4 and K3) ────────

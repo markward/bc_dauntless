@@ -4,15 +4,16 @@ Both halves guard a seam where a feature dies SILENTLY with every other test
 still green:
 
 * `explosion_lights` can be perfect and, if the light feed
-  (`native_combat.torpedo_feed`, which blends host_loop's explosion and
-  emitter lights with its own torpedo lights) never passes its builder to
-  `set_dynamic_lights_budgeted`, no fireball ever casts.
+  (`native_combat.torpedo_feed`, whose combat_torpedo_feed builds the
+  explosion lights from the native table and whose
+  `set_dynamic_lights_budgeted` blends them with the torpedo and emitter
+  lights) drops them, no fireball ever casts. Since Stage 9+10 Task D2 that
+  is reachable headlessly: the feed is called and the pushed light list
+  read back (`dynamic_lights_debug`).
 * `render_space_geometry` can take a `dyn_lights` parameter and, if a
   viewscreen call site passes the full list anyway, the suppression silently
-  does nothing.
-
-Neither is reachable from a headless unit test — the first needs a live frame,
-the second a GL context and a bridge — so these assert on the source.
+  does nothing. That needs a GL context and a bridge, so it asserts on the
+  source.
 """
 import ast
 import pathlib
@@ -48,29 +49,57 @@ def _light_feed_calls():
     return _calls_named(feed[0], "set_dynamic_lights_budgeted")
 
 
+def _dying_in_view(x, *, size_gu=11.0, life_s=3.0):
+    """A real ship at (x, 0, 0) in the viewed set, its death's one blast
+    registered."""
+    import App
+    from engine.appc import explosion_lights
+    from tests.helpers.viewed_set import place_in_viewed_set
+    ship = App.ShipClass_Create()
+    place_in_viewed_set(ship)
+    ship.SetTranslateXYZ(x, 0.0, 0.0)
+    explosion_lights.register(ship, size_gu=size_gu, count=1, spacing_s=1.0,
+                              life_s=life_s)
+    return ship
+
+
+def _pushed_lights():
+    """The frame's dynamic lights as the light feed pushes them."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat
+    assert native_combat.torpedo_feed(None, {}, None) is True
+    return _h.dynamic_lights_debug()
+
+
 def test_the_light_feed_builds_explosion_lights():
-    calls = _light_feed_calls()
-    assert calls, "torpedo_feed never calls set_dynamic_lights_budgeted"
-    assert any(_calls_named(c, "_build_explosion_light_render_data")
-               for c in calls), (
-        "the light feed never calls _build_explosion_light_render_data -- "
-        "death fireballs would cast no light"
-    )
+    """A registered, borne blast reaches the frame's dynamic-light list
+    through torpedo_feed's budgeted blend (no other light in the scene)."""
+    from engine.appc import explosion_lights
+    from tests.helpers.viewed_set import release_viewed_set
+    explosion_lights.reset()
+    try:
+        _dying_in_view(5.0)
+        explosion_lights.advance(0.4)
+        (light,) = _pushed_lights()
+        assert light[0] == (5.0, 0.0, 0.0) == light[1]   # a point light
+        assert light[4] > 0.0
+        explosion_lights.reset()
+        assert _pushed_lights() == []
+    finally:
+        explosion_lights.reset()
+        release_viewed_set()
 
 
 def test_explosion_lights_are_concatenated_into_set_dynamic_lights():
-    """The builder existing is not enough; its result must reach the binding
-    (set_dynamic_lights_budgeted, the blend that writes the dynamic-light
-    feed), as an argument of the call itself."""
-    reached = False
+    """The explosion group of the blend is the native table's: built by
+    combat_torpedo_feed, consumed by set_dynamic_lights_budgeted, which no
+    longer takes a Python explosion list."""
+    src = _HOST_BINDINGS.read_text(encoding="utf-8")
+    assert src.count("vfx::explosion_light_descriptors(") == 1
+    assert "budget_lights(\n                      g_explosion_lights_pending.size()" \
+        in src
     for call in _light_feed_calls():
-        for arg in call.args:
-            if _calls_named(arg, "_build_explosion_light_render_data"):
-                reached = True
-    assert reached, (
-        "_build_explosion_light_render_data's result is never passed to "
-        "set_dynamic_lights_budgeted"
-    )
+        assert len(call.args) == 2, ast.unparse(call)
 
 
 def test_explosion_lights_are_advanced_and_reset():
@@ -150,13 +179,14 @@ def test_the_light_list_goes_through_the_category_budget():
     cap truncates rather than prioritising. The budget (native: torpedo_feed.h
     budget_lights) is what stops a busy scene dropping every explosion light,
     so explosion lights reach the frame only through
-    set_dynamic_lights_budgeted, never a raw set_dynamic_lights."""
+    set_dynamic_lights_budgeted, never a raw set_dynamic_lights: no Python
+    builds them any more (Stage 9+10 Task D2)."""
     assert _light_feed_calls(), "no budgeted light push"
     for path in (_HOST_LOOP, _NATIVE_COMBAT):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for call in _calls_named(tree, "set_dynamic_lights"):
             src = ast.unparse(call)
-            assert "_build_explosion_light_render_data" not in src, (
+            assert "explosion" not in src, (
                 "explosion lights pushed unbudgeted, so the native "
                 "truncation decides what survives:\n  " + src
             )
@@ -196,39 +226,23 @@ def test_explosion_lights_survive_a_camera_far_beyond_the_dyn_light_cull():
     """
     import engine.host_loop as host_loop
     from engine.appc import explosion_lights
-    from tests.helpers.viewed_set import viewed_set, release_viewed_set
-
-    class _P:
-        def __init__(self, x):
-            self.x, self.y, self.z = x, 0.0, 0.0
-
-    class _Ship:
-        def __init__(self, x):
-            self._p = _P(x)
-
-        def GetWorldLocation(self):
-            return self._p
-
-        def GetContainingSet(self):
-            # In the viewed set: the feed carries only the viewed frame.
-            return viewed_set()
+    from tests.helpers.viewed_set import release_viewed_set
 
     explosion_lights.reset()
     try:
         # A ship dying 4000 GU away -- far outside the cull, ordinary for combat.
         far_gu = host_loop.DYN_LIGHT_CULL_GU * 45.0
-        explosion_lights.register(_Ship(far_gu), size_gu=11.0, count=1,
-                                  spacing_s=1.0, life_s=3.0)
+        _dying_in_view(far_gu)
         explosion_lights.advance(0.4)
         host_loop._note_camera_eye((0.0, 0.0, 0.0))
 
-        built = host_loop._build_explosion_light_render_data()
+        built = _pushed_lights()
         assert built, (
             f"an explosion {far_gu:.0f} GU from the camera produced no light; "
             "the camera-distance cull is being applied to a light whose reach "
             "has nothing to do with camera distance"
         )
-        assert built[0]["intensity"] > 0.0
+        assert built[0][4] > 0.0
     finally:
         explosion_lights.reset()
         host_loop._note_camera_eye(None)

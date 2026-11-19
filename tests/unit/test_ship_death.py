@@ -884,12 +884,23 @@ def test_out_of_action_false_for_non_damageable_object():
 
 # ── explosion lights ─────────────────────────────────────────────────────
 # The death fireball is sprite-only in BC; these cover the dynamic lights that
-# make it actually cast onto nearby hulls.
+# make it actually cast onto nearby hulls. A blast is born at its ship's store
+# position, read through the ship's row (the native table, Stage 9+10 Task
+# D2), so these ships are real.
+
+def _lit_ship(radius, xyz=(0.0, 0.0, 0.0)):
+    """A real ship of `radius` at `xyz`, in a set."""
+    import App
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("Enemy1")
+    App.SetClass_Create().AddObjectToSet(ship, "Enemy1")
+    ship.SetRadius(radius)
+    ship.SetTranslateXYZ(*xyz)
+    return ship
 
 def test_begin_schedules_explosion_lights():
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 1.0, "y": 2.0, "z": 3.0})()
+    ship = _lit_ship(20.0, (1.0, 2.0, 3.0))
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)        # cascade fires blast 0
@@ -906,8 +917,7 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     blast size tier is pinned to 1 (BC's base size)."""
     monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
@@ -927,8 +937,7 @@ def test_blasts_keep_lighting_the_scene_across_the_throes():
     (which bears them); ticking only the latter would make this vacuous.
     """
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
     # Pin the death window instead of leaving FakeShip.GetLifeTime at its
     # default "unset" sentinel (1e30): that sentinel sends
     # death_cascade.roll_duration down the RANDOM 5-15s branch, drawing from
@@ -959,7 +968,9 @@ def test_blasts_keep_lighting_the_scene_across_the_throes():
     # maximum possible one.
     assert lit_frames > int(pinned_duration * 60 * 0.5), (
         f"scene was lit for only {lit_frames} frames of the death")
-    assert not explosion_lights._sequences, "every blast should have been borne"
+    import _dauntless_host as _h
+    assert _h.explosion_lights_rows()[0] == [], \
+        "every blast should have been borne"
 
 
 def test_reset_clears_explosion_lights_too():
@@ -967,8 +978,7 @@ def test_reset_clears_explosion_lights_too():
     previous mission must not keep lighting the next one from its old
     world position."""
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)

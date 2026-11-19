@@ -39,17 +39,15 @@ def test_frames_table_built_once_per_frame(monkeypatch):
                         lambda *a, frames=None, **k: seen.setdefault("t", frames))
     monkeypatch.setattr(native_combat, "beam_feed",
                         lambda *a, frames=None, **k: seen.setdefault("b", frames))
-    for n in ("_build_shockwave_render_data", "_build_warp_in_flash_render_data",
-              "_build_hit_vfx_render_data", "_build_particle_render_data"):
-        monkeypatch.setattr(host_loop, n, lambda *a, **k: [])
-    monkeypatch.setattr(host_loop, "_warp_in_flash_params", lambda: None)
-    for n in ("set_shockwaves", "set_warp_in_flashes",
-              "set_warp_in_flash_params", "set_hit_vfx",
-              "set_particle_emitters"):
-        monkeypatch.setattr(host_loop.host_io, n, lambda *a, **k: None)
+    monkeypatch.setattr(native_combat, "vfx_feed",
+                        lambda frames=None: seen.setdefault("v", frames))
+    monkeypatch.setattr(host_loop, "_build_particle_render_data",
+                        lambda *a, **k: [])
+    monkeypatch.setattr(host_loop.host_io, "set_particle_emitters",
+                        lambda *a, **k: None)
     host_loop._push_combat_render_data([], ship_instances={})
     assert len(calls) == 1
-    assert seen["t"] is seen["b"] is not None
+    assert seen["t"] is seen["b"] is seen["v"] is not None
 
 
 def test_path_change_counted_once():

@@ -42,8 +42,7 @@ _logger = logging.getLogger(__name__)
 _REQUIRED_BINDINGS = frozenset({
     "key_state", "key_pressed", "mouse_button_pressed", "mouse_button_released",
     "consume_mouse_delta", "set_cursor_locked", "framebuffer_size", "window_size",
-    "set_shockwaves", "set_hit_vfx", "set_particle_emitters",
-    "set_warp_in_flashes", "set_warp_in_flash_params",
+    "set_particle_emitters",
     "cursor_pos",
     "shield_hit", "world_to_body", "damage_decal_add",
     "hull_damage_add", "hull_damage_add_body",
@@ -293,35 +292,9 @@ def cef_reset_text_translator() -> None:
 
 # ── Per-frame VFX descriptor lists ───────────────────────────────────────────
 # The torpedoes, the dynamic lights and both beam feeds are written natively
-# (native_combat.torpedo_feed / beam_feed), never pushed from here.
-
-def set_shockwaves(shockwaves: list) -> None:
-    if _h is None:
-        return
-    _h.set_shockwaves(shockwaves)
-
-
-def set_warp_in_flashes(items: list) -> None:
-    """Warp-in flashes (warp-in spec 6.3), full replace. Not the screen-space
-    set_warp_flash_intensity."""
-    if _h is None:
-        return
-    _h.set_warp_in_flashes(items)
-
-
-def set_warp_in_flash_params(params: dict) -> None:
-    """The "warp in" dial look: core_radii, streak_radii, ring_radii,
-    intensity, streak_end, ring_rise, tint (r, g, b)."""
-    if _h is None:
-        return
-    _h.set_warp_in_flash_params(params)
-
-
-def set_hit_vfx(vfx: list) -> None:
-    if _h is None:
-        return
-    _h.set_hit_vfx(vfx)
-
+# (native_combat.torpedo_feed / beam_feed), and so are the shockwaves, the
+# warp-in flashes and the hit VFX (native_combat.vfx_feed; Stage 9+10 D2),
+# never pushed from here.
 
 def set_particle_emitters(emitters: list) -> None:
     if _h is None:

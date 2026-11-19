@@ -5,8 +5,10 @@ Task 3 of the host_io façade refactor: _advance_combat used to call
 host_io's wrappers so the manifest-validated façade owns every native touch.
 Since phase 6 follow-up 4 the torpedoes, the dynamic lights and both beam
 feeds are built natively (native_combat.torpedo_feed / beam_feed write their
-vectors themselves, with no Python fallback); the shockwaves, hit VFX and
-particles still go through host_io's setters."""
+vectors themselves, with no Python fallback), and since Stage 9+10 Task D2
+so are the shockwaves, the warp-in flashes and the hit VFX
+(native_combat.vfx_feed); the particles still go through host_io's
+setter."""
 from unittest.mock import patch
 
 import pytest
@@ -41,9 +43,9 @@ def _h():
 def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
     from engine.appc import native_combat
     calls = {}
-    names = ("set_shockwaves", "set_hit_vfx", "set_particle_emitters")
+    names = ("set_particle_emitters",)
     native = []
-    for feed in ("torpedo_feed", "beam_feed"):
+    for feed in ("torpedo_feed", "vfx_feed", "beam_feed"):
         orig = getattr(native_combat, feed)
 
         def spy(*a, _orig=orig, _n=feed, **k):
@@ -63,9 +65,10 @@ def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
 
     for n in names:
         assert n in calls, f"host_io.{n} was not called by _advance_combat"
-    # Both native feeds ran, and pushed (True: a native host).
-    assert native == ["torpedo_feed", "beam_feed"]
+    # The native feeds ran, and pushed (True: a native host).
+    assert native == ["torpedo_feed", "vfx_feed", "beam_feed"]
     assert native_combat.torpedo_feed_counts()["native"] == 1
+    assert native_combat.vfx_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
 
 

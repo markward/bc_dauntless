@@ -9,12 +9,13 @@ twice). Each entry is (module name, attribute); the attribute has `.clear()`.
 Not a list, so not here: the combat effect queue's held entries (a condition
 write's or a hit's effects awaiting the tick boundary, the death check among
 them). tests/conftest.py drops them through native_combat.reset();
-headless_mission.clear_in_flight through effect_queue.reset().
+headless_mission.clear_in_flight through effect_queue.reset(). Nor the
+native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
+explosion lights): both clear them through :data:`IN_FLIGHT_RESETS`.
 """
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    ("engine.appc.hit_vfx", "_active"),
     ("engine.appc.ship_death", "_active"),
     # A hull-0 ship's pending subsystem cascade: left queued, it destroys
     # the dead arm's ship's subsystems in the next arm (or test), posting
@@ -40,4 +41,12 @@ IN_FLIGHT = (
     ("engine.appc.hull_breakup", "_severed"),
     ("engine.appc.hull_breakup", "_part_labels"),
     ("engine.appc.hull_breakup", "_awaiting"),
+)
+
+# The native tables in flight: (module name, function) each called with no
+# arguments, by the same two users as IN_FLIGHT.
+IN_FLIGHT_RESETS = (
+    ("engine.appc.hit_vfx", "reset"),
+    ("engine.appc.shockwaves", "reset"),
+    ("engine.appc.explosion_lights", "reset"),
 )

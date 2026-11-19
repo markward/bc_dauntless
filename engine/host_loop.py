@@ -1372,10 +1372,10 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
                         else None)
         _native_combat.torpedo_feed(ship_instances, ship_emitters, player,
                                     frames=frames_table)
-        host_io.set_shockwaves(_build_shockwave_render_data())
-        host_io.set_warp_in_flashes(_build_warp_in_flash_render_data())
-        host_io.set_warp_in_flash_params(_warp_in_flash_params())
-        host_io.set_hit_vfx(_build_hit_vfx_render_data())
+        # The shockwaves, warp-in flashes (and their dial look) and hit VFX
+        # natively from the VFX tables (native_combat.vfx_feed; Stage 9+10
+        # D2): no Python builders.
+        _native_combat.vfx_feed(frames=frames_table)
         host_io.set_particle_emitters(_build_particle_render_data(ship_instances))
         # Both beam feeds natively from the mirror (native_combat.
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
@@ -1569,51 +1569,6 @@ _LIGHT_CAP = 64            # MUST match renderer::kMaxDynamicLightsPerFrame
 _LIGHT_BUDGET_EXPLOSIONS = 10
 _LIGHT_BUDGET_TORPEDOES = 10
 _LIGHT_BUDGET_EMITTERS = 40
-
-
-def _build_explosion_light_render_data():
-    """One point light per live death-explosion blast.
-
-    BC's death fireball is sprite-only -- it reads bright but casts nothing --
-    so this is the light that makes it fall on neighbouring hulls. The blasts
-    and their bloom-and-fade envelope come from engine.appc.explosion_lights,
-    which owns every tunable; this function only applies the same
-    camera-distance fade the torpedo lights use, so a distant battle does not
-    fill the light list with entries no hull on screen can see.
-    """
-    # DELIBERATELY NOT camera-distance culled, unlike the torpedo lights (the
-    # native torpedo feed's) and the emitter lights (below).
-    #
-    # _camera_distance_fade drops anything past DYN_LIGHT_CULL_GU (~86 GU,
-    # 15 km). That is right for a hull-local light -- a torpedo glow or a
-    # subsystem emitter genuinely cannot matter to anything once the camera is
-    # that far away. An explosion light has a radius of 110+ GU and exists to
-    # light the ships AROUND it, so how far the CAMERA is from it says nothing
-    # about whether it matters: combat routinely happens beyond 15 km, and the
-    # cull silently discarded every fireball light before it was ever built.
-    # That, not intensity or radius, is why the effect could not be seen.
-    #
-    # Nothing is lost by skipping the cull here. The category budget caps
-    # explosions at 10 entries, and the renderer already scores every light
-    # per instance (select_dynamic_lights) -- a genuinely irrelevant one
-    # scores ~0 and is never selected. The camera distance was the wrong
-    # question to ask of this light.
-    #
-    # Each entry carries the set its blast was born in ("set"): it is dropped
-    # outside the viewed frame, converted into the viewed set's coordinates
-    # inside it, and the key itself never reaches the renderer.
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _explosion_lights.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["position"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["position"] = pos
-        out.append(d)
-    return out
 
 
 _PART_SEVERED = object()
@@ -1810,97 +1765,6 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
             except Exception as _e:
                 dev_mode.log_swallowed("emitter light produce", _e)
                 continue
-    return out
-
-
-def _build_shockwave_render_data():
-    """Warp-core breach shockwaves in the viewed frame, centred in the viewed
-    set's coordinates. A breach in a left-behind set stays out of the scene;
-    the birth set ("set") never reaches the renderer."""
-    from engine.appc import shockwaves as _shockwaves
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _shockwaves.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["world_center"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["world_center"] = pos
-        out.append(d)
-    return out
-
-
-def _build_warp_in_flash_render_data():
-    """Warp-in flashes (warp-in spec 6.3) in the viewed frame: the centre in
-    RENDER space, the forward axis unshifted (a direction). A flash whose set
-    is outside the viewed frame (or gone) stays out of the scene."""
-    import App  # deferred, as elsewhere in this module
-    from engine.appc import warp_in_flash as _warp_in_flash
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for f in _warp_in_flash.active():
-        pSet = App.g_kSetManager.GetSet(f.set_name)
-        if pSet is None:
-            continue
-        pos = _frames.to_render(view, pSet, *f.center)
-        if pos is None:
-            continue
-        out.append({
-            "world_center": pos,
-            "forward": f.forward,
-            "radius": f.radius,
-            "age": f.age,
-            "lifetime": f.lifetime,
-        })
-    return out
-
-
-def _warp_in_flash_params() -> dict:
-    """The "warp in" dials as the native set_warp_in_flash_params dict."""
-    from engine.appc import warp_in_dials
-    d = warp_in_dials.current()
-    return {
-        "core_radii": d["core_radii"],
-        "streak_radii": d["streak_radii"],
-        "ring_radii": d["ring_radii"],
-        "intensity": d["intensity"],
-        "streak_end": d["streak_end"],
-        "ring_rise": d["ring_rise"],
-        "tint": (d["tint_r"], d["tint_g"], d["tint_b"]),
-    }
-
-
-def _build_hit_vfx_render_data():
-    """Impact flashes/sparks in the viewed frame, their world position in the
-    viewed set's coordinates. Off-screen combat in a left-behind set spawns
-    these too; they carry their ship's set ("set") so they can be dropped.
-    The body-frame spark anchor needs no conversion: it resolves through the
-    instance's own transform in C++."""
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in hit_vfx.snapshot():
-        p = entry["position"]
-        pos = _frames.to_render(view, entry.get("set"), p.x, p.y, p.z)
-        if pos is None:
-            continue
-        n = entry["normal"]
-        out.append({
-            "position":    pos,
-            "normal":      (n.x, n.y, n.z) if n is not None else (0.0, 0.0, 0.0),
-            "severity":    entry["severity"],
-            "age":         entry["age"],
-            "instance_id": entry.get("instance_id"),
-            "body_point":  entry.get("body_point"),
-            "body_normal": entry.get("body_normal"),
-            "weapon_kind": entry.get("weapon_kind", 1),
-            "spark_count": entry.get("spark_count", 0),
-        })
     return out
 
 
@@ -7803,6 +7667,9 @@ def reset_mission_state(renderer=None) -> None:
     shockwaves.reset()
     from engine.appc import warp_in_flash as _warp_in_flash
     _warp_in_flash.reset()
+    # Hit VFX of the old mission's sets (their set handles are the old
+    # rows'; the native table holds no set alive).
+    hit_vfx.reset()
     # Quick Battle late arrivals: pending orders and the cached event
     # type (forgetting the type is no longer needed: the counter is never
     # reset at mission start).

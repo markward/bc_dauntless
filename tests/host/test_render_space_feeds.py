@@ -76,7 +76,7 @@ def _isolate():
         _set_current_game(None)
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
         frames.reset_render_origin()
     _clear()
@@ -203,14 +203,16 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
     from engine.appc import particles, shockwaves
     pSet, player = far_scene
     ships = _combat_feeds(pSet, player, monkeypatch)
-    # The torpedoes, the dynamic lights and both beam feeds are built
-    # natively and written into the render feeds (native_combat.torpedo_feed,
-    # beam_feed): read back from there. The rest goes through host_io.
+    # The torpedoes, the dynamic lights, both beam feeds and the VFX feeds
+    # (shockwaves, hit VFX; Stage 9+10 D2) are built natively and written
+    # into the render feeds (native_combat.torpedo_feed, beam_feed,
+    # vfx_feed): read back from there. The particles go through host_io.
     from engine.appc import native_combat
     native_combat.reset_torpedo_feed_counts()
     native_combat.reset_beam_feed_counts()
+    native_combat.reset_vfx_feed_counts()
     pushed = {}
-    for name in ("set_shockwaves", "set_hit_vfx", "set_particle_emitters"):
+    for name in ("set_particle_emitters",):
         monkeypatch.setattr(host_io, name,
                             lambda lst, _n=name: pushed.__setitem__(_n, lst))
     h = host_io._h
@@ -225,6 +227,8 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         lights = h.dynamic_lights_debug()
         phasers = h.phaser_beams_debug()
         tractors = h.tractor_beams_debug()
+        shocks = h.shockwaves_debug()
+        hits = h.hit_vfx_debug()
     finally:
         shockwaves.reset()
         particles.reset()
@@ -232,15 +236,18 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         h.set_dynamic_lights([])
         h.set_phaser_beams([])
         h.set_tractor_beams([])
+        h.set_shockwaves([])
+        h.set_hit_vfx([])
     assert native_combat.torpedo_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
     assert not any(native_combat.beam_feed_counts()["skips"].values())
     assert not any(native_combat.torpedo_feed_counts()["skips"].values())
+    assert not any(native_combat.vfx_feed_counts()["skips"].values())
     positions = {
         "set_torpedoes": [tuple(t[0]) for t in torps],
         "set_dynamic_lights": [tuple(l[0]) for l in lights],
-        "set_shockwaves": [d["world_center"] for d in pushed["set_shockwaves"]],
-        "set_hit_vfx": [d["position"] for d in pushed["set_hit_vfx"]],
+        "set_shockwaves": [tuple(s[0]) for s in shocks],
+        "set_hit_vfx": [tuple(v[0]) for v in hits],
         "set_particle_emitters": [d["emit_pos"] for d in pushed["set_particle_emitters"]],
         "set_phaser_beams": [p for b in phasers for p in (b[0:3], b[3:6])],
         "set_tractor_beams": [p for b in tractors for p in (b[0:3], b[3:6])],

@@ -110,7 +110,8 @@ def test_explosion_light_tracks_the_puff_not_the_emitter():
     state = death_cascade.begin(ship, duration=10.0)
     death_cascade.advance(state, 1.0 / 60.0)
 
-    lives = [s["life_s"] for s in explosion_lights._sequences]
+    import _dauntless_host as _h
+    lives = [s[4] for s in _h.explosion_lights_rows()[0]]
     assert lives, "no light was scheduled for the blast"
     for life in lives:
         assert life == pytest.approx(death_cascade.PUFF_LIFE)

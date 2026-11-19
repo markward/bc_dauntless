@@ -5,15 +5,48 @@ test leaves state, the second (run after it, in file order) must not see it.
 
 
 def test_a_leaves_an_explosion_light_glowing():
+    import _dauntless_host as _h
     from engine.appc import explosion_lights
     explosion_lights.register_at((0.0, 0.0, 0.0), None, size_gu=1.0, life_s=5.0)
-    assert explosion_lights._active
+    assert _h.explosion_lights_rows()[1]
 
 
 def test_b_the_explosion_light_did_not_leak():
-    from engine.appc import explosion_lights
-    assert explosion_lights._active == []
-    assert explosion_lights._sequences == []
+    import _dauntless_host as _h
+    assert _h.explosion_lights_rows() == ([], [])
+
+
+def test_a2_leaves_hit_vfx_and_a_shockwave_and_a_kick():
+    import _dauntless_host as _h
+    from engine.appc import camera_shake, hit_vfx, shockwaves
+    from engine.appc.math import TGPoint3
+    hit_vfx.spawn(TGPoint3(1.0, 2.0, 3.0))
+    shockwaves.spawn((0.0, 0.0, 0.0), 4.0, 1.0)
+    camera_shake.apply_kick(20.0)
+    assert _h.hit_vfx_rows() and _h.shockwaves_rows()
+    assert camera_shake.get_energy() > 0.0
+
+
+def test_b2_the_native_vfx_tables_did_not_leak():
+    import _dauntless_host as _h
+    from engine.appc import camera_shake
+    assert _h.hit_vfx_rows() == []
+    assert _h.shockwaves_rows() == []
+    assert camera_shake.get_energy() == 0.0
+
+
+def test_a3_leaves_the_presentation_rng_test_hooks_set():
+    """D1 review: P's TEST-ONLY script and draw log are process state."""
+    import _dauntless_host as _h
+    _h.presrng_script((1, 2, 3))
+    _h.presrng_set_log(lambda method, args: None)
+    assert _h.presrng_test_hooks()[0] is not None
+    assert _h.presrng_test_hooks()[1] is not None
+
+
+def test_b3_the_presentation_rng_test_hooks_did_not_leak():
+    import _dauntless_host as _h
+    assert _h.presrng_test_hooks() == (None, None)
 
 
 def test_c_quickbattle_spawn_provider_leaks():

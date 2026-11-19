@@ -68,3 +68,32 @@ def test_set_hit_vfx_accepts_instance_id_object():
         ])
     finally:
         _host.shutdown()
+
+
+def test_a_spawned_hit_reaches_the_renderer_with_its_instance_id():
+    """The seam since Stage 9+10 Task D2: hit_vfx.spawn's InstanceId rides
+    the native table and the native feed (native_combat.vfx_feed) into the
+    renderer's list, its body anchor flagged. No model is needed: a headless
+    instance is a handle."""
+    from engine.appc import hit_vfx, native_combat
+    from engine.appc.math import TGPoint3
+    from tests.helpers.viewed_set import viewed_set, release_viewed_set
+    iid = _host.create_instance(0)
+    hit_vfx.reset()
+    try:
+        hit_vfx.spawn(TGPoint3(1.0, 2.0, 3.0), normal=TGPoint3(0.0, 1.0, 0.0),
+                      severity=2, instance_id=iid, body_point=(1.0, 2.0, 3.0),
+                      body_normal=(0.0, 0.0, 1.0), weapon_kind=0,
+                      spark_count=6, pSet=viewed_set())
+        assert native_combat.vfx_feed() is True
+        (row,) = _host.hit_vfx_debug()
+        (pos, nrm, age, sev, anchored, got, bp, bn, kind, sparks) = row
+        assert pos == (1.0, 2.0, 3.0) and nrm == (0.0, 1.0, 0.0)
+        assert (sev, anchored, kind, sparks) == (2, True, 0, 6)
+        assert (got.index, got.generation) == (iid.index, iid.generation)
+        assert bp == (1.0, 2.0, 3.0) and bn == (0.0, 0.0, 1.0)
+    finally:
+        hit_vfx.reset()
+        _host.set_hit_vfx([])
+        _host.destroy_instance(iid)
+        release_viewed_set()

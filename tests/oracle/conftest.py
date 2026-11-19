@@ -300,5 +300,5 @@ def oracle(monkeypatch):
 
     from engine.appc import projectiles, hit_vfx
     projectiles._active.clear()
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     _set_current_game(None)

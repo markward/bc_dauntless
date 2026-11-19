@@ -68,7 +68,7 @@ def _isolate_host_io(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_state(monkeypatch):
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     camera_shake.reset()
     hit_feedback.reset_audio_throttle()
 
@@ -568,9 +568,11 @@ def test_heavy_hull_hit_spawns_sparks_with_body_anchor(monkeypatch):
 
     monkeypatch.setattr(host_io, "world_to_body", _fake_world_to_body)
 
+    import _dauntless_host as _h
     hull = _HullMarker()
     ship = _Ship(hull)
-    ship_instances = {ship: 5}
+    iid = _h.create_instance(0)    # a real instance id: the table holds one
+    ship_instances = {ship: iid}
     point = TGPoint3(10.0, 0.0, 0.0)
     normal = TGPoint3(0.0, 0.0, 1.0)
 
@@ -586,7 +588,9 @@ def test_heavy_hull_hit_spawns_sparks_with_body_anchor(monkeypatch):
     assert len(snap) == 1
     e = snap[0]
     assert e["spark_count"] > 0
-    assert e["instance_id"] == 5
+    assert (e["instance_id"].index, e["instance_id"].generation) == (
+        iid.index, iid.generation)
+    _h.destroy_instance(iid)
     assert e["body_point"] == (1.0, 2.0, 3.0)
     assert e["weapon_kind"] == hit_feedback.SPARK_KIND_TORPEDO
 

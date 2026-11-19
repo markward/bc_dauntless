@@ -14,6 +14,7 @@ count kept as its own separate gate.
 """
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import hit_feedback, hit_vfx
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
@@ -21,8 +22,22 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 
 
 @pytest.fixture(autouse=True)
+def _iid():
+    """A real render instance id (headless: no model), the ship's."""
+    global IID
+    IID = _h.create_instance(0)
+    yield
+    _h.destroy_instance(IID)
+
+
+def _is_iid(v):
+    return v is not None and (v.index, v.generation) == (IID.index,
+                                                         IID.generation)
+
+
+@pytest.fixture(autouse=True)
 def _clear(monkeypatch):
-    hit_vfx._active.clear()
+    hit_vfx.reset()
     # The decal / carve emitters are a separate concern and need a live
     # renderer; stub them for every test in this file.
     monkeypatch.setattr(hit_feedback.host_io, "damage_decal_add",
@@ -30,7 +45,7 @@ def _clear(monkeypatch):
     monkeypatch.setattr(hit_feedback.host_io, "hull_damage_add",
                         lambda *a, **k: None)
     yield
-    hit_vfx._active.clear()
+    hit_vfx.reset()
 
 
 def _ship():
@@ -55,9 +70,10 @@ def _dispatch_hull_hit(monkeypatch, *, absorbed_hull, ship=None):
         damage=absorbed_hull, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=absorbed_hull, sub_transition=None,
-        ship_instances={ship: 7}, weapon_type="phaser", radius=0.15)
-    assert len(hit_vfx._active) == 1
-    return hit_vfx._active[0]
+        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
+    snap = hit_vfx.snapshot()
+    assert len(snap) == 1
+    return snap[0]
 
 
 def test_flash_only_hit_still_carries_a_hull_anchor(monkeypatch):
@@ -66,7 +82,7 @@ def test_flash_only_hit_still_carries_a_hull_anchor(monkeypatch):
     entry = _dispatch_hull_hit(monkeypatch, absorbed_hull=5.0)
 
     assert entry["spark_count"] == 0, "premise: this hit is below the spark bar"
-    assert entry["instance_id"] == 7
+    assert _is_iid(entry["instance_id"])
     assert entry["body_point"] == (10.0, 0.0, 0.0)
     assert entry["body_normal"] == (1.0, 0.0, 0.0)
 
@@ -77,7 +93,7 @@ def test_spark_bearing_hit_keeps_its_anchor(monkeypatch):
         monkeypatch, absorbed_hull=hit_feedback.SPARK_HULL_THRESHOLD + 1.0)
 
     assert entry["spark_count"] > 0
-    assert entry["instance_id"] == 7
+    assert _is_iid(entry["instance_id"])
     assert entry["body_point"] == (10.0, 0.0, 0.0)
 
 
@@ -93,9 +109,9 @@ def test_no_anchor_without_a_surface_normal(monkeypatch):
         damage=5.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=5.0, sub_transition=None,
-        ship_instances={ship: 7}, weapon_type="phaser", radius=0.15)
+        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
 
-    entry = hit_vfx._active[0]
+    entry = hit_vfx.snapshot()[0]
     assert entry["instance_id"] is None
     assert entry["body_point"] is None
 
@@ -112,9 +128,9 @@ def test_failed_conversion_drops_the_anchor(monkeypatch):
         damage=5.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=5.0, sub_transition=None,
-        ship_instances={ship: 7}, weapon_type="phaser", radius=0.15)
+        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
 
-    entry = hit_vfx._active[0]
+    entry = hit_vfx.snapshot()[0]
     assert entry["instance_id"] is None
     assert entry["body_point"] is None
     assert entry["spark_count"] == 0

@@ -77,7 +77,7 @@ def test_death_vfx_spec_becomes_flash_dust_and_light(monkeypatch):
 
 def test_register_at_lights_a_fixed_point_with_no_ship():
     from engine.appc import explosion_lights
-    pSet = object()
+    pSet = App.SetClass_Create()    # the native table names a set by its row
     explosion_lights.register_at(App.TGPoint3(1.0, 2.0, 3.0), pSet,
                                  size_gu=2.0, life_s=0.4)
     explosion_lights.advance(0.04)          # into the bloom
