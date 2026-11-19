@@ -211,12 +211,19 @@
 //      unless the row proves there is nothing to call (no instance, or a
 //      NONE flag), once `verdict_state(node, Focus, false)` says Current;
 //      then `_has_focus` and `_got_focus_called` cleared on the row.
-//    * Releases: a capture is released where Python's tuple let go (the
-//      flush's return, the rollback's `del l[n:]`, a root walk's reset,
-//      release_walk_state), last first: through `release_capture_quiet`
-//      (no op) while that cannot finalise it and nothing before it in the
-//      batch went to the op; else as a `PinRef` with `capture` set, in
-//      order, through `unpin`.
+//    * Releases: an entry's node is pinned as the tuple held it (THE PINS:
+//      `unpinned` reports a pending node until an op's pin step takes it).
+//      A cut (the rollback's `del l[n:]`, a root walk's reset,
+//      release_walk_state) releases the entries last first, each its
+//      capture and THEN its node, as the tuple's dealloc did (B2 review
+//      M-1); the flush's return releases the list's tuples the same way,
+//      then the loop variables' node and instance. A capture goes through
+//      `release_capture_quiet` (no op) while that cannot finalise it and
+//      nothing before it in the batch went to the op; anything else as a
+//      `PinRef` (a capture with `capture` set) in order, through `unpin`.
+//      Accepted (B2 review N-1): the flush's `got` local is not kept to its
+//      return (a rebound-away instance whose entry is the last latch-clear
+//      one but not the last finalises in list order, not last).
 //  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and

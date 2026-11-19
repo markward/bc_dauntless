@@ -405,12 +405,17 @@ def test_dispatch_lost_focus_refuses_a_rowless_node():
         ai_driver._dispatch_lost_focus(NotANode())
 
 
-# ── B1 re-review R-1: a class change and an instance override together ──────
+# ── A class change and an instance override together (regression guards) ──
+# B1 re-review R-1's re-ask after a refresh is pinned by the gtest
+# AiWalk.AnOverrideFoundAfterARefreshWinsOnThatEdge: on the real host these
+# reach Override on the FIRST ask (the own dict is checked before the class,
+# and a refreshed focus flag is not NONE), so they pass with or without it
+# (B2 review N-3).
 
 def test_a_class_patch_and_an_instance_node_hook_on_the_same_edge(
         monkeypatch):
-    """The class's verdict is stale AND the node's own dict overrides the
-    hook: the override is what runs, on that very edge."""
+    """The class's hook is patched AND the node's own dict overrides it:
+    the override is what runs, on that very edge."""
     seen = []
     gate = ConditionalAI_Create(None, "gate")
     gate.SetEvaluationFunction(lambda *_s: US_ACTIVE)

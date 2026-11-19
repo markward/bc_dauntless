@@ -2151,7 +2151,14 @@ TEST_F(AiWalk, AnArrivalAndADepartureWithNoneFlagsMakeNoOp) {
     const int64_t taken = b.next_capture;
     walk(root);
     EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 1);
-    EXPECT_EQ(b.released_quiet, std::vector<int64_t>{taken});  // captured, let go
+    // captured, let go at the flush's return: after the node's pin (the
+    // root's body op pinned the pending node), so through the unpin op
+    EXPECT_TRUE(b.held_caps.empty());
+    EXPECT_TRUE(b.released_quiet.empty());
+    std::vector<int64_t> caps;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin) caps.insert(caps.end(), r.caps.begin(), r.caps.end());
+    EXPECT_EQ(caps, std::vector<int64_t>{taken});
     ticks(root, {c});
     const size_t start = b.log.size();
     walk(root);
@@ -2343,25 +2350,73 @@ TEST_F(AiWalk, ANodeReachedTwiceIsQueuedOnce) {
 }
 
 TEST_F(AiWalk, ARollbackCutsTheQueueNativelyAndReleasesInOrder) {
-    // Two entries cut by one rollback, released last first; with a release
-    // that could finalise, every capture goes through the unpin op, in order.
+    // Two entries cut by one rollback (`del _pending_got_focus[n:]`): the
+    // tuples last first, each its instance and THEN its node (B2 review
+    // M-1, M-2); with releases that could finalise, all through the op.
     b.quiet = false;
-    const int64_t p = pre();
-    m.set_i(p, Field::ain_status, kUsDormant);
-    b.ps[p] = kPsSkipDormant;
-    const int64_t inner = focus_leaf(*this);
-    m.set_ref(p, Field::ain_contained, inner);
+    const int64_t leaf = plain();
+    with_script(leaf);
+    b.plain_status[leaf] = kUsDone;     // the contained leaf ends: p folds to done
+    const int64_t p = pre(leaf);
     const int64_t other = idle();
     const int64_t root = plist({p, other});
-    const int64_t first = b.next_capture;
+    const int64_t cap_p = b.next_capture, cap_leaf = cap_p + 1;
     EXPECT_EQ(walk(root, 0.0), kUsActive);
+    EXPECT_EQ(status(p), kUsDone);
     EXPECT_EQ(pending_len(), 0u);
-    std::vector<int64_t> caps;
+    const Rec* cut = nullptr;
     for (const Rec& r : b.log)
-        if (r.op == Op::Unpin) caps.insert(caps.end(), r.caps.begin(), r.caps.end());
-    // p's capture only: a dormant probe's contained node is not walked
-    EXPECT_EQ(caps, std::vector<int64_t>{first});
+        if (r.op == Op::Unpin && !r.caps.empty()) cut = &r;
+    ASSERT_NE(cut, nullptr);
+    std::vector<std::pair<bool, int64_t>> got;
+    for (const PinRef& x : cut->items) got.push_back({x.capture, x.h});
+    EXPECT_EQ(got, (std::vector<std::pair<bool, int64_t>>{
+                       {true, cap_leaf}, {false, leaf}, {true, cap_p}, {false, p}}));
     EXPECT_EQ(b.count(Op::FocusHook), 0u);
+    EXPECT_EQ(m.get_i(p, Field::ain_got_focus_called), 0);
+    EXPECT_EQ(m.get_i(leaf, Field::ain_got_focus_called), 0);
+}
+
+TEST_F(AiWalk, CapturesLeftByARaisingWalkGoAtTheNextResetInOrder) {
+    // A walk that raised before its flush leaves its entries; the next root
+    // walk's reset (`_pending_got_focus = []`) releases them, each instance
+    // before its node; release_walk_state does the same.
+    b.quiet = false;
+    for (int round = 0; round < 2; ++round) {
+        const int64_t root = node(kBody);
+        const int64_t x = focus_leaf(*this);
+        const int64_t y = focus_leaf(*this);
+        b.body[root] = [this, x, y](int64_t*) {
+            for (int64_t c : {x, y}) {
+                int64_t st = 0;
+                if (tick(m, b, c, 0.0, &st) < 0) return -1;
+                b.pin_step();
+            }
+            return -1;  // raises after both were queued
+        };
+        const int64_t cx = b.next_capture, cy = cx + 1;
+        int64_t status = 0;
+        EXPECT_EQ(tick(m, b, root, 0.0, &status), -1);
+        EXPECT_EQ(pending_len(), 2u);
+        const size_t start = b.log.size();
+        if (round == 0) {
+            walk(node(kBody));  // the next root walk's reset
+        } else {
+            ASSERT_EQ(release_walk_state(b), 1);
+        }
+        EXPECT_EQ(pending_len(), 0u);
+        std::vector<std::pair<bool, int64_t>> got;
+        for (size_t i = start; i < b.log.size(); ++i)
+            if (b.log[i].op == Op::Unpin && !b.log[i].caps.empty())
+                for (const PinRef& p : b.log[i].items)
+                    if (p.capture || p.h == x || p.h == y) got.push_back({p.capture, p.h});
+        // y's tuple first; the reached / reached-all cuts release their own
+        // holds first, in another unpin
+        EXPECT_EQ(got, (std::vector<std::pair<bool, int64_t>>{
+                           {true, cy}, {false, y}, {true, cx}, {false, x}}))
+            << "round " << round;
+        EXPECT_TRUE(b.held_caps.empty());
+    }
 }
 
 TEST_F(AiWalk, TheFlushReleasesInPythonsOrder) {

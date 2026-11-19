@@ -66,12 +66,15 @@ struct KeyBuf {
 
 // A pending GotFocus (`_pending_got_focus`'s `(node, inst)`; Stage 9+10
 // Task B2, THE FOCUS EDGES): the node, its focus instance's capture token,
-// and the instance's GotFocus flag as it was at the queue (METHOD_*; ASK
-// for an entry Python queued).
+// the instance's GotFocus flag as it was at the queue (METHOD_*; ASK for
+// an entry Python queued), and whether the bridge pinned the node (the
+// tuple's hold on it, THE PINS: so a cut releases each entry's instance
+// and THEN its node, as the tuple's dealloc did; B2 review M-1).
 struct Pending {
     int64_t node;
     int64_t keep;
     int64_t flag;
+    bool pinned = false;
 };
 
 struct State {
@@ -85,6 +88,10 @@ struct State {
     std::vector<Held> frames;          // every running frame's held handles
     std::vector<Visit> visits;         // live PreprocessingAI visits, outermost first
     std::vector<Pending> pending;      // `_pending_got_focus` (THE FOCUS EDGES)
+    // Warm release batches (B2 review N-6): a stack, as a release's op may
+    // run a walk that releases too.
+    std::vector<std::unique_ptr<std::vector<PinRef>>> batches;  // stable addresses
+    size_t batches_used = 0;
     size_t captured = 0;               // how many of them (a prefix) are captured
     double min_due = std::numeric_limits<double>::infinity();
     // Scratch reused across walks (no allocation once warm; Task 6 review
@@ -135,26 +142,48 @@ int unpin(Bridge& b, const std::vector<PinRef>& items, int64_t visit = -1) {
 // releases): a capture through `release_capture_quiet` while it cannot
 // finalise its instance and nothing before it went to the op; the rest,
 // in order, through one `unpin` op.
-int release_in_order(Bridge& b, const std::vector<PinRef>& order) {
-    std::vector<PinRef> drop;
-    for (const PinRef& p : order) {
-        if (p.capture && drop.empty() && b.release_capture_quiet(p.h)) continue;
-        drop.push_back(p);
+// A warm batch from the stack (no allocation once warm), handed back by
+// the Batch's destructor, emptied.
+struct Batch {
+    std::vector<PinRef>& v;
+    Batch() : v(take()) {}
+    ~Batch() {
+        v.clear();
+        --st().batches_used;
     }
-    return unpin(b, drop);
+    Batch(const Batch&) = delete;
+    Batch& operator=(const Batch&) = delete;
+    static std::vector<PinRef>& take() {
+        State& s = st();
+        if (s.batches_used == s.batches.size())
+            s.batches.push_back(std::make_unique<std::vector<PinRef>>());
+        return *s.batches[s.batches_used++];
+    }
+};
+
+int release_in_order(Bridge& b, const std::vector<PinRef>& order) {
+    Batch drop;
+    for (const PinRef& p : order) {
+        if (p.capture && drop.v.empty() && b.release_capture_quiet(p.h)) continue;
+        drop.v.push_back(p);
+    }
+    return unpin(b, drop.v);
 }
 
-// `del _pending_got_focus[n:]`: the cut entries' captures released, last
-// first (the node of each is held elsewhere: the reached list; Stage 9+10
-// Task B2).
+// `del _pending_got_focus[n:]`: the cut tuples released last first, each
+// its instance (the capture) and then its node (where pinned: THE PINS; B2
+// review M-1).
 int cut_pending(Bridge& b, size_t n) {
     State& s = st();
     if (s.pending.size() <= n) return 0;
-    std::vector<PinRef> order;
-    for (size_t i = s.pending.size(); i > n; --i)
-        order.push_back({s.pending[i - 1].keep, 0, true});
+    Batch order;
+    for (size_t i = s.pending.size(); i > n; --i) {
+        const Pending& e = s.pending[i - 1];
+        order.v.push_back({e.keep, 0, true});
+        if (e.pinned) order.v.push_back({e.node});
+    }
     s.pending.resize(n);
-    return release_in_order(b, order);
+    return release_in_order(b, order.v);
 }
 
 // The pinned items of l.v[from:], last first (a list dealloc's and `del
@@ -761,7 +790,9 @@ int flush_got_focus(Mirror& m, Bridge& b) {
     std::vector<Pending> local = std::move(s.pending);
     s.pending.clear();
     const size_t base = s.frames.size();
-    for (const Pending& e : local) hold(e.node);  // the list's tuples hold them
+    // the list's tuples hold the nodes: each entry's pin (if taken) moves
+    // to this frame
+    for (const Pending& e : local) s.frames.push_back({e.node, e.pinned, 0});
     // for node, inst in pending:
     int r = 0;
     size_t bound = 0;  // the loop variables' entry
@@ -788,20 +819,20 @@ int flush_got_focus(Mirror& m, Bridge& b) {
     }
     // return: `pending` (its tuples last first, each its instance then its
     // node; the loop variables' entry outlives it), then `node`, `inst`
-    std::vector<PinRef> order;
+    Batch order;
     auto node_of = [&](size_t j) {
         const Held& h = s.frames[base + j];
-        if (h.pinned) order.push_back(pin_ref(h));
+        if (h.pinned) order.v.push_back(pin_ref(h));
     };
     for (size_t j = local.size(); j-- > 0;) {
         if (j == bound) continue;
-        order.push_back({local[j].keep, 0, true});
+        order.v.push_back({local[j].keep, 0, true});
         node_of(j);
     }
     node_of(bound);
-    order.push_back({local[bound].keep, 0, true});
+    order.v.push_back({local[bound].keep, 0, true});
     s.frames.resize(base);
-    const int r2 = release_in_order(b, order);
+    const int r2 = release_in_order(b, order.v);
     local.clear();
     if (s.pending.empty() && s.pending.capacity() < local.capacity()) s.pending.swap(local);
     return (r < 0 || r2 < 0) ? -1 : 0;
@@ -1936,6 +1967,8 @@ void unpinned(std::vector<PinRef>* out) {
         for (size_t i = l->pinned; i < l->v.size(); ++i) out->push_back({l->v[i]});
     for (HList* l : s.retired)
         for (size_t i = l->pinned; i < l->v.size(); ++i) out->push_back({l->v[i]});
+    for (const Pending& e : s.pending)
+        if (!e.pinned) out->push_back({e.node});
 }
 
 void mark_pinned() {
@@ -1943,6 +1976,7 @@ void mark_pinned() {
     for (Held& e : s.frames) e.pinned = true;
     for (HList* l : {s.reached, s.all}) l->pinned = l->v.size();
     for (HList* l : s.retired) l->pinned = l->v.size();
+    for (Pending& e : s.pending) e.pinned = true;
 }
 
 void uncaptured_visits(std::vector<int64_t>* out) {

@@ -362,15 +362,34 @@ AddCondition:1327`, SDK `pCondition.SetActive()`). `IsActive` reads the row
 
 **B-E4 focus.** `queue_got_focus` natively: no focus instance → return
 (latch stays clear); dedup against a core vector of node handles; push.
-When the flag is not NONE the host keeps a strong reference to the
-instance in a parallel vector (Python captured `inst` at queue time, so a
-mid-walk rebind still calls the old one). Flush in order: latch set →
-skip; flagged → `focus_hook(node, Got)` op on the kept instance under the
-script-step policy; set the latch. Departure: flagged → `focus_hook(node,
-Lost)` on the current focus instance; then clear `ain_has_focus` and
-`ain_got_focus_called`. `pending_len` / `pending_truncate` become
-core-local. `ai_driver._dispatch_lost_focus:794` stays the name,
-forwarding to the C body.
+The host keeps a strong reference to EVERY queued instance (as built, Task
+B2: Python's `(node, inst)` tuple held each one until the flush returned,
+so a mid-walk rebind still calls the old one, a GotFocus patched onto its
+class between the queue and the flush is found, and a rebound-away
+instance finalises at the flush's return, not at the rebind). The node of
+each entry is pinned as the tuple held it, so a cut releases each instance
+and then its node (B2 review M-1). A row the focus flags cannot describe
+(no PlainAI / PreprocessingAI isa bit, or the native identity check says
+Override) queues through the `focus_hook(node, Queue)` arm: Python decides
+the instance and the host captures it. Flush in order: latch set → skip;
+a non-NONE flag, or a captured instance whose class no longer proves "no
+GotFocus" → `focus_hook(node, Got)` op on the captured instance under the
+script-step policy; set the latch. Departure: unless the row proves no
+LostFocus (no instance, or a NONE flag the identity check confirms) →
+`focus_hook(node, Lost)` on the current focus instance; then clear
+`ain_has_focus` and `ain_got_focus_called`. `pending_len` /
+`pending_truncate` become core-local. `ai_driver._dispatch_lost_focus:794`
+stays the name, forwarding to the C body (the whole body off the main
+thread, its latches through the descriptors' queue).
+
+**Ruling (controller, B2 review N-5): the capture table is not traversed
+by the cyclic GC.** Against the letter of Review Focus 3, justified: the
+table is transient (empty after every `tick_all` through
+`release_walk_state`, after every root walk's reset and at the test
+reset; a C++ exception unwinding the core leaks entries, as the pins),
+and it is equivalent to the old untraversed `g_pending` root, a module
+global the collector could never free. A mission swap needs nothing
+extra: walks never span one, and `tick_all` always releases.
 
 **B-E5 root end and detach.** `ain_done_fired` replaces the attribute;
 "still installed" is `ship row ai_root == root` (7c made `_ai` owned and
@@ -390,9 +409,12 @@ through `PyObject_GetAttr` (the vector recorder's `_EvalWrap` exposes
 then a stack of code objects: `co_freevars` non-empty → False; each
 `co_names` entry present in `g` and not `App` → False; push nested code
 constants (popped LIFO, as `pending.pop()`). Verdict computed at the first
-miss per (node, fn), stored as fn address + verdict in the row (the fn is
-kept alive by the memo's existing keep). `_memoisable_evalfunc` stays the
-name, forwarding to C (test callers).
+miss per (node, fn), stored as fn address + verdict in the row, ONLY for
+the node's own kept EvalFunc; `Mirror::set_i` drops the verdict when
+`ain_eval_fn_addr` is rebound (as built, Task B3: the address is not kept
+alive by the memo's keep, so the verdict must never outlive the binding it
+was decided for). `_memoisable_evalfunc` stays the name, forwarding to C
+(test callers).
 
 **B-construction.** A3's init plus **mutators as single calls**:
 `PriorityListAI.AddAI` (append + stable sort by int priority + version
@@ -422,9 +444,10 @@ tracked objects per tree (ruling 5). The counters stay Python
 (`sdk_ai_world.retire_previous_side` swaps `ids._counter`).
 
 **New / removed ops.** New: `condition_activate`, `condition_hook`,
-`focus_hook`. Removed: `queue_got_focus`, `flush_got_focus`,
-`pending_truncate`; `activation_hook` only for `ain_hook` 2; `lost_focus`
-only for a flagged instance. **Exit statement:** a walk whose only events
+`focus_hook` (Got / Lost / Queue). Removed: `queue_got_focus`,
+`flush_got_focus`, `pending_truncate`, and `lost_focus` outright (a
+departure's call is `focus_hook(Lost)`); `activation_hook` only for
+`ain_hook` 2. **Exit statement:** a walk whose only events
 are edges on nodes and conditions whose instances define no hook makes no
 CPython call.
 

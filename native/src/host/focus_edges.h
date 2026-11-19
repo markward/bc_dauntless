@@ -14,7 +14,8 @@
 //    with no PreprocessingAI isa bit, whose `_script_instance` is not set,
 //    answers `_preprocessing_instance` some other way (its class, its own
 //    dict, a `__getattr__`); or the row says an instance is set and its
-//    keep cannot be read. `on` (the queue): Current then. Not `on` (a
+//    keep cannot be read (so the queue's non-op capture never falls back to
+//    the descriptor). `on` (the queue): Current then. Not `on` (a
 //    departure): also, when the instance's LostFocus flag is NONE, B1's
 //    instance check on it (condition_edges::instance_method_state): a
 //    LostFocus patched onto its class or a base is Stale, one of its own

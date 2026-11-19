@@ -89,13 +89,15 @@ int verdict_state(std::int64_t h, bool on) {
          ce::class_attr(t, n->getattr) != nullptr ||
          ce::own_dict_has(o, n->preprocessing_instance)))
         return ce::kOverride;
-    if (on) return ce::kCurrent;
-    // a departure: the LostFocus flag of the instance as the row names it
+    // the instance as the row names it: set, its keep unreadable -> the
+    // Python path (the queue's capture and a departure alike: B2 review N-2)
     PyObject* inst = nullptr;
     if (script) inst = dict_item(o, n->script_instance_keep);
     else if (pre && r->ain_pre_inst_set != 0) inst = dict_item(o, n->preprocessing_instance_keep);
     else return ce::kCurrent;  // no instance
-    if (inst == nullptr) return ce::kOverride;  // set, its keep unreadable
+    if (inst == nullptr) return ce::kOverride;
+    if (on) return ce::kCurrent;
+    // a departure: the LostFocus flag of that instance
     if (r->ain_focus_lost != kMethodNone) return ce::kCurrent;
     return ce::instance_method_state(inst, n->lost_focus);
 }
@@ -104,6 +106,9 @@ std::int64_t capture_put(PyObject* o) {
     try {
         if (g_slots == nullptr) g_slots = new std::vector<PyObject*>();
         if (g_free == nullptr) g_free = new std::vector<std::int64_t>();
+        // the free list can hold every slot: a release never allocates
+        // (B2 review N-6; release_pin runs inside a release)
+        g_free->reserve(g_slots->size() + 1);
         std::int64_t t;
         if (!g_free->empty()) {
             t = g_free->back();
@@ -134,7 +139,7 @@ PyObject* take(std::int64_t t) {
     PyObject* o = capture_get(t);
     if (o == nullptr) return nullptr;
     (*g_slots)[static_cast<std::size_t>(t)] = nullptr;
-    g_free->push_back(t);  // capacity kept: never more slots than were live
+    g_free->push_back(t);  // reserved by capture_put: never allocates
     --g_live;
     return o;
 }
