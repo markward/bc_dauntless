@@ -51,11 +51,41 @@
 // method-name table (`_method_ids` / `_method_names`) is native_combat's
 // own, appended in C as `_method_id` appends it.
 //
+// ASSUMED STOCK (our design; B5 review L3, L5). The identity proof above
+// is of the descriptor INSTANCE only. On the C path these are taken to be
+// the engine's own and are not consulted, so a spy or patch of one is not
+// seen there (engine-internal surface, not SDK or mod surface):
+//   * the stock descriptor CLASSES' methods (OwnedChildList.__get__ / edit /
+//     _set, OwnedRefList._write, OwnedKept._write,
+//     OwnedKeptInstance._row_write, OwnedKeptMethod.__set__ /
+//     _row_write, OwnedRef._write, OwnedScalar.__set__): C does what each
+//     does on the main thread with a row; only the paths C hands back (no
+//     row, off main, a stale `_nslot`) call them;
+//   * native_combat's helpers `_handle_of`, `_method_flag`, `_method_id`,
+//     `_write_focus_flags` and `_get_ident`: C applies their rules itself,
+//     and compares the thread with `_MAIN_IDENT` (a `_get_ident` patch,
+//     which some owned-field tests use, is invisible here);
+//   * ai.py's `_AIScriptInstance`, captured BY VALUE at install
+//     (`ai_mutators_install`): the one-argument SetPreprocessingMethod
+//     builds the instance from the captured class, so rebinding the module
+//     global later is not seen, where SetScriptModule's fallback (ai.py,
+//     Python) still reads the global at its call.
+// A future test that spies one of these for the AI fields must go through
+// a path C hands back, or patch the descriptor instance.
+// SetPreprocessingMethod on a node whose `_nslot` C cannot prove (stale, of
+// another kind, not an exact int) on the main thread is the descriptor's
+// `__set__` past its truth test: `_row_write(h, value, truth)` with the
+// truth C already took, so the method's truth test runs ONCE (B5 review
+// L2); with no `_nslot` or off the main thread, the descriptor's `_store`.
+//
 // THE BUILDER. `aitree_activate_builder(ai)` (the walk's `activate_builder`
 // op calls `activate_builder` directly; ai_driver._activate_builder is a
 // forwarder, so a patch of the name is not seen by the walk, as B3's
-// `_memoisable_evalfunc`): the old body's statements in order, over the
-// same Python containers (a dict of dependency lists, a dict of dependency
+// `_memoisable_evalfunc`): `import sys` FIRST and outside the error capture,
+// as the old body's first statement was outside its `try:` (B5 review L1:
+// a patched `__import__` sees 'sys' before anything else on every path,
+// and an error importing it propagates), then the old body's statements
+// in order, over the same Python containers (a dict of dependency lists, a dict of dependency
 // objects; `in`, `==` and hashing as Python's): `list(ai._blocks.keys())`,
 // `dict(ai._blocks)`, the dependency and dependency-object loops (an exact
 // tuple / list of the right size unpacked in C, anything else by a compiled

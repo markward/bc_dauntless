@@ -598,16 +598,27 @@ def test_a_class_with_its_own_setattr_sees_every_assignment():
 
 
 def test_a_class_with_its_own_child_descriptor_takes_it():
+    """B5 review T1: the edit is handed to the class's OWN descriptor (a spy
+    subclass of the stock one logs each edit), not done by the C fast path,
+    and the result equals the old body's."""
+    edits = []
+
+    class Spy(nc.OwnedChildList):
+        def edit(self, obj, entries):
+            edits.append((obj.GetName(), len(entries)))
+            return super().edit(obj, entries)
+
     class Mine(SequenceAI):
-        _ais = nc.OwnedChildList(init=())
+        _ais = Spy(init=())
 
     def scenario(made):
+        del edits[:]
         n = Mine(None, "mine")
         made[:] = [n]
         n.AddAI(_plain())
         n.AddAI(_NoRow())
-        return None
-    _same(scenario)
+        return list(edits)
+    assert _same(scenario) == [("mine", 1), ("mine", 2)]
 
 
 def test_a_priority_too_large_for_the_row_is_refused_as_before():
@@ -621,6 +632,9 @@ def test_a_priority_too_large_for_the_row_is_refused_as_before():
             pl.AddAI(_plain(), 1 << 70)
         with pytest.raises(ValueError):
             pl.AddAI(_plain(), "x")
+        # B5 review T2: `int(None)`'s TypeError, as the old body's.
+        with pytest.raises(TypeError, match="NoneType"):
+            pl.AddAI(_plain(), None)
         after = nc.setter_refusals().get("ain_ais", 0) if hasattr(
             nc, "setter_refusals") else 0
         return after - before
@@ -654,6 +668,36 @@ def test_a_stale_node_raises_as_before():
                                re.sub(r"\d{6,}", "<h>", str(e))))
         return errors
     _same(scenario)
+
+
+def test_a_stale_node_tests_the_methods_truth_once():
+    """B5 review L2: SetPreprocessingMethod on a node whose `_nslot` names
+    no row runs the method's truth test ONCE (OwnedKeptMethod.__set__ hands
+    its truth to `_row_write`), then raises the binding's error, as the old
+    body did. (The two-argument form writes the instance first, which
+    raises before the method is reached, in both bodies.)"""
+    class Method(str):
+        def __bool__(self):
+            truths.append(1)
+            return True
+
+    def scenario(made):
+        node = ai.PreprocessingAI_Create(None, "pre")
+        made[:] = []
+        _h.combat_unregister(node._nslot)
+        try:
+            node.SetPreprocessingMethod(Method("Update"))
+            return None
+        except Exception as e:                 # noqa: BLE001
+            return (type(e).__name__, re.sub(r"\d{6,}", "<h>", str(e)))
+
+    counts = []
+    for oracle in (True, False):
+        truths = []
+        out, extra = _run(scenario, oracle)
+        counts.append((len(truths), extra))
+    assert counts[0] == counts[1]
+    assert counts[0][0] == 1 and counts[0][1] is not None, counts
 
 
 # ── the BuilderAI activation ─────────────────────────────────────────────────
@@ -859,6 +903,63 @@ def test_a_dotted_module_not_imported_is_imported_by_name(monkeypatch):
         assert [s for s in seen if s[0].startswith("_b5")] == [
             ("_b5_not_a_pkg.sub", (), {})]
         assert b._activation_error[0] == "ModuleNotFoundError"
+
+
+@pytest.mark.parametrize("case", ["ok", "cycle", "unpack_int"])
+def test_import_sys_is_the_first_statement(case, monkeypatch):
+    """B5 review L1: the old body's `import sys` ran first, outside its
+    `try:`, so a patched ``__import__`` sees ``'sys'`` before any other
+    import, on every path, the ones failing before the module lookup
+    included."""
+    seen = []
+    real = builtins.__import__
+
+    def spy(name, *a, **k):
+        seen.append(name)
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", spy)
+    k = dict(_DIAMOND)
+    if case == "cycle":
+        k["deps"] = [("A", "D")] + k["deps"]
+    elif case == "unpack_int":
+        k["mutate"] = lambda b: b._dependencies.append(7)
+    logs = []
+    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+        during = []
+
+        def traced(b, _activate=activate, _during=during):
+            del seen[:]
+            try:
+                _activate(b)
+            finally:
+                _during[:] = seen
+        out = _builder_case(**k)([], traced)
+        # The body's own imports (the builders' constructions import too).
+        logs.append(([s for s in during if s == "sys" or s.startswith("_b5")],
+                     during[:1], out[1]))
+    assert logs[0] == logs[1]
+    assert logs[0][1] == ["sys"] and logs[0][0].count("sys") == 1, logs
+
+
+def test_an_error_importing_sys_propagates_and_sets_nothing(monkeypatch):
+    """B5 review L1: `import sys` is outside the old body's `try:`, so its
+    Exception is raised, not captured into `_activation_error`."""
+    real = builtins.__import__
+
+    def refuse(name, *a, **k):
+        if name == "sys":
+            raise ImportError("no sys")
+        return real(name, *a, **k)
+    for activate in (_Old.activate_builder, ai_driver._activate_builder):
+        b = BuilderAI(_ship(), "R", _module(
+            BuilderCreate1=lambda s: PlainAI(s, "x")))
+        b.AddAIBlock("A", "BuilderCreate1")
+        with monkeypatch.context() as mp:
+            mp.setattr(builtins, "__import__", refuse)
+            with pytest.raises(ImportError, match="no sys"):
+                activate(b)
+        assert b._activated is False and b._activation_failed is False
+        assert b._activation_error is None and b._status != US_DONE
 
 
 def test_note_growth_is_called_by_name_once_on_success(monkeypatch):

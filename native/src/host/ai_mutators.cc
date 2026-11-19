@@ -718,6 +718,39 @@ int kept_instance_impl(PyObject* node, bool pre, PyObject* value, const Names* n
     return 0;
 }
 
+// OwnedKeptMethod.__set__ past its truth test, for a node C did not prove
+// (B5 review L2): `d = obj.__dict__; h = d.get("_nslot")`; on the main
+// thread with an `_nslot` (stale, of another kind, not an exact int) the
+// descriptor's `_row_write(h, value, truth)` with the truth already taken,
+// so the method's truth test runs once, then the name popped and the keep;
+// else (no `_nslot`, off the main thread) the descriptor's `_store`.
+PyObject* dict_get(PyObject* d, PyObject* key, const Names* n);
+
+int method_unproven(PyObject* node, PyObject* value, int truth, const Names* n) {
+    static PyObject* const row_write = PyUnicode_InternFromString("_row_write");
+    if (row_write == nullptr) return -1;
+    Ref dict(PyObject_GetAttr(node, n->dict_));
+    if (!dict) return -1;
+    Ref slot(dict_get(dict.get(), n->nslot, n));
+    if (!slot) return -1;
+    if (slot.get() != Py_None) {
+        const int m = on_main(n);
+        if (m < 0) return -1;
+        if (m == 1) {
+            Ref t(PyLong_FromLong(truth));
+            if (!t) return -1;
+            Ref r(PyObject_CallMethodObjArgs(g_stock.pre_method, row_write, slot.get(), value,
+                                             t.get(), nullptr));
+            if (!r) return -1;
+            if (dict_pop(dict.get(), n->pre_method) < 0) return -1;
+            if (value == Py_None) return dict_pop(dict.get(), n->pre_method_keep);
+            return PyObject_SetItem(dict.get(), n->pre_method_keep, value);
+        }
+    }
+    Ref r(PyObject_CallMethodObjArgs(g_stock.pre_method, n->store, node, value, nullptr));
+    return r ? 0 : -1;
+}
+
 // OwnedKeptMethod.__set__: the truth test first (a raise writes nothing),
 // then the row (presence, truth, the name's id), the name popped and the
 // keep; with no row or off the main thread, the descriptor's `_store`.
@@ -731,10 +764,7 @@ int method_impl(PyObject* node, PyObject* value, const Names* n) {
     PyObject* d = nullptr;
     const int row = node_row(node, n, &h, &d);
     if (row < 0) return -1;
-    if (row == 0) {
-        Ref r(PyObject_CallMethodObjArgs(g_stock.pre_method, n->store, node, value, nullptr));
-        return r ? 0 : -1;
-    }
+    if (row == 0) return method_unproven(node, value, truth, n);
     Ref dict(Py_NewRef(d));
     std::int64_t id = -1;
     if (set_i(h, cb::Field::ain_pre_method_set, value == Py_None ? 0 : 1) < 0 ||
@@ -877,8 +907,27 @@ PyObject* dict_get(PyObject* d, PyObject* key, const Names* n) {
     return PyObject_CallMethodObjArgs(d, n->get, key, nullptr);
 }
 
-// The old body inside its `try:` (the header). 0, or -1 with the error.
-int builder_body(PyObject* ai, PyObject* g, const Names* n) {
+// The old body's first statement, `import sys`, outside its `try:` (B5
+// review L1): the IMPORT_NAME, the builtins' `__import__` called as a
+// function frame calls it. A new reference, or nullptr with the error.
+PyObject* import_sys(PyObject* g, const Names* n) {
+    PyObject* b = builtins_of(g, n);
+    if (b == nullptr) return nullptr;
+    PyObject* imp = PyDict_GetItemWithError(b, n->import_);
+    if (imp == nullptr) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_ImportError, "__import__ not found");
+        return nullptr;
+    }
+    Ref imp_held(Py_NewRef(imp));
+    Ref zero(PyLong_FromLong(0));
+    if (!zero) return nullptr;
+    return PyObject_CallFunctionObjArgs(imp_held.get(), n->sys, g, Py_None, Py_None,
+                                        zero.get(), nullptr);
+}
+
+// The old body inside its `try:` (the header), `sys` the module its first
+// statement imported. 0, or -1 with the error.
+int builder_body(PyObject* ai, PyObject* sys, PyObject* g, const Names* n) {
     Ref block_names;
     {
         Ref blocks(PyObject_GetAttr(ai, n->blocks));
@@ -993,20 +1042,7 @@ int builder_body(PyObject* ai, PyObject* g, const Names* n) {
     // mod = sys.modules.get(ai._module_name); else __import__(...)
     Ref mod;
     {
-        PyObject* b = builtins_of(g, n);
-        if (b == nullptr) return -1;
-        PyObject* imp = PyDict_GetItemWithError(b, n->import_);  // `import sys`
-        if (imp == nullptr) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_ImportError, "__import__ not found");
-            return -1;
-        }
-        Ref imp_held(Py_NewRef(imp));
-        Ref zero(PyLong_FromLong(0));
-        if (!zero) return -1;
-        Ref sys(PyObject_CallFunctionObjArgs(imp_held.get(), n->sys, g, Py_None, Py_None,
-                                             zero.get(), nullptr));
-        if (!sys) return -1;
-        Ref modules(PyObject_GetAttr(sys.get(), n->modules));
+        Ref modules(PyObject_GetAttr(sys, n->modules));
         if (!modules) return -1;
         Ref mname(PyObject_GetAttr(ai, n->module_name));
         if (!mname) return -1;
@@ -1257,7 +1293,10 @@ int activate_builder(PyObject* ai, PyObject* driver_globals) {
     if (n == nullptr) return -1;
     if (require_installed() < 0) return -1;
     Ref held(Py_NewRef(ai));
-    if (builder_body(ai, driver_globals, n) == 0) return 0;
+    // import sys   (first, outside the try: its error propagates)
+    Ref sys(import_sys(driver_globals, n));
+    if (!sys) return -1;
+    if (builder_body(ai, sys.get(), driver_globals, n) == 0) return 0;
     if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;  // a BaseException
     PyObject *type = nullptr, *value = nullptr, *tb = nullptr;
     PyErr_Fetch(&type, &value, &tb);
