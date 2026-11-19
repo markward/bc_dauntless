@@ -166,6 +166,19 @@ _NOW_C = frozenset({
     (_WS, "TractorBeamSystem.StartFiring"),
     (_AD, "_sync_fire_script_target_subsystem"),
 })
+#: Python defs Stage 9+10 Task D4 replaced with C after 5b (spec
+#: 2026-11-19-native-app-stage9-10-design.md, the D4 as-built block): the
+#: effect drain is C, and effect_queue's ``deferring`` / ``session_ended`` /
+#: ``flush`` ARE the C functions (``_h.effect_*``). Pinned as C like
+#: :data:`_NOW_C` (no Python code, so no Python frame of theirs can be
+#: entered); ``flush`` is not one of :data:`FIVE_B_NAMES` (the K1 session's
+#: end used to enter it directly under "engine": it was :data:`ALLOWED`),
+#: so it is pinned C here and judged wherever entered.
+_NOW_C_STAGE910 = frozenset({
+    (_EQ, "deferring"),
+    (_EQ, "session_ended"),
+    (_EQ, "flush"),
+})
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
 #: builds the ship list _k1_system_ships built (Task 2).
@@ -176,7 +189,7 @@ _GONE = frozenset({
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.
-_ANYWHERE = _NOW_C | _GONE | {_SDK_TV}
+_ANYWHERE = _NOW_C | _NOW_C_STAGE910 | _GONE | {_SDK_TV}
 
 _IS_STOCK = ("engine.appc.ai_native", "preprocessor_is_stock")
 
@@ -192,17 +205,16 @@ ASSERTED = FIVE_B_NAMES if _MEMOS_LIVE else FIVE_B_NAMES - {_IS_STOCK}
 
 #: The Python a native body of the fire path may enter DIRECTLY under the
 #: "engine" context, each with its reason. Everything else ours under
-#: "engine" is C since 5b. (Under "stand-in" the direct calls are the SDK
+#: "engine" is C since 5b. Since Stage 9+10 Task D4 that is everything with
+#: the memos live: the K1 session's end runs the C drain, whose deliveries
+#: (spawns, events, sounds: Python by design, B5) are entered under the
+#: innermost "delivery" context, not "engine" (``effect_queue.flush``, the
+#: one entry 5b allowed here, is C: :data:`_NOW_C_STAGE910`). (Under "stand-in" the direct calls are the SDK
 #: body's own -- App casts, getters with Python bodies, SetPowerLevel:
 #: SDK-forced, B11 -- and only FIVE_B_NAMES is judged there.)
 #: (fire::update's choice counter, ``ai_native.count``, is written in place
 #: since Stage 5 Task 9: no longer entered.)
-ALLOWED = {
-    (_EQ, "flush"):
-        "the K1 session's end delivers its held effects (session_ended's "
-        "flush(boundary=False), B5): spawns, events and sounds are Python "
-        "deliveries by design",
-}
+ALLOWED = {}
 if not _MEMOS_LIVE:
     # PF8: without the memos (any Python but 3.11, or DAUNTLESS_AI_MEMOS=0)
     # the C Update asks the stock rule and the module surface on every call
@@ -416,7 +428,7 @@ def test_every_name_is_spelled_as_the_code_spells_it():
     5b made C resolves to no Python code; a name 5b deleted is absent."""
     from engine.appc import ai_sensor_gate
     import AI.Preprocessors as pp
-    for module_name, qualname in sorted(FIVE_B_NAMES):
+    for module_name, qualname in sorted(FIVE_B_NAMES | _NOW_C_STAGE910):
         obj = _resolve(module_name, qualname)
         key = (module_name, qualname)
         if key == _SDK_TV:
@@ -431,6 +443,12 @@ def test_every_name_is_spelled_as_the_code_spells_it():
         if key in _NOW_C:
             assert getattr(obj, "__code__", None) is None, (
                 "5b replaced this Python def with C", key)
+            continue
+        if key in _NOW_C_STAGE910:
+            assert getattr(obj, "__code__", None) is None, (
+                "Stage 9+10 Task D4 replaced this Python def with C", key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
             continue
         if "<locals>" in qualname:
             assert qualname.split(".<locals>.")[0] == obj.__qualname__
@@ -548,9 +566,13 @@ def _census_run(n_ships):
 def test_census_of_engine_frames_by_native_context(capsys):
     """Task 9's review input: every engine frame the scene enters with no SDK
     frame above it, at N and 2N ships, labelled by the B11 context at entry
-    ("stand-in", "engine", or None outside every native body), sorted by
-    growth (calls at 2N minus calls at N). Asserts only that it is not
-    vacuous."""
+    ("stand-in", "engine", "delivery", or None outside every native body),
+    sorted by growth (calls at 2N minus calls at N). Asserts only that it is
+    not vacuous: frames were seen under the native fire bodies' contexts.
+    Since Stage 9+10 Task D4 the K1 session's end delivers its held effects
+    from the C drain under the innermost "delivery" context (spec, D4
+    as-built), so that is where the session-end Python is seen; before, it
+    was "engine" (the Python flush)."""
     n = 4
     small = _census_run(n)
     large = _census_run(2 * n)
@@ -568,5 +590,5 @@ def test_census_of_engine_frames_by_native_context(capsys):
     with capsys.disabled():
         print("\n" + "\n".join(lines))
     assert rows, "the census saw no engine frame at all"
-    assert {k[2] for k in keys} >= {"engine", "stand-in"}, (
+    assert {k[2] for k in keys} >= {"delivery", "stand-in"}, (
         "the census saw no frame under a native fire body")
