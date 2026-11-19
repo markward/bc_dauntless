@@ -403,7 +403,8 @@ _REQUIRED_BINDINGS = (
     # (Stage 9+10 Task A3, spec §4.2 A3; ai_row_init.cc).
     "ai_node_init", "condition_init", "ai_row_plans_clear",
     # The AI node and condition id lookups (Stage 9+10 Task B6, ai_ids.h).
-    "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_by_id", "condition_script_by_id",
+    "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_ids_bind_deferred",
+    "ai_by_id", "condition_script_by_id",
     "condition_by_obj_id", "condition_obj_id_forget",
     "condition_obj_ids_clear",
 )
@@ -529,6 +530,7 @@ def _go_live() -> None:
         _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
     _pending_rows.clear()
+    _pending_id_binds.clear()
 
 
 def _push_mirror_state() -> None:
@@ -4050,7 +4052,12 @@ def _method_flag(value, name) -> int:
     first (`ConditionScript.SetActive`'s `if self._instance`, spec §15 item
     12) runs Python there. None is the absent instance: METHOD_NONE.
     Accepted divergence (R14): an instance-level `name` is not seen. The
-    flag does not say whether the call raises."""
+    flag does not say whether the call raises.
+
+    TWINS (change all three together; A+B review M-3): ai_mutators.cc
+    `method_flag` / `class_method_flag_c` (the same rule in C) and
+    condition_edges.cc `instance_method_state` (its narrow NONE proof);
+    test_stage910_method_flags.py cross-checks them."""
     if value is None:
         return METHOD_NONE
     cls = type(value)
@@ -5851,6 +5858,21 @@ def new_row_token(xform):
 # forget_rows (every object row-less from there).
 _pending_rows: dict = {}
 
+# The id entries (native/src/host/ai_ids.h) a pending object's constructor
+# could not make with no row (A+B review M-2; our design): (the pending
+# entry's weakref, map, key), in call order. _register_pending makes them
+# once the rows exist; emptied with _pending_rows.
+_pending_id_binds: list = []
+
+
+def _defer_id_bind(obj, which: int, key) -> None:
+    """ai_ids.cc's `defer`: an id entry for row-less `obj`, kept for
+    configure() when `obj` waits for its deferred row (else nothing: a
+    row-less object after forget_rows enters no id, as before)."""
+    ent = _pending_rows.get(id(obj))
+    if ent is not None and ent[0]() is obj:
+        _pending_id_binds.append((ent[0], which, key))
+
 
 def _defer(obj, kind: str) -> None:
     key = id(obj)
@@ -5873,13 +5895,22 @@ def _register_pending() -> list:
     registration order, nothing pushed yet (every handle exists before any
     push: a reference to an object recorded later resolves). An
     ObjectClass's token (made at construction, handle -1) takes its row's
-    handle: one token, never two. Returns [(handle, object)] for
-    _push_pending."""
+    handle: one token, never two. Then the id entries the constructors
+    deferred (_pending_id_binds, A+B review M-2), in call order, as
+    construction made them once configured: an AI node or condition built
+    before configure() is found by GetAIByID / ConditionScript_GetByID /
+    TGObject_GetTGObjectPtr from here. A failed go-live takes the rows back
+    (_take_back_rows: their entries go with them) and keeps the list for
+    the next. Returns [(handle, object)] for _push_pending."""
     rows = []
     for ref, kind in list(_pending_rows.values()):
         obj = ref()
         if obj is not None and "_nslot" not in obj.__dict__:
             rows.append((_register_row(obj, kind), obj))
+    for ref, which, key in list(_pending_id_binds):
+        obj = ref()
+        if obj is not None:
+            _h.ai_ids_bind_deferred(obj, which, key)
     return rows
 
 
@@ -5942,6 +5973,7 @@ def forget_rows() -> None:
     # left for it to name.
     _h.combat_rows_clear()
     _pending_rows.clear()           # row-less from here too
+    _pending_id_binds.clear()
     # The Profile rows go with the clear too: no set row is left to name
     # one, and the next set push registers its system's row afresh.
     _profiles.clear()

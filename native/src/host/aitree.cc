@@ -496,6 +496,33 @@ int on_descriptor_main_thread() {
     return PyThread_get_thread_ident() == ident ? 1 : 0;
 }
 
+// THE MAIN-THREAD WALK (Stage 9+10 A+B review M-1; our design): every
+// walk entry (run_core: aitree_tick, aitree_run's kinds, the condition
+// refresh and the main-thread halves of the forwarders; and the roster,
+// aitree_tick_all) refuses a thread other than native_combat's
+// `_MAIN_IDENT` (on_descriptor_main_thread, the descriptors' own test)
+// with RuntimeError, before anything is walked, read or written. Since
+// Track B the walk writes owned fields straight into the rows
+// (`cond_active`, the focus latches, `ain_done_fired`, the verdicts), so
+// off the main thread it would race an older queued push of the same
+// field (the lost update B1 review M-3 closed for the forwarders). The
+// Python-callable forwarders that branch off the main thread before
+// reaching here (condition_set_active, `_dispatch_lost_focus`, the tree
+// detach, the B5 mutators) keep their attribute bodies. Recorded for
+// Stage 11: a worker walk needs this lifted with the direct writes made
+// thread-aware. 0, or -1 with an error.
+int require_main_walk() {
+    const int main = on_descriptor_main_thread();
+    if (main < 0) return -1;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "aitree: the AI tree walk runs on the main thread only "
+                        "(native_combat._MAIN_IDENT)");
+        return -1;
+    }
+    return 0;
+}
+
 // The walk's entries before configure() (Stage 7a spec §2.4; Task 5,
 // review L3; our design): `native_combat._enabled` exactly True, else the
 // native entries' shared RuntimeError naming configure() (the text of
@@ -4191,6 +4218,7 @@ template <typename F>
 PyObject* run_core(const Ctx& c, PyObject* gt, int breakdown, F&& body) {
     // P12: the game time as a double for the core (an int is exact below
     // 2**53); the bridge hands Python the object itself.
+    if (require_main_walk() < 0) return nullptr;
     double g = 0.0;
     if (gt != nullptr) {
         g = PyFloat_AsDouble(gt);
@@ -4809,6 +4837,7 @@ PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     // Before the roster, which has touched no walk state yet.
     if (require_configured() < 0) return nullptr;
+    if (require_main_walk() < 0) return nullptr;
     PyObject* r;
     try {
         r = tick_all_impl(args[0], args[1]);

@@ -222,6 +222,100 @@ def test_the_corpus_sees_both_kinds_of_hook():
     assert not seen["Deactivate"]
 
 
+# ── the three copies of the rule agree (A+B review M-3) ───────────────────
+# The method-presence rule has three implementations, each with its own
+# tests: native_combat's `_method_flag` / `_class_method_flag` (Python, the
+# reference), ai_mutators.cc's `method_flag` (the B5 mutators' kept-instance
+# writes) and condition_edges.cc's `instance_method_state` (the edges'
+# narrow "provably nothing to call" proof before a skip). The C pair is
+# read through the test-only `_h._test_method_flags(value, name)`. Agreement:
+# the C flag EQUALS Python's; the edge state is Current / Override exactly
+# when the narrow proof holds (no `__bool__` / `__len__` / `__getattr__`,
+# object's `__getattribute__`, `name` nowhere in the MRO; Override when the
+# instance itself has `name`), else Stale; and a non-Stale state implies
+# Python's NONE. A NONE that is not the narrow case (a non-callable class
+# attribute) is Stale: B1 review N-3's standing exception, Python asked.
+
+_CURRENT, _STALE, _OVERRIDE = 0, 1, 2
+_TWIN_NAMES = FOCUS + ACTIVATION + ("Update", "DamageEvent")
+
+
+def _narrow_none(value, name):
+    cls = type(value)
+    return (all(nc._class_attr(cls, d) is nc._NO_CLASS_ATTR
+                for d in ("__bool__", "__len__", "__getattr__", name))
+            and nc._class_attr(cls, "__getattribute__")
+            is nc._OBJECT_GETATTRIBUTE)
+
+
+def _assert_twins_agree(value, name):
+    py = nc._method_flag(value, name)
+    c_flag, state = _h._test_method_flags(value, name)
+    where = (type(value).__name__, name)
+    assert c_flag == py, where
+    if _narrow_none(value, name):
+        own = name in getattr(value, "__dict__", {})
+        assert state == (_OVERRIDE if own else _CURRENT), where
+    else:
+        assert state == _STALE, where
+    if state != _STALE:
+        assert py == NONE, where
+
+
+def _stock_twin_cases():
+    from engine.appc import ai as ai_mod
+    out = [("engine.appc.ai", cls) for cls in _classes_of("engine.appc.ai")
+           if cls.__module__ == ai_mod.__name__]
+    for module_name in _sdk_modules():
+        out += [(module_name, cls) for cls in _classes_of(module_name)]
+    return out
+
+
+def test_the_three_copies_agree_on_every_stock_class():
+    cases = _stock_twin_cases()
+    assert len(cases) > 60
+    for _module, cls in cases:
+        inst = _bare(cls)
+        for name in _TWIN_NAMES:
+            _assert_twins_agree(inst, name)
+
+
+class _Absent:
+    pass
+
+
+class _OwnHook:
+    pass
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _Both(), lambda: _Absent(), lambda: _Dynamic(), lambda: _Truthy(),
+    lambda: _Sized(), lambda: _Neither(), lambda: _Static(), lambda: _Prop(),
+    lambda: _Intercepting(), lambda: _CallableAttr(), lambda: _InheritsBool(),
+    lambda: object(), lambda: None, lambda: _AIScriptInstance(None)],
+    ids=["defined", "absent", "getattr", "bool", "len", "non-callable",
+         "staticmethod", "property", "getattribute", "callable-attr",
+         "inherited-bool", "object", "None", "data-bag"])
+def test_the_three_copies_agree_on_synthetic_classes(make):
+    for name in _TWIN_NAMES:
+        _assert_twins_agree(make(), name)
+
+
+def test_an_instance_level_hook_is_override_on_the_edges_only():
+    """The flags read the class (R14: NONE); the edges' proof sees the
+    instance's own attribute (B1 review M-1: Override, the Python path)."""
+    o = _OwnHook()
+    o.GotFocus = lambda: None
+    _assert_twins_agree(o, "GotFocus")
+    assert _h._test_method_flags(o, "GotFocus") == (NONE, _OVERRIDE)
+
+
+def test_a_non_callable_class_attribute_is_the_stale_exception():
+    """B1 review N-3 (standing): NONE by the flag, but not the narrow case,
+    so an edge asks Python (refresh_verdict) every time."""
+    assert _h._test_method_flags(_Neither(), "GotFocus") == (NONE, _STALE)
+
+
 # ── PlainAI._script_instance and the focus flags ──────────────────────────
 
 class _Leaf:

@@ -1087,18 +1087,24 @@ def test_off_the_main_thread_a_gate_detaches_in_the_rows_order(monkeypatch):
     assert root._focused_preprocessors == [] and root._active_nodes == []
 
 
-# ── a patched GetAllAIsInTree on a stock tree (B4 review m-3) ───────────────
+# ── a patched GetAllAIsInTree on a stock tree (THE PATCH RULE) ──────────────
 
 @pytest.mark.parametrize("where", ["instance", "class"])
 def test_a_patched_get_all_ais_in_tree_on_a_stock_tree_is_not_called(
         where, monkeypatch):
-    """Ruled (B4 review m-3): GetAllAIsInTree is App (SWIG) surface, so under
-    the Appc contract (no per-call gate honouring a Python override of an App
-    method) the detach lists a stock tree on the rows and never calls an
-    override -- on the instance or patched on the stock class -- and runs no
-    `tree_nodes` op. (A NotStock node still sends its tree to its own
-    GetAllAIsInTree: test_a_foreign_node_lists_its_tree_through_get_all_ais_
-    in_tree.)"""
+    """THE PATCH RULE (controller ruling on the A+B review I-1; ai_walk.h;
+    it supersedes the B4 review m-3 premise that GetAllAIsInTree is "App
+    (SWIG) surface": the SDK's App.py binds none). EDGE / ACTION hooks
+    (Activate / Deactivate, a condition's SetActive / SetInactive, GotFocus
+    / LostFocus, `_on_activated` / `_on_deactivated`, ClearAI, builder and
+    SDK block functions, script-instance hooks) are CALLED when patched;
+    tree-STATE READS (HasFocus, GetAI, GetAllAIsInTree, GetStatus,
+    IsActive, ...) are read from the rows and a patch is not seen. So the
+    detach lists a stock tree on the rows and never calls a GetAllAIsInTree
+    override -- on the instance or patched on the stock class -- and runs
+    no `tree_nodes` op, while the LostFocus edge behind it is called. (A
+    NotStock node still sends its tree to its own GetAllAIsInTree:
+    test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree.)"""
     from engine.appc.ai import PriorityListAI
     log = []
     leaf = _focus_leaf("leaf", log)
@@ -1258,3 +1264,81 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_by_name(
     ai_driver.tick_all_ai(2.0)
     assert fired == [(s, root)]
     assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
+
+
+# ── the walk is main-thread only (A+B review M-1) ───────────────────────────
+# Since Track B the walk writes owned fields straight into the rows
+# (`cond_active`, the focus latches, `ain_done_fired`, the verdicts), so a
+# walk off the main thread would race an older queued push of the same
+# field (the lost update B1 review M-3 closed for the forwarders). Ruled
+# (our design): every walk entry raises RuntimeError off the main thread
+# (`native_combat._MAIN_IDENT`, the descriptors' own test) before anything
+# is walked, read or written. The Python-callable forwarders that branch
+# off main (condition_set_active, `_dispatch_lost_focus`, the detach, the
+# mutators) are the off-main paths, above.
+
+def _off_main(mp):
+    import threading
+    from engine.appc import native_combat as nc
+    mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+
+
+def _walked_tree(log):
+    cond = _named_cond("C", log)
+    leaf = _focus_leaf("leaf", log)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(_status_gate("gate", [cond], leaf), 0)
+    return root, cond, leaf
+
+
+@pytest.mark.parametrize("entry", ["tick_ai", "_tick_priority_list"])
+def test_a_walk_off_the_main_thread_raises_before_anything_runs(entry):
+    log = []
+    root, cond, leaf = _walked_tree(log)
+    d0 = _h.aitree_bridge_counts()
+    with pytest.MonkeyPatch.context() as mp:
+        _off_main(mp)
+        with pytest.raises(RuntimeError, match="main thread"):
+            getattr(ai_driver, entry)(root, 0.0)
+    assert log == []
+    assert _h.aitree_bridge_counts() == d0
+    assert not leaf._is_active_in_tree and cond.IsActive() == 0
+    # On the main thread again the same tree walks as ever.
+    ai_driver.tick_ai(root, 0.0)
+    assert ("GotFocus", "leaf") in log and ("Activate", "C") in log
+
+
+def test_the_roster_off_the_main_thread_raises_before_any_ship_walks(
+        monkeypatch):
+    from tests.helpers.ai_rows import roster_sets
+    log = []
+    s = _ship("M")
+    root, cond, leaf = _walked_tree(log)
+    s.SetAI(root)
+    roster_sets(monkeypatch, [("S", [s])])
+    with pytest.MonkeyPatch.context() as mp:
+        _off_main(mp)
+        with pytest.raises(RuntimeError, match="main thread"):
+            ai_driver.tick_all_ai(0.0)
+    assert log == [] and not leaf._is_active_in_tree
+    ai_driver.tick_all_ai(0.0)
+    assert ("GotFocus", "leaf") in log
+
+
+def test_a_walk_on_another_real_thread_raises():
+    import threading
+    log = []
+    root, _cond, leaf = _walked_tree(log)
+    out = []
+
+    def run():
+        try:
+            ai_driver.tick_ai(root, 0.0)
+        except BaseException as e:          # noqa: BLE001 - handed back
+            out.append(e)
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(10.0)
+    assert len(out) == 1 and type(out[0]) is RuntimeError, out
+    assert "main thread" in str(out[0])
+    assert log == [] and not leaf._is_active_in_tree

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "combat_write_apply.h"  // rowobj::borrowed
+#include "condition_edges.h"     // instance_method_state (the third twin)
 #include "dauntless/combat/mirror.h"
 #include "host_bindings.h"       // owned::try_ref_store
 #include "instance_dict.h"       // k1_built_dict
@@ -265,6 +266,10 @@ int dict_pop(PyObject* d, PyObject* key) {
 }
 
 // ── The method flags (native_combat._method_flag's R14 rule) ────────────────
+// TWINS (change all three together; A+B review M-3): native_combat's
+// `_method_flag` / `_class_method_flag` (the reference) and
+// condition_edges.cc `instance_method_state` (the edges' narrow NONE proof);
+// test_stage910_method_flags.py cross-checks them (`_test_method_flags`).
 
 // `_class_method_flag(cls, name)`, or -1 "ask Python" (a metatype other
 // than `type` anywhere it reads).
@@ -1256,6 +1261,26 @@ PyObject* py_builder_install(PyObject*, PyObject* const* args, Py_ssize_t nargs)
     Py_RETURN_NONE;
 }
 
+// TEST-ONLY (A+B review M-3; our design): `_test_method_flags(value,
+// name)` -> (this file's `method_flag`, condition_edges'
+// `instance_method_state`), the two C copies of native_combat's
+// `_method_flag` rule, for test_stage910_method_flags.py's cross-check of
+// all three. Runs no Python code unless `method_flag` hands a non-`type`
+// metatype to Python (as on its real path).
+PyObject* py_test_method_flags(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "_test_method_flags(value, name: str)");
+        return nullptr;
+    }
+    const Names* n = names();
+    if (n == nullptr) return nullptr;
+    if (require_installed() < 0) return nullptr;
+    std::int64_t flag = 0;
+    if (method_flag(args[0], args[1], n, &flag) < 0) return nullptr;
+    const int state = condition_edges::instance_method_state(args[0], args[1]);
+    return Py_BuildValue("(Li)", static_cast<long long>(flag), state);
+}
+
 template <PyObject* (*F)(PyObject*, PyObject* const*, Py_ssize_t)>
 PyCFunction fast() {
     return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(F));
@@ -1281,6 +1306,9 @@ PyMethodDef kDefs[] = {
     {"ai_mutators_install", fast<py_mutators_install>(), METH_FASTCALL,
      "ai_mutators_install(stock, native_combat_globals): the stock descriptors the "
      "mutators prove against (engine.appc.ai at import)."},
+    {"_test_method_flags", fast<py_test_method_flags>(), METH_FASTCALL,
+     "_test_method_flags(value, name) -> (method_flag, instance_method_state): "
+     "TEST-ONLY, the C twins of native_combat._method_flag (ai_mutators.cc)."},
     {"aitree_builder_install", fast<py_builder_install>(), METH_FASTCALL,
      "aitree_builder_install(driver_globals): ai_driver's module dict "
      "(engine.appc.ai_driver at import)."},

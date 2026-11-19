@@ -574,7 +574,7 @@ class ArtificialIntelligence:
         # activation (BaseAI vtable +0x20/+0x24, ai-architecture.md Sec.6),
         # distinct from IsActive()/_status: "has the driver's dispatch
         # reached this node on the active path this tick", set and cleared
-        # by SetActive()/SetInactive() below.
+        # by the walk's activation edge (and SetInactive() below).
         # Per-node script-exception record, set by
         # ai_driver._report_script_error (from the native walk, or from
         # _run_script_step for Python callers) when this node's SDK script
@@ -785,15 +785,12 @@ class ArtificialIntelligence:
     # path this tick), guarded so each fires exactly once per transition --
     # not every tick. This is a different question from IsActive()
     # (US_ACTIVE vs DORMANT/DONE) above; do not conflate the two.
-    def SetActive(self) -> None:
-        """Node became active in the tree. Appc guards this with a byte flag
-        so it fires ONCE per activation, not every tick (BaseAI vtable
-        +0x20)."""
-        if self._is_active_in_tree:
-            return
-        self._is_active_in_tree = True
-        self._on_activated()
-
+    # The activation edge is the walk's own (ai_walk.cc `activation()`: the
+    # `_is_active_in_tree` row, then `_on_activated`); a node's SetActive is
+    # no App surface (the retail App lists none for ArtificialIntelligence)
+    # and nothing called it, so it is gone (A+B review M-3). SetInactive
+    # stays: the tree detach's attribute body (row-less roots, off the main
+    # thread) calls it.
     def SetInactive(self) -> None:
         """Node was deactivated (BaseAI vtable +0x24). Matching edge."""
         if not self._is_active_in_tree:
@@ -1329,9 +1326,11 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
     #
     # The walk runs this loop natively on an edge (Stage 9+10 Task B1;
     # ai_walk.cc conditions_edge): `ain_hook` 1 names these two methods.
-    # They stay so a Python caller (ArtificialIntelligence.SetActive, a
-    # subclass's super()) gets the same loop: each condition's SetActive /
-    # SetInactive as the native edge dispatches it, over the list as read.
+    # They stay as `freeze_stock_hooks`' identity sentinels and so a Python
+    # caller (ArtificialIntelligence.SetInactive in the detach's attribute
+    # body, a subclass's super()) gets the same loop: each condition's
+    # SetActive / SetInactive as the native edge dispatches it, over the
+    # list as read.
     def _on_activated(self) -> None:
         for cond in self._conditions:
             _h.condition_set_active(cond, True)

@@ -151,26 +151,119 @@ def test_an_object_resurrected_by_its_finaliser_is_still_found():
     assert App.TGObject_GetTGObjectPtr(cid) is None
 
 
-def test_an_object_built_without_a_row_is_not_found_by_id():
-    """B6 review L1, the rule ai_ids.h states (our design): an entry names
-    the object's row as its handle when it is made, so an object built with
-    no row (before configure(): only tests) is never found, not even after
-    configure() gives it its deferred row. (Production configures before any
-    AI or condition is built.)"""
+def test_an_object_built_before_configure_is_found_once_it_has_its_row():
+    """A+B review M-2 (our design): an AI node or condition built before
+    configure() (only tests: `_unconfigure`) has no row, so its id step
+    enters nothing then; configure() gives it its deferred row
+    (_register_pending) and makes the entries its construction would have
+    made, in construction order, with no counter advanced. Before configure
+    nothing is found (an entry names a row)."""
     from engine.appc import native_combat
     native_combat._unconfigure()
     try:
         node, cond = ai.PlainAI_Create(None, "N"), ai.TGCondition()
+        script = _cond_script()
         assert "_nslot" not in node.__dict__
         assert "_nslot" not in cond.__dict__
-        nid, cid = node.GetID(), cond.GetObjID()
+        nid, cid, sid = node.GetID(), cond.GetObjID(), script.GetObjID()
+        next_ai = ai.ArtificialIntelligence._next_id
         assert App.ArtificialIntelligence_GetAIByID(nid) is None
         assert App.TGObject_GetTGObjectPtr(cid) is None
+        assert ai.ConditionScript_GetByID(sid) is None
     finally:
         native_combat.configure({})
     assert "_nslot" in node.__dict__ and "_nslot" in cond.__dict__
+    assert App.ArtificialIntelligence_GetAIByID(nid) is node
+    assert App.TGObject_GetTGObjectPtr(cid) is cond
+    assert App.TGObject_GetTGObjectPtr(sid) is script
+    assert ai.ConditionScript_GetByID(sid) is script
+    assert ai.ConditionScript_GetByID(cid) is None      # not a script
+    assert ai.ArtificialIntelligence._next_id == next_ai
+    assert (node.GetID(), cond.GetObjID(), script.GetObjID()) == (nid, cid, sid)
+    del node, cond, script
     assert App.ArtificialIntelligence_GetAIByID(nid) is None
     assert App.TGObject_GetTGObjectPtr(cid) is None
+    assert ai.ConditionScript_GetByID(sid) is None
+
+
+def test_a_deferred_tree_resolves_its_ids_through_the_sdk_lookups():
+    """The review's scenario: a tree built after `_unconfigure()`, then
+    configure(): SelectTarget's `ArtificialIntelligence_GetAIByID(idRoot)`
+    and a condition's CodeID mapping (`ConditionScript_GetByID`) find them."""
+    from engine.appc import native_combat
+    native_combat._unconfigure()
+    try:
+        root = ai.PriorityListAI_Create(None, "root")
+        gate = ai.ConditionalAI_Create(None, "gate")
+        cs = _cond_script()
+        gate.AddCondition(cs)
+        root.AddAI(gate, 0)
+    finally:
+        native_combat.configure({})
+    assert App.ArtificialIntelligence_GetAIByID(root.GetID()) is root
+    assert App.ArtificialIntelligence_GetAIByID(gate.GetID()) is gate
+    assert ai.ConditionScript_GetByID(cs.GetObjID()) is cs
+
+
+def test_deferred_entries_keep_construction_order_for_a_reused_id(
+        monkeypatch):
+    """Last construction wins, as the dictionaries' overwrite did, also
+    when both constructions were deferred."""
+    from engine.appc import native_combat
+    monkeypatch.setattr(ai.ArtificialIntelligence, "_next_id", 47000)
+    native_combat._unconfigure()
+    try:
+        a = ai.PlainAI_Create(None, "A")
+        ai.ArtificialIntelligence._next_id = 47000
+        b = ai.PlainAI_Create(None, "B")
+    finally:
+        native_combat.configure({})
+    assert a.GetID() == b.GetID() == 47000
+    assert App.ArtificialIntelligence_GetAIByID(47000) is b
+
+
+def test_a_deferred_pickled_copy_is_still_not_registered():
+    """A copy rebuilt from a pickle before configure() never ran its
+    constructor, so its deferred row makes no id entry: the id still
+    answers the original (test_a_pickled_copy_is_not_registered's rule)."""
+    from engine.appc import native_combat
+    node = ai.PlainAI_Create(None, "N")
+    cond = _cond_script()
+    blobs = pickle.dumps(node), pickle.dumps(cond)
+    native_combat._unconfigure()
+    try:
+        node_copy, cond_copy = (pickle.loads(b) for b in blobs)
+        assert "_nslot" not in node_copy.__dict__
+    finally:
+        native_combat.configure({})
+    # forget_rows (in _unconfigure) dropped the originals' rows and entries:
+    # nothing names them now, and the copies made none.
+    assert "_nslot" in node_copy.__dict__ and "_nslot" in cond_copy.__dict__
+    assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
+    assert ai.ConditionScript_GetByID(cond.GetObjID()) is None
+    assert App.TGObject_GetTGObjectPtr(cond.GetObjID()) is None
+
+
+def test_a_failed_go_live_keeps_the_deferred_entries_for_the_next(
+        monkeypatch):
+    """configure() is all or nothing (Stage 7a Task 2 review M2): a raise
+    part-way takes its rows back, and with them their entries; the next
+    configure() makes both again."""
+    from engine.appc import native_combat
+    native_combat._unconfigure()
+    try:
+        node = ai.PlainAI_Create(None, "N")
+        with monkeypatch.context() as mp:
+            def boom():
+                raise RuntimeError("push failed")
+            mp.setattr(native_combat, "_push_mirror_state", boom)
+            with pytest.raises(RuntimeError, match="push failed"):
+                native_combat.configure({})
+        assert "_nslot" not in node.__dict__
+        assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
+    finally:
+        native_combat.configure({})
+    assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is node
 
 
 def test_the_c_twin_of_get_object_by_id_answers_as_python_does(monkeypatch):
