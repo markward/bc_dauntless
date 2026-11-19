@@ -31,9 +31,10 @@ source. A test that needs instances builds one through
 The row value (our design, K2's iids rule in ``combat_k2_begin``): -1 for
 no entry or a None value; an ``InstanceId`` as ``(index << 32) |
 generation``; -2 for any other value (a test's int: "present, not an
-InstanceId"). Ownership is identity: a copy or an unpickled clone of the
-owner (filled through ``__setitem__`` before its ``__dict__`` is restored)
-is not the owner and writes nothing.
+InstanceId"; a subclass of InstanceId IS one, as in K2). Ownership is
+identity: a copy or an unpickled clone of the owner (filled through
+``__setitem__`` before its ``__dict__`` is restored) is not the owner and
+writes nothing.
 """
 import weakref
 
@@ -64,7 +65,7 @@ def _code(value) -> int:
     if value is None:
         return -1
     nc = _nc()
-    if type(value) is nc._h.InstanceId:
+    if isinstance(value, nc._h.InstanceId):     # K2's rule (py::isinstance)
         return (value.index << 32) | value.generation
     return -2
 

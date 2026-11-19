@@ -27,7 +27,6 @@
 #include "timer_bindings.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
-#include "row_fields.h"
 #include "ai_row_init.h"
 
 #include <algorithm>
@@ -22789,8 +22788,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::timers::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
-    // ── The Object row presentation fields' read (row_fields.h; Stage 9+10 A1) ─
-    if (dauntless::host::row_fields::install(m.ptr()) < 0) throw py::error_already_set();
     // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
     if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {

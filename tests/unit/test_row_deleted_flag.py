@@ -14,6 +14,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers.row_read import get_i as _get_i
 from engine.appc import objects
 from engine.appc.ships import ShipClass
 from tests.helpers.rowless import forget_row
@@ -36,7 +37,7 @@ def _ship(name="Ship"):
 
 
 def _deleted_bit(obj) -> int:
-    return _h.combat_get_i(obj.__dict__["_nslot"], nc._fid("obj_deleted"))
+    return _get_i(obj.__dict__["_nslot"], nc._fid("obj_deleted"))
 
 
 def test_mark_deleted_writes_the_dict_key_and_the_row_bit():

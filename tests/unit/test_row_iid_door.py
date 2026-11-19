@@ -28,6 +28,7 @@ import _dauntless_host as _h
 
 import App
 from engine.appc import native_combat as nc
+from tests.helpers.row_read import get_i as _get_i
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.core import tracked_instances as ti
@@ -72,7 +73,7 @@ def _ship(name="Ship"):
 
 
 def _get(obj, name):
-    return _h.combat_get_i(obj.__dict__["_nslot"], nc._fid(name))
+    return _get_i(obj.__dict__["_nslot"], nc._fid(name))
 
 
 def _row_iid(obj) -> int:
@@ -92,13 +93,20 @@ def test_the_three_fields_are_object_int_fields_with_their_defaults():
     assert _h.combat_dump(s.__dict__["_nslot"])["obj_iid"] == -1
 
 
-def test_combat_get_i_rejects_a_stale_handle_and_a_non_int_field():
+def test_the_int_read_rejects_a_stale_handle_a_float_field_and_a_bad_id():
     s = _ship()
     h = s.__dict__["_nslot"]
+    assert _get_i(h, nc._fid("obj_iid")) == -1
+    # A field of the other storage type.
     with pytest.raises(ValueError):
-        _h.combat_get_i(h, nc._fid("_life_time"))
-    with pytest.raises((ValueError, IndexError)):
-        _h.combat_get_i(h, len(_h.combat_field_names()))
+        _get_i(h, nc._fid("_life_time"))
+    # A field id out of range is a caller bug.
+    with pytest.raises(SystemError):
+        _get_i(h, len(_h.combat_field_names()))
+    # A stale handle: the row is gone after the wipe.
+    forget_row(s)
+    with pytest.raises(ValueError):
+        _get_i(h, nc._fid("obj_iid"))
 
 
 # ── the doors ───────────────────────────────────────────────────────────────
@@ -169,10 +177,29 @@ def test_a_key_without_a_row_is_kept_and_written_nowhere():
     class _Plain:
         pass
     p = _Plain()
+    bystander = _ship()
     m = _owner()
+    written = set(ti._written)
     m[p] = _iid()
     assert p in m
+    assert ti._written == written          # no row handle was recorded
+    assert _row_iid(bystander) == -1       # and no other row was touched
     del m[p]
+    assert p not in m
+    assert ti._written == written
+
+
+def test_a_subclass_of_instance_id_reads_as_one():
+    """K2's rule is isinstance (host_bindings.cc combat_k2_begin): the row
+    agrees, so a subclass is packed, not -2."""
+    class _Sub(_h.InstanceId):
+        pass
+    sub = _Sub()                           # InstanceId() is (0, 0)
+    assert (sub.index, sub.generation) == (0, 0)
+    s = _ship()
+    m = _owner()
+    m[s] = sub
+    assert _row_iid(s) == 0                # not -2
 
 
 def test_a_plain_or_non_owning_map_writes_nothing():
@@ -296,7 +323,7 @@ def _audit() -> int:
     for h, obj in _h.combat_row_objects():
         if (h >> 60) & 7 != object_kind:
             continue
-        got = _h.combat_get_i(h, nc._fid("obj_iid"))
+        got = _get_i(h, nc._fid("obj_iid"))
         want = (ti._code(dict.get(owner, obj)) if obj in owner else -1)
         assert got == want, (obj, got, want)
         held += got >= 0

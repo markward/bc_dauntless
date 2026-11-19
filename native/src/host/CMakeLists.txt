@@ -20,7 +20,6 @@ set(HOST_BINDINGS_SOURCES
     owned_descr.cc
     tick_queues.cc
     proximity_pass.cc
-    row_fields.cc
     ai_row_init.cc
 )
 

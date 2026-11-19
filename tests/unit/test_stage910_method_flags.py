@@ -30,6 +30,7 @@ import pytest
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
+from tests.helpers.row_read import get_i as _get_i
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
 
@@ -48,7 +49,7 @@ def _live():
 
 
 def _get(obj, key):
-    return _h.combat_get_i(obj.__dict__["_nslot"], nc._fid(key))
+    return _get_i(obj.__dict__["_nslot"], nc._fid(key))
 
 
 # ── the flag ──────────────────────────────────────────────────────────────
