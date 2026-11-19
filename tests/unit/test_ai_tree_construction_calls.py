@@ -455,6 +455,9 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 # two focus flags, and TGCondition `_active` is an OwnedScalar(bool) push:
 # combat_set_i 499 -> 1333, combat_push_scalar 847 -> 915. The kept fields'
 # Python reads (`_present`) are combat_get_scalar reads: 4 -> 200.
+# Stage 9+10 cleanup 1 (A2 review M3: the kept field read once into a local
+# in GetScriptInstance, RegisterExternalFunctions, SetActive, SetInactive):
+# combat_get_scalar 200 -> 102, nothing else moved.
 # Stage 9+10 Task A3 (spec §4.2 A3, §4.4: a test ruling, not a behaviour
 # change): each of the tree's 164 AI / condition rows is ONE init call
 # (ai_node_init 97, condition_init 67) copying its type's row plan, in
@@ -488,7 +491,7 @@ EXPECTED_COUNTS = {
     'combat_set_ref': 49,
     'combat_push_scalar': 181,
     'combat_set_f': 12,
-    'combat_get_scalar': 200,
+    'combat_get_scalar': 102,
     'combat_set_ids': 66,
     'combat_get_ids': 81,
     'combat_row_object': 57,
@@ -523,8 +526,8 @@ EXPECTED_CONDITION_CALLS = [
     ('combat_set_i', 'h2', 'cond_inst_addr', '<addr>', None),
     ('combat_set_i', 'h2', 'cond_inst_activate', 0, None),
     ('combat_set_i', 'h2', 'cond_inst_deactivate', 0, None),
-    # Two reads of the kept `_instance` (its presence) naming the row.
-    ('combat_get_scalar', 'h2', 'cond_inst_set', 1, 1),
+    # One read of the kept `_instance` (its presence) naming the row
+    # (RegisterExternalFunctions; two before cleanup 1's M3 fix).
     ('combat_get_scalar', 'h2', 'cond_inst_set', 1, 1),
 ]
 
@@ -570,8 +573,11 @@ EXPECTED_CONDITION_CALLS = [
 #
 # Re-pinned by Stage 9+10 Task A3 (1577 calls; before, 3498, 7a9483...8cf1):
 # one init call per AI / condition row (the counts above, and the proof).
+# Re-pinned by Stage 9+10 cleanup 1 (A2 review M3): the same 1577-call
+# sequence minus 98 duplicate kept-field combat_get_scalar reads (no other
+# call kind's count moved); before 011dbd9e...0ef2.
 EXPECTED_SEQUENCE_SHA256 = (
-    "011dbd9ebb12036c0a7a5b7a58df92d954231d5a0dc0ca11dfd1bfc5378c0ef2")
+    "7eac52995cef8b16f980757f55eaaaec0622ad8e7e92da2bbc37b3f0013d4bee")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,

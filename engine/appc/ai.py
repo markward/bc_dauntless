@@ -306,8 +306,9 @@ class ConditionScript(TGCondition):
         the AI tree down with it, the same way a condition whose __init__
         raises is already tolerated above.
         """
-        register = getattr(self._instance, "RegisterExternalFunctions", None) \
-            if self._instance is not None else None
+        inst = self._instance       # owned kept field: read once
+        register = getattr(inst, "RegisterExternalFunctions", None) \
+            if inst is not None else None
         if not callable(register):
             return
         try:
@@ -332,7 +333,8 @@ class ConditionScript(TGCondition):
     # and latches true forever.
     def SetActive(self, *args) -> None:
         super().SetActive(*args)
-        activate = getattr(self._instance, "Activate", None) if self._instance else None
+        inst = self._instance       # owned kept field: read once
+        activate = getattr(inst, "Activate", None) if inst else None
         if callable(activate):
             try:
                 activate()
@@ -341,7 +343,8 @@ class ConditionScript(TGCondition):
 
     def SetInactive(self, *args) -> None:
         super().SetInactive(*args)
-        deactivate = getattr(self._instance, "Deactivate", None) if self._instance else None
+        inst = self._instance       # owned kept field: read once
+        deactivate = getattr(inst, "Deactivate", None) if inst else None
         if callable(deactivate):
             try:
                 deactivate()
@@ -898,9 +901,10 @@ class PlainAI(ArtificialIntelligence):
         return self._script_module
 
     def GetScriptInstance(self):
-        if self._script_instance is None:
-            self._script_instance = _AIScriptInstance(self)
-        return self._script_instance
+        inst = self._script_instance        # owned kept field: read once
+        if inst is None:
+            inst = self._script_instance = _AIScriptInstance(self)
+        return inst
 
     # RegisterExternalFunction / GetExternalFunctions / CallExternalFunction
     # are inherited from the base; PlainAI only has to say WHICH instance a
