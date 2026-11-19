@@ -3,6 +3,8 @@
 
 #include <exception>
 
+#include "focus_edges.h"
+
 #include "combat_write_apply.h"  // rowobj: a row's object
 #include "dauntless/combat/mirror.h"
 #include "getters_internal.h"    // FieldRef, owned_scalar
@@ -68,6 +70,8 @@ Names* names() {
     return n;
 }
 
+}  // namespace
+
 // `_class_attr(t, name)` (native_combat): the MRO lookup, borrowed, or
 // nullptr. _PyType_Lookup runs no Python code and sets no error.
 PyObject* class_attr(PyTypeObject* t, PyObject* name) { return _PyType_Lookup(t, name); }
@@ -85,6 +89,8 @@ PyObject* row_object(std::int64_t h) {
     }
     return o == Py_None ? nullptr : o;
 }
+
+namespace {
 
 // The next class after ConditionScript in `t`'s MRO that defines `name` (in
 // its own dict) is TGCondition, and what it defines is `want` (the frozen
@@ -135,6 +141,8 @@ bool hook_holds(PyTypeObject* t, int kind, std::int64_t hook, const Names* n) {
     return true;
 }
 
+}  // namespace
+
 // `o`'s own instance dict has `name` (B1 review M-1: an instance-level hook
 // wins over the class's, as Python's attribute lookup lets it). For an AI
 // node or a condition: its dict is built at registration (the mirror
@@ -146,6 +154,8 @@ bool own_dict_has(PyObject* o, PyObject* name) {
     if (v == nullptr) PyErr_Clear();
     return v != nullptr;
 }
+
+namespace {
 
 // The same for a script instance whose class was just proven to define no
 // `name`, no `__getattr__` and object's `__getattribute__` (none_holds): the
@@ -178,7 +188,20 @@ bool none_holds(PyTypeObject* t, PyObject* name, const Names* n) {
 
 }  // namespace
 
+bool getattribute_is_objects(PyTypeObject* t) {
+    const Names* n = names();
+    return n != nullptr && g_object_getattribute != nullptr &&
+           class_attr(t, n->getattribute) == g_object_getattribute;
+}
+
+int instance_method_state(PyObject* inst, PyObject* name) {
+    const Names* n = names();
+    if (n == nullptr || !none_holds(Py_TYPE(inst), name, n)) return kStale;
+    return own_attr_has(inst, name) ? kOverride : kCurrent;
+}
+
 int verdict_state(std::int64_t h, int which, bool on) {
+    if (which == kFocus) return focus_edges::verdict_state(h, on);
     const Names* n = names();
     if (n == nullptr) return kStale;
     const cb::Mirror& m = cb::mirror();
@@ -211,9 +234,7 @@ int verdict_state(std::int64_t h, int which, bool on) {
         PyErr_Clear();
         return kStale;
     }
-    PyObject* name = on ? n->activate : n->deactivate;
-    if (!none_holds(Py_TYPE(inst), name, n)) return kStale;
-    return own_attr_has(inst, name) ? kOverride : kCurrent;
+    return instance_method_state(inst, on ? n->activate : n->deactivate);
 }
 
 PyObject* condition_instance(PyObject* cond, std::int64_t h) {

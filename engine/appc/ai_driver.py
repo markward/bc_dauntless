@@ -50,8 +50,9 @@ PS_DONE = PreprocessingAI.PS_DONE
 # The walk's scratch state (the depth, the one-slot out-of-action cache, the
 # reached / pending-GotFocus lists) is not here: since Stage 5a Task 6b it is
 # native, and since Stage 5c Task 5 the walk core's (handle vectors in
-# native/src/combat/src/ai_walk.cc; pending GotFocus stays a host list in
-# aitree.cc), reset at each root walk's start and dropped when the roster
+# native/src/combat/src/ai_walk.cc; since Stage 9+10 Task B2 pending
+# GotFocus too, with its instances captured in native/src/host/
+# focus_edges.cc), reset at each root walk's start and dropped when the roster
 # returns (`_dauntless_host.aitree_focus_depth()` /
 # `aitree_release_walk_state()`).
 
@@ -794,7 +795,10 @@ def _tick_builder(ai, game_time: float) -> int:
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
     focus latches so a later re-entry re-fires GotFocus(). Also called by
-    ships._deactivate_ai_tree."""
+    ships._deactivate_ai_tree. A forwarder (Stage 9+10 Task B2): on the main
+    thread the walk core's body (ai_walk.h THE FOCUS EDGES), which calls
+    Python only for a LostFocus the rows cannot rule out; a node with no
+    AiNode row raises TypeError."""
     return _aitree_run("_dispatch_lost_focus", _GLOBALS, node)
 
 

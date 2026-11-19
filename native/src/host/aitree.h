@@ -353,10 +353,10 @@
 // `_pending_got_focus`) are the core's process-wide state: a depth counter,
 // the out-of-action slot (a ship handle and its verdict) and the reached
 // and reached-all lists as handle vectors (the reached-all dedup reads the
-// vector itself). Pending GotFocus stays here, an exact Python list of
-// (node, inst) tuples appended only by `_queue_got_focus`'s body; the core
-// reads its length in C and truncates it through the bridge. No Python
-// code can read or write any of it.
+// vector itself). Since Stage 9+10 Task B2 pending GotFocus is the core's
+// too: node handles, each with a capture token (the instance's strong
+// reference, focus_edges.h THE CAPTURES) and its GotFocus flag (ai_walk.h
+// THE FOCUS EDGES). No Python code can read or write any of it.
 //  - A ROOT walk (depth 0) resets it at its start, in Python's order: the
 //    slot, then reached, reached-all, pending. A list is emptied in place
 //    (no allocation) and its pinned items released after (STORE_GLOBAL's
@@ -395,8 +395,10 @@
 //
 // S3, THE ROOT END (since Stage 5c Task 5, in the core). The order is
 // Python's: LostFocus in the root's previous `_focused_preprocessors` order,
-// GotFocus in arrival (`_pending_got_focus`) order (the flush op only when
-// the pending list is non-empty), SetInactive in the previous
+// GotFocus in arrival (`_pending_got_focus`) order (since Stage 9+10 Task
+// B2 the queue, flush, cut and each departure are the core's, Python only
+// through the `focus_hook` op: ai_walk.h THE FOCUS EDGES), SetInactive in
+// the previous
 // `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
 // reached}` sets are membership tests by handle. The root's lists are its
 // row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them and

@@ -22,6 +22,7 @@
 
 #include "instance_dict.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
+#include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -1484,18 +1485,6 @@ static_assert(kKinds == static_cast<int>(aw::NodeKind::Builder) + 1,
 // ── THE BRIDGE (native App layer Stage 5c Task 5; spec R4, R5, R6; plan P2,
 // P3, P6, P7, P19, P21; our design) ──────────────────────────────────────────
 
-// Pending GotFocus (`_pending_got_focus`) stays here (P2): an exact Python
-// list of (node, inst) tuples, appended only by `_queue_got_focus`'s body;
-// the core reads its length (PyList_GET_SIZE, no Python). Created on first
-// use, never freed.
-PyObject* g_pending = nullptr;
-
-// The pending list, borrowed; nullptr with an error.
-PyObject* pending_list() {
-    if (g_pending == nullptr) g_pending = PyList_New(0);
-    return g_pending;
-}
-
 // The TEST-ONLY walk observer (P6; aitree_set_walk_observer), owned.
 PyObject* g_walk_observer = nullptr;
 
@@ -1568,6 +1557,10 @@ int check_list_pin(const aw::PinRef& p) {
 // node, or a stash's old members) runs its finaliser here. Errors are the
 // caller's to keep aside.
 void release_pin(const aw::PinRef& p) {
+    if (p.capture) {  // a focus capture (Stage 9+10 Task B2)
+        focus_edges::capture_release(p.h);
+        return;
+    }
     auto* table = p.version != 0 ? g_list_pins : g_pins;
     if (table == nullptr) return;
     auto it = table->find(p.version != 0 ? p.version : p.h);
@@ -1925,17 +1918,12 @@ public:
     int init(int known = -1);
     int foreign(std::int64_t node, double gt, std::int64_t* status) override;
     int timed(std::int64_t node, aw::NodeKind kind, double gt, std::int64_t* status) override;
-    int lost_focus(std::int64_t node) override;
-    int flush_got_focus() override;
-    std::size_t pending_len() const override;
-    int pending_truncate(std::size_t n) override;
     int activation_hook(std::int64_t node, bool activated) override;
     int store_root_keep(std::int64_t root, aw::RootList which) override;
     int observe_root(std::int64_t node) override;
     int unpin(std::span<const aw::PinRef> items, std::int64_t visit) override;
     bool breakdown() const override { return breakdown_; }
     bool observing() const override { return g_walk_observer != nullptr; }
-    int queue_got_focus(std::int64_t node) override;
     int plain_step(std::int64_t node, double gt) override;
     int preprocess_step(std::int64_t node, double gt, std::int64_t arity,
                         std::int64_t* result) override;
@@ -1959,6 +1947,15 @@ public:
     }
     int refresh_verdict(std::int64_t h) override;
     int condition_super(std::int64_t cond, bool on) override;
+    int focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t keep,
+                   std::int64_t* captured) override;
+    std::int64_t focus_capture(std::int64_t node) override;
+    bool capture_has_no_hook(std::int64_t keep, bool got) override {
+        return focus_edges::capture_has_no_hook(keep, got);
+    }
+    bool release_capture_quiet(std::int64_t keep) override {
+        return focus_edges::capture_release_quiet(keep);
+    }
 
 private:
     const Ctx& c_;
@@ -2219,71 +2216,6 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     return has ? v : Py_NewRef(Py_None);
 }
 
-// `_queue_got_focus(node)`'s body after its first statement, the
-// `queue_got_focus` op (Stage 5c Task 6: the core read `if
-// node._got_focus_called: return` on the row). Owned None.
-PyObject* queue_got_focus_impl(const Ctx& c, PyObject* node) {
-    struct Frame {
-        Ref inst, queued, inst2;  // inst, queued, _inst
-        void release() {
-            inst = Ref();
-            queued = Ref();
-            inst2 = Ref();
-        }
-        ~Frame() { release(); }
-    } f;
-    // inst = _focus_instance_of(node)   (its body, natively)
-    {
-        Ref v(focus_instance_of_impl(c, node));
-        if (!v) return nullptr;
-        f.inst = std::move(v);
-    }
-    // if inst is None: return
-    if (f.inst.get() == Py_None) {
-        f.release();
-        Py_RETURN_NONE;
-    }
-    // for queued, _inst in _pending_got_focus:
-    //     if queued is node: return
-    {
-        Ref it;
-        {
-            PyObject* l = pending_list();
-            if (l == nullptr) return nullptr;
-            it = Ref(PyObject_GetIter(l));
-            if (!it) return nullptr;
-        }
-        for (;;) {
-            Ref item(PyIter_Next(it.get()));
-            if (!item) {
-                if (PyErr_Occurred()) return nullptr;
-                break;
-            }
-            Ref a, b;
-            if (unpack2(item.get(), &a, &b) < 0) return nullptr;
-            item = Ref();
-            f.queued = std::move(a);
-            f.inst2 = std::move(b);
-            if (f.queued.get() == node) {
-                it = Ref();
-                f.release();
-                Py_RETURN_NONE;
-            }
-        }
-    }
-    // _pending_got_focus.append((node, inst))   (the list loaded first, as
-    // LOAD_GLOBAL precedes BUILD_TUPLE; an exact list: no Python runs)
-    {
-        PyObject* l = pending_list();
-        if (l == nullptr) return nullptr;
-        Ref t(PyTuple_Pack(2, node, f.inst.get()));
-        if (!t) return nullptr;
-        if (PyList_Append(l, t.get()) < 0) return nullptr;
-    }
-    f.release();
-    Py_RETURN_NONE;
-}
-
 // `_retain_subtree_focus(ai)`'s body: the `retain_subtree_focus` op, for a
 // subtree the core's row walk cannot follow (ai_walk.h THE LEAF KINDS).
 // `_reached_this_tick.append(n)` is n's handle appended to *found (the
@@ -2388,114 +2320,39 @@ PyObject* retain_subtree_focus_impl(const Ctx& c, PyObject* ai, std::vector<std:
 
 // ── S3: the root end's Python arms ──────────────────────────────────────────
 // THE REFERENCE is the oracle's `_dispatch_lost_focus` and
-// `_flush_pending_got_focus`. Since Stage 5c Task 5 the reconcilers
-// themselves (`_reconcile_focus`, `_reconcile_active`, the SetActive /
-// SetInactive edge on the row) run in the core (ai_walk.cc); these two
-// bodies are the `lost_focus` and `flush_got_focus` bridge ops (and
-// `_dispatch_lost_focus` aitree_run's too, for ships._deactivate_ai_tree).
-// LostFocus / GotFocus are called directly under the script-step policy
-// (script_step_result), in Python's order.
+// `_flush_pending_got_focus`. Since Stage 5c Task 5 the reconcilers run in
+// the core (ai_walk.cc); since Stage 9+10 Task B2 so do the GotFocus queue,
+// its flush and each departure's decision and latches (ai_walk.h THE FOCUS
+// EDGES). What stays here is the `focus_hook` op's Python (below, with the
+// bridge) and `_dispatch_lost_focus` off the main thread, whole.
 
-// `_dispatch_lost_focus(node)`'s body. Owned None.
+// `lost = getattr(inst, "LostFocus", None) if inst is not None else None`,
+// `if callable(lost): _run_script_step(node, lost)` on `node`'s focus
+// instance as it is now. 0 / -1.
+int lost_focus_call(const Ctx& c, PyObject* node) {
+    Ref inst(focus_instance_of_impl(c, node));
+    if (!inst) return -1;
+    Ref lost(inst.get() != Py_None ? getattr_or(inst.get(), c.n->lost_focus, Py_None)
+                                   : Py_NewRef(Py_None));
+    if (!lost) return -1;
+    if (PyCallable_Check(lost.get())) {
+        Ref r(run_script_step(c, node, lost.get()));
+        if (!r) return -1;
+    }
+    return 0;
+}
+
+// `_dispatch_lost_focus(node)`'s body off the main thread (the forwarder's;
+// the B1 review M-3 precedent): the walk core is the main thread's, so the
+// latches are written through their owned descriptors, which queue the
+// pushes. Owned None.
 PyObject* dispatch_lost_focus_impl(const Ctx& c, PyObject* node) {
     const Names* n = c.n;
-    struct Frame {
-        Ref inst, lost;
-        void release() {
-            inst = Ref();
-            lost = Ref();
-        }
-        ~Frame() { release(); }
-    } f;
-    // inst = _focus_instance_of(node)   (its body, natively)
-    {
-        Ref v(focus_instance_of_impl(c, node));
-        if (!v) return nullptr;
-        f.inst = std::move(v);
-    }
-    // lost = getattr(inst, "LostFocus", None) if inst is not None else None
-    {
-        Ref v(f.inst.get() != Py_None ? getattr_or(f.inst.get(), n->lost_focus, Py_None)
-                                      : Py_NewRef(Py_None));
-        if (!v) return nullptr;
-        f.lost = std::move(v);
-    }
-    // if callable(lost): _run_script_step(node, lost)
-    if (PyCallable_Check(f.lost.get())) {
-        Ref r(run_script_step(c, node, f.lost.get()));
-        if (!r) return nullptr;
-    }
+    if (lost_focus_call(c, node) < 0) return nullptr;
     // node._has_focus = False
     if (owned_set(node, n->has_focus, Py_False) < 0) return nullptr;
     // node._got_focus_called = False
     if (owned_set(node, n->got_focus_called, Py_False) < 0) return nullptr;
-    f.release();
-    Py_RETURN_NONE;
-}
-
-// `_flush_pending_got_focus()`'s body. Owned None.
-PyObject* flush_pending_impl(const Ctx& c) {
-    const Names* n = c.n;
-    struct Frame {
-        Ref pending, node, inst, got;
-        void release() {
-            pending = Ref();
-            node = Ref();
-            inst = Ref();
-            got = Ref();
-        }
-        ~Frame() { release(); }
-    } f;
-    // if not _pending_got_focus: return   (an exact list: no Python runs)
-    PyObject* l = pending_list();
-    if (l == nullptr) return nullptr;
-    if (PyList_GET_SIZE(l) == 0) {
-        f.release();
-        Py_RETURN_NONE;
-    }
-    // pending = list(_pending_got_focus)
-    f.pending = Ref(PyList_GetSlice(l, 0, PyList_GET_SIZE(l)));
-    if (!f.pending) return nullptr;
-    // del _pending_got_focus[:]
-    if (PyList_SetSlice(l, 0, PyList_GET_SIZE(l), nullptr) < 0) return nullptr;
-    // for node, inst in pending:
-    Ref it(PyObject_GetIter(f.pending.get()));
-    if (!it) return nullptr;
-    for (;;) {
-        Ref item(PyIter_Next(it.get()));
-        if (!item) {
-            if (PyErr_Occurred()) return nullptr;
-            break;
-        }
-        Ref a, b;
-        if (unpack2(item.get(), &a, &b) < 0) return nullptr;
-        item = Ref();
-        f.node = std::move(a);
-        f.inst = std::move(b);
-        // if node._got_focus_called: continue
-        {
-            Ref v(owned_get(f.node.get(), n->got_focus_called));
-            if (!v) return nullptr;
-            const int t = PyObject_IsTrue(v.get());
-            if (t < 0) return nullptr;
-            if (t) continue;
-        }
-        // got = getattr(inst, "GotFocus", None)
-        {
-            Ref v(getattr_or(f.inst.get(), n->got_focus, Py_None));
-            if (!v) return nullptr;
-            f.got = std::move(v);
-        }
-        // if callable(got): _run_script_step(node, got)
-        if (PyCallable_Check(f.got.get())) {
-            Ref r(run_script_step(c, f.node.get(), f.got.get()));
-            if (!r) return nullptr;
-        }
-        // node._got_focus_called = True
-        if (owned_set(f.node.get(), n->got_focus_called, Py_True) < 0) return nullptr;
-    }
-    it = Ref();
-    f.release();
     Py_RETURN_NONE;
 }
 
@@ -3599,35 +3456,6 @@ int HostBridge::timed(std::int64_t node, aw::NodeKind kind, double, std::int64_t
     return status_of(r.get(), h.get(), status);
 }
 
-int HostBridge::lost_focus(std::int64_t node) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref ai(live_object(node));
-    if (!ai) return -1;
-    Ref r(dispatch_lost_focus_impl(c_, ai.get()));
-    return r ? 0 : -1;
-}
-
-int HostBridge::flush_got_focus() {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref r(flush_pending_impl(c_));
-    return r ? 0 : -1;
-}
-
-std::size_t HostBridge::pending_len() const {
-    return g_pending == nullptr ? 0 : static_cast<std::size_t>(PyList_GET_SIZE(g_pending));
-}
-
-int HostBridge::pending_truncate(std::size_t n) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    PyObject* l = pending_list();
-    if (l == nullptr) return -1;
-    // del _pending_got_focus[n:]
-    return PyList_SetSlice(l, static_cast<Py_ssize_t>(n), PY_SSIZE_T_MAX, nullptr);
-}
-
 int HostBridge::activation_hook(std::int64_t node, bool activated) {
     OpScope op;
     if (pin_held() < 0) return -1;
@@ -3742,6 +3570,64 @@ int HostBridge::condition_super(std::int64_t cond, bool on) {
     return super_set_active(o.get(), on);
 }
 
+// ── Stage 9+10 Task B2: the focus edges' op (ai_walk.h THE FOCUS EDGES) ──
+
+// Got: `got = getattr(inst, "GotFocus", None)`, `if callable(got):
+// _run_script_step(node, got)` on capture `keep` (the instance the queue
+// captured). Lost: lost_focus_call (the instance as it is now). Queue (a
+// node the rows cannot describe): `inst = _focus_instance_of(node)`; None,
+// or the node already pending, *captured -1; else captured.
+int HostBridge::focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t keep,
+                           std::int64_t* captured) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref ai(live_object(node));
+    if (!ai) return -1;
+    switch (which) {
+        case aw::FocusHook::Got: {
+            PyObject* held = focus_edges::capture_get(keep);
+            if (held == nullptr) {
+                PyErr_SetString(PyExc_SystemError, "aitree: a GotFocus without its capture");
+                return -1;
+            }
+            Ref inst(Py_NewRef(held));
+            Ref got(getattr_or(inst.get(), c_.n->got_focus, Py_None));
+            if (!got) return -1;
+            if (!PyCallable_Check(got.get())) return 0;
+            Ref r(run_script_step(c_, ai.get(), got.get()));
+            return r ? 0 : -1;
+        }
+        case aw::FocusHook::Lost:
+            return lost_focus_call(c_, ai.get());
+        case aw::FocusHook::Queue: {
+            *captured = -1;
+            Ref inst(focus_instance_of_impl(c_, ai.get()));
+            if (!inst) return -1;
+            if (inst.get() == Py_None || aw::pending_has(node)) return 0;
+            *captured = focus_edges::capture_put(inst.get());
+            return *captured < 0 ? -1 : 0;
+        }
+    }
+    PyErr_SetString(PyExc_SystemError, "aitree: focus_hook was given an unknown arm");
+    return -1;
+}
+
+// NOT an op: node `node`'s focus instance (the row says one is set, on a
+// PlainAI / PreprocessingAI row) captured. focus_instance_of reads the
+// owned fields' keeps there: no Python code runs.
+std::int64_t HostBridge::focus_capture(std::int64_t node) {
+    Ref ai(live_object(node));
+    if (!ai) return -1;
+    Ref inst(focus_instance_of_impl(c_, ai.get()));
+    if (!inst) return -1;
+    if (inst.get() == Py_None) {
+        PyErr_SetString(PyExc_SystemError,
+                        "aitree: the row names a focus instance the node does not have");
+        return -1;
+    }
+    return focus_edges::capture_put(inst.get());
+}
+
 // A3 review M5: row `h`'s verdicts decided again from its classes as they
 // are now (native_combat.refresh_verdicts(obj), which rewrites the row's
 // verdicts and their tags).
@@ -3821,15 +3707,6 @@ int HostBridge::unpin(std::span<const aw::PinRef> items, std::int64_t visit) {
 // ── Task 6: the leaf kinds' ops (plan P11). Each starts with the pin step
 // (which captures the live visits' locals), then makes its arm's Python
 // calls in the oracle's order. ──
-
-int HostBridge::queue_got_focus(std::int64_t node) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref ai(live_object(node));
-    if (!ai) return -1;
-    Ref r(queue_got_focus_impl(c_, ai.get()));
-    return r ? 0 : -1;
-}
 
 int HostBridge::plain_step(std::int64_t node, double) {
     OpScope op;
@@ -4951,7 +4828,20 @@ PyObject* run(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         const Ctx c{args[1], n};
         PyObject* const* a = args + 2;
         if (e->kind != 0) return run_node_impl(c, e->kind, a[0], a[1]);
-        return dispatch_lost_focus_impl(c, a[0]);
+        // `_dispatch_lost_focus` (Stage 9+10 Task B2): the core's body on
+        // the main thread (a row-less node is R3's TypeError); off it, the
+        // whole body here, its latches through the descriptors' queue.
+        const int main = on_descriptor_main_thread();
+        if (main < 0) return nullptr;
+        if (main == 0) return dispatch_lost_focus_impl(c, a[0]);
+        std::int64_t h = -1;
+        if (handle_of(a[0], &h) < 0) return nullptr;
+        Ref r(run_core(c, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
+            *status = 0;
+            return aw::lost_focus(dauntless::combat::mirror(), b, h);
+        }));
+        if (!r) return nullptr;
+        Py_RETURN_NONE;
     });
 }
 

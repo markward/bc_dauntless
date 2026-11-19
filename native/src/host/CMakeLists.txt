@@ -22,6 +22,7 @@ set(HOST_BINDINGS_SOURCES
     proximity_pass.cc
     ai_row_init.cc
     condition_edges.cc
+    focus_edges.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

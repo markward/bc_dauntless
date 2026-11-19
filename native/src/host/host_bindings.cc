@@ -29,6 +29,7 @@
 #include "tick_queues.h"
 #include "ai_row_init.h"
 #include "condition_edges.h"
+#include "focus_edges.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22793,6 +22794,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
     if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The focus edges' captures (focus_edges.h; Stage 9+10 B2) ─────────────
+    if (dauntless::host::focus_edges::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

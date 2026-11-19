@@ -183,8 +183,7 @@ def test_a_foreign_result_that_is_no_exact_int_raises(monkeypatch):  # P19
 
 def test_the_bridge_counts_its_ops():
     names = {"walks", "bridge_free_walks", "foreign", "timed",
-             "lost_focus", "flush_got_focus", "pending_truncate",
-             "activation_hook", "observe_root", "unpin",
+             "focus_hook", "activation_hook", "observe_root", "unpin",
              "eval_conditional", "random_draw",
              "child_entry", "store_root_keep", "get_ai", "root_done",
              "held_ships"}
@@ -195,6 +194,11 @@ def test_the_bridge_counts_its_ops():
     assert "condition_status" not in before
     assert "run_kind" not in before        # Task 7: the transitional op is gone
     assert "root_list" not in before       # Task 8: P21's op is gone
+    # Stage 9+10 Task B2: the focus queue, flush and cut are the core's;
+    # LostFocus / GotFocus are the one `focus_hook` op
+    for gone in ("lost_focus", "flush_got_focus", "pending_truncate",
+                 "queue_got_focus"):
+        assert gone not in before, gone
     tick_ai(_CountingNode(), 0.0)
     after = _h.aitree_bridge_counts()
     delta = {k: after[k] - before[k] for k in after}

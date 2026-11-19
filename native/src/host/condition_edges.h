@@ -44,10 +44,27 @@
 namespace dauntless::host::condition_edges {
 
 // ai_walk::Verdict's and ai_walk::VerdictState's values.
-inline constexpr int kNodeHook = 0, kCondHook = 1, kCondInstance = 2, kCondSuper = 3;
+inline constexpr int kNodeHook = 0, kCondHook = 1, kCondInstance = 2, kCondSuper = 3,
+                     kFocus = 4;
 inline constexpr int kCurrent = 0, kStale = 1, kOverride = 2;
 
+// kFocus is focus_edges::verdict_state's (Stage 9+10 Task B2).
 int verdict_state(std::int64_t h, int which, bool on);
+
+// The reads the focus edges share (focus_edges.cc; none runs Python code
+// or leaves an error set). `class_attr`: the MRO lookup, borrowed or
+// nullptr. `row_object`: row `h`'s object, borrowed or nullptr.
+// `own_dict_has`: `o`'s pre-built instance dict has `name`.
+// `getattribute_is_objects`: `t`'s `__getattribute__` is object's.
+// `instance_method_state`: kCurrent when `inst` provably has no `name` to
+// call (its class: none, no `__getattr__`, object's `__getattribute__`, no
+// `__bool__` / `__len__`; itself: no attribute of that name), kOverride
+// when the class has none but the instance does, else kStale.
+PyObject* class_attr(PyTypeObject* t, PyObject* name);
+PyObject* row_object(std::int64_t h);
+bool own_dict_has(PyObject* o, PyObject* name);
+bool getattribute_is_objects(PyTypeObject* t);
+int instance_method_state(PyObject* inst, PyObject* name);
 // ConditionScript as defined (aitree_set_stock_hooks), borrowed, or nullptr.
 PyObject* condition_script_type();
 PyObject* condition_instance(PyObject* cond, std::int64_t h);

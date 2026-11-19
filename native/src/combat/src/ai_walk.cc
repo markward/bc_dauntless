@@ -64,6 +64,16 @@ struct KeyBuf {
     std::vector<int64_t> key;
 };
 
+// A pending GotFocus (`_pending_got_focus`'s `(node, inst)`; Stage 9+10
+// Task B2, THE FOCUS EDGES): the node, its focus instance's capture token,
+// and the instance's GotFocus flag as it was at the queue (METHOD_*; ASK
+// for an entry Python queued).
+struct Pending {
+    int64_t node;
+    int64_t keep;
+    int64_t flag;
+};
+
 struct State {
     long depth = 0;                    // `_focus_depth`
     int64_t ooa_ship = -1;             // `_ooa_cache[0]` (-1: None)
@@ -74,6 +84,7 @@ struct State {
     std::vector<HList*> pool;          // emptied lists for reuse (never freed)
     std::vector<Held> frames;          // every running frame's held handles
     std::vector<Visit> visits;         // live PreprocessingAI visits, outermost first
+    std::vector<Pending> pending;      // `_pending_got_focus` (THE FOCUS EDGES)
     size_t captured = 0;               // how many of them (a prefix) are captured
     double min_due = std::numeric_limits<double>::infinity();
     // Scratch reused across walks (no allocation once warm; Task 6 review
@@ -118,6 +129,32 @@ int unpin(Bridge& b, const std::vector<PinRef>& items, int64_t visit = -1) {
     if (items.empty() && visit == -1) return 0;
     note_op(Op::Unpin);
     return b.unpin(items, visit);
+}
+
+// Stage 9+10 Task B2: `order` released in that order (THE FOCUS EDGES'
+// releases): a capture through `release_capture_quiet` while it cannot
+// finalise its instance and nothing before it went to the op; the rest,
+// in order, through one `unpin` op.
+int release_in_order(Bridge& b, const std::vector<PinRef>& order) {
+    std::vector<PinRef> drop;
+    for (const PinRef& p : order) {
+        if (p.capture && drop.empty() && b.release_capture_quiet(p.h)) continue;
+        drop.push_back(p);
+    }
+    return unpin(b, drop);
+}
+
+// `del _pending_got_focus[n:]`: the cut entries' captures released, last
+// first (the node of each is held elsewhere: the reached list; Stage 9+10
+// Task B2).
+int cut_pending(Bridge& b, size_t n) {
+    State& s = st();
+    if (s.pending.size() <= n) return 0;
+    std::vector<PinRef> order;
+    for (size_t i = s.pending.size(); i > n; --i)
+        order.push_back({s.pending[i - 1].keep, 0, true});
+    s.pending.resize(n);
+    return release_in_order(b, order);
 }
 
 // The pinned items of l.v[from:], last first (a list dealloc's and `del
@@ -337,6 +374,8 @@ int store_root_list(Mirror& m, Bridge& b, int64_t root, RootList which,
     return b.store_root_keep(root, which);
 }
 
+int lost_focus_body(Mirror& m, Bridge& b, int64_t node);
+
 // `_reconcile_focus(root_ai, _reached_this_tick)`'s body.
 int reconcile_focus(Mirror& m, Bridge& b, int64_t root) {
     State& s = st();
@@ -350,10 +389,7 @@ int reconcile_focus(Mirror& m, Bridge& b, int64_t root) {
     //     if id(node) not in reached_ids: _dispatch_lost_focus(node)
     for (size_t i = 0; r == 0 && i < n; ++i) {
         const int64_t h = s.frames[base + i].h;
-        if (!contains(reached->v, h)) {
-            note_op(Op::LostFocus);
-            r = b.lost_focus(h);
-        }
+        if (!contains(reached->v, h)) r = lost_focus_body(m, b, h);
     }
     if (r == 0 && n > 0) r = end_loop(b, base, !contains(reached->v, s.frames.back().h));
     // root_ai._focused_preprocessors = list(reached)
@@ -366,19 +402,23 @@ int reconcile_focus(Mirror& m, Bridge& b, int64_t root) {
 }
 
 // ain_isa bits (native_combat._ain_isa: bit k-1 for handler kind k):
-// ConditionalAI (kind 5), PreprocessingAI (kind 6).
+// PlainAI (kind 1), ConditionalAI (kind 5), PreprocessingAI (kind 6).
+constexpr int64_t kIsaPlain = int64_t{1} << 0;
 constexpr int64_t kIsaConditional = int64_t{1} << 4;
 constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
 constexpr const char* kStaleCondition =
     "aitree: the AI walk reached a stale Condition handle";
 constexpr int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
+constexpr int64_t kMethodAsk = 2;   // native_combat.METHOD_ASK
 int bad_ref(Bridge& b, int64_t node, Field field);
 
 // Stage 9+10 Task B1: may row `h`'s verdict `v` be trusted to SKIP a Python
 // call? 1 yes (Current); 2 its class changed and the `refresh_verdict` op
 // decided it again (A3 review M5): the caller re-reads the row; 0 the
 // object's own instance dict overrides the hook: the caller takes the
-// Python path (B1 review M-1). -1 an op failed.
+// Python path (B1 review M-1). -1 an op failed. After the refresh the state
+// is asked once more, so an override present then still wins on this very
+// edge (B1 re-review R-1).
 int trust(Bridge& b, int64_t h, Verdict v, bool on) {
     switch (b.verdict_state(h, v, on)) {
         case VerdictState::Current: return 1;
@@ -386,7 +426,21 @@ int trust(Bridge& b, int64_t h, Verdict v, bool on) {
         case VerdictState::Stale: break;
     }
     note_op(Op::RefreshVerdict);
-    return b.refresh_verdict(h) < 0 ? -1 : 2;
+    if (b.refresh_verdict(h) < 0) return -1;
+    return b.verdict_state(h, v, on) == VerdictState::Override ? 0 : 2;
+}
+
+// Stage 9+10 Task B2 (THE FOCUS EDGES): the row's say on the node's focus
+// instance (`_script_instance` when not None, else
+// `_preprocessing_instance`): 1 one is set, 0 none, -1 the row cannot say
+// (no PlainAI / PreprocessingAI isa bit: A2 review M4).
+int focus_present(const AiNodeRow& r) {
+    const bool plain = (r.ain_isa & kIsaPlain) != 0;
+    const bool pre = (r.ain_isa & kIsaPreprocessing) != 0;
+    if (!plain && !pre) return -1;
+    if (plain && r.ain_script_inst_set != 0) return 1;
+    if (pre && r.ain_pre_inst_set != 0) return 1;
+    return 0;
 }
 
 }  // namespace
@@ -577,11 +631,7 @@ int root_reset(Bridge& b) {
     s.ooa_dead = false;
     if (reset_list(b, s.reached) < 0) return -1;
     if (reset_list(b, s.all) < 0) return -1;
-    if (b.pending_len() > 0) {
-        note_op(Op::PendingTruncate);
-        if (b.pending_truncate(0) < 0) return -1;
-    }
-    return 0;
+    return cut_pending(b, 0);
 }
 
 // A kind's run (aitree_walk_counts).
@@ -644,14 +694,117 @@ int tick_ref(Mirror& m, Bridge& b, int64_t node, Field field, int64_t ref, doubl
     return (r < 0 || r2 < 0) ? -1 : 0;
 }
 
-// `_queue_got_focus(node)`: its first statement, `if node._got_focus_called:
-// return`, on the row; the rest is the op.
+// `_queue_got_focus(node)` (Stage 9+10 Task B2, THE FOCUS EDGES): `if
+// node._got_focus_called: return`, `inst = _focus_instance_of(node)`, `if
+// inst is None: return`, the dedup, `_pending_got_focus.append((node,
+// inst))`, on the rows; a node they cannot describe through the op.
 int queue_got_focus(const Mirror& m, Bridge& b, int64_t node) {
+    State& s = st();
     const AiNodeRow* r = m.ai_node(node);
     if (r == nullptr) return fail(kStale);
     if (r->ain_got_focus_called != 0) return 0;
-    note_op(Op::QueueGotFocus);
-    return b.queue_got_focus(node);
+    int present = focus_present(*r);
+    if (present >= 0) {
+        const int t = trust(b, node, Verdict::Focus, true);
+        if (t < 0) return -1;
+        r = m.ai_node(node);  // an op may have run Python
+        if (r == nullptr) return fail(kStale);
+        present = t == 0 ? -1 : focus_present(*r);
+    }
+    if (present < 0) {
+        note_op(Op::FocusHook);
+        int64_t keep = -1;
+        if (b.focus_hook(node, FocusHook::Queue, -1, &keep) < 0) return -1;
+        if (keep >= 0) s.pending.push_back({node, keep, kMethodAsk});
+        return 0;
+    }
+    if (present == 0 || pending_has(node)) return 0;
+    const int64_t flag = r->ain_focus_got;
+    const int64_t keep = b.focus_capture(node);
+    if (keep < 0) return -1;
+    s.pending.push_back({node, keep, flag});
+    return 0;
+}
+
+// `_dispatch_lost_focus(node)` (Stage 9+10 Task B2, THE FOCUS EDGES): the
+// LostFocus call unless the row proves there is none, then `node._has_focus
+// = False`, `node._got_focus_called = False` on the row.
+int lost_focus_body(Mirror& m, Bridge& b, int64_t node) {
+    const AiNodeRow* r = m.ai_node(node);
+    if (r == nullptr) return fail(kStale);
+    bool call = true;
+    if (focus_present(*r) >= 0) {
+        const int t = trust(b, node, Verdict::Focus, false);
+        if (t < 0) return -1;
+        if (t != 0) {
+            r = m.ai_node(node);
+            if (r == nullptr) return fail(kStale);
+            const int p = focus_present(*r);
+            call = p < 0 || (p > 0 && r->ain_focus_lost != kMethodNone);
+        }
+    }
+    if (call) {
+        note_op(Op::FocusHook);
+        if (b.focus_hook(node, FocusHook::Lost, -1, nullptr) < 0) return -1;
+    }
+    if (set_row(m, node, Field::ain_has_focus, 0) < 0) return -1;
+    return set_row(m, node, Field::ain_got_focus_called, 0);
+}
+
+// `_flush_pending_got_focus()` (Stage 9+10 Task B2, THE FOCUS EDGES).
+int flush_got_focus(Mirror& m, Bridge& b) {
+    State& s = st();
+    ++s.counts.reconcile[1];
+    // if not _pending_got_focus: return
+    if (s.pending.empty()) return 0;
+    // pending = list(_pending_got_focus); del _pending_got_focus[:]
+    std::vector<Pending> local = std::move(s.pending);
+    s.pending.clear();
+    const size_t base = s.frames.size();
+    for (const Pending& e : local) hold(e.node);  // the list's tuples hold them
+    // for node, inst in pending:
+    int r = 0;
+    size_t bound = 0;  // the loop variables' entry
+    for (size_t i = 0; i < local.size(); ++i) {
+        bound = i;
+        const Pending& e = local[i];
+        // if node._got_focus_called: continue
+        const AiNodeRow* row = m.ai_node(e.node);
+        if (row == nullptr) {
+            r = fail(kStale);
+            break;
+        }
+        if (row->ain_got_focus_called != 0) continue;
+        // got = getattr(inst, "GotFocus", None)
+        // if callable(got): _run_script_step(node, got)
+        if (e.flag != kMethodNone || !b.capture_has_no_hook(e.keep, /*got=*/true)) {
+            note_op(Op::FocusHook);
+            r = b.focus_hook(e.node, FocusHook::Got, e.keep, nullptr);
+            if (r < 0) break;
+        }
+        // node._got_focus_called = True
+        r = set_row(m, e.node, Field::ain_got_focus_called, 1);
+        if (r < 0) break;
+    }
+    // return: `pending` (its tuples last first, each its instance then its
+    // node; the loop variables' entry outlives it), then `node`, `inst`
+    std::vector<PinRef> order;
+    auto node_of = [&](size_t j) {
+        const Held& h = s.frames[base + j];
+        if (h.pinned) order.push_back(pin_ref(h));
+    };
+    for (size_t j = local.size(); j-- > 0;) {
+        if (j == bound) continue;
+        order.push_back({local[j].keep, 0, true});
+        node_of(j);
+    }
+    node_of(bound);
+    order.push_back({local[bound].keep, 0, true});
+    s.frames.resize(base);
+    const int r2 = release_in_order(b, order);
+    local.clear();
+    if (s.pending.empty() && s.pending.capacity() < local.capacity()) s.pending.swap(local);
+    return (r < 0 || r2 < 0) ? -1 : 0;
 }
 
 // `_tick_plain`.
@@ -1178,8 +1331,8 @@ int subscript(const Mirror& m, Bridge& b, int64_t node, int64_t idx, int64_t* ch
 
 // `del _reached_this_tick[focus_n:]`, `del _reached_this_tick_all[all_n:]`
 // (their pinned items released, last first; the ids set follows the
-// list), `del _pending_got_focus[pending_n:]` (through the bridge, only
-// when it is longer): `_dispatch_priority_child`'s rollback.
+// list), `del _pending_got_focus[pending_n:]` (the core's, Stage 9+10 Task
+// B2: the cut captures released): `_dispatch_priority_child`'s rollback.
 int reached_truncate(Bridge& b, size_t focus_n, size_t all_n, size_t pending_n) {
     State& s = st();
     {
@@ -1192,11 +1345,7 @@ int reached_truncate(Bridge& b, size_t focus_n, size_t all_n, size_t pending_n) 
         cut(*s.all, all_n, &drop);
         if (unpin(b, drop) < 0) return -1;
     }
-    if (b.pending_len() > pending_n) {
-        note_op(Op::PendingTruncate);
-        return b.pending_truncate(pending_n);
-    }
-    return 0;
+    return cut_pending(b, pending_n);
 }
 
 // `_dispatch_priority_child(child, game_time)`: *status the child's status
@@ -1207,7 +1356,7 @@ int dispatch_priority_child(Mirror& m, Bridge& b, int64_t child, double gt, int6
     // pending_n = len(_pending_got_focus)
     const size_t focus_n = s.reached->v.size();
     const size_t all_n = s.all->v.size();
-    const size_t pending_n = b.pending_len();
+    const size_t pending_n = s.pending.size();
     // had_focus = child._has_focus; had_got = child._got_focus_called
     int64_t had_focus, had_got;
     {
@@ -1587,15 +1736,15 @@ int kind_body(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int6
 }
 
 const char* const kOpNames[] = {
-    "foreign", "timed", "lost_focus", "flush_got_focus", "pending_truncate",
+    "foreign", "timed",
     "activation_hook", "observe_root", "unpin",
-    "queue_got_focus", "plain_step", "preprocess_step",
+    "plain_step", "preprocess_step",
     "select_target_init", "arity_probe", "activate_builder",
     "eval_conditional", "random_draw", "child_entry",
     "store_root_keep", "get_ai", "root_done",
     "retain_subtree_focus", "bad_ref",
     "condition_activate", "condition_hook", "refresh_verdict",
-    "condition_super",
+    "condition_super", "focus_hook",
 };
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<size_t>(Op::kCount));
 
@@ -1668,6 +1817,27 @@ int run_node(Mirror& m, Bridge& b, int64_t node, NodeKind kind, double gt, int64
     }
 }
 
+int lost_focus(Mirror& m, Bridge& b, int64_t node) {
+    State& s = st();
+    const size_t frames0 = s.frames.size();
+    const size_t visits0 = s.visits.size();
+    const size_t keys0 = s.keys_used;
+    try {
+        return lost_focus_body(m, b, node);
+    } catch (...) {
+        unwind_to(frames0, visits0, keys0);  // as tick's
+        throw;
+    }
+}
+
+bool pending_has(int64_t node) {
+    for (const Pending& e : st().pending)
+        if (e.node == node) return true;
+    return false;
+}
+
+size_t pending_len() { return st().pending.size(); }
+
 int refresh_conditional(Mirror& m, Bridge& b, int64_t node) {
     State& s = st();
     const size_t frames0 = s.frames.size();
@@ -1711,15 +1881,8 @@ int tick_body(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
     // if is_root and ai is not None: the root end
     if (r == 0 && is_root && node != -1) {
         r = reconcile_focus(m, b, node);
-        if (r == 0) {
-            // _flush_pending_got_focus(): `if not _pending_got_focus:
-            // return` read in C (P2)
-            ++s.counts.reconcile[1];
-            if (b.pending_len() > 0) {
-                note_op(Op::FlushGotFocus);
-                r = b.flush_got_focus();
-            }
-        }
+        // _flush_pending_got_focus()
+        if (r == 0) r = flush_got_focus(m, b);
         if (r == 0) r = reconcile_active(m, b, node);
     }
     if (r < 0) return -1;
@@ -1756,9 +1919,8 @@ int release_walk_state(Bridge& b) {
         if (reset_list(b, s.all) < 0) return -1;
         dropped = true;
     }
-    if (b.pending_len() > 0) {
-        note_op(Op::PendingTruncate);
-        if (b.pending_truncate(0) < 0) return -1;
+    if (!s.pending.empty()) {
+        if (cut_pending(b, 0) < 0) return -1;
         dropped = true;
     }
     return dropped ? 1 : 0;

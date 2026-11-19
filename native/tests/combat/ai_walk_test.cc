@@ -47,11 +47,20 @@ struct Rec {
     int64_t h = -1;
     // StoreRootKeep: which; hook: activated; PreprocessStep: the arity;
     // Unpin: the visit records released (0 / 1); BadRef: the Field;
-    // ChildEntry: the list's version (Stage 7c Task 3).
+    // ChildEntry: the list's version (Stage 7c Task 3); FocusHook: which.
     int64_t arg = 0;
     std::vector<int64_t> hs{};       // Unpin: the handles; StoreRootKeep: the keep
     std::vector<int64_t> lists{};    // Unpin: the list versions released
-    int64_t index = 0;               // ChildEntry: the index
+    int64_t index = 0;               // ChildEntry: the index; FocusHook: the capture
+    std::vector<int64_t> caps{};     // Unpin: the captures released (Stage 9+10 B2)
+    std::vector<PinRef> items{};     // Unpin: every item, in order
+};
+
+// A focus capture the fake holds (Stage 9+10 Task B2): its node, and the
+// node's focus instance address when it was taken.
+struct Capture {
+    int64_t node;
+    int64_t addr;
 };
 
 struct FakeBridge : Bridge {
@@ -62,12 +71,9 @@ struct FakeBridge : Bridge {
     std::vector<int64_t> pin_calls;    // every handle ever pinned, in order
     std::vector<int64_t> visits;       // captured visit records (their nodes)
     std::vector<int64_t> captures;     // every visit ever captured, in order
-    size_t pending = 0;
-    std::vector<int64_t> queued;       // the nodes behind `pending`
     bool bd = false, obs = false;
     // A node's body, run by foreign (default: answers kUsActive).
     std::map<int64_t, std::function<int(int64_t*)>> body;
-    std::function<int()> on_flush;
     std::function<int(int64_t, bool)> on_hook;
     // The leaf ops' answers (Task 6). A due step reschedules by `interval`
     // (default 1.0); a PreprocessingAI step answers `ps` (default
@@ -104,7 +110,17 @@ struct FakeBridge : Bridge {
     std::function<int(int64_t, bool)> on_cond_hook;
     std::vector<int64_t> active_at_hook;
     std::vector<std::pair<int64_t, int64_t>> verdicts_asked;
-
+    // Stage 9+10 Task B2. The live captures by token; captures whose
+    // instance has gained a hook (capture_has_no_hook false); whether a
+    // release may be quiet; the captures released quietly; what the Queue
+    // op answers per node (default: a fresh capture unless pending); a hook
+    // run inside focus_hook.
+    std::map<int64_t, Capture> held_caps;
+    int64_t next_capture = 1;
+    std::vector<int64_t> hooked, released_quiet, loud;  // loud: never quiet
+    bool quiet = true;
+    std::map<int64_t, int64_t> queue_answer;
+    std::function<int(int64_t, FocusHook, int64_t)> on_focus;
     explicit FakeBridge(Mirror& mm) : m(mm) {}
 
     void pin_step() {
@@ -145,29 +161,6 @@ struct FakeBridge : Bridge {
         *status = kUsActive;
         return 0;
     }
-    int lost_focus(int64_t node) override {
-        pin_step();
-        log.push_back({Op::LostFocus, node});
-        m.set_i(node, Field::ain_has_focus, 0);
-        m.set_i(node, Field::ain_got_focus_called, 0);
-        return 0;
-    }
-    int flush_got_focus() override {
-        pin_step();
-        log.push_back({Op::FlushGotFocus});
-        pending = 0;
-        for (int64_t h : queued) m.set_i(h, Field::ain_got_focus_called, 1);
-        queued.clear();
-        return on_flush ? on_flush() : 0;
-    }
-    size_t pending_len() const override { return pending; }
-    int pending_truncate(size_t n) override {
-        pin_step();
-        log.push_back({Op::PendingTruncate, -1, static_cast<int64_t>(n)});
-        pending = std::min(pending, n);
-        if (queued.size() > pending) queued.resize(pending);
-        return 0;
-    }
     int activation_hook(int64_t node, bool activated) override {
         pin_step();
         log.push_back({Op::ActivationHook, node, activated ? 1 : 0});
@@ -200,6 +193,12 @@ struct FakeBridge : Bridge {
             }
         }
         for (const PinRef& p : items) {
+            r.items.push_back(p);
+            if (p.capture) {
+                r.caps.push_back(p.h);
+                EXPECT_EQ(held_caps.erase(p.h), 1u) << "released a capture not held: " << p.h;
+                continue;
+            }
             auto& from = p.version != 0 ? pinned_lists : pinned;
             const int64_t key = p.version != 0 ? p.version : p.h;
             (p.version != 0 ? r.lists : r.hs).push_back(key);
@@ -211,15 +210,6 @@ struct FakeBridge : Bridge {
         return 0;
     }
     // ── Task 6: the leaf ops ──
-    int queue_got_focus(int64_t node) override {
-        pin_step();
-        log.push_back({Op::QueueGotFocus, node});
-        if (std::find(queued.begin(), queued.end(), node) == queued.end()) {
-            queued.push_back(node);
-            ++pending;
-        }
-        return 0;
-    }
     int plain_step(int64_t node, double gt) override {
         pin_step();
         log.push_back({Op::PlainStep, node});
@@ -372,6 +362,43 @@ struct FakeBridge : Bridge {
         stale.erase(std::remove(stale.begin(), stale.end(), h), stale.end());
         return on_refresh ? on_refresh(h) : 0;
     }
+    // ── Stage 9+10 Task B2: the focus edges ──
+    int64_t take_capture(int64_t node) {
+        const int64_t t = next_capture++;
+        const AiNodeRow* r = m.ai_node(node);
+        const int64_t addr = r == nullptr ? 0
+                             : r->ain_script_inst_set != 0 ? r->ain_script_inst_addr
+                                                          : r->ain_pre_inst_addr;
+        held_caps[t] = {node, addr};
+        return t;
+    }
+    int focus_hook(int64_t node, FocusHook which, int64_t keep, int64_t* captured) override {
+        pin_step();
+        Rec r{Op::FocusHook, node, static_cast<int64_t>(which)};
+        r.index = keep;
+        log.push_back(r);
+        if (which == FocusHook::Got)
+            EXPECT_EQ(held_caps.count(keep), 1u) << "GotFocus on a capture not held";
+        if (which == FocusHook::Queue) {
+            auto it = queue_answer.find(node);
+            *captured = it != queue_answer.end() ? it->second
+                        : pending_has(node)       ? -1
+                                                  : take_capture(node);
+            if (*captured >= 0 && it != queue_answer.end()) held_caps[*captured] = {node, 0};
+        }
+        return on_focus ? on_focus(node, which, keep) : 0;
+    }
+    int64_t focus_capture(int64_t node) override { return take_capture(node); }
+    bool capture_has_no_hook(int64_t keep, bool) override {
+        EXPECT_EQ(held_caps.count(keep), 1u) << "asked of a capture not held";
+        return std::find(hooked.begin(), hooked.end(), keep) == hooked.end();
+    }
+    bool release_capture_quiet(int64_t keep) override {
+        if (!quiet || std::find(loud.begin(), loud.end(), keep) != loud.end()) return false;
+        EXPECT_EQ(held_caps.erase(keep), 1u) << "released a capture not held: " << keep;
+        released_quiet.push_back(keep);
+        return true;
+    }
     bool breakdown() const override { return bd; }
     bool observing() const override { return obs; }
 
@@ -416,13 +443,17 @@ struct AiWalk : ::testing::Test {
         b.pinned_lists.clear();
         b.pin_calls.clear();
         b.visits.clear();
-        b.captures.clear();
+        b.held_caps.clear();
     }
     void TearDown() override {
         b.body.clear();
         b.step.clear();
         b.on_eval.clear();
-        b.on_flush = nullptr;
+        b.on_focus = nullptr;
+        b.quiet = true;
+        b.hooked.clear();
+        b.loud.clear();
+        b.queue_answer.clear();
         b.on_hook = nullptr;
         b.on_refresh = nullptr;
         b.on_cond_hook = nullptr;
@@ -433,6 +464,9 @@ struct AiWalk : ::testing::Test {
         EXPECT_TRUE(b.pinned.empty()) << "pins left after the walk state was released";
         EXPECT_TRUE(b.pinned_lists.empty()) << "list pins left after every frame returned";
         EXPECT_TRUE(b.visits.empty()) << "visit locals left after every frame returned";
+        EXPECT_TRUE(b.held_caps.empty()) << "focus captures left after the walk state went";
+        EXPECT_EQ(pending_len(), 0u);
+        b.held_caps.clear();
     }
 
     // A ship Object row, alive unless the test says otherwise.
@@ -459,6 +493,12 @@ struct AiWalk : ::testing::Test {
         m.set_i(h, Field::ain_got_focus_called, 1);
         m.set_f(h, Field::ain_next_update_time, due);
         return h;
+    }
+    // Stage 9+10 Task B2: a PlainAI's `_script_instance` set (an instance at
+    // a made-up address; its focus flags NONE unless a test sets them).
+    void with_script(int64_t h, int64_t addr = 0) {
+        m.set_i(h, Field::ain_script_inst_set, 1);
+        m.set_i(h, Field::ain_script_inst_addr, addr != 0 ? addr : 0x3000 + (h & 0xffff));
     }
     // A PreprocessingAI with a preprocessor bound (an instance at a made-up
     // address, method id 0) over `contained` (-1: none). `kind` Builder
@@ -750,8 +790,7 @@ TEST_F(AiWalk, RootEndWithNoChangeMakesNoBridgeCall) {
     size_t end_from = start;
     for (size_t i = start; i < b.log.size(); ++i)
         if (b.log[i].op == Op::Foreign) end_from = i + 1;
-    for (Op op : {Op::LostFocus, Op::FlushGotFocus, Op::ActivationHook, Op::Unpin,
-                  Op::StoreRootKeep})
+    for (Op op : {Op::FocusHook, Op::ActivationHook, Op::Unpin, Op::StoreRootKeep})
         EXPECT_EQ(b.count(op, end_from), 0u) << "op " << op_name(op);
     EXPECT_EQ(b.ops(end_from), std::vector<Op>{});
 }
@@ -831,9 +870,16 @@ TEST_F(AiWalk, LostFocusThenFlushThenActivationInPythonsOrder) {
     const int64_t root = node(kBody);
     // Two leaves that take focus and are not due; `c` arrives fresh, so
     // its GotFocus is queued (an arrival) when the next walk takes it.
+    // (Stage 9+10 Task B2: each with a focus instance whose hooks are
+    // class-level, so both edges make their `focus_hook`.)
     const int64_t a = idle();
     const int64_t c = plain();
     m.set_f(c, Field::ain_next_update_time, 100.0);
+    for (int64_t h : {a, c}) {
+        with_script(h);
+        m.set_i(h, Field::ain_focus_got, 1);
+        m.set_i(h, Field::ain_focus_lost, 1);
+    }
     ticks(root, {a});
     walk(root);
     // The next walk takes the other branch.
@@ -843,13 +889,15 @@ TEST_F(AiWalk, LostFocusThenFlushThenActivationInPythonsOrder) {
     std::vector<Rec> edges;
     for (size_t i = start; i < b.log.size(); ++i) {
         const Op op = b.log[i].op;
-        if (op == Op::LostFocus || op == Op::FlushGotFocus || op == Op::ActivationHook)
-            edges.push_back(b.log[i]);
+        if (op == Op::FocusHook || op == Op::ActivationHook) edges.push_back(b.log[i]);
     }
     ASSERT_EQ(edges.size(), 4u);
-    EXPECT_EQ(edges[0].op, Op::LostFocus);
+    EXPECT_EQ(edges[0].op, Op::FocusHook);
     EXPECT_EQ(edges[0].h, a);
-    EXPECT_EQ(edges[1].op, Op::FlushGotFocus);
+    EXPECT_EQ(edges[0].arg, static_cast<int64_t>(FocusHook::Lost));
+    EXPECT_EQ(edges[1].op, Op::FocusHook);
+    EXPECT_EQ(edges[1].h, c);
+    EXPECT_EQ(edges[1].arg, static_cast<int64_t>(FocusHook::Got));
     EXPECT_EQ(edges[2].op, Op::ActivationHook);
     EXPECT_EQ(edges[2].h, a);
     EXPECT_EQ(edges[2].arg, 0);
@@ -941,22 +989,25 @@ TEST_F(AiWalk, NestedRootAdoptsTheInnerState) {
     // flush) replaces the walk state; the outer root's activation
     // reconcile, whose statement starts after it, reads the INNER walk's
     // reached-all list and stores it.
+    // (Stage 9+10 Task B2: the flush's GotFocus is the leaf's, whose
+    // focus_hook walks the inner root.)
     const int64_t outer = node(kBody);
     const int64_t inner = node(kBody);
-    b.body[outer] = [this](int64_t* status) {
-        b.pending = 1;
-        *status = kUsActive;
-        return 0;
-    };
+    const int64_t leaf = plain();
+    m.set_f(leaf, Field::ain_next_update_time, 100.0);
+    with_script(leaf);
+    m.set_i(leaf, Field::ain_focus_got, 1);
+    ticks(outer, {leaf});
     bool once = false;
-    b.on_flush = [&]() {
-        if (once) return 0;
+    b.on_focus = [&](int64_t, FocusHook which, int64_t) {
+        if (once || which != FocusHook::Got) return 0;
         once = true;
         int64_t st = 0;
         return tick(m, b, inner, 0.0, &st);
     };
     walk(outer);
     EXPECT_TRUE(once);
+    EXPECT_EQ(m.get_i(leaf, Field::ain_got_focus_called), 1);
     EXPECT_EQ(active(inner), std::vector<int64_t>{inner});
     EXPECT_EQ(active(outer), std::vector<int64_t>{inner});
     EXPECT_EQ(m.get_i(outer, Field::ain_is_active_in_tree), 0);
@@ -1155,12 +1206,16 @@ TEST_F(AiWalk, NotDuePlainNotesItsDueTimeAndReturnsItsStatus) {
 TEST_F(AiWalk, QueueGotFocusOnlyWhileTheLatchIsClear) {
     const int64_t leaf = plain();
     m.set_f(leaf, Field::ain_next_update_time, 100.0);
+    with_script(leaf);
+    m.set_i(leaf, Field::ain_focus_got, 1);
     walk(leaf);
-    EXPECT_EQ(b.count(Op::QueueGotFocus), 1u);
+    EXPECT_EQ(b.count(Op::FocusHook), 1u);
     EXPECT_EQ(m.get_i(leaf, Field::ain_got_focus_called), 1);  // the flush set it
+    const int64_t taken = b.next_capture;
     const size_t start = b.log.size();
     walk(leaf);
-    EXPECT_EQ(b.count(Op::QueueGotFocus, start), 0u);
+    EXPECT_EQ(b.count(Op::FocusHook, start), 0u);
+    EXPECT_EQ(b.next_capture, taken);  // nothing captured
 }
 
 TEST_F(AiWalk, SelectTargetAskedUntilLatched) {
@@ -1255,7 +1310,8 @@ TEST_F(AiWalk, SkipActiveRetainsTheSubtreesFocus) {
     const size_t start = b.log.size();
     EXPECT_EQ(walk(root, 1.0), kUsActive);
     EXPECT_EQ(b.count(Op::PlainStep, start), 0u);      // the child did not run
-    EXPECT_EQ(b.count(Op::LostFocus, start), 0u);      // ... nor lose focus
+    EXPECT_EQ(b.count(Op::FocusHook, start), 0u);      // ... nor lose focus
+    EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 1);
     EXPECT_EQ(focused(root), (std::vector<int64_t>{root, leaf}));
     EXPECT_EQ(active(root), std::vector<int64_t>{root});  // activation: reached only
     // The not-due arm reproduces it from the stored status.
@@ -1446,12 +1502,14 @@ TEST_F(AiWalk, RejectedProbeRollsBackFocusAndPending) {
     b.ps[p] = kPsSkipDormant;
     const int64_t other = idle();
     const int64_t root = plist({p, other});
+    // (Stage 9+10 Task B2: the queue and its cut are the core's; the cut
+    // capture is released with no op, nothing else holding up a release.)
+    const int64_t taken = b.next_capture;
     EXPECT_EQ(walk(root, 0.0), kUsActive);
-    ASSERT_EQ(b.count(Op::QueueGotFocus), 1u);
-    ASSERT_EQ(b.count(Op::PendingTruncate), 1u);
-    for (const Rec& r : b.log)
-        if (r.op == Op::PendingTruncate) EXPECT_EQ(r.arg, 0);  // the pre-probe length
-    EXPECT_EQ(b.pending, 0u);
+    EXPECT_EQ(b.next_capture, taken + 1);  // p's instance captured once
+    EXPECT_EQ(b.released_quiet, std::vector<int64_t>{taken});
+    EXPECT_EQ(b.count(Op::FocusHook), 0u);
+    EXPECT_EQ(pending_len(), 0u);
     EXPECT_EQ(m.get_i(p, Field::ain_has_focus), 0);
     EXPECT_EQ(m.get_i(p, Field::ain_got_focus_called), 0);
     EXPECT_EQ(status(p), kUsDormant);
@@ -2063,4 +2121,313 @@ TEST_F(AiWalk, OnAnErrorTheLoopVariableIsTheMemberItStoppedAt) {
             for (int64_t h : r.hs)
                 if (h == a || h == z) released.push_back(h);
     EXPECT_EQ(released, (std::vector<int64_t>{z, a}));
+}
+
+// ── Stage 9+10 Task B2: the focus edges (ai_walk.h THE FOCUS EDGES) ──────────
+
+// A not-due PlainAI leaf with a script instance whose GotFocus / LostFocus
+// flags are `got` / `lost` (0 NONE, 1 CLASS, 2 ASK).
+int64_t focus_leaf(AiWalk& t, int64_t got = 0, int64_t lost = 0) {
+    const int64_t h = t.plain();
+    t.m.set_f(h, Field::ain_next_update_time, 100.0);
+    t.with_script(h);
+    t.m.set_i(h, Field::ain_focus_got, got);
+    t.m.set_i(h, Field::ain_focus_lost, lost);
+    return h;
+}
+
+std::vector<Rec> focus_ops(const FakeBridge& b, size_t from = 0) {
+    std::vector<Rec> out;
+    for (size_t i = from; i < b.log.size(); ++i)
+        if (b.log[i].op == Op::FocusHook) out.push_back(b.log[i]);
+    return out;
+}
+
+TEST_F(AiWalk, AnArrivalAndADepartureWithNoneFlagsMakeNoOp) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);
+    const int64_t c = focus_leaf(*this);
+    ticks(root, {a});
+    const int64_t taken = b.next_capture;
+    walk(root);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 1);
+    EXPECT_EQ(b.released_quiet, std::vector<int64_t>{taken});  // captured, let go
+    ticks(root, {c});
+    const size_t start = b.log.size();
+    walk(root);
+    EXPECT_TRUE(focus_ops(b, start).empty());
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 0);
+    EXPECT_EQ(m.get_i(c, Field::ain_got_focus_called), 1);
+    // the departure skipped only after its verdict was asked
+    EXPECT_NE(std::find(b.verdicts_asked.begin(), b.verdicts_asked.end(),
+                        std::pair<int64_t, int64_t>{a, static_cast<int64_t>(Verdict::Focus)}),
+              b.verdicts_asked.end());
+}
+
+TEST_F(AiWalk, NoFocusInstanceQueuesNothingAndLosesWithNoOp) {
+    const int64_t root = node(kBody);
+    const int64_t a = idle();
+    m.set_i(a, Field::ain_got_focus_called, 0);
+    ticks(root, {a});
+    const int64_t taken = b.next_capture;
+    walk(root);
+    EXPECT_EQ(b.next_capture, taken);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 0);  // no entry: no latch
+    ticks(root, {});
+    walk(root);
+    EXPECT_TRUE(focus_ops(b).empty());
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 0);
+}
+
+TEST_F(AiWalk, FlaggedHooksMakeOneOpEach) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this, 1, 1);
+    ticks(root, {a});
+    const int64_t taken = b.next_capture;
+    walk(root);
+    std::vector<Rec> f = focus_ops(b);
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].h, a);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Got));
+    EXPECT_EQ(f[0].index, taken);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 1);
+    ticks(root, {});
+    const size_t start = b.log.size();
+    walk(root);
+    f = focus_ops(b, start);
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].h, a);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Lost));
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 0);
+}
+
+TEST_F(AiWalk, AMidWalkRebindFlushesTheCapturedInstance) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this, 1, 0);
+    m.set_i(a, Field::ain_script_inst_addr, 0xA);
+    const int64_t later = node(kBody);
+    // a later node's body rebinds a's instance (and its flags) mid-walk
+    b.body[later] = [&](int64_t* status) {
+        m.set_i(a, Field::ain_script_inst_addr, 0xB);
+        m.set_i(a, Field::ain_focus_got, 0);
+        *status = kUsActive;
+        return 0;
+    };
+    ticks(root, {a, later});
+    int64_t seen_addr = 0;
+    b.on_focus = [&](int64_t, FocusHook which, int64_t keep) {
+        if (which == FocusHook::Got) seen_addr = b.held_caps.at(keep).addr;
+        return 0;
+    };
+    walk(root);
+    ASSERT_EQ(focus_ops(b).size(), 1u);  // the flag as it was at the queue
+    EXPECT_EQ(seen_addr, 0xA);
+}
+
+TEST_F(AiWalk, AHookGainedBetweenTheQueueAndTheFlushIsCalled) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);
+    const int64_t later = node(kBody);
+    b.body[later] = [&](int64_t* status) {
+        for (const auto& [t, c] : b.held_caps)
+            if (c.node == a) b.hooked.push_back(t);  // its class gains GotFocus
+        *status = kUsActive;
+        return 0;
+    };
+    ticks(root, {a, later});
+    walk(root);
+    const std::vector<Rec> f = focus_ops(b);
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Got));
+}
+
+TEST_F(AiWalk, ARowTheFlagsCannotDescribeTakesThePythonPath) {
+    // A Plain kind with no PlainAI / PreprocessingAI isa bit (A2 review M4)
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);
+    m.set_i(a, Field::ain_isa, 0);
+    ticks(root, {a});
+    walk(root);
+    std::vector<Rec> f = focus_ops(b);
+    ASSERT_EQ(f.size(), 2u);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Queue));
+    EXPECT_EQ(f[1].arg, static_cast<int64_t>(FocusHook::Got));  // flag ASK
+    EXPECT_EQ(f[1].index, b.next_capture - 1);
+    // an instance Python found None: no entry, no latch
+    const int64_t c = focus_leaf(*this);
+    m.set_i(c, Field::ain_isa, 0);
+    b.queue_answer[c] = -1;
+    ticks(root, {c});
+    const size_t start = b.log.size();
+    walk(root);
+    f = focus_ops(b, start);
+    ASSERT_EQ(f.size(), 2u);  // c's Queue in the walk, a's departure at its end
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Queue));
+    EXPECT_EQ(f[0].h, c);
+    EXPECT_EQ(f[1].arg, static_cast<int64_t>(FocusHook::Lost));
+    EXPECT_EQ(f[1].h, a);
+    EXPECT_EQ(m.get_i(c, Field::ain_got_focus_called), 0);
+}
+
+TEST_F(AiWalk, AnOverriddenFocusVerdictTakesThePythonPath) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);
+    b.overridden = {a};
+    ticks(root, {a});
+    walk(root);
+    ticks(root, {});
+    walk(root);
+    const std::vector<Rec> f = focus_ops(b);
+    ASSERT_EQ(f.size(), 3u);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Queue));
+    EXPECT_EQ(f[1].arg, static_cast<int64_t>(FocusHook::Got));
+    EXPECT_EQ(f[2].arg, static_cast<int64_t>(FocusHook::Lost));
+}
+
+TEST_F(AiWalk, AStaleDepartureVerdictIsDecidedAgainFirst) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);
+    ticks(root, {a});
+    walk(root);
+    b.stale = {a};
+    b.on_refresh = [&](int64_t h) {
+        m.set_i(h, Field::ain_focus_lost, 1);  // its class gained LostFocus
+        return 0;
+    };
+    ticks(root, {});
+    const size_t start = b.log.size();
+    walk(root);
+    std::vector<Op> seen;
+    for (size_t i = start; i < b.log.size(); ++i)
+        if (b.log[i].op == Op::RefreshVerdict || b.log[i].op == Op::FocusHook)
+            seen.push_back(b.log[i].op);
+    EXPECT_EQ(seen, (std::vector<Op>{Op::RefreshVerdict, Op::FocusHook}));
+}
+
+// B1 re-review R-1: an instance override found once the stale verdict was
+// decided again wins on that very edge (activation and focus alike).
+TEST_F(AiWalk, AnOverrideFoundAfterARefreshWinsOnThatEdge) {
+    const int64_t g = edged(0);
+    b.stale = {g};
+    b.on_refresh = [&](int64_t h) {
+        b.overridden.push_back(h);
+        return 0;
+    };
+    walk(g);
+    EXPECT_EQ(b.count(Op::ActivationHook), 1u);
+
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this);  // NONE flags
+    ticks(root, {a});
+    walk(root);
+    b.overridden.clear();
+    b.stale = {a};
+    ticks(root, {});
+    const size_t start = b.log.size();
+    walk(root);
+    const std::vector<Rec> f = focus_ops(b, start);
+    ASSERT_EQ(f.size(), 1u);
+    EXPECT_EQ(f[0].arg, static_cast<int64_t>(FocusHook::Lost));
+}
+
+TEST_F(AiWalk, ANodeReachedTwiceIsQueuedOnce) {
+    const int64_t root = node(kBody);
+    const int64_t a = focus_leaf(*this, 1, 0);
+    ticks(root, {a, a});
+    const int64_t taken = b.next_capture;
+    walk(root);
+    EXPECT_EQ(b.next_capture, taken + 1);
+    EXPECT_EQ(focus_ops(b).size(), 1u);
+}
+
+TEST_F(AiWalk, ARollbackCutsTheQueueNativelyAndReleasesInOrder) {
+    // Two entries cut by one rollback, released last first; with a release
+    // that could finalise, every capture goes through the unpin op, in order.
+    b.quiet = false;
+    const int64_t p = pre();
+    m.set_i(p, Field::ain_status, kUsDormant);
+    b.ps[p] = kPsSkipDormant;
+    const int64_t inner = focus_leaf(*this);
+    m.set_ref(p, Field::ain_contained, inner);
+    const int64_t other = idle();
+    const int64_t root = plist({p, other});
+    const int64_t first = b.next_capture;
+    EXPECT_EQ(walk(root, 0.0), kUsActive);
+    EXPECT_EQ(pending_len(), 0u);
+    std::vector<int64_t> caps;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin) caps.insert(caps.end(), r.caps.begin(), r.caps.end());
+    // p's capture only: a dormant probe's contained node is not walked
+    EXPECT_EQ(caps, std::vector<int64_t>{first});
+    EXPECT_EQ(b.count(Op::FocusHook), 0u);
+}
+
+TEST_F(AiWalk, TheFlushReleasesInPythonsOrder) {
+    // pending = [(x, X), (y, Y)]: the list goes last first, y's tuple held
+    // on by the loop variables, so X, x; then the loop variables: y, Y.
+    b.quiet = false;
+    const int64_t root = node(kBody);
+    const int64_t x = focus_leaf(*this, 1, 0);
+    const int64_t y = focus_leaf(*this, 1, 0);
+    ticks(root, {x, y});
+    const int64_t tx = b.next_capture, ty = tx + 1;
+    walk(root);
+    const Rec* last = nullptr;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin && !r.caps.empty()) last = &r;
+    ASSERT_NE(last, nullptr);
+    std::vector<std::pair<bool, int64_t>> got;
+    for (const PinRef& p : last->items) got.push_back({p.capture, p.h});
+    EXPECT_EQ(got, (std::vector<std::pair<bool, int64_t>>{
+                       {true, tx}, {false, x}, {false, y}, {true, ty}}));
+}
+
+TEST_F(AiWalk, AQuietReleaseNeverOvertakesAnOpRelease) {
+    // the first capture cannot be released quietly: the second follows it
+    // through the op, though it could have been
+    const int64_t root = node(kBody);
+    const int64_t x = focus_leaf(*this, 1, 0);
+    const int64_t y = focus_leaf(*this, 1, 0);
+    ticks(root, {x, y});
+    const int64_t tx = b.next_capture, ty = tx + 1;
+    // y is the loop variables' entry: x's capture goes first; it may not
+    // go quietly, y's might
+    b.loud = {tx};
+    walk(root);
+    EXPECT_TRUE(b.released_quiet.empty());
+    std::vector<int64_t> caps;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin) caps.insert(caps.end(), r.caps.begin(), r.caps.end());
+    EXPECT_EQ(caps, (std::vector<int64_t>{tx, ty}));
+}
+
+TEST_F(AiWalk, LostFocusIsAnEntryOfItsOwn) {
+    const int64_t a = focus_leaf(*this, 0, 1);
+    m.set_i(a, Field::ain_has_focus, 1);
+    m.set_i(a, Field::ain_got_focus_called, 1);
+    ASSERT_EQ(lost_focus(m, b, a), 0) << error();
+    ASSERT_EQ(focus_ops(b).size(), 1u);
+    EXPECT_EQ(m.get_i(a, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(a, Field::ain_got_focus_called), 0);
+    const int64_t n = focus_leaf(*this);
+    m.set_i(n, Field::ain_has_focus, 1);
+    const size_t start = b.log.size();
+    ASSERT_EQ(lost_focus(m, b, n), 0) << error();
+    EXPECT_TRUE(focus_ops(b, start).empty());
+    EXPECT_EQ(m.get_i(n, Field::ain_has_focus), 0);
+}
+
+TEST_F(AiWalk, AGotFocusErrorStopsTheFlushAndReleasesEverything) {
+    const int64_t root = node(kBody);
+    const int64_t x = focus_leaf(*this, 1, 0);
+    const int64_t y = focus_leaf(*this, 1, 0);
+    ticks(root, {x, y});
+    b.on_focus = [](int64_t, FocusHook, int64_t) { return -1; };
+    int64_t status = 0;
+    EXPECT_EQ(tick(m, b, root, 0.0, &status), -1);
+    EXPECT_EQ(m.get_i(x, Field::ain_got_focus_called), 0);  // not latched
+    EXPECT_EQ(m.get_i(y, Field::ain_got_focus_called), 0);
+    EXPECT_TRUE(b.held_caps.empty());
 }

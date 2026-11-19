@@ -219,6 +219,19 @@ ALLOWED = {
         1, "Names: condition_instance's fallback name (PyObject_GetAttr, the "
            "OwnedKeptInstance runs); the C read is the row's cond_inst_set "
            "and `_instance_keep`, never `_instance` as a dict key"),
+    # Stage 9+10 Task B2 (the focus edges).
+    ("focus_edges.cc", "_script_instance"): (
+        1, "Names: verdict_state's identity check on a node with NO PlainAI "
+           "isa bit (its class declares no such field: a dict entry of the "
+           "name is the oracle's `__dict__.get` answer, which the row's "
+           "flags cannot speak for -> Override); the PlainAI read is the "
+           "row's ain_script_inst_set and `_script_instance_keep`"),
+    ("focus_edges.cc", "_preprocessing_instance"): (
+        1, "Names: verdict_state's identity check on a node with NO "
+           "PreprocessingAI isa bit (a class attribute or dict entry of the "
+           "name answers the oracle's getattr -> Override); the "
+           "PreprocessingAI read is the row's ain_pre_inst_set and "
+           "`_preprocessing_instance_keep`"),
 }
 
 

@@ -5620,7 +5620,9 @@ def refresh_verdicts(obj) -> None:
     as this leaves it. An AiNode: `ain_hook`. A condition: `cond_hook`, and
     its `_instance`'s Activate / Deactivate flags. A hook verdict that
     changed also drops the row plans (Python's and the C init's), so the
-    next row of that type is built with the new one."""
+    next row of that type is built with the new one. An AiNode's focus
+    flags (`ain_focus_got` / `ain_focus_lost`, Stage 9+10 Task B2) are
+    written again from its focus instance as it is now."""
     h = obj.__dict__.get("_nslot", -1)
     if h < 0:
         return
@@ -5640,6 +5642,12 @@ def refresh_verdicts(obj) -> None:
         descr = _class_attr(cls, "_instance")
         if isinstance(descr, OwnedKeptInstance):
             descr._row_write(h, obj._instance)
+        return
+    for name in _FOCUS_FIELDS:
+        descr = _class_attr(cls, name)
+        if type(descr) is OwnedKeptInstance and descr._focus:
+            _write_focus_flags(obj, h, descr, getattr(obj, name))
+            return
 
 
 #: The stock hook methods a row's hook verdict names (Stage 9+10 Task B1):
