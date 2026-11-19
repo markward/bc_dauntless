@@ -253,6 +253,13 @@
 //    patched `ai_driver._dispatch_lost_focus`; the hooks behind them
 //    (LostFocus, `_on_deactivated`, a condition's SetInactive and
 //    Deactivate) are decided as on a walk's edge, so a patch is called.
+//    Ruled (B4 review m-3): `GetAllAIsInTree` is App (SWIG) surface, so an
+//    override on a stock-kind class, a patch of a stock class or an
+//    instance attribute is NOT called for a tree the rows can follow (only
+//    a NotStock node or a -2 member sends the tree to `tree_nodes`); pinned
+//    by test_stage910_edges.py. A row-less member raises R3's TypeError
+//    there on the main thread; off the main thread the host's attribute
+//    body duck-types it (aitree.h `deactivate_tree`; B4 review n-4).
 //  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and

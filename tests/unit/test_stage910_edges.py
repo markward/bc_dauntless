@@ -903,6 +903,225 @@ def test_off_the_main_thread_the_detach_takes_the_descriptor_queue(
     assert leaf._active_nodes == []
 
 
+# ── the attribute body (B4 review m-2) ──────────────────────────────────────
+#
+# `detach_by_attributes` (aitree.cc) is the one body for every off-main
+# detach and for a row-less root with a GetAllAIsInTree (duck AIs). It is
+# compared here with the old Python body, frozen at b5a32ad60^:
+
+def _old_detach(ai):
+    get_tree = getattr(ai, "GetAllAIsInTree", None)
+    if not callable(get_tree):
+        return
+    from engine.appc.ai_driver import _dispatch_lost_focus
+    for node in get_tree():
+        if node.HasFocus():
+            _dispatch_lost_focus(node)
+        set_inactive = getattr(node, "SetInactive", None)
+        if callable(set_inactive):
+            set_inactive()
+    ai._focused_preprocessors = []
+    ai._active_nodes = []
+
+
+class _Gone(Exception):
+    pass
+
+
+class _Stop(BaseException):
+    pass
+
+
+class _Duck:
+    """A row-less AI-like object that logs each call and its finaliser."""
+
+    def __init__(self, name, log, focus=False, raise_in=None):
+        self.__dict__.update(name=name, log=log, focus=focus,
+                             raise_in=raise_in)
+
+    def HasFocus(self):
+        self.log.append(("HasFocus", self.name))
+        return self.focus
+
+    def SetInactive(self):
+        log, name, raise_in = self.log, self.name, self.raise_in
+        del self            # the traceback's frame holds no member
+        log.append(("SetInactive", name))
+        if raise_in == "SetInactive":
+            raise _Gone(name)
+
+    def __setattr__(self, name, value):
+        self.log.append(("set", self.name, name, value))
+        object.__setattr__(self, name, value)
+
+    def __del__(self):
+        self.log.append(("del", self.name))
+
+
+def _duck_root(log, members):
+    root = _Duck("root", log)
+    object.__setattr__(root, "GetAllAIsInTree", members)
+    return root
+
+
+def _both(monkeypatch, scenario):
+    """`scenario(detach, log)` run with the old body and with the binding,
+    `_dispatch_lost_focus` patched to a logger (both bodies look it up by
+    name at the call). Returns the two logs, each with its ("raised", ...)
+    entry moved to the end: the old body's frame locals live on in the
+    traceback until the caller's except block ends, the binding's are
+    released at its return (the accepted divergence, B4 review (1)); the
+    ORDER of the releases is what is compared."""
+    out = []
+    for detach in (_old_detach, ShipClass._deactivate_ai_tree):
+        log = []
+
+        def lost(node, _log=log):
+            name, raise_in = node.name, node.raise_in
+            del node        # the traceback's frame holds no member
+            _log.append(("LostFocus", name))
+            if raise_in in ("LostFocus", "Stop"):
+                raise (_Stop if raise_in == "Stop" else _Gone)(name)
+        with monkeypatch.context() as mp:
+            mp.setattr(ai_driver, "_dispatch_lost_focus", lost)
+            scenario(detach, log)
+        out.append([e for e in log if e[0] != "raised"]
+                   + [e for e in log if e[0] == "raised"])
+    return out
+
+
+def test_the_attribute_body_visits_in_list_order_then_stores_the_lists(
+        monkeypatch):
+    def scenario(detach, log):
+        a = _Duck("a", log, focus=True)
+        b = _Duck("b", log)
+        root = _duck_root(log, lambda: [a, b, a])
+        detach(root)
+        del a, b, root
+    old, new = _both(monkeypatch, scenario)
+    assert new == old
+    assert old[:8] == [
+        ("HasFocus", "a"), ("LostFocus", "a"), ("SetInactive", "a"),
+        ("HasFocus", "b"), ("SetInactive", "b"),
+        ("HasFocus", "a"), ("LostFocus", "a"), ("SetInactive", "a")]
+    assert [e[2] for e in old if e[0] == "set"] == [
+        "_focused_preprocessors", "_active_nodes"]
+
+
+def test_an_iterator_error_propagates_and_stores_no_list(monkeypatch):
+    def scenario(detach, log):
+        def tree():
+            yield _Duck("a", log)
+            raise _Gone("tree")
+        root = _duck_root(log, tree)
+        try:
+            detach(root)
+        except _Gone as e:
+            log.append(("raised", str(e)))
+        del root
+    old, new = _both(monkeypatch, scenario)
+    assert new == old
+    assert ("raised", "tree") in old
+    assert not [e for e in old if e[0] == "set"]
+
+
+@pytest.mark.parametrize("where", ["LostFocus", "SetInactive", "Stop"])
+def test_an_error_releases_the_iterator_then_node_then_set_inactive(
+        where, monkeypatch):
+    """CPython 3.11's unwind: the value stack (the generator) first, then
+    `node`, then `set_inactive` (the previous node's bound method while a
+    LostFocus raised). Nothing else holds the members, so their finalisers
+    show the order; the exception (its traceback holds the old body's
+    frame) is dropped before the order is read."""
+    def scenario(detach, log):
+        def tree():
+            try:
+                yield _Duck("x", log)
+                yield _Duck("y", log, focus=where != "SetInactive",
+                            raise_in=where)
+                yield _Duck("z", log)
+            finally:
+                log.append(("closed",))
+        root = _duck_root(log, tree)
+        try:
+            detach(root)
+        except (_Gone, _Stop) as e:
+            log.append(("raised", type(e).__name__))
+        del root
+    old, new = _both(monkeypatch, scenario)
+    assert new == old
+    tail = [e for e in old if e[0] in ("closed", "del", "raised")]
+    raised = ("raised", "_Stop" if where == "Stop" else "_Gone")
+    if where == "SetInactive":
+        # `set_inactive` is the stopped node's own: x went at its rebind
+        assert tail == [("del", "x"), ("closed",), ("del", "y"),
+                        ("del", "root"), raised]
+    else:
+        assert tail == [("closed",), ("del", "y"), ("del", "x"),
+                        ("del", "root"), raised]
+    assert not [e for e in old if e[0] == "set"]
+
+
+def test_off_the_main_thread_a_gate_detaches_in_the_rows_order(monkeypatch):
+    """The attribute body off the main thread on a stock tree: a gate's
+    condition Deactivate (its SetInactive edge), then the leaf's LostFocus,
+    then its `_on_deactivated`, as the rows path does."""
+    import threading
+    from engine.appc import native_combat as nc
+    log = []
+    cond = _named_cond("C", log)
+    leaf = _focus_leaf("leaf", log)
+    gate = _status_gate("gate", [cond], leaf)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gate, 0)
+    ai_driver.tick_ai(root, 0.0)
+    del log[:]
+    leaf._on_deactivated = lambda: log.append(("deactivated",))
+    with monkeypatch.context() as mp:
+        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        ShipClass._deactivate_ai_tree(root)
+    nc.drain()
+    assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
+                   ("deactivated",)]
+    assert leaf.HasFocus() == 0 and cond.IsActive() == 0
+    assert root._focused_preprocessors == [] and root._active_nodes == []
+
+
+# ── a patched GetAllAIsInTree on a stock tree (B4 review m-3) ───────────────
+
+@pytest.mark.parametrize("where", ["instance", "class"])
+def test_a_patched_get_all_ais_in_tree_on_a_stock_tree_is_not_called(
+        where, monkeypatch):
+    """Ruled (B4 review m-3): GetAllAIsInTree is App (SWIG) surface, so under
+    the Appc contract (no per-call gate honouring a Python override of an App
+    method) the detach lists a stock tree on the rows and never calls an
+    override -- on the instance or patched on the stock class -- and runs no
+    `tree_nodes` op. (A NotStock node still sends its tree to its own
+    GetAllAIsInTree: test_a_foreign_node_lists_its_tree_through_get_all_ais_
+    in_tree.)"""
+    from engine.appc.ai import PriorityListAI
+    log = []
+    leaf = _focus_leaf("leaf", log)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(leaf, 0)
+    ai_driver.tick_ai(root, 0.0)
+    del log[:]
+    extra = _focus_leaf("extra", log)
+    extra._has_focus = True
+
+    def patched(self=None):
+        log.append(("GetAllAIsInTree",))
+        return [root, leaf, extra]
+    if where == "instance":
+        root.GetAllAIsInTree = patched
+    else:
+        monkeypatch.setattr(PriorityListAI, "GetAllAIsInTree", patched)
+    d0 = _h.aitree_bridge_counts()
+    ShipClass._deactivate_ai_tree(root)
+    assert _h.aitree_bridge_counts()["tree_nodes"] == d0["tree_nodes"]
+    assert log == [("LostFocus", "leaf")]
+
+
 # ── the HelmMenuHandlers graft and a Warp leaf through ClearAI ──────────────
 
 def test_the_graft_idiom_refires_activate_and_gotfocus():

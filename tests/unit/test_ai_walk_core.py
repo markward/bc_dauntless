@@ -642,8 +642,9 @@ def test_a_non_node_ai_slot_asks_get_ai_then_raises_on_walk(monkeypatch):
 
 
 def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
-    """The oracle's US_DONE tail is one op (`root_done`): the flag, the
-    still-installed check, ClearAI."""
+    """The oracle's US_DONE tail: the flag and the still-installed check
+    are C, on the rows (Stage 9+10 Task B4), then one op (`root_done`):
+    ClearAI."""
     (ship,) = _rostered(monkeypatch, "A")
     root = ship._ai
     root._status = ai_driver.US_DONE

@@ -1883,8 +1883,9 @@ int tree_on_rows(const Mirror& m, int64_t n, long depth, std::vector<int64_t>& o
     // out = [self]
     out.push_back(n);
     // for child in getattr(self, "_ais", None) or (): out.extend(<child's>)
-    // (a PriorityList entry's child; no row pointer kept across the
-    // recursion: the rows are not written while the list is built)
+    // (a PriorityList entry's child). The row is re-fetched after each
+    // recursion rather than kept across it (B4 review n-3), though the
+    // mirror is const here and nothing is written while the list is built.
     if ((r->ain_isa & kIsaAis) != 0) {
         const size_t count = r->ain_ais.size();
         for (size_t i = 0; i < count && *follow; ++i) {
@@ -1893,7 +1894,7 @@ int tree_on_rows(const Mirror& m, int64_t n, long depth, std::vector<int64_t>& o
         }
     }
     // contained = getattr(self, "_contained_ai", None); if not None: extend
-    if (*follow && (r->ain_isa & kIsaContained) != 0) {
+    if (*follow && (m.ai_node(n)->ain_isa & kIsaContained) != 0) {
         const int64_t c = m.ai_node(n)->ain_contained;
         if (c != -1 && tree_on_rows(m, c, depth + 1, out, follow) < 0) return -1;
     }

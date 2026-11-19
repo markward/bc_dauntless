@@ -559,7 +559,7 @@
 // throughout; nothing borrowed is held across a Python call.
 //
 // FRAME-LOCAL LIFETIMES (a standing rule for every native walker function):
-// each Python local (the roster's max_sleep, ship, ai, get_ai, clear; its
+// each Python local (the roster's max_sleep, ship, ai, clear; its
 // `due` and `status` are C values since Stage 5c Task 8, and `ship` / `ai`
 // held slots, THE ROSTER BY HANDLE) is an owned slot
 // at function scope that keeps its object until the statement rebinding that
@@ -570,6 +570,15 @@
 // In the walk core (Stage 5c) the same rule holds by pinning (THE PINS
 // above): a core frame holds handles, pinned at the first bridge op after
 // it took them and released where Python released the local.
+// One departure, ruled (Stage 9+10 Task B4; B4 review m-1): the roster's
+// `get_ai` local (the ship's bound GetAI, from a done root's still-
+// installed check to the next done root or the roster's return) is gone,
+// because that check now reads the ship row (the Appc contract). A ship
+// that left every set and replaced its AI in its own walk is therefore
+// released at the next ship's yield (`ship` rebound) instead of at the
+// next done root or the roster's end, so its and its tree's finalisers run
+// earlier. Only a ship no set holds is affected (the replays cannot see
+// it).
 //
 // `_aitree_run` and `_GLOBALS` are not patch points either: the forwarders
 // are Python entry points into the walk, which never calls them.
@@ -898,6 +907,22 @@ std::span<PyMethodDef> method_defs();
 // cannot rule out; a root with no row, or the detach off the main thread,
 // runs the old Python body through the attributes (the descriptors queue
 // off-main writes). GIL held; 0, or -1 with a Python error set.
+// THE CALLER'S CONTRACT (B4 review n-2): `root` is borrowed, and the caller
+// must OWN a reference to it for the whole call. The rows path pins each
+// member through the core's frames, but the attribute body holds `root`
+// only through the bound `GetAllAIsInTree` it read; a non-method callable
+// there would not keep it alive, and a hook running `ship._ai = None`
+// could then free a borrowed root (so never pass the `_ai` keep's
+// borrowed pointer straight in: take a reference first). A caller that
+// swallows the failure (Track C's death walk, as `ShipClass`'s `except
+// Exception`) must swallow only `PyExc_Exception`: a BaseException that is
+// not an Exception propagates, as before.
+// A row-less MEMBER (B4 review n-4): on the main thread it sends the tree
+// to the `tree_nodes` op, which raises R3's TypeError (`_handle_of`) before
+// any hook; off the main thread the attribute body calls the member's own
+// `HasFocus` / `SetInactive` (duck typing, as the old body did). The
+// asymmetry is ruled (B2 review N-4's precedent: the main-thread TypeError
+// is raised up front instead of mid-loop).
 int deactivate_tree(PyObject* root);
 
 // sets.current_manager_sync() made natively (native App layer Stage 3c,
