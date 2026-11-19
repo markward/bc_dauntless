@@ -153,9 +153,11 @@ def queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1.0, 0.0, 0.0),
         return
     pt = (float(x), float(y), float(z))
     radius, inten = float(radius_gu), float(intensity)
+    # Stored as given: a tangent not of length 3 fails at advance's unpack
+    # (logged and dropped there), as the deleted Python's did.
     tangent = tuple(float(c) for c in tangent_body)
-    _h.dq_vd_queue_scuff(ship, pt[0], pt[1], pt[2], radius, inten,
-                         tangent[0], tangent[1], tangent[2], float(dent))
+    _h.dq_vd_queue_scuff(ship, pt[0], pt[1], pt[2], radius, inten, tangent,
+                         float(dent))
 
 
 #: ``clear_for(ship)``: drop a ship's not-yet-emitted volumes

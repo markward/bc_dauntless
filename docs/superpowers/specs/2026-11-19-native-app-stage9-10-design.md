@@ -853,12 +853,15 @@ mesh_queries.h):
   `visible_damage.clear_for` / `reset` / `advance` and `internal_blast.
   advance` / `reset` / `hole_radius` ARE the bindings; `visible_damage.
   queue_*` and `internal_blast.queue` keep their checks and conversions in
-  Python and append; `hole_scale` stays Python (read at queue time).
+  Python and append (a scuff's tangent stored as given, any length: one
+  not of length 3 fails at advance's unpack, logged and dropped, as the
+  deleted body's `tx, ty, tz = ...`; C3 review m-1); `hole_scale` stays Python (read at queue time).
   Readbacks: `warp_core_breach.armed()` / `breached()` / `growing()`,
   `visible_damage.entries()`, `internal_blast.entries()` (fresh dicts with
   the deleted entries' keys); R7's `tables()` reads them, its `install()`
   observes the bodies through the TEST-ONLY `_h.dq_set_observer(fn)`
-  (called after each real body with the arguments the deleted Python
+  (cleared between tests by tests/helpers/in_flight.py IN_FLIGHT_RESETS;
+  called after each real body with the arguments the deleted Python
   passed host_io / shockwaves.spawn: identical rows), `tick()` unchanged.
   The constants stay in their modules (their only home) and are pushed at
   import; `plating_dials` pushes `breach_wear` / `deck_break_wear` on every
@@ -875,7 +878,11 @@ mesh_queries.h):
 - State reads come from the rows (the patch rule): the pose through the
   read window (`combat_pose`, what the mount and the hit pose read), a
   mount from `combat::subsystem_world_position` (its step memo while
-  `step_memo._depth > 0`), GetRadius from the C getter, the containing set
+  `step_memo._depth > 0`; on its PartStale -- a posed ship whose mount's
+  part slot is not current, for good when the class's pose table cannot be
+  encoded -- `subsystems.subsystem_world_position(sub, ship)` by name
+  answers, the function the deleted bodies called: C3 review I-1, pinned
+  by tests/unit/test_damage_queues_posed_mount.py), GetRadius from the C getter, the containing set
   from its owned reference, GetPowerSubsystem as the `_power_subsystem`
   slot. A ship with no combat row raises TypeError where its first row read
   is (inside the entry's swallow for visible damage and the blasts; the
@@ -889,7 +896,8 @@ mesh_queries.h):
   `_body_dir_to_world` / `_world_to_body` / `EXIT_DIRS`; and, for these
   three queues only, patches of `host_io.ray_trace_mesh` / `hull_damage_add`
   / `damage_decal_add` / `breach_burst` / `world_to_body`, `shockwaves.
-  spawn`, `subsystems.subsystem_world_position`, `hit_feedback._mesh_xyz`,
+  spawn`, `subsystems.subsystem_world_position` (still called on a stale
+  part slot, above), `hit_feedback._mesh_xyz`,
   `plating_dials.current` (or a direct `_dials` rebind) and the module
   constants after import. Tests that used them moved to real ships and
   real headless instances (tests/helpers/damage_queue_rig.py).

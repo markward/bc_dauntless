@@ -267,6 +267,41 @@ def test_body_scuff_emits_a_scuff_decal_in_world_space(rig):
     assert _adds(rig) == []
 
 
+@pytest.mark.parametrize("tangent, message", [
+    ((1.0, 0.0), "not enough values to unpack (expected 3, got 2)"),
+    ((1.0, 0.0, 0.0, 9.0), "too many values to unpack (expected 3)"),
+])
+def test_a_scuff_tangent_not_of_length_3_is_logged_and_dropped_in_advance(
+        rig, monkeypatch, tangent, message):
+    """C3 review m-1: the deleted Python stored `tuple(float(c) for c in
+    tangent_body)` as given and unpacked it (`tx, ty, tz = ...`) after the
+    probes, inside advance's swallow: a short OR long tangent queues, is
+    kept and read back as given while unrealised, then is logged 'visible
+    damage advance' and dropped -- never raised at queue time, never
+    truncated. A good scuff behind it still lands."""
+    from engine import dev_mode
+    logged = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda ctx, exc=None, *a, **k: logged.append(
+                            (ctx, type(exc).__name__, str(exc))))
+    ship = rig.ship(5.0, 0.0)
+    visible_damage.queue_body_scuff(ship, 20.0, 0.0, 0.0, radius_gu=0.4,
+                                    tangent_body=tangent)
+    visible_damage.queue_body_scuff(ship, 20.0, 0.0, 0.0, radius_gu=0.4)
+    visible_damage.advance(0.25, rig.instances)                # unrealised
+    assert [e["tangent"] for e in visible_damage.entries()] == [
+        tangent, (1.0, 0.0, 0.0)]
+    rig.realise(ship)
+    visible_damage.advance(0.0, rig.instances, budget_ms=1e9)   # both
+    assert logged == [("visible damage advance", "ValueError", message)]
+    assert len(rig.named("damage_decal_add")) == 1
+    # The bad entry probed like the good one before the unpack failed.
+    probes = rig.named("ray_trace_mesh")
+    half = len(probes) // 2
+    assert probes and probes[:half] == probes[half:]
+    assert visible_damage.entries() == []
+
+
 def test_body_scuff_defers_until_the_instance_is_realized(rig):
     ship = rig.ship()
     visible_damage.queue_body_scuff(ship, 20.0, 0.0, 0.0, radius_gu=0.4)

@@ -137,7 +137,7 @@ struct VdEntry {
     V3 pt{0, 0, 0};
     double influ = 0.0, strength = 0.0;           // body / world
     double radius = 0.0, intensity = 0.0;         // scuff
-    V3 tangent{0, 0, 0};                          // scuff
+    std::vector<double> tangent;                  // scuff, as given (any length)
     double dent = 0.0;                            // scuff
     double age = 0.0;
 };

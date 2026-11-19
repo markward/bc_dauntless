@@ -12,8 +12,11 @@ them). tests/conftest.py drops them through native_combat.reset();
 headless_mission.clear_in_flight through effect_queue.reset(). Nor the
 native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
 explosion lights), the ship death walk (C1), the subsystem cascade and the
-lifetime countdown (C2), the damage-system queues (C3): both clear them
-through :data:`IN_FLIGHT_RESETS`.
+lifetime countdown (C2), the damage-system queues and their test observer
+(C3): both clear them through :data:`IN_FLIGHT_RESETS`. Not the particle
+registry (D3): it was never in either list; conftest clears it through
+host_loop.reset_mission_state (particles.reset), as it cleared the Python
+list.
 """
 
 IN_FLIGHT = (
@@ -51,4 +54,8 @@ IN_FLIGHT_RESETS = (
     ("engine.appc.warp_core_breach", "reset"),
     ("engine.appc.visible_damage", "reset"),
     ("engine.appc.internal_blast", "reset"),
+    # Their TEST-ONLY observer (`dq_set_observer()`, no argument: off): a
+    # test that sets it without a finally would leak a Python callback into
+    # every later native record and mesh query (C3 review m-2).
+    ("_dauntless_host", "dq_set_observer"),
 )

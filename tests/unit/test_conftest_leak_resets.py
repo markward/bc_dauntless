@@ -100,6 +100,36 @@ def test_h_the_warp_core_breach_state_did_not_leak():
     assert internal_blast.entries() == []
 
 
+def test_g2_a_damage_queue_observer_is_left_set():
+    """C3 review m-2: the TEST-ONLY observer is process state; a test that
+    sets it without a finally leaks a Python callback into every later
+    native record and mesh query."""
+    import _dauntless_host as _h
+    _h.dq_set_observer(lambda name, *args: None)
+    assert _h.dq_observer() is not None
+
+
+def test_h2_the_damage_queue_observer_did_not_leak():
+    import _dauntless_host as _h
+    assert _h.dq_observer() is None
+
+
+def test_g3_a_particle_controller_is_left_registered():
+    """The native particle registry (Stage 9+10 D3) is NOT in
+    IN_FLIGHT_RESETS, as the Python list was not: conftest clears it through
+    host_loop.reset_mission_state (particles.reset), as it did the list."""
+    from engine.appc import particles
+    c = particles.AnimTSParticleController()
+    c.SetEffectLifeTime(5.0)
+    particles.register(c)
+    assert particles.active_count() == 1
+
+
+def test_h3_the_particle_registry_did_not_leak():
+    from engine.appc import particles
+    assert particles.active_count() == 0
+
+
 def test_i_cached_structure_part_labels_leak():
     from engine.appc import hull_breakup
     hull_breakup._part_labels[77] = (1, {(0.0, 0.0, 0.0, 1.0): 0})

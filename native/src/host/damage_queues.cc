@@ -217,12 +217,26 @@ bool step_memo_active() {
 }
 
 // subsystems.subsystem_world_position(sub, ship): the mirror's twin (its
-// memo while step_memo is active, as the Python's).
+// memo while step_memo is active, as the Python's). A posed ship whose
+// mount's part slot is not current is the twin's PartStale ("answer in
+// Python", weapon_geometry.h FALLBACK): Python answers, the function by
+// name -- the one the deleted bodies called, which always answered (a
+// class whose pose table cannot be encoded keeps its slots stale for good:
+// native_combat._push_pose_table). Any other refusal stays a ValueError.
 V3 mount(py::handle sub, py::handle ship) {
     const std::int64_t sh = row_of(sub, cb::Kind::Subsystem, "subsystem");
     const std::int64_t oh = row_of(ship, cb::Kind::Object, "ship");
     const bool memo = step_memo_active();
-    return cxx([&] { return cb::subsystem_world_position(cb::mirror(), sh, oh, memo); });
+    const std::optional<V3> got = cxx([&]() -> std::optional<V3> {
+        try {
+            return cb::subsystem_world_position(cb::mirror(), sh, oh, memo);
+        } catch (const cb::PartStale&) {
+            return std::nullopt;
+        }
+    });
+    if (got) return *got;
+    const Obj p = attr_of("engine.appc.subsystems", "subsystem_world_position")(sub, ship);
+    return {as_float(p.attr("x")), as_float(p.attr("y")), as_float(p.attr("z"))};
 }
 
 mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing_set",
@@ -608,7 +622,14 @@ bool advance_one(dq::VdEntry<Obj>& e, double dt, const py::object& si) {
         const Probe mesh = mesh_probe(iid, r.point, r.normal, ship, false);
         if (mesh.normal) r.normal = *mesh.normal;
         if (mesh.point) r.point = *mesh.point;
-        const V3 tangent = mult_left(pose_of(ship).r, e.tangent);
+        // `tx, ty, tz = entry["tangent"]`: the tangent was stored as given.
+        const std::size_t n = e.tangent.size();
+        if (n < 3)
+            raise(PyExc_ValueError, "not enough values to unpack (expected 3, got " +
+                                        std::to_string(n) + ")");
+        if (n > 3) raise(PyExc_ValueError, "too many values to unpack (expected 3)");
+        const V3 tangent =
+            mult_left(pose_of(ship).r, V3{e.tangent[0], e.tangent[1], e.tangent[2]});
         const long wclass =
             PyLong_AsLong(attr_of("engine.appc.damage_decals", "WEAPON_CLASS_SCUFF").ptr());
         if (wclass == -1 && PyErr_Occurred()) throw py::error_already_set();
@@ -866,7 +887,7 @@ py::list vd_rows() {
         if (e->kind == VdKind::kScuff) {
             d["radius"] = e->radius;
             d["intensity"] = e->intensity;
-            d["tangent"] = tup(e->tangent);
+            d["tangent"] = py::tuple(py::cast(e->tangent));
             d["dent"] = e->dent;
         } else {
             d["influ"] = e->influ;
@@ -950,13 +971,13 @@ void install(py::module_& m) {
         st().vis.pending.back()->strength = strength;
     });
     m.def("dq_vd_queue_scuff", [](const Obj& ship, double x, double y, double z,
-                                  double radius, double intensity, double tx, double ty,
-                                  double tz, double dent) {
+                                  double radius, double intensity,
+                                  std::vector<double> tangent, double dent) {
         vd_push(VdKind::kScuff, ship, x, y, z);
         auto& e = *st().vis.pending.back();
         e.radius = radius;
         e.intensity = intensity;
-        e.tangent = {tx, ty, tz};
+        e.tangent = std::move(tangent);
         e.dent = dent;
     });
     m.def("dq_vd_clear_for", [](const Obj& ship) {
@@ -1023,9 +1044,12 @@ void install(py::module_& m) {
           });
 
     m.def("dq_set_observer", [](const py::object& fn) { st().observer = fn; },
-          py::arg("fn"),
+          py::arg("fn") = py::none(),
           "TEST-ONLY: fn(name, *args) after each mesh query, record and "
-          "shockwave the damage queues make (None: off).");
+          "shockwave the damage queues make (None, or no argument: off; "
+          "tests/helpers/in_flight.py IN_FLIGHT_RESETS clears it).");
+    m.def("dq_observer", [] { return st().observer ? st().observer : py::none(); },
+          "TEST-ONLY: the observer set (None: off), a readback.");
 }
 
 }  // namespace dauntless::host::damage_queues
