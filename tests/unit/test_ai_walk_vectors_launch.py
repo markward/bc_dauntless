@@ -23,6 +23,7 @@ import sys
 import pytest
 
 from tests.helpers import ai_walk_vectors as awv
+from tests.unit.test_ai_walk_vectors import _condition_edges
 
 try:
     import _dauntless_host as _h
@@ -137,10 +138,13 @@ def test_k1_gameloop_ai_trees():
     calls = rec.calls()
     assert calls["script.Update"] > 100, calls
     # Condition reads and node activation edges are native (Stage 5a Task
-    # 6c): held by effect, the EvalFunc arguments, the conditions' own
-    # SetActive (made by their ConditionalAI's _on_activated) and the node
-    # states.
-    assert calls["eval"] > 0 and calls["cond.SetActive"] > 0, calls
+    # 6c): held by effect, the EvalFunc arguments and the node states. The
+    # conditions' own SetActive (made by their ConditionalAI's
+    # _on_activated) is native too since Stage 9+10 Task B1, so its lines
+    # are filtered (awv.FILTERED_NAMES); the edges are read from the
+    # per-tick snapshots instead, as test_ai_walk_vectors.py does.
+    assert calls["eval"] > 0, calls
+    assert _condition_edges(rec)["on"] > 0, _condition_edges(rec)
     assert calls["script.GotFocus"] > 0
     assert rec.entries["activation_skips"] > 1000, rec.entries
     assert calls["_sync_fire_script_target_subsystem"] > 0
