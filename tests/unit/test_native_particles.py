@@ -342,3 +342,150 @@ def test_the_readers_see_the_emit_fields():
     P.advance(0.5)
     got.stop_emitting()
     assert got._effective_stop_age() == 0.5
+
+
+# ── D3 review follow-ups (Stage 9+10 Task D6) ──────────────────────────────
+
+def _mounted(pSet, at=(1.0, 2.0, 3.0), mount=(0.5, -1.5, 2.5)):
+    """A ship with a top-level phaser system and one child bank, each at
+    `mount` in the ship's body frame."""
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    ship = _ship(pSet, "Mounted", at)
+    system = PhaserSystem("Phasers")
+    ship._attach_subsystem(system)
+    bank = PhaserBank("Bank")
+    system.AddChildSubsystem(bank)
+    for sub in (system, bank):
+        sub._position = TGPoint3(*mount)
+    return ship, system, bank
+
+
+@pytest.mark.parametrize("which", ["system", "child"])
+def test_a_subsystem_emit_from_emits_from_its_ship_at_its_mount(iids, which):
+    """D3 review Low-1: a NanoFX effect emitting from a SUBSYSTEM (a mod's
+    CreateControllerFX(sFile, pSubsystem, ...)) is mapped ONCE, at creation,
+    to its parent ship with the subsystem's body-frame position as the emit
+    position: it follows the ship through the row's render instance, at the
+    mount, as the deleted per-frame GetWorldLocation did (ship + R * mount,
+    whatever vEmitPos said), and a frame enters no Python."""
+    from engine.compat.fx_api import NanoFX_ScriptActions as SA
+    pSet = viewed_set()
+    ship, system, bank = _mounted(pSet)
+    sub = system if which == "system" else bank
+    inst = fake_instances.make({ship: iids()})
+    action = SA.CreateControllerFX("x.tga", sub, ship.GetNode(),
+                                   vEmitPos=App.NiPoint3(9.0, 9.0, 9.0))
+    action.Start()
+    c = action.GetController()
+    assert c._emit_from is ship
+    ctx = native_combat._vfx_ctx({}, None)
+    assert _python_frames(lambda: _h.particles_feed(ctx)) == []
+    (d,) = native_combat.particles_feed_debug()
+    iid = inst[ship]
+    assert (d["instance_id"].index, d["instance_id"].generation) == \
+        (iid.index, iid.generation)
+    assert d["emit_pos"] == (0.5, -1.5, 2.5)       # body frame: the mount
+
+
+def test_an_emitter_from_an_object_node_follows_its_owner():
+    """D3 review Low-2: SetEmitFromObject(an _ObjectNodeRef) anchors at the
+    node's owner's store position while the owner lives (no instance
+    attach), in the owner's set; once the owner's row object is gone (its
+    death, here its row taken back) the emitter keeps its emit position."""
+    pSet = viewed_set()
+    owner = _ship(pSet, "Owner", (4.0, 5.0, 6.0))
+    c = _controller()
+    c.SetEmitFromObject(owner.GetNode())
+    c.SetEmitPositionAndDirection(TGPoint3(0.5, 0.25, 0.0), None)
+    P.register(c)
+    (d,) = native_combat.particles_feed_debug()
+    assert d["instance_id"] is None and d["emit_pos"] == (4.0, 5.0, 6.0)
+    owner.SetTranslateXYZ(7.0, 8.0, 9.0)
+    (d,) = native_combat.particles_feed_debug()
+    assert d["emit_pos"] == (7.0, 8.0, 9.0)        # follows, read each frame
+    c.AttachEffect(pSet.GetEffectRoot())           # a set once the owner goes
+    h = native_combat.slot(owner)
+    native_combat._take_back_rows([h])
+    assert _h.combat_row_object(h) is None
+    (d,) = native_combat.particles_feed_debug()
+    assert d["emit_pos"] == (0.5, 0.25, 0.0)
+
+
+def test_an_emitter_whose_object_has_a_bad_instance_is_dropped_and_counted():
+    """D3 review Low-2: a row whose session-map value is not an InstanceId
+    (obj_iid -2) draws no emitter and is counted "particles_iid" (Python
+    handed that value to the renderer, whose cast raised for the frame)."""
+    pSet = viewed_set()
+    ship = _ship(pSet, "Odd", (1.0, 0.0, 0.0))
+    good = _ship(pSet, "Good", (2.0, 0.0, 0.0))
+    inst = fake_instances.make({ship: 12345})     # present, not an iid
+    for emit in (ship, good):
+        c = _controller()
+        c.SetEmitFromObject(emit)
+        P.register(c)
+    assert native_combat.vfx_feed() is True
+    assert [p["emit_pos"] for p in _h.particle_emitters_debug()] == [
+        (2.0, 0.0, 0.0)]
+    skips = native_combat.vfx_feed_counts()["skips"]
+    assert {k: v for k, v in skips.items() if v} == {"particles_iid": 1}
+    del inst
+
+
+def test_set_of_a_set_effect_root_with_no_set_row_is_that_set():
+    """D3 review Nit-2: _controller_set of an emitter attached to a set's
+    effect root answers the set itself, as the deleted Python did, even for
+    a set the mirror has no Set row for."""
+    from engine.appc.sets import SetEffectRoot
+
+    class _Rowless:
+        """A set the mirror never registered (no Set row)."""
+    pset = _Rowless()
+    c = _controller()
+    c.AttachEffect(SetEffectRoot(pset))
+    assert P._controller_set(c) is pset
+
+
+@pytest.mark.parametrize("readback", ["rows", "snapshot"])
+def test_a_readback_survives_a_collection_that_empties_the_registry(readback):
+    """D3 review Nit-1: the readbacks build Python objects, and a collection
+    those allocations trigger may run code that changes the registry (here
+    a gc callback that resets it, at the first collection). Each copies the
+    registry first: it answers the registry as it was when called, and
+    reads nothing freed. (active() makes one list, whose growth allocates
+    no tracked object, so no collection can run inside it; it holds its
+    controllers first all the same.) Enough controllers that the freelists
+    run dry and the allocations count toward a collection."""
+    pSet = viewed_set()
+    made = []
+    n = 200
+    for i in range(n):
+        c = _controller()
+        c.SetEmitFromObject(TGPoint3(float(i), 0.0, 0.0))
+        c.AttachEffect(pSet.GetEffectRoot())
+        P.register(c)
+        made.append(c)
+    del made
+    fired = []
+
+    def reset_once(phase, _info):
+        if phase == "start" and not fired:
+            fired.append(1)
+            P.reset()
+    call = {"rows": _h.particles_rows,
+            "snapshot": P.snapshot_descriptors}[readback]
+    old, was = gc.get_threshold(), gc.isenabled()
+    gc.callbacks.append(reset_once)
+    gc.set_threshold(1, 1, 1)
+    gc.enable()
+    try:
+        got = call()
+    finally:
+        if not was:
+            gc.disable()
+        gc.set_threshold(*old)
+        gc.callbacks.remove(reset_once)
+    assert fired, "premise: a collection ran during the readback"
+    assert len(got) == n
+    if readback == "snapshot":
+        assert [d["emit_pos"][0] for d in got] == [float(i) for i in range(n)]
+    assert P.active() == []

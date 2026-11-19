@@ -750,9 +750,30 @@ py::dict desc_dict(const Desc& d) {
     return o;
 }
 
-py::list desc_list(const std::vector<Desc>& ds) {
+// The descriptors with their states COPIED out of the registry (D3 review
+// Nit-1): the readbacks below allocate Python objects, whose collection may
+// run a finaliser that changes the registry, so they never read through a
+// registry pointer. (The renderer feed makes no Python object: it reads in
+// place.)
+struct OwnedDescs {
+    std::vector<ParticleState> states;
+    std::vector<Desc> ds;
+};
+
+OwnedDescs owned(std::vector<Desc> ds) {
+    OwnedDescs o;
+    o.states.reserve(ds.size());   // no reallocation: the pointers hold
+    for (Desc& d : ds) {
+        o.states.push_back(*d.s);
+        d.s = &o.states.back();
+    }
+    o.ds = std::move(ds);          // the states' buffer moves with them
+    return o;
+}
+
+py::list desc_list(const OwnedDescs& o) {
     py::list out;
-    for (const Desc& d : ds) out.append(desc_dict(d));
+    for (const Desc& d : o.ds) out.append(desc_dict(d));
     return out;
 }
 
@@ -1196,26 +1217,42 @@ void install(py::module_& m) {
           "their effect life whose particles have all expired, order kept.");
     m.def("particles_reset", [] { reg_reset(); }, "particles.reset: drop every controller.");
     m.def("particles_active", [] {
-        py::list out;
+        // The controllers held first (a reference each, no allocation), then
+        // the list built (D3 review Nit-1: no live iterator across it).
+        std::vector<py::object> held;
+        held.reserve(reg().live.size());
         for (const Entry& e : reg().live)
-            out.append(py::reinterpret_borrow<py::object>(e.controller));
+            held.push_back(py::reinterpret_borrow<py::object>(e.controller));
+        py::list out;
+        for (const py::object& c : held) out.append(c);
         return out;
     }, "The registered controllers, in order.");
     m.def("particles_active_count",
           [] { return static_cast<std::int64_t>(reg().live.size()); });
     m.def("particles_rows", [] {
-        py::list out;
+        // Copied first (D3 review Nit-1): the numbers and a reference to
+        // each controller, then the tuples built.
+        struct Row {
+            py::object controller;
+            double age, stop;
+            bool live;
+        };
+        std::vector<Row> rows;
+        rows.reserve(reg().live.size());
         for (const Entry& e : reg().live) {
             const ParticleState& s = e.s();
-            out.append(py::make_tuple(py::reinterpret_borrow<py::object>(e.controller),
-                                      s.effect_age, effective_stop_age(s),
-                                      has_live_particles(s)));
+            rows.push_back({py::reinterpret_borrow<py::object>(e.controller),
+                            s.effect_age, effective_stop_age(s),
+                            has_live_particles(s)});
         }
+        py::list out;
+        for (const Row& r : rows)
+            out.append(py::make_tuple(r.controller, r.age, r.stop, r.live));
         return out;
     }, "[(controller, effect_age, effective_stop_age, has_live), ...] in order.");
     m.def("particles_snapshot", [] {
         Skips skips;
-        return desc_list(build(nullptr, skips));
+        return desc_list(owned(build(nullptr, skips)));
     }, "particles.snapshot_descriptors(): every controller's descriptor, in its "
        "own set's coordinates (no view), attached through its row.");
     m.def("particles_feed", &feed, py::arg("ctx"),
@@ -1224,15 +1261,21 @@ void install(py::module_& m) {
     m.def("particles_feed_debug", [](const py::dict& ctx) {
         const vfx::FeedCtx c = vfx::feed_ctx(ctx);
         Skips skips;
-        return desc_list(build(&c, skips));
+        return desc_list(owned(build(&c, skips)));
     }, py::arg("ctx"),
        "TEST-ONLY: the feed's descriptors as host_loop's deleted "
        "_build_particle_render_data returned them, in doubles.");
     m.def("particles_set_of", [](py::handle c) -> py::object {
         PyObject* rec = record_of(c.ptr());
         if (rec == nullptr) throw py::error_already_set();
-        const std::int64_t h = controller_set(cb::mirror(), as_rec(rec)->s);
+        const ParticleState& st = as_rec(rec)->s;
+        const std::int64_t h = controller_set(cb::mirror(), st);
+        const bool rowless_root = h < -1 && st.attach == AttachTo::SetRoot;
         Py_DECREF(rec);
+        // A set effect root whose set has no Set row: the set itself, as
+        // the deleted Python's node.GetSet() answered (D3 review Nit-2).
+        if (rowless_root)
+            return py::getattr(py::getattr(c, n_attach_node), n_set);
         PyObject* o = h >= 0 ? rowobj::get(h) : nullptr;
         if (o == nullptr) return py::none();
         return py::reinterpret_steal<py::object>(o);

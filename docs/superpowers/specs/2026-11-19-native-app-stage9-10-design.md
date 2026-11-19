@@ -1346,6 +1346,12 @@ modules (Python) and `k2_present.cc` / `vfx_tables.cc` / `vfx_bindings.cc`
 (native, drawing no stream at all). R8-R11's recorders (`--record`) and
 recording-run tests are removed: the Python they recorded is deleted
 (Stage 8's end precedent); the replays stay.
+D3 review Low-1: a NanoFX `CreateControllerFX` emitting from a SUBSYSTEM
+(mod-only) is mapped once, in `fx_api._emit_source`, to its parent ship
+with the subsystem's body-frame position as the emit position, so it
+follows the ship's instance at the mount with no per-frame call (the
+deleted feed asked `GetWorldLocation` each frame and ignored `vEmitPos`;
+the mount is now read at creation: our design).
 
 ## 12. Cross-cutting risks
 
