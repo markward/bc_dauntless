@@ -34,11 +34,15 @@ def test_rand_has_get_random_number_semantics():
     assert prng.rand(7.9) in range(7)       # int(n), as GetRandomNumber
 
 
-def test_rand_matches_a_random_seeded_with_the_presentation_seed():
+def test_rand_draws_the_native_generator_from_the_presentation_seed():
+    """Re-recorded once by Stage 9+10 Task D1 (decision 3, Mark 2026-11-18:
+    P re-sequenced with a native xoshiro256**, not an MT19937 port): the
+    first draws after reset() (tests/unit/test_presentation_rng_native.py
+    pins the generator itself against a Python reference)."""
     prng.reset()
-    ref = random.Random(prng.PRESENTATION_SEED)
-    assert [prng.rand(1000) for _ in range(20)] == \
-        [ref.randrange(1000) for _ in range(20)]
+    assert [prng.rand(1000) for _ in range(20)] == [
+        595, 545, 218, 705, 431, 864, 406, 86, 497, 131,
+        78, 288, 851, 692, 806, 415, 937, 205, 940, 495]
 
 
 def test_reset_repeats_the_sequence_and_takes_a_seed():
@@ -80,9 +84,9 @@ def test_get_random_number_answers_from_p_inside_the_scope():
     assert got == [prng.rand(1000) for _ in range(5)]
 
     prng.reset()
-    p = prng._rng.getstate()
+    p = prng.state()
     App.g_kSystemWrapper.GetRandomNumber(1000)
-    assert prng._rng.getstate() == p
+    assert prng.state() == p
     assert _s1_state() != s1
 
 
@@ -167,10 +171,10 @@ def test_random_point_on_model_draws_p_inside_the_scope():
 
 def test_random_point_on_model_draws_the_module_random_outside():
     obj = _object()
-    p = prng._rng.getstate()
+    p = prng.state()
     random.seed(5)
     a = obj.GetRandomPointOnModel()
-    assert prng._rng.getstate() == p
+    assert prng.state() == p
     random.seed(5)
     b = obj.GetRandomPointOnModel()
     assert (a.x, a.y, a.z) == (b.x, b.y, b.z)
@@ -188,14 +192,14 @@ def test_random_point_on_model_surface_pick_follows_the_scope(monkeypatch):
                             lambda iid: [(float(i), 0.0, 0.0)
                                          for i in range(100)])
         s2 = random.getstate()
-        p = prng._rng.getstate()
+        p = prng.state()
         with prng.scope():
             obj.GetRandomPointOnModel()
         assert random.getstate() == s2
-        assert prng._rng.getstate() != p
-        p = prng._rng.getstate()
+        assert prng.state() != p
+        p = prng.state()
         obj.GetRandomPointOnModel()
-        assert prng._rng.getstate() == p
+        assert prng.state() == p
         assert random.getstate() != s2
     finally:
         render_instances.reset()
@@ -223,11 +227,11 @@ def test_random_unit_vector_draws_p_inside_the_scope():
 
 def test_random_unit_vector_draws_its_own_generator_outside():
     from engine.appc import math as appc_math
-    p = prng._rng.getstate()
+    p = prng.state()
     appc_math.reset_random_unit_vector_rng()
     unit = appc_math._unit_vector_rng.getstate()
     App.TGPoint3_GetRandomUnitVector()
-    assert prng._rng.getstate() == p
+    assert prng.state() == p
     assert appc_math._unit_vector_rng.getstate() != unit
 
 
@@ -292,10 +296,10 @@ def test_every_seed_every_rng_copy_resets_p(which):
     presentation draw could differ between them."""
     seed = _seed_copies()[which]
     prng.reset()
-    fresh = prng._rng.getstate()
+    fresh = prng.state()
     prng.rand(1000)
     seed(0)
-    assert prng._rng.getstate() == fresh
+    assert prng.state() == fresh
 
 
 # ── Mission swap ────────────────────────────────────────────────────────────
@@ -335,12 +339,12 @@ def test_mission_swap_reseeds_p_and_rearms_the_hit_sound(monkeypatch):
     monkeypatch.setattr(damage_decals, "_game_time_source", lambda: clock[0])
     assert hit_feedback._audio_should_play(ship, hit_feedback.Severity.HULL)
     prng.reset()
-    fresh = prng._rng.getstate()
+    fresh = prng.state()
     prng.rand(1000)
 
     _swap()
 
-    assert prng._rng.getstate() == fresh
+    assert prng.state() == fresh
     clock[0] = 100.0 + hit_feedback._AUDIO_CONTACT_GAP_S / 2   # the same id(ship)
     assert hit_feedback._audio_should_play(ship, hit_feedback.Severity.HULL)
 

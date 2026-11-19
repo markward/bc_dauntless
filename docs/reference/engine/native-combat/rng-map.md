@@ -182,7 +182,7 @@ Pitfalls:
 
 ### 7.1 Generator
 - New module `engine/appc/presentation_rng.py`:
-  - `_rng = random.Random(PRESENTATION_SEED)`;
+  - `_rng = random.Random(PRESENTATION_SEED)`; **since native App layer Stage 9+10 Task D1 (decision 3, Mark 2026-11-18) the generator is native** (`native/src/host/presentation_rng.{h,cc}`: xoshiro256** seeded by splitmix64, re-sequenced, not an MT19937 port); the functions below are the C bindings, `_rng` is gone, and `state()` replaces `_rng.getstate()` in tests;
   - `rand(n)` with exactly `GetRandomNumber` semantics (`n <= 0 → 0`, `randrange(int(n))`);
   - `random()`, `uniform()`, `gauss()`, `randrange()`;
   - `reset(seed=PRESENTATION_SEED)`.

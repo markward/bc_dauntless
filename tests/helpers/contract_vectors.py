@@ -252,10 +252,12 @@ def hexify(value):
 # ── THE P DRAW EVENT (one format, one place) ────────────────────────────────
 #
 # Presentation RNG draws are recorded as EVENTS, never values (decision 3).
-# Today the events come from wrapping the ``presentation_rng`` module
-# functions (:func:`install_p_log`). Track D1 gives native P a TEST-ONLY draw
-# log that must reproduce exactly these events, in order, for every draw
-# (Python-called or native): :func:`p_event` is the format.
+# The events come from native P's TEST-ONLY draw log
+# (native/src/host/presentation_rng.h, ``_h.presrng_set_log``; Stage 9+10
+# Task D1), which reports every draw call, Python-called or native, in call
+# order, with its positional arguments: :func:`p_event` is the format. (Until
+# D1 they came from wrapping the ``presentation_rng`` module functions; the
+# events are the same.)
 
 #: The ``presentation_rng`` functions whose calls are draw events.
 P_METHODS = ("rand", "random", "uniform", "gauss", "randrange")
@@ -269,23 +271,45 @@ def p_event(method: str, args) -> list:
     return ["P", method, hexify(list(args))]
 
 
+class _NativeP:
+    """Native P's test-only hooks as attributes, so a MonkeyPatch can set
+    them and its undo restores them (``mp.setattr(_NATIVE_P, "log", fn)``)."""
+
+    @property
+    def log(self):
+        import _dauntless_host as _h
+        return _h.presrng_test_hooks()[0]
+
+    @log.setter
+    def log(self, fn):
+        import _dauntless_host as _h
+        _h.presrng_set_log(fn)
+
+    @property
+    def script(self):
+        import _dauntless_host as _h
+        return _h.presrng_test_hooks()[1]
+
+    @script.setter
+    def script(self, values):
+        import _dauntless_host as _h
+        _h.presrng_script(values)
+
+
+_NATIVE_P = _NativeP()
+
+
 def install_p_log(mp, sink, scripted=None) -> None:
     """For the run (`mp`, a MonkeyPatch): every P draw appends
-    :func:`p_event` to `sink`; with `scripted` (an object with
-    ``randrange`` / ``random`` / ``uniform`` / ``gauss`` / ``seed``),
-    ``presentation_rng._rng`` is replaced by it so the draws' outcomes are
-    fixed (hit_present_corpus.ScriptedP). D1 retargets this one function to
-    native P's test-only draw log and script."""
-    from engine.appc import presentation_rng
+    :func:`p_event` to `sink`, through native P's draw log; with `scripted`
+    (an object with a ``values`` cycle: hit_present_corpus.ScriptedP), P's
+    test-only script answers the draws, mapped as ScriptedP maps them, so
+    their outcomes are fixed whatever the generator. ``mp.undo()`` turns
+    both off."""
     if scripted is not None:
-        mp.setattr(presentation_rng, "_rng", scripted)
-    for meth in P_METHODS:
-        orig = getattr(presentation_rng, meth)
-
-        def p(*args, _orig=orig, _m=meth):
-            sink.append(p_event(_m, args))
-            return _orig(*args)
-        mp.setattr(presentation_rng, meth, p)
+        mp.setattr(_NATIVE_P, "script", tuple(scripted.values))
+    mp.setattr(_NATIVE_P, "log",
+               lambda method, args: sink.append(p_event(method, args)))
 
 
 def raw_floats(doc, where="", out=None):

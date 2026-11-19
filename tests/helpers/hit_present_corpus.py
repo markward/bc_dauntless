@@ -11,7 +11,8 @@ each delivered the way a hit is (``effect_queue.emit(HIT_PRESENT, ...)``
 then the tick boundary).
 
 P IS SCRIPTED (decision 3: P is re-sequenced by D1, so no P value is ever
-recorded). ``presentation_rng._rng`` is replaced by :class:`ScriptedP`, which
+recorded). P's draws are scripted with :class:`ScriptedP`'s values (since D1
+through native P's test-only script, ``contract_vectors.install_p_log``), which
 answers each draw from a fixed cycle of ints :data:`P_VALUES` mapped into the
 method's range. THE MAPPING IS THE CONTRACT D1's test-only ``script()`` must
 implement (spec §7.2 D1), for value `v`:
@@ -61,7 +62,9 @@ P_VALUES = (7, 2, 9, 0, 5, 3, 8, 1, 6, 4, 11, 13, 1000, 250, 999, 17)
 
 
 class ScriptedP:
-    """``presentation_rng._rng``'s stand-in (module docstring)."""
+    """The scripted P (module docstring): its ``values`` go to native P's
+    test-only script, whose mapping is this class's (D1); the methods stay
+    as the mapping's reference."""
 
     def __init__(self, values=P_VALUES):
         self.values = tuple(values)
