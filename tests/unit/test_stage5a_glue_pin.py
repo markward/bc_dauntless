@@ -55,7 +55,10 @@ TARGET_Y = 30.0
 ALLOWED = {
     ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
-    ("engine.appc.ai_driver", "_activate_builder"): "once per BuilderAI",
+    # Stage 9+10 Task B5: the BuilderAI activation is C (ai_mutators.cc),
+    # run by the walk directly; the one engine Python it calls by name is
+    # the refreeze note, once per tree it builds.
+    ("engine.core.gc_freeze", "note_growth"): "once per BuilderAI built",
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
     ("engine.appc.ships", "ShipClass.ClearAI"): "root done",
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
@@ -86,7 +89,7 @@ ALLOWED = {
 }
 
 _SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
-_BUILDER = ("engine.appc.ai_driver", "_activate_builder")
+_GROWTH = ("engine.core.gc_freeze", "note_growth")
 _FID = ("engine.appc.native_combat", "_fid")
 _ARM = ("engine.appc.native_combat", "OwnedField._arm")
 _MEMO_FILLS = frozenset({
@@ -119,10 +122,13 @@ FIRE_STEPS_LATE = 10
 #: keeps them for a class with hooks of its own. Task B3 made the EvalFunc
 #: memo verdict C (§5.2 B-memo): `_memoisable_evalfunc` (9 a ship, once per
 #: (node, EvalFunc)) is a forwarder the walk never enters, so it left
-#: ALLOWED and PER_SHIP.
+#: ALLOWED and PER_SHIP. Task B5 made the BuilderAI activation C
+#: (`_activate_builder` is a forwarder the walk never enters): its own
+#: `gc_freeze.note_growth()` call, made by name from C, is now the walk's
+#: direct callee in its place (1 a ship, as `_activate_builder` was).
 PER_SHIP = {
     _SELECT: 1,
-    _BUILDER: 1,
+    _GROWTH: 1,
 }
 
 
@@ -261,8 +267,11 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     n_select_target_nodes = len(selects)
     assert direct[_SELECT] == n_select_target_nodes
     assert _ids(args[_SELECT]) == _ids(selects)
-    # Each builder activates once.
-    assert _ids(args[_BUILDER]) == _ids(builders)
+    # Each builder activates once: built, and one refreeze note each (the
+    # note takes no argument naming its tree).
+    assert all(b._activated and b.GetContainedAI() is not None
+               for b in builders)
+    assert direct[_GROWTH] == len(builders)
     # Each row field id is resolved at most once (once per process: 0 calls
     # when an earlier test resolved them, so no exact count here); each memo
     # fill of the C FireScript Update likewise.

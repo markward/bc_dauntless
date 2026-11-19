@@ -239,6 +239,22 @@ ALLOWED = {
            "RootNodeList's own __set__ runs (and queues off-main); the "
            "core's detach stores the row by handle; never a dict key")
        for name in ("_focused_preprocessors", "_active_nodes")},
+    # Stage 9+10 Task B5 (the mutators as single calls, the builder in C).
+    **{("ai_mutators.cc", name): (
+        1, "Names: the mutators' fields, each proven against its stock "
+           "descriptor (_PyType_Lookup identity) before the C store writes "
+           "the row by handle and pops the name (the descriptor's own "
+           "`d.pop(name, None)`, absent by the owned invariant); otherwise "
+           "PyObject_GetAttr / PyObject_SetAttr, so the descriptor runs; "
+           "never read as a dict key")
+       for name in ("_ais", "_contained_ai", "_conditions",
+                    "_script_instance", "_preprocessing_instance",
+                    "_preprocessing_method", "_activated")},
+    **{("ai_mutators.cc", name): (
+        1, "Names: the builder's reads and its error capture, through "
+           "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
+           "never a dict key")
+       for name in ("_ship", "_activation_failed", "_status")},
 }
 
 

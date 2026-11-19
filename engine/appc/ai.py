@@ -891,17 +891,20 @@ class PlainAI(ArtificialIntelligence):
         imported or doesn't define the expected class — keeps Phase-1 mission
         init working for scripts we haven't validated yet.
         """
+        # The `_script_instance` writes are ONE host call each (Stage 9+10
+        # Task B5, native/src/host/ai_mutators.h); the import and the class
+        # call stay here, in order.
         self._script_module = module_name
         try:
             mod = __import__("AI.PlainAI." + module_name, None, None, [module_name])
             cls = getattr(mod, module_name, None)
             if cls is not None:
-                self._script_instance = cls(self)
+                _h.ai_set_script_instance(self, cls(self))
                 return
         except (ImportError, AttributeError):
             pass
         # Fallback: data-bag for unimplemented scripts.
-        self._script_instance = _AIScriptInstance(self)
+        _h.ai_set_script_instance(self, _AIScriptInstance(self))
 
     def GetScriptModule(self) -> str:
         return self._script_module
@@ -943,11 +946,10 @@ class PriorityListAI(ArtificialIntelligence):
         super().__init__(pShip, name)
 
     def AddAI(self, ai, priority: int = 0) -> None:
-        # The in-place `append` then stable `sort` by priority, as one edit.
-        entries = list(self._ais)
-        entries.append((int(priority), ai))
-        entries.sort(key=lambda pair: pair[0])
-        type(self)._ais.edit(self, entries)
+        # The in-place `append` of `(int(priority), ai)` then stable `sort`
+        # by priority, as one edit (the version kept): ONE host call (Stage
+        # 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_child(self, ai, priority)
 
     def RemoveAI(self, ai) -> None:
         self._ais = [(p, a) for p, a in self._ais if a is not ai]
@@ -991,7 +993,9 @@ class SequenceAI(ArtificialIntelligence):
         self._double_check_all_done: bool = False
 
     def AddAI(self, ai) -> None:
-        type(self)._ais.edit(self, tuple(self._ais) + (ai,))
+        # `type(self)._ais.edit(self, tuple(self._ais) + (ai,))`: ONE host
+        # call (Stage 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_child(self, ai)
 
     def RemoveAI(self, ai) -> None:
         entries = list(self._ais)
@@ -1069,8 +1073,9 @@ class RandomAI(ArtificialIntelligence):
         self._untried: list = []
 
     def AddAI(self, ai) -> None:
-        """SDK Appc.RandomAI_AddAI — append a child AI."""
-        type(self)._ais.edit(self, tuple(self._ais) + (ai,))
+        """SDK Appc.RandomAI_AddAI — append a child AI (the `_ais` edit is
+        ONE host call, Stage 9+10 Task B5)."""
+        _h.ai_add_child(self, ai)
         self._untried.append(ai)
 
     def GetAIs(self) -> list:
@@ -1127,7 +1132,8 @@ class PreprocessingAI(ArtificialIntelligence):
         super().__init__(pShip, name)
 
     def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
+        # `self._contained_ai = ai`: ONE host call (Stage 9+10 Task B5).
+        _h.ai_set_contained(self, ai)
 
     def GetContainedAI(self):
         return self._contained_ai
@@ -1155,9 +1161,12 @@ class PreprocessingAI(ArtificialIntelligence):
                 return name[:-2]
             return name
 
+        # The field writes are ONE host call per form (Stage 9+10 Task B5,
+        # native/src/host/ai_mutators.h), in each form's order: the method
+        # then a fresh `_AIScriptInstance(self)` (made by the call), or the
+        # instance then the method.
         if len(args) == 1:
-            self._preprocessing_method = _normalize_method_name(args[0])
-            self._preprocessing_instance = _AIScriptInstance(self)
+            _h.ai_set_preprocessing(self, _normalize_method_name(args[0]))
         elif len(args) >= 2:
             # (script_instance, method_name) — keep the caller's object so
             # GetPreprocessingInstance returns what they constructed…
@@ -1172,8 +1181,8 @@ class PreprocessingAI(ArtificialIntelligence):
             # ship's whole AI (PS_DONE -> US_DONE). See engine/appc/ai_optimized.py.
             from engine.appc.ai_optimized import optimized_version_of
             instance = optimized_version_of(args[0])
-            self._preprocessing_instance = instance
-            self._preprocessing_method = _normalize_method_name(args[1])
+            _h.ai_set_preprocessing(
+                self, _normalize_method_name(args[1]), instance)
             # SDK preprocessor classes (SelectTarget, FireScript) call
             # self.pCodeAI.GetShip()/GetAllAIsInTree() throughout their
             # Update bodies. The C++ optimized engine wires pCodeAI when
@@ -1270,7 +1279,8 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
         ArtificialIntelligence.__init__(self, pShip, name)
 
     def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
+        # `self._contained_ai = ai`: ONE host call (Stage 9+10 Task B5).
+        _h.ai_set_contained(self, ai)
 
     def GetContainedAI(self):
         return self._contained_ai
@@ -1282,9 +1292,11 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
         return self._evaluation_function
 
     def AddCondition(self, cond: TGCondition) -> None:
-        # A whole write (Stage 7c Task 3): `tuple()` because a row-less
-        # node's handed-back value is a list (OwnedRefList).
-        self._conditions = tuple(self._conditions) + (cond,)
+        # A whole write (Stage 7c Task 3), `self._conditions =
+        # tuple(self._conditions) + (cond,)` (`tuple()` because a row-less
+        # node's handed-back value is a list, OwnedRefList): ONE host call
+        # (Stage 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_condition(self, cond)
         cond.AddHandler(self)
         # Binding a condition to an AI is what wires its external-function
         # callbacks. Ten shipped Condition scripts have a
@@ -1439,8 +1451,9 @@ class BuilderAI(PreprocessingAI):
     Phase 1 captures the dependency graph; activation is Phase 2 work.
     """
     # Owned as bools (Stage 7c Task 3): the walk reads both on every
-    # visit; only ai_driver._activate_builder writes them.
-    # Activation state, set by ai_driver._activate_builder on the first
+    # visit; only the activation (ai_driver._activate_builder, whose body
+    # is C since Stage 9+10 Task B5) writes them.
+    # Activation state, set by the activation on the first
     # tick; the row init writes both False (eager, not a getattr fallback).
     _activated = native_combat.OwnedScalar(
         bool, key="ain_activated", init=False)
@@ -1475,6 +1488,31 @@ class BuilderAI(PreprocessingAI):
 
     def GetDependencyObjects(self) -> list:
         return list(self._dep_objects)
+
+
+# The stock descriptors the single-call mutators prove a node against, and
+# the data-bag SetPreprocessingMethod's one-argument form makes (Stage 9+10
+# Task B5, native/src/host/ai_mutators.h): an identity check, so a
+# subclass's own descriptor is its own (the descriptors' path).
+def _class_descriptor(cls, name):
+    """`name`'s descriptor as `cls` itself defines it (none runs)."""
+    return cls.__dict__[name]  # owned-guard: a class dict, not an instance's
+
+
+_h.ai_mutators_install({
+    "pl_ais": _class_descriptor(PriorityListAI, "_ais"),
+    "seq_ais": _class_descriptor(SequenceAI, "_ais"),
+    "rnd_ais": _class_descriptor(RandomAI, "_ais"),
+    "pre_contained": _class_descriptor(PreprocessingAI, "_contained_ai"),
+    "cnd_contained": _class_descriptor(ConditionalAI, "_contained_ai"),
+    "conditions": _class_descriptor(ConditionalAI, "_conditions"),
+    "script_instance": _class_descriptor(PlainAI, "_script_instance"),
+    "pre_instance": _class_descriptor(
+        PreprocessingAI, "_preprocessing_instance"),
+    "pre_method": _class_descriptor(PreprocessingAI, "_preprocessing_method"),
+    "activated": _class_descriptor(BuilderAI, "_activated"),
+    "bag": _AIScriptInstance,
+}, native_combat.__dict__)
 
 
 def BuilderAI_Create(pShip=None, name: str = "", module_name: str = "") -> BuilderAI:

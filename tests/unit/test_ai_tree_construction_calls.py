@@ -26,6 +26,12 @@ condition's row is now ONE ``ai_node_init(obj, ship)`` /
 ``condition_init(obj)`` call there (normalised as the object's type name,
 the ship's type name and the handle), no combat_register.
 
+Stage 9+10 Task B5 records the AI tree mutators' single calls there too
+(``ai_add_child``, ``ai_set_contained``, ``ai_add_condition``,
+``ai_set_script_instance``, ``ai_set_preprocessing``: the node as its
+handle, each object argument as its handle or type name), and the
+BuilderAI activation, whose body is C, makes no ``_h`` call of its own.
+
 Stage 7e Task 2 added ONE call per row, its token (which replaced its
 ``weakref.finalize``): ``combat_row_token(h)`` right after its
 ``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
@@ -79,6 +85,10 @@ class _Recorder:
 
 
 _FIELD_CALLS = ("combat_set_", "combat_push_", "combat_get_")
+#: Stage 9+10 Task B5: the AI tree mutators' single calls (engine.appc.ai's
+#: `_h`; native/src/host/ai_mutators.h).
+_MUTATOR_CALLS = ("ai_add_child", "ai_set_contained", "ai_add_condition",
+                  "ai_set_script_instance", "ai_set_preprocessing")
 
 
 def _normalise(calls):
@@ -102,8 +112,21 @@ def _normalise(calls):
             return "type:" + v.__name__
         return type(v).__name__
 
+    def obj(v):
+        # An object argument: its row's handle, else its type name.
+        d = getattr(v, "__dict__", None)
+        h = d.get("_nslot") if isinstance(d, dict) else None
+        return handle(h) if isinstance(h, int) else value(v)
+
     out = []
     for name, args, result in calls:
+        if name in _MUTATOR_CALLS:
+            # Stage 9+10 Task B5: (name, node, each argument: an object as
+            # obj(), anything else as value(), the result).
+            out.append((name, obj(args[0]))
+                       + tuple(obj(a) if hasattr(a, "__dict__") else value(a)
+                               for a in args[1:]) + (value(result),))
+            continue
         if name == "combat_register":
             out.append((name, kinds[args[0]], handle(result)))
             continue
@@ -497,22 +520,43 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 # 'cond_active', 2, True, None) then the old read ('combat_get_scalar', h,
 # 'cond_inst_set', 1, 1) reproduces the old sequence's and the old
 # read-free sequence's digests exactly.
+# Stage 9+10 Task B5 (spec §5.2 B-construction / B-builder: the mutators as
+# single calls, the BuilderAI activation in C; a test ruling, not a
+# behaviour change): each AddAI is ONE `ai_add_child` (52), each
+# SetContainedAI ONE `ai_set_contained` (43), each AddCondition's list write
+# ONE `ai_add_condition` (66), each SetScriptModule's instance write ONE
+# `ai_set_script_instance` (34), each SetPreprocessingMethod's field writes
+# ONE `ai_set_preprocessing` (6); the builder's own `_contained_ai` /
+# `_activated` writes are made in C with no `_h` call. Before -> after:
+#   combat_set_i 598 -> 408, combat_set_ref 49 -> 5,
+#   combat_push_scalar 180 -> 179, combat_set_ids 66 -> 0,
+#   combat_get_ids 81 -> 0, combat_row_object 57 -> 0,
+#   aitree_set_children 52 -> 0; the five new calls 0 -> 201; every other
+#   count unchanged. Proved before the re-pin: on the B4 code
+#   (b5a32ad60), with each stock mutator body replaced by a copy of itself
+#   that marks the statements B5 turns into one call (the marked bodies'
+#   sequence was checked to be exactly this pin's recorded digest a0e37e...
+#   8fd9), every marked block replaced by its one new call (and the
+#   builder's root write by nothing) gives, normalised by the rule below,
+#   the new sequence call for call (1198 calls with the token and bind
+#   calls); the probe is in the B5 report.
 EXPECTED_COUNTS = {
     'combat_register': 5,
     'set_index_set_handle': 5,
     'aitree_kind_of': 7,
     'ai_node_init': 97,
     'condition_init': 67,
-    'combat_set_i': 598,
-    'combat_set_ref': 49,
-    'combat_push_scalar': 180,
+    'combat_set_i': 408,
+    'combat_set_ref': 5,
+    'combat_push_scalar': 179,
     'combat_set_f': 12,
     'combat_get_scalar': 101,
     'condition_set_active': 1,
-    'combat_set_ids': 66,
-    'combat_get_ids': 81,
-    'combat_row_object': 57,
-    'aitree_set_children': 52,
+    'ai_add_child': 52,
+    'ai_set_contained': 43,
+    'ai_add_condition': 66,
+    'ai_set_script_instance': 34,
+    'ai_set_preprocessing': 6,
     'combat_get_floats': 72,
     'combat_set_floats': 18,
     'combat_set_art_leaf': 5,
@@ -521,14 +565,12 @@ EXPECTED_COUNTS = {
 
 # The root BuilderAI's row, in call order: its init (Stage 9+10 Task A3:
 # the 25 registration and constructor calls the A2 pin listed are its row
-# plan's template), then the builder's activation.
+# plan's template). Its activation's two writes (`_contained_ai`, then
+# `_activated`: before Task B5 ('combat_set_ref', 'h0', 'ain_contained',
+# 'h170', None) and ('combat_push_scalar', 'h0', 'ain_activated', 2, True,
+# None)) are made in C since Task B5, with no `_h` call.
 EXPECTED_ROOT_CALLS = [
     ('ai_node_init', 'BuilderAI', 'ShipClass', 'h0'),
-    # h170 since Task A3 (h171 before): the root's init names the first
-    # handle, as its combat_register did, but the ship's row is named
-    # later (the init call's argument is the ship object, not its handle).
-    ('combat_set_ref', 'h0', 'ain_contained', 'h170', None),
-    ('combat_push_scalar', 'h0', 'ain_activated', 2, True, None),
 ]
 
 # The first Condition's row, in call order.
@@ -543,6 +585,9 @@ EXPECTED_CONDITION_CALLS = [
     ('combat_set_i', 'h2', 'cond_inst_addr', '<addr>', None),
     ('combat_set_i', 'h2', 'cond_inst_activate', 0, None),
     ('combat_set_i', 'h2', 'cond_inst_deactivate', 0, None),
+    # Stage 9+10 Task B5: its ConditionalAI's AddCondition list write, one
+    # call naming it (before, a combat_set_ids naming it third).
+    ('ai_add_condition', 'h7', 'h2', None),
     # One read of the kept `_instance` (its presence) naming the row
     # (RegisterExternalFunctions; two before cleanup 1's M3 fix).
     ('combat_get_scalar', 'h2', 'cond_inst_set', 1, 1),
@@ -596,8 +641,10 @@ EXPECTED_CONDITION_CALLS = [
 # Re-pinned by Stage 9+10 Task B1 (1478 calls; before, 1479,
 # 7eac52...4bee): one condition_set_active for a push and a read (the
 # counts above, and the proof).
+# Re-pinned by Stage 9+10 Task B5 (1188 calls; before, 1478, a0e37e...
+# 8fd9): the single-call mutators (the counts above, and the proof).
 EXPECTED_SEQUENCE_SHA256 = (
-    "a0e37eb928c247c05217569603c3487fea309db53ae372eb58b23ce614a88fd9")
+    "bb55033e2e7cd703a670fafa13972e7f0139ba438523002e13fd424ec79a006e")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -611,6 +658,8 @@ EXPECTED_SEQUENCE_SHA256 = (
 # the init calls, as above.
 # Re-pinned by Stage 9+10 Task B1 (1167 calls; before, e3e0ec...2fac): the
 # push became the condition_set_active call, in its place.
-EXPECTED_READ_FREE_CALLS = 1167
+# Re-pinned by Stage 9+10 Task B5 (1015 calls; before, 1167, 53af91...
+# c0c6): the mutators' writes became their single calls, in place.
+EXPECTED_READ_FREE_CALLS = 1015
 EXPECTED_READ_FREE_SHA256 = (
-    "53af913a00430e138d819afdae531f4cabeeb8a48682f54528e311fc1ed7e0c6")
+    "2b5b0a9a56954635f29e46339f05ab47732a9dc9418de16503f97738ec274b6e")

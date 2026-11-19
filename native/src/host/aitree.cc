@@ -24,6 +24,7 @@
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 #include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
+#include "ai_mutators.h"       // the BuilderAI activation (Stage 9+10 B5)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -170,7 +171,6 @@ struct Names {
     PyObject* ps_normal;             // "PS_NORMAL"
     PyObject* ps_skip_active;        // "PS_SKIP_ACTIVE"
     PyObject* ps_skip_dormant;       // "PS_SKIP_DORMANT"
-    PyObject* activate_builder;      // "_activate_builder"
     PyObject* tick_preprocessing;    // "_tick_preprocessing"
     PyObject* tick_plain;            // "_tick_plain"
     PyObject* tick_priority_list;    // "_tick_priority_list"
@@ -295,7 +295,6 @@ const Names* names() {
         {&n->ps_normal, "PS_NORMAL"},
         {&n->ps_skip_active, "PS_SKIP_ACTIVE"},
         {&n->ps_skip_dormant, "PS_SKIP_DORMANT"},
-        {&n->activate_builder, "_activate_builder"},
         {&n->tick_preprocessing, "_tick_preprocessing"},
         {&n->tick_plain, "_tick_plain"},
         {&n->tick_priority_list, "_tick_priority_list"},
@@ -1428,8 +1427,9 @@ PyObject* eval_impl(PyObject* ai, PyObject* eval_fn, PyObject* args, PyObject* g
 //    native bodies directly, with no lookup of their module globals (Stage
 //    5a Task 6a, spec R1 / R8 class i), and a node's handler is its row's
 //    kind (Stage 5c P5); glue with a Python body of its own
-//    (`_activate_builder`, `fire_ai_done`, ...) is
-//    still called by its module-global name at the call (R8 class ii);
+//    (`fire_ai_done`, ...) is still called by its module-global name at
+//    the call (R8 class ii; `_activate_builder`'s body is C since Stage
+//    9+10 Task B5, ai_mutators.h, run directly);
 //  - each Python local is an owned slot at function scope, rebound by
 //    move-assignment where Python rebinds it, released in co_varnames order
 //    at return (cells after plain locals).
@@ -3737,11 +3737,13 @@ int HostBridge::activate_builder(std::int64_t node) {
     if (pin_held() < 0) return -1;
     Ref ai(live_object(node));
     if (!ai) return -1;
-    // _activate_builder(ai)   (the ai_driver global, by name)
-    Ref fn(load_global(c_.g, c_.n->activate_builder));
-    if (!fn) return -1;
-    Ref r(py_call(PyObject_CallOneArg(fn.get(), ai.get())));
-    return r ? 0 : -1;
+    // _activate_builder(ai): its body is C since Stage 9+10 Task B5
+    // (ai_mutators.h), run directly: a patch of the ai_driver name is not
+    // seen (as B3's `_memoisable_evalfunc`). Counted as the one Python call
+    // the op made before (THE PYTHON CALL COUNT): its body calls the SDK's
+    // BuilderCreateN functions.
+    ++g_python_calls;
+    return dauntless::host::ai_mutators::activate_builder(ai.get(), c_.g);
 }
 
 int HostBridge::retain_subtree_focus(std::int64_t node, std::vector<std::int64_t>* found) {

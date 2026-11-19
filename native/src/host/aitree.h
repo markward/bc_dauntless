@@ -246,11 +246,12 @@
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
 // `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
-// behind their C gates, `_activate_builder`, `fire_ai_done`,
-// `_report_script_error`, `_resolve_dispatch`, `_timed_dispatch`) is still
-// called by its module-global name at the call. `_memoisable_evalfunc` left
-// class ii in Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run
-// directly; the name is a forwarder for test callers.
+// behind their C gates, `fire_ai_done`, `_report_script_error`,
+// `_resolve_dispatch`, `_timed_dispatch`) is still called by its
+// module-global name at the call. `_memoisable_evalfunc` left class ii in
+// Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run directly; the
+// name is a forwarder for test callers. `_activate_builder` left it in Task
+// B5 the same way (ai_mutators.h).
 //
 // THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
 // R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
@@ -283,7 +284,8 @@
 // the `_last_preprocess_status` store, the FireScript sync gate and call by
 // name, the reschedule, `_note_due`, then the PS_* tests on the raw result,
 // ps_decision), `select_target_impl`, `arity_impl`, `queue_got_focus_impl`
-// (after its latch test), `_activate_builder` by name,
+// (after its latch test), the BuilderAI activation (C since Stage 9+10
+// Task B5: ai_mutators.h, run directly),
 // `retain_subtree_focus_impl` (a subtree the rows cannot follow) and
 // `bad_ref` (a contained reference the row cannot follow: R3's TypeError,
 // or `None._status`'s AttributeError). A PreprocessingAI visit's Python

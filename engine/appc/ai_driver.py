@@ -36,7 +36,8 @@ from engine.appc.ai import (
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
 from engine.appc import sensor_media
-from engine.core import gc_freeze
+# Read by name by the C activation (ai_mutators.cc: `gc_freeze.note_growth()`).
+from engine.core import gc_freeze  # noqa: F401
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DONE = ArtificialIntelligence.US_DONE
@@ -469,70 +470,34 @@ def _ensure_select_target_initialized(inst) -> None:
     inst._dauntless_codeaiset_done = True
 
 
+# The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
+# body is C (native/src/host/ai_mutators.h), which reads `gc_freeze` and
+# `US_DONE` from this module's globals and `__import__` as the old body's
+# LOAD_GLOBAL did, at the call.
+_aitree_activate_builder = _aitree("aitree_activate_builder")
+if _host is not None and hasattr(_host, "aitree_builder_install"):
+    _host.aitree_builder_install(globals())
+
+
 def _activate_builder(ai: BuilderAI) -> None:
-    """Kahn's-algorithm topological sort + dependency-injected build."""
-    import sys
+    """Kahn's-algorithm topological sort + dependency-injected build.
 
-    try:
-        # Build adjacency lists. blocks: {name: (builder_func_name, [dep_names])}.
-        block_names = list(ai._blocks.keys())
-        builder_funcs = dict(ai._blocks)  # name → func_name (str)
-
-        deps_by_block: dict[str, list[str]] = {n: [] for n in block_names}
-        for child, parent in ai._dependencies:
-            # ai._dependencies stores (block_name, dep_block_name). The
-            # block depends on dep_block_name being built first.
-            deps_by_block.setdefault(child, []).append(parent)
-
-        dep_objects_by_block: dict[str, dict] = {n: {} for n in block_names}
-        for block, attr, value in ai._dep_objects:
-            dep_objects_by_block.setdefault(block, {})[attr] = value
-
-        # Topological sort (Kahn).
-        in_degree = {n: len(deps_by_block[n]) for n in block_names}
-        queue = [n for n in block_names if in_degree[n] == 0]
-        sorted_names: list[str] = []
-        while queue:
-            n = queue.pop(0)
-            sorted_names.append(n)
-            for child in block_names:
-                if n in deps_by_block.get(child, ()):
-                    in_degree[child] -= 1
-                    if in_degree[child] == 0:
-                        queue.append(child)
-        if len(sorted_names) != len(block_names):
-            unresolved = [n for n in block_names if n not in sorted_names]
-            raise RuntimeError(f"cyclic dependency in BuilderAI: {unresolved}")
-
-        # Resolve the owning module.
-        mod = sys.modules.get(ai._module_name)
-        if mod is None:
-            mod = __import__(ai._module_name)
-
-        # Build each block.
-        results: dict[str, object] = {}
-        for name in sorted_names:
-            func_name = builder_funcs[name]
-            fn = getattr(mod, func_name, None)
-            if fn is None:
-                raise AttributeError(f"module {ai._module_name!r} has no function {func_name!r}")
-            dep_args = [results[d] for d in deps_by_block[name]]
-            kwargs = dep_objects_by_block.get(name, {})
-            results[name] = fn(ai._ship, *dep_args, **kwargs)
-
-        # Last block in topological order becomes the contained AI.
-        last = sorted_names[-1] if sorted_names else None
-        last_result = results.get(last) if last else None
-        if last_result is None:
-            raise RuntimeError(f"BuilderAI root block {last!r} returned None")
-        ai._contained_ai = last_result
-        ai._activated = True
-        # A built tree is the heap growth a GC refreeze is for.
-        gc_freeze.note_growth()
-    except Exception as e:
-        ai._activation_failed = True
-        ai._activation_error = (type(e).__name__, str(e))
-        ai._status = US_DONE
+    A forwarder (Stage 9+10 Task B5): the body is C,
+    `_dauntless_host.aitree_activate_builder`
+    (native/src/host/ai_mutators.h), and the walk runs it directly, so a
+    patch of this name is not seen by the walk (as `_memoisable_evalfunc`).
+    Its rule, the old body's, statement for statement: the blocks in
+    `_blocks` order, each block's dependencies in AddDependency order, a
+    FIFO Kahn sort (a cycle, or a dependency on no block, is RuntimeError
+    "cyclic dependency in BuilderAI: [...]"); the module from sys.modules,
+    else `__import__(name)`; each block's builder looked up in the module
+    at its call (AttributeError "module ... has no function ..."), called
+    as `fn(ai._ship, *dep_results, **dep_objects)`; the last block in that
+    order is the contained AI (None: RuntimeError "BuilderAI root block ...
+    returned None"); then `_activated` and `gc_freeze.note_growth()`. An
+    Exception sets `_activation_failed`, `_activation_error = (type name,
+    message)` and `_status = US_DONE`; a BaseException propagates."""
+    _aitree_activate_builder(ai)
 
 
 def fire_ai_done(ship, ai) -> None:

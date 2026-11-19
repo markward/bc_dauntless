@@ -464,6 +464,32 @@ func_name)` per block at call time (the recorder monkeypatches
 error capture and `gc_freeze.note_growth()` (a Python call, per tree).
 `ai_driver._activate_builder` stays the name, forwarding to C.
 
+As built (Task B5; our design unless labelled; native/src/host/ai_mutators.h):
+- Five bindings, one per mutator write: `ai_add_child(node, child[,
+  priority])` (a third argument, None included, is a priority: `int(None)`
+  raises as before), `ai_set_contained`, `ai_add_condition`,
+  `ai_set_script_instance(node, inst)` and `ai_set_preprocessing(node,
+  method[, instance])` (without an instance: the method, then a fresh
+  `_AIScriptInstance(node)` made by the call, the one-argument form's
+  order; with one: the instance, then the method).
+- Each writes in C only when its descriptor's main-thread rule is proven
+  with no Python run (metatype `type`, the STOCK descriptor by identity,
+  generic setattr / getattr, a live AiNode row, `_MAIN_IDENT`, every
+  member's handle answered); anything else is the old statement through
+  the attributes (the descriptor runs, queueing off-main: the B1 M-3
+  pattern), as B4's detach. A node class declaring both focus fields
+  takes the descriptors' path. The method flags are `_method_flag`'s rule
+  in C for metatype-`type` classes, else native_combat's Python function.
+- The walk's `activate_builder` op calls the C body directly (counted as
+  its one Python call): a patch of `ai_driver._activate_builder` is not
+  seen (it left the walk vectors' patchable list), and the walk's one
+  direct engine callee in an activation is `gc_freeze.note_growth`
+  (the 5a glue pin). The capture runs as an except block (the handled
+  exception set), so an error raised in it chains as in Python; a
+  malformed dependency entry is unpacked by a compiled Python helper (this
+  interpreter's message). The body's other builtins (list, dict, len,
+  getattr, type, str) are the interpreter's own: a patch is not seen.
+
 **B-registries (conditional).** `ArtificialIntelligence._registry`,
 `ConditionScript._registry` and `ids.register_weak` for conditions become
 a native id → handle map read through the 7e row-object table, ONLY if
