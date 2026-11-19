@@ -416,6 +416,10 @@ def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
     s1, s2 = _s1_state(), random.getstate()
     sub = object()
     ships = []      # held, so no freed ship's id() is reused (and throttled)
+    # The native hit-VFX table holds only an InstanceId (Stage 9+10 D2), so
+    # the hit's render instance is a real headless one, not a plain int.
+    import _dauntless_host
+    iid = _dauntless_host.create_instance(0)
     for i in range(40):
         ship = _HitShip()
         ships.append(ship)
@@ -426,8 +430,9 @@ def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
             subsystem=sub if critical else ship.GetHull(),
             absorbed_shields=0.0, absorbed_subsystem=50.0 if critical else 0.0,
             absorbed_hull=50.0, sub_transition="destroyed" if critical else None,
-            ship_instances={ship: 7}, weapon_type="torpedo")
+            ship_instances={ship: iid}, weapon_type="torpedo")
     particles.reset()
+    _dauntless_host.destroy_instance(iid)
     hull_hit_smoke.reset()
     assert seen["picks"] == 40 and seen["smokes"] > 0, seen
     assert _s1_state() == s1
