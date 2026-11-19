@@ -171,7 +171,7 @@ def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
     th.start()
     th.join()
     assert not err, err
-    assert "_life_time" not in a.__dict__
+    assert "_life_time" not in a.__dict__  # owned-guard: row
     assert a.GetLifeTime() == 4.0            # main: the row until the drain
     nc.drain()
     assert a.GetLifeTime() == 3.75
@@ -188,18 +188,18 @@ def test_a_stale_handle_is_left_to_the_descriptor():
     a.SetLifeTime(4.0)
     h = a.__dict__["_nslot"]
     a.__dict__["_nslot"] = h + 100000
-    a.__dict__["_life_time"] = 1.0
+    a.__dict__["_life_time"] = 1.0  # owned-guard: forged
     try:
         with pytest.raises(ValueError) as walk:
             object_lifetime.advance(0.25)
         with pytest.raises(ValueError) as direct:
             a._life_time = 0.75
         assert str(walk.value) == str(direct.value)
-        assert a.__dict__["_life_time"] == 1.0
+        assert a.__dict__["_life_time"] == 1.0  # owned-guard: forged
         assert object_lifetime.entries() == [a]
     finally:
         a.__dict__["_nslot"] = h
-        del a.__dict__["_life_time"]
+        del a.__dict__["_life_time"]  # owned-guard: undo
 
 
 # ── subsystem_cascade ───────────────────────────────────────────────────────
