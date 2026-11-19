@@ -275,7 +275,7 @@ def test_protocol_errors_raise(scene):
     _h.combat_k2_abandon()
     assert not _h.combat_k2_open()
     assert _h.combat_k2_rests() == []   # no session: nothing queued
-    assert _h.combat_k2_drain() is None  # nothing to present
+    assert _h.combat_k2_drain() == []  # nothing to present, nothing new
 
 
 def test_offline_stop_and_a_refused_ship(scene):

@@ -18,6 +18,7 @@ from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, PhaserBank, PhaserSystem
 from tests.helpers.beams import prime_lit_banks
+from tests.helpers import oracle_k2
 from tests.helpers.k1_fight import install_oracles
 
 DT = 1.0 / 60.0
@@ -231,7 +232,7 @@ def test_no_blocker_unchanged(scene, monkeypatch, patched):
         scene.blocker.SetTranslateXYZ(500.0, 500.0, 0.0)
     scene.fire()
     scene.step()
-    expect = host_loop._phaser_damage_for_tick(
+    expect = oracle_k2._phaser_damage_for_tick(
         max_damage=DAMAGE, max_damage_distance=1000.0, dist=100.0,
         dt=BEAM_DWELL_FLUSH_S + 0.1 + DT) * host_loop.PHASER_INTENSITY_SCALE[
             scene.sys.GetPowerLevel()]

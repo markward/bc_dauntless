@@ -8,7 +8,8 @@ spy (tests/helpers/k3_fight.spy_presentation) now rebuilds its rows from
 the TEST-ONLY presentation observer (native/src/host/presentation_
 observer.h); these tests hold those rows to the ones the deleted Python
 spies logged on a scripted contact, each value worked out here from the
-Python that is left (host_loop._phaser_damage_for_tick, combat.
+Python that is left (oracle_k2._phaser_damage_for_tick, the deleted
+host_loop function's text, combat.
 weapon_splash_radius, hit_feedback.spark_params, host_io.world_to_body):
 the base helpers' row formulas, kept below as the oracle. They also pin
 what the drain does that no vector records: a rest naming an object gone
@@ -44,6 +45,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers import k2_rest_scenes as scenes  # noqa: E402
 from tests.helpers import k1_fight  # noqa: E402
+from tests.helpers import oracle_k2  # noqa: E402
 from tests.helpers.headless_models import Models  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     BEAM_CONTACT_KW, HIT_VFX_KW, RestRow, ShieldedContact, hx, split_calls,
@@ -127,10 +129,13 @@ def _rest_values(e, objs):
      bubble, _shields, _flush, level, _iid, _view) = e
     bank = objs[0]
     point = _point(impact, tier, emitter, target_pos, bubble)
-    tick_damage = host_loop._phaser_damage_for_tick(
-        max_damage=bank.GetMaxDamage(),
-        max_damage_distance=bank.GetMaxDamageDistance(),
-        dist=dist, dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
+    if -3 <= level < 3:
+        tick_damage = oracle_k2._phaser_damage_for_tick(
+            max_damage=bank.GetMaxDamage(),
+            max_damage_distance=bank.GetMaxDamageDistance(),
+            dist=dist, dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
+    else:
+        tick_damage = None      # Python raised IndexError: unpresentable
     radius = combat.weapon_splash_radius(bank, None)
     return (point, None if normal is None else TGPoint3(*normal),
             None if bubble is None else TGPoint3(*bubble), tick_damage,
@@ -208,50 +213,109 @@ def test_shielded_rests_rows_are_the_base_rows(monkeypatch):
             if c[0] == "beam_contact"] == []
 
 
+def _per_tick(run):
+    out = {}
+    for tick, _e, _o in run.rests:
+        out[tick] = out.get(tick, 0) + 1
+    return out
+
+
 def test_a_gone_rest_is_skipped_and_counted(monkeypatch):
     """Task 0 carry (R11 never reaches it): a rest whose target is gone
-    between the walk and the drain (walk.live answers None: its row object
-    no longer names that handle) is skipped -- nothing reported, nothing
-    presented -- and counted k2_present_gone; the next tick's rests are
-    presented again. k2_present_python stays 0."""
-    gone_at = 2
-    seen = []
+    between the walk and the drain is skipped -- nothing reported, nothing
+    presented -- and counted k2_present_gone; the ticks before it were
+    presented. k2_present_python stays 0. The target's row is really freed
+    from the row object table (E1 review N2: `_take_back_rows`, so
+    walk.live's lookup answers None), not faked through its `_nslot`; the
+    last tick, since the target is row-less after."""
+    gone_at = 3
+    events = []
 
     def before_drain(run):
         if run.w.n == gone_at:
-            v = run.w.target
-            real = v.__dict__["_nslot"]
-            v.__dict__["_nslot"] = -12345
-            seen.append(real)
-
-    events = []
+            h = nc.slot(run.w.target)
+            nc._take_back_rows([h])
+            assert _h.combat_row_object(h) is None
 
     def setup(w, mp):
         from tests.helpers import presentation_observer
         presentation_observer.add(mp, lambda k, *a: events.append((w.n, k)))
-        real = _h.combat_k2_drain
 
-        def drain():
-            try:
-                return real()
-            finally:
-                if seen and w.target.__dict__["_nslot"] == -12345:
-                    w.target.__dict__["_nslot"] = seen[0]
-        mp.setattr(_h, "combat_k2_drain", drain)
-
-    run = Run(monkeypatch, scenes.CASES["unshielded"], 3,
+    run = Run(monkeypatch, scenes.CASES["unshielded"], gone_at,
               before_drain=before_drain, setup=setup)
-    per_tick = {}
-    for tick, _e, _o in run.rests:
-        per_tick[tick] = per_tick.get(tick, 0) + 1
-    assert per_tick.get(gone_at), per_tick
+    per_tick = _per_tick(run)
+    assert per_tick.get(gone_at) and per_tick.get(gone_at - 1), per_tick
     assert [t for t, k in events if t == gone_at] == []
-    assert [k for t, k in events if t == gone_at + 1].count("k2_rest") == \
-        per_tick[gone_at + 1]
+    assert [k for t, k in events if t == gone_at - 1].count("k2_rest") == \
+        per_tick[gone_at - 1]
     c = run.counts
     assert c["k2_present_gone"] == per_tick[gone_at], c
     assert c["k2_present_native"] == len(run.rests) - per_tick[gone_at], c
     assert c["k2_present_python"] == 0, c
+
+
+def test_a_pinned_rest_object_whose_row_is_gone_is_skipped_and_counted(
+        monkeypatch):
+    """E1 review M3: a rest whose target walk.live still answers (pinned in
+    the session's walk) but whose mirror row is gone is skipped and counted
+    k2_present_gone, like any gone rest -- not a logic_error out of the
+    combat step. Unreachable in play (nothing frees a row inside a
+    session); forced here by pinning the target, then unregistering its
+    row before the drain."""
+    gone_at = 2
+    walks = []
+
+    class _Seen(nc._K2Walk):
+        __slots__ = ()
+
+        def __init__(self):
+            super().__init__()
+            walks.append(self)
+
+    def before_drain(run):
+        if run.w.n == gone_at:
+            target = run.w.target
+            h = nc.slot(target)
+            walks[-1].pins[h] = target            # walk.live answers it
+            nc._take_back_rows([h])
+            _h.combat_unregister(h)               # the mirror row is gone
+
+    def setup(w, mp):
+        mp.setattr(nc, "_K2Walk", _Seen)
+
+    run = Run(monkeypatch, scenes.CASES["unshielded"], gone_at,
+              before_drain=before_drain, setup=setup)
+    per_tick = _per_tick(run)
+    assert per_tick.get(gone_at), per_tick
+    c = run.counts
+    assert c["k2_present_gone"] == per_tick[gone_at], c
+    assert c["k2_present_native"] == len(run.rests) - per_tick[gone_at], c
+
+
+def test_an_unpresentable_rest_is_logged_once(monkeypatch, capsys):
+    """E1 review M2: a rest the drain cannot present (here a power level
+    that indexes no intensity, written past the setter's clamp) is counted
+    k2_present_unpresentable and named by ONE stderr line, the first time
+    since the counts' reset, through the K2 refusals' log."""
+    nc._logged_once.discard(("k2_refusal", "k2_present_unpresentable"))
+
+    def before_drain(run):
+        if run.w.n == 1:        # ticks 2 and 3 rest at level 5
+            system = run.w.ships["Galaxy"].GetPhaserSystem()
+            _h.combat_set_i(system.__dict__["_nslot"], nc._fid("_power_level"),
+                            5)
+
+    capsys.readouterr()
+    run = Run(monkeypatch, scenes.CASES["unshielded"], 3,
+              before_drain=before_drain)
+    err = capsys.readouterr().err
+    c = run.counts
+    late = sum(n for t, n in _per_tick(run).items() if t > 1)
+    assert late and c["k2_present_unpresentable"] == late, c
+    lines = [ln for ln in err.splitlines()
+             if "k2_present_unpresentable" in ln]
+    assert len(lines) == 1, err
+    assert "cannot present" in lines[0], lines
 
 
 def test_bank_values_are_read_from_the_row(monkeypatch):
@@ -272,7 +336,7 @@ def test_bank_values_are_read_from_the_row(monkeypatch):
         bank = objs[0]
         dist, level = e[6], e[14]
         md, mdd = bank._max_damage, bank._max_damage_distance
-        want = host_loop._phaser_damage_for_tick(
+        want = oracle_k2._phaser_damage_for_tick(
             max_damage=md, max_damage_distance=mdd, dist=dist,
             dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
         drf = bank._damage_radius_factor

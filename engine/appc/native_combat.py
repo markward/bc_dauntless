@@ -10545,6 +10545,11 @@ _K2_REFUSAL_TEXT = {
                    "not applied",
     "pulse_fallback": "a hit the native damage chain cannot apply -- the "
                       "pulse is not applied",
+    # The drain's (k2_present.h; E1 review M2), named by combat_k2_drain.
+    "k2_present_unpresentable": "a resting contact the drain cannot present "
+                                "(its shields unknown, a power level with "
+                                "no intensity, an instance with no view "
+                                "offset) -- nothing is drawn for it",
 }
 
 
@@ -10772,7 +10777,9 @@ def _run_k2(ships, dt, ship_instances) -> None:
             raise RuntimeError("combat K2: unknown record %r" % (rec,))
         if rec[1]:
             _k2_log_refusals(rec[1])
-        _h.combat_k2_drain()
+        fresh = _h.combat_k2_drain()
+        if fresh:
+            _k2_log_refusals(fresh)
         _h.combat_k2_end()
     except BaseException:
         if _h.combat_k2_open():
@@ -10782,9 +10789,11 @@ def _run_k2(ships, dt, ship_instances) -> None:
         # counted so far instead (_log_once keeps it to one line each).
         # Never masks the exception being raised.
         try:
-            _k2_log_refusals([k for k, n in
-                              _h.combat_k2_counts()["k2_refusals"].items()
-                              if n])
+            counts = _h.combat_k2_counts()
+            _k2_log_refusals([k for k, n in counts["k2_refusals"].items()
+                              if n] + (["k2_present_unpresentable"]
+                                       if counts["k2_present_unpresentable"]
+                                       else []))
         except Exception:
             pass
         raise

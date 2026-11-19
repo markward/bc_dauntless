@@ -27338,16 +27338,25 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // Every queued rest is presented here, in queue order
                   // (k2_present.h: the shield splash, or the hull flash and
                   // sparks; a rest naming a freed object skipped and
-                  // counted gone). Nothing comes back to Python.
+                  // counted gone). What comes back: the presentation
+                  // refusals counted for the first time (E1 review M2).
                   const std::vector<cb::K2Rest> rests =
                       cb::k2_kernel().take_rests();
                   dauntless::host::k2_present::present_all(rests);
+                  py::list fresh;
+                  for (const char* name :
+                       dauntless::host::k2_present::take_fresh())
+                      fresh.append(name);
+                  return fresh;
               },
               "Present the resting contacts queued for the drain, taken "
               "(the queue is left empty): after DONE, before combat_k2_end "
               "(k2_beams.h, RESTING CONTACTS; k2_present.h). Needs the "
               "session's applier context and the constants "
-              "(combat_k2_present_constants) when there is one to present.");
+              "(combat_k2_present_constants) when there is one to present. "
+              "Returns the presentation refusals counted for the first time "
+              "since the counts' reset (\"k2_present_unpresentable\"), for "
+              "native_combat._k2_log_refusals.");
         m.def("combat_k2_rests",
               [vec] {
                   // TEST-ONLY readback: the queue as it stands (not taken).

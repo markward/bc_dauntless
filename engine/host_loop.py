@@ -1119,34 +1119,11 @@ def _combat_tick_boundary():
 # MED and HIGH share the scale; only LOW halves it. Without this the engine
 # dealt MaxDamage per second flat: 2× BC at HIGH/MED, 4× at LOW.
 PHASER_INTENSITY_SCALE = (0.25, 0.5, 0.5)
-
-
-def _phaser_damage_for_tick(max_damage: float,
-                             max_damage_distance: float,
-                             dist: float,
-                             dt: float) -> float:
-    """Phaser damage: plateau within MaxDamageDistance, then R/d decay.
-
-    Verified against the real BC engine via dev-console instrumentation
-    (docs/reference/instrumented_experiments/2026-06-29-weapon-exchange-console-probe.md,
-    probe q09). Damage is FULL while `dist <= MaxDamageDistance` (R), then
-    decays inverse-linearly as `MaxDamage * (R / dist)` beyond R — so a shot
-    still deals ~30% at ~2.9*R. The curve is continuous at dist=R (both
-    branches give `MaxDamage * dt`). Returns 0 if MaxDamageDistance is 0
-    (uninitialized property).
-
-    This replaced the earlier inverse-square `MaxDamage/(1+(dist/R)**2)`
-    guess, which under-damaged at every range beyond ~0.5*R.
-
-    No hard distance cutoff here — the system-level fire gate
-    (PhaserSystem at PHASER_MAX_RANGE_GU = 700 GU ≈ 122.5 km) prevents
-    fire on out-of-range targets, so this function only runs for shots
-    the engine already decided to take."""
-    if max_damage_distance <= 0.0:
-        return 0.0
-    if dist <= max_damage_distance:
-        return max_damage * dt                       # plateau within R
-    return max_damage * (max_damage_distance / dist) * dt   # R/d beyond
+# The per-tick falloff it scales (full within MaxDamageDistance, R/d beyond:
+# probe q09) is native: the K2 kernel's pulse and the rest presentation
+# (k2_beams.cc, k2_present.cc). Its Python form, _phaser_damage_for_tick,
+# left with Stage 9+10 Task D6 (E1 review M5: no engine caller remained);
+# tests/helpers/oracle_k2.py keeps its text as the oracle's.
 
 
 def _pump_held_weapons(ships_list, dt: float) -> None:

@@ -1352,6 +1352,12 @@ with the subsystem's body-frame position as the emit position, so it
 follows the ship's instance at the mount with no per-frame call (the
 deleted feed asked `GetWorldLocation` each frame and ignored `vEmitPos`;
 the mount is now read at creation: our design).
+E1 review: a rest whose pinned bank or target has lost its mirror row is
+counted `k2_present_gone` (it raised a logic_error out of the combat step,
+M3); the first `k2_present_unpresentable` since the counts' reset is
+returned by `combat_k2_drain` and logged once through the K2 refusals'
+line (M2); `host_loop._phaser_damage_for_tick` is deleted (M5, engine-dead;
+`oracle_k2` keeps the text).
 
 ## 12. Cross-cutting risks
 

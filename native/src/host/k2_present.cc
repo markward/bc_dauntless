@@ -177,9 +177,12 @@ void present(const cb::K2Rest& e) {
     const cb::Mirror& m = cb::mirror();
     const cb::SubsystemRow* b = m.subsystem(c.bank);
     const cb::ObjectRow* t = m.object(c.target);
-    if (b == nullptr || t == nullptr)
-        throw std::logic_error("combat K2: a live rest's bank or target row "
-                               "is gone");
+    if (b == nullptr || t == nullptr) {
+        // A pinned object whose row is gone: gone, as walk.live's None (E1
+        // review M3; unreachable: nothing frees a row inside a session).
+        ++s.n.gone;
+        return;
+    }
     // _phaser_damage_for_tick(bank.GetMaxDamage(),
     //     bank.GetMaxDamageDistance(), dist, dt) * PHASER_INTENSITY_SCALE[level]
     const double md = b->_max_damage, mdd = b->_max_damage_distance;
@@ -213,6 +216,16 @@ void present(const cb::K2Rest& e) {
 }  // namespace
 
 Counts& counts() { return st().n; }
+
+std::vector<const char*> take_fresh() {
+    std::vector<const char*> out;
+    Counts& n = st().n;
+    if (n.unpresentable > 0 && !n.unpresentable_named) {
+        n.unpresentable_named = true;
+        out.push_back("k2_present_unpresentable");
+    }
+    return out;
+}
 
 void begin(double dt) { st().dt = dt; }
 

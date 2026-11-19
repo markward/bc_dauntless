@@ -10,7 +10,11 @@
 //
 //   gone      any of (bank, target, ship, system) no longer live (walk.live
 //             through the session's applier context): skipped, counted
-//             "k2_present_gone" (the Python batch's rule);
+//             "k2_present_gone" (the Python batch's rule); so is a rest
+//             whose bank or target walk.live still answers (pinned) but
+//             whose mirror row is gone (unreachable: nothing frees a row
+//             inside a session; E1 review M3: counted, not a logic_error
+//             out of the combat step);
 //   unpresentable  a rest the drain cannot present (our design, counted
 //             "k2_present_unpresentable", nothing drawn): its shields answer
 //             unknown (the kernel could not read the target's shields; the
@@ -18,10 +22,14 @@
 //             power level not an index of PHASER_INTENSITY_SCALE (Python
 //             raised IndexError), or an instance id with no view offset for
 //             its set (the driver sends one for every set of the step);
+//             the first one since the counts' reset is named once
+//             (take_fresh -> combat_k2_drain's return -> the K2 refusals'
+//             one-line log; E1 review M2);
 //   the point the Python rebuilt (_k2_points): the impact IS target_pos on
 //             the "fallback" tier, the emitter on "origin", the bubble entry
 //             on "bubble" (THE BLOCKER), else the traced point;
-//   tick_damage = _phaser_damage_for_tick(bank._max_damage,
+//   tick_damage = _phaser_damage_for_tick (the deleted host_loop function;
+//             tests/helpers/oracle_k2.py keeps its text)(bank._max_damage,
 //             bank._max_damage_distance, dist, dt) *
 //             PHASER_INTENSITY_SCALE[level] (dt the session's, level the
 //             system's _power_level taken at contact time); radius =
@@ -80,7 +88,13 @@ struct Counts {
     std::int64_t presented = 0;      // "k2_present_native"
     std::int64_t gone = 0;           // "k2_present_gone"
     std::int64_t unpresentable = 0;  // "k2_present_unpresentable"
+    bool unpresentable_named = false;  // take_fresh named it since the reset
 };
 Counts& counts();
+
+// The presentation refusals counted for the FIRST time since the counts'
+// reset ("k2_present_unpresentable"), each named once: combat_k2_drain
+// returns them for native_combat._k2_log_refusals (E1 review M2).
+std::vector<const char*> take_fresh();
 
 }  // namespace dauntless::host::k2_present
