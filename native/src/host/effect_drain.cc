@@ -220,8 +220,12 @@ PyObject* getattr_or_none(PyObject* o, PyObject* name) {
     return Py_NewRef(Py_None);
 }
 
-// The deleted ShipSubsystem._owning_ship's walk: a new reference (None
-// when it finds no ship), or nullptr with the error.
+// A port of ShipSubsystem._owning_ship's walk (engine/appc/subsystems.py:
+// the method lives on and other callers use it; only the gone rule stopped
+// calling it): a new reference (None when it finds no ship), or nullptr
+// with the error. Tied to the live method by
+// tests/unit/test_native_effect_drain_quiet.py's parity test (D4 review
+// Info 4): a change to one must change the other.
 PyObject* owning_ship(PyObject* sub) {
     Owned obj(Py_NewRef(sub));
     for (int hops = 0; obj.get() != Py_None && hops < 16; ++hops) {
@@ -555,6 +559,13 @@ PyObject* py_install(PyObject*, PyObject* module) {
     Py_RETURN_NONE;
 }
 
+// TEST-ONLY: the gone rule's ship for `sub`, the port above (the parity
+// test's handle on it).
+PyObject* py_test_owning_ship(PyObject*, PyObject* sub) {
+    if (intern_all() < 0) return nullptr;
+    return owning_ship(sub);
+}
+
 PyMethodDef kDefs[] = {
     {"effect_deferring", &py_deferring, METH_NOARGS,
      "effect_queue.deferring(): a producer must append (post) rather than act."},
@@ -595,6 +606,9 @@ PyMethodDef kDefs[] = {
     {"effect_drain_test_body_calls", &py_test_body_calls, METH_NOARGS,
      "TEST-ONLY: [(kind, operand 0, native context)] the test body recorded, or None "
      "when none is attached."},
+    {"effect_drain_test_owning_ship", &py_test_owning_ship, METH_O,
+     "TEST-ONLY: the gone rule's ship for a subsystem subject, the C port of "
+     "ShipSubsystem._owning_ship (None: none found)."},
     {"effect_drain_install", &py_install, METH_O,
      "effect_drain_install(effect_queue): the module whose _DELIVER, _strict and _logger "
      "the drain reads at use."},

@@ -588,7 +588,8 @@ def _context_handler(_dest, event):
     _CONTEXTS.append(_h.native_context())
 
 
-def test_native_context_is_engine_inside_and_none_outside(monkeypatch):
+def test_native_context_is_delivery_at_the_session_end_and_none_outside(
+        monkeypatch):
     assert _h.native_context() is None
     w = fire_diff.World(monkeypatch)
     name = __name__ + "._context_handler"
@@ -628,3 +629,33 @@ def test_the_session_reads_the_game_clock_not_a_patch(monkeypatch):
     monkeypatch.setattr(ws, "_game_time", lambda: 7.0)
     t, use_memo, drift = _h.combat_k1_session_entry([])
     assert (t, use_memo, drift) == (100.5, False, nc.now())
+
+
+def test_the_k1_session_body_runs_under_engine(monkeypatch):
+    """D4 review Minor 3: the K1 session body pushes "engine" (Python it
+    calls is OUR code, counted by the Stage 4 exit check), observed from
+    inside the body and outside any delivery: the part-slot resolve it
+    calls by name when `_part_polled` holds an entry (the session's entry,
+    before the kernel). Its ET_WEAPON_FIRED deliveries run under the
+    innermost "delivery" (the test above); this pins the body's own push."""
+    import weakref
+    seen = []
+    real = nc.resolve_stale_part_slots
+
+    def resolve(ships):
+        seen.append(_h.native_context())
+        return real(ships)
+    w = fire_diff.World(monkeypatch)
+    monkeypatch.setattr(nc, "_part_polled", weakref.WeakValueDictionary())
+    monkeypatch.setattr(nc, "resolve_stale_part_slots", resolve)
+    try:
+        ph = w.firer.GetPhaserSystem()
+        _h.combat_k1_session_system(ph, 0.0)            # any first work
+        del seen[:]
+        held = _Polled()
+        nc._part_polled[987654321] = held
+        _h.combat_k1_session_system(ph, 0.0)
+        assert seen == ["engine"], seen
+        assert _h.native_context() is None
+    finally:
+        w.close()

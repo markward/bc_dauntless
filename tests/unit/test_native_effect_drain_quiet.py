@@ -276,3 +276,46 @@ def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     eq.post(eq.SPLASH, ship)
     eq.boundary()
     assert [n for n, _, _ in log] == ["FIRE_SOUND", "LOOP_STOP", "SPLASH"]
+
+
+def _subsystem_chains():
+    """Representative subsystem subjects for the owning-ship walk: a
+    top-level system, its child and grandchild, an orphan, a chain one hop
+    longer than the walk's bound, and a parent cycle."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    ship = ShipClass()
+    system = PhaserSystem("Phasers")
+    ship._attach_subsystem(system)
+    bank = PhaserBank("Bank")
+    system.AddChildSubsystem(bank)
+    pod = ShipSubsystem("Pod")
+    bank.AddChildSubsystem(pod)
+    orphan = PhaserBank("Orphan")
+    deep = [ShipSubsystem("D%d" % i) for i in range(17)]
+    ship._attach_subsystem(deep[0])
+    for up, down in zip(deep, deep[1:]):
+        up.AddChildSubsystem(down)
+    a, b = ShipSubsystem("A"), ShipSubsystem("B")
+    a.AddChildSubsystem(b)
+    b.AddChildSubsystem(a)
+    return {"system": system, "child": bank, "grandchild": pod,
+            "orphan": orphan, "last_in_bound": deep[15],
+            "past_bound": deep[16], "cycle": a}, ship
+
+
+def test_the_owning_ship_port_agrees_with_the_live_method():
+    """D4 review Info 4: the gone rule's C walk is a PORT of the live
+    ShipSubsystem._owning_ship (subsystems.py), which other callers still
+    use: over representative subsystems the two answer the same ship (or
+    None). A change to either must change the other."""
+    subs, ship = _subsystem_chains()
+    got = {name: (_h.effect_drain_test_owning_ship(s), s._owning_ship())
+           for name, s in subs.items()}
+    for name, (port, live) in got.items():
+        assert port is live, (name, port, live)
+    # Non-vacuous: both answers occur, at the bound's edge too.
+    assert got["grandchild"][1] is ship and got["last_in_bound"][1] is ship
+    assert got["orphan"][1] is None and got["past_bound"][1] is None
+    assert got["cycle"][1] is None

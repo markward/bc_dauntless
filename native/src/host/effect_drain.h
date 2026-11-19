@@ -16,8 +16,8 @@
 //          Python's entries are their objects. The operands become ONE
 //          tuple per entry (the deleted _resolve's list / take's tuple).
 //   GONE   THE GONE-OBJECT RULE (effect_queue.py): the subject is operand
-//          0; for a subsystem-subject kind its ship, by the deleted
-//          ShipSubsystem._owning_ship's walk ported (`_parent_ship`, else
+//          0; for a subsystem-subject kind its ship, by a port of the live
+//          ShipSubsystem._owning_ship's walk (`_parent_ship`, else
 //          up `_parent_subsystem`, 16 hops; attribute reads, so the owned
 //          refs' rows) when the subject's type has an `_owning_ship` at
 //          all (else None, never gone). Gone = the ship's Object row says

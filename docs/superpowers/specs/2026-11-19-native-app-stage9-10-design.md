@@ -1079,7 +1079,8 @@ families (`*_KINDS`, `_SUBSYSTEM_SUBJECT_KINDS`) are read from C
 (`effect_kind_families`), never kept twice. `_DELIVER`, `_strict` and
 `_logger` are looked up on the module at each use (R8). The gone rule: the
 Object row's `obj_deleted`, else `__dict__["_deleted"] is True` (the A+B
-carry); a subsystem subject's ship by the deleted `_owning_ship` walk PORTED
+carry); a subsystem subject's ship by a PORT of `_owning_ship`'s walk (the
+method lives on; a parity test ties the two, D6)
 (attribute reads of the owned `_parent_ship` / `_parent_subsystem`; a
 patched `_owning_ship` is not seen, the state-read rule), only when the
 subject's type has an `_owning_ship` at all. Resolve: a native operand of a

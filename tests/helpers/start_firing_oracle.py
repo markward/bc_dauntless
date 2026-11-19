@@ -35,7 +35,13 @@ EVOLUTION RULE (as tests/helpers/event_bus_oracle.py): a change to one of
 these bodies' BEHAVIOUR changes this oracle in the same commit. A PORT never
 edits an oracle body: when a task replaces a body with C (or a thin call
 into C) it adds the key to :data:`PORTED`, so :func:`compare_with_live`
-stops comparing it, and leaves the text here as it is. While a body still
+stops comparing it, and leaves the text here as it is. ONE EXCEPTION: a
+frozen body that reads module state the port DELETED (it would raise
+NameError when installed, so the oracle side could not run at all) is
+replaced, in the port's commit, with the live text that reads the same
+state through its new home, behaviour unchanged, and the commit says so
+(Stage 9+10 Task D4 did this to ``session``: ``_epoch`` / ``_sessions`` /
+``_end_session`` became the C entry / exit calls; D4 review Info 3). While a body still
 exists in Python and is not PORTED, :func:`compare_with_live` (run by
 tests/unit/test_stage5b_oracles.py) fails on any drift between the two.
 
