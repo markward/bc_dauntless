@@ -488,8 +488,13 @@ bool emit_due(dq::Wound<Obj>& e, const py::object& si) {
 void detonate(const Obj& ship, const py::object& si) {
     const Obj core = power_subsystem(ship);
     if (core.is_none()) return;
-    const V3 centre = mount(core, ship);
     swallow("spawn warp core shockwave", [&] {
+        // The mount reads rows. It sits inside this swallow (the deleted
+        // body computed it just before the `try`): Track C's one row-less
+        // rule (spec §6.2 Fallbacks), so a row-less object's refusal is
+        // logged here, the wound's own mount refuses in its swallow, and
+        // the drain goes on.
+        const V3 centre = mount(core, ship);
         const double lifetime =
             as_float(attr_of("engine.appc.shockwaves", "SHOCKWAVE_LIFETIME"));
         const Obj pset = containing_set(ship);

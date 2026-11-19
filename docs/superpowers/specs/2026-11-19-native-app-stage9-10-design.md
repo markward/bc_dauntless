@@ -885,9 +885,7 @@ mesh_queries.h):
   by tests/unit/test_damage_queues_posed_mount.py), GetRadius from the C getter, the containing set
   from its owned reference, GetPowerSubsystem as the `_power_subsystem`
   slot. A ship with no combat row raises TypeError where its first row read
-  is (inside the entry's swallow for visible damage and the blasts; the
-  breach's detonation mount is outside one, as the deleted body's
-  `subsystem_world_position` call was).
+  is, always inside a swallow (the Fallbacks paragraph below).
 - PATCH POINTS THAT DISAPPEAR (internal glue; the B3 / B5 forwarder
   ruling): `warp_core_breach._grow` / `_emit_due` / `core_radius_gu` /
   `_core_normal`; `visible_damage._advance_one` / `_resolve` /
@@ -917,6 +915,28 @@ mesh_queries.h):
 - The `vd.resolve` / `vd.after_wear` profiler sub-scopes fold into
   `dmg.visible` (perf-register note, 2026-11-19); `dmg.core_breach`,
   `dmg.visible`, `dmg.internal_blast` are the caller's and stay.
+
+**Fallbacks: one rule for Track C** (as built; controller ruling,
+CLEANUP-C; our design). Production objects always have rows: every
+ShipClass, RockClass and DamageableObject a Track C table holds has one
+while it is held. What the walks do when a row cannot answer:
+- A stale part slot (a posed mount whose part is not current): Python
+  answers, by name (`subsystems.subsystem_world_position`; C3 review I-1).
+- Off the main thread, or a stale handle: the field's descriptor
+  answers (C2's lifetime store; the getters' replicas).
+- No row at all: C1 and C2 keep their attribute fallback (C1's lock scan
+  reads `_target`, its `_mark_dead` reads `_ai` / `_insystem_warp_transit`
+  as attributes; C2 reads `_life_time`, `_containing_set` and `_dead`
+  through the replicas: row, else dict, else the attribute). C3 refuses
+  with TypeError, and EVERY C3 raise site sits inside the walk's existing
+  `except Exception` swallow, logged and dropped: the visible-damage entry
+  (`"visible damage advance"`), the blast (`"internal blast"`), a growing
+  wound (`"grow warp core wound"`) and the breach detonation, whose mount
+  moved inside `"spawn warp core shockwave"` (the deleted body read it just
+  before that `try`; a new wound's own mount refuses in `"start warp core
+  wound"`). So a row-less object can never abort `cb.damage_sys`, and K1 /
+  K2 are never skipped for it (tests/unit/test_native_damage_queues.py,
+  the row-less tests).
 
 ### 6.3 SDK-observable order to keep
 

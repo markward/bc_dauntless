@@ -140,3 +140,57 @@ def test_a_row_less_ship_is_refused_inside_the_swallow(rig, monkeypatch):
     visible_damage.advance(0.0, {fake: rig.models.stale()}, clock=lambda: 0.0)
     assert logged == [("visible damage advance", "TypeError")]
     assert visible_damage.entries() == []
+
+
+class _RowLessShip:
+    """Duck-typed: a ship-like object with a warp core but no combat row
+    (never in production, where every armed object has one)."""
+
+    def __init__(self):
+        self._power_subsystem = object()
+
+    def GetPowerSubsystem(self):
+        return self._power_subsystem
+
+
+def test_a_row_less_detonation_cannot_abort_the_drain(rig, monkeypatch):
+    """Track C's one row-less rule (spec §6.2 Fallbacks): a C3 refusal
+    (TypeError) is always inside the walk's swallow, the breach's
+    detonation mount included, so the drain goes on to the next armed ship
+    and `dq_breach_advance` returns normally (the tick's combat step is
+    never skipped)."""
+    from engine import dev_mode
+    logged = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda ctx, exc=None, *a, **k: logged.append(
+                            (ctx, type(exc).__name__)))
+    fake = _RowLessShip()
+    real = rig.ship()
+    rig.realise(real)
+    warp_core_breach.arm(fake)
+    warp_core_breach.arm(real)
+    warp_core_breach.advance(0.0, rig.instances)
+    # The wound's mount is not reached: the fake has no instance.
+    assert logged == [("spawn warp core shockwave", "TypeError")]
+    assert warp_core_breach.breached() == [fake, real]
+    assert warp_core_breach.armed() == []
+    assert len(rig.named("shockwave")) == 1          # the real ship's
+    assert [w["ship"] for w in warp_core_breach.growing()] == [real]
+
+
+def test_a_realised_row_less_detonation_refuses_in_both_swallows(
+        rig, monkeypatch):
+    """With an instance, the wound's mount is reached too: refused inside
+    "start warp core wound"; nothing escapes the drain."""
+    from engine import dev_mode
+    logged = []
+    monkeypatch.setattr(dev_mode, "log_swallowed",
+                        lambda ctx, exc=None, *a, **k: logged.append(
+                            (ctx, type(exc).__name__)))
+    fake = _RowLessShip()
+    warp_core_breach.arm(fake)
+    warp_core_breach.advance(0.0, {fake: rig.models.stale()})
+    assert logged == [("spawn warp core shockwave", "TypeError"),
+                      ("start warp core wound", "TypeError")]
+    assert warp_core_breach.breached() == [fake]
+    assert warp_core_breach.growing() == []
