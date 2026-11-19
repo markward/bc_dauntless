@@ -421,7 +421,7 @@ def test_a_ship_hit_again_after_its_killing_hit_dies_once(delivered, events):
     assert kinds.index("SPLASH") > len(kinds) - 1 - kinds[::-1].index(
         "WEAPON_HIT")                             # after both hits' entries
     assert [t for t, _ in events].count(App.ET_OBJECT_EXPLODING) == 1
-    assert sum(1 for rec in ship_death._active if rec["ship"] is ship) == 1
+    assert sum(1 for rec in ship_death.entries() if rec["ship"] is ship) == 1
 
 
 def test_the_killing_hits_death_precedes_its_weapon_hit(events):

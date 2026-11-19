@@ -55,12 +55,13 @@ broadcast method handlers and the stock conditions' statuses (a death tree
 can hold a stock ConditionTimer and ConditionAttacked).
 
 WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
-(:func:`tick`) and the spies (:func:`install`). C1 / C2 capture their Python
-callouts at install time (``death_install``), so :func:`install` must then
-re-install the native callouts with its spies for the run (the stubbed
-``_fire_final`` / ``_debris_explosion`` / ``_light`` / ``_death_sound``,
-``release_tree``, ``log_swallowed``, ``splash_damage.apply``) and restore
-them after; the rows must not change.
+(:func:`tick`) and the spies (:func:`install`). C1's walk looks its Python
+callouts up by name at every call (``death_install``'s (holder, name)
+pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
+``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
+``_remove``, ``dev_mode.log_swallowed``), so the module attributes
+:func:`install` replaces are the ones the native walk calls and nothing is
+re-installed; the rows must not change.
 """
 from __future__ import annotations
 
@@ -99,7 +100,9 @@ def tables(w) -> list:
     from engine.appc import (ship_death, object_lifetime, subsystem_cascade)
     from engine.rocks import death as rock_death
     deaths = []
-    for e in ship_death._active:
+    # The native table's readback (Stage 9+10 Task C1): the same keys and
+    # values the deleted `_active` dicts held.
+    for e in ship_death.entries():
         c = e["cascade"]
         casc = None if c is None else [
             cv.hexf(c["duration"]), cv.hexf(c["elapsed"]),

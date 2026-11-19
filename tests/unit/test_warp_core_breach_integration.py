@@ -171,7 +171,7 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         ship_death.advance(ship_death.MAX_THROES_DURATION)
 
         def _hulk_entries():
-            return [e for e in ship_death._active if e["ship"] is wreck]
+            return [e for e in ship_death.entries() if e["ship"] is wreck]
 
         # Precondition: wreck is now a dead hulk with exactly one registry entry.
         assert [e["phase"] for e in _hulk_entries()] == ["hulk"], (

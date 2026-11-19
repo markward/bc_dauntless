@@ -38,6 +38,16 @@ The two are kept apart on purpose.
 > capture from a build that predates it (e.g. `passive1-cs64-bridge-*`).
 > (Reasoning from review of Task 1; no capture measures the size of the gap.)
 
+> **Note 2026-11-19 (not a signal): `death.ship` no longer has the
+> `death.cascade`, `death.mark_dead` and `death.clear_locks` sub-scopes.**
+> Native App layer Stage 9+10 Task C1 moved the ship death walk into C
+> (`native/src/host/death_walk.h`), and the frame profiler has no C entry,
+> so their time is now inside `death.ship` (spec 2026-11-19 §6.4). The
+> blast's own `casc.*` scopes stay (`death_cascade._fire_blast` is Python),
+> now direct children of `death.ship`. Compare a `death.ship` row against
+> the sum of the three old rows plus their parent's own time (SIG-043 read
+> `death.cascade`).
+
 ---
 
 ## Baseline scenarios

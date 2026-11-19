@@ -18,7 +18,42 @@ nothing, which is why ships got "a few holes and then disappeared".
 """
 import pytest
 
-from engine.appc import death_cascade
+import _dauntless_host as _h
+from engine.appc import death_cascade, ship_death
+
+
+@pytest.fixture(autouse=True)
+def _empty_death_table():
+    ship_death.reset()
+    yield
+    ship_death.reset()
+
+
+# The cascade's tick is native since Stage 9+10 Task C1 (death_walk_core.h
+# cascade_advance), driven by the ship death walk: a cascade is a death
+# entry, begun with its plan (death_cascade.begin) and ticked by
+# ship_death.advance; `_cascade(ship)` reads its state back (the old state
+# dict's keys), the last one seen once the throes end and the walk drops it.
+_SEEN = {}
+
+
+def _begin(ship, duration, rand=None):
+    _h.death_begin(ship, duration, death_cascade.begin(ship, duration, rand),
+                   rand)
+
+
+def _advance(dt):
+    ship_death.advance(dt)
+    for e in ship_death.entries():
+        if e["cascade"] is not None:
+            _SEEN[id(e["ship"])] = e["cascade"]
+
+
+def _cascade(ship):
+    for e in ship_death.entries():
+        if e["ship"] is ship and e["cascade"] is not None:
+            return e["cascade"]
+    return _SEEN[id(ship)]
 
 
 class FakeSet:
@@ -109,9 +144,9 @@ def test_cascade_carves_the_hull_while_the_ship_dies():
     """The headline behaviour: ~30% of blasts call AddDamage at a fresh point
     on the model, with BC's radius/4 and strength 600."""
     ship = FakeShip(radius=4.0)
-    state = death_cascade.begin(ship, duration=10.0)
+    _begin(ship, 10.0)
     for _ in range(int(10.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        _advance(1.0 / 60.0)
 
     assert ship.damage_calls, "a full death carved nothing"
     for _pt, radius, strength in ship.damage_calls:
@@ -123,9 +158,9 @@ def test_carves_land_at_different_points_on_the_model():
     """Each explosion samples GetRandomPointOnModel afresh, so the holes are
     spread over the hull instead of deepening one crater."""
     ship = FakeShip()
-    state = death_cascade.begin(ship, duration=10.0)
+    _begin(ship, 10.0)
     for _ in range(int(10.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        _advance(1.0 / 60.0)
     xs = [pt.x for pt, _r, _s in ship.damage_calls]
     assert len(set(xs)) == len(xs), "same point reused for multiple carves"
 
@@ -133,27 +168,28 @@ def test_carves_land_at_different_points_on_the_model():
 def test_roughly_thirty_percent_of_blasts_carve():
     """BC: random(10) < 3. Loose bounds -- this guards the constant, not the RNG."""
     ship = FakeShip()
-    state = death_cascade.begin(ship, duration=30.0)
+    _begin(ship, 30.0)
+    blasts = _cascade(ship)["blasts"]
     for _ in range(int(30.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
-    ratio = len(ship.damage_calls) / len(state["blasts"])
+        _advance(1.0 / 60.0)
+    ratio = len(ship.damage_calls) / len(blasts)
     assert 0.15 < ratio < 0.5, f"carve ratio {ratio:.2f} is not ~0.3"
 
 
 def test_no_carves_before_the_first_frame():
     ship = FakeShip()
-    death_cascade.begin(ship, duration=10.0)
+    _begin(ship, 10.0)
     assert ship.damage_calls == []
 
 
 def test_cascade_stops_carving_once_the_window_closes():
     ship = FakeShip()
-    state = death_cascade.begin(ship, duration=5.0)
+    _begin(ship, 5.0)
     for _ in range(int(5.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        _advance(1.0 / 60.0)
     settled = len(ship.damage_calls)
     for _ in range(int(5.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        _advance(1.0 / 60.0)
     assert len(ship.damage_calls) == settled
 
 
@@ -162,36 +198,36 @@ def test_cascade_stops_carving_once_the_window_closes():
 def test_final_barrage_fires_near_the_end_of_the_window():
     """BC adds the big finish at fTotalLifeLeft - 2.5."""
     ship = FakeShip()
-    state = death_cascade.begin(ship, duration=10.0)
+    _begin(ship, 10.0)
     for _ in range(int(7.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
-    assert state["final_fired"] is False
+        _advance(1.0 / 60.0)
+    assert _cascade(ship)["final_fired"] is False
     for _ in range(int(1.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
-    assert state["final_fired"] is True
+        _advance(1.0 / 60.0)
+    assert _cascade(ship)["final_fired"] is True
 
 
-def test_final_barrage_fires_once_only():
+def test_final_barrage_fires_once_only(monkeypatch):
+    finals = []
+    monkeypatch.setattr(death_cascade, "_fire_final", finals.append)
     ship = FakeShip()
-    state = death_cascade.begin(ship, duration=10.0)
-    fired = 0
+    _begin(ship, 10.0)
     for _ in range(int(12.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
-        fired += 1 if state["final_fired"] else 0
-    assert state["final_fired"] is True
+        _advance(1.0 / 60.0)
+    assert _cascade(ship)["final_fired"] is True
     # Idempotent: advancing past the end must not re-arm it.
-    death_cascade.advance(state, 5.0)
-    assert state["final_fired"] is True
+    _advance(5.0)
+    assert finals == [ship]
 
 
 def test_short_window_still_gets_its_final_barrage():
     """A mission-set lifetime under the 2.5 s lead (E7M1 uses 4.0; an asteroid
     uses 0.5) must not skip the finish entirely."""
     ship = FakeShip(lifetime=0.5)
-    state = death_cascade.begin(ship, duration=0.5)
+    _begin(ship, 0.5)
     for _ in range(int(1.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
-    assert state["final_fired"] is True
+        _advance(1.0 / 60.0)
+    assert _cascade(ship)["final_fired"] is True
 
 
 # ── raise-safety: death logic must never depend on VFX ───────────────────────
@@ -200,9 +236,9 @@ def test_advance_survives_a_ship_that_raises():
     class Exploding(FakeShip):
         def GetRandomPointOnModel(self):
             raise RuntimeError("no model")
-    state = death_cascade.begin(Exploding(), duration=5.0)
+    _begin(Exploding(), 5.0)
     for _ in range(int(5.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)   # must not raise
+        _advance(1.0 / 60.0)   # must not raise
 
 
 # ── blast size tiers (Ruling 5: a deliberate departure from BC's fixed
@@ -254,8 +290,7 @@ def test_blast_scale_sizes_the_fireball_the_light_and_the_hole(monkeypatch):
             seen["scale"] = visible_damage.current_hole_scale()
 
     ship = Ship(radius=4.0)
-    state = death_cascade.begin(ship, duration=1.0, rand=lambda n: 0)
-    death_cascade._fire(state, sound_ok=False)
+    death_cascade._fire_blast(ship, False, lambda n: 0)
     base = 4.0 * death_cascade.BLAST_SIZE_FRACTION
     assert seen["fire"] == pytest.approx(base * 2.2)
     assert seen["light"] == pytest.approx(base * 2.2)
@@ -315,13 +350,13 @@ def _whole_death(monkeypatch, noise=None, seed=11):
     monkeypatch.setattr(death_cascade, "_debris_explosion", spy)
     ship = _doomed_class()()
     duration = death_cascade.roll_duration(ship)
-    state = death_cascade.begin(ship, duration)
-    plan = list(state["blasts"])
+    _begin(ship, duration)
+    plan = list(_cascade(ship)["blasts"])
     for _ in range(int((duration + 1.0) * 60)):
         if noise is not None:
-            noise(state)
-        death_cascade.advance(state, 1.0 / 60.0)
-    assert state["final_fired"]
+            noise()
+        _advance(1.0 / 60.0)
+    assert _cascade(ship)["final_fired"]
     damage = [(_hexes(p), r, s) for p, r, s in ship.damage_calls]
     # A damaging blast's fireball is at its hole (Review Focus 3).
     assert all(any(p is q for q in fired_at) for p, _r, _s in ship.damage_calls)
@@ -339,10 +374,10 @@ def test_presentation_never_moves_a_death_cascade_roll(monkeypatch):
     quiet = _whole_death(monkeypatch)
     assert quiet[2], "the cascade carved nothing"
 
-    def every_sound(state):
-        state["last_sound_at"] = None
+    def every_sound():
+        _h._test_death_clear_last_sound()
 
-    def extra_draws(state):
+    def extra_draws():
         for _ in range(3):
             presentation_rng.rand(1000)
 
@@ -398,10 +433,10 @@ def test_a_death_cascade_draws_exactly_its_gameplay_rolls_from_s1(monkeypatch):
     assert damaging < len(plan), "some blasts must only show"
     assert s1 == ref.getstate()
 
-    def every_sound(state):
-        state["last_sound_at"] = None
+    def every_sound():
+        _h._test_death_clear_last_sound()
 
-    def extra_draws(state):
+    def extra_draws():
         for _ in range(3):
             presentation_rng.rand(1000)
 
@@ -452,7 +487,7 @@ def test_the_final_barrage_builds_in_the_scope_and_plays_outside(monkeypatch):
     log = _scope_recording_effects(monkeypatch)
     ship = FakeShip()
     ship._set.GetEffectRoot = lambda: None
-    death_cascade._fire_final(death_cascade.begin(ship, 1.0, rand=lambda n: 0))
+    death_cascade._fire_final(ship)
     built = [inside for what, inside in log if what.endswith("built")]
     played = [inside for what, inside in log if what.endswith("played")]
     assert built and all(built), log

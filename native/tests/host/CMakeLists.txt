@@ -10,6 +10,7 @@ add_executable(host_tests
     proximity_pass_core_test.cc
     presentation_rng_test.cc
     vfx_tables_test.cc
+    death_walk_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

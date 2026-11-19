@@ -35,6 +35,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
+#include "death_walk.h"
 
 #include <algorithm>
 #include <cstring>
@@ -7411,6 +7412,24 @@ PyObject* NonRockShips::object() { return impl_->lazy.object(); }
 
 std::uint64_t NonRockShips::passed_row_less() const {
     return impl_->lazy.row_less_passed;
+}
+
+// iter_ships' order (Stage 9+10 Task C1): the same lazy roster, kind Ships.
+struct Ships::Impl {
+    roster::Lazy lazy;
+    bool started = false;
+};
+
+Ships::Ships() : impl_(std::make_unique<Impl>()) {}
+
+Ships::~Ships() { impl_->lazy.release_all(); }
+
+PyObject* Ships::next(std::int64_t* handle) {
+    if (!impl_->started) {
+        impl_->started = true;
+        if (impl_->lazy.begin(roster::Kind::Ships) < 0) return nullptr;
+    }
+    return impl_->lazy.next(handle);
 }
 
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
@@ -22857,6 +22876,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
     dauntless::host::vfx::install(m);
+    dauntless::host::death_walk::install(m);
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

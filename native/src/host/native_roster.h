@@ -81,6 +81,25 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// engine/appc/ship_iter.iter_ships()'s order (rocks INCLUDED), with
+// NonRockShips::next()'s rules for a walk that runs Python between two
+// members (Stage 9+10 Task C1: the death walk's lock scan, spec 2026-11-19
+// §6.2; our design, the roster rules above). next() yields a NEW reference
+// and its handle (-1 row-less); nullptr at the end (no error) or with the
+// error set (the first call's set-manager sync, the registry).
+class Ships {
+public:
+    Ships();
+    ~Ships();
+    Ships(const Ships&) = delete;
+    Ships& operator=(const Ships&) = delete;
+    PyObject* next(std::int64_t* handle);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 // The handle the set index holds for `obj` now (an owned, live object), or
 // `fallback` when no set holds it.
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback);

@@ -16,9 +16,10 @@ See docs/superpowers/specs/2026-06-11-ship-death-sequence-design.md and
 engine/appc/death_cascade.py.
 """
 
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
-from engine.appc import death_cascade, explosion_lights
-from engine.core import frame_profiler
+from engine.appc import ai_teardown, death_cascade, explosion_lights
 from engine.core.ids import implements
 
 # There is no selectable window after the throes. On the original exe the
@@ -42,17 +43,28 @@ WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
 # cost per frame, though: every hulk is a full hull draw plus collision pairs.
 # Hence a cap rather than true permanence; a long fight cannot grow the scene
 # without limit. This is a deliberate DEVIATION from BC, not recovered
-# behaviour.
-MAX_HULKS = 8
+# behaviour. The C walk's constant (death_walk_core.h kMaxHulks).
+MAX_HULKS = _h.DEATH_MAX_HULKS
 
 # The longest throes BC can roll. Callers that need to drive a death to
 # completion (tests, teardown) advance by this rather than by a per-ship value
 # they cannot know — the throes are randomised per ship now.
 MAX_THROES_DURATION = death_cascade.THROES_MAX
 
-# Registry of in-progress death sequences: each entry is
-# {"ship": ship, "phase": str, "time_left": float, "cascade": dict | None}.
-_active: list[dict] = []
+# The registry of in-progress death sequences is NATIVE (native App layer
+# Stage 9+10 Task C1; spec 2026-11-19-native-app-stage9-10-design.md §6.2):
+# native/src/host/death_walk{,_core}.h own the table and walk it at
+# advance()'s call site (cb.death, before K1 / K2), calling one Python body
+# per due item: death_cascade._fire_blast per blast, death_cascade._fire_final
+# for the barrage, and, at the throes' end, _mark_dead's sequence (SetDead,
+# the AI teardown with ai_teardown.release_tree, _end_in_system_warp,
+# _broadcast_destroyed) and the lock scan in C; _remove for an evicted hulk.
+# The callouts are looked up by name at every call (death_walk.h), so a
+# replaced module attribute is the one called.
+#
+# entries() reads the table back: [{"ship", "phase" ("throes" | "hulk"),
+# "time_left", "cascade": None | {"duration", "elapsed", "blasts",
+# "next_index", "last_sound_at", "final_fired", "rand"}}].
 
 
 def _out_of_action(ship) -> bool:
@@ -87,12 +99,9 @@ def begin(ship, killer=None) -> None:
     # lifetime a mission already set. The cascade is planned against that same
     # duration, so the finish always lands inside the throes.
     duration = death_cascade.roll_duration(ship)
-    _active.append({
-        "ship": ship,
-        "phase": "throes",
-        "time_left": duration,
-        "cascade": death_cascade.begin(ship, duration),
-    })
+    # The entry (the cascade's plan drawn first, as the old dict literal
+    # did), at the old append's position: before the death script.
+    _h.death_begin(ship, duration, death_cascade.begin(ship, duration), None)
     # Run the mission's authored death script (SDK SetDeathScript) before the
     # generic fireball, so authored debris VFX/sound lead. Raise-safe. In the
     # presentation scope (ruling R1, Mark 2026-11-02): every stock death
@@ -132,79 +141,28 @@ def _clear_target_locks(dying) -> None:
     """Release every lock held ON the dying ship: the target itself and the
     targeted-subsystem lock (which BC stores on the FIRING ship — see
     player.SetTargetSubsystem). The player's HUD reticle and tracking camera
-    follow GetTarget, so they drop automatically. Raise-safe."""
-    try:
-        from engine.appc.ship_iter import iter_ships
-        for other in iter_ships():
-            if other is dying:
-                continue
-            # implements: an object with no GetTarget / SetTargetSubsystem
-            # of its own holds no lock (TGObject's catch-all used to answer
-            # stubs: never the dying ship, a no-op clear; Stage 4d R1).
-            if not implements(other, "GetTarget") or other.GetTarget() is not dying:
-                continue
-            other.SetTarget(None)
-            if implements(other, "SetTargetSubsystem"):
-                other.SetTargetSubsystem(None)
-    except Exception as _e:
-        dev_mode.log_swallowed("clear target locks on dying ship", _e)
+    follow GetTarget, so they drop automatically. Raise-safe.
+
+    Native (Stage 9+10 Task C1, death_walk.h THE LOCK SCAN): every ship in
+    iter_ships() order other than `dying` whose target is it gets
+    SetTarget(None) then SetTargetSubsystem(None); one swallow around the
+    scan."""
+    _h.death_clear_locks(dying)
 
 
-def advance(dt: float) -> None:
-    """Tick every in-progress death sequence. A 'throes' entry that expires
-    becomes a hulk on the spot: the death-marker fires, every lock on it is
-    released (V7: the target and reticule clear on the same sample as BC's
-    removal), and the hull stays in its set as scenery until evicted."""
-    if not _active:
-        return
-    survivors = []
-    for entry in _active:
-        if entry["phase"] == "hulk":
-            survivors.append(entry)          # no timer — a hulk waits for the cap
-            continue
-        # Drive the explosion cascade before the timer, so a blast scheduled at
-        # the very end of the window still fires on the frame the throes expire.
-        if entry["phase"] == "throes" and entry["cascade"] is not None:
-            with frame_profiler.scope("death.cascade"):
-                death_cascade.advance(entry["cascade"], dt)
-        entry["time_left"] -= dt
-        if entry["time_left"] > 0.0:
-            survivors.append(entry)
-            continue
-        if entry["phase"] == "throes":
-            with frame_profiler.scope("death.mark_dead"):
-                _mark_dead(entry["ship"])
-            entry["cascade"] = None          # stop carving; the ship is dead
-            # Release every lock HERE, on the sample the throes end: the hulk
-            # leaves the target list at this moment (V7), so a player still
-            # tracking it would otherwise stay locked onto a corpse.
-            with frame_profiler.scope("death.clear_locks"):
-                _clear_target_locks(entry["ship"])
-            entry["phase"] = "hulk"
-            survivors.append(entry)
-    _active[:] = survivors
-    _evict_excess_hulks()
-
-
-def _evict_excess_hulks() -> None:
-    """Keep at most MAX_HULKS dead hulls in the world, oldest first out.
-
-    `_active` is append-ordered by time of death, so the oldest hulks are
-    simply the earliest matching entries."""
-    hulks = [e for e in _active if e["phase"] == "hulk"]
-    excess = len(hulks) - MAX_HULKS
-    if excess <= 0:
-        return
-    for entry in hulks[:excess]:
-        _remove(entry["ship"])
-        _active.remove(entry)
+# ship_death.advance(dt): tick every in-progress death sequence. A 'throes'
+# entry that expires becomes a hulk on the spot: the death-marker fires,
+# every lock on it is released (V7: the target and reticule clear on the
+# same sample as BC's removal), and the hull stays in its set as scenery
+# until evicted (MAX_HULKS, oldest first, through _remove). The walk is C
+# (death_walk_core.h advance, the deleted body statement for statement).
+advance = _h.death_advance
 
 
 def _mark_dead(ship) -> None:
     """End of throes: mark the ship dead and broadcast ET_OBJECT_DESTROYED so
     mission logic and ship_lifecycle.publish_destroyed (fired by SetDead) run
-    on schedule. The hull stays in its set and keeps its target locks — it
-    lingers as a selectable wreck for WRECK_LINGER_DURATION.
+    on schedule.
 
     Also tears down the ship's AI tree (spec #15): nothing outside ships.py
     ever touches the AI slot, so a destroyed ship's tree otherwise stays
@@ -215,32 +173,16 @@ def _mark_dead(ship) -> None:
     Tear the AI down the way ClearAI does — LostFocus down the tree (Warp's
     re-enables collisions, FireScript's stops firing) and detach — but
     WITHOUT ET_AI_DONE: that event means "the tree finished", and missions
-    gate beats on it. A ship that died did not finish its orders."""
-    if hasattr(ship, "SetDead"):
-        ship.SetDead()
-    # The attribute: owned since Stage 7c Task 3 (ShipClass's own slot;
-    # since Stage 4d no catch-all stub can masquerade as one).
-    ai = getattr(ship, "_ai", None)
-    if ai is not None:
-        try:
-            ship._deactivate_ai_tree(ai)
-        except Exception as _e:
-            dev_mode.log_swallowed("deactivate AI tree on death", _e)
-        # And release it here, as the delete does (ai_teardown): the delete
-        # comes a WRECK_LINGER later and finds _ai already None, so the
-        # dead tree was left to the cyclic GC. Until a collection, its
-        # ConditionTimers (each in a cycle with its condition) kept firing
-        # ET_AI_TIMER, so allocation noise moved events in a fight
-        # (tests/integration/test_presentation_rng_falsifier.py).
-        from engine.appc import ai_teardown
-        ai_teardown.tear_down(ship)
-        ship._ai = None
-    # Any in-system warp dies with the ship -- through _end_in_system_warp so
-    # a player dash still runs its drop-out (ruling R10). Outside the AI
-    # branch: a dashing player has no AI.
-    if getattr(ship, "_insystem_warp_transit", None) is not None:
-        ship._end_in_system_warp("aborted")
-    _broadcast_destroyed(ship)
+    gate beats on it. A ship that died did not finish its orders. Then the
+    tree is released here, as the delete does (ai_teardown.release_tree):
+    until a collection, a dead tree's ConditionTimers (each in a cycle with
+    its condition) kept firing ET_AI_TIMER
+    (tests/integration/test_presentation_rng_falsifier.py).
+
+    Native (Stage 9+10 Task C1, death_walk.h _MARK_DEAD): SetDead, the
+    tree's deactivation (aitree's detach), release_tree, `_ai = None`, the
+    in-system warp's abort, ET_OBJECT_DESTROYED."""
+    _h.death_mark_dead(ship)
 
 
 def _remove(ship) -> None:
@@ -273,11 +215,13 @@ def _remove(ship) -> None:
     broadcast_object_deleted(ship)
 
 
-def forget(ship) -> None:
-    """Drop every death-sequence entry for `ship` without touching the ship or
-    its set, so a ship being rebuilt or replaced is never killed or evicted
-    later."""
-    _active[:] = [e for e in _active if e["ship"] is not ship]
+# forget(ship): drop every death-sequence entry for `ship` without touching
+# the ship or its set, so a ship being rebuilt or replaced is never killed or
+# evicted later. In place under a running walk, as the old `_active[:] =`.
+forget = _h.death_forget
+
+# The table, read back (fresh dicts; see the registry note above).
+entries = _h.death_entries
 
 
 def retire(ship) -> None:
@@ -302,8 +246,7 @@ def is_targetable_wreck(ship) -> bool:
 
     Identity match against the active registry; no engine calls, so it is safe
     to call on any object."""
-    return any(entry["ship"] is ship and entry["phase"] != "hulk"
-               for entry in _active)
+    return _h.death_is_targetable_wreck(ship)
 
 
 def _broadcast_exploding(ship, killer=None) -> None:
@@ -355,5 +298,23 @@ def reset() -> None:
     previous mission would otherwise keep lighting the next one from its
     old world position.
     """
-    _active.clear()
+    _h.death_reset()
     explosion_lights.reset()
+
+
+def install_walk() -> None:
+    """Register the death walk's callouts (death_walk.h death_install): each
+    a (holder, name) pair the C walk looks up at every call. Called once,
+    below."""
+    _h.death_install((death_cascade, "_fire_blast"),
+                     (death_cascade, "_fire_final"),
+                     (ai_teardown, "release_tree"),
+                     (_this, "_broadcast_destroyed"),
+                     (_this, "_remove"),
+                     (dev_mode, "log_swallowed"))
+
+
+import sys as _sys  # noqa: E402
+
+_this = _sys.modules[__name__]
+install_walk()

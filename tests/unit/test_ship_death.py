@@ -134,17 +134,27 @@ def test_is_targetable_wreck_false_for_untracked_ship():
     assert ship_death.is_targetable_wreck(ship) is False
 
 
-def test_locks_clear_when_the_throes_end(monkeypatch):
-    """V7: the lock (and reticule) clear on the sample the dying phase ends."""
-    cleared = []
-    monkeypatch.setattr(ship_death, "_clear_target_locks",
-                        lambda s: cleared.append(s))
-    ship = FakeShip()
-    ship_death.begin(ship)
-    ship_death.advance(death_cascade.THROES_MIN / 2.0)
-    assert cleared == []                 # mid-throes: still locked
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    assert cleared == [ship]             # cleared at throes end
+def test_locks_clear_when_the_throes_end():
+    """V7: the lock (and reticule) clear on the sample the dying phase ends.
+    The scan is native since Stage 9+10 Task C1 (it is no patch point): seen
+    through a ship locked on the dying one, in a registered set."""
+    import App
+    from engine.appc.ships import ShipClass
+    victim = ShipClass(); victim.SetName("Victim")
+    shooter = ShipClass(); shooter.SetName("Shooter")
+    pSet = App.SetClass()
+    for s in (victim, shooter):
+        pSet.AddObjectToSet(s, s.GetName())
+    App.g_kSetManager.AddSet(pSet, "locks_at_end")
+    try:
+        shooter.SetTarget(victim)
+        ship_death.begin(victim)
+        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        assert shooter.GetTarget() is victim    # mid-throes: still locked
+        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        assert shooter.GetTarget() is None      # cleared at throes end
+    finally:
+        App.g_kSetManager._sets.pop("locks_at_end", None)
 
 
 def test_destroyed_event_fires_at_throes_not_linger():
@@ -288,7 +298,7 @@ def test_killing_blow_on_dying_ship_is_no_op():
     obj.DamageSystem(obj.GetHull(), 100.0)  # second blow -> still just dying
     effect_queue.boundary()
     assert obj.IsDying() == 1
-    assert len(ship_death._active) == 1
+    assert len(ship_death.entries()) == 1
 
 
 # --- Task 3: DestroySystem --------------------------------------------------
@@ -1044,7 +1054,7 @@ def test_throes_duration_varies_per_ship():
         ship_death.reset()
         ship = CarveRecordingShip()
         ship_death.begin(ship)
-        durations.add(ship_death._active[0]["time_left"])
+        durations.add(ship_death.entries()[0]["time_left"])
     ship_death.reset()
     assert len(durations) > 1, "every ship got an identical death window"
     from engine.appc import death_cascade
@@ -1125,7 +1135,7 @@ def test_mission_set_lifetime_still_drives_the_window():
             return 4.0
     ship = TimedShip()
     ship_death.begin(ship)
-    assert ship_death._active[0]["time_left"] == pytest.approx(4.0)
+    assert ship_death.entries()[0]["time_left"] == pytest.approx(4.0)
 
 
 def test_reset_clears_cascades():

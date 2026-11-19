@@ -709,6 +709,35 @@ field; per match callouts `other.SetTarget(None)` then
 whole scan, as today. `retire(ship)` stays Python (it calls the same
 native `_mark_dead` sequence, then `_remove`).
 
+As built (Task C1; our design unless labelled; native/src/host/
+death_walk.h, the Python-free core death_walk_core.h, gtest `DeathWalk`):
+- `_h.death_install` takes six `(holder, name)` pairs, each callout looked
+  up by name at EVERY call (the timers' AddEvent T10 / `fire_ai_done`
+  precedent), so a replaced module attribute (a test, R6's spies) is the
+  one called and the R6 harness re-installs nothing; only its `tables()`
+  observer moved, to the `_h.death_entries()` readback (same rows).
+- `begin` calls `_h.death_begin` at the old append's position (after the
+  duration roll and the plan, BEFORE the death script, `ET_OBJECT_EXPLODING`
+  and SPLASH), so a death script or handler sees its own entry as before.
+- Kept names forwarding to C: `ship_death.advance` / `forget` (the bindings
+  themselves), `_mark_dead` (`death_mark_dead`), `_clear_target_locks`
+  (`death_clear_locks`: also `_remove`'s and three engine callers' scan),
+  `is_targetable_wreck`; `entries()` is the readback. `MAX_HULKS`,
+  `SOUND_MIN_GAP`, `FINAL_BARRAGE_LEAD` are the C constants.
+- The lock scan walks a new `native_roster::Ships` (the roster rules,
+  kind Ships, rocks included: iter_ships' order); a target the Object row
+  cannot name (-2), or a row-less ship, is read through the `_target`
+  attribute (a C read). The scan's `implements` guards always held for a
+  roster ship (ShipClass defines both), so they are not re-asked.
+- `hasattr(ship, "SetDead")` + `ship.SetDead()` is one attribute fetch.
+  An exception aborting the walk releases its locals at once (no frame
+  keeps them to the caller's `except`, as aitree.h notes for the roster).
+- The table is a process-wide C root, not GC-tracked: reachable from no
+  Python object, it roots its ships exactly as the module-global `_active`
+  list did, and no cycle can pass through it (Review Focus 3).
+- The `death.cascade` / `death.mark_dead` / `death.clear_locks` profiler
+  sub-scopes fold into `death.ship` (perf-register note, 2026-11-19).
+
 **C2 countdowns.** `object_lifetime`: `_h.lifetime_register(obj)`
 (identity dedupe), `_h.lifetime_advance(dt)` reads and writes the owned
 `_life_time` row field in C (the per-tick Python→C push goes away), unset →

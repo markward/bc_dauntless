@@ -255,6 +255,14 @@ ALLOWED = {
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
        for name in ("_ship", "_activation_failed", "_status")},
+    # Stage 9+10 Task C1 (the ship death walk in C).
+    **{("death_walk.cc", name): (
+        1, "Names: _mark_dead's `getattr(ship, name, None)` reads, its "
+           "`ship._ai = None` write and the lock scan's `_target` read when "
+           "the Object row cannot name the referent, all through "
+           "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
+           "never a dict key")
+       for name in ("_ai", "_insystem_warp_transit", "_target")},
 }
 
 

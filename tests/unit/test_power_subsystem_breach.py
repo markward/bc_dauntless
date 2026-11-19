@@ -95,10 +95,10 @@ def test_breach_does_not_restart_death_of_dying_ship():
     try:
         ship_death.begin(ship)
         assert ship.IsDying()
-        entries_before = len(ship_death._active)
+        entries_before = len(ship_death.entries())
         power.SetCondition(0.0)
         tick_subsystem(power, 1.0 / 60.0)
-        assert len(ship_death._active) == entries_before, (
+        assert len(ship_death.entries()) == entries_before, (
             "breach trigger must not enqueue a second death sequence"
         )
     finally:

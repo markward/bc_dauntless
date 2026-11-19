@@ -1,0 +1,82 @@
+// native/src/host/death_walk.h
+//
+// The ship death walk's Python surface (native App layer Stage 9+10 Task
+// C1; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
+// §6.2 C1). The table and its rules are death_walk_core.h (Python-free,
+// gtested); this file owns the ONE process-wide table and binds it into
+// _dauntless_host, where engine/appc/ship_death.py takes its functions
+// (names kept: advance, forget, entries, is_targetable_wreck, _mark_dead,
+// _clear_target_locks):
+//
+//   death_install(fire_blast, fire_final, release_tree, broadcast_destroyed,
+//                 remove, log_swallowed)
+//       each a (holder, name) pair: the callout is `getattr(holder, name)`
+//       looked up AT EVERY CALL (our design, the timers' AddEvent T10 and
+//       fire_ai_done precedent), so a module attribute replaced later (a
+//       test, the R6 harness's spies) is the one called. ship_death installs
+//       death_cascade._fire_blast / _fire_final, ai_teardown.release_tree,
+//       its own _broadcast_destroyed / _remove, dev_mode.log_swallowed.
+//   death_begin(ship, duration, blasts, rand)
+//       `_active.append(...)`: throes for `duration` s, the cascade's plan
+//       `blasts` (float() each), `rand` the blasts' stream (None: S1).
+//   death_advance(dt)      ship_death.advance (death_walk_core.h)
+//   death_forget(ship)     ship_death.forget
+//   death_reset()          `_active.clear()`
+//   death_entries()        the readback: [{"ship", "phase" ("throes" /
+//                          "hulk"), "time_left", "cascade": None or
+//                          {"duration", "elapsed", "blasts", "next_index",
+//                          "last_sound_at" (None unset), "final_fired",
+//                          "rand"}}] in table order, fresh objects
+//   death_is_targetable_wreck(obj)  any entry of `obj` not a hulk
+//   death_mark_dead(ship)  _mark_dead's sequence (below)
+//   death_clear_locks(ship)  the lock scan (below)
+//   DEATH_MAX_HULKS, DEATH_SOUND_MIN_GAP, DEATH_FINAL_BARRAGE_LEAD
+//   _test_death_clear_last_sound()  TEST-ONLY: every cascade's
+//                          `last_sound_at` back to None
+//
+// _MARK_DEAD (the deleted Python body, statement for statement; spec §6.2
+// 1-4): `hasattr(ship, "SetDead")` then `ship.SetDead()` (the attribute,
+// fetched once); `ai = getattr(ship, "_ai", None)`; when not None the AI
+// teardown: aitree::deactivate_tree(ai) (B-E5: LostFocus / Deactivate only
+// where flagged), an Exception swallowed as "deactivate AI tree on death"
+// (a BaseException propagates); ai_teardown.tear_down's `root = getattr(
+// ship, "_ai", None)` re-read, `release_tree(root)` when not None (ONE
+// Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
+// (the old two writes were the same write); then `ship._end_in_system_warp(
+// "aborted")` iff `getattr(ship, "_insystem_warp_transit", None)` is not
+// None; then `_broadcast_destroyed(ship)`. No ET_AI_DONE. Anything not
+// swallowed propagates (a SetDead that raises runs the whole sequence
+// again next tick: the entry is still in its throes).
+//
+// THE LOCK SCAN (_clear_target_locks): native_roster::Ships, iter_ships()'s
+// order; for each ship other than the dying one whose `_target` is it (the
+// Object row's ship_target against the dying ship's handle; the attribute,
+// a C read, when the row cannot name it), `other.SetTarget(None)` then
+// `other.SetTargetSubsystem(None)` (attribute calls: ACTIONS, so a patch is
+// called; the patch rule, spec §5.4). `GetTarget` is a state read: a patch
+// of it is not seen. One swallow around the whole scan ("clear target
+// locks on dying ship"), as before.
+//
+// NO NATIVE CONTEXT is pushed around any callout (Stage 8 ruling: these
+// walks were never Stage 4 exit drivers; spec §6.2). The frame profiler's
+// death.cascade / death.mark_dead / death.clear_locks sub-scopes are gone:
+// the profiler has no C entry, so their time is in death.ship (spec §6.4).
+//
+// GC (our design; Review Focus 3): the table and the callout pairs are a
+// process-wide C root, never reachable from a Python object, exactly as the
+// deleted `ship_death._active` module list (reachable from its module) was
+// a root: an entry's ship is kept alive by the table either way, and no
+// cycle can run through a root no Python object references. So nothing
+// here is GC-tracked.
+//
+// Main thread, the GIL held.
+#pragma once
+
+#include <pybind11/pybind11.h>
+
+namespace dauntless::host::death_walk {
+
+// Add the bindings to `m`. Throws (pybind) on failure.
+void install(pybind11::module_& m);
+
+}  // namespace dauntless::host::death_walk
