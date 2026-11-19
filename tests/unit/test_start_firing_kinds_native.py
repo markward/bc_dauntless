@@ -664,8 +664,13 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
     """ph.StartFiring(vorcha, None) on a stock ship: the gates, the writes,
     the K1 session and its deferral run in C. The only Python is the
     session's delivery at its end (exception (c): ET_WEAPON_FIRED into the
-    event manager's handlers), so nothing is entered outside an
-    effect_queue.flush. A first call and its StopFiring warm the caches."""
+    event manager's handlers, and the fire sound), so nothing is entered
+    outside a delivery. Since Stage 9+10 Task D4 the drain is C
+    (``effect_queue.flush`` is ``_h.effect_drain``) and each delivery runs
+    under the "delivery" native context (spec, D4 as-built), which only the
+    drain pushes: a frame entered under it, and every Python frame below
+    one, is the delivery's. A first call and its StopFiring warm the
+    caches."""
     from tests.helpers.attr_view import AttrView
     w = fire_diff.World(monkeypatch)
     try:
@@ -673,25 +678,30 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         ph.StartFiring(w.vorcha, None)
         ph.StopFiring()
         entered = []
-        depth = [0]
+        delivered = []
+        inside = set()                 # the live frames of a delivery
 
         def prof(frame, event, arg):
-            name = frame.f_globals.get("__name__", "")
-            flush = (name == "engine.appc.effect_queue"
-                     and frame.f_code.co_name == "flush")
             if event == "call":
-                if flush:
-                    depth[0] += 1
-                elif depth[0] == 0 and name.startswith("engine."):
+                name = frame.f_globals.get("__name__", "")
+                if frame.f_back in inside:
+                    inside.add(frame)
+                elif _h.native_context() == "delivery":
+                    inside.add(frame)
+                    delivered.append((name, frame.f_code.co_name))
+                elif name.startswith("engine."):
                     entered.append((name, frame.f_code.co_name))
-            elif event == "return" and flush:
-                depth[0] -= 1
+            elif event == "return":
+                inside.discard(frame)
         sys.setprofile(prof)
         try:
             ph.StartFiring(w.vorcha, None)
         finally:
             sys.setprofile(None)
         assert entered == []
+        # Not vacuous: the session's end really delivered, from the C drain.
+        assert ("engine.appc.effect_queue", "_weapon_fired") in delivered, \
+            delivered
         assert ph.IsFiring()
         assert AttrView(ph).get("_held_target") is w.vorcha
         assert not any(nc.counts()["fire_fallbacks"].values())
