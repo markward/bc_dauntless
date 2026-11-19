@@ -35,6 +35,7 @@ set(HOST_BINDINGS_SOURCES
     k2_present.cc
     effect_drain.cc
     hit_present.cc
+    instance_id_type.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
