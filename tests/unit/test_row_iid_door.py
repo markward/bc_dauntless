@@ -449,41 +449,82 @@ def test_a_player_whose_row_registers_later_is_pushed(no_game):
     assert _player_global() == s.__dict__["_nslot"]
 
 
+def _writes_in(tree, rel):
+    """{(rel, enclosing function)} of every write of a `_player` attribute
+    (or `__dict__["_player"]`, or setattr(x, "_player", ...)) and of
+    `_current_game` (a global, a module attribute or a setattr), through
+    plain, augmented, annotated and tuple / list / starred targets."""
+    import ast
+    found = set()
+
+    def target_hits(t, fn):
+        if isinstance(t, (ast.Tuple, ast.List)):
+            return any(target_hits(e, fn) for e in t.elts)
+        if isinstance(t, ast.Starred):
+            return target_hits(t.value, fn)
+        if isinstance(t, ast.Attribute):
+            return t.attr in ("_player", "_current_game")
+        if isinstance(t, ast.Subscript):
+            return (isinstance(t.slice, ast.Constant)
+                    and t.slice.value == "_player")
+        # The module's own initial `_current_game = None` is no write.
+        return isinstance(t, ast.Name) and t.id == "_current_game" and bool(fn)
+
+    def visit(node, fn):
+        for child in ast.iter_child_nodes(node):
+            name = fn
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = child.name
+            if isinstance(child, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+                targets = (child.targets if isinstance(child, ast.Assign)
+                           else [child.target])
+                if any(target_hits(t, name) for t in targets):
+                    found.add((rel, name))
+            if (isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Name)
+                    and child.func.id == "setattr" and len(child.args) >= 2
+                    and isinstance(child.args[1], ast.Constant)
+                    and child.args[1].value in ("_player", "_current_game")):
+                found.add((rel, name))
+            visit(child, name)
+    visit(tree, None)
+    return found
+
+
 def _player_writes():
-    """(file, enclosing function) of every write of a `_player` attribute
-    (or `__dict__["_player"]`) and of the module global `_current_game`
-    under engine/ and the root shims."""
+    """`_writes_in` over engine/ and the root shims."""
     import ast
     import pathlib
     root = pathlib.Path(__file__).resolve().parents[2]
     files = sorted((root / "engine").rglob("*.py")) + sorted(root.glob("*.py"))
     found = set()
     for path in files:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        rel = path.relative_to(root).as_posix()
-
-        def visit(node, fn):
-            for child in ast.iter_child_nodes(node):
-                name = fn
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    name = child.name
-                if isinstance(child, (ast.Assign, ast.AugAssign,
-                                      ast.AnnAssign)):
-                    targets = (child.targets if isinstance(child, ast.Assign)
-                               else [child.target])
-                    for t in targets:
-                        if isinstance(t, ast.Attribute) and t.attr == "_player":
-                            found.add((rel, name))
-                        if (isinstance(t, ast.Subscript)
-                                and isinstance(t.slice, ast.Constant)
-                                and t.slice.value == "_player"):
-                            found.add((rel, name))
-                        if (isinstance(t, ast.Name)
-                                and t.id == "_current_game" and name):
-                            found.add((rel, name))
-                visit(child, name)
-        visit(tree, None)
+        found |= _writes_in(ast.parse(path.read_text(encoding="utf-8")),
+                            path.relative_to(root).as_posix())
     return found
+
+
+@pytest.mark.parametrize("src", [
+    "def f(g):\n    game._current_game = g\n",
+    "def f(a, s):\n    a, s._player = 1, 2\n",
+    "def f(s):\n    (x, [y, s._player]) = 1, (2, 3)\n",
+    "def f(s):\n    *a, s._player = [1, 2]\n",
+    "def f(s):\n    setattr(s, '_player', 1)\n",
+    "def f(m):\n    setattr(m, '_current_game', None)\n",
+    "def f(s):\n    s.__dict__['_player'] = 1\n",
+    "def f(s):\n    s._player += 1\n",
+    "def f():\n    global _current_game\n    _current_game = 1\n",
+])
+def test_the_player_guard_catches_every_write_form(src):
+    import ast
+    assert _writes_in(ast.parse(src), "x.py") == {("x.py", "f")}
+
+
+def test_the_player_guard_ignores_reads_and_other_names():
+    import ast
+    src = ("def f(s):\n    y = s._player\n    s._other = 1\n"
+           "    setattr(s, '_x', 1)\n    getattr(s, '_player')\n")
+    assert _writes_in(ast.parse(src), "x.py") == set()
 
 
 def test_the_player_is_written_only_at_the_pushing_doors():
