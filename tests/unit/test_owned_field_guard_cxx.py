@@ -204,6 +204,14 @@ ALLOWED = {
     ("aitree.cc", "_target"): (
         1, "not a field: the stock `_current_child` descriptor's `_target` "
            "attribute (its referent kind), read from the descriptor"),
+    # Stage 9+10 Task B1 (the activation edges).
+    ("condition_edges.cc", "_active"): (
+        1, _KEY + " (kScalar: TGCondition.IsActive's owned bool, the row's "
+           "cond_active)"),
+    ("condition_edges.cc", "_instance"): (
+        1, "Names: condition_instance's fallback name (PyObject_GetAttr, the "
+           "OwnedKeptInstance runs); the C read is the row's cond_inst_set "
+           "and `_instance_keep`, never `_instance` as a dict key"),
 }
 
 

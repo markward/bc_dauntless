@@ -170,7 +170,8 @@ def _fixed() -> tuple:
                "The object's rotation, a fresh TGMatrix3 (the same store read "
                "as GetWorldRotation)."),
     ) + _row_getters() + _death_getters() + _condition_getters() + \
-        _computed_getters() + _event_bus() + _node_getters() + _set_getters() + \
+        _computed_getters() + _event_bus() + _node_getters() + \
+        _ai_condition_getters() + _set_getters() + \
         _child_getters() + _torpedo_getters() + _timers() + \
         _time_slice()
 
@@ -330,6 +331,21 @@ def _node_getters() -> tuple:
                 "sets the\nfocus latch on every node it reaches), else 0."),
         node + ("IsPaused", "ArtificialIntelligence.IsPaused",
                 "1 if the node is paused (Pause / Unpause), else 0."),
+    )
+
+
+def _ai_condition_getters() -> tuple:
+    """The AI condition's getter (native App layer Stage 9+10 Task B1; spec
+    2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): ``IsActive`` is its
+    deleted body ``1 if self._active else 0``, `_active` being the row's
+    owned bool (`cond_active`, which the native activation edges write), one
+    read and one truth test in C, no override check (the Appc contract)."""
+    return (
+        ("engine.appc.ai", "TGCondition", "IsActive", "TGCondition.IsActive",
+         "1 if the condition is active (SetActive; an AI tree activates "
+         "its\nConditionalAI's conditions when the node becomes active in "
+         "the tree;\na ConditionEventCreator when it observes one), else "
+         "0.\nSDK callers guard on it: `if pCondition.IsActive():`."),
     )
 
 

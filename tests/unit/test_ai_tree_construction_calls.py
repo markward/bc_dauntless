@@ -127,6 +127,12 @@ def _normalise(calls):
             # its members' handles (a read, as combat_get_*).
             out.append((name, handle(args[0]), value(result)))
             continue
+        if name == "condition_set_active":
+            # Stage 9+10 Task B1: TGCondition / ConditionScript SetActive /
+            # SetInactive (cond, on, body): the condition's row by handle.
+            out.append((name, handle(args[0].__dict__.get("_nslot")))
+                       + tuple(value(a) for a in args[1:]) + (value(result),))
+            continue
         if name == "aitree_set_children":
             # Stage 7c Task 3: a container node's owned `_ais` in one write
             # (h, ids, prios, rebind, old keep, old side list).
@@ -481,6 +487,16 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 #   lookups, call for call (1416 calls); and each removed block's writes
 #   equal its type's template, field for field and value for value (all
 #   164 blocks; the probe is in the A3 report).
+# Stage 9+10 Task B1 (spec §5.2 B-E1/E3: SetActive / SetInactive native, a
+# test ruling, not a behaviour change): the one condition SetActive the
+# build makes (ConditionScript's, during the builder's activation) is ONE
+# `condition_set_active(cond, True, 1)` call; the row write and the kept
+# `_instance` read it replaced are made in C. combat_push_scalar 181 -> 180,
+# combat_get_scalar 102 -> 101, condition_set_active 0 -> 1. Proved before
+# the re-pin: replacing that call by the old push ('combat_push_scalar', h,
+# 'cond_active', 2, True, None) then the old read ('combat_get_scalar', h,
+# 'cond_inst_set', 1, 1) reproduces the old sequence's and the old
+# read-free sequence's digests exactly.
 EXPECTED_COUNTS = {
     'combat_register': 5,
     'set_index_set_handle': 5,
@@ -489,9 +505,10 @@ EXPECTED_COUNTS = {
     'condition_init': 67,
     'combat_set_i': 598,
     'combat_set_ref': 49,
-    'combat_push_scalar': 181,
+    'combat_push_scalar': 180,
     'combat_set_f': 12,
-    'combat_get_scalar': 102,
+    'combat_get_scalar': 101,
+    'condition_set_active': 1,
     'combat_set_ids': 66,
     'combat_get_ids': 81,
     'combat_row_object': 57,
@@ -576,8 +593,11 @@ EXPECTED_CONDITION_CALLS = [
 # Re-pinned by Stage 9+10 cleanup 1 (A2 review M3): the same 1577-call
 # sequence minus 98 duplicate kept-field combat_get_scalar reads (no other
 # call kind's count moved); before 011dbd9e...0ef2.
+# Re-pinned by Stage 9+10 Task B1 (1478 calls; before, 1479,
+# 7eac52...4bee): one condition_set_active for a push and a read (the
+# counts above, and the proof).
 EXPECTED_SEQUENCE_SHA256 = (
-    "7eac52995cef8b16f980757f55eaaaec0622ad8e7e92da2bbc37b3f0013d4bee")
+    "a0e37eb928c247c05217569603c3487fea309db53ae372eb58b23ce614a88fd9")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -589,6 +609,8 @@ EXPECTED_SEQUENCE_SHA256 = (
 # which the A2-field-free subsequence still reproduces).
 # Re-pinned by Stage 9+10 Task A3 (1167 calls; before, 3088, c2377b...0d55):
 # the init calls, as above.
+# Re-pinned by Stage 9+10 Task B1 (1167 calls; before, e3e0ec...2fac): the
+# push became the condition_set_active call, in its place.
 EXPECTED_READ_FREE_CALLS = 1167
 EXPECTED_READ_FREE_SHA256 = (
-    "e3e0ec222ba1549e19de3fe518e31d2f95f3dfecfc4922ab0885d65dd49d2fac")
+    "53af913a00430e138d819afdae531f4cabeeb8a48682f54528e311fc1ed7e0c6")

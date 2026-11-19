@@ -6,6 +6,7 @@
 #include "set_iteration.h"  // SetClass iteration and lookup (Stage 7d)
 #include "timer_bindings.h"  // the timers (Stage 8a)
 #include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
+#include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
 
 #include <array>
 #include <cstddef>
@@ -550,6 +551,8 @@ const Fixed kFixed[] = {
     {"ArtificialIntelligence.IsInterruptable", &ai_is_interruptable, METH_NOARGS},
     {"ArtificialIntelligence.HasFocus", &ai_has_focus, METH_NOARGS},
     {"ArtificialIntelligence.IsPaused", &ai_is_paused, METH_NOARGS},
+    // The condition's own (Stage 9+10 Task B1; condition_edges.cc).
+    {"TGCondition.IsActive", &cond_is_active, METH_NOARGS},
     // The condition getters (Task 5).
     {"ShipSubsystem.GetMaxCondition", &get_max_condition, METH_NOARGS},
     {"ShipSubsystem.GetConditionPercentage", &get_condition_percentage, METH_NOARGS},

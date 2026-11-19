@@ -37,9 +37,10 @@ reaches:
   ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``;
 * ConditionalAI: the EvalFunc (a wrapper that still exposes ``__code__`` and
   ``__globals__``, so the driver's memoisable-function test gives the same
-  verdict) and each condition's ``SetActive`` / ``SetInactive`` (called by
-  the node's ``_on_activated`` / ``_on_deactivated``, Python), and
-  ``Activate`` / ``Deactivate`` of a ConditionScript's instance. A
+  verdict) and ``Activate`` / ``Deactivate`` of a ConditionScript's
+  instance (each condition's ``SetActive`` / ``SetInactive`` were wrapped
+  until Stage 9+10 Task B1 made the edge native; their recorded lines are
+  filtered, :data:`FILTERED_NAMES`). A
   condition's ``GetStatus`` is never wrapped: the native walk reads a
   TGCondition's ``_status``; the statuses are compared through the EvalFunc
   arguments and the snapshot;
@@ -457,8 +458,10 @@ class _Recorder:
         conds = _attr(node, "_conditions")
         for cond in (() if conds is _ABSENT else conds or ()):
             cwho = ("cond", _cond_key(cond))
-            for m in ("SetActive", "SetInactive"):
-                self._wrap_attr(cond, m, "cond." + m, cwho)
+            # A condition's SetActive / SetInactive are not wrapped (Stage
+            # 9+10 Task B1): the native edge runs their stock bodies itself,
+            # and the stored vectors' lines for them are filtered
+            # (FILTERED_NAMES).
             ci = _attr(cond, "_instance")
             if ci is not None and ci is not _ABSENT:
                 for m in ("Activate", "Deactivate"):

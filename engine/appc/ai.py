@@ -217,15 +217,20 @@ class TGCondition:
                 out.append(h)
         return out
 
+    # SetActive / SetInactive are the native body (Stage 9+10 Task B1; spec
+    # 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): `_active` written on
+    # the condition's row. One-line forwarders that name THIS class's body
+    # (0), so a subclass's own SetActive calling super() runs it and never
+    # re-enters itself. SDK signature: SetActive() with no args (any are
+    # ignored, as before). IsActive is a C getter (c_getters).
     def SetActive(self, *args) -> None:
-        # SDK signature: SetActive() with no args toggles to active.
-        self._active = True
+        _h.condition_set_active(self, True, 0)
 
     def SetInactive(self, *args) -> None:
-        self._active = False
+        _h.condition_set_active(self, False, 0)
 
-    def IsActive(self) -> int:
-        return 1 if self._active else 0
+
+_c_getters.install(TGCondition)
 
 
 class TGConditionHandler:
@@ -331,25 +336,19 @@ class ConditionScript(TGCondition):
     # (65 SDK uses), whose Activate() re-arms the timer when bResetOnActivate is
     # set (Conditions/ConditionTimer.py:66-81). Without the forward it fires once
     # and latches true forever.
+    #
+    # The native body (Stage 9+10 Task B1): `_active` written, then
+    # `inst = self._instance`, `getattr(inst, "Activate", None) if inst`,
+    # `callable`, the call under `except Exception` ->
+    # `dev_mode.log_swallowed("condition Activate", e)` -- skipped with no
+    # Python call when the condition's row proves the instance's class has
+    # no such method (and that class is unchanged since). This class's body
+    # (1), as TGCondition's forwarders name theirs.
     def SetActive(self, *args) -> None:
-        super().SetActive(*args)
-        inst = self._instance       # owned kept field: read once
-        activate = getattr(inst, "Activate", None) if inst else None
-        if callable(activate):
-            try:
-                activate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Activate", _e)
+        _h.condition_set_active(self, True, 1)
 
     def SetInactive(self, *args) -> None:
-        super().SetInactive(*args)
-        inst = self._instance       # owned kept field: read once
-        deactivate = getattr(inst, "Deactivate", None) if inst else None
-        if callable(deactivate):
-            try:
-                deactivate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Deactivate", _e)
+        _h.condition_set_active(self, False, 1)
 
 
 def ConditionScript_Create(module_name: str, class_name: str, *args) -> ConditionScript:
@@ -1315,13 +1314,19 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
     # ConditionTimer.Activate() and re-arms it -- but only when the AI
     # driver actually calls it on node (re)activation (see ai_driver.py
     # _reconcile_active), not once at AddCondition time.
+    #
+    # The walk runs this loop natively on an edge (Stage 9+10 Task B1;
+    # ai_walk.cc conditions_edge): `ain_hook` 1 names these two methods.
+    # They stay so a Python caller (ArtificialIntelligence.SetActive, a
+    # subclass's super()) gets the same loop: each condition's SetActive /
+    # SetInactive as the native edge dispatches it, over the list as read.
     def _on_activated(self) -> None:
         for cond in self._conditions:
-            cond.SetActive()
+            _h.condition_set_active(cond, True)
 
     def _on_deactivated(self) -> None:
         for cond in self._conditions:
-            cond.SetInactive()
+            _h.condition_set_active(cond, False)
 
 
 def ConditionalAI_Create(pShip=None, name: str = "") -> ConditionalAI:
@@ -1409,6 +1414,8 @@ def _log_condition_event_failure(e) -> None:
 _h.tickq_install(ObjectGroup._post_changed, _log_condition_event_failure)
 # The module the row init calls read (Stage 9+10 Task A3, ai_row_init.h).
 _h.ai_row_init_install(native_combat.__dict__)
+# The stock hooks a row's hook verdict names, as defined (Stage 9+10 B1).
+native_combat.freeze_stock_hooks()
 
 
 # ── BuilderAI ────────────────────────────────────────────────────────────────

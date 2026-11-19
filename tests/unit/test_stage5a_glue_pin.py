@@ -91,8 +91,6 @@ _BUILDER = ("engine.appc.ai_driver", "_activate_builder")
 _MEMO = ("engine.appc.ai_driver", "_memoisable_evalfunc")
 _FID = ("engine.appc.native_combat", "_fid")
 _ARM = ("engine.appc.native_combat", "OwnedField._arm")
-_ACTIVATED = ("engine.appc.ai", "ArtificialIntelligence._on_activated")
-_COND_ACTIVATED = ("engine.appc.ai", "ConditionalAI._on_activated")
 _MEMO_FILLS = frozenset({
     ("engine.appc.ai_native", "preprocessor_is_stock"),
     ("engine.appc.ai_native", "is_stock_sdk_function"),
@@ -117,13 +115,15 @@ FIRE_STEPS_LATE = 10
 #: scene, 2026-11-16; 5b's chain left it 2026-11-17): the first walk's
 #: activation edges, one builder, one SelectTarget init, one memo check per
 #: EvalFunc reached. The FireScript's Update and its sync are C (Stage 5b)
-#: and enter no engine Python.
+#: and enter no engine Python. Stage 9+10 Task B1 made the activation edges
+#: native (spec 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's
+#: `_on_activated` (ArtificialIntelligence's empty one: 10 a ship) and a
+#: ConditionalAI's condition loop (2 a ship) are no longer entered; ALLOWED
+#: keeps them for a class with hooks of its own.
 PER_SHIP = {
     _SELECT: 1,
     _BUILDER: 1,
     _MEMO: 9,
-    _ACTIVATED: 10,
-    _COND_ACTIVATED: 2,
 }
 
 

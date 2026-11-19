@@ -203,12 +203,44 @@ def _random_evasive(mp):
                                   170: lambda: cond.SetStatus(1)})
 
 
+class _Ticks:
+    """A record's `ticks` alone (for `_condition_edges` over a prefix)."""
+
+    def __init__(self, ticks):
+        self.ticks = ticks
+
+
+def _condition_edges(rec, ship_name=None):
+    """{"on": n, "off": n}: the condition SetActive / SetInactive calls the
+    activation edges made, read from the snapshots: each on / off edge of a
+    node holding conditions (a stock ConditionalAI, whose `_on_activated` /
+    `_on_deactivated` loop runs natively since Stage 9+10 Task B1, so the
+    recorder no longer sees those calls: ``awv.FILTERED_NAMES``), times its
+    conditions. Ship `ship_name` only, or every ship."""
+    want = None if ship_name is None else repr(("obj", "ShipClass", ship_name))
+    edges = {"on": 0, "off": 0}
+    last = {}
+    for _log, snap in rec.ticks:
+        for key, row in snap["ships"].items():
+            if want is not None and key != want:
+                continue
+            for nid, st in row["nodes"].items():
+                if "_condition_status" not in st:
+                    continue
+                v = st["_is_active_in_tree"]
+                if (key, nid) in last and last[(key, nid)] != v:
+                    edges["on" if v is True else "off"] += len(
+                        st["_condition_status"])
+                last[(key, nid)] = v
+    return edges
+
+
 def test_random_ai_tree_no_sensors_evasive_shape():
     rec = awv.walk_case(_random_evasive, 300)
     assert _count(rec, "random.choice") >= 6, rec.calls()
     assert _count(rec, "eval") > 0
-    assert _count(rec, "cond.SetActive") >= 2        # re-gated by the toggle
-    assert _count(rec, "cond.SetInactive") >= 1
+    edges = _condition_edges(rec)
+    assert edges["on"] >= 2 and edges["off"] >= 1, edges  # re-gated by the toggle
 
 
 # ── SequenceAI: skip_dormant 0 / 1, finite and endless loops ─────────────────
@@ -1358,8 +1390,12 @@ def _finaliser_drop_scene(mp):
 
 def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     """The vector holds the call log entry by entry, so the mark's index
-    is held too; here it is pinned between the removing script's return
-    and the root end's first condition SetInactive."""
+    is held too; here it is pinned after the removing script's return, and
+    the root end's condition SetInactive (Other's gate departing) happens in
+    the same tick. That SetInactive was a logged call until Stage 9+10 Task
+    B1 made the edge native (its lines are filtered, awv.FILTERED_NAMES):
+    the root end is now seen in the snapshot, Other's gate leaving the
+    tree."""
     rec = awv.walk_case(_finaliser_drop_scene, 8)
     t = next(k for k, (log, _snap) in enumerate(rec.ticks)
              if ("mark", "cond del") in log)
@@ -1368,9 +1404,11 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     at = log.index(("mark", "cond del"))
     script_ret = max(k for k, e in enumerate(log[:at])
                      if e[:2] == ("ret", "script.Update"))
-    first_off = next(k for k, e in enumerate(log)
-                     if e[:2] == ("call", "cond.SetInactive"))
-    assert script_ret < at < first_off, log
+    assert script_ret < at, log
+    assert not any(e[1:2] == ("cond.SetInactive",) for e in log), log
+    before = _condition_edges(_Ticks(rec.ticks[:t]), "F")
+    upto = _condition_edges(_Ticks(rec.ticks[:t + 1]), "F")
+    assert upto["off"] == before["off"] + 1, (before, upto)
 
 
 # ── a script edits the tree mid-loop (Stage 5c Task 7; spec R7, Review
@@ -2672,9 +2710,11 @@ def test_the_ai_breakdown_path_dispatches_through_timed_dispatch():
 # 6c an ArtificialIntelligence's SetActive / SetInactive edge is native too
 # (the edge test, the store and, on an edge, _on_activated / _on_deactivated;
 # the methods are never called), so the recorder does not wrap them: the
-# reconciliation is held through `_is_active_in_tree`, the conditions'
-# SetActive / SetInactive (made by ConditionalAI's hooks, Python) and the
-# node states.
+# reconciliation is held through `_is_active_in_tree` and the node states;
+# the conditions' SetActive / SetInactive (made by ConditionalAI's hooks)
+# were logged calls until Stage 9+10 Task B1 made that loop native too
+# (their lines are filtered, awv.FILTERED_NAMES; `_condition_edges` reads
+# them from the snapshots).
 
 def _node_ids(snap, ship_name):
     for key, row in snap["ships"].items():
@@ -2685,18 +2725,18 @@ def _node_ids(snap, ship_name):
 
 def _phase_positions(rec, tick, ship_name):
     """Positions, in tick `tick`'s call log, of ship `ship_name`'s LostFocus
-    and GotFocus calls (by node), and of every condition SetInactive and
-    SetActive call (made by its ConditionalAI's `_on_deactivated` /
-    `_on_activated` on an edge; ship T's gates are on a separate ship and
-    hand over at other ticks)."""
+    and GotFocus calls (by node). (The condition SetInactive / SetActive
+    calls its ConditionalAIs' edges make are native since Stage 9+10 Task
+    B1: `_condition_edges`; their order after the flush is pinned by the
+    gtest AiWalk.LostFocusThenFlushThenActivationInPythonsOrder and by the
+    vectors.)"""
     log, snap = rec.ticks[tick]
     ids = {("int", i) for i in _node_ids(snap, ship_name)}
-    out = {"script.LostFocus": [], "script.GotFocus": [],
-           "cond.SetInactive": [], "cond.SetActive": []}
+    out = {"script.LostFocus": [], "script.GotFocus": []}
     for k, e in enumerate(log):
         if e[0] != "call" or e[1] not in out:
             continue
-        if e[1].startswith("cond.") or e[2] in ids:
+        if e[2] in ids:
             out[e[1]].append(k)
     return out
 
@@ -2756,17 +2796,20 @@ def test_the_root_end_runs_its_four_phases_natively_in_order():
     for t in _handover_ticks(rec):
         pos = _phase_positions(rec, t, "H")
         lost, got = pos["script.LostFocus"], pos["script.GotFocus"]
-        off, on = pos["cond.SetInactive"], pos["cond.SetActive"]
         if not lost:
             continue                   # ship T's handover
-        assert len(lost) >= 2 and len(got) >= 2 and off and on, (t, pos)
-        assert max(lost) < min(got) and max(got) < min(off) \
-            and max(off) < min(on), (t, pos)
+        assert len(lost) >= 2 and len(got) >= 2, (t, pos)
+        assert max(lost) < min(got), (t, pos)
+        # and a gate left and one arrived in this tick's activation phase
+        before = _condition_edges(_Ticks(rec.ticks[:t]), "H")
+        upto = _condition_edges(_Ticks(rec.ticks[:t + 1]), "H")
+        assert upto["off"] > before["off"] and upto["on"] > before["on"], \
+            (t, before, upto)
         checked += 1
     assert checked >= 3, checked
     # B's gate condition was deactivated and re-activated by the edges
-    calls = rec.calls()
-    assert calls["cond.SetInactive"] >= 2 and calls["cond.SetActive"] >= 2
+    edges = _condition_edges(rec, "H")
+    assert edges["off"] >= 2 and edges["on"] >= 2, edges
 
 
 def test_a_got_focus_latched_before_the_flush_is_skipped():
@@ -2780,8 +2823,8 @@ def test_a_got_focus_latched_before_the_flush_is_skipped():
 
 def test_stock_node_activation_tests_with_no_edge_are_counted_natively():
     rec = awv.walk_case(_handover_scene(), 90)
-    calls = rec.calls()
-    assert calls["cond.SetInactive"] >= 2 and calls["cond.SetActive"] >= 2
+    edges = _condition_edges(rec, "H")
+    assert edges["off"] >= 2 and edges["on"] >= 2, edges
     assert rec.entries["activation_skips"] > 50, rec.entries
 
 
@@ -2849,9 +2892,8 @@ def test_the_activation_edge_reads_and_writes_like_the_stock_body():
     assert p["on"] >= 10 and p["off"] >= 10, p     # the sequence moves along
     g = _activation_edges(rec, "G")
     assert g["off"] >= 2 and g["on"] >= 2, g       # the gate closes, reopens
-    calls = rec.calls()
-    assert calls["cond.SetInactive"] >= 1 and calls["cond.SetActive"] >= 2, \
-        calls
+    edges = _condition_edges(rec, "G")
+    assert edges["off"] >= 1 and edges["on"] >= 1, edges
     assert rec.entries["activation_skips"] > 0, rec.entries
 
 

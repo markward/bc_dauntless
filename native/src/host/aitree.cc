@@ -21,6 +21,7 @@
 #include "owned_descr.h"  // read-your-writes: pending_off_main
 
 #include "instance_dict.h"
+#include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -1950,6 +1951,12 @@ public:
                     std::int64_t* child, bool* end) override;
     int get_ai(std::int64_t ship, std::int64_t* root) override;
     int root_done(std::int64_t ship, std::int64_t root) override;
+    int condition_activate(std::int64_t cond, bool on) override;
+    int condition_hook(std::int64_t cond, bool on) override;
+    bool verdict_current(std::int64_t h, aw::Verdict v, bool on) override {
+        return condition_edges::verdict_current(h, static_cast<int>(v), on);
+    }
+    int refresh_verdict(std::int64_t h) override;
 
 private:
     const Ctx& c_;
@@ -3632,6 +3639,84 @@ int HostBridge::activation_hook(std::int64_t node, bool activated) {
     return r ? 0 : -1;
 }
 
+// ── Stage 9+10 Task B1: the activation edges' ops (spec §5.2 B-E1/E3) ──
+
+// `cond.SetActive()` / `cond.SetInactive()`: Python's own method lookup (a
+// condition class with its own; cond_hook 2).
+int HostBridge::condition_activate(std::int64_t cond, bool on) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref o(live_object(cond));
+    if (!o) return -1;
+    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
+    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
+    if (set_active == nullptr || set_inactive == nullptr) return -1;
+    Ref r(py_call(PyObject_CallMethodNoArgs(o.get(), on ? set_active : set_inactive)));
+    return r ? 0 : -1;
+}
+
+// ConditionScript.SetActive / SetInactive's tail, after the core wrote
+// `_active` (the deleted Python body, statement for statement):
+//   inst = self._instance       # owned kept field: read once
+//   activate = getattr(inst, "Activate", None) if inst else None
+//   if callable(activate):
+//       try: activate()
+//       except Exception as _e: dev_mode.log_swallowed("condition Activate", _e)
+// A BaseException that is not an Exception propagates; `log_swallowed` is
+// looked up on engine.dev_mode at the call (a test may replace it).
+int HostBridge::condition_hook(std::int64_t cond, bool on) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref o(live_object(cond));
+    if (!o) return -1;
+    Ref inst(condition_edges::condition_instance(o.get(), cond));
+    if (!inst) return -1;
+    const int truth = PyObject_IsTrue(inst.get());
+    if (truth < 0) return -1;
+    if (truth == 0) return 0;
+    static PyObject* const activate = PyUnicode_InternFromString("Activate");
+    static PyObject* const deactivate = PyUnicode_InternFromString("Deactivate");
+    if (activate == nullptr || deactivate == nullptr) return -1;
+    Ref fn(getattr_or(inst.get(), on ? activate : deactivate, Py_None));
+    if (!fn) return -1;
+    if (!PyCallable_Check(fn.get())) return 0;
+    Ref r(py_call(PyObject_CallNoArgs(fn.get())));
+    if (r) return 0;
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    Ref type(t), exc(v), trace(tb);
+    if (tb != nullptr && PyException_SetTraceback(exc.get(), tb) < 0) return -1;
+    Ref logged(while_handling(exc.get(), [&]() -> PyObject* {
+        static PyObject* dev_mode = nullptr;
+        if (dev_mode == nullptr) dev_mode = PyImport_ImportModule("engine.dev_mode");
+        if (dev_mode == nullptr) return nullptr;
+        Ref log(PyObject_GetAttrString(dev_mode, "log_swallowed"));
+        if (!log) return nullptr;
+        Ref what(PyUnicode_FromString(on ? "condition Activate" : "condition Deactivate"));
+        if (!what) return nullptr;
+        return py_call(PyObject_CallFunctionObjArgs(log.get(), what.get(), exc.get(), nullptr));
+    }));
+    return logged ? 0 : -1;
+}
+
+// A3 review M5: row `h`'s verdicts decided again from its classes as they
+// are now (native_combat.refresh_verdicts(obj), which rewrites the row's
+// verdicts and their tags).
+int HostBridge::refresh_verdict(std::int64_t h) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref o(live_object(h));
+    if (!o) return -1;
+    PyObject* mod = combat_module();
+    if (mod == nullptr) return -1;
+    Ref fn(PyObject_GetAttrString(mod, "refresh_verdicts"));
+    if (!fn) return -1;
+    Ref r(py_call(PyObject_CallOneArg(fn.get(), o.get())));
+    return r ? 0 : -1;
+}
+
 // R10, P20 (Task 8): the root's `<name>_keep` replaced by a tuple of its
 // row list's members, the root itself left out (a root lists itself in
 // `_active_nodes`: the self-reference would hand its death to the cyclic
@@ -4540,6 +4625,48 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
+// `_h.condition_set_active(cond, on, body=-1)` (Stage 9+10 Task B1, spec
+// §5.2 B-E1/E3): with `body` -1, `cond.SetActive()` / `SetInactive()` as
+// the core dispatches it (the class's own method when its row's cond_hook is
+// 2, else its stock body); with `body` 0 / 1, that stock body itself
+// (TGCondition's / ConditionScript's): what the forwarders pass, so a
+// subclass's own SetActive calling super() never re-enters itself. A
+// condition with no Condition row is R3's TypeError.
+PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs < 2 || nargs > 3) {
+        PyErr_SetString(PyExc_TypeError, "condition_set_active(cond, on, body=-1)");
+        return nullptr;
+    }
+    const int on = PyObject_IsTrue(args[1]);
+    if (on < 0) return nullptr;
+    long body = -1;
+    if (nargs == 3) {
+        body = PyLong_AsLong(args[2]);
+        if (body == -1 && PyErr_Occurred()) return nullptr;
+        if (body < -1 || body > 1) {
+            PyErr_SetString(PyExc_ValueError, "condition_set_active: body is -1, 0 or 1");
+            return nullptr;
+        }
+    }
+    if (require_configured() < 0) return nullptr;
+    return guarded([&]() -> PyObject* {
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        std::int64_t h = -1;
+        if (handle_of(args[0], &h, /*condition=*/true) < 0) return nullptr;
+        Ref r(run_core(Ctx{nullptr, n}, nullptr, 0,
+                       [&](HostBridge& b, double, std::int64_t* status) {
+                           *status = 0;
+                           auto& m = dauntless::combat::mirror();
+                           return body < 0 ? aw::condition_set_active(m, b, h, on != 0)
+                                           : aw::condition_body(m, b, h, on != 0,
+                                                                static_cast<int>(body));
+                       }));
+        if (!r) return nullptr;
+        Py_RETURN_NONE;
+    });
+}
+
 PyObject* kind_cache_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_kind_cache_clear()");
@@ -4934,6 +5061,10 @@ PyMethodDef kDefs[] = {
      "aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed): a container "
      "node's `_ais` into its row in one step; a rebind takes a fresh version and "
      "stashes the old content into an open loop's pin (Stage 7c §5)."},
+    {"condition_set_active", fast<condition_set_active_py>(), METH_FASTCALL,
+     "condition_set_active(cond, on, body=-1): cond.SetActive() (on) / "
+     "SetInactive() on the condition's row (Stage 9+10 Task B1); body 0 / 1 runs "
+     "TGCondition's / ConditionScript's stock body itself (the forwarders')."},
     {"aitree_list_counts", fast<list_counts>(), METH_FASTCALL,
      "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
     {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,

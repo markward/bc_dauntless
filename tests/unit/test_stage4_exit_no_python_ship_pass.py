@@ -172,6 +172,13 @@ _EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
          "instance's Deactivate); the Python body the native walk calls for "
          "each is our design (our App class's hook). Per edge, not per "
          "tick; follow-up: the edge hooks native (not 5a / 5b work)")
+# Stage 9+10 Task B1 made those edges native for the stock classes (spec
+# 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's or
+# condition's edge enters none of the bodies below; they are entered only
+# for a class with hooks of its own (and ConditionScript.SetActive /
+# SetInactive, TGCondition.SetActive / SetInactive by an SDK or engine
+# caller, as one-line forwarders). The entries stay (not every tick, so not
+# held by the staleness check).
 # An AI torpedo system that runs dry: its fire attempt posts ET_CANT_FIRE.
 # A DRIVER, not REMAINING entries: _origin attributes every frame entered under
 # the post (its TGEvent build, the destination ship's ProcessEvent, the id

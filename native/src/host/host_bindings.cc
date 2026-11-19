@@ -28,6 +28,7 @@
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
 #include "ai_row_init.h"
+#include "condition_edges.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22790,6 +22791,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
     if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
+    if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

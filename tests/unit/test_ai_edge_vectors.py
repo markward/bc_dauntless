@@ -96,14 +96,31 @@ def test_the_filter_drops_only_call_ret_raise_of_the_two_names():
 
 
 def test_check_ignores_the_set_active_lines_on_both_sides(tmp_path):
+    """Since Stage 9+10 Task B1 the live log has no condition SetActive /
+    SetInactive lines (the edge is native, the recorder wraps neither) while
+    the stored vectors, recorded before it, do: a stored vector WITH them
+    checks clean against the live run, and the instance's ``cond.Activate``
+    lines are still logged."""
     vector = awv.record("g/f", _small, 10, root=tmp_path)
     names = [e[1] for log, _s in vector["ticks"] for e in log]
-    assert "cond.SetActive" in names and "cond.SetInactive" in names
+    assert "cond.SetActive" not in names and "cond.SetInactive" not in names
     assert "cond.Activate" in names
-    # The stored vector without the lines: the live log still has them.
-    stripped = dict(vector, ticks=[[awv.filter_log(log), snap]
-                                   for log, snap in vector["ticks"]])
-    awv.write("g/f", stripped, root=tmp_path)
+    # The stored vector WITH the lines (as recorded before B1): one call /
+    # ret pair before each instance hook line.
+    ticks = []
+    for log, snap in vector["ticks"]:
+        out = []
+        for e in log:
+            if e[:2] in (["call", "cond.Activate"], ["call", "cond.Deactivate"]):
+                m = "cond.SetActive" if e[1] == "cond.Activate" \
+                    else "cond.SetInactive"
+                out.append(["call", m, e[2], [], []])
+                out.append(e)
+                continue
+            out.append(e)
+        ticks.append([out, snap])
+    with_lines = dict(vector, ticks=ticks)
+    awv.write("g/f", with_lines, root=tmp_path)
     awv.check("g/f", _small, 10, root=tmp_path)
 
 

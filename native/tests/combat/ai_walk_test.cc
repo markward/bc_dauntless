@@ -91,6 +91,15 @@ struct FakeBridge : Bridge {
     std::vector<std::vector<int64_t>> evaluated;  // eval_conditional's args
     // random_draw's pick per RandomAI (default: the first child).
     std::map<int64_t, int64_t> draw;
+    // Stage 9+10 Task B1. Rows whose verdicts read stale (verdict_current
+    // false) until refresh_verdict runs `on_refresh` on them; the condition
+    // hook's body; `_active` as each condition_hook op saw it; every
+    // verdict_current question (row, Verdict).
+    std::vector<int64_t> stale;
+    std::function<int(int64_t)> on_refresh;
+    std::function<int(int64_t, bool)> on_cond_hook;
+    std::vector<int64_t> active_at_hook;
+    std::vector<std::pair<int64_t, int64_t>> verdicts_asked;
 
     explicit FakeBridge(Mirror& mm) : m(mm) {}
 
@@ -321,6 +330,28 @@ struct FakeBridge : Bridge {
         log.push_back({Op::RootDone, ship});
         return 0;
     }
+    // ── Stage 9+10 Task B1: the activation edges' ops ──
+    int condition_activate(int64_t cond, bool on) override {
+        pin_step();
+        log.push_back({Op::ConditionActivate, cond, on ? 1 : 0});
+        return 0;
+    }
+    int condition_hook(int64_t cond, bool on) override {
+        pin_step();
+        log.push_back({Op::ConditionHook, cond, on ? 1 : 0});
+        active_at_hook.push_back(m.get_i(cond, Field::cond_active));
+        return on_cond_hook ? on_cond_hook(cond, on) : 0;
+    }
+    bool verdict_current(int64_t h, Verdict v, bool) override {
+        verdicts_asked.push_back({h, static_cast<int64_t>(v)});
+        return std::find(stale.begin(), stale.end(), h) == stale.end();
+    }
+    int refresh_verdict(int64_t h) override {
+        pin_step();
+        log.push_back({Op::RefreshVerdict, h});
+        stale.erase(std::remove(stale.begin(), stale.end(), h), stale.end());
+        return on_refresh ? on_refresh(h) : 0;
+    }
     bool breakdown() const override { return bd; }
     bool observing() const override { return obs; }
 
@@ -373,6 +404,9 @@ struct AiWalk : ::testing::Test {
         b.on_eval.clear();
         b.on_flush = nullptr;
         b.on_hook = nullptr;
+        b.on_refresh = nullptr;
+        b.on_cond_hook = nullptr;
+        b.stale.clear();
         EXPECT_GE(release_walk_state(b), 0);
         EXPECT_TRUE(b.pinned.empty()) << "pins left after the walk state was released";
         EXPECT_TRUE(b.pinned_lists.empty()) << "list pins left after every frame returned";
@@ -473,6 +507,42 @@ struct AiWalk : ::testing::Test {
         const int64_t h = m.register_row(Kind::Condition);
         m.set_i(h, Field::cond_status, status);
         return h;
+    }
+    // Stage 9+10 Task B1: a Condition row whose SetActive / SetInactive
+    // are `hook`'s (0 TGCondition's, 1 ConditionScript's, 2 its own), with
+    // a script instance (`inst`) whose Activate / Deactivate flags are
+    // `on_flag` / `off_flag` (0 NONE, 1 CLASS, 2 ASK).
+    int64_t cond_row(int64_t hook, int64_t on_flag = 0, int64_t off_flag = 0, bool inst = true) {
+        const int64_t h = m.register_row(Kind::Condition);
+        m.set_i(h, Field::cond_hook, hook);
+        m.set_i(h, Field::cond_inst_set, inst ? 1 : 0);
+        m.set_i(h, Field::cond_inst_addr, inst ? 0x2000 + (h & 0xffff) : 0);
+        m.set_i(h, Field::cond_inst_activate, on_flag);
+        m.set_i(h, Field::cond_inst_deactivate, off_flag);
+        return h;
+    }
+    // A node (a NotStock body: its tick is the foreign op) whose class's
+    // `_on_activated` / `_on_deactivated` are `hook`'s (0
+    // ArtificialIntelligence's, 1 ConditionalAI's, 2 its own), with the
+    // ConditionalAI isa bit (kind 5) unless `conditional` is false, over
+    // `conds`.
+    int64_t edged(int64_t hook, std::vector<int64_t> conds = {}, bool conditional = true) {
+        const int64_t h = node(kBody);
+        m.set_i(h, Field::ain_isa, conditional ? int64_t{1} << 4 : 0);
+        m.set_i(h, Field::ain_hook, hook);
+        m.set_ids(h, Field::ain_conditions, conds);
+        return h;
+    }
+    // The ops of the log from `from` that B1 adds or keeps on an edge.
+    std::vector<Rec> edge_ops(size_t from = 0) const {
+        std::vector<Rec> out;
+        for (size_t i = from; i < b.log.size(); ++i) {
+            const Op op = b.log[i].op;
+            if (op == Op::ActivationHook || op == Op::ConditionActivate ||
+                op == Op::ConditionHook || op == Op::RefreshVerdict || op == Op::BadRef)
+                out.push_back(b.log[i]);
+        }
+        return out;
     }
     // A ConditionalAI over `contained` gated by `conds`, its EvalFunc at
     // `fn` (0: none).
@@ -1685,3 +1755,214 @@ TEST_F(AiWalk, ASettledForestOfEveryKindWalksTickAfterTickWithNoOp) {
 }
 
 }  // namespace
+
+// ── Stage 9+10 Task B1: the activation edges (spec §5.2 B-E1/E3) ──────────
+
+// ain_hook 0 (ArtificialIntelligence's empty hooks): an edge writes the row
+// and makes no op at all.
+TEST_F(AiWalk, AHookZeroEdgeMakesNoOp) {
+    const int64_t n = edged(0, {}, /*conditional=*/false);
+    walk(n);
+    EXPECT_EQ(m.get_i(n, Field::ain_is_active_in_tree), 1);
+    EXPECT_EQ(b.ops(0, Op::StoreRootKeep), (std::vector<Op>{Op::Foreign}));
+    // the deactivation edge too (the node departs: another root walks)
+    const int64_t other = edged(0, {}, false);  // no hook of its own
+    set_active(other, {other, n});
+    const size_t start = b.log.size();
+    walk(other);
+    EXPECT_EQ(m.get_i(n, Field::ain_is_active_in_tree), 0);
+    EXPECT_TRUE(edge_ops(start).empty());
+}
+
+// ain_hook 1 over conditions whose rows prove no hook (TGCondition's, or a
+// ConditionScript whose instance has no Activate, or none): each condition's
+// `_active` is written, and no op is made.
+TEST_F(AiWalk, AHookOneEdgeOverNoneFlagConditionsMakesNoOp) {
+    const int64_t c0 = cond_row(0);
+    const int64_t c1 = cond_row(1, /*on=*/0, /*off=*/0);
+    const int64_t c2 = cond_row(1, 1, 1, /*inst=*/false);  // `if inst`: None
+    const int64_t n = edged(1, {c0, c1, c2});
+    walk(n);
+    EXPECT_EQ(b.ops(0, Op::StoreRootKeep), (std::vector<Op>{Op::Foreign}));
+    for (int64_t c : {c0, c1, c2}) EXPECT_EQ(m.get_i(c, Field::cond_active), 1) << c;
+}
+
+// CLASS (and ASK) flags: one condition_hook per flagged condition, in list
+// order, each after its `_active` write; the deactivation edge reads the
+// Deactivate flag.
+TEST_F(AiWalk, AHookOneEdgeCallsEachFlaggedConditionsHookInOrder) {
+    const int64_t a = cond_row(1, /*on=*/1, /*off=*/0);
+    const int64_t z = cond_row(1, 0, 0);
+    const int64_t c = cond_row(1, 2, 1);
+    const int64_t n = edged(1, {a, z, c});
+    walk(n);
+    std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op, Op::ConditionHook);
+    EXPECT_EQ(e[0].h, a);
+    EXPECT_EQ(e[0].arg, 1);
+    EXPECT_EQ(e[1].op, Op::ConditionHook);
+    EXPECT_EQ(e[1].h, c);
+    EXPECT_EQ(b.active_at_hook, (std::vector<int64_t>{1, 1}));  // `_active` first
+    // departure: SetInactive across the list; only `c` has a Deactivate
+    const int64_t other = edged(0, {}, false);  // no hook of its own
+    set_active(other, {other, n});
+    const size_t start = b.log.size();
+    walk(other);
+    e = edge_ops(start);
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].op, Op::ConditionHook);
+    EXPECT_EQ(e[0].h, c);
+    EXPECT_EQ(e[0].arg, 0);
+    EXPECT_EQ(b.active_at_hook.back(), 0);
+    for (int64_t x : {a, z, c}) EXPECT_EQ(m.get_i(x, Field::cond_active), 0) << x;
+}
+
+// A condition whose class defines its own SetActive (cond_hook 2): the op
+// calls it; the core writes nothing for it.
+TEST_F(AiWalk, AForeignConditionGoesToConditionActivate) {
+    const int64_t f = cond_row(2, 1, 1);
+    const int64_t n = edged(1, {f});
+    walk(n);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].op, Op::ConditionActivate);
+    EXPECT_EQ(e[0].h, f);
+    EXPECT_EQ(e[0].arg, 1);
+    EXPECT_EQ(m.get_i(f, Field::cond_active), 0);
+}
+
+// ain_hook 2 (the class's own `_on_activated`): one activation_hook op.
+// ain_hook 1 on a row without the ConditionalAI isa bit is ASK too (A2
+// review M4: a flag is trusted only on the class it speaks for).
+TEST_F(AiWalk, AHookTwoOrAnUnprovenHookOneIsOneActivationHook) {
+    const int64_t c = cond_row(1, 1, 1);
+    for (const auto& [hook, conditional] : {std::pair{int64_t{2}, true},
+                                            std::pair{int64_t{1}, false}}) {
+        const int64_t n = edged(hook, {c}, conditional);
+        const size_t start = b.log.size();
+        walk(n);
+        const std::vector<Rec> e = edge_ops(start);
+        ASSERT_EQ(e.size(), 1u) << hook;
+        EXPECT_EQ(e[0].op, Op::ActivationHook);
+        EXPECT_EQ(e[0].h, n);
+        EXPECT_EQ(e[0].arg, 1);
+        EXPECT_EQ(m.get_i(c, Field::cond_active), 0);  // Python's to write
+    }
+}
+
+// The loop runs over the list as it was when the loop began (Python
+// iterated the tuple it read): a hook that adds a condition to the node is
+// not followed into it; a condition listed twice is set twice.
+TEST_F(AiWalk, TheConditionLoopRunsOverASnapshot) {
+    const int64_t a = cond_row(1, 1, 0);
+    const int64_t late = cond_row(1, 1, 0);
+    const int64_t n = edged(1, {a, a});
+    b.on_cond_hook = [this, n, a, late](int64_t, bool) {
+        m.set_ids(n, Field::ain_conditions, {a, a, late});
+        return 0;
+    };
+    walk(n);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].h, a);
+    EXPECT_EQ(e[1].h, a);
+    EXPECT_EQ(m.get_i(late, Field::cond_active), 0);
+}
+
+// A member the row cannot name (-2: no Condition row; -1: None) raises
+// through bad_ref at its place (the walk's rule for a condition list, P7),
+// after the members before it were set.
+TEST_F(AiWalk, ARowlessConditionMemberRaisesAtItsPlace) {
+    const int64_t a = cond_row(1, 1, 0);
+    const int64_t n = edged(1, {a, kRefUnrepresentable});
+    int64_t status = 0;
+    EXPECT_EQ(tick(m, b, n, 0.0, &status), -1);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op, Op::ConditionHook);
+    EXPECT_EQ(e[1].op, Op::BadRef);
+    EXPECT_EQ(e[1].arg, static_cast<int64_t>(Field::ain_conditions));
+}
+
+// A3 review M5: a verdict whose class changed since it was decided (a
+// method patched onto the class or a base) is decided again by Python
+// before the core trusts it, and the edge follows the NEW verdict.
+TEST_F(AiWalk, AStaleNodeVerdictIsRefreshedBeforeTheEdgeTrustsIt) {
+    const int64_t n = edged(0, {}, false);
+    b.stale = {n};
+    b.on_refresh = [this](int64_t h) {
+        m.set_i(h, Field::ain_hook, 2);  // `_on_activated` was patched in
+        return 0;
+    };
+    walk(n);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op, Op::RefreshVerdict);
+    EXPECT_EQ(e[0].h, n);
+    EXPECT_EQ(e[1].op, Op::ActivationHook);
+    // current again: the next edge asks nothing of Python
+    const int64_t other = edged(0, {}, false);  // no hook of its own
+    set_active(other, {other, n});
+    m.set_i(n, Field::ain_hook, 0);
+    const size_t start = b.log.size();
+    walk(other);
+    EXPECT_TRUE(edge_ops(start).empty());
+}
+
+TEST_F(AiWalk, AStaleConditionOrInstanceVerdictIsRefreshedFirst) {
+    const int64_t c = cond_row(0);   // TGCondition's, then patched
+    const int64_t d = cond_row(1, 0, 0);   // no Activate, then patched in
+    b.stale = {c, d};
+    b.on_refresh = [this, c, d](int64_t h) {
+        if (h == c) m.set_i(h, Field::cond_hook, 2);
+        if (h == d) m.set_i(h, Field::cond_inst_activate, 1);
+        return 0;
+    };
+    const int64_t n = edged(1, {c, d});
+    walk(n);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 4u);
+    EXPECT_EQ(e[0].op, Op::RefreshVerdict);
+    EXPECT_EQ(e[0].h, c);
+    EXPECT_EQ(e[1].op, Op::ConditionActivate);
+    EXPECT_EQ(e[1].h, c);
+    EXPECT_EQ(e[2].op, Op::RefreshVerdict);
+    EXPECT_EQ(e[2].h, d);
+    EXPECT_EQ(e[3].op, Op::ConditionHook);
+    EXPECT_EQ(e[3].h, d);
+}
+
+// A verdict that is not trusted to skip is never asked about: an op runs
+// anyway (hook 2, a CLASS flag) and Python looks the method up there.
+TEST_F(AiWalk, OnlyASkipAsksWhetherItsVerdictIsCurrent) {
+    const int64_t c = cond_row(1, 1, 0);
+    const int64_t n = edged(1, {c});
+    walk(n);
+    // the node's hook (1, a skip of `_on_activated`) and the condition's
+    // hook (1) were asked; the instance's CLASS flag was not
+    EXPECT_EQ(b.verdicts_asked,
+              (std::vector<std::pair<int64_t, int64_t>>{
+                  {n, static_cast<int64_t>(Verdict::NodeHook)},
+                  {c, static_cast<int64_t>(Verdict::CondHook)}}));
+}
+
+// The forwarders' bodies (condition_body): TGCondition's writes `_active`
+// only; ConditionScript's then calls the instance hook when flagged.
+// condition_set_active dispatches on the row's cond_hook.
+TEST_F(AiWalk, ConditionBodyAndDispatchOnARow) {
+    const int64_t c = cond_row(1, 1, 0);
+    ASSERT_EQ(condition_body(m, b, c, true, 0), 0) << error();
+    EXPECT_EQ(m.get_i(c, Field::cond_active), 1);
+    EXPECT_TRUE(edge_ops().empty());
+    ASSERT_EQ(condition_body(m, b, c, true, 1), 0) << error();
+    ASSERT_EQ(edge_ops().size(), 1u);
+    EXPECT_EQ(edge_ops()[0].op, Op::ConditionHook);
+    ASSERT_EQ(condition_body(m, b, c, false, 1), 0) << error();
+    EXPECT_EQ(m.get_i(c, Field::cond_active), 0);
+    EXPECT_EQ(edge_ops().size(), 1u);  // no Deactivate
+    const int64_t f = cond_row(2);
+    ASSERT_EQ(condition_set_active(m, b, f, true), 0) << error();
+    EXPECT_EQ(edge_ops().back().op, Op::ConditionActivate);
+    EXPECT_EQ(condition_set_active(m, b, -5, true), -1);
+}

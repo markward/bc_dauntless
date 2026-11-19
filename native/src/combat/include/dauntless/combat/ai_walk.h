@@ -142,8 +142,30 @@
 //    the bridge's pending list is non-empty (P2: its length is a C count,
 //    no Python); the activation reconcile reads `ain_active`, tests and
 //    stores each node's `ain_is_active_in_tree` row (a departure clears it,
-//    a reached node sets it) and calls `activation_hook` on an EDGE only,
-//    then stores the reached-all list. A store compares the row as it is
+//    a reached node sets it) and on an EDGE only runs the node's hook,
+//    then stores the reached-all list.
+//  - THE ACTIVATION EDGES (Stage 9+10 Task B1, spec
+//    2026-11-19-native-app-stage9-10 §5.2 B-E1/E3; our design unless
+//    labelled): on an edge the row's `ain_hook` decides the hook. 0
+//    (ArtificialIntelligence's empty `_on_activated` / `_on_deactivated`):
+//    nothing. 1 (ConditionalAI's, trusted only on a row with the
+//    ConditionalAI isa bit, A2 review M4): the condition loop here, over
+//    `ain_conditions` as it was when the loop began (Python iterated the
+//    tuple it read; each member held as that tuple held it), each member
+//    through condition_set_active (a member with no Condition row raises
+//    through bad_ref at its place, P7). 2: `activation_hook`, Python's own
+//    method lookup. A condition's SetActive / SetInactive: `cond_hook` 2 is
+//    the `condition_activate` op (its class's own method); 0 / 1 the stock
+//    body here: `_active` written FIRST (SDK-observable: an Activate reads
+//    it), then for 1 (ConditionScript's) the instance's Activate /
+//    Deactivate through `condition_hook` unless the row proves there is
+//    none (no instance, or a NONE flag). A condition shared by two nodes
+//    is set by each. Every SKIP (hook 0, the native loop for 1, a stock
+//    condition body, a NONE flag) is taken only after `verdict_current`
+//    confirms the cached verdict on the class as it is NOW, else the
+//    `refresh_verdict` op decides it again first (A3 review M5: a method
+//    patched on after the verdict was cached is CALLED). So an edge on
+//    nodes and conditions with no hook makes no op and no CPython call. A store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
 //    asks `store_root_keep` (R10: an arrival or a departure is an edge,
@@ -226,8 +248,16 @@ enum class Op : int {
     SelectTargetInit, ArityProbe, ActivateBuilder,
     /* Task 7 */ EvalConditional, RandomDraw, ChildEntry,
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
-    /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef, kCount
+    /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef,
+    /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict, kCount
 };
+
+// Stage 9+10 Task B1: a row's cached method verdict (spec §5.2 B-E1/E3;
+// A3 review M5): `ain_hook` (NodeHook, the node's class), `cond_hook`
+// (CondHook, the condition's class), and `cond_inst_activate` /
+// `cond_inst_deactivate` (CondInstance, the class of the condition's
+// `_instance`), each cached from the class as it was when written.
+enum class Verdict : int { NodeHook = 0, CondHook = 1, CondInstance = 2 };
 
 // The deepest walk the core recurses into (our design; Python's default
 // recursion limit), and its error.
@@ -358,6 +388,30 @@ public:
     // "_done_event_fired", False)`, the flag, the still-installed check
     // through the ship's GetAI, then ClearAI (else `fire_ai_done`).
     virtual int root_done(int64_t ship, int64_t root) = 0;
+
+    // ── Stage 9+10 Task B1: the activation edges' Python arms (spec §5.2
+    // B-E1/E3). `cond` is a Condition row handle. ──
+    // `cond.SetActive()` / `cond.SetInactive()` through Python's own method
+    // lookup: a condition whose class defines its own (cond_hook 2).
+    virtual int condition_activate(int64_t cond, bool on) = 0;
+    // ConditionScript's instance hook after the core wrote `_active`:
+    // `inst = self._instance`, `getattr(inst, "Activate" | "Deactivate",
+    // None) if inst else None`, `callable`, the call under `except
+    // Exception` -> `dev_mode.log_swallowed("condition Activate" |
+    // "condition Deactivate", e)` (a BaseException propagates).
+    virtual int condition_hook(int64_t cond, bool on) = 0;
+    // NOT an op (no Python code runs): whether row `h`'s verdict `v` (for
+    // CondInstance, the flag of Activate when `on`, else Deactivate) still
+    // holds for its class as the class is NOW, checked on the class (the
+    // host: condition_edges.h). Asked only before the core SKIPS a Python
+    // call on that verdict. The A3 review M5 rule (our design): a method
+    // patched onto the class or a base after the verdict was cached is
+    // CALLED.
+    virtual bool verdict_current(int64_t h, Verdict v, bool on) = 0;
+    // The verdicts of row `h` decided again from its classes as they are
+    // now, and their tags (native_combat.refresh_verdicts): a Python call,
+    // so an op.
+    virtual int refresh_verdict(int64_t h) = 0;
 };
 
 struct Counts {
@@ -378,6 +432,17 @@ struct Counts {
 
 // tick_ai's body: the walk of one subtree (node -1: `ai is None`).
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
+
+// Stage 9+10 Task B1 (spec §5.2 B-E1/E3): `cond.SetActive()` (`on`) /
+// `cond.SetInactive()` on Condition row `cond`: its class's own method
+// through `condition_activate` when the row's `cond_hook` is 2, else that
+// stock body here (condition_body). -1 with error() set for a stale handle.
+int condition_set_active(Mirror& m, Bridge& b, int64_t cond, bool on);
+// The stock body `body` of SetActive / SetInactive on `cond`: 0
+// TGCondition's (`self._active = on`), 1 ConditionScript's (that, then the
+// instance's Activate / Deactivate through `condition_hook` unless the row
+// proves there is none). The forwarders' entry (`_h.condition_set_active`).
+int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body);
 
 // A stock kind's handler (`_tick_plain` ... `_tick_builder`) run on `node`
 // as a call, outside a dispatch (ai_driver's forwarders through aitree_run:

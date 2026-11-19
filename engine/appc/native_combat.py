@@ -5535,27 +5535,86 @@ def _ai_hook(cls) -> int:
     `_on_deactivated` are ArtificialIntelligence's, 1 ConditionalAI's, 2
     anything else (a class answering attributes through a
     `__getattribute__` of its own too: `_class_method_flag`'s rule)."""
-    from engine.appc import ai
-    return _hook_kind(cls, ("_on_activated", "_on_deactivated"),
-                      ai.ArtificialIntelligence, ai.ConditionalAI)
+    return _hook_kind(cls, ("_on_activated", "_on_deactivated"), "ai")
 
 
 def _cond_hook(cls) -> int:
     """cond_hook (spec §4.2 A2): 0 when the type's `SetActive` and
     `SetInactive` are TGCondition's, 1 ConditionScript's, 2 foreign."""
-    from engine.appc import ai
-    return _hook_kind(cls, ("SetActive", "SetInactive"),
-                      ai.TGCondition, ai.ConditionScript)
+    return _hook_kind(cls, ("SetActive", "SetInactive"), "cond")
 
 
-def _hook_kind(cls, names, base, stock) -> int:
+def _hook_kind(cls, names, key) -> int:
+    """0 / 1 when `cls`'s `names` are exactly the base's / the stock
+    class's methods as `freeze_stock_hooks` took them (a stock class patched
+    since reads as its own: 2), else 2."""
     if _class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE:
         return 2
-    got = [_class_attr(cls, n) for n in names]
-    for k, owner in enumerate((base, stock)):
-        if all(g is owner.__dict__[n] for g, n in zip(got, names)):
+    if key not in _STOCK_HOOKS:
+        freeze_stock_hooks()
+    got = tuple(_class_attr(cls, n) for n in names)
+    for k, want in enumerate(_STOCK_HOOKS[key]):
+        if all(g is w for g, w in zip(got, want)):
             return k
     return 2
+
+
+def refresh_verdicts(obj) -> None:
+    """Decide `obj`'s row verdicts again from its classes as they are NOW
+    (native App layer Stage 9+10 Task B1, A3 review M5; our design). The
+    walk calls this (the `refresh_verdict` op) when its native check
+    (native/src/host/condition_edges.cc verdict_current) cannot confirm a
+    verdict that would let it SKIP a Python call -- a method patched onto
+    the class or a base since the verdict was cached -- and follows the row
+    as this leaves it. An AiNode: `ain_hook`. A condition: `cond_hook`, and
+    its `_instance`'s Activate / Deactivate flags. A hook verdict that
+    changed also drops the row plans (Python's and the C init's), so the
+    next row of that type is built with the new one."""
+    h = obj.__dict__.get("_nslot", -1)
+    if h < 0:
+        return
+    cls = type(obj)
+    ai_node, condition = _ai_kinds()
+    k = h >> _KIND_SHIFT
+    if k == ai_node:
+        field, hook = "ain_hook", _ai_hook(cls)
+    elif k == condition:
+        field, hook = "cond_hook", _cond_hook(cls)
+    else:
+        return
+    if hook != _h.combat_get_scalar(h, _fid(field), _push_code("PUSH_INT")):
+        _h.combat_set_i(h, _fid(field), hook)
+        clear_row_plans()
+    if k == condition:
+        descr = _class_attr(cls, "_instance")
+        if isinstance(descr, OwnedKeptInstance):
+            descr._row_write(h, obj._instance)
+
+
+#: The stock hook methods a row's hook verdict names (Stage 9+10 Task B1):
+#: frozen when engine.appc.ai finishes importing (`freeze_stock_hooks`), so
+#: a later patch of a STOCK class's own method reads as a class of its own
+#: (verdict 2: Python calls it), never as the stock body.
+_STOCK_HOOKS: dict = {}
+
+
+def freeze_stock_hooks() -> None:
+    """Take the stock classes' hook methods as they are now, for
+    `_hook_kind` and the native check (`_h.aitree_set_stock_hooks`, which
+    keeps the same objects). engine.appc.ai calls it once, at the end of
+    its import."""
+    from engine.appc import ai
+    pairs = {
+        "ai": (ai.ArtificialIntelligence, ai.ConditionalAI,
+               ("_on_activated", "_on_deactivated")),
+        "cond": (ai.TGCondition, ai.ConditionScript,
+                 ("SetActive", "SetInactive")),
+    }
+    for key, (base, stock, names) in pairs.items():
+        _STOCK_HOOKS[key] = tuple(
+            tuple(owner.__dict__[n] for n in names) for owner in (base, stock))
+    _h.aitree_set_stock_hooks(*(f for key in ("ai", "cond")
+                                for pair in _STOCK_HOOKS[key] for f in pair))
 
 
 def _ai_flags(cls, kind: str) -> dict:

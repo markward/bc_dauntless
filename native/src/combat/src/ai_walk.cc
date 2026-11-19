@@ -365,8 +365,107 @@ int reconcile_focus(Mirror& m, Bridge& b, int64_t root) {
     return (r < 0 || r1 < 0 || r2 < 0) ? -1 : 0;
 }
 
+// ain_isa bits (native_combat._ain_isa: bit k-1 for handler kind k):
+// ConditionalAI (kind 5), PreprocessingAI (kind 6).
+constexpr int64_t kIsaConditional = int64_t{1} << 4;
+constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
+constexpr const char* kStaleCondition =
+    "aitree: the AI walk reached a stale Condition handle";
+constexpr int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
+int bad_ref(Bridge& b, int64_t node, Field field);
+
+// Stage 9+10 Task B1 (A3 review M5): row `h`'s verdict `v` trusted to SKIP a
+// Python call only while its class is as it was when the verdict was
+// decided; else the `refresh_verdict` op decides it again, and the caller
+// re-reads the row. 0 / -1.
+int ensure_current(Bridge& b, int64_t h, Verdict v, bool on) {
+    if (b.verdict_current(h, v, on)) return 0;
+    note_op(Op::RefreshVerdict);
+    return b.refresh_verdict(h);
+}
+
+}  // namespace
+
+// `cond.SetActive()` / `cond.SetInactive()`'s stock body `body` (0
+// TGCondition's, 1 ConditionScript's) on the row (Stage 9+10 Task B1).
+int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body) {
+    if (m.condition(cond) == nullptr) return fail(kStaleCondition);
+    // self._active = True / False   (TGCondition's whole body)
+    try {
+        m.set_i(cond, Field::cond_active, on ? 1 : 0);
+    } catch (const std::exception&) {
+        return fail("aitree: the AI walk could not store a condition's _active");
+    }
+    if (body != 1) return 0;
+    // ConditionScript's: inst = self._instance; hook = getattr(inst,
+    // "Activate" | "Deactivate", None) if inst else None; if callable(hook):
+    // the call. The row proves "nothing to call" when there is no instance
+    // (`if inst` on None), or when its class has no such method (NONE) and
+    // is unchanged since that was decided; anything else is the op.
+    const ConditionRow* r = m.condition(cond);
+    if (r->cond_inst_set == 0) return 0;
+    if ((on ? r->cond_inst_activate : r->cond_inst_deactivate) == kMethodNone) {
+        if (ensure_current(b, cond, Verdict::CondInstance, on) < 0) return -1;
+        r = m.condition(cond);  // the op ran Python
+        if (r == nullptr) return fail(kStaleCondition);
+        if (r->cond_inst_set == 0 ||
+            (on ? r->cond_inst_activate : r->cond_inst_deactivate) == kMethodNone)
+            return 0;
+    }
+    note_op(Op::ConditionHook);
+    return b.condition_hook(cond, on);
+}
+
+// `cond.SetActive()` / `cond.SetInactive()` (Stage 9+10 Task B1): the
+// class's own method through Python (cond_hook 2), else its stock body.
+int condition_set_active(Mirror& m, Bridge& b, int64_t cond, bool on) {
+    const ConditionRow* r = m.condition(cond);
+    if (r == nullptr) return fail(kStaleCondition);
+    if (r->cond_hook == 0 || r->cond_hook == 1) {
+        if (ensure_current(b, cond, Verdict::CondHook, on) < 0) return -1;
+        r = m.condition(cond);
+        if (r == nullptr) return fail(kStaleCondition);
+    }
+    if (r->cond_hook == 0 || r->cond_hook == 1)
+        return condition_body(m, b, cond, on, static_cast<int>(r->cond_hook));
+    note_op(Op::ConditionActivate);
+    return b.condition_activate(cond, on);
+}
+
+namespace {
+
+// ConditionalAI's `_on_activated` / `_on_deactivated` (Stage 9+10 Task B1):
+// `for cond in self._conditions: cond.SetActive()` (SetInactive). The list
+// is read once, at the loop's start (Python iterated the tuple the read
+// returned), each member held as that tuple held it (THE PINS: released
+// where the loop and then the frame let go). A member the row cannot name
+// raises through bad_ref at its place (P7, as the evaluation's reads).
+int conditions_edge(Mirror& m, Bridge& b, int64_t node, bool on) {
+    State& s = st();
+    const AiNodeRow* row = m.ai_node(node);
+    if (row == nullptr) return fail("aitree: the AI walk's activation reached a stale AiNode handle");
+    const size_t base = s.frames.size();
+    for (int64_t c : row->ain_conditions) hold(c);  // no row pointer kept past here
+    const size_t n = s.frames.size() - base;
+    int r = 0;
+    for (size_t i = 0; r == 0 && i < n; ++i) {
+        const int64_t c = s.frames[base + i].h;
+        r = c < 0 ? bad_ref(b, node, Field::ain_conditions) : condition_set_active(m, b, c, on);
+    }
+    // the loop's end (its iterator, then the tuple, last first; `cond`
+    // keeps the last), then the frame's return releases `cond`
+    const int r1 = n > 0 ? end_loop(b, base, /*keep_last=*/true) : 0;
+    const int r2 = release_frames(b, base, /*last_first=*/false);
+    return (r < 0 || r1 < 0 || r2 < 0) ? -1 : 0;
+}
+
 // `node.SetActive()` / `node.SetInactive()`: the stock body on the row
-// (5a Task 6c), the hook on an edge only.
+// (5a Task 6c); on an edge only, the hook (Stage 9+10 Task B1, spec §5.2
+// B-E1/E3): `ain_hook` 0 (ArtificialIntelligence's empty hooks) nothing; 1
+// (ConditionalAI's, trusted only on a row with the ConditionalAI isa bit,
+// A2 review M4) the condition loop here; 2, or a verdict its class no
+// longer matches once decided again, `activation_hook` (Python's own
+// method lookup).
 int activation(Mirror& m, Bridge& b, int64_t h, bool activate) {
     State& s = st();
     const AiNodeRow* row = m.ai_node(h);
@@ -383,6 +482,20 @@ int activation(Mirror& m, Bridge& b, int64_t h, bool activate) {
         return fail("aitree: the AI walk could not store _is_active_in_tree");
     }
     // self._on_activated() / self._on_deactivated()
+    auto hook_of = [](const AiNodeRow& r) -> int64_t {
+        if (r.ain_hook == 1 && (r.ain_isa & kIsaConditional) == 0) return 2;
+        return r.ain_hook == 0 || r.ain_hook == 1 ? r.ain_hook : 2;
+    };
+    int64_t hook = hook_of(*row);
+    if (hook != 2) {
+        if (ensure_current(b, h, Verdict::NodeHook, activate) < 0) return -1;
+        row = m.ai_node(h);  // the op ran Python
+        if (row == nullptr)
+            return fail("aitree: the AI walk's activation reached a stale AiNode handle");
+        hook = hook_of(*row);
+    }
+    if (hook == 0) return 0;
+    if (hook == 1) return conditions_edge(m, b, h, activate);
     note_op(Op::ActivationHook);
     return b.activation_hook(h, activate);
 }
@@ -783,12 +896,8 @@ int builder(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status) {
 }
 
 // ── THE CONTAINERS (Task 7; spec R7, R8; plan P7, P14; our design) ─────────
-
-// ain_isa bits: ConditionalAI (kind 5), PreprocessingAI (kind 6).
-constexpr int64_t kIsaConditional = int64_t{1} << 4;
-constexpr int64_t kIsaPreprocessing = int64_t{1} << 5;
-constexpr const char* kStaleCondition =
-    "aitree: the AI walk reached a stale Condition handle";
+// (Their ain_isa bits and kStaleCondition are defined above, with the
+// activation edges, Stage 9+10 Task B1.)
 
 // R8's hit: `cache[0] is eval_fn and cache[1] == key` on the row (the
 // keep holds the entry's function, so its address is not reused while
@@ -1446,6 +1555,7 @@ const char* const kOpNames[] = {
     "eval_conditional", "random_draw", "child_entry",
     "store_root_keep", "get_ai", "root_done",
     "retain_subtree_focus", "bad_ref",
+    "condition_activate", "condition_hook", "refresh_verdict",
 };
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<size_t>(Op::kCount));
 
