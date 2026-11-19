@@ -30,6 +30,7 @@ set(HOST_BINDINGS_SOURCES
     vfx_bindings.cc
     death_walk.cc
     countdown_walks.cc
+    damage_queues.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -66,6 +67,10 @@ set(HOST_BINDINGS_SOURCES
 #   countdown_walks.cc   the lifetime, subsystem cascade and rock death
 #                        countdowns (Stage 9+10 C2): their -= dt and > 0.0
 #                        (countdown_walks_core.h compiles here)
+#   damage_queues.cc     the damage-system queues (Stage 9+10 C3): the
+#                        wounds' and entries' += dt, the budget's compare
+#                        and the record laying's geometry, each the deleted
+#                        Python's (damage_queues_core.h compiles here)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -101,6 +106,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     vfx_bindings.cc
     death_walk.cc
     countdown_walks.cc
+    damage_queues.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

@@ -48,6 +48,16 @@ The two are kept apart on purpose.
 > the sum of the three old rows plus their parent's own time (SIG-043 read
 > `death.cascade`).
 
+> **Note 2026-11-19 (not a signal): `dmg.visible` no longer has the
+> `vd.resolve` and `vd.after_wear` sub-scopes.** Native App layer Stage
+> 9+10 Task C3 moved the visible-damage queue into C
+> (`native/src/host/damage_queues.h`), and the frame profiler has no C
+> entry, so the resolve (and its first-trace BVH build, SIG-039) and the
+> part check are now inside `dmg.visible`. `hb.*` scopes the part check
+> opens stay (`hull_breakup.after_wear` is Python), now direct children of
+> `dmg.visible`. Compare a `dmg.visible` row against the old row with its
+> two children (SIG-039 / SIG-040 read `vd.resolve`).
+
 ---
 
 ## Baseline scenarios

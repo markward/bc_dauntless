@@ -463,6 +463,19 @@ py::tuple v3f(const glm::vec3& a) {
 
 }  // namespace
 
+// shockwaves.spawn(center, max_radius, lifetime, pSet) for a C caller (Stage
+// 9+10 Task C3: warp_core_breach.detonate): the values already converted, the
+// set as its row handle (-1 None, -2 no row), the tint white (None).
+void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
+                     double lifetime, std::int64_t set) {
+    Shockwave s;
+    s.center = center;
+    s.set = set;
+    s.max_radius = max_radius;
+    s.lifetime = lifetime;
+    st().shocks.entries.push_back(s);
+}
+
 void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
     const cb::FrameTable& frames,

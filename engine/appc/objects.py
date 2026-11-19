@@ -1189,7 +1189,8 @@ class DamageableObject(PhysicsObjectClass):
         stats). Stored only: nothing reads it since the voxel carve was
         deleted (layered hull damage phase 4) -- a hole's wear comes from the
         layered damage dials, and only the RADIUS modifier is applied
-        (visible_damage._radius_mod)."""
+        (the native visible-damage advance, native/src/host/damage_queues.cc
+        radius_mod)."""
         try:
             self._vis_dmg_strength_mod = float(value)
         except (TypeError, ValueError):

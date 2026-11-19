@@ -12,18 +12,12 @@ them). tests/conftest.py drops them through native_combat.reset();
 headless_mission.clear_in_flight through effect_queue.reset(). Nor the
 native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
 explosion lights), the ship death walk (C1), the subsystem cascade and the
-lifetime countdown (C2): both clear them through :data:`IN_FLIGHT_RESETS`.
+lifetime countdown (C2), the damage-system queues (C3): both clear them
+through :data:`IN_FLIGHT_RESETS`.
 """
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    ("engine.appc.visible_damage", "_pending"),
-    ("engine.appc.internal_blast", "_pending"),
-    ("engine.appc.warp_core_breach", "_growing"),
-    # The single-fire guarantee's queue + set: a ship armed or breached
-    # by one test would never detonate (or detonate) in a later one.
-    ("engine.appc.warp_core_breach", "_armed"),
-    ("engine.appc.warp_core_breach", "_breached"),
     ("engine.audio.attached_sources", "_attached"),
     ("engine.audio.hum_allocator", "_humming"),
     # Detached hull chunks + the per-ship breakup throttle: a chunk left
@@ -51,4 +45,10 @@ IN_FLIGHT_RESETS = (
     ("engine.appc.hit_vfx", "reset"),
     ("engine.appc.shockwaves", "reset"),
     ("engine.appc.explosion_lights", "reset"),
+    # The damage-system queues (native since Stage 9+10 Task C3). The
+    # breach's single-fire queue + set: a ship armed or breached by one test
+    # would never detonate (or detonate) in a later one.
+    ("engine.appc.warp_core_breach", "reset"),
+    ("engine.appc.visible_damage", "reset"),
+    ("engine.appc.internal_blast", "reset"),
 )

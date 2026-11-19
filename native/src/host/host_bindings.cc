@@ -37,6 +37,8 @@
 #include "vfx_bindings.h"
 #include "death_walk.h"
 #include "countdown_walks.h"
+#include "damage_queues.h"
+#include "mesh_queries.h"
 
 #include <algorithm>
 #include <cstring>
@@ -16438,6 +16440,116 @@ PyMethodDef sync_def = {
 }  // namespace firesync
 }  // namespace
 
+// ── The mesh-query bodies (mesh_queries.h; Stage 9+10 Task C3) ─────────────
+// ONE body each for the binding of the same name and damage_queues.cc's
+// native record laying. Moved here from the bindings' lambdas unchanged.
+namespace dauntless::host::mesh_queries {
+
+std::optional<V3d> translation(scenegraph::InstanceId id) {
+    const auto t = instance_translation_for_python(id);
+    if (!t) return std::nullopt;
+    return V3d{t->x, t->y, t->z};
+}
+
+std::optional<Hit> ray_trace(scenegraph::InstanceId id, const float origin[3],
+                             const float direction[3], float max_dist,
+                             bool rest_pose) {
+    const auto hit = trace_instance_for_python(
+        id, glm::vec3(origin[0], origin[1], origin[2]),
+        glm::vec3(direction[0], direction[1], direction[2]), max_dist,
+        rest_pose);
+    if (!hit) return std::nullopt;
+    Hit h;
+    h.point = {hit->point.x, hit->point.y, hit->point.z};
+    h.normal = {hit->normal.x, hit->normal.y, hit->normal.z};
+    h.t = hit->t;
+    return h;
+}
+
+void hull_damage_add(scenegraph::InstanceId id, const float point[3],
+                     const float normal[3], float radius, float wear,
+                     std::uint32_t kind, bool rest_frame) {
+    if (kind != 1u && kind != 3u) return;  // only Surface/Internal
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id -- drop silently
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // Same body-frame conversion as damage_decal_add: pw is
+    // INSTANCE-RELATIVE; radius game-units -> model units. Then
+    // into the struck part's REST frame.
+    const auto bf = to_body_frame(*inst, pw, nw, radius);
+    const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
+    const auto r = inst->hull_damage.add(
+        glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
+        glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
+        static_cast<scenegraph::HullDamageKind>(kind), wn.node);
+    vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+}
+
+void damage_decal_add(scenegraph::InstanceId id, const float point[3],
+                      const float normal[3], float radius, float intensity,
+                      std::uint32_t weapon_class, float time,
+                      const float tangent[3], float dent) {
+    if (weapon_class > 2u) return;  // unknown weapon class — drop silently
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id — drop silently
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // pw is INSTANCE-RELATIVE (floating render origin).
+    const auto bf = to_body_frame(*inst, pw, nw, radius);
+    const glm::vec3 pb = bf.point;
+    const glm::vec3 nb = bf.normal;
+    const glm::vec3 tw(tangent[0], tangent[1], tangent[2]);
+    // Zero stays zero (dir_to_body returns a length-0 input
+    // unchanged); the ring then derives a perpendicular.
+    const glm::vec3 tb = scenegraph::dir_to_body(
+        hit_pose_of(*inst, /*drawn=*/false).linear, tw);
+    // Convert radius game-units -> NIF/model units here (the same
+    // space as pb), so the ring's merge test and the shader both work
+    // in model units. s = |world's X column| = the uniform NIF->world
+    // scale baked into inst->world.
+    const float radius_model = bf.radius_model;
+    inst->decals.add(pb, nb, radius_model, intensity,
+                     static_cast<scenegraph::WeaponClass>(weapon_class),
+                     time, tb, dent);
+}
+
+void breach_burst(scenegraph::InstanceId id, const float body_point_gu[3],
+                  float radius_gu) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;
+    const float s = glm::length(glm::vec3(inst->world[0]));
+    const float inv_s = (s > 0.0f) ? 1.0f / s : 1.0f;
+    const glm::vec3 pb(body_point_gu[0] * inv_s, body_point_gu[1] * inv_s,
+                       body_point_gu[2] * inv_s);
+    const glm::vec3 nb = (glm::length(pb) > 1e-4f) ? glm::normalize(pb)
+                                                    : glm::vec3(0.f, 0.f, 1.f);
+    // The body (node -1): its rest frame is the body frame. The rim
+    // is therefore drawn in the BODY frame: a burst on a POSED part
+    // glows on body meshes near that point, or nowhere (accepted:
+    // a sub-floor component's transient VFX; venting and debris use
+    // the posed point as given).
+    inst->breach_events.push(pb, radius_gu * inv_s, nb, g_decal_game_time,
+                             next_breach_seed(), /*node=*/-1, pb);
+}
+
+std::optional<std::pair<V3d, V3d>> world_to_body(scenegraph::InstanceId id,
+                                                 const float point[3],
+                                                 const float normal[3],
+                                                 bool drawn) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return std::nullopt;  // stale id
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // pw is INSTANCE-RELATIVE (floating render origin).
+    const glm::mat3 linear = hit_pose_of(*inst, drawn).linear;
+    const glm::vec3 pb = scenegraph::relative_to_body(linear, pw);
+    const glm::vec3 nb = scenegraph::dir_to_body(linear, nw);
+    return std::make_pair(V3d{pb.x, pb.y, pb.z}, V3d{nb.x, nb.y, nb.z});
+}
+
+}  // namespace dauntless::host::mesh_queries
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -20966,25 +21078,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> world_point,
              std::tuple<float, float, float> world_normal,
              float radius, float wear, std::uint32_t kind, bool rest_frame) {
-              if (kind != 1u && kind != 3u) return;  // only Surface/Internal
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id -- drop silently
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // Same body-frame conversion as damage_decal_add: pw is
-              // INSTANCE-RELATIVE; radius game-units -> model units. Then
-              // into the struck part's REST frame.
-              const auto bf = to_body_frame(*inst, pw, nw, radius);
-              const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
-              const auto r = inst->hull_damage.add(
-                  glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
-                  glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
-                  static_cast<scenegraph::HullDamageKind>(kind), wn.node);
-              vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              dauntless::host::mesh_queries::hull_damage_add(id, p, n, radius, wear,
+                                                             kind, rest_frame);
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("radius"), py::arg("wear"), py::arg("kind"),
@@ -21130,34 +21229,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
              float radius, float intensity,
              std::uint32_t weapon_class, float time,
              std::tuple<float, float, float> world_tangent, float dent) {
-              if (weapon_class > 2u) return;  // unknown weapon class — drop silently
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id — drop silently
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // pw is INSTANCE-RELATIVE (floating render origin).
-              const auto bf = to_body_frame(*inst, pw, nw, radius);
-              const glm::vec3 pb = bf.point;
-              const glm::vec3 nb = bf.normal;
-              const glm::vec3 tw(std::get<0>(world_tangent),
-                                 std::get<1>(world_tangent),
-                                 std::get<2>(world_tangent));
-              // Zero stays zero (dir_to_body returns a length-0 input
-              // unchanged); the ring then derives a perpendicular.
-              const glm::vec3 tb = scenegraph::dir_to_body(
-                  hit_pose_of(*inst, /*drawn=*/false).linear, tw);
-              // Convert radius game-units -> NIF/model units here (the same
-              // space as pb), so the ring's merge test and the shader both work
-              // in model units. s = |world's X column| = the uniform NIF->world
-              // scale baked into inst->world.
-              const float radius_model = bf.radius_model;
-              inst->decals.add(pb, nb, radius_model, intensity,
-                               static_cast<scenegraph::WeaponClass>(weapon_class),
-                               time, tb, dent);
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              const float t[3] = {std::get<0>(world_tangent), std::get<1>(world_tangent),
+                                  std::get<2>(world_tangent)};
+              dauntless::host::mesh_queries::damage_decal_add(
+                  id, p, n, radius, intensity, weapon_class, time, t, dent);
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("radius"), py::arg("intensity"),
@@ -21269,22 +21348,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("breach_burst",
           [](scenegraph::InstanceId id, std::tuple<float, float, float> body_point_gu,
              float radius_gu) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              const float s = glm::length(glm::vec3(inst->world[0]));
-              const float inv_s = (s > 0.0f) ? 1.0f / s : 1.0f;
-              const glm::vec3 pb(std::get<0>(body_point_gu) * inv_s,
-                                 std::get<1>(body_point_gu) * inv_s,
-                                 std::get<2>(body_point_gu) * inv_s);
-              const glm::vec3 nb = (glm::length(pb) > 1e-4f) ? glm::normalize(pb)
-                                                              : glm::vec3(0.f, 0.f, 1.f);
-              // The body (node -1): its rest frame is the body frame. The rim
-              // is therefore drawn in the BODY frame: a burst on a POSED part
-              // glows on body meshes near that point, or nowhere (accepted:
-              // a sub-floor component's transient VFX; venting and debris use
-              // the posed point as given).
-              inst->breach_events.push(pb, radius_gu * inv_s, nb, g_decal_game_time,
-                                       next_breach_seed(), /*node=*/-1, pb);
+              const float p[3] = {std::get<0>(body_point_gu), std::get<1>(body_point_gu),
+                                  std::get<2>(body_point_gu)};
+              dauntless::host::mesh_queries::breach_burst(id, p, radius_gu);
           },
           py::arg("instance_id"), py::arg("body_point_gu"), py::arg("radius_gu"),
           "Transient breach VFX (debris, venting, rim) at a body-frame point, "
@@ -21580,21 +21646,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> world_point,
              std::tuple<float, float, float> world_normal, bool drawn)
               -> py::object {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return py::none();  // stale id
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // pw is INSTANCE-RELATIVE (floating render origin).
-              const glm::mat3 linear = hit_pose_of(*inst, drawn).linear;
-              const glm::vec3 pb = scenegraph::relative_to_body(linear, pw);
-              const glm::vec3 nb = scenegraph::dir_to_body(linear, nw);
-              return py::make_tuple(
-                  py::make_tuple(pb.x, pb.y, pb.z),
-                  py::make_tuple(nb.x, nb.y, nb.z));
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              const auto out = dauntless::host::mesh_queries::world_to_body(id, p, n, drawn);
+              if (!out) return py::none();  // stale id
+              const auto& [pb, nb] = *out;
+              return py::make_tuple(py::make_tuple(pb[0], pb[1], pb[2]),
+                                    py::make_tuple(nb[0], nb[1], nb[2]));
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("drawn") = false,
@@ -22879,6 +22939,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::vfx::install(m);
     dauntless::host::death_walk::install(m);
     dauntless::host::countdown_walks::install(m);
+    dauntless::host::damage_queues::install(m);
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

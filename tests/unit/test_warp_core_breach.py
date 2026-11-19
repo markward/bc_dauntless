@@ -1,141 +1,85 @@
-"""Tests for the warp-core breach (engine/appc/warp_core_breach.py).
+"""Tests for the warp-core breach (engine/appc/warp_core_breach.py; the queue
+native since Stage 9+10 Task C3, native/src/host/damage_queues.h).
 
-The breach is now a VFX-only dramatic layer: a shockwave ring + Internal hull
-damage records growing at the core's world position (their growth is pinned by
-tests/unit/test_warp_core_breach_visual.py). It deals NO damage of its own — collateral damage on
-death is BC's faithful m_splashDamage, applied by engine.appc.splash_damage from
-ship_death.begin (see tests/unit/test_splash_damage.py). This file guards that
-the breach spawns its VFX and, crucially, that it never re-grows an AoE damage
-loop.
-"""
+The breach is a VFX-only dramatic layer: a shockwave ring + Internal hull
+damage records growing at the core's world position (their growth is pinned
+by tests/unit/test_warp_core_breach_visual.py). It deals NO damage of its own
+-- collateral damage on death is BC's faithful m_splashDamage, applied by
+engine.appc.splash_damage from ship_death.begin (see
+tests/unit/test_splash_damage.py). This file guards that the breach spawns
+its VFX once and never re-grows an AoE damage loop. Real ships and real
+headless instances (tests/helpers/damage_queue_rig.py): the native queue
+reads the ships' rows. The exact rows, chains and re-entrancy are R7's
+(tests/unit/test_damage_queue_vectors.py)."""
 import pytest
 
-from engine.appc import warp_core_breach
-from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc import shockwaves, warp_core_breach
+from engine.appc.subsystems import subsystem_world_position
+from tests.helpers.damage_queue_rig import rig as _rig
 
 
-class _Core:
-    def __init__(self, max_condition=5000.0, pos=None):
-        self._max = max_condition
-        self._pos = pos or TGPoint3(0.0, 0.0, 0.0)
-
-    def GetMaxCondition(self): return self._max
-    def GetPosition(self):     return self._pos
+@pytest.fixture
+def rig(monkeypatch):
+    with _rig(monkeypatch) as r:
+        yield r
 
 
-class _Ship:
-    def __init__(self, name, loc, radius=1.0, core=None):
-        self._name = name
-        self._loc = loc
-        self._radius = radius
-        self._core = core
-        self._rot = TGMatrix3()
-
-    def GetName(self):          return self._name
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetRadius(self):        return self._radius
-    def GetPowerSubsystem(self): return self._core
-
-
-@pytest.fixture(autouse=True)
-def _clean():
-    warp_core_breach.reset()
-    yield
-    warp_core_breach.reset()
-
-
-def _patch_ships(monkeypatch, ships):
-    """Make detonate's iter_ships() yield exactly `ships`."""
-    import engine.appc.ship_iter as ship_iter
-    monkeypatch.setattr(ship_iter, "iter_ships", lambda *a, **k: list(ships))
-
-
-def _spy_shockwave(monkeypatch):
-    from engine.appc import shockwaves
-    spawned = []
-    # pSet: the breaching ship's set, which the render feed scopes by.
-    monkeypatch.setattr(shockwaves, "spawn",
-                        lambda center, max_radius, lifetime, pSet=None:
-                        spawned.append((center, max_radius, lifetime)))
-    return spawned
-
-
-def _spy_records(monkeypatch):
-    """The core's Internal records, as the instance ids they landed on."""
-    from engine import host_io
-    from engine.appc import hull_breakup
-    records = []
-    monkeypatch.setattr(host_io, "hull_damage_add",
-                        lambda iid, *a, **k: records.append(iid))
-    monkeypatch.setattr(hull_breakup, "after_wear", lambda *a, **k: [])
-    return records
-
-
-def test_breach_deals_no_damage(monkeypatch):
+def test_breach_deals_no_damage(rig, monkeypatch):
     """Regression sentinel: the breach must NEVER call combat.apply_hit. Damage
     on death is splash_damage's job now."""
     import engine.appc.combat as combat
     hits = []
-    monkeypatch.setattr(combat, "apply_hit",
-                        lambda *a, **k: hits.append(a))
-    _spy_shockwave(monkeypatch)
-    _spy_records(monkeypatch)
-    src = _Ship("Doomed", TGPoint3(0, 0, 0), core=_Core(5000.0))
-    near = _Ship("Near", TGPoint3(0.5, 0, 0), radius=0.5)
-    _patch_ships(monkeypatch, [src, near])
-
+    monkeypatch.setattr(combat, "apply_hit", lambda *a, **k: hits.append(a))
+    src = rig.ship(0.0, 0.0)
+    near = rig.ship(0.5, 0.0, radius=0.5)
+    rig.realise(src)
+    rig.realise(near)
     warp_core_breach.arm(src)
-    warp_core_breach.advance(0.0)
+    for dt in (0.0, 0.5, 0.5):
+        warp_core_breach.advance(dt, ship_instances=rig.instances)
     assert hits == []
+    assert len(rig.named("hull_damage_add")) == 3
 
 
-def test_arm_then_advance_spawns_vfx_once(monkeypatch):
-    spawned = _spy_shockwave(monkeypatch)
-    records = _spy_records(monkeypatch)
-    src = _Ship("Doomed", TGPoint3(0, 0, 0), core=_Core(5000.0))
-    _patch_ships(monkeypatch, [src])
-
+def test_arm_then_advance_spawns_vfx_once(rig):
+    src = rig.ship()
+    iid = rig.realise(src)
     warp_core_breach.arm(src)
-    warp_core_breach.advance(0.0, ship_instances={src: 5})
-    assert len(spawned) == 1
-    assert records == [5]
+    warp_core_breach.advance(0.0, ship_instances=rig.instances)
+    assert len(shockwaves.render_data()) == 1
+    assert [a[0] for a in rig.named("hull_damage_add")] == [iid]
 
 
-def test_arm_is_single_fire(monkeypatch):
-    spawned = _spy_shockwave(monkeypatch)
-    _spy_records(monkeypatch)
-    src = _Ship("Doomed", TGPoint3(0, 0, 0), core=_Core(5000.0))
-    _patch_ships(monkeypatch, [src])
-
+def test_arm_is_single_fire(rig):
+    src = rig.ship()
     warp_core_breach.arm(src)
     warp_core_breach.arm(src)        # duplicate arm ignored
+    assert warp_core_breach.armed() == [src]
     warp_core_breach.advance(0.0)
     warp_core_breach.advance(0.0)    # already breached, no re-detonate
-    assert len(spawned) == 1
+    warp_core_breach.arm(src)        # breached: ignored
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == [src]
+    assert len(shockwaves.render_data()) == 1
 
 
-def test_no_core_ship_never_detonates(monkeypatch):
-    spawned = _spy_shockwave(monkeypatch)
-    records = _spy_records(monkeypatch)
-    src = _Ship("Shuttle", TGPoint3(0, 0, 0), core=None)
-    _patch_ships(monkeypatch, [src])
-
+def test_no_core_ship_never_detonates(rig):
+    src = rig.ship(core=None)
+    rig.realise(src)
     warp_core_breach.arm(src)
-    warp_core_breach.advance(0.0, ship_instances={src: 5})
-    assert spawned == []
-    assert records == []
+    warp_core_breach.advance(0.0, ship_instances=rig.instances)
+    assert shockwaves.render_data() == []
+    assert rig.calls == []
+    assert warp_core_breach.breached() == [src]
 
 
-def test_reset_clears_state(monkeypatch):
-    spawned = _spy_shockwave(monkeypatch)
-    _spy_records(monkeypatch)
-    src = _Ship("Doomed", TGPoint3(0, 0, 0), core=_Core(5000.0))
-    _patch_ships(monkeypatch, [src])
+def test_reset_clears_state(rig):
+    src = rig.ship()
     warp_core_breach.arm(src)
     warp_core_breach.reset()
     warp_core_breach.advance(0.0)
-    assert spawned == []
+    assert shockwaves.render_data() == []
+    assert warp_core_breach.armed() == warp_core_breach.breached() == []
 
 
 def test_breach_radius_is_forty_gu():
@@ -143,35 +87,42 @@ def test_breach_radius_is_forty_gu():
     assert warp_core_breach.BREACH_RADIUS_GU == 40.0
 
 
-def test_detonate_spawns_one_shockwave_at_core_center(monkeypatch):
-    from engine.appc import shockwaves
-    spawned = _spy_shockwave(monkeypatch)
-    _spy_records(monkeypatch)
-    import engine.appc.ship_iter as ship_iter
-    src = _Ship("Doomed", TGPoint3(2.0, 0.0, 0.0), core=_Core(5000.0))
-    monkeypatch.setattr(ship_iter, "iter_ships", lambda *a, **k: [src])
-
+def test_detonate_spawns_one_shockwave_at_core_center(rig):
+    src = rig.ship(2.0, 0.0, core=(0.0, 0.0, 0.0))
     warp_core_breach.detonate(src)
-
-    assert len(spawned) == 1
-    center, max_radius, lifetime = spawned[0]
-    # Core at body origin on a ship at (2,0,0), identity rotation -> world (2,0,0).
-    assert (round(center.x, 5), round(center.y, 5), round(center.z, 5)) == (2.0, 0.0, 0.0)
-    assert max_radius == warp_core_breach.BREACH_RADIUS_GU
-    assert lifetime == shockwaves.SHOCKWAVE_LIFETIME
+    (shock,) = shockwaves.render_data()
+    # Core at body origin on a ship at (2,0,0) -> world (2,0,0).
+    assert shock["world_center"] == pytest.approx((2.0, 0.0, 0.0))
+    assert shock["max_radius"] == warp_core_breach.BREACH_RADIUS_GU
+    assert shock["lifetime"] == shockwaves.SHOCKWAVE_LIFETIME
+    assert shock["set"] is src.GetContainingSet()
+    centre = subsystem_world_position(src.GetPowerSubsystem(), src)
+    (row,) = rig.named("shockwave")
+    assert row[0] == (centre.x, centre.y, centre.z)
 
 
 def test_detonate_no_longer_has_spawn_fireball():
     assert not hasattr(warp_core_breach, "_spawn_fireball")
 
 
-def test_detonate_lays_the_first_core_record(monkeypatch):
-    _spy_shockwave(monkeypatch)
-    records = _spy_records(monkeypatch)
-    import engine.appc.ship_iter as ship_iter
-    src = _Ship("Doomed", TGPoint3(0.0, 0.0, 0.0), core=_Core(5000.0))
-    monkeypatch.setattr(ship_iter, "iter_ships", lambda *a, **k: [src])
+def test_detonate_lays_the_first_core_record(rig):
+    src = rig.ship()
+    iid = rig.realise(src)
+    warp_core_breach.detonate(src, ship_instances=rig.instances)
+    assert [a[0] for a in rig.named("hull_damage_add")] == [iid]
+    assert [w["next"] for w in warp_core_breach.growing()] == [1]
 
-    warp_core_breach.detonate(src, ship_instances={src: 3})
 
-    assert records == [3]
+def test_the_drain_calls_the_module_detonate_by_name(rig, monkeypatch):
+    """The module's ``detonate`` stays the patch point (a test's stub runs
+    instead of the native body), called with the advance's map."""
+    seen = []
+    monkeypatch.setattr(warp_core_breach, "detonate",
+                        lambda ship, ship_instances=None: seen.append(
+                            (ship, ship_instances)))
+    a, b = rig.ship(), rig.ship(5.0, 0.0)
+    warp_core_breach.arm(a)
+    warp_core_breach.arm(b)
+    warp_core_breach.advance(0.0, ship_instances=rig.instances)
+    assert seen == [(a, rig.instances), (b, rig.instances)]
+    assert shockwaves.render_data() == []

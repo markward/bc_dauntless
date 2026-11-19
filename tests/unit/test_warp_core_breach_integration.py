@@ -11,6 +11,9 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from tests.helpers.one_set import share_one_set
 
 
+_detonated: list = []
+
+
 class _Sub:
     def __init__(self, name, cond=100.0, critical=False, pos=None,
                  max_condition=None):
@@ -55,10 +58,18 @@ class _Ship(DamageableObject):
 
 
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(monkeypatch):
     warp_core_breach.reset()
     subsystem_cascade.reset()
     ship_death.reset()
+    # The native drain calls the module's `detonate` by name (Stage 9+10
+    # Task C3); its native body reads the ships' rows, which these duck-typed
+    # ships' Python getters (GetPowerSubsystem, GetWorldLocation) are not.
+    # Each detonation is recorded instead: the breach's own VFX and its
+    # no-damage rule are tests/unit/test_warp_core_breach.py's, on real ships.
+    _detonated.clear()
+    monkeypatch.setattr(warp_core_breach, "detonate",
+                        lambda ship, ship_instances=None: _detonated.append(ship))
     yield
     warp_core_breach.reset()
     subsystem_cascade.reset()
@@ -106,6 +117,7 @@ def test_critical_death_splashes_neighbour_breach_is_vfx_only(monkeypatch):
     effect_queue.boundary()             # the cascade's warp-core crossing arms here
     warp_core_breach.advance(0.0)
     assert len(hits) == n_before
+    assert _detonated == [src], "the cascade armed the dying ship's breach"
 
 
 def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
@@ -185,7 +197,7 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
         warp_core_breach.arm(wreck)
         # Drain the queue so the wreck is now in _breached (already detonated).
         warp_core_breach.advance(0.0)
-        assert wreck in warp_core_breach._breached, (
+        assert wreck in warp_core_breach.breached(), (
             "wreck must be in _breached after its own detonation"
         )
 
@@ -197,14 +209,15 @@ def test_neighbour_breach_does_not_rearm_lingering_wreck(monkeypatch):
 
         # The wreck must NOT be re-armed: it appears in _breached exactly once
         # (sets cannot have duplicates, but also arm() must not queue it again).
-        assert wreck in warp_core_breach._breached, (
-            "wreck should still be in _breached"
+        assert warp_core_breach.breached().count(wreck) == 1, (
+            "wreck should still be in _breached, once"
         )
+        assert _detonated == [wreck, nbr], "each detonated once"
         # arm() on an already-breached ship is a pure no-op: calling it again
         # must not add it to _armed.
-        pre_armed_len = len(warp_core_breach._armed)
+        pre_armed_len = len(warp_core_breach.armed())
         warp_core_breach.arm(wreck)
-        assert len(warp_core_breach._armed) == pre_armed_len, (
+        assert len(warp_core_breach.armed()) == pre_armed_len, (
             "arm(wreck) after detonation must not enqueue it again"
         )
 

@@ -41,13 +41,13 @@ def _powered_ship():
 
 
 def test_destroyed_reactor_arms_breach():
-    """Destroying the warp core arms it in warp_core_breach._armed."""
+    """Destroying the warp core arms it in warp_core_breach.armed()."""
     ship, power, _ = _powered_ship()
     power.SetCondition(0.0)          # makes IsDestroyed() == 1
     tick_subsystem(power, 1.0 / 60.0)
     effect_queue.boundary()          # the tick boundary (native damage R9)
     # The ship must appear in _armed (not yet detonated — just queued).
-    assert ship in warp_core_breach._armed or ship in warp_core_breach._breached, (
+    assert ship in warp_core_breach.armed() or ship in warp_core_breach.breached(), (
         "destroyed warp core must arm the ship in warp_core_breach"
     )
 
@@ -79,7 +79,7 @@ def test_destroyed_reactor_arms_only_once():
     for _ in range(120):
         tick_subsystem(power, 1.0 / 60.0)
         effect_queue.boundary()      # the tick boundary (native damage R9)
-    assert warp_core_breach._armed.count(ship) == 1, (
+    assert warp_core_breach.armed().count(ship) == 1, (
         "_breach_fired guard must prevent double-arming"
     )
 
@@ -110,8 +110,8 @@ def test_healthy_reactor_does_not_arm_breach():
     ship, power, _ = _powered_ship()
     for _ in range(120):
         tick_subsystem(power, 1.0 / 60.0)
-    assert ship not in warp_core_breach._armed
-    assert ship not in warp_core_breach._breached
+    assert ship not in warp_core_breach.armed()
+    assert ship not in warp_core_breach.breached()
 
 
 def test_no_parent_ship_does_not_raise():
@@ -148,10 +148,10 @@ def test_non_targetable_power_plant_does_not_arm_breach():
         for _ in range(120):
             tick_subsystem(power, 1.0 / 60.0)
         # No breach must be armed or detonated.
-        assert ship not in warp_core_breach._armed, (
+        assert ship not in warp_core_breach.armed(), (
             "non-targetable power plant must not arm warp_core_breach"
         )
-        assert ship not in warp_core_breach._breached, (
+        assert ship not in warp_core_breach.breached(), (
             "non-targetable power plant must not detonate warp_core_breach"
         )
         # Ship must NOT be dying or dead (no ship_death.begin called).

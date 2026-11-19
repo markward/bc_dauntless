@@ -76,18 +76,28 @@ class _Ship:
 
 
 def test_g_a_warp_core_breach_leaves_armed_and_breached_ships():
-    from engine.appc import warp_core_breach
+    """The native damage queues (Stage 9+10 Task C3) left full: a breached
+    ship (no core: detonating it lays nothing), an armed one, a pending
+    visible-damage volume and an internal blast."""
+    from engine.appc import internal_blast, visible_damage, warp_core_breach
+    done = _Ship()
+    warp_core_breach.arm(done)
+    warp_core_breach.advance(0.0)
     warp_core_breach.arm(_Ship())
-    warp_core_breach._breached.add(_Ship())
-    warp_core_breach._growing.append({"ship": _Ship(), "age": 0.0, "next": 0})
-    assert warp_core_breach._armed and warp_core_breach._breached
+    visible_damage.queue_body_volume(_Ship(), 0.0, 0.0, 0.0, 0.1, 300.0)
+    import _dauntless_host as _h
+    _h.dq_ib_queue(_Ship(), _Ship(), 0.5)
+    assert warp_core_breach.armed() and warp_core_breach.breached() == [done]
+    assert visible_damage.entries() and internal_blast.entries()
 
 
 def test_h_the_warp_core_breach_state_did_not_leak():
-    from engine.appc import warp_core_breach
-    assert warp_core_breach._armed == []
-    assert warp_core_breach._breached == set()
-    assert warp_core_breach._growing == []
+    from engine.appc import internal_blast, visible_damage, warp_core_breach
+    assert warp_core_breach.armed() == []
+    assert warp_core_breach.breached() == []
+    assert warp_core_breach.growing() == []
+    assert visible_damage.entries() == []
+    assert internal_blast.entries() == []
 
 
 def test_i_cached_structure_part_labels_leak():

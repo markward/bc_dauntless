@@ -645,18 +645,30 @@ def test_hit_feedback_hands_every_query_a_relative_point(sibling_target, monkeyp
 
 
 def test_visible_damage_probe_and_record_are_relative(sibling_target, monkeypatch):
+    """The native queue (Stage 9+10 Task C3) forms the instance-relative
+    point inside C, through the host's own bodies (host_io._h is not on its
+    path); what it hands them is in VIEW coordinates: the target's own set
+    shifted into the viewed one (frames.view_offset), observed through the
+    test observer."""
+    import _dauntless_host
     from engine.appc import visible_damage
     target, local, native = sibling_target
-    visible_damage._pending.clear()
+    visible_damage.reset()
     visible_damage.queue_world_hole(
         target, TGPoint3(*_plus(local, (-2.0, 0.0, 0.0))), 0.5)
+    calls = []
+    iid = _dauntless_host.create_instance(0)
+    _dauntless_host.dq_set_observer(lambda n, *a: calls.append((n, a)))
     try:
-        visible_damage.advance(0.0, {target: 3})
+        visible_damage.advance(0.0, {target: iid}, clock=lambda: 0.0)
     finally:
-        visible_damage._pending.clear()
-    names = [n for n, _ in native.points]
-    assert "ray_trace_mesh" in names and "hull_damage_add" in names, names
-    _small(native.points)
+        _dauntless_host.dq_set_observer(None)
+        _dauntless_host.destroy_instance(iid)
+        visible_damage.reset()
+    adds = [a for n, a in calls if n == "hull_damage_add"]
+    assert len(adds) == 1, calls
+    point = adds[0][1]
+    assert point == pytest.approx(_plus((FAR, 0.0, 0.0), (-2.0, 0.0, 0.0)))
 
 
 def test_manual_aim_offset_is_taken_in_the_targets_own_set(sibling_target,

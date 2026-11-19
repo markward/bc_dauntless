@@ -227,7 +227,7 @@ def test_plant_restored_before_the_boundary_arms_no_breach():
     plant.SetCondition(0.0)
     plant.SetCondition(50.0)
     effect_queue.boundary()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
     assert ship.IsDying() == 0
 
 

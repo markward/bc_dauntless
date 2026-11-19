@@ -275,6 +275,14 @@ ALLOWED = {
            "made in C behind the same verdict (the row by handle on the "
            "main thread; the dict only when `_nslot` is absent, as "
            "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
+    # Stage 9+10 Task C3 (the damage-system queues).
+    ("damage_queues.cc", "_containing_set"): (
+        1, _KEY + ": frames.containing_set(ship), the state the "
+           "GetContainingSet C getter reads (the row, else the dict through "
+           "owned_fast's stock-descriptor verdict, else PyObject_GetAttr)"),
+    ("damage_queues.cc", "_power_subsystem"): (
+        1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
+           "(the OwnedMountRef descriptor runs); never a dict key"),
 }
 
 

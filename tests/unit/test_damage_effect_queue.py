@@ -636,10 +636,10 @@ def test_a_destroyed_plant_kills_at_the_boundary_through_the_seam():
     plant._condition = 0.0                       # destroyed, unannounced
     tick_subsystem(plant, 0.1)
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
     eq.boundary()
     assert ship.IsDying()
-    assert warp_core_breach._armed == [ship]
+    assert warp_core_breach.armed() == [ship]
 
 
 def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
@@ -649,7 +649,7 @@ def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
     ship.SetInvincible(1)
     eq.boundary()
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
 
 
 # ── Decision 13 on the new kinds ─────────────────────────────────────────────

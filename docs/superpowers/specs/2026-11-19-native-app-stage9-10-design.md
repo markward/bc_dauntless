@@ -840,6 +840,76 @@ the tables. The budget follows Q1.
 **Cut line:** C3 is the first item to move to Stage 12 if the stage runs
 long (it is bursty per-entry work, not a steady walk).
 
+As built (Task C3; NOT cut; our design unless labelled; native/src/host/
+damage_queues.h, the Python-free core damage_queues_core.h, gtest
+`DamageQueues`, the host bodies' shared face native/src/host/
+mesh_queries.h):
+- A NEW TU (damage_queues.cc, on `DAUNTLESS_HOST_EXACT_FP_SOURCES`). The
+  five mesh-query bindings' lambda bodies moved verbatim into
+  `mesh_queries::` functions in host_bindings.cc, which the bindings and
+  the queues both call (ONE body each); the native shockwave goes into D2's
+  table through `vfx::shockwave_spawn` (white tint, the set's row handle).
+- Kept names: `warp_core_breach.arm` / `advance` / `detonate` / `reset`,
+  `visible_damage.clear_for` / `reset` / `advance` and `internal_blast.
+  advance` / `reset` / `hole_radius` ARE the bindings; `visible_damage.
+  queue_*` and `internal_blast.queue` keep their checks and conversions in
+  Python and append; `hole_scale` stays Python (read at queue time).
+  Readbacks: `warp_core_breach.armed()` / `breached()` / `growing()`,
+  `visible_damage.entries()`, `internal_blast.entries()` (fresh dicts with
+  the deleted entries' keys); R7's `tables()` reads them, its `install()`
+  observes the bodies through the TEST-ONLY `_h.dq_set_observer(fn)`
+  (called after each real body with the arguments the deleted Python
+  passed host_io / shockwaves.spawn: identical rows), `tick()` unchanged.
+  The constants stay in their modules (their only home) and are pushed at
+  import; `plating_dials` pushes `breach_wear` / `deck_break_wear` on every
+  change of `_dials` (`_mirror`).
+- Callouts, each `getattr(module, name)` at EVERY call (C1's scheme):
+  `hull_breakup.after_wear`, `dev_mode.log_swallowed` (every logging
+  `except Exception`, same context strings; BaseException propagates),
+  `warp_core_breach.detonate` (the drain's call: the module's patch point
+  kept), `frames.view_offset` (ours: Python-owned frame state, one call per
+  realised use), `damage_decals.current_game_time` (a scuff's time),
+  `hit_vfx.spawn` (an exit's flash; the golden and R7 spies see it
+  unchanged) and `builtins.print` (internal_blast's two lines, formatted
+  with Python's own `%`). No native context is pushed.
+- State reads come from the rows (the patch rule): the pose through the
+  read window (`combat_pose`, what the mount and the hit pose read), a
+  mount from `combat::subsystem_world_position` (its step memo while
+  `step_memo._depth > 0`), GetRadius from the C getter, the containing set
+  from its owned reference, GetPowerSubsystem as the `_power_subsystem`
+  slot. A ship with no combat row raises TypeError where its first row read
+  is (inside the entry's swallow for visible damage and the blasts; the
+  breach's detonation mount is outside one, as the deleted body's
+  `subsystem_world_position` call was).
+- PATCH POINTS THAT DISAPPEAR (internal glue; the B3 / B5 forwarder
+  ruling): `warp_core_breach._grow` / `_emit_due` / `core_radius_gu` /
+  `_core_normal`; `visible_damage._advance_one` / `_resolve` /
+  `_mesh_probe` / `_mesh_normal` / `_outward_normal` / `_body_dir_to_world`
+  / `_ship_up` / `_radius_mod`; `internal_blast._blast` / `find_exits` /
+  `_body_dir_to_world` / `_world_to_body` / `EXIT_DIRS`; and, for these
+  three queues only, patches of `host_io.ray_trace_mesh` / `hull_damage_add`
+  / `damage_decal_add` / `breach_burst` / `world_to_body`, `shockwaves.
+  spawn`, `subsystems.subsystem_world_position`, `hit_feedback._mesh_xyz`,
+  `plating_dials.current` (or a direct `_dials` rebind) and the module
+  constants after import. Tests that used them moved to real ships and
+  real headless instances (tests/helpers/damage_queue_rig.py).
+- Departures, each unobservable in R7 (our design): the breach's
+  view-coordinate point is formed only when a record is due (frames.
+  view_offset is a pure read; it saves a Python call on every tick of a
+  growing wound); `_blast`'s unused `damage_decals.current_game_time()`
+  read is not made; a blast's instance is looked up once (realised check
+  and blast), a visible entry's twice, as before.
+- The budget (§14 Q1): `steady_clock` seconds, `(now - start) * 1000.0 >=
+  budget_ms`, at least one realised entry processed; `advance(...,
+  clock=fn)` replaces it (R7's injected clock, unchanged).
+- GC (Review Focus 3): as C1's / C2's, each table is a process-wide C root
+  reachable from no Python object, as the module lists and set were;
+  emptied where they were (the modules' `reset`: `reset_mission_state`,
+  conftest through `tests/helpers/in_flight.py`'s `IN_FLIGHT_RESETS`).
+- The `vd.resolve` / `vd.after_wear` profiler sub-scopes fold into
+  `dmg.visible` (perf-register note, 2026-11-19); `dmg.core_breach`,
+  `dmg.visible`, `dmg.internal_blast` are the caller's and stay.
+
 ### 6.3 SDK-observable order to keep
 
 - Tick position (§6.1), with `step_memo.forget()` between stages.

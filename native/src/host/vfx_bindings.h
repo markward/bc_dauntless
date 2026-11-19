@@ -60,6 +60,11 @@ void explosion_light_descriptors(
 
 // The renderer's per-frame lists the feeds fill (host_bindings.cc owns
 // them; frame() reads them).
+// shockwaves.spawn's table append for a C caller (Stage 9+10 Task C3):
+// `set` the Set row handle (-1 None, -2 no row), the tint white.
+void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
+                     double lifetime, std::int64_t set);
+
 std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx();
 std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves();
 std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes();

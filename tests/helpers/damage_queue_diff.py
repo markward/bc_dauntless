@@ -35,6 +35,16 @@ host's own binding bodies, so :func:`install` must then observe those calls
 through C3's native observer and re-install the native callouts
 (``after_wear``, ``log_swallowed``) with its spies for the run, restoring
 them after; the rows it produces must not change.
+
+AS PORTED (Task C3): :func:`tables` reads the native readbacks
+(``warp_core_breach.armed`` / ``breached`` / ``growing``,
+``visible_damage.entries``, ``internal_blast.entries``: the same fields);
+:func:`install` observes the mesh queries, records and shockwave through
+``_dauntless_host.dq_set_observer`` (called after each REAL binding body,
+with the arguments the deleted Python passed host_io / shockwaves.spawn),
+producing the old spies' rows; the native callouts are looked up by name at
+every call, so the ``hit_vfx.spawn`` / ``after_wear`` / ``log_swallowed``
+spies need no re-install. :func:`tick` is unchanged.
 """
 from __future__ import annotations
 
@@ -56,12 +66,12 @@ def _v(t):
 def tables(w) -> list:
     from engine.appc import warp_core_breach as wcb, visible_damage as vd
     from engine.appc import internal_blast as ib
-    armed = [w.label(s) for s in wcb._armed]
-    breached = sorted(w.label(s) for s in wcb._breached)
+    armed = [w.label(s) for s in wcb.armed()]
+    breached = sorted(w.label(s) for s in wcb.breached())
     growing = [[w.label(e["ship"]), _f(e["age"]), e["next"]]
-               for e in wcb._growing]
+               for e in wcb.growing()]
     pending = []
-    for e in vd._pending:
+    for e in vd.entries():
         row = [w.label(e["ship"]), e["kind"], _v(e["pt"]), _f(e["age"])]
         for k in ("influ", "strength", "radius", "intensity", "dent"):
             if k in e:
@@ -70,7 +80,7 @@ def tables(w) -> list:
             row.append(["tangent", _v(e["tangent"])])
         pending.append(row)
     blasts = [[w.label(e["ship"]), e["sub"].GetName(), _f(e["radius"]),
-               _f(e["age"])] for e in ib._pending]
+               _f(e["age"])] for e in ib.entries()]
     return [armed, breached, growing, pending, blasts]
 
 
@@ -198,58 +208,45 @@ def _sub(ship, name):
 
 
 def install(w):
-    """The spies: each calls the REAL ``host_io`` body and records its
-    arguments (and a query's result). C3 retargets this function (module
-    docstring)."""
-    from engine import host_io
-    from engine.appc import shockwaves, hit_vfx, hull_breakup
+    """The spies. The damage queues lay their records natively through the
+    host's REAL binding bodies; ``_dauntless_host.dq_set_observer`` reports
+    each call after it (with the arguments the deleted Python passed host_io
+    and shockwaves.spawn), and the rows are the old host_io spies' (run()
+    clears the observer). ``hit_vfx.spawn``, ``hull_breakup.after_wear`` and
+    ``dev_mode.log_swallowed`` are looked up by name at each call, so their
+    spies are plain module patches."""
+    import _dauntless_host as _h
+    from engine.appc import hit_vfx, hull_breakup
+    from engine.appc.math import TGPoint3
     mp = w.mp
-    real = {n: getattr(host_io, n) for n in (
-        "hull_damage_add", "damage_decal_add", "breach_burst",
-        "ray_trace_mesh", "world_to_body")}
 
-    def hull_damage_add(iid, point, normal, radius, wear, kind,
-                        rest_frame=False, *rest, **kw):
-        w.row("hull_damage_add", w.iid(iid), point, normal, radius, wear,
-              kind, rest_frame)
-        out = real["hull_damage_add"](iid, point, normal, radius, wear, kind,
-                                      rest_frame, *rest, **kw)
-        w.fire("hull_damage_add", w.iid(iid))
-        return out
-
-    def damage_decal_add(iid, point, normal, radius, intensity, wclass,
-                         t, **kw):
-        w.row("damage_decal_add", w.iid(iid), point, normal, radius,
-              intensity, wclass, t, sorted(kw.items()))
-        return real["damage_decal_add"](iid, point, normal, radius,
-                                        intensity, wclass, t, **kw)
-
-    def breach_burst(iid, body_point, radius):
-        w.row("breach_burst", w.iid(iid), body_point, radius)
-        return real["breach_burst"](iid, body_point, radius)
-
-    def ray_trace_mesh(iid, origin, direction, max_dist, rest_pose=False,
-                       drawn=False):
-        hit = real["ray_trace_mesh"](iid, origin, direction, max_dist,
-                                     rest_pose, drawn)
-        w.row("ray_trace_mesh", w.iid(iid), origin, direction, max_dist,
-              rest_pose, hit)
-        return hit
-
-    def world_to_body(iid, point, normal, drawn=False):
-        out = real["world_to_body"](iid, point, normal, drawn)
-        w.row("world_to_body", w.iid(iid), point, normal, out)
-        return out
-    mp.setattr(host_io, "hull_damage_add", hull_damage_add)
-    mp.setattr(host_io, "damage_decal_add", damage_decal_add)
-    mp.setattr(host_io, "breach_burst", breach_burst)
-    mp.setattr(host_io, "ray_trace_mesh", ray_trace_mesh)
-    mp.setattr(host_io, "world_to_body", world_to_body)
-
-    def shock(centre, radius, lifetime, pSet=None, **kw):
-        w.row("shockwave", centre, radius, lifetime,
-              None if pSet is None else pSet.GetName())
-    mp.setattr(shockwaves, "spawn", shock)
+    def observe(name, *args):
+        if name == "hull_damage_add":
+            iid, point, normal, radius, wear, kind, rest_frame = args
+            w.row("hull_damage_add", w.iid(iid), point, normal, radius, wear,
+                  kind, rest_frame)
+            w.fire("hull_damage_add", w.iid(iid))
+        elif name == "damage_decal_add":
+            iid, point, normal, radius, intensity, wclass, t, kw = args
+            w.row("damage_decal_add", w.iid(iid), point, normal, radius,
+                  intensity, wclass, t, sorted(kw.items()))
+        elif name == "breach_burst":
+            iid, body_point, radius = args
+            w.row("breach_burst", w.iid(iid), body_point, radius)
+        elif name == "ray_trace_mesh":
+            iid, origin, direction, max_dist, rest_pose, hit = args
+            w.row("ray_trace_mesh", w.iid(iid), origin, direction, max_dist,
+                  rest_pose, hit)
+        elif name == "world_to_body":
+            iid, point, normal, out = args
+            w.row("world_to_body", w.iid(iid), point, normal, out)
+        elif name == "shockwave":
+            centre, radius, lifetime, pSet = args
+            w.row("shockwave", TGPoint3(*centre), radius, lifetime,
+                  None if pSet is None else pSet.GetName())
+        else:
+            raise AssertionError("unobserved damage-queue call %r" % (name,))
+    _h.dq_set_observer(observe)
 
     def vfx(point, normal=None, severity=None, **kw):
         kw = dict(kw)
@@ -359,6 +356,8 @@ def run(mp, ops) -> list:
                     w.trace.append(["raised", type(e).__name__, str(e)])
             w.trace.append(["end", tables(w)])
     finally:
+        import _dauntless_host as _h
+        _h.dq_set_observer(None)
         reset()
         App.g_kSetManager._sets.clear()
     return cv.canon(w.trace)

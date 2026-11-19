@@ -1,0 +1,85 @@
+// native/src/host/damage_queues.h
+//
+// The damage-system queues' Python surface (native App layer Stage 9+10
+// Task C3; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-
+// design.md §6.2 "C3 damage-system queues"). The tables and their walks are
+// damage_queues_core.h (Python-free, gtest DamageQueues); this file owns the
+// ONE process-wide table of each, the per-entry bodies (the deleted Python
+// bodies of warp_core_breach._emit_due / detonate, visible_damage.
+// _advance_one / _resolve / _mesh_probe and internal_blast._blast /
+// find_exits, statement for statement) and binds them into _dauntless_host,
+// where the modules take their names:
+//
+//   engine.appc.warp_core_breach (arm, advance, detonate, reset; readbacks
+//   armed / breached / growing):
+//     dq_breach_arm(ship), dq_breach_advance(dt, ship_instances=None),
+//     dq_breach_detonate(ship, ship_instances=None), dq_breach_reset(),
+//     dq_breach_rows(), dq_breach_configure(...)
+//   engine.appc.visible_damage (queue_* keep their checks in Python and
+//   call; clear_for, reset, advance; readback entries):
+//     dq_vd_queue_body / _world / _scuff, dq_vd_clear_for(ship),
+//     dq_vd_reset(), dq_vd_rows(), dq_vd_advance(dt=0.0,
+//     ship_instances=None, budget_ms=None, clock=None),
+//     dq_vd_configure(...), dq_set_plating(breach_wear, deck_break_wear)
+//   engine.appc.internal_blast (queue keeps its checks in Python and calls;
+//   advance, reset, hole_radius; readback entries):
+//     dq_ib_queue(ship, sub, radius), dq_ib_advance(dt=0.0,
+//     ship_instances=None), dq_ib_reset(), dq_ib_rows(),
+//     dq_ib_hole_radius(blast_radius, dist), dq_ib_configure(...)
+//   dq_set_observer(fn | None)   TEST-ONLY: fn(name, *args) after each mesh
+//                                query / record / shockwave (below)
+//
+// THE RECORD LAYING is the host's own binding bodies (mesh_queries.h:
+// ray_trace_mesh, hull_damage_add, damage_decal_add, breach_burst,
+// world_to_body), each reached exactly as engine/host_io.py reached it (the
+// instance-relative point formed in double from instance_translation, the
+// narrowing a C cast; a stale id dropped or raised as host_io did). The
+// shockwave goes into D2's native table (vfx_bindings.h shockwave_spawn).
+// State reads come from the rows (the patch rule, spec §5.4): the pose from
+// the transform store through the read window (combat_pose), a mount from
+// combat::subsystem_world_position (its step memo while step_memo is
+// active), GetRadius from the C getter, the containing set and the power
+// subsystem from their owned references.
+//
+// CALLOUTS, each `getattr(module, name)` looked up AT EVERY CALL (C1's
+// scheme: a module attribute replaced later, a test's or the R7 harness's
+// spy, is the one called):
+//   engine.appc.hull_breakup.after_wear   at the deleted bodies' positions
+//   engine.dev_mode.log_swallowed         every deleted `except Exception`
+//                                         that logged, same context string
+//   engine.appc.warp_core_breach.detonate the drain's call (the module's
+//                                         patch point kept)
+//   engine.systems.frames.view_offset     frames.view_offset(containing
+//                                         set): view coordinates (ours,
+//                                         Python-owned frame state; one call
+//                                         per realised use)
+//   engine.appc.damage_decals.current_game_time   a scuff decal's time
+//   engine.appc.hit_vfx.spawn             an internal blast's exit flash
+//   builtins.print                        internal_blast's two log lines
+// No native context is pushed (Stage 8 ruling; spec §6.2).
+//
+// THE BUDGET (spec §14 Q1): visible damage keeps its 3 ms wall-clock budget,
+// read from std::chrono::steady_clock (the deleted body's time.perf_counter,
+// like for like); `clock` (a callable returning seconds) replaces it for
+// tests.
+//
+// GC (our design; Review Focus 3): each table is a process-wide C root,
+// never reachable from a Python object, exactly as the deleted module lists
+// and set (`_armed`, `_breached`, `_growing`, the two `_pending`) were
+// roots: an entry's ship / subsystem is kept alive by the table either way,
+// and no cycle can run through a root no Python object references. Nothing
+// here is GC-tracked. The tables are emptied where the lists were (the
+// modules' reset(): host_loop.reset_mission_state, tests/conftest.py
+// through tests/helpers/in_flight.py's IN_FLIGHT_RESETS).
+//
+// Main thread, the GIL held.
+#pragma once
+
+#include <pybind11/pybind11.h>
+
+namespace dauntless::host::damage_queues {
+
+// Add the bindings to `m`. Throws (pybind) on failure.
+void install(pybind11::module_& m);
+
+}  // namespace dauntless::host::damage_queues

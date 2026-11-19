@@ -441,21 +441,22 @@ def test_shockwaves_by_frame(world):
         assert set(e) == {"world_center", "max_radius", "age", "lifetime", "tint"}
 
 
-def test_a_breach_shockwave_records_the_ships_set(world, monkeypatch):
+def test_a_breach_shockwave_records_the_ships_set(world):
+    """The native detonation (Stage 9+10 Task C3) spawns into the native
+    shockwave table with the ship's containing set (its owned reference)."""
     from engine.appc import shockwaves, warp_core_breach
+    from engine.appc.subsystems import PowerSubsystem
     ona1, ona2, *_ = world
     ship = App.ShipClass_Create()
     ship.SetName("Doomed")
+    ship.SetPowerSubsystem(PowerSubsystem("Core"))
     ona2.AddObjectToSet(ship, "Doomed")
-    seen = []
-    monkeypatch.setattr(shockwaves, "spawn",
-                        lambda c, r, l, pSet=None: seen.append(pSet))
-    monkeypatch.setattr(ship, "GetPowerSubsystem", lambda: object())
-    import engine.appc.subsystems as subs
-    monkeypatch.setattr(subs, "subsystem_world_position",
-                        lambda core, s: TGPoint3(*B))
-    warp_core_breach.detonate(ship)
-    assert seen == [ona2]
+    shockwaves.reset()
+    try:
+        warp_core_breach.detonate(ship)
+        assert [e["set"] for e in shockwaves.render_data()] == [ona2]
+    finally:
+        shockwaves.reset()
 
 
 # ── (3) world-anchored particles ────────────────────────────────────────────
