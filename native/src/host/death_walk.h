@@ -44,7 +44,9 @@
 // Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
 // (the old two writes were the same write); then `ship._end_in_system_warp(
 // "aborted")` iff `getattr(ship, "_insystem_warp_transit", None)` is not
-// None; then `_broadcast_destroyed(ship)`. No ET_AI_DONE. Anything not
+// None; then `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
+// deleted frame local was (C1 review M1): a tree whose last reference it is
+// is freed after the destroyed broadcast. No ET_AI_DONE. Anything not
 // swallowed propagates (a SetDead that raises runs the whole sequence
 // again next tick: the entry is still in its throes).
 //

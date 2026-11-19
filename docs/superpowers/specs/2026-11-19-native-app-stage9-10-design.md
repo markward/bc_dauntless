@@ -693,13 +693,15 @@ unset/set, the final barrage) calls `death_cascade._fire_blast(ship,
 sound_ok, rand)` and `_fire_final(ship)` (Python: S1/S2 draws, `AddDamage`,
 SDK `Effects`, lights, sound). At throes end, `_mark_dead` runs natively:
 1. callout `ship.SetDead()` (attribute call);
-2. the AI teardown: when the ship row's `ai_root` is set,
+2. the AI teardown: when `getattr(ship, "_ai", None)` is not None (as
+   built: an attribute read, not a row read; C1 review M2),
    `aitree_deactivate_tree(root)` (B-E5; SDK LostFocus / Deactivate only
    where flagged; an exception swallowed as `"deactivate AI tree on
    death"`), then callout `ai_teardown.release_tree(root)` and the `_ai`
    row cleared (one write; today's two `_ai = None`s are the same write);
-3. callout `ship._end_in_system_warp("aborted")` iff the transit row field
-   is set;
+3. callout `ship._end_in_system_warp("aborted")` iff
+   `getattr(ship, "_insystem_warp_transit", None)` is not None (an
+   attribute read, as built);
 4. callout `_broadcast_destroyed(ship)`;
 then the lock scan: the native ship roster **in `iter_ships()` order**
 (checked by a vector; if `combat_roster_object_list` differs, C1 builds
@@ -737,6 +739,36 @@ death_walk.h, the Python-free core death_walk_core.h, gtest `DeathWalk`):
   list did, and no cycle can pass through it (Review Focus 3).
 - The `death.cascade` / `death.mark_dead` / `death.clear_locks` profiler
   sub-scopes fold into `death.ship` (perf-register note, 2026-11-19).
+- (C1 review M2.) Steps 2 and 3 read `_ai` and `_insystem_warp_transit`
+  as ATTRIBUTES (`getattr(ship, name, None)`, the descriptor runs), not
+  row fields: the deleted body's reads, row-less ships included. The walk
+  no longer goes through `ship_death._mark_dead`,
+  `ship_death._clear_target_locks`, `ShipClass._deactivate_ai_tree` (the
+  old body's `ship._deactivate_ai_tree(ai)`; the C walk calls
+  `aitree::deactivate_tree`) or `ai_teardown.tear_down` (its body is
+  inline: the slot re-read, `release_tree`, the `_ai = None` write): a
+  patch of any of these no longer affects a death in the walk. They are
+  internal glue, not SDK surface (the B3 / B5 forwarder ruling); the kept
+  `_mark_dead` / `_clear_target_locks` names forward to C for their other
+  callers (`retire`, `_remove`, three engine callers).
+- (C1 review M1.) `_mark_dead`'s `ai` is held to the end of the sequence,
+  as the deleted frame local was, so a tree whose last reference it is is
+  freed AFTER `_end_in_system_warp` and ET_OBJECT_DESTROYED's handlers;
+  tear_down's `root` after the `_ai = None` write
+  (tests/unit/test_native_death_walk_scan.py, a `__del__`-recording root).
+- (C1 review M3.) The lock scan is checked against the deleted body (an
+  oracle copy) across three sets and with a SetTarget(None) handler that
+  removes a member of a set already reached (still scanned: found by its
+  handle), removes one from a set not yet reached (not scanned) and adds a
+  locked ship there (scanned): identical calls and locks
+  (test_native_death_walk_scan.py). Known divergence, inherited from the
+  roster rules (native_roster.h) and NOT reached by any test: a ROW-LESS
+  ship removed from every set after its set was reached is passed over,
+  where iter_ships' per-set list would still yield it and clear its lock.
+  A reset mid-walk (a mission swap) ends the walk and the survivors write
+  restores what was already walked (gtest `DeathWalk.AResetMidWalk...`).
+- (C1 review N1.) `death_entries` copies each entry's fields and cascade
+  pointer before building any Python object.
 
 **C2 countdowns.** `object_lifetime`: `_h.lifetime_register(obj)`
 (identity dedupe), `_h.lifetime_advance(dt)` reads and writes the owned

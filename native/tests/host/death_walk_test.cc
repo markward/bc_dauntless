@@ -87,6 +87,25 @@ TEST(DeathWalk, AnEntryBegunMidWalkIsVisitedInTheSameWalk) {
     EXPECT_EQ(f.ships(), (std::vector<int>{1, 2}));
 }
 
+TEST(DeathWalk, AResetMidWalkEndsItAndTheSurvivorsComeBack) {
+    // C1 review M3: `_active.clear()` (a mission swap's reset) from 2's
+    // SetDead. 2 still finishes its throes end (a hulk, a survivor), the
+    // loop then ends (3 is never walked), and `_active[:] = survivors`
+    // puts 1 and 2 back.
+    Fake f;
+    f.begin(1, 5.0);
+    f.begin(2, 0.25);
+    f.begin(3, 0.25);
+    f.on_mark_dead = [&](int ship) {
+        if (ship == 2) dw::reset(f.t);
+    };
+    ASSERT_EQ(f.advance(0.25), 0);
+    EXPECT_EQ(f.log, (Log{"final 2", "dead 2", "locks 2"}));
+    EXPECT_EQ(f.ships(), (std::vector<int>{1, 2}));
+    EXPECT_EQ(f.t.live[0]->time_left, 4.75);
+    EXPECT_EQ(f.t.live[1]->phase, dw::Phase::Hulk);
+}
+
 TEST(DeathWalk, ForgetCompactsTheLiveListUnderTheRunningIndex) {
     // [1, 2, 3, 4]: 1 dies first; its handler forgets 2 and itself. The
     // compaction leaves [3, 4] and the walk, at index 1, visits 4 next: 3

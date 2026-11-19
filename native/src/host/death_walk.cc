@@ -206,23 +206,25 @@ int mark_dead(PyObject* ship_in) {
             Py_DECREF(r);
         }
     }
-    // 2. the AI teardown, when the ship has a tree.
+    // 2. the AI teardown, when the ship has a tree. `ai` is the deleted
+    // body's frame local: held to the end of the sequence (C1 review M1),
+    // so a tree whose last reference it is is freed after the warp abort
+    // and ET_OBJECT_DESTROYED's handlers, as before.
     PyObject* ai_raw = nullptr;
     const int has_ai = present(ship.ptr(), n.ai, &ai_raw);
     if (has_ai < 0) return -1;
+    const Obj ai = has_ai == 1 ? py::reinterpret_steal<Obj>(ai_raw) : Obj();
     if (has_ai == 1) {
-        const Obj ai = py::reinterpret_steal<Obj>(ai_raw);  // owned for the call
         if (dauntless::host::aitree::deactivate_tree(ai.ptr()) < 0 &&
             swallow("deactivate AI tree on death") < 0)
             return -1;
-        // ai_teardown.tear_down(ship): the slot read again.
+        // ai_teardown.tear_down(ship): the slot read again; its `root`
+        // local released when it returned, after its `ship._ai = None`.
         PyObject* root_raw = nullptr;
         const int has_root = present(ship.ptr(), n.ai, &root_raw);
         if (has_root < 0) return -1;
-        if (has_root == 1) {
-            const Obj root = py::reinterpret_steal<Obj>(root_raw);
-            if (call(kReleaseTree, root.ptr()) < 0) return -1;
-        }
+        const Obj root = has_root == 1 ? py::reinterpret_steal<Obj>(root_raw) : Obj();
+        if (has_root == 1 && call(kReleaseTree, root.ptr()) < 0) return -1;
         if (PyObject_SetAttr(ship.ptr(), n.ai, Py_None) < 0) return -1;
     }
     // 3. any in-system warp dies with the ship (outside the AI branch).
@@ -231,7 +233,7 @@ int mark_dead(PyObject* ship_in) {
     if (transit == 1 && call_method(ship.ptr(), n.end_warp, n.aborted) < 0) return -1;
     // 4. ET_OBJECT_DESTROYED.
     return call(kBroadcastDestroyed, ship.ptr());
-}
+}  // `ai` released here, as the frame local was at the return
 
 // Whether `other` (handle `h`, -1 row-less) is locked on `dying` (handle
 // `dh`, -1 row-less): the Object row's ship_target, or `other._target` (a C
@@ -383,11 +385,19 @@ void install(py::module_& m) {
             // anything) is kept here too.
             const std::vector<dw::EntryPtr<Obj>> live = table().live;
             for (const auto& e : live) {
+                // The entry's fields and its cascade pointer copied before
+                // any Python allocation (C1 review N1): a finaliser an
+                // allocation runs may advance the table, and no raw
+                // reference into an entry is held across one.
+                const Obj ship = e->ship;
+                const dw::Phase phase = e->phase;
+                const double time_left = e->time_left;
+                const std::shared_ptr<dw::Cascade<Obj>> c = e->cascade;
                 py::dict d;
-                d["ship"] = e->ship;
-                d["phase"] = py::str(phase_name(e->phase));
-                d["time_left"] = py::float_(e->time_left);
-                d["cascade"] = e->cascade ? Obj(cascade_dict(*e->cascade)) : Obj(py::none());
+                d["ship"] = ship;
+                d["phase"] = py::str(phase_name(phase));
+                d["time_left"] = py::float_(time_left);
+                d["cascade"] = c ? Obj(cascade_dict(*c)) : Obj(py::none());
                 out.append(d);
             }
             return out;
