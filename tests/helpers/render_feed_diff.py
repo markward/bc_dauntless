@@ -73,23 +73,36 @@ class Recorder:
 
 
 # Iids by label, never by repr or order: production iids are
-# `_dauntless_host.InstanceId` objects compared by identity (no ordering,
-# and default-constructed ones share index and generation). run() names each
-# by its ship's GetName(); an object it cannot name encodes as "?".
+# `_dauntless_host.InstanceId` VALUES (equal and hashed by index and
+# generation, no ordering; native/src/host/instance_id_type.h), so a fresh
+# object naming the same instance gets the same label. run() names each by
+# its ship's GetName(); an object it cannot name encodes as "?".
 _iid_labels: dict = {}
+
+
+def iid_labels(ship_instances):
+    """{iid: ship name} for `ship_instances` {ship: iid}, keyed by the
+    iid's value (int iids are encoded as ints, never labelled)."""
+    return {iid: ship.GetName() for ship, iid in ship_instances.items()
+            if not isinstance(iid, int)}
+
+
+def _label(labels, v):
+    try:
+        return labels.get(v, "?")
+    except TypeError:   # unhashable: not an iid
+        return "?"
 
 
 def _label_iids(session):
     _iid_labels.clear()
-    for ship, iid in session.ship_instances.items():
-        if not isinstance(iid, int):
-            _iid_labels[id(iid)] = ship.GetName()
+    _iid_labels.update(iid_labels(session.ship_instances))
 
 
 def _enc(v):
     if not isinstance(v, (bool, int, float, list, tuple, set, frozenset,
                           str)) and v is not None:
-        return ("iid", _iid_labels.get(id(v), "?"))
+        return ("iid", _label(_iid_labels, v))
     if isinstance(v, bool):
         return ("b", v)
     if isinstance(v, float):
@@ -475,8 +488,8 @@ def ship_pushes(scene, frame):
 #   player) (NATIVE FIRST, at the top).
 #
 # The two lists are compared bitwise and in order: each light's keys in
-# order, floats by float.hex, and its instance_id by identity (the scene's
-# own InstanceId object, named by its ship).
+# order, floats by float.hex, and its instance_id by value (named by the
+# ship whose InstanceId equals it).
 
 
 class EmitterScene:
@@ -498,7 +511,7 @@ def _enc_light(d, labels):
     out = []
     for k, v in d.items():
         if k == "instance_id":
-            out.append((k, labels.get(id(v), "?")))
+            out.append((k, _label(labels, v)))
         elif isinstance(v, float):
             out.append((k, v.hex()))
         elif isinstance(v, tuple):
@@ -536,8 +549,7 @@ def run_emitters(scene, frames, expect_python=0, lights=None):
     for frame in range(frames):
         if scene.beat is not None:
             scene.beat(frame)
-        labels = {id(i): s.GetName()
-                  for s, i in scene.ship_instances.items()}
+        labels = iid_labels(scene.ship_instances)
         with _game_time(scene.t0 + frame * DT):
             # The production arm first (see NATIVE FIRST at the top).
             native_render_feed.reset_counts(keep_paths=True)
@@ -634,7 +646,7 @@ def run_lockstep(ships, player, beat, frames, make_iid, regions_of,
             phases.pop(iid, None)
             hl._forget_render_feed(s, iid)
         _label_iids(lock.session)
-        labels = {id(i): s.GetName() for s, i in instances.items()}
+        labels = iid_labels(instances)
         t = t0 + frame * DT
         # Every native arm first (NATIVE FIRST, at the top of this file).
         native_render_feed.reset_counts(keep_paths=True)

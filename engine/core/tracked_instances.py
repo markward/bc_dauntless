@@ -8,8 +8,10 @@ beam kernel as a table it is handed once and re-sent only when it changed;
 every existing reader of the map is unaffected.
 
 The version moves on every path that can change the mapping -- including an
-overwrite with an equal value, because a renderer instance id is a handle:
-the same number is not the same instance. A call that provably changes
+overwrite with an equal value. Within one renderer World an equal
+InstanceId (same index and generation) IS the same instance, but a new
+World (``init`` / ``shutdown``) restarts generations, so an equal value is
+not proof across a re-init and the bump stays conservative. A call that provably changes
 nothing (``pop`` of a missing key with a default, ``setdefault`` of a present
 key, ``clear`` of an empty dict) does not bump it.
 

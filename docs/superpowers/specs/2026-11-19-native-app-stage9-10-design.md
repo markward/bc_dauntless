@@ -1217,7 +1217,14 @@ that re-realised the struck ship mid-body would leave the later steps on the
 old instance; no stock callout does (Minor 3, our design). `InstanceId` is a
 value: equal and hashed by `(index, generation)`, so the fresh object each
 callout gets matches the session map's own (`hull_breakup._split`'s guard,
-`_part_labels`; Minor 1). The install checks the hard-coded Severity, weapon
+`_part_labels`; Minor 1). A value names one instance only within one
+renderer World: `init` / `shutdown` replace the World and restart its
+generations at 1 (production inits once per process; tests reset their
+iid-keyed state per test). The hash and compare are the type's own C slots
+(`native/src/host/instance_id_type.{h,cc}`: `tp_hash` mixes the packed
+`index << 32 | generation`, `tp_richcompare` compares both fields, another
+type is NotImplemented), not pybind11 methods: the iid keys per-frame dicts
+and sets (Track D+E review Important 1; Minor 2). The install checks the hard-coded Severity, weapon
 and transition codes against Python's values; the swallow hands
 `log_swallowed` the exception with its traceback (Nits 2, 3).
 

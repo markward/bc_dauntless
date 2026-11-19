@@ -60,10 +60,10 @@ double cloak_transition_fraction(const SubsystemRow& cloak);
 // ── Item C: cloak visibility ─────────────────────────────────────────────
 // Items C and D never see an instance id. Each row carries the caller's
 // `key` (native_render_feed passes the row's position) and every answer
-// names the row by it, so Python maps it back to its ORIGINAL InstanceId
-// object: hull_visibility, set_cloak_ships' callers and the session dicts
-// key on that object's identity (InstanceId binds no __eq__/__hash__, and
-// default-constructed ids share index and generation). Our design.
+// names the row by it, so Python maps it back to the caller's own
+// InstanceId object, whatever value it holds: the kernel needs no iid
+// (hull_visibility, set_cloak_ships' callers and the session dicts key on
+// the InstanceId's value, native/src/host/instance_id_type.h). Our design.
 struct CloakRow {
     int64_t ship;  // Object row handle
     int64_t key;

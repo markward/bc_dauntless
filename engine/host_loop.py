@@ -5525,16 +5525,6 @@ def _apply_planet_atmosphere(r_, iid, set_name: str, obj_name: str,
     _atmosphere.record_live(iid, key, set_name, obj_name, nif_path, source=source)
 
 
-def _iid_eq(a, b) -> bool:
-    """InstanceId equality: pybind's InstanceId has no __eq__, only readonly
-    `index`/`generation`, so plain `==` is identity there and would never
-    match two Python wrappers of the same engine instance. Plain values
-    (the dial group's tests use strings) fall through to `==`. One rule,
-    shared with the live registry's forget_live."""
-    from engine.planets import atmosphere as _atmosphere
-    return _atmosphere.iid_eq(a, b)
-
-
 def _nearest_live_entry(session, entries, is_valid):
     """The entry in `entries` (an atmosphere.LivePlanet / surface.LiveSurface
     sequence) nearest the player, by SURFACE distance (|p_player - centre| -
@@ -5565,7 +5555,7 @@ def _nearest_live_entry(session, entries, is_valid):
         centre = None
         radius = None
         for planet, iid in session.planet_instances.items():
-            if _iid_eq(iid, entry.iid):
+            if iid == entry.iid:
                 ploc = planet.GetWorldLocation()
                 centre = _frames.in_view(view, _frames.containing_set(planet),
                                          ploc.x, ploc.y, ploc.z)
@@ -5573,7 +5563,7 @@ def _nearest_live_entry(session, entries, is_valid):
                 break
         if centre is None:
             for key, iid in session.celestial_instances.items():
-                if _iid_eq(iid, entry.iid):
+                if iid == entry.iid:
                     body = session.celestial_placed.get(key)
                     if body is not None:
                         centre = body.position
