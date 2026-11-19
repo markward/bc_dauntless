@@ -270,6 +270,15 @@ instance defines no hook makes no Python call.
   `register()` (the two `import App` objects are not AI rows; A3 checks
   with a grep and, if none is built pre-configure, removes AI kinds from
   `_defer`). `forget_rows` and `_rebuild_row` (pickle) keep `register()`.
+  As built (A3, then A+B review M-2): no production code builds one
+  pre-configure, but tests do (after `_unconfigure()`), so the AI kinds
+  stay in `_defer`. Since B6 the id entries name a row, so a row-less
+  construction DEFERS its entries (`native_combat._defer_id_bind`, in
+  call order) and `_register_pending` makes them once the rows exist
+  (`ai_ids_bind_deferred`; no counter advances): an AI node or condition
+  built before `configure()` is found by GetAIByID /
+  ConditionScript_GetByID / TGObject_GetTGObjectPtr after it, as before
+  B6. A pickled copy runs no constructor and defers nothing.
 - `ai.py`'s constructors (`:118-136`, `:265`, `:527-576`, `:844`, `:908`,
   `:951`, `:1033`, `:1090`, `:1240`, `:1411`) start with the init call,
   drop their owned-field assignments (the template has them), keep their
@@ -360,6 +369,30 @@ AddCondition`'s late activation `ai.py:1286`, `ConditionEventCreator.
 AddCondition:1327`, SDK `pCondition.SetActive()`). `IsActive` reads the row
 (a C getter).
 
+As built (Task B1 and its review round; our design unless labelled):
+- The binding is `_h.condition_set_active(cond, on, body=-1)`: `body` -1
+  dispatches as the core does (the class's own method when the row's
+  `cond_hook` is 2, else its stock body); 0 / 1 run TGCondition's /
+  ConditionScript's stock body itself, which is what the forwarders pass,
+  so a subclass's own SetActive calling `super()` never re-enters itself.
+  A condition with no Condition row is R3's TypeError.
+- A cached verdict (`ain_hook`, `cond_hook`, the instance's Activate /
+  Deactivate flag) is trusted only after `verdict_state` proves it holds
+  for the classes as they are NOW: an IDENTITY check against the stock
+  hooks `native_combat.freeze_stock_hooks` took (condition_edges.h), not a
+  `tp_version_tag` (the AI id step writes `_next_id` on the class at
+  every node build, which moves every AI class's tag). Stale → the
+  `refresh_verdict` op decides it again, then the state is asked once
+  more (B1 re-review R-1); an instance-dict entry of the hook's name →
+  Override, Python's path (B1 review M-1). ConditionScript's body writes
+  `_active` natively only while its super() target is TGCondition's own;
+  else the `condition_super` op makes that call in Python (B1 review I-1).
+- `TGCondition.IsActive` is a C getter (`cond_is_active`, the row's
+  `cond_active`); the walk reads the row, so a patch of it is not seen
+  there (the patch rule, §5.4).
+- Off the main thread `condition_set_active` runs the stock bodies through
+  the attributes (the descriptor queues `_active`; B1 review M-3).
+
 **B-E4 focus.** `queue_got_focus` natively: no focus instance → return
 (latch stays clear); dedup against a core vector of node handles; push.
 The host keeps a strong reference to EVERY queued instance (as built, Task
@@ -394,7 +427,8 @@ extra: walks never span one, and `tick_all` always releases.
 **B-E5 root end and detach.** `ain_done_fired` replaces the attribute;
 "still installed" is `ship row ai_root == root` (7c made `_ai` owned and
 `GetAI` a C getter); the op then calls `getattr(ship, "ClearAI")()`
-(attribute lookup kept: the vector recorder wraps it per ship), else
+(attribute lookup kept: ClearAI is an ACTION, so a patch is called by the
+patch rule, §5.4; the vector recorder wraps it per ship), else
 `fire_ai_done` by global name (monkeypatchable). `_h.aitree_deactivate_tree
 (root)`: nodes in `GetAllAIsInTree` order on the rows (self; `_ais` in
 list order, a PriorityList entry's child; recursion; then `_contained_ai`;
@@ -409,8 +443,9 @@ As built (Task B4; our design unless labelled):
   set index when the walk ran Python; a ship whose row went mid-walk reads
   not installed), all before any op: the `root_done` op is only ClearAI /
   `fire_ai_done`, so a done root already fired, or replaced, makes no op.
-  The `get_ai` Frame local of the old GetAI call is gone (an override of
-  GetAI is not seen there: the Appc contract, as the roster's own read).
+  The `get_ai` Frame local of the old GetAI call is gone (GetAI is a
+  tree-state read: an override is not seen there, the patch rule, §5.4,
+  as the roster's own read).
 - The detach is the core's `deactivate_tree` (ai_walk.h THE TREE DETACH).
   The list is built from the rows before any hook. A tree the rows cannot
   follow (a -2 member, a NotStock node) is listed by a new op,
@@ -420,10 +455,11 @@ As built (Task B4; our design unless labelled):
   (THE PINS): the list goes at the loop's end, last first, the last kept to
   the return; on an error the loop variables' nodes outlive the list.
 - A node's own `GetAllAIsInTree` / `HasFocus` / `SetInactive` and a
-  patched `ai_driver._dispatch_lost_focus` are not called on the rows (the
-  Appc contract, as the walk). The hooks behind them (LostFocus,
-  `_on_deactivated`, a condition's SetInactive / Deactivate) are decided as
-  on a walk's edge, so a late, base or instance patch is called.
+  patched `ai_driver._dispatch_lost_focus` are not called on the rows
+  (tree-state reads and internal glue: the patch rule, §5.4). The hooks
+  behind them (LostFocus, `_on_deactivated`, a condition's SetInactive /
+  Deactivate) are edges, decided as on a walk's edge, so a late, base or
+  instance patch is called.
 - A root with no AiNode row (an `object()` AI marker), and the detach off
   the main thread, run the old body through the attributes
   (`detach_by_attributes`: the descriptors queue off-main writes, the B1
@@ -497,13 +533,40 @@ the post-A3 Release census still shows their weakrefs among the top
 tracked objects per tree (ruling 5). The counters stay Python
 (`sdk_ai_world.retire_previous_side` swaps `ids._counter`).
 
+As built (Task B6, B7 and FIX-AB; our design unless labelled;
+native/src/host/ai_ids.h): the census condition held, so three id →
+row-handle maps replace the dicts (they hold no Python object; a lookup
+answers the row's object through the row's own weak reference, so it is
+found exactly while the old weakref would have been). Bindings:
+`ai_ids_install(ai_class, ids_globals)` (ai.py at import), `ai_id_init
+(node)` (the old `_allocate_id`: `_id`, the counter, the AI map entry),
+`condition_script_id_bind(cond)` (ConditionScript.__init__), the
+object-id entry as `condition_init`'s last step (the old `ids.allocate_id`
++ `ids.register_weak`), the lookups `ai_by_id`, `condition_script_by_id`
+and `condition_by_obj_id`, `condition_obj_id_forget(id)`
+(`ids.unregister`), `condition_obj_ids_clear()` (`ids.clear_weak()` now
+also empties the conditions' object-id entries), `ai_ids_sizes()`, and
+`ai_ids_bind_deferred(obj, which, key)` (A+B review M-2: §4.2 A3). An
+entry goes with its row (rowobj::forget / clear). Test-only:
+`_test_object_by_id(id)`, host_bindings.cc's C twin of
+`ids.get_object_by_id` (B6 review M1), cross-checked with the Python one.
+
 **New / removed ops.** New: `condition_activate`, `condition_hook`,
+`refresh_verdict` and `condition_super` (Task B1 and its review),
 `focus_hook` (Got / Lost / Queue), `tree_nodes` (Task B4). Removed: `queue_got_focus`,
 `flush_got_focus`, `pending_truncate`, and `lost_focus` outright (a
 departure's call is `focus_hook(Lost)`); `activation_hook` only for
 `ain_hook` 2. **Exit statement:** a walk whose only events
 are edges on nodes and conditions whose instances define no hook makes no
-CPython call.
+CPython call. Standing exception (B1 review N-3): an instance whose class
+holds a non-callable, non-descriptor attribute of a hook's name (e.g.
+`Activate = 3`) reads NONE by the flag but fails the edges' narrow "no
+such name" proof, so every edge on it pays one `refresh_verdict` call
+(exact, slower; no SDK class does this). And the walk is main-thread only
+(A+B review M-1): every walk entry raises RuntimeError off native_combat's
+`_MAIN_IDENT` before anything runs; the forwarders that branch off main
+(condition_set_active, `_dispatch_lost_focus`, the detach, the mutators)
+keep their attribute bodies.
 
 ### 5.3 SDK-observable order to keep
 
@@ -526,9 +589,34 @@ CPython call.
 - The 7c vectors' `cond.SetActive` / `SetInactive` lines (ruling 5: the
   filter, §9 R1).
 - `_AIScriptInstance` and foreign types stay ASK / hook 2: their ops stay.
-- An instance hook assigned after the flag is decided is not seen
-  (accepted, ruling 5; an SDK grep finds no `.GotFocus =` / `.Activate =`
-  outside `App.py`'s UI bindings).
+- An instance hook assigned after the flag is decided IS seen on the
+  edges since the B1 review M-1 ruling and B2's Override arm: an
+  instance-dict `_on_activated` / `_on_deactivated` / `SetActive` /
+  `SetInactive` / `Activate` / `Deactivate` / `GotFocus` / `LostFocus`
+  answers Override and takes Python's path. Only the R14 flags read by
+  the kernels (SelectTarget's `DamageEvent`) still miss an instance-level
+  method (accepted, ruling 5; an SDK grep finds no `.GotFocus =` /
+  `.Activate =` outside `App.py`'s UI bindings).
+- **THE PATCH RULE** (controller ruling on the A+B review I-1, our design;
+  it supersedes the B4 review m-3 premise, which called GetAllAIsInTree
+  "App (SWIG) surface": the SDK's App.py binds none, though the retail App
+  exposes one, `tools/probes/results/q13b_method_surface.txt`). EDGE /
+  ACTION hooks are CALLED when patched, on the class, a base or the
+  instance (the B1 / B2 identity checks: Stale → `refresh_verdict`,
+  Override → Python's path): a node's `_on_activated` / `_on_deactivated`;
+  a condition's `SetActive` / `SetInactive` (TGCondition's,
+  ConditionScript's) and its instance's `Activate` / `Deactivate`; a focus
+  instance's `GotFocus` / `LostFocus`; the ship's `ClearAI` at the root
+  end; builder and SDK block functions, EvalFuncs and script-instance
+  hooks. Tree-STATE READS are read from the rows and a patch is NOT seen:
+  `HasFocus`, `GetAI`, `GetAllAIsInTree` (on a tree the rows can follow),
+  `GetStatus`, `IsActive`, and a node's `_is_active_in_tree` latch (its
+  own SetInactive is not called on the rows; ArtificialIntelligence's
+  SetActive is gone, A+B review M-3) -- the stage-5 walk's rule for a
+  stock GetStatus, extended. Internal ai_driver glue
+  (`_dispatch_lost_focus`, `_memoisable_evalfunc`, `_activate_builder`)
+  are forwarders into C, not patch points. Cost if wrong: a mod patching a
+  state read loses effect (none known).
 
 ## 6. Track C — death and lifetime, in place, with the AI teardown
 

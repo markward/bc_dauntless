@@ -248,18 +248,39 @@
 //    variable until the return (after the lists' stores); on an error,
 //    the entries the loop variables held (`node`, and `set_inactive`'s
 //    node, the previous one while a LostFocus raised) outlive the list,
-//    in that order. Not called (the Appc contract, as the walk): a
-//    node's own `GetAllAIsInTree`, `HasFocus` or `SetInactive`, or a
-//    patched `ai_driver._dispatch_lost_focus`; the hooks behind them
-//    (LostFocus, `_on_deactivated`, a condition's SetInactive and
-//    Deactivate) are decided as on a walk's edge, so a patch is called.
-//    Ruled (B4 review m-3): `GetAllAIsInTree` is App (SWIG) surface, so an
-//    override on a stock-kind class, a patch of a stock class or an
-//    instance attribute is NOT called for a tree the rows can follow (only
-//    a NotStock node or a -2 member sends the tree to `tree_nodes`); pinned
-//    by test_stage910_edges.py. A row-less member raises R3's TypeError
+//    in that order. Not called (THE PATCH RULE, below): a node's own
+//    `GetAllAIsInTree`, `HasFocus` or `SetInactive`, or a patched
+//    `ai_driver._dispatch_lost_focus`; the hooks behind them (LostFocus,
+//    `_on_deactivated`, a condition's SetInactive and Deactivate) are
+//    edges, decided as on a walk's edge, so a patch is called. So an
+//    override of `GetAllAIsInTree` on a stock-kind class, a patch of a
+//    stock class or an instance attribute is NOT called for a tree the
+//    rows can follow (only a NotStock node or a -2 member sends the tree to
+//    `tree_nodes`); pinned by test_stage910_edges.py. A row-less member raises R3's TypeError
 //    there on the main thread; off the main thread the host's attribute
 //    body duck-types it (aitree.h `deactivate_tree`; B4 review n-4).
+//  - THE PATCH RULE (controller ruling on the Stage 9+10 A+B review I-1;
+//    our design). It supersedes the B4 review m-3 premise, which called
+//    `GetAllAIsInTree` "App (SWIG) surface": the SDK's App.py binds none,
+//    though the retail App exposes one (tools/probes/results/
+//    q13b_method_surface.txt). EDGE / ACTION hooks are CALLED when
+//    patched, on the class, a base or the instance (THE ACTIVATION EDGES'
+//    and THE FOCUS EDGES' identity checks: Stale -> `refresh_verdict`,
+//    Override -> Python's path): a node's `_on_activated` /
+//    `_on_deactivated`; a condition's `SetActive` / `SetInactive`
+//    (TGCondition's, ConditionScript's) and its instance's `Activate` /
+//    `Deactivate`; a focus instance's `GotFocus` / `LostFocus`; the ship's
+//    `ClearAI` at the root end (`root_done`); builder and SDK block
+//    functions, EvalFuncs and script-instance hooks. Tree-STATE READS are
+//    read from the rows and a patch is NOT seen: `HasFocus`, `GetAI`,
+//    `GetAllAIsInTree` (on a tree the rows can follow), `GetStatus`,
+//    `IsActive`, and a node's `_is_active_in_tree` latch (its own
+//    SetInactive is not called on the rows; ArtificialIntelligence's
+//    SetActive is gone, A+B review M-3): the stage-5 walk's rule for a
+//    stock GetStatus, extended. Internal ai_driver glue
+//    (`_dispatch_lost_focus`, `_memoisable_evalfunc`, `_activate_builder`)
+//    are forwarders into C, not patch points. The walk itself runs on the
+//    main thread only (the host's `require_main_walk`, A+B review M-1).
 //  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
