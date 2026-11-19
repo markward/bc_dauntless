@@ -302,7 +302,10 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     assert [e[0] for e in nat.drained] == [bank], nat.drained
     assert [e[12] for e in nat.drained] == [None]
     assert nat.hits == [] and nat.captured == [] and nat.contacts() == []
-    assert [c[3] for c in ref.contacts()] == ["Galaxy"], ref.contacts()
+    # The oracle answers the unreadable shields in Python, so every lit
+    # bank, the point-blank one included, rests there.
+    assert len(ref.contacts()) == len(ref.w.lit), ref.contacts()
+    assert {c[3] for c in ref.contacts()} == {"Galaxy"}, ref.contacts()
     c = nat.counts
     assert (c["k2_present_unpresentable"], c["k2_present_native"]) == (
         1, 0), c

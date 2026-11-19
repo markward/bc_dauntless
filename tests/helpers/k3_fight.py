@@ -290,7 +290,10 @@ def spy_rest_contacts(mp, fn, ship_instances=_OWN):
            tick_damage=tick_damage, ship_instances=si, weapon_type="phaser",
            radius=radius, shields_block=shields)
 
+    prev = oracle_k2.rest_contact
+
     def oracle_rest(**kw):
+        prev(**kw)          # the spies installed before this one (chained)
         fn(**kw)
 
     mp.setattr(oracle_k2, "rest_contact", oracle_rest)
@@ -495,10 +498,24 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
                 None if body is None else hx(tuple(map(float, body))),
                 weapon_kind, spark_count, label(pSet), list(HIT_VFX_KW))))
 
+    def first_sight(**kw):
+        # An unshielded rest's hull flash names its target's set: the
+        # deleted beam_contact's hit_vfx.spawn made `label` see the set
+        # there, in EVERY arm, and `label` numbers unnamed objects by first
+        # sight ("SetClass#n"). The native arm's RestRow vfx row still
+        # labels it at that moment; the oracle (its presentation cut) no
+        # longer would, so this labels it in both arms at the rest, keeping
+        # the numbering the base arms had (a no-op where the set is known).
+        acted = kw["shields_block"] if "shields_block" in kw \
+            else bool(combat.shields_block(kw["ship"]))
+        if not acted:
+            label(frames.containing_set(kw["ship"]))
+
     mp.setattr(hit_vfx, "spawn", spawn_spy)
     mp.setattr(host_io, "shield_hit", shield_spy)
     if _h is not None:
         presentation_observer.add(mp, native)
+        spy_rest_contacts(mp, first_sight)
         if contacts:
             spy_rest_contacts(mp, contact_spy)
 
