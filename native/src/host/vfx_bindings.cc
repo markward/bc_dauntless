@@ -23,6 +23,7 @@
 #include "app_rows.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
+#include "presentation_observer.h"
 #include "scenegraph/instance.h"
 #include "vfx_tables.h"
 
@@ -480,6 +481,16 @@ void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
     s.max_radius = max_radius;
     s.lifetime = lifetime;
     st().shocks.entries.push_back(s);
+}
+
+void hit_append(const HitVfx& e) {
+    st().hits.entries.push_back(e);
+    if (!presentation::observing()) return;
+    presentation::observe(
+        "hit_vfx", tup(e.position), opt_tup(e.normal), e.severity,
+        iid_obj(e.has_iid, e.iid_index, e.iid_gen), opt_tup(e.body_point),
+        opt_tup(e.body_normal), e.weapon_kind, e.spark_count,
+        object_of(e.set));
 }
 
 void explosion_light_descriptors(

@@ -1168,38 +1168,10 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
 # the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
 # is a refusal). Its frozen Python oracle, the former loop body, is
-# tests/helpers/oracle_k2.py. After its walk the drained resting contacts are
-# presented through _phaser_contact. A damage pulse never reaches it: the
-# kernel applies pulses natively (the oracle keeps its own damage branch).
-
-_EVALUATE = object()
-
-
-def _phaser_contact(ship, bank, target, dist: float, dt: float, level,
-                    impact_point, impact_normal, bubble_entry,
-                    ship_instances, shields_block=_EVALUATE) -> None:
-    """One bank's resting contact on a tick with no damage pulse: the beam
-    is still resting on the target, so it still glows and throws sparks
-    there. The spark threshold reads this frame's slice of the beam, so the
-    burst behaves as it did when damage was per-tick. `shields_block` is
-    the kernel's own answer when it has one that nothing has run since (K2's
-    drain); by default beam_contact evaluates its own."""
-    given = {} if shields_block is _EVALUATE \
-        else {"shields_block": shields_block}
-    hit_feedback.beam_contact(
-        ship=target, source=ship,
-        point=impact_point, normal=impact_normal,
-        shield_point=bubble_entry,
-        tick_damage=_phaser_damage_for_tick(
-            max_damage=bank.GetMaxDamage(),
-            max_damage_distance=bank.GetMaxDamageDistance(),
-            dist=dist, dt=dt,
-        ) * PHASER_INTENSITY_SCALE[level],
-        ship_instances=ship_instances,
-        weapon_type="phaser",
-        radius=combat.weapon_splash_radius(bank, None),
-        **given,
-    )
+# tests/helpers/oracle_k2.py. After its walk the drain presents every resting
+# contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
+# Python _phaser_contact went), and the kernel applies the damage pulses
+# natively (the oracle keeps its own damage branch).
 
 
 # K2 stands in for this loop body's helpers: snapshot them now, before any

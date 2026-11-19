@@ -70,6 +70,13 @@ FeedCtx feed_ctx(const pybind11::dict& ctx);
 void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
                      double lifetime, std::int64_t set);
 
+// hit_vfx.spawn's table append for a C caller (Stage 9+10 Task E1: the K2
+// drain's hull flash, k2_present.h): `e` already converted as the binding
+// converts (severity never SHIELD, `set` the Set row handle, -1 None, -2 no
+// row). Reported to the presentation observer once appended ("hit_vfx",
+// presentation_observer.h); the binding's Python calls are not.
+void hit_append(const HitVfx& e);
+
 std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx();
 std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves();
 std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes();

@@ -2,10 +2,10 @@
 R11; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §8 and §9 R11).
 
-Track E presents K2's UNSHIELDED resting contacts natively too (today the
-drain hands them back to Python: ``native_combat._k2_present_batch`` ->
-``host_loop._phaser_contact`` -> ``hit_feedback.beam_contact`` ->
-``_hull_impact_visual``). This records today's rests over scripted scenes
+Track E presents K2's UNSHIELDED resting contacts natively too (at Task 0
+the drain handed them back to Python: ``native_combat._k2_present_batch``
+-> ``host_loop._phaser_contact`` -> ``hit_feedback.beam_contact`` ->
+``_hull_impact_visual``, all deleted by Task E1). This recorded those rests over scripted scenes
 (:data:`CASES`), built directly from objects, no mission: a Galaxy and a
 Vor'cha (stock hardpoints) and, in one case, a rock, in one registered set;
 banks lit by hand at their target every tick (beams on, no dwell: every
@@ -178,16 +178,16 @@ class World:
 
 
 def observe(w):
-    """THE OBSERVATION (controller ruling C1): today's spies. Every
-    presentation output in order, and per tick the rests presented (their
-    bank and target), their number whichever side presented them, and the
-    rests skipped as gone. E1 retargets exactly this function to its native
-    readback / presentation observer (and re-installs nothing else); its
-    rows must not change."""
-    import _dauntless_host as _h
-    from engine import host_io
-    from engine.appc import hit_vfx, native_combat as nc
-    from tests.helpers.k3_fight import capture_native_shield_hits
+    """THE OBSERVATION (controller ruling C1), retargeted by Task E1 to the
+    native presentation observer (native/src/host/presentation_observer.h;
+    tests/helpers/presentation_observer.py): every presentation output in
+    order, and per tick the rests presented (their bank and target), their
+    number and the rests skipped as gone. The drain presents every rest
+    natively now (native/src/host/k2_present.h); the rows are the ones the
+    deleted Python spies logged (hit_vfx.spawn, host_io.shield_hit,
+    host_io.world_to_body, the drain's capture and hand-back), unchanged."""
+    from engine.appc import native_combat as nc
+    from tests.helpers import presentation_observer
     mp = w.mp
     w.rests = []
 
@@ -205,52 +205,29 @@ def observe(w):
         w.rests = []
     w.end_tick = end_tick
 
-    def obj(h):
-        return w.label(nc.row_object(h))
-
     def shield_row(iid_present, point, rgba, intensity, radius):
         w.trace.append(["shield", w.n, iid_present, _hx(point),
                         [_hx(float(c)) for c in rgba], _hx(float(intensity)),
                         _hx(float(radius))])
 
-    real_drain = _h.combat_k2_drain
-
-    def drain():
-        entries = real_drain()
-        for e in entries:
-            w.rests.append([obj(e[0]), obj(e[1])])
-        return entries
-    mp.setattr(_h, "combat_k2_drain", drain)
-
-    def native(item):
-        w.rests.append([obj(item[0]), obj(item[1])])
-        shield_row(item[2] is not None, item[3], item[5], item[6], item[7])
-    capture_native_shield_hits(mp, native)
-
-    def vfx(position, normal=None, severity=None, *, instance_id=None,
-            body_point=None, body_normal=None, weapon_kind=1, spark_count=0,
-            pSet=None):
-        w.trace.append(["hit_vfx", w.n, _hx(position), _hx(normal),
-                        int(severity), w.iid(instance_id),
-                        _hx(body_point), _hx(body_normal), weapon_kind,
-                        spark_count, None if pSet is None else
-                        pSet.GetName()])
-    mp.setattr(hit_vfx, "spawn", vfx)
-    real_shield = host_io.shield_hit
-
-    def shield_hit(iid, point, rgba=(0.0, 0.0, 0.0, 0.0), intensity=1.0,
-                   radius=0.0):
-        shield_row(iid is not None, point, rgba, intensity, radius)
-        return real_shield(iid, point, rgba, intensity, radius)
-    mp.setattr(host_io, "shield_hit", shield_hit)
-    real_w2b = host_io.world_to_body
-
-    def world_to_body(iid, point, normal, drawn=False):
-        out = real_w2b(iid, point, normal, drawn)
-        w.trace.append(["world_to_body", w.n, w.iid(iid), _hx(point),
-                        _hx(normal), _hx(out)])
-        return out
-    mp.setattr(host_io, "world_to_body", world_to_body)
+    def on(kind, *a):
+        if kind == "k2_rest":
+            w.rests.append([w.label(a[0]), w.label(a[1])])
+        elif kind == "shield_hit":
+            _bank, _target, iid, view, _rel, rgba, intensity, radius = a
+            shield_row(iid is not None, view, rgba, intensity, radius)
+        elif kind == "world_to_body":
+            iid, point, normal, out = a
+            w.trace.append(["world_to_body", w.n, w.iid(iid), _hx(point),
+                            _hx(normal), _hx(out)])
+        elif kind == "hit_vfx":
+            (position, normal, severity, iid, body_point, body_normal,
+             weapon_kind, spark_count, pSet) = a
+            w.trace.append(["hit_vfx", w.n, _hx(position), _hx(normal),
+                            int(severity), w.iid(iid), _hx(body_point),
+                            _hx(body_normal), weapon_kind, spark_count,
+                            None if pSet is None else pSet.GetName()])
+    presentation_observer.add(mp, on)
 
 
 def run(mp, case) -> list:

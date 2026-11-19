@@ -1162,6 +1162,26 @@ oracle_k2.py`'s rest presentation (it calls `beam_contact`) is cut: K2's
 presentation is held by the K2 rest vectors (R11), its damage by the K2
 differential as before.
 
+**As built (Task E1).** `native/src/host/k2_present.{h,cc}` (exact-FP
+list) presents every drained rest; `combat_k2_drain` returns nothing and a
+TEST-ONLY `combat_k2_rests()` reads the queue. The bank's `_max_damage`,
+`_max_damage_distance` and `_damage_radius_factor` are read from its row
+(state reads, the one patch rule: a patched `GetDamageRadiusFactor` is no
+longer called at the drain). New counts: `k2_present_gone` moved native, and
+`k2_present_unpresentable` (our design) counts a rest the drain cannot
+present and draws nothing for: its shields answer unknown (the deleted
+Python evaluated `combat.shields_block`), a power level that indexes no
+intensity (Python raised `IndexError`), an instance with no view offset.
+A Python error inside the drain (only `walk.live` or the test observer can
+raise there) ends it at once; the deleted batch presented the others first.
+The oracle keeps a rest's INPUTS (`oracle_k2.rest_contact`, a no-op hook)
+so the differentials still compare each rest by its arguments
+(`k3_fight.spy_rest_contacts`); its presentation is cut. The golden spies
+read the TEST-ONLY presentation observer (`presentation_observer.h`:
+`k2_rest`, `shield_hit`, `world_to_body`, `hit_vfx`), the rows unchanged;
+a rest's shield / VFX rows are `RestRow`s, kept by the golden rows and left
+out by `compare_calls`.
+
 ## 9. Stage-start recording plan (Task 0: before ANY code change)
 
 All recorded from `1127a7a2d`'s Python, by recorders committed in Task 0.

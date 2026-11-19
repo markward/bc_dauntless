@@ -129,15 +129,14 @@ _counts = {"native_calls": 0, "fallbacks": 0}
 _K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "tractor_row")
 _k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
 # K2 (Stage 3b: no whole-step stand-down is left; the kernel refuses what
-# it cannot represent, counts()["k2_refusals"]). The drain (run_k2, spec
-# 2026-11-02 §4.4): "k2_present_python", resting
-# contacts presented by the Python batch; "k2_present_gone", drained
-# contacts skipped because an object they name was freed or unregistered
-# before the drain. (The ones the drain presents natively, the shield
-# splash, are the binding's "k2_present_native", combat_k2_counts.)
-_k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
-# The drain's native presentation constants as last sent
-# (combat_k2_present_constants): (intensity, default radius), None unsent.
+# it cannot represent, counts()["k2_refusals"]). The drain presents every
+# resting contact natively since Stage 9+10 Task E1 (native/src/host/
+# k2_present.h; the binding's "k2_present_native", "k2_present_gone",
+# "k2_present_unpresentable"): "k2_present_python", the rests a Python batch
+# presented, is pinned at 0 (no Python batch is left).
+_k2_steps = {"k2_present_python": 0}
+# The drain's presentation constants as last sent
+# (combat_k2_present_constants: _k2_present_constants()), None unsent.
 _k2_present_sent = [None]
 # THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
 # row-tokens-design.md §2.2; our design): handle -> object for every row
@@ -806,10 +805,13 @@ def counts() -> dict:
     refused ship or bank (which undo the writes and entries they counted)
     can overcount} (k2_beams.h), plus "k2_present_native" (drained resting
     contacts the drain presented itself: the shield splash, spec 2026-11-02
-    §4.4), "k2_present_python" (drained resting contacts the Python batch
-    presented) and "k2_present_gone" (drained ones skipped: an object they
-    name was freed or unregistered before the drain; the three sum to the
-    drained contacts).
+    §4.4; every one since Stage 9+10 Task E1, native/src/host/
+    k2_present.h), "k2_present_gone" (drained ones skipped: an object they
+    name was freed or unregistered before the drain),
+    "k2_present_unpresentable" (drained ones the drain could not present:
+    shields unknown, a power level that indexes no intensity, an instance
+    with no view offset; the three sum to the drained contacts) and
+    "k2_present_python" (pinned at 0: no Python batch is left).
 
     can_detect (sensor_detect.h SensorSkips): "sensor_skipped_members"
     ({rock_members, concealment_nebulae, jammed_nebulae: n}): set-list
@@ -10393,10 +10395,9 @@ def _run_k0() -> None:
 # batch after the walk (spec 2026-11-13 §3.2, until Stage 3d) and appends the
 # queue entries (a firing bank's LOOP_STOP, each pulse's HIT_PRESENT /
 # WEAPON_HIT ...). After DONE run_k2 drains the resting contacts the kernel
-# queued: the drain presents the shield splashes it can itself (spec 2026-11-02
-# §4.4, with the constants _k2_send_present_constants sent) and returns the
-# rest, which run_k2 presents in one batch (_k2_present_batch): presentation,
-# after the kernel.
+# queued: the drain presents every one natively (native/src/host/
+# k2_present.h, with the constants _k2_send_present_constants sent; Stage
+# 9+10 Task E1): presentation, after the kernel.
 #
 # NO PYTHON MID-KERNEL (spec 2026-11-13 §4.1-§4.4; our design, fire
 # control's k1_no_fire precedent). What the mirror answers is answered
@@ -10416,13 +10417,14 @@ def _run_k0() -> None:
 # (DamageableObject adds IsDead): the kernel ports those
 # (tests/unit/test_native_k2_override_guard.py, statically, reads
 # _K2_ROLES). Presentation internals are not a mod surface either (ruling
-# Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2):
-# hit_feedback.beam_contact, hit_feedback._mesh_xyz, host_io.shield_hit and
-# combat.weapon_splash_radius. The drain's native shield splash stands in
-# for them, so a patch of one is not obeyed for a splash the drain presents
-# (it still is for every entry the drain returns to the Python batch). The
-# differentials spy them and compare the native splashes through
-# combat_present_capture.
+# Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2): the drain
+# presents every rest natively (Stage 9+10 Task E1; the deleted
+# hit_feedback.beam_contact / host_loop._phaser_contact), reading the bank's
+# values from its row, so a patch of hit_feedback._mesh_xyz,
+# host_io.shield_hit / world_to_body, hit_vfx.spawn, combat.
+# weapon_splash_radius or a bank getter is not obeyed for a rest. The
+# differentials and the golden spies see the drain's presentation through
+# the TEST-ONLY presentation observer (presentation_observer.h).
 
 _k2_done_id = None
 _k2_hl = None
@@ -10733,93 +10735,18 @@ class _K2PhaserContext(_K2Context):
 # (Stage 7d Task 5): tests/fixtures/k2_planets_vectors.json.
 
 
-def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
-               bubble_xyz) -> tuple:
-    """A drained rest's points as the Python loop held them: (emitter_pos,
-    target_pos, impact_point, impact_normal, bubble_entry). The impact IS
-    target_pos on the "fallback" tier and IS emitter_pos on the "origin"
-    tier (combat._resolve_hit_point / ray_sphere_entry return the very
-    object they were given); the mesh and sphere tiers made their own. The
-    "bubble" tier is a beam blocker's met at its shield bubble with no mesh
-    normal: its point IS the bubble entry (beam_blockers.first_blocker's
-    `point = b`; k2_beams.h, THE BLOCKER)."""
-    emitter = TGPoint3(*emitter_xyz)
-    target_pos = TGPoint3(*target_xyz)
-    bubble = None if bubble_xyz is None else TGPoint3(*bubble_xyz)
-    if tier == "fallback":
-        point = target_pos
-    elif tier == "origin":
-        point = emitter
-    elif tier == "bubble":
-        point = bubble
-    else:
-        point = TGPoint3(*impact_xyz)
-    normal = None if normal_xyz is None else TGPoint3(*normal_xyz)
-    return emitter, target_pos, point, normal, bubble
-
-
-def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
-    """The drained resting contacts (combat_k2_drain), in queue order: each
-    presented by host_loop._phaser_contact on the rebuilt points, with the
-    power level and shields answer the kernel took at contact time
-    (k2_beams.h, RESTING CONTACTS; a shields answer of None, which the
-    kernel could not give, is left to beam_contact's own evaluation). An
-    entry naming an object freed or unregistered since it was queued is
-    skipped (counted "k2_present_gone"): Python would have presented it
-    before then. A presentation that raises does not stop the others:
-    every entry is presented, then the first exception is re-raised, each
-    later one noted on it (its type and message)."""
-    err = None
-    for e in entries:
-        if any(walk.live(h) is None for h in e[:4]):
-            _k2_steps["k2_present_gone"] += 1
-            continue
-        _k2_steps["k2_present_python"] += 1
-        try:
-            _k2_present_rest(e, walk, dt, ship_instances)
-        except Exception as x:
-            if err is None:
-                err = x
-            else:
-                err.add_note("combat K2: a later resting contact's "
-                             "presentation raised %s: %s"
-                             % (type(x).__name__, x))
-    if err is not None:
-        raise err
-
-
-def _k2_present_rest(e, walk, dt, ship_instances) -> None:
-    """One drained rest (never a pulse: the kernel applies those):
-    host_loop._phaser_contact on the rebuilt points. The system (`yh`) is
-    resolved as before, so a rest naming a freed one still raises."""
-    (bh, th, sh, yh, emitter, target_pos, dist, _aim, impact, normal,
-     tier, bubble, shields, _flush, level) = e[:15]
-    bank, target, ship, _sys = (walk.obj(bh), walk.obj(th), walk.obj(sh),
-                                walk.obj(yh))
-    _e, _t, point, n, b = _k2_points(emitter, target_pos, impact, normal,
-                                     tier, bubble)
-    if shields is None:
-        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
-                               n, b, ship_instances)
-    else:
-        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
-                               n, b, ship_instances, shields_block=shields)
-
-
 def run_k2(ships, dt, ship_instances) -> None:
     """Drive the open K2 session: ONE combat_k2_next() call, which returns
     DONE (the walk writes the rows only -- they own every weapon field it
     writes, Stage 3b -- and the binding applies the damage pulses' writes
     in one batch and appends the queue entries before it returns);
     then the resting contacts the kernel queued are drained: the drain
-    presents a shielded one whose instance and view offset the kernel knew
-    itself (the shield splash, natively), and the rest are presented in one
-    batch (_k2_present_batch). The refusals counted for the first time are
-    logged (_k2_log_refusals). On any exception the session is abandoned
-    (the kernel undoes what it wrote; an abandoned walk's queue of
-    resting contacts is dropped unpresented, its effect-queue entries kept:
-    ruling F5) and the exception re-raised, a raise in the batch after the
-    batch.
+    presents every one natively (native/src/host/k2_present.h: the shield
+    splash, or the hull flash and sparks; Stage 9+10 Task E1). The refusals
+    counted for the first time are logged (_k2_log_refusals). On any
+    exception the session is abandoned (the kernel undoes what it wrote; an
+    abandoned walk's queue of resting contacts is dropped unpresented, its
+    effect-queue entries kept: ruling F5) and the exception re-raised.
 
     THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
     stepping `cb.phasers` outside the tick's scope), the session opens its
@@ -10845,9 +10772,7 @@ def _run_k2(ships, dt, ship_instances) -> None:
             raise RuntimeError("combat K2: unknown record %r" % (rec,))
         if rec[1]:
             _k2_log_refusals(rec[1])
-        entries = _h.combat_k2_drain()
-        if entries:
-            _k2_present_batch(entries, walk, dt, ship_instances)
+        _h.combat_k2_drain()
         _h.combat_k2_end()
     except BaseException:
         if _h.combat_k2_open():
@@ -10879,13 +10804,30 @@ def _tracked_instances():
     return _tracked_cls
 
 
+def _k2_present_constants() -> tuple:
+    """What the drain's native presentation reads from Python (k2_present.h),
+    each from its one home: the shield splash's intensity and default
+    radius, host_loop.PHASER_INTENSITY_SCALE, and _hull_impact_visual's
+    spark policy (hit_feedback.SPARK_HULL_THRESHOLD, the phaser and rock
+    base counts and kinds, Severity.HULL)."""
+    from engine.appc import combat, hit_feedback as hf
+    return (float(hf.shield_impact_intensity("phaser")),
+            float(combat.PHASER_DEFAULT_DAMAGE_RADIUS),
+            tuple(float(x) for x in _k2_hl.PHASER_INTENSITY_SCALE),
+            float(hf.SPARK_HULL_THRESHOLD),
+            int(hf._SPARK_BASE_COUNT[hf.SPARK_KIND_PHASER]),
+            int(hf._SPARK_BASE_COUNT[hf.SPARK_KIND_ROCK]),
+            int(hf.SPARK_KIND_PHASER), int(hf.SPARK_KIND_ROCK),
+            int(hf.Severity.HULL))
+
+
 def _k2_send_present_constants() -> None:
-    """The drain's native shield splash takes beam_contact's intensity and
-    its default radius from here, never from C++ literals: sent when they
-    differ from what was last sent (spec 2026-11-02 §4.4)."""
-    from engine.appc import combat, hit_feedback
-    consts = (float(hit_feedback.shield_impact_intensity("phaser")),
-              float(combat.PHASER_DEFAULT_DAMAGE_RADIUS))
+    """The drain's presentation constants (_k2_present_constants), never
+    C++ literals: sent when they differ from what was last sent (spec
+    2026-11-02 §4.4; Stage 9+10 Task E1)."""
+    if _k2_hl is None:          # host_loop's import takes the snapshot
+        import engine.host_loop  # noqa: F401
+    consts = _k2_present_constants()
     if consts != _k2_present_sent[0]:
         _h.combat_k2_present_constants(*consts)
         _k2_present_sent[0] = consts
@@ -12350,7 +12292,7 @@ def set_max_condition(sub, value) -> bool:
 def _kdmg_ctx(weapon: str, ship_instances) -> dict:
     """The kernels' damage context (the binding's k2_pulse_ctx keys) for a
     `weapon` ("phaser" / "torpedo") step: computed exactly as combat.
-    apply_hit and host_loop._phaser_contact read them."""
+    apply_hit and the K2 damage pulse read them."""
     import App
     from engine.appc import combat
     from engine.appc.weapon_subsystems import PhaserSystem

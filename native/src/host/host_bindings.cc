@@ -35,6 +35,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
+#include "k2_present.h"
 #include "particle_records.h"
 #include "death_walk.h"
 #include "countdown_walks.h"
@@ -4425,133 +4426,9 @@ void k2_contact_fields(py::list& items, const dauntless::combat::K2Contact& c,
     items.append(c.flush_dwell);
 }
 
-// ── K2's native presentation at the drain (spec 2026-11-02 §4.4) ─────────
-// What Python sends once per change (combat_k2_present_constants), the test
-// capture (combat_present_capture) and the rests presented here
-// ("k2_present_native", combat_k2_counts).
-struct K2Present {
-    bool have_consts = false;     // nothing is presented natively until sent
-    double intensity = 0.0;       // hit_feedback.shield_impact_intensity("phaser")
-    double default_radius = 0.0;  // combat.PHASER_DEFAULT_DAMAGE_RADIUS
-    PyObject* capture = nullptr;  // owned: a list, or nullptr (off)
-    std::int64_t presented = 0;
-};
-
-K2Present& k2_present() {
-    static K2Present* p = new K2Present;  // never destroyed: owns a reference
-    return *p;
-}
-
-// A Python error on the native-presentation path: an Exception is cleared
-// (the caller then routes the entry to the Python batch, which meets the
-// same call again in Python -- a raising or side-effecting
-// GetDamageRadiusFactor runs twice; accepted under ruling Q2); anything
-// else (KeyboardInterrupt, SystemExit) propagates out of the drain.
-void k2_present_clear_or_raise() {
-    if (!PyErr_ExceptionMatches(PyExc_Exception))
-        throw py::error_already_set();
-    PyErr_Clear();
-}
-
-// combat.weapon_splash_radius(bank, None): the bank's own
-// GetDamageRadiusFactor() when > 0 (as float()), else the default. nullopt,
-// the Exception cleared (k2_present_clear_or_raise), when any step raises:
-// the entry then goes to the Python batch, which repeats the call
-// (hasattr included) in Python.
-std::optional<double> k2_splash_radius(PyObject* bank, double fallback) {
-    py::object r = py::reinterpret_steal<py::object>(
-        PyObject_CallMethod(bank, "GetDamageRadiusFactor", nullptr));
-    if (!r) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    if (PyFloat_CheckExact(r.ptr())) {
-        const double d = PyFloat_AS_DOUBLE(r.ptr());
-        return d > 0.0 ? d : fallback;
-    }
-    const py::float_ zero(0.0);
-    const int gt = PyObject_RichCompareBool(r.ptr(), zero.ptr(), Py_GT);
-    if (gt < 0) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    if (!gt) return fallback;
-    py::object f = py::reinterpret_steal<py::object>(PyNumber_Float(r.ptr()));
-    if (!f) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    return PyFloat_AS_DOUBLE(f.ptr());
-}
-
-// hit_feedback.beam_contact's shield branch for one drained rest, here,
-// when it can be: the shields answer True, the target's instance id and its
-// set's view offset known at contact time, the constants sent, the four
-// objects it names still live (walk.live, through the session's applier
-// context: else the Python batch counts it gone) and the bank's radius
-// factor read cleanly. Then exactly what Python pushes: the anchor (the
-// bubble entry, else the impact point) shifted into VIEW coordinates in
-// double (hit_feedback._mesh_xyz: frames.shifted keeps the point itself for
-// a zero offset), minus the instance's double translation
-// (host_io._instance_relative; a stale instance pushes nothing), narrowed as
-// the binding narrows, through push_shield_hit. rgba (0, 0, 0, 0): the
-// ship's default ShieldGlowColor. False: the entry goes to Python.
-template <class Vec>
-bool k2_present_rest(const dauntless::combat::K2Rest& e, const Vec& vec) {
-    namespace cb = dauntless::combat;
-    K2Present& st = k2_present();
-    const cb::K2Contact& c = e.contact;
-    if (!st.have_consts || !c.shields_block || !*c.shields_block || !e.iid ||
-        !e.view_known)
-        return false;
-    auto& applier = dauntless::host::write_applier();
-    if (!applier.has_context()) return false;
-    py::object bank;
-    for (const std::int64_t h : {c.bank, c.target, c.ship, c.system}) {
-        py::object o = py::reinterpret_steal<py::object>(applier.live(h));
-        if (!o) {
-            // To the Python batch, whose walk.live meets it again.
-            k2_present_clear_or_raise();
-            return false;
-        }
-        if (o.is_none()) return false;
-        if (!bank) bank = std::move(o);
-    }
-    const std::optional<double> radius =
-        k2_splash_radius(bank.ptr(), st.default_radius);
-    if (!radius) return false;
-    const cb::Vec3& a = c.bubble ? *c.bubble : c.hit.point;
-    cb::Vec3 p = a;
-    if (e.view_offset) {
-        const cb::Vec3& o = *e.view_offset;
-        if (!(o[0] == 0.0 && o[1] == 0.0 && o[2] == 0.0))
-            p = {a[0] + o[0], a[1] + o[1], a[2] + o[2]};
-    }
-    const scenegraph::InstanceId id{e.iid->index, e.iid->generation};
-    std::optional<cb::Vec3> rel;
-    if (const auto t = instance_translation_for_python(id))
-        rel = cb::Vec3{p[0] - t->x, p[1] - t->y, p[2] - t->z};
-    // The capture first: an append that raises (a test's list) leaves this
-    // splash unpushed and uncounted; the drain then raises, run_k2 abandons
-    // the step, and the later rests it had taken are not presented.
-    if (st.capture != nullptr) {
-        py::tuple item = py::make_tuple(
-            c.bank, c.target, id, vec(p),
-            rel ? py::object(vec(*rel)) : py::object(py::none()),
-            py::make_tuple(0.0, 0.0, 0.0, 0.0), st.intensity, *radius);
-        if (PyList_Append(st.capture, item.ptr()) < 0)
-            throw py::error_already_set();
-    }
-    if (rel)
-        push_shield_hit(id,
-                        glm::vec3(static_cast<float>((*rel)[0]),
-                                  static_cast<float>((*rel)[1]),
-                                  static_cast<float>((*rel)[2])),
-                        glm::vec4(0.0f), static_cast<float>(st.intensity),
-                        static_cast<float>(*radius));
-    ++st.presented;
-    return true;
-}
+// ── K2's presentation at the drain: k2_present.h (Stage 9+10 Task E1) ────
+// Every drained rest is presented natively there (the shield splash, or the
+// hull flash and sparks); combat_k2_counts reads its counts.
 
 // Marks the delivery for its scope (cleared on a throw too).
 struct K2Delivering {
@@ -16460,6 +16337,12 @@ std::optional<V3d> translation(scenegraph::InstanceId id) {
     return V3d{t->x, t->y, t->z};
 }
 
+void shield_hit(scenegraph::InstanceId id, const float point[3],
+                float intensity, float radius) {
+    push_shield_hit(id, glm::vec3(point[0], point[1], point[2]),
+                    glm::vec4(0.0f), intensity, radius);
+}
+
 std::optional<Hit> ray_trace(scenegraph::InstanceId id, const float origin[3],
                              const float direction[3], float max_dist,
                              bool rest_pose) {
@@ -22951,6 +22834,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::death_walk::install(m);
     dauntless::host::countdown_walks::install(m);
     dauntless::host::damage_queues::install(m);
+    // ── K2's resting contacts presented natively (k2_present.h; E1) ──────
+    dauntless::host::k2_present::install(m);
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
@@ -26659,6 +26544,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k2_kernel().begin(std::move(ships), dt, now, use_memo,
                                         drift_now, std::move(c),
                                         !ctx.contains("iids"));
+                  dauntless::host::k2_present::begin(dt);
               },
               py::arg("ship_handles"), py::arg("dt"), py::arg("now"),
               py::arg("use_memo"), py::arg("drift_now"), py::arg("ctx"),
@@ -27465,19 +27351,26 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return py::make_tuple(static_cast<int>(r.kind), fresh);
         }, "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
-              [vec] {
+              [] {
                   k2_not_delivering("drain()");
-                  // A shielded rest whose instance and view offset the
-                  // kernel knew is presented here, in queue order
-                  // (k2_present_rest); every other one is returned, in
-                  // queue order, for the Python batch: CONTACT's fields
-                  // from `bank` to `flush_dwell`, then what the kernel took
-                  // at contact time (k2_beams.h, K2Rest): level, iid (an
-                  // InstanceId) or None, view offset or None.
-                  std::vector<cb::K2Rest> rests = cb::k2_kernel().take_rests();
+                  // Every queued rest is presented here, in queue order
+                  // (k2_present.h: the shield splash, or the hull flash and
+                  // sparks; a rest naming a freed object skipped and
+                  // counted gone). Nothing comes back to Python.
+                  const std::vector<cb::K2Rest> rests =
+                      cb::k2_kernel().take_rests();
+                  dauntless::host::k2_present::present_all(rests);
+              },
+              "Present the resting contacts queued for the drain, taken "
+              "(the queue is left empty): after DONE, before combat_k2_end "
+              "(k2_beams.h, RESTING CONTACTS; k2_present.h). Needs the "
+              "session's applier context and the constants "
+              "(combat_k2_present_constants) when there is one to present.");
+        m.def("combat_k2_rests",
+              [vec] {
+                  // TEST-ONLY readback: the queue as it stands (not taken).
                   py::list out;
-                  for (const cb::K2Rest& e : rests) {
-                      if (k2_present_rest(e, vec)) continue;
+                  for (const cb::K2Rest& e : cb::k2_kernel().rests()) {
                       py::list items;
                       k2_contact_fields(items, e.contact, vec);
                       items.append(e.level);
@@ -27492,41 +27385,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   }
                   return out;
               },
-              "The resting contacts queued for the drain, taken (the queue "
-              "is left empty): after DONE, before combat_k2_end (k2_beams.h, "
-              "RESTING CONTACTS). The shielded ones whose instance and view "
-              "offset "
-              "the kernel knew are presented here (the shield splash, spec "
-              "2026-11-02 §4.4); the rest are returned, in walk order.");
-        m.def("combat_k2_present_constants",
-              [](double intensity, double default_radius) {
-                  K2Present& st = k2_present();
-                  st.intensity = intensity;
-                  st.default_radius = default_radius;
-                  st.have_consts = true;
-              },
-              py::arg("intensity"), py::arg("default_radius"),
-              "The drain's native presentation constants: "
-              "hit_feedback.shield_impact_intensity(\"phaser\") and "
-              "combat.PHASER_DEFAULT_DAMAGE_RADIUS (sent by k2_phasers when "
-              "they change; until then the drain presents nothing).");
-        m.def("combat_present_capture",
-              [](py::object lst) {
-                  if (!lst.is_none() && !PyList_Check(lst.ptr()))
-                      throw py::type_error(
-                          "combat_present_capture: a list or None");
-                  K2Present& st = k2_present();
-                  PyObject* old = st.capture;
-                  st.capture = lst.is_none() ? nullptr : Py_NewRef(lst.ptr());
-                  Py_XDECREF(old);
-              },
-              py::arg("lst"),
-              "Tests: while set, every rest the drain presents natively is "
-              "also appended to `lst` as (bank, target, iid, view_xyz, "
-              "relative_xyz | None, rgba, intensity, radius) -- view_xyz "
-              "the point host_io.shield_hit would be given, relative_xyz "
-              "what host_io._instance_relative would make of it (None: the "
-              "instance is stale, nothing pushed). None turns it off.");
+              "TEST-ONLY: the resting contacts queued for the drain, in walk "
+              "order, not taken: CONTACT's fields from `bank` to "
+              "`flush_dwell`, then what the kernel took at contact time "
+              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None, "
+              "view offset or None.");
         m.def("combat_k2_end",
               [] {
                   k2_not_delivering("end()");
@@ -27568,8 +27431,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 entries[cb::k1_effect_name(static_cast<cb::K1Effect>(i))] =
                     c.entries[i];
             d["k2_entries"] = entries;
-            // Drained rests the drain presented itself (the shield splash).
-            d["k2_present_native"] = k2_present().presented;
+            // Drained rests the drain presented, skipped as gone, and could
+            // not present (k2_present.h).
+            const auto& pc = dauntless::host::k2_present::counts();
+            d["k2_present_native"] = pc.presented;
+            d["k2_present_gone"] = pc.gone;
+            d["k2_present_unpresentable"] = pc.unpresentable;
             // THE DAMAGE PULSE: pulses applied in the walk.
             d["k2_native_pulses"] = c.native_pulses;
             // THE BLOCKER: contacts a ship in the way took, banks a planet
@@ -27607,7 +27474,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                          m.attr("__name__").ptr())));
         m.def("combat_k2_reset_counts", [] {
             cb::k2_kernel().reset_counts();
-            k2_present().presented = 0;
+            dauntless::host::k2_present::counts() = {};
         });
 
         // ── The queue entries' resolver (combat_write_apply.h) ───────────

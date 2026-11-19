@@ -550,9 +550,12 @@ def _hull_impact_visual(*, ship, point, normal, severity, weapon_type,
                         absorbed_hull, ship_instances) -> None:
     """The flash-and-sparks burst for a hit that reached the hull.
 
-    Split out of dispatch so the per-frame beam feedback (`beam_contact`)
-    can fire the same visual without the once-per-HIT parts: audio, the
-    smoke puff, the scorch decal and the camera shake.
+    Split out of dispatch so the per-frame beam feedback could fire the
+    same visual without the once-per-HIT parts: audio, the smoke puff, the
+    scorch decal and the camera shake. That beam feedback (a K2 resting
+    contact) is native since Stage 9+10 Task E1 (native/src/host/
+    k2_present.h, the C twin of this body for severity HULL, weapon
+    "phaser"): a change here changes it in the same commit.
     """
     from engine.appc import hit_vfx
     # HULL or CRITICAL — hit_vfx.spawn handles both, filtered by severity.
@@ -604,56 +607,3 @@ def _hull_impact_visual(*, ship, point, normal, severity, weapon_type,
         spark_count=(spark_count if body_point is not None else 0),
         pSet=frames.containing_set(ship))
 
-
-_EVALUATE = object()
-
-
-def beam_contact(*, ship, source, point, normal, shield_point, tick_damage,
-                 ship_instances, weapon_type="phaser", radius=0.0,
-                 shields_block=_EVALUATE) -> None:
-    """Cosmetic feedback for a beam RESTING on a target this frame.
-
-    A beam's DAMAGE arrives in pulses (one flush per 0.53 s of dwell, see
-    weapon_subsystems.BEAM_DWELL_FLUSH_S) but its impact does not: BC draws
-    the beam's glow at the contact point every frame (the engine's
-    PhaserLights.tga sprite, bible 14.1). Ours is the flash and its spark
-    burst, and when the damage moved to pulses they went with it — two
-    impacts a second instead of sixty, which live read as the glowing hull
-    hit and the ejected debris disappearing.
-
-    So this runs on every contact frame that is NOT a flush frame and does
-    only the continuous half: the shield splash, or the hull flash and
-    sparks. Everything belonging to a HIT — damage, audio, smoke, the
-    scorch decal, the plating wear, camera shake — stays on the pulse, in
-    apply_hit -> dispatch.
-
-    `tick_damage` is what this frame's slice of the beam would deposit. It
-    feeds the spark threshold, so the burst behaves exactly as it did when
-    damage was applied every tick.
-
-    `shields_block` is combat.shields_block(ship)'s answer when the caller
-    already has it and nothing has run since (the native K2 step passes the
-    loop's own); by default it is evaluated here.
-    """
-    if shields_block is _EVALUATE:
-        from engine.appc.combat import shields_block as _shields_block
-        shields_block = _shields_block(ship)
-    if shields_block:
-        if ship_instances is None:
-            return
-        iid = ship_instances.get(ship)
-        if iid is None:
-            return
-        anchor = shield_point if shield_point is not None else point
-        host_io.shield_hit(
-            iid,
-            _mesh_xyz(ship, anchor),
-            (0.0, 0.0, 0.0, 0.0),
-            shield_impact_intensity(weapon_type),
-            float(radius),
-        )
-        return
-    _hull_impact_visual(
-        ship=ship, point=point, normal=normal, severity=Severity.HULL,
-        weapon_type=weapon_type, absorbed_hull=float(tick_damage),
-        ship_instances=ship_instances)

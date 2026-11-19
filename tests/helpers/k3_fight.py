@@ -222,11 +222,26 @@ def eligibility_view(player, ships, eligible, label):
 class ShieldedContact(tuple):
     """A spy's beam_contact row for a contact that acted on shields up on a
     target with an instance id: its whole presentation is the shield_hit it
-    makes, and the K2 drain makes most of those in C++ with no beam_contact
-    call at all (spec 2026-11-02 §4.4). compare_calls leaves these rows out
-    and compares the shield hits -- the shield_hit spy's rows and the
-    drain's captured ones (capture_native_shield_hits) alike. Still a tuple:
-    a test reading the log sees it as any other row."""
+    makes (spec 2026-11-02 §4.4; the K2 drain has made every one natively
+    since, and with no beam_contact call at all since Stage 9+10 Task E1).
+    compare_calls and the golden rows leave these rows out and compare the
+    shield hits. Still a tuple: a test reading the log sees it as any other
+    row."""
+
+    __slots__ = ()
+
+
+class RestRow(tuple):
+    """A presentation row a K2 RESTING CONTACT made natively: the shield
+    hit or hit VFX the drain presented for it (native/src/host/
+    k2_present.h), reported by the presentation observer. By value it IS
+    the row the deleted Python spies logged (hit_vfx.spawn / the drain's
+    shield capture), so the golden rows keep it (split_calls). compare_calls
+    leaves it out: the K2 oracle no longer presents a rest (its presentation
+    is cut, spec 2026-11-19 §8.2; R11's vectors hold it), so a differential
+    compares a rest by its inputs only -- the "beam_contact" row, made from
+    oracle_k2.rest_contact in the reference arm and from the observer's
+    "k2_rest" in the native arm (spy_rest_contacts)."""
 
     __slots__ = ()
 
@@ -234,49 +249,68 @@ class ShieldedContact(tuple):
 def contact_row(row, acted, ship_instances, ship):
     """A beam_contact spy's `row`, marked ShieldedContact when `acted` and
     the target has an instance id -- exactly when a shield_hit row stands
-    for it (beam_contact pushes a splash only then). A shielded contact on a
-    target with none presents nothing, the drain never takes it natively
-    (no iid), so both arms call beam_contact and its row stays compared."""
+    for it (beam_contact pushed a splash only then). A shielded contact on a
+    target with none presents nothing, and its row stays compared."""
     if acted and ship_instances is not None \
             and ship_instances.get(ship) is not None:
         return ShieldedContact(row)
     return row
 
 
-#: The capture list the outermost capture_native_shield_hits wrapper
-#: installed for the drain call in progress (None: no call).
-_capturing = [None]
+def _xyz_point(v):
+    return None if v is None else TGPoint3(*v)
+
+
+_OWN = object()
+
+
+def spy_rest_contacts(mp, fn, ship_instances=_OWN):
+    """Every K2 resting contact, as the kwargs hit_feedback.beam_contact
+    took (deleted by Stage 9+10 Task E1): ``fn(**kw)`` with ship (the
+    target), source, point, normal, shield_point (TGPoint3s or None),
+    tick_damage, ship_instances, weapon_type "phaser", radius and -- the
+    native arm only, as K2 passed it -- shields_block. Both arms: the
+    reference's frozen oracle calls oracle_k2.rest_contact (its rest
+    presentation cut), the native drain reports "k2_rest" to the
+    presentation observer. `ship_instances` is the map the native kwargs
+    carry (the arm's own, for an identity compare); not given: a one-entry
+    dict {target: iid} when the rest had an instance id, else {}."""
+    from tests.helpers import oracle_k2, presentation_observer
+
+    def on(kind, *a):
+        if kind != "k2_rest":
+            return
+        (_bank, target, ship, point, normal, shield_point, tick_damage,
+         radius, shields, iid) = a
+        si = ship_instances
+        if si is _OWN:
+            si = {} if iid is None else {target: iid}
+        fn(ship=target, source=ship, point=TGPoint3(*point),
+           normal=_xyz_point(normal), shield_point=_xyz_point(shield_point),
+           tick_damage=tick_damage, ship_instances=si, weapon_type="phaser",
+           radius=radius, shields_block=shields)
+
+    def oracle_rest(**kw):
+        fn(**kw)
+
+    mp.setattr(oracle_k2, "rest_contact", oracle_rest)
+    presentation_observer.add(mp, on)
 
 
 def capture_native_shield_hits(mp, on_item):
-    """Wrap combat_k2_drain so every shield splash the drain presents
-    natively is captured (combat_present_capture, on only for the call) and
-    handed to `on_item(item)`, in queue order, before the drain returns:
-    item = (bank, target, iid, view_xyz, relative_xyz | None, rgba,
-    intensity, radius), view_xyz being exactly the point host_io.shield_hit
-    would have been given. Wrappers nest: an inner one shares the capture
-    the outer one installed and reports what its own call appended."""
-    real = _h.combat_k2_drain
+    """Every shield splash the K2 drain presents natively, handed to
+    `on_item(item)` in queue order as the drain makes it (the presentation
+    observer's "shield_hit", Stage 9+10 Task E1): item = (bank, target, iid,
+    view_xyz, relative_xyz | None, rgba, intensity, radius), view_xyz being
+    exactly the point host_io.shield_hit would have been given. Captures
+    add up: each one installed sees every splash."""
+    from tests.helpers import presentation_observer
 
-    def drain():
-        cap = _capturing[0]
-        if cap is not None:
-            first = len(cap)
-            entries = real()
-            for item in cap[first:]:
-                on_item(item)
-            return entries
-        cap = _capturing[0] = []
-        _h.combat_present_capture(cap)
-        try:
-            entries = real()
-        finally:
-            _h.combat_present_capture(None)
-            _capturing[0] = None
-        for item in cap:
-            on_item(item)
-        return entries
-    mp.setattr(_h, "combat_k2_drain", drain)
+    def on(kind, *a):
+        if kind == "shield_hit":
+            on_item(a)
+
+    presentation_observer.add(mp, on)
 
 
 def spy_hits(mp, calls, tick, label, hexer=None, after=None):
@@ -368,26 +402,46 @@ def spy_k3_hits(mp, row):
     mp.setattr(oracle_k3, "apply_hits", oracle_spy)
 
 
+#: sorted(kw) of the presentation calls the base spies wrapped, as each
+#: native report's row carries it (Stage 9+10 Task E1): beam_contact's
+#: kwargs bar shields_block (host_loop._phaser_contact's call), and
+#: hit_vfx.spawn's kwargs as _hull_impact_visual passed them.
+BEAM_CONTACT_KW = ["normal", "point", "radius", "shield_point", "ship",
+                   "ship_instances", "source", "tick_damage", "weapon_type"]
+HIT_VFX_KW = ["body_normal", "body_point", "instance_id", "normal", "pSet",
+              "severity", "spark_count", "weapon_kind"]
+
+
+def _hx_point(v):
+    """hx() of a TGPoint3 rebuilt from an (x, y, z) report, or None."""
+    return None if v is None else hx(TGPoint3(*v))
+
+
 def spy_presentation(mp, calls, tick, label, contacts=True):
     """Every hit VFX spawn and every shield hit, with their arguments, into
     the compared call log `calls`, in the order they happen (`tick()` the
-    arm's tick, `label` its labeller) -- the shield hits the K2 drain makes
-    natively too, from its capture, as the rows the shield_hit spy would
-    have logged; with `contacts`, every hit_feedback.beam_contact too (its
-    arguments, and the shields_block it acted on: headless, a contact on a
-    shielded ship presents nothing, so the contact itself is what shows it;
-    a shielded one on a target with an instance id is a ShieldedContact,
-    left out of the compare for the shield hit that stands for it). What a
-    beam contact or a hit PRESENTS: a K2 resting contact is presented at the
-    drain after the step's last record (spec 2026-11-02 §4.3-4.4), so
-    presentation is compared per tick as a multiset (compare_calls; ruling
-    Q1), while the game-state calls logged into the same list keep their
-    order. The instance id is compared only as present or not: two loads
-    realize alike but number their instances independently."""
+    arm's tick, `label` its labeller); with `contacts`, every K2 resting
+    contact too (spy_rest_contacts: beam_contact's arguments and the
+    shields_block it acted on; headless, a contact on a shielded ship
+    presents nothing, so the contact itself is what shows it; a shielded one
+    on a target with an instance id is a ShieldedContact, left out for the
+    shield hit that stands for it).
+
+    A Python caller's spawn or shield hit is its call (the hit_vfx.spawn
+    and host_io.shield_hit spies); the K2 drain's are native since Stage
+    9+10 Task E1 and come from the presentation observer as the SAME rows
+    the deleted spies logged (RestRow: the golden rows keep them,
+    compare_calls leaves them out). What a beam contact or a hit PRESENTS:
+    a K2 resting contact is presented at the drain after the step's last
+    record (spec 2026-11-02 §4.3-4.4), so presentation is compared per tick
+    as a multiset (compare_calls; ruling Q1), while the game-state calls
+    logged into the same list keep their order. The instance id is
+    compared only as present or not: two loads realize alike but number
+    their instances independently."""
     from engine import host_io
-    from engine.appc import hit_feedback, hit_vfx
+    from engine.appc import hit_vfx
+    from tests.helpers import presentation_observer
     spawn, shield_hit = hit_vfx.spawn, host_io.shield_hit
-    beam_contact = hit_feedback.beam_contact
 
     def contact_spy(**kw):
         if "shields_block" in kw:
@@ -401,7 +455,6 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
              hx(kw.get("radius")), hx(bool(acted)),
              sorted(k for k in kw if k != "shields_block")), acted,
             kw["ship_instances"], kw["ship"]))
-        return beam_contact(**kw)
 
     def spawn_spy(position, *args, **kw):
         normal = args[0] if args else kw.get("normal")
@@ -422,21 +475,32 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
                       sorted(kw)))
         return shield_hit(iid, point, *args, **kw)
 
-    def native_hit(item):
-        # The row shield_spy logs for beam_contact's positional call
-        # shield_hit(iid, point, rgba, intensity, radius).
-        _b, _t, iid, view, _rel, rgba, intensity, radius = item
-        calls.append(("shield_hit", tick(), iid is not None,
-                      hx(tuple(map(float, view))),
-                      (repr(tuple(rgba)), hx(float(intensity)),
-                       hx(float(radius))), []))
+    def native(kind, *a):
+        if kind == "shield_hit":
+            # The row shield_spy logged for beam_contact's positional call
+            # shield_hit(iid, point, rgba, intensity, radius).
+            _b, _t, iid, view, _rel, rgba, intensity, radius = a
+            calls.append(RestRow((
+                "shield_hit", tick(), iid is not None,
+                hx(tuple(map(float, view))),
+                (repr(tuple(rgba)), hx(float(intensity)),
+                 hx(float(radius))), [])))
+        elif kind == "hit_vfx":
+            # The row spawn_spy logged for _hull_impact_visual's call.
+            (position, normal, severity, iid, body, _body_normal,
+             weapon_kind, spark_count, pSet) = a
+            calls.append(RestRow((
+                "vfx", tick(), _hx_point(position), _hx_point(normal),
+                repr(hit_vfx.Severity(severity)), iid is not None,
+                None if body is None else hx(tuple(map(float, body))),
+                weapon_kind, spark_count, label(pSet), list(HIT_VFX_KW))))
 
     mp.setattr(hit_vfx, "spawn", spawn_spy)
     mp.setattr(host_io, "shield_hit", shield_spy)
     if _h is not None:
-        capture_native_shield_hits(mp, native_hit)
-    if contacts:
-        mp.setattr(hit_feedback, "beam_contact", contact_spy)
+        presentation_observer.add(mp, native)
+        if contacts:
+            spy_rest_contacts(mp, contact_spy)
 
 
 #: The presentation calls spy_presentation logs: no order inside a tick
@@ -469,8 +533,10 @@ def compare_calls(ref_calls, nat_calls):
     """The game-state calls equal in order; each tick's presentation equal
     as a multiset (ruling Q1), shielded beam contacts left out (their shield
     hits compare: ShieldedContact)."""
-    ref, ref_shown = split_calls(ref_calls)
-    nat, nat_shown = split_calls(nat_calls)
+    ref, ref_shown = split_calls(
+        [c for c in ref_calls if not isinstance(c, RestRow)])
+    nat, nat_shown = split_calls(
+        [c for c in nat_calls if not isinstance(c, RestRow)])
     for i, (x, y) in enumerate(zip(ref, nat)):
         assert x == y, "call %d differs:\n python %r\n native %r" % (i, x, y)
     assert len(ref) == len(nat)

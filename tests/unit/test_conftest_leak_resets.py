@@ -114,6 +114,20 @@ def test_h2_the_damage_queue_observer_did_not_leak():
     assert _h.dq_observer() is None
 
 
+def test_g4_a_presentation_observer_is_left_set():
+    """Stage 9+10 Task E1: the TEST-ONLY presentation observer is process
+    state too; left set, it would call a dead test's callback on every
+    later native presentation."""
+    import _dauntless_host as _h
+    _h.presentation_set_observer(lambda kind, *args: None)
+    assert _h.presentation_observer() is not None
+
+
+def test_h4_the_presentation_observer_did_not_leak():
+    import _dauntless_host as _h
+    assert _h.presentation_observer() is None
+
+
 def test_g3_a_particle_controller_is_left_registered():
     """The native particle registry (Stage 9+10 D3) is NOT in
     IN_FLIGHT_RESETS, as the Python list was not: conftest clears it through

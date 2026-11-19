@@ -35,7 +35,6 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import beam_blockers  # noqa: E402
 from engine.appc import combat  # noqa: E402
-from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
@@ -43,6 +42,7 @@ from engine.appc.planet import Planet  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     HullSubsystem, PhaserBank, PhaserSystem, ShieldSubsystem)
+from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.beams import prime_lit_banks  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
@@ -212,12 +212,13 @@ def test_non_ship_target_has_no_shields_natively(scene, nexts, monkeypatch):
     prop.SetRadius(5.0)
     scene.set.AddObjectToSet(prop, "Prop")
     contacts = []
-    real = hit_feedback.beam_contact
 
-    def contact_spy(**kw):
-        contacts.append(kw.get("shields_block"))
-        return real(**kw)
-    monkeypatch.setattr(hit_feedback, "beam_contact", contact_spy)
+    def on(kind, *a):
+        # The drain's resting contact (Stage 9+10 Task E1: presented
+        # natively; the presentation observer reports its shields answer).
+        if kind == "k2_rest":
+            contacts.append(a[8])
+    presentation_observer.add(monkeypatch, on)
     scene.lit_at(shooter, prop)
     scene.tick()
     assert nexts == [_done()], nexts

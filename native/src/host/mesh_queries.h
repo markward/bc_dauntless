@@ -60,6 +60,13 @@ void damage_decal_add(scenegraph::InstanceId id, const float point[3],
 void breach_burst(scenegraph::InstanceId id, const float body_point_gu[3],
                   float radius_gu);
 
+// shield_hit(id, point, (0, 0, 0, 0), intensity, radius): the shield splash
+// push (the shield_hit binding's body, push_shield_hit), rgba the ship's
+// default ShieldGlowColor; for the K2 drain's presentation (Stage 9+10 Task
+// E1, k2_present.h). Headless (no shield pass) or a stale id: dropped.
+void shield_hit(scenegraph::InstanceId id, const float point[3],
+                float intensity, float radius);
+
 // world_to_body(id, point, normal, drawn): the body-frame point and normal
 // (floats, widened) on the sim pose (the drawn pose with `drawn`, pick tools
 // only), or nullopt for a stale id.
