@@ -54,9 +54,26 @@ class _Pose:
         return d, tuple(n)
 
 
+_IID = []   # the live headless InstanceId the `fake` fixture made
+
+
 @pytest.fixture
 def fake(monkeypatch):
+    # The native hit-VFX table holds only an InstanceId (Stage 9+10 D2), so
+    # the hit's render instance is a real headless one, not a plain int.
+    import _dauntless_host
+    iid = _dauntless_host.create_instance(0)
+    _IID[:] = [iid]
+    try:
+        yield from _fake(monkeypatch, iid)
+    finally:
+        _IID.clear()
+        _dauntless_host.destroy_instance(iid)
+
+
+def _fake(monkeypatch, iid):
     rec = type("Rec", (), {})()
+    rec.iid = iid
     rec.wear, rec.body_wear, rec.decals = [], [], []
     rec.pose = _Pose()
     monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
@@ -93,7 +110,7 @@ def _hit(ship, *, absorbed_hull=500.0, weapon_type="torpedo",
         damage=absorbed_hull, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=absorbed_hull, sub_transition=None,
-        ship_instances={ship: 3}, weapon_type=weapon_type, radius=0.2, **kw)
+        ship_instances={ship: _IID[0]}, weapon_type=weapon_type, radius=0.2, **kw)
 
 
 def _phaser(ship, point=(1.0, 2.0, 3.0), absorbed_hull=50.0):
@@ -146,7 +163,7 @@ def test_pending_phaser_wear_is_body_frame(fake, clock):
     fake.pose.rot_z90 = True
     hull_wear.drain(0.5)
     (args, _k), = fake.body_wear
-    assert args[0] == 3
+    assert args[0] == fake.iid
     assert args[1] == pytest.approx((100.0, 200.0, 300.0))
     assert args[2] == pytest.approx((0.0, 1.0, 0.0))
     assert args[3] == pytest.approx(_phaser_reach_gu())
@@ -318,15 +335,15 @@ def test_wear_reaching_the_store_asks_for_severed_parts(fake, clock, monkeypatch
             (ship, iid, len(fake.wear), len(fake.body_wear))))
     ship = _Ship()
     _hit(ship)
-    assert asked == [(ship, 3, 1, 0)]
+    assert asked == [(ship, fake.iid, 1, 0)]
     clock[0] = 0.05
     _phaser(ship)                     # opens the phaser window: sent at once
-    assert asked[1] == (ship, 3, 1, 1)
+    assert asked[1] == (ship, fake.iid, 1, 1)
     clock[0] = 0.06
     _phaser(ship)                     # held in the body frame
     assert len(asked) == 2
     hull_wear.drain(0.5)
-    assert asked[2] == (ship, 3, 1, 2)
+    assert asked[2] == (ship, fake.iid, 1, 2)
 
 
 def test_combat_wear_is_sent_posed_for_the_binding_to_attribute(fake, clock, monkeypatch):

@@ -78,6 +78,20 @@ def test_a_hard_collision_wears_both_hulls(wear_boundary):
     from engine.appc import hit_feedback, damage_eligibility as de
     from engine.appc.collisions import _resolve_body, _respond_pair
 
+    import _dauntless_host
+    iid_a = _dauntless_host.create_instance(0)
+    iid_b = _dauntless_host.create_instance(0)
+    try:
+        _run_collision(wear_boundary, iid_a, iid_b)
+    finally:
+        _dauntless_host.destroy_instance(iid_a)
+        _dauntless_host.destroy_instance(iid_b)
+
+
+def _run_collision(wear_boundary, iid_a, iid_b):
+    from engine.appc import hit_feedback, damage_eligibility as de
+    from engine.appc.collisions import _resolve_body, _respond_pair
+
     hit_feedback._last_decal_emit.clear()
     de.reset()
 
@@ -88,12 +102,12 @@ def test_a_hard_collision_wears_both_hulls(wear_boundary):
     de.update([a, b])
 
     _respond_pair(_resolve_body(a), _resolve_body(b),
-                  ship_instances={a: 11, b: 22})
+                  ship_instances={a: iid_a, b: iid_b})
     effect_queue.boundary()             # the tick boundary
 
     # positional signature: (instance_id, point, normal, radius, wear, kind)
     worn = {c[0]: c[4] for c in wear_boundary}
-    assert set(worn) == {11, 22}, (
+    assert set(worn) == {iid_a, iid_b}, (
         f"a collision must wear BOTH hulls; got {wear_boundary}")
     for iid, wear in worn.items():
         assert wear > 0.0, f"instance {iid} got a zero-wear record"
