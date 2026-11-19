@@ -7,8 +7,11 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.2 A3,
 AI / condition class, and every row a stock FedAttack / NonFedAttack build
 makes with its id sequences. Track A's one-call row init must leave the same
 rows, the same set / unset attributes and the same ``__dict__`` keys.
-Recorded by ``tools/record_ai_row_init_vectors.py``; a moved vector is
-BLOCKED (diagnose, then Mark rules), never re-recorded.
+Recorded at Task 0 from the Python row init; the row init is one native
+call since Track A, so a recording now would dump native rows: the recorder
+(``tools/record_ai_row_init_vectors.py``) and its recording-run test were
+removed at CLEANUP-C, as Task D6 did for R8-R11. A moved vector is BLOCKED
+(diagnose, then Mark rules), never re-recorded or hand-edited.
 """
 import pytest
 
@@ -62,14 +65,6 @@ def _held(section, live):
         section, where[0], where[1], where[2])
 
 
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record():
-    doc = {"format": FORMAT,
-           "fresh": cv.canon(ai_row_dump.fresh_rows()),
-           "builds": {name: _live_build(name) for name in sorted(BUILDS)}}
-    cv.write(FILE, doc)
-
-
 def test_the_file_covers_every_class_and_build():
     doc = cv.load(FILE)
     assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
@@ -87,15 +82,11 @@ def test_the_file_covers_every_class_and_build():
 
 
 def test_fresh_rows_replay():
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     _held("fresh", cv.canon(ai_row_dump.fresh_rows()))
 
 
 @pytest.mark.parametrize("name", sorted(BUILDS))
 def test_build_rows_replay(name):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["builds"][name]
     live = _live_build(name)
     where = cv.first_difference(stored, live)

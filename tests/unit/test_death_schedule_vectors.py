@@ -6,9 +6,11 @@ Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.m
 ``tests/helpers/death_schedule_diff.CASES``, the trace of today's Python
 (every callback in order with the S1 / S2 digests after it, P draws as
 events, the tables after every tick). Track C's native walks must replay
-it exactly. Recorded by ``python -m tests.helpers.death_schedule_diff
---record``; a moved vector is BLOCKED (diagnose, then Mark rules), never
-re-recorded.
+it exactly. RECORDED FROM the deleted Python walks (Track C) at Task 0;
+that Python is gone, so the file cannot be re-recorded (its recorder and
+recording-run tests were removed at CLEANUP-C, as Task D6 did for R8-R11)
+and must never be hand-edited. A moved vector is BLOCKED (diagnose, then
+Mark rules).
 """
 import pytest
 
@@ -16,25 +18,12 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import death_schedule_diff as diff
 
 FILE = cv.path("death_schedule_vectors.json.gz")
-_RECORDED = {}
 
 #: Every callback kind the vectors must contain (completeness).
 REQUIRED = {"add_damage", "explosion", "light", "sound", "final", "SetDead",
             "end_warp", "SetTarget", "event", "splash", "DestroySystem",
             "release", "breakup", "swallowed", "hook", "del", "react",
             "SetTargetSubsystem"}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(diff.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = diff.run(monkeypatch, diff.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(diff.CASES)
-    cv.write(FILE, {"format": diff.FORMAT, "cases": dict(_RECORDED)})
 
 
 def _doc():
@@ -61,8 +50,6 @@ def test_the_file_covers_every_case_and_callback():
 
 @pytest.mark.parametrize("name", sorted(diff.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = _doc()["cases"][name]
     live = diff.run(monkeypatch, diff.CASES[name])
     where = cv.first_difference(stored, live)

@@ -6,25 +6,19 @@ R4; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 ``ai_driver._memoisable_evalfunc``'s verdict, over every EvalFunc of the
 stock SDK modules that define one (imported from the install, as the game
 loads them), the engine's and the edge cases of
-``tests/helpers/evalfunc_corpus.py``; recorded from today's Python by
-``tools/record_evalfunc_verdicts.py`` (``tools`` names the corpus). Track
-B's C verdict must give the same answer for every one. A moved verdict is
-BLOCKED (diagnose, then Mark rules), never re-recorded.
+``tests/helpers/evalfunc_corpus.py``; recorded at Task 0 from the Python
+verdict (``tools/record_evalfunc_verdicts.py`` names the corpus). Track
+B's C verdict must give the same answer for every one. The verdict's body
+is C since Task B3, so a recording now would record it: the recording
+entry point and recording-run test were removed at CLEANUP-C, as Task D6
+did for R8-R11. A moved verdict is BLOCKED (diagnose, then Mark rules),
+never re-recorded or hand-edited.
 """
-import pytest
-
 from tests.helpers import contract_vectors as cv
 from tools import record_evalfunc_verdicts as rec
 
 FILE = cv.path("evalfunc_memoisable_vectors.json")
 FORMAT = 1
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record():
-    modules = rec.sdk_eval_modules()
-    cv.write(FILE, {"format": FORMAT, "sdk_modules": modules,
-                    "verdicts": rec.verdicts(modules)})
 
 
 def test_the_file_covers_the_corpus():
@@ -48,8 +42,6 @@ def test_the_file_covers_the_corpus():
 
 
 def test_every_verdict_replays():
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     doc = cv.load(FILE)
     live = rec.verdicts(doc["sdk_modules"])
     moved = sorted(k for k in set(doc["verdicts"]) | set(live)

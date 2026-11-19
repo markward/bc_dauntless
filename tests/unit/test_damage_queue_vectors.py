@@ -6,9 +6,11 @@ R7; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 ``tests/helpers/damage_queue_diff.CASES``, today's warp-core breach, visible
 damage and internal blast queues: every renderer call (spied, with its
 arguments), shockwave / hit-VFX spawn, ``after_wear`` callout, and the
-tables after each tick. C3's native tables must replay it exactly. Recorded
-by ``python -m tests.helpers.damage_queue_diff --record``; a moved vector
-is BLOCKED (diagnose, then Mark rules), never re-recorded.
+tables after each tick. C3's native tables must replay it exactly.
+RECORDED FROM the deleted Python queues (Task C3) at Task 0; that Python is
+gone, so the file cannot be re-recorded (its recorder and recording-run
+tests were removed at CLEANUP-C, as Task D6 did for R8-R11) and must never
+be hand-edited. A moved vector is BLOCKED (diagnose, then Mark rules).
 """
 import pytest
 
@@ -16,23 +18,10 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import damage_queue_diff as diff
 
 FILE = cv.path("damage_queue_vectors.json.gz")
-_RECORDED = {}
 
 REQUIRED = {"hull_damage_add", "damage_decal_add", "breach_burst",
             "ray_trace_mesh", "world_to_body", "shockwave", "hit_vfx",
             "after_wear", "swallowed", "react"}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(diff.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = diff.run(monkeypatch, diff.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(diff.CASES)
-    cv.write(FILE, {"format": diff.FORMAT, "cases": dict(_RECORDED)})
 
 
 def test_the_file_covers_every_case_and_call():
@@ -47,8 +36,6 @@ def test_the_file_covers_every_case_and_call():
 
 @pytest.mark.parametrize("name", sorted(diff.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["cases"][name]
     live = diff.run(monkeypatch, diff.CASES[name])
     where = cv.first_difference(stored, live)

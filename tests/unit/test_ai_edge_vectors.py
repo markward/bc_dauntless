@@ -9,11 +9,14 @@ log before they are compared: track B makes the activation edge native and
 calls a condition's own hook only, never its ``SetActive`` method.
 
 R2: directed scenes over the edges track B moves to C
-(``tests/helpers/ai_edge_scenes.py``), recorded from today's Python with
+(``tests/helpers/ai_edge_scenes.py``), recorded from the Python edges with
 the ``ai_walk_vectors`` recorder into
-``tests/fixtures/ai_edge_vectors.json.gz`` by
-``tools/record_ai_edge_vectors.py``, and replayed here with the same filter.
-A moved vector is BLOCKED (diagnose, then Mark rules); never re-record.
+``tests/fixtures/ai_edge_vectors.json.gz`` at Task 0, and replayed here
+with the same filter. The edges are C since Track B, so a recording now
+would record the native walk: the recorder (``tools/record_ai_edge_vectors.py``)
+and its recording-run test were removed at CLEANUP-C, as Task D6 did for
+R8-R11. A moved vector is BLOCKED (diagnose, then Mark rules); never
+re-record, never hand-edit.
 """
 import pytest
 
@@ -183,22 +186,8 @@ def test_the_file_covers_every_scene():
     assert sorted(doc["cases"]) == sorted(scenes.SCENES)
 
 
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record():
-    """``tools/record_ai_edge_vectors.py`` only: today's runs, unfiltered,
-    as the file."""
-    from tests.helpers import sdk_ai_world
-    cases = {}
-    for name in sorted(scenes.SCENES):
-        cases[name] = awv.vector_of(_run(name))
-        sdk_ai_world.retire_previous_side()
-    cv.write(FILE, {"format": FORMAT, "cases": cases})
-
-
 @pytest.mark.parametrize("name", sorted(scenes.SCENES))
 def test_scene_replays(name):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     vector = _doc()["cases"][name]
     rec = _run(name)
     msg = awv.verify(dict(vector, ticks=awv.filter_ticks(vector["ticks"])),

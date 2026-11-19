@@ -1399,6 +1399,13 @@ modules (Python) and `k2_present.cc` / `vfx_tables.cc` / `vfx_bindings.cc`
 (native, drawing no stream at all). R8-R11's recorders (`--record`) and
 recording-run tests are removed: the Python they recorded is deleted
 (Stage 8's end precedent); the replays stay.
+CLEANUP-C did the same for R2 (AI edges), R3 (AI row init), R4 (EvalFunc
+verdicts), R6 (death schedule) and R7 (damage queues): each now drives
+native code (Tracks A, B, C), so a recording would write native output.
+`tools/record_ai_edge_vectors.py` and `tools/record_ai_row_init_vectors.py`
+are deleted, `tools/record_evalfunc_verdicts.py` keeps only the corpus the
+replay rebuilds, the R6 / R7 helpers lose `--record`; every replay stays
+and no vector moved.
 D3 review Low-1: a NanoFX `CreateControllerFX` emitting from a SUBSYSTEM
 (mod-only) is mapped once, in `fx_api._emit_source`, to its parent ship
 with the subsystem's body-frame position as the emit position, so it

@@ -2,6 +2,10 @@
 R7; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §6.1, §6.2 C3 and §9 R7).
 
+REPLAY ONLY since Stage 9+10 CLEANUP-C: the Python this recorded is
+deleted (Track C), so its ``--record`` entry point went with it (as Task
+D6 did for R8-R11); the vector file is the contract, never re-recorded.
+
 Track C3 moves ``warp_core_breach`` (the armed FIFO, the breached set, the
 growing wounds), ``visible_damage`` (the pending queue, its age and its
 wall-clock budget) and ``internal_blast`` (the queue, cap 64, and its age)
@@ -428,9 +432,3 @@ CASES = {
         ("on", "after_wear", "S0", [("raise",)])] + _ticks(2)
         + [("ib_many", "S1", 70)] + _ticks(22),
 }
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_damage_queue_vectors.py",
-                             "damage_queue_vectors.json.gz", sys.argv[1:]))

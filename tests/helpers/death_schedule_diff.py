@@ -2,6 +2,10 @@
 Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §6 and §9 R6).
 
+REPLAY ONLY since Stage 9+10 CLEANUP-C: the Python this recorded is
+deleted (Track C), so its ``--record`` entry point went with it (as Task
+D6 did for R8-R11); the vector file is the contract, never re-recorded.
+
 Track C moves the per-tick walks of ``ship_death`` (throes, the cascade's
 blasts and final barrage, ``_mark_dead`` with the AI teardown and the lock
 scan, the hulk cap), ``object_lifetime``, ``subsystem_cascade`` and the
@@ -706,9 +710,3 @@ CASES = {
            ("arm", "SetDead", "R0", [("rock", "R3")]),
            ("rock", "R4"), ("remove", "R4")] + _ticks(6),
 }
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_death_schedule_vectors.py",
-                             "death_schedule_vectors.json.gz", sys.argv[1:]))

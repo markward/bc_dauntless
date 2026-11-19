@@ -1,19 +1,22 @@
-"""Record the EvalFunc memo verdicts (native App layer Stage 9+10, Task 0,
+"""The EvalFunc memo verdict corpus (native App layer Stage 9+10, Task 0,
 R4; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §5.2 B-memo and §9 R4).
 
 ``ai_driver._memoisable_evalfunc`` decides, once per (node, EvalFunc),
-whether a ConditionalAI's EvalFunc may be memoised. Track B ports it to C
-(``aitree_memoisable``). Its verdict over every EvalFunc there is is the
-contract: ``tests/fixtures/evalfunc_memoisable_vectors.json``, qualified
-name -> bool, from today's Python.
+whether a ConditionalAI's EvalFunc may be memoised. Its verdict over every
+EvalFunc there is is the contract: ``tests/fixtures/
+evalfunc_memoisable_vectors.json``, qualified name -> bool, recorded at
+Task 0 from the Python verdict.
 
-The corpus (:func:`corpus`):
+REPLAY ONLY since Stage 9+10 CLEANUP-C: the verdict's body is C since Task
+B3 (``aitree_memoisable``), so a recording would record the C answer; the
+``--record`` entry point and the record-time SDK scan went with it (as
+Task D6 did for R8-R11). What is left is the corpus the replay
+(``tests/unit/test_evalfunc_verdict_vectors.py``) rebuilds:
 
-* every ``EvalFunc`` code object of every stock SDK module that defines one
-  (found by name in the SDK source tree, ``tools/dev_sdk``, at record time
-  only; the module list is stored, so a replay imports the same modules
-  from the install, as the game loads them, and needs no SDK);
+* every ``EvalFunc`` code object of each stock SDK module the file lists
+  (``sdk_modules``, stored at record time; imported from the install, as
+  the game loads them, so no SDK is needed);
 * the engine's (``engine.wings.tree``);
 * the edge cases of ``tests/helpers/evalfunc_corpus.py`` (nested code
   objects, closures, App reads, objects without ``__code__`` /
@@ -27,11 +30,8 @@ for any free variable. A qualified
 name is ``<module>:<co_qualname>#<k>``, `k` the occurrence of that qualname
 in a depth-first walk of the module's functions in definition order.
 
-    uv run python tools/record_evalfunc_verdicts.py            # replay only
-    uv run python tools/record_evalfunc_verdicts.py --record   # record
-
-A re-record after Task 0 moves a contract: BLOCKED without Mark's ruling.
-SDK-derived names only; no SDK source text is stored (spec §14 Q3).
+A moved verdict is BLOCKED without Mark's ruling. SDK-derived names only;
+no SDK source text is stored (spec §14 Q3).
 """
 from __future__ import annotations
 
@@ -44,23 +44,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 EVAL_NAME = "EvalFunc"
 ENGINE_MODULES = ("engine.wings.tree",)
 EDGE_MODULE = "tests.helpers.evalfunc_corpus"
-
-
-def sdk_eval_modules() -> list:
-    """Dotted names of the SDK modules whose source defines an EvalFunc
-    (record time only: reads the SDK through tools/dev_sdk)."""
-    from tools import dev_sdk
-    scripts = dev_sdk.sdk_root() / "Build" / "scripts"
-    out = []
-    for p in sorted(scripts.rglob("*.py")):
-        try:
-            text = p.read_text(errors="replace")
-        except OSError:
-            continue
-        if "def " + EVAL_NAME in text:
-            rel = p.relative_to(scripts).with_suffix("")
-            out.append(".".join(rel.parts))
-    return out
 
 
 def _function(code, globals_):
@@ -126,9 +109,3 @@ def verdicts(sdk_modules) -> dict:
     return {name: bool(ai_driver._memoisable_evalfunc(fn))
             for name, fn in corpus(sdk_modules)}
 
-
-if __name__ == "__main__":
-    from tests.helpers import contract_vectors
-    sys.exit(contract_vectors.run_recorder(
-        "tests/unit/test_evalfunc_verdict_vectors.py",
-        "evalfunc_memoisable_vectors.json", sys.argv[1:]))
