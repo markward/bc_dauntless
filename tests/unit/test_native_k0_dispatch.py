@@ -696,7 +696,8 @@ def test_reload_and_watcher_crossing_delivered_at_the_boundary(monkeypatch):
             watcher = cannon.GetChargeWatcher()
             seen = []
             w.hooks.append(lambda evt: seen.append((
-                evt.GetEventType(), eq.deferring(), eq._draining,
+                evt.GetEventType(), eq.deferring(),
+                _h.effect_drain_state()["draining"],
                 watcher.GetWatchedVariable())))
             for _ in range(120):
                 with host_loop._combat_effect_scope():

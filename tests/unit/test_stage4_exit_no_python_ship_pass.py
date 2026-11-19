@@ -18,7 +18,10 @@ in NATIVE_ENTRIES either: that table pins Python bodies the probe traces
 push NO native context, by ruling: the Python passes they replaced were
 never DRIVERS, so the engine frames their callbacks enter stay judged
 "plain", as before; "delivery" is reserved for the timer and TimeSlice
-walks (Stage 8 spec §3.3, §3.4).
+walks (Stage 8 spec §3.3, §3.4) and, since Stage 9+10 Task D4, the C
+effect drain's: effect_queue._drain, (c)'s driver until then, left DRIVERS
+(its deliveries run under "delivery", spec 2026-11-19-native-app-stage9-10
+§7.2 D4 and §15 item 2) and effect_queue.flush left REMAINING (it is C).
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -115,19 +118,6 @@ GROWTH_FLOOR = ADDED
 # (own body may grow, reason). "own body may grow" is False for an entry that
 # hands the walk to C++: its own lines must stay flat.
 DRIVERS = {
-    ("engine/appc/effect_queue.py", "_drain"): (
-        True, "NAMED EXCEPTION (c), SDK-visible event deliveries: one "
-              "delivery per queued effect or event (the native stages' "
-              "events, damage), never a walk over ships -- but per EVENT "
-              "into SDK Python handlers, and some streams are per ship: in "
-              "an armed nebula every contained ship gets "
-              "ET_ENVIRONMENT_DAMAGE at 16 Hz (SDK-forced: BC raises it per "
-              "contained ship), whose delivery includes the radiation "
-              "listener's Python profile sample "
-              "(RadiationDriver.on_local_event; our design); in a "
-              "radiation zone RAD_ENV is the same 16 Hz per-ship stream "
-              "(our design; not exercised by this scene). Not removable "
-              "while the handlers are Python"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
@@ -204,20 +194,29 @@ DRIVERS[("engine/appc/weapon_subsystems.py",
 # walk is C (native/src/host/time_slice_bindings.h), so its former driver,
 # TimeSliceProcessManager.tick, left DRIVERS; each due process's Update runs
 # under "delivery" and is attributed here.
-_DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
-             "EXCEPTION (c)'s family, one delivery per due timer or "
-             "process, into SDK-visible handlers (Stage 8; our design)")
+_DELIVERY = ("NAMED EXCEPTION (c), SDK-visible event deliveries, all "
+             "under the 'delivery' native context: a due timer or process "
+             "delivered into its handlers (Stage 8), and each queued effect "
+             "or event the C effect drain delivers (Stage 9+10 D4: "
+             "effect_queue._drain was this exception's driver; the drain is "
+             "native/src/host/effect_drain.h now). One delivery per due "
+             "timer, process or queued effect, never a walk over ships -- "
+             "but per EVENT into SDK Python handlers, and some streams are "
+             "per ship: in an armed nebula every contained ship gets "
+             "ET_ENVIRONMENT_DAMAGE at 16 Hz (SDK-forced: BC raises it per "
+             "contained ship), whose delivery includes the radiation "
+             "listener's Python profile sample "
+             "(RadiationDriver.on_local_event; our design); in a radiation "
+             "zone RAD_ENV is the same 16 Hz per-ship stream (our design; "
+             "not exercised by this scene). Not removable while the "
+             "handlers are Python")
 DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 
-REMAINING = {
-    ("engine/appc/effect_queue.py", "flush"): (
-        False, "a K1 session's end delivers its held effects "
-              "(session_ended's flush(boundary=False), 5b spec B5): one "
-              "call per firing session, at the fire cadence (about 5 Hz a "
-              "ship), so every tick in a fight -- not a walk over ships; "
-              "its own loop re-posts the held damage kinds, its deliveries "
-              "are _drain's (exception (c))"),
-}
+# Stage 9+10 Task D4: effect_queue.flush (a K1 session's end delivering its
+# held effects, ruled here at the Stage 5 exit) is the C drain's
+# (effect_drain.h): no Python body, so it left REMAINING; its deliveries are
+# the ("<native>", "delivery") driver's. Nothing is ruled in today.
+REMAINING: dict = {}
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
 # in the window with a Python body that does not grow with the fleet.
@@ -436,10 +435,9 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Holds effect_queue.flush (a session ends
-    every tick in this fight: each AI ship fires at about 5 Hz, the window
-    is 72 ticks); the per-event entries are not checked. Its shape is
-    checked so a malformed entry cannot slip past the loop."""
+    has been fixed; delete it. Empty since Stage 9+10 Task D4 (it held
+    effect_queue.flush, now C); the per-event entries are not checked. Its
+    shape is checked so a malformed entry cannot slip past the loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2
                 and all(isinstance(k, str) for k in key)), key
@@ -490,12 +488,16 @@ def test_no_python_walk_primitive_on_the_sim_path(runs):
 
 def test_the_scene_reaches_every_stage(runs):
     """Non-vacuity: the large run has twice the AI ships (and the player),
-    the nebula's events are delivered, the 1 Hz sweep runs."""
+    the nebula's events are delivered -- by the C effect drain, under the
+    "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
+    runs."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
     for probe in runs:
         seen = {k for _o, k in probe.calls}
         for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
-                    ("engine/appc/effect_queue.py", "_drain"),
                     ("engine/appc/sensor_contacts.py", "_sweep")):
             assert key in seen, key
+        delivered = {k for o, k in probe.calls
+                     if o == ("<native>", "delivery")}
+        assert ("engine/appc/effect_queue.py", "_neb_env") in delivered

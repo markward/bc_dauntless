@@ -569,7 +569,7 @@ def test_reset_clears_the_queue_and_the_scope(calls):
         with eq.scope():                    # a fresh one opens and flushes
             eq.post(eq.FIRE_SOUND, _bank("B"))
         assert calls == [("play", "B")]
-    assert not eq.deferring() and eq._depth == 0
+    assert not eq.deferring() and _h.effect_drain_state()["depth"] == 0
     with eq.scope():
         assert eq.deferring()
     assert calls == [("play", "B")]
@@ -661,7 +661,7 @@ def test_stopping_a_loop_that_played_before_the_scope_stops_it_once():
 
     class Handle:
         def Stop(self):
-            stopped.append(eq._draining)
+            stopped.append(_h.effect_drain_state()["draining"])
     bank = _bank("A")
     bank._firing = True
     bank._loop_handle = Handle()

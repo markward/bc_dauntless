@@ -40,6 +40,10 @@ WHAT A PORT CHANGES: the state reads (:func:`state`) and the observers
 ``effect_queue._DELIVER[kind]`` up at DELIVERY time (the stubs replace that
 module global for the run), or :func:`install` must re-install the native
 drain's delivery table with the stubs for the run and restore it after.
+D4 (the drain in C, native/src/host/effect_drain.h) took the first: it reads
+``_DELIVER``, ``_strict`` and ``_logger`` on the module at each use; its one
+change here is :func:`state`'s queue size, read from the binding (the
+``_q`` alias went with ``_PyQueue``).
 """
 from __future__ import annotations
 
@@ -64,8 +68,9 @@ class DrainAbort(BaseException):
 
 
 def state():
+    import _dauntless_host as _h
     from engine.appc import effect_queue as eq
-    return [eq.counts(), eq._q.combat_effect_size(), eq.deferring()]
+    return [eq.counts(), _h.combat_effect_size(), eq.deferring()]
 
 
 class World:

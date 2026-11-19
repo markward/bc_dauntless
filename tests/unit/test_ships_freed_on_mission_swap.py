@@ -145,7 +145,7 @@ def _mid_mission():
 
 def test_a_mid_mission_delete_set_drops_a_queued_effect_for_its_ship():
     """No swap: the effect queue is not reset. A ship deleted with its set is
-    gone (THE GONE-OBJECT RULE, effect_queue._subject_gone), so what its last
+    gone (THE GONE-OBJECT RULE, the C drain's: effect_drain.h), so what its last
     tick queued -- here the death check of a zeroed critical hull -- is not
     delivered at the next boundary."""
     from engine.appc import effect_queue, ship_death, subsystem_cascade

@@ -36,6 +36,7 @@
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
 #include "k2_present.h"
+#include "effect_drain.h"
 #include "particle_records.h"
 #include "death_walk.h"
 #include "countdown_walks.h"
@@ -9486,10 +9487,10 @@ PyMethodDef g_row_object_def = {
 //     open session, open_scope() unless frame_profiler is exactly off, the
 //     row recorded (native_combat._compute_record) only when it has calls
 //     and the profiler is not exactly off;
-//   * the session's own deferral: flush(boundary=False) only when the
-//     native effect queue holds an entry (outside a flush `_held` is
-//     empty, so an empty flush delivers nothing); a body error gets the
-//     delivery error as a note, effect_queue.session's text;
+//   * the session's own deferral: the C drain's (effect_drain.h, Stage
+//     9+10 D4: its state is C, no effect_queue global is read); a body
+//     error gets the delivery error as a note, effect_queue.session's
+//     text;
 //   * _k1_no_fire / _k1_log_kernel_no_fires only on a no-fire.
 // The module state is read and written in place (B4): an exact bool / int /
 // container is read here, any other value calls the Python predicate it
@@ -9555,7 +9556,6 @@ auto kernel(F&& f) -> decltype(f()) {
 
 struct Host {
     PyObject* nc_d;     // native_combat's globals (the module is held)
-    PyObject* eq_d;     // effect_queue's
     PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
@@ -9568,10 +9568,10 @@ struct Host {
     PyObject *s_active, *s_now, *s_k1_compute, *s_k1_compute_enter;
     PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
     PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
-    PyObject *s_nslot, *s_sessions, *s_draining, *s_epoch, *s_deferring;
-    PyObject *s_flush, *s_boundary, *s_add_note, *s_notes, *s_name;
+    PyObject *s_nslot;
+    PyObject *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
-    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App, *kw_boundary;
+    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App;
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
     PyObject *zero, *one, *sixty, *k1_index, *float_zero;
 };
@@ -9590,7 +9590,6 @@ Host& host() {
             return PyModule_GetDict(m);                 // borrowed; m is held
         };
         p->nc_d = globals_of("engine.appc.native_combat");
-        p->eq_d = globals_of("engine.appc.effect_queue");
         p->sm_d = globals_of("engine.core.step_memo");
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
@@ -9624,12 +9623,6 @@ Host& host() {
         p->s_k1_log_kernel_no_fires = intern("_k1_log_kernel_no_fires");
         p->s_k1_no_fire = intern("_k1_no_fire");
         p->s_nslot = intern("_nslot");
-        p->s_sessions = intern("_sessions");
-        p->s_draining = intern("_draining");
-        p->s_epoch = intern("_epoch");
-        p->s_deferring = intern("deferring");
-        p->s_flush = intern("flush");
-        p->s_boundary = intern("boundary");
         p->s_add_note = intern("add_note");
         p->s_notes = intern("__notes__");
         p->s_name = intern("__name__");
@@ -9642,8 +9635,6 @@ Host& host() {
         p->s_y = intern("y");
         p->s_z = intern("z");
         p->s__App = intern("_App");
-        p->kw_boundary = PyTuple_Pack(1, p->s_boundary);
-        if (p->kw_boundary == nullptr) throw py::error_already_set();
         p->why_no_row = intern("no_row");
         p->msg_no_row = intern("a weapon system with no mirror row");
         p->why_tractor_row = intern("tractor_row");
@@ -10022,51 +10013,12 @@ void compute_exit(Host& h) {
 }
 
 // ── The session's deferral (effect_queue.session / session_ended) ─────────
+// The drain's state is C (effect_drain.h, Stage 9+10 D4): read and written
+// there, no module global.
 
-// effect_queue.deferring().
-bool deferring(Host& h) {
-    Ref sessions = global(h.eq_d, h.s_sessions);
-    Ref depth = global(h.eq_d, h.s_depth);
-    Ref draining = global(h.eq_d, h.s_draining);
-    if (PyLong_CheckExact(sessions.p) && PyLong_CheckExact(depth.p) &&
-        (draining.p == Py_True || draining.p == Py_False)) {
-        const int s = PyObject_RichCompareBool(sessions.p, h.zero, Py_GT);
-        if (s < 0) throw py::error_already_set();
-        if (s == 1) return true;
-        const int d = PyObject_RichCompareBool(depth.p, h.zero, Py_GT);
-        if (d < 0) throw py::error_already_set();
-        return d == 1 && draining.p == Py_False;
-    }
-    Ref v = call_global(h.eq_d, h.s_deferring, {});
-    return truth(v.p);
-}
-
-// `_sessions += delta` (+1 / -1).
-void bump_sessions(Host& h, int delta) {
-    Ref sessions = global(h.eq_d, h.s_sessions);
-    Ref next = own(delta > 0 ? PyNumber_InPlaceAdd(sessions.p, h.one)
-                             : PyNumber_InPlaceSubtract(sessions.p, h.one));
-    store_global(h.eq_d, h.s_sessions, next.p);
-}
-
-// _end_session(epoch).
-bool end_session(Host& h, PyObject* epoch) {
-    Ref now = global(h.eq_d, h.s_epoch);
-    const int ne = PyObject_RichCompareBool(epoch, now.p, Py_NE);
-    if (ne < 0) throw py::error_already_set();
-    if (ne == 1) return false;
-    bump_sessions(h, -1);
-    return true;
-}
-
-// session_ended(): `if not deferring(): flush(boundary=False)`, the flush
-// skipped when the native queue is empty (it would deliver nothing).
-void session_ended(Host& h) {
-    if (deferring(h)) return;
-    if (dauntless::host::effect_queue().size() == 0) return;
-    Ref flush = global(h.eq_d, h.s_flush);
-    PyObject* args[] = {Py_False};   // flush(boundary=False)
-    own(PyObject_Vectorcall(flush.p, args, 0, h.kw_boundary));
+// session_ended(): `if not deferring(): flush(boundary=False)`.
+void session_ended(Host&) {
+    if (dauntless::host::effect_drain::session_ended() < 0) throw py::error_already_set();
 }
 
 // The body's exception `body` gets the delivery error `x` as notes.
@@ -10149,9 +10101,9 @@ Ref body(Host& h, PyObject* sys) {
 
 // effect_queue.session() around the body.
 Ref session(Host& h, PyObject* sys) {
-    if (deferring(h)) return body(h, sys);   // the enclosing one delivers
-    Ref epoch = global(h.eq_d, h.s_epoch);
-    bump_sessions(h, +1);
+    namespace drain = dauntless::host::effect_drain;
+    if (drain::deferring()) return body(h, sys);   // the enclosing one delivers
+    const std::uint64_t epoch = drain::session_enter();
     Ref r;
     try {
         r = body(h, sys);
@@ -10159,7 +10111,7 @@ Ref session(Host& h, PyObject* sys) {
         // except BaseException as body: deliver, a delivery error noted
         py::error_already_set err = caught();
         try {
-            if (end_session(h, epoch.p)) {
+            if (drain::session_exit(epoch)) {
                 try {
                     session_ended(h);
                 } catch (py::error_already_set& x) {
@@ -10173,7 +10125,7 @@ Ref session(Host& h, PyObject* sys) {
         }
         throw err;
     }
-    if (end_session(h, epoch.p)) session_ended(h);
+    if (drain::session_exit(epoch)) session_ended(h);
     return r;
 }
 
@@ -22836,6 +22788,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::damage_queues::install(m);
     // ── K2's resting contacts presented natively (k2_present.h; E1) ──────
     dauntless::host::k2_present::install(m);
+    // ── The combat effect drain (effect_drain.h; Stage 9+10 D4) ───────────
+    if (dauntless::host::effect_drain::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

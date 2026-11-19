@@ -1066,6 +1066,32 @@ HIT_PRESENT is delivered natively (D5). Every other kind calls
 `("<native>", "delivery")` and `_drain` leaves `DRIVERS`; `effect_queue.
 flush` leaves `REMAINING` (it is C).
 
+**As built (Task D4; our design unless labelled).** The rules are
+`native/src/host/effect_drain_core.h` (Python-free, gtest `EffectDrain`),
+bound by `effect_drain.{h,cc}` (exact-FP list for the Debug -O2; no float
+arithmetic). `effect_queue`'s `deferring` / `flush` / `boundary` /
+`session_ended` / `reset` / `counts` ARE the C functions (`effect_*`);
+`scope()` / `session()` stay Python over `effect_scope_enter/exit` /
+`effect_session_enter/exit`; `_drain`, `_resolve`, `_subject_gone`, `_close`,
+`_end_session`, the state globals and `_PyQueue` are deleted, and the K1
+session reads the C state directly (no effect_queue global). The kind
+families (`*_KINDS`, `_SUBSYSTEM_SUBJECT_KINDS`) are read from C
+(`effect_kind_families`), never kept twice. `_DELIVER`, `_strict` and
+`_logger` are looked up on the module at each use (R8). The gone rule: the
+Object row's `obj_deleted`, else `__dict__["_deleted"] is True` (the A+B
+carry); a subsystem subject's ship by the deleted `_owning_ship` walk PORTED
+(attribute reads of the owned `_parent_ship` / `_parent_subsystem`; a
+patched `_owning_ship` is not seen, the state-read rule), only when the
+subject's type has an `_owning_ship` at all. Resolve: a native operand of a
+freed or re-slotted row skips the entry; a referent with no `__dict__` is
+treated as gone (the deleted Python raised AttributeError there). Each
+delivery pushes `"delivery"`, so a session's end inside the K1 body (which
+pushes `"engine"`) delivers under `"delivery"`, innermost. An empty queue
+outside a delivery is a no-op flush. D5's seam: `set_native_body(kind,
+body)` (TEST-ONLY `effect_drain_set_test_body`, reset through
+`IN_FLIGHT_RESETS`). The drain's Python references (held, errors) live only
+inside a flush. R8 replayed unchanged.
+
 **D5 HIT_PRESENT native.** `native/src/host/hit_present.{h,cc}`, called by
 the drain with the decoded operands (no Python decode). In today's order:
 1. classify (the C++ twin of `classify`; hull condition from the row);

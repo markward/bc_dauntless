@@ -9,8 +9,9 @@ forwarders. The frozen Python bodies (tests/helpers/start_firing_oracle.py)
 are the reference: each scene runs once on the live engine and once with the
 oracles installed (tests/helpers/fire_diff.py) and the two must leave the
 same effects -- rows, ``__dict__``s, events in order, counters, both RNG
-streams -- and the same effect-queue state (``_sessions``, ``_depth``,
-``_draining``, how far ``_epoch`` moved) and K1 depth.
+streams -- and the same effect-queue state (the C drain's sessions, depth,
+draining and how far its epoch moved: ``effect_drain_state``, Stage 9+10
+Task D4) and K1 depth.
 
 The engine side must also never enter the Python the C stands in for
 (``_k1_compute_enter`` / ``_exit``, ``_k1_clocks``, ``effect_queue.session``
@@ -43,13 +44,18 @@ _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
 
 def _replaced_codes() -> dict:
     """{code: name} of the Python the C session stands in for."""
-    return {
+    codes = {
         nc._k1_compute_enter.__code__: "_k1_compute_enter",
         nc._k1_compute_exit.__code__: "_k1_compute_exit",
         nc._k1_clocks.__code__: "_k1_clocks",
         effect_queue.session.__wrapped__.__code__: "effect_queue.session",
-        effect_queue.session_ended.__code__: "effect_queue.session_ended",
     }
+    # The live session_ended is the C drain's since Stage 9+10 Task D4 (no
+    # code object, never a Python frame); the oracle's, when installed, is.
+    ended = getattr(effect_queue.session_ended, "__code__", None)
+    if ended is not None:
+        codes[ended] = "effect_queue.session_ended"
+    return codes
 
 
 def _watched(act, seen):
@@ -63,16 +69,16 @@ def _watched(act, seen):
                 name = codes.get(frame.f_code)
                 if name is not None:
                     seen.add(name)
-        epoch = effect_queue._epoch
+        epoch = _h.effect_drain_state()["epoch"]
         old = sys.getprofile()
         sys.setprofile(prof)
         try:
             out = act(w, mp)
         finally:
             sys.setprofile(old)
-        return (out, effect_queue._sessions, effect_queue._depth,
-                effect_queue._draining, effect_queue._epoch - epoch,
-                _h.combat_k1_depth())
+        st = _h.effect_drain_state()
+        return (out, st["sessions"], st["depth"], st["draining"],
+                st["epoch"] - epoch, _h.combat_k1_depth())
     return wrapped
 
 
@@ -152,7 +158,8 @@ def test_pending_push_and_free_are_drained_first():
         owner = _Owner()
 
         def push(obj, arg):
-            seen.append((arg, _h.combat_k1_depth(), effect_queue._sessions,
+            seen.append((arg, _h.combat_k1_depth(),
+                         _h.effect_drain_state()["sessions"],
                          len(nc._k1_compute)))
         nc._queue_push(owner, push, "queued", "test")
         nc.defer_free()                         # a free naming nothing
@@ -232,11 +239,13 @@ def _nested_handler(_dest, event):
     rec = _NESTED[-1]
     rec["done"] = True
     w = rec["world"]
-    rec["inside"] = (_h.combat_k1_depth(), effect_queue._sessions,
-                     effect_queue._draining, effect_queue._depth)
+    st = _h.effect_drain_state()
+    rec["inside"] = (_h.combat_k1_depth(), st["sessions"], st["draining"],
+                     st["depth"])
     w.firer.GetTorpedoSystem().StartFiring(w.target)
-    rec["after"] = (_h.combat_k1_depth(), effect_queue._sessions,
-                    effect_queue._draining, len(nc._k1_compute))
+    st = _h.effect_drain_state()
+    rec["after"] = (_h.combat_k1_depth(), st["sessions"], st["draining"],
+                    len(nc._k1_compute))
 
 
 def test_nested_session_from_a_delivery_matches():
@@ -588,7 +597,12 @@ def test_native_context_is_engine_inside_and_none_outside(monkeypatch):
     try:
         del _CONTEXTS[:]
         w.firer.GetPhaserSystem().StartFiring(w.target)
-        assert _CONTEXTS and set(_CONTEXTS) == {"engine"}, _CONTEXTS
+        # The session's end delivers its ET_WEAPON_FIRED inside the K1
+        # body's "engine" scope, each delivery under "delivery", innermost
+        # (Stage 9+10 Task D4: the C drain's deliveries are the
+        # ("<native>", "delivery") driver's, as effect_queue._drain was a
+        # Stage 4 exit DRIVER).
+        assert _CONTEXTS and set(_CONTEXTS) == {"delivery"}, _CONTEXTS
         assert _h.native_context() is None
         _h.combat_gil_probe_arm(True, 0, 0.0, 1)
         try:

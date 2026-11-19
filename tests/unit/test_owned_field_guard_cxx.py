@@ -283,6 +283,13 @@ ALLOWED = {
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),
+    # Stage 9+10 Task D4 (the combat effect drain in C).
+    **{("effect_drain.cc", name): (
+        1, "Names: the gone rule's port of ShipSubsystem._owning_ship, "
+           "`getattr(obj, name, None)` through PyObject_GetAttr (the "
+           "OwnedRef descriptor runs: the row, else the keep); never a dict "
+           "key")
+       for name in ("_parent_ship", "_parent_subsystem")},
 }
 
 

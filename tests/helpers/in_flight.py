@@ -13,7 +13,8 @@ headless_mission.clear_in_flight through effect_queue.reset(). Nor the
 native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
 explosion lights), the ship death walk (C1), the subsystem cascade and the
 lifetime countdown (C2), the damage-system queues and their test observer
-(C3), the presentation observer (E1): both clear them through
+(C3), the presentation observer (E1), the effect drain's test body (D4):
+both clear them through
 :data:`IN_FLIGHT_RESETS`. Not the particle
 registry (D3): it was never in either list; conftest clears it through
 host_loop.reset_mission_state (particles.reset), as it cleared the Python
@@ -62,4 +63,8 @@ IN_FLIGHT_RESETS = (
     # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
     # `presentation_set_observer()`, no argument: off): the same leak.
     ("_dauntless_host", "presentation_set_observer"),
+    # The effect drain's TEST-ONLY native body (Stage 9+10 Task D4,
+    # `effect_drain_set_test_body()`, no argument: detached): left attached,
+    # it would deliver its kind in every later test instead of `_DELIVER`.
+    ("_dauntless_host", "effect_drain_set_test_body"),
 )

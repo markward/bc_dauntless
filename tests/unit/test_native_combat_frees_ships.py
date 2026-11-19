@@ -134,7 +134,7 @@ def test_the_effect_queue_holds_a_subject_until_the_boundary():
     reset of the queue, the ships live -- and the queue is the only thing
     holding them: its boundary frees every one."""
     refs = _motion_scene()
-    assert effect_queue._q.combat_effect_size() > 0
+    assert _h.combat_effect_size() > 0
     App.g_kSetManager.DeleteAllSets()
     host_loop.release_previous_game()   # the dev loader's next step
     _collect()

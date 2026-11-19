@@ -3,8 +3,8 @@ docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §4.2 A1;
 our design).
 
 ``objects._mark_deleted(obj)`` is the one marker of THE GONE-OBJECT RULE: it
-writes ``__dict__["_deleted"] = True`` (kept for the Python readers,
-``effect_queue._subject_gone`` and ``warp``) and, when the object has an
+writes ``__dict__["_deleted"] = True`` (kept for ``warp``'s Python read
+and the C effect drain's gone rule, effect_drain.h) and, when the object has an
 Object row, the row's ``obj_deleted`` = 1. A row-less object (a torpedo, a
 test's forget_row) keeps only the ``__dict__`` key, which native code reads
 through the C-API. Its two writers are ``broadcast_object_deleted`` and

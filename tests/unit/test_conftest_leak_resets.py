@@ -170,3 +170,18 @@ def test_l_the_quickbattle_late_arrivals_did_not_leak():
     assert late_arrivals.pending_enemy_count() == 0
     assert late_arrivals._qb is None
     assert late_arrivals._rng is not None
+
+
+def test_g5_an_effect_drain_test_body_is_left_attached():
+    """The effect drain's TEST-ONLY native body (Stage 9+10 Task D4,
+    `effect_drain_set_test_body(kind)`), attached and never detached: left
+    in place, it would swallow every later SPLASH."""
+    import _dauntless_host as _h
+    from engine.appc import effect_queue
+    _h.effect_drain_set_test_body(effect_queue.SPLASH)
+    assert _h.effect_drain_test_body_calls() == []
+
+
+def test_h5_the_effect_drain_test_body_did_not_leak():
+    import _dauntless_host as _h
+    assert _h.effect_drain_test_body_calls() is None

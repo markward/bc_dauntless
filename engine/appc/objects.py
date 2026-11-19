@@ -1644,11 +1644,12 @@ def _mark_deleted(obj) -> None:
     """Mark `obj` gone from the world (THE GONE-OBJECT RULE: an effect-queue
     entry naming it is skipped at delivery). The one marker (native App
     layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design):
-    `__dict__["_deleted"] = True`, kept for the Python readers
-    (effect_queue._subject_gone, warp), and the Object row's `obj_deleted`
-    when `obj` has one. A row-less object (a torpedo) keeps only the
-    `__dict__` key, which native code reads through the C-API; an object
-    with no `__dict__` is left alone."""
+    `__dict__["_deleted"] = True`, kept for warp's Python read and for the
+    effect drain's gone rule (native/src/host/effect_drain.h: the row flag,
+    else this key, for a row-less object or a row made after the mark), and
+    the Object row's `obj_deleted` when `obj` has one. A row-less object (a
+    torpedo) keeps only the `__dict__` key, which native code reads through
+    the C-API; an object with no `__dict__` is left alone."""
     d = getattr(obj, "__dict__", None)
     if d is None:
         return
@@ -1707,8 +1708,8 @@ def forget_deleted_all(objs) -> None:
     is attached to them (release_ids' scan, per object, copies the whole
     registry: a mission swap deleting a set of a hundred objects would copy
     it a hundred times). Each is marked gone first (THE GONE-OBJECT RULE:
-    an effect-queue entry naming it is skipped at delivery,
-    effect_queue._subject_gone) -- broadcast_object_deleted marks it before
+    an effect-queue entry naming it is skipped at delivery, the C drain's
+    gone rule, effect_drain.h) -- broadcast_object_deleted marks it before
     its notice too; a set deletion posts none."""
     from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
     attached = []

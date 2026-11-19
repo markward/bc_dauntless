@@ -412,6 +412,8 @@ PyMethodDef kDefs[] = {
 
 }  // namespace
 
+int drain_condition_events() { return drain_conditions(); }
+
 int install(PyObject* module) {
     struct {
         PyObject** slot;

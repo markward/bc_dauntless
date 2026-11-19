@@ -14,6 +14,7 @@ add_executable(host_tests
     death_walk_test.cc
     countdown_walks_test.cc
     damage_queues_test.cc
+    effect_drain_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

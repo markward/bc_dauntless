@@ -47,4 +47,8 @@ namespace dauntless::host::tickq {
 // host_bindings.cc calls it once at module init.
 int install(PyObject* module);
 
+// tickq_drain_conditions()'s body, for a C caller (effect_drain.cc's
+// boundary, Stage 9+10 D4): 0, or -1 with a Python error.
+int drain_condition_events();
+
 }  // namespace dauntless::host::tickq

@@ -33,6 +33,7 @@ set(HOST_BINDINGS_SOURCES
     countdown_walks.cc
     damage_queues.cc
     k2_present.cc
+    effect_drain.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -78,6 +79,9 @@ set(HOST_BINDINGS_SOURCES
 #                        Python's (damage_queues_core.h compiles here)
 #   k2_present.cc        K2's resting contacts presented (Stage 9+10 E1):
 #                        the tick's damage slice, the deleted Python's
+#   effect_drain.cc      the combat effect drain (Stage 9+10 D4; no float
+#                        arithmetic: listed for the Debug -O2, as it runs
+#                        every tick; effect_drain_core.h compiles here)
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -116,6 +120,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     countdown_walks.cc
     damage_queues.cc
     k2_present.cc
+    effect_drain.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
