@@ -108,15 +108,21 @@ SHIPS = {
 
 
 def set_eligible(w, labels) -> None:
+    """The eligible ships: the stored id set AND their rows' obj_eligible,
+    as K4's verdict marks them (native_combat._k4_mark; D5 reads the row,
+    A1 concern 3). damage_eligibility.reset() clears both."""
     from engine.appc import damage_eligibility
-    damage_eligibility.set_current(id(w.ships[lb]) for lb in labels)
+    from engine.appc import native_combat as nc
+    ships = [w.ships[lb] for lb in labels]
+    damage_eligibility.set_current(id(s) for s in ships)
+    nc._k4_mark([nc.slot(s) for s in ships])
 
 
 def deliver(w, inputs) -> None:
-    """One hit, as combat.apply_hit hands it over: HIT_PRESENT queued, the
-    instances map in force, delivered at the boundary."""
-    from engine.appc import effect_queue as eq, hit_feedback
-    hit_feedback.use_instances(w.instances)
+    """One hit, as combat.apply_hit hands it over: HIT_PRESENT queued and
+    delivered at the boundary (D5: the native body reads the ship row's
+    obj_iid, written by the session map's door; no map handover)."""
+    from engine.appc import effect_queue as eq
     eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(**inputs))
     eq.boundary()
 
@@ -165,8 +171,12 @@ class World:
         ship = _equipped_ship(20.0 * n, -3.0 * n)
         ship.SetName(label)
         if rock:
+            from engine.appc import native_combat
             from engine.rocks.rock import RockClass
             ship.__class__ = RockClass
+            # As engine.rocks.rock's own class switches do: the row's class
+            # facts (is_rock, which D5's body reads) follow the new class.
+            native_combat.reclassify(ship)
             ship._become_rock()
         self.labels._by_id[id(ship)] = label
         self.labels._held.append(ship)
@@ -178,56 +188,48 @@ class World:
 
 
 def install(w):
-    """The spies and stubs (module docstring: D5 retargets this one)."""
-    from engine import host_io, dev_mode
-    from engine.appc import (hit_vfx, hit_feedback, hull_hit_smoke,
-                             hull_breakup, part_severance)
+    """The spies and stubs, retargeted by D5 (module docstring). The native
+    body looks each callout up on its module at the call, so the callouts
+    are stubbed where they live (``_play_audio``, ``_emit_smoke``,
+    ``hull_breakup.after_wear``, ``part_severance.record_hit``,
+    ``dev_mode.log_swallowed``); everything else it does is observed through
+    the TEST-ONLY presentation observer (native/src/host/
+    presentation_observer.h), rebuilt into the rows the deleted host_io /
+    hit_vfx spies logged (their arguments as the Python passed them: hit_vfx
+    points as TGPoint3s, the rest as tuples); P through D1's draw log."""
+    from engine import dev_mode
+    from engine.appc import (hit_feedback, hull_hit_smoke, hull_breakup,
+                             part_severance)
+    from engine.appc.math import TGPoint3
+    from tests.helpers import presentation_observer
     mp = w.mp
-    real = {n: getattr(host_io, n) for n in (
-        "shield_hit", "world_to_body", "damage_decal_add", "hull_damage_add",
-        "hull_damage_add_body")}
 
-    def shield_hit(iid, point, rgba=(0.0, 0.0, 0.0, 0.0), intensity=1.0,
-                   radius=0.0):
-        w.row("shield_hit", w.iid(iid), point, rgba, intensity, radius)
-        return real["shield_hit"](iid, point, rgba, intensity, radius)
+    def pt(v):
+        return None if v is None else TGPoint3(*v)
 
-    def world_to_body(iid, point, normal, drawn=False):
-        out = real["world_to_body"](iid, point, normal, drawn)
-        w.row("world_to_body", w.iid(iid), point, normal, out)
-        return out
-
-    def damage_decal_add(iid, point, normal, radius, intensity, wclass, t,
-                         **kw):
-        w.row("damage_decal_add", w.iid(iid), point, normal, radius,
-              intensity, wclass, t, sorted(kw.items()))
-        return real["damage_decal_add"](iid, point, normal, radius,
-                                        intensity, wclass, t, **kw)
-
-    def hull_damage_add(iid, point, normal, radius, wear, kind, **kw):
-        w.row("hull_damage_add", w.iid(iid), point, normal, radius, wear,
-              kind, sorted(kw.items()))
-        return real["hull_damage_add"](iid, point, normal, radius, wear,
-                                       kind, **kw)
-
-    def hull_damage_add_body(iid, point, normal, radius, wear, kind, **kw):
-        w.row("hull_damage_add_body", w.iid(iid), point, normal, radius,
-              wear, kind, sorted(kw.items()))
-        return real["hull_damage_add_body"](iid, point, normal, radius,
-                                            wear, kind, **kw)
-    mp.setattr(host_io, "shield_hit", shield_hit)
-    mp.setattr(host_io, "world_to_body", world_to_body)
-    mp.setattr(host_io, "damage_decal_add", damage_decal_add)
-    mp.setattr(host_io, "hull_damage_add", hull_damage_add)
-    mp.setattr(host_io, "hull_damage_add_body", hull_damage_add_body)
-
-    def vfx(position, normal=None, severity=None, *, instance_id=None,
-            body_point=None, body_normal=None, weapon_kind=1, spark_count=0,
-            pSet=None):
-        w.row("hit_vfx", position, normal, int(severity),
-              w.iid(instance_id), body_point, body_normal, weapon_kind,
-              spark_count, None if pSet is None else pSet.GetName())
-    mp.setattr(hit_vfx, "spawn", vfx)
+    def on(kind, *a):
+        if kind == "hit_shield":
+            iid, point, _rel, rgba, intensity, radius = a
+            w.row("shield_hit", w.iid(iid), point, rgba, intensity, radius)
+        elif kind == "world_to_body":
+            iid, point, normal, out = a
+            w.row("world_to_body", w.iid(iid), point, normal, out)
+        elif kind == "damage_decal_add":
+            (iid, point, normal, radius, intensity, wclass, t, tangent,
+             dent) = a
+            w.row("damage_decal_add", w.iid(iid), point, normal, radius,
+                  intensity, wclass, t,
+                  sorted({"world_tangent": tangent, "dent": dent}.items()))
+        elif kind in ("hull_damage_add", "hull_damage_add_body"):
+            iid, point, normal, radius, wear, surface = a
+            w.row(kind, w.iid(iid), point, normal, radius, wear, surface, [])
+        elif kind == "hit_vfx":
+            (position, normal, severity, iid, body_point, body_normal,
+             weapon_kind, spark_count, pSet) = a
+            w.row("hit_vfx", pt(position), pt(normal), int(severity),
+                  w.iid(iid), body_point, body_normal, weapon_kind,
+                  spark_count, None if pSet is None else pSet.GetName())
+    presentation_observer.add(mp, on)
     mp.setattr(hit_feedback, "_play_audio",
                lambda severity, point, weapon_type=None: w.row(
                    "play_audio", int(severity), point, weapon_type))
@@ -258,8 +260,7 @@ def _reset():
     from engine.appc import (hit_feedback, hull_hit_smoke, hull_wear,
                              camera_shake, damage_eligibility, effect_queue)
     hit_feedback.reset_audio_throttle()
-    hit_feedback._last_decal_emit.clear()
-    hit_feedback.use_instances(None)
+    hit_feedback.reset_decal_throttle()
     hull_hit_smoke.reset()
     hull_wear.reset()
     camera_shake.reset()

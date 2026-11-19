@@ -185,3 +185,33 @@ def test_g5_an_effect_drain_test_body_is_left_attached():
 def test_h5_the_effect_drain_test_body_did_not_leak():
     import _dauntless_host as _h
     assert _h.effect_drain_test_body_calls() is None
+
+
+def test_g6_hit_present_leaves_pending_wear_and_stamps():
+    """HIT_PRESENT's native state (Stage 9+10 Task D5): a held phaser wear
+    entry (holding its ship) and the three throttles' stamps; left behind,
+    a later test's first hit would be throttled or flushed into a dead
+    ship's entry."""
+    import _dauntless_host as _h
+    from engine.appc import effect_queue as eq
+    from tests.helpers.sdk_ai_world import _equipped_ship
+    from engine.appc.math import TGPoint3
+    ship = _equipped_ship(0.0, 0.0)
+    eq.emit(eq.HIT_PRESENT, *eq.hit_present_operands(
+        ship=ship, source=None, point=TGPoint3(0.0, 0.0, 0.0),
+        normal=TGPoint3(0.0, 0.0, 1.0), damage=1.0, subsystem=None,
+        absorbed_shields=0.0, absorbed_subsystem=0.0, absorbed_hull=1.0,
+        sub_transition=None, has_instances=False, weapon_type="phaser",
+        radius=0.15, persist_decal=True, allow_structural_wear=True,
+        shield_point=None, tangent=None, decal_radius=None, decal_dent=0.0,
+        single_impact=False, shield_radius=None))
+    eq.boundary()
+    th = _h.hit_present_throttles()
+    assert th["audio"] and th["smoke"]
+
+
+def test_h6_hit_present_state_did_not_leak():
+    import _dauntless_host as _h
+    assert _h.hit_present_throttles() == {"audio": {}, "decal": {},
+                                          "smoke": {}}
+    assert _h.hull_wear_pending() == []

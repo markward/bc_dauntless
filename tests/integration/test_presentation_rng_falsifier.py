@@ -8,8 +8,9 @@ The headless combat_stress fight, driven the host's way WITH GameLoop.tick
 seeds (``seed_every_rng``). The second arm injects cosmetic noise every
 tick:
 
-* every hit plays its sound (``hit_feedback._audio_should_play`` always
-  True), so each hit makes the sound pick the throttle used to skip;
+* every hit plays its sound (the audio edge's gap pushed negative, so
+  HIT_PRESENT's native edge always opens: Stage 9+10 Task D5), so each hit
+  makes the sound pick the throttle used to skip;
 * extra presentation draws (``presentation_rng.rand``);
 * a bridge officer's hit and idle animations, built through
   ``build_sequence_clips`` from the SDK's own builders, which draw on the
@@ -103,6 +104,15 @@ def _noise(officer):
 def _arm(monkeypatch, ticks=TICKS, noisy=False):
     """One fresh combat_stress fought through GameLoop.tick (the K1
     differential's loop arm, without its native tallies)."""
+    try:
+        return _arm_body(monkeypatch, ticks, noisy)
+    finally:
+        # The noisy arm pushed a negative audio gap: put hit_feedback's own
+        # constants back (its monkeypatched value is undone by now).
+        hit_feedback._install_native()
+
+
+def _arm_body(monkeypatch, ticks, noisy):
     with monkeypatch.context() as mp:
         scene = _Scene(mp, k1d.ORACLE)
         loop = game_loop.GameLoop()
@@ -117,8 +127,10 @@ def _arm(monkeypatch, ticks=TICKS, noisy=False):
                     shields.SetCurShields(face, 0.0)
         officer = CharacterClass()
         if noisy:
-            mp.setattr(hit_feedback, "_audio_should_play",
-                       lambda ship, severity: True)
+            # Every hit an audio edge: the gap HIT_PRESENT's native body
+            # reads, pushed negative for this arm (re-pushed at the end).
+            mp.setattr(hit_feedback, "_AUDIO_CONTACT_GAP_S", -1.0)
+            hit_feedback._install_native()
         seed_every_rng(SEED)
         while scene.tick < ticks:
             scene.tick += 1

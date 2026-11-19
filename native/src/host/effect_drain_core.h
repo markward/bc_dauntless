@@ -226,7 +226,10 @@ int drain(State<O, E>& s, H& h) {
 template <class O, class E, class H>
 int flush(State<O, E>& s, H& h, bool boundary) {
     if (s.draining) return drain(s, h);
-    if (h.queue_empty()) return 0;
+    // An empty queue is a no-op only with no errors left over: after a
+    // reset() inside a delivery (draining cleared) Python's flush was a new
+    // outermost one and dropped the outer batch's errors (D4 review Minor 2).
+    if (h.queue_empty() && s.errors.empty()) return 0;
     s.draining = true;
     s.boundary = boundary;
     {

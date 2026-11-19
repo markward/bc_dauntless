@@ -64,10 +64,15 @@ def scratch_set():
 
 @pytest.fixture
 def presented(monkeypatch):
-    """Every hit_feedback.present call's keyword arguments, in order."""
-    log = []
-    monkeypatch.setattr(hit_feedback, "present", lambda **kw: log.append(kw))
-    return log
+    """Every HIT_PRESENT's inputs as its native body decoded them (Stage 9+10
+    Task D5; the presentation observer: the deleted hit_feedback.present's
+    keywords, points as TGPoint3s, the shield point the hit point itself
+    when the entry aliased it, ship_instances whether a map was given), in
+    order. Its audio callout is stubbed (the deleted recorder stood in for
+    the whole body)."""
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    return observe(monkeypatch).hits
 
 
 @pytest.fixture
@@ -219,7 +224,7 @@ def test_hit_present_rebuilds_its_points_and_keeps_the_alias(presented):
     assert kw["shield_point"] is kw["point"]           # the alias (DM H14)
     assert (kw["normal"].x, kw["normal"].y, kw["normal"].z) == (0.0, 1.0, 0.0)
     assert (kw["tangent"].x, kw["tangent"].y) == (1.0, 0.0)
-    assert kw["ship_instances"] is instances           # looked up at delivery
+    assert kw["ship_instances"] is True                # a map was given
     assert kw["weapon_type"] == "collision"
     assert kw["decal_radius"] == 0.25 and kw["shield_radius"] == 2.0
     assert kw["single_impact"] is True and kw["decal_dent"] == 1.0
@@ -232,7 +237,7 @@ def test_hit_present_without_the_optional_inputs_delivers_none(presented):
     eq.boundary()
     (kw,) = presented
     assert kw["normal"] is None and kw["tangent"] is None
-    assert kw["ship_instances"] is None
+    assert kw["ship_instances"] is False
     assert kw["weapon_type"] is None and kw["sub_transition"] == "destroyed"
     assert kw["decal_radius"] is None and kw["shield_radius"] is None
     assert kw["shield_point"] is not kw["point"]

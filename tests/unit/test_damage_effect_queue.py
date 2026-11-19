@@ -78,6 +78,11 @@ def delivered(monkeypatch):
 
     monkeypatch.setattr(eq, "_DELIVER", tuple(
         wrap(k, fn) for k, fn in enumerate(eq._DELIVER)))
+    # HIT_PRESENT's delivery is native (Stage 9+10 Task D5): logged here,
+    # its presentation body stood in for (this file is about the queue).
+    from tests.helpers.hit_present_spy import stub_hit_present
+    stub_hit_present(monkeypatch,
+                     lambda *ops: log.append(("HIT_PRESENT", ops)))
     return log
 
 

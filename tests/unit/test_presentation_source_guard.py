@@ -108,3 +108,54 @@ def test_the_guard_sees_a_gameplay_draw():
            "    return _rand(4)\n")
     assert [w for _l, w in _gameplay_draws(ast.parse(src))] == [
         "import random", "from random import", "GetRandomNumber", "_rand"]
+
+
+# ── The native presentation bodies (Stage 9+10 Tasks D3, D5) ────────────────
+#
+# HIT_PRESENT's delivery (native/src/host/hit_present.cc) and the particle
+# records' seed (particle_records.cc) left Python: their only draws are
+# native P's C draws (presentation_rng.h presrng::draw_*). They must never
+# reach a gameplay stream: the SDK's GetRandomNumber (S1, a Python call) or
+# Python's `random` module (S2, imported by name). C++ is not parsed: its
+# comments are stripped and the code text read.
+
+NATIVE_PRESENTATION_BODIES = (
+    "native/src/host/hit_present.cc",
+    "native/src/host/particle_records.cc",
+)
+
+
+def _cxx_code(rel):
+    """`rel`'s C++ text with comments blanked (string literals kept)."""
+    import re
+    text = (ROOT / rel).read_text()
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
+def _native_gameplay_draws(code):
+    import re
+    found = []
+    if "GetRandomNumber" in code:
+        found.append("GetRandomNumber")
+    if re.search(r'"random"', code):
+        found.append('"random" (the S2 module)')
+    for m in re.finditer(r"\b(std::rand|rand_r|std::mt19937|random_device)\b",
+                         code):
+        found.append(m.group(1))
+    return found
+
+
+@pytest.mark.parametrize("rel", NATIVE_PRESENTATION_BODIES)
+def test_native_presentation_body_draws_only_p(rel):
+    code = _cxx_code(rel)
+    assert _native_gameplay_draws(code) == [], rel
+    assert "presrng::draw_" in code, "premise: %s draws P natively" % rel
+
+
+def test_the_native_guard_sees_a_gameplay_draw():
+    code = ('PyObject_CallMethod(w, "GetRandomNumber", "i", 3);\n'
+            'PyImport_ImportModule("random");\n'
+            'int x = std::rand();\n')
+    assert _native_gameplay_draws(code) == [
+        "GetRandomNumber", '"random" (the S2 module)', "std::rand"]

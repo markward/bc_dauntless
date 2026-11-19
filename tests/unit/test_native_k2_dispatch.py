@@ -273,6 +273,15 @@ class World:
         spy_rest_contacts(mp, contact_spy, ship_instances=self.instances)
         mp.setattr(host_io, "shield_hit", shield_spy)
         capture_native_shield_hits(mp, native_hit)
+
+        def hit_present_shield(kind, *a):
+            # A HIT_PRESENT's shield flash (its delivery is native in both
+            # arms since Stage 9+10 Task D5): the row shield_spy logged for
+            # the deleted dispatch's host_io.shield_hit call.
+            if kind == "hit_shield":
+                _iid, view, _rel, rgba, intensity, radius = a
+                self.calls.append(shield_row(view, rgba, intensity, radius))
+        presentation_observer.add(mp, hit_present_shield)
         # Every hit as its HIT_PRESENT delivers it, in both arms; the
         # after_hit hooks after each.
         spy_hits(mp, self.calls, lambda: self.n, self.label, _hx,
@@ -1836,6 +1845,24 @@ def _spy_presentation(w, mp):
         return spawn(position, **kw)
 
     mp.setattr(hit_vfx, "spawn", spawn_spy)
+
+    # A HIT_PRESENT's hull visual (native in both arms since Stage 9+10
+    # Task D5): the row spawn_spy logged for the deleted dispatch's
+    # hit_vfx.spawn. A K2 rest's ("k2_rest" first) stays out, as before.
+    source = [None]
+
+    def native(kind, *a):
+        if kind in ("k2_rest", "hit_present"):
+            source[0] = kind
+        elif kind == "hit_vfx" and source[0] == "hit_present":
+            (position, normal, severity, _iid, body, _bn, weapon_kind,
+             spark_count, pset) = a
+            w.calls.append((
+                "vfx", w.n, _hx(TGPoint3(*position)),
+                _hx(None if normal is None else TGPoint3(*normal)),
+                repr(hit_vfx.Severity(severity)), weapon_kind, spark_count,
+                repr(None if body is None else tuple(body)), w.label(pset)))
+    presentation_observer.add(mp, native)
 
 
 def test_resting_contacts_presented_after_the_steps_last_record(

@@ -909,16 +909,13 @@ def _apply_hit(ship, damage: float, hit_point, source, *,
     # 4. and 5. -- what the hit REPORTS goes to the tick boundary (native
     # damage M2; engine/appc/effect_queue.py, THE DAMAGE KINDS), after the
     # entries its condition writes emitted above: HIT_PRESENT fans out VFX,
-    # audio, camera shake and severance (hit_feedback.present), WEAPON_HIT
+    # audio, camera shake and severance (native: hit_present.h), WEAPON_HIT
     # posts ET_WEAPON_HIT (post_weapon_hit). Their handlers run at the
     # flush, so a handler sees every hit of the tick applied.
     # The entries are the frozen encoding (effect_queue, THE DAMAGE KINDS):
-    # no instances map in the entry -- delivery looks up the map in force
-    # (hit_feedback.delivery_instances), which a hit given one sets here.
+    # no instances map in the entry -- delivery reads the ship row's obj_iid
+    # (the session map's, Stage 9+10 Task A1) when the hit was given one.
     from engine.appc import effect_queue
-    if ship_instances is not None:
-        from engine.appc import hit_feedback
-        hit_feedback.use_instances(ship_instances)
     effect_queue.emit(effect_queue.HIT_PRESENT, *effect_queue.hit_present_operands(
         ship=ship, source=source, point=hit_point, normal=normal,
         damage=damage, subsystem=primary_subsystem,

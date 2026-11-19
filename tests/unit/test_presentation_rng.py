@@ -328,16 +328,21 @@ def _swap():
 def test_mission_swap_reseeds_p_and_rearms_the_hit_sound(monkeypatch):
     """R3: P reseeded at every mission load (host_loop._reset_session_scratch,
     the seam every load, swap and in-transit mission change runs). Review
-    Focus 4: the hit-sound edge stamps are cleared too: a new ship that
-    reuses the old one's id() inside the contact gap of its stamp would
-    otherwise be silent. (A clock that went backwards re-arms on its own,
-    _audio_should_play, so the probe clock sits just AFTER the stamp: only
-    the reset can re-arm it.)"""
-    from engine.appc import damage_decals, hit_feedback
-    ship = object()
-    clock = [100.0]
-    monkeypatch.setattr(damage_decals, "_game_time_source", lambda: clock[0])
-    assert hit_feedback._audio_should_play(ship, hit_feedback.Severity.HULL)
+    Focus 4: the hit-sound edge stamps are cleared too (HIT_PRESENT's native
+    audio edge, Stage 9+10 Task D5): a stamp left from the old mission would
+    silence a hit inside its contact gap. (A clock that went backwards
+    re-arms on its own, so only the reset can re-arm a stamp from just
+    before.)"""
+    import _dauntless_host
+    from engine.appc import hit_feedback
+    from engine.appc.math import TGPoint3
+    from tests.helpers import game_clock
+    from tests.helpers.hit_present_spy import present, ship as make_ship
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    game_clock.pin(monkeypatch, 100.0)
+    present(ship=make_ship("Heard"), point=TGPoint3(0.0, 0.0, 0.0),
+            damage=1.0, absorbed_hull=1.0)
+    assert _dauntless_host.hit_present_throttles()["audio"]
     prng.reset()
     fresh = prng.state()
     prng.rand(1000)
@@ -345,22 +350,10 @@ def test_mission_swap_reseeds_p_and_rearms_the_hit_sound(monkeypatch):
     _swap()
 
     assert prng.state() == fresh
-    clock[0] = 100.0 + hit_feedback._AUDIO_CONTACT_GAP_S / 2   # the same id(ship)
-    assert hit_feedback._audio_should_play(ship, hit_feedback.Severity.HULL)
+    assert _dauntless_host.hit_present_throttles()["audio"] == {}
 
 
 # ── A hit's presentation leaves the gameplay streams alone ──────────────────
-
-class _Hull:
-    def GetConditionPercentage(self): return 1.0
-    def IsDestroyed(self): return 0
-
-
-class _HitShip:
-    def __init__(self):
-        self._hull = _Hull()
-    def GetHull(self): return self._hull
-
 
 def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
     """RM §7.5 test 2: torpedo hull hits and critical hits, with a sound
@@ -369,8 +362,7 @@ def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
     import Effects
     import LoadDamageHitSounds
     import LoadTacticalSounds
-    from engine import host_io
-    from engine.appc import hit_feedback, hull_hit_smoke, particles
+    from engine.appc import hull_hit_smoke, particles
     from engine.appc.math import TGPoint3
 
     class _Snd:
@@ -380,12 +372,6 @@ def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
         def GetSound(self, name): return _Snd()
 
     monkeypatch.setattr(App, "g_kSoundManager", _Mgr(), raising=False)
-    for name in ("shield_hit", "damage_decal_add", "hull_damage_add"):
-        monkeypatch.setattr(host_io, name, lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "world_to_body",
-                        lambda *a, **k: ((0.1, 0.2, 0.3), (0.0, 0.0, 1.0)))
-    monkeypatch.setattr(particles, "EffectController_GetEffectLevel",
-                        lambda: particles.EffectController.HIGH)
     if LoadDamageHitSounds.GetRandomSound is None:
         monkeypatch.setattr(LoadDamageHitSounds, "GetRandomSound",
                             LoadTacticalSounds.GetRandomSound)
@@ -414,20 +400,22 @@ def test_a_hit_presents_without_touching_the_gameplay_streams(monkeypatch):
     random.seed(3)
     App.g_kSystemWrapper.SetRandomSeed(3)
     s1, s2 = _s1_state(), random.getstate()
-    sub = object()
-    ships = []      # held, so no freed ship's id() is reused (and throttled)
-    # The native hit-VFX table holds only an InstanceId (Stage 9+10 D2), so
-    # the hit's render instance is a real headless one, not a plain int.
+    ships = []      # held, so each is its own throttle key
+    # HIT_PRESENT is native (Stage 9+10 Task D5): real ships (its body reads
+    # their rows) with a real headless instance (D2's table holds only an
+    # InstanceId), delivered as combat.apply_hit hands a hit over.
     import _dauntless_host
+    from tests.helpers.hit_present_spy import present, ship as make_ship
     iid = _dauntless_host.create_instance(0)
     for i in range(40):
-        ship = _HitShip()
+        ship = make_ship("Hit%d" % i, 30.0 * i)
         ships.append(ship)
         critical = i % 2 == 1
-        hit_feedback.dispatch(
+        present(
             ship=ship, source=None, point=TGPoint3(1.0, 2.0, 3.0),
             normal=TGPoint3(0.0, 1.0, 0.0), damage=100.0,
-            subsystem=sub if critical else ship.GetHull(),
+            subsystem=(ship.GetSensorSubsystem() if critical
+                       else ship.GetHull()),
             absorbed_shields=0.0, absorbed_subsystem=50.0 if critical else 0.0,
             absorbed_hull=50.0, sub_transition="destroyed" if critical else None,
             ship_instances={ship: iid}, weapon_type="torpedo")

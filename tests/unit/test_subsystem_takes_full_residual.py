@@ -153,10 +153,8 @@ def test_the_vfx_primary_subsystem_is_still_the_closest_one(monkeypatch):
     still varies with distance even though the damage no longer does. If the
     weight stopped being recorded, the impact VFX would start naming an
     arbitrary subsystem."""
-    seen = {}
-    import engine.appc.hit_feedback as hf
-    monkeypatch.setattr(hf, "dispatch",
-                        lambda **kw: seen.update(subsystem=kw.get("subsystem")))
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)      # HIT_PRESENT's inputs (native, D5)
 
     close = _Sub("Close", (0.0, 0.0, 0.0), 0.25)
     edge = _Sub("Edge", (0.35, 0.0, 0.0), 0.25)
@@ -166,17 +164,15 @@ def test_the_vfx_primary_subsystem_is_still_the_closest_one(monkeypatch):
               splash_radius=0.15)
     effect_queue.boundary()             # the tick boundary
 
-    assert seen["subsystem"] is not None
-    assert seen["subsystem"].GetName() == "Close"
+    [kw] = calls.hits
+    assert kw["subsystem"] is not None
+    assert kw["subsystem"].GetName() == "Close"
 
 
 def test_absorbed_subsystem_total_sums_the_full_amounts(monkeypatch):
     """What hit_feedback receives, and what severity classification reads."""
-    seen = {}
-    import engine.appc.hit_feedback as hf
-    monkeypatch.setattr(hf, "dispatch",
-                        lambda **kw: seen.update(
-                            absorbed=kw.get("absorbed_subsystem")))
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)      # HIT_PRESENT's inputs (native, D5)
 
     subs = [_Sub(f"S{i}", (0.02 * i, 0.0, 0.0), 0.25) for i in range(3)]
     ship = _ship_with(subs)
@@ -185,4 +181,5 @@ def test_absorbed_subsystem_total_sums_the_full_amounts(monkeypatch):
               splash_radius=0.15)
     effect_queue.boundary()             # the tick boundary
 
-    assert seen["absorbed"] == pytest.approx(3 * 400.0)
+    [kw] = calls.hits
+    assert kw["absorbed_subsystem"] == pytest.approx(3 * 400.0)

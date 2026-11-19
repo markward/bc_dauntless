@@ -17,6 +17,7 @@
 #include <pybind11/stl.h>
 
 #include "combat_write_apply.h"
+#include "hit_present.h"
 #include "dauntless/combat/mirror.h"
 #include "mesh_queries.h"
 #include "presentation_observer.h"
@@ -41,11 +42,6 @@ struct Consts {
     double intensity = 0.0;       // hit_feedback.shield_impact_intensity("phaser")
     double default_radius = 0.0;  // combat.PHASER_DEFAULT_DAMAGE_RADIUS
     std::array<double, 3> scale{0.0, 0.0, 0.0};  // host_loop.PHASER_INTENSITY_SCALE
-    double spark_threshold = 0.0;     // hit_feedback.SPARK_HULL_THRESHOLD
-    std::int64_t spark_phaser = 0;    // _SPARK_BASE_COUNT[SPARK_KIND_PHASER]
-    std::int64_t spark_rock = 0;      // _SPARK_BASE_COUNT[SPARK_KIND_ROCK]
-    std::int64_t kind_phaser = 0;     // SPARK_KIND_PHASER
-    std::int64_t kind_rock = 0;       // SPARK_KIND_ROCK
     std::int64_t severity_hull = 1;   // int(Severity.HULL)
 };
 
@@ -134,51 +130,27 @@ void present_shield(const cb::K2Rest& e, const V3& point, double radius) {
     }
 }
 
-// _hull_impact_visual (k2_present.h).
-void present_hull(const cb::K2Rest& e, const cb::ObjectRow& target,
+// _hull_impact_visual (k2_present.h): the ONE body HIT_PRESENT presents
+// with too (hit_present.h; E1 review M4), severity HULL, weapon "phaser".
+// The target row's fields are read before the body runs: nothing of the
+// mirror is held across its observer callouts (E1 review M1).
+void present_hull(const cb::K2Rest& e, bool rock, std::int64_t set,
                   const V3& point, double tick_damage) {
     const Consts& k = st().c;
     const cb::K2Contact& c = e.contact;
-    // spark_params(weapon_type="phaser", severity=HULL, absorbed_hull)
-    std::int64_t kind = k.kind_phaser;
-    std::int64_t count = tick_damage >= k.spark_threshold ? k.spark_phaser : 0;
-    if (target.is_rock) {
-        kind = k.kind_rock;
-        if (count) count = k.spark_rock;
+    hit_present::HullVisual v;
+    v.point = point;
+    v.normal = c.hit.normal;
+    v.severity = k.severity_hull;
+    v.phaser = true;
+    v.absorbed_hull = tick_damage;
+    v.rock = rock;
+    if (e.iid) {
+        v.iid = scenegraph::InstanceId{e.iid->index, e.iid->generation};
+        v.view_offset = e.view_offset;
     }
-    vfx::HitVfx h;
-    h.position = point;
-    h.normal = c.hit.normal;
-    h.severity = k.severity_hull;
-    if (e.iid && c.hit.normal) {
-        const scenegraph::InstanceId id{e.iid->index, e.iid->generation};
-        const V3 p = shifted(point, e.view_offset);  // _mesh_xyz
-        const V3& n = *c.hit.normal;
-        std::optional<std::pair<V3, V3>> conv;
-        if (const auto rel = relative(id, p)) {
-            float pf[3], nf[3];
-            narrow(*rel, pf);
-            narrow(n, nf);
-            conv = mq::world_to_body(id, pf, nf);
-        }
-        if (presentation::observing())
-            presentation::observe(
-                "world_to_body", iid_obj(e.iid), tup(p), tup(n),
-                conv ? py::object(py::make_tuple(tup(conv->first),
-                                                 tup(conv->second)))
-                     : py::object(py::none()));
-        if (conv) {
-            h.has_iid = true;
-            h.iid_index = id.index;
-            h.iid_gen = id.generation;
-            h.body_point = conv->first;
-            h.body_normal = conv->second;
-        }
-    }
-    h.weapon_kind = kind;
-    h.spark_count = h.body_point ? count : 0;
-    h.set = target._containing_set;
-    vfx::hit_append(h);
+    v.set = set;
+    hit_present::hull_impact_visual(v);
 }
 
 // One rest (k2_present.h). Returns nothing; counts it.
@@ -224,6 +196,9 @@ void present(const cb::K2Rest& e) {
     const double radius = drf > 0.0 ? drf : s.c.default_radius;
     const V3 point = rest_point(c);
     const bool shields = *c.shields_block;
+    // The target row's fields, copied before any callout (E1 review M1).
+    const bool rock = t->is_rock != 0;
+    const std::int64_t set = t->_containing_set;
     if (presentation::observing())
         presentation::observe("k2_rest", objs[0], objs[1], objs[2], tup(point),
                               opt_tup(c.hit.normal), opt_tup(c.bubble),
@@ -231,7 +206,7 @@ void present(const cb::K2Rest& e) {
     if (shields)
         present_shield(e, point, radius);
     else
-        present_hull(e, *t, point, tick_damage);
+        present_hull(e, rock, set, point, tick_damage);
     ++s.n.presented;
 }
 
@@ -257,32 +232,22 @@ void present_all(const std::vector<cb::K2Rest>& rests) {
 void install(py::module_& m) {
     m.def("combat_k2_present_constants",
           [](double intensity, double default_radius,
-             std::array<double, 3> scale, double spark_threshold,
-             std::int64_t spark_phaser, std::int64_t spark_rock,
-             std::int64_t kind_phaser, std::int64_t kind_rock,
-             std::int64_t severity_hull) {
+             std::array<double, 3> scale, std::int64_t severity_hull) {
               Consts& c = st().c;
               c.intensity = intensity;
               c.default_radius = default_radius;
               c.scale = scale;
-              c.spark_threshold = spark_threshold;
-              c.spark_phaser = spark_phaser;
-              c.spark_rock = spark_rock;
-              c.kind_phaser = kind_phaser;
-              c.kind_rock = kind_rock;
               c.severity_hull = severity_hull;
               c.sent = true;
           },
           py::arg("intensity"), py::arg("default_radius"), py::arg("scale"),
-          py::arg("spark_threshold"), py::arg("spark_phaser"),
-          py::arg("spark_rock"), py::arg("kind_phaser"), py::arg("kind_rock"),
           py::arg("severity_hull"),
           "The drain's presentation constants (k2_present.h), each Python's "
           "own, sent by native_combat._k2_send_present_constants when they "
           "change: hit_feedback.shield_impact_intensity(\"phaser\"), "
           "combat.PHASER_DEFAULT_DAMAGE_RADIUS, host_loop."
-          "PHASER_INTENSITY_SCALE, hit_feedback.SPARK_HULL_THRESHOLD, the "
-          "phaser and rock spark base counts and kinds, int(Severity.HULL). "
+          "PHASER_INTENSITY_SCALE, int(Severity.HULL). The hull visual's spark "
+          "policy is the shared body's (hit_present.h, hit_present_install). "
           "Until sent, a drain with a rest to present raises.");
     m.def("presentation_set_observer",
           [](const py::object& fn) {

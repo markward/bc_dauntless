@@ -258,26 +258,25 @@ def test_no_hit_point_runs_the_reference():
     assert nc.damage_counts()["hits"] == 0
 
 
-def test_the_instances_map_is_set_for_the_delivery(monkeypatch):
-    """Ruling R13: the native caller sets the map HIT_PRESENT's delivery
-    presents with."""
+def test_the_native_hit_presents_with_the_ship_rows_instance(monkeypatch):
+    """Ruling R13, since Stage 9+10 Task D5: no map is handed over; the
+    native hit's HIT_PRESENT carries whether its caller gave a map, and its
+    body reads the ship row's obj_iid (the session map's door)."""
     from engine.appc import hit_feedback
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
     ship = _ship()
     nc.configure({})
-    instances = {ship: 7}
-    got = []
-    monkeypatch.setattr(hit_feedback, "present",
-                        lambda **kw: got.append(kw["ship_instances"]))
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     ship_instances=instances, bypass_shields=True)
-    hit_feedback.use_instances(None)
+                     ship_instances={ship: 7}, bypass_shields=True)
     eq.boundary()
     assert nc.damage_counts()["hits"] == 1
-    assert got == [None]                # the map in force AT delivery...
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     ship_instances=instances, bypass_shields=True)
+                     ship_instances=None, bypass_shields=True)
     eq.boundary()
-    assert got[-1] is instances         # ...which the native hit set
+    assert [kw["ship_instances"] for kw in calls.hits] == [True, False]
+    assert not hasattr(hit_feedback, "use_instances")
 
 
 # ── A class patched after its rows were flagged (final review I-1) ─────────

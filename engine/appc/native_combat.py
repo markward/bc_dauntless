@@ -10807,17 +10807,13 @@ def _tracked_instances():
 def _k2_present_constants() -> tuple:
     """What the drain's native presentation reads from Python (k2_present.h),
     each from its one home: the shield splash's intensity and default
-    radius, host_loop.PHASER_INTENSITY_SCALE, and _hull_impact_visual's
-    spark policy (hit_feedback.SPARK_HULL_THRESHOLD, the phaser and rock
-    base counts and kinds, Severity.HULL)."""
+    radius, host_loop.PHASER_INTENSITY_SCALE and Severity.HULL. The hull
+    visual's spark policy is the body it shares with HIT_PRESENT
+    (hit_present.h), pushed at hit_feedback's import."""
     from engine.appc import combat, hit_feedback as hf
     return (float(hf.shield_impact_intensity("phaser")),
             float(combat.PHASER_DEFAULT_DAMAGE_RADIUS),
             tuple(float(x) for x in _k2_hl.PHASER_INTENSITY_SCALE),
-            float(hf.SPARK_HULL_THRESHOLD),
-            int(hf._SPARK_BASE_COUNT[hf.SPARK_KIND_PHASER]),
-            int(hf._SPARK_BASE_COUNT[hf.SPARK_KIND_ROCK]),
-            int(hf.SPARK_KIND_PHASER), int(hf.SPARK_KIND_ROCK),
             int(hf.Severity.HULL))
 
 
@@ -12133,10 +12129,6 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
         return _dmg_refused("unrepresentable")     # the reference raises it
     if player_h is None:
         return _dmg_refused("unrepresentable")
-    if ship_instances is not None:
-        # The map HIT_PRESENT's delivery presents with (R13).
-        from engine.appc import hit_feedback
-        hit_feedback.use_instances(ship_instances)
     done = _dmg_call(_h.combat_apply_hit, *args, player_h,
                      bool(cheats.god_mode_active()),
                      bool(cheats.double_player_weapons_active()),
@@ -12344,13 +12336,11 @@ def _k2_pulse_ctx(ship_instances) -> dict:
 def _kernel_hits_landed(ship_instances) -> None:
     """A kernel applied hits in its compute since its last record: clear the
     step memo's Python tables before Python reads them (combat.apply_hit
-    forgets on every hit; the kernel cleared its own memo, DM H13), and make
-    the hits' map the one their HIT_PRESENT delivers with (R13)."""
+    forgets on every hit; the kernel cleared its own memo, DM H13). Their
+    HIT_PRESENT reads each ship row's obj_iid (Stage 9+10 Task D5: no map
+    handover)."""
     from engine.core import step_memo
     step_memo.forget_tables()
-    if ship_instances is not None:
-        from engine.appc import hit_feedback
-        hit_feedback.use_instances(ship_instances)
 
 
 def _k3_apply_hits(ship_instances, walk) -> None:

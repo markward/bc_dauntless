@@ -29,10 +29,11 @@ LIST = "DAUNTLESS_HOST_EXACT_FP_SOURCES"
 # timer_bindings.cc: the clock's += delta, Task 8a.3; the TimeSlice table's
 # due / restamp sums: Stage 8 Task 8b.2; presentation_rng.cc: P's test-only
 # script maps a value with hit_present_corpus.ScriptedP's arithmetic, Stage
-# 9+10 Task D1).
+# 9+10 Task D1; hit_present.cc: HIT_PRESENT's body, the deleted dispatch's
+# arithmetic, Stage 9+10 Task D5).
 _MUST = re.compile(
     r"^(getters_.*|method_getters|event_bus|aitree|timer_table|timer_bindings"
-    r"|time_slice_table|time_slice_bindings|presentation_rng)\.cc$")
+    r"|time_slice_table|time_slice_bindings|presentation_rng|hit_present)\.cc$")
 
 
 def _code(text):

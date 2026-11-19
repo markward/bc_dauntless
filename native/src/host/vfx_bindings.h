@@ -77,6 +77,10 @@ void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
 // presentation_observer.h); the binding's Python calls are not.
 void hit_append(const HitVfx& e);
 
+// camera_shake.apply_kick(damage) for a C caller (Stage 9+10 Task D5:
+// HIT_PRESENT's player kick).
+void camera_kick(double damage);
+
 std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx();
 std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves();
 std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes();

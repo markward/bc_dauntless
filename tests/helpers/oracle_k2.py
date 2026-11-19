@@ -302,7 +302,7 @@ def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
         # LIGHT (PP_LOW) phaser power is "disable, don't destroy":
         # damage routes to subsystems only, the hull takes no condition
         # damage (verified by dev-console probe) and no plating wear
-        # or severance share (hit_feedback._structural_hit).
+        # or severance share (the structural gate, hit_present.h).
         # `sys_` is the firing PhaserSystem; read PP_LOW off it directly.
         damage_hull = (sys_.GetPowerLevel() != sys_.PP_LOW
                        if hasattr(sys_, "GetPowerLevel") else True)

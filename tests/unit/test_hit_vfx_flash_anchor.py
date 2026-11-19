@@ -19,13 +19,24 @@ from engine.appc import hit_feedback, hit_vfx
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers.hit_present_spy import present
+
+# HIT_PRESENT's hull visual is native (Stage 9+10 Task D5: hit_present.h
+# hull_impact_visual): the anchor is the instance's own world->body of the
+# hit point. The instance here sits at (100, 0, 0), unrotated, scale 1, so
+# the body point of a hit at (110, 0, 0) is (10, 0, 0).
 
 
 @pytest.fixture(autouse=True)
 def _iid():
-    """A real render instance id (headless: no model), the ship's."""
+    """A real render instance id (headless: no model), the ship's, at
+    (100, 0, 0)."""
     global IID
     IID = _h.create_instance(0)
+    _h.set_world_transform(IID, [1.0, 0.0, 0.0, 100.0,
+                                 0.0, 1.0, 0.0, 0.0,
+                                 0.0, 0.0, 1.0, 0.0,
+                                 0.0, 0.0, 0.0, 1.0])
     yield
     _h.destroy_instance(IID)
 
@@ -38,12 +49,7 @@ def _is_iid(v):
 @pytest.fixture(autouse=True)
 def _clear(monkeypatch):
     hit_vfx.reset()
-    # The decal / carve emitters are a separate concern and need a live
-    # renderer; stub them for every test in this file.
-    monkeypatch.setattr(hit_feedback.host_io, "damage_decal_add",
-                        lambda *a, **k: None)
-    monkeypatch.setattr(hit_feedback.host_io, "hull_damage_add",
-                        lambda *a, **k: None)
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
     yield
     hit_vfx.reset()
 
@@ -58,28 +64,26 @@ def _ship():
     return s
 
 
-def _dispatch_hull_hit(monkeypatch, *, absorbed_hull, ship=None):
-    """Run a HULL-severity dispatch with a working world->body conversion."""
+def _dispatch_hull_hit(*, absorbed_hull, ship=None, normal=TGPoint3(
+        1.0, 0.0, 0.0), iid=None):
+    """Present a HULL-severity hit; the one hit VFX it spawned."""
     ship = ship or _ship()
-    monkeypatch.setattr(
-        hit_feedback.host_io, "world_to_body",
-        lambda iid, p, n: ((p[0] - 100.0, p[1], p[2]), n))
-    hit_feedback.dispatch(
+    present(
         ship=ship, source=None,
-        point=TGPoint3(110.0, 0.0, 0.0), normal=TGPoint3(1.0, 0.0, 0.0),
+        point=TGPoint3(110.0, 0.0, 0.0), normal=normal,
         damage=absorbed_hull, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=absorbed_hull, sub_transition=None,
-        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
+        ship_instances={ship: iid or IID}, weapon_type="phaser", radius=0.15)
     snap = hit_vfx.snapshot()
     assert len(snap) == 1
     return snap[0]
 
 
-def test_flash_only_hit_still_carries_a_hull_anchor(monkeypatch):
-    """A light phaser tick is under SPARK_HULL_THRESHOLD, so no sparks — but
+def test_flash_only_hit_still_carries_a_hull_anchor():
+    """A light phaser tick is under SPARK_HULL_THRESHOLD, so no sparks -- but
     the flash still needs somewhere to hang."""
-    entry = _dispatch_hull_hit(monkeypatch, absorbed_hull=5.0)
+    entry = _dispatch_hull_hit(absorbed_hull=5.0)
 
     assert entry["spark_count"] == 0, "premise: this hit is below the spark bar"
     assert _is_iid(entry["instance_id"])
@@ -87,50 +91,30 @@ def test_flash_only_hit_still_carries_a_hull_anchor(monkeypatch):
     assert entry["body_normal"] == (1.0, 0.0, 0.0)
 
 
-def test_spark_bearing_hit_keeps_its_anchor(monkeypatch):
+def test_spark_bearing_hit_keeps_its_anchor():
     """Unchanged for the heavy-hit path that already worked."""
     entry = _dispatch_hull_hit(
-        monkeypatch, absorbed_hull=hit_feedback.SPARK_HULL_THRESHOLD + 1.0)
+        absorbed_hull=hit_feedback.SPARK_HULL_THRESHOLD + 1.0)
 
     assert entry["spark_count"] > 0
     assert _is_iid(entry["instance_id"])
     assert entry["body_point"] == (10.0, 0.0, 0.0)
 
 
-def test_no_anchor_without_a_surface_normal(monkeypatch):
+def test_no_anchor_without_a_surface_normal():
     """Sphere-entry fallbacks have no normal, so there is nothing to convert;
     the flash falls back to its world position."""
-    ship = _ship()
-    monkeypatch.setattr(hit_feedback.host_io, "world_to_body",
-                        lambda iid, p, n: ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
-    hit_feedback.dispatch(
-        ship=ship, source=None,
-        point=TGPoint3(110.0, 0.0, 0.0), normal=None,
-        damage=5.0, subsystem=None,
-        absorbed_shields=0.0, absorbed_subsystem=0.0,
-        absorbed_hull=5.0, sub_transition=None,
-        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
-
-    entry = hit_vfx.snapshot()[0]
+    entry = _dispatch_hull_hit(absorbed_hull=5.0, normal=None)
     assert entry["instance_id"] is None
     assert entry["body_point"] is None
 
 
-def test_failed_conversion_drops_the_anchor(monkeypatch):
-    """A stale instance id returns None from world_to_body — the descriptor
-    must not claim an anchor it cannot resolve."""
-    ship = _ship()
-    monkeypatch.setattr(hit_feedback.host_io, "world_to_body",
-                        lambda iid, p, n: None)
-    hit_feedback.dispatch(
-        ship=ship, source=None,
-        point=TGPoint3(110.0, 0.0, 0.0), normal=TGPoint3(1.0, 0.0, 0.0),
-        damage=5.0, subsystem=None,
-        absorbed_shields=0.0, absorbed_subsystem=0.0,
-        absorbed_hull=5.0, sub_transition=None,
-        ship_instances={ship: IID}, weapon_type="phaser", radius=0.15)
-
-    entry = hit_vfx.snapshot()[0]
+def test_failed_conversion_drops_the_anchor():
+    """A stale instance id has no body frame -- the descriptor must not
+    claim an anchor it cannot resolve."""
+    stale = _h.create_instance(0)
+    _h.destroy_instance(stale)
+    entry = _dispatch_hull_hit(absorbed_hull=5.0, iid=stale)
     assert entry["instance_id"] is None
     assert entry["body_point"] is None
     assert entry["spark_count"] == 0

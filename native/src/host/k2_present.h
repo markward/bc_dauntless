@@ -36,19 +36,19 @@
 //             double translation (a stale instance pushes nothing), narrowed,
 //             through the shield_hit binding's body (rgba 0: the default
 //             glow); no instance id: nothing (beam_contact's return);
-//   shields down: _hull_impact_visual, severity HULL, weapon "phaser":
-//             spark_params (count = the phaser base count when tick_damage
-//             >= SPARK_HULL_THRESHOLD, else 0; kind phaser), a rock target
-//             (the row's is_rock) the rock kind and, when sparking, the rock
-//             count; with an instance id and a normal, world_to_body(iid,
-//             the VIEW point, the normal) -- no anchor (instance id None,
-//             no sparks) when it fails; then D2's hit-VFX append
-//             (vfx::hit_append) at the set-local point, in the target's
-//             containing set (its row's _containing_set).
+//   shields down: _hull_impact_visual, severity HULL, weapon "phaser",
+//             through the ONE body HIT_PRESENT presents with
+//             (hit_present.h hull_impact_visual; E1 review M4): its spark
+//             policy, the rock kind / count (the target row's is_rock, read
+//             before any callout: E1 review M1), with an instance id and a
+//             normal the body anchor of the VIEW point (no anchor, no
+//             sparks, when it fails), then D2's hit-VFX append at the
+//             set-local point in the target's containing set.
 //
 // Each presented rest counts "k2_present_native". Every number and
 // threshold is Python's, sent by native_combat._k2_send_present_constants
-// (combat_k2_present_constants): none is a C++ literal. Each step is
+// (combat_k2_present_constants) and, for the hull visual, at hit_feedback's
+// import (hit_present_install): none is a C++ literal. Each step is
 // reported to the presentation observer (presentation_observer.h).
 // Built -ffp-contract=off (DAUNTLESS_HOST_EXACT_FP_SOURCES): tick_damage is
 // the deleted Python's arithmetic. Main thread only, the GIL held.

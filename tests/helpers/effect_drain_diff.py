@@ -148,22 +148,28 @@ class World:
 
 
 def hit_present_observer(w):
-    """HIT_PRESENT's delivery, observed (review I5): today
-    ``hit_feedback.present`` is replaced for the run by a recorder (its
-    body is R9's contract, not R8's); the row is ``["deliver", n,
-    "HIT_PRESENT", [ship, source, damage]]``, numbered with the stubs'
-    deliveries. D5 delivers HIT_PRESENT natively from the drain: this one
-    function is then retargeted to D5's native presentation observer (each
-    HIT_PRESENT's inputs), producing the same row at the same place in the
-    drain."""
+    """HIT_PRESENT's delivery, observed (review I5): the row is
+    ``["deliver", n, "HIT_PRESENT", [ship, source, damage]]``, numbered with
+    the stubs' deliveries. Its body is R9's contract, not R8's: delivered
+    natively from the drain since D5 (native/src/host/hit_present.h), each
+    delivery is seen through the TEST-ONLY presentation observer's
+    "hit_present" (the body's inputs), at the same place in the drain. The
+    body's audio callout is stubbed for the run, as the deleted recorder
+    stood in for the whole body (no sound manager is needed)."""
     from engine.appc import hit_feedback
+    from tests.helpers import presentation_observer
 
-    def present(**kw):
+    def on(kind, *a):
+        if kind != "hit_present":
+            return
+        kw = a[0]
         w.n += 1
         w.trace.append(["deliver", w.n, "HIT_PRESENT",
                         [w.norm(kw["ship"]), w.norm(kw["source"]),
                          cv.hexf(kw["damage"])]])
-    w.mp.setattr(hit_feedback, "present", present)
+    presentation_observer.add(w.mp, on)
+    w.mp.setattr(hit_feedback, "_play_audio",
+                 lambda severity, point, weapon_type=None: None)
 
 
 def install(w):

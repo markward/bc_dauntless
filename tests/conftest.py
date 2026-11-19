@@ -1422,9 +1422,10 @@ def _reset_leakable_engine_globals_body():
         _hl._note_static_backdrops([])
     except Exception:
         pass
-    # Hit-feedback emission throttle. It is keyed by id(ship) and
-    # id() is a RECYCLED address, so a dead ship's entry is inherited by a
-    # LATER test's ship that happens to land there. Every decal test pins the
+    # Hit-feedback emission throttle (native since Stage 9+10 Task D5, keyed
+    # by row handle; before that by id(ship)). id() is a RECYCLED address,
+    # so a dead ship's entry was inherited by a LATER test's ship that
+    # happened to land there. Every decal test pins the
     # clock to the same instant, so an inherited entry makes `now - last == 0`
     # and the decal is throttled away -- the test fails, alone it passes, and
     # the culprit is whichever earlier test allocated. Diagnosed 2026-09-25
@@ -1432,10 +1433,10 @@ def _reset_leakable_engine_globals_body():
     # flaked only in full-suite runs.
     try:
         from engine.appc import hit_feedback as _hf
-        _hf._last_decal_emit.clear()
-        # HIT_PRESENT's delivery map (the last a hit was given) holds an
-        # earlier test's ships.
-        _hf.use_instances(None)
+        _hf.reset_decal_throttle()
+        # The audio edge's stamps (native since Stage 9+10 Task D5).
+        _hf.reset_audio_throttle()
+        # HIT_PRESENT's pending wear (native) holds an earlier test's ships.
         from engine.appc import hull_wear as _hw
         _hw.reset()
     except Exception:

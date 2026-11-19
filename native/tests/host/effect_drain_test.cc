@@ -357,6 +357,25 @@ TEST(EffectDrain, AnEmptyFlushDoesNothing) {
     EXPECT_TRUE(f.log.empty());
 }
 
+TEST(EffectDrain, AnEmptyFlushAfterAResetInADeliveryDropsTheStaleErrors) {
+    // D4 review Minor 2: Python's flush, on an empty queue after a reset()
+    // inside a delivery cleared `_draining`, was a new outermost flush: it
+    // replaced `_errors`, so the outer flush found none and reported
+    // nothing.
+    Fake f;
+    f.raise_on = {1};
+    f.post(EffectKind::FIRE_SOUND, "a");
+    f.post(EffectKind::LOOP_STOP, "b");
+    f.armed[2] = [&] {
+        f.reset();
+        ASSERT_EQ(f.flush(), 0);   // empty queue, not draining
+    };
+    ASSERT_EQ(f.flush(), 0);
+    EXPECT_EQ(f.log, (Log{"1 FIRE_SOUND a", "2 LOOP_STOP b"}));
+    EXPECT_TRUE(f.reports.empty());
+    EXPECT_TRUE(f.s.errors.empty());
+}
+
 TEST(EffectDrain, KindFamilies) {
     EXPECT_TRUE(ed::is_damage(EffectKind::HIT_PRESENT));
     EXPECT_TRUE(ed::is_damage(EffectKind::COND_WATCH));

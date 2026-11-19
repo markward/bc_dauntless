@@ -1127,6 +1127,47 @@ logged through `dev_mode.log_swallowed("hit_feedback.dispatch", e)`.
 the HIT_PRESENT and particle bodies never call the S1 / S2 bindings, and
 the module list follows the code that left.
 
+**As built (Task D5; our design unless labelled).** `native/src/host/
+hit_present.{h,cc}` (exact-FP list) attaches its body with
+`effect_drain::set_native_body(HIT_PRESENT)` at the extension's load; the
+Python half is `hit_feedback._install_native()` at import
+(`_h.hit_present_install(callouts, constants, severities, weapons,
+TGPoint3, hull_wear)`), each callout a (module name, attribute) looked up at
+its call. The rows read: the ship row's `_hull` (classify), `obj_iid`
+(`has_instances` gates it; A1's -2 raises TypeError where the deleted
+Python's first host_io call with it did, D2 review Low-3), `obj_eligible`,
+`is_rock`, `_containing_set`; the camera kick reads `Mirror::player()`. A
+row-less ship has no hull, instance or player (test doubles only). The VIEW
+shift (`_mesh_xyz`) is the instance's own sim-source `sim_view_offset` (the
+frame its translation is in), new `mesh_queries::view_offset`: equal to
+`frames.view_offset` except between a view change and the next sync push.
+The game clock is `float(App.g_kUtopiaModule.GetGameTime())` through the C
+getters, 0.0 on an Exception. The throttles key by row handle (Q4; a
+row-less object by address). `hull_wear`'s pending table is C (insertion
+order, the ship held strongly, `hull_wear.drain` / `reset` /
+`pending()` the C functions; its drain walks a snapshot as Python's
+`list(items())` did); `PHASER_RATE` / `COLLISION_MIN_HULL_DAMAGE` are read
+from `hull_wear`'s module dict at use; every other constant is pushed once.
+K2's rests present through the same `hull_impact_visual` (E1 review M4; the
+target row's fields copied before any callout, M1); the spark constants
+left `combat_k2_present_constants`. `classify` / `spark_params` /
+`shield_impact_intensity` / `hull_wear.wear_for_hit` stay as bindings of the
+body's rules. Deleted: `dispatch`, `present`, `_hull_impact_visual`,
+`use_instances`, `delivery_instances`, `_audio_should_play`, `_mesh_xyz`,
+`_structural_hit`, `hull_hit_smoke.maybe_emit`, `hull_wear._pending`,
+`accumulate_phaser`, `flush`, `send`; `effect_queue._hit_present` raises
+(the slot keeps `_DELIVER` indexed). The observer reports `hit_present`
+(the decoded inputs, by keyword), `hit_shield`, `damage_decal_add`,
+`hull_damage_add(_body)`, `hit_present_done`, and the shared
+`world_to_body` / `hit_vfx`; `k3_fight.spy_hits` / `spy_presentation`
+rebuild the base rows from them (a HIT_PRESENT's rows plain, a K2 rest's
+RestRows, told apart by the marker that preceded them). The drain's
+TEST-ONLY body saves and restores the body it displaces (D4 review Minor
+1) and takes an optional stand-in `fn(*operands)` for tests that stub every
+delivery; an empty flush with errors left from before a reset inside a
+delivery drops them as Python did (D4 review Minor 2). R9 / R8 / R10 / R11
+replayed unchanged.
+
 **The golden scenes' presentation spies are retargeted, not dropped.**
 `tests/helpers/k3_fight.py` `spy_hits:282` (wraps `hit_feedback.present`)
 and `spy_presentation:371` (wraps `hit_vfx.spawn`, `host_io.shield_hit`,

@@ -35,6 +35,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
+#include "hit_present.h"
 #include "k2_present.h"
 #include "effect_drain.h"
 #include "particle_records.h"
@@ -16330,6 +16331,29 @@ void hull_damage_add(scenegraph::InstanceId id, const float point[3],
     vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
 }
 
+void hull_damage_add_body(scenegraph::InstanceId id, const float point[3],
+                          const float normal[3], float radius, float wear,
+                          std::uint32_t kind, bool rest_frame) {
+    if (kind != 1u && kind != 3u) return;  // only Surface/Internal
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id -- drop silently
+    const glm::vec3 pb(point[0], point[1], point[2]);
+    const glm::vec3 nb(normal[0], normal[1], normal[2]);
+    const WearNode wn = wear_node_for(*inst, pb, rest_frame);
+    const auto r = inst->hull_damage.add(
+        glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
+        radius_to_model(*inst, radius), wear,
+        static_cast<scenegraph::HullDamageKind>(kind), wn.node);
+    vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+}
+
+std::optional<V3d> view_offset(scenegraph::InstanceId id) {
+    const auto* inst = g_world.get(id);
+    if (inst == nullptr) return std::nullopt;
+    return V3d{inst->sim_view_offset.x, inst->sim_view_offset.y,
+               inst->sim_view_offset.z};
+}
+
 void damage_decal_add(scenegraph::InstanceId id, const float point[3],
                       const float normal[3], float radius, float intensity,
                       std::uint32_t weapon_class, float time,
@@ -20946,19 +20970,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> body_point,
              std::tuple<float, float, float> body_normal,
              float radius, float wear, std::uint32_t kind, bool rest_frame) {
-              if (kind != 1u && kind != 3u) return;  // only Surface/Internal
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id -- drop silently
-              const glm::vec3 pb(std::get<0>(body_point), std::get<1>(body_point),
-                                 std::get<2>(body_point));
-              const glm::vec3 nb(std::get<0>(body_normal), std::get<1>(body_normal),
-                                 std::get<2>(body_normal));
-              const WearNode wn = wear_node_for(*inst, pb, rest_frame);
-              const auto r = inst->hull_damage.add(
-                  glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
-                  radius_to_model(*inst, radius), wear,
-                  static_cast<scenegraph::HullDamageKind>(kind), wn.node);
-              vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+              const float p[3] = {std::get<0>(body_point), std::get<1>(body_point),
+                                  std::get<2>(body_point)};
+              const float n[3] = {std::get<0>(body_normal), std::get<1>(body_normal),
+                                  std::get<2>(body_normal)};
+              dauntless::host::mesh_queries::hull_damage_add_body(id, p, n, radius, wear,
+                                                                  kind, rest_frame);
           },
           py::arg("instance_id"), py::arg("body_point"), py::arg("body_normal"),
           py::arg("radius"), py::arg("wear"), py::arg("kind"),
@@ -22788,6 +22805,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::damage_queues::install(m);
     // ── K2's resting contacts presented natively (k2_present.h; E1) ──────
     dauntless::host::k2_present::install(m);
+    dauntless::host::hit_present::install(m);
     // ── The combat effect drain (effect_drain.h; Stage 9+10 D4) ───────────
     if (dauntless::host::effect_drain::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {

@@ -16,10 +16,13 @@ that same split for sound.
 """
 import pytest
 
+import _dauntless_host as _h
+
 from engine.appc import hit_feedback
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers.hit_present_spy import observe, present
 
 
 def _shielded_ship():
@@ -33,21 +36,34 @@ def _shielded_ship():
     return s
 
 
+def _flashes(monkeypatch, *, damage=100.0, absorbed=100.0,
+             weapon_type="torpedo", radius=0.15):
+    """The shield flashes HIT_PRESENT's native body pushed for one hit
+    (hit_present.h; the host_io.shield_hit arguments, observed), on a real
+    ship with a real headless instance."""
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    with monkeypatch.context() as mp:
+        calls = observe(mp)
+        ship = _shielded_ship()
+        iid = _h.create_instance(0)
+        try:
+            present(
+                ship=ship, source=None, point=TGPoint3(0.0, 10.0, 0.0),
+                normal=None, damage=damage, subsystem=None,
+                absorbed_shields=absorbed, absorbed_subsystem=0.0,
+                absorbed_hull=max(0.0, damage - absorbed),
+                sub_transition=None, ship_instances={ship: iid},
+                weapon_type=weapon_type, radius=radius)
+        finally:
+            _h.destroy_instance(iid)
+        return calls.shield_hits
+
+
 def _seed_pushed(monkeypatch, weapon_type):
-    """The intensity handed to host_io.shield_hit for a fully-absorbed hit."""
-    seen = []
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit",
-                        lambda iid, point, rgba, intensity, radius=0.0:
-                            seen.append(intensity))
-    ship = _shielded_ship()
-    hit_feedback.dispatch(
-        ship=ship, source=None, point=TGPoint3(0.0, 10.0, 0.0), normal=None,
-        damage=100.0, subsystem=None,
-        absorbed_shields=100.0, absorbed_subsystem=0.0, absorbed_hull=0.0,
-        sub_transition=None, ship_instances={ship: 3},
-        weapon_type=weapon_type, radius=0.15)
+    """The intensity handed to the shield flash for a fully-absorbed hit."""
+    seen = _flashes(monkeypatch, weapon_type=weapon_type)
     assert len(seen) == 1
-    return seen[0]
+    return seen[0]["intensity"]
 
 
 def test_torpedo_seeds_a_brighter_flash_than_a_phaser_tick(monkeypatch):
@@ -88,20 +104,10 @@ def test_seeds_stay_within_the_renderer_range():
 # dropped it, so every weapon splashed identically.
 
 def _radius_pushed(monkeypatch, radius):
-    """The radius handed to host_io.shield_hit for a fully-absorbed hit."""
-    seen = []
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit",
-                        lambda iid, point, rgba, intensity, radius=0.0:
-                            seen.append(radius))
-    ship = _shielded_ship()
-    hit_feedback.dispatch(
-        ship=ship, source=None, point=TGPoint3(0.0, 10.0, 0.0), normal=None,
-        damage=100.0, subsystem=None,
-        absorbed_shields=100.0, absorbed_subsystem=0.0, absorbed_hull=0.0,
-        sub_transition=None, ship_instances={ship: 3},
-        weapon_type="torpedo", radius=radius)
+    """The radius handed to the shield flash for a fully-absorbed hit."""
+    seen = _flashes(monkeypatch, radius=radius)
     assert len(seen) == 1
-    return seen[0]
+    return seen[0]["radius"]
 
 
 def test_weapon_radius_reaches_the_shield_pass(monkeypatch):
@@ -134,20 +140,9 @@ def test_a_hit_with_no_weapon_radius_still_pushes_a_splash(monkeypatch):
 # keep evicting real flashes from the renderer's 8-slot ring.
 
 def _dispatch_absorbing(monkeypatch, damage, absorbed):
-    """Return the list of shield_hit intensities for one dispatch."""
-    seen = []
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit",
-                        lambda iid, point, rgba, intensity, radius=0.0:
-                            seen.append(intensity))
-    ship = _shielded_ship()
-    hit_feedback.dispatch(
-        ship=ship, source=None, point=TGPoint3(0.0, 10.0, 0.0), normal=None,
-        damage=damage, subsystem=None,
-        absorbed_shields=absorbed, absorbed_subsystem=0.0,
-        absorbed_hull=max(0.0, damage - absorbed),
-        sub_transition=None, ship_instances={ship: 3},
-        weapon_type="phaser", radius=0.15)
-    return seen
+    """Return the list of shield flash intensities for one hit."""
+    return [c["intensity"] for c in _flashes(
+        monkeypatch, damage=damage, absorbed=absorbed, weapon_type="phaser")]
 
 
 def test_a_fully_absorbed_hit_flashes_at_the_full_seed(monkeypatch):

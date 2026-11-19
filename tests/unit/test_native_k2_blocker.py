@@ -34,7 +34,8 @@ pytestmark = pytest.mark.skipif(
 
 from engine import host_loop  # noqa: E402
 from engine.appc import beam_blockers  # noqa: E402
-from engine.appc import hit_feedback  # noqa: E402
+from engine.appc import hit_feedback  # noqa: E402,F401
+from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
@@ -70,14 +71,20 @@ def _hx3(p):
 @pytest.fixture(autouse=True)
 def _switch(monkeypatch):
     nc.reset()
-    present = hit_feedback.present
+    # Each HIT_PRESENT's inputs (its delivery is native since Stage 9+10
+    # Task D5: the presentation observer).
+    from tests.helpers import presentation_observer
 
-    def present_spy(**kw):
-        sp, point = kw.get("shield_point"), kw.get("point")
+    def present_spy(kind, *a):
+        if kind != "hit_present":
+            return
+        kw, sp_is_point = a
+        point = TGPoint3(*kw["point"])
+        sp = (point if sp_is_point else None if kw["shield_point"] is None
+              else TGPoint3(*kw["shield_point"]))
         _presents.append((kw["ship"].GetName(), _hx3(point), _hx3(sp),
                           sp is not None and sp is point))
-        return present(**kw)
-    monkeypatch.setattr(hit_feedback, "present", present_spy)
+    presentation_observer.add(monkeypatch, present_spy)
     yield
     if _h.combat_k2_open():
         _h.combat_k2_abandon()

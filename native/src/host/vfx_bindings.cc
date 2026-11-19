@@ -483,6 +483,8 @@ void shockwave_spawn(const std::array<double, 3>& center, double max_radius,
     st().shocks.entries.push_back(s);
 }
 
+void camera_kick(double damage) { st().shake.apply_kick(damage); }
+
 void hit_append(const HitVfx& e) {
     st().hits.entries.push_back(e);
     if (!presentation::observing()) return;

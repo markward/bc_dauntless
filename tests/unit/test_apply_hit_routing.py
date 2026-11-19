@@ -143,23 +143,23 @@ def test_apply_hit_broadcasts_weapon_hit_event():
         del sys.modules["_test_apply_hit_broadcast"]
 
 
-# ── apply_hit calls hit_feedback.dispatch with per-stage breakdown ─────────
+# ── apply_hit presents the hit with its per-stage breakdown ─────────────────
 
 class _SpyDispatch:
-    """Capture dispatch calls for assertion."""
-    def __init__(self):
-        self.calls = []
-    def __call__(self, *args, **kwargs):
-        self.calls.append(kwargs)
+    """Each HIT_PRESENT's inputs as its native body receives them (the
+    presentation observer, Stage 9+10 Task D5): the deleted dispatch's
+    keywords."""
+    def __init__(self, monkeypatch):
+        from tests.helpers.hit_present_spy import observe
+        self.calls = observe(monkeypatch).hits
 
 
 def test_apply_hit_calls_dispatch_with_absorbed_shields(monkeypatch):
     """Shield absorbs the entire hit; absorbed_shields=damage, others=0."""
-    from engine.appc import combat, hit_feedback
+    from engine.appc import combat
     from engine.appc.math import TGPoint3
 
-    spy = _SpyDispatch()
-    monkeypatch.setattr(hit_feedback, "dispatch", spy)
+    spy = _SpyDispatch(monkeypatch)
 
     ship = _make_ship_with_full_shield(face_charge=100.0)
     combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
@@ -178,11 +178,10 @@ def test_apply_hit_calls_dispatch_with_absorbed_shields(monkeypatch):
 
 def test_apply_hit_calls_dispatch_with_hull_bleed(monkeypatch):
     """Shields drained; hull takes the full post-shield overflow."""
-    from engine.appc import combat, hit_feedback
+    from engine.appc import combat
     from engine.appc.math import TGPoint3
 
-    spy = _SpyDispatch()
-    monkeypatch.setattr(hit_feedback, "dispatch", spy)
+    spy = _SpyDispatch(monkeypatch)
 
     ship = _make_ship_with_full_shield(face_charge=10.0)
     combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
@@ -205,11 +204,10 @@ def test_apply_hit_dispatch_captures_subsystem_transition(monkeypatch):
     (0, 1, 0) so d=0 < r_sub+r_hit — it is within the splash sphere and
     will be damaged, triggering the transition detection.
     """
-    from engine.appc import combat, hit_feedback
+    from engine.appc import combat
     from engine.appc.math import TGPoint3
 
-    spy = _SpyDispatch()
-    monkeypatch.setattr(hit_feedback, "dispatch", spy)
+    spy = _SpyDispatch(monkeypatch)
 
     ship = _make_ship_with_flipping_sub(initial_dmg=False,
                                           initial_dis=False,

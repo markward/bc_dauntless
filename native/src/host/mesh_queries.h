@@ -49,6 +49,19 @@ void hull_damage_add(scenegraph::InstanceId id, const float point[3],
                      const float normal[3], float radius, float wear,
                      std::uint32_t kind, bool rest_frame);
 
+// hull_damage_add_body(id, body_point, body_normal, radius, wear, kind,
+// rest_frame): the point and normal already in the (posed) body frame, the
+// radius game units (Stage 9+10 Task D5: the binding's body, for
+// hit_present.cc's pending wear). Dropped as hull_damage_add drops.
+void hull_damage_add_body(scenegraph::InstanceId id, const float point[3],
+                          const float normal[3], float radius, float wear,
+                          std::uint32_t kind, bool rest_frame);
+
+// The instance's sim source VIEW offset (set_instance_sim_source's: the
+// frames.view_offset host_loop pushed with its translation, zero for None),
+// or nullopt for a stale id (Stage 9+10 Task D5: HIT_PRESENT's _mesh_xyz).
+std::optional<V3d> view_offset(scenegraph::InstanceId id);
+
 // damage_decal_add(id, point, normal, radius, intensity, weapon_class, time,
 // world_tangent, dent): a stale id or a class above 2 is dropped silently.
 void damage_decal_add(scenegraph::InstanceId id, const float point[3],

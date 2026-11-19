@@ -14,15 +14,21 @@ def _clean_lights():
 
 
 def _impact(ship, monkeypatch, ship_instances=None):
-    from engine.appc import hit_feedback, hit_vfx
-    got = []
-    monkeypatch.setattr(hit_vfx, "spawn", lambda *a, **k: got.append(k))
-    hit_feedback._hull_impact_visual(
-        ship=ship, point=App.TGPoint3(0, 0, 0), normal=App.TGPoint3(0, 0, 1),
-        severity=hit_feedback.Severity.HULL, weapon_type="torpedo",
+    """A heavy torpedo hull hit presented (HIT_PRESENT's native hull visual,
+    Stage 9+10 Task D5): the hit VFX it spawned, as hit_vfx.spawn's
+    keywords (observed)."""
+    from engine.appc import hit_feedback
+    from tests.helpers.hit_present_spy import observe, present
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
+    present(
+        ship=ship, source=None, point=App.TGPoint3(0, 0, 0),
+        normal=App.TGPoint3(0, 0, 1), damage=1000.0, subsystem=None,
+        absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=hit_feedback.SPARK_HULL_THRESHOLD * 2,
-        ship_instances=ship_instances)
-    return got
+        sub_transition=None, ship_instances=ship_instances,
+        weapon_type="torpedo")
+    return calls.spawns
 
 
 def test_rock_hit_uses_rock_dust_spark_kind(monkeypatch):
@@ -35,11 +41,14 @@ def test_rock_hit_uses_rock_dust_spark_kind(monkeypatch):
 def test_anchored_rock_hit_sparks_rock_dust(monkeypatch):
     """With a hull anchor the burst actually fires (spark_count > 0), and it
     is rock dust, with the rock kind's own base count."""
+    import _dauntless_host as _h
     from engine.appc import hit_feedback
-    monkeypatch.setattr(hit_feedback.host_io, "world_to_body",
-                        lambda iid, p, n: ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
     rock = _make(App.GENUS_ASTEROID)
-    got = _impact(rock, monkeypatch, ship_instances={rock: 7})
+    iid = _h.create_instance(0)
+    try:
+        got = _impact(rock, monkeypatch, ship_instances={rock: iid})
+    finally:
+        _h.destroy_instance(iid)
     assert len(got) == 1
     assert got[0]["weapon_kind"] == hit_feedback.SPARK_KIND_ROCK
     assert got[0]["spark_count"] == 10

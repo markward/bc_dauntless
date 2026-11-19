@@ -29,19 +29,20 @@ def test_forget_tables_empties_the_tables_and_calls_no_hook(monkeypatch):
         step_memo._tables[:] = [t for t in step_memo._tables if t is not table]
 
 
-def test_hits_landed_forgets_the_tables_and_sets_the_map(monkeypatch):
+def test_hits_landed_forgets_the_tables(monkeypatch):
+    """Only the Python tables: the native memo is left. No map is handed
+    over any more (Stage 9+10 Task D5: HIT_PRESENT reads each ship row's
+    obj_iid)."""
     called = []
     monkeypatch.setattr(step_memo, "_forget_hooks", [lambda: called.append(1)])
-    used = []
-    monkeypatch.setattr(hit_feedback, "use_instances", used.append)
     table = step_memo.table()
     try:
         table["answer"] = 1
-        instances = object()
-        nc._kernel_hits_landed(instances)
+        nc._kernel_hits_landed(object())
         assert table == {} and called == []
-        assert used == [instances]
-        nc._kernel_hits_landed(None)    # no map: delivery presents none
-        assert used == [instances]
+        table["answer"] = 2
+        nc._kernel_hits_landed(None)
+        assert table == {} and called == []
     finally:
         step_memo._tables[:] = [t for t in step_memo._tables if t is not table]
+    assert not hasattr(hit_feedback, "use_instances")

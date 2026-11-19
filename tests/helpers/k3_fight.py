@@ -322,44 +322,52 @@ def spy_hits(mp, calls, tick, label, hexer=None, after=None):
     combat.apply_hit is no longer called for them natively -- and a spy ON
     it would be obeyed: the kernels hand a patched apply_hit's hits back).
 
-    - "hit_present" rows: each HIT_PRESENT as it is delivered
-      (hit_feedback.present, at the tick boundary in both arms), every input
-      the hit gave its presentation: (tick, ship, damage, point, source,
-      normal, weapon_type, radius, shield_point, shield_point IS point,
-      absorbed shields / subsystem / hull, the primary subsystem, its
-      transition, persist_decal, allow_structural_wear, ship_instances given,
-      tangent, decal radius and dent, single_impact, shield radius); `after`
+    - "hit_present" rows: each HIT_PRESENT as it is delivered (at the tick
+      boundary in both arms), every input the hit gave its presentation:
+      (tick, ship, damage, point, source, normal, weapon_type, radius,
+      shield_point, shield_point IS point, absorbed shields / subsystem /
+      hull, the primary subsystem, its transition, persist_decal,
+      allow_structural_wear, ship_instances given, tangent, decal radius and
+      dent, single_impact, shield radius, the sorted keyword names); `after`
       hooks run after each (a stand-in for a hit's handler, now at the
-      boundary).
+      boundary). Since Stage 9+10 Task D5 the delivery is native
+      (native/src/host/hit_present.h): the row is rebuilt from the TEST-ONLY
+      presentation observer's "hit_present" (the deleted
+      hit_feedback.present's keyword inputs, points as (x, y, z) rebuilt
+      into TGPoint3s, ship_instances as whether the hit was given a map),
+      the SAME tuple the base spy on hit_feedback.present logged, and the
+      hooks run on its "hit_present_done".
     - "hit" rows are the K3 hits update_all decided, logged by the caller's
       update_all spy (Python's step returns them) and by spy_k3_hits (the
       native step applies them itself)."""
-    from engine.appc import hit_feedback
+    from tests.helpers import presentation_observer
     hexer = hexer or hx
-    present = hit_feedback.present
 
-    def present_spy(**kw):
-        sp, point = kw.get("shield_point"), kw.get("point")
-        calls.append((
-            "hit_present", tick(), label(kw["ship"]), hexer(kw["damage"]),
-            hexer(point), label(kw.get("source")), hexer(kw.get("normal")),
-            hexer(kw.get("weapon_type")), hexer(kw.get("radius")),
-            hexer(sp), sp is not None and sp is point,
-            hexer(kw.get("absorbed_shields")),
-            hexer(kw.get("absorbed_subsystem")),
-            hexer(kw.get("absorbed_hull")), label(kw.get("subsystem")),
-            repr(kw.get("sub_transition")), kw.get("persist_decal"),
-            kw.get("allow_structural_wear"),
-            kw.get("ship_instances") is not None, hexer(kw.get("tangent")),
-            hexer(kw.get("decal_radius")), hexer(kw.get("decal_dent")),
-            kw.get("single_impact"), hexer(kw.get("shield_radius")),
-            sorted(kw)))
-        result = present(**kw)
-        for hook in list(after or ()):
-            hook()
-        return result
+    def on(kind, *a):
+        if kind == "hit_present":
+            kw, sp_is_point = a
+            point = TGPoint3(*kw["point"])
+            sp = (point if sp_is_point
+                  else _xyz_point(kw["shield_point"]))
+            calls.append((
+                "hit_present", tick(), label(kw["ship"]),
+                hexer(kw["damage"]), hexer(point), label(kw["source"]),
+                hexer(_xyz_point(kw["normal"])), hexer(kw["weapon_type"]),
+                hexer(kw["radius"]), hexer(sp),
+                sp is not None and sp is point,
+                hexer(kw["absorbed_shields"]),
+                hexer(kw["absorbed_subsystem"]),
+                hexer(kw["absorbed_hull"]), label(kw["subsystem"]),
+                repr(kw["sub_transition"]), kw["persist_decal"],
+                kw["allow_structural_wear"], bool(kw["ship_instances"]),
+                hexer(_xyz_point(kw["tangent"])), hexer(kw["decal_radius"]),
+                hexer(kw["decal_dent"]), kw["single_impact"],
+                hexer(kw["shield_radius"]), sorted(kw)))
+        elif kind == "hit_present_done":
+            for hook in list(after or ()):
+                hook()
 
-    mp.setattr(hit_feedback, "present", present_spy)
+    presentation_observer.add(mp, on)
 
 
 def spy_k3_hits(mp, row):
@@ -432,9 +440,10 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
 
     A Python caller's spawn or shield hit is its call (the hit_vfx.spawn
     and host_io.shield_hit spies); the K2 drain's are native since Stage
-    9+10 Task E1 and come from the presentation observer as the SAME rows
-    the deleted spies logged (RestRow: the golden rows keep them,
-    compare_calls leaves them out). What a beam contact or a hit PRESENTS:
+    9+10 Task E1 and HIT_PRESENT's since Task D5, and come from the
+    presentation observer as the SAME rows the deleted spies logged (a K2
+    rest's are RestRows: the golden rows keep them, compare_calls leaves
+    them out; a HIT_PRESENT's are plain rows, as its Python calls' were). What a beam contact or a hit PRESENTS:
     a K2 resting contact is presented at the drain after the step's last
     record (spec 2026-11-02 §4.3-4.4), so presentation is compared per tick
     as a multiset (compare_calls; ruling Q1), while the game-state calls
@@ -478,8 +487,29 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
                       sorted(kw)))
         return shield_hit(iid, point, *args, **kw)
 
+    # Which native body the reports belong to: a K2 rest's ("k2_rest"
+    # first) are RestRows, a HIT_PRESENT's ("hit_present" first; Stage 9+10
+    # Task D5) are the plain rows the base spies logged for
+    # hit_feedback.dispatch's own hit_vfx.spawn / host_io.shield_hit calls.
+    source = [None]
+
     def native(kind, *a):
-        if kind == "shield_hit":
+        if kind == "k2_rest":
+            source[0] = "rest"
+        elif kind == "hit_present":
+            source[0] = "hit"
+        elif kind == "hit_present_done":
+            source[0] = None
+        elif kind == "hit_shield":
+            # The row shield_spy logged for dispatch's positional call
+            # shield_hit(iid, point, rgba, intensity, radius).
+            iid, view, _rel, rgba, intensity, radius = a
+            calls.append((
+                "shield_hit", tick(), iid is not None,
+                hx(tuple(map(float, view))),
+                (repr(tuple(rgba)), hx(float(intensity)),
+                 hx(float(radius))), []))
+        elif kind == "shield_hit":
             # The row shield_spy logged for beam_contact's positional call
             # shield_hit(iid, point, rgba, intensity, radius).
             _b, _t, iid, view, _rel, rgba, intensity, radius = a
@@ -492,11 +522,11 @@ def spy_presentation(mp, calls, tick, label, contacts=True):
             # The row spawn_spy logged for _hull_impact_visual's call.
             (position, normal, severity, iid, body, _body_normal,
              weapon_kind, spark_count, pSet) = a
-            calls.append(RestRow((
-                "vfx", tick(), _hx_point(position), _hx_point(normal),
-                repr(hit_vfx.Severity(severity)), iid is not None,
-                None if body is None else hx(tuple(map(float, body))),
-                weapon_kind, spark_count, label(pSet), list(HIT_VFX_KW))))
+            row = ("vfx", tick(), _hx_point(position), _hx_point(normal),
+                   repr(hit_vfx.Severity(severity)), iid is not None,
+                   None if body is None else hx(tuple(map(float, body))),
+                   weapon_kind, spark_count, label(pSet), list(HIT_VFX_KW))
+            calls.append(RestRow(row) if source[0] == "rest" else row)
 
     def first_sight(**kw):
         # An unshielded rest's hull flash names its target's set: the

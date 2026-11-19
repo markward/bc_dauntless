@@ -428,6 +428,13 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         native_collisions.reset_counts()
         hit_on = {"HIT_PRESENT": [], "WEAPON_HIT": []}
         deliver = eq._DELIVER
+        # HIT_PRESENT is delivered by its native body (Stage 9+10 Task D5),
+        # not _DELIVER: each delivery's ship from the presentation
+        # observer's "hit_present" (the body's inputs).
+        import _dauntless_host as _h
+        _h.presentation_set_observer(
+            lambda kind, *a: hit_on["HIT_PRESENT"].append(a[0]["ship"])
+            if kind == "hit_present" else None)
         try:
             eq._DELIVER = tuple(
                 (lambda fn, k: (lambda *ops: (
@@ -439,6 +446,7 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
             eq.boundary()
         finally:
             eq._DELIVER = deliver
+            _h.presentation_set_observer(None)
         assert native_collisions.counts()["impacts"] == 1, \
             native_collisions.counts()
         assert native_collisions.counts()["python_frames"] == 0

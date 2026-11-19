@@ -2,8 +2,8 @@
 Task E1; native/src/host/presentation_observer.h).
 
 ``_dauntless_host.presentation_set_observer(fn)`` holds ONE callable,
-called ``fn(kind, *args)`` after each presentation a native body makes
-("k2_rest", "shield_hit", "world_to_body", "hit_vfx"). Several spies want
+called ``fn(kind, *args)`` for each presentation a native body makes (the
+K2 drain's and HIT_PRESENT's kinds: presentation_observer.h). Several spies want
 it at once (the golden presentation spy, the K2 shield capture, the K2 rest
 vectors' observation), so they add themselves here: :func:`add` installs
 one dispatcher as the native observer and appends ``fn`` to the list it

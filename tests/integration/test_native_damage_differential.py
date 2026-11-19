@@ -241,6 +241,24 @@ class _World:
                 fn = self._spy(kind, fn)
             wrapped.append(fn)
         mp.setattr(eq, "_DELIVER", tuple(wrapped))
+        # HIT_PRESENT's delivery is native (Stage 9+10 Task D5), never
+        # _DELIVER's: its entry is recorded, in delivery order with the
+        # others, from the presentation observer's "hit_present" (the
+        # decoded operands, by keyword; points as (x, y, z)).
+        from tests.helpers import presentation_observer
+
+        def hit_present(kind, *a):
+            if kind != "hit_present":
+                return
+            kw, sp_is_point = a
+            ops = []
+            for k in sorted(kw):
+                v = kw[k]
+                ops.append((k, tuple(self.operand(c) for c in v)
+                            if type(v) is tuple else self.operand(v)))
+            self.entries.append((self.step, "HIT_PRESENT",
+                                 tuple(ops) + (("B", sp_is_point),)))
+        presentation_observer.add(mp, hit_present)
 
     def add(self, name, pos, yaw=0.0, scale=1.0, hull=1000.0):
         ship = _build(name, pos, yaw, scale, hull)

@@ -169,7 +169,8 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
                               destroyed-plant trigger's (R9)
   SPLASH(ship)                appended by ship_death.begin after its
                               ET_OBJECT_EXPLODING: the death splash
-  HIT_PRESENT(*HIT_PRESENT_FIELDS)  hit_feedback.present (dispatch, F7
+  HIT_PRESENT(*HIT_PRESENT_FIELDS)  the hit's presentation, delivered
+                              natively (native/src/host/hit_present.h;
                               severance included)
   WEAPON_HIT(*WEAPON_HIT_FIELDS)    combat.post_weapon_hit
 THEIR ENTRIES ARE A FROZEN CONTRACT (I4) the native arm reproduces: one
@@ -180,10 +181,10 @@ death's killer), D a float, I an int code (the named constants below,
 combat_effect_codes), B a bool -- with exactly those Python types in BOTH
 arms once taken, so the two compare without normalising. HIT_PRESENT
 spells its points as xyz with presence flags, its weapon type as a code,
-carries no instances map (delivery looks it up: hit_feedback.
-delivery_instances) and flags its shield point standing for the hit point
-itself (DM H14), so delivery rebuilds that alias (hit_present_operands /
-_hit_present are the encoding's two halves). ONE GONE-OBJECT RULE (I4):
+carries no instances map (delivery reads the ship row's obj_iid, the
+session map's) and flags its shield point standing for the hit point
+itself (DM H14) (hit_present_operands and the native body's decode are the
+encoding's two halves). ONE GONE-OBJECT RULE (I4):
 an entry whose subject -- its ship, or for COND_WATCH / SUBSYS_EVENT /
 REPAIR_ADD and the seven stage kinds its subsystem's ship -- has left the world (objects.
 broadcast_object_deleted: DeleteObjectFromSet, a death's linger end, the
@@ -344,7 +345,7 @@ _TRANSITION_CODES = {t: i for i, t in enumerate(_TRANSITIONS)}
 _HIT_WEAPONS = (None, "phaser", "torpedo", "tractor", "collision")
 _HIT_WEAPON_CODES = {w: i for i, w in enumerate(_HIT_WEAPONS)}
 
-#: HIT_PRESENT's operands, in order: hit_feedback.dispatch's inputs, points
+#: HIT_PRESENT's operands, in order: the hit's presentation inputs, points
 #: spelled as xyz behind a presence flag (hit_present_operands).
 HIT_PRESENT_FIELDS = (
     "ship", "source", "has_instances",
@@ -527,12 +528,13 @@ def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
                          persist_decal, allow_structural_wear, shield_point,
                          tangent, decal_radius, decal_dent, single_impact,
                          shield_radius) -> tuple:
-    """HIT_PRESENT's operands (HIT_PRESENT_FIELDS) from dispatch's inputs:
-    the encoding _hit_present decodes. `has_instances`: the hit was given an
-    instances map (delivery uses delivery_instances, not a carried one). A
-    weapon type with no code is HIT_WEAPON_NONE: dispatch only ever compares
-    it with "phaser", "torpedo" and "collision", so any other string acts as
-    None does (as WEAPON_HIT's id makes it NON_WEAPON)."""
+    """HIT_PRESENT's operands (HIT_PRESENT_FIELDS) from a hit's inputs: the
+    encoding the native body (hit_present.h) decodes. `has_instances`: the
+    hit was given an instances map (delivery reads the ship row's obj_iid,
+    not a carried map). A weapon type with no code is HIT_WEAPON_NONE: the
+    body only ever compares it with "phaser", "torpedo" and "collision", so
+    any other string acts as None does (as WEAPON_HIT's id makes it
+    NON_WEAPON)."""
     weapon = _HIT_WEAPON_CODES.get(weapon_type, HIT_WEAPON_NONE)
     return ((ship, source, bool(has_instances)) + _xyz(point)
             + (normal is not None,) + _xyz(normal)
@@ -763,35 +765,11 @@ def _point(has, x, y, z):
     return TGPoint3(x, y, z)
 
 
-def _hit_present(ship, source, has_instances, px, py, pz, has_normal,
-                 nx, ny, nz, damage, subsystem, absorbed_shields,
-                 absorbed_subsystem, absorbed_hull, transition, weapon,
-                 radius, persist_decal, allow_structural_wear,
-                 has_shield_point, shield_point_is_point, sx, sy, sz,
-                 has_tangent, tx, ty, tz, has_decal_radius, decal_radius,
-                 decal_dent, single_impact, has_shield_radius, shield_radius):
-    # hit_present_operands' inverse: the points rebuilt, the shield point
-    # the hit point itself when it was (DM H14), the instances map the one
-    # in force now.
-    from engine.appc import hit_feedback
-    point = _point(True, px, py, pz)
-    hit_feedback.present(
-        ship=ship, source=source, point=point,
-        normal=_point(has_normal, nx, ny, nz), damage=damage,
-        subsystem=subsystem, absorbed_shields=absorbed_shields,
-        absorbed_subsystem=absorbed_subsystem, absorbed_hull=absorbed_hull,
-        sub_transition=_TRANSITIONS[transition],
-        ship_instances=(hit_feedback.delivery_instances() if has_instances
-                        else None),
-        weapon_type=_HIT_WEAPONS[weapon], radius=radius,
-        persist_decal=persist_decal,
-        allow_structural_wear=allow_structural_wear,
-        shield_point=(point if shield_point_is_point
-                      else _point(has_shield_point, sx, sy, sz)),
-        tangent=_point(has_tangent, tx, ty, tz),
-        decal_radius=decal_radius if has_decal_radius else None,
-        decal_dent=decal_dent, single_impact=single_impact,
-        shield_radius=shield_radius if has_shield_radius else None)
+def _hit_present(*ops):
+    """HIT_PRESENT is delivered by its native body (native/src/host/
+    hit_present.h, attached to the drain at the extension's load; Stage 9+10
+    Task D5): this slot only keeps _DELIVER indexed by kind."""
+    raise RuntimeError("HIT_PRESENT is delivered natively (hit_present.h)")
 
 
 def _weapon_hit(ship, source, damage, hx, hy, hz, has_normal, nx, ny, nz,
@@ -816,3 +794,9 @@ _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
 # The drain reads _DELIVER, _strict and _logger on this module at each use
 # (R8 replaces _DELIVER for its run).
 _h.effect_drain_install(sys.modules[__name__])
+
+# HIT_PRESENT's native body (native/src/host/hit_present.h) reads its
+# constants and callouts from hit_feedback's import (_install_native): the
+# module that queues the kind installs it, so no delivery ever finds the
+# body without them (configure-first).
+from engine.appc import hit_feedback as _hit_feedback  # noqa: E402,F401

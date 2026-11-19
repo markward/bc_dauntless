@@ -294,10 +294,11 @@ def test_a_hull_hit_records_the_ships_set(world, monkeypatch):
     ship = App.ShipClass_Create()
     ship.SetName("S")
     ona2.AddObjectToSet(ship, "S")
-    hit_feedback._hull_impact_visual(
-        ship=ship, point=TGPoint3(*B), normal=None,
-        severity=hit_feedback.Severity.HULL, weapon_type="phaser",
-        absorbed_hull=1.0, ship_instances=None)
+    from tests.helpers.hit_present_spy import present
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    present(ship=ship, source=None, point=TGPoint3(*B), normal=None,
+            damage=1.0, absorbed_hull=1.0, weapon_type="phaser",
+            ship_instances=None)
     (entry,) = hit_vfx.snapshot()
     assert entry["set"] is ona2
 

@@ -12,7 +12,6 @@ We model that with apply_hit(damage_hull=False):
 """
 import pytest
 
-from engine import host_io
 # Their targets are duck-typed fakes with no mirror row: since native App
 # layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
 # no_row, the call does nothing), so these pin the Python body itself,
@@ -20,7 +19,6 @@ from engine import host_io
 # pre-configure path).
 from engine.appc.combat import _apply_hit as apply_hit
 from engine.appc import hit_feedback
-from engine.appc import damage_decals as dd
 from engine.appc import damage_eligibility as de
 from engine.appc.math import TGMatrix3, TGPoint3
 import App
@@ -106,82 +104,75 @@ class _Pt:
         self.x, self.y, self.z = x, y, z
 
 
-class _DecalWearSpy:
-    """Captures the scorch decal (host_io) and the structural phaser wear
-    (hull_wear.accumulate_phaser)."""
-    def __init__(self):
-        self.decal_calls = []
-        self.wear_calls = []
-
-    def damage_decal_add(self, instance_id, world_point, world_normal,
-                         radius, intensity, weapon_class, time,
-                         world_tangent=None, dent=0.0):
-        self.decal_calls.append(instance_id)
-
-    def accumulate_phaser(self, ship, iid, world_point, world_normal,
-                          radius, wear):
-        self.wear_calls.append(iid)
-
-
-class _Hull:
-    def IsDestroyed(self):
-        return 0
-
-
-class _Ship:
-    def GetHull(self):
-        return _Hull()
-
-
 @pytest.fixture
 def host(monkeypatch):
-    """Patch host_io.damage_decal_add + hull_wear.accumulate_phaser with
-    capturing spies, plus world_to_body -> None (no spark path). Returns the
-    spy holder (kept named `host` so the assertions read
-    `host.decal_calls` / `host.wear_calls`)."""
-    from engine.appc import hull_wear
-    spy = _DecalWearSpy()
-    monkeypatch.setattr(host_io, "damage_decal_add", spy.damage_decal_add)
-    monkeypatch.setattr(hull_wear, "accumulate_phaser", spy.accumulate_phaser)
-    monkeypatch.setattr(hull_wear, "flush", lambda ship: None)
-    monkeypatch.setattr(host_io, "hull_damage_add", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
-    return spy
+    """HIT_PRESENT's native body (Stage 9+10 Task D5), observed: the scorch
+    decal and the structural phaser wear (its accumulated tick, flushed on
+    the decal's emit), by instance."""
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
+
+    class _View:
+        @property
+        def decal_calls(self):
+            return [a[0] for a, _k in calls.decals]
+
+        @property
+        def wear_calls(self):
+            return [a[0] for a, _k in calls.body_wear + calls.wear]
+    return _View()
 
 
 @pytest.fixture
 def wear_env(monkeypatch):
-    monkeypatch.setattr(dd, "current_game_time", lambda: 100.0)
-    hit_feedback._last_decal_emit.clear()
+    from engine.appc import hull_wear
+    from tests.helpers import game_clock
+    game_clock.pin(monkeypatch, 100.0)
+    hit_feedback.reset_decal_throttle()
+    hull_wear.reset()
     de.reset()
-    yield
-    hit_feedback._last_decal_emit.clear()
+    import _dauntless_host as _h
+    iid = _h.create_instance(0)
+    yield iid
+    hit_feedback.reset_decal_throttle()
+    hull_wear.reset()
     de.reset()
+    _h.destroy_instance(iid)
 
 
-def _dispatch(ship, *, allow_structural_wear):
-    hit_feedback.dispatch(
+def _dispatch(ship, iid, *, allow_structural_wear):
+    from tests.helpers.hit_present_spy import present
+    present(
         ship=ship, source=None, point=_Pt(1, 2, 3), normal=_Pt(0, 0, 1),
         damage=10.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=60.0, sub_transition=None,
-        ship_instances={ship: "IID"},
+        ship_instances={ship: iid},
         weapon_type="phaser", radius=0.2, persist_decal=True,
         allow_structural_wear=allow_structural_wear,
     )
 
 
+def _ids(iids):
+    return [(i.index, i.generation) for i in iids]
+
+
 def test_light_hit_scorches_but_leaves_no_wear(wear_env, host):
-    ship = _Ship()
-    de.set_current(frozenset({id(ship)}))
-    _dispatch(ship, allow_structural_wear=False)
-    assert host.decal_calls == ["IID"]   # scorch decal still fires
-    assert host.wear_calls == []         # but no structural wear
+    from tests.helpers.hit_present_spy import mark_eligible, ship as make_ship
+    ship = make_ship("Light")
+    mark_eligible(ship)
+    _dispatch(ship, wear_env, allow_structural_wear=False)
+    me = (wear_env.index, wear_env.generation)
+    assert _ids(host.decal_calls) == [me]   # scorch decal still fires
+    assert host.wear_calls == []           # but no structural wear
 
 
 def test_full_hit_scorches_and_wears(wear_env, host):
-    ship = _Ship()
-    de.set_current(frozenset({id(ship)}))
-    _dispatch(ship, allow_structural_wear=True)
-    assert host.decal_calls == ["IID"]
-    assert host.wear_calls == ["IID"]
+    from tests.helpers.hit_present_spy import mark_eligible, ship as make_ship
+    ship = make_ship("Full")
+    mark_eligible(ship)
+    _dispatch(ship, wear_env, allow_structural_wear=True)
+    me = (wear_env.index, wear_env.generation)
+    assert _ids(host.decal_calls) == [me]
+    assert _ids(host.wear_calls) == [me]

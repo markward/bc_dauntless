@@ -1220,16 +1220,16 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     render space. Standalone callers (tests, tools) keep the push here.
 
     Walks the active torpedo registry, advances motion, routes hits
-    through combat.apply_hit (which calls hit_feedback.dispatch and
-    broadcasts WeaponHitEvent), ages out expired VFX, and pushes current
+    through combat.apply_hit (which queues the hit's HIT_PRESENT and
+    WEAPON_HIT), ages out expired VFX, and pushes current
     torpedo + hit-VFX lists to the renderer.
 
     All hit/damage/VFX native touches route through the engine.host_io
     façade (which no-ops when headless), so no raw host module is needed.
 
     `ship_instances` maps ship → renderer instance id; passed through to
-    apply_hit so hit_feedback.dispatch can fire the shield flash (via
-    host_io.shield_hit) on the SHIELD severity path. `ship_emitters` is
+    apply_hit so the hit's HIT_PRESENT (native, hit_present.h) can fire
+    the shield flash on the SHIELD severity path. `ship_emitters` is
     `session.ship_emitters` (render instance id -> cached body-frame
     subsystem light-emitter list); combined with `ship_instances` to feed
     `_build_emitter_light_render_data`, which emits each light body-frame and
@@ -1306,8 +1306,8 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     # Continuous phaser damage tick.  Each ship's PhaserSystem has banks
     # set firing by the weapon tick above; advance them here: re-check arc
     # (auto-stop drifters), compute distance falloff, and route damage through
-    # apply_hit (which routes shields → subsystem → hull, calls
-    # hit_feedback.dispatch, and broadcasts WeaponHitEvent).
+    # apply_hit (which routes shields → subsystem → hull and queues the hit's
+    # HIT_PRESENT and WEAPON_HIT).
     with frame_profiler.scope("cb.phasers"):
         _native_combat.k2_phasers(ships_list, dt, ship_instances,
                                   planet_instances)
@@ -7622,11 +7622,9 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import particles
     particles.reset()
     damage_eligibility.reset()
-    # The decal emission throttle is keyed by id(ship), and id() is a
-    # RECYCLED address: a dead ship's entry is inherited by whatever lands
-    # at that address next, which silently suppresses the new ship's
-    # first decal.
-    hit_feedback._last_decal_emit.clear()
+    # HIT_PRESENT's decal throttle and pending wear (native, hit_present.h):
+    # a mission starts with none (the pending entries hold their ships).
+    hit_feedback.reset_decal_throttle()
     from engine.appc import hull_wear
     hull_wear.reset()
     from engine.appc import hull_hit_smoke
@@ -11344,9 +11342,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             from engine.appc import hull_breakup as _hull_breakup
             with frame_profiler.scope("dc.breakup_drain"):
                 _hull_breakup.drain()
-            from engine.appc import hull_wear as _hull_wear
             with frame_profiler.scope("dc.wear_drain"):
-                _hull_wear.drain()
+                _native_host.hull_wear_drain()
 
         with frame_profiler.scope("sim.collisions"):
             collisions.tick_collisions(

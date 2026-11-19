@@ -202,18 +202,14 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     from tests.helpers.beams import prime_lit_banks
     prime_lit_banks(sys_)
 
-    seen = []
-    from engine.appc import hit_feedback
-    present = hit_feedback.present
-
-    def present_spy(**kw):
-        seen.append((kw["ship"], kw["point"]))
-        return present(**kw)
-    monkeypatch.setattr(hit_feedback, "present", present_spy)
+    # Each hit's HIT_PRESENT inputs (native since Stage 9+10 Task D5).
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)
 
     host_loop._advance_combat([ship, target], dt=1.0 / 60, ship_instances=None)
     host_loop._combat_tick_boundary()
 
+    seen = [(kw["ship"], kw["point"]) for kw in calls.hits]
     assert seen, "damage tick never landed a hit"
     assert seen[0][0] is target
     fp = seen[0][1]

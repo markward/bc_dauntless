@@ -116,24 +116,37 @@ def test_grind_hits_are_collision_typed_with_the_slip_as_tangent(hits):
 # ── "collision" must behave exactly like None for audio and smoke (spec §1) ──
 
 def test_hull_smoke_ignores_collision_exactly_like_none(monkeypatch):
-    from engine.appc import hull_hit_smoke
-    from engine import host_io
-    emitted = []
+    """HIT_PRESENT's native smoke gates (Stage 9+10 Task D5): neither None
+    nor "collision" has a roll threshold, so neither rolls nor emits."""
+    import _dauntless_host as _h
+    from engine.appc import hit_feedback, hull_hit_smoke
+    from tests.helpers import contract_vectors as cv
+    from tests.helpers.hit_present_spy import present, ship as make_ship
+
+    class _Script:
+        values = (0,)                    # every roll passes
+    emitted, draws = [], []
+    cv.install_p_log(monkeypatch, draws, _Script())
     monkeypatch.setattr(hull_hit_smoke, "_emit_smoke",
                         lambda *a, **k: emitted.append(a))
-    # If the weapon gate were to let "collision" through, the next gate is
-    # world_to_body; make it succeed so a leak would reach _emit_smoke.
-    monkeypatch.setattr(host_io, "world_to_body",
-                        lambda *a, **k: ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)))
-    ship = _ship(0.0)
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    hull_hit_smoke.reset()
+    ship = make_ship("Scraped")
+    iid = _h.create_instance(0)
     pt, n = TGPoint3(0, 0, 0), TGPoint3(0, 0, 1)
-    hull_hit_smoke.maybe_emit(ship, pt, n, None, ship_instances={ship: 1})
-    hull_hit_smoke.maybe_emit(ship, pt, n, "collision", ship_instances={ship: 1})
-    assert emitted == []
-    # Control — the gate is real: a torpedo with a forced roll DOES emit. The
-    # smoke rolls the presentation generator, so that is the roll forced.
-    monkeypatch.setattr(hull_hit_smoke.presentation_rng, "rand", lambda n: 0)
-    hull_hit_smoke.maybe_emit(ship, pt, n, "torpedo", ship_instances={ship: 1})
+    try:
+        for weapon in (None, "collision"):
+            present(ship=ship, source=None, point=pt, normal=n, damage=50.0,
+                    absorbed_hull=50.0, weapon_type=weapon,
+                    ship_instances={ship: iid})
+        assert emitted == [] and draws == []
+        # Control -- the gate is real: a torpedo with a passing roll DOES
+        # emit.
+        present(ship=ship, source=None, point=pt, normal=n, damage=50.0,
+                absorbed_hull=50.0, weapon_type="torpedo",
+                ship_instances={ship: iid})
+    finally:
+        _h.destroy_instance(iid)
     assert emitted, "control: torpedo smoke should have fired"
 
 

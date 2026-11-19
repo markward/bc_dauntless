@@ -455,30 +455,44 @@ PyObject* py_state(PyObject*, PyObject*) {
 }
 
 // ── The TEST-ONLY native body (D5's seam, pinned) ───────────────────────────
-// effect_drain_set_test_body(kind) attaches a body to `kind` that records
-// (kind, operand 0, the innermost native context) in a list; with no
-// argument it detaches it and drops the list (IN_FLIGHT_RESETS calls it so,
-// between tests). An untracked C root while attached: what it holds are
-// operands a test delivered, released at the detach.
+// effect_drain_set_test_body(kind[, fn]) attaches a body to `kind` that
+// records (kind, operand 0, the innermost native context) in a list and,
+// with `fn`, then calls fn(*operands) (a test's stand-in for the kind's
+// delivery: HIT_PRESENT's production body is native, so a test that stubs
+// every delivery stubs it here, D5); with no argument it detaches it and
+// drops the list and `fn` (IN_FLIGHT_RESETS calls it so, between tests).
+// Untracked C roots while attached: the operands a test delivered and its
+// `fn`, released at the detach.
 int g_test_kind = -1;
 PyObject* g_test_calls = nullptr;   // list, while attached
+PyObject* g_test_fn = nullptr;      // the stand-in, while attached (or none)
+// The body the test body displaced (a production body, D5's HIT_PRESENT),
+// put back at the detach: a test's attach / detach never erases it (D4
+// review Minor 1).
+NativeBody g_test_saved = nullptr;
 
 int test_body(PyObject* ops) {
     const char* ctx = nativectx::top();
     PyObject* first = PyTuple_GET_SIZE(ops) > 0 ? PyTuple_GET_ITEM(ops, 0) : Py_None;
     Owned row(Py_BuildValue("(iOs)", g_test_kind, first, ctx != nullptr ? ctx : ""));
     if (row.get() == nullptr) return -1;
-    return PyList_Append(g_test_calls, row.get());
+    if (PyList_Append(g_test_calls, row.get()) < 0) return -1;
+    if (g_test_fn == nullptr) return 0;
+    Owned fn(Py_NewRef(g_test_fn));   // the call may detach the body
+    Owned r(PyObject_Call(fn.get(), ops, nullptr));
+    return r.get() == nullptr ? -1 : 0;
 }
 
 PyObject* py_set_test_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs > 1) {
-        PyErr_SetString(PyExc_TypeError, "effect_drain_set_test_body([kind])");
+    if (nargs > 2) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_set_test_body([kind[, fn]])");
         return nullptr;
     }
-    if (g_test_kind >= 0) g_bodies[g_test_kind] = nullptr;
+    if (g_test_kind >= 0) g_bodies[g_test_kind] = g_test_saved;
     g_test_kind = -1;
+    g_test_saved = nullptr;
     Py_CLEAR(g_test_calls);
+    Py_CLEAR(g_test_fn);
     if (nargs == 0 || args[0] == Py_None) Py_RETURN_NONE;
     const long k = PyLong_AsLong(args[0]);
     if (k == -1 && PyErr_Occurred()) return nullptr;
@@ -486,9 +500,16 @@ PyObject* py_set_test_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_ValueError, "effect_drain_set_test_body: unknown kind");
         return nullptr;
     }
+    PyObject* fn = nargs == 2 && args[1] != Py_None ? args[1] : nullptr;
+    if (fn != nullptr && !PyCallable_Check(fn)) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_set_test_body: fn is not callable");
+        return nullptr;
+    }
     g_test_calls = PyList_New(0);
     if (g_test_calls == nullptr) return nullptr;
+    g_test_fn = fn != nullptr ? Py_NewRef(fn) : nullptr;
     g_test_kind = static_cast<int>(k);
+    g_test_saved = g_bodies[g_test_kind];
     g_bodies[g_test_kind] = &test_body;
     Py_RETURN_NONE;
 }
@@ -568,8 +589,9 @@ PyMethodDef kDefs[] = {
     {"effect_drain_set_test_body",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_test_body)),
      METH_FASTCALL,
-     "TEST-ONLY: effect_drain_set_test_body(kind) attaches a recording native body to "
-     "`kind` (D5's seam); with no argument, detaches it."},
+     "TEST-ONLY: effect_drain_set_test_body(kind[, fn]) attaches a recording native "
+     "body to `kind` (D5's seam; with fn, it then calls fn(*operands)); with no "
+     "argument, detaches it (the production body it displaced comes back)."},
     {"effect_drain_test_body_calls", &py_test_body_calls, METH_NOARGS,
      "TEST-ONLY: [(kind, operand 0, native context)] the test body recorded, or None "
      "when none is attached."},
@@ -595,14 +617,18 @@ int session_ended() {
 
 int flush(bool boundary) {
     State& s = state();
-    if (!s.draining && effect_queue().empty()) return 0;
+    if (!s.draining && effect_queue().empty() && s.errors.empty()) return 0;
     if (need_module() < 0) return -1;
     Hooks h;
     return ed::flush(s, h, boundary);
 }
 
 void set_native_body(EffectKind kind, NativeBody body) {
-    g_bodies[static_cast<int>(kind)] = body;
+    // Under an attached test body: the production body it will put back.
+    if (static_cast<int>(kind) == g_test_kind)
+        g_test_saved = body;
+    else
+        g_bodies[static_cast<int>(kind)] = body;
 }
 
 int install(PyObject* module) {
