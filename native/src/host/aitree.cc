@@ -25,6 +25,7 @@
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 #include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
 #include "ai_mutators.h"       // the BuilderAI activation (Stage 9+10 B5)
+#include "walk_support.h"  // while_handling
 
 #include "dauntless/combat/ai_walk.h"
 #include "dauntless/combat/defensive_cloak.h"
@@ -2107,37 +2108,8 @@ int note_due_attr_stmt(const Ctx& c, PyObject* obj) {
     return note_due_value(when.get());
 }
 
-// `body()` run with `exc` as the exception being handled, as inside an
-// `except` block (PUSH_EXC_INFO ... POP_EXCEPT): `exc` is written into the
-// thread's topmost exc_info item and the item's previous value is put back
-// exactly afterwards (the report returns with the same item on top: every
-// frame and generator pops what it pushes). Not PyErr_Get/
-// SetHandledException: inside a generator whose own item is empty the
-// getter reads through to the outer item and the setter would then write
-// that into the generator's item, which it would carry past the outer
-// `except` (Task 4 review). `body` returns an owned result or nullptr.
-// Platform: `_PyErr_StackItem` is `{exc_value, previous_item}` and
-// `PyThreadState::exc_info` points at the topmost one on 3.11-3.14
-// (cpython/pystate.h, checked against the 3.11 and 3.14 headers); any
-// other build uses the public pair, exact except inside such a generator.
-template <class F>
-PyObject* while_handling(PyObject* exc, F&& body) {
-#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000
-    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
-    PyObject* prev = item->exc_value;  // owned by the item; taken over here
-    item->exc_value = Py_NewRef(exc);
-    PyObject* r = body();
-    Py_XSETREF(item->exc_value, prev);
-    return r;
-#else
-    PyObject* prev = PyErr_GetHandledException();
-    PyErr_SetHandledException(exc);
-    PyObject* r = body();
-    PyErr_SetHandledException(prev);
-    Py_XDECREF(prev);
-    return r;
-#endif
-}
+// while_handling: walk_support.h (the ONE copy of its 3.11-3.14 gate).
+using dauntless::host::walk_support::while_handling;
 
 // The end of a script step (native App layer Stage 5a Task 4; our design):
 // `result` is what calling the SDK script entry point returned (owned, or

@@ -20,9 +20,11 @@
 #include "dauntless/combat/mirror.h"
 #include "death_walk_core.h"
 #include "native_roster.h"
+#include "walk_support.h"
 
 namespace py = pybind11;
 namespace dw = dauntless::host::deathwalk;
+namespace ws = dauntless::host::walk_support;
 
 namespace dauntless::host::death_walk {
 
@@ -31,6 +33,9 @@ namespace {
 using Obj = py::object;
 using Table = dw::Table<Obj>;
 using Entry = dw::Entry<Obj>;
+using ws::as_float;
+using ws::getattr_or_null;
+using ws::present;
 
 // The ONE table (never destroyed: no teardown order; see death_walk.h GC).
 Table& table() {
@@ -52,38 +57,21 @@ const char* const kCalloutNames[kCallouts] = {
     "fire_blast", "fire_final", "release_tree", "broadcast_destroyed", "remove",
     "log_swallowed"};
 
-struct Pair {
-    Obj holder;
-    Obj name;
-};
-
-Pair* callouts() {
-    static Pair* c = new Pair[kCallouts];
+ws::Callout* callouts() {
+    static ws::Callout* c = new ws::Callout[kCallouts];
     return c;
 }
 
 // The callout `k` as its holder answers NOW: a new reference, or nullptr
 // with the error set.
 PyObject* callout(int k) {
-    const Pair& p = callouts()[k];
-    if (!p.holder) {
-        PyErr_Format(PyExc_RuntimeError, "death walk: %s called before death_install",
-                     kCalloutNames[k]);
-        return nullptr;
-    }
-    return PyObject_GetAttr(p.holder.ptr(), p.name.ptr());
+    return ws::lookup(callouts()[k], "death walk", kCalloutNames[k], "death_install");
 }
 
 // callout(k)(args...): 0, or -1 with the error set.
 template <class... A>
 int call(int k, A... args) {
-    PyObject* fn = callout(k);
-    if (fn == nullptr) return -1;
-    PyObject* r = PyObject_CallFunctionObjArgs(fn, args..., nullptr);
-    Py_DECREF(fn);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
+    return ws::call_owned(callout(k), args...);
 }
 
 // Interned names, made at install (never freed).
@@ -105,81 +93,12 @@ PyObject* intern(const char* s) {
     return o;
 }
 
-// `getattr(o, name, default)`'s miss rule: a new reference (nullptr with no
-// error for an AttributeError, which is cleared), or nullptr with the error.
-PyObject* getattr_or_null(PyObject* o, PyObject* name, bool* missing) {
-    *missing = false;
-    PyObject* v = PyObject_GetAttr(o, name);
-    if (v != nullptr) return v;
-    if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
-    PyErr_Clear();
-    *missing = true;
-    return nullptr;
-}
-
-// `getattr(o, name, None) is not None` read once: 1 / 0, -1 with the error.
-// `*out` gets the value (a new reference) when it is not None.
-int present(PyObject* o, PyObject* name, PyObject** out) {
-    bool missing = false;
-    PyObject* v = getattr_or_null(o, name, &missing);
-    if (v == nullptr) return missing ? 0 : -1;
-    if (v == Py_None) {
-        Py_DECREF(v);
-        return 0;
-    }
-    if (out != nullptr)
-        *out = v;
-    else
-        Py_DECREF(v);
-    return 1;
-}
-
-// `exc` is the exception being handled while `body` runs, as in an `except`
-// arm (sys.exc_info(), the __context__ of anything raised meanwhile): the
-// thread's topmost exc_info item written, its previous value put back after
-// (aitree.cc's and tick_queues.cc's while_handling; platform: the item is
-// read directly on 3.11-3.14, the public pair elsewhere).
-template <class F>
-PyObject* while_handling(PyObject* exc, F&& body) {
-#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000
-    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
-    PyObject* prev = item->exc_value;
-    item->exc_value = Py_NewRef(exc);
-    PyObject* r = body();
-    Py_XSETREF(item->exc_value, prev);
-    return r;
-#else
-    PyObject* prev = PyErr_GetHandledException();
-    PyErr_SetHandledException(exc);
-    PyObject* r = body();
-    PyErr_SetHandledException(prev);
-    Py_XDECREF(prev);
-    return r;
-#endif
-}
-
 // The pending error under `except Exception as _e: dev_mode.log_swallowed(
-// context, _e)`: an Exception is logged through the log_swallowed callout
-// (0; -1 if the log raised); anything else stays set and propagates (-1).
+// context, _e)` (walk_support.h THE SWALLOW), logged through the
+// log_swallowed callout: 0; -1 with the error set (not an Exception, or the
+// log raised).
 int swallow(const char* context) {
-    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
-    PyObject *t = nullptr, *v = nullptr, *tb = nullptr;
-    PyErr_Fetch(&t, &v, &tb);
-    PyErr_NormalizeException(&t, &v, &tb);
-    Obj type = py::reinterpret_steal<Obj>(t);
-    Obj exc = py::reinterpret_steal<Obj>(v);
-    Obj trace = py::reinterpret_steal<Obj>(tb);
-    if (tb != nullptr && PyException_SetTraceback(exc.ptr(), tb) < 0) return -1;
-    PyObject* logged = while_handling(exc.ptr(), [&]() -> PyObject* {
-        PyObject* what = PyUnicode_FromString(context);
-        if (what == nullptr) return nullptr;
-        const int rc = call(kLogSwallowed, what, exc.ptr());
-        Py_DECREF(what);
-        return rc < 0 ? nullptr : Py_NewRef(Py_None);
-    });
-    if (logged == nullptr) return -1;
-    Py_DECREF(logged);
-    return 0;
+    return ws::swallow_pending(context, [] { return callout(kLogSwallowed); });
 }
 
 // `o.<name>(arg)` (an attribute call): 0, or -1 with the error.
@@ -294,13 +213,6 @@ struct Hooks {
     }
 };
 
-// float(o) (PyNumber_Float's rules: __float__, then __index__).
-double as_float(py::handle o) {
-    const double v = PyFloat_AsDouble(o.ptr());
-    if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
-    return v;
-}
-
 const char* phase_name(dw::Phase p) { return p == dw::Phase::Hulk ? "hulk" : "throes"; }
 
 py::dict cascade_dict(const dw::Cascade<Obj>& c) {
@@ -338,13 +250,13 @@ void install(py::module_& m) {
            py::tuple broadcast_destroyed, py::tuple remove, py::tuple log_swallowed) {
             const py::tuple in[kCallouts] = {fire_blast,          fire_final, release_tree,
                                              broadcast_destroyed, remove,     log_swallowed};
-            Pair next[kCallouts];
-            for (int k = 0; k < kCallouts; ++k) {
-                if (in[k].size() != 2 || !PyUnicode_Check(in[k][1].ptr()))
-                    throw py::type_error(std::string("death_install: ") + kCalloutNames[k] +
-                                         " must be a (holder, name) pair");
-                next[k] = Pair{py::object(in[k][0]), py::object(in[k][1])};
-            }
+            ws::Callout next[kCallouts];
+            for (int k = 0; k < kCallouts; ++k)
+                next[k] = ws::parse_callout(in[k], std::string("death_install: ") +
+                                                       kCalloutNames[k] +
+                                                       " must be a (holder, name) pair");
+            // All six in place before any old pair is released (`next`
+            // holds them to the end of the call).
             for (int k = 0; k < kCallouts; ++k) std::swap(callouts()[k], next[k]);
         },
         "Install the death walk's callouts: six (holder, name) pairs, each "

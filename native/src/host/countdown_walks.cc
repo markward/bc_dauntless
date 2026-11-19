@@ -20,16 +20,19 @@
 #include "getters_internal.h"
 #include "instance_dict.h"
 #include "owned_descr.h"
+#include "walk_support.h"
 
 namespace py = pybind11;
 namespace cw = dauntless::host::countdown;
 namespace mg = dauntless::host::method_getters::detail;
+namespace ws = dauntless::host::walk_support;
 
 namespace dauntless::host::countdown_walks {
 
 namespace {
 
 using Obj = py::object;
+using ws::as_float;
 
 // The ONE table of each (never destroyed: no teardown order; see
 // countdown_walks.h GC).
@@ -55,47 +58,22 @@ enum Callout : int { kExpire = 0, kFire, kRetire, kCallouts };
 const char* const kCalloutNames[kCallouts] = {"lifetime expire", "subsystem cascade fire",
                                               "rock death retire"};
 
-struct Pair {
-    Obj holder;
-    Obj name;
-};
-
-Pair* callouts() {
-    static Pair* c = new Pair[kCallouts];
+ws::Callout* callouts() {
+    static ws::Callout* c = new ws::Callout[kCallouts];
     return c;
 }
 
 // callout(k)(arg), the callout looked up NOW: 0, or -1 with the error set.
 int call(int k, PyObject* arg) {
-    const Pair& p = callouts()[k];
-    if (!p.holder) {
-        PyErr_Format(PyExc_RuntimeError, "countdown walks: %s called before its install",
-                     kCalloutNames[k]);
-        return -1;
-    }
-    PyObject* fn = PyObject_GetAttr(p.holder.ptr(), p.name.ptr());
-    if (fn == nullptr) return -1;
-    PyObject* r = PyObject_CallOneArg(fn, arg);
-    Py_DECREF(fn);
-    if (r == nullptr) return -1;
-    Py_DECREF(r);
-    return 0;
+    return ws::call_owned(
+        ws::lookup(callouts()[k], "countdown walks", kCalloutNames[k], "its install"), arg);
 }
 
 void install_pair(int k, py::tuple pair) {
-    if (pair.size() != 2 || !PyUnicode_Check(pair[1].ptr()))
-        throw py::type_error(std::string(kCalloutNames[k]) +
-                             ": the callout must be a (holder, name) pair");
-    Pair next{py::object(pair[0]), py::object(pair[1])};
-    std::swap(callouts()[k], next);
-}  // the old pair released here, after the new one is in place
-
-// float(o) (PyFloat_AsDouble's rules).
-double as_float(py::handle o) {
-    const double v = PyFloat_AsDouble(o.ptr());
-    if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
-    return v;
-}
+    ws::install_callout(callouts()[k],
+                        ws::parse_callout(pair, std::string(kCalloutNames[k]) +
+                                                    ": the callout must be a (holder, name) pair"));
+}  // the old pair released in install_callout, after the new one is in place
 
 // ── the owned fields ────────────────────────────────────────────────────────
 

@@ -194,3 +194,30 @@ def test_a_realised_row_less_detonation_refuses_in_both_swallows(
                       ("start warp core wound", "TypeError")]
     assert warp_core_breach.breached() == [fake]
     assert warp_core_breach.growing() == []
+
+
+def test_the_swallowed_exception_is_being_handled_while_it_is_logged(
+        rig, monkeypatch):
+    """As the deleted `except Exception as _e: log_swallowed(ctx, _e)` arm
+    (and the death walk's swallow, one helper: walk_support.h): inside
+    log_swallowed, sys.exc_info() is the swallowed exception, so anything
+    raised there gets it as __context__; after the walk nothing is being
+    handled."""
+    from engine import dev_mode
+    from engine.appc import hull_breakup
+    seen = []
+
+    def spy(ctx, exc=None, *a, **k):
+        seen.append((ctx, sys.exc_info()[1] is exc,
+                     exc.__traceback__ is not None))
+    monkeypatch.setattr(dev_mode, "log_swallowed", spy)
+
+    def boom(*a, **k):
+        raise KeyError("armed")
+    monkeypatch.setattr(hull_breakup, "after_wear", boom)
+    ship = rig.ship()
+    rig.realise(ship)
+    visible_damage.queue_world_hole(ship, TGPoint3(0.0, 30.0, 0.0), 0.5, 300.0)
+    visible_damage.advance(0.0, rig.instances, clock=lambda: 0.0)
+    assert seen == [("visible damage advance", True, True)]
+    assert sys.exc_info() == (None, None, None)

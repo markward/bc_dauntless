@@ -37,18 +37,21 @@
 #include "mesh_queries.h"
 #include "scenegraph/instance.h"
 #include "vfx_bindings.h"
+#include "walk_support.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
 namespace dq = dauntless::host::damage_queues;
 namespace mg = dauntless::host::method_getters::detail;
 namespace mq = dauntless::host::mesh_queries;
+namespace ws = dauntless::host::walk_support;
 
 namespace dauntless::host::damage_queues {
 
 namespace {
 
 using Obj = py::object;
+using ws::as_float;
 
 // ── The pushed constants (each module's own, its only home; pushed at
 // import, the plating dials on every change) ────────────────────────────────
@@ -126,23 +129,22 @@ Obj attr_of(const char* module, const char* name) {
     return py::reinterpret_steal<Obj>(f);
 }
 
-// dev_mode.log_swallowed(context, exc), the `except Exception as _e:` arm.
-void log_swallowed(const char* ctx, py::error_already_set& e) {
-    attr_of("engine.dev_mode", "log_swallowed")(py::str(ctx), e.value());
-}
-
-// try: f() except Exception as _e: log_swallowed(ctx, _e). 1 ran, 0
-// swallowed; a BaseException (or a failing log) propagates.
+// try: f() except Exception as _e: dev_mode.log_swallowed(ctx, _e)
+// (walk_support.h THE SWALLOW: the death walk's semantics, the exception
+// being handled while it is logged). 1 ran, 0 swallowed; a BaseException
+// (or a failing log) propagates.
 template <class F>
 int swallow(const char* ctx, F&& f) {
-    try {
-        f();
-        return 1;
-    } catch (py::error_already_set& e) {
-        if (!e.matches(PyExc_Exception)) throw;
-        log_swallowed(ctx, e);
-        return 0;
-    }
+    return ws::swallow_cxx(
+        ctx,
+        []() -> PyObject* {
+            PyObject* mod = PyImport_ImportModule("engine.dev_mode");
+            if (mod == nullptr) return nullptr;
+            PyObject* fn = PyObject_GetAttrString(mod, "log_swallowed");
+            Py_DECREF(mod);
+            return fn;
+        },
+        std::forward<F>(f));
 }
 
 // The test observer: fn(name, *args), after the call it records.
@@ -154,12 +156,6 @@ void observe(const char* name, A&&... args) {
 }
 
 // ── Conversions ─────────────────────────────────────────────────────────────
-
-double as_float(py::handle o) {  // float(o)
-    const double v = PyFloat_AsDouble(o.ptr());
-    if (v == -1.0 && PyErr_Occurred()) throw py::error_already_set();
-    return v;
-}
 
 py::tuple tup(const V3& v) { return py::make_tuple(v[0], v[1], v[2]); }
 
