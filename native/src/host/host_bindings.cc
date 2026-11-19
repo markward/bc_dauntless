@@ -15998,7 +15998,8 @@ PyMethodDef field_native_def = {
 //     called (a type test, not an override check: programme spec §3.2);
 //   * App.TGObject_GetTGObjectPtr(id): engine.core.ids' get_object_by_id
 //     on `_registry` / `_weak_registry` read in place, a dead weak entry
-//     popped (B4);
+//     popped (B4), then a condition from the native object-id map
+//     (ai_ids.h; Stage 9+10 B6 review M1);
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
 //   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
 //     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
@@ -16143,7 +16144,10 @@ Ref object_by_id(PyObject* obj_id) {
     }
     Ref weak = pyhelp::global(h.ids_d, h.s_weak_registry);
     Ref ref = get(weak.p, obj_id);
-    if (ref.p == Py_None) return ref;
+    // A condition (not a TGObject): the native object-id map's answer, as
+    // the Python body's `_h.condition_by_obj_id(obj_id)` (Stage 9+10 Task
+    // B6; B6 review M1).
+    if (ref.p == Py_None) return own(dauntless::host::ai_ids::object_id_lookup(obj_id));
     // ref(): a plain weakref read here, anything else called.
     Ref obj;
     if (PyWeakref_CheckRefExact(ref.p)) {
@@ -16364,6 +16368,26 @@ PyObject* sync_fn(PyObject*, PyObject* inst) {
         return nullptr;
     }
 }
+
+// THE TWIN PROBE (test only; tests/unit/test_ai_id_registry.py, B6 review
+// M1): `object_by_id(id)` above, the C twin of engine.core.ids'
+// get_object_by_id, called directly so the two can be compared.
+PyObject* test_object_by_id_fn(PyObject*, PyObject* obj_id) {
+    try {
+        return object_by_id(obj_id).release();
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (...) {
+        py::detail::try_translate_exceptions();
+        return nullptr;
+    }
+}
+
+PyMethodDef test_object_by_id_def = {
+    "_test_object_by_id", &test_object_by_id_fn, METH_O,
+    "_test_object_by_id(id): the FireScript sync's C twin of "
+    "ids.get_object_by_id (test only)."};
 
 PyMethodDef sync_def = {
     "fire_sync_target_subsystem", &sync_fn, METH_O,
@@ -22225,6 +22249,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object(firesync::sync_def.ml_name,
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &firesync::sync_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object(firesync::test_object_by_id_def.ml_name,
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &firesync::test_object_by_id_def, nullptr,
+                     m.attr("__name__").ptr())));
     m.add_object("prox_near",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::prox_near_def, nullptr, m.attr("__name__").ptr())));

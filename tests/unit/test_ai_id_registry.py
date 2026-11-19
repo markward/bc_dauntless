@@ -125,6 +125,96 @@ def test_a_refcount_death_still_finds_itself_in_its_finaliser():
     assert App.ArtificialIntelligence_GetAIByID(nid) is None
 
 
+def test_an_object_resurrected_by_its_finaliser_is_still_found():
+    """B6 review L3: `__del__` storing the object again (resurrection): the
+    weak references were never cleared (the finaliser runs first), so the
+    lookups answer it after its finaliser as before, and None once it dies
+    for good (a finaliser runs once: the second death clears them)."""
+    kept = []
+
+    class _Node(ai.PlainAI):
+        def __del__(self):
+            kept.append(self)
+
+    class _Cond(ai.TGCondition):
+        def __del__(self):
+            kept.append(self)
+
+    node, cond = _Node(None, "N"), _Cond()
+    nid, cid = node.GetID(), cond.GetObjID()
+    del node, cond
+    assert len(kept) == 2
+    assert App.ArtificialIntelligence_GetAIByID(nid) is kept[0]
+    assert App.TGObject_GetTGObjectPtr(cid) is kept[1]
+    del kept[:]
+    assert App.ArtificialIntelligence_GetAIByID(nid) is None
+    assert App.TGObject_GetTGObjectPtr(cid) is None
+
+
+def test_an_object_built_without_a_row_is_not_found_by_id():
+    """B6 review L1, the rule ai_ids.h states (our design): an entry names
+    the object's row as its handle when it is made, so an object built with
+    no row (before configure(): only tests) is never found, not even after
+    configure() gives it its deferred row. (Production configures before any
+    AI or condition is built.)"""
+    from engine.appc import native_combat
+    native_combat._unconfigure()
+    try:
+        node, cond = ai.PlainAI_Create(None, "N"), ai.TGCondition()
+        assert "_nslot" not in node.__dict__
+        assert "_nslot" not in cond.__dict__
+        nid, cid = node.GetID(), cond.GetObjID()
+        assert App.ArtificialIntelligence_GetAIByID(nid) is None
+        assert App.TGObject_GetTGObjectPtr(cid) is None
+    finally:
+        native_combat.configure({})
+    assert "_nslot" in node.__dict__ and "_nslot" in cond.__dict__
+    assert App.ArtificialIntelligence_GetAIByID(nid) is None
+    assert App.TGObject_GetTGObjectPtr(cid) is None
+
+
+def test_the_c_twin_of_get_object_by_id_answers_as_python_does(monkeypatch):
+    """B6 review M1: the FireScript sync's C twin of ids.get_object_by_id
+    (host_bindings.cc `object_by_id`) answers every id as the Python lookup
+    does: a strong entry, a weak entry, a condition from the native object-id
+    map (a TGCondition and a ConditionScript), a dead weak entry (None, and
+    popped), a dead condition, an AI node's id (not an object id), an
+    unknown id."""
+    import weakref
+    import _dauntless_host as _h
+    from engine.appc.ships import ShipClass
+    strong = ShipClass()            # `_registry`
+    weak = ShipClass()
+    ids.hold_weakly(weak)           # `_weak_registry`
+    cond = ai.TGCondition()
+    script = _cond_script()
+    # An AI node's id is not an object id (AI nodes are not TGObjects): one
+    # no object id can equal.
+    monkeypatch.setattr(ai.ArtificialIntelligence, "_next_id", 991000000)
+    node = ai.PlainAI_Create(None, "N")
+    gone_cond = ai.TGCondition()
+    dead_cond = gone_cond.GetObjID()
+    del gone_cond
+
+    class _Tmp:
+        pass
+    dead_weak = 987654000
+    cases = [strong.GetObjID(), weak.GetObjID(), cond.GetObjID(),
+             script.GetObjID(), node.GetID(), 987654321, dead_cond,
+             dead_weak]
+    answers = []
+    for lookup in (ids.get_object_by_id, _h._test_object_by_id):
+        tmp = _Tmp()
+        ids._weak_registry[dead_weak] = weakref.ref(tmp)  # no callback
+        del tmp
+        answers.append([lookup(i) for i in cases])
+        assert dead_weak not in ids._weak_registry      # popped
+    py, c = answers
+    assert c == py
+    assert py[:4] == [strong, weak, cond, script]
+    assert py[4:] == [None, None, None, None]
+
+
 # -- the counters stay Python ----------------------------------------------
 
 def test_the_ai_counter_is_read_and_advanced_on_the_class(monkeypatch):

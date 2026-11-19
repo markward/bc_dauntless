@@ -204,6 +204,11 @@ int condition_id_init(PyObject* cond) {
     return bind(kObjId, cond, v.get());
 }
 
+PyObject* object_id_lookup(PyObject* key) {
+    if (intern_names() < 0) return nullptr;
+    return lookup(kObjId, key);
+}
+
 namespace {
 
 PyObject* condition_script_id_bind(PyObject*, PyObject* cond) {
