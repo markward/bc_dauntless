@@ -1118,10 +1118,21 @@ def _tick_json(tick):
     return json.dumps(tick, sort_keys=True, separators=(",", ":"))
 
 
+def _filtered_tick(tick):
+    """`tick` (``[log, snapshot]``) with its log filtered by the fixed R1
+    filter (:data:`FILTERED_NAMES`, :func:`filter_log`)."""
+    return [filter_log(tick[0]), tick[1]]
+
+
 def tick_digest(tick):
-    """The sha256 (hex) of one canonical tick, ``[log, snapshot]``."""
+    """The sha256 (hex) of one canonical tick, ``[log, snapshot]``, its log
+    FILTERED first (:func:`filter_log`; Stage 9+10 controller ruling on
+    R1, 2026-11-19): the launch cases' digests are recorded and checked
+    through this one function, so the fixed filter applies to them as
+    :func:`check` applies it to the full vectors."""
     import hashlib
-    return hashlib.sha256(_tick_json(tick).encode()).hexdigest()
+    return hashlib.sha256(
+        _tick_json(_filtered_tick(tick)).encode()).hexdigest()
 
 
 def _run_ticks(rec):
@@ -1296,7 +1307,7 @@ def verify_digests(vector, digests, entries, ticks):
                 len(expect), len(digests))
         return None
     tick = next(itertools.islice(iter(ticks), first, None))
-    shown = _tick_json(tick)
+    shown = _tick_json(_filtered_tick(tick))
     if len(shown) > _SHOW_CHARS:
         shown = shown[:_SHOW_CHARS] + "... (%d more chars)" % (
             len(shown) - _SHOW_CHARS)
@@ -1313,8 +1324,9 @@ def verify_digests(vector, digests, entries, ticks):
 #: activation edge native: it writes the condition's active bit and calls
 #: only the condition instance's own hook (``cond.Activate`` /
 #: ``cond.Deactivate``, still logged), never the method the recorder wraps.
-#: Applied by :func:`check` to BOTH the stored vector and the live log (a
-#: digest vector cannot be filtered: its stored digests keep the lines).
+#: Applied by :func:`check` to BOTH the stored vector and the live log, and
+#: by :func:`tick_digest` to each tick before hashing (the launch cases'
+#: digests, recorder and checker alike).
 FILTERED_NAMES = frozenset(("cond.SetActive", "cond.SetInactive"))
 _FILTERED_KINDS = ("call", "ret", "raise")
 

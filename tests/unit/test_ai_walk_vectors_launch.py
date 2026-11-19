@@ -10,7 +10,10 @@ Recorded by the controller (``tools/record_ai_walk_vectors.py --write
 PER-TICK DIGESTS (Mark 2026-11-18; ``ai_walk_vectors.DIGEST_GROUPS``): one
 sha256 per tick of the canonical record a full vector holds, so a mismatch
 names the first differing tick and shows the run's record of it in full.
-Both scenes agreed with the walker oracle (the live differential, before
+Each tick's log is hashed with the fixed R1 filter applied first
+(``ai_walk_vectors.tick_digest`` / ``FILTERED_NAMES``; Stage 9+10
+controller ruling, 2026-11-19): the same filter ``check`` applies to the
+full vectors, in the recorder and here alike. Both scenes agreed with the walker oracle (the live differential, before
 the oracle was retired at 7c's close) on the run the controller made under
 the standing consent.
 """

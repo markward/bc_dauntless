@@ -188,3 +188,41 @@ def test_scene_replays(name):
                          [[log, snap] for log, snap in rec.ticks])),
                      rec.entries)
     assert msg is None, "%s: %s" % (name, msg)
+
+
+# ── R1 on the digest vectors (controller ruling, 2026-11-19) ────────────────
+
+def _tick(*extra):
+    log = [["call", "script.Update", ["int", 0], ["tuple"], ["dict"]],
+           ["ret", "script.Update", ["int", 0], ["int", 0]]]
+    return [log + [list(e) for e in extra], {"ships": {}}]
+
+
+def test_a_tick_digest_drops_exactly_the_filtered_entries():
+    """The launch cases are stored as per-tick digests: the fixed filter is
+    applied to each tick's log BEFORE hashing (tick_digest), in the recorder
+    and the checker alike (both hash through it). A tick differing only by
+    a cond.SetActive / SetInactive call, ret or raise hashes equal; one
+    differing by a cond.Activate line does not."""
+    base = awv.tick_digest(_tick())
+    for name in sorted(awv.FILTERED_NAMES):
+        for entry in (["call", name, ["cond", 1], ["tuple"], ["dict"]],
+                      ["ret", name, ["cond", 1], None],
+                      ["raise", name, ["cond", 1], "X"]):
+            assert awv.tick_digest(_tick(entry)) == base, entry
+    for entry in (["call", "cond.Activate", ["cond", 1], ["tuple"],
+                   ["dict"]],
+                  ["mark", "cond.SetActive", 1]):
+        assert awv.tick_digest(_tick(entry)) != base, entry
+
+
+def test_a_digest_vector_filters_like_the_full_check():
+    """digest_vector (the full vector's digest form) and a digest checked
+    against the same ticks agree whether or not the filtered lines are
+    there."""
+    with_lines = {"entries": {"native": 1, "walked": True,
+                              "conditional": False},
+                  "ticks": [_tick(["call", "cond.SetActive", ["cond", 1],
+                                   ["tuple"], ["dict"]])]}
+    without = dict(with_lines, ticks=[_tick()])
+    assert awv.digest_vector(with_lines) == awv.digest_vector(without)

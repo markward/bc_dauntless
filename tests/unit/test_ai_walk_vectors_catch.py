@@ -504,6 +504,8 @@ def test_only_the_launch_cases_are_digest_cases():
 
 
 def test_a_digest_is_the_sha256_of_the_canonical_tick(tmp_path):
+    """Of the canonical tick with its log FILTERED (the fixed R1 filter,
+    Stage 9+10 controller ruling 2026-11-19: awv.filter_log)."""
     import json
     full = awv.record("g/full", _small_scene, 6, root=tmp_path, digest=False)
     dig = awv.record("g/dig", _small_scene, 6, root=tmp_path, digest=True)
@@ -511,7 +513,8 @@ def test_a_digest_is_the_sha256_of_the_canonical_tick(tmp_path):
     assert dig["entries"] == full["entries"]
     for tick, digest in zip(full["ticks"], dig["digests"]):
         assert digest == _sha256_hex(
-            json.dumps(tick, sort_keys=True, separators=(",", ":")))
+            json.dumps([awv.filter_log(tick[0]), tick[1]], sort_keys=True,
+                       separators=(",", ":")))
     assert awv.digest_vector(full) == dig
 
 
