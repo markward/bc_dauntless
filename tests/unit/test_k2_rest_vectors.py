@@ -9,9 +9,10 @@ Vor'cha or a rock, built from objects, no mission), today's presentation outputs
 instances) and, per tick, the rests presented (inputs), their number and
 the gone ones: side-independent observations only (controller ruling C1),
 defined in ``k2_rest_scenes.observe``, which E1 retargets to its native
-observer. Recorded by
-``python -m tests.helpers.k2_rest_scenes --record``; a moved vector is
-BLOCKED (diagnose, then Mark rules), never re-recorded.
+observer. RECORDED FROM the deleted Python rest batch (Task E1) at Task 0;
+that Python is gone, so the file cannot be re-recorded (its recorder and
+drift tests were removed at Task D6, as Stage 8's end did) and must never be
+hand-edited. A moved vector is BLOCKED (diagnose, then Mark rules).
 """
 import pytest
 
@@ -27,19 +28,6 @@ assert _h is not None and hasattr(_h, "combat_k2_drain"), (
     "stale build: rebuild build/ (cmake --build build -j 6)")
 
 FILE = cv.path("k2_rest_vectors.json.gz")
-_RECORDED = {}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(scenes.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = scenes.run(monkeypatch, scenes.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(scenes.CASES)
-    cv.write(FILE, {"format": scenes.FORMAT, "cases": dict(_RECORDED)})
 
 
 def test_the_file_covers_every_rest_path():
@@ -68,8 +56,6 @@ def test_the_file_covers_every_rest_path():
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["cases"][name]
     live = scenes.run(monkeypatch, scenes.CASES[name])
     where = cv.first_difference(stored, live)

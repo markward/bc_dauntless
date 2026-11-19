@@ -2,6 +2,10 @@
 spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §7.2
 D5 and §9 R9).
 
+REPLAY ONLY since Stage 9+10 Task D6: the Python this recorded is
+deleted, so its ``--record`` entry point went with it (as Stage 8's
+end did); the vector file is the contract, never re-recorded.
+
 Track D5 makes HIT_PRESENT's delivery native, calling back into Python
 only at today's callouts (``_play_audio`` on an audio edge,
 ``_emit_smoke`` on a passing smoke roll, ``hull_breakup.after_wear``,
@@ -460,9 +464,3 @@ def _audio_edge():
 
 CASES = {"matrix": _matrix(), "repeats": _repeats(), "edges": _edges(),
          "audio_edge": _audio_edge()}
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_hit_present_vectors.py",
-                             "hit_present_vectors.json.gz", sys.argv[1:]))

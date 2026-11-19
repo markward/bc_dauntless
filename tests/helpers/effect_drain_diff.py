@@ -2,6 +2,10 @@
 spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §7.2
 D4 and §9 R8).
 
+REPLAY ONLY since Stage 9+10 Task D6: the Python this recorded is
+deleted, so its ``--record`` entry point went with it (as Stage 8's
+end did); the vector file is the contract, never re-recorded.
+
 Track D4 moves ``effect_queue``'s drain and all its state (depth,
 sessions, draining, boundary, held, errors, epoch, counts) into C. This
 records today's Python drain over directed op streams (:data:`CASES`): the
@@ -410,9 +414,3 @@ CASES = {
         ("arm", 13, [("raise",)]),
         ("session", [("post", "LOOP_STOP", "S1"), ("raise",)])],
 }
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_effect_drain_vectors.py",
-                             "effect_drain_vectors.json.gz", sys.argv[1:]))

@@ -6,9 +6,11 @@ and §9 R8).
 ``tests/helpers/effect_drain_diff.CASES``, today's drain with stub
 deliveries: the delivery order (nesting, holds, the epoch), the gone rule,
 errors strict and not, and the counts / queue size / deferring after each
-op. D4's native drain must replay it exactly. Recorded by ``python -m
-tests.helpers.effect_drain_diff --record``; a moved vector is BLOCKED
-(diagnose, then Mark rules), never re-recorded.
+op. D4's native drain must replay it exactly. RECORDED FROM the deleted
+Python drain (Task D4) at Task 0; that Python is gone, so the file cannot be
+re-recorded (its recorder and drift tests were removed at Task D6, as Stage
+8's end did) and must never be hand-edited. A moved vector is BLOCKED
+(diagnose, then Mark rules).
 """
 import pytest
 
@@ -16,19 +18,6 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import effect_drain_diff as diff
 
 FILE = cv.path("effect_drain_vectors.json.gz")
-_RECORDED = {}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(diff.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = diff.run(monkeypatch, diff.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(diff.CASES)
-    cv.write(FILE, {"format": diff.FORMAT, "cases": dict(_RECORDED)})
 
 
 def test_the_file_covers_every_case_and_rule():
@@ -53,8 +42,6 @@ def test_the_file_covers_every_case_and_rule():
 
 @pytest.mark.parametrize("name", sorted(diff.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["cases"][name]
     live = diff.run(monkeypatch, diff.CASES[name])
     where = cv.first_difference(stored, live)

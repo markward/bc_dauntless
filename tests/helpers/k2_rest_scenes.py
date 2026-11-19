@@ -2,6 +2,10 @@
 R11; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §8 and §9 R11).
 
+REPLAY ONLY since Stage 9+10 Task D6: the Python this recorded is
+deleted, so its ``--record`` entry point went with it (as Stage 8's
+end did); the vector file is the contract, never re-recorded.
+
 Track E presents K2's UNSHIELDED resting contacts natively too (at Task 0
 the drain handed them back to Python: ``native_combat._k2_present_batch``
 -> ``host_loop._phaser_contact`` -> ``hit_feedback.beam_contact`` ->
@@ -278,9 +282,3 @@ CASES = {
 #: needs a reconfigure (rowless.forget_row), which closes the open K2
 #: session, or the release of a live fleet object mid-step; Track E pins
 #: the skip in its own test.
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_k2_rest_vectors.py",
-                             "k2_rest_vectors.json.gz", sys.argv[1:]))

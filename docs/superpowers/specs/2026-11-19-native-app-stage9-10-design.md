@@ -1333,6 +1333,20 @@ when a `c_getters` table changes, gtests (`ctest -R` the new suites).
   scripts; E3M2's probe; a warp-core breach; unshielded phaser rest sparks;
   torpedo hull smoke and sounds; E3M5 KillGonDev (the hold).
 
+**As built (Task D6; our design).** The exit check's death window
+(`test_stage4_exit_no_python_ship_pass.py`, a launch file, edited only):
+the same two ships (`Friend-2`, `Enemy-3`) are destroyed on the traced
+window's first tick in both runs, through the `]` key's path
+(`DestroySystem` of the hull), with a fixed 0.75 s death and blast plan
+standing in for the S1 rolls, so the throes, the blasts, the final barrage,
+the end of the throes and the hulk all run in the window; a death's own
+Python is the same in both runs, a pass over the fleet inside one grows and
+is named. The presentation source guard's final list adds the D2 thin
+modules (Python) and `k2_present.cc` / `vfx_tables.cc` / `vfx_bindings.cc`
+(native, drawing no stream at all). R8-R11's recorders (`--record`) and
+recording-run tests are removed: the Python they recorded is deleted
+(Stage 8's end precedent); the replays stay.
+
 ## 12. Cross-cutting risks
 
 1. **GC timing** (§4.4): the likeliest golden mover. Diagnose first.

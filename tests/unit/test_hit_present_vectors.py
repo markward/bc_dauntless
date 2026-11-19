@@ -7,9 +7,11 @@ R9; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 with P SCRIPTED (``hit_present_corpus.ScriptedP``; no P value recorded):
 every renderer call, hit-VFX spawn, callout and P event in order, and the
 camera energy after each hit. D5's native HIT_PRESENT must replay it.
-Recorded by ``python -m tests.helpers.hit_present_corpus --record``; a moved
-vector is BLOCKED (diagnose, then Mark rules), never re-recorded (D1's
-named P re-recording does not touch this file: P is scripted).
+RECORDED FROM the deleted ``hit_feedback.dispatch`` (Task D5) at Task 0;
+that Python is gone, so the file cannot be re-recorded (its recorder and
+drift tests were removed at Task D6, as Stage 8's end did) and must never be
+hand-edited. A moved vector is BLOCKED (diagnose, then Mark rules). D1's
+named P re-recording did not touch this file: P is scripted.
 """
 import pytest
 
@@ -17,25 +19,11 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import hit_present_corpus as corpus
 
 FILE = cv.path("hit_present_vectors.json.gz")
-_RECORDED = {}
 
 REQUIRED = {"shield_hit", "hit_vfx", "world_to_body", "damage_decal_add",
             "hull_damage_add", "hull_damage_add_body", "play_audio",
             "emit_smoke", "after_wear", "record_hit", "swallowed", "P",
             "camera", "drain"}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(corpus.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = corpus.run(monkeypatch, corpus.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(corpus.CASES)
-    cv.write(FILE, {"format": corpus.FORMAT, "p_values":
-                    list(corpus.P_VALUES), "cases": dict(_RECORDED)})
 
 
 def test_the_file_covers_every_effect():
@@ -57,8 +45,6 @@ def test_the_file_covers_every_effect():
 
 @pytest.mark.parametrize("name", sorted(corpus.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["cases"][name]
     live = corpus.run(monkeypatch, corpus.CASES[name])
     where = cv.first_difference(stored, live)

@@ -2,6 +2,10 @@
 Task 0, R10; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 §7.2 D2 / D3 and §9 R10).
 
+REPLAY ONLY since Stage 9+10 Task D6: the Python this recorded is
+deleted, so its ``--record`` entry point went with it (as Stage 8's
+end did); the vector file is the contract, never re-recorded.
+
 Track D2 moves the hit-VFX, shockwave, warp-in flash, explosion-light and
 camera-shake tables, and D3 the particle controllers' registry, into C,
 with their render feeds built natively (deleting host_loop's five
@@ -359,10 +363,3 @@ CASES = {
         + [("stop", "C1"), ("unrealise", "A")] + _ticks(3)
         + [("effect", "sparks", "P", "root")] + _ticks(30),
 }
-
-
-if __name__ == "__main__":
-    import sys
-    sys.exit(cv.run_recorder("tests/unit/test_presentation_feed_vectors.py",
-                             "presentation_feed_vectors.json.gz",
-                             sys.argv[1:]))

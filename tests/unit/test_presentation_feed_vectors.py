@@ -7,9 +7,11 @@
 VFX, shockwaves, warp-in flashes, explosion lights, camera shake, particle
 controllers) and the five render feeds host_loop builds, tick by tick, with
 P scripted and particle seeds masked. D2 / D3's native tables and feeds must
-replay it. Recorded by ``python -m tests.helpers.presentation_feed_scenes
---record``; a moved vector is BLOCKED (diagnose, then Mark rules), never
-re-recorded.
+replay it. RECORDED FROM the deleted Python tables and ``_build_*``
+builders (Tasks D2, D3) at Task 0; that Python is gone, so the file cannot
+be re-recorded (its recorder and drift tests were removed at Task D6, as
+Stage 8's end did) and must never be hand-edited. A moved vector is BLOCKED
+(diagnose, then Mark rules).
 """
 import pytest
 
@@ -17,19 +19,6 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import presentation_feed_scenes as scenes
 
 FILE = cv.path("presentation_feed_vectors.json.gz")
-_RECORDED = {}
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(scenes.CASES))
-def test_record_case(name, monkeypatch):
-    _RECORDED[name] = scenes.run(monkeypatch, scenes.CASES[name])
-
-
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RECORDED) == sorted(scenes.CASES)
-    cv.write(FILE, {"format": scenes.FORMAT, "cases": dict(_RECORDED)})
 
 
 def test_the_file_covers_every_table_and_feed():
@@ -58,8 +47,6 @@ def test_the_file_covers_every_table_and_feed():
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
     stored = cv.load(FILE)["cases"][name]
     live = scenes.run(monkeypatch, scenes.CASES[name])
     where = cv.first_difference(stored, live)

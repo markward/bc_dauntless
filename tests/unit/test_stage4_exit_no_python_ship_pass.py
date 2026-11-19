@@ -29,7 +29,19 @@ entry (host_loop._run_frame_sim, headless, tests/helpers/host_frame_fight; no
 binary): combat_stress with FLEET ships and with 2 x FLEET (the same type mix,
 doubled), an armed MetaNebula over the whole ring (so the nebula stage, the
 radiation stage and both of their deliveries run), cloaking ships (Warbird,
-Bird of Prey: the defensive cloak), and a real fight. After a warm-up, a
+Bird of Prey: the defensive cloak), a real fight, and a DEATH WINDOW (Stage
+9+10 Task D6, spec 2026-11-19-native-app-stage9-10 §11): the same two ships
+(DEATH_SHIPS, one per side, the same types in both runs) are destroyed on
+the window's first tick, through the `]` dev key's death path
+(DestroySystem of the hull), with a short fixed death (DEATH_THROES_S and
+DEATH_PLAN stand in for BC's 5-15 s roll and its random blast spacing, both
+S1 draws, so both runs fire the same blasts: test scaffolding, our design),
+so the throes, every blast, the final barrage, the end of the throes
+(SetDead, the AI teardown, the lock scan, ET_OBJECT_DESTROYED) and the hulk
+all run inside the traced window. A death's own Python is per EVENT and the
+same in both runs (two deaths each); a pass over the fleet inside a death
+(a scan, a broadcast into per-ship handlers, a released tree whose lists
+are sized by the fleet) grows with it and is seen. After a warm-up, a
 sys.settrace probe counts the Python LINES each engine code object runs over
 the same frames in both runs. A code object that runs at least one more line
 per added ship, and either loops itself or is called at least once more per
@@ -68,8 +80,10 @@ Blind spots (our design): a pass run only in C (``list(d.values())``) is not
 Python and not counted; the render stand-ins of host_frame_fight
 (_reconcile_scene, _sync_instance_transforms: GL) and the frame's render
 half are outside the sim path and not run; a pass that never fires in the
-window (a warp, a death) is not seen -- the per-stage differentials cover
-those bodies.
+window (a warp) is not seen -- the per-stage differentials cover those
+bodies. Deaths are in the window since Stage 9+10 Task D6 (above); a death's
+Python that differs only by S1's draws in each blast (whether a blast
+damages, where) is not held flat by anything but the growth floor.
 """
 import collections
 import dis
@@ -113,6 +127,20 @@ TRACED_FRAMES = 30
 # A grower runs at least this many more lines in the large run: one line per
 # added ship, once in the window.
 GROWTH_FLOOR = ADDED
+
+# THE DEATH WINDOW (Stage 9+10 Task D6; spec 2026-11-19-native-app-stage9-10
+# §11): these ships die in both runs, on the traced window's first tick
+# (combat_stress names Friend-N / Enemy-N in the same type order whatever
+# the fleet: an Akira and a Galor, neither cloaks). Their death is short and
+# fixed: DEATH_THROES_S stands in for death_cascade.roll_duration's 5-15 s
+# (an S1 draw) and DEATH_PLAN for death_cascade.plan's random spacing (S1
+# draws), so the window (72 ticks, 1.2 s) holds the whole death -- the
+# throes, five blasts, the final barrage (due at once: the throes are
+# shorter than its lead), the end of the throes and the hulk -- and both
+# runs fire the same blasts.
+DEATH_SHIPS = ("Friend-2", "Enemy-3")
+DEATH_THROES_S = 0.75
+DEATH_PLAN = (0.0, 0.15, 0.3, 0.45, 0.6)
 
 # The allowed drivers: (module file relative to the project, co_qualname) ->
 # (own body may grow, reason). "own body may grow" is False for an entry that
@@ -329,7 +357,24 @@ def _run(mp, ships):
     loop = GameLoop(owns_boundary=False)
     player = App.Game_GetCurrentPlayer()
     scene = types.SimpleNamespace(player=player)
-    ctx = hff.headless_context(mp, scene, loop)
+    # The death window: a short fixed death (DEATH_THROES_S, DEATH_PLAN) for
+    # every ship that dies here, and the hook that kills DEATH_SHIPS on the
+    # traced window's first tick (armed after the warm-up).
+    from engine.appc import death_cascade, ship_death
+    mp.setattr(death_cascade, "roll_duration",
+               lambda ship, rand=None: DEATH_THROES_S)
+    mp.setattr(death_cascade, "plan",
+               lambda duration, rand=None: list(DEATH_PLAN))
+    doomed = [player.GetContainingSet().GetObject(n) for n in DEATH_SHIPS]
+    assert all(s is not None for s in doomed), DEATH_SHIPS
+    kill = {"armed": False}
+
+    def tick_hook():
+        if kill["armed"]:
+            kill["armed"] = False
+            for ship in doomed:
+                ship.DestroySystem(ship.GetHull())   # the `]` dev key's path
+    ctx = hff.headless_context(mp, scene, loop, tick_hook=tick_hook)
     # An armed nebula over the whole ring: the nebula stage's ENTER/ENV
     # events and the radiation stage's ride on them run every tick.
     nebula = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.5, "i.tga",
@@ -346,11 +391,21 @@ def _run(mp, ships):
     probe = _Probe()
     from engine import host_loop
     probe.ships = len(host_loop._all_ships_for_tick())
+    assert not ship_death.entries(), "a death before the window"
+    kill["armed"] = True
     sys.settrace(probe.trace)
     try:
         hff.drive(ctx, hff.FRAME_TICKS, TRACED_FRAMES)
     finally:
         sys.settrace(None)
+    # The death window's outcome (read untraced): every death sequence in
+    # the table, by ship name and phase, and the doomed ships' IsDead.
+    probe.deaths = sorted((e["ship"].GetName(), e["phase"])
+                          for e in ship_death.entries())
+    probe.doomed_dead = [bool(s.IsDead()) for s in doomed]
+    # Hold no ship past the run: the large run must measure its own fleet
+    # (the `runs` fixture's docstring).
+    doomed.clear()
     return probe
 
 
@@ -490,14 +545,23 @@ def test_the_scene_reaches_every_stage(runs):
     """Non-vacuity: the large run has twice the AI ships (and the player),
     the nebula's events are delivered -- by the C effect drain, under the
     "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
-    runs."""
+    runs, and the death window ran whole in both runs (Stage 9+10 Task D6):
+    exactly DEATH_SHIPS died, each is dead and a hulk at the window's end,
+    and the death's Python bodies (the begin, the native walk's blast and
+    final-barrage callouts) ran in it."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
     for probe in runs:
         seen = {k for _o, k in probe.calls}
         for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
-                    ("engine/appc/sensor_contacts.py", "_sweep")):
+                    ("engine/appc/sensor_contacts.py", "_sweep"),
+                    ("engine/appc/ship_death.py", "begin"),
+                    ("engine/appc/death_cascade.py", "_fire_blast"),
+                    ("engine/appc/death_cascade.py", "_fire_final")):
             assert key in seen, key
+        assert probe.deaths == sorted((n, "hulk") for n in DEATH_SHIPS), (
+            probe.deaths)
+        assert probe.doomed_dead == [True] * len(DEATH_SHIPS)
         delivered = {k for o, k in probe.calls
                      if o == ("<native>", "delivery")}
         assert ("engine/appc/effect_queue.py", "_neb_env") in delivered

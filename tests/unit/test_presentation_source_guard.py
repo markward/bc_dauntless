@@ -15,10 +15,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Whole modules that only present.
+# Whole modules that only present. The final list (Stage 9+10 Task D6): the
+# thin bindings left after Track D (the VFX tables' modules, Task D2) are
+# here too, so a Python body grown back into one cannot draw a gameplay
+# stream; the bodies that left Python are the native list below.
 PRESENTATION_MODULES = (
     "engine/appc/hull_hit_smoke.py",
     "engine/appc/particles.py",
+    "engine/appc/hit_vfx.py",
+    "engine/appc/shockwaves.py",
+    "engine/appc/warp_in_flash.py",
+    "engine/appc/explosion_lights.py",
+    "engine/appc/camera_shake.py",
     "engine/appc/viewscreen_static.py",
     "engine/rocks/minor_contact.py",
     "engine/appc/crew_speech.py",
@@ -110,19 +118,26 @@ def test_the_guard_sees_a_gameplay_draw():
         "import random", "from random import", "GetRandomNumber", "_rand"]
 
 
-# ── The native presentation bodies (Stage 9+10 Tasks D3, D5) ────────────────
+# ── The native presentation bodies (Stage 9+10 Tasks D2, D3, D5, E1) ──────
 #
-# HIT_PRESENT's delivery (native/src/host/hit_present.cc) and the particle
-# records' seed (particle_records.cc) left Python: their only draws are
-# native P's C draws (presentation_rng.h presrng::draw_*). They must never
-# reach a gameplay stream: the SDK's GetRandomNumber (S1, a Python call) or
-# Python's `random` module (S2, imported by name). C++ is not parsed: its
-# comments are stripped and the code text read.
+# The presentation code that left Python in Track D and E: HIT_PRESENT's
+# delivery and the hull-wear table (native/src/host/hit_present.cc), the
+# particle records' seed (particle_records.cc), K2's resting contacts
+# (k2_present.cc) and the VFX tables and feeds (vfx_tables.cc,
+# vfx_bindings.cc). They must never reach a gameplay stream: the SDK's
+# GetRandomNumber (S1, a Python call) or Python's `random` module (S2,
+# imported by name). The first two draw P natively (presentation_rng.h
+# presrng::draw_*); the other three draw nothing at all. C++ is not parsed:
+# its comments are stripped and the code text read.
 
-NATIVE_PRESENTATION_BODIES = (
-    "native/src/host/hit_present.cc",
-    "native/src/host/particle_records.cc",
-)
+#: Native presentation sources -> whether they draw P (the premise checked).
+NATIVE_PRESENTATION_BODIES = {
+    "native/src/host/hit_present.cc": True,
+    "native/src/host/particle_records.cc": True,
+    "native/src/host/k2_present.cc": False,
+    "native/src/host/vfx_tables.cc": False,
+    "native/src/host/vfx_bindings.cc": False,
+}
 
 
 def _cxx_code(rel):
@@ -146,11 +161,14 @@ def _native_gameplay_draws(code):
     return found
 
 
-@pytest.mark.parametrize("rel", NATIVE_PRESENTATION_BODIES)
+@pytest.mark.parametrize("rel", sorted(NATIVE_PRESENTATION_BODIES))
 def test_native_presentation_body_draws_only_p(rel):
     code = _cxx_code(rel)
     assert _native_gameplay_draws(code) == [], rel
-    assert "presrng::draw_" in code, "premise: %s draws P natively" % rel
+    draws_p = NATIVE_PRESENTATION_BODIES[rel]
+    assert ("presrng::draw_" in code) == draws_p, (
+        "premise: %s %s P natively" % (rel, "draws" if draws_p else
+                                       "draws no"))
 
 
 def test_the_native_guard_sees_a_gameplay_draw():
