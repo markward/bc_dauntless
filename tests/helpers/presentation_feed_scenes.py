@@ -1,0 +1,307 @@
+"""The VFX tables and render feeds' recorder (native App layer Stage 9+10,
+Task 0, R10; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
+§7.2 D2 / D3 and §9 R10).
+
+Track D2 moves the hit-VFX, shockwave, warp-in flash, explosion-light and
+camera-shake tables, and D3 the particle controllers' registry, into C,
+with their render feeds built natively (deleting host_loop's five
+``_build_*`` builders). This records today's tables and feeds over scripted
+scenes (:data:`CASES`), tick by tick.
+
+THE WORLD: the player ``P`` and a ship ``A`` in the viewed set ``"V"``, a
+ship ``B`` in set ``"W"`` (another frame: its effects are dropped from the
+feeds); render instances by ``fake_instances`` (``P`` 40, ``A`` 41). P is
+SCRIPTED (``hit_present_corpus.ScriptedP``, the mapping D1's ``script()``
+reproduces) and every P draw is an event; particle descriptors' ``seed`` is
+masked (a P value).
+
+PER TICK, after the ops of that tick and the advance in the host's order
+(``cb.vfx``: ``hit_vfx.update_ages``, ``shockwaves.advance``,
+``particles.advance``; ``cb.death``: ``explosion_lights.advance``;
+``cb.damage_sys``: ``camera_shake.update``; ``GameLoop.tick``:
+``warp_in_flash.advance``): ``["tables", tick, ...]`` (:func:`tables`) and
+``["feeds", tick, ...]`` (:func:`feeds`: the five builders' output and the
+warp-in dials). Both are the only readers: D2 / D3 change those two.
+"""
+from __future__ import annotations
+
+from tests.helpers import contract_vectors as cv
+
+FORMAT = 1
+DT = 0.1
+
+
+def _f(x):
+    return cv.hexf(x)
+
+
+def _pt(p):
+    if p is None:
+        return None
+    if hasattr(p, "x"):
+        return [_f(p.x), _f(p.y), _f(p.z)]
+    return [_f(c) for c in p]
+
+
+def _set(s):
+    return None if s is None else s.GetName()
+
+
+def tables(w) -> list:
+    from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
+                             explosion_lights, camera_shake, particles)
+    hv = [[_pt(e["position"]), _pt(e["normal"]), e["severity"], _f(e["age"]),
+           e["instance_id"], _pt(e["body_point"]), _pt(e["body_normal"]),
+           e["weapon_kind"], e["spark_count"], _set(e["set"])]
+          for e in hit_vfx._active]
+    sw = [[_pt(e["center"]), _set(e["set"]), _f(e["max_radius"]),
+           _f(e["age"]), _f(e["lifetime"]), _pt(e["tint"])]
+          for e in shockwaves._active]
+    wf = [[f.set_name, _pt(f.center), _pt(f.forward), _f(f.radius),
+           _f(f.age), _f(f.lifetime)] for f in warp_in_flash._active]
+    seqs = [[w.labels.get(s["ship"]), _f(s["size_gu"]), s["remaining"],
+             _f(s["spacing_s"]), _f(s["life_s"]), _f(s["next_at"])]
+            for s in explosion_lights._sequences]
+    lights = [[_pt(b["position"]), _set(b["set"]), _f(b["size_gu"]),
+               _f(b["age"]), _f(b["life"])] for b in explosion_lights._active]
+    shake = [_f(camera_shake._energy), _f(camera_shake._phase)]
+    parts = [[w.labels.get(c), type(c).__name__, _f(c._effect_age),
+              _f(c._effective_stop_age()), bool(c.has_live_particles())]
+             for c in particles.active()]
+    return [hv, sw, wf, seqs, lights, shake, parts,
+            warp_in_flash.spawned_count()]
+
+
+def feeds(w) -> list:
+    from engine import host_loop as hl
+    parts = hl._build_particle_render_data(w.instances)
+    for d in parts:
+        d.pop("seed", None)
+    return cv.canon([cv.norm(hl._build_shockwave_render_data()),
+                     cv.norm(hl._build_warp_in_flash_render_data()),
+                     cv.norm(hl._warp_in_flash_params()),
+                     cv.norm(hl._build_hit_vfx_render_data()),
+                     cv.norm(parts),
+                     cv.norm(hl._build_explosion_light_render_data())])
+
+
+def advance(dt) -> None:
+    from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
+                             explosion_lights, camera_shake, particles)
+    hit_vfx.update_ages(dt)
+    shockwaves.advance(dt)
+    particles.advance(dt)
+    explosion_lights.advance(dt)
+    camera_shake.update(dt)
+    warp_in_flash.advance(dt)
+
+
+def reset() -> None:
+    from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
+                             explosion_lights, camera_shake, particles)
+    hit_vfx._active.clear()
+    shockwaves.reset()
+    warp_in_flash.reset()
+    explosion_lights.reset()
+    camera_shake.reset()
+    particles.reset()
+
+
+class World:
+    def __init__(self, mp):
+        import App
+        from tests.helpers import fake_instances
+        from tests.helpers.sdk_ai_world import _equipped_ship
+        self.mp = mp
+        self.trace = []
+        self.labels = cv.Labels()
+        self.ships = {}
+        self.sets = {}
+        for name in ("V", "W"):
+            s = App.SetClass_Create()
+            s.SetName(name)
+            App.g_kSetManager._sets[name] = s
+            self.sets[name] = s
+        for n, (label, set_name) in enumerate((("P", "V"), ("A", "V"),
+                                               ("B", "W"))):
+            ship = _equipped_ship(5.0 * n, 2.0 * n)
+            ship.SetName(label)
+            ship.SetRadius(1.5)
+            self.labels._by_id[id(ship)] = label
+            self.labels._held.append(ship)
+            self.ships[label] = ship
+            self.sets[set_name].AddObjectToSet(ship, label)
+        self.instances = fake_instances.make({self.ships["P"]: 40,
+                                              self.ships["A"]: 41})
+
+
+def install(w):
+    from engine.appc import presentation_rng
+    from tests.helpers.hit_present_corpus import ScriptedP
+    mp = w.mp
+    mp.setattr(presentation_rng, "_rng", ScriptedP())
+    for meth in ("rand", "random", "uniform", "gauss", "randrange"):
+        orig = getattr(presentation_rng, meth)
+
+        def p(*args, _orig=orig, _m=meth):
+            w.trace.append(["P", _m, cv.norm(list(args))])
+            return _orig(*args)
+        mp.setattr(presentation_rng, meth, p)
+
+
+def do(w, op):
+    from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
+                             explosion_lights, camera_shake, particles,
+                             presentation_rng)
+    from engine.appc.hit_feedback import Severity
+    from engine.appc.math import TGPoint3
+    kind = op[0]
+    if kind == "hit":
+        _, pos, set_name, sev, sparks, label = op
+        iid = w.instances.get(w.ships[label]) if label else None
+        hit_vfx.spawn(TGPoint3(*pos), normal=TGPoint3(0.0, 0.0, 1.0),
+                      severity=Severity(sev), instance_id=iid,
+                      body_point=(0.1, 0.2, 0.3) if iid else None,
+                      body_normal=(0.0, 0.0, 1.0) if iid else None,
+                      weapon_kind=sev % 3, spark_count=sparks,
+                      pSet=w.sets.get(set_name))
+    elif kind == "shock":
+        _, pos, set_name, radius, life = op[:5]
+        shockwaves.spawn(pos, radius, life, w.sets.get(set_name),
+                         tint=op[5] if len(op) > 5 else None)
+    elif kind == "warp_in":
+        warp_in_flash.WarpFlash_Create(w.ships[op[1]], *op[2:])
+    elif kind == "warp_in_at":
+        _, set_name, pos, radius = op
+        from engine.appc.math import TGMatrix3
+        rot = TGMatrix3()
+        rot.MakeZRotation(0.3)
+        warp_in_flash.WarpFlash_CreateWithoutShip(
+            w.sets[set_name], TGPoint3(*pos), rot, radius)
+    elif kind == "lights":
+        _, label, size, count, spacing, life = op
+        explosion_lights.register(w.ships[label], size_gu=size, count=count,
+                                  spacing_s=spacing, life_s=life)
+    elif kind == "light_at":
+        _, pos, set_name, size, life = op
+        explosion_lights.register_at(pos, w.sets[set_name], size_gu=size,
+                                     life_s=life)
+    elif kind == "move":
+        w.ships[op[1]].SetTranslateXYZ(*op[2])
+    elif kind == "kick":
+        camera_shake.apply_kick(op[1])
+    elif kind == "effect":
+        import Effects
+        _, recipe, label, attach = op
+        ship = w.ships[label]
+        root = (ship.GetContainingSet().GetEffectRoot() if attach == "root"
+                else ship.GetNode())
+        with presentation_rng.scope():
+            if recipe == "smoke":
+                action = Effects.CreateSmokeHigh(
+                    0.2, 2.5, 0.3, ship, TGPoint3(0.1, 0.2, 0.0),
+                    TGPoint3(0.0, 0.0, 1.0), ship)
+            elif recipe == "debris_smoke":
+                action = Effects.CreateDebrisSmoke(1.5, 0.8, ship, 0, root)
+            elif recipe == "sparks":
+                action = Effects.CreateDebrisSparks(1.0, ship, 0, root)
+            else:
+                action = Effects.CreateDebrisExplosion(
+                    0.6, 1.5, ship.GetWorldLocation(), 1, root)
+        w.labels.name(action.GetController(), "C")
+        action.Play()
+    elif kind == "stop":
+        for c in particles.active():
+            if w.labels.get(c) == op[1]:
+                particles.deregister(c)
+    elif kind == "unrealise":
+        w.instances.pop(w.ships[op[1]], None)
+    elif kind == "tick":
+        w.tick_no += 1
+        advance(op[1] if len(op) > 1 else DT)
+        w.trace.append(["tables", w.tick_no, tables(w)])
+        w.trace.append(["feeds", w.tick_no, feeds(w)])
+    else:
+        raise ValueError(op)
+
+
+def run(mp, ops) -> list:
+    import App
+    from engine.core.game import Game, _set_current_game
+    from tests.helpers import game_clock
+    reset()
+    App.g_kSetManager._sets.clear()
+    w = World(mp)
+    w.tick_no = 0
+    install(w)
+    game = Game()
+    game.SetPlayer(w.ships["P"])
+    _set_current_game(game)
+    game_clock.pin(mp, 0.0)
+    try:
+        for op in ops:
+            w.trace.append(["op", cv.canon(list(op))])
+            do(w, op)
+    finally:
+        reset()
+        _set_current_game(None)
+        App.g_kSetManager._sets.clear()
+    return cv.canon(w.trace)
+
+
+def _ticks(n, dt=DT):
+    return [("tick", dt)] * n
+
+
+CASES = {
+    # Hit VFX: flash-only (0.7 s) and spark-bearing (3.2 s) lifetimes,
+    # severities, the viewed set, another frame, no set; shockwaves with
+    # and without a tint, in and out of the frame.
+    "hits_and_shockwaves": [
+        ("hit", (1.0, 2.0, 3.0), "V", 1, 0, None),
+        ("hit", (1.5, 2.0, 3.0), "V", 2, 12, "A"),
+        ("hit", (9.0, 0.0, 0.0), "W", 1, 6, None),
+        ("hit", (0.0, 0.0, 0.0), None, 1, 0, None),
+        ("hit", (2.0, 0.0, 0.0), "V", 0, 0, None),
+        ("shock", (3.0, 1.0, 0.0), "V", 40.0, 1.4),
+        ("shock", (3.0, 1.0, 0.0), "W", 20.0, 0.7, (0.5, 0.8, 1.0)),
+    ] + _ticks(3) + [("hit", (1.0, 1.0, 1.0), "V", 1, 6, "P"),
+                     ("shock", (0.0, 0.0, 1.0), "V", 10.0, 0.25)]
+      + _ticks(35),
+    # Warp-in flashes (a ship's, a placement's; in and out of the frame)
+    # with the 1e-9 slack; camera kicks decaying.
+    "warp_in_and_shake": [
+        ("warp_in", "A"), ("warp_in", "B", 0.5), ("warp_in_at", "V",
+                                                  (4.0, 4.0, 0.0), 0.0),
+        ("kick", 120.0), ("kick", 400.0)] + _ticks(4)
+        + [("kick", 60.0), ("warp_in", "P", 0.30000000000000004)]
+        + _ticks(30),
+    # Explosion lights: a sequence on a ship that MOVES between births
+    # (each blast at the ship's position at its birth), a sequence on a
+    # ship in another frame, a fixed blast; births several per tick.
+    "explosion_lights": [
+        ("lights", "A", 0.6, 4, 0.15, 1.0),
+        ("lights", "B", 0.4, 2, 0.0, 0.5),
+        ("light_at", (7.0, 0.0, 0.0), "V", 0.3, 0.8)] + _ticks(1)
+        + [("move", "A", (20.0, 5.0, 0.0))] + _ticks(1)
+        + [("move", "A", (30.0, -5.0, 1.0)), ("lights", "P", 1.0, 3, 0.3,
+                                              0.6)] + _ticks(20),
+    # Stock particle effects (the SDK Effects recipes, in the presentation
+    # scope) attached to a realised ship, to an unrealised one (emitted
+    # from its wreck site), at the set's effect root; one stopped early;
+    # the ship's instance dropped mid-effect.
+    "particles": [
+        ("effect", "smoke", "P", "node"),
+        ("effect", "debris_smoke", "A", "root"),
+        ("effect", "sparks", "B", "root"),
+        ("effect", "explosion", "A", "node")] + _ticks(3)
+        + [("stop", "C1"), ("unrealise", "A")] + _ticks(3)
+        + [("effect", "sparks", "P", "root")] + _ticks(30),
+}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cv.run_recorder("tests/unit/test_presentation_feed_vectors.py",
+                             "presentation_feed_vectors.json.gz",
+                             sys.argv[1:]))

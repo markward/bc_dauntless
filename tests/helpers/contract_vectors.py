@@ -140,8 +140,10 @@ class Labels:
         self._held = []
         self._next = {}
 
-    def name(self, obj, prefix: str) -> str:
-        """`obj`'s label, giving it the next `prefix` label if it has none."""
+    def name(self, obj, prefix: str, hold: bool = True) -> str:
+        """`obj`'s label, giving it the next `prefix` label if it has none.
+        `hold` False: the label table keeps no reference (an object a case
+        frees; its label is dropped when it is collected)."""
         got = self._by_id.get(id(obj))
         if got is not None:
             return got
@@ -149,7 +151,17 @@ class Labels:
         self._next[prefix] = n + 1
         label = "%s%d" % (prefix, n)
         self._by_id[id(obj)] = label
-        self._held.append(obj)
+        if hold:
+            self._held.append(obj)
+        else:
+            import weakref
+            key = id(obj)
+            by_id = self._by_id
+
+            def drop(_ref, key=key, label=label):
+                if by_id.get(key) == label:
+                    del by_id[key]
+            self._held.append(weakref.ref(obj, drop))
         return label
 
     def get(self, obj, default=None):
