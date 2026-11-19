@@ -588,7 +588,12 @@ def test_off_system_stops_every_tick(monkeypatch):
 
 
 def _tracked(w):
-    return TrackedInstances({w.ships["Vorcha"]: _h.InstanceId()})
+    """The session map as the host has it: an OWNING TrackedInstances (its
+    doors write each ship row's obj_iid, which HIT_PRESENT's native body
+    reads since Stage 9+10 Task D5; a non-owning map gave the deleted
+    Python dispatch its instance through the map handover instead)."""
+    return TrackedInstances({w.ships["Vorcha"]: _h.InstanceId()},
+                            owns_rows=True)
 
 
 def _native_only(monkeypatch, ships, script, ticks, instances=None,
