@@ -52,6 +52,11 @@ on every poll: SDK-forced Python) or a NotStock node (its handler is Python by d
 directions: an excluded tree meets its reason, a kept tree meets neither.
 None does today, so :data:`EXCLUDED` is empty.
 
+THE EDGE-ONLY PIN (Stage 9+10 Task B7, spec §11; the second scene below):
+a walk whose only work is activation and focus edges on the stock trees
+calls Python only for an SDK hook, and none at all for a tree whose SDK
+scripts have no hook.
+
 Which cases qualify is pinned exactly (:data:`QUALIFYING_CASES`, 28 of the
 33). The other five give no qualifying tick, and are walked and asserted
 nothing about: plain/RunAction, plain/RunScript and plain/TriggerEvent
@@ -350,6 +355,164 @@ def test_bridge_free_walks_scale_with_ships():
     assert len(common) >= 5, common
     assert {case: sixteen[case] for case in common} == {
         case: 2 * eight[case] for case in common}
+
+
+# -- edge-only walks (Stage 9+10 Task B7; spec §11 "Quiet pins") -------------
+#
+# Since Tasks B1 / B2 the activation and focus edges are the core's: a stock
+# node's SetActive / SetInactive edge and its arrival / departure call
+# Python only for a hook the rows say exists (SDK-forced: an SDK script's own
+# GotFocus / LostFocus, a condition instance's Activate / Deactivate). THE
+# SCENE: every qualifying case's tree under a test gate (a ConditionalAI with
+# no EvalFunc over one TGCondition), the condition flipped before every
+# measured tick, so each tick detaches or re-attaches the whole SDK subtree.
+# A TICK IS EDGE-ONLY when, before it, no gated node of any tree is due (its
+# `ain_next_update_time` > game time, every row of the tree, not just the
+# active ones), and the rows it changed are edge fields only (and at least
+# one). On such a tick: the walk enters no engine Python; every Python call
+# it makes (python_calls) is a hook op (`focus_hook`, `condition_hook`), each
+# one SDK hook frame entered directly; the only other ops are the root
+# lists' keeps (`store_root_keep`, R10) and `unpin`; and a tree whose SDK
+# scripts have no hook makes no CPython call at all.
+
+#: The row fields an edge writes (and the gate's own status).
+_EDGE_FIELDS = frozenset({
+    "ain_is_active_in_tree", "ain_has_focus", "ain_got_focus_called",
+    "ain_active", "ain_focused", "cond_active", "ain_status"})
+#: The ops an edge-only walk may run: the hook ops (each one SDK call) and
+#: the root lists' bookkeeping (no Python call).
+_HOOK_OPS = ("focus_hook", "condition_hook")
+_EDGE_OPS = frozenset(_HOOK_OPS + ("store_root_keep", "unpin"))
+#: The SDK hooks an edge may call.
+_HOOK_NAMES = ("GotFocus", "LostFocus", "Activate", "Deactivate")
+
+EdgeTick = collections.namedtuple("EdgeTick", "script tick delta frames")
+
+
+def _not_due_anywhere(snapshot, game_time):
+    for _root, rows in snapshot:
+        for row in rows.values():
+            if ("ain_kind" in row and _gated(row)
+                    and not row["ain_next_update_time"] > game_time):
+                return False
+    return True
+
+
+def _changed_fields(before, after):
+    out = set()
+    for (_r0, rows0), (_r1, rows1) in zip(before, after):
+        if rows0.keys() != rows1.keys():
+            out.add("<rows>")
+            continue
+        for h, a in rows0.items():
+            b = rows1[h]
+            if a != b:
+                out.update(k for k in a.keys() | b.keys()
+                           if a.get(k) != b.get(k))
+    return out
+
+
+def _edge_scene(case, n):
+    from engine.appc import ai_driver, native_combat
+    from engine.appc.ai import ConditionalAI_Create, TGCondition
+    from engine.appc.time_slice import g_kAIManager
+    sdk_ai_world.retire_previous_side()
+    native_combat.drain()
+    g_kAIManager.clear()
+    ships, target = sdk_ai_world.world(n_ships=n)
+    conds = []
+    for ship in ships:
+        gate = ConditionalAI_Create(ship, "EdgeGate")
+        cond = TGCondition()
+        cond._status = 1
+        gate.AddCondition(cond)
+        gate.SetContainedAI(sdk_ai_world.CASES[case](ship, target))
+        ship.SetAI(gate)
+        conds.append(cond)
+    for i in range(WARM):
+        ai_driver.tick_all_ai((i + 1) / 60.0)
+    forwarder = ai_driver.tick_all_ai.__code__
+    frames = []
+
+    def prof(frame, event, arg):
+        if (event == "call" and frame.f_back is not None
+                and frame.f_back.f_code is forwarder):
+            frames.append((frame.f_globals.get("__name__", ""),
+                           frame.f_code.co_qualname))
+
+    out = []
+    for i in range(WARM, WARM + MEASURED):
+        game_time = (i + 1) / 60.0
+        for cond in conds:
+            cond._status = 1 - cond._status
+        before = _snapshot([_root_of(s) for s in ships])
+        due = not _not_due_anywhere(before, game_time)
+        del frames[:]
+        c0 = _h.aitree_bridge_counts()
+        sys.setprofile(prof)
+        try:
+            ai_driver.tick_all_ai(game_time)
+        finally:
+            sys.setprofile(None)
+        c1 = _h.aitree_bridge_counts()
+        if due:
+            continue
+        changed = _changed_fields(
+            before, _snapshot([_root_of(s) for s in ships]))
+        if not changed or not changed <= _EDGE_FIELDS or \
+                changed <= {"ain_status"}:
+            continue
+        out.append(EdgeTick(case, i, {k: c1[k] - c0[k] for k in c1},
+                            list(frames)))
+    return out
+
+
+_EDGE_RUNS = {}
+
+
+def run_edge_scene(n):
+    if n not in _EDGE_RUNS:
+        from engine.appc import ai_driver
+        mp = pytest.MonkeyPatch()
+        try:
+            mp.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
+            ticks = []
+            for case in sorted(QUALIFYING_CASES):
+                ticks += _edge_scene(case, n)
+        finally:
+            mp.undo()
+        _EDGE_RUNS[n] = ticks
+    return _EDGE_RUNS[n]
+
+
+def test_an_edge_only_walk_calls_python_only_for_an_sdk_hook():
+    ticks = run_edge_scene(8)
+    scripts = {t.script for t in ticks}
+    # Not vacuous: the scene gives edge-only ticks on many trees, some with
+    # an SDK hook on the edge and some with none.
+    assert len(scripts) >= 5, sorted(scripts)
+    hooked = {t.script for t in ticks
+              if sum(t.delta[k] for k in _HOOK_OPS)}
+    assert hooked and scripts - hooked, (sorted(hooked), sorted(scripts))
+    for t in ticks:
+        ops = {k for k, v in t.delta.items()
+               if v and k not in _WALK_KEYS + ("held_ships", "python_calls")}
+        assert ops <= _EDGE_OPS, t
+        hooks = sum(t.delta[k] for k in _HOOK_OPS)
+        # every Python call is one SDK hook, entered directly by the walk
+        assert t.delta["python_calls"] == hooks == len(t.frames), t
+        for module, qualname in t.frames:
+            assert not (module.startswith("engine.") or module == "App"), t
+            assert qualname.rsplit(".", 1)[-1] in _HOOK_NAMES, t
+
+
+def test_an_edge_only_walk_with_no_sdk_hook_makes_no_python_call():
+    ticks = run_edge_scene(8)
+    quiet = [t for t in ticks if not sum(t.delta[k] for k in _HOOK_OPS)]
+    assert quiet
+    for t in quiet:
+        assert t.delta["python_calls"] == 0, t
+        assert t.frames == [], t
 
 
 # -- the count sees every call: a source guard (our design) -------------------

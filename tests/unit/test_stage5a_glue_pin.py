@@ -62,10 +62,14 @@ ALLOWED = {
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
     ("engine.appc.ships", "ShipClass.ClearAI"): "root done",
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
-    ("engine.appc.ai", "ArtificialIntelligence._on_activated"): "edge",
-    ("engine.appc.ai", "ArtificialIntelligence._on_deactivated"): "edge",
-    ("engine.appc.ai", "ConditionalAI._on_activated"): "edge",
-    ("engine.appc.ai", "ConditionalAI._on_deactivated"): "edge",
+    # Stage 9+10 Task B7: the four activation-edge hooks
+    # (ArtificialIntelligence's and ConditionalAI's `_on_activated` /
+    # `_on_deactivated`) left ALLOWED. Since Task B1 (spec §5.2 B-E1/E3) a
+    # stock node's edge is the walk's `activation()` in C: ArtificialIntel-
+    # ligence's empty hooks are not called, ConditionalAI's condition loop
+    # runs in C, and the hook op (Python's own method lookup) runs only for
+    # a class or instance with a hook of its own. This scene's stock trees
+    # have none, so the walk enters none of the four.
     # Not in the plan's list: the native death check (Task 1) reads the
     # ship's `_dying` / `_life_time` / `_dead` row fields, and the C getters
     # resolve each field's id ONCE per process through the descriptor's own

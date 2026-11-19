@@ -159,26 +159,27 @@ DRIVERS = {
 # the activation side of the same edges, ConditionalAI._on_activated,
 # ConditionScript.SetActive and TGCondition.SetActive (10 condition
 # activations in the 8-ship window, 20 in the 16-ship one: per edge, not
-# every tick), ruled in below with _EDGE (5c spec §4: the activation edges
-# stay Python after 5c). It did not show ArtificialIntelligence._on_activated
-# / _on_deactivated, the SetInactive pair or _memoisable_evalfunc (and its
-# genexpr): per-event entries the non-launch fire scene saw, kept (they are
-# not held by the staleness check). effect_queue.flush stays not-every-tick:
+# every tick), ruled in with an _EDGE reason (5c spec §4: the activation
+# edges stay Python after 5c; removed in Stage 9+10 Task B7, below). It did
+# not show ArtificialIntelligence._on_activated / _on_deactivated, the
+# SetInactive pair or _memoisable_evalfunc (and its genexpr): per-event
+# entries the non-launch fire scene saw, kept then (they are not held by
+# the staleness check). effect_queue.flush stays not-every-tick:
 # it grew by 16 lines (7456 -> 7472) against a floor of 8, a margin too thin
 # to hold it every window.
-_EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
-         "activate / deactivate contract: ConditionalAI turns its "
-         "conditions on and off, a ConditionScript calls the SDK "
-         "instance's Deactivate); the Python body the native walk calls for "
-         "each is our design (our App class's hook). Per edge, not per "
-         "tick; follow-up: the edge hooks native (not 5a / 5b work)")
 # Stage 9+10 Task B1 made those edges native for the stock classes (spec
 # 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's or
-# condition's edge enters none of the bodies below; they are entered only
-# for a class with hooks of its own (and ConditionScript.SetActive /
-# SetInactive, TGCondition.SetActive / SetInactive by an SDK or engine
-# caller, as one-line forwarders). The entries stay (not every tick, so not
-# held by the staleness check).
+# condition's edge enters none of the eight bodies REMAINING listed for it
+# (ArtificialIntelligence's and ConditionalAI's `_on_activated` /
+# `_on_deactivated`, ConditionScript's and TGCondition's SetActive /
+# SetInactive): the core runs ConditionalAI's condition loop and each
+# condition's SetActive / SetInactive body itself, calling Python only for
+# a hook the rows say exists (an SDK condition instance's Activate /
+# Deactivate: SDK-forced, attributed to the SDK). Task B7 removed the eight
+# `_EDGE` entries from REMAINING (and `_EDGE` with them): a stock tree's
+# edge that grew one of them again is a regression this test must name. A
+# class with hooks of its own, and an SDK or engine caller of the
+# condition forwarders, are not in this scene.
 # Stage 9+10 Task B3 made the EvalFunc memo verdict C (§5.2 B-memo):
 # `_memoisable_evalfunc` is a forwarder the walk never enters and its
 # genexpr is gone, so both entries left REMAINING.
@@ -209,16 +210,6 @@ _DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
 DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 
 REMAINING = {
-    ("engine/appc/ai.py", "ArtificialIntelligence._on_activated"): (
-        False, _EDGE),
-    ("engine/appc/ai.py", "ArtificialIntelligence._on_deactivated"): (
-        False, _EDGE),
-    ("engine/appc/ai.py", "ConditionalAI._on_activated"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionalAI._on_deactivated"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionScript.SetActive"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionScript.SetInactive"): (False, _EDGE),
-    ("engine/appc/ai.py", "TGCondition.SetActive"): (False, _EDGE),
-    ("engine/appc/ai.py", "TGCondition.SetInactive"): (False, _EDGE),
     ("engine/appc/effect_queue.py", "flush"): (
         False, "a K1 session's end delivers its held effects "
               "(session_ended's flush(boundary=False), 5b spec B5): one "
