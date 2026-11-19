@@ -232,6 +232,13 @@ ALLOWED = {
            "name answers the oracle's getattr -> Override); the "
            "PreprocessingAI read is the row's ain_pre_inst_set and "
            "`_preprocessing_instance_keep`"),
+    # Stage 9+10 Task B4 (the tree detach).
+    **{("aitree.cc", name): (
+        1, "detach_by_attributes (a row-less root, or off the main thread; "
+           "the B1 review M-3 pattern): PyObject_SetAttr of [], so the "
+           "RootNodeList's own __set__ runs (and queues off-main); the "
+           "core's detach stores the row by handle; never a dict key")
+       for name in ("_focused_preprocessors", "_active_nodes")},
 }
 
 

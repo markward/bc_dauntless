@@ -137,6 +137,8 @@ OWNED_NAMES = frozenset({
     # `_instance` collide with module globals and other classes' fields
     # (attribute or vars() reads only, none through __dict__).
     "_script_instance", "_active", "_instance",
+    # Stage 9+10 Task B4: a root's ET_AI_DONE flag (ai.py OwnedPresentBool).
+    "_done_event_fired",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

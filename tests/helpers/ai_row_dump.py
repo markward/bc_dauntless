@@ -180,8 +180,11 @@ _A2_ROW_KEYS = frozenset({
     "ain_done_fired_set", "ain_memo_verdict_fn_addr", "ain_memo_verdict",
     "cond_hook", "cond_active", "cond_inst_set", "cond_inst_addr",
     "cond_inst_activate", "cond_inst_deactivate"})
-#: The attributes Task A2 moved from ``__dict__`` into the row.
-_A2_MOVED = ("_script_instance", "_active", "_instance")
+#: The attributes Task A2 moved from ``__dict__`` into the row; and the one
+#: Task B4 did (``_done_event_fired``, the root end's flag: an owned
+#: descriptor over A2's ``ain_done_fired`` / ``_set``), projected the same
+#: way.
+_A2_MOVED = ("_script_instance", "_active", "_instance", "_done_event_fired")
 
 
 def _pre_a2_shape(obj, out: dict) -> dict:

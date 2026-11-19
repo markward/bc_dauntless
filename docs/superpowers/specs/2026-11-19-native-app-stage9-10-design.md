@@ -402,6 +402,34 @@ duplicates included), per node: `ain_has_focus` → E4's LostFocus; then
 E3's SetInactive edge; then the root's two lists cleared.
 `ShipClass._deactivate_ai_tree` becomes a forwarder.
 
+As built (Task B4; our design unless labelled):
+- `_done_event_fired` is an owned `OwnedPresentBool` over A2's
+  `ain_done_fired` / `_set` (absent until set). The roster tests and sets
+  it, then reads "still installed" from the ship row (re-found through the
+  set index when the walk ran Python; a ship whose row went mid-walk reads
+  not installed), all before any op: the `root_done` op is only ClearAI /
+  `fire_ai_done`, so a done root already fired, or replaced, makes no op.
+  The `get_ai` Frame local of the old GetAI call is gone (an override of
+  GetAI is not seen there: the Appc contract, as the roster's own read).
+- The detach is the core's `deactivate_tree` (ai_walk.h THE TREE DETACH).
+  The list is built from the rows before any hook. A tree the rows cannot
+  follow (a -2 member, a NotStock node) is listed by a new op,
+  `tree_nodes` (the root's own GetAllAIsInTree, as `_retain_subtree_focus`
+  hands such a subtree to Python). A cyclic tree fails with the depth error
+  (RecursionError) before any hook. Each member is held as the list held it
+  (THE PINS): the list goes at the loop's end, last first, the last kept to
+  the return; on an error the loop variables' nodes outlive the list.
+- A node's own `GetAllAIsInTree` / `HasFocus` / `SetInactive` and a
+  patched `ai_driver._dispatch_lost_focus` are not called on the rows (the
+  Appc contract, as the walk). The hooks behind them (LostFocus,
+  `_on_deactivated`, a condition's SetInactive / Deactivate) are decided as
+  on a walk's edge, so a late, base or instance patch is called.
+- A root with no AiNode row (an `object()` AI marker), and the detach off
+  the main thread, run the old body through the attributes
+  (`detach_by_attributes`: the descriptors queue off-main writes, the B1
+  review M-3 pattern). Track C calls `aitree::deactivate_tree(root)`
+  (aitree.h) directly.
+
 **B-memo.** `_h.aitree_memoisable(fn)`: the same reads in the same order
 through `PyObject_GetAttr` (the vector recorder's `_EvalWrap` exposes
 `__code__` / `__globals__` as attributes: never `PyFunction_GET_CODE`):
@@ -444,7 +472,7 @@ tracked objects per tree (ruling 5). The counters stay Python
 (`sdk_ai_world.retire_previous_side` swaps `ids._counter`).
 
 **New / removed ops.** New: `condition_activate`, `condition_hook`,
-`focus_hook` (Got / Lost / Queue). Removed: `queue_got_focus`,
+`focus_hook` (Got / Lost / Queue), `tree_nodes` (Task B4). Removed: `queue_got_focus`,
 `flush_got_focus`, `pending_truncate`, and `lost_focus` outright (a
 departure's call is `focus_hook(Lost)`); `activation_hook` only for
 `ain_hook` 2. **Exit statement:** a walk whose only events

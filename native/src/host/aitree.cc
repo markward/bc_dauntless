@@ -101,7 +101,6 @@ struct Names {
     PyObject* get;                  // "get"
     PyObject* get_ai;               // "GetAI"
     PyObject* clear_ai;             // "ClearAI"
-    PyObject* done_fired;           // "_done_event_fired"
     PyObject* max_sleep;            // "AI_MAX_SLEEP_TICKS"
     PyObject* tick_seconds;         // "_TICK_SECONDS"
     PyObject* fire_ai_done;         // "fire_ai_done"
@@ -229,7 +228,6 @@ const Names* names() {
         {&n->get, "get"},
         {&n->get_ai, "GetAI"},
         {&n->clear_ai, "ClearAI"},
-        {&n->done_fired, "_done_event_fired"},
         {&n->max_sleep, "AI_MAX_SLEEP_TICKS"},
         {&n->tick_seconds, "_TICK_SECONDS"},
         {&n->fire_ai_done, "fire_ai_done"},
@@ -1021,13 +1019,12 @@ bool is_defensive(std::int64_t handle) {
 // the bridge (THE ROSTER'S HELD SLOTS below), released where the oracle
 // rebinds them.
 struct Frame {
-    Ref max_sleep, ship, ai, get_ai, clear;
+    Ref max_sleep, ship, ai, clear;
 
     void release() {
         max_sleep = Ref();
         ship = Ref();
         ai = Ref();
-        get_ai = Ref();
         clear = Ref();
     }
     ~Frame() { release(); }
@@ -1923,6 +1920,7 @@ public:
                     std::int64_t* child, bool* end) override;
     int get_ai(std::int64_t ship, std::int64_t* root) override;
     int root_done(std::int64_t ship, std::int64_t root) override;
+    int tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) override;
     int condition_activate(std::int64_t cond, bool on) override;
     int condition_hook(std::int64_t cond, bool on) override;
     aw::VerdictState verdict_state(std::int64_t h, aw::Verdict v, bool on) override {
@@ -4093,34 +4091,9 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
     if (s == nullptr) return -1;
     Frame& f = *s->f;
     const Names* n = c_.n;
-    // if status == US_DONE (the roster's test, in C) and not getattr(ai,
-    //         "_done_event_fired", False):
-    {
-        Ref fired(getattr_or(f.ai.get(), n->done_fired, Py_False));
-        if (!fired) return -1;
-        const int t = PyObject_IsTrue(fired.get());
-        if (t < 0) return -1;
-        if (t) return 0;
-    }
-    // ai._done_event_fired = True
-    if (PyObject_SetAttr(f.ai.get(), n->done_fired, Py_True) < 0) return -1;
-    // get_ai = getattr(ship, "GetAI", None)
-    // still_installed = (get_ai() is ai) if callable(get_ai) else True
-    // if not still_installed: continue
-    {
-        Ref value(getattr_or(f.ship.get(), n->get_ai, Py_None));
-        if (!value) return -1;
-        f.get_ai = std::move(value);
-    }
-    if (PyCallable_Check(f.get_ai.get())) {
-        bool still_installed;
-        {
-            Ref now(py_call(PyObject_CallNoArgs(f.get_ai.get())));
-            if (!now) return -1;
-            still_installed = now.get() == f.ai.get();
-        }  // IS_OP drops the call's result before the jump
-        if (!still_installed) return 0;
-    }
+    // (the roster decided on the rows: `_done_event_fired` was clear and is
+    // now set, and the ship's `ai_root` is still this root; Stage 9+10 Task
+    // B4)
     // clear = getattr(ship, "ClearAI", None)
     // if callable(clear): clear()  else: fire_ai_done(ship, ai)
     {
@@ -4137,6 +4110,38 @@ int HostBridge::root_done(std::int64_t, std::int64_t) {
     PyObject* a[2] = {f.ship.get(), f.ai.get()};
     Ref r(py_call(PyObject_Vectorcall(fn.get(), a, 2, nullptr)));
     return r ? 0 : -1;
+}
+
+// THE TREE DETACH's op (Stage 9+10 Task B4): `get_tree = getattr(root,
+// "GetAllAIsInTree", None)`, `if not callable(get_tree): return` (1),
+// `for node in get_tree()`: each node's handle (R3's TypeError for a
+// row-less one). The returned list is released here: a member only it
+// held (an override building nodes) is not kept to the loop (accepted:
+// only a tree the rows cannot follow comes here).
+int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref ai(live_object(root));
+    if (!ai) return -1;
+    static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
+    if (get_all == nullptr) return -1;
+    Ref get_tree(getattr_or(ai.get(), get_all, Py_None));
+    if (!get_tree) return -1;
+    if (!PyCallable_Check(get_tree.get())) return 1;
+    Ref it;
+    {
+        Ref list(py_call(PyObject_CallNoArgs(get_tree.get())));
+        if (!list) return -1;
+        it = Ref(PyObject_GetIter(list.get()));
+        if (!it) return -1;
+    }
+    while (PyObject* item = PyIter_Next(it.get())) {
+        Ref node(item);
+        std::int64_t h = -1;
+        if (handle_of(node.get(), &h) < 0) return -1;
+        nodes->push_back(h);
+    }
+    return PyErr_Occurred() ? -1 : 0;
 }
 
 // One host entry into the core (`body`, given the bridge and the game time
@@ -4361,8 +4366,43 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     }
                 }
             }
-            // if status == US_DONE and ...: the tail (`root_done`)
+            // if status == US_DONE and not getattr(ai, "_done_event_fired",
+            //         False):
+            //     ai._done_event_fired = True
+            // (the root's row: ain_done_fired, owned since Stage 9+10 Task
+            // B4; the root lives: the walk's pins hold it if Python ran)
             if (status != aw::kUsDone) continue;
+            {
+                const cb::AiNodeRow* rr = cb::mirror().ai_node(root);
+                if (rr == nullptr) {
+                    PyErr_SetString(PyExc_SystemError,
+                                    "aitree: a US_DONE root's row is gone at the root end");
+                    return nullptr;
+                }
+                if (rr->ain_done_fired_set != 0 && rr->ain_done_fired != 0) continue;
+                try {
+                    cb::mirror().set_i(root, cb::Field::ain_done_fired, 1);
+                    cb::mirror().set_i(root, cb::Field::ain_done_fired_set, 1);
+                } catch (const std::exception&) {
+                    PyErr_SetString(PyExc_SystemError,
+                                    "aitree: could not set a root's _done_event_fired");
+                    return nullptr;
+                }
+            }
+            //     still_installed = ship.GetAI() is ai: the ship row's
+            //     `ai_root` (GetAI is the C getter of `_ai`; an override is
+            //     not seen: the Appc contract), re-found through the set
+            //     index when the walk ran Python (as the stamp above); a ship
+            //     whose row went inside its own walk (a test's forget_rows)
+            //     reads not installed
+            //     if not still_installed: continue
+            {
+                const std::int64_t h =
+                    f.ship ? native_roster::current_handle(f.ship.get(), handle) : handle;
+                if (h < 0 || cb::mirror().object(h) == nullptr) continue;
+                if (cb::mirror().get_ref(h, cb::Field::ai_root) != root) continue;
+            }
+            //     ClearAI, else fire_ai_done: the `root_done` op
             aw::note_op(aw::Op::RootDone);
             if (b.root_done(handle, root) < 0) return nullptr;
         }
@@ -4613,6 +4653,122 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
         if (!r) return nullptr;
         Py_RETURN_NONE;
     });
+}
+
+// THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5): ai_driver's
+// module dict (the script step's `_report_script_error`, `_dispatch_lost_
+// focus` for the attribute body). Borrowed, or nullptr with an error.
+PyObject* g_ai_driver = nullptr;  // engine.appc.ai_driver, held for good
+PyObject* driver_globals() {
+    PyObject* mod = held_module(&g_ai_driver, "engine.appc.ai_driver");
+    return mod != nullptr ? PyModule_GetDict(mod) : nullptr;
+}
+
+// `_deactivate_ai_tree(ai)` through the attributes, statement for
+// statement as its Python was: a root with no AiNode row (an AI slot
+// holding a non-engine object; `object()` has no GetAllAIsInTree: nothing
+// to do), or the detach off the main thread (the B1 review M-3 pattern:
+// the walk core is the main thread's; every latch and list is written
+// through its owned descriptor, which queues the push; the departure is
+// `ai_driver._dispatch_lost_focus`, whose forwarder takes its own
+// off-main body). 0 / -1.
+int detach_by_attributes(PyObject* g, PyObject* ai) {
+    static PyObject* const get_all = PyUnicode_InternFromString("GetAllAIsInTree");
+    static PyObject* const has_focus = PyUnicode_InternFromString("HasFocus");
+    static PyObject* const set_inactive_name = PyUnicode_InternFromString("SetInactive");
+    static PyObject* const dispatch = PyUnicode_InternFromString("_dispatch_lost_focus");
+    static PyObject* const focused = PyUnicode_InternFromString("_focused_preprocessors");
+    static PyObject* const active = PyUnicode_InternFromString("_active_nodes");
+    if (!get_all || !has_focus || !set_inactive_name || !dispatch || !focused || !active)
+        return -1;
+    // get_tree = getattr(ai, "GetAllAIsInTree", None)
+    // if not callable(get_tree): return
+    Ref get_tree(getattr_or(ai, get_all, Py_None));
+    if (!get_tree) return -1;
+    if (!PyCallable_Check(get_tree.get())) return 0;
+    // from engine.appc.ai_driver import _dispatch_lost_focus
+    Ref lost(load_global(g, dispatch));
+    if (!lost) return -1;
+    // The locals, released in co_varnames order at the return (`node`,
+    // then `set_inactive`), the loop's iterator (and its list) before them
+    // (declared last: destroyed first).
+    Ref set_inactive, node, it;
+    {
+        Ref list(py_call(PyObject_CallNoArgs(get_tree.get())));
+        if (!list) return -1;
+        it = Ref(PyObject_GetIter(list.get()));
+        if (!it) return -1;
+    }
+    // for node in get_tree():
+    while (PyObject* item = PyIter_Next(it.get())) {
+        node = Ref(item);
+        //     if node.HasFocus(): _dispatch_lost_focus(node)
+        Ref focus(py_call(PyObject_CallMethodNoArgs(node.get(), has_focus)));
+        if (!focus) return -1;
+        const int t = PyObject_IsTrue(focus.get());
+        if (t < 0) return -1;
+        if (t) {
+            Ref r(py_call(PyObject_CallOneArg(lost.get(), node.get())));
+            if (!r) return -1;
+        }
+        //     set_inactive = getattr(node, "SetInactive", None)
+        //     if callable(set_inactive): set_inactive()
+        set_inactive = Ref(getattr_or(node.get(), set_inactive_name, Py_None));
+        if (!set_inactive) return -1;
+        if (PyCallable_Check(set_inactive.get())) {
+            Ref r(py_call(PyObject_CallNoArgs(set_inactive.get())));
+            if (!r) return -1;
+        }
+    }
+    if (PyErr_Occurred()) return -1;
+    it = Ref();
+    // ai._focused_preprocessors = []; ai._active_nodes = []
+    for (PyObject* name : {focused, active}) {
+        Ref empty(PyList_New(0));
+        if (!empty || PyObject_SetAttr(ai, name, empty.get()) < 0) return -1;
+    }
+    node = Ref();
+    set_inactive = Ref();
+    return 0;
+}
+
+// The detach of `root` (aitree.h deactivate_tree). Owned None.
+PyObject* deactivate_tree_impl(PyObject* root) {
+    return guarded([&]() -> PyObject* {
+        const Names* n = names();
+        if (n == nullptr) return nullptr;
+        PyObject* g = driver_globals();
+        if (g == nullptr) return nullptr;
+        const int main = on_descriptor_main_thread();
+        if (main < 0) return nullptr;
+        std::int64_t h = -1;
+        if (main == 1 && handle_of(root, &h) < 0) {
+            if (!PyErr_ExceptionMatches(PyExc_TypeError)) return nullptr;
+            PyErr_Clear();  // no AiNode row: not an engine AI
+            h = -1;
+        }
+        if (h < 0) {
+            if (detach_by_attributes(g, root) < 0) return nullptr;
+            Py_RETURN_NONE;
+        }
+        if (require_configured() < 0) return nullptr;
+        Ref r(run_core(Ctx{g, n}, nullptr, 0, [&](HostBridge& b, double, std::int64_t* status) {
+            *status = 0;
+            return aw::deactivate_tree(dauntless::combat::mirror(), b, h);
+        }));
+        if (!r) return nullptr;
+        Py_RETURN_NONE;
+    });
+}
+
+// `_h.aitree_deactivate_tree(root)` (Stage 9+10 Task B4, spec §5.2 B-E5):
+// ShipClass._deactivate_ai_tree's body.
+PyObject* deactivate_tree_py(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "aitree_deactivate_tree(root)");
+        return nullptr;
+    }
+    return deactivate_tree_impl(args[0]);
 }
 
 PyObject* kind_cache_clear_py(PyObject*, PyObject* const*, Py_ssize_t nargs) {
@@ -5026,6 +5182,10 @@ PyMethodDef kDefs[] = {
      "condition_set_active(cond, on, body=-1): cond.SetActive() (on) / "
      "SetInactive() on the condition's row (Stage 9+10 Task B1); body 0 / 1 runs "
      "TGCondition's / ConditionScript's stock body itself (the forwarders')."},
+    {"aitree_deactivate_tree", fast<deactivate_tree_py>(), METH_FASTCALL,
+     "aitree_deactivate_tree(root): ShipClass._deactivate_ai_tree (Stage 9+10 "
+     "Task B4): per node of GetAllAIsInTree on the rows, LostFocus where it has "
+     "focus, then the SetInactive edge; then the root's two lists emptied."},
     {"aitree_list_counts", fast<list_counts>(), METH_FASTCALL,
      "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
     {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,
@@ -5118,6 +5278,13 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 std::span<PyMethodDef> method_defs() { return kDefs; }
+
+int deactivate_tree(PyObject* root) {
+    PyObject* r = deactivate_tree_impl(root);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
 
 int sets_manager_sync() { return manager_sync(); }
 

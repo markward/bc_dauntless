@@ -99,6 +99,7 @@ struct State {
     // between; and a stack of key buffers, one per evaluation in progress
     // (an EvalFunc may walk a tree that evaluates).
     std::vector<int64_t> retain_stack, retain_found;
+    std::vector<int64_t> tree_scratch;  // the tree detach's node list (no op runs while used)
     std::vector<std::unique_ptr<KeyBuf>> keys;
     size_t keys_used = 0;
     Counts counts;
@@ -1775,7 +1776,7 @@ const char* const kOpNames[] = {
     "store_root_keep", "get_ai", "root_done",
     "retain_subtree_focus", "bad_ref",
     "condition_activate", "condition_hook", "refresh_verdict",
-    "condition_super", "focus_hook",
+    "condition_super", "focus_hook", "tree_nodes",
 };
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<size_t>(Op::kCount));
 
@@ -1855,6 +1856,137 @@ int lost_focus(Mirror& m, Bridge& b, int64_t node) {
     const size_t keys0 = s.keys_used;
     try {
         return lost_focus_body(m, b, node);
+    } catch (...) {
+        unwind_to(frames0, visits0, keys0);  // as tick's
+        throw;
+    }
+}
+
+namespace {
+
+// `ai.GetAllAIsInTree()` on the rows (THE TREE DETACH): `out` gets the
+// nodes in the method's order; *follow false when a node the rows cannot
+// follow is met (a -2 reference, a NotStock node). -1: kDepthError (a
+// cyclic tree) or a stale handle. No Python, no op.
+int tree_on_rows(const Mirror& m, int64_t n, long depth, std::vector<int64_t>& out, bool* follow) {
+    if (n == kRefUnrepresentable) {
+        *follow = false;
+        return 0;
+    }
+    if (depth >= kMaxWalkDepth) return fail(kDepthError);
+    const AiNodeRow* r = m.ai_node(n);
+    if (r == nullptr) return fail(kStale);
+    if (static_cast<NodeKind>(r->ain_kind & 7) == NodeKind::NotStock) {
+        *follow = false;
+        return 0;
+    }
+    // out = [self]
+    out.push_back(n);
+    // for child in getattr(self, "_ais", None) or (): out.extend(<child's>)
+    // (a PriorityList entry's child; no row pointer kept across the
+    // recursion: the rows are not written while the list is built)
+    if ((r->ain_isa & kIsaAis) != 0) {
+        const size_t count = r->ain_ais.size();
+        for (size_t i = 0; i < count && *follow; ++i) {
+            const int64_t c = m.ai_node(n)->ain_ais[i];
+            if (tree_on_rows(m, c, depth + 1, out, follow) < 0) return -1;
+        }
+    }
+    // contained = getattr(self, "_contained_ai", None); if not None: extend
+    if (*follow && (r->ain_isa & kIsaContained) != 0) {
+        const int64_t c = m.ai_node(n)->ain_contained;
+        if (c != -1 && tree_on_rows(m, c, depth + 1, out, follow) < 0) return -1;
+    }
+    return 0;
+}
+
+const std::vector<int64_t> kNoNodes;
+
+// `ShipClass._deactivate_ai_tree(ai)`'s body (THE TREE DETACH).
+int deactivate_tree_body(Mirror& m, Bridge& b, int64_t root) {
+    State& s = st();
+    if (m.ai_node(root) == nullptr) return fail(kStale);
+    const size_t base = s.frames.size();
+    // for node in ai.GetAllAIsInTree():   the list first, each member held
+    // by this frame as the list holds it
+    {
+        std::vector<int64_t>& tree = s.tree_scratch;  // no op runs while used
+        tree.clear();
+        bool follow = true;
+        if (tree_on_rows(m, root, 0, tree, &follow) < 0) return -1;
+        if (follow) {
+            for (int64_t h : tree) hold(h);
+        } else {
+            std::vector<int64_t> got;  // the op runs Python: its own vector
+            note_op(Op::TreeNodes);
+            const int t = b.tree_nodes(root, &got);
+            if (t < 0) return -1;
+            if (t > 0) return 0;  // `if not callable(get_tree): return`
+            for (int64_t h : got) hold(h);
+        }
+    }
+    const size_t n = s.frames.size() - base;
+    int r = 0;
+    size_t at = n;        // where the loop stopped on an error
+    bool lost = false;    // ... in the LostFocus statement
+    for (size_t i = 0; i < n; ++i) {
+        const int64_t h = s.frames[base + i].h;
+        const AiNodeRow* row = m.ai_node(h);
+        if (row == nullptr) {
+            r = fail(kStale);
+        } else if (row->ain_has_focus != 0) {
+            // if node.HasFocus(): _dispatch_lost_focus(node)
+            r = lost_focus_body(m, b, h);
+            lost = r < 0;
+        }
+        // set_inactive = getattr(node, "SetInactive", None); set_inactive()
+        if (r == 0) r = activation(m, b, h, /*activate=*/false);
+        if (r < 0) {
+            at = i;
+            break;
+        }
+    }
+    if (r < 0) {
+        // The value stack first (the iterator, then the list, last first),
+        // then the locals in co_varnames order: `node` (the entry the loop
+        // stopped at), `set_inactive` (that entry's bound method, or the
+        // previous one's while its LostFocus raised).
+        const Held stopped = s.frames[base + at];
+        const bool prev = lost && at > 0;
+        const Held before = prev ? s.frames[base + at - 1] : Held{};
+        s.frames.erase(s.frames.begin() + static_cast<std::ptrdiff_t>(base + at));
+        if (prev) s.frames.erase(s.frames.begin() + static_cast<std::ptrdiff_t>(base + at - 1));
+        const size_t locals = s.frames.size();
+        s.frames.push_back(stopped);
+        if (prev) s.frames.push_back(before);
+        Batch order;
+        for (size_t i = locals; i-- > base;)
+            if (s.frames[i].pinned) order.v.push_back(pin_ref(s.frames[i]));
+        for (size_t i = locals; i < s.frames.size(); ++i)
+            if (s.frames[i].pinned) order.v.push_back(pin_ref(s.frames[i]));
+        s.frames.resize(base);
+        (void)unpin(b, order.v);
+        return -1;
+    }
+    // the loop's end: the iterator and the list go, `node` keeps the last
+    if (n > 0) r = end_loop(b, base, /*keep_last=*/true);
+    // ai._focused_preprocessors = []; ai._active_nodes = []
+    if (r == 0) r = store_root_list(m, b, root, RootList::Focused, kNoNodes);
+    if (r == 0) r = store_root_list(m, b, root, RootList::Active, kNoNodes);
+    // return: `node`, then `set_inactive` (both the last entry's)
+    const int r1 = release_frames(b, base, /*last_first=*/false);
+    return (r < 0 || r1 < 0) ? -1 : 0;
+}
+
+}  // namespace
+
+int deactivate_tree(Mirror& m, Bridge& b, int64_t root) {
+    State& s = st();
+    const size_t frames0 = s.frames.size();
+    const size_t visits0 = s.visits.size();
+    const size_t keys0 = s.keys_used;
+    try {
+        return deactivate_tree_body(m, b, root);
     } catch (...) {
         unwind_to(frames0, visits0, keys0);  // as tick's
         throw;

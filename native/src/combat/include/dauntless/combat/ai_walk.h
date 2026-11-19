@@ -224,6 +224,35 @@
 //      Accepted (B2 review N-1): the flush's `got` local is not kept to its
 //      return (a rebound-away instance whose entry is the last latch-clear
 //      one but not the last finalises in list order, not last).
+//  - THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5; our design
+//    unless labelled): `ShipClass._deactivate_ai_tree(root)`, the core's
+//    `deactivate_tree`. The node list is `root.GetAllAIsInTree()` built on
+//    the rows BEFORE any hook runs (Python built the list first): self;
+//    each `ain_ais` member in list order, recursively (a PriorityList
+//    entry's child); then `ain_contained` when not None; duplicates kept;
+//    followed only where the class declares the owned descriptor
+//    (`ain_isa`, as `_retain_subtree_focus`). A tree the rows cannot follow
+//    (a -2 member: no AiNode row, or None; a NotStock node, whose class
+//    may hold its own lists) is listed by the `tree_nodes` op (the root's
+//    own GetAllAIsInTree). A cyclic tree fails with kDepthError before any
+//    hook (Python's RecursionError). Each member is held by this frame as
+//    the list held it (THE PINS). Per node, in list order: when its row
+//    has focus (`HasFocus()`, the C getter's read), the departure (THE
+//    FOCUS EDGES: LostFocus unless the rows prove none); then the
+//    SetInactive edge (THE ACTIVATION EDGES' `activation()`); so a gate's
+//    conditions Deactivate before the LostFocus of a leaf below it
+//    (SDK-observable, R6). Then the root's two lists stored empty
+//    (`_focused_preprocessors` first; a store as the root end's: one the
+//    row already holds empty writes nothing). Releases: the list's
+//    entries last first at the loop's end, the last one kept as the loop
+//    variable until the return (after the lists' stores); on an error,
+//    the entries the loop variables held (`node`, and `set_inactive`'s
+//    node, the previous one while a LostFocus raised) outlive the list,
+//    in that order. Not called (the Appc contract, as the walk): a
+//    node's own `GetAllAIsInTree`, `HasFocus` or `SetInactive`, or a
+//    patched `ai_driver._dispatch_lost_focus`; the hooks behind them
+//    (LostFocus, `_on_deactivated`, a condition's SetInactive and
+//    Deactivate) are decided as on a walk's edge, so a patch is called.
 //  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
@@ -308,7 +337,8 @@ enum class Op : int {
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
     /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef,
     /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict,
-    ConditionSuper, /* Stage 9+10 Task B2 */ FocusHook, kCount
+    ConditionSuper, /* Stage 9+10 Task B2 */ FocusHook,
+    /* Stage 9+10 Task B4 */ TreeNodes, kCount
 };
 
 // Stage 9+10 Task B1: a row's cached method verdict (spec §5.2 B-E1/E3;
@@ -453,9 +483,12 @@ public:
     // hasattr(ship, "GetAI") else None`; *root -1 for None, else the AI's
     // handle (R3's TypeError naming a row-less one's type, P7).
     virtual int get_ai(int64_t ship, int64_t* root) = 0;
-    // The oracle's US_DONE tail for root `root`: `if not getattr(ai,
-    // "_done_event_fired", False)`, the flag, the still-installed check
-    // through the ship's GetAI, then ClearAI (else `fire_ai_done`).
+    // The oracle's US_DONE tail for root `root`, after the host's roster
+    // decided on the rows (Stage 9+10 Task B4, spec §5.2 B-E5) that the
+    // root's `ain_done_fired` was clear (now set) and the ship row's
+    // `ai_root` is still `root`: `clear = getattr(ship, "ClearAI", None)`,
+    // `if callable(clear): clear()`, else `fire_ai_done(ship, ai)` by
+    // global name.
     virtual int root_done(int64_t ship, int64_t root) = 0;
 
     // ── Stage 9+10 Task B1: the activation edges' Python arms (spec §5.2
@@ -506,6 +539,14 @@ public:
     virtual int64_t focus_capture(int64_t node) = 0;
     virtual bool capture_has_no_hook(int64_t keep, bool got) = 0;
     virtual bool release_capture_quiet(int64_t keep) = 0;
+
+    // ── Stage 9+10 Task B4: the tree detach (THE TREE DETACH). ──
+    // A tree the rows cannot follow: `get_tree = getattr(root,
+    // "GetAllAIsInTree", None)`; not callable -> 1 (the detach does
+    // nothing more, as Python's `return`); else `get_tree()` iterated, each
+    // member's handle appended to *nodes (R3's TypeError for a row-less
+    // one) -> 0.
+    virtual int tree_nodes(int64_t root, std::vector<int64_t>* nodes) = 0;
 };
 
 struct Counts {
@@ -541,6 +582,9 @@ int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body);
 // Stage 9+10 Task B2 (THE FOCUS EDGES): `_dispatch_lost_focus(node)` on
 // AiNode row `node` (the walk's departures and the forwarder's body).
 int lost_focus(Mirror& m, Bridge& b, int64_t node);
+// Stage 9+10 Task B4 (spec §5.2 B-E5, THE TREE DETACH):
+// `ShipClass._deactivate_ai_tree(root)` on AiNode row `root`.
+int deactivate_tree(Mirror& m, Bridge& b, int64_t root);
 // Node `node` is in the pending GotFocus queue (the Queue op's dedup), and
 // the queue's length (tests).
 bool pending_has(int64_t node);

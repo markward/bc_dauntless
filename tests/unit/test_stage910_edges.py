@@ -540,3 +540,502 @@ def test_a_finaliser_dropped_mid_walk_runs_before_the_root_end_deactivates():
     ai_driver.tick_ai(root, 1.0)
     assert log[1:] == ["removed", "del", ("Deactivate", "Other")], log
     assert other_cond.IsActive() == 0
+
+
+# ── Task B4: the tree detach (`aitree_deactivate_tree`) and the root end ────
+#
+# Spec §5.2 B-E5, §5.3: `ShipClass._deactivate_ai_tree` forwards to
+# `_h.aitree_deactivate_tree(root)`, which walks the rows in
+# `GetAllAIsInTree` order (self; `_ais` in list order; then
+# `_contained_ai`; duplicates kept): per node, LostFocus where `HasFocus()`,
+# then the SetInactive edge; then the root's two lists written []. The root
+# end of a US_DONE tree reads `ain_done_fired` and the ship row's `ai_root`
+# and goes to the `root_done` op only to call ClearAI (or `fire_ai_done`).
+
+from engine.appc.ai import ArtificialIntelligence, SequenceAI_Create  # noqa: E402
+from engine.appc.ships import ShipClass  # noqa: E402
+
+
+def _ship(name="S"):
+    s = ShipClass()
+    s.SetName(name)
+    return s
+
+
+def _focus_leaf(name, log, cls=None):
+    leaf = PlainAI(None, name)
+    leaf._script_instance = (cls or _FocusScript)(name, log)
+    return leaf
+
+
+def _named_cond(name, log, status=1):
+    c = ConditionScript()
+    c._instance = _NamedRecorder(name, log)
+    c.SetStatus(status)
+    return c
+
+
+def _status_gate(name, conds, contained):
+    gate = ConditionalAI_Create(None, name)
+    gate.SetEvaluationFunction(
+        lambda *s, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT:
+        ACTIVE if all(s) else DORMANT)
+    for c in conds:
+        gate.AddCondition(c)
+    gate.SetContainedAI(contained)
+    return gate
+
+
+def test_deactivate_ai_tree_forwards_to_the_native_binding():
+    """The Python body is gone: one statement, the binding's call."""
+    import ast
+    import inspect
+    import textwrap
+    assert hasattr(_h, "aitree_deactivate_tree")
+    fn = ast.parse(textwrap.dedent(
+        inspect.getsource(ShipClass._deactivate_ai_tree))).body[0]
+    body = [st for st in fn.body if not (
+        isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant))]
+    assert len(body) == 1, ast.dump(fn)
+    call = body[0].value
+    assert isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+    assert call.func.attr == "aitree_deactivate_tree"
+
+
+def test_the_detach_runs_lostfocus_before_setinactive_in_tree_order():
+    """Per node in GetAllAIsInTree order: a gate's condition Deactivate
+    (its SetInactive edge) before the LostFocus of the leaf below it, the
+    leaf's own LostFocus; the latches and the root lists cleared."""
+    log = []
+    cond = _named_cond("C", log)
+    leaf = _focus_leaf("leaf", log)
+    gate = _status_gate("gate", [cond], leaf)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gate, 0)
+    ai_driver.tick_ai(root, 0.0)
+    assert log == [("GotFocus", "leaf"), ("Activate", "C")]
+    del log[:]
+    # the leaf's own SetInactive hook runs after its LostFocus (its focus
+    # already cleared)
+    leaf._on_deactivated = lambda: log.append(("deactivated", leaf.HasFocus()))
+    ShipClass._deactivate_ai_tree(root)
+    assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
+                   ("deactivated", 0)]
+    assert leaf.HasFocus() == 0 and leaf._got_focus_called is False
+    assert all(not n._is_active_in_tree for n in (root, gate, leaf))
+    assert cond.IsActive() == 0
+    assert root._focused_preprocessors == [] and root._active_nodes == []
+
+
+def test_the_detach_visits_a_duplicate_twice_but_its_edges_once():
+    log = []
+    leaf = _focus_leaf("leaf", log)
+    seq = SequenceAI_Create(None, "seq")
+    seq.AddAI(leaf)
+    seq.AddAI(leaf)
+    ai_driver.tick_ai(seq, 0.0)
+    del log[:]
+    assert [n.GetName() for n in seq.GetAllAIsInTree()] == [
+        "seq", "leaf", "leaf"]
+    ShipClass._deactivate_ai_tree(seq)
+    assert log == [("LostFocus", "leaf")]
+
+
+def test_the_detach_writes_the_root_lists_even_when_never_walked():
+    root = _leaf("never")
+    with pytest.raises(AttributeError):
+        root._active_nodes
+    ShipClass._deactivate_ai_tree(root)
+    assert root._active_nodes == [] and root._focused_preprocessors == []
+
+
+def test_a_detach_with_no_hooks_makes_no_python_call():
+    """The rows prove every edge has nothing to call: no op runs (the root
+    lists were already empty and set)."""
+
+    class NoHooks:
+        def Update(self):
+            return US_ACTIVE
+
+        def GetNextUpdateTime(self):
+            return 100.0
+
+    leaf = PlainAI(None, "leaf")
+    leaf._script_instance = NoHooks()
+    gate = _gated([TGCondition()])
+    gate.SetContainedAI(leaf)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gate, 0)
+    ai_driver.tick_ai(root, 0.0)
+    root._focused_preprocessors = []
+    root._active_nodes = []
+    before = _h.aitree_bridge_counts()
+    ShipClass._deactivate_ai_tree(root)
+    after = _h.aitree_bridge_counts()
+    moved = {k: after[k] - before[k] for k in after
+             if after[k] != before[k] and k not in ("walks",
+                                                    "bridge_free_walks")}
+    assert moved == {}, moved
+    assert leaf.HasFocus() == 0 and not gate._is_active_in_tree
+
+
+def test_hooks_patched_late_on_a_class_a_base_or_an_instance_are_called(
+        monkeypatch):
+    """The detach skips a hook only where the identity checks prove it
+    absent: a LostFocus / `_on_deactivated` / Deactivate added after the
+    rows decided (on the class, a base, or the instance) is called."""
+    for where in ("class", "base", "instance"):
+        log = []
+
+        class Base:
+            def __init__(self, name, log):
+                self.name = name
+                self.log = log
+
+            def Update(self):
+                return US_ACTIVE
+
+            def GetNextUpdateTime(self):
+                return 100.0
+
+        class Script(Base):
+            pass
+
+        class CondBase:
+            def __init__(self, log):
+                self.log = log
+
+        class CondInst(CondBase):
+            pass
+
+        leaf = PlainAI(None, "leaf")
+        leaf._script_instance = Script("leaf", log)
+        cond = ConditionScript()
+        cond._instance = CondInst(log)
+        cond.SetStatus(1)
+        gate = _status_gate("gate", [cond], leaf)
+        ai_driver.tick_ai(gate, 0.0)
+        assert log == []
+        lost = lambda self=None: log.append("LostFocus")          # noqa: E731
+        deact = lambda self=None: log.append("Deactivate")        # noqa: E731
+        if where == "class":
+            Script.LostFocus = lost
+            CondInst.Deactivate = deact
+        elif where == "base":
+            Base.LostFocus = lost
+            CondBase.Deactivate = deact
+        else:
+            leaf._script_instance.LostFocus = lambda: lost()
+            cond._instance.Deactivate = lambda: deact()
+        ShipClass._deactivate_ai_tree(gate)
+        assert log == ["Deactivate", "LostFocus"], (where, log)
+
+
+def test_a_node_hook_patched_on_after_construction_is_called_by_the_detach(
+        monkeypatch):
+    seen = []
+    gate = _gated([TGCondition()])
+    ai_driver.tick_ai(gate, 0.0)
+    stock = ConditionalAI._on_deactivated
+
+    def on_deactivated(self):
+        seen.append(self)
+        stock(self)
+    monkeypatch.setattr(ConditionalAI, "_on_deactivated", on_deactivated)
+    ShipClass._deactivate_ai_tree(gate)
+    assert seen == [gate]
+    leaf = _leaf("own")
+    ai_driver.tick_ai(leaf, 0.0)
+    leaf._on_deactivated = lambda: seen.append("own")
+    ShipClass._deactivate_ai_tree(leaf)
+    assert seen == [gate, "own"]
+
+
+def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
+    """The tree list holds every node until the loop ends (Python's list):
+    a node a LostFocus removed from the tree is still visited (its
+    SetInactive hook runs), outlives the LostFocus of the node after it, is
+    finalised when the list goes, before the root lists are cleared (whose
+    keep held a departed node, finalised then). Every object here is
+    acyclic and the collector is off: each finaliser runs at a refcount
+    drop, nowhere else."""
+    import gc
+    log = []
+
+    class Dropped(PlainAI):
+        def __del__(self):
+            log.append("del B")
+
+    class Departed(PlainAI):
+        def __del__(self):
+            log.append("del X")
+
+    root = PriorityListAI_Create(None, "root")
+    x = Departed(None, "X")
+    x._script_instance = _FocusScript("X", [])
+    root.AddAI(x, 0)
+    ai_driver.tick_ai(root, 0.0)          # X is in the root's lists
+    _h.aitree_release_walk_state()        # and only there, once removed
+    root.RemoveAI(x)
+    del x
+    assert "del X" not in log
+
+    class Remover(_FocusScript):
+        def LostFocus(self):
+            super().LostFocus()
+            root.RemoveAI(holder.pop())
+            log.append("removed")
+
+    holder = []
+    a = _focus_leaf("A", log, Remover)
+    b = Dropped(None, "B")
+    b._on_deactivated = lambda: log.append("SetInactive B")
+    c = _focus_leaf("C", log)
+    root.AddAI(a, 1)
+    root.AddAI(b, 2)
+    root.AddAI(c, 3)
+    holder.append(b)
+    a._has_focus = True
+    b._is_active_in_tree = True
+    c._has_focus = True
+    del b
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        ShipClass._deactivate_ai_tree(root)
+    finally:
+        if was:
+            gc.enable()
+    assert log == [("LostFocus", "A"), "removed", "SetInactive B",
+                   ("LostFocus", "C"), "del B", "del X"], log
+
+
+def test_a_lostfocus_exception_is_reported_and_a_base_exception_propagates(
+        monkeypatch):
+    reports = []
+    monkeypatch.setattr(ai_driver, "_report_script_error",
+                        lambda ai, t, e, tb: reports.append((ai, t)))
+
+    class Raises(_FocusScript):
+        def LostFocus(self):
+            raise ValueError("boom")
+
+    leaf = _focus_leaf("leaf", [], Raises)
+    gate = _gated([TGCondition()])
+    gate.SetContainedAI(leaf)
+    ai_driver.tick_ai(gate, 0.0)
+    ShipClass._deactivate_ai_tree(gate)
+    assert reports == [(leaf, ValueError)]
+    assert leaf.HasFocus() == 0 and not leaf._is_active_in_tree
+    assert gate._active_nodes == []
+
+    class Stop(BaseException):
+        pass
+
+    class Halts(_FocusScript):
+        def LostFocus(self):
+            raise Stop()
+
+    leaf2 = _focus_leaf("leaf2", [], Halts)
+    gate2 = _gated([TGCondition()])
+    gate2.SetContainedAI(leaf2)
+    ai_driver.tick_ai(gate2, 0.0)
+    with pytest.raises(Stop):
+        ShipClass._deactivate_ai_tree(gate2)
+    assert leaf2._is_active_in_tree           # never reached its SetInactive
+    assert gate2._active_nodes != []          # the lists were not cleared
+
+
+def test_a_cyclic_tree_raises_recursion_error_before_any_hook():
+    log = []
+    seq = SequenceAI_Create(None, "seq")
+    seq.AddAI(_focus_leaf("leaf", log))
+    seq.AddAI(seq)
+    with pytest.raises(RecursionError):
+        ShipClass._deactivate_ai_tree(seq)
+    assert log == []
+
+
+def test_a_root_with_no_row_is_detached_through_its_attributes():
+    """An AI slot holding a non-engine object (the tests' `object()`
+    markers): no GetAllAIsInTree, nothing to do, as before."""
+    assert ShipClass._deactivate_ai_tree(object()) is None
+
+
+def test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree():
+    """A node class the rows cannot follow (not a stock kind): the tree is
+    the root's own GetAllAIsInTree (the `tree_nodes` op)."""
+    log = []
+    hidden = _focus_leaf("hidden", log)
+
+    class Foreign(ArtificialIntelligence):
+        def GetAllAIsInTree(self):
+            return [self, hidden]
+
+    foreign = Foreign(None, "foreign")
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(foreign, 0)
+    hidden._has_focus = True
+    d0 = _h.aitree_bridge_counts()
+    ShipClass._deactivate_ai_tree(root)
+    assert _h.aitree_bridge_counts()["tree_nodes"] - d0["tree_nodes"] == 1
+    assert log == [("LostFocus", "hidden")]
+
+
+def test_off_the_main_thread_the_detach_takes_the_descriptor_queue(
+        monkeypatch):
+    import threading
+    from engine.appc import native_combat as nc
+    log = []
+    leaf = _focus_leaf("leaf", log)
+    ai_driver.tick_ai(leaf, 0.0)
+    del log[:]
+    fid = nc._fid("ain_has_focus")
+    code = nc._push_code("PUSH_INT")
+    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    ShipClass._deactivate_ai_tree(leaf)
+    assert log == [("LostFocus", "leaf")]
+    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 1
+    monkeypatch.undo()
+    nc.drain()
+    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 0
+    assert not leaf._is_active_in_tree
+    assert leaf._active_nodes == []
+
+
+# ── the HelmMenuHandlers graft and a Warp leaf through ClearAI ──────────────
+
+def test_the_graft_idiom_refires_activate_and_gotfocus():
+    """HelmMenuHandlers.OverrideAIInternal: the old tree grafted under an
+    override at priority 2, `ClearAI(0, old)`, `SetAI(override)`; once the
+    order is done the old tree re-activates AND re-focuses."""
+    log = []
+    s = _ship("Helm")
+    cond = _named_cond("C", log)
+    old_leaf = _focus_leaf("old", log)
+    old = PriorityListAI_Create(s, "old")
+    old.AddAI(_status_gate("gate", [cond], old_leaf), 1)
+    s.SetAI(old)
+    ai_driver.tick_ai(s.GetAI(), 0.0)
+    assert log == [("GotFocus", "old"), ("Activate", "C")]
+    del log[:]
+
+    class Order(_FocusScript):
+        def Update(self):
+            return ai_driver.US_DONE
+
+    ov = PriorityListAI_Create(s, "override")
+    ov.AddAI(s.GetAI(), 2)
+    ov.AddAI(_focus_leaf("order", log, Order), 1)
+    s.ClearAI(0, old)
+    assert log == [("Deactivate", "C"), ("LostFocus", "old")]
+    assert old._active_nodes == [] and old._focused_preprocessors == []
+    s.SetAI(ov)
+    del log[:]
+    for t in (1.0, 2.0, 3.0):
+        ai_driver.tick_ai(s.GetAI(), t)
+    assert ("Activate", "C") in log and ("GotFocus", "old") in log, log
+
+
+def test_a_warp_leaf_lostfocus_through_clear_ai_reenables_collisions():
+    from tests.helpers import sdk_ai_world
+    from engine.appc import ai
+    sdk_ai_world.retire_previous_side()
+    (ship,), _target = sdk_ai_world.world()
+    warp = ai.PlainAI_Create(ship, "WarpLeaf")
+    warp.SetScriptModule("Warp")
+    ship.SetAI(warp)
+    ai_driver.tick_ai(ship.GetAI(), 1.0 / 60.0)
+    inst = warp.GetScriptInstance()
+    inst.bCollisionsDisabled = 1
+    ship.SetCollisionsOn(0)
+    assert not ship.CanCollide()
+    assert warp.HasFocus()
+    ship.ClearAI()
+    assert ship.CanCollide()
+    assert ship.GetAI() is None
+
+
+# ── the root end of a US_DONE tree ──────────────────────────────────────────
+
+class _DoneScript(_FocusScript):
+    def __init__(self, name, log, on_update=None):
+        super().__init__(name, log)
+        self.on_update = on_update
+
+    def Update(self):
+        if self.on_update is not None:
+            self.on_update()
+        return ai_driver.US_DONE
+
+
+def _done_ship(monkeypatch, name, log, on_update=None):
+    from tests.helpers.ai_rows import roster_sets
+    s = _ship(name)
+    s.SetAI(_focus_leaf(name + "L", log,
+                        lambda n, lg: _DoneScript(n, lg, on_update)))
+    roster_sets(monkeypatch, [("S", [s])])
+    monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", 0)
+    return s
+
+
+def test_a_done_installed_root_is_cleared_and_its_flag_is_the_row(
+        monkeypatch):
+    from engine.appc import native_combat as nc
+    log = []
+    s = _done_ship(monkeypatch, "I", log)
+    root = s.GetAI()
+    cleared = []
+    stock = s.ClearAI
+    s.ClearAI = lambda *a: (cleared.append(a), stock(*a))
+    with pytest.raises(AttributeError):
+        root._done_event_fired
+    ai_driver.tick_all_ai(1.0)
+    assert cleared == [()]
+    assert s.GetAI() is None
+    assert root._done_event_fired is True
+    assert "_done_event_fired" not in root.__dict__  # owned-guard: the row is the only copy
+    assert _h.combat_get_scalar(root._nslot, nc._fid("ain_done_fired"),
+                                nc._push_code("PUSH_INT")) == 1
+    assert log[-1] == ("LostFocus", "IL")     # ClearAI's detach
+
+
+def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
+    log = []
+    holder = {}
+
+    def replace():
+        if "s" in holder:
+            holder["s"].SetAI(_leaf("next"))
+            del holder["s"]
+
+    s = _done_ship(monkeypatch, "H", log, replace)
+    holder["s"] = s
+    root = s.GetAI()
+    cleared = []
+    s.ClearAI = lambda *a: cleared.append(a)
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(1.0)
+    assert cleared == []
+    assert root._done_event_fired is True
+    assert s.GetAI().GetName() == "next"
+    assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
+
+
+def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_by_name(
+        monkeypatch):
+    log = []
+    s = _done_ship(monkeypatch, "N", log)
+    root = s.GetAI()
+    s.ClearAI = None
+    fired = []
+    monkeypatch.setattr(ai_driver, "fire_ai_done",
+                        lambda ship, ai: fired.append((ship, ai)))
+    ai_driver.tick_all_ai(1.0)
+    assert fired == [(s, root)]
+    assert s.GetAI() is root and root._done_event_fired is True
+    # Fired once: the next done walk makes no op at all.
+    d0 = _h.aitree_bridge_counts()
+    ai_driver.tick_all_ai(2.0)
+    assert fired == [(s, root)]
+    assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]

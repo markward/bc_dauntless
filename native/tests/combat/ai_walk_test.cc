@@ -121,6 +121,9 @@ struct FakeBridge : Bridge {
     bool quiet = true;
     std::map<int64_t, int64_t> queue_answer;
     std::function<int(int64_t, FocusHook, int64_t)> on_focus;
+    // Stage 9+10 Task B4: what `tree_nodes` answers per root (absent: the
+    // op answers 1, "GetAllAIsInTree is not callable").
+    std::map<int64_t, std::vector<int64_t>> tree_answer;
     explicit FakeBridge(Mirror& mm) : m(mm) {}
 
     void pin_step() {
@@ -399,6 +402,15 @@ struct FakeBridge : Bridge {
         released_quiet.push_back(keep);
         return true;
     }
+    // ── Stage 9+10 Task B4: the tree detach ──
+    int tree_nodes(int64_t root, std::vector<int64_t>* nodes) override {
+        pin_step();
+        log.push_back({Op::TreeNodes, root});
+        auto it = tree_answer.find(root);
+        if (it == tree_answer.end()) return 1;
+        *nodes = it->second;
+        return 0;
+    }
     bool breakdown() const override { return bd; }
     bool observing() const override { return obs; }
 
@@ -454,6 +466,7 @@ struct AiWalk : ::testing::Test {
         b.hooked.clear();
         b.loud.clear();
         b.queue_answer.clear();
+        b.tree_answer.clear();
         b.on_hook = nullptr;
         b.on_refresh = nullptr;
         b.on_cond_hook = nullptr;
@@ -2485,4 +2498,210 @@ TEST_F(AiWalk, AGotFocusErrorStopsTheFlushAndReleasesEverything) {
     EXPECT_EQ(m.get_i(x, Field::ain_got_focus_called), 0);  // not latched
     EXPECT_EQ(m.get_i(y, Field::ain_got_focus_called), 0);
     EXPECT_TRUE(b.held_caps.empty());
+}
+
+// ── Stage 9+10 Task B4: THE TREE DETACH (ai_walk.h) ─────────────────────────
+
+// A stock-kind node `h` made active in the tree, its hook `hook` (0: no
+// Python hook).
+void activate_row(AiWalk& t, int64_t h, int64_t hook = 0) {
+    t.m.set_i(h, Field::ain_hook, hook);
+    t.m.set_i(h, Field::ain_is_active_in_tree, 1);
+}
+
+// The ops of the log from `from` other than Unpin.
+std::vector<Op> detach_ops(const FakeBridge& b, size_t from = 0) {
+    return b.ops(from, Op::Unpin);
+}
+
+// Per node in GetAllAIsInTree order on the rows (self; `_ais` in list
+// order; then `_contained_ai`): the departure where the row has focus, then
+// the SetInactive edge; a gate's condition Deactivate before the LostFocus
+// of the leaf below it; then the root's lists stored empty.
+TEST_F(AiWalk, TheDetachRunsEachNodesDepartureThenItsEdgeInTreeOrder) {
+    const int64_t leaf = focus_leaf(*this, 0, /*lost=*/1);
+    activate_row(*this, leaf);
+    m.set_i(leaf, Field::ain_has_focus, 1);
+    m.set_i(leaf, Field::ain_got_focus_called, 1);
+    const int64_t c = cond_row(1, /*on=*/0, /*off=*/1);
+    m.set_i(c, Field::cond_active, 1);
+    const int64_t gate = gated(leaf, {c});
+    activate_row(*this, gate, /*hook=*/1);
+    const int64_t second = focus_leaf(*this, 0, 1);  // has no focus: no LostFocus
+    activate_row(*this, second);
+    const int64_t root = plist({gate, second});
+    activate_row(*this, root);
+    set_active(root, {root, gate, leaf, second});
+    m.set_ids(root, Field::ain_focused, {leaf});
+    m.set_i(root, Field::ain_focused_set, 1);
+    ASSERT_EQ(deactivate_tree(m, b, root), 0) << error();
+    const std::vector<Op> want{Op::ConditionHook, Op::FocusHook, Op::StoreRootKeep,
+                               Op::StoreRootKeep};
+    EXPECT_EQ(detach_ops(b), want);
+    EXPECT_EQ(b.log[0].h, c);
+    EXPECT_EQ(b.log[0].arg, 0);
+    for (const Rec& r : b.log)
+        if (r.op == Op::FocusHook) {
+            EXPECT_EQ(r.h, leaf);
+            EXPECT_EQ(r.arg, static_cast<int64_t>(FocusHook::Lost));
+        }
+    for (int64_t h : {root, gate, leaf, second})
+        EXPECT_EQ(m.get_i(h, Field::ain_is_active_in_tree), 0) << h;
+    EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(leaf, Field::ain_got_focus_called), 0);
+    EXPECT_EQ(m.get_i(c, Field::cond_active), 0);
+    EXPECT_TRUE(m.ai_node(root)->ain_focused.empty());
+    EXPECT_TRUE(m.ai_node(root)->ain_active.empty());
+    EXPECT_EQ(m.get_i(root, Field::ain_focused_set), 1);
+}
+
+// No hook anywhere and the root's lists already set and empty: no op at all
+// (the exit statement for the detach).
+TEST_F(AiWalk, ADetachWithNoHooksMakesNoOp) {
+    const int64_t leaf = focus_leaf(*this);
+    activate_row(*this, leaf);
+    m.set_i(leaf, Field::ain_has_focus, 1);
+    const int64_t c = cond_row(1, 0, 0);
+    const int64_t gate = gated(leaf, {c});
+    activate_row(*this, gate, 1);
+    const int64_t root = seq({gate});
+    activate_row(*this, root);
+    set_active(root, {});
+    m.set_i(root, Field::ain_focused_set, 1);
+    ASSERT_EQ(deactivate_tree(m, b, root), 0) << error();
+    EXPECT_TRUE(b.log.empty());
+    EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 0);
+    EXPECT_EQ(m.get_i(gate, Field::ain_is_active_in_tree), 0);
+}
+
+// A node listed twice (a duplicate in `_ais`) is visited twice: its edges
+// only once (the second visit finds no focus and no edge).
+TEST_F(AiWalk, ADuplicateIsVisitedTwiceItsEdgesOnce) {
+    const int64_t leaf = focus_leaf(*this, 0, 1);
+    activate_row(*this, leaf);
+    m.set_i(leaf, Field::ain_has_focus, 1);
+    const int64_t root = seq({leaf, leaf});
+    activate_row(*this, root);
+    set_active(root, {});
+    m.set_i(root, Field::ain_focused_set, 1);
+    ASSERT_EQ(deactivate_tree(m, b, root), 0) << error();
+    EXPECT_EQ(focus_ops(b).size(), 1u);
+}
+
+// A tree the rows cannot follow (a NotStock node under the root): the
+// `tree_nodes` op lists it; a root whose GetAllAIsInTree is not callable
+// (the op's 1) is left as it is, its lists unwritten.
+TEST_F(AiWalk, ATreeTheRowsCannotFollowIsListedByTheOp) {
+    const int64_t foreign = node(kBody);
+    const int64_t hidden = focus_leaf(*this, 0, 1);
+    m.set_i(hidden, Field::ain_has_focus, 1);
+    const int64_t root = plist({foreign});
+    activate_row(*this, root);
+    b.tree_answer[root] = {root, foreign, hidden};
+    ASSERT_EQ(deactivate_tree(m, b, root), 0) << error();
+    std::vector<Op> got = detach_ops(b);
+    ASSERT_GE(got.size(), 2u);
+    EXPECT_EQ(got[0], Op::TreeNodes);
+    EXPECT_EQ(got[1], Op::FocusHook);
+    EXPECT_EQ(m.get_i(root, Field::ain_is_active_in_tree), 0);
+    EXPECT_EQ(m.get_i(hidden, Field::ain_has_focus), 0);
+    // not callable: nothing more
+    const int64_t other = plist({node(kBody)});
+    activate_row(*this, other);
+    const size_t start = b.log.size();
+    ASSERT_EQ(deactivate_tree(m, b, other), 0) << error();
+    EXPECT_EQ(detach_ops(b, start), (std::vector<Op>{Op::TreeNodes}));
+    EXPECT_EQ(m.get_i(other, Field::ain_is_active_in_tree), 1);
+    EXPECT_EQ(m.get_i(other, Field::ain_active_set), 0);
+}
+
+// A cyclic tree fails with the depth error before any hook runs.
+TEST_F(AiWalk, ACyclicTreeFailsWithTheDepthErrorBeforeAnyHook) {
+    const int64_t leaf = focus_leaf(*this, 0, 1);
+    m.set_i(leaf, Field::ain_has_focus, 1);
+    const int64_t root = seq({leaf});
+    append(root, root);
+    EXPECT_EQ(deactivate_tree(m, b, root), -1);
+    EXPECT_STREQ(error(), kDepthError);
+    EXPECT_TRUE(b.log.empty());
+    EXPECT_EQ(m.get_i(leaf, Field::ain_has_focus), 1);
+}
+
+// The pins (THE PINS): the list's entries are released at the loop's end,
+// last first, the last kept (the loop variable) until after the root lists'
+// stores.
+TEST_F(AiWalk, TheDetachReleasesTheListThenTheListsThenTheLastNode) {
+    const int64_t a = focus_leaf(*this, 0, 1);
+    m.set_i(a, Field::ain_has_focus, 1);
+    const int64_t x = plain();
+    const int64_t y = plain();
+    const int64_t root = seq({a, x, y});
+    m.set_i(root, Field::ain_focused_set, 1);
+    m.set_ids(root, Field::ain_active, {a});
+    m.set_i(root, Field::ain_active_set, 1);
+    ASSERT_EQ(deactivate_tree(m, b, root), 0) << error();
+    // ops: LostFocus (pins all four), the list's unpin, StoreRootKeep
+    // (active), the last node's unpin
+    std::vector<Rec> unpins;
+    std::vector<Op> order;
+    for (const Rec& r : b.log) {
+        order.push_back(r.op);
+        if (r.op == Op::Unpin) unpins.push_back(r);
+    }
+    EXPECT_EQ(order, (std::vector<Op>{Op::FocusHook, Op::Unpin, Op::StoreRootKeep, Op::Unpin}));
+    ASSERT_EQ(unpins.size(), 2u);
+    EXPECT_EQ(unpins[0].hs, (std::vector<int64_t>{x, a, root}));
+    EXPECT_EQ(unpins[1].hs, (std::vector<int64_t>{y}));
+}
+
+// An error in a LostFocus: the list goes (last first), then the node the
+// loop stopped at (`node`), then the previous one (`set_inactive`'s); no
+// list is stored.
+TEST_F(AiWalk, AnErrorInALostFocusKeepsThatNodeThenThePreviousOne) {
+    const int64_t p = plain();
+    const int64_t a = focus_leaf(*this, 0, 1);
+    m.set_i(a, Field::ain_has_focus, 1);
+    const int64_t z = plain();
+    const int64_t root = seq({p, a, z});
+    m.set_i(root, Field::ain_focused_set, 1);
+    m.set_ids(root, Field::ain_active, {a});
+    m.set_i(root, Field::ain_active_set, 1);
+    b.on_focus = [](int64_t, FocusHook, int64_t) { return -1; };
+    EXPECT_EQ(deactivate_tree(m, b, root), -1);
+    std::vector<Op> order;
+    for (const Rec& r : b.log) order.push_back(r.op);
+    EXPECT_EQ(order, (std::vector<Op>{Op::FocusHook, Op::Unpin}));
+    EXPECT_EQ(b.log.back().hs, (std::vector<int64_t>{z, root, a, p}));
+    EXPECT_EQ(m.get_i(root, Field::ain_active_set), 1);
+    EXPECT_FALSE(m.ai_node(root)->ain_active.empty());
+}
+
+// An error in a SetInactive edge (a hook-2 node's `_on_deactivated`): only
+// that node outlives the list.
+TEST_F(AiWalk, AnErrorInASetInactiveKeepsOnlyThatNode) {
+    const int64_t p = plain();
+    activate_row(*this, p);
+    const int64_t f = plain();
+    activate_row(*this, f, /*hook=*/2);
+    const int64_t z = plain();
+    const int64_t root = seq({p, f, z});
+    b.on_hook = [](int64_t, bool) { return -1; };
+    EXPECT_EQ(deactivate_tree(m, b, root), -1);
+    std::vector<Op> order;
+    for (const Rec& r : b.log) order.push_back(r.op);
+    EXPECT_EQ(order, (std::vector<Op>{Op::ActivationHook, Op::Unpin}));
+    EXPECT_EQ(b.log.back().hs, (std::vector<int64_t>{z, p, root, f}));
+    EXPECT_EQ(m.get_i(z, Field::ain_is_active_in_tree), 0);  // never activated anyway
+}
+
+// Within one node: its LostFocus before its SetInactive edge's hook
+// (Warp.LostFocus re-enables collisions before the node goes inactive).
+TEST_F(AiWalk, ANodesDepartureRunsBeforeItsOwnEdge) {
+    const int64_t leaf = focus_leaf(*this, 0, 1);
+    activate_row(*this, leaf, /*hook=*/2);
+    m.set_i(leaf, Field::ain_has_focus, 1);
+    m.set_i(leaf, Field::ain_focused_set, 1);
+    m.set_i(leaf, Field::ain_active_set, 1);
+    ASSERT_EQ(deactivate_tree(m, b, leaf), 0) << error();
+    EXPECT_EQ(detach_ops(b), (std::vector<Op>{Op::FocusHook, Op::ActivationHook}));
 }

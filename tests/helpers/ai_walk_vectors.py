@@ -606,11 +606,13 @@ class _Recorder:
     # The fields a node's mirror row OWNS (Stage 5c Task 2; a root's lists
     # since Task 8, R10; Stage 7c's since 7c Task 3): read through the
     # attribute (an unset list raises AttributeError: `_ABSENT`).
+    # `_done_event_fired` since Stage 9+10 Task B4 (absent until set: an
+    # unset one reads `_ABSENT`, as its missing __dict__ key did).
     _OWNED_NODE_FIELDS = frozenset((
         "_status", "_has_focus", "_got_focus_called", "_next_update_time",
         "_last_preprocess_status", "_is_active_in_tree", "_current_index",
         "_loops_remaining", "_focused_preprocessors",
-        "_active_nodes")) | STAGE7C_NODE_FIELDS
+        "_active_nodes", "_done_event_fired")) | STAGE7C_NODE_FIELDS
     #: Read through the attribute; every other node field is read from the
     #: __dict__, which is its truth, so a missing key reads `_ABSENT` rather
     #: than a class attribute.

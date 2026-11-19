@@ -192,8 +192,9 @@
 // asks the `store_root_keep` op, which replaces the keep by the same rule
 // (the old tuple released there, at the store statement). An unchanged
 // list writes and asks nothing, so a settled walk makes no op.
-// `ships._deactivate_ai_tree` writes [] through the descriptor; the AI
-// inspector and the oracle read and write through it (R16).
+// `ships._deactivate_ai_tree` (native since Stage 9+10 Task B4: ai_walk.h
+// THE TREE DETACH) stores [] by the root end's rule; the AI inspector
+// reads and writes through the descriptor (R16).
 //
 // THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
 // R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
@@ -403,8 +404,9 @@
 // the previous
 // `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
 // reached}` sets are membership tests by handle. The root's lists are its
-// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them and
-// the AI inspector reads them, both through the descriptor. Every
+// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them
+// (the core's detach, Stage 9+10 Task B4) and the AI inspector reads them
+// through the descriptor. Every
 // LostFocus / GotFocus is called as a script step (below).
 //
 // THE ROSTER BY HANDLE (Stage 5c Task 8; spec R11, R15, plan P10, P12,
@@ -420,9 +422,15 @@
 // raises R3's TypeError naming its type). The root walk is the core's,
 // with the roster's own bridge; the stamp `min(_walk_min_due, cap)` is a
 // double into the row; `status == US_DONE` is the walk's int against the
-// core's constant (R15), and the oracle's tail (`_done_event_fired`, the
-// still-installed GetAI check, ClearAI or `fire_ai_done`) is the
-// `root_done` op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
+// core's constant (R15), and the oracle's tail is read on the rows since
+// Stage 9+10 Task B4 (spec §5.2 B-E5): the root's `ain_done_fired` (owned
+// `_done_event_fired`, absent until set) tested and set, then "still
+// installed" as the ship row's `ai_root` (re-found through the set index
+// when the walk ran Python; a ship whose row went mid-walk reads not
+// installed); only then the `root_done` op: `getattr(ship, "ClearAI")()`
+// (the attribute: the vector recorder wraps it per ship) else
+// `fire_ai_done(ship, ai)` by global name. A done root already fired, or
+// replaced, makes no op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
 // locals are filled only by the first bridge op of that ship's walk (or a
 // roster op), from the roster's object() and THE ROW TABLE, and released
 // where the oracle rebinds them: `ship` at the next ship yielded, `ai` at
@@ -581,8 +589,10 @@
 //    instance) where the roster reads `ai_root` -- every ship whose slot
 //    holds None or a node with a row (the Appc contract); the oracle still
 //    calls all three. GetAI IS looked up and called, as the oracle does,
-//    by the `get_ai` op (a slot holding an AI with no row) and by the
-//    `root_done` op's still-installed check after a tree ends US_DONE.
+//    by the `get_ai` op (a slot holding an AI with no row); since Stage
+//    9+10 Task B4 the still-installed check after a tree ends US_DONE is
+//    the ship row's `ai_root`, so an overridden GetAI is not seen there
+//    either.
 //  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
 //    with it the cap) is read once per roster run, in its prologue, as
 //    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads
@@ -876,6 +886,17 @@ namespace dauntless::host::aitree {
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
+
+// `ShipClass._deactivate_ai_tree(root)` (Stage 9+10 Task B4, spec §5.2
+// B-E5; the binding `aitree_deactivate_tree`, and Track C's death walk):
+// on the main thread, a root with an AiNode row goes to the walk core
+// (ai_walk.h THE TREE DETACH: per node of GetAllAIsInTree on the rows,
+// LostFocus where it has focus, then the SetInactive edge; then the
+// root's two lists emptied), calling Python only for a hook the rows
+// cannot rule out; a root with no row, or the detach off the main thread,
+// runs the old Python body through the attributes (the descriptors queue
+// off-main writes). GIL held; 0, or -1 with a Python error set.
+int deactivate_tree(PyObject* root);
 
 // sets.current_manager_sync() made natively (native App layer Stage 3c,
 // review M-9; our design): App.g_kSetManager against sets._current_manager

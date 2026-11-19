@@ -4311,6 +4311,61 @@ class RootNodeList(_OwnedAggregate):
         d.pop(self._keep, None)     # __dict__[name] holds them from here
 
 
+class OwnedPresentBool(_OwnedAggregate):
+    """A bool that is ABSENT until first written, the row OWNS (native App
+    layer Stage 9+10 Task B4; our design): ArtificialIntelligence.
+    `_done_event_fired`, which the AI roster's root end reads and sets in C
+    (aitree.cc, `ain_done_fired`). The row holds the truth (`<key>`, 0 / 1)
+    and a presence flag (`<set_key>`) that every write sets. Never written,
+    a read raises AttributeError as a plain attribute's (so `getattr(ai,
+    "_done_event_fired", False)` is False). A write takes any value with a
+    truth value, stored as `bool(value)` (a raising truth test raises
+    TypeError, nothing written); it reads back True or False. Off the main
+    thread a write is queued with its value. With no row it is a plain
+    __dict__ attribute; forget_rows hands back the bool, or nothing for an
+    absent one."""
+
+    def __init__(self, key: str, set_key: str) -> None:
+        super().__init__(bool, key=key)
+        self._set_key = set_key
+        self._fids = None
+
+    def _ids(self) -> tuple:
+        f = self._fids
+        if f is None:
+            f = self._fids = (_fid(self._key), _fid(self._set_key),
+                              _push_code("PUSH_INT"))
+        return f
+
+    def _validate(self, value):
+        try:
+            return bool(value)
+        except (TypeError, ValueError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _write(self, obj, h, value) -> None:
+        f = self._ids()
+        _h.combat_set_i(h, f[0], 1 if value else 0)
+        _h.combat_set_i(h, f[1], 1)
+
+    def _read_view(self, h):
+        f = self._ids()
+        if not _h.combat_get_scalar(h, f[1], f[2]):
+            raise AttributeError(self._name)
+        return bool(_h.combat_get_scalar(h, f[0], f[2]))
+
+    def _read(self, h):
+        return self._read_view(h)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            try:
+                d[self._name] = self._read_view(h)
+            except AttributeError:
+                pass                # never set: it stays absent
+
+
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
 #: refuses the cannon (`watcher`, k0_charging.h REFUSALS), whatever it is.
 WATCH_ALWAYS = -1

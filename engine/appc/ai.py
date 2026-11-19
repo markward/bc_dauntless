@@ -526,6 +526,13 @@ class ArtificialIntelligence:
         "ain_focused", "ain_focused_set")
     _active_nodes = native_combat.RootNodeList(
         "ain_active", "ain_active_set")
+    # A root's "ET_AI_DONE already announced" flag (Stage 9+10 Task B4,
+    # spec §5.2 B-E5): owned by the row (`ain_done_fired`), which the
+    # roster's root end reads and sets in C. Absent until set (a read
+    # raises AttributeError, so `getattr(ai, "_done_event_fired", False)`
+    # is False).
+    _done_event_fired = native_combat.OwnedPresentBool(
+        "ain_done_fired", "ain_done_fired_set")
 
     # ── Owned links and flags (native App layer Stage 7c Task 3) ────────────
     # Fields only Python writes but the walk reads, OWNED by the node's row

@@ -186,7 +186,7 @@ def test_the_bridge_counts_its_ops():
              "focus_hook", "activation_hook", "observe_root", "unpin",
              "eval_conditional", "random_draw",
              "child_entry", "store_root_keep", "get_ai", "root_done",
-             "held_ships"}
+             "held_ships", "tree_nodes"}
     before = _h.aitree_bridge_counts()
     assert names <= set(before)
     # Stage 7c Task 3: P14's op is gone (a condition status is the row's
