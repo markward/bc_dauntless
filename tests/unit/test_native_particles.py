@@ -457,7 +457,7 @@ def test_a_readback_survives_a_collection_that_empties_the_registry(readback):
     run dry and the allocations count toward a collection."""
     pSet = viewed_set()
     made = []
-    n = 200
+    n = 2500   # past the tuple freelist (2000 a size): fresh allocations
     for i in range(n):
         c = _controller()
         c.SetEmitFromObject(TGPoint3(float(i), 0.0, 0.0))

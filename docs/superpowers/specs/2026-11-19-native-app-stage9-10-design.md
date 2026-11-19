@@ -1168,6 +1168,18 @@ TEST-ONLY body saves and restores the body it displaces (D4 review Minor
 delivery; an empty flush with errors left from before a reset inside a
 delivery drops them as Python did (D4 review Minor 2). R9 / R8 / R10 / R11
 replayed unchanged.
+D5 review (fixed at D6): the ship row's fields are COPIED at the body's
+start and `obj_eligible` re-fetched by handle at the severance step, so no
+pointer into the mirror's Object table is held across a Python callout
+(Important 1); the instance id is read ONCE, at the body's start, where the
+deleted Python re-read `ship_instances.get(ship)` at each step -- a callout
+that re-realised the struck ship mid-body would leave the later steps on the
+old instance; no stock callout does (Minor 3, our design). `InstanceId` is a
+value: equal and hashed by `(index, generation)`, so the fresh object each
+callout gets matches the session map's own (`hull_breakup._split`'s guard,
+`_part_labels`; Minor 1). The install checks the hard-coded Severity, weapon
+and transition codes against Python's values; the swallow hands
+`log_swallowed` the exception with its traceback (Nits 2, 3).
 
 **The golden scenes' presentation spies are retargeted, not dropped.**
 `tests/helpers/k3_fight.py` `spy_hits:282` (wraps `hit_feedback.present`)

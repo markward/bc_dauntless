@@ -48,6 +48,7 @@
 #include <cstring>
 #include <exception>
 
+#include <pybind11/operators.h>
 #include <pybind11/pybind11.h>
 #include <structmember.h>
 #include <pybind11/stl.h>
@@ -16588,10 +16589,26 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "text), the fix is parsed and applied in memory first, exactly as the "
           "loader does; a parse failure or refusal raises RuntimeError.");
 
+    // A VALUE (index, generation), immutable: equal and hashed by value (D5
+    // review Minor 1). A native callout hands Python a fresh object per call
+    // (HIT_PRESENT's after_wear / record_hit), and every dict, set and `!=`
+    // keyed by an iid (hull_breakup's split guard and part labels, the
+    // running lights, ...) means the instance, not the wrapper. A recycled
+    // index carries a new generation, so a stale id never equals a live one.
     py::class_<scenegraph::InstanceId>(m, "InstanceId")
         .def(py::init<>())
         .def_readonly("index", &scenegraph::InstanceId::index)
-        .def_readonly("generation", &scenegraph::InstanceId::generation);
+        .def_readonly("generation", &scenegraph::InstanceId::generation)
+        .def(py::self == py::self)
+        .def(py::self != py::self)
+        .def("__hash__",
+             [](const scenegraph::InstanceId& i) {
+                 return py::hash(py::make_tuple(i.index, i.generation));
+             })
+        .def("__repr__", [](const scenegraph::InstanceId& i) {
+            return "InstanceId(" + std::to_string(i.index) + ", " +
+                   std::to_string(i.generation) + ")";
+        });
 
     m.def("create_instance",
           [](scenegraph::ModelHandle h) { return g_world.create_instance(h); },

@@ -505,3 +505,242 @@ def test_an_empty_flush_after_a_reset_in_a_delivery_drops_the_errors(
     eq.flush()                          # no stale error raised
     assert _h.effect_drain_state()["errors"] == 0
     nc.reset()
+
+
+# ── hull_wear.drain's mid-walk rules (D5 review Minor 2) ─────────────────────
+
+def _two_held(w):
+    """R and E each hit twice: the first emitted (flushed at once), the
+    second held, so both are pending and due at t = 5."""
+    for label, t in (("R", 1.0), ("E", 1.01)):
+        game_clock.set_time(t)
+        _deliver(_hit(w, label, "hull", "phaser"))
+    for label, t in (("R", 1.1), ("E", 1.11)):
+        game_clock.set_time(t)
+        _deliver(_hit(w, label, "hull", "phaser"))
+    assert [w.labels.get(e[0]) for e in hull_wear.pending()] == ["R", "E"]
+
+
+def test_drain_sends_the_live_entry_a_callout_grew(monkeypatch):
+    """The drain walks a SNAPSHOT, but sends a due entry's LIVE wear when
+    the entry is still the one snapshotted: a callout (R's after_wear) that
+    merges another held phaser hit into E's pending entry makes E go out
+    with both hits' wear, as Python's shared entry object did."""
+    rows = []
+    with _world(monkeypatch) as w:
+        _two_held(w)
+        presentation_observer.add(
+            monkeypatch, lambda kind, *a: rows.append((kind, a)))
+
+        def after_wear(ship, iid):
+            if w.labels.get(ship) == "R":
+                game_clock.set_time(1.12)            # not emitted: merged
+                _deliver(_hit(w, "E", "hull", "phaser"))
+        monkeypatch.setattr(hull_breakup, "after_wear", after_wear)
+        hull_wear.drain(5.0)
+        sent = [a[4] for kind, a in rows if kind == "hull_damage_add_body"]
+        assert len(sent) == 2, rows
+        assert sent[1] == pytest.approx(2.0 * sent[0])
+        assert hull_wear.pending() == []
+
+
+def test_drain_raises_keyerror_when_a_callout_took_a_later_entry(
+        monkeypatch):
+    """Python's `del _pending[key]` raised KeyError when a callout had
+    removed a later due entry (here R's after_wear resets the table): the
+    drain raises it, and every ship reference the table and its snapshot
+    held is released."""
+    with _world(monkeypatch) as w:
+        ship_e = w.ships["E"]
+        base = sys.getrefcount(ship_e)
+        _two_held(w)
+        assert sys.getrefcount(ship_e) == base + 1        # the table's
+        monkeypatch.setattr(
+            hull_breakup, "after_wear",
+            lambda ship, iid: hull_wear.reset()
+            if w.labels.get(ship) == "R" else None)
+        with pytest.raises(KeyError):
+            hull_wear.drain(5.0)
+        assert hull_wear.pending() == []
+        assert sys.getrefcount(ship_e) == base
+
+
+# ── No mirror pointer across a callout (D5 review Important 1) ───────────────
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_severance_reads_eligibility_after_a_callout_that_grows_the_table(
+        monkeypatch, flip):
+    """The body holds no pointer into the mirror's Object table across its
+    Python callouts: _play_audio here constructs thousands of objects (each
+    a new Object row: the table's vector grows and moves) and, with `flip`,
+    makes the struck ship ineligible. Severance reads `obj_eligible` after
+    the callout, at the deleted Python's time (is_eligible there), through
+    the row's handle: no record_hit once flipped, one without (the
+    control)."""
+    from engine.appc import damage_eligibility, part_severance
+    from engine.appc.objects import ObjectClass
+    born, hits = [], []
+    with _world(monkeypatch) as w:
+        def audio(*_a):
+            born.extend(ObjectClass() for _ in range(5000))
+            if flip:
+                damage_eligibility.reset()
+                nc._k4_mark([])
+        monkeypatch.setattr(hit_feedback, "_play_audio", audio)
+        monkeypatch.setattr(part_severance, "record_hit",
+                            lambda ship, *a: hits.append(w.labels.get(ship)))
+        game_clock.set_time(1.0)
+        _deliver(_hit(w, "E", "hull", "torpedo"))
+    assert len(born) == 5000
+    assert hits == ([] if flip else ["E"])
+
+
+# ── The callouts' InstanceId (D5 review Minor 1) ─────────────────────────────
+
+def test_instance_ids_compare_and_hash_by_value():
+    """InstanceId is a value (index, generation): two objects naming one
+    instance are equal and hash alike (dict keys, set members, `!=`), and
+    differ from another instance's and from None."""
+    a, b = _h.InstanceId(), _h.InstanceId()
+    assert a is not b and a == b and not (a != b)
+    assert hash(a) == hash(b) and {a: 1}[b] == 1 and len({a, b}) == 1
+    made = _h.create_instance(0)
+    try:
+        again = [i for i in [made] if i == made][0]
+        assert made != a and (made == None) is False   # noqa: E711
+        assert again == made
+    finally:
+        _h.destroy_instance(made)
+
+
+def test_the_callouts_iid_equals_the_session_maps(monkeypatch):
+    """HIT_PRESENT hands after_wear and record_hit a fresh InstanceId object
+    per call; it equals (and hashes as) the session map's own object, as
+    the deleted Python's same object did, for every call."""
+    from engine.appc import part_severance
+    got = []
+    with _world(monkeypatch) as w:
+        monkeypatch.setattr(hull_breakup, "after_wear",
+                            lambda ship, iid: got.append(iid))
+        monkeypatch.setattr(part_severance, "record_hit",
+                            lambda ship, iid, *a: got.append(iid))
+        for t in (1.0, 1.5):
+            game_clock.set_time(t)
+            _deliver(_hit(w, "E", "hull", "torpedo"))
+        mine = w.instances[w.ships["E"]]
+    assert len(got) == 4, got
+    assert all(i == mine and hash(i) == hash(mine) for i in got)
+
+
+def test_the_split_guard_holds_across_equal_instance_ids(monkeypatch):
+    """hull_breakup._split's per-ship guard (`entry[1] != iid`) keeps a part
+    from spawning twice; the iid it is handed is a new object per
+    HIT_PRESENT callout, so the guard must compare by value: the same part
+    reported again through an equal iid spawns nothing more (it did not
+    before D5, when the map's own object was passed)."""
+    from engine import host_io
+    from engine.appc.ships import ShipClass
+    part = {"parts": [7], "instance_id": None, "voxels": 3,
+            "total_voxels": 9, "centroid": (0.0, 0.0, 0.0),
+            "bounds_min": (-1.0, -1.0, -1.0), "bounds_max": (1.0, 1.0, 1.0),
+            "radius_gu": 1.0}
+    spawned = []
+    monkeypatch.setattr(host_io, "hull_split_parts", lambda iid: [dict(part)])
+    monkeypatch.setattr(hull_breakup, "_spawn_components",
+                        lambda ship, iid, comps, *a: spawned.append(
+                            [sorted(c["parts"]) for c in comps]))
+    ship = ShipClass()
+    try:
+        hull_breakup._split(ship, _h.InstanceId())
+        hull_breakup._split(ship, _h.InstanceId())   # equal, not the same
+    finally:
+        hull_breakup.reset()
+    assert spawned == [[[7]]]
+
+
+# ── Install checks and the swallow's traceback (D5 review Nits 2, 3) ─────────
+
+def test_the_swallowed_error_keeps_its_traceback(monkeypatch):
+    """The body's swallow hands log_swallowed the exception WITH its
+    traceback, as the deleted `except Exception as e` did (the dev log's
+    exc_info renders where it was raised)."""
+    got = []
+    with _world(monkeypatch) as w:
+        monkeypatch.setattr(dev_mode, "log_swallowed",
+                            lambda ctx, exc: got.append((ctx, exc)))
+
+        def boom(*a):
+            raise ValueError("audio")
+        monkeypatch.setattr(hit_feedback, "_play_audio", boom)
+        _deliver(_hit(w, "P", "hull", "collision"))
+    [(ctx, exc)] = got
+    assert ctx == "hit_feedback.dispatch" and isinstance(exc, ValueError)
+    assert exc.__traceback__ is not None
+    names = []
+    tb = exc.__traceback__
+    while tb is not None:
+        names.append(tb.tb_frame.f_code.co_name)
+        tb = tb.tb_next
+    assert "boom" in names, names
+
+
+@pytest.mark.parametrize("bad", ["severities", "weapons", "transitions"])
+def test_install_checks_the_codes_it_hard_codes(bad):
+    """The body's Severity, weapon and transition codes are C literals; the
+    install checks Python's VALUES against them, not only the sizes, and
+    refuses a mismatch before changing anything."""
+    from engine.appc import effect_queue
+    from engine.appc.hit_feedback import Severity
+    sev = (Severity.SHIELD, Severity.HULL, Severity.CRITICAL)
+    weapons = tuple(effect_queue._HIT_WEAPONS)
+    transitions = tuple(effect_queue._TRANSITIONS)
+    if bad == "severities":
+        sev = (Severity.HULL, Severity.SHIELD, Severity.CRITICAL)
+    elif bad == "weapons":
+        weapons = (None, "torpedo", "phaser", "tractor", "collision")
+    else:
+        transitions = (None, "destroyed", "disabled")
+    try:
+        with pytest.raises(ValueError, match="%s: " % bad):
+            _h.hit_present_install(
+                (), {}, sev, weapons, None, None, transitions)
+    finally:
+        hit_feedback._install_native()      # the real install, unchanged
+
+
+@pytest.mark.parametrize("order", ["rest_then_hit", "hit_then_rest"])
+def test_the_spy_splits_rest_rows_from_hit_rows_on_one_stream(monkeypatch,
+                                                              order):
+    """D5 review Nit 3: one observer stream carrying a K2 rest's reports and
+    a HIT_PRESENT's, in either order: the golden spy (k3_fight.
+    spy_presentation) makes the rest's hit-VFX row a RestRow and the
+    HIT_PRESENT's a plain row, whatever came before (the "k2_rest" /
+    "hit_present" / "hit_present_done" markers)."""
+    from tests.helpers import k3_fight, presentation_observer
+    from tests.helpers.k3_fight import RestRow
+    calls = []
+    k3_fight.spy_presentation(monkeypatch, calls, lambda: 0,
+                              lambda o: None, contacts=False)
+    vfx = ((1.0, 2.0, 3.0), (0.0, 0.0, 1.0), 1, None, None, None, 1, 0,
+           None)
+
+    def rest():
+        # (bank, target, ship, point, normal, shield_point, tick_damage,
+        #  radius, shields, iid): a shielded rest with no instance.
+        presentation_observer._dispatch(
+            "k2_rest", None, None, None, (0.0, 0.0, 0.0), None, None, 0.0,
+            0.15, True, None)
+        presentation_observer._dispatch("hit_vfx", *vfx)
+
+    def hit():
+        presentation_observer._dispatch("hit_present")
+        presentation_observer._dispatch("hit_vfx", *vfx)
+        presentation_observer._dispatch("hit_present_done")
+    steps = (rest, hit) if order == "rest_then_hit" else (hit, rest)
+    for step in steps:
+        step()
+    kinds = [type(c) is RestRow for c in calls]
+    assert len(calls) == 2
+    assert kinds == ([True, False] if order == "rest_then_hit"
+                     else [False, True])
+    assert tuple(calls[0]) == tuple(calls[1])        # same row, its kind

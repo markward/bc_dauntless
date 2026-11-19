@@ -214,8 +214,8 @@ def _pick_primary_subsystem_for_dispatch(allocations):
     is empty or every weight is zero.
 
     `allocations` is an iterable of `(subsystem, weight)` tuples
-    produced by the apply_hit resolver loop. The hit_feedback.dispatch
-    consumer wants a single subsystem so the per-stage severity
+    produced by the apply_hit resolver loop. The HIT_PRESENT presentation
+    (native since Stage 9+10 Task D5, hit_present.cc) wants a single subsystem so the per-stage severity
     classifier (shield-only / hull-pen / critical-fail) can decide
     which subsystem's state transition to report.
     """
@@ -682,9 +682,9 @@ def _apply_hit(ship, damage: float, hit_point, source, *,
     Kwargs:
         normal              — TGPoint3 surface normal at hit_point (mesh
                               trace), or None.
-        ship_instances       — ship→renderer-instance map, passed to
-                              hit_feedback.dispatch. Native touches route
-                              through host_io, not a raw host handle.
+        ship_instances       — ship→renderer-instance map; whether one was
+                              given gates HIT_PRESENT's instance steps (its
+                              native body reads the ship row's iid, D5).
         weapon_type         — "phaser" / "torpedo" / "tractor" / None. Used by
                               dispatch for audio routing, and mapped onto the
                               engine's WeaponHitEvent type by _WEAPON_TYPE_IDS.
@@ -738,7 +738,7 @@ def _apply_hit(ship, damage: float, hit_point, source, *,
                               (facets + dish), 0 scrapes (scratches).
         single_impact        — a one-push hit (a collision's closing impact):
                               the shield flash takes the single-impact seed,
-                              not the per-tick one. See hit_feedback.dispatch.
+                              not the per-tick one. See hit_present.h (HIT_PRESENT).
         shield_radius        — shield-flash size override (DRF units); like
                               decal_radius, never feeds the catchment.
     """

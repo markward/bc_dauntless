@@ -202,15 +202,29 @@ void swallow(const char* context, F&& f) {
     } catch (py::error_already_set& e) {
         if (!e.matches(PyExc_Exception)) throw;
         py::object exc = e.value();
+        // Its traceback attached, as the deleted `except Exception as e`
+        // handed it over (D5 review Nit 3): the dev log shows where.
+        if (e.trace() && PyException_SetTraceback(exc.ptr(), e.trace().ptr()) < 0)
+            throw py::error_already_set();
         call(st().py->log_swallowed, py::str(context), exc);
     }
 }
 
 // ── Rows ───────────────────────────────────────────────────────────────────
 
+// The ship row's fields the body reads, COPIED at its start (D5 review
+// Important 1): the mirror's Object table is a vector that a callout
+// constructing any object can reallocate, so no pointer into it is held
+// across _emit_smoke, _play_audio, after_wear or log_swallowed.
+// `obj_eligible` is the one field read late (severance, at Python's time):
+// eligible_now() re-fetches the row by handle then.
 struct ShipRow {
     std::int64_t handle = -1;            // -1: no Object row
-    const cb::ObjectRow* row = nullptr;
+    bool has_row = false;
+    bool is_rock = false;
+    std::int64_t containing_set = -1;
+    std::int64_t hull = -1;              // the _hull ref's handle
+    std::int64_t obj_iid = -1;
 };
 
 ShipRow ship_row(PyObject* ship) {
@@ -220,10 +234,22 @@ ShipRow ship_row(PyObject* ship) {
         const cb::ObjectRow* row = cb::mirror().object(h);
         if (row != nullptr) {
             r.handle = h;
-            r.row = row;
+            r.has_row = true;
+            r.is_rock = row->is_rock != 0;
+            r.containing_set = row->_containing_set;
+            r.hull = row->_hull;
+            r.obj_iid = row->obj_iid;
         }
     }
     return r;
+}
+
+// damage_eligibility.is_eligible(ship), read NOW through the handle (a
+// row-less ship, or one whose row went, is not eligible).
+bool eligible_now(const ShipRow& r) {
+    if (r.handle < 0) return false;
+    const cb::ObjectRow* row = cb::mirror().object(r.handle);
+    return row != nullptr && row->obj_eligible != 0;
 }
 
 ObjKey key_of(PyObject* o) {
@@ -244,8 +270,8 @@ struct Iid {
 
 Iid iid_of(const ShipRow& r) {
     Iid out;
-    if (r.row == nullptr) return out;
-    const std::int64_t v = r.row->obj_iid;
+    if (!r.has_row) return out;
+    const std::int64_t v = r.obj_iid;
     if (v == -1) return out;
     if (v < 0) {
         out.bad = true;
@@ -477,6 +503,11 @@ void accumulate_phaser(PyObject* ship, scenegraph::InstanceId iid, const V3& wp,
 // deleted BY KEY (`del _pending[key]`: KeyError when something else took
 // it first) and the SNAPSHOT's entry sent -- the live one when it is still
 // that entry (a callout may have grown its wear), else the snapshot's copy.
+// Not reproduced (D5 review Nit 1, a doubly re-entrant case where Python
+// double-sent too): when a callout merged into a due entry, flushed it AND
+// made a new one for that ship before the walk reached it, the snapshot's
+// copy goes out with its snapshot-time wear; Python's snapshot object also
+// carried the merges made before that flush.
 void drain(double now) {
     const double window = st().c.decal_interval;
     std::vector<Pending> snap = st().pending;   // copies: their own refs
@@ -646,7 +677,7 @@ void smoke(const Hit& h, const ShipRow& row, const Iid& iid) {
     const Consts& c = st().c;
     const std::int64_t threshold = c.roll[h.weapon];
     if (threshold < 0) return;
-    if (row.row != nullptr && row.row->is_rock) return;
+    if (row.is_rock) return;
     if (c.effect_level < c.effect_medium) return;
     if (!h.normal) return;
     if (c.throttled[h.weapon]) {
@@ -672,8 +703,8 @@ void dispatch(const Hit& h) {
     const Consts& c = st().c;
     const ShipRow row = ship_row(h.ship);
     PyObject* hull = Py_None;
-    if (row.row != nullptr) {
-        PyObject* o = rowobj::borrowed(row.row->_hull);
+    if (row.has_row) {
+        PyObject* o = rowobj::borrowed(row.hull);
         if (o != nullptr) hull = o;
     }
     const std::int64_t sev =
@@ -708,13 +739,13 @@ void dispatch(const Hit& h) {
         v.severity = sev;
         v.phaser = h.weapon == kPhaser;
         v.absorbed_hull = h.hull;
-        v.rock = row.row != nullptr && row.row->is_rock != 0;
+        v.rock = row.is_rock;
         if (h.has_instances && h.normal && (iid.id || iid.bad)) {
             require_instance(iid);
             v.iid = iid.id;
             v.view_offset = view_of(*iid.id);
         }
-        v.set = row.row != nullptr ? row.row->_containing_set : -1;
+        v.set = row.has_row ? row.containing_set : -1;
         hull_impact_visual(v);
         smoke(h, row, iid);
     }
@@ -805,7 +836,7 @@ void dispatch(const Hit& h) {
 
     // 5. Severance.
     if (structural && h.hull > 0.0 && h.normal && h.persist && h.has_instances &&
-        row.row != nullptr && row.row->obj_eligible != 0 && (iid.id || iid.bad)) {
+        eligible_now(row) && (iid.id || iid.bad)) {
         require_instance(iid);
         const scenegraph::InstanceId id = *iid.id;
         const auto conv =
@@ -841,6 +872,28 @@ Callout callout_of(const py::handle& pair) {
     py::tuple t = py::reinterpret_borrow<py::tuple>(pair);
     if (t.size() != 2) throw py::value_error("a callout is (module name, attribute)");
     return Callout{py::str(t[0]), py::str(t[1])};
+}
+
+// The codes the body hard-codes (Sev, Weapon, decode's transition names),
+// checked against Python's values (D5 review Nit 2): int(Severity) == its
+// code; effect_queue._HIT_WEAPONS and _TRANSITIONS exactly these, in order.
+void check_codes(const py::tuple& severities, const py::tuple& weapons,
+                 const py::tuple& transitions) {
+    if (severities.size() != 3)
+        throw py::value_error("severities: three expected (SHIELD, HULL, CRITICAL)");
+    for (int i = 0; i < 3; ++i)
+        if (py::int_(severities[i]).cast<std::int64_t>() != i)
+            throw py::value_error("severities: int(Severity) must be 0, 1, 2 "
+                                  "(SHIELD, HULL, CRITICAL)");
+    const py::tuple want_w = py::make_tuple(py::none(), "phaser", "torpedo", "tractor",
+                                            "collision");
+    if (!weapons.equal(want_w))
+        throw py::value_error("weapons: _HIT_WEAPONS must be (None, 'phaser', "
+                              "'torpedo', 'tractor', 'collision')");
+    const py::tuple want_t = py::make_tuple(py::none(), "disabled", "destroyed");
+    if (!transitions.equal(want_t))
+        throw py::value_error("transitions: _TRANSITIONS must be (None, 'disabled', "
+                              "'destroyed')");
 }
 
 void install_from(const py::tuple& callouts, const py::dict& k, const py::tuple& severities,
@@ -959,17 +1012,23 @@ void install(py::module_& m) {
     m.def("hit_present_install",
           [](const py::tuple& callouts, const py::dict& constants, const py::tuple& severities,
              const py::tuple& weapons, const py::object& point_type,
-             const py::module_& hull_wear) {
-              install_from(callouts, constants, severities, weapons, point_type, hull_wear);
+             const py::object& hull_wear, const py::tuple& transitions) {
+              check_codes(severities, weapons, transitions);
+              install_from(callouts, constants, severities, weapons, point_type,
+                           hull_wear.cast<py::module_>());
           },
           py::arg("callouts"), py::arg("constants"), py::arg("severities"),
           py::arg("weapons"), py::arg("point_type"), py::arg("hull_wear"),
+          py::arg("transitions"),
           "HIT_PRESENT's Python half (hit_present.h), from engine.appc.hit_feedback at "
           "import: callouts ((module name, attribute) of _play_audio, _emit_smoke, "
           "hull_breakup.after_wear, part_severance.record_hit, dev_mode.log_swallowed: "
           "each looked up at its call), the constants (each Python's own), the Severity "
-          "members, effect_queue._HIT_WEAPONS, TGPoint3 and the hull_wear module (its "
-          "PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use).");
+          "members, effect_queue._HIT_WEAPONS, TGPoint3, the hull_wear module (its "
+          "PHASER_RATE / COLLISION_MIN_HULL_DAMAGE read at use) and effect_queue."
+          "_TRANSITIONS. The Severity, weapon and transition codes the body hard-codes "
+          "are checked against those VALUES first: a mismatch raises ValueError and "
+          "changes nothing (D5 review Nit 2).");
     m.def("hull_wear_drain",
           [](const py::object& now) {
               need_sent();

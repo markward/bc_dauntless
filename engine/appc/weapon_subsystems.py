@@ -776,8 +776,9 @@ class _EnergyWeaponFireMixin:
     def _is_local_player_ship(self) -> bool:
         """True when the firing ship is the local player's (guide §8: 0.9).
 
-        Same reach-for-the-player pattern as engine/appc/hit_feedback.py:246 --
-        do not invent a second one.
+        Same reach-for-the-player pattern the deleted hit_feedback.dispatch
+        used for its camera kick (native since Stage 9+10 Task D5:
+        hit_present.cc reads Mirror::player()) -- do not invent a second one.
         """
         parent_sys = self.GetParentSubsystem() if hasattr(self, "GetParentSubsystem") else None
         ship = parent_sys.GetParentShip() if parent_sys is not None and hasattr(parent_sys, "GetParentShip") else None

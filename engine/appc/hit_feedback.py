@@ -239,8 +239,9 @@ def _install_native() -> None:
     """HIT_PRESENT's native body's Python half (hit_present.h): its callouts
     (each looked up on its module at the call, so a patched one is called),
     its constants from their one home each, the Severity members, the weapon
-    names and TGPoint3, and hull_wear (whose two Developer Options knobs the
-    body reads at use)."""
+    names and TGPoint3, hull_wear (whose two Developer Options knobs the
+    body reads at use) and the transition names (the install checks the
+    codes the body hard-codes against them)."""
     from engine.appc import (damage_decals, effect_queue, hull_hit_smoke,
                              hull_wear, particles)
     from engine.appc.math import TGPoint3
@@ -287,7 +288,8 @@ def _install_native() -> None:
          "merge_factor": float(hull_wear.MERGE_FACTOR),
          "surface": int(hull_wear._SURFACE)},
         (Severity.SHIELD, Severity.HULL, Severity.CRITICAL),
-        tuple(effect_queue._HIT_WEAPONS), TGPoint3, hull_wear)
+        tuple(effect_queue._HIT_WEAPONS), TGPoint3, hull_wear,
+        tuple(effect_queue._TRANSITIONS))
 
 
 _install_native()

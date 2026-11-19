@@ -10420,7 +10420,7 @@ def _run_k0() -> None:
 # Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2): the drain
 # presents every rest natively (Stage 9+10 Task E1; the deleted
 # hit_feedback.beam_contact / host_loop._phaser_contact), reading the bank's
-# values from its row, so a patch of hit_feedback._mesh_xyz,
+# values from its row, so a patch of (the since-deleted) hit_feedback._mesh_xyz,
 # host_io.shield_hit / world_to_body, hit_vfx.spawn, combat.
 # weapon_splash_radius or a bank getter is not obeyed for a rest. The
 # differentials and the golden spies see the drain's presentation through
