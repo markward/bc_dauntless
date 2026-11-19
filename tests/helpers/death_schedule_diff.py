@@ -1,0 +1,615 @@
+"""The death and lifetime schedules' recorder (native App layer Stage 9+10,
+Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
+§6 and §9 R6).
+
+Track C moves the per-tick walks of ``ship_death`` (throes, the cascade's
+blasts and final barrage, ``_mark_dead`` with the AI teardown and the lock
+scan, the hulk cap), ``object_lifetime``, ``subsystem_cascade`` and the
+``rocks.death`` countdown into C, IN PLACE (same tick position), calling one
+Python body per due item. This records today's Python over directed op
+streams (:data:`CASES`) and is what the native walks are held to.
+
+THE WORLD (per case, built fresh): ships ``S0``, ``S1``, ... (and rocks
+``R0``, ... dying through ``rocks.death``), equipped as
+``sdk_ai_world._equipped_ship`` with a 2 GU radius, in one registered set
+``"D"``, labelled by creation order. Automatic gc is OFF for a run (a
+``("collect",)`` action collects explicitly). Every RNG is seeded
+(``k1_fight._seed_every_rng(0)``).
+
+WHAT IS STUBBED (presentation, not schedule): a blast's
+``death_cascade._debris_explosion`` / ``_light`` / ``_death_sound``, the
+final barrage ``_fire_final`` (any signature: a cascade state or a ship),
+``rocks.death._break_up``; ``splash_damage.apply``; a ``("plan",
+times)`` op scripts ``death_cascade.plan``'s next answer; each ship's
+``AddDamage`` and ``DestroySystem`` (instance level). Each records a row and
+then runs the actions armed on it.
+
+THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
+
+* ``["roster", [labels]]``: ``iter_ships()`` order at the start (the lock
+  scan's order);
+* ``["op", op]`` before each op; ``["raised", type, message]`` when an op
+  propagates (an exception that escaped every swallow);
+* one row per callback, ``[tick, kind, label, data..., digest]`` where
+  `digest` is the S1 (``App.g_kSystemWrapper``) and S2 (module ``random``)
+  state digests after it: ``add_damage`` (point, radius, strength: S1/S2
+  derived), ``explosion`` (its size only when the blast damaged: else it is
+  P), ``light``, ``sound``, ``final``, ``SetDead``, ``end_warp``,
+  ``SetTarget`` (the lock scan), ``event`` (every ``AddEvent``: type name,
+  source, destination), ``splash``, ``DestroySystem`` (the subsystem's
+  name), ``release`` (``ai_teardown.release_tree``'s root), ``breakup``,
+  ``swallowed`` (``dev_mode.log_swallowed``: context, exception type),
+  ``hook`` (an AI script's LostFocus / a condition's Deactivate), ``del``
+  (a released instance's finaliser), ``react`` (armed actions about to
+  run);
+* ``["P", method, args]`` per presentation draw (P values are never
+  recorded: D1 re-sequences P);
+* ``["tables", tick, ...]`` after a tick that changed them (:func:`tables`;
+  an unchanged tick writes none).
+
+The table reads are ONLY in :func:`tables`, the walks ONLY in
+:func:`tick`: the task that ports a walk changes those two to its
+readbacks / bindings and nothing else (the vectors must not move).
+"""
+from __future__ import annotations
+
+import gc
+import hashlib
+
+from tests.helpers import contract_vectors as cv
+
+FORMAT = 1
+DT = 0.25
+
+
+class HarnessRaise(Exception):
+    pass
+
+
+class HarnessAbort(BaseException):
+    pass
+
+
+def _digest(state) -> str:
+    return hashlib.sha256(repr(state).encode()).hexdigest()[:10]
+
+
+def digests() -> str:
+    import random
+    import App
+    return "%s/%s" % (_digest(App.g_kSystemWrapper._rng.getstate()),
+                      _digest(random.getstate()))
+
+
+# ── the tables and the walks (the only two places a port changes) ──────────
+
+def tables(w) -> list:
+    """Every schedule's table, in order, by label."""
+    from engine.appc import (ship_death, object_lifetime, subsystem_cascade)
+    from engine.rocks import death as rock_death
+    deaths = []
+    for e in ship_death._active:
+        c = e["cascade"]
+        casc = None if c is None else [
+            cv.hexf(c["duration"]), cv.hexf(c["elapsed"]),
+            [cv.hexf(t) for t in c["blasts"]], c["next_index"],
+            None if c["last_sound_at"] is None else cv.hexf(
+                c["last_sound_at"]), c["final_fired"]]
+        deaths.append([w.label(e["ship"]), e["phase"],
+                       cv.hexf(e["time_left"]), casc])
+    timed = []
+    for o in object_lifetime._timed:
+        life = getattr(o, "_life_time", None)
+        timed.append([w.label(o), None if life is None else cv.hexf(life)])
+    casc = [[w.label(e["ship"]), cv.hexf(e["time_left"])]
+            for e in subsystem_cascade._active]
+    rocks = [[w.label(e["rock"]), cv.hexf(e["time_left"])]
+             for e in rock_death._dying]
+    return [deaths, timed, casc, rocks]
+
+
+def tick(dt) -> None:
+    """One tick's death, lifetime and damage-system stages in the host's
+    order (host_loop._advance_combat_step: cb.death then cb.damage_sys;
+    rocks.death in GameLoop.tick), then the tick boundary."""
+    from engine.appc import (ship_death, object_lifetime, subsystem_cascade,
+                             effect_queue)
+    from engine.rocks import death as rock_death
+    ship_death.advance(dt)
+    object_lifetime.advance(dt)
+    subsystem_cascade.advance(dt)
+    rock_death.advance(dt)
+    effect_queue.boundary()
+
+
+def reset() -> None:
+    from engine.appc import (ship_death, object_lifetime, subsystem_cascade)
+    from engine.rocks import death as rock_death
+    ship_death.reset()
+    object_lifetime.reset()
+    subsystem_cascade.reset()
+    rock_death.reset()
+
+
+# ── the world ────────────────────────────────────────────────────────────────
+
+class _Garbage:
+    """A cycle whose finaliser runs actions: freed only by a collection."""
+
+    def __init__(self, world, actions):
+        self.world = world
+        self.actions = actions
+        self.me = self
+
+    def __del__(self):
+        w = self.world
+        if w.active:
+            w.react("gc", None, self.actions)
+
+
+class World:
+    def __init__(self, mp):
+        self.mp = mp
+        self.trace = []
+        self.labels = cv.Labels()
+        self.by_label = {}
+        self.armed = {}
+        self.tick_no = 0
+        self.flagged = set()
+        self.active = True
+        self.last_tables = None
+        self.plans = []
+
+    # labels
+    def label(self, obj):
+        return self.labels.get(obj)
+
+    def obj(self, label):
+        return self.by_label[label]
+
+    # trace
+    def row(self, kind, label, *data):
+        self.trace.append([self.tick_no, kind, label] + list(data)
+                          + [digests()])
+
+    def react(self, kind, label, actions):
+        self.trace.append([self.tick_no, "react", kind, label,
+                           cv.canon(actions)])
+        for a in actions:
+            do(self, a)
+
+    def fire(self, kind, label):
+        actions = self.armed.pop((kind, label), None)
+        if actions is not None:
+            self.react(kind, label, actions)
+
+    # building
+    def ship(self, label, prefix):
+        import App
+        from tests.helpers.sdk_ai_world import _equipped_ship
+        n = len(self.by_label)
+        ship = _equipped_ship(10.0 * n, 0.0)
+        ship.SetRadius(2.0)
+        assert self.labels.name(ship, prefix) == label
+        self.by_label[label] = ship
+        self._instrument(ship, label)
+        App.g_kSetManager._sets["D"].AddObjectToSet(ship, label)
+        return ship
+
+    def _instrument(self, ship, label):
+        w = self
+
+        def add_damage(point, radius, strength, *rest):
+            w.flagged.add(label)
+            w.row("add_damage", label, cv.norm(point), cv.hexf(radius),
+                  cv.hexf(strength))
+            w.fire("AddDamage", label)
+
+        def destroy_system(sub):
+            name = sub.GetName() if hasattr(sub, "GetName") else None
+            w.row("DestroySystem", label, name)
+            w.fire("DestroySystem", label)
+
+        set_dead = ship.SetDead
+
+        def set_dead_w(*a):
+            w.row("SetDead", label)
+            w.fire("SetDead", label)
+            return set_dead(*a)
+
+        set_target = ship.SetTarget
+
+        def set_target_w(t):
+            w.row("SetTarget", label, w.label(t) if not isinstance(
+                t, str) else t)
+            w.fire("SetTarget", label)
+            return set_target(t)
+
+        end = ship._end_in_system_warp
+
+        def end_w(reason="aborted"):
+            w.row("end_warp", label, reason)
+            return end(reason)
+        ship.AddDamage = add_damage
+        ship.DestroySystem = destroy_system
+        ship.SetDead = set_dead_w
+        ship.SetTarget = set_target_w
+        ship._end_in_system_warp = end_w
+
+
+def install(w):
+    """Module-level stubs and spies for the run (undone with `w.mp`)."""
+    import App
+    from engine import dev_mode
+    from engine.appc import (death_cascade, splash_damage, ai_teardown,
+                             presentation_rng)
+    from engine.rocks import death as rock_death
+    mp = w.mp
+
+    def ship_of(x):
+        return x["ship"] if isinstance(x, dict) else x
+
+    def debris(ship, point, size, rand=None):
+        label = w.label(ship)
+        if label in w.flagged:
+            w.flagged.discard(label)
+            w.row("explosion", label, cv.hexf(size))
+        else:
+            w.row("explosion", label, None)
+
+    mp.setattr(death_cascade, "_debris_explosion", debris)
+    mp.setattr(death_cascade, "_light",
+               lambda ship, size_gu: w.row("light", w.label(ship)))
+    mp.setattr(death_cascade, "_death_sound",
+               lambda ship: w.row("sound", w.label(ship)))
+
+    def final(state_or_ship, *rest):
+        label = w.label(ship_of(state_or_ship))
+        w.row("final", label)
+        w.fire("final", label)
+    mp.setattr(death_cascade, "_fire_final", final)
+
+    plan = death_cascade.plan
+
+    def plan_w(duration, rand=None):
+        if w.plans:
+            return list(w.plans.pop(0))
+        return plan(duration, rand)
+    mp.setattr(death_cascade, "plan", plan_w)
+
+    def breakup(rock, pSet, name, killer=None):
+        w.row("breakup", w.label(rock), name)
+    mp.setattr(rock_death, "_break_up", breakup)
+
+    def splash(obj):
+        label = w.label(obj)
+        w.row("splash", label)
+        w.fire("splash", label)
+    mp.setattr(splash_damage, "apply", splash)
+
+    release = ai_teardown.release_tree
+
+    def release_w(root, spare=None):
+        w.row("release", w.label(root) if w.labels.get(root, "") != ""
+              else type(root).__name__)
+        return release(root, spare=spare)
+    mp.setattr(ai_teardown, "release_tree", release_w)
+
+    swallowed = dev_mode.log_swallowed
+
+    def log_w(context, exc=None, *a, **k):
+        w.row("swallowed", None, context,
+              None if exc is None else type(exc).__name__)
+        return swallowed(context, exc, *a, **k)
+    mp.setattr(dev_mode, "log_swallowed", log_w)
+
+    names = {}
+    for k in sorted(vars(App)):
+        v = getattr(App, k)
+        if k.startswith("ET_") and type(v) is int:
+            names.setdefault(v, k)
+    add_event = App.g_kEventManager.AddEvent
+
+    def add_event_w(evt):
+        t = evt.GetEventType()
+        src = evt.GetSource() if hasattr(evt, "GetSource") else None
+        dst = evt.GetDestination() if hasattr(evt, "GetDestination") \
+            else None
+        name = names.get(t, t)
+        w.row("event", w.label(src), name, w.label(dst))
+        w.fire("event:%s" % name, w.label(src))
+        return add_event(evt)
+    mp.setattr(App.g_kEventManager, "AddEvent", add_event_w)
+
+    for meth in ("rand", "random", "uniform", "gauss", "randrange"):
+        orig = getattr(presentation_rng, meth)
+
+        def p(*args, _orig=orig, _m=meth):
+            w.trace.append(["P", _m, cv.norm(list(args))])
+            return _orig(*args)
+        mp.setattr(presentation_rng, meth, p)
+
+
+# ── AI trees on a dying ship ─────────────────────────────────────────────────
+
+class _Script:
+    """A leaf / preprocessor script whose hooks and finaliser are traced."""
+
+    def __init__(self, w, node, tag):
+        self.w = w
+        self.pCodeAI = node
+        self.tag = tag
+
+    def Update(self):
+        return 0
+
+    def PreUpdate(self, dEndTime):
+        return 0
+
+    def GetNextUpdateTime(self):
+        return 0.02
+
+    def GotFocus(self):
+        self.w.row("hook", self.tag, "GotFocus")
+
+    def LostFocus(self):
+        self.w.row("hook", self.tag, "LostFocus")
+
+    def __del__(self):
+        if self.w.active:
+            self.w.row("del", self.tag)
+
+
+class _CondHook:
+    def __init__(self, w, tag):
+        self.w = w
+        self.tag = tag
+
+    def Activate(self):
+        self.w.row("hook", self.tag, "Activate")
+
+    def Deactivate(self):
+        self.w.row("hook", self.tag, "Deactivate")
+
+    def __del__(self):
+        if self.w.active:
+            self.w.row("del", self.tag)
+
+
+def build_ai(w, label):
+    """A priority list over a hooked gate over a preprocessor over a leaf,
+    and a fallback leaf, on ship `label`."""
+    from engine.appc import ai
+    s = w.obj(label)
+
+    def named(obj):
+        w.labels.name(obj, label + ".n")
+        return obj
+    leaf = named(ai.PlainAI_Create(s, label + ".leaf"))
+    leaf._script_instance = _Script(w, leaf, label + ".leaf")
+    pre = named(ai.PreprocessingAI_Create(s, label + ".pre"))
+    pre._preprocessing_instance = _Script(w, pre, label + ".pre")
+    pre._preprocessing_method = "PreUpdate"
+    pre.SetContainedAI(leaf)
+    cond = ai.ConditionScript()
+    w.labels.name(cond, label + ".c")
+    cond._instance = _CondHook(w, label + ".cond")
+    cond.SetStatus(1)
+    gate = named(ai.ConditionalAI_Create(s, label + ".gate"))
+    gate.AddCondition(cond)
+    gate.SetEvaluationFunction(lambda b: 0 if b else 2)
+    gate.SetContainedAI(pre)
+    fb = named(ai.PlainAI_Create(s, label + ".fb"))
+    fb._script_instance = _Script(w, fb, label + ".fb")
+    root = named(ai.PriorityListAI_Create(s, label + ".root"))
+    root.AddAI(gate, 1)
+    root.AddAI(fb, 2)
+    s.SetAI(root)
+
+
+# ── the ops ──────────────────────────────────────────────────────────────────
+
+def do(w, op):
+    from engine.appc import (ship_death, subsystem_cascade, ai_driver)
+    from engine.rocks import death as rock_death
+    kind = op[0]
+    if kind == "ship":
+        w.ship(op[1], "S")
+    elif kind == "rock_obj":
+        w.ship(op[1], "R")
+    elif kind == "begin":
+        killer = w.obj(op[2]) if len(op) > 2 else None
+        ship_death.begin(w.obj(op[1]), killer)
+    elif kind == "rock":
+        rock_death.begin(w.obj(op[1]))
+    elif kind == "lifetime":
+        w.obj(op[1]).SetLifeTime(op[2])
+    elif kind == "cascade":
+        subsystem_cascade.schedule(w.obj(op[1]))
+    elif kind == "forget":
+        ship_death.forget(w.obj(op[1]))
+    elif kind == "retire":
+        ship_death.retire(w.obj(op[1]))
+    elif kind == "target":
+        w.obj(op[1]).SetTarget(w.obj(op[2]))
+    elif kind == "transit":
+        w.obj(op[1])._insystem_warp_transit = op[2]
+    elif kind == "remove":
+        s = w.obj(op[1])
+        s.GetContainingSet().RemoveObjectFromSet(s.GetName())
+    elif kind == "ai":
+        build_ai(w, op[1])
+    elif kind == "ai_tick":
+        w.tick_no_ai = getattr(w, "tick_no_ai", 0) + 1
+        ai_driver.tick_all_ai(w.tick_no_ai / 60.0)
+    elif kind == "plan":
+        w.plans.append(op[1])
+    elif kind == "arm":
+        w.armed[(op[1], op[2])] = op[3]
+    elif kind == "garbage":
+        _Garbage(w, op[1])
+    elif kind == "collect":
+        gc.collect()
+    elif kind == "raise":
+        raise HarnessRaise("armed raise")
+    elif kind == "abort":
+        raise HarnessAbort("armed abort")
+    elif kind == "tick":
+        w.tick_no += 1
+        tick(op[1] if len(op) > 1 else DT)
+        now = tables(w)
+        if now != w.last_tables:
+            w.trace.append(["tables", w.tick_no, now])
+            w.last_tables = now
+    else:
+        raise ValueError("unknown op %r" % (op,))
+
+
+def run(mp, ops) -> list:
+    """Run `ops` on a fresh world; returns the trace."""
+    import App
+    from tests.helpers import k1_fight
+    reset()
+    pset = App.SetClass_Create()
+    pset.SetName("D")
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager._sets["D"] = pset
+    k1_fight._seed_every_rng(0)
+    w = World(mp)
+    install(w)
+    gc_was = gc.isenabled()
+    gc.disable()
+    try:
+        started = False
+        for op in ops:
+            if not started and op[0] not in ("ship", "rock_obj"):
+                from engine.appc.ship_iter import iter_ships
+                w.trace.append(["roster", [w.label(s) for s in iter_ships()]])
+                started = True
+            w.trace.append(["op", cv.canon(list(op))])
+            try:
+                do(w, op)
+            except (Exception, HarnessAbort) as e:
+                w.trace.append(["raised", type(e).__name__, str(e)])
+        w.trace.append(["end", tables(w)])
+    finally:
+        w.active = False
+        reset()
+        App.g_kSetManager._sets.clear()
+        if gc_was:
+            gc.enable()
+        gc.collect()
+    return cv.canon(w.trace)
+
+
+# ── the cases ────────────────────────────────────────────────────────────────
+
+def _ships(n, prefix="S"):
+    return [("ship", "%s%d" % (prefix, i)) for i in range(n)]
+
+
+def _ticks(n, dt=DT):
+    return [("tick", dt)] * n
+
+
+CASES = {
+    # A plain death: throes, blasts (damaging and not), the sound throttle,
+    # the final barrage, mark_dead, the lock scan in roster order (three
+    # ships target it), then the hulk.
+    "one_death": _ships(4) + [
+        ("target", "S1", "S0"), ("target", "S3", "S0"), ("target", "S2", "S1"),
+        ("begin", "S0", "S2")] + _ticks(64),
+    # Two deaths a tick apart; a handler on the first's ET_OBJECT_DESTROYED
+    # begins a third (appended mid-walk, visited in the same walk).
+    "begin_from_handler": _ships(4) + [
+        ("begin", "S0"), ("tick",), ("begin", "S1"),
+        ("arm", "event:ET_OBJECT_DESTROYED", "S0", [("begin", "S2")])]
+        + _ticks(70),
+    # A handler at mark_dead forgets the dying ship (forget's in-place
+    # compaction under the running walk) and another forgets a later entry.
+    "forget_mid_walk": _ships(4) + [
+        ("lifetime", "S0", 1.0), ("begin", "S1"), ("begin", "S2"),
+        ("begin", "S3"),
+        ("arm", "SetDead", "S1", [("forget", "S2"), ("forget", "S1")])]
+        + _ticks(70),
+    # A handler retires another (dying) ship; one SetLifeTime's another.
+    "retire_and_lifetime_from_handler": _ships(4) + [
+        ("begin", "S0"), ("begin", "S1"),
+        ("arm", "SetDead", "S0", [("retire", "S1"), ("lifetime", "S2", 0.6)])]
+        + _ticks(70),
+    # A damaging blast's AddDamage zeroes a critical system on a neighbour
+    # (its death begins mid-cascade) and schedules this ship's subsystem
+    # cascade.
+    "blast_kills_neighbour": _ships(3) + [
+        ("begin", "S0"),
+        ("arm", "AddDamage", "S0", [("begin", "S1"), ("cascade", "S0")])]
+        + _ticks(70),
+    # A raise from SetDead escapes the walk (no swallow there): the walk
+    # stops where Python's loop stops, the survivors write never runs.
+    "raise_in_mark_dead": _ships(3) + [
+        ("begin", "S0"), ("begin", "S1"),
+        ("arm", "SetDead", "S0", [("raise",)])] + _ticks(70),
+    # A raise inside a blast (swallowed there) and a BaseException at the
+    # final barrage (propagates).
+    "raise_in_blast_and_abort": _ships(2) + [
+        ("begin", "S0"), ("begin", "S1"),
+        ("arm", "AddDamage", "S0", [("raise",)]),
+        ("arm", "final", "S1", [("abort",)])] + _ticks(70),
+    # A GC-driven delete: a cycle whose finaliser forgets a dying ship and
+    # begins another, collected from a handler mid-walk.
+    "gc_driven": _ships(4) + [
+        ("begin", "S0"), ("begin", "S1"),
+        ("garbage", [("forget", "S1"), ("begin", "S3")]),
+        ("arm", "SetDead", "S0", [("collect",)])] + _ticks(70),
+    # Scripted blast plans (death_cascade.plan's next answer): gaps of
+    # exactly the sound throttle's 0.4 s (not due: `<=`), just over it, and
+    # several blasts due in one tick.
+    "scripted_plans": _ships(2) + [
+        ("plan", [0.0, 0.4, 0.8, 0.8000000000000002, 1.25, 1.25, 1.3, 1.7]),
+        ("begin", "S0"),
+        ("plan", [0.0, 0.0, 0.40000000000000013, 2.0]),
+        ("begin", "S1")] + _ticks(10, 0.1) + _ticks(60),
+    # The hulk cap: ten deaths, the oldest hulks evicted past eight.
+    "hulk_cap": _ships(11) + [("begin", "S%d" % i) for i in range(10)]
+        + _ticks(16, 1.0) + [("begin", "S10")] + _ticks(16, 1.0),
+    # AI trees torn down on death (per node LostFocus before the
+    # deactivation edge, no ET_AI_DONE, release_tree, the finalisers): S0
+    # through the lifetime path (retire; begin is ignored on a ship whose
+    # lifetime made it dying), with a transit aborted; S1 through the
+    # throes; S2's tree untouched; S2 and S3 lock on both.
+    "ai_teardown": _ships(4) + [
+        ("ai", "S0"), ("ai", "S1"), ("ai", "S2"), ("ai_tick",), ("ai_tick",),
+        ("transit", "S0", "dash"), ("target", "S2", "S0"),
+        ("target", "S3", "S1"), ("lifetime", "S0", 0.3), ("begin", "S0"),
+        ("begin", "S1"), ("collect",)] + _ticks(64) + [("collect",)],
+    # object_lifetime: register order, refresh, a lifetime expiring on a
+    # ship already dead, a retire from an expiry handler, removal from the
+    # set before expiry.
+    "lifetimes": _ships(5) + [
+        ("lifetime", "S0", 0.6), ("lifetime", "S1", 0.3),
+        ("lifetime", "S2", 1.1), ("lifetime", "S0", 0.9),
+        ("lifetime", "S3", 0.5), ("remove", "S3"),
+        ("arm", "splash", "S1", [("lifetime", "S4", 0.2), ("retire", "S2")])]
+        + _ticks(6),
+    # subsystem_cascade: schedule order, idempotence, a cascade scheduled
+    # from a DestroySystem handler (same walk), and the subsystem order.
+    "subsystem_cascade": _ships(3) + [
+        ("cascade", "S0"), ("tick", 0.5), ("cascade", "S1"),
+        ("cascade", "S0"),
+        ("arm", "DestroySystem", "S0", [("cascade", "S2")])] + _ticks(10),
+    # rocks.death: the snapshot walk; a retire's handler begins another
+    # rock's death (appended, not visited this walk); a rock removed from
+    # its set and one already dead are skipped (dropped, not retired); a
+    # lifetime set before the death.
+    "rock_deaths": _ships(1) + [("rock_obj", "R%d" % i) for i in range(5)]
+        + [("lifetime", "R2", 0.3), ("rock", "R0"), ("rock", "R1"),
+           ("rock", "R2"),
+           ("arm", "SetDead", "R0", [("rock", "R3")]),
+           ("rock", "R4"), ("remove", "R4")] + _ticks(6),
+}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cv.run_recorder("tests/unit/test_death_schedule_vectors.py",
+                             "death_schedule_vectors.json.gz", sys.argv[1:]))
