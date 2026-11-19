@@ -1357,3 +1357,38 @@ TEST(Mirror, ConditionIsTheLastKindThatFits) {
     EXPECT_EQ(c >> 60, 7);
     EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
 }
+
+// Stage 9+10 Task A1 (spec 2026-11-19-native-app-stage9-10 §4.2 A1): the
+// Object row's presentation fields, their names, types and defaults (-1 no
+// instance, 0 not deleted, 0 not eligible), and that each is a plain
+// writable int on an Object row only.
+TEST(Mirror, ObjectRowPresentationFields) {
+    Fixture f;
+    const Field fields[] = {Field::obj_iid, Field::obj_deleted,
+                            Field::obj_eligible};
+    const char* names[] = {"obj_iid", "obj_deleted", "obj_eligible"};
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_STREQ(field_name(fields[i]), names[i]);
+        EXPECT_EQ(field_kind(fields[i]), Kind::Object);
+        EXPECT_EQ(field_type(fields[i]), FieldType::I);
+    }
+    const int64_t o = f.m.register_row(Kind::Object);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_iid), -1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_deleted), 0);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_eligible), 0);
+    const int64_t packed = (int64_t{7} << 32) | 3;
+    f.m.set_i(o, Field::obj_iid, packed);
+    f.m.set_i(o, Field::obj_deleted, 1);
+    f.m.set_i(o, Field::obj_eligible, 1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_iid), packed);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_deleted), 1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_eligible), 1);
+    const int64_t s = f.m.register_row(Kind::Subsystem);
+    EXPECT_THROW(f.m.set_i(s, Field::obj_iid, 1), std::invalid_argument);
+    // A freed row's slot comes back with the defaults.
+    f.m.unregister_row(o);
+    const int64_t o2 = f.m.register_row(Kind::Object);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_iid), -1);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_deleted), 0);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_eligible), 0);
+}

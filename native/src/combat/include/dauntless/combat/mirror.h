@@ -566,6 +566,20 @@ enum class Field : int32_t {
     // mirror cannot name (kept in the ship's `_target_keep`). The same
     // write sets has_target, the referent's Python truth.
     ship_target,
+    // Object, native App layer Stage 9+10 Task A1 (spec
+    // 2026-11-19-native-app-stage9-10 §4.2 A1; our design): what native
+    // presentation reads of an object instead of three Python tables.
+    // obj_iid: the object's render instance in the session map
+    // (host_loop's MissionSession.ship_instances), written ONLY by the
+    // owning engine.core.tracked_instances.TrackedInstances on every
+    // mutating door: -1 no entry (or a None value), an InstanceId as
+    // (index << 32) | generation, -2 a value that is not an InstanceId
+    // (K2's iids rule: the sphere tier). obj_deleted: 1 once
+    // objects._mark_deleted marked the object gone (THE GONE-OBJECT RULE;
+    // the `__dict__["_deleted"]` key stays for Python readers).
+    // obj_eligible: K4's verdict (native_combat.k4_update), 1 while the
+    // object is in damage_eligibility's eligible set.
+    obj_iid, obj_deleted, obj_eligible,
     kCount
 };
 
@@ -746,6 +760,8 @@ struct ObjectRow {
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
     int64_t ship_target = -1;  // Stage 7c Task 2 (Field comment above)
+    // Stage 9+10 Task A1 (Field comment above).
+    int64_t obj_iid = -1, obj_deleted = 0, obj_eligible = 0;
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
     // combat_dump): the ship's hardpoint leaf as an interned leaf id
     // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is

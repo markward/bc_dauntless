@@ -205,7 +205,8 @@ def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
     calls = []
 
     def first(self, old, new):
-        ship.__dict__["_deleted"] = True
+        from engine.appc import objects
+        objects._mark_deleted(ship)     # THE GONE-OBJECT RULE's one marker
     monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", first)
     monkeypatch.setattr(PowerSubsystem, "_trigger_breach",
                         lambda self: calls.append(self))

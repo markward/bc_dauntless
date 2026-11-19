@@ -20,6 +20,7 @@ set(HOST_BINDINGS_SOURCES
     owned_descr.cc
     tick_queues.cc
     proximity_pass.cc
+    row_fields.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

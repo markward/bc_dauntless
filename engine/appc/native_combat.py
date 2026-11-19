@@ -5431,6 +5431,7 @@ def forget_rows() -> None:
     bump_part_gen()     # the cleared mirror's generation is back at 1
     _k2_seen.clear()
     _k2_seen_set.clear()
+    _k4_marked.clear()      # no row it marked is left (Stage 9+10 A1)
     # Every handle changes (the K2 iids cache is keyed on the map and its
     # version only): the kernels' iids tables, which combat_clear empties,
     # are built afresh and sent again.
@@ -10830,6 +10831,10 @@ _K4_REFUSAL_TEXT = {
 }
 _k4_de = None
 _K4_EXACT = float(2 ** 53)
+#: The Object rows k4_update last marked eligible (obj_eligible = 1; native
+#: App layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design): the
+#: rows the next verdict, a refusal or damage_eligibility.reset() clears.
+_k4_marked: list = []
 
 
 def k4_snapshot_stock(de_module) -> None:
@@ -10877,6 +10882,32 @@ def _k4_refused(why: str) -> None:
               % (_K4_REFUSAL_TEXT.get(why, why), why))
 
 
+def _k4_mark(handles) -> None:
+    """K4's verdict onto the rows (Stage 9+10 Task A1): obj_eligible 0 on
+    each row marked before and not now, then 1 on each of `handles` (Object
+    row handles, in the stored set). A row freed since its mark (its ship
+    collected, or a test's forget_rows) raises ValueError and is skipped:
+    there is nothing left to clear."""
+    fid = _fid("obj_eligible")
+    keep = set(handles)
+    for h in _k4_marked:
+        if h not in keep:
+            try:
+                _h.combat_set_i(h, fid, 0)
+            except ValueError:
+                pass
+    for h in handles:
+        _h.combat_set_i(h, fid, 1)
+    _k4_marked[:] = handles
+
+
+def k4_clear_marks() -> None:
+    """Every row k4_update marked eligible back to 0
+    (damage_eligibility.reset: the stored set is empty)."""
+    if _k4_marked:
+        _k4_mark(())
+
+
 def k4_update(player, ships) -> None:
     """damage_eligibility.update's body through K4: the eligible set is
     always stored (counts()["k4_runs"]); a refusal stores the empty set."""
@@ -10907,6 +10938,7 @@ def k4_update(player, ships) -> None:
         _k4_refusals_py[why] += 1
         _k4_refused(why)
         de.set_current(frozenset())
+        k4_clear_marks()
         return
     max_count = de.DEFAULT_MAX_ELIGIBLE
     pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
@@ -10923,13 +10955,21 @@ def k4_update(player, ships) -> None:
         _k4_refused(fresh)
     if idx is None:             # refused (counted by the kernel)
         de.set_current(frozenset())
+        k4_clear_marks()
         return
     ids = set()
+    marks = []
     if player is not None:
         ids.add(id(player))
+        marks.append(ph)
     for i in idx:
-        ids.add(id(ships[i]))
+        ship = ships[i]
+        ids.add(id(ship))
+        h = slot(ship)
+        if h is not None:
+            marks.append(h)
     de.set_current(ids)
+    _k4_mark(marks)
 
 # ── K3: the native torpedo kernel's driver (phase 3) ────────────────────────
 #

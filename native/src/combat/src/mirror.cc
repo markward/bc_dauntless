@@ -327,6 +327,9 @@ constexpr FieldInfo kInfo[] = {
     {"ain_active", Kind::AiNode, FieldType::Ids},
     {"ain_active_set", Kind::AiNode, FieldType::I},
     {"ship_target", Kind::Object, FieldType::Ref},
+    {"obj_iid", Kind::Object, FieldType::I},
+    {"obj_deleted", Kind::Object, FieldType::I},
+    {"obj_eligible", Kind::Object, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -584,6 +587,9 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::def_cooldown_set: return &r.def_cooldown_set;
         case Field::def_ship_stock: return &r.def_ship_stock;
         case Field::warp_hold_stock: return &r.warp_hold_stock;
+        case Field::obj_iid: return &r.obj_iid;
+        case Field::obj_deleted: return &r.obj_deleted;
+        case Field::obj_eligible: return &r.obj_eligible;
         default: return nullptr;
     }
 }

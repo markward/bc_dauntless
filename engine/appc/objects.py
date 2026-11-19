@@ -1639,6 +1639,25 @@ def ObjectGroupWithInfo_Cast(obj):
 
 # ── ObjectClass module-level helpers ──────────────────────────────────────────
 
+def _mark_deleted(obj) -> None:
+    """Mark `obj` gone from the world (THE GONE-OBJECT RULE: an effect-queue
+    entry naming it is skipped at delivery). The one marker (native App
+    layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design):
+    `__dict__["_deleted"] = True`, kept for the Python readers
+    (effect_queue._subject_gone, warp), and the Object row's `obj_deleted`
+    when `obj` has one. A row-less object (a torpedo) keeps only the
+    `__dict__` key, which native code reads through the C-API; an object
+    with no `__dict__` is left alone."""
+    d = getattr(obj, "__dict__", None)
+    if d is None:
+        return
+    d["_deleted"] = True
+    from engine.appc import native_combat
+    h = native_combat.slot(obj)
+    if h is not None:
+        native_combat._h.combat_set_i(h, native_combat._fid("obj_deleted"), 1)
+
+
 def broadcast_object_deleted(obj) -> None:
     """Post ET_DELETE_OBJECT_PUBLIC (source == destination == obj) — BC's
     "this object is leaving the world" notice. 14 SDK files subscribe with
@@ -1658,9 +1677,7 @@ def broadcast_object_deleted(obj) -> None:
     # Gone from the world: an effect-queue entry naming it is skipped at
     # delivery (native damage, THE GONE-OBJECT RULE in
     # engine/appc/effect_queue.py).
-    d = getattr(obj, "__dict__", None)
-    if d is not None:
-        d["_deleted"] = True
+    _mark_deleted(obj)
     import App
     evt = App.TGEvent_Create()
     evt.SetEventType(App.ET_DELETE_OBJECT_PUBLIC)
@@ -1695,9 +1712,7 @@ def forget_deleted_all(objs) -> None:
     from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
     attached = []
     for obj in objs:
-        d = getattr(obj, "__dict__", None)
-        if d is not None:
-            d["_deleted"] = True
+        _mark_deleted(obj)
         if isinstance(obj, Torpedo):
             _forget_torpedo(obj)
         else:

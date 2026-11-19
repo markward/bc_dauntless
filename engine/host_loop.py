@@ -6512,7 +6512,11 @@ class MissionSession:
     manager (which is itself about to be cleared).
     """
     mission_name: str
-    ship_instances:   dict[Any, int] = field(default_factory=TrackedInstances)
+    # The OWNER of the Object rows' obj_iid (Stage 9+10 Task A1): each
+    # mutation here writes the key's row (engine/core/tracked_instances.py),
+    # and a new session's map takes over from the previous one.
+    ship_instances:   dict[Any, int] = field(
+        default_factory=lambda: TrackedInstances(owns_rows=True))
     # Subsystem glow-dimming controllers, keyed by render instance id.
     # Best-effort VFX; ships without the relevant subsystems get fewer regions.
     ship_glow_controllers: dict[int, Any] = field(default_factory=dict)
