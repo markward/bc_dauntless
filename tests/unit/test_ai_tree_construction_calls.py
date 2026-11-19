@@ -32,6 +32,15 @@ Stage 9+10 Task B5 records the AI tree mutators' single calls there too
 handle, each object argument as its handle or type name), and the
 BuilderAI activation, whose body is C, makes no ``_h`` call of its own.
 
+Stage 9+10 Task B6 records the id calls (native/src/host/ai_ids.h): each
+AI node's ``ai_id_init(node)`` (the old ``_allocate_id``, the last
+statement of its base constructor) right after its ``ai_node_init``, and
+each ConditionScript's ``condition_script_id_bind(cond)`` (the old
+``ConditionScript._registry`` store) right after its ``condition_init``
+(which now makes the condition's object id too: no call of its own). The
+pin checks exactly those, and that the sequence WITHOUT them is the one
+recorded before B6 (its digests unchanged).
+
 Stage 7e Task 2 added ONE call per row, its token (which replaced its
 ``weakref.finalize``): ``combat_row_token(h)`` right after its
 ``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
@@ -89,6 +98,9 @@ _FIELD_CALLS = ("combat_set_", "combat_push_", "combat_get_")
 #: `_h`; native/src/host/ai_mutators.h).
 _MUTATOR_CALLS = ("ai_add_child", "ai_set_contained", "ai_add_condition",
                   "ai_set_script_instance", "ai_set_preprocessing")
+#: Stage 9+10 Task B6: the id calls (engine.appc.ai's `_h`;
+#: native/src/host/ai_ids.h), each naming its node's / condition's row.
+_ID_CALLS = ("ai_id_init", "condition_script_id_bind")
 
 
 def _normalise(calls):
@@ -120,6 +132,9 @@ def _normalise(calls):
 
     out = []
     for name, args, result in calls:
+        if name in _ID_CALLS:
+            out.append((name, obj(args[0]), value(result)))
+            continue
         if name in _MUTATOR_CALLS:
             # Stage 9+10 Task B5: (name, node, each argument: an object as
             # obj(), anything else as value(), the result).
@@ -251,10 +266,27 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
         counts = dict(collections.Counter(c[0] for c in seq))
         objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))
         assert objects > 0
+        scripts = sum(1 for c in seq if c[:2] == ("condition_init",
+                                                    "ConditionScript"))
+        assert scripts > 0
         assert counts == dict(EXPECTED_COUNTS,
                               combat_row_token=EXPECTED_COUNTS[
                                   "combat_register"],
-                              combat_row_bind=objects)
+                              combat_row_bind=objects,
+                              ai_id_init=EXPECTED_COUNTS["ai_node_init"],
+                              condition_script_id_bind=scripts)
+        # Stage 9+10 Task B6: each id call right after its row's init (the
+        # constructors make no host call in between); no other call moved.
+        for i, c in enumerate(seq):
+            if c[0] == "ai_id_init":
+                assert seq[i - 1][0] == "ai_node_init", seq[i - 1]
+                assert seq[i - 1][-1] == c[1]
+                assert c[2] is None
+            elif c[0] == "condition_script_id_bind":
+                assert seq[i - 1][:2] == ("condition_init", "ConditionScript")
+                assert seq[i - 1][-1] == c[1]
+                assert c[2] is None
+        seq = [c for c in seq if c[0] not in _ID_CALLS]
         # Stage 7e: each row's token, made at once, naming its handle and
         # making its row object entry (an Object's: just before, handle -1;
         # its entry bound just after); no other call moved.

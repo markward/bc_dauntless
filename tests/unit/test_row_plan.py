@@ -158,15 +158,27 @@ class _Recorder:
         return call
 
 
+# A construction's host calls: its ONE row init (Stage 9+10 Task A3), then
+# its id (Task B6, native/src/host/ai_ids.h): an AI node's `ai_id_init` at
+# the end of ArtificialIntelligence.__init__ (the old _allocate_id's place,
+# spec §4.2 A3: id order unchanged); a condition's id inside its
+# `condition_init` (right after the row, ids.allocate_id's place); a
+# ConditionScript's `condition_script_id_bind` after super().__init__ (the
+# old `_registry` store's place).
 @pytest.mark.parametrize("cls", AI_CLASSES + COND_CLASSES)
-def test_a_construction_is_one_host_call(monkeypatch, cls):
+def test_a_construction_is_its_row_init_and_its_id(monkeypatch, cls):
     _make(cls)                      # the plan, built at the first one
     rec = _Recorder(_h)
     monkeypatch.setattr(ai, "_h", rec)
     monkeypatch.setattr(nc, "_h", rec)
     _make(cls)
-    want = "condition_init" if issubclass(cls, TGCondition) else "ai_node_init"
-    assert rec.calls == [want]
+    if issubclass(cls, ConditionScript):
+        want = ["condition_init", "condition_script_id_bind"]
+    elif issubclass(cls, TGCondition):
+        want = ["condition_init"]
+    else:
+        want = ["ai_node_init", "ai_id_init"]
+    assert rec.calls == want
 
 
 # What the OLD (pre-A3) constructor chain assigned to a mirrored field, per

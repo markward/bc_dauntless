@@ -32,6 +32,7 @@
 #include "focus_edges.h"
 #include "evalfunc_verdict.h"
 #include "ai_mutators.h"
+#include "ai_ids.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22802,6 +22803,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::evalfunc_verdict::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The AI mutators and the builder (ai_mutators.h; Stage 9+10 B5) ─────
     if (dauntless::host::ai_mutators::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The AI node and condition id lookups (ai_ids.h; Stage 9+10 B6) ────
+    if (dauntless::host::ai_ids::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

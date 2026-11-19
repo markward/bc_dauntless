@@ -24,7 +24,7 @@
 //    CondSuper the `condition_super` op). An instance-dict entry of the
 //    hook's name on the object (the node, the condition, the script
 //    instance) answers Override: the Python path for that object. Not a version-tag
-//    check: `ArtificialIntelligence._allocate_id` writes the class attribute
+//    check: the AI id step (ai_ids.cc's `ai_id_init`, once _allocate_id) writes the class attribute
 //    `_next_id` on every node built, which moves every AI class's tag, so a
 //    tag would send every edge after any construction to Python. Never
 //    leaves an error set.

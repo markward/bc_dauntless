@@ -402,6 +402,10 @@ _REQUIRED_BINDINGS = (
     # One init call per AI / condition row, from its type's row plan
     # (Stage 9+10 Task A3, spec §4.2 A3; ai_row_init.cc).
     "ai_node_init", "condition_init", "ai_row_plans_clear",
+    # The AI node and condition id lookups (Stage 9+10 Task B6, ai_ids.h).
+    "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_by_id", "condition_script_by_id",
+    "condition_by_obj_id", "condition_obj_id_forget",
+    "condition_obj_ids_clear",
 )
 
 

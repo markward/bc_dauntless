@@ -26,6 +26,9 @@
 //     old chain's register() and descriptor writes): before configure() the
 //     deferred path (spec §4.2 A3), a constructor run again on an object
 //     with a row, a subclass that filled its dict before super().__init__.
+// condition_init then gives the condition its id (Stage 9+10 Task B6,
+// ai_ids.h): `obj._obj_id = next(ids._counter)` and the object-id map's
+// entry, where TGCondition.__init__'s next statements made them.
 // A mirror store error is ValueError (std::invalid_argument) or
 // RuntimeError (any other std::exception), as the bindings'.
 //

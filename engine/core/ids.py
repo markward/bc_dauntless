@@ -1,6 +1,9 @@
 import itertools
 import weakref
 
+# A plain import: c_getters (below) already requires the host extension.
+import _dauntless_host as _h
+
 from engine.appc import c_getters as _c_getters
 from engine.core import stub_telemetry
 
@@ -20,7 +23,10 @@ def get_object_by_id(obj_id: int) -> "TGObject | None":
         return obj
     ref = _weak_registry.get(obj_id)
     if ref is None:
-        return None
+        # A condition (TGCondition: not a TGObject, E2M0.py:156): the
+        # native id map's answer, None once it is dead (Stage 9+10 Task B6,
+        # native/src/host/ai_ids.h; it replaced register_weak's entries).
+        return _h.condition_by_obj_id(obj_id)
     obj = ref()
     if obj is None:
         # Referent already collected -- drop the dead entry rather than
@@ -41,7 +47,10 @@ def unregister(obj_id: int) -> None:
     also releases each event it dispatches once that dispatch has ended.
     """
     obj = _registry.pop(obj_id, None)
-    _weak_registry.pop(obj_id, None)
+    if _weak_registry.pop(obj_id, None) is None and obj is None:
+        # Neither table held it: a condition's entry goes from the native
+        # id map (Stage 9+10 Task B6).
+        _h.condition_obj_id_forget(obj_id)
     if obj is not None and _findable_hook is not None:
         _findable_hook(obj, False)
 
@@ -54,13 +63,12 @@ def register(obj: "TGObject") -> None:
         _findable_hook(obj, True)
 
 
-def register_weak(obj) -> None:
-    """Register an id-addressable object WITHOUT keeping it alive. For
-    objects whose SDK class relies on __del__ for teardown (TGCondition:
-    ConditionInRange removes its ProximityCheck there) — a strong entry
-    would defeat that. Resolved by get_object_by_id like a strong entry."""
-    obj_id = obj.GetObjID()
-    _weak_registry[obj_id] = _weak_entry(obj, obj_id)
+def clear_weak() -> None:
+    """Every weakly held entry gone: the weak table and the conditions'
+    entries in the native id map (TGCondition's constructor makes them,
+    Stage 9+10 Task B6; before it, register_weak's in the weak table)."""
+    _weak_registry.clear()
+    _h.condition_obj_ids_clear()
 
 
 def hold_weakly(obj) -> None:
@@ -113,10 +121,11 @@ def _weak_entry(obj, obj_id):
 
 
 def allocate_id() -> int:
-    """Hand out the next object id without creating a TGObject. For classes
-    that must be findable via TGObject_GetTGObjectPtr but deliberately are
-    NOT TGObjects (TGCondition: its explicit BC stubs, and before Stage 4d
-    TGObject's catch-all, would have hidden condition-script bugs)."""
+    """Hand out the next object id without creating a TGObject. TGCondition
+    (findable via TGObject_GetTGObjectPtr but deliberately NOT a TGObject:
+    its explicit BC stubs, and before Stage 4d TGObject's catch-all, would
+    have hidden condition-script bugs) takes the same next(_counter) in C
+    (Stage 9+10 Task B6, native/src/host/ai_ids.h)."""
     return next(_counter)
 
 

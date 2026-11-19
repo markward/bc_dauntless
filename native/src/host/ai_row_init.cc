@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "ai_ids.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
 #include "host_bindings.h"
@@ -348,7 +349,11 @@ PyObject* condition_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         PyErr_SetString(PyExc_TypeError, "condition_init(obj)");
         return nullptr;
     }
-    return init_row(args[0], Py_None, 1);
+    PyObject* h = init_row(args[0], Py_None, 1);
+    // Then the condition's id, as `ids.allocate_id()` + `ids.register_weak`
+    // were right after the row (Stage 9+10 Task B6, ai_ids.h).
+    if (h != nullptr && ai_ids::condition_id_init(args[0]) < 0) Py_CLEAR(h);
+    return h;
 }
 
 PyObject* plans_clear(PyObject*, PyObject* const*, Py_ssize_t nargs) {

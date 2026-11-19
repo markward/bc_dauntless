@@ -354,7 +354,7 @@ def _retire():
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
     ids._registry.clear()
-    ids._weak_registry.clear()
+    ids.clear_weak()        # the conditions' native id entries too (B6)
     for _ in range(3):
         gc.collect()
     # Conditions that outlive the collection give their reference back now,

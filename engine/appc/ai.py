@@ -132,16 +132,16 @@ class TGCondition:
         # call from the type's row plan (Stage 9+10 Task A3, spec §4.2 A3:
         # every owned field's `init=` above is written there, so no owned
         # field is assigned below): it lives exactly as long as this object.
+        # Then, in the same call (Stage 9+10 Task B6, native/src/host/
+        # ai_ids.h; spec 2026-11-19-native-app-stage9-10 §5 B-registries):
+        # `self._obj_id = next(ids._counter)` and its entry in the native id
+        # map: E2M0.py:156 finds a condition by id (ids.get_object_by_id).
+        # The entry names the row, never the object: SDK condition scripts
+        # rely on __del__ for teardown (ConditionInRange removes its
+        # ProximityCheck there; ConditionSingleShieldBelow calls
+        # RemoveShieldWatcher; ConditionPulseReady drops its range checks),
+        # which a strong entry would never let run.
         _h.condition_init(self)
-        from engine.core import ids
-        self._obj_id: int = ids.allocate_id()
-        # Weak, not strong: E2M0.py:156 needs conditions findable by id, but
-        # SDK condition scripts rely on __del__ for teardown (ConditionInRange
-        # removes its ProximityCheck there; ConditionSingleShieldBelow calls
-        # RemoveShieldWatcher; ConditionPulseReady drops its range checks). A
-        # strong registry entry would keep every condition alive for the rest
-        # of the process and that teardown would never run.
-        ids.register_weak(self)
         # Weak references to the handlers (ConditionalAI, TGConditionAction,
         # ConditionEventCreator), as BC's non-owning C++ pointers: a
         # condition never keeps the AI that watches it alive. Held strongly,
@@ -263,12 +263,11 @@ class ConditionScript(TGCondition):
     call `self.pCodeCondition.GetObjID()` on the first line of their
     `RegisterExternalFunctions`, and the resulting id is what
     `CallExternalFunction` resolves back to this object to find the script
-    instance to call. Weakref registry, mirroring ArtificialIntelligence's --
-    a strong one would keep every condition alive past its AI tree and
-    ConditionInRange.__del__ (which deletes its proximity sphere) would never
-    run.
+    instance to call. Found through the native id map, as
+    ArtificialIntelligence's (Stage 9+10 Task B6, ai_ids.h): it names the
+    row, so it never keeps a condition alive past its AI tree
+    (ConditionInRange.__del__, which deletes its proximity sphere, runs).
     """
-    _registry: dict = {}
     # OWNED by the condition's row (Stage 9+10 Task A2, spec §4.2 A2, §15
     # item 12; our design): the script instance kept as itself in
     # `_instance_keep`, the row holding its presence, its id() and
@@ -282,7 +281,8 @@ class ConditionScript(TGCondition):
 
     def __init__(self, module_name: str = "", class_name: str = "", *args):
         super().__init__()
-        ConditionScript._registry[self._obj_id] = weakref.ref(self)
+        # The id entry ConditionScript_GetByID reads (Stage 9+10 B6).
+        _h.condition_script_id_bind(self)
         self._module_name = module_name
         self._class_name = class_name
         self._args = args
@@ -372,15 +372,10 @@ def ConditionScript_GetByID(obj_id) -> "ConditionScript | None":
     than the `{"Name": <method>}` an AI script sends, because the method lives
     on the *condition's* script instance, not the AI's. Dispatch therefore has
     to come back through this lookup. Mirrors
-    ArtificialIntelligence_GetAIByID.
+    ArtificialIntelligence_GetAIByID: the native id map's answer, None once
+    the condition is dead (Stage 9+10 Task B6, ai_ids.h).
     """
-    ref = ConditionScript._registry.get(obj_id)
-    if ref is None:
-        return None
-    cond = ref()
-    if cond is None:
-        ConditionScript._registry.pop(obj_id, None)
-    return cond
+    return _h.condition_script_by_id(obj_id)
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────
@@ -471,11 +466,12 @@ class ArtificialIntelligence:
     US_INVALID = 3
     US_NUM_STATUSES = 4
 
+    # The id counter (stays Python: spec 2026-11-19 §5 B-registries). The
+    # id -> AI lookup for ArtificialIntelligence_GetAIByID is native (Stage
+    # 9+10 Task B6, ai_ids.h): it names the node's row, so a node that goes
+    # out of scope is not pinned; SDK look-ups against a stale ID return
+    # None, matching Appc's "AI was destroyed" semantics.
     _next_id = 1
-    # id -> AI registry for ArtificialIntelligence_GetAIByID. Weak refs so
-    # AIs that go out of scope don't pin the registry; SDK look-ups against
-    # a stale ID return None, matching Appc's "AI was destroyed" semantics.
-    _registry: "dict[int, weakref.ref[ArtificialIntelligence]]" = {}
 
     # ── Conformance to BC's AI base, checked 2026-08-10 ──────────────────────
     # spec/ArtificialIntelligence.md §2 (reviewed-not-tested) gives the real
@@ -587,19 +583,16 @@ class ArtificialIntelligence:
         # for inspection (the AI inspector may surface it later); always
         # eagerly initialised so a reader always finds it.
         self._last_script_error: "tuple | None" = None
-        type(self)._allocate_id(self)
+        # self._id = ArtificialIntelligence._next_id, the counter advanced,
+        # and the id's entry in the native map (Stage 9+10 Task B6,
+        # ai_ids.h; the old _allocate_id).
+        _h.ai_id_init(self)
 
     def __reduce_ex__(self, protocol):
         return (_rebuild_row, (type(self), "AiNode"), _row_state(self))
 
     def __setstate__(self, state) -> None:
         _set_row_state(self, state)
-
-    @classmethod
-    def _allocate_id(cls, ai) -> None:
-        ai._id = ArtificialIntelligence._next_id
-        ArtificialIntelligence._next_id += 1
-        ArtificialIntelligence._registry[ai._id] = weakref.ref(ai)
 
     # ── Identity ─────────────────────────────────────────────────────────────
     def GetID(self) -> int:               return self._id
@@ -1433,6 +1426,10 @@ def _log_condition_event_failure(e) -> None:
 _h.tickq_install(ObjectGroup._post_changed, _log_condition_event_failure)
 # The module the row init calls read (Stage 9+10 Task A3, ai_row_init.h).
 _h.ai_row_init_install(native_combat.__dict__)
+# The class and module the id calls read their counters from (Stage 9+10
+# Task B6, ai_ids.h).
+from engine.core import ids as _ids  # noqa: E402
+_h.ai_ids_install(ArtificialIntelligence, _ids.__dict__)
 # The stock hooks a row's hook verdict names, as defined (Stage 9+10 B1).
 native_combat.freeze_stock_hooks()
 
@@ -2703,9 +2700,7 @@ def ArtificialIntelligence_GetAIByID(ai_id: int):
     + AI/Preprocessors.py:1405): an AI tree records leaf IDs via GetID() and
     later resolves them back through App.ArtificialIntelligence_GetAIByID for
     cross-tick dispatch (the tree may have been re-entrant-edited in
-    between, so a stale ID must safely return None).
+    between, so a stale ID must safely return None). The native id map's
+    answer (Stage 9+10 Task B6, ai_ids.h).
     """
-    ref = ArtificialIntelligence._registry.get(int(ai_id))
-    if ref is None:
-        return None
-    return ref()
+    return _h.ai_by_id(int(ai_id))

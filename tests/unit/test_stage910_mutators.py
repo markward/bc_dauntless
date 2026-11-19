@@ -941,9 +941,11 @@ def test_the_root_writes_are_native(host_calls):
     PlainAI(None, "warm")               # its type's row plan, made once
     host_calls.calls.clear()
     ai_driver._activate_builder(b)
-    # The block's PlainAI construction is its own init call; the root's
-    # `_contained_ai` and `_activated` writes make none.
-    assert host_calls.calls == ["ai_node_init"]
+    # The block's PlainAI construction is its own init and id calls (Stage
+    # 9+10 Task B6: `ai_id_init`, the old _allocate_id at the end of the
+    # constructor); the root's `_contained_ai` and `_activated` writes make
+    # none.
+    assert host_calls.calls == ["ai_node_init", "ai_id_init"]
     assert b._activated is True and b._contained_ai.GetName() == "x"
 
 
