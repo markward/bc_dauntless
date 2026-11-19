@@ -10963,9 +10963,19 @@ def _view_handle(fr, skips, feed):
 
 def _count_skips(table, got, feed) -> None:
     """Add one frame's {reason: n} into `table`, each reason's first
-    occurrence logged once."""
+    occurrence logged once. A VFX entry's "frames" skip (D2 review Low-1) is
+    worded as what it is: an entry whose set is outside the frames table,
+    which frames.py dropped too unless both sets were mapped regions of one
+    system (a left-behind region set does stay in the table)."""
     for why, n in got.items():
         table[why] = table.get(why, 0) + n
+        if feed == "vfx feed" and why.endswith("_frames"):
+            _log_once((feed, why),
+                      "%s: an entry in a set the frames table does not hold "
+                      "was skipped (%s); Python dropped it too unless both "
+                      "sets were mapped regions of one system; the rest of "
+                      "the frame is drawn" % (feed, why))
+            continue
         _log_once((feed, why),
                   "%s: an item the mirror cannot answer was skipped (%s); "
                   "the rest of the frame is drawn" % (feed, why))
@@ -11171,7 +11181,10 @@ def torpedo_feed_counts() -> dict:
 # builders and _warp_in_flash_params are deleted, with no Python copy. An
 # entry the frames table cannot answer (a set with no Set row, a live set
 # outside the set manager) is skipped and counted (vfx_feed_counts), its
-# reason logged once; every other entry is drawn. The explosion lights are
+# reason logged once; every other entry is drawn. A "frames" skip is not
+# always a difference from Python: frames.py dropped an entry in a set
+# outside the view's frame too, and placed one only when both sets were
+# mapped regions of one system (D2 review Low-1). The explosion lights are
 # built by torpedo_feed's binding (they blend with its lights) and their
 # skips counted here too. The particle emitters (Task D3,
 # native/src/host/particle_records.h) are pushed by the same call, from the

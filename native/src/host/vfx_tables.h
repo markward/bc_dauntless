@@ -198,9 +198,12 @@ struct FeedCtx {
     dauntless::combat::FrameTable frames;
 };
 
-// Items a feed dropped that Python would have placed or dropped by its own
-// reading: `set_row` an entry whose set has no Set row (-2), `frames` a
-// live set the frames table does not hold (not in the set manager).
+// Items a feed dropped, counted: `set_row` an entry whose set has no Set
+// row (-2), `frames` a live set the frames table does not hold (not in the
+// set manager). Neither is always a difference from Python: frames.py
+// dropped such an entry too (an unmapped set outside the view's frame),
+// and placed one only when both sets were mapped regions of one system
+// (D2 review Low-1).
 struct FeedSkips {
     std::int64_t set_row = 0, frames = 0;
 };

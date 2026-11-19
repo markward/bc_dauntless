@@ -211,8 +211,10 @@ def test_the_tables_hold_no_python_reference():
 
 def test_an_entry_the_frames_table_cannot_place_is_skipped_and_counted():
     """A live set outside the set manager has no frames-table entry: its hit,
-    shockwave, flash and explosion light are dropped and counted (frames.py
-    could compute its frame; the table cannot), the rest drawn."""
+    shockwave, flash and explosion light are dropped and counted, the rest
+    drawn. Python dropped them too here (an unmapped set outside the view's
+    frame); it placed such an entry only when both sets were mapped regions
+    of one system (D2 review Low-1)."""
     viewed = viewed_set()
     stray = App.SetClass_Create()              # never added to the manager
     native_combat.reset_vfx_feed_counts()
@@ -233,3 +235,67 @@ def test_an_entry_the_frames_table_cannot_place_is_skipped_and_counted():
         "explosion_frames": 1}
     native_combat.reset_vfx_feed_counts()
     assert not any(native_combat.vfx_feed_counts()["skips"].values())
+
+
+def test_the_frames_skip_is_logged_as_what_python_may_have_dropped(capsys):
+    """D2 review Low-1: the "frames" skip is not something Python would
+    always have drawn -- frames.py dropped an entry in a set outside the
+    view's frame too, unless both were mapped regions of one system. Its
+    one stderr line says so, not "the mirror cannot answer"."""
+    viewed_set()
+    stray = App.SetClass_Create()              # never added to the manager
+    native_combat.reset_vfx_feed_counts()
+    native_combat._logged_once.discard(("vfx feed", "hit_vfx_frames"))
+    hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=stray)
+    capsys.readouterr()
+    assert native_combat.vfx_feed() is True
+    err = capsys.readouterr().err
+    line = [ln for ln in err.splitlines() if "hit_vfx_frames" in ln]
+    assert len(line) == 1, err
+    assert "cannot answer" not in line[0], line
+    assert "mapped regions of one system" in line[0], line
+
+
+class _BadBool:
+    def __bool__(self):
+        raise ValueError("no truth here")
+
+
+def test_set_enabled_raises_the_argument_s_bool_error_and_changes_nothing():
+    """D2 review Low-2: bool(on) raising is that error, raised cleanly
+    (Python's `bool(on)`), and the shake keeps its setting -- not a
+    disabled shake and a pending error."""
+    camera_shake.set_enabled(True)
+    with pytest.raises(ValueError, match="no truth here"):
+        camera_shake.set_enabled(_BadBool())
+    assert camera_shake.enabled() is True
+
+
+def test_a_fractional_severity_is_compared_before_it_is_truncated():
+    """D2 review Nit-3: the deleted spawn compared `severity ==
+    Severity.SHIELD` first, then stored int(severity): 0.5 is not SHIELD,
+    so it is a stored entry of severity 0; 0 and 0.0 are SHIELD (no-ops)."""
+    hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), severity=0)
+    hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), severity=0.0)
+    assert _h.hit_vfx_rows() == []
+    hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), severity=0.5)
+    rows = _h.hit_vfx_rows()
+    assert len(rows) == 1 and rows[0][2] == 0
+
+
+def test_warp_in_spawn_returns_its_own_row_without_reading_the_table(
+        monkeypatch):
+    """D2 review Nit-5: spawn returns the one flash it made (a value), and
+    reads no table back to find it."""
+    pSet = viewed_set()
+    first = warp_in_flash.spawn(pSet, (1.0, 2.0, 3.0), (0.0, 1.0, 0.0), 2.0,
+                                1.5)
+    monkeypatch.setattr(_h, "warp_in_flash_rows", None)   # not called
+    second = warp_in_flash.spawn(pSet, (4.0, 5.0, 6.0), (0.0, 0.0, 1.0), 3.0,
+                                 2.5)
+    monkeypatch.undo()
+    assert first.center == (1.0, 2.0, 3.0) and first.radius == 2.0
+    assert (second.set_name, second.center, second.forward, second.radius,
+            second.age, second.lifetime) == (
+        pSet.GetName(), (4.0, 5.0, 6.0), (0.0, 0.0, 1.0), 3.0, 0.0, 2.5)
+    assert warp_in_flash.active()[-1] == second

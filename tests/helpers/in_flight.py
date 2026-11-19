@@ -10,15 +10,16 @@ Not a list, so not here: the combat effect queue's held entries (a condition
 write's or a hit's effects awaiting the tick boundary, the death check among
 them). tests/conftest.py drops them through native_combat.reset();
 headless_mission.clear_in_flight through effect_queue.reset(). Nor the
-native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, warp-in flashes,
-explosion lights), the ship death walk (C1), the subsystem cascade and the
-lifetime countdown (C2), the damage-system queues and their test observer
-(C3), the presentation observer (E1), the effect drain's test body (D4):
-both clear them through
-:data:`IN_FLIGHT_RESETS`. Not the particle
-registry (D3): it was never in either list; conftest clears it through
-host_loop.reset_mission_state (particles.reset), as it cleared the Python
-list.
+native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, explosion
+lights), the ship death walk (C1), the subsystem cascade and the lifetime
+countdown (C2), the damage-system queues and their test observer (C3), the
+presentation observer (E1), the effect drain's test body (D4): both clear
+them through :data:`IN_FLIGHT_RESETS`. Not the warp-in flash table (D2): it
+was never in either list; conftest resets it on its own, with the "warp in"
+dials (warp_in_flash.reset), and clear_in_flight leaves it, as before (D2
+review Nit-1). Not the particle registry (D3): it was never in either list;
+conftest clears it through host_loop.reset_mission_state (particles.reset),
+as it cleared the Python list.
 """
 
 IN_FLIGHT = (

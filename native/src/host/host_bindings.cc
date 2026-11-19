@@ -19500,7 +19500,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("shockwaves"),
-          "Replace the active warp-core breach shockwaves: a list of dicts with "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): replace the active warp-core breach "
+          "shockwaves: a list of dicts with "
           "keys world_center (a (cx,cy,cz) tuple), max_radius, age, lifetime.");
 
     m.def("set_warp_in_flashes",
@@ -19520,7 +19522,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("flashes"),
-          "Replace the active warp-in flashes (warp-in spec 6.3; NOT the "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): replace the active warp-in flashes "
+          "(warp-in spec 6.3; NOT the "
           "screen-space set_warp_flash_intensity): a list of dicts with keys "
           "world_center (render-space (x,y,z)), forward (unit (x,y,z)), "
           "radius (GU), age, lifetime.");
@@ -19540,7 +19544,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("params"),
-          "Warp-in flash look (the \"warp in\" dials): dict with any of "
+          "TEST-ONLY (the live look is pushed by warp_in_dials through "
+          "warp_in_flash_set_params; Stage 9+10 D2): warp-in flash look (the "
+          "\"warp in\" dials): dict with any of "
           "core_radii, streak_radii, ring_radii, intensity, streak_end, "
           "ring_rise (fractions of the life), tint ((r,g,b)). "
           "Absent keys keep their value.");
@@ -19578,7 +19584,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("vfx"),
-          "Set the active hit-VFX list, applied each frame(). Each dict has "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): set the active hit-VFX list, "
+          "applied each frame(). Each dict has "
           "position + normal + severity + age, plus optional spark fields "
           "(instance_id, body_point, body_normal, weapon_kind, spark_count).");
 
@@ -19662,7 +19670,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("emitters"),
-          "Set the active particle-emitter list, applied each frame().");
+          "TEST-ONLY (the live feed is particle_records.h particles_feed, "
+          "from the native registry; Stage 9+10 D3): set the active "
+          "particle-emitter list, applied each frame().");
 
     m.def("set_phaser_beams",
           [](const std::vector<py::dict>& descs) {

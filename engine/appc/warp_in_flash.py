@@ -36,8 +36,8 @@ def _default_lifetime():
 def spawn(pSet, center, forward, radius, lifetime=None) -> WarpInFlash:
     name = pSet.GetName() if pSet is not None else ""
     life = _default_lifetime() if lifetime is None else lifetime
-    _h.warp_in_flash_spawn(pSet, name, center, forward, radius, life)
-    return _value(_h.warp_in_flash_rows()[-1])
+    return _value(_h.warp_in_flash_spawn(pSet, name, center, forward, radius,
+                                         life))
 
 
 def _value(row) -> WarpInFlash:

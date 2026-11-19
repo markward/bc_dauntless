@@ -165,9 +165,15 @@ void hit_spawn(py::handle position, py::handle normal, py::handle severity,
                py::handle instance_id, py::handle body_point,
                py::handle body_normal, py::handle weapon_kind,
                py::handle spark_count, py::handle pset) {
-    // if severity == Severity.SHIELD: return
+    // if severity == Severity.SHIELD: return -- compared BEFORE int() (D2
+    // review Nit-3): 0.5 is not SHIELD, it is stored as int(0.5) == 0.
+    PyObject* zero = PyLong_FromLong(0);  // int(Severity.SHIELD)
+    if (zero == nullptr) throw py::error_already_set();
+    const int shield = PyObject_RichCompareBool(severity.ptr(), zero, Py_EQ);
+    Py_DECREF(zero);
+    if (shield < 0) throw py::error_already_set();
+    if (shield == 1) return;
     const std::int64_t sev = as_int(severity);
-    if (sev == 0) return;
     HitVfx e;
     e.position = point_attrs(position);
     if (!normal.is_none()) e.normal = point_attrs(normal);
@@ -225,9 +231,16 @@ py::list shock_rows() {
 
 // ── Warp-in flashes ────────────────────────────────────────────────────────
 
-void warp_spawn(py::handle pset, const std::string& set_name,
-                py::handle center, py::handle forward, py::handle radius,
-                py::handle lifetime) {
+py::tuple warp_row(const WarpInFlash& f) {
+    return py::make_tuple(f.set_name, object_of(f.set), tup(f.center),
+                          tup(f.forward), f.radius, f.age, f.lifetime);
+}
+
+// The flash made, as its row (warp_in_flash.spawn's value; D2 review
+// Nit-5: no readback of the whole table to find it).
+py::tuple warp_spawn(py::handle pset, const std::string& set_name,
+                     py::handle center, py::handle forward, py::handle radius,
+                     py::handle lifetime) {
     WarpInFlash f;
     f.set_name = set_name;
     f.set = pset.is_none() ? -1 : handle_of(pset, cb::Kind::Set);
@@ -236,16 +249,15 @@ void warp_spawn(py::handle pset, const std::string& set_name,
     f.radius = as_float(radius);
     f.lifetime = as_float(lifetime);
     WarpInTable& t = st().warps;
+    py::tuple row = warp_row(f);
     t.entries.push_back(std::move(f));
     t.spawned += 1;
+    return row;
 }
 
 py::list warp_rows() {
     py::list out;
-    for (const WarpInFlash& f : st().warps.entries)
-        out.append(py::make_tuple(f.set_name, object_of(f.set), tup(f.center),
-                                  tup(f.forward), f.radius, f.age,
-                                  f.lifetime));
+    for (const WarpInFlash& f : st().warps.entries) out.append(warp_row(f));
     return out;
 }
 
@@ -576,10 +588,12 @@ void install(py::module_& m) {
     m.def("warp_in_flash_spawn",
           [](py::object pSet, const std::string& set_name, py::object center,
              py::object forward, py::object radius, py::object lifetime) {
-              warp_spawn(pSet, set_name, center, forward, radius, lifetime);
+              return warp_spawn(pSet, set_name, center, forward, radius,
+                                lifetime);
           },
           py::arg("pSet"), py::arg("set_name"), py::arg("center"),
-          py::arg("forward"), py::arg("radius"), py::arg("lifetime"));
+          py::arg("forward"), py::arg("radius"), py::arg("lifetime"),
+          "Append a flash; its row, as warp_in_flash_rows gives it.");
     m.def("warp_in_flash_advance", [](double dt) { st().warps.advance(dt); },
           py::arg("dt"));
     m.def("warp_in_flash_reset", [] { st().warps.reset(); });
@@ -666,7 +680,11 @@ void install(py::module_& m) {
     m.def("camera_shake_enabled", [] { return st().shake.enabled; });
     m.def("camera_shake_set_enabled",
           [](py::object on) {
-              st().shake.set_enabled(PyObject_IsTrue(on.ptr()) == 1);
+              // bool(on): its error raised as is, nothing changed (D2
+              // review Low-2).
+              const int truth = PyObject_IsTrue(on.ptr());
+              if (truth < 0) throw py::error_already_set();
+              st().shake.set_enabled(truth == 1);
           },
           py::arg("on"));
     m.def("camera_shake_configure",
