@@ -73,11 +73,11 @@ def _drop_wrappers(table):
     for _refs, internal in list(table.values()):
         owners.append(internal)
         for cond in list(internal.lCodeConditions):
-            cd = getattr(cond, "__dict__", None)
-            inst = cd.get("_instance") if cd is not None else None
+            # `_instance` is owned (Stage 9+10 Task A2): the attribute.
+            inst = getattr(cond, "_instance", None)
             if inst is not None:
                 owners.append(inst)
-                cd["_instance"] = None
+                cond._instance = None
     # Their event handlers and processes stop first (as release_tree's).
     ai_teardown.silence(owners)
 

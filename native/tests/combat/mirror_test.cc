@@ -1392,3 +1392,58 @@ TEST(Mirror, ObjectRowPresentationFields) {
     EXPECT_EQ(f.m.get_i(o2, Field::obj_deleted), 0);
     EXPECT_EQ(f.m.get_i(o2, Field::obj_eligible), 0);
 }
+
+// Stage 9+10 Task A2 (spec 2026-11-19-native-app-stage9-10 §4.2 A2): the
+// AiNode and Condition fields the AI edges read, their names, kinds, types
+// and defaults (a hook 2: not decided, ask Python; every flag 0, NONE;
+// nothing set), each a plain writable int on its own kind only, and a freed
+// slot coming back with the defaults.
+TEST(Mirror, AiAndConditionEdgeFields) {
+    Fixture f;
+    struct Spec {
+        Field field;
+        const char* name;
+        Kind kind;
+        int64_t initial;
+    };
+    const Spec specs[] = {
+        {Field::ain_hook, "ain_hook", Kind::AiNode, 2},
+        {Field::ain_script_inst_set, "ain_script_inst_set", Kind::AiNode, 0},
+        {Field::ain_script_inst_addr, "ain_script_inst_addr", Kind::AiNode, 0},
+        {Field::ain_focus_got, "ain_focus_got", Kind::AiNode, 0},
+        {Field::ain_focus_lost, "ain_focus_lost", Kind::AiNode, 0},
+        {Field::ain_done_fired, "ain_done_fired", Kind::AiNode, 0},
+        {Field::ain_done_fired_set, "ain_done_fired_set", Kind::AiNode, 0},
+        {Field::ain_memo_verdict_fn_addr, "ain_memo_verdict_fn_addr", Kind::AiNode, 0},
+        {Field::ain_memo_verdict, "ain_memo_verdict", Kind::AiNode, 0},
+        {Field::cond_hook, "cond_hook", Kind::Condition, 2},
+        {Field::cond_active, "cond_active", Kind::Condition, 0},
+        {Field::cond_inst_set, "cond_inst_set", Kind::Condition, 0},
+        {Field::cond_inst_addr, "cond_inst_addr", Kind::Condition, 0},
+        {Field::cond_inst_activate, "cond_inst_activate", Kind::Condition, 0},
+        {Field::cond_inst_deactivate, "cond_inst_deactivate", Kind::Condition, 0},
+    };
+    int64_t n = f.m.register_row(Kind::AiNode);
+    int64_t c = f.m.register_row(Kind::Condition);
+    int64_t v = 101;
+    for (const Spec& s : specs) {
+        EXPECT_STREQ(field_name(s.field), s.name);
+        EXPECT_EQ(field_kind(s.field), s.kind);
+        EXPECT_EQ(field_type(s.field), FieldType::I);
+        const int64_t own = s.kind == Kind::AiNode ? n : c;
+        const int64_t other = s.kind == Kind::AiNode ? c : n;
+        EXPECT_EQ(f.m.get_i(own, s.field), s.initial) << s.name;
+        f.m.set_i(own, s.field, v);
+        EXPECT_EQ(f.m.get_i(own, s.field), v) << s.name;
+        EXPECT_THROW(f.m.set_i(other, s.field, 1), std::invalid_argument) << s.name;
+        ++v;
+    }
+    f.m.unregister_row(n);
+    f.m.unregister_row(c);
+    n = f.m.register_row(Kind::AiNode);
+    c = f.m.register_row(Kind::Condition);
+    for (const Spec& s : specs) {
+        const int64_t own = s.kind == Kind::AiNode ? n : c;
+        EXPECT_EQ(f.m.get_i(own, s.field), s.initial) << s.name;
+    }
+}

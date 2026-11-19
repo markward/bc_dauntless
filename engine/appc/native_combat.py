@@ -3343,33 +3343,97 @@ class OwnedKeptPresence(OwnedKept):
 
 
 class OwnedKeptInstance(OwnedKept):
-    """PreprocessingAI._preprocessing_instance, the preprocessor's script
-    instance (Stage 7c Task 3, spec §4.4; our design): the row holds its
-    presence (ain_pre_inst_set), its `id()` (ain_pre_inst_addr; the keep
-    holds the object, so the address is not reused while the row names it)
-    and what the SelectTarget gate's DamageEvent test is for its CLASS
-    (ain_pre_inst_damage_event, `_damage_event_flag`, decided at the write;
-    spec R14: an instance-level DamageEvent is not seen); the object sits in
-    the keep. Every write also clears the walk's SelectTarget latch
-    (ain_select_latched; 5c Task 4, PF10): a new instance is gated
-    afresh."""
+    """A script instance kept as itself (Stage 7c Task 3, spec §4.4;
+    generalised by Stage 9+10 Task A2, spec 2026-11-19-native-app-stage9-10
+    §4.2 A2; our design): the row holds its presence (`key`), its `id()`
+    (`addr_key`, 0 for None; the keep holds the object, so the address is
+    not reused while the row names it) and, for each method name in
+    `flags`, `_method_flag` of it into the matching `flag_keys` field,
+    decided from the instance's CLASS at the write (R14: an instance-level
+    method is not seen); the object sits in `<name>_keep`. Declared as:
 
-    def __init__(self) -> None:
-        super().__init__(int, key="ain_pre_inst_set")
+    - PreprocessingAI._preprocessing_instance (ain_pre_inst_set /
+      ain_pre_inst_addr, `select_gate`): also what the SelectTarget gate's
+      DamageEvent test is for its class (ain_pre_inst_damage_event,
+      `_damage_event_flag`), and every write clears the walk's SelectTarget
+      latch (ain_select_latched; 5c Task 4, PF10): a new instance is gated
+      afresh.
+    - PlainAI._script_instance (ain_script_inst_set / ain_script_inst_addr).
+    - ConditionScript._instance (cond_inst_set / cond_inst_addr; Activate /
+      Deactivate into cond_inst_activate / cond_inst_deactivate).
+
+    A `focus` field (the first two) has GotFocus / LostFocus's flags for
+    the node's FOCUS instance (aitree's focus_instance_of: `_script_instance`
+    when not None, else `_preprocessing_instance`), so they are written
+    from that instance, after the row and the keep, on every write of
+    either (`_write_focus_flags`)."""
+
+    def __init__(self, key, addr_key, flags=(), flag_keys=(),
+                 select_gate=False, focus=False) -> None:
+        if len(flags) != len(flag_keys):
+            raise TypeError("one flag key per flag name")
+        super().__init__(int, key=key)
+        self._addr_key = addr_key
+        self._flags = tuple(zip(flags, flag_keys))
+        self._select_gate = select_gate
+        self._focus = focus
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
                                     _push_code("PUSH_INT")) != 0
 
     def _row_write(self, h, value) -> None:
-        if value is None:
-            vals = (0, 0, DAMAGE_EVENT_NONE)
+        # Every flag first: a class whose MRO walk raises writes nothing.
+        flags = () if self._focus else tuple(
+            (key, _method_flag(value, name)) for name, key in self._flags)
+        gate = _damage_event_flag(value) if (
+            self._select_gate and value is not None) else DAMAGE_EVENT_NONE
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid(self._addr_key),
+                        0 if value is None else id(value))
+        for key, flag in flags:
+            _h.combat_set_i(h, _fid(key), flag)
+        if self._select_gate:
+            _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), gate)
+            _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+
+    def _write(self, obj, h, value) -> None:
+        super()._write(obj, h, value)
+        if self._focus:
+            _write_focus_flags(obj, h, self, value)
+
+
+#: The focus instance's fields, in focus_instance_of's order (aitree.cc):
+#: `_script_instance` when not None, else `_preprocessing_instance`.
+_FOCUS_FIELDS = ("_script_instance", "_preprocessing_instance")
+
+
+def _write_focus_flags(obj, h, written, value) -> None:
+    """The node's focus-instance flags (`written._flags`: (method name, row
+    key) pairs, GotFocus / LostFocus) after focus field `written` took
+    `value` (Stage 9+10 Task A2; our design): the focus instance from the
+    node's owned focus fields in `_FOCUS_FIELDS` order, `value` standing
+    for `written` and every other one read through its descriptor (only a
+    node declaring both, a mod's multiple inheritance, reads one). A focus
+    field the node's class does not declare as a focus OwnedKeptInstance
+    is not read: the flags speak for the owned fields only."""
+    inst = None
+    cls = type(obj)
+    for name in _FOCUS_FIELDS:
+        field = _class_attr(cls, name)
+        if field is written:
+            inst = value
+        elif type(field) is not OwnedKeptInstance or not field._focus:
+            continue
         else:
-            vals = (1, id(value), _damage_event_flag(value))
-        _h.combat_set_i(h, self._id(), vals[0])
-        _h.combat_set_i(h, _fid("ain_pre_inst_addr"), vals[1])
-        _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), vals[2])
-        _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+            try:
+                inst = field._get_slow(obj)
+            except AttributeError:
+                inst = None         # never set
+        if inst is not None:
+            break
+    for name, key in written._flags:
+        _h.combat_set_i(h, _fid(key), _method_flag(inst, name))
 
 
 class OwnedKeptMethod(OwnedKept):
@@ -3842,18 +3906,52 @@ def _damage_event_flag(value) -> int:
 
     Accepted divergence (R14): an instance-level DamageEvent (in the
     instance's own __dict__) is not seen."""
-    cls = type(value)
+    return _class_method_flag(type(value), "DamageEvent")
+
+
+def _class_method_flag(cls, name) -> int:
+    """`_damage_event_flag`'s rule for any method `name` of class `cls`
+    (R14): ASK (2) when the class answers attributes through code or the
+    attribute is a descriptor other than a plain function, CLASS (1) for a
+    plain function or a non-descriptor callable, NONE (0) otherwise."""
     if (_class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE
             or _class_attr(cls, "__getattr__") is not _NO_CLASS_ATTR):
-        return DAMAGE_EVENT_ASK
-    attr = _class_attr(cls, "DamageEvent")
+        return METHOD_ASK
+    attr = _class_attr(cls, name)
     if attr is _NO_CLASS_ATTR:
-        return DAMAGE_EVENT_NONE
+        return METHOD_NONE
     if type(attr) is _FUNCTION_TYPE:
-        return DAMAGE_EVENT_CLASS
+        return METHOD_CLASS
     if _class_attr(type(attr), "__get__") is not _NO_CLASS_ATTR:
-        return DAMAGE_EVENT_ASK
-    return DAMAGE_EVENT_CLASS if callable(attr) else DAMAGE_EVENT_NONE
+        return METHOD_ASK
+    return METHOD_CLASS if callable(attr) else METHOD_NONE
+
+
+#: `_method_flag`'s three values (native App layer Stage 9+10 Task A2, spec
+#: 2026-11-19-native-app-stage9-10 §4.2 A2; our design). The same numbers
+#: as DAMAGE_EVENT_*.
+METHOD_NONE = 0     # nothing callable: native code calls nothing
+METHOD_CLASS = 1    # a class-level callable: native code may call it
+METHOD_ASK = 2      # decided by Python every time
+
+
+def _method_flag(value, name) -> int:
+    """What `callable(getattr(value, name, None))` is for `value`, decided
+    from its CLASS at the write (Stage 9+10 Task A2; spec §4.2 A2; our
+    design): `_damage_event_flag`'s rule (`_class_method_flag`) for method
+    `name`, PLUS METHOD_ASK when the class defines `__bool__` or `__len__`
+    anywhere in its MRO: a caller that tests the instance by truthiness
+    first (`ConditionScript.SetActive`'s `if self._instance`, spec §15 item
+    12) runs Python there. None is the absent instance: METHOD_NONE.
+    Accepted divergence (R14): an instance-level `name` is not seen. The
+    flag does not say whether the call raises."""
+    if value is None:
+        return METHOD_NONE
+    cls = type(value)
+    if (_class_attr(cls, "__bool__") is not _NO_CLASS_ATTR
+            or _class_attr(cls, "__len__") is not _NO_CLASS_ATTR):
+        return METHOD_ASK
+    return _class_method_flag(cls, name)
 
 
 _FUNCTION_TYPE = type(_damage_event_flag)

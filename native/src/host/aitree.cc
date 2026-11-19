@@ -136,6 +136,7 @@ struct Names {
     PyObject* script_instance;       // "_script_instance"
     PyObject* preprocessing_instance; // "_preprocessing_instance"
     PyObject* preprocessing_instance_keep; // "_preprocessing_instance_keep"
+    PyObject* script_instance_keep;  // "_script_instance_keep"
     PyObject* ais;                   // "_ais"
     PyObject* ais_unnamed;           // "_ais_unnamed"
     PyObject* conditional_cls;       // "ConditionalAI"
@@ -263,6 +264,7 @@ const Names* names() {
         {&n->script_instance, "_script_instance"},
         {&n->preprocessing_instance, "_preprocessing_instance"},
         {&n->preprocessing_instance_keep, "_preprocessing_instance_keep"},
+        {&n->script_instance_keep, "_script_instance_keep"},
         {&n->ais, "_ais"},
         {&n->ais_unnamed, "_ais_unnamed"},
         {&n->conditional_cls, "ConditionalAI"},
@@ -1745,6 +1747,8 @@ PyObject* kept_value(PyObject* o, std::int64_t h, dauntless::combat::Field prese
 // The row's `ain_isa` bit for PreprocessingAI (native_combat._ain_isa:
 // bit k-1 for handler kind k; PreprocessingAI is kind 6).
 constexpr std::int64_t kIsaPreprocessingNode = std::int64_t{1} << 5;
+// ... and for PlainAI (kind 1).
+constexpr std::int64_t kIsaPlainNode = std::int64_t{1} << 0;
 
 // `o`'s AiNode handle from its `_nslot` (no Python runs), or -1.
 std::int64_t nslot_of(PyObject* o) {
@@ -2160,60 +2164,50 @@ PyObject* run_script_step(const Ctx& c, PyObject* ai, PyObject* call) {
 // `_focus_instance_of(node)`'s body. Owned.
 PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     const Names* n = c.n;
-    struct Frame {
-        Ref d, script_inst;
-        void release() {
-            d = Ref();
-            script_inst = Ref();
-        }
-        ~Frame() { release(); }
-    } f;
-    // d = getattr(node, "__dict__", {})
-    {
-        PyObject* r = nullptr;
-        const int has = lookup_attr(node, n->dict, &r);
+    namespace cb = dauntless::combat;
+    // The row's class bits, read anew after every step that can run
+    // Python (a row pointer is never held across a callout).
+    auto isa_of = [&](std::int64_t h) -> std::int64_t {
+        const cb::AiNodeRow* r = h >= 0 ? cb::mirror().ai_node(h) : nullptr;
+        return r != nullptr ? r->ain_isa : 0;
+    };
+    std::int64_t h = nslot_of(node);
+    // script_inst = node._script_instance   (Stage 9+10 Task A2: on a
+    // PlainAI the field is an OwnedKeptInstance, read as its descriptor
+    // reads it -- the row's ain_script_inst_set, then the keep. Any other
+    // node's class declares no such field: its instance dict answers, as
+    // `getattr(node, "__dict__", {}).get("_script_instance")` did.)
+    Ref script_inst;
+    if ((isa_of(h) & kIsaPlainNode) != 0) {
+        script_inst = Ref(kept_value(node, h, cb::Field::ain_script_inst_set,
+                                     n->script_instance, n->script_instance_keep));
+    } else {
+        PyObject* got = nullptr;
+        const int has = lookup_attr(node, n->dict, &got);
         if (has < 0) return nullptr;
-        Ref d(has ? r : PyDict_New());
+        Ref d(has ? got : PyDict_New());
         if (!d) return nullptr;
-        f.d = std::move(d);
+        script_inst = Ref(dict_get(d.get(), n->script_instance, nullptr, n));
     }
-    // script_inst = d.get("_script_instance")
-    {
-        Ref v(dict_get(f.d.get(), n->script_instance, nullptr, n));
-        if (!v) return nullptr;
-        f.script_inst = std::move(v);
-    }
+    if (!script_inst) return nullptr;
     // if script_inst is not None: return script_inst
-    if (f.script_inst.get() != Py_None) {
-        Ref ret(Py_NewRef(f.script_inst.get()));
-        f.release();
-        return ret.steal();
-    }
+    if (script_inst.get() != Py_None) return script_inst.steal();
+    script_inst = Ref();
     // return getattr(node, "_preprocessing_instance", None)   (Stage 7c
     // Task 3: on a PreprocessingAI the field is an OwnedKeptInstance, read
     // as its descriptor reads it -- the row's ain_pre_inst_set, then the
     // keep. Any other node's class declares no such field, so the row has
     // nothing to say: the attribute lookup answers, as Python's getattr
     // does (a plain instance attribute of that name included; review M1).)
-    f.d = Ref();
-    Ref ret;
-    {
-        const std::int64_t h = nslot_of(node);
-        const dauntless::combat::AiNodeRow* r =
-            h >= 0 ? dauntless::combat::mirror().ai_node(h) : nullptr;
-        if (r != nullptr && (r->ain_isa & kIsaPreprocessingNode) != 0) {
-            ret = Ref(kept_value(node, h, dauntless::combat::Field::ain_pre_inst_set,
-                                 n->preprocessing_instance, n->preprocessing_instance_keep));
-        } else {
-            PyObject* v = nullptr;
-            const int has = lookup_attr(node, n->preprocessing_instance, &v);
-            if (has < 0) return nullptr;
-            ret = Ref(has ? v : Py_NewRef(Py_None));
-        }
+    h = nslot_of(node);
+    if ((isa_of(h) & kIsaPreprocessingNode) != 0) {
+        return kept_value(node, h, cb::Field::ain_pre_inst_set, n->preprocessing_instance,
+                          n->preprocessing_instance_keep);
     }
-    if (!ret) return nullptr;
-    f.release();
-    return ret.steal();
+    PyObject* v = nullptr;
+    const int has = lookup_attr(node, n->preprocessing_instance, &v);
+    if (has < 0) return nullptr;
+    return has ? v : Py_NewRef(Py_None);
 }
 
 // `_queue_got_focus(node)`'s body after its first statement, the
@@ -2522,8 +2516,17 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // attribute lookup, and the method called only when that is None (the
     // lazy _AIScriptInstance stays Python). An override of GetScriptInstance
     // is not seen while the instance is set (the Appc contract). Our design.
+    // Since Stage 9+10 Task A2 the field is owned on a PlainAI: read as its
+    // descriptor reads it (kept_value: the row's ain_script_inst_set, then
+    // the keep), no Python; any other node, the attribute lookup.
     {
-        Ref v(PyObject_GetAttr(ai, n->script_instance));
+        const std::int64_t h = nslot_of(ai);
+        const dauntless::combat::AiNodeRow* r =
+            h >= 0 ? dauntless::combat::mirror().ai_node(h) : nullptr;
+        Ref v((r != nullptr && (r->ain_isa & kIsaPlainNode) != 0)
+                  ? kept_value(ai, h, dauntless::combat::Field::ain_script_inst_set,
+                               n->script_instance, n->script_instance_keep)
+                  : PyObject_GetAttr(ai, n->script_instance));
         if (!v) return nullptr;
         if (v.get() == Py_None) {
             v = Ref(py_call(PyObject_CallMethodNoArgs(ai, n->get_script_instance)));

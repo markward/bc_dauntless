@@ -123,6 +123,9 @@ class TGCondition:
     # redefine it as its own attribute (native_combat.register raises at
     # construction).
     _status = native_combat.OwnedScalar(int, key="cond_status")
+    # OWNED by the condition's row (Stage 9+10 Task A2, spec §4.2 A2; our
+    # design): SetActive / SetInactive's flag, a bool.
+    _active = native_combat.OwnedScalar(bool, key="cond_active")
 
     def __init__(self):
         # The condition's mirror row first (Stage 5c, spec R3): it lives
@@ -261,6 +264,16 @@ class ConditionScript(TGCondition):
     run.
     """
     _registry: dict = {}
+    # OWNED by the condition's row (Stage 9+10 Task A2, spec §4.2 A2, §15
+    # item 12; our design): the script instance kept as itself in
+    # `_instance_keep`, the row holding its presence, its id() and
+    # Activate / Deactivate's method flags (a class with `__bool__` /
+    # `__len__` asks: SetActive tests the instance by truthiness). Read and
+    # write it as the attribute, never through __dict__.
+    _instance = native_combat.OwnedKeptInstance(
+        "cond_inst_set", "cond_inst_addr",
+        flags=("Activate", "Deactivate"),
+        flag_keys=("cond_inst_activate", "cond_inst_deactivate"))
 
     def __init__(self, module_name: str = "", class_name: str = "", *args):
         super().__init__()
@@ -650,10 +663,10 @@ class ArtificialIntelligence:
         """
         self._status = self.US_ACTIVE
         self._next_update_time = 0.0
-        # `_preprocessing_instance` is owned (Stage 7c Task 3): the
-        # attribute, never GetPreprocessingInstance (which creates one).
-        d = getattr(self, "__dict__", {})
-        inst = d.get("_script_instance") or \
+        # `_script_instance` (Stage 9+10 Task A2) and `_preprocessing_
+        # instance` (Stage 7c Task 3) are owned: the attributes, never
+        # GetScriptInstance / GetPreprocessingInstance (which create one).
+        inst = getattr(self, "_script_instance", None) or \
             getattr(self, "_preprocessing_instance", None)
         reset = getattr(inst, "Reset", None) if inst is not None else None
         if callable(reset):
@@ -841,6 +854,17 @@ _c_getters.install(ArtificialIntelligence)
 # ── PlainAI ──────────────────────────────────────────────────────────────────
 
 class PlainAI(ArtificialIntelligence):
+    # OWNED by the node's row (native App layer Stage 9+10 Task A2, spec
+    # 2026-11-19-native-app-stage9-10 §4.2 A2; our design): the script
+    # instance kept as itself in `_script_instance_keep`, the row holding
+    # its presence, its id() and GotFocus / LostFocus's method flags for
+    # the node's focus instance. Read and write it as the attribute, never
+    # through __dict__.
+    _script_instance = native_combat.OwnedKeptInstance(
+        "ain_script_inst_set", "ain_script_inst_addr",
+        flags=("GotFocus", "LostFocus"),
+        flag_keys=("ain_focus_got", "ain_focus_lost"), focus=True)
+
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
         self._script_module: str = ""
@@ -1080,7 +1104,11 @@ class PreprocessingAI(ArtificialIntelligence):
     # row: the instance's presence / id() / class DamageEvent flag, the
     # method's presence, truth and interned id).
     _contained_ai = native_combat.OwnedRef("AiNode", key="ain_contained")
-    _preprocessing_instance = native_combat.OwnedKeptInstance()
+    _preprocessing_instance = native_combat.OwnedKeptInstance(
+        "ain_pre_inst_set", "ain_pre_inst_addr",
+        flags=("GotFocus", "LostFocus"),
+        flag_keys=("ain_focus_got", "ain_focus_lost"),
+        select_gate=True, focus=True)
     _preprocessing_method = native_combat.OwnedKeptMethod()
     # The arity probe's cache, `(inst, method, arity)`, OWNED by the row
     # (Stage 5c Task 4, spec R8): a view; the instance is kept alive in

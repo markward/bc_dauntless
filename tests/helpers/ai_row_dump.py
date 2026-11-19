@@ -50,6 +50,10 @@ _ADDR_FIELDS = {
     "ain_eval_fn_addr": "_evaluation_function",
     "ain_memo_fn_addr": "_evalfn_cache_keep",
     "ain_arity_inst_addr": "_preprocess_arity_cache_keep",
+    # Stage 9+10 Task A2 (dropped again by _pre_a2_shape; mapped so a dump
+    # that keeps them never carries a raw address).
+    "ain_script_inst_addr": "_script_instance",
+    "cond_inst_addr": "_instance",
 }
 _MASKED_IDS = ("ain_pre_method_id", "ain_arity_method_id")
 
@@ -164,6 +168,46 @@ def dump(obj, ctx: Ctx) -> dict:
             obj, name) is not ABSENT else ABSENT
     out["attrs"] = attrs
     out["dict"] = {k: type(v).__name__ for k, v in sorted(d.items())}
+    return _pre_a2_shape(obj, out)
+
+
+#: Row keys Stage 9+10 Task A2 added (spec 2026-11-19-native-app-stage9-10
+#: §4.2 A2): pure row plumbing, the moved attributes' presence / address /
+#: method flags and fields no Task 0 attribute had.
+_A2_ROW_KEYS = frozenset({
+    "ain_hook", "ain_script_inst_set", "ain_script_inst_addr",
+    "ain_focus_got", "ain_focus_lost", "ain_done_fired",
+    "ain_done_fired_set", "ain_memo_verdict_fn_addr", "ain_memo_verdict",
+    "cond_hook", "cond_active", "cond_inst_set", "cond_inst_addr",
+    "cond_inst_activate", "cond_inst_deactivate"})
+#: The attributes Task A2 moved from ``__dict__`` into the row.
+_A2_MOVED = ("_script_instance", "_active", "_instance")
+
+
+def _pre_a2_shape(obj, out: dict) -> dict:
+    """`out` (a :func:`dump`) in the shape the R3 vector was recorded in
+    (Task 0, before Task A2). R3 pins the ATTRIBUTE-level contract -- which
+    names a fresh or built row has, absent vs set, and their values -- not
+    where they are stored (the coordinator's ruling on A2's R3 block). So:
+    each name A2 moved into the row (``_A2_MOVED``) is reported as it reads
+    through the attribute, in its pre-A2 place: a ``dict`` key with its
+    value's type name when it reads set (absent stays absent), not an
+    ``attrs`` entry, and its ``<name>_keep`` key is dropped; the row keys
+    A2 added (``_A2_ROW_KEYS``) are dropped. Every other key is compared as
+    recorded. Task A3 extends this same projection for its row plan."""
+    row = out["row"]
+    if row is not None:
+        out["row"] = {k: v for k, v in row.items() if k not in _A2_ROW_KEYS}
+    attrs, d = out["attrs"], dict(out["dict"])
+    for name in _A2_MOVED:
+        if name not in attrs:
+            continue                    # not a descriptor of this class
+        del attrs[name]
+        d.pop(name + "_keep", None)
+        v = _attr(obj, name)
+        if v is not ABSENT:
+            d[name] = type(v).__name__
+    out["dict"] = {k: d[k] for k in sorted(d)}
     return out
 
 

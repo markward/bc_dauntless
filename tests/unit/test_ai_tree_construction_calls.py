@@ -417,15 +417,23 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 # combat_get_ids 147 -> 81 (only ain_ais / ain_ais_priority, the
 # OwnedChildList's Python read, are left) and combat_row_object 106 -> 57.
 # Reads only: every other count, and the read-free sequence, unchanged.
+# Stage 9+10 Task A2 (spec 2026-11-19-native-app-stage9-10 §4.2 A2, §4.4;
+# the coordinator's ruling: re-pinned now, A3 re-pins again for its one
+# init call per row): PlainAI `_script_instance` and ConditionScript
+# `_instance` became OwnedKeptInstances (presence, address and two method
+# flags per write: combat_set_i), `_preprocessing_instance` also writes the
+# two focus flags, and TGCondition `_active` is an OwnedScalar(bool) push:
+# combat_set_i 499 -> 1333, combat_push_scalar 847 -> 915. The kept fields'
+# Python reads (`_present`) are combat_get_scalar reads: 4 -> 200.
 EXPECTED_COUNTS = {
     'combat_register': 169,
     'set_index_set_handle': 169,
     'aitree_kind_of': 97,
-    'combat_set_i': 499,
+    'combat_set_i': 1333,
     'combat_set_ref': 191,
-    'combat_push_scalar': 847,
+    'combat_push_scalar': 915,
     'combat_set_f': 12,
-    'combat_get_scalar': 4,
+    'combat_get_scalar': 200,
     'combat_set_ids': 103,
     'combat_get_ids': 81,
     'combat_row_object': 57,
@@ -458,6 +466,9 @@ EXPECTED_ROOT_CALLS = [
     ('combat_set_i', 'h0', 'ain_pre_inst_addr', 0, None),
     ('combat_set_i', 'h0', 'ain_pre_inst_damage_event', 0, None),
     ('combat_set_i', 'h0', 'ain_select_latched', 0, None),
+    # Stage 9+10 Task A2: the focus flags, after the row and the keep.
+    ('combat_set_i', 'h0', 'ain_focus_got', 0, None),
+    ('combat_set_i', 'h0', 'ain_focus_lost', 0, None),
     ('combat_push_scalar', 'h0', 'ain_last_preprocess_status', 1, 0, None),
     ('combat_push_scalar', 'h0', 'ain_activated', 2, False, None),
     ('combat_push_scalar', 'h0', 'ain_activation_failed', 2, False, None),
@@ -473,7 +484,23 @@ EXPECTED_CONDITION_CALLS = [
     ('set_index_set_handle', 'ConditionScript', 'h3', None),
     # Stage 7c Task 3: OwnedScalar(int) pushes (P14's exact flag gone).
     ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    # Stage 9+10 Task A2: `_active` (an owned bool), then `_instance = None`
+    # (presence, address, Activate / Deactivate flags).
+    ('combat_push_scalar', 'h3', 'cond_active', 2, False, None),
+    ('combat_set_i', 'h3', 'cond_inst_set', 0, None),
+    ('combat_set_i', 'h3', 'cond_inst_addr', 0, None),
+    ('combat_set_i', 'h3', 'cond_inst_activate', 0, None),
+    ('combat_set_i', 'h3', 'cond_inst_deactivate', 0, None),
+    # The script's own __init__ sets its status (SetStatus), then the
+    # built instance is stored.
     ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
+    ('combat_set_i', 'h3', 'cond_inst_set', 1, None),
+    ('combat_set_i', 'h3', 'cond_inst_addr', '<addr>', None),
+    ('combat_set_i', 'h3', 'cond_inst_activate', 0, None),
+    ('combat_set_i', 'h3', 'cond_inst_deactivate', 0, None),
+    # Two reads of the kept `_instance` (its presence) naming the row.
+    ('combat_get_scalar', 'h3', 'cond_inst_set', 1, 1),
+    ('combat_get_scalar', 'h3', 'cond_inst_set', 1, 1),
     # 7c Task 3 also pinned the owned `_conditions` reads naming it here
     # (AddCondition's whole write reads the tuple first: two
     # combat_row_object calls); since the merge of the 7b final tip that
@@ -514,8 +541,13 @@ EXPECTED_CONDITION_CALLS = [
 # reads 7b Task 6b moved into C left it (the counts above); the read-free
 # sequence below is 7c's, call for call. The lone run and the run after
 # tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
+#
+# Re-pinned by Stage 9+10 Task A2 (3498 calls; before, 39a381...4e15): the
+# owned writes and reads above. Proved before the re-pin: with every call
+# on an A2 row field dropped, the read-free sequence is the old one call
+# for call (2186 calls, 46fe0c...8f85): no other write moved.
 EXPECTED_SEQUENCE_SHA256 = (
-    "39a381e3d2ef7cff1201008684b5fbd5dd78e162abb0c43f42d6553a6e3b4e15")
+    "7a948317f550be11a4ab8fd1f7fbf0a4d49afb551f295562670f676b8ccb8cf1")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -523,6 +555,8 @@ EXPECTED_SEQUENCE_SHA256 = (
 # Re-pinned by Stage 7c Task 3 (2186 calls; before, 2438, ca9796...6b32):
 # combat_row_object is a read too since then. Unchanged by the merge of
 # the 7b final tip (7b alone, 777c9d...f19c).
-EXPECTED_READ_FREE_CALLS = 2186
+# Re-pinned by Stage 9+10 Task A2 (3088 calls; before, 2186, 46fe0c...8f85,
+# which the A2-field-free subsequence still reproduces).
+EXPECTED_READ_FREE_CALLS = 3088
 EXPECTED_READ_FREE_SHA256 = (
-    "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")
+    "c2377bf633f124160ecd38bf643c7f7db6d07de721358e1c41b45cba47070d55")

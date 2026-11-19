@@ -1577,7 +1577,7 @@ def _docking_tree(ai) -> bool:
     for node in ai.GetAllAIsInTree():
         if not isinstance(node, PlainAI) or node.GetScriptModule() != "RunScript":
             continue
-        script = node.__dict__.get("_script_instance")
+        script = node._script_instance      # owned (Stage 9+10 Task A2)
         module = None if script is None else script.__dict__.get("sModuleName")
         if isinstance(module, str) and \
                 module.rsplit(".", 1)[-1] in _BAY_AI_MODULES:

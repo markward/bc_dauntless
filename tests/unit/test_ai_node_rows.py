@@ -153,8 +153,14 @@ def test_conditions_have_a_condition_row():
         assert h >> 60 == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
         # Its fields are a condition's own (Task 3: the status; Stage 7c
-        # Task 3 deleted P14's exact flag: the row OWNS an int status).
-        assert _h.combat_dump(h) == {"cond_status": 0}
+        # Task 3 deleted P14's exact flag: the row OWNS an int status;
+        # Stage 9+10 Task A2: the hook, `_active` and the script instance
+        # with its Activate / Deactivate flags, the hook undecided (2)
+        # until the row plan, Task A3).
+        assert _h.combat_dump(h) == {
+            "cond_status": 0, "cond_hook": 2, "cond_active": 0,
+            "cond_inst_set": 0, "cond_inst_addr": 0,
+            "cond_inst_activate": 0, "cond_inst_deactivate": 0}
 
 
 def test_the_kinds_are_named_in_order():

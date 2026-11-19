@@ -132,6 +132,11 @@ OWNED_NAMES = frozenset({
     "_focused_preprocessors", "_active_nodes", "_current_index",
     "_loops_remaining", "_last_preprocess_status",
     "_preprocess_arity_cache", "_evalfn_cache",
+    # Stage 9+10 Task A2: PlainAI's script instance, TGCondition's active
+    # flag and ConditionScript's instance (ai.py). `_active` and
+    # `_instance` collide with module globals and other classes' fields
+    # (attribute or vars() reads only, none through __dict__).
+    "_script_instance", "_active", "_instance",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",

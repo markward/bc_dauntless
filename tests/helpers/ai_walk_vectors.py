@@ -434,14 +434,13 @@ class _Recorder:
 
             def no_instance(_args, node_ref=node_ref):
                 n = node_ref()
-                return n is not None and \
-                    n.__dict__.get("_script_instance") is None
+                return n is not None and n._script_instance is None
             self._wrap_attr(node, "GetScriptInstance", "GetScriptInstance",
                             who, gate=no_instance)
         pre_method = _attr(node, "_preprocessing_method")
         if pre_method is _ABSENT or not pre_method:
             pre_method = ""
-        for inst, extra in ((d.get("_script_instance"), ()),
+        for inst, extra in ((_attr(node, "_script_instance"), ()),
                             (_attr(node, "_preprocessing_instance"),
                              (pre_method,))):
             if inst is None or inst is _ABSENT:
@@ -460,8 +459,8 @@ class _Recorder:
             cwho = ("cond", _cond_key(cond))
             for m in ("SetActive", "SetInactive"):
                 self._wrap_attr(cond, m, "cond." + m, cwho)
-            ci = getattr(cond, "__dict__", {}).get("_instance")
-            if ci is not None:
+            ci = _attr(cond, "_instance")
+            if ci is not None and ci is not _ABSENT:
                 for m in ("Activate", "Deactivate"):
                     self._wrap_attr(ci, m, "cond." + m, cwho)
         mod_name = d.get("_module_name")

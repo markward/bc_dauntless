@@ -516,7 +516,8 @@
 // AiNode row raises TypeError naming its type (plan P7: 5a's type-test arm,
 // which called a test double's IsInterruptable(), is gone).
 // `ai.GetScriptInstance()` in `_tick_plain`: the walk reads
-// `ai._script_instance` (generic attribute lookup) and calls the method
+// `ai._script_instance` (on a PlainAI the owned field's row presence and
+// keep, Stage 9+10 Task A2; else generic attribute lookup) and calls the method
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
 // The oracle still calls both methods.
 //
