@@ -867,15 +867,24 @@ const char* kind_name(VdKind k) {
 }
 
 py::tuple breach_rows() {
+    // Copies of the three tables first (C1 review N1's rule; Track C review
+    // M3): a list or dict allocation may start a collection whose finaliser
+    // resets or arms, and no reference into a live table is held across it.
     const auto& t = st().breach;
+    const std::vector<Obj> armed_now = t.armed;
+    const std::vector<Obj> breached_now = t.breached;
+    const auto growing_now = t.growing;  // shared: a copy of the pointers
     py::list armed, breached, growing;
-    for (const Obj& s : t.armed) armed.append(s);
-    for (const Obj& s : t.breached) breached.append(s);
-    for (const auto& w : t.growing) {
+    for (const Obj& s : armed_now) armed.append(s);
+    for (const Obj& s : breached_now) breached.append(s);
+    for (const auto& w : growing_now) {
+        const Obj ship = w->ship;
+        const double age = w->age;
+        const int next = w->next;
         py::dict d;
-        d["ship"] = w->ship;
-        d["age"] = w->age;
-        d["next"] = w->next;
+        d["ship"] = ship;
+        d["age"] = age;
+        d["next"] = next;
         growing.append(d);
     }
     return py::make_tuple(armed, breached, growing);

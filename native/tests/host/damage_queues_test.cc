@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -36,16 +37,20 @@ struct BreachFake {
     std::function<void(int)> on_detonate;
     std::function<void(dq::Wound<int>&)> on_emit;
     int fail_detonate = -1;
+    int throw_detonate = -1;  // the bindings' abort: a C++ exception
+    int throw_emit = -1;
     double due_age = 1.0;  // a wound is kept while age < due_age
 
     int emit_due(dq::Wound<int>& w) {
         log.push_back("emit " + std::to_string(w.ship));
+        if (w.ship == throw_emit) throw std::runtime_error("emit");
         if (on_emit) on_emit(w);
         return w.age < due_age ? 1 : 0;
     }
     int detonate(const int& s) {
         log.push_back("detonate " + std::to_string(s));
         if (s == fail_detonate) return -1;
+        if (s == throw_detonate) throw std::runtime_error("detonate");
         if (on_detonate) on_detonate(s);
         return 0;
     }
@@ -138,6 +143,40 @@ TEST(DamageQueues, BreachAbortLeavesTheRestQueued) {
     EXPECT_EQ(f.t.breached, (std::vector<int>{1}));
 }
 
+// The bindings' hooks abort by THROWING (a py::error_already_set), not by
+// -1 (Track C review M4): the same outcome, pinned on that path too.
+TEST(DamageQueues, BreachThrowFromADetonationLeavesTheRestQueued) {
+    BreachFake f;
+    dq::breach_arm(f.t, 1, same);
+    dq::breach_arm(f.t, 2, same);
+    f.throw_detonate = 1;
+    EXPECT_THROW(dq::breach_advance(f.t, 0.0, same, f), std::runtime_error);
+    EXPECT_EQ(f.log, (Log{"detonate 1"}));
+    EXPECT_EQ(f.t.armed, (std::vector<int>{2}));
+    EXPECT_EQ(f.t.breached, (std::vector<int>{1}));
+}
+
+TEST(DamageQueues, BreachThrowMidGrowWritesNoSurvivorsAndSkipsTheDrain) {
+    BreachFake f;
+    for (int s : {7, 8, 9}) {
+        auto w = std::make_shared<dq::Wound<int>>();
+        w->ship = s;
+        w->age = 5.0;  // every one would be dropped by a survivors write
+        f.t.growing.push_back(w);
+    }
+    dq::breach_arm(f.t, 1, same);
+    f.throw_emit = 8;
+    EXPECT_THROW(dq::breach_advance(f.t, 0.25, same, f), std::runtime_error);
+    EXPECT_EQ(f.log, (Log{"emit 7", "emit 8"}));
+    // No survivors write: all three still there, the walked ones aged in
+    // place (Python's `entry["age"] += dt` before the call).
+    EXPECT_EQ(wounds(f.t), (std::vector<int>{7, 8, 9}));
+    EXPECT_DOUBLE_EQ(f.t.growing[0]->age, 5.25);
+    EXPECT_DOUBLE_EQ(f.t.growing[1]->age, 5.25);
+    EXPECT_DOUBLE_EQ(f.t.growing[2]->age, 5.0);
+    EXPECT_EQ(f.t.armed, (std::vector<int>{1}));  // the drain never ran
+}
+
 // ── visible_damage ────────────────────────────────────────────────────────
 
 struct VdFake {
@@ -148,6 +187,7 @@ struct VdFake {
     int reads = 0;
     double dt = 0.25;
     double max_age = 5.0;
+    int throw_tag = -1;  // advance_one throws on the entry with this pt[0]
 
     int realized(const dq::VdEntry<int>& e) { return realised.count(e.ship) ? 1 : 0; }
     int clock(double* out) {
@@ -156,6 +196,7 @@ struct VdFake {
         return 0;
     }
     int advance_one(dq::VdEntry<int>& e) {
+        if (static_cast<int>(e.pt[0]) == throw_tag) throw std::runtime_error("advance_one");
         if (!realised.count(e.ship)) {
             e.age += dt;
             return e.age < max_age ? 1 : 0;
@@ -226,6 +267,20 @@ TEST(DamageQueues, VisibleAnEmptyQueueReadsNoClock) {
     EXPECT_EQ(f.reads, 0);
 }
 
+TEST(DamageQueues, VisibleThrowWritesNoSurvivors) {
+    VdFake f;
+    f.realised = {0};
+    vd_queue(f, 0, 0);
+    vd_queue(f, 0, 1);
+    vd_queue(f, 0, 2);
+    f.throw_tag = 1;
+    EXPECT_THROW(dq::vd_advance(f.t, 1000.0, f), std::runtime_error);
+    EXPECT_EQ(f.log, (Log{"emit 0"}));
+    // Entry 0 was emitted (a drop) but no survivors write ran: all kept.
+    ASSERT_EQ(f.t.pending.size(), 3u);
+    EXPECT_EQ(f.t.pending[0]->pt[0], 0.0);
+}
+
 // ── internal_blast ────────────────────────────────────────────────────────
 
 struct IbFake {
@@ -233,10 +288,12 @@ struct IbFake {
     Log log;
     std::set<int> realised;
     int fail = -1;
+    int throw_sub = -1;
 
     int realized(const dq::BlastEntry<int>& e) { return realised.count(e.ship) ? 1 : 0; }
     int blast(dq::BlastEntry<int>& e) {
         log.push_back("blast " + std::to_string(e.sub));
+        if (e.sub == throw_sub) throw std::runtime_error("blast");
         return e.sub == fail ? -1 : 0;
     }
 };
@@ -275,6 +332,19 @@ TEST(DamageQueues, BlastAbortWritesNoSurvivors) {
     dq::ib_queue(f.t, 1, 11, 0.3, 64);
     EXPECT_EQ(dq::ib_advance(f.t, 1.0, 5.0, f), -1);
     EXPECT_EQ(subs(f.t), (std::vector<int>{10, 11}));
+}
+
+TEST(DamageQueues, BlastThrowWritesNoSurvivors) {
+    IbFake f;
+    f.realised = {0};
+    f.throw_sub = 11;
+    dq::ib_queue(f.t, 0, 10, 0.3, 64);
+    dq::ib_queue(f.t, 0, 11, 0.3, 64);
+    dq::ib_queue(f.t, 1, 12, 0.3, 64);
+    EXPECT_THROW(dq::ib_advance(f.t, 1.0, 5.0, f), std::runtime_error);
+    EXPECT_EQ(f.log, (Log{"blast 10", "blast 11"}));
+    EXPECT_EQ(subs(f.t), (std::vector<int>{10, 11, 12}));
+    EXPECT_DOUBLE_EQ(f.t.pending[2]->age, 0.0);  // never reached
 }
 
 }  // namespace

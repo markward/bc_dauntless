@@ -32,8 +32,18 @@
 //     then `_pending[:] = survivors`.
 // A hook's reset mid-walk ends a live walk and the survivors write brings
 // back what was already walked (the Python list's `[:] =` after a clear()).
-// A hook returning -1 (a Python exception no `except` caught) aborts the
-// walk where Python's loop would have propagated: nothing after it runs.
+// ABORTS (Track C review M4). A hook aborts the walk where Python's loop
+// would have propagated (a Python exception no `except` caught): nothing
+// after it runs, no survivors write. Two ways, the same outcome:
+//   - THROWING: what the bindings' hooks do (damage_queues.cc lets a
+//     py::error_already_set unwind through these templates). The templates
+//     hold only RAII locals and shared entries, so an unwind leaves each
+//     table as the -1 return would.
+//   - returning -1: the C-API convention (the death and countdown cores'
+//     hooks use it end to end), kept here for the gtests.
+// The gtests pin both (damage_queues_test.cc, the *Throw* and *Abort*
+// cases). A step that must run on abort cannot be guarded by the -1 branch
+// alone: production never takes it.
 // Entries are shared (std::shared_ptr) so a reset never frees one a walk is
 // visiting; no reference or index into a table is held across a hook.
 //
@@ -100,7 +110,8 @@ void breach_reset(BreachTable<S>& t) {
     replace(t.growing, {});
 }
 
-// advance(dt): _grow(dt), then the drain. Hooks (each -1 to abort):
+// advance(dt): _grow(dt), then the drain. Hooks (each throws, or returns -1,
+// to abort; ABORTS above):
 //   emit_due(wound)  _emit_due under _grow's swallow: 1 keep, 0 drop
 //   detonate(ship)   the module's `detonate` (looked up by the binding); 0
 template <class S, class Same, class Hooks>
@@ -162,7 +173,8 @@ void vd_reset(VisibleTable<S>& t) {
     replace(t.pending, {});
 }
 
-// advance(dt, ship_instances, budget_ms, clock). Hooks (each -1 to abort):
+// advance(dt, ship_instances, budget_ms, clock). Hooks (each throws, or
+// returns -1, to abort; ABORTS above):
 //   realized(entry)        `ship_instances.get(ship) is not None`: 1 / 0
 //   clock(double* out)     one read of the budget clock (seconds); 0
 //   advance_one(entry)     _advance_one under advance's swallow: 1 keep,
@@ -231,7 +243,7 @@ void ib_reset(BlastTable<S>& t) {
     replace(t.pending, {});
 }
 
-// advance(dt). Hooks (each -1 to abort):
+// advance(dt). Hooks (each throws, or returns -1, to abort; ABORTS above):
 //   realized(entry)  `ship_instances.get(ship)` is not None: 1 / 0
 //   blast(entry)     _blast under advance's swallow; 0
 template <class S, class Hooks>
