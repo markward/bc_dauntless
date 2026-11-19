@@ -1306,6 +1306,33 @@ def verify_digests(vector, digests, entries, ticks):
                first, shown))
 
 
+#: The call-log names the FIXED filter drops (Stage 9+10 ruling 5, spec
+#: docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §0 item 5
+#: and §9 R1): ``call`` / ``ret`` / ``raise`` entries of a condition's
+#: ``SetActive`` / ``SetInactive`` METHOD. Track B (B-E1/E3) makes the
+#: activation edge native: it writes the condition's active bit and calls
+#: only the condition instance's own hook (``cond.Activate`` /
+#: ``cond.Deactivate``, still logged), never the method the recorder wraps.
+#: Applied by :func:`check` to BOTH the stored vector and the live log (a
+#: digest vector cannot be filtered: its stored digests keep the lines).
+FILTERED_NAMES = frozenset(("cond.SetActive", "cond.SetInactive"))
+_FILTERED_KINDS = ("call", "ret", "raise")
+
+
+def filter_log(log):
+    """`log` (a canonical tick's call log) without the entries the fixed
+    filter drops (:data:`FILTERED_NAMES`)."""
+    return [e for e in log
+            if not (e[0] in _FILTERED_KINDS and len(e) > 1
+                    and e[1] in FILTERED_NAMES)]
+
+
+def filter_ticks(ticks):
+    """Canonical `ticks` (``[[log, snapshot], ...]``) with every log
+    filtered (:func:`filter_log`)."""
+    return [[filter_log(log), snap] for log, snap in ticks]
+
+
 def check(case, scene, ticks, warm_ticks=0, root=None):
     """Run `scene` natively and hold it to the vector of `case` (full or
     digest): raise AssertionError naming the case, the tick and the first
@@ -1322,7 +1349,8 @@ def check(case, scene, ticks, warm_ticks=0, root=None):
         msg = verify_digests(vector, [tick_digest(t) for t in _run_ticks(rec)],
                              rec.entries, _run_ticks(rec))
     else:
-        msg = verify(vector, _ticks_of(rec), rec.entries)
+        msg = verify(dict(vector, ticks=filter_ticks(vector["ticks"])),
+                     filter_ticks(_ticks_of(rec)), rec.entries)
     assert msg is None, "case %s: %s" % (case, msg)
     return rec
 
