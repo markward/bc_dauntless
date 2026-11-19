@@ -80,7 +80,7 @@ def test_create_weapon_sparks_runs_unmodified():
     finally:
         App._stub_tracker.reset_mission()
     assert P.active_count() == 1
-    ctrl = P._active[0]
+    ctrl = P.active()[0]
     assert isinstance(ctrl, SparkParticleController)
     assert ctrl._tail_length > 0.0          # SetTailLength was honoured
     assert ctrl._damping == 0.3             # CreateWeaponSparks sets SetDamping(0.3)
@@ -93,7 +93,7 @@ def test_create_debris_sparks_runs_unmodified():
     action = Effects.CreateDebrisSparks(1.0, object(), 0, object())
     action.Start()
     assert P.active_count() == 1
-    ctrl = P._active[0]
+    ctrl = P.active()[0]
     assert isinstance(ctrl, SparkParticleController)
     assert ctrl._texture_path.endswith("smooth.tga")
     assert ctrl._tail_length > 0.0

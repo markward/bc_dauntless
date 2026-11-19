@@ -22,7 +22,8 @@ docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md).
 
 WHEN (our design; Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
-engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice}.py,
+engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice,
+particles}.py,
 App.py), so a getter exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
@@ -173,7 +174,7 @@ def _fixed() -> tuple:
         _computed_getters() + _event_bus() + _node_getters() + \
         _ai_condition_getters() + _set_getters() + \
         _child_getters() + _torpedo_getters() + _timers() + \
-        _time_slice()
+        _time_slice() + _particles()
 
 
 def _torpedo_getters() -> tuple:
@@ -783,6 +784,72 @@ def _timers() -> tuple:
         mgr + ("get_time", "TGTimerManager.get_time",
                "The manager's clock, in seconds (game time for "
                "g_kTimerManager)."),
+    )
+
+
+def _particles() -> tuple:
+    """The particle controllers' C methods (native App layer Stage 9+10 Task
+    D3; native/src/host/particle_records.h, over the Python-free core
+    particle_core.h): the SDK setters, the key adders and the analytic
+    lifecycle of AnimTSParticleController (and SparkParticleController's
+    two), each writing or reading the native record its ``__init__`` stores
+    as ``_prec``. Not getters: the same descriptor binding, for method
+    bodies that are C. A number is converted with float() (int() for the
+    texture cells) WHEN IT IS SET (our design: the copy at spawn), where the
+    deleted Python stored the object and converted it when the feed read it.
+    The tolerant ``__getattr__`` (any other ``Set*`` / ``Add*`` a no-op)
+    stays Python. Spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-
+    design.md §7.2 D3."""
+    anim = ("engine.appc.particles", "AnimTSParticleController")
+    spark = ("engine.appc.particles", "SparkParticleController")
+
+    def row(owner, name, doc):
+        return owner + (name, "%s.%s" % (owner[1], name), doc)
+    return (
+        row(anim, "AddColorKey", "AddColorKey(t, r, g, b): a colour key at "
+            "normalised life t."),
+        row(anim, "AddAlphaKey", "AddAlphaKey(t, a): an alpha key."),
+        row(anim, "AddSizeKey", "AddSizeKey(t, s): a size key (GU)."),
+        row(anim, "SetEmitVelocity", "The particles' launch speed."),
+        row(anim, "SetAngleVariance", "The launch cone's spread, degrees."),
+        row(anim, "SetEmitLife", "Each particle's life, seconds."),
+        row(anim, "SetEmitLifeVariance", "The spread of the particle life."),
+        row(anim, "SetEmitFrequency", "Seconds between emitted particles."),
+        row(anim, "SetEffectLifeTime", "How long the effect emits (it is "
+            "kept until its last particle\nhas died)."),
+        row(anim, "SetInheritsVelocity", "Truthy: particles inherit the "
+            "emitter's velocity (1.0), else 0.0."),
+        row(anim, "SetDrawOldToNew", "Truthy: draw oldest first (1), else 0."),
+        row(anim, "SetTextureCells", "SetTextureCells(cols, rows): the "
+            "target texture as a sprite sheet\nof `cols` frames by `rows` "
+            "variants (each at least 1)."),
+        row(anim, "SetEmitFromObject", "The object (or bare point) to emit "
+            "from. An object with a render\ninstance carries the emitter; "
+            "one without leaves it at its last\nworld location (the wreck "
+            "site); a point is the world anchor."),
+        row(anim, "AttachEffect", "The node the effect hangs off: a set's "
+            "effect root or an object's\nGetNode(), naming the set a "
+            "world-space emitter is drawn in."),
+        row(anim, "SetEmitPositionAndDirection", "SetEmitPositionAndDirection"
+            "(pos, dir): the emit point and\ndirection (body frame on an "
+            "attached emitter), copied; None: unset."),
+        row(anim, "SetEmitRadius", "Particles are born within this sphere."),
+        row(anim, "SetUpRandomVelocity", "SetUpRandomVelocity(cone, speed): "
+            "a random launch velocity."),
+        row(anim, "SetTargetAlphaBlendModes", "Any call selects the additive "
+            "blend (the SDK only ever asks\nfor (0, 7))."),
+        row(anim, "stop_emitting", "Stop emitting now (the effect lives on "
+            "until its last particle)."),
+        row(anim, "is_emitting", "Whether stop_emitting has not been called "
+            "since the last start."),
+        row(anim, "has_live_particles", "Whether any particle may still be "
+            "alive: the emission's end\n(stop, effect life or a spark's "
+            "duration) plus the longest particle\nlife is past the age."),
+        row(anim, "_effective_stop_age", "When emission ends: the explicit "
+            "stop, the effect life or a\nspark's duration, whichever is "
+            "first."),
+        row(spark, "SetDamping", "The sparks' velocity decay rate."),
+        row(spark, "SetTailLength", "The sparks' streak length multiplier."),
     )
 
 

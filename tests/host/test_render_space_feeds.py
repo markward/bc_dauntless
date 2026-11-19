@@ -204,17 +204,14 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
     pSet, player = far_scene
     ships = _combat_feeds(pSet, player, monkeypatch)
     # The torpedoes, the dynamic lights, both beam feeds and the VFX feeds
-    # (shockwaves, hit VFX; Stage 9+10 D2) are built natively and written
-    # into the render feeds (native_combat.torpedo_feed, beam_feed,
-    # vfx_feed): read back from there. The particles go through host_io.
+    # (shockwaves, hit VFX; Stage 9+10 D2; the particle emitters, D3) are
+    # built natively and written into the render feeds
+    # (native_combat.torpedo_feed, beam_feed, vfx_feed): read back from
+    # there.
     from engine.appc import native_combat
     native_combat.reset_torpedo_feed_counts()
     native_combat.reset_beam_feed_counts()
     native_combat.reset_vfx_feed_counts()
-    pushed = {}
-    for name in ("set_particle_emitters",):
-        monkeypatch.setattr(host_io, name,
-                            lambda lst, _n=name: pushed.__setitem__(_n, lst))
     h = host_io._h
     assert h is not None, "premise: the native host module"
     r = _Recorder()
@@ -229,6 +226,7 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         tractors = h.tractor_beams_debug()
         shocks = h.shockwaves_debug()
         hits = h.hit_vfx_debug()
+        emitters = h.particle_emitters_debug()
     finally:
         shockwaves.reset()
         particles.reset()
@@ -238,6 +236,7 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         h.set_tractor_beams([])
         h.set_shockwaves([])
         h.set_hit_vfx([])
+        h.set_particle_emitters([])
     assert native_combat.torpedo_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
     assert not any(native_combat.beam_feed_counts()["skips"].values())
@@ -248,7 +247,7 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         "set_dynamic_lights": [tuple(l[0]) for l in lights],
         "set_shockwaves": [tuple(s[0]) for s in shocks],
         "set_hit_vfx": [tuple(v[0]) for v in hits],
-        "set_particle_emitters": [d["emit_pos"] for d in pushed["set_particle_emitters"]],
+        "set_particle_emitters": [d["emit_pos"] for d in emitters],
         "set_phaser_beams": [p for b in phasers for p in (b[0:3], b[3:6])],
         "set_tractor_beams": [p for b in tractors for p in (b[0:3], b[3:6])],
     }

@@ -35,6 +35,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "vfx_bindings.h"
+#include "particle_records.h"
 #include "death_walk.h"
 #include "countdown_walks.h"
 #include "damage_queues.h"
@@ -3012,6 +3013,14 @@ renderer::WarpInFlashParams& sink_warp_in_flash_params() {
     return g_warp_in_flash_params;
 }
 }  // namespace dauntless::host::vfx
+
+// The renderer's particle-emitter list, for the native particle feed
+// (particle_records.h; Stage 9+10 Task D3).
+namespace dauntless::host::particles {
+std::vector<renderer::ParticleEmitterDescriptor>& sink_particle_emitters() {
+    return g_particle_emitters;
+}
+}  // namespace dauntless::host::particles
 
 // Toggle for the opaque-pass Fresnel rim term. Defined in frame.cc.
 namespace dauntless_rim {
@@ -22937,6 +22946,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
     dauntless::host::vfx::install(m);
+    // ── The particle records, registry and feed (particle_records.h; D3) ───
+    dauntless::host::particles::install(m);
     dauntless::host::death_walk::install(m);
     dauntless::host::countdown_walks::install(m);
     dauntless::host::damage_queues::install(m);

@@ -54,7 +54,7 @@ def test_debris_explosion_attaches_to_real_root():
                                            pSet.GetEffectRoot())
     action.Start()
     controller = action.GetController()
-    assert controller in P._active
+    assert controller in P.active()
     assert controller._attach_node is pSet.GetEffectRoot()
     assert isinstance(controller._attach_node, SetEffectRoot)
 

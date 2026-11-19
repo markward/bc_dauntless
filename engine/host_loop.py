@@ -1372,11 +1372,12 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
                         else None)
         _native_combat.torpedo_feed(ship_instances, ship_emitters, player,
                                     frames=frames_table)
-        # The shockwaves, warp-in flashes (and their dial look) and hit VFX
-        # natively from the VFX tables (native_combat.vfx_feed; Stage 9+10
-        # D2): no Python builders.
+        # The shockwaves, warp-in flashes (and their dial look), hit VFX
+        # and particle emitters natively from the VFX tables and the
+        # particle registry (native_combat.vfx_feed; Stage 9+10 D2 / D3): no
+        # Python builders. An emitter attaches through its row's render
+        # instance (the session map's, owned by ship_instances).
         _native_combat.vfx_feed(frames=frames_table)
-        host_io.set_particle_emitters(_build_particle_render_data(ship_instances))
         # Both beam feeds natively from the mirror (native_combat.
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
         # ends on the first object in its path, where the damage lands.
@@ -1670,8 +1671,8 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
     """Body-frame dynamic lights from subsystem-attached light emitters,
     tagged with each ship's render `instance_id`.
 
-    `ship_instances` is the ship->render-instance-id dict (same one passed to
-    `_build_particle_render_data`); `ship_emitters` is `session.ship_emitters`
+    `ship_instances` is the ship->render-instance-id dict (the session map);
+    `ship_emitters` is `session.ship_emitters`
     (instance id -> the `_build_ship_emitter_cache` list, cached at spawn).
     Body-frame structs (cached at spawn by `_build_ship_emitter_cache`) are
     emitted as-is, tagged with the ship's render `instance_id`; the renderer
@@ -1766,58 +1767,6 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
                 dev_mode.log_swallowed("emitter light produce", _e)
                 continue
     return out
-
-
-def _emit_from_instance_id(emit_from, ship_instances):
-    """Map an emit-from object to its renderer instance id.
-
-    Reuses the session.ship_instances dict passed through from
-    _advance_combat (the same map used by set_hit_vfx). Returns None
-    when the object isn't a known live ship or when ship_instances is
-    unavailable.
-    """
-    if ship_instances is None or emit_from is None:
-        return None
-    return ship_instances.get(emit_from)
-
-
-def _build_particle_render_data(ship_instances=None):
-    """Build one render descriptor per active particle controller.
-
-    `ship_instances` is the session's ship→instance-id map (same dict
-    used by set_hit_vfx). When None, emitters render unattached at their
-    world emit_pos (instance_id will be None in every descriptor).
-
-    World-anchored descriptors (no instance) are frame-scoped: kept only in
-    the viewed frame, their emit_pos in the viewed set's coordinates -- an
-    effect on a left-behind set's (unrealized) ship stays out of the scene.
-    Instance-attached ones are body-frame; the pass resolves them through
-    inst->world. No viewed set: nothing is sent.
-    """
-    view = _frames.viewing_set()
-    if view is None:
-        return []
-
-    def _resolve_emit_attach(emit_from):
-        """Map a controller's emit-from object to its renderer instance id +
-        world velocity. Returns None when the object isn't a live attachable
-        ship. Exception-safe: any failure yields None rather than aborting
-        the frame."""
-        try:
-            inst = _emit_from_instance_id(emit_from, ship_instances)
-            if inst is None:
-                return None
-            vel = (0.0, 0.0, 0.0)
-            if hasattr(emit_from, "GetVelocity"):
-                v = emit_from.GetVelocity()
-                vel = (v.x, v.y, v.z)
-            return {"instance_id": inst, "velocity": vel}
-        except Exception:
-            return None
-
-    return particles.snapshot_descriptors(
-        resolve_attach=_resolve_emit_attach,
-        to_view=lambda pSet, p: _frames.to_render(view, pSet, *p))
 
 
 # Tunable scale applied to SDK-declared beam radii (PhaserWidth /

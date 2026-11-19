@@ -122,11 +122,7 @@ def test_emit_from_point_anchors_emitter_at_world_point():
     c.SetEmitFromObject(TGPoint3(1.0, 2.0, 3.0))
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
-
-    def resolve(emit_from):  # pragma: no cover - must not be consulted
-        raise AssertionError("bare point must not hit resolve_attach")
-
-    d = P.snapshot_descriptors(resolve_attach=resolve)[0]
+    d = P.snapshot_descriptors()[0]
     assert d["instance_id"] is None
     assert d["emit_pos"] == (1.0, 2.0, 3.0)
     P.reset()
@@ -145,19 +141,29 @@ def test_emit_from_tuple_point_also_accepted():
 
 
 def test_emit_from_object_still_uses_resolver():
+    """An object emit-from is attached through its render instance (since
+    Stage 9+10 D3 the row's, which the session map owns), its emit position
+    left body-frame for the pass."""
+    import _dauntless_host as _h
+    from tests.helpers import fake_instances
     P.reset()
     c = _emitter()
     ship = _make_object(9.0, 9.0, 9.0)
-    c.SetEmitFromObject(ship)
-    c.SetEmitPositionAndDirection((0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
-    P.EffectAction_Create(c).Start()
-    P.advance(0.1)
-    d = P.snapshot_descriptors(
-        resolve_attach=lambda ef: {"instance_id": (7, 1),
-                                   "velocity": (5.0, 0.0, 0.0)})[0]
-    assert d["instance_id"] == (7, 1)
-    assert d["emit_pos"] == (0.0, 1.0, 0.0)  # body-frame, resolved in the pass
-    P.reset()
+    iid = _h.create_instance(0)
+    try:
+        fake_instances.make({ship: iid})
+        c.SetEmitFromObject(ship)
+        c.SetEmitPositionAndDirection((0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
+        P.EffectAction_Create(c).Start()
+        P.advance(0.1)
+        d = P.snapshot_descriptors()[0]
+        assert (d["instance_id"].index, d["instance_id"].generation) == \
+            (iid.index, iid.generation)
+        assert d["emit_pos"] == (0.0, 1.0, 0.0)  # body-frame, resolved in the pass
+    finally:
+        P.reset()
+        fake_instances.make({})
+        _h.destroy_instance(iid)
 
 
 def test_a_surface_point_comes_back_in_the_objects_own_set(monkeypatch):

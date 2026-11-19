@@ -117,7 +117,9 @@ py::object iid_obj(bool has, std::uint32_t index, std::uint32_t gen) {
     return py::cast(id);
 }
 
-FeedCtx ctx_of(const py::dict& ctx) {
+}  // namespace
+
+FeedCtx feed_ctx(const py::dict& ctx) {
     FeedCtx c;
     c.view = ctx["view"].cast<std::int64_t>();
     c.origin = ctx["origin"].cast<std::array<double, 3>>();
@@ -129,6 +131,10 @@ FeedCtx ctx_of(const py::dict& ctx) {
     }
     return c;
 }
+
+namespace {
+
+FeedCtx ctx_of(const py::dict& ctx) { return feed_ctx(ctx); }
 
 glm::vec3 fv(const V3& a) {
     return glm::vec3(static_cast<float>(a[0]), static_cast<float>(a[1]),

@@ -43,6 +43,7 @@
 #include "dauntless/combat/frames_table.h"
 #include "renderer/frame.h"
 #include "renderer/warp_in_flash_shape.h"
+#include "vfx_tables.h"
 
 namespace dauntless::host::vfx {
 
@@ -57,6 +58,10 @@ void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
     const dauntless::combat::FrameTable& frames,
     std::vector<renderer::DynamicLightDescriptor>& out);
+
+// A feed's ctx dict ({"view", "origin", "frames"}: native_combat._vfx_ctx)
+// as the C context; shared with the particle feed (particle_records.h).
+FeedCtx feed_ctx(const pybind11::dict& ctx);
 
 // The renderer's per-frame lists the feeds fill (host_bindings.cc owns
 // them; frame() reads them).

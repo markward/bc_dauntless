@@ -14,7 +14,7 @@ def test_create_smoke_high_builds_real_controller():
     action.Start()
     assert P.active_count() == 1
     from engine.appc.particles import AnimTSParticleController
-    ctrl = P._active[0]
+    ctrl = P.active()[0]
     assert isinstance(ctrl, AnimTSParticleController)
     assert ctrl._emit_velocity == 2.0
     assert ctrl._texture_path.endswith("ExplosionB.tga")
@@ -34,7 +34,7 @@ def test_create_debris_smoke_builds_real_controller():
     action.Start()
     assert P.active_count() == 1
     from engine.appc.particles import AnimTSParticleController
-    ctrl = P._active[0]
+    ctrl = P.active()[0]
     assert isinstance(ctrl, AnimTSParticleController)
     # SDK sets velocity to 0.2 and texture to "data/rough.tga"
     assert ctrl._emit_velocity == 0.2

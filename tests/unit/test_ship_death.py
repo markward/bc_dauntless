@@ -749,13 +749,16 @@ def test_anim_controller_texture_cells_default_and_set():
     """AnimTSParticleController defaults to a 1x1 grid (whole texture); the
     descriptor carries atlas_cols/atlas_rows; SetTextureCells overrides them."""
     from engine.appc import particles
+    particles.reset()
     c = particles.AnimTSParticleController_Create()
     c.CreateTarget("x.tga")
-    d = particles._descriptor_for(c, None)
+    particles.register(c)
+    (d,) = particles.snapshot_descriptors()
     assert d["atlas_cols"] == 1 and d["atlas_rows"] == 1   # default whole-texture
     c.SetTextureCells(8, 8)
-    d = particles._descriptor_for(c, None)
+    (d,) = particles.snapshot_descriptors()
     assert d["atlas_cols"] == 8 and d["atlas_rows"] == 8
+    particles.reset()
 
 
 def test_death_explosion_is_explosionA_8x8_sheet():
@@ -811,11 +814,15 @@ def test_emitter_seed_is_stable_and_distinct():
     constant across snapshots (a moving emitter must not re-roll particles
     every frame) and differs between emitters (no twin explosions)."""
     from engine.appc import particles
+    particles.reset()
     c1 = particles.AnimTSParticleController_Create()
     c2 = particles.AnimTSParticleController_Create()
-    s1a = particles._descriptor_for(c1, None)["seed"]
-    s1b = particles._descriptor_for(c1, None)["seed"]
-    s2 = particles._descriptor_for(c2, None)["seed"]
+    particles.register(c1)
+    particles.register(c2)
+    s1a, s2 = [d["seed"] for d in particles.snapshot_descriptors()]
+    particles.advance(0.5)            # a later frame
+    s1b = particles.snapshot_descriptors()[0]["seed"]
+    particles.reset()
     assert s1a == s1b                 # stable across snapshots
     assert s1a != s2                  # distinct between emitters
     assert 0.0 <= s1a < 1.0
@@ -824,19 +831,20 @@ def test_emitter_seed_is_stable_and_distinct():
 def test_descriptor_anchors_at_last_world_location_when_unresolved():
     """When the emit-from ship has no render instance (removed at death),
     the descriptor anchors at the ship's last world location so the
-    explosion finishes at the wreck site."""
+    explosion finishes at the wreck site. Native (Stage 9+10 D3): the ship's
+    row has no render instance, and its store position is the anchor."""
+    import App
     from engine.appc import particles
-
-    class _Loc:
-        x, y, z = 10.0, -5.0, 3.0
-
-    class _Wreck:
-        def GetWorldLocation(self):
-            return _Loc()
-
+    pSet = App.SetClass_Create()
+    wreck = App.ShipClass_Create()
+    pSet.AddObjectToSet(wreck, "Wreck")
+    wreck.SetTranslateXYZ(10.0, -5.0, 3.0)
+    particles.reset()
     c = particles.AnimTSParticleController_Create()
-    c.SetEmitFromObject(_Wreck())
-    d = particles._descriptor_for(c, resolve_attach=lambda obj: None)
+    c.SetEmitFromObject(wreck)
+    particles.register(c)
+    (d,) = particles.snapshot_descriptors()
+    particles.reset()
     assert d["instance_id"] is None
     assert d["emit_pos"] == (10.0, -5.0, 3.0)
 

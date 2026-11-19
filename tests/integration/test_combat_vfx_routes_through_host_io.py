@@ -5,10 +5,10 @@ Task 3 of the host_io façade refactor: _advance_combat used to call
 host_io's wrappers so the manifest-validated façade owns every native touch.
 Since phase 6 follow-up 4 the torpedoes, the dynamic lights and both beam
 feeds are built natively (native_combat.torpedo_feed / beam_feed write their
-vectors themselves, with no Python fallback), and since Stage 9+10 Task D2
-so are the shockwaves, the warp-in flashes and the hit VFX
-(native_combat.vfx_feed); the particles still go through host_io's
-setter."""
+vectors themselves, with no Python fallback), and since Stage 9+10 Tasks
+D2 / D3 so are the shockwaves, the warp-in flashes, the hit VFX and the
+particle emitters (native_combat.vfx_feed): no feed goes through a host_io
+setter any more."""
 from unittest.mock import patch
 
 import pytest
@@ -28,12 +28,6 @@ def clear_torpedo_registry():
     release_viewed_set()
 
 
-def _capture_setter(name, calls):
-    def _fn(data):
-        calls[name] = list(data)
-    return _fn
-
-
 def _h():
     if host_io._h is None:
         pytest.skip("native host not built")
@@ -42,8 +36,6 @@ def _h():
 
 def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
     from engine.appc import native_combat
-    calls = {}
-    names = ("set_particle_emitters",)
     native = []
     for feed in ("torpedo_feed", "vfx_feed", "beam_feed"):
         orig = getattr(native_combat, feed)
@@ -55,16 +47,9 @@ def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
         monkeypatch.setattr(native_combat, feed, spy)
     _h()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        with patch.multiple(
-            host_io,
-            **{n: _capture_setter(n, calls) for n in names},
-        ):
-            # The setters must still fire (they no longer gate on a raw host
-            # module). ship_instances=None is fine — no hits queued.
-            _advance_combat([], dt=0.1, ship_instances=None)
+        # ship_instances=None is fine — no hits queued.
+        _advance_combat([], dt=0.1, ship_instances=None)
 
-    for n in names:
-        assert n in calls, f"host_io.{n} was not called by _advance_combat"
     # The native feeds ran, and pushed (True: a native host).
     assert native == ["torpedo_feed", "vfx_feed", "beam_feed"]
     assert native_combat.torpedo_feed_counts()["native"] == 1

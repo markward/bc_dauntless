@@ -14,7 +14,7 @@ import pytest
 
 import App
 import engine.host_loop as host_loop
-from engine.appc import explosion_lights, hit_vfx, projectiles
+from engine.appc import explosion_lights, hit_vfx, native_combat, projectiles
 from engine.appc.lens_flare import LensFlare_Create, aggregate_lens_flares_for_renderer
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet, Sun
@@ -480,7 +480,7 @@ def test_world_anchored_particles_by_frame(world):
         _world_smoke(ona1, A)
         _world_smoke(ona2, B)
         _world_smoke(other, C)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -490,7 +490,8 @@ def test_world_anchored_particles_by_frame(world):
 
 def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
     """The wreck-site branch: an emit-from ship with no render instance --
-    every ship in a left-behind set -- is drawn at its GetWorldLocation."""
+    every ship in a left-behind set -- is drawn at its store position (its
+    GetWorldLocation)."""
     from engine.appc import particles as P
     ona1, ona2, other, off = world
     P.reset()
@@ -502,7 +503,7 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
             s.SetTranslateXYZ(*xyz)
             c = _world_smoke(pSet, (0.0, 0.0, 0.0))
             c.SetEmitFromObject(s)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -512,20 +513,28 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
 
 def test_instance_attached_particles_pass_through_untouched(world):
     """Resolved in C++ through inst->world (particle_pass.cc:185-189): the
-    body-frame emit_pos must not be shifted."""
+    body-frame emit_pos must not be shifted. The instance is the ship row's
+    (Stage 9+10 D3), which the session map owns."""
+    import _dauntless_host as _h
     from engine.appc import particles as P
+    from tests.helpers import fake_instances
     ona1, *_ = world
     P.reset()
+    iid = _h.create_instance(0)
     try:
         s = App.ShipClass_Create()
         s.SetName("a")
         ona1.AddObjectToSet(s, "a")
+        fake_instances.make({s: iid})
         c = _world_smoke(ona1, (0.0, 1.0, 0.0))
         c.SetEmitFromObject(s)
-        (d,) = host_loop._build_particle_render_data({s: 7})
+        (d,) = native_combat.particles_feed_debug()
     finally:
         P.reset()
-    assert d["instance_id"] == 7
+        fake_instances.make({})
+        _h.destroy_instance(iid)
+    assert (d["instance_id"].index, d["instance_id"].generation) == \
+        (iid.index, iid.generation)
     assert d["emit_pos"] == (0.0, 1.0, 0.0)
 
 

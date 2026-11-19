@@ -272,4 +272,4 @@ def test_emitted_puff_lives_in_world_space(monkeypatch):
     particles.reset()
     hull_hit_smoke._emit_smoke("ship", (0.1, 0.2, 0.3), (0.0, 0.0, 1.0))
     assert particles.active_count() == 1
-    assert particles._active[0]._inherit == 0.0
+    assert particles.active()[0]._inherit == 0.0

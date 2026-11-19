@@ -42,7 +42,6 @@ _logger = logging.getLogger(__name__)
 _REQUIRED_BINDINGS = frozenset({
     "key_state", "key_pressed", "mouse_button_pressed", "mouse_button_released",
     "consume_mouse_delta", "set_cursor_locked", "framebuffer_size", "window_size",
-    "set_particle_emitters",
     "cursor_pos",
     "shield_hit", "world_to_body", "damage_decal_add",
     "hull_damage_add", "hull_damage_add_body",
@@ -293,13 +292,9 @@ def cef_reset_text_translator() -> None:
 # ── Per-frame VFX descriptor lists ───────────────────────────────────────────
 # The torpedoes, the dynamic lights and both beam feeds are written natively
 # (native_combat.torpedo_feed / beam_feed), and so are the shockwaves, the
-# warp-in flashes and the hit VFX (native_combat.vfx_feed; Stage 9+10 D2),
-# never pushed from here.
-
-def set_particle_emitters(emitters: list) -> None:
-    if _h is None:
-        return
-    _h.set_particle_emitters(emitters)
+# warp-in flashes, the hit VFX (native_combat.vfx_feed; Stage 9+10 D2) and
+# the particle emitters (the same feed; Stage 9+10 D3), never pushed from
+# here.
 
 
 # ── Hit / damage feedback ────────────────────────────────────────────────────

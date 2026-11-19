@@ -28,6 +28,7 @@ set(HOST_BINDINGS_SOURCES
     ai_ids.cc
     presentation_rng.cc
     vfx_bindings.cc
+    particle_records.cc
     death_walk.cc
     countdown_walks.cc
     damage_queues.cc
@@ -61,6 +62,9 @@ set(HOST_BINDINGS_SOURCES
 #   vfx_tables.cc,       the VFX tables (Stage 9+10 D2): their ageing, the
 #   vfx_bindings.cc      camera shake and the explosion-light envelope
 #                        replace Python float arithmetic
+#   particle_records.cc  the particle controllers (Stage 9+10 D3): the
+#                        age's += dt, the stop rules and the keys' products
+#                        (particle_core.h compiles here)
 #   death_walk.cc        the ship death walk (Stage 9+10 C1): the throes'
 #                        -= dt, the cascade's += dt and its compares
 #                        (death_walk_core.h compiles here)
@@ -104,6 +108,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     presentation_rng.cc
     vfx_tables.cc
     vfx_bindings.cc
+    particle_records.cc
     death_walk.cc
     countdown_walks.cc
     damage_queues.cc

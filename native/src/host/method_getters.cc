@@ -7,6 +7,7 @@
 #include "timer_bindings.h"  // the timers (Stage 8a)
 #include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
 #include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
+#include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
 
 #include <array>
 #include <cstddef>
@@ -637,6 +638,32 @@ const Fixed kFixed[] = {
     {"TimeSliceProcessManager.count", &timeslice::manager_count, METH_NOARGS},
     {"TimeSliceProcessManager.tick", fast<timeslice::manager_tick>(),
      METH_FASTCALL | METH_KEYWORDS},
+    // The particle controllers (Stage 9+10 Task D3, particle_records.h):
+    // the SDK setters and the analytic lifecycle write / read the record.
+    {"AnimTSParticleController.AddColorKey", fast<particles::add_color_key>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.AddAlphaKey", fast<particles::add_alpha_key>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.AddSizeKey", fast<particles::add_size_key>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.SetEmitVelocity", &particles::set_emit_velocity, METH_O},
+    {"AnimTSParticleController.SetAngleVariance", &particles::set_angle_variance, METH_O},
+    {"AnimTSParticleController.SetEmitLife", &particles::set_emit_life, METH_O},
+    {"AnimTSParticleController.SetEmitLifeVariance", &particles::set_emit_life_variance, METH_O},
+    {"AnimTSParticleController.SetEmitFrequency", &particles::set_emit_frequency, METH_O},
+    {"AnimTSParticleController.SetEffectLifeTime", &particles::set_effect_life_time, METH_O},
+    {"AnimTSParticleController.SetInheritsVelocity", &particles::set_inherits_velocity, METH_O},
+    {"AnimTSParticleController.SetDrawOldToNew", &particles::set_draw_old_to_new, METH_O},
+    {"AnimTSParticleController.SetTextureCells", fast<particles::set_texture_cells>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.SetEmitFromObject", &particles::set_emit_from_object, METH_O},
+    {"AnimTSParticleController.AttachEffect", &particles::attach_effect, METH_O},
+    {"AnimTSParticleController.SetEmitPositionAndDirection", fast<particles::set_emit_position_and_direction>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.SetEmitRadius", &particles::set_emit_radius, METH_O},
+    {"AnimTSParticleController.SetUpRandomVelocity", fast<particles::set_up_random_velocity>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.SetTargetAlphaBlendModes", fast<particles::set_target_alpha_blend_modes>(), METH_FASTCALL | METH_KEYWORDS},
+    {"AnimTSParticleController.stop_emitting", &particles::stop_emitting, METH_NOARGS},
+    {"AnimTSParticleController.is_emitting", &particles::is_emitting, METH_NOARGS},
+    {"AnimTSParticleController.has_live_particles", &particles::has_live_particles, METH_NOARGS},
+    {"AnimTSParticleController._effective_stop_age", &particles::effective_stop_age, METH_NOARGS},
+    {"SparkParticleController.SetDamping", &particles::set_damping, METH_O},
+    {"SparkParticleController.SetTailLength", &particles::set_tail_length, METH_O},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

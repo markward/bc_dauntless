@@ -11235,12 +11235,19 @@ def torpedo_feed_counts() -> dict:
 # outside the set manager) is skipped and counted (vfx_feed_counts), its
 # reason logged once; every other entry is drawn. The explosion lights are
 # built by torpedo_feed's binding (they blend with its lights) and their
-# skips counted here too.
+# skips counted here too. The particle emitters (Task D3,
+# native/src/host/particle_records.h) are pushed by the same call, from the
+# native particle registry, with the same frame context: host_loop's
+# _build_particle_render_data is deleted. An emitter attaches through its
+# row's render instance; an emitter the frames table cannot place is
+# skipped and counted ("particles_set_row" / "particles_frames"), as is one
+# whose object's session-map value is not an InstanceId ("particles_iid").
 
 vfx_feed_native = 0
 _VFX_SKIPS = ("hit_vfx_set_row", "hit_vfx_frames", "shockwaves_set_row",
               "shockwaves_frames", "warp_in_set_row", "warp_in_frames",
-              "explosion_set_row", "explosion_frames", "view_row")
+              "explosion_set_row", "explosion_frames", "particles_set_row",
+              "particles_frames", "particles_iid", "view_row")
 _vfx_skips = dict.fromkeys(_VFX_SKIPS, 0)
 
 
@@ -11264,14 +11271,19 @@ def _vfx_ctx(skips, frames):
 
 
 def vfx_feed(frames=None) -> bool:
-    """This frame's hit-VFX, shockwave and warp-in flash feeds, built
-    natively from the VFX tables and pushed: True. False only when host_io
-    has no native module (nothing is pushed). `frames` is the frame's
-    _beam_frames() table when the caller built it."""
+    """This frame's hit-VFX, shockwave, warp-in flash and particle-emitter
+    feeds, built natively from the VFX tables and the particle registry and
+    pushed: True. False only when host_io has no native module (nothing is
+    pushed). `frames` is the frame's _beam_frames() table when the caller
+    built it."""
     global vfx_feed_native
     if _feed_ready() is None:
         return False
-    skipped = _h.vfx_feed(_vfx_ctx(_vfx_skips, frames))
+    ctx = _vfx_ctx(_vfx_skips, frames)
+    skipped = _h.vfx_feed(ctx)
+    if skipped:
+        _count_skips(_vfx_skips, skipped, "vfx feed")
+    skipped = _h.particles_feed(ctx)
     if skipped:
         _count_skips(_vfx_skips, skipped, "vfx feed")
     vfx_feed_native += 1
@@ -11284,6 +11296,15 @@ def vfx_feeds_debug() -> tuple:
     doubles, for this frame's view (the R10 observer)."""
     _require_live()
     return _h.vfx_feeds_debug(_vfx_ctx({}, None))
+
+
+def particles_feed_debug() -> list:
+    """TEST-ONLY: the particle emitters as host_loop's deleted
+    _build_particle_render_data returned them (one dict per emitter, world
+    positions in render space), in doubles, for this frame's view (the R10
+    observer)."""
+    _require_live()
+    return _h.particles_feed_debug(_vfx_ctx({}, None))
 
 
 def vfx_feed_counts() -> dict:

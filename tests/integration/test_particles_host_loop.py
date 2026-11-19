@@ -3,7 +3,10 @@ from engine.appc.particles import AnimTSParticleController
 
 
 def test_build_particle_render_data_snapshots_active():
-    import engine.host_loop as hl
+    """The frame's particle feed (host_loop's _build_particle_render_data
+    until Stage 9+10 D3; now native_combat.vfx_feed's, read back through
+    particles_feed_debug) carries every active controller."""
+    from engine.appc import native_combat
     from tests.helpers.viewed_set import viewed_set, release_viewed_set
     P.reset()
     c = AnimTSParticleController()
@@ -16,7 +19,7 @@ def test_build_particle_render_data_snapshots_active():
     P.EffectAction_Create(c).Start()
     P.advance(0.1)
     try:
-        data = hl._build_particle_render_data()
+        data = native_combat.particles_feed_debug()
     finally:
         release_viewed_set()
     assert len(data) == 1
@@ -44,7 +47,7 @@ def test_object_exploding_registers_real_debris_sparks():
     fake = FakeObject()
     Effects.ObjectExploding(fake)
     _advance_game_time(15.0)
-    assert any(isinstance(c, SparkParticleController) for c in P._active), (
-        f"Expected at least one SparkParticleController in P._active, "
-        f"got: {[type(c).__name__ for c in P._active]}"
+    assert any(isinstance(c, SparkParticleController) for c in P.active()), (
+        f"Expected at least one SparkParticleController in P.active(), "
+        f"got: {[type(c).__name__ for c in P.active()]}"
     )

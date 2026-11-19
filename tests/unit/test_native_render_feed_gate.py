@@ -41,10 +41,6 @@ def test_frames_table_built_once_per_frame(monkeypatch):
                         lambda *a, frames=None, **k: seen.setdefault("b", frames))
     monkeypatch.setattr(native_combat, "vfx_feed",
                         lambda frames=None: seen.setdefault("v", frames))
-    monkeypatch.setattr(host_loop, "_build_particle_render_data",
-                        lambda *a, **k: [])
-    monkeypatch.setattr(host_loop.host_io, "set_particle_emitters",
-                        lambda *a, **k: None)
     host_loop._push_combat_render_data([], ship_instances={})
     assert len(calls) == 1
     assert seen["t"] is seen["b"] is seen["v"] is not None

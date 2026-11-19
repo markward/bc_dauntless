@@ -248,14 +248,14 @@ def test_sequence_delays_are_honored():
     # Assert on this test's own controllers, not global counts: earlier tests
     # in this file leave pending delayed steps on g_kTimerManager that also
     # fire when game time advances.
-    assert c1 in P._active, "Zero-delay controller did not fire at Start()"
-    assert c2 not in P._active, (
+    assert c1 in P.active(), "Zero-delay controller did not fire at Start()"
+    assert c2 not in P.active(), (
         "5s-delay controller fired at Start() — delay was not honored"
     )
 
     _advance_game_time(5.1)
 
-    assert c2 in P._active, (
+    assert c2 in P.active(), (
         "5s-delay controller did not fire after game time advanced past it"
     )
 
@@ -293,6 +293,6 @@ def test_create_debris_sparks_wall():
         )
 
     # A3 implemented SparkParticleController_Create as a real controller,
-    # so EffectAction.Start() should register it in P._active.
+    # so EffectAction.Start() should register it in P.active().
     spark_count = P.active_count()
     assert True, f"CreateDebrisSparks ran without error; active_count={spark_count}"

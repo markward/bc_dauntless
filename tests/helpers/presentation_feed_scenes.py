@@ -53,9 +53,11 @@ def _set(s):
 def tables(w) -> list:
     """The tables, from the native readbacks (Task D2: the hit VFX,
     shockwaves, warp-in flashes, explosion lights and camera shake are C
-    tables, vfx_bindings.h); the particle controllers are D3's."""
+    tables, vfx_bindings.h) and the particle controllers' registry (Task D3:
+    particle_records.h, the controller objects in order with their record's
+    age, stop and liveness)."""
     import _dauntless_host as _h
-    from engine.appc import warp_in_flash, particles
+    from engine.appc import warp_in_flash
     hv = [[_pt(e[0]), _pt(e[1]), e[2], _f(e[3]), w.iid(e[4]), _pt(e[5]),
            _pt(e[6]), e[7], e[8], _set(e[9])]
           for e in _h.hit_vfx_rows()]
@@ -69,9 +71,9 @@ def tables(w) -> list:
     lights = [[_pt(b[0]), _set(b[1]), _f(b[2]), _f(b[3]), _f(b[4])]
               for b in blast_rows]
     shake = [_f(v) for v in _h.camera_shake_state()]
-    parts = [[w.labels.get(c), type(c).__name__, _f(c._effect_age),
-              _f(c._effective_stop_age()), bool(c.has_live_particles())]
-             for c in particles.active()]
+    parts = [[w.labels.get(c), type(c).__name__, _f(age), _f(stop),
+              bool(live)]
+             for c, age, stop, live in _h.particles_rows()]
     return [hv, sw, wf, seqs, lights, shake, parts,
             warp_in_flash.spawned_count()]
 
@@ -79,10 +81,12 @@ def tables(w) -> list:
 def feeds(w) -> list:
     """The feeds: the native builders' output in doubles (Task D2:
     native_combat.vfx_feeds_debug, the four builders host_loop deleted)
-    and D3's particle descriptors."""
-    from engine import host_loop as hl
+    and the particle descriptors (Task D3: native_combat.
+    particles_feed_debug, host_loop's deleted _build_particle_render_data;
+    each emitter's render instance is its row's, which ``w.instances``
+    owns)."""
     from engine.appc import native_combat
-    parts = hl._build_particle_render_data(w.instances)
+    parts = native_combat.particles_feed_debug()
     for d in parts:
         d.pop("seed", None)
         d["instance_id"] = w.iid(d["instance_id"])
