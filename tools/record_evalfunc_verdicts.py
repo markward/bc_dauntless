@@ -65,9 +65,15 @@ def _codes(code):
             yield from _codes(k)
 
 
-def eval_funcs(mod) -> list:
+def eval_funcs(mod, name=None) -> list:
     """``[(qualified name, function), ...]`` for every EvalFunc code object
-    reachable from `mod`'s own functions (and their classes' methods)."""
+    reachable from `mod`'s own functions (and their classes' methods),
+    named under `name` (default ``mod.__name__``): the name the corpus asked
+    for, since a module first loaded by a bare implicit-relative import
+    (the SDK's ``BasicAttack``: ``__import__("FedAttack")``) keeps that bare
+    ``__name__`` under its qualified name too."""
+    if name is None:
+        name = mod.__name__
     roots = []
     for value in list(vars(mod).values()):
         if isinstance(value, types.FunctionType) and \
@@ -86,7 +92,7 @@ def eval_funcs(mod) -> list:
             q = code.co_qualname
             k = counts.get(q, 0)
             counts[q] = k + 1
-            out.append(("%s:%s#%d" % (mod.__name__, q, k),
+            out.append(("%s:%s#%d" % (name, q, k),
                         _function(code, vars(mod))))
     return out
 
@@ -97,7 +103,7 @@ def corpus(sdk_modules) -> list:
     import importlib
     out = []
     for name in list(sdk_modules) + list(ENGINE_MODULES):
-        out.extend(eval_funcs(importlib.import_module(name)))
+        out.extend(eval_funcs(importlib.import_module(name), name))
     edge = importlib.import_module(EDGE_MODULE)
     for name in edge.CASES:
         out.append(("%s:%s" % (EDGE_MODULE, name), getattr(edge, name)))

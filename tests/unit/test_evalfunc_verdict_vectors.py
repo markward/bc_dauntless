@@ -49,3 +49,28 @@ def test_every_verdict_replays():
     assert not moved, "%d verdicts moved: %s" % (
         len(moved), [(k, doc["verdicts"].get(k), live.get(k))
                      for k in moved[:20]])
+
+
+def test_a_module_is_named_as_the_file_lists_it(monkeypatch):
+    """A listed SDK module first loaded by a bare implicit-relative import
+    keeps that bare ``__name__`` under its qualified name too: the SDK's
+    ``AI/Compound/BasicAttack.py`` does ``__import__("FedAttack")``, and the
+    loader registers that module as ``AI.Compound.FedAttack`` as well
+    (``tests/conftest.py``'s implicit-relative fallback, Python 1.5's rule).
+    Any test that ran a mission through BasicAttack before the replay made
+    ``AI.Compound.FedAttack``'s EvalFuncs read as ``FedAttack:...``: 62
+    verdicts "moved" in the merge gate's one-process run. The corpus names a
+    module's EvalFuncs by the name the file lists, whatever loaded it."""
+    import sys
+    import types
+    qualified = "tests_evalfunc_alias.Compound.FedAttack"
+    mod = types.ModuleType("FedAttack")       # as the bare import names it
+    exec("def BuilderCreate1(pShip):\n"
+         "    def EvalFunc(bOn):\n"
+         "        return bOn\n"
+         "    return EvalFunc\n", vars(mod))
+    monkeypatch.setitem(sys.modules, qualified, mod)
+    names = [n for n, _fn in rec.corpus([qualified])
+             if n.endswith("BuilderCreate1.<locals>.EvalFunc#0")]
+    assert names == [qualified + ":BuilderCreate1.<locals>.EvalFunc#0"], \
+        names
