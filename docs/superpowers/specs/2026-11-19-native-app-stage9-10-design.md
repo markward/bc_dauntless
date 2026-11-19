@@ -1,0 +1,1007 @@
+# Native App layer Stage 9+10 — AI edges and construction, death and lifetime, combat presentation native
+
+**Status:** APPROVED in advance by Mark (2026-11-18); in progress 2026-11-19. One branch for the whole stage,
+off `release/0.4` at `1127a7a2d` (stages 0-8 merged: configure-first, row
+tokens and the native row object table, C++-owned config / control / AI
+fields with C reads, native set doors, native timers / TimeSlice /
+proximity / tick queues; the AI walk, set door, timer, TimeSlice, proximity
+and tick-queue oracles are retired and their recorded vectors in
+`tests/fixtures/*_vectors*` are the contracts).
+
+Recons (session scratchpad): `s9/recon/r-9.md` (AI edges and construction),
+`s10/recon/r-10.md` (presentation, death, lifetime). Both were written
+against older tips; every claim this spec relies on was re-read at
+`1127a7a2d`. What turned out wrong is in §15.
+
+Programme: `2026-11-11-native-app-layer-programme-design.md` items 5 and 6
+(exception (b)'s remaining per-event entries; the long tail), and the
+Stage 8 spec's §7 ("D1 is Stage 10"). Patterns: 7c (vector contract), 8a
+(C walk over a native table, in-place Python callouts, exact-FP list,
+gzipped vectors).
+
+Labels: **SDK-forced**, **our design**, **platform**. Evidence:
+*code-read*, *measured* (SIG/C id or recon probe), *derived*, *inferred*.
+
+## 0. Binding decisions (Mark, 2026-11-18)
+
+1. Stages 9 and 10 are ONE stage, organised by tracks:
+   - **A foundations:** new object-row fields (render instance id, deleted
+     flag), the per-class row-init template, batched per-row registration
+     binding the 7e `RowToken`;
+   - **B AI tree:** native activation / focus / deactivation edges calling
+     SDK hooks only where a class defines them; per-row tree construction;
+     the EvalFunc memo verdict; root `US_DONE` and tree detach native;
+   - **C death and lifetime:** the schedules kept IN PLACE in the tick
+     (death runs before K1/K2, never a queue kind), together with the AI
+     teardown on death;
+   - **D effects:** the native effect-queue drain (nested-flush rule
+     included); HIT_PRESENT native with Python callouts at their exact
+     positions for gameplay-in-presentation (part severance,
+     `hull_breakup.after_wear`); VFX tables and feeds; particle controllers
+     as native records; the dead particle "tickables" deleted;
+   - **E:** K2 resting contacts with no Python.
+2. Debris chunks (old 10f) move to Stage 12.
+3. **Presentation RNG P is re-sequenced** with a simple native RNG (not a
+   bit-exact MT19937 port). Presentation checks compare STRUCTURE (which
+   effects fire, their order, counts, parameter ranges), not draw-for-draw
+   values. P's tests and the feed goldens are re-recorded ONCE. Gameplay
+   draws (S1 `GetRandomNumber`, S2 module `random`) stay on Python's
+   streams, order unchanged.
+4. **Stage rules:** one branch; it MAY be broken between tasks (no dual
+   Python/C++ scaffolding: delete the Python path, write the native one);
+   at stage START record vectors and goldens for every area the stage
+   changes; TWO internal checkpoints (headless golden A/B + vector replay,
+   no Mark): after A+B, and after C; at stage END: golden A/B identical,
+   every vector replays, launch tier, merge gate, Mark's live check.
+   Reviews per track, not per task.
+5. Carried rulings: the 7c AI walk vectors' logged `cond.SetActive` /
+   `cond.SetInactive` lines are filtered by a fixed rule; an instance
+   hook assigned after its class flag is decided is unsupported (the SDK
+   never does it); RandomAI's draw and SelectTarget's first-visit init
+   stay bridge ops; native id registries only if a census still shows
+   their weakrefs; a moved golden or vector is diagnosed, then goes to
+   Mark, never re-recorded without him (except decision 3's one P
+   re-recording).
+6. Launch-tier runs need Mark's consent (the controller asks); the launch
+   list is the controller's.
+
+## 1. Why
+
+**Structural payoff (the point of the stage).** After it, the combat step
+and its boundary, and the AI walk, enter Python only:
+- to call SDK code (scripts, conditions, preprocessors, EvalFuncs on a memo
+  miss, BuilderCreateN, death scripts, `Effects.*` recipes, sound pickers,
+  event handlers);
+- for a named per-EVENT body of ours that stays Python (§2.2).
+
+No per-tick or per-frame Python list walk of ours remains in `cb.vfx`,
+`cb.death`, `cb.damage_sys`, `cb.phasers`' rest presentation, `sim.effects`
+and `cb.render_data`'s Python builders, and an AI edge on a node whose
+instance defines no hook makes no Python call.
+
+**Cost now** (measured unless marked):
+- AI construction: one FedAttack build + activation = 169 rows (97 AiNode,
+  67 Condition, 5 Object), 2,729 host calls; our Python ≈ 58.6% of the
+  profiled build, SDK Python 8.1% (r-9 probes, Debug, noisy machine); our
+  constructor + mutator glue ≈ 2.4 ms of a 4.8-9 ms Debug build (derived).
+  SIG-243's 25-31 ms Release dips were several trees built in one tick.
+- AI edges: per stock FedAttack ship the glue pin counts 10 calls of the
+  empty `ArtificialIntelligence._on_activated`, 2 of
+  `ConditionalAI._on_activated`, 9 `_memoisable_evalfunc`
+  (`tests/unit/test_stage5a_glue_pin.py:121-126`, code-read).
+- Presentation in steady state (SIG-248 C-639 / C-641, Release, 128 ships,
+  ms a tick): `cb.vfx` 0.006, `cb.death` 0.005, `cb.damage_sys`
+  0.007 / 0.008, `sim.effects` 0.020 / 0.030; `cb.phasers` minus
+  `k2.compute` 0.050 / 0.058 (derived); `cb.render_data` 0.239 / 0.233 a
+  frame (the Python builders' share is not measured).
+- Death: **no capture has a death in it** (`death.ship` 0.000). The B2d
+  death scene must be captured Release before track C to have a "before"
+  (Task 0, with consent).
+
+## 2. Scope
+
+### 2.1 In
+
+| Track | Item |
+|---|---|
+| A | Object row: `obj_iid`, `obj_deleted`, `obj_eligible`. AiNode / Condition rows: hook kinds, condition active bit, focus / activate method flags, `_script_instance` owned, `_done_event_fired` bit, the memo verdict pair. `_method_flag`. `init=` defaults; per-class row plans; `ai_node_init` / `condition_init`. |
+| B | Activation edges (E1/E3), focus edges (E4), root `US_DONE` + `aitree_deactivate_tree` (E5), `_memoisable_evalfunc` in C, mutators as single calls (B2), `_activate_builder` in C (B4), native id registries only if the census shows them (B3). |
+| C | Ship death schedule (throes, hulk, cascade blast walk, final barrage, hulk cap), `_mark_dead` sequenced natively with the AI teardown on death and a native lock scan, object lifetime, subsystem cascade, rock death countdown; the damage-system queues (warp-core breach wound, visible damage, internal blast). |
+| D | Native P; native tables + feeds for hit VFX, shockwaves, warp-in flashes, explosion lights, camera shake; particle controller records + feed; tickables deleted; native effect drain (all its state); HIT_PRESENT native with callouts; `hull_wear`'s pending table native. |
+| E | K2's unshielded resting contacts presented natively (sparks, rock flag, body anchor, hit-VFX append); `_k2_present_batch` / `_k2_present_rest` / `host_loop._phaser_contact` / `hit_feedback.beam_contact` deleted. |
+
+### 2.2 Stays Python (per event)
+
+| Body | Label | Why |
+|---|---|---|
+| SDK `GotFocus` / `LostFocus` / `Activate` / `Deactivate`, EvalFunc on a memo miss, `BuilderCreateN`, every condition / script ctor | SDK-forced | SDK code |
+| `RandomAI` draw op; SelectTarget first-visit init op | ours (ruling 5) | S2 is a Python object shared with gameplay; the init's body is App surface that is Python (TGPythonInstanceWrapper, `SetTarget`) |
+| `ShipClass.ClearAI` / `SetAI`, `fire_ai_done` | ours (App surface) | in-system warp end, TGEvent post |
+| `ai_teardown.release_tree` (one call per tree released) | ours | touches Python structures by design: TGCondition handler weakref lists, SDK instance `__dict__`s (`_event_creators_of`), the broadcast predicate (Q2) |
+| `ship_death.begin` (incl. `roll_duration` / `plan`: S1 draws), `death_cascade._fire` per blast (S1/S2 draws, `AddDamage`, SDK `Effects`), `_fire_final`, `_remove` | ours + SDK-forced inside | gameplay draws stay on Python's streams (decision 3) |
+| `SetDead`, `_end_in_system_warp`, `_broadcast_destroyed` / `_exploding`, `SetTarget(None)` on a lock match | ours (App surface) | event posts |
+| `object_lifetime._expire`, `subsystem_cascade._fire`, `ship_death.retire` | ours (gameplay) | splash, `DestroySystem` |
+| `splash_damage.apply`, `death_check._check`, every non-presentation `_DELIVER` body | ours / SDK | events, gameplay |
+| HIT_PRESENT callouts: `_play_audio` (only on an audio edge), `_emit_smoke` (only on a passing roll), `hull_breakup.after_wear`, `part_severance.record_hit`, `dev_mode.log_swallowed` on an error | SDK-forced (recipes, pickers) / ours (gameplay) | decision 1 |
+| `hull_breakup` (throttle, `_split`, drain) | ours (gameplay) | Stage 12 with the chunks |
+| Rock ghost-pair separation (`rocks.death._advance_ghosts`) | ours | peers can be `DebrisChunk`s (`collisions.ghost_peer_gone:172`), Stage 12; Python per tick only for the seconds after a rock breakup |
+| `EffectAction.Start`'s `kind: native` → `_spawn_native` | ours | per effect |
+| `GetRandomPointOnModel` / `render_instances` | ours | S2 draws for damaging blasts; `render_instances` keeps a stale iid after a teardown pop by design (`render_instances.py:1-13`), unlike the session map |
+
+### 2.3 Out
+
+- Debris chunks and `hull_breakup`'s drain (Stage 12, decision 2).
+- The CEF `render_payload` panels, the player-only environment VFX drivers,
+  `hull_visibility.flush`, cloak refraction, running lights, the scene
+  reconcile (Stage 12).
+- A native `release_tree` (needs native condition handler tables; Q2).
+- Threading; releasing the GIL in held stages (Stage 11).
+- A save format for any new record (as Stage 8 §7).
+
+## 3. Stage rules (decision 4, applied)
+
+- **One branch** `ws/native-app-stage910` off `1127a7a2d`, one worktree, one
+  `build/`. Tasks run one at a time (§12 of the plan).
+- **Broken between tasks is allowed.** Each task deletes the Python body it
+  replaces in the same commit and writes the native one. No switch, no
+  fallback, no "both" mode, no oracle kept beside the native code.
+- **Task 0 records every contract from TODAY's Python before any code
+  change** (§9). From then on the vectors are the only reference; the
+  Python bodies they were recorded from are deleted by the tasks.
+- **Checkpoint 1** after A+B, **checkpoint 2** after C (§10): headless
+  golden A/B against `1127a7a2d` identical, every vector so far replays,
+  the non-launch focused set green. No Mark. A red checkpoint stops the
+  stage until diagnosed.
+- **End:** golden A/B identical, every vector replays, the launch tier
+  (Mark's consent), the merge gate (when Mark says merge), Mark's live
+  check.
+- **Reviews per track** (A+B together, C, D+E together), on the track's
+  diff, by a reviewer given the code, not this spec's conclusions.
+
+## 4. Track A — foundations
+
+### 4.1 Current mechanism (code-read)
+
+- **ship → render instance:** `session.ship_instances`, a
+  `TrackedInstances` (`engine/core/tracked_instances.py:19`, a dict that
+  counts its mutations). Written at `host_loop.py:6947` and `:8394`, popped
+  at `:7045` (`teardown_set_objects`) and `:7288` (the removal sweep),
+  cleared at `:6598`. K2 already receives it as a table re-sent on a
+  version change (`native_combat.k2_phasers:10339`, `_iids_table`). Every
+  presentation body reads `ship_instances.get(ship)`.
+- **gone flag:** `__dict__["_deleted"] = True` at
+  `objects.broadcast_object_deleted:1663` and `forget_deleted_all:1700`;
+  read by `effect_queue._subject_gone:762` and `warp.py:1172`.
+- **eligibility:** K4 decides; Python keeps a frozenset of `id()`s
+  (`damage_eligibility.set_current:33`, `is_eligible:44`).
+- **AI rows:** every node and condition calls `native_combat.register` as
+  its constructor's first statement (`ai.py:530`, `:130`) →
+  `_register_row:5280` (`combat_register`, `combat_row_token` (7e: the
+  token and the row-object entry in one call), `_nslot`,
+  `set_index_set_handle`) → `_push_all:7242` (≈ 15 host calls per row),
+  then every owned field is written again by the `__init__` chain's
+  descriptor `__set__`s.
+- **plain AI attributes the edges need:** `PlainAI._script_instance`
+  (`ai.py:847`, written by `SetScriptModule:853` and the lazy
+  `GetScriptInstance:879`; read raw from `__dict__` by `Reset:656` (with
+  `or`, i.e. by truthiness), `ai_teardown.py:64,106-116`,
+  `engine/systems/shuttle_service.py:1580`, `aitree.cc`'s
+  `_focus_instance_of` body, and `tests/helpers/ai_walk_vectors.py:438,444`);
+  `TGCondition._active` (`ai.py:148`, plain bool); `ConditionScript._instance`
+  (`ai.py:271`, plain); `_done_event_fired` (set by the `root_done` op
+  with `PyObject_SetAttr`, `aitree.cc:~4116`).
+
+### 4.2 Native design (our design)
+
+**A1. Object row fields.**
+- `obj_iid` (int64, -1 = none). The **single writer is `TrackedInstances`**:
+  a map built with `owns_rows=True` writes the row on every mutating door
+  (`__setitem__`, `__delitem__`, `pop`, `popitem`, `clear`, `update`,
+  `setdefault`, `__ior__`) for keys that have a row. At most one owning
+  map is live: constructing a new one clears the iids the previous owner
+  wrote, then takes over. `host_loop`'s session map is the owner; tests
+  that need instances build one (`tests/helpers/fake_instances.py`).
+  An audit test walks the owner and the rows and requires equality.
+- `obj_deleted` (0/1). `objects._mark_deleted(obj)` replaces the two
+  `__dict__` writes: it writes `__dict__["_deleted"]` (kept for Python
+  readers) and the row bit when the object has a row. A row-less object
+  (a torpedo) keeps only the `__dict__` key, which the C gone rule reads
+  through the C-API (no frame).
+- `obj_eligible` (0/1): K4 writes it with its verdict (the frozenset stays
+  for Python readers).
+- The player for HIT_PRESENT's camera kick is the existing mirror global
+  `player_handle` (`mirror.cc:401`). A1 verifies that every place
+  `Game.GetPlayer()` can change pushes it (`combat_set_player`), and adds
+  any door missing.
+
+**A2. AI / Condition row fields** (all in one commit, so B never edits
+`mirror.h`'s field list or the field-id table again):
+- AiNode: `ain_hook` (0 = the type's `_on_activated` / `_on_deactivated`
+  are `ArtificialIntelligence`'s, 1 = `ConditionalAI`'s, 2 = anything
+  else), decided once per type at its plan (A3);
+  `ain_script_inst_set` / `_addr` and the focus-instance flags
+  `ain_focus_got` / `ain_focus_lost` (NONE / CLASS / ASK) for the node's
+  focus instance (`_script_instance` when not None, else
+  `_preprocessing_instance`), recomputed on every write of either;
+  `ain_done_fired` + `ain_done_fired_set` (unset reads AttributeError, as
+  `getattr(..., False)` sees today); `ain_memo_verdict_fn_addr` +
+  `ain_memo_verdict` (B3).
+- Condition: `cond_hook` (0 = `TGCondition`'s `SetActive` / `SetInactive`,
+  1 = `ConditionScript`'s, 2 = foreign); `cond_active`; `cond_inst_set` /
+  `_addr`; `cond_inst_activate` / `cond_inst_deactivate` flags.
+- `PlainAI._script_instance` becomes `OwnedKeptInstance` (7c §4.4's kind:
+  presence, address, flags, the object in `_script_instance_keep`);
+  `TGCondition._active` becomes `OwnedScalar(bool, key="cond_active")`;
+  `ConditionScript._instance` becomes an `OwnedKeptInstance` with the
+  activate flags. Every raw `__dict__` reader listed in §4.1 moves to the
+  attribute (the 7b/7c owned-field guard catches a missed one).
+- `native_combat._method_flag(value, name)` generalises
+  `_damage_event_flag:3825` (R14's rule): ASK when the class answers
+  attributes through code (`__getattr__` in the MRO or a non-object
+  `__getattribute__`; `_AIScriptInstance:374` is ASK), or the attribute is a
+  descriptor other than a plain function; CLASS for a plain function or a
+  non-descriptor callable; NONE otherwise. **Plus** ASK when the class
+  defines `__bool__` or `__len__` (`ConditionScript.SetActive:321` tests
+  `if self._instance` by truthiness).
+
+**A3. Per-class row plans and one init call per row.**
+- `OwnedScalar(..., init=<value>)` and the 7c kinds gain `init`. The rule:
+  a field today's `__init__` chain assigns gets `init` with the value and
+  type it assigns; every other field stays unset (unset reads
+  AttributeError, which the vector snapshot records as `_ABSENT`).
+- `native_combat.row_plan(cls, kind)`, built at a type's first
+  construction and cached in Python and C++ (cleared with
+  `_DISPATCH_BY_TYPE` by `tests/conftest.py`): `ain_kind`, `ain_isa`,
+  `ain_hook` / `cond_hook`, the hidden-field check (`_hidden_fields:5191`;
+  a raise stores no plan, so every construction raises, as today), and the
+  template (field id, code, value) in the order the chain assigns.
+- `_h.ai_node_init(obj, ship) -> handle` and `_h.condition_init(obj) ->
+  handle`: main-thread check; make the row; copy the template; write the
+  ship ref (AiNode); set the `RowToken` and row-object entry (7e's
+  `combat_row_token`, folded in); set `__dict__["_nslot"]`. No
+  `set_index_set_handle` (a no-op for AI rows: no set holds one).
+- **No pre-configure fallback:** 7a made every native entry raise before
+  `configure()`, and `register()`'s deferred path (`_defer`) stays only for
+  Object / Subsystem / Property / Set / Ammo rows. AI nodes and conditions
+  built before `configure()` keep today's deferred path through
+  `register()` (the two `import App` objects are not AI rows; A3 checks
+  with a grep and, if none is built pre-configure, removes AI kinds from
+  `_defer`). `forget_rows` and `_rebuild_row` (pickle) keep `register()`.
+- `ai.py`'s constructors (`:118-136`, `:265`, `:527-576`, `:844`, `:908`,
+  `:951`, `:1033`, `:1090`, `:1240`, `:1411`) start with the init call,
+  drop their owned-field assignments (the template has them), keep their
+  plain attributes, and keep `_allocate_id` at the end of
+  `ArtificialIntelligence.__init__` (id order unchanged).
+
+### 4.3 SDK-observable order to keep
+
+- `GetID()` / `GetObjID()` sequences per build (`_allocate_id:580` after
+  the row; `ids.allocate_id()` in `TGCondition.__init__` after the row).
+- Construction and wiring interleave per node (SDK `BuilderCreateN`).
+- Absent vs default: a field the old chain never set stays unset; one it
+  set reads the same type.
+- Lifetime: nodes and conditions are freed by refcount or the cyclic GC as
+  today (SDK `__del__` teardown depends on it).
+
+### 4.4 Risks
+
+- **GC timing** (r-9 §5 R3): fewer allocations in construction move gen-0/1/2
+  trigger points; replaced trees are cyclic garbage until a gen-2 pass, so
+  an SDK `__del__` (ConditionInRange's ProximityCheck) can land on another
+  tick. If checkpoint 1's golden moves, compare gen-2 pass ticks first,
+  then go to Mark (6a precedent).
+- **Row iid vs session map drift**: one writer (the owning map) and the
+  audit test. A test fixture that uses a plain dict gets no iids (it is
+  then "headless" for presentation): the fixtures that need instances
+  move to `fake_instances`.
+- The host-call pin `test_ai_tree_construction_calls.py` moves by design
+  (one init per AI row); its exactness argument moves to the row-init
+  vectors (R3), so the re-pin is a test ruling, not a behaviour change.
+
+## 5. Track B — the AI tree
+
+### 5.1 Current mechanism (code-read)
+
+- The root end runs in the Python-free core (`ai_walk.cc:~1560-1575`):
+  `reconcile_focus:341`, then the GotFocus flush op when the host's
+  pending list is non-empty, then `reconcile_active:391`.
+- `activation():370` writes `ain_is_active_in_tree` on an edge and ALWAYS
+  makes the `activation_hook` op (`aitree.cc:3619`:
+  `PyObject_CallMethodNoArgs(ai, "_on_activated")`); six of seven stock
+  classes have the empty base body (`ai.py:792`); `ConditionalAI`'s
+  (`ai.py:1298`) loops `_conditions` calling `cond.SetActive()` →
+  `ConditionScript.SetActive:321` (`TGCondition.SetActive:217` sets
+  `_active`, then `getattr(_instance, "Activate")`, call under `except
+  Exception → dev_mode.log_swallowed("condition Activate")`).
+- LostFocus: `reconcile_focus` → `lost_focus` op → `dispatch_lost_focus_impl`
+  (`aitree.cc:2397`): focus instance, `getattr(inst,"LostFocus")`, call
+  under the script-step policy, then `_has_focus = False`,
+  `_got_focus_called = False`.
+- GotFocus: `queue_got_focus` (`ai_walk.cc:497`) makes an op on every visit
+  while the latch is clear; the op dedups against the Python list
+  `g_pending` (`aitree.cc:1488`) and appends `(node, inst)`; the flush op
+  calls each `GotFocus` and sets the latch; a rollback truncates the list.
+- Root `US_DONE`: `root_done` op (`aitree.cc:4098`): `_done_event_fired`
+  via getattr / setattr, `ship.GetAI() is ai`, then `ship.ClearAI()` or
+  `fire_ai_done`.
+- Detach: `ShipClass._deactivate_ai_tree` (`ships.py:399`): Python
+  `GetAllAIsInTree` (`ai.py:592`), per node `HasFocus` →
+  `_dispatch_lost_focus`, `SetInactive()`; then the root's two lists
+  cleared. Called by `_retire_ai_tree:384` (SetAI / ClearAI) and
+  `ship_death._mark_dead:203`.
+- `_memoisable_evalfunc` (`ai_driver.py:277`), called on the first miss per
+  (node, fn) from `eval_impl`; verdict tuple in
+  `__dict__["_evalfn_memoisable"]` (`aitree.cc:~1381`).
+- `_activate_builder` (`ai_driver.py:487`): Kahn sort (`block_names` in dict
+  order, `queue.pop(0)`, children in `block_names` order), module by
+  `sys.modules.get` / `__import__`, `getattr(mod, func_name)` per block,
+  `fn(ai._ship, *dep_args, **kwargs)`; error capture sets
+  `_activation_failed`, `_activation_error`, `_status = US_DONE`; success
+  `gc_freeze.note_growth()`.
+
+### 5.2 Native design (our design unless labelled)
+
+**B-E1/E3 activation.** In `activation()` after the row write, on an edge:
+`ain_hook` 0 → nothing; 1 → for each handle of a **snapshot** of
+`ain_conditions` taken at loop start (Python iterated the tuple it read),
+`condition_set_active(cond, on)`; 2 → today's `activation_hook` op.
+`condition_set_active` (core; one binding `_h.condition_set_active(cond,
+on)` for Python callers): `cond_hook` 2 → `condition_activate` op calling
+`cond.SetActive()` / `SetInactive()`; else write `cond_active`, then, if
+`cond_hook` 1 and the instance flag is not NONE, the `condition_hook` op:
+`getattr(inst, "Activate" | "Deactivate")`, `callable`, the call under
+`except Exception → log_swallowed("condition Activate" | "Deactivate")`.
+`TGCondition.SetActive/SetInactive` and `ConditionScript.SetActive/
+SetInactive` become one-line forwarders (callers: `ConditionalAI.
+AddCondition`'s late activation `ai.py:1286`, `ConditionEventCreator.
+AddCondition:1327`, SDK `pCondition.SetActive()`). `IsActive` reads the row
+(a C getter).
+
+**B-E4 focus.** `queue_got_focus` natively: no focus instance → return
+(latch stays clear); dedup against a core vector of node handles; push.
+When the flag is not NONE the host keeps a strong reference to the
+instance in a parallel vector (Python captured `inst` at queue time, so a
+mid-walk rebind still calls the old one). Flush in order: latch set →
+skip; flagged → `focus_hook(node, Got)` op on the kept instance under the
+script-step policy; set the latch. Departure: flagged → `focus_hook(node,
+Lost)` on the current focus instance; then clear `ain_has_focus` and
+`ain_got_focus_called`. `pending_len` / `pending_truncate` become
+core-local. `ai_driver._dispatch_lost_focus:794` stays the name,
+forwarding to the C body.
+
+**B-E5 root end and detach.** `ain_done_fired` replaces the attribute;
+"still installed" is `ship row ai_root == root` (7c made `_ai` owned and
+`GetAI` a C getter); the op then calls `getattr(ship, "ClearAI")()`
+(attribute lookup kept: the vector recorder wraps it per ship), else
+`fire_ai_done` by global name (monkeypatchable). `_h.aitree_deactivate_tree
+(root)`: nodes in `GetAllAIsInTree` order on the rows (self; `_ais` in
+list order, a PriorityList entry's child; recursion; then `_contained_ai`;
+duplicates included), per node: `ain_has_focus` → E4's LostFocus; then
+E3's SetInactive edge; then the root's two lists cleared.
+`ShipClass._deactivate_ai_tree` becomes a forwarder.
+
+**B-memo.** `_h.aitree_memoisable(fn)`: the same reads in the same order
+through `PyObject_GetAttr` (the vector recorder's `_EvalWrap` exposes
+`__code__` / `__globals__` as attributes: never `PyFunction_GET_CODE`):
+`__code__` (absent → False), `__globals__` (absent → False), `g.get("App")`,
+then a stack of code objects: `co_freevars` non-empty → False; each
+`co_names` entry present in `g` and not `App` → False; push nested code
+constants (popped LIFO, as `pending.pop()`). Verdict computed at the first
+miss per (node, fn), stored as fn address + verdict in the row (the fn is
+kept alive by the memo's existing keep). `_memoisable_evalfunc` stays the
+name, forwarding to C (test callers).
+
+**B-construction.** A3's init plus **mutators as single calls**:
+`PriorityListAI.AddAI` (append + stable sort by int priority + version
+kept + keep), `SequenceAI.AddAI`, `RandomAI.AddAI`,
+`ConditionalAI.AddCondition`'s list write, `SetContainedAI`,
+`SetPreprocessingMethod`'s instance / method / flag write,
+`SetScriptModule`'s instance write: one host call each instead of a
+descriptor `__set__` plus a whole-list re-push (`combat_set_ids` 245 calls
+per tree, quadratic in list length, derived). The SDK-visible parts of each
+mutator stay Python and in order: `SetScriptModule`'s import and class
+call, `SetPreprocessingMethod`'s `optimized_version_of`, `pCodeAI` and
+`CodeAISet()`, `AddCondition`'s `cond.AddHandler(self)` and
+`RegisterExternalFunctions(self)`.
+
+**B-builder.** `_h.aitree_activate_builder(ai)`: the Kahn sort in C with the
+same iteration order; `sys.modules.get` / `__import__`; `getattr(mod,
+func_name)` per block at call time (the recorder monkeypatches
+`BuilderCreateN`); the SDK call `fn(ship, *dep_args, **kwargs)`; the same
+error capture and `gc_freeze.note_growth()` (a Python call, per tree).
+`ai_driver._activate_builder` stays the name, forwarding to C.
+
+**B-registries (conditional).** `ArtificialIntelligence._registry`,
+`ConditionScript._registry` and `ids.register_weak` for conditions become
+a native id → handle map read through the 7e row-object table, ONLY if
+the post-A3 Release census still shows their weakrefs among the top
+tracked objects per tree (ruling 5). The counters stay Python
+(`sdk_ai_world.retire_previous_side` swaps `ids._counter`).
+
+**New / removed ops.** New: `condition_activate`, `condition_hook`,
+`focus_hook`. Removed: `queue_got_focus`, `flush_got_focus`,
+`pending_truncate`; `activation_hook` only for `ain_hook` 2; `lost_focus`
+only for a flagged instance. **Exit statement:** a walk whose only events
+are edges on nodes and conditions whose instances define no hook makes no
+CPython call.
+
+### 5.3 SDK-observable order to keep
+
+- `_active` written before `Activate`; conditions in list order;
+  departures before arrivals; a condition shared by two ConditionalAIs
+  gets `Activate` twice.
+- LostFocus calls (`reconcile_focus`) before the GotFocus flush, before
+  `reconcile_active`'s edges (today's statement order).
+- `_has_focus` cleared after LostFocus; GotFocus on the instance captured
+  at queue time.
+- In detach, per node: LostFocus before SetInactive (`Warp.LostFocus`
+  re-enables collisions).
+- Exceptions: LostFocus / GotFocus through `_report_script_error`;
+  Activate / Deactivate `log_swallowed`; a `BaseException` propagates.
+- Builder: block order, kwargs, the error capture.
+
+### 5.4 Risks
+
+- GC timing (as §4.4).
+- The 7c vectors' `cond.SetActive` / `SetInactive` lines (ruling 5: the
+  filter, §9 R1).
+- `_AIScriptInstance` and foreign types stay ASK / hook 2: their ops stay.
+- An instance hook assigned after the flag is decided is not seen
+  (accepted, ruling 5; an SDK grep finds no `.GotFocus =` / `.Activate =`
+  outside `App.py`'s UI bindings).
+
+## 6. Track C — death and lifetime, in place, with the AI teardown
+
+### 6.1 Current mechanism (code-read)
+
+`_advance_combat_step` (`host_loop.py:1239`): `cb.vfx` (`:1294-1298`) →
+`step_memo.forget()` → `cb.death` (`death.ship`: `ship_death.advance:153`;
+`death.lights`: `explosion_lights.advance:178`; `death.lifetime`:
+`object_lifetime.advance:35`) → `forget` → `cb.damage_sys`
+(`subsystem_cascade.advance:48`, `warp_core_breach.advance:61`,
+`visible_damage.advance:170`, `internal_blast.advance:81`,
+`camera_shake.update:81`) → `forget` → `cb.held_weapons` (K1) →
+`cb.phasers` (K2). `rocks.death.advance` (`engine/rocks/death.py:351`) runs
+in `GameLoop.tick` (`loop.py:~133`).
+
+Each list's re-entrancy quirk:
+- `ship_death.advance`: iterates the LIVE `_active` list; a `begin()` from
+  a handler appends and is visited in the same walk; `forget(ship)`
+  (`:276`) assigns `_active[:]` in place, so the running iteration
+  continues over the new contents at the same index; at the end
+  `_active[:] = survivors` (only what the walk kept), then
+  `_evict_excess_hulks:189` (`_remove` per excess hulk, then
+  `_active.remove(entry)`, by `==` on dicts).
+- `death_cascade.advance:215`: `elapsed += dt`; every blast with
+  `t <= elapsed` fires with `sound_ok = _sound_due(...)` (mutates
+  `last_sound_at`); then the final barrage at `max(0, duration - 2.5)`.
+- `object_lifetime.advance`: live iteration; `life = getattr(obj,
+  "_life_time", None)` (None → dropped); `life -= dt`; WRITE back (an
+  `OwnedScalar(float)`, `objects.py:969`); `> 0.0` keeps; else
+  `_expire(obj)`; `_timed[:] = survivors`.
+- `subsystem_cascade.advance`: live iteration, `time_left -= dt`, `_fire`.
+- `rocks.death.advance`: ghosts first; then a SNAPSHOT `list(_dying)`,
+  `time_left -= dt`, skip a rock no longer in a set or dead, `retire`;
+  removal by identity (`_remove_entries`).
+- `warp_core_breach.advance`: `_grow` (age every wound, lay due records,
+  `after_wear` at the last), then a `pop(0)` FIFO over `_armed` that picks
+  up chained arms in the same tick (`_breached` guards termination).
+- `visible_damage.advance`: queue order, a wall-clock budget
+  (`time.perf_counter`, 3 ms, at least one realised entry), realised →
+  resolve + mesh probe + `hull_damage_add` + `after_wear`; unrealised ages
+  to 5 s.
+- `internal_blast.advance`: realised → `_blast` (exit ray traces, hull
+  records); else ages.
+
+`_mark_dead:203`: `SetDead()` → `_deactivate_ai_tree(ai)` (swallowed) →
+`ai_teardown.tear_down(ship)` (`release_tree(root)`, `ship._ai = None`) →
+`ship._ai = None` → `_end_in_system_warp("aborted")` if a transit →
+`_broadcast_destroyed`. `_clear_target_locks:131`: for every ship in
+`iter_ships()` other than the dying one whose `GetTarget()` is it:
+`SetTarget(None)`, `SetTargetSubsystem(None)`; swallowed as a whole.
+
+### 6.2 Native design
+
+**The pattern is 8a's:** a C table owns each entry's numbers and a strong
+reference to its object; the walk runs **at today's call site and
+position** (never a queue kind: a ship marked dead in `cb.death` is dead to
+K1 / K2 the same tick); for each due item it calls ONE Python body (§2.2)
+in today's order. New TUs join `DAUNTLESS_HOST_EXACT_FP_SOURCES` (`-= dt`,
+`+= dt`, compares copied as they are: `> 0.0`, `<=`, `<`, `>=`).
+
+**No native context is pushed** around these callbacks: the Python walks
+they replace were not Stage 4 exit DRIVERS (Stage 8 ruling, spec §3.4 /
+§6 risk 1), so an engine frame they enter stays judged "plain".
+
+**C1 ship death.** `_h.death_begin(ship, duration, blasts, rand)` (from
+Python `begin`, which still rolls the duration and plans the blasts with S1
+and runs the death script, `_broadcast_exploding` and the SPLASH emit, in
+that order); `_h.death_advance(dt)` reproduces the live-list walk,
+`forget`'s in-place compaction (`_h.death_forget(ship)` compacts the live
+table under the walk's index exactly as `_active[:] =` does), the
+survivors write and the hulk eviction. Per entry: the cascade walk
+(`elapsed`, the blast index, `_sound_due` with `last_sound_at`
+unset/set, the final barrage) calls `death_cascade._fire_blast(ship,
+sound_ok, rand)` and `_fire_final(ship)` (Python: S1/S2 draws, `AddDamage`,
+SDK `Effects`, lights, sound). At throes end, `_mark_dead` runs natively:
+1. callout `ship.SetDead()` (attribute call);
+2. the AI teardown: when the ship row's `ai_root` is set,
+   `aitree_deactivate_tree(root)` (B-E5; SDK LostFocus / Deactivate only
+   where flagged; an exception swallowed as `"deactivate AI tree on
+   death"`), then callout `ai_teardown.release_tree(root)` and the `_ai`
+   row cleared (one write; today's two `_ai = None`s are the same write);
+3. callout `ship._end_in_system_warp("aborted")` iff the transit row field
+   is set;
+4. callout `_broadcast_destroyed(ship)`;
+then the lock scan: the native ship roster **in `iter_ships()` order**
+(checked by a vector; if `combat_roster_object_list` differs, C1 builds
+the order `iter_ships` uses), `target == dying` from the 7c `_target` row
+field; per match callouts `other.SetTarget(None)` then
+`other.SetTargetSubsystem(None)` (when implemented); one swallow around the
+whole scan, as today. `retire(ship)` stays Python (it calls the same
+native `_mark_dead` sequence, then `_remove`).
+
+**C2 countdowns.** `object_lifetime`: `_h.lifetime_register(obj)`
+(identity dedupe), `_h.lifetime_advance(dt)` reads and writes the owned
+`_life_time` row field in C (the per-tick Python→C push goes away), unset →
+dropped, callout `_expire(obj)`. `subsystem_cascade`: table + callout
+`_fire(ship)`. `rocks.death`: the countdown table with the snapshot +
+identity-removal semantics, the "no set or dead" skip from row reads
+(`_containing_set` row-owned since 7d; `_dead` owned), callout
+`ship_death.retire(rock)`. Rock ghost pairs stay Python (§2.2).
+
+**C3 damage-system queues.** `warp_core_breach` (FIFO + breached set +
+wounds), `visible_damage` (queue + age + budget), `internal_blast` (queue
+cap 64 + age) become native tables walked at their lines. The record
+laying (resolve in the ship body frame, `ray_trace_mesh` probes,
+`hull_damage_add`, the decal for a scuff, the shockwave spawn into D2's
+table) is native through the host's own binding bodies; the plating dials
+(`plating_dials.current()`) and `internal_blast` constants are pushed on
+change. Callout: `hull_breakup.after_wear(ship, iid)` at today's
+positions. `queue_*` / `arm` / `clear_for` stay Python names forwarding to
+the tables. The budget follows Q1.
+**Cut line:** C3 is the first item to move to Stage 12 if the stage runs
+long (it is bursty per-entry work, not a steady walk).
+
+### 6.3 SDK-observable order to keep
+
+- Tick position (§6.1), with `step_memo.forget()` between stages.
+- In a death: `begin`'s S1 draws, the death script (P scope),
+  `ET_OBJECT_EXPLODING`, SPLASH; per blast `rand(10)`, the point (S2 if
+  damaging, P otherwise), the scale (S1 ×2 if damaging, P otherwise),
+  `AddDamage`; the same blasts on the same tick in the same order.
+- `_mark_dead`'s order (§6.2 1-4), LostFocus before SetInactive per node,
+  no `ET_AI_DONE` on death.
+- The release order of SDK instances in `release_tree` (unchanged: Python).
+- Every swallow kept, none added; an exception escaping a swallow aborts
+  the walk where Python's loop would have propagated.
+
+### 6.4 Risks
+
+- A handler that mutates a list mid-walk (begin, forget, retire,
+  `SetLifeTime` on another object, a blast's `AddDamage` zeroing a critical
+  system): every quirk in §6.1 is a named vector case (R6).
+- `iter_ships()` order vs the native roster (checked).
+- The `death.cascade` / `death.mark_dead` / `death.clear_locks` profiler
+  sub-scopes: kept if the frame profiler can push a scope from C, else they
+  fold into `death.ship` (a perf-register note).
+- Visible damage's budget (Q1).
+
+## 7. Track D — effects
+
+### 7.1 Current mechanism (code-read)
+
+- **P:** `presentation_rng._rng = random.Random(0x9E5E17)`
+  (`presentation_rng.py:38`); `rand` / `random` / `uniform` / `gauss` /
+  `randrange` / `reset` / thread-local `scope()`. Callers: hit feedback,
+  smoke, particles' `_seed` (`particles.py:66`), death cascade, crew speech,
+  idle gestures, viewscreen static, NanoFX compat, minor contact,
+  `App.g_kSystemWrapper.GetRandomNumber` and `GetRandomPointOnModel` inside
+  a scope.
+- **VFX lists:** `hit_vfx._active` (`hit_vfx.py:31`; ages and prunes at
+  0.7 / 3.2 s), `shockwaves._active`, `warp_in_flash._active` (age with a
+  1e-9 slack; advanced in `GameLoop.tick`), `explosion_lights._sequences` /
+  `_active` (births at the ship's CURRENT position), `camera_shake._energy`
+  / `_phase`. Feeds built in Python every frame
+  (`host_loop._build_shockwave_render_data:1816`,
+  `_build_warp_in_flash_render_data:1835`, `_warp_in_flash_params:1862`,
+  `_build_hit_vfx_render_data:1877`, `_build_particle_render_data:1920`,
+  `_build_explosion_light_render_data:1574`, the last called from the
+  native `torpedo_feed`, `native_combat.py:10652`).
+- **Particles:** `AnimTSParticleController` (`particles.py:22`) with
+  setters, key lists, a tolerant `__getattr__:130`; registry `_active`,
+  `advance:233` (`_effect_age += dt`; keep while `<= _effect_life_time` or
+  `has_live_particles()`), `_descriptor_for:260`. `_tickables` and
+  `register_tickable` have **no caller** anywhere (grep of `engine`,
+  `tools`, `tests`, the root shims). `active()` is read by
+  `part_severance.py:383` and `hull_breakup.py:265`.
+- **Effect drain:** `effect_queue.py`: state `:417-424`, `deferring:427`,
+  `scope:435`, `session:482`, `session_ended:523`, `boundary:532`,
+  `flush:650`, `_drain:690`, `_resolve:735`, `_subject_gone:762`,
+  `_DELIVER:994`; a `_PyQueue` fallback (`:267`) for a host without the
+  queue binding.
+- **HIT_PRESENT:** `combat.py:922` emits it; delivery `_hit_present:952` →
+  `hit_feedback.present:248` → `dispatch:258`: classify; shield flash;
+  `_hull_impact_visual:549` (spark params, rock check, `world_to_body`,
+  `hit_vfx.spawn`); `hull_hit_smoke.maybe_emit` (rock / level / normal
+  gates, a 0.5 s throttle keyed `(id(ship), id(source))` before the P roll,
+  `_emit_smoke` → SDK `CreateSmokeHigh` in scope); audio edge
+  (`_audio_should_play:192`, keyed `(id(ship), severity)`) →
+  `_play_audio:487` (SDK picker in scope); player camera kick; decal
+  (0.2 s throttle keyed `(id(ship), wclass)`) and plating wear
+  (`hull_wear.accumulate_phaser` / `flush` / `send`, `hull_wear.py:101-155`,
+  each send → `hull_breakup.after_wear`); severance
+  (`damage_eligibility.is_eligible`, `world_to_body`,
+  `part_severance.record_hit`).
+
+### 7.2 Native design
+
+**D1 P, re-sequenced (decision 3).** A small native generator in
+`native/src/host/presentation_rng.{h,cc}` (xoshiro256** seeded by
+splitmix64 from the int seed; our design), main thread only:
+`rand(n)` (0 for n ≤ 0, unbiased bounded draw), `random()` (53-bit),
+`uniform(a, b)` (`a + (b - a) * random()`, Python's formula), `gauss(mu,
+sigma)` (Box-Muller with a cached second value, cleared by `reset`),
+`randrange(*args)` (Python's argument rules and errors), `reset(seed)`,
+`state()` (an opaque tuple of ints, for "did it move" tests) and a
+**test-only** `script(values | None)`: while set, each draw returns the
+next scripted value mapped into its range (rand: `v % n`; random: `v`),
+so a structural recording and its replay see the same draw outcomes
+whatever the generator (§9 R9). `presentation_rng`'s API and `scope()` are
+unchanged; its functions forward to C. `getstate()` users in tests move to
+`state()`. P's tests and every test that pins a P value are re-recorded
+once in D1's commit, the ruling named.
+
+**D2 VFX tables and feeds.** `native/src/host/vfx_tables.{h,cc}`: hit VFX,
+shockwaves, warp-in flashes, explosion lights (sequences + blasts),
+camera shake. Each entry holds doubles, the Set handle (the
+`_containing_set` row), the iid and body anchors. Ageing at today's call
+sites with Python's arithmetic (exact-FP list). Explosion-light births
+read the ship's current world position from the store through its row.
+The feeds are built in C from the tables and the native frames table
+(`_beam_frames`, as `beam_feed` / `torpedo_feed`), deleting the five
+`_build_*` builders; the `warp in` dials are pushed on change. Python
+modules keep their names as thin bindings (`spawn`, `register`,
+`register_at`, `advance` (for tests), `snapshot` / `render_data` /
+`active` readbacks, `reset` hooked into `reset_mission_state`).
+`WarpFlash_Create` returns a small handle object (the SDK discards it:
+`Actions/EffectScriptActions.py:41`). New readback bindings:
+`hit_vfx_debug`, `shockwaves_debug`, `warp_in_flashes_debug`,
+`particle_emitters_debug`.
+
+**D3 particle records.** `AnimTSParticleController` / `Spark` / `Debris`
+keep their Python classes (the SDK calls `*_Create`, setters, keys,
+`EffectAction.Play/Start/Stop`, `GetController`) with a non-GC
+`ParticleRecord` token in `__dict__` (8a's `TimerRecord` precedent: not a
+mirror row; the kind field is full). Setters and key adders are C fixed
+method descriptors writing the record; the tolerant `__getattr__` stays
+Python on the class; `_library_kind` / `_native` stay Python. `_emit_from`
+is kept as a strong reference in the record plus its row handle (or the
+point). `_seed` is a P draw in the record's init (same position in
+construction). The registry (`register` / `deregister`, identity), the
+advance and prune rule (`_effective_stop_age`, `has_live_particles`,
+`_duration` when set) and the descriptor (attach through the row iid and
+the store velocity; the wreck-site fallback from the store) are C. The
+registry keeps the controller objects in order so `active()` returns them
+(`part_severance`, `hull_breakup`). `_tickables` and `register_tickable`
+are deleted.
+
+**D4 the effect drain (r-8's D1).** `native/src/host/effect_drain.{h,cc}`
+owns `depth`, `sessions`, `draining`, `boundary`, `held`, `errors`,
+`epoch`, counts. `deferring()`, `flush(boundary)`, `boundary()`,
+`session_ended()`, `reset()`, `counts()` become C functions bound into
+`effect_queue` (no Python frame); `scope()` / `session()` stay thin Python
+context managers over C enter / exit calls (they need `yield`).
+`_PyQueue` is deleted (configure-first: the queue binding always exists).
+The drain loop, exactly:
+- take a batch; resolve its kernel handles through the 7e row-object
+  table before any delivery;
+- per entry: epoch moved → return; resolve failed → `skipped_gone`; a
+  damage kind on a non-boundary flush → `held`; the gone rule (§7.1) from
+  `obj_deleted` (row) or `__dict__["_deleted"]` (no row) through the
+  C-API; count; deliver;
+- nested: a flush inside a delivery takes only what was appended since,
+  and delivers it before the outer batch continues;
+- at the outermost end: re-post `held` in order if the epoch is the same;
+  the errors list → strict (`_strict()`, a Python call only when errors
+  exist): the first raised with notes, else logged.
+HIT_PRESENT is delivered natively (D5). Every other kind calls
+`_DELIVER[kind](*ops)` under the `"delivery"` native context:
+`effect_queue._drain` was a Stage 4 exit DRIVER, so its deliveries move to
+`("<native>", "delivery")` and `_drain` leaves `DRIVERS`; `effect_queue.
+flush` leaves `REMAINING` (it is C).
+
+**D5 HIT_PRESENT native.** `native/src/host/hit_present.{h,cc}`, called by
+the drain with the decoded operands (no Python decode). In today's order:
+1. classify (the C++ twin of `classify`; hull condition from the row);
+2. shield flash: the absorbed fraction, `obj_iid`, the body anchor,
+   `push_shield_hit` (the host's own body, as K2's drain uses);
+3. if severity ≠ SHIELD: the hull visual (spark params, rock flag
+   `is_rock`, `world_to_body`, D2's hit-VFX append); the smoke gates
+   (weapon threshold, rock, effect level constant HIGH pushed once, normal,
+   the throttle keyed by `(ship handle, source handle)`, then the P roll,
+   iid, `world_to_body`) → callout `hull_hit_smoke._emit_smoke(ship,
+   body_point, body_normal)` only on a passing roll;
+4. the audio edge (keyed `(ship handle, severity)`; game time from the
+   timer table) → callout `hit_feedback._play_audio(severity, point,
+   weapon_type)` only on an edge;
+5. the camera kick when the ship row is `player_handle` and severity ≠
+   SHIELD (D2's camera-shake state);
+6. the decal (throttle keyed `(ship handle, wclass)`; the host's decal
+   body) and the plating wear: `hull_wear`'s pending table native (per
+   ship row: accumulate a phaser tick in the body frame, flush on an emit,
+   send for other weapons; the host's `hull_damage_add`), each send →
+   callout `hull_breakup.after_wear(ship, iid)` under `log_swallowed(
+   "hull_breakup.after_wear")`, the wear block under `log_swallowed("hull
+   wear")`; `hull_wear.drain` (per frame, `host_loop.py:11557`) becomes
+   the native walk over the same table with the same callout;
+7. severance: `obj_eligible`, iid, `world_to_body` → callout
+   `part_severance.record_hit(ship, iid, body_point, absorbed_hull)`.
+`present`'s swallow: an Exception escaping a callout ends the body and is
+logged through `dev_mode.log_swallowed("hit_feedback.dispatch", e)`.
+`hit_feedback.dispatch` / `present` / `beam_contact` /
+`_hull_impact_visual` / `use_instances` / `delivery_instances` are deleted
+(the row iid replaces the map handover). The source guard
+(`tests/unit/test_presentation_source_guard.py`) moves to a native check:
+the HIT_PRESENT and particle bodies never call the S1 / S2 bindings, and
+the module list follows the code that left.
+
+**The golden scenes' presentation spies are retargeted, not dropped.**
+`tests/helpers/k3_fight.py` `spy_hits:282` (wraps `hit_feedback.present`)
+and `spy_presentation:371` (wraps `hit_vfx.spawn`, `host_io.shield_hit`,
+`hit_feedback.beam_contact`) lose their targets in E and D5. A test-only
+native observer (`_h.presentation_set_observer(fn)`, the
+`aitree_set_walk_observer` precedent) reports each HIT_PRESENT's inputs,
+each hit-VFX append, each shield hit and each K2 rest's inputs; the spies
+rebuild **the same row tuples** from it, so `tools/golden_ab.py`'s tip
+side (which runs its own tree's helpers) produces rows comparable with
+the base's. No row changes shape.
+
+### 7.3 SDK-observable order to keep
+
+- P is presentation only: the falsifier
+  (`tests/integration/test_presentation_rng_falsifier.py`) stays green;
+  S1 / S2 draws are untouched.
+- Inside HIT_PRESENT, the callouts in today's relative order (smoke before
+  audio before kick before decal / wear before severance), and only on the
+  same gates.
+- The drain's delivery order, nesting, hold and epoch rules.
+- SDK recipes called inside `presentation_rng.scope()` as today.
+
+### 7.4 Risks
+
+- **Throttle keys** move from `id()` to row handles: a recycled `id()`
+  inherited a stale stamp, a recycled handle never does (7e handles carry
+  a generation). Cosmetic for audio, decal and smoke; `hull_breakup`'s
+  gameplay throttle stays Python and keyed as today. `hull_wear`'s pending
+  entry holds the ship strongly, so its id could not be recycled: no
+  difference (Q4).
+- The row iid must equal the session map at every HIT_PRESENT (A1 audit).
+- Feed goldens (`tests/fixtures/render_goldens/`, "lights" includes
+  explosion lights whose non-damaging sizes draw P) move with D1: the one
+  re-recording of decision 3, named.
+
+## 8. Track E — K2 resting contacts with no Python
+
+### 8.1 Current mechanism (code-read)
+
+`native_combat.k2_phasers:10339` → `run_k2:10254` → `_run_k2`: one
+`combat_k2_next()`, then `combat_k2_drain()` presents shielded rests
+natively (the host's `k2_present_rest`, `host_bindings.cc:4461`, shield
+splash only) and returns the rest; `_k2_present_batch:10206` calls
+`_k2_present_rest:10236` → `host_loop._phaser_contact:1178` →
+`hit_feedback.beam_contact:611` → `_hull_impact_visual` for each unshielded
+rest, counting `k2_present_python`.
+
+### 8.2 Native design
+
+The drain presents unshielded rests too: `_phaser_damage_for_tick ×
+PHASER_INTENSITY_SCALE[level]` (constants sent once with
+`_k2_send_present_constants`), spark params (thresholds sent once), the
+rock flag, `world_to_body` and D2's hit-VFX append, through the same
+native body D5's hull visual uses. `_k2_present_batch`, `_k2_present_rest`,
+`_k2_points`, `host_loop._phaser_contact` and `beam_contact` are deleted;
+`k2_present_python` is pinned at 0; a rest naming a freed object is
+skipped and counted, as `k2_present_gone` is today. `tests/helpers/
+oracle_k2.py`'s rest presentation (it calls `beam_contact`) is cut: K2's
+presentation is held by the K2 rest vectors (R11), its damage by the K2
+differential as before.
+
+## 9. Stage-start recording plan (Task 0: before ANY code change)
+
+All recorded from `1127a7a2d`'s Python, by recorders committed in Task 0.
+Files are generated (`--record`), never hand-edited, gzipped with mtime 0
+and no stored name when over ~200 KB (8a / 8c ruling), compared on the
+decompressed text, each with a completeness test. Objects appear by label,
+never `id()` or a handle; floats by `.hex()`. Each recorder is shown to
+catch planted mutations (cp-backed, diff-verified restore) before its
+vectors are committed. **P values are never recorded as values**: P draws
+are recorded as `(method, args)` events, and P-dependent outcomes are
+recorded with P **scripted** (R9), so no vector needs re-recording when D1
+replaces the generator.
+
+| # | Contract | File | How |
+|---|---|---|---|
+| R1 | 7c AI walk vectors, filtered | existing `tests/fixtures/ai_walk_vectors/` (unchanged bytes) | `ai_walk_vectors.check` gains the fixed filter (drop `call` / `ret` / `raise` lines named `cond.SetActive` / `cond.SetInactive`), applied to BOTH the stored vector and the live log; replayed green on today's code. The recorder's two instance wrappers (`tests/helpers/ai_walk_vectors.py:461-463`) are removed in B-E3, not now. |
+| R2 | AI edge and builder vectors | `tests/fixtures/ai_edge_vectors.json.gz` | the `ai_walk_vectors` recorder over directed scenes: Activate order on a ConditionalAI edge; a condition shared by two nodes; a mid-walk rebind before the GotFocus flush; LostFocus then latch clear; `ClearAI` on a Warp leaf (collisions re-enabled); the HelmMenuHandlers graft (`ClearAI(0, old)` then re-activation); a root ending `US_DONE` (installed / not installed / no `ClearAI`); BuilderAI with a diamond, a cycle, a missing function, a `None` root; a condition with a `__bool__` instance; an `_AIScriptInstance` focus. |
+| R3 | Row-init vectors | `tests/fixtures/ai_row_init_vectors.json.gz` | for each stock AI / condition class: a fresh row (every field's value and set bit via `combat_get_*` over the row's field list) and `__dict__` keys with value types; every row after a FedAttack and a NonFedAttack build (`sdk_ai_world`); the `GetID` / `GetObjID` sequences as offsets from the side's bases. |
+| R4 | EvalFunc verdicts | `tests/fixtures/evalfunc_memoisable_vectors.json` | `_memoisable_evalfunc` over every EvalFunc the SDK CreateAI modules and the engine define (the 458 of `ai_driver.py:261-266`): qualified name → bool. |
+| R5 | Construction census "before" | perf register (Mark's consent) | Release FedAttack build + activation: ms, host calls, tracked objects. |
+| R6 | Death and lifetime schedules | `tests/fixtures/death_schedule_vectors.json.gz` | new `tests/helpers/death_schedule_diff.py` (the 8a fuzz style, ships labelled by creation order, automatic gc off): `ship_death` (begin / advance / forget / retire / hulk cap), `death_cascade` (blasts, sound throttle, final), `object_lifetime`, `subsystem_cascade`, `rocks.death` countdown; ops include handlers that begin another death, forget the dying ship, retire another, `SetLifeTime` on another, a blast whose `AddDamage` zeroes a critical system, a raise, a GC-driven delete. Trace per tick: each callback `(tick, list, kind, label)`, the S1 / S2 state digests after each, P draws as events, the end tables. With real AI trees on a few ships, the death's AI teardown trace: LostFocus / Deactivate calls in order, `ET_OBJECT_DESTROYED`, no `ET_AI_DONE`, finaliser order of the released SDK instances, broadcast handlers and processes removed. Also the lock-scan order against `iter_ships()`. |
+| R7 | Damage-system queues | `tests/fixtures/damage_queue_vectors.json.gz` | breach / visible damage / internal blast with `fake_instances` and a `host_io` + renderer spy (`hull_damage_add`, `damage_decal_add`, `ray_trace_mesh`, `world_to_body`), the injected `clock` for the budget, `after_wear` calls. |
+| R8 | Effect drain | `tests/fixtures/effect_drain_vectors.json.gz` | new `tests/helpers/effect_drain_diff.py`: kinds with stub `_DELIVER` bodies (monkeypatched table entries) that post, flush, open a session, call `boundary()`, call `reset()`, raise `Exception` / `BaseException`; native entries naming freed objects; the gone rule by `_deleted`; strict and non-strict; trace = delivery order, counts, held re-posts, the raised error and its notes. |
+| R9 | HIT_PRESENT structure | `tests/fixtures/hit_present_vectors.json.gz` | a corpus of `dispatch` inputs (shield / hull / critical; phaser LIGHT / phaser / torpedo / collision / None; rock; player / not; eligible / not; instance / none; normal / none; repeated contacts for every throttle) with P scripted: the ordered log of `shield_hit`, hit-VFX spawn args, `world_to_body`, `damage_decal_add`, `hull_damage_add` (through `hull_wear`), camera energy after, every callout with its arguments (`_play_audio`, `_emit_smoke`, `after_wear`, `record_hit`), every P event. |
+| R10 | VFX tables and feeds | `tests/fixtures/presentation_feed_vectors.json.gz` | scripted scenes over hit VFX, shockwaves, warp-in flashes, explosion lights (incl. a ship that moves between births), camera shake and stock particle effects: per tick the end tables and the five feeds' normalised output from today's `_build_*` (frames included); particle seeds masked (they are P), `test_stock_particle_output_unchanged.py` kept as is (it already drops `seed`). |
+| R11 | K2 rests | `tests/fixtures/k2_rest_vectors.json.gz` | K2 sessions over a scripted fleet (`k1_fight`'s scene helpers, headless, `fake_instances`): per drained rest its inputs and its effects (hit-VFX spawn args, `shield_hit`, `world_to_body`), and `k2_present_python` / `_gone` counts. |
+| R12 | Death-scene perf "before" | perf register (consent) | B2d Release capture (`perf-register.md` baseline). |
+
+The golden scenes need no recording (they are code); their base is
+`1127a7a2d`. R5 and R12 are launches: the controller asks Mark; without
+consent they are skipped and the stage has no "before" for those rows.
+
+## 10. Checkpoints
+
+**Checkpoint 1 (after A + B; headless, no Mark):**
+- `tools/golden_ab.py --base 1127a7a2d`: every scene identical;
+- R1 (all non-launch cases), R2, R3, R4 replay;
+- the AI focused set (plan) and the tree guards green.
+
+**Checkpoint 2 (after C; headless, no Mark):** the same, plus R6 and R7.
+
+A moved scene or vector stops the stage: diagnose (for a golden move,
+gen-2 GC pass ticks first), then Mark rules (ruling 5).
+
+## 11. Verification
+
+**Per task (non-launch):** the plan's focused files (each grep-checked
+for launches), the tree guards (`tests/docs`, `test_path_indirection`,
+`test_install_write_guard`, `test_gate_tiers`, `test_owned_field_guard`,
+the 7b ledger and in-place guard, the C++ ratchet), `test_c_getters.py`
+when a `c_getters` table changes, gtests (`ctest -R` the new suites).
+
+**Quiet pins (non-launch, new):**
+- `test_ai_walk_nothing_due_no_python.py` extended: an edge-only walk on
+  the stock trees makes no CPython call;
+- `test_native_death_walk_quiet.py`: a `cb.death` with dying ships and no
+  due blast enters no Python;
+- `test_native_vfx_quiet.py`: `cb.vfx` and the feeds enter no Python;
+- `test_native_effect_drain_quiet.py`: an empty drain enters no Python, a
+  HIT_PRESENT with no callout gate open enters none.
+
+**Stage end (controller; Mark):**
+- golden A/B against `1127a7a2d`: identical;
+- every vector replays (R1-R4, R6-R11 and the 7c launch digests);
+- the launch tier (the controller's list; suggested: `test_golden_fights.py`,
+  `test_native_ai_ab.py`, `test_ai_walk_vectors_launch.py`,
+  `tests/host/test_wings_tree.py`, `tests/host/test_qb_km_targeting.py`,
+  `tests/host/test_native_k2_differential.py`,
+  `tests/host/test_native_beam_feed.py`, `test_stage4_exit_no_python_ship_pass.py`
+  (with a death window added), `test_stage3e_stock_counters.py`,
+  `test_presentation_rng_falsifier.py`, `test_ai_freed_after_scene.py`,
+  `test_quickbattle_end_frees_battle.py`, the render-golden tests);
+- Release captures: construction census and the 128-ship dip
+  (vs R5, SIG-243/248), B2d (vs R12), `combat_stress` 128 (`cb.vfx`,
+  `cb.death`, `cb.damage_sys` → ~0 steady; `cb.phasers` − `k2.compute`
+  down; `cb.render_data` down; `sim.effects` not worse) → a new SIG;
+- the merge gate when Mark says merge;
+- Mark's live check: E1M1; a Quick Battle with wings and End; E2M0 / E3M1
+  (conditions); a helm override (`OverrideAIInternal` → `ClearAI(0)`); a
+  ship death (throes, blasts, final barrage, hulk, the 9th-hulk eviction);
+  E7M1's freighter (`SetLifeTime(4.0)`); E1M2's Haven and asteroid death
+  scripts; E3M2's probe; a warp-core breach; unshielded phaser rest sparks;
+  torpedo hull smoke and sounds; E3M5 KillGonDev (the hold).
+
+## 12. Cross-cutting risks
+
+1. **GC timing** (§4.4): the likeliest golden mover. Diagnose first.
+2. **The golden spies** (§7.2): if the observer's rows differ in any field,
+   the A/B reports a difference that is the harness, not the game; the
+   spies' retarget is reviewed against the base helpers line by line.
+3. **Exit-check attribution:** the drain's deliveries under `"delivery"`;
+   the C walks of track C push none; the launched exit run confirms.
+4. **Callouts re-entering the walks** (a callout that begins a death,
+   arms a breach, posts effects, flushes): each table's quirk is a vector
+   case; no walk holds a raw pointer into a table across a callout.
+5. **Test churn:** ~9 test files read `hit_vfx._active` / `snapshot`, ~11
+   read `explosion_lights._active` / `_sequences`, 2 `shockwaves`, plus the
+   P pins and the drain's internals; they move to readbacks in their
+   track's tasks.
+
+## 13. Rejected
+
+- **A bit-exact MT19937 P** (decision 3).
+- **Death or lifetime as effect-queue kinds** (decision 1: the tick
+  position is gameplay).
+- **"N rows in one call" for construction** (r-9 §3.3: the SDK wires each
+  node in the statement that creates it; a row arena only if a Release
+  census after A3 still shows registration).
+- **A native exact `random.choice` for RandomAI** (ruling 5).
+- **Moving SelectTarget's init to construction time** (SDK-observable
+  timing).
+- **`"delivery"` context around the track-C callbacks** (Stage 8 ruling).
+- **Porting `part_severance`'s accumulator** (decision 1 keeps it a
+  callout).
+
+## 14. Open questions for Mark: RULED 2026-11-19
+
+Mark approved the plan in advance (2026-11-18) and consented to A/B and
+vector replay at both checkpoints, the stage-end launch tier, and the two
+perf captures (R5, R12) before and after. Questions 1-4 take their
+defaults below (controller rulings, Mark reviews at the end); question 5
+is Mark's "yes, both".
+
+1. **Visible damage's wall-clock budget (C3).** Default: keep a 3 ms
+   wall-clock budget natively (`steady_clock`, like for like; tests inject
+   the clock). Alternative: a count budget (deterministic; a behaviour
+   change).
+2. **AI teardown on death, depth.** Default: deactivation native (B-E5),
+   `ai_teardown.release_tree` stays ONE Python call per released tree
+   (it works on Python structures by design); a native `release_tree` is
+   a follow-up needing native condition handler tables.
+3. **Committing SDK-derived vectors** (R2-R4, R6: EvalFunc qualified
+   names, row values of SDK trees, death-script call traces; no source
+   text). Default: the same approval as 7c §10.2.
+4. **Throttle keys by row handle** (audio edge, decal, smoke). Default:
+   accept the cosmetic difference; `hull_breakup` keeps its `id()` keys.
+5. **Launch consents for Task 0's "before" captures** (R5, R12). Default:
+   yes; without them the stage reports no before/after for construction
+   and death.
+
+## 15. Recon corrections (verified at `1127a7a2d`)
+
+1. **The golden A/B DOES see presentation** (r-10 §0.7, §4.4 say it
+   "barely sees" it): the scenes log every HIT_PRESENT's inputs, every
+   hit-VFX spawn, shield hit and beam contact through Python spies
+   (`tests/helpers/k3_fight.py:282`, `:371`). Those targets are deleted by
+   D5 / E, so the spies must be retargeted to a native observer producing
+   the same rows (§7.2), or the stage-end A/B cannot run.
+2. **No native context for the track-C walks.** r-10 §3.4 puts the death /
+   lifetime callbacks under `"delivery"`; Stage 8's ruling reserves it for
+   walks whose Python form was an exit DRIVER (`ship_death.advance` etc.
+   were not). The effect drain's deliveries DO get it (`effect_queue._drain`
+   is a DRIVER, `test_stage4_exit_no_python_ship_pass.py:117-131`).
+3. **The row iid has one door, not "the two host_loop sites"** (r-10 §3.0):
+   the session map is a `TrackedInstances` with pops at `host_loop.py:7045`
+   and `:7288` and a clear at `:6598`; its mutating methods are the door.
+   `render_instances` is NOT popped at those sites (stale by design), so the
+   row follows the session map, not `render_instances`.
+4. **K2 already receives an iid table** (`k2_phasers`, `_iids_table`, the
+   `TrackedInstances` version), not mentioned by r-10.
+5. **`hull_wear`'s pending table is HIT_PRESENT state**, not a 10f debris
+   item (r-10 §1.3 / 10f): `dispatch` calls `accumulate_phaser` / `flush` /
+   `send`; it moves with D5. `hull_breakup` stays (Stage 12).
+6. **`particles.active()` has readers** (`part_severance.py:383`,
+   `hull_breakup.py:265`) that r-10 §3.2 does not list: the native registry
+   must hand back the controller objects in order.
+7. **`_PyQueue`** (`effect_queue.py:267`), the drain's no-binding fallback,
+   is not mentioned by r-10; it is deleted in D4 (configure-first).
+8. **K2's host entry is `native_combat.k2_phasers:10339`**, not `run_k2`;
+   the present functions are at `:10206` / `:10236` (r-10 cites
+   `:9078-9123`).
+9. **The 7e token is already one call** (r-9 §3.3 B1 step 4):
+   `_register_row:5280` makes the token and the row-object entry with one
+   `combat_row_token`. A3 saves `combat_register`, `set_index_set_handle`
+   and the push, not the token call.
+10. **`_script_instance` readers** r-9 §2.3 E2 does not list:
+    `ai_teardown.py:64` and `:106-116` (raw `__dict__` read AND write),
+    `engine/systems/shuttle_service.py:1580`,
+    `tests/helpers/ai_walk_vectors.py:438,444`.
+11. **The 7c recorder moved:** the instance wrappers r-9 §6 cites at
+    `ai_walk_diff.py:417-420` are now `tests/helpers/ai_walk_vectors.py:461-463`
+    (`ai_walk_diff.py` was deleted by 7c).
+12. **Truthiness of `_instance`:** `ConditionScript.SetActive:321` tests
+    `if self._instance` (truthiness), not `is not None`; r-9's flag rule
+    needs ASK for a class with `__bool__` / `__len__` (A2).
+13. **Paths:** r-10's `tests/vectors/stage10_*.json.gz` does not exist; the
+    convention is `tests/fixtures/<name>_vectors.json[.gz]`.
+14. **Line drift** (expected, re-anchored above): `ai.py` hooks at `:792`
+    and `:1298` (r-9: 776, 1277); `ships.py` ClearAI `:368`, `_retire_ai_tree`
+    `:384`, `_deactivate_ai_tree` `:399`; `aitree.cc` `activation_hook`
+    `:3619`, `root_done` `:4098`, `g_pending` `:1488`; `objects.py`
+    `_life_time` `:969` (r-10: 960); `host_loop.py` debris pass
+    `:11548-11557` (r-10: 11541-11550); the exit test's `REMAINING`
+    `:201-219` (r-9: 188-205).
+15. **SDK hook census** (r-9 §0.1 counts classes): by file, `def GotFocus`
+    is in 2 SDK `AI/` files, `def LostFocus` in 5, `def Activate` in 5
+    `Conditions/` files and `def Deactivate` in none. Not a contradiction;
+    the flag corpus test (A2) decides it per class.
