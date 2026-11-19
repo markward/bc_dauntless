@@ -5446,10 +5446,37 @@ class RowPlan:
       `_init_ops`), keeps `((dict key, value), ...)` set into the new
       object's `__dict__` after them.
 
-    The row it leaves does not depend on the ops' order: each op writes its
-    own field, except the focus flags, which every focus field's op writes
-    with the same METHOD_NONE (our design; the old chain assigned in its
-    statement order, which `_init_by_assignment` keeps)."""
+    ORDER (our design): the template and the fallback `_init_by_assignment`
+    both write `inits` in base-class-first declaration order, NOT the old
+    chain's statement order (spec §4.2 A3 asked for the chain's order;
+    e.g. ArtificialIntelligence's `_status` now comes before
+    `_interruptable`, and every init before the constructors' plain
+    attributes). Ruled by the controller 2026-11-19 (A3 review M1,
+    progress.md): accepted, because the row it leaves is the same either
+    way: each op writes its own field, except the focus flags, which every
+    focus field's op writes with the same METHOD_NONE, and the template's
+    stores are not observable to Python. A future owned field whose write
+    reads another owned field (as the focus fields' do) would see a
+    different neighbour value than the chain's order gave it: re-check
+    this then.
+
+    ACCEPTED DIVERGENCES from the old chain, foreign subclasses only (our
+    design; no engine, SDK or local mod class subclasses the AI or
+    condition classes, A3 report and review greps):
+    1. a subclass defining `__setattr__` no longer sees the owned fields'
+       assignments at construction (the template writes the row directly);
+    2. a subclass skipping an intermediate `__init__` (calling
+       `ArtificialIntelligence.__init__` straight from a PreprocessingAI
+       subclass) now gets that class's init values (e.g.
+       `_preprocessing_method` "") where it used to read row defaults;
+    3. a subclass REDECLARING an owned field (A3 review M2): the init is
+       the winning descriptor's own, not the base constructor's value. The
+       old chain wrote the base's value through the subclass's descriptor;
+       now a redeclaration without `init=` reads the row default (e.g.
+       `_interruptable` False, not ArtificialIntelligence's True; checked
+       2026-11-19), and one with its own `init=` gets that value instead
+       of the base's. Observable only where the init differs from the row
+       default (`_loops_remaining` does not: both 1)."""
 
     __slots__ = ("kind", "flags", "inits", "template")
 
@@ -5513,7 +5540,9 @@ def clear_row_plans() -> None:
 def _init_by_assignment(obj, kind: str, ship=None) -> int:
     """The row made as the old `__init__` chain made it: register(), then
     the ship ref and every init value assigned through its descriptor (in
-    the chain's place, the base constructor's first statement). The C init
+    the chain's place, the base constructor's first statement, and in the
+    plan's base-class-first declaration order, not the chain's statement
+    order: RowPlan's ORDER, the same final row). The C init
     takes this path when the template cannot stand for it (our design;
     §4.2 A3's "no pre-configure fallback" keeps the deferred path): before
     configure() (register defers, the values wait in __dict__ for

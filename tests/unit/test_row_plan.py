@@ -9,10 +9,12 @@ first statement of the base constructor: it makes the row, copies the
 type's TEMPLATE (``native_combat.row_plan(cls, kind)``: the handler kind,
 the stock-class bits, the hook kind, then every owned field's ``init=``
 value as the old ``__init__`` chain assigned it), writes the ship ref and
-sets the token and ``_nslot``. The exactness argument is: the template's
-row and dict equal what the old chain's descriptor writes make
-(``native_combat._init_by_assignment``, which is that chain, on a
-register()'d row), for every stock class; and the R3 vectors
+sets the token and ``_nslot``. The exactness argument is: the plan inits
+exactly the mirrored fields the old (pre-A3) constructors assigned, with
+their values and types (``OLD_CHAIN_INITS``, written out from the old
+source, independent of the plan); the C template's row and dict equal the
+descriptor writes of those inits (``native_combat._init_by_assignment``,
+the fallback), for every stock class; and the R3 vectors
 (tests/unit/test_ai_row_init_vectors.py) replay unchanged.
 """
 import gc
@@ -167,11 +169,63 @@ def test_a_construction_is_one_host_call(monkeypatch, cls):
     assert rec.calls == [want]
 
 
+# What the OLD (pre-A3) constructor chain assigned to a mirrored field, per
+# stock class, written out independently of `row_plan`: each `__init__`'s
+# top-level `self.<name> = <value>` in engine/appc/ai.py at 90b7f78db (the
+# commit before A3), followed through its `super().__init__` /
+# `ArtificialIntelligence.__init__` call, kept where the name is a mirrored
+# field of the class today (A3 review M3: an `init=` dropped or changed
+# fails here, where comparing the template with `_init_by_assignment` could
+# not see it, both reading `plan.inits`). Values as read back: the chain's
+# `self._ais = []` reads `()` (OwnedChildList keeps a tuple). `_ship`, the
+# init call's own argument, is test_the_ship_ref_and_its_keep's.
+_AI_BASE = {"_interruptable": True, "_has_focus": False,
+            "_got_focus_called": False,
+            "_status": ArtificialIntelligence.US_ACTIVE,
+            "_next_update_time": 0.0, "_is_active_in_tree": False}
+_PRE = dict(_AI_BASE, _contained_ai=None, _preprocessing_method="",
+            _preprocessing_instance=None,
+            _last_preprocess_status=PreprocessingAI.PS_NORMAL)
+_COND_BASE = {"_status": 0, "_active": False}
+OLD_CHAIN_INITS = {
+    ArtificialIntelligence: _AI_BASE,
+    PlainAI: dict(_AI_BASE, _script_instance=None),
+    PriorityListAI: dict(_AI_BASE, _ais=()),
+    SequenceAI: dict(_AI_BASE, _ais=(), _current_index=0,
+                     _loops_remaining=1, _skip_dormant=False),
+    RandomAI: dict(_AI_BASE, _ais=(), _current_child=None),
+    PreprocessingAI: _PRE,
+    ConditionalAI: dict(_AI_BASE, _contained_ai=None,
+                        _evaluation_function=None, _conditions=()),
+    BuilderAI: dict(_PRE, _activated=False, _activation_failed=False),
+    TGCondition: _COND_BASE,
+    ConditionScript: dict(_COND_BASE, _instance=None),
+}
+
+
 @pytest.mark.parametrize("cls", AI_CLASSES + COND_CLASSES)
-def test_the_template_is_the_old_chains_writes(cls):
-    """The exactness argument: a constructed object's row and row
-    bookkeeping equal what the old constructor chain's descriptor writes
-    leave on a register()'d row (`_init_by_assignment`)."""
+def test_the_plan_inits_are_the_old_chains_assignments(cls):
+    """The exactness argument against the old chain (with the R3 vectors,
+    tests/unit/test_ai_row_init_vectors.py): the plan inits exactly the
+    names the old constructors assigned, and a constructed object reads
+    each with the old value and type."""
+    want = OLD_CHAIN_INITS[cls]
+    plan = nc.row_plan(cls, _kind_of(cls))
+    assert sorted(n for n, _f, _v in plan.inits) == sorted(want)
+    built = _make(cls, ShipClass())
+    for name, value in want.items():
+        got = getattr(built, name)
+        assert got == value and type(got) is type(value), name
+
+
+@pytest.mark.parametrize("cls", AI_CLASSES + COND_CLASSES)
+def test_the_c_template_equals_the_descriptor_writes(cls):
+    """The C template's encoding: a constructed object's row and row
+    bookkeeping equal what the descriptor writes of the SAME inits leave on
+    a register()'d row (`_init_by_assignment`, the fallback). Both sides
+    read `row_plan(cls).inits`, so this cannot tell whether those inits are
+    the old chain's: test_the_plan_inits_are_the_old_chains_assignments
+    and the R3 vectors do."""
     ship = ShipClass()
     ship.SetName("Plan")
     built = _make(cls, ship)
@@ -226,6 +280,46 @@ def test_a_subclass_that_fills_its_dict_first_gets_the_same_row():
     assert a.early == 1
     assert _row(a) == _row(b)
     assert _row_keys(a) == _row_keys(b)
+
+
+@pytest.mark.parametrize("cls", (SequenceAI, PreprocessingAI, ConditionScript))
+def test_a_constructor_run_again_overwrites_on_the_same_row(monkeypatch, cls):
+    """A3 review M4: `__init__` run again on an object that has a row. Its
+    dict is not empty, so the C init takes the fallback
+    (`_init_by_assignment`), which does what the old chain's re-run did:
+    register() returns early for an object with `_nslot` (same handle, no
+    second row), and every init value is assigned again over the row."""
+    ship = ShipClass()
+    obj = _make(cls, ship)
+    h = _slot(obj)
+    fresh = _make(cls, ship)
+    for name, _f, _v in nc.row_plan(cls, _kind_of(cls)).inits:
+        if name in ("_status", "_interruptable", "_loops_remaining",
+                    "_preprocessing_method", "_active"):
+            value = getattr(obj, name)
+            setattr(obj, name, (not value) if type(value) is bool
+                    else ("x" if type(value) is str else value + 2))
+    assert _row(obj, ship) != _row(fresh, ship)
+    rows_before = [hd for hd, _o in nc.row_objects()]
+    taken = []
+    real = nc._init_by_assignment
+
+    def spy(*args):
+        taken.append(args[0])
+        return real(*args)
+    monkeypatch.setattr(nc, "_init_by_assignment", spy)
+    if issubclass(cls, TGCondition):
+        obj.__init__()
+    else:
+        obj.__init__(ship, "N")
+    assert taken == [obj]                       # the fallback made it
+    assert _slot(obj) == h                      # the same row
+    assert [hd for hd, _o in nc.row_objects()] == rows_before  # no new one
+    assert _row(obj, ship) == _row(fresh, ship)
+    assert _row_keys(obj) == _row_keys(fresh)
+    for name, value in OLD_CHAIN_INITS[cls].items():
+        got = getattr(obj, name)
+        assert got == value and type(got) is type(value), name
 
 
 def test_a_type_whose_init_never_runs_reads_the_row_defaults():
