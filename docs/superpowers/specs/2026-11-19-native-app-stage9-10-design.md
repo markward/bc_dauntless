@@ -194,7 +194,10 @@ instance defines no hook makes no Python call.
 ### 4.2 Native design (our design)
 
 **A1. Object row fields.**
-- `obj_iid` (int64, -1 = none). The **single writer is `TrackedInstances`**:
+- `obj_iid` (int64; -1 = none, or a None map value; -2 = a map value
+  is present but is not an `InstanceId`, e.g. a headless test's int: our
+  design, matching K2's iids rule (`py::isinstance`, subclasses count);
+  otherwise `(index << 32) | generation`). The **single writer is `TrackedInstances`**:
   a map built with `owns_rows=True` writes the row on every mutating door
   (`__setitem__`, `__delitem__`, `pop`, `popitem`, `clear`, `update`,
   `setdefault`, `__ior__`) for keys that have a row. At most one owning
