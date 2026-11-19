@@ -141,7 +141,49 @@ def _install(ship, root):
 def _cond(status=0):
     cond = _ai().TGCondition()
     cond.SetStatus(status)
+    if _COND_PROBE is not None:
+        _COND_PROBE["conds"].append(cond)
     return cond
+
+
+#: The live condition probe (Stage 9+10 Task B1 review M-2): while set, every
+#: `_cond` of the scene is watched and its IsActive() is read before each
+#: tick's walk (`_probe_tick`). IsActive is a C getter the recorder does not
+#: wrap, and each read appends a cached small int to a list (no GC-tracked
+#: allocation), so the vector run is unchanged.
+_COND_PROBE = None
+
+
+def _probe_tick():
+    if _COND_PROBE is not None:
+        seen = _COND_PROBE["seen"]
+        for c in _COND_PROBE["conds"]:
+            seen.append(c.IsActive())
+
+
+def _walk_probing(scene, ticks):
+    """`awv.walk_case(scene, ticks)` with the scene's `_cond` conditions
+    watched: (record, [per tick: (IsActive of each condition, in creation
+    order) as the tick's walk began])."""
+    global _COND_PROBE
+    _COND_PROBE = {"conds": [], "seen": []}
+    try:
+        rec = awv.walk_case(scene, ticks)
+        probe = _COND_PROBE
+    finally:
+        _COND_PROBE = None
+    n, seen = len(probe["conds"]), probe["seen"]
+    return rec, [tuple(seen[i:i + n]) for i in range(0, len(seen), n)]
+
+
+def _runs(states, k):
+    """Condition `k`'s IsActive across the ticks, consecutive repeats
+    dropped."""
+    out = []
+    for st in states:
+        if not out or out[-1] != st[k]:
+            out.append(st[k])
+    return out
 
 
 def _conditional(ship, name, cond, contained):
@@ -160,6 +202,7 @@ def _scene_of(mp, ships, actions=None, **kw):
     actions = actions or {}
 
     def step(i):
+        _probe_tick()
         if i in actions:
             actions[i]()
         _driver().tick_all_ai((i + 1) / 60.0)
@@ -236,11 +279,13 @@ def _condition_edges(rec, ship_name=None):
 
 
 def test_random_ai_tree_no_sensors_evasive_shape():
-    rec = awv.walk_case(_random_evasive, 300)
+    rec, states = _walk_probing(_random_evasive, 300)
     assert _count(rec, "random.choice") >= 6, rec.calls()
     assert _count(rec, "eval") > 0
     edges = _condition_edges(rec)
     assert edges["on"] >= 2 and edges["off"] >= 1, edges  # re-gated by the toggle
+    # and the condition itself really was set and cleared by those edges
+    assert _runs(states, 0) == [0, 1, 0, 1], _runs(states, 0)
 
 
 # ── SequenceAI: skip_dormant 0 / 1, finite and endless loops ─────────────────
@@ -1382,6 +1427,7 @@ def _finaliser_drop_scene(mp):
     _install(ship, holder["root"])
 
     def step(i):
+        _probe_tick()
         if i == 5:
             other_cond.SetStatus(0)    # the Remover takes the path
         _driver().tick_all_ai((i + 1) / 60.0)
@@ -1396,7 +1442,7 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     B1 made the edge native (its lines are filtered, awv.FILTERED_NAMES):
     the root end is now seen in the snapshot, Other's gate leaving the
     tree."""
-    rec = awv.walk_case(_finaliser_drop_scene, 8)
+    rec, states = _walk_probing(_finaliser_drop_scene, 8)
     t = next(k for k, (log, _snap) in enumerate(rec.ticks)
              if ("mark", "cond del") in log)
     assert t == 5, t
@@ -1409,6 +1455,10 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     before = _condition_edges(_Ticks(rec.ticks[:t]), "F")
     upto = _condition_edges(_Ticks(rec.ticks[:t + 1]), "F")
     assert upto["off"] == before["off"] + 1, (before, upto)
+    # Other's condition (the scene's one `_cond`) was cleared at that tick's
+    # root end; the finaliser-before-SetInactive order itself is pinned
+    # live in tests/unit/test_stage910_edges.py
+    assert states[t][0] == 1 and states[t + 1][0] == 0, states
 
 
 # ── a script edits the tree mid-loop (Stage 5c Task 7; spec R7, Review
@@ -2790,7 +2840,7 @@ def _handover_ticks(rec):
 
 
 def test_the_root_end_runs_its_four_phases_natively_in_order():
-    rec = awv.walk_case(_handover_scene(), 90)
+    rec, states = _walk_probing(_handover_scene(), 90)
     assert all(rec.entries["native_reconcile"]), rec.entries
     checked = 0
     for t in _handover_ticks(rec):
@@ -2810,6 +2860,13 @@ def test_the_root_end_runs_its_four_phases_natively_in_order():
     # B's gate condition was deactivated and re-activated by the edges
     edges = _condition_edges(rec, "H")
     assert edges["off"] >= 2 and edges["on"] >= 2, edges
+    # live: the conditions themselves (A's gate `cond`, B's `b_cond`, T's
+    # `t_cond`, in creation order) were set and cleared by those edges; the
+    # departures-before-arrivals-after-the-flush order is pinned live in
+    # tests/unit/test_stage910_edges.py
+    assert _runs(states, 0) == [0, 1, 0, 1], _runs(states, 0)
+    assert _runs(states, 1)[:4] == [0, 1, 0, 1], _runs(states, 1)
+    assert _runs(states, 2) == [0, 1, 0, 1], _runs(states, 2)
 
 
 def test_a_got_focus_latched_before_the_flush_is_skipped():
@@ -2887,13 +2944,14 @@ def _activation_edges(rec, ship_name):
 
 
 def test_the_activation_edge_reads_and_writes_like_the_stock_body():
-    rec = awv.walk_case(_patched_activation_scene, 90)
+    rec, states = _walk_probing(_patched_activation_scene, 90)
     p = _activation_edges(rec, "P")
     assert p["on"] >= 10 and p["off"] >= 10, p     # the sequence moves along
     g = _activation_edges(rec, "G")
     assert g["off"] >= 2 and g["on"] >= 2, g       # the gate closes, reopens
     edges = _condition_edges(rec, "G")
     assert edges["off"] >= 1 and edges["on"] >= 1, edges
+    assert _runs(states, 0) == [0, 1, 0, 1], _runs(states, 0)   # live
     assert rec.entries["activation_skips"] > 0, rec.entries
 
 

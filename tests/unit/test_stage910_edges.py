@@ -307,3 +307,236 @@ def test_a_patched_stock_hook_reaches_the_next_rows_plan(monkeypatch):
     fresh = ConditionalAI_Create(None, "fresh")
     assert _h.combat_get_scalar(fresh._nslot, nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 2
+
+
+# ── B1 review I-1: ConditionScript's super() target is called when it is not
+#    TGCondition's own ─────────────────────────────────────────────────────────
+
+def test_a_patched_tgcondition_set_active_is_called_for_a_condition_script(
+        monkeypatch):
+    from engine.appc.ai import TGCondition as TG
+    log = []
+    stock_on, stock_off = TG.SetActive, TG.SetInactive
+
+    def on(self, *args):
+        log.append(("TG.SetActive", self))
+        stock_on(self, *args)
+
+    def off(self, *args):
+        log.append(("TG.SetInactive", self))
+        stock_off(self, *args)
+    cond = _script_cond(log)
+    gate_on = [True]
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(_gated([cond], eval_fn=_flip(gate_on)), 0)
+    root.AddAI(_leaf("fallback"), 1)
+    monkeypatch.setattr(TG, "SetActive", on)
+    monkeypatch.setattr(TG, "SetInactive", off)
+    ai_driver.tick_ai(root, 0.0)
+    assert log == [("TG.SetActive", cond), ("Activate", 1)]
+    gate_on[0] = False
+    ai_driver.tick_ai(root, 1.0)
+    assert log[2:] == [("TG.SetInactive", cond), ("Deactivate", 0)]
+    # a direct Python call takes the same path
+    cond.SetActive()
+    assert log[4:] == [("TG.SetActive", cond), ("Activate", 1)]
+
+
+def test_a_mixin_between_condition_script_and_tgcondition_is_called():
+    log = []
+
+    class Mixin(TGCondition):
+        def SetActive(self, *args):
+            log.append("Mixin.SetActive")
+            super().SetActive(*args)
+
+    class Mixed(ConditionScript, Mixin):
+        pass
+
+    assert [k.__name__ for k in Mixed.__mro__[:4]] == [
+        "Mixed", "ConditionScript", "Mixin", "TGCondition"]
+    cond = Mixed()
+    cond._instance = _Recorder(cond, log)
+    ai_driver.tick_ai(_gated([cond]), 0.0)
+    assert log == ["Mixin.SetActive", ("Activate", 1)]
+
+
+# ── B1 review M-1: an instance-dict hook is called ───────────────────────────
+
+def test_an_instance_dict_node_hook_is_called():
+    seen = []
+    gate = _gated([TGCondition()])
+    gate._on_activated = lambda: seen.append("own _on_activated")
+    leaf = _leaf("plain")
+    leaf._on_activated = lambda: seen.append("leaf _on_activated")
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gate, 0)
+    gate.SetContainedAI(leaf)
+    ai_driver.tick_ai(root, 0.0)
+    assert sorted(seen) == ["leaf _on_activated", "own _on_activated"]
+    assert gate.GetConditions()[0].IsActive() == 0   # its override ran instead
+
+
+def test_an_instance_dict_condition_set_active_is_called():
+    seen = []
+    cond = TGCondition()
+    cond.SetActive = lambda *a: seen.append("own SetActive")
+    script = _script_cond([])
+    script.SetActive = lambda *a: seen.append("own script SetActive")
+    ai_driver.tick_ai(_gated([cond, script]), 0.0)
+    assert seen == ["own SetActive", "own script SetActive"]
+    assert cond.IsActive() == 0 and script.IsActive() == 0
+
+
+def test_an_instance_dict_activate_is_called():
+    seen = []
+
+    class Bare:
+        def __init__(self, cond, log):
+            pass
+
+    cond = _script_cond([], Bare)
+    cond._instance.Activate = lambda: seen.append(("Activate", cond.IsActive()))
+    ai_driver.tick_ai(_gated([cond]), 0.0)
+    assert seen == [("Activate", 1)]
+
+
+# ── B1 review M-3: off the main thread the owned write is queued ─────────────
+
+def test_off_the_main_thread_the_active_write_takes_the_descriptor_queue(
+        monkeypatch):
+    import threading
+    from engine.appc import native_combat as nc
+    log = []
+    cond = _script_cond(log)
+    fid = nc._fid("cond_active")
+    code = nc._push_code("PUSH_INT")
+    monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+    cond.SetActive()
+    # the instance hook ran; the row write waits in the descriptor's queue
+    assert log == [("Activate", 1)]
+    assert _h.combat_get_scalar(cond._nslot, fid, code) == 0
+    monkeypatch.undo()
+    nc.drain()
+    assert _h.combat_get_scalar(cond._nslot, fid, code) == 1
+    assert cond.IsActive() == 1
+
+
+# ── B1 review M-2: the root end's order with native edges ───────────────────
+
+class _FocusScript:
+    def __init__(self, name, log):
+        self.name = name
+        self.log = log
+
+    def Update(self):
+        return US_ACTIVE
+
+    def GetNextUpdateTime(self):
+        return 100.0
+
+    def GotFocus(self):
+        self.log.append(("GotFocus", self.name))
+
+    def LostFocus(self):
+        self.log.append(("LostFocus", self.name))
+
+
+class _NamedRecorder:
+    def __init__(self, name, log):
+        self.name = name
+        self.log = log
+
+    def Activate(self):
+        self.log.append(("Activate", self.name))
+
+    def Deactivate(self):
+        self.log.append(("Deactivate", self.name))
+
+
+def test_a_handover_runs_departures_before_arrivals_after_the_flush():
+    """LostFocus of the leaving leaf, then the GotFocus flush of the
+    arriving one, then the leaving gate's condition Deactivate, then the
+    arriving gate's Activate (spec §5.3)."""
+    log = []
+    conds = {}
+    gates = []
+    for name in ("A", "B"):
+        c = ConditionScript()
+        c._instance = _NamedRecorder(name, log)
+        c.SetStatus(1)
+        conds[name] = c
+        leaf = PlainAI(None, name + "leaf")
+        leaf._script_instance = _FocusScript(name + "leaf", log)
+        gate = ConditionalAI_Create(None, name)
+        gate.SetEvaluationFunction(
+            lambda s, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT:
+            ACTIVE if s else DORMANT)
+        gate.AddCondition(c)
+        gate.SetContainedAI(leaf)
+        gates.append(gate)
+    root = PriorityListAI_Create(None, "root")
+    root.AddAI(gates[0], 0)
+    root.AddAI(gates[1], 1)
+    ai_driver.tick_ai(root, 0.0)
+    assert ("Activate", "A") in log and conds["A"].IsActive() == 1
+    del log[:]
+    conds["A"].SetStatus(0)
+    ai_driver.tick_ai(root, 1.0)
+    assert log == [("LostFocus", "Aleaf"), ("GotFocus", "Bleaf"),
+                   ("Deactivate", "A"), ("Activate", "B")], log
+    assert conds["A"].IsActive() == 0 and conds["B"].IsActive() == 1
+
+
+def test_a_finaliser_dropped_mid_walk_runs_before_the_root_end_deactivates():
+    """A condition dropped with its node mid-walk is finalised before the
+    root end deactivates the departing gate's condition (the vector's
+    finaliser scene, with a logging instance in place of the recorder)."""
+    import weakref
+    log = []
+
+    class Dropped(TGCondition):
+        def __del__(self):
+            log.append("del")
+
+    dropped = Dropped()
+    dropped.SetStatus(1)
+    gated = ConditionalAI(None, "Gated")
+    gated.AddCondition(dropped)
+    gated.SetEvaluationFunction(lambda a: US_ACTIVE if a else US_DORMANT)
+    gated.SetContainedAI(_leaf("GatedLeaf"))
+    del dropped
+    gone = weakref.ref(gated)
+    other_cond = ConditionScript()
+    other_cond._instance = _NamedRecorder("Other", log)
+    other_cond.SetStatus(1)
+    other = ConditionalAI_Create(None, "Other")
+    other.SetEvaluationFunction(lambda a: US_ACTIVE if a else US_DORMANT)
+    other.AddCondition(other_cond)
+    other.SetContainedAI(_leaf("OtherLeaf"))
+    holder = {}
+
+    class Remover:
+        def Update(self):
+            if gone() is not None:
+                holder["root"].RemoveAI(gone())
+                log.append("removed")
+            return US_ACTIVE
+
+        def GetNextUpdateTime(self):
+            return 0.0
+
+    remover = PlainAI(None, "Remover")
+    remover._script_instance = Remover()
+    root = PriorityListAI_Create(None, "Root")
+    root.AddAI(other, 0)
+    root.AddAI(remover, 1)
+    root.AddAI(gated, 2)
+    holder["root"] = root
+    del gated
+    ai_driver.tick_ai(root, 0.0)
+    assert log == [("Activate", "Other")]
+    other_cond.SetStatus(0)          # the Remover takes the path
+    ai_driver.tick_ai(root, 1.0)
+    assert log[1:] == ["removed", "del", ("Deactivate", "Other")], log
+    assert other_cond.IsActive() == 0

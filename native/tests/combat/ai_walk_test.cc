@@ -96,6 +96,10 @@ struct FakeBridge : Bridge {
     // hook's body; `_active` as each condition_hook op saw it; every
     // verdict_current question (row, Verdict).
     std::vector<int64_t> stale;
+    // Rows whose own instance dict overrides the hook (B1 review M-1), and
+    // conditions whose ConditionScript super() target is not TGCondition's
+    // own (B1 review I-1).
+    std::vector<int64_t> overridden, broken_super;
     std::function<int(int64_t)> on_refresh;
     std::function<int(int64_t, bool)> on_cond_hook;
     std::vector<int64_t> active_at_hook;
@@ -342,9 +346,25 @@ struct FakeBridge : Bridge {
         active_at_hook.push_back(m.get_i(cond, Field::cond_active));
         return on_cond_hook ? on_cond_hook(cond, on) : 0;
     }
-    bool verdict_current(int64_t h, Verdict v, bool) override {
+    VerdictState verdict_state(int64_t h, Verdict v, bool) override {
+        if (v == Verdict::CondSuper)  // not cached: asked of every body 1
+            return std::find(broken_super.begin(), broken_super.end(), h) ==
+                           broken_super.end()
+                       ? VerdictState::Current
+                       : VerdictState::Stale;
         verdicts_asked.push_back({h, static_cast<int64_t>(v)});
-        return std::find(stale.begin(), stale.end(), h) == stale.end();
+        if (std::find(overridden.begin(), overridden.end(), h) != overridden.end())
+            return VerdictState::Override;
+        return std::find(stale.begin(), stale.end(), h) == stale.end()
+                   ? VerdictState::Current
+                   : VerdictState::Stale;
+    }
+    // TGCondition's body run by Python's super() (B1 review I-1).
+    int condition_super(int64_t cond, bool on) override {
+        pin_step();
+        log.push_back({Op::ConditionSuper, cond, on ? 1 : 0});
+        m.set_i(cond, Field::cond_active, on ? 1 : 0);
+        return 0;
     }
     int refresh_verdict(int64_t h) override {
         pin_step();
@@ -407,6 +427,8 @@ struct AiWalk : ::testing::Test {
         b.on_refresh = nullptr;
         b.on_cond_hook = nullptr;
         b.stale.clear();
+        b.overridden.clear();
+        b.broken_super.clear();
         EXPECT_GE(release_walk_state(b), 0);
         EXPECT_TRUE(b.pinned.empty()) << "pins left after the walk state was released";
         EXPECT_TRUE(b.pinned_lists.empty()) << "list pins left after every frame returned";
@@ -539,7 +561,8 @@ struct AiWalk : ::testing::Test {
         for (size_t i = from; i < b.log.size(); ++i) {
             const Op op = b.log[i].op;
             if (op == Op::ActivationHook || op == Op::ConditionActivate ||
-                op == Op::ConditionHook || op == Op::RefreshVerdict || op == Op::BadRef)
+                op == Op::ConditionHook || op == Op::RefreshVerdict || op == Op::BadRef ||
+                op == Op::ConditionSuper)
                 out.push_back(b.log[i]);
         }
         return out;
@@ -1965,4 +1988,79 @@ TEST_F(AiWalk, ConditionBodyAndDispatchOnARow) {
     ASSERT_EQ(condition_set_active(m, b, f, true), 0) << error();
     EXPECT_EQ(edge_ops().back().op, Op::ConditionActivate);
     EXPECT_EQ(condition_set_active(m, b, -5, true), -1);
+}
+
+// B1 review M-1: an instance-dict override of a hook the edge would skip
+// sends that object to the Python path (the node's activation_hook, the
+// condition's condition_activate, the instance's condition_hook), with no
+// refresh.
+TEST_F(AiWalk, AnInstanceDictOverrideTakesThePythonPath) {
+    const int64_t plainc = cond_row(0);
+    const int64_t script = cond_row(1, /*on=*/0, 0);
+    const int64_t n = edged(0, {}, false);
+    const int64_t g = edged(1, {plainc, script});
+    b.overridden = {n, plainc, script};
+    walk(n);
+    std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 1u);
+    EXPECT_EQ(e[0].op, Op::ActivationHook);
+    EXPECT_EQ(e[0].h, n);
+    const size_t start = b.log.size();
+    b.overridden = {plainc, script};
+    walk(g);
+    e = edge_ops(start);
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op, Op::ConditionActivate);   // plainc's own SetActive
+    EXPECT_EQ(e[0].h, plainc);
+    EXPECT_EQ(e[1].op, Op::ConditionActivate);   // script's own SetActive
+    EXPECT_EQ(e[1].h, script);
+    // only the instance's Activate overridden: the body runs, then the hook
+    const int64_t inst_only = cond_row(1, 0, 0);
+    const int64_t g2 = edged(1, {inst_only});
+    const size_t start2 = b.log.size();
+    b.overridden.clear();
+    walk(g2);  // no override yet: no op
+    EXPECT_TRUE(edge_ops(start2).empty());
+    ASSERT_EQ(condition_body(m, b, inst_only, false, 1), 0) << error();
+    b.overridden = {inst_only};
+    // CondHook is not asked by condition_body; CondInstance is: Override
+    ASSERT_EQ(condition_body(m, b, inst_only, true, 1), 0) << error();
+    EXPECT_EQ(edge_ops().back().op, Op::ConditionHook);
+    EXPECT_EQ(m.get_i(inst_only, Field::cond_active), 1);
+}
+
+// B1 review I-1: ConditionScript's body writes `_active` natively only while
+// its super() target is TGCondition's own; else Python makes that call
+// (condition_super), and the instance hook follows it.
+TEST_F(AiWalk, ABrokenSuperChainCallsSuperInPythonFirst) {
+    const int64_t c = cond_row(1, /*on=*/1, 0);
+    b.broken_super = {c};
+    const int64_t g = edged(1, {c});
+    walk(g);
+    const std::vector<Rec> e = edge_ops();
+    ASSERT_EQ(e.size(), 2u);
+    EXPECT_EQ(e[0].op, Op::ConditionSuper);
+    EXPECT_EQ(e[1].op, Op::ConditionHook);
+    EXPECT_EQ(b.active_at_hook.back(), 1);
+    // TGCondition's own body (0) never asks
+    const size_t start = b.log.size();
+    ASSERT_EQ(condition_body(m, b, c, false, 0), 0) << error();
+    EXPECT_TRUE(edge_ops(start).empty());
+}
+
+// Review N-1: on an error the loop variable is the member the loop stopped
+// at, released last (after the rest of the snapshot).
+TEST_F(AiWalk, OnAnErrorTheLoopVariableIsTheMemberItStoppedAt) {
+    const int64_t a = cond_row(1, 1, 0);
+    const int64_t z = cond_row(1, 1, 0);
+    const int64_t n = edged(1, {a, z});
+    b.on_cond_hook = [](int64_t, bool) { return -1; };  // a's Activate raises out
+    int64_t status = 0;
+    EXPECT_EQ(tick(m, b, n, 0.0, &status), -1);
+    std::vector<int64_t> released;
+    for (const Rec& r : b.log)
+        if (r.op == Op::Unpin)
+            for (int64_t h : r.hs)
+                if (h == a || h == z) released.push_back(h);
+    EXPECT_EQ(released, (std::vector<int64_t>{z, a}));
 }

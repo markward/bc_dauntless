@@ -6,7 +6,7 @@
 // bridge ops themselves are aitree.cc's HostBridge (`condition_activate`,
 // `condition_hook`, `refresh_verdict`); `verdict_current` is answered here.
 //
-//  - verdict_current(h, which, on): A3 review M5. A row's cached method
+//  - verdict_state(h, which, on): A3 review M5, B1 review I-1 and M-1. A row's cached method
 //    verdict (`ain_hook`, `cond_hook`, a ConditionScript instance's Activate
 //    / Deactivate flag) lets the core SKIP a Python call; it is trusted only
 //    when this check, made on the classes as they are NOW with no Python
@@ -15,9 +15,15 @@
 //    exactly the stock ones native_combat.freeze_stock_hooks took and its
 //    `__getattribute__` is object's; a NONE instance flag when the
 //    instance's class has no such method, no `__getattr__`, object's
-//    `__getattribute__` and no `__bool__` / `__len__`. Anything else (a
-//    method patched onto a class or a base afterwards included) answers
-//    false and the core asks Python (`refresh_verdict`). Not a version-tag
+//    `__getattribute__` and no `__bool__` / `__len__`; for ConditionScript's
+//    hook 1 also its super() target for both names (the next definer after
+//    ConditionScript in the MRO) is TGCondition with the frozen methods
+//    (CondSuper asks that alone, for body 1's `_active` write). Anything
+//    else (a method patched onto a class or a base afterwards included)
+//    answers Stale and the core asks Python (`refresh_verdict`, or for
+//    CondSuper the `condition_super` op). An instance-dict entry of the
+//    hook's name on the object (the node, the condition, the script
+//    instance) answers Override: the Python path for that object. Not a version-tag
 //    check: `ArtificialIntelligence._allocate_id` writes the class attribute
 //    `_next_id` on every node built, which moves every AI class's tag, so a
 //    tag would send every edge after any construction to Python. Never
@@ -37,10 +43,13 @@
 
 namespace dauntless::host::condition_edges {
 
-// ai_walk::Verdict's values.
-inline constexpr int kNodeHook = 0, kCondHook = 1, kCondInstance = 2;
+// ai_walk::Verdict's and ai_walk::VerdictState's values.
+inline constexpr int kNodeHook = 0, kCondHook = 1, kCondInstance = 2, kCondSuper = 3;
+inline constexpr int kCurrent = 0, kStale = 1, kOverride = 2;
 
-bool verdict_current(std::int64_t h, int which, bool on);
+int verdict_state(std::int64_t h, int which, bool on);
+// ConditionScript as defined (aitree_set_stock_hooks), borrowed, or nullptr.
+PyObject* condition_script_type();
 PyObject* condition_instance(PyObject* cond, std::int64_t h);
 // aitree_set_stock_hooks. 0 / -1.
 int install(PyObject* module);

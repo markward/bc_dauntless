@@ -1953,10 +1953,12 @@ public:
     int root_done(std::int64_t ship, std::int64_t root) override;
     int condition_activate(std::int64_t cond, bool on) override;
     int condition_hook(std::int64_t cond, bool on) override;
-    bool verdict_current(std::int64_t h, aw::Verdict v, bool on) override {
-        return condition_edges::verdict_current(h, static_cast<int>(v), on);
+    aw::VerdictState verdict_state(std::int64_t h, aw::Verdict v, bool on) override {
+        return static_cast<aw::VerdictState>(
+            condition_edges::verdict_state(h, static_cast<int>(v), on));
     }
     int refresh_verdict(std::int64_t h) override;
+    int condition_super(std::int64_t cond, bool on) override;
 
 private:
     const Ctx& c_;
@@ -3664,13 +3666,13 @@ int HostBridge::condition_activate(std::int64_t cond, bool on) {
 //       except Exception as _e: dev_mode.log_swallowed("condition Activate", _e)
 // A BaseException that is not an Exception propagates; `log_swallowed` is
 // looked up on engine.dev_mode at the call (a test may replace it).
-int HostBridge::condition_hook(std::int64_t cond, bool on) {
-    OpScope op;
-    if (pin_held() < 0) return -1;
-    Ref o(live_object(cond));
-    if (!o) return -1;
-    Ref inst(condition_edges::condition_instance(o.get(), cond));
-    if (!inst) return -1;
+// The tail after `inst` is read: `if inst`, the getattr, callable, the
+// call under the swallow (also the binding's off-main path). 0 / -1.
+// Accepted (B1 review N-2): the swallowed exception's traceback starts at
+// the Activate frame; there is no ConditionScript.SetActive frame above it
+// any more (dev-mode log text only).
+int instance_hook_call(PyObject* inst_obj, bool on) {
+    Ref inst(Py_NewRef(inst_obj));
     const int truth = PyObject_IsTrue(inst.get());
     if (truth < 0) return -1;
     if (truth == 0) return 0;
@@ -3699,6 +3701,45 @@ int HostBridge::condition_hook(std::int64_t cond, bool on) {
         return py_call(PyObject_CallFunctionObjArgs(log.get(), what.get(), exc.get(), nullptr));
     }));
     return logged ? 0 : -1;
+}
+
+int HostBridge::condition_hook(std::int64_t cond, bool on) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref o(live_object(cond));
+    if (!o) return -1;
+    Ref inst(condition_edges::condition_instance(o.get(), cond));
+    if (!inst) return -1;
+    return instance_hook_call(inst.get(), on);
+}
+
+// `super(ConditionScript, cond).SetActive()` / `SetInactive()` (B1 review
+// I-1): ConditionScript's super() target is not TGCondition's own (a patch
+// on TGCondition, a mixin between them), so the old body's super() call is
+// made in Python. Its result is discarded, as the old body discarded it.
+int super_set_active(PyObject* cond, bool on) {
+    PyObject* cs = condition_edges::condition_script_type();
+    if (cs == nullptr) {
+        PyErr_SetString(PyExc_SystemError,
+                        "aitree: ConditionScript was not frozen (freeze_stock_hooks)");
+        return -1;
+    }
+    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
+    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
+    if (set_active == nullptr || set_inactive == nullptr) return -1;
+    Ref sup(py_call(PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject*>(&PySuper_Type),
+                                                 cs, cond, nullptr)));
+    if (!sup) return -1;
+    Ref r(py_call(PyObject_CallMethodNoArgs(sup.get(), on ? set_active : set_inactive)));
+    return r ? 0 : -1;
+}
+
+int HostBridge::condition_super(std::int64_t cond, bool on) {
+    OpScope op;
+    if (pin_held() < 0) return -1;
+    Ref o(live_object(cond));
+    if (!o) return -1;
+    return super_set_active(o.get(), on);
 }
 
 // A3 review M5: row `h`'s verdicts decided again from its classes as they
@@ -4625,6 +4666,40 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
+// condition_set_active off the main thread (B1 review M-3): `body` -1
+// `cond.SetActive()` (its class's method: a stock one forwards with its
+// body, landing here again); 0 `cond._active = on` (the descriptor queues
+// the push); 1 that, unless its super() target is not TGCondition's own
+// (then that call), then `inst = cond._instance` and the instance hook.
+// The checks run no Python code. 0 / -1.
+int off_main_set_active(PyObject* cond, bool on, int body) {
+    static PyObject* const set_active = PyUnicode_InternFromString("SetActive");
+    static PyObject* const set_inactive = PyUnicode_InternFromString("SetInactive");
+    static PyObject* const active = PyUnicode_InternFromString("_active");
+    static PyObject* const instance = PyUnicode_InternFromString("_instance");
+    if (!set_active || !set_inactive || !active || !instance) return -1;
+    if (body < 0) {
+        Ref r(py_call(PyObject_CallMethodNoArgs(cond, on ? set_active : set_inactive)));
+        return r ? 0 : -1;
+    }
+    bool own = true;
+    if (body == 1) {
+        std::int64_t h = -1;
+        if (handle_of(cond, &h, /*condition=*/true) < 0) return -1;
+        own = condition_edges::verdict_state(h, condition_edges::kCondSuper, on) ==
+              condition_edges::kCurrent;
+    }
+    if (own) {
+        if (PyObject_SetAttr(cond, active, on ? Py_True : Py_False) < 0) return -1;
+    } else if (super_set_active(cond, on) < 0) {
+        return -1;
+    }
+    if (body != 1) return 0;
+    Ref inst(PyObject_GetAttr(cond, instance));
+    if (!inst) return -1;
+    return instance_hook_call(inst.get(), on);
+}
+
 // `_h.condition_set_active(cond, on, body=-1)` (Stage 9+10 Task B1, spec
 // §5.2 B-E1/E3): with `body` -1, `cond.SetActive()` / `SetInactive()` as
 // the core dispatches it (the class's own method when its row's cond_hook is
@@ -4649,6 +4724,18 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
         }
     }
     if (require_configured() < 0) return nullptr;
+    // Off the main thread (B1 review M-3; the owned descriptors' own test):
+    // the walk core is the main thread's, and `_active` is an owned field
+    // whose write the descriptor queues there. So the stock bodies run as
+    // their Python did, through the attributes: the dispatch is the
+    // method, `self._active = on` takes the descriptor's queue, and
+    // ConditionScript's instance hook follows.
+    const int main = on_descriptor_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) return guarded([&]() -> PyObject* {
+        if (off_main_set_active(args[0], on != 0, static_cast<int>(body)) < 0) return nullptr;
+        Py_RETURN_NONE;
+    });
     return guarded([&]() -> PyObject* {
         const Names* n = names();
         if (n == nullptr) return nullptr;

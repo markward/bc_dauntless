@@ -5576,7 +5576,9 @@ def _cond_hook(cls) -> int:
 def _hook_kind(cls, names, key) -> int:
     """0 / 1 when `cls`'s `names` are exactly the base's / the stock
     class's methods as `freeze_stock_hooks` took them (a stock class patched
-    since reads as its own: 2), else 2."""
+    since reads as its own: 2), else 2. ConditionScript's (key "cond", 1)
+    also needs its super() target to be TGCondition's own for both names
+    (`_super_is_stock`; B1 review I-1)."""
     if _class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE:
         return 2
     if key not in _STOCK_HOOKS:
@@ -5584,8 +5586,28 @@ def _hook_kind(cls, names, key) -> int:
     got = tuple(_class_attr(cls, n) for n in names)
     for k, want in enumerate(_STOCK_HOOKS[key]):
         if all(g is w for g, w in zip(got, want)):
+            if key == "cond" and k == 1 and not all(
+                    _super_is_stock(cls, n, base_fn) for n, base_fn in
+                    zip(names, _STOCK_HOOKS["cond"][0])):
+                return 2
             return k
     return 2
+
+
+def _super_is_stock(cls, name, want) -> bool:
+    """ConditionScript's `super().<name>()` on an instance of `cls` would
+    run TGCondition's own `want`: the next class after ConditionScript in
+    `cls.__mro__` defining `name` is TGCondition, defining exactly `want`
+    (a patch on TGCondition, or a mixin between them, is not; B1 review
+    I-1). condition_edges.cc super_is_stock is its C twin."""
+    tg, cs = _STOCK_HOOKS["cond_classes"]
+    mro = cls.__mro__
+    if cs not in mro:
+        return False
+    for klass in mro[mro.index(cs) + 1:]:
+        if name in klass.__dict__:
+            return klass is tg and klass.__dict__[name] is want
+    return False
 
 
 def refresh_verdicts(obj) -> None:
@@ -5642,8 +5664,10 @@ def freeze_stock_hooks() -> None:
     for key, (base, stock, names) in pairs.items():
         _STOCK_HOOKS[key] = tuple(
             tuple(owner.__dict__[n] for n in names) for owner in (base, stock))
+    _STOCK_HOOKS["cond_classes"] = (ai.TGCondition, ai.ConditionScript)
     _h.aitree_set_stock_hooks(*(f for key in ("ai", "cond")
-                                for pair in _STOCK_HOOKS[key] for f in pair))
+                                for pair in _STOCK_HOOKS[key] for f in pair),
+                              ai.TGCondition, ai.ConditionScript)
 
 
 def _ai_flags(cls, kind: str) -> dict:

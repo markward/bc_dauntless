@@ -208,6 +208,13 @@ ALLOWED = {
     ("condition_edges.cc", "_active"): (
         1, _KEY + " (kScalar: TGCondition.IsActive's owned bool, the row's "
            "cond_active)"),
+    ("aitree.cc", "_active"): (
+        1, "off_main_set_active (B1 review M-3): PyObject_SetAttr, so the "
+           "OwnedScalar's own __set__ queues the push off the main thread; "
+           "never a dict key"),
+    ("aitree.cc", "_instance"): (
+        1, "off_main_set_active (B1 review M-3): PyObject_GetAttr, the "
+           "OwnedKeptInstance's read; never a dict key"),
     ("condition_edges.cc", "_instance"): (
         1, "Names: condition_instance's fallback name (PyObject_GetAttr, the "
            "OwnedKeptInstance runs); the C read is the row's cond_inst_set "

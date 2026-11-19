@@ -159,13 +159,23 @@
 //    body here: `_active` written FIRST (SDK-observable: an Activate reads
 //    it), then for 1 (ConditionScript's) the instance's Activate /
 //    Deactivate through `condition_hook` unless the row proves there is
-//    none (no instance, or a NONE flag). A condition shared by two nodes
-//    is set by each. Every SKIP (hook 0, the native loop for 1, a stock
-//    condition body, a NONE flag) is taken only after `verdict_current`
-//    confirms the cached verdict on the class as it is NOW, else the
-//    `refresh_verdict` op decides it again first (A3 review M5: a method
-//    patched on after the verdict was cached is CALLED). So an edge on
-//    nodes and conditions with no hook makes no op and no CPython call. A store compares the row as it is
+//    none (no instance, or a NONE flag). ConditionScript's body writes
+//    `_active` natively only while its super() target (the next
+//    SetActive / SetInactive in the MRO after ConditionScript) is
+//    TGCondition's own, as defined; else the `condition_super` op makes
+//    that super() call in Python (a patched TGCondition, a mixin between
+//    them; B1 review I-1). A condition shared by two nodes is set by each.
+//    Every SKIP (hook 0, the native loop for 1, a stock condition body, a
+//    NONE flag) is taken only after `verdict_state` says Current: the
+//    cached verdict holds for the class as it is NOW (else, Stale, the
+//    `refresh_verdict` op decides it again first: A3 review M5, a method
+//    patched on after the verdict was cached is CALLED), and the object's
+//    own instance dict does not override that hook name (else, Override,
+//    the Python path: the B1 review M-1 ruling). An in-place `__code__`
+//    swap of a stock hook keeps its identity and is not seen (accepted).
+//    So an edge on nodes and conditions with no hook makes no op and no
+//    CPython call.
+//  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
 //    asks `store_root_keep` (R10: an arrival or a departure is an edge,
@@ -249,15 +259,22 @@ enum class Op : int {
     /* Task 7 */ EvalConditional, RandomDraw, ChildEntry,
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
     /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef,
-    /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict, kCount
+    /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict,
+    ConditionSuper, kCount
 };
 
 // Stage 9+10 Task B1: a row's cached method verdict (spec §5.2 B-E1/E3;
 // A3 review M5): `ain_hook` (NodeHook, the node's class), `cond_hook`
 // (CondHook, the condition's class), and `cond_inst_activate` /
 // `cond_inst_deactivate` (CondInstance, the class of the condition's
-// `_instance`), each cached from the class as it was when written.
-enum class Verdict : int { NodeHook = 0, CondHook = 1, CondInstance = 2 };
+// `_instance`), each cached from the class as it was when written; and
+// CondSuper, not cached: whether ConditionScript's super() target for the
+// method is TGCondition's own, as defined (B1 review I-1).
+enum class Verdict : int { NodeHook = 0, CondHook = 1, CondInstance = 2, CondSuper = 3 };
+// What `Bridge::verdict_state` found: the verdict holds (Current), its
+// class changed since it was cached (Stale: decide it again), or the
+// object's own instance dict overrides the hook (Override: Python).
+enum class VerdictState : int { Current = 0, Stale = 1, Override = 2 };
 
 // The deepest walk the core recurses into (our design; Python's default
 // recursion limit), and its error.
@@ -401,17 +418,21 @@ public:
     // "condition Deactivate", e)` (a BaseException propagates).
     virtual int condition_hook(int64_t cond, bool on) = 0;
     // NOT an op (no Python code runs): whether row `h`'s verdict `v` (for
-    // CondInstance, the flag of Activate when `on`, else Deactivate) still
-    // holds for its class as the class is NOW, checked on the class (the
-    // host: condition_edges.h). Asked only before the core SKIPS a Python
-    // call on that verdict. The A3 review M5 rule (our design): a method
-    // patched onto the class or a base after the verdict was cached is
-    // CALLED.
-    virtual bool verdict_current(int64_t h, Verdict v, bool on) = 0;
+    // CondInstance, the flag of Activate when `on`, else Deactivate; for
+    // the hooks, the method of `on`) still holds for its class as the class
+    // is NOW (the host: condition_edges.h), and no instance-dict entry of
+    // that hook's name overrides it. Asked only before the core SKIPS a
+    // Python call on that verdict. The A3 review M5 rule and the B1 review
+    // M-1 ruling (our design): a method patched onto the class or a base,
+    // or set on the object itself, is CALLED.
+    virtual VerdictState verdict_state(int64_t h, Verdict v, bool on) = 0;
     // The verdicts of row `h` decided again from its classes as they are
-    // now, and their tags (native_combat.refresh_verdicts): a Python call,
-    // so an op.
+    // now (native_combat.refresh_verdicts): a Python call, so an op.
     virtual int refresh_verdict(int64_t h) = 0;
+    // ConditionScript's `super().SetActive()` / `SetInactive()` through
+    // Python (`super(ConditionScript, cond)`): its super() target is not
+    // TGCondition's own (B1 review I-1).
+    virtual int condition_super(int64_t cond, bool on) = 0;
 };
 
 struct Counts {
