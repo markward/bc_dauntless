@@ -1064,6 +1064,23 @@ modules keep their names as thin bindings (`spawn`, `register`,
 `hit_vfx_debug`, `shockwaves_debug`, `warp_in_flashes_debug`,
 `particle_emitters_debug`.
 
+**As built (Task D2; our design unless labelled).** `native/src/host/
+vfx_tables.{h,cc}` and `vfx_bindings.{h,cc}` (both exact-FP). The spawn
+rules, each recorded as accepted at the D2 review:
+- **copy at spawn**: a hit's points become doubles when it is spawned, so a
+  caller that later mutates its `TGPoint3` moves nothing;
+- **set at spawn**: the set is the row handle the entry was spawned in (a
+  warp-in flash captures it then; explosion births read the ship's set at
+  birth, as `_bear` did);
+- **an iid is refused at spawn unless it is an InstanceId** (or None):
+  `hit_vfx.spawn` raises TypeError (the D+E iid rule below);
+- **unplaceable**: an entry whose set the frames table cannot place is
+  dropped from the feed and counted (`vfx_feed_counts`): only the last
+  ≤3.2 s of leftovers in a set the SDK deleted live (E8M2) are lost;
+- `hit_vfx.reset` (and the other tables' resets) run at the mission swap
+  (`reset_mission_state`) and per test;
+- the five `host_io` VFX setters are deleted: the feeds push from C.
+
 **D3 particle records.** `AnimTSParticleController` / `Spark` / `Debris`
 keep their Python classes (the SDK calls `*_Create`, setters, keys,
 `EffectAction.Play/Start/Stop`, `GetController`) with a non-GC
@@ -1071,8 +1088,8 @@ keep their Python classes (the SDK calls `*_Create`, setters, keys,
 mirror row; the kind field is full). Setters and key adders are C fixed
 method descriptors writing the record; the tolerant `__getattr__` stays
 Python on the class; `_library_kind` / `_native` stay Python. `_emit_from`
-is kept as a strong reference in the record plus its row handle (or the
-point). `_seed` is a P draw in the record's init (same position in
+is kept in the controller's `__dict__` (a strong, GC-visible reference) and
+the record holds only its row handle (or the point): see D3 As built. `_seed` is a P draw in the record's init (same position in
 construction). The registry (`register` / `deregister`, identity), the
 advance and prune rule (`_effective_stop_age`, `has_live_particles`,
 `_duration` when set) and the descriptor (attach through the row iid and
@@ -1080,6 +1097,23 @@ the store velocity; the wreck-site fallback from the store) are C. The
 registry keeps the controller objects in order so `active()` returns them
 (`part_severance`, `hull_breakup`). `_tickables` and `register_tickable`
 are deleted.
+
+**As built (Task D3; our design unless labelled).** `native/src/host/
+particle_core.h` (the numbers and rules, gtest) and `particle_records.
+{h,cc}` (exact-FP). The record (`_prec` in the controller's `__dict__`) is
+NOT GC-tracked and holds no Python object. `SetEmitFromObject` /
+`AttachEffect` store the object in the controller's `__dict__` (`_emit_from`
+/ `_attach_node`, GC-visible: `part_severance`, `hull_breakup` and the
+kind:native spawn read them) and classify it in the record by row handle
+(D3 review c2). **The row-less emit-from rule** (D3 c1, as corrected at
+the D3 review): an emitter whose emit-from object has no Object row stays
+at its emit position; no per-frame `GetWorldLocation` call. Stock passes
+the ship or a bare point, so stock is unchanged. A mod emitter on a
+SUBSYSTEM is mapped once, in `fx_api._emit_source` (D6): its parent ship
+plus the subsystem's body-frame position, attached through the ship's
+instance. A controller whose ship's session-map value is not an
+InstanceId draws no emitter and is counted `particles_iid` (the iid rule
+below).
 
 **D4 the effect drain (r-8's D1).** `native/src/host/effect_drain.{h,cc}`
 owns `depth`, `sessions`, `draining`, `boundary`, `held`, `errors`,
@@ -1239,6 +1273,40 @@ rebuild **the same row tuples** from it, so `tools/golden_ab.py`'s tip
 side (which runs its own tree's helpers) produces rows comparable with
 the base's. No row changes shape.
 
+**As built (Track D+E review; the iid rule, our design).** ONE rule for an
+iid that is not an InstanceId (row value -2, "present, not an InstanceId";
+only tests make one: every production iid is a `create_instance` result):
+**each producer keeps the outcome the deleted Python had for it**, so a
+producer the deleted Python routed through a raising `host_io` call
+raises, and one that did not, does not:
+- `hit_vfx.spawn` raises TypeError (its own argument check; host_io's
+  setter raised);
+- HIT_PRESENT raises TypeError at its first renderer step, inside its
+  swallow: what was presented before stays, the rest of that hit is
+  skipped (D2 review Low-3);
+- K2 rests present it as "no instance": no anchor, no shield splash (the
+  kernel's iids table marks it bad; its trace takes the sphere tier, as the
+  Python trace's error fell back);
+- particles drop the emitter and count `particles_iid` (the deleted feed
+  skipped it);
+- C3's internal blast hands the map value to `hit_vfx.spawn`, which
+  raises inside the blast's swallow.
+A new native producer copies the nearest deleted Python's outcome; with
+none, it drops and counts. Unifying K2 on drop-and-count was not done: its
+"no instance" outcome is pinned by the K2 dispatch differentials (launch
+tier).
+
+**Two doors into the hit-VFX table (as built; our design).** HIT_PRESENT
+and K2 rests append through `vfx::hit_append` (the presentation observer
+reports it; a patched `hit_vfx.spawn` is not seen). C3's internal blast
+calls `engine.appc.hit_vfx.spawn` by name at each blow-out point
+(`damage_queues.cc` `blast`): `k3_fight.spy_presentation`'s `spawn_spy`
+sees it (the observer does not), and a patch is obeyed. The golden rows
+match the base's because `spy_presentation` installs both. It stays a
+Python call: routing it through `hit_append` would move its golden row
+from the spawn spy to the observer (where the RestRow marker of a
+preceding body would claim it), which only the golden A/B can check.
+
 ### 7.3 SDK-observable order to keep
 
 - P is presentation only: the falsifier
@@ -1299,6 +1367,19 @@ longer called at the drain). New counts: `k2_present_gone` moved native, and
 present and draws nothing for: its shields answer unknown (the deleted
 Python evaluated `combat.shields_block`), a power level that indexes no
 intensity (Python raised `IndexError`), an instance with no view offset.
+**Two view-offset rules for the shared hull visual (as built; Track D+E
+review Minor 3, NOT unified).** K2 rests shift by the target set's
+`frames.view_offset` captured at the session's begin (`k2_beams.cc`
+`queue_contact`), and "no entry for the set" is unpresentable; HIT_PRESENT
+shifts by the instance's own `sim_view_offset` (`mesh_queries::
+view_offset`), and a missing one is a zero shift. They differ only when the
+view or the set changed in the frame before the sync push (a dash hand-off,
+a set-to-set arrival): a K2 rest's anchor and splash are then off by the
+view delta for that frame. Moving K2 onto `sim_view_offset` leaves R11
+unmoved, but `test_native_present_queue.py`'s `shift` cases pin K2 bit-exact
+to the deleted Python's set-offset formula with a set offset the instance
+does not carry, so they would fail; that file is launch tier, so the change
+waits for a ruling.
 A Python error inside the drain (only `walk.live` or the test observer can
 raise there) ends it at once; the deleted batch presented the others first.
 The oracle keeps a rest's INPUTS (`oracle_k2.rest_contact`, a no-op hook)
@@ -1367,8 +1448,9 @@ when a `c_getters` table changes, gtests (`ctest -R` the new suites).
 - `test_native_death_walk_quiet.py`: a `cb.death` with dying ships and no
   due blast enters no Python;
 - `test_native_vfx_quiet.py`: `cb.vfx` and the feeds enter no Python;
-- `test_native_effect_drain_quiet.py`: an empty drain enters no Python, a
-  HIT_PRESENT with no callout gate open enters none.
+- `test_native_effect_drain_quiet.py`: an empty drain enters no Python;
+- `test_hit_present_native.py` (`test_a_hit_with_no_gate_open_enters_no_python`):
+  a HIT_PRESENT with no callout gate open enters none.
 
 **Stage end (controller; Mark):**
 - golden A/B against `1127a7a2d`: identical;
