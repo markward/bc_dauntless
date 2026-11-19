@@ -14,6 +14,7 @@ behaviour change (spec §10.1). The two scenes over the k1 fight are
 ``test_ai_walk_vectors_launch.py`` (launch tier); the harness's own catch
 tests are ``test_ai_walk_vectors_catch.py``.
 """
+import contextlib
 import gc
 import sys
 import types
@@ -161,19 +162,22 @@ def _probe_tick():
             seen.append(c.IsActive())
 
 
-def _walk_probing(scene, ticks):
-    """`awv.walk_case(scene, ticks)` with the scene's `_cond` conditions
-    watched: (record, [per tick: (IsActive of each condition, in creation
-    order) as the tick's walk began])."""
+@contextlib.contextmanager
+def _probing_conditions():
+    """Watch the scene's `_cond` conditions while a test walks its case
+    inside the block (the test itself calls ``awv.walk_case``: only a test
+    may walk a case, tests/tools/test_ai_walk_vectors_complete.py). Yields
+    a list that, once the block ends, holds per tick: (IsActive of each
+    condition, in creation order) as the tick's walk began."""
     global _COND_PROBE
-    _COND_PROBE = {"conds": [], "seen": []}
+    probe = _COND_PROBE = {"conds": [], "seen": []}
+    states = []
     try:
-        rec = awv.walk_case(scene, ticks)
-        probe = _COND_PROBE
+        yield states
     finally:
         _COND_PROBE = None
     n, seen = len(probe["conds"]), probe["seen"]
-    return rec, [tuple(seen[i:i + n]) for i in range(0, len(seen), n)]
+    states.extend(tuple(seen[i:i + n]) for i in range(0, len(seen), n))
 
 
 def _runs(states, k):
@@ -279,7 +283,8 @@ def _condition_edges(rec, ship_name=None):
 
 
 def test_random_ai_tree_no_sensors_evasive_shape():
-    rec, states = _walk_probing(_random_evasive, 300)
+    with _probing_conditions() as states:
+        rec = awv.walk_case(_random_evasive, 300)
     assert _count(rec, "random.choice") >= 6, rec.calls()
     assert _count(rec, "eval") > 0
     edges = _condition_edges(rec)
@@ -1442,7 +1447,8 @@ def test_a_finaliser_dropped_mid_walk_runs_where_python_runs_it():
     B1 made the edge native (its lines are filtered, awv.FILTERED_NAMES):
     the root end is now seen in the snapshot, Other's gate leaving the
     tree."""
-    rec, states = _walk_probing(_finaliser_drop_scene, 8)
+    with _probing_conditions() as states:
+        rec = awv.walk_case(_finaliser_drop_scene, 8)
     t = next(k for k, (log, _snap) in enumerate(rec.ticks)
              if ("mark", "cond del") in log)
     assert t == 5, t
@@ -2843,7 +2849,8 @@ def _handover_ticks(rec):
 
 
 def test_the_root_end_runs_its_four_phases_natively_in_order():
-    rec, states = _walk_probing(_handover_scene(), 90)
+    with _probing_conditions() as states:
+        rec = awv.walk_case(_handover_scene(), 90)
     assert all(rec.entries["native_reconcile"]), rec.entries
     checked = 0
     for t in _handover_ticks(rec):
@@ -2947,7 +2954,8 @@ def _activation_edges(rec, ship_name):
 
 
 def test_the_activation_edge_reads_and_writes_like_the_stock_body():
-    rec, states = _walk_probing(_patched_activation_scene, 90)
+    with _probing_conditions() as states:
+        rec = awv.walk_case(_patched_activation_scene, 90)
     p = _activation_edges(rec, "P")
     assert p["on"] >= 10 and p["off"] >= 10, p     # the sequence moves along
     g = _activation_edges(rec, "G")
