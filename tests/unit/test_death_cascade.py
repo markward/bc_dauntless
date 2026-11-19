@@ -22,19 +22,22 @@ import _dauntless_host as _h
 from engine.appc import death_cascade, ship_death
 
 
-@pytest.fixture(autouse=True)
-def _empty_death_table():
-    ship_death.reset()
-    yield
-    ship_death.reset()
-
-
 # The cascade's tick is native since Stage 9+10 Task C1 (death_walk_core.h
 # cascade_advance), driven by the ship death walk: a cascade is a death
 # entry, begun with its plan (death_cascade.begin) and ticked by
 # ship_death.advance; `_cascade(ship)` reads its state back (the old state
 # dict's keys), the last one seen once the throes end and the walk drops it.
+# Per test: the autouse fixture empties it (C1 review N3).
 _SEEN = {}
+
+
+@pytest.fixture(autouse=True)
+def _empty_death_table():
+    ship_death.reset()
+    _SEEN.clear()
+    yield
+    ship_death.reset()
+    _SEEN.clear()
 
 
 def _begin(ship, duration, rand=None):
@@ -492,3 +495,11 @@ def test_the_final_barrage_builds_in_the_scope_and_plays_outside(monkeypatch):
     played = [inside for what, inside in log if what.endswith("played")]
     assert built and all(built), log
     assert len(played) == len(built) and not any(played), log
+
+
+def test_no_cascade_state_leaks_between_tests():
+    """C1 review N3: `_SEEN` is keyed by id(ship), so a state left by an
+    earlier test could be read through `_cascade`'s fallback by a later
+    ship that reuses a freed id. Last in the file: every earlier test has
+    run, and the autouse fixture must have emptied it."""
+    assert _SEEN == {}

@@ -108,6 +108,100 @@ def test_a_row_less_object_and_a_lost_field():
     assert object_lifetime.entries() == [p]
 
 
+class _Life:
+    """A non-float life: `life -= dt` is its own __isub__, `life > 0.0` its
+    own __gt__ (the walk's PyNumber_InPlaceSubtract / rich-compare path)."""
+
+    def __init__(self, v):
+        self.v = v
+        self.ops = []
+
+    def __isub__(self, dt):
+        self.ops.append(("isub", dt))
+        self.v -= dt
+        return self
+
+    def __gt__(self, other):
+        self.ops.append(("gt", other))
+        return self.v > other
+
+
+def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
+        monkeypatch):
+    """C2 review m2: a life that is not an exact float takes Python's
+    operators, in the deleted body's order (`life -= dt`, the write, then
+    `life > 0.0`); an int life comes back a float, as `2 - 0.25` does."""
+    class Plain:
+        pass
+    p, q = Plain(), Plain()
+    life = _Life(0.5)
+    p._life_time = life
+    q._life_time = 2                         # an int: int - float
+    object_lifetime.register(p)
+    object_lifetime.register(q)
+    object_lifetime.advance(0.25)
+    assert p._life_time is life              # the in-place result, written
+    assert life.ops == [("isub", 0.25), ("gt", 0.0)]
+    assert q._life_time == 1.75 and type(q._life_time) is float
+    assert object_lifetime.entries() == [p, q]
+    seen = []
+    monkeypatch.setattr(object_lifetime, "_expire", seen.append)
+    object_lifetime.advance(0.25)            # p: 0.0, `> 0.0` false
+    assert seen == [p]
+    assert object_lifetime.entries() == [q]
+
+
+def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
+    """C2 review m2: off the main thread the walk's C store declines and the
+    descriptor's store runs, which queues the row write (OwnedField._store);
+    the main thread's reads see the row until the drain applies it."""
+    import threading
+
+    from engine.appc import native_combat as nc
+    a = DamageableObject()
+    a.SetLifeTime(4.0)
+    err = []
+
+    def run():
+        try:
+            object_lifetime.advance(0.25)
+        except BaseException as e:  # noqa: BLE001 - reported below
+            err.append(e)
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert not err, err
+    assert "_life_time" not in a.__dict__
+    assert a.GetLifeTime() == 4.0            # main: the row until the drain
+    nc.drain()
+    assert a.GetLifeTime() == 3.75
+    assert object_lifetime.entries() == [a]
+
+
+def test_a_stale_handle_is_left_to_the_descriptor():
+    """C2 review m2: a stale `_nslot` (forged here: a handle no row has)
+    whose value the dict answers. The walk's C store declines the stale
+    handle and the descriptor's own store raises its own error, as the
+    deleted body's `obj._life_time = life` did: the walk aborts, nothing is
+    written, the entry is kept."""
+    a = DamageableObject()
+    a.SetLifeTime(4.0)
+    h = a.__dict__["_nslot"]
+    a.__dict__["_nslot"] = h + 100000
+    a.__dict__["_life_time"] = 1.0
+    try:
+        with pytest.raises(ValueError) as walk:
+            object_lifetime.advance(0.25)
+        with pytest.raises(ValueError) as direct:
+            a._life_time = 0.75
+        assert str(walk.value) == str(direct.value)
+        assert a.__dict__["_life_time"] == 1.0
+        assert object_lifetime.entries() == [a]
+    finally:
+        a.__dict__["_nslot"] = h
+        del a.__dict__["_life_time"]
+
+
 # ── subsystem_cascade ───────────────────────────────────────────────────────
 
 class _Ship:
