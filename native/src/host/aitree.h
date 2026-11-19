@@ -99,8 +99,10 @@
 // THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
 // P5, P13; our design). Every ArtificialIntelligence node and TGCondition
 // has a combat mirror row of kind AiNode / Condition (mirror.h), registered
-// as the first statement of its constructor (native_combat.register; off
-// the main thread that raises RuntimeError naming the class). An AiNode
+// as the first statement of its constructor (since Stage 9+10 Task A3 by
+// ONE row init call from its type's row plan, ai_row_init.h; else
+// native_combat.register; off the main thread either raises RuntimeError
+// naming the class). An AiNode
 // row records its handler kind (`ain_kind`, kind_of's answer for its type)
 // and the stock classes the type subclasses (`ain_isa`), pushed at
 // registration (a node built before configure() is registered, and pushed,

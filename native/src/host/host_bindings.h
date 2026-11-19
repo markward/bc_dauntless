@@ -41,3 +41,10 @@ bool ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
 int try_ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
                   dauntless::combat::Kind k, PyObject* value);
 }  // namespace dauntless::host::owned
+
+// A RowToken freeing row `h` (combat_row_token(h)'s, no transform slot), for
+// a unit other than host_bindings.cc (native App layer Stage 9+10 Task A3:
+// ai_row_init.cc). A new reference, or nullptr with a Python error set.
+namespace dauntless::host::rowtok_api {
+PyObject* make_token(std::int64_t h);
+}  // namespace dauntless::host::rowtok_api

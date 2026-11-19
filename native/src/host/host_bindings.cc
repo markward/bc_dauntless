@@ -28,6 +28,7 @@
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
 #include "row_fields.h"
+#include "ai_row_init.h"
 
 #include <algorithm>
 #include <cstring>
@@ -9496,6 +9497,12 @@ void requeue(const py::list& tail) {
 
 }  // namespace rowtok
 }  // namespace
+
+// A row's token for another unit (Stage 9+10 Task A3: ai_row_init.cc's
+// one init call per AI / condition row; host_bindings.h).
+PyObject* dauntless::host::rowtok_api::make_token(std::int64_t h) {
+    return rowtok::make_token(h, -1, -1);
+}
 
 // combat_row_object(h) -> object or None: THE ROW OBJECT TABLE's lookup
 // (combat_write_apply.h; Stage 7e Task 3), as a METH_O C function: the
@@ -22784,6 +22791,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The Object row presentation fields' read (row_fields.h; Stage 9+10 A1) ─
     if (dauntless::host::row_fields::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
+    if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

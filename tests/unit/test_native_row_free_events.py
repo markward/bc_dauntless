@@ -386,10 +386,31 @@ def _raising_push(made):
     return push_all
 
 
+def _make_early(kind):
+    """An AI node / condition whose class fills its __dict__ before its
+    super().__init__: its row is made by register() and the old chain's
+    writes (native_combat._init_by_assignment; Stage 9+10 Task A3)."""
+    from engine.appc.ai import PlainAI, TGCondition
+
+    class EarlyNode(PlainAI):
+        def __init__(self):
+            self.early = 1
+            super().__init__()
+
+    class EarlyCondition(TGCondition):
+        def __init__(self):
+            self.early = 1
+            super().__init__()
+    return EarlyNode() if kind == "AiNode" else EarlyCondition()
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     """The row is made, then its first push raises: the half-built object
-    is dropped, and its row (and an Object's slot) with it."""
+    is dropped, and its row (and an Object's slot) with it. An AI node or
+    condition is given its row by register() only when its constructor
+    cannot take the row init's template (Stage 9+10 Task A3): here a class
+    that fills its dict first."""
     store = _store()
     gc.collect()
     nc.drain()
@@ -397,7 +418,10 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     made = []
     monkeypatch.setattr(nc, "_push_all", _raising_push(made))
     try:
-        _make(kind)
+        if kind in ("AiNode", "Condition"):
+            _make_early(kind)
+        else:
+            _make(kind)
     except RuntimeError:
         pass
     else:
@@ -413,4 +437,41 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     nc.drain()
     _assert_freed(h, xform)
     assert store.live_count() == before
+    assert sys.exc_info() == (None, None, None)
+
+
+def test_a_row_init_raising_after_the_row_frees_it():
+    """Stage 9+10 Task A3: the row init makes the row, then its template's
+    ship ref names a freed Object row and raises (the binding's ValueError):
+    the half-built node is dropped, and its row with it."""
+    from engine.appc.ai import PlainAI
+    from engine.appc.objects import ObjectClass
+    gone = ObjectClass()
+    dead = gone.__dict__["_nslot"]
+    _forget_id(gone)
+    del gone
+    gc.collect()
+    nc.drain()
+    assert not nc._live(dead)
+
+    class Stale:
+        pass
+    ship = Stale()
+    ship.__dict__["_nslot"] = dead
+    try:
+        PlainAI(ship)
+    except ValueError as e:
+        # The constructor's frame (never this one's: a snapshot of the
+        # running frame's locals would hold the traceback).
+        tb = e.__traceback__.tb_next
+        while tb is not None and "self" not in tb.tb_frame.f_locals:
+            tb = tb.tb_next
+        h = tb.tb_frame.f_locals["self"].__dict__["_nslot"]
+        del e, tb
+    else:
+        pytest.fail("the row init did not raise")
+    assert nc._live(h)                  # made before the raise
+    gc.collect()
+    nc.drain()
+    _assert_freed(h, None)
     assert sys.exc_info() == (None, None, None)

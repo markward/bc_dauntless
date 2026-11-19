@@ -191,6 +191,22 @@ OFFSET = "offset"
 #: None pushes -1 (slots are never negative).
 OPT_INT = "opt int"
 
+
+class _NoInit:
+    def __repr__(self) -> str:
+        return "NO_INIT"
+
+
+#: An owned field's `init=` when the old `__init__` chain never assigned it
+#: (Stage 9+10 Task A3, spec §4.2 A3): the row plan leaves it unset, so it
+#: reads what an unset field reads (AttributeError, or a kind's default).
+NO_INIT = _NoInit()
+#: A row plan template op's code (ai_row_init.cc's OpCode, in order): an int
+#: field, a float field, a ref field, an Ids field, a container node's child
+#: list (a rebind: a fresh version), the AI node's ship ref (the init call's
+#: argument; the value names its keep).
+INIT_I, INIT_F, INIT_REF, INIT_IDS, INIT_CHILDREN, INIT_SHIP = range(6)
+
 # system name -> (the map's Profile object, its Profile row handle). One row
 # per system map, registered lazily at the first frame push that needs it.
 _profiles: dict = {}
@@ -383,6 +399,9 @@ _REQUIRED_BINDINGS = (
     # A container node's owned `_ais` with its version and the rebind
     # stash (Stage 7c Task 3, spec §5).
     "aitree_set_children", "aitree_list_counts",
+    # One init call per AI / condition row, from its type's row plan
+    # (Stage 9+10 Task A3, spec §4.2 A3; ai_row_init.cc).
+    "ai_node_init", "condition_init", "ai_row_plans_clear",
 )
 
 
@@ -639,6 +658,7 @@ def reset() -> None:
     _warp_in_by_type.clear()
     _warp_hold_by_type.clear()
     _ain_isa_by_type.clear()
+    clear_row_plans()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -1241,6 +1261,11 @@ class OwnedField(NativeField, _h.OwnedDescr):
     `__get__` of its own keeps it (the C slot is then never called):
     OwnedOptView, AngularSpaceField, the memos."""
 
+    #: The value the old constructor chain assigned (Stage 9+10 Task A3;
+    #: row_plan), or NO_INIT. A kind that takes `init=` sets it and has an
+    #: `_init_ops(value)`: the template ops and dict keeps a fresh row gets.
+    _init = NO_INIT
+
     def _get_slow(self, obj, owner=None):
         """The read: the row, a stale handle's dict copy, the dict, or
         `_off_row`."""
@@ -1397,10 +1422,21 @@ class OwnedScalar(OwnedField):
                what has a truth value; stored as given, the row
                `value is True` (so 1 reads not out)."""
 
-    def __init__(self, type_=float, key=None) -> None:
+    def __init__(self, type_=float, key=None, init=NO_INIT) -> None:
         if type_ not in (float, bool, int, IS_TRUE):
             raise TypeError("OwnedScalar is float, bool, int or IS_TRUE")
         super().__init__(type_, key)
+        if init is not NO_INIT:
+            self._validate(init)
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """Row plan (Stage 9+10 Task A3): what `__set__` of `value` writes
+        into a fresh row, as template ops (the push's own encoding)."""
+        if self._type is int:
+            value = int(value)
+        code = INIT_F if self._type is float else INIT_I
+        return ((code, _fid(self._key), self._encode(value)),), ()
 
     def _validate(self, value) -> None:
         try:
@@ -1506,8 +1542,12 @@ class PreprocessStatusField(OwnedScalar):
     #: pinned by tests/unit/test_ai_node_owned_fields.py).
     _PS = (0, 1, 2, 3, 4)
 
-    def __init__(self, key=None) -> None:
-        super().__init__(int, key)
+    def __init__(self, key=None, init=NO_INIT) -> None:
+        if init is not NO_INIT and (type(init) is not int
+                                    or not 0 <= init <= 4):
+            raise TypeError("a PreprocessStatusField init is an exact int "
+                            "0-4 (stored as given)")
+        super().__init__(int, key, init)
 
     def _validate(self, value) -> None:
         return None                 # every value maps (__set__)
@@ -1964,10 +2004,17 @@ class OwnedRef(_OwnedRefKind):
     (host_bindings.cc owned::set_held_target) replicates `_write`."""
 
     def __init__(self, target: str, key=None, lazy: bool = False,
-                 part_key: bool = False) -> None:
+                 part_key: bool = False, init=NO_INIT) -> None:
         super().__init__(target, None, key)
         self._lazy = lazy
         self._part_key = part_key
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedRef's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_REF, self._id(), REF_NONE),), ()
 
     def __set__(self, obj, value) -> None:
         self._store(obj, self._validate(value))
@@ -2104,8 +2151,15 @@ class OwnedRefList(_OwnedRefKind):
     counted (owned_ref_counts()["ref_list_mismatch"]) and logged once per
     field (our design)."""
 
-    def __init__(self, target: str, key=None) -> None:
+    def __init__(self, target: str, key=None, init=NO_INIT) -> None:
         super().__init__(target, list, key)
+        if init is not NO_INIT and tuple(init) != ():
+            raise TypeError("an OwnedRefList's init is empty (a row plan "
+                            "cannot name a member)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_IDS, self._id(), ()),), ()
 
     def __set_name__(self, owner, name) -> None:
         super().__set_name__(owner, name)
@@ -3369,7 +3423,7 @@ class OwnedKeptInstance(OwnedKept):
     either (`_write_focus_flags`)."""
 
     def __init__(self, key, addr_key, flags=(), flag_keys=(),
-                 select_gate=False, focus=False) -> None:
+                 select_gate=False, focus=False, init=NO_INIT) -> None:
         if len(flags) != len(flag_keys):
             raise TypeError("one flag key per flag name")
         super().__init__(int, key=key)
@@ -3377,6 +3431,25 @@ class OwnedKeptInstance(OwnedKept):
         self._flags = tuple(zip(flags, flag_keys))
         self._select_gate = select_gate
         self._focus = focus
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedKeptInstance's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """`_row_write(h, None)` then, for a focus field, its focus flags:
+        on a fresh row every focus field reads None, so every flag is
+        METHOD_NONE (`_method_flag(None, ...)`)."""
+        ops = [(INIT_I, self._id(), 0), (INIT_I, _fid(self._addr_key), 0)]
+        if not self._focus:
+            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
+        if self._select_gate:
+            ops += [(INIT_I, _fid("ain_pre_inst_damage_event"),
+                     DAMAGE_EVENT_NONE),
+                    (INIT_I, _fid("ain_select_latched"), 0)]
+        if self._focus:
+            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
+        return tuple(ops), ()
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
@@ -3447,8 +3520,19 @@ class OwnedKeptMethod(OwnedKept):
     method-name table (ain_pre_method_id; -1 any other value). A truth
     test that raises raises at the assignment and writes nothing."""
 
-    def __init__(self) -> None:
+    def __init__(self, init=NO_INIT) -> None:
         super().__init__(int, key="ain_pre_method_set")
+        if init is not NO_INIT and init is not None and type(init) is not str:
+            raise TypeError("an OwnedKeptMethod's init is an exact str or "
+                            "None")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """`_row_write(h, value)` and the keep (the value as itself)."""
+        ops = ((INIT_I, self._id(), 0 if value is None else 1),
+               (INIT_I, _fid("ain_pre_method_truth"), 1 if value else 0),
+               (INIT_I, _fid("ain_pre_method_id"), _method_id(value)))
+        return ops, (() if value is None else ((self._keep, value),))
 
     def __set__(self, obj, value) -> None:
         # The truth test runs ONCE per write, at the assignment (Task 3
@@ -3487,8 +3571,16 @@ class OwnedKeptCallable(OwnedKept):
     and its `id()` (ain_eval_fn_addr, 0 for None; the keep holds the
     function, so the address is not reused while the row names it)."""
 
-    def __init__(self) -> None:
+    def __init__(self, init=NO_INIT) -> None:
         super().__init__(int, key="ain_eval_fn_set")
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedKeptCallable's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_I, self._id(), 0),
+                (INIT_I, _fid("ain_eval_fn_addr"), 0)), ()
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
@@ -3560,10 +3652,20 @@ class OwnedChildList(_OwnedRefKind):
     is queued with its value (an edit stays an edit). forget_rows hands
     back the tuple."""
 
-    def __init__(self, priority: bool = False) -> None:
+    def __init__(self, priority: bool = False, init=NO_INIT) -> None:
         super().__init__("AiNode", list, "ain_ais")
         self._priority = priority
         self._prio_fid = None
+        if init is not NO_INIT and tuple(init) != ():
+            raise TypeError("an OwnedChildList's init is empty (a row plan "
+                            "cannot name a member)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """An empty REBIND (the old `self._ais = []`): a fresh version. On
+        a fresh row no loop can pin its version (0, never issued), so the
+        rebind stashes nothing (aitree_set_children's stash)."""
+        return ((INIT_CHILDREN, self._id(), ()),), ()
 
     def __set_name__(self, owner, name) -> None:
         super().__set_name__(owner, name)
@@ -5317,6 +5419,155 @@ def _hidden_fields(cls) -> tuple:
     return plan
 
 
+def _refuse_hidden(cls, refs, scalars) -> None:
+    raise TypeError(
+        "%s.%s hides mirrored fields %s behind its own attributes: its "
+        "writes would never reach the mirror row"
+        % (cls.__module__, cls.__qualname__,
+           sorted([n for n, _ in refs] + list(scalars))))
+
+
+# ── Row plans: one init call per AI / condition row (Stage 9+10 Task A3) ─────
+
+class RowPlan:
+    """A type's row plan (spec 2026-11-19-native-app-stage9-10 §4.2 A3; our
+    design), built at its first construction by `row_plan`:
+
+    - `kind`: "AiNode" or "Condition";
+    - `flags`: the row's class facts, `_flags`' (an AiNode's `ain_kind`,
+      `ain_isa` and `ain_hook`; a condition's `cond_hook`);
+    - `inits`: ((name, field, value), ...) every owned field with an
+      `init=`, base class first and each class's fields in declaration
+      order: what the old `__init__` chain assigned (the ship ref is the
+      init call's argument, not here);
+    - `template`: what `_h.ai_node_init` / `_h.condition_init` copy into a
+      fresh row, `(kind id, ops, keeps)`: ops `(code, field id, value)`
+      (INIT_*: the flags, then an AiNode's ship ref, then each init's
+      `_init_ops`), keeps `((dict key, value), ...)` set into the new
+      object's `__dict__` after them.
+
+    The row it leaves does not depend on the ops' order: each op writes its
+    own field, except the focus flags, which every focus field's op writes
+    with the same METHOD_NONE (our design; the old chain assigned in its
+    statement order, which `_init_by_assignment` keeps)."""
+
+    __slots__ = ("kind", "flags", "inits", "template")
+
+    def __init__(self, kind, flags, inits, template) -> None:
+        self.kind = kind
+        self.flags = flags
+        self.inits = inits
+        self.template = template
+
+
+_row_plans: dict = {}
+
+
+def row_plan(cls, kind: str) -> RowPlan:
+    """`cls`'s row plan for a row of `kind` ("AiNode" / "Condition"),
+    built once and cached (cleared by `clear_row_plans`). A class that hides
+    a mirrored field raises register()'s TypeError and stores no plan, so
+    every construction raises, as before. The C init (ai_row_init.cc) calls
+    it at a type's first construction and keeps its own copy of the
+    template."""
+    plan = _row_plans.get((cls, kind))
+    if plan is None:
+        plan = _build_row_plan(cls, kind)
+        _row_plans[(cls, kind)] = plan
+    return plan
+
+
+def _build_row_plan(cls, kind: str) -> RowPlan:
+    refs, scalars = _hidden_fields(cls)
+    if refs or scalars:
+        _refuse_hidden(cls, refs, scalars)
+    flags = _ai_flags(cls, kind)
+    winners = dict(_fields_of(cls))
+    inits = []
+    for klass in reversed(cls.__mro__):
+        for name, attr in vars(klass).items():
+            if winners.get(name) is attr and getattr(
+                    attr, "_init", NO_INIT) is not NO_INIT:
+                inits.append((name, attr, attr._init))
+    ops = [(INIT_I, _fid(k), v) for k, v in flags.items()]
+    keeps = []
+    if kind == "AiNode":
+        ship = winners["_ship"]
+        ops.append((INIT_SHIP, ship._id(), ship._keep))
+    for _name, field, value in inits:
+        o, k = field._init_ops(value)
+        ops.extend(o)
+        keeps.extend(k)
+    return RowPlan(kind, flags, tuple(inits),
+                   (_kind(kind), tuple(ops), tuple(keeps)))
+
+
+def clear_row_plans() -> None:
+    """Drop every row plan, Python's and the C init's (each keys its class
+    strongly): reset() and the per-test reset."""
+    _row_plans.clear()
+    if _h is not None and hasattr(_h, "ai_row_plans_clear"):
+        _h.ai_row_plans_clear()
+
+
+def _init_by_assignment(obj, kind: str, ship=None) -> int:
+    """The row made as the old `__init__` chain made it: register(), then
+    the ship ref and every init value assigned through its descriptor (in
+    the chain's place, the base constructor's first statement). The C init
+    takes this path when the template cannot stand for it (our design;
+    §4.2 A3's "no pre-configure fallback" keeps the deferred path): before
+    configure() (register defers, the values wait in __dict__ for
+    configure's push), a constructor run again on an object with a row,
+    and a subclass that filled its __dict__ before its super().__init__
+    (register pushes what it set first). Returns the row handle, -1 for
+    none yet."""
+    register(obj, kind)
+    plan = row_plan(type(obj), kind)
+    if kind == "AiNode":
+        obj._ship = ship
+    for name, _field, value in plan.inits:
+        setattr(obj, name, value)
+    return obj.__dict__.get("_nslot", -1)
+
+
+def _ai_hook(cls) -> int:
+    """ain_hook (spec §4.2 A2): 0 when the type's `_on_activated` and
+    `_on_deactivated` are ArtificialIntelligence's, 1 ConditionalAI's, 2
+    anything else (a class answering attributes through a
+    `__getattribute__` of its own too: `_class_method_flag`'s rule)."""
+    from engine.appc import ai
+    return _hook_kind(cls, ("_on_activated", "_on_deactivated"),
+                      ai.ArtificialIntelligence, ai.ConditionalAI)
+
+
+def _cond_hook(cls) -> int:
+    """cond_hook (spec §4.2 A2): 0 when the type's `SetActive` and
+    `SetInactive` are TGCondition's, 1 ConditionScript's, 2 foreign."""
+    from engine.appc import ai
+    return _hook_kind(cls, ("SetActive", "SetInactive"),
+                      ai.TGCondition, ai.ConditionScript)
+
+
+def _hook_kind(cls, names, base, stock) -> int:
+    if _class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE:
+        return 2
+    got = [_class_attr(cls, n) for n in names]
+    for k, owner in enumerate((base, stock)):
+        if all(g is owner.__dict__[n] for g, n in zip(got, names)):
+            return k
+    return 2
+
+
+def _ai_flags(cls, kind: str) -> dict:
+    """An AI row's class facts (`_flags`): per type, as the class is when
+    its plan is built or its row registers (Stage 5c P5: a `__class__`
+    reassignment later is not seen)."""
+    if kind == "AiNode":
+        return {"ain_kind": _h.aitree_kind_of(cls), "ain_isa": _ain_isa(cls),
+                "ain_hook": _ai_hook(cls)}
+    return {"cond_hook": _cond_hook(cls)}
+
+
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
 def register(obj, kind: str) -> None:
@@ -5359,11 +5610,7 @@ def register(obj, kind: str) -> None:
     if refs or scalars:
         if _is_torpedo_class(cls):
             return      # row-less by design: the torpedo table mirrors it
-        raise TypeError(
-            "%s.%s hides mirrored fields %s behind its own attributes: its "
-            "writes would never reach the mirror row"
-            % (cls.__module__, cls.__qualname__,
-               sorted([n for n, _ in refs] + list(scalars))))
+        _refuse_hidden(cls, refs, scalars)
     if kind == "Subsystem" and not isinstance(obj, _ship_subsystem_class()):
         raise TypeError(
             "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
@@ -6116,14 +6363,11 @@ def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
     ai_node, condition = _ai_kinds()
     if k == ai_node:
-        # The walk's handler kind and the stock classes the type subclasses
-        # (Stage 5c P5; our design), per type as the class is when its row
-        # registers: a `__class__` reassignment later is not seen.
-        cls = type(obj)
-        return {"ain_kind": _h.aitree_kind_of(cls),
-                "ain_isa": _ain_isa(cls)}
+        # The walk's handler kind, the stock classes the type subclasses
+        # (Stage 5c P5; our design) and its hook kind (Stage 9+10 A3).
+        return _ai_flags(type(obj), "AiNode")
     if k == condition:
-        return {}
+        return _ai_flags(type(obj), "Condition")
     if k == _kind("Object"):
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
