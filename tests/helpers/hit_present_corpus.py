@@ -22,21 +22,33 @@ implement (spec §7.2 D1), for value `v`:
   * random-mapped(v)``; ``gauss(mu, sigma)`` -> ``mu + sigma * ((v % 1000)
   / 500.0 - 1.0)``.
 
-Every P draw is also recorded as an event ``["P", method, args]`` (at the
-``presentation_rng`` function level), never its value.
+Every P draw is also recorded as an event (``contract_vectors.p_event``:
+``["P", method, args]``, the one format D1's native draw log reproduces),
+never its value.
 
-THE LOG, per hit, in order: ``["hit", index, label, inputs]``, then every
-spied call: ``shield_hit``, ``hit_vfx`` (``hit_vfx.spawn``'s arguments),
-``world_to_body`` (scripted: half the point, the normal kept; ``None`` for
-the stale instance 35), ``damage_decal_add``, ``hull_damage_add`` /
-``hull_damage_add_body`` (through ``hull_wear``), the callouts
-``play_audio`` / ``emit_smoke`` / ``after_wear`` / ``record_hit`` (stubs:
-nothing past the callout runs), ``swallowed``, P events; then ``["camera",
-energy]``. ``("drain", t)`` runs ``hull_wear.drain`` at game time `t`.
+THE INSTANCES ARE REAL (review C2): the renderer comes up headless and each
+ship with an instance gets a placed stock Galaxy hull
+(``tests/helpers/headless_models.py``); ``T`` holds a DESTROYED instance (a
+stale id: no body frame). Instances are recorded by label (``I0``, ... in
+placement order), never by id. The spies call the REAL ``host_io`` bodies
+and record arguments and results.
 
-The spies are all in :func:`install`, the delivery in :func:`deliver` and the
-eligibility in :func:`set_eligible`: D5 retargets those (the native
-observer, the row iid, ``obj_eligible``) and nothing else.
+THE LOG, per hit, in order: ``["hit", index, time, inputs]`` (floats by
+hex), then every spied call: ``shield_hit``, ``hit_vfx``
+(``hit_vfx.spawn``'s arguments), ``world_to_body`` (and its result),
+``damage_decal_add``, ``hull_damage_add`` / ``hull_damage_add_body``
+(through ``hull_wear``), the callouts ``play_audio`` / ``emit_smoke`` /
+``after_wear`` / ``record_hit`` (stubs: nothing past the callout runs),
+``swallowed``, P events; then ``["camera", energy]``. ``("drain", t)`` runs
+``hull_wear.drain`` at game time `t`.
+
+WHAT A PORT CHANGES: the spies (:func:`install`), the delivery
+(:func:`deliver`) and the eligibility (:func:`set_eligible`). D5's native
+HIT_PRESENT captures its callouts at install time, so :func:`install` must
+then re-install the native callouts (``_play_audio``, ``_emit_smoke``,
+``after_wear``, ``record_hit``, ``log_swallowed``) with its stubs for the run
+and restore them after, observe the rest through D5's native presentation
+observer, and the P events through D1's draw log; the rows must not change.
 """
 from __future__ import annotations
 
@@ -80,14 +92,15 @@ class ScriptedP:
         return mu + sigma * ((self._next() % 1000) / 500.0 - 1.0)
 
 
-#: The ships: label -> (instance id or None, player, eligible, rock).
+#: The ships: label -> (instance: "model" / "stale" / None, player,
+#: eligible, rock).
 SHIPS = {
-    "P": (30, True, True, False),      # the player
-    "E": (31, False, True, False),     # eligible enemy
-    "F": (32, False, False, False),    # not eligible
-    "N": (None, False, True, False),   # no render instance
-    "T": (35, False, True, False),     # a stale instance (no body frame)
-    "R": (33, False, True, True),      # a rock
+    "P": ("model", True, True, False),      # the player
+    "E": ("model", False, True, False),     # eligible enemy
+    "F": ("model", False, False, False),    # not eligible
+    "N": (None, False, True, False),        # no render instance
+    "T": ("stale", False, True, False),     # a destroyed instance
+    "R": ("model", False, True, True),      # a rock
 }
 
 
@@ -106,29 +119,43 @@ def deliver(w, inputs) -> None:
 
 
 class World:
-    def __init__(self, mp):
+    def __init__(self, mp, models):
         import App
         from tests.helpers import fake_instances
         self.mp = mp
+        self.models = models
         self.log = []
         self.labels = cv.Labels()
         self.ships = {}
+        self.iid_labels = {}
         pset = App.SetClass_Create()
         pset.SetName("H")
         App.g_kSetManager._sets["H"] = pset
         mapping = {}
-        for n, (label, (iid, _player, _elig, rock)) in enumerate(
+        for n, (label, (inst, _player, _elig, rock)) in enumerate(
                 SHIPS.items()):
             ship = self._ship(label, n, rock)
             pset.AddObjectToSet(ship, label)
-            if iid is not None:
-                mapping[ship] = iid
+            if inst == "model":
+                mapping[ship] = self._label_iid(models.place(ship, "galaxy"))
+            elif inst == "stale":
+                mapping[ship] = self._label_iid(models.stale())
         self.instances = fake_instances.make(mapping)
         self.sources = {}
         for k in range(2):
             src = self._ship("Src%d" % k, 10 + k, False)
             pset.AddObjectToSet(src, "Src%d" % k)
             self.sources["Src%d" % k] = src
+
+    def _label_iid(self, iid):
+        self.iid_labels[(iid.index, iid.generation)] = "I%d" % len(
+            self.iid_labels)
+        return iid
+
+    def iid(self, iid):
+        if iid is None:
+            return None
+        return self.iid_labels.get((iid.index, iid.generation), "<iid>")
 
     def _ship(self, label, n, rock):
         from tests.helpers.sdk_ai_world import _equipped_ship
@@ -148,33 +175,43 @@ class World:
 
 
 def install(w):
+    """The spies and stubs (module docstring: D5 retargets this one)."""
     from engine import host_io, dev_mode
     from engine.appc import (hit_vfx, hit_feedback, hull_hit_smoke,
-                             hull_breakup, part_severance, presentation_rng)
+                             hull_breakup, part_severance)
     mp = w.mp
+    real = {n: getattr(host_io, n) for n in (
+        "shield_hit", "world_to_body", "damage_decal_add", "hull_damage_add",
+        "hull_damage_add_body")}
 
     def shield_hit(iid, point, rgba=(0.0, 0.0, 0.0, 0.0), intensity=1.0,
                    radius=0.0):
-        w.row("shield_hit", iid, point, rgba, intensity, radius)
+        w.row("shield_hit", w.iid(iid), point, rgba, intensity, radius)
+        return real["shield_hit"](iid, point, rgba, intensity, radius)
 
     def world_to_body(iid, point, normal, drawn=False):
-        out = None if iid == 35 else (
-            (point[0] * 0.5, point[1] * 0.5, point[2] * 0.5), tuple(normal))
-        w.row("world_to_body", iid, point, normal, out is not None)
+        out = real["world_to_body"](iid, point, normal, drawn)
+        w.row("world_to_body", w.iid(iid), point, normal, out)
         return out
 
     def damage_decal_add(iid, point, normal, radius, intensity, wclass, t,
                          **kw):
-        w.row("damage_decal_add", iid, point, normal, radius, intensity,
-              wclass, t, sorted(kw.items()))
+        w.row("damage_decal_add", w.iid(iid), point, normal, radius,
+              intensity, wclass, t, sorted(kw.items()))
+        return real["damage_decal_add"](iid, point, normal, radius,
+                                        intensity, wclass, t, **kw)
 
     def hull_damage_add(iid, point, normal, radius, wear, kind, **kw):
-        w.row("hull_damage_add", iid, point, normal, radius, wear, kind,
-              sorted(kw.items()))
+        w.row("hull_damage_add", w.iid(iid), point, normal, radius, wear,
+              kind, sorted(kw.items()))
+        return real["hull_damage_add"](iid, point, normal, radius, wear,
+                                       kind, **kw)
 
     def hull_damage_add_body(iid, point, normal, radius, wear, kind, **kw):
-        w.row("hull_damage_add_body", iid, point, normal, radius, wear,
-              kind, sorted(kw.items()))
+        w.row("hull_damage_add_body", w.iid(iid), point, normal, radius,
+              wear, kind, sorted(kw.items()))
+        return real["hull_damage_add_body"](iid, point, normal, radius,
+                                            wear, kind, **kw)
     mp.setattr(host_io, "shield_hit", shield_hit)
     mp.setattr(host_io, "world_to_body", world_to_body)
     mp.setattr(host_io, "damage_decal_add", damage_decal_add)
@@ -184,9 +221,9 @@ def install(w):
     def vfx(position, normal=None, severity=None, *, instance_id=None,
             body_point=None, body_normal=None, weapon_kind=1, spark_count=0,
             pSet=None):
-        w.row("hit_vfx", position, normal, int(severity), instance_id,
-              body_point, body_normal, weapon_kind, spark_count,
-              None if pSet is None else pSet.GetName())
+        w.row("hit_vfx", position, normal, int(severity),
+              w.iid(instance_id), body_point, body_normal, weapon_kind,
+              spark_count, None if pSet is None else pSet.GetName())
     mp.setattr(hit_vfx, "spawn", vfx)
     mp.setattr(hit_feedback, "_play_audio",
                lambda severity, point, weapon_type=None: w.row(
@@ -196,13 +233,14 @@ def install(w):
                                           bp, bn))
 
     def after_wear(ship, iid, ship_instances=None, now=None):
-        w.row("after_wear", w.labels.get(ship), iid)
+        w.row("after_wear", w.labels.get(ship), w.iid(iid))
         if w.raise_after_wear:
             raise RuntimeError("armed after_wear")
     mp.setattr(hull_breakup, "after_wear", after_wear)
     mp.setattr(part_severance, "record_hit",
                lambda ship, iid, bp, absorbed: w.row(
-                   "record_hit", w.labels.get(ship), iid, bp, absorbed))
+                   "record_hit", w.labels.get(ship), w.iid(iid), bp,
+                   absorbed))
     swallowed = dev_mode.log_swallowed
 
     def log_w(context, exc=None, *a, **k):
@@ -210,15 +248,7 @@ def install(w):
             exc).__name__)
         return swallowed(context, exc, *a, **k)
     mp.setattr(dev_mode, "log_swallowed", log_w)
-
-    mp.setattr(presentation_rng, "_rng", ScriptedP())
-    for meth in ("rand", "random", "uniform", "gauss", "randrange"):
-        orig = getattr(presentation_rng, meth)
-
-        def p(*args, _orig=orig, _m=meth):
-            w.log.append(["P", _m, cv.norm(list(args))])
-            return _orig(*args)
-        mp.setattr(presentation_rng, meth, p)
+    cv.install_p_log(mp, w.log, ScriptedP())
 
 
 def _reset():
@@ -242,13 +272,16 @@ def _pt(t):
 def inputs_of(w, h) -> dict:
     """A corpus hit's dispatch inputs (objects resolved)."""
     ship = w.ships[h["ship"]]
+    loc = ship.GetWorldLocation()
     sub = h.get("subsystem")
     subsystem = None
     if sub == "hull":
         subsystem = ship.GetHull()
     elif sub == "sensors":
         subsystem = ship.GetSensorSubsystem()
-    point = _pt(h["point"])
+    # The hit point is given relative to the struck ship (near its hull).
+    point = _pt(tuple(c + o for c, o in zip(h["point"],
+                                            (loc.x, loc.y, loc.z))))
     return dict(
         ship=ship, source=w.sources.get(h.get("source")), point=point,
         normal=_pt(h.get("normal")), damage=h["damage"], subsystem=subsystem,
@@ -259,7 +292,10 @@ def inputs_of(w, h) -> dict:
         persist_decal=h.get("persist", True),
         allow_structural_wear=h.get("structural", True),
         shield_point=(point if h.get("shield_point") == "point"
-                      else _pt(h.get("shield_point"))),
+                      else _pt(None if h.get("shield_point") is None else
+                               tuple(c + o for c, o in zip(
+                                   h["shield_point"],
+                                   (loc.x, loc.y, loc.z))))),
         tangent=_pt(h.get("tangent")), decal_radius=h.get("decal_radius"),
         decal_dent=h.get("dent", 0.0), single_impact=h.get("single", False),
         shield_radius=h.get("shield_radius"))
@@ -269,34 +305,38 @@ def run(mp, steps) -> list:
     import App
     from engine.core.game import Game, _set_current_game
     from tests.helpers import game_clock
+    from tests.helpers.headless_models import Models
+    from engine.appc import camera_shake, hull_wear
     _reset()
     App.g_kSetManager._sets.clear()
-    w = World(mp)
-    w.raise_after_wear = False
-    install(w)
-    game = Game()
-    game.SetPlayer(w.ships["P"])
-    _set_current_game(game)
-    set_eligible(w, [lb for lb, v in SHIPS.items() if v[2]])
-    game_clock.pin(mp, 0.0)
-    from engine.appc import camera_shake, hull_wear
     try:
-        for k, step in enumerate(steps):
-            kind = step[0]
-            if kind == "hit":
-                _, t, h = step
-                game_clock.set_time(t)
-                w.log.append(["hit", k, cv.hexf(t), cv.canon(h)])
-                deliver(w, inputs_of(w, h))
-                w.log.append(["camera", cv.hexf(camera_shake.get_energy())])
-            elif kind == "drain":
-                game_clock.set_time(step[1])
-                w.log.append(["drain", k, cv.hexf(step[1])])
-                hull_wear.drain()
-            elif kind == "raise_after_wear":
-                w.raise_after_wear = step[1]
-            else:
-                raise ValueError(step)
+        with Models(mp) as models:
+            w = World(mp, models)
+            w.raise_after_wear = False
+            install(w)
+            game = Game()
+            game.SetPlayer(w.ships["P"])
+            _set_current_game(game)
+            set_eligible(w, [lb for lb, v in SHIPS.items() if v[2]])
+            game_clock.pin(mp, 0.0)
+            for k, step in enumerate(steps):
+                kind = step[0]
+                if kind == "hit":
+                    _, t, h = step
+                    game_clock.set_time(t)
+                    w.log.append(["hit", k, cv.hexf(t), cv.hexify(h)])
+                    deliver(w, inputs_of(w, h))
+                    w.log.append(["camera",
+                                  cv.hexf(camera_shake.get_energy())])
+                elif kind == "drain":
+                    game_clock.set_time(step[1])
+                    w.log.append(["drain", k, cv.hexf(step[1])])
+                    hull_wear.drain()
+                elif kind == "raise_after_wear":
+                    w.raise_after_wear = step[1]
+                else:
+                    raise ValueError(step)
+            _reset()
     finally:
         _reset()
         _set_current_game(None)
@@ -403,7 +443,19 @@ def _edges():
     return out
 
 
-CASES = {"matrix": _matrix(), "repeats": _repeats(), "edges": _edges()}
+def _audio_edge():
+    """The audio edge's boundary: a gap of EXACTLY 0.15 s (an edge, `>=`:
+    0.15 - 0.0 is the double 0.15; only near 0 can a game time make that
+    gap exact) then one just under it, on one ship and severity."""
+    under = 0.15 + 0.1499999999999999
+    assert 0.15 - 0.0 == 0.15 and under - 0.15 < 0.15
+    return [("hit", 0.0, _hit("F", "hull", "torpedo")),
+            ("hit", 0.15, _hit("F", "hull", "torpedo")),
+            ("hit", under, _hit("F", "hull", "torpedo"))]
+
+
+CASES = {"matrix": _matrix(), "repeats": _repeats(), "edges": _edges(),
+         "audio_edge": _audio_edge()}
 
 
 if __name__ == "__main__":

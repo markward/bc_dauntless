@@ -15,7 +15,8 @@ THE STUBS. The ``_DELIVER`` entries of the kinds the cases post
 (:data:`KINDS`) are replaced, for the run, by recorders: each delivery is
 numbered (1, 2, ...) and records ``["deliver", n, kind, operands]``
 (objects by label), then runs the actions the case armed on number `n`.
-HIT_PRESENT is not among them (D5 delivers it natively; R9 holds it).
+HIT_PRESENT is not among them: its delivery is observed by
+:func:`hit_present_observer` (D5 delivers it natively; R9 holds its body).
 Non-strict errors are recorded from the module logger.
 
 THE OBJECTS: ships ``S0``... (equipped, rows live) held by the run, and
@@ -33,7 +34,12 @@ handle), ``("flush", boundary)``, ``("boundary",)``, ``("session_ended",)``,
 deferring]`` where it runs: inside a scope, a session, a delivery).
 
 After every top-level op: ``["state", counts, queue size, deferring()]``.
-The state reads are only in :func:`state`: D4 changes that one place.
+
+WHAT A PORT CHANGES: the state reads (:func:`state`) and the observers
+(:func:`install`, :func:`hit_present_observer`). D4's native drain must look
+``effect_queue._DELIVER[kind]`` up at DELIVERY time (the stubs replace that
+module global for the run), or :func:`install` must re-install the native
+drain's delivery table with the stubs for the run and restore it after.
 """
 from __future__ import annotations
 
@@ -114,6 +120,18 @@ class World:
             return kind, [s0, subs[1] if len(subs) > 1 else None]
         if kind_name == "TRACTOR_STARTED":
             return kind, [s0.GetShieldSubsystem(), s0]
+        if kind_name == "HIT_PRESENT":
+            from engine.appc.math import TGPoint3
+            return kind, list(eq.hit_present_operands(
+                ship=s0, source=subs[1] if len(subs) > 1 else None,
+                point=TGPoint3(1.0, 2.0, 0.5), normal=TGPoint3(0.0, 0.0, 1.0),
+                damage=25.0, subsystem=None, absorbed_shields=5.0,
+                absorbed_subsystem=0.0, absorbed_hull=20.0,
+                sub_transition=None, has_instances=False,
+                weapon_type="torpedo", radius=0.15, persist_decal=True,
+                allow_structural_wear=True, shield_point=None, tangent=None,
+                decal_radius=None, decal_dent=0.0, single_impact=False,
+                shield_radius=None))
         return kind, [s0]
 
     def norm(self, v):
@@ -122,6 +140,25 @@ class World:
             owner = ship(v) if ship is not None else None
             return [self.labels.get(owner), v.GetName()]
         return cv.norm(v, self.labels)
+
+
+def hit_present_observer(w):
+    """HIT_PRESENT's delivery, observed (review I5): today
+    ``hit_feedback.present`` is replaced for the run by a recorder (its
+    body is R9's contract, not R8's); the row is ``["deliver", n,
+    "HIT_PRESENT", [ship, source, damage]]``, numbered with the stubs'
+    deliveries. D5 delivers HIT_PRESENT natively from the drain: this one
+    function is then retargeted to D5's native presentation observer (each
+    HIT_PRESENT's inputs), producing the same row at the same place in the
+    drain."""
+    from engine.appc import hit_feedback
+
+    def present(**kw):
+        w.n += 1
+        w.trace.append(["deliver", w.n, "HIT_PRESENT",
+                        [w.norm(kw["ship"]), w.norm(kw["source"]),
+                         cv.hexf(kw["damage"])]])
+    w.mp.setattr(hit_feedback, "present", present)
 
 
 def install(w):
@@ -141,6 +178,7 @@ def install(w):
                     do(w, a)
         table[kind] = stub
     mp.setattr(eq, "_DELIVER", tuple(table))
+    hit_present_observer(w)
 
     class _Log:
         def error(self, msg, *args, **kw):
@@ -239,7 +277,7 @@ def run(mp, ops) -> list:
     install(w)
     try:
         for op in ops:
-            w.trace.append(["op", cv.canon(list(op))])
+            w.trace.append(["op", cv.hexify(list(op))])
             try:
                 do(w, op)
             except (Exception, DrainAbort) as e:
@@ -325,6 +363,21 @@ CASES = {
         ("native", "SPLASH", "X0"), ("native", "SHIELD_CROSS", "X1"),
         ("native", "FIRE_SOUND", "X0"), ("free", "X0"),
         ("native", "RAD_ENV", "X1"), ("boundary",)],
+    # HIT_PRESENT in the drain (review I5): held with the other damage
+    # kinds on a non-boundary flush and re-posted in order behind what was
+    # appended meanwhile; batch order against SPLASH and WEAPON_HIT; the
+    # gone rule (a ship deleted before, and one deleted by an earlier
+    # delivery of the same batch).
+    "hit_present": _ships("S0", "S1", "S2") + [
+        ("post", "SPLASH", "S0"), ("post", "HIT_PRESENT", "S1", "S0"),
+        ("post", "FIRE_SOUND", "S1"), ("post", "WEAPON_HIT", "S1"),
+        ("post", "HIT_PRESENT", "S0", "S1"), ("session_ended",),
+        ("post", "LOOP_STOP", "S0"), ("post", "HIT_PRESENT", "S2"),
+        ("boundary",),
+        ("delete", "S2"), ("arm", 8, [("delete", "S1")]),
+        ("post", "HIT_PRESENT", "S2"), ("post", "FIRE_SOUND", "S0"),
+        ("post", "HIT_PRESENT", "S1", "S0"), ("post", "WEAPON_HIT", "S0"),
+        ("post", "HIT_PRESENT", "S0"), ("boundary",)],
     # Errors: strict (the first raised with each later one noted), then
     # non-strict (logged, the drain goes on); a BaseException propagates
     # out of the drain mid-batch (the rest stays queued); an error inside

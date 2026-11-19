@@ -21,9 +21,9 @@ The corpus (:func:`corpus`):
 
 An EvalFunc nested in a function (the AIEditor's ``CreateAI``) has no
 function object until its enclosing call runs, so the verdict is taken on a
-stand-in exposing the code object as ``__code__`` and the module's globals
-as ``__globals__`` (after import: ChainFollow's module-level ``iIndex`` is
-there), which are the only two attributes the verdict reads. A qualified
+real function built from its code object and the module's globals (after
+import: ChainFollow's module-level ``iIndex`` is there), with empty cells
+for any free variable. A qualified
 name is ``<module>:<co_qualname>#<k>``, `k` the occurrence of that qualname
 in a depth-first walk of the module's functions in definition order.
 
@@ -63,12 +63,14 @@ def sdk_eval_modules() -> list:
     return out
 
 
-class _Stand:
-    """What the verdict reads of a function: ``__code__``, ``__globals__``."""
-
-    def __init__(self, code, globals_):
-        self.__code__ = code
-        self.__globals__ = globals_
+def _function(code, globals_):
+    """A real function object for an EvalFunc code object (review M4: the
+    verdict is replayed on what the walk is given, a function, so a C
+    verdict with a function fast path gives the same answer). A nested
+    EvalFunc with free variables gets empty cells: the verdict reads only
+    ``__code__`` and ``__globals__``."""
+    closure = tuple(types.CellType() for _ in code.co_freevars) or None
+    return types.FunctionType(code, globals_, code.co_name, None, closure)
 
 
 def _codes(code):
@@ -81,7 +83,7 @@ def _codes(code):
 
 
 def eval_funcs(mod) -> list:
-    """``[(qualified name, stand-in), ...]`` for every EvalFunc code object
+    """``[(qualified name, function), ...]`` for every EvalFunc code object
     reachable from `mod`'s own functions (and their classes' methods)."""
     roots = []
     for value in list(vars(mod).values()):
@@ -102,12 +104,12 @@ def eval_funcs(mod) -> list:
             k = counts.get(q, 0)
             counts[q] = k + 1
             out.append(("%s:%s#%d" % (mod.__name__, q, k),
-                        _Stand(code, vars(mod))))
+                        _function(code, vars(mod))))
     return out
 
 
 def corpus(sdk_modules) -> list:
-    """``[(qualified name, callable-or-stand-in), ...]``: the SDK modules'
+    """``[(qualified name, callable), ...]``: the SDK modules'
     EvalFuncs, the engine's, then the edge cases (by attribute name)."""
     import importlib
     out = []

@@ -24,6 +24,7 @@ import sys
 import types
 
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import contract_vectors as cv
 
 US_ACTIVE = 0
 US_DONE = 1
@@ -421,7 +422,7 @@ def builder(mp):
         def fn(pShip, *deps, **kw):
             built.append(tag)
             awv.mark(owner, "built", tag, [d.GetName() for d in deps],
-                     sorted(kw.items()))
+                     [[k, cv.hexify(v)] for k, v in sorted(kw.items())])
             return _leaf(pShip, "Built" + tag, owner)
         return fn
     for tag in "ABCDXYZ":

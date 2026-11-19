@@ -42,14 +42,25 @@ THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
   ``hook`` (an AI script's LostFocus / a condition's Deactivate), ``del``
   (a released instance's finaliser), ``react`` (armed actions about to
   run);
-* ``["P", method, args]`` per presentation draw (P values are never
-  recorded: D1 re-sequences P);
+* ``["P", method, args]`` per presentation draw
+  (``contract_vectors.p_event``, the format D1's native draw log
+  reproduces; P values are never recorded);
 * ``["tables", tick, ...]`` after a tick that changed them (:func:`tables`;
   an unchanged tick writes none).
 
-The table reads are ONLY in :func:`tables`, the walks ONLY in
-:func:`tick`: the task that ports a walk changes those two to its
-readbacks / bindings and nothing else (the vectors must not move).
+Also per tick (in the tables): every ship's lock (target, targeted
+subsystem: the lock scan's two callouts, review I1) and what a released tree
+must stop doing (review I2): the pending game timers, the ET_WEAPON_HIT
+broadcast method handlers and the stock conditions' statuses (a death tree
+can hold a stock ConditionTimer and ConditionAttacked).
+
+WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
+(:func:`tick`) and the spies (:func:`install`). C1 / C2 capture their Python
+callouts at install time (``death_install``), so :func:`install` must then
+re-install the native callouts with its spies for the run (the stubbed
+``_fire_final`` / ``_debris_explosion`` / ``_light`` / ``_death_sound``,
+``release_tree``, ``log_swallowed``, ``splash_damage.apply``) and restore
+them after; the rows must not change.
 """
 from __future__ import annotations
 
@@ -105,16 +116,42 @@ def tables(w) -> list:
             for e in subsystem_cascade._active]
     rocks = [[w.label(e["rock"]), cv.hexf(e["time_left"])]
              for e in rock_death._dying]
-    return [deaths, timed, casc, rocks]
+    return [deaths, timed, casc, rocks, locks(w), watch(w)]
+
+
+def locks(w) -> list:
+    """Every ship's lock: [label, target, targeted subsystem's name]."""
+    out = []
+    for label, ship in w.by_label.items():
+        t = ship.GetTarget() if hasattr(ship, "GetTarget") else None
+        sub = getattr(ship, "_target_subsystem", None)
+        if t is not None or sub is not None:
+            out.append([label, w.label(t), None if sub is None else
+                        sub.GetName()])
+    return out
+
+
+def watch(w) -> list:
+    """What a released tree must no longer do (review I2): the pending game
+    timers, the broadcast method handlers for ET_WEAPON_HIT, and each stock
+    condition's status, by label."""
+    import App
+    handlers = App.g_kEventManager.GetBroadcastMethodHandlers()
+    return [len(App.g_kTimerManager._timers),
+            len(handlers.get(App.ET_WEAPON_HIT, ())),
+            [[lb, c.GetStatus()] for lb, c in w.stock]]
 
 
 def tick(dt) -> None:
     """One tick's death, lifetime and damage-system stages in the host's
-    order (host_loop._advance_combat_step: cb.death then cb.damage_sys;
-    rocks.death in GameLoop.tick), then the tick boundary."""
+    order (GameLoop.tick's game timers first; host_loop._advance_combat_step:
+    cb.death then cb.damage_sys; rocks.death in GameLoop.tick), then the
+    tick boundary."""
     from engine.appc import (ship_death, object_lifetime, subsystem_cascade,
                              effect_queue)
     from engine.rocks import death as rock_death
+    import App
+    App.g_kTimerManager.tick(dt)        # GameLoop.tick's timers, first
     ship_death.advance(dt)
     object_lifetime.advance(dt)
     subsystem_cascade.advance(dt)
@@ -158,6 +195,7 @@ class World:
         self.flagged = set()
         self.active = True
         self.last_tables = None
+        self.stock = []
         self.plans = []
 
     # labels
@@ -174,7 +212,7 @@ class World:
 
     def react(self, kind, label, actions):
         self.trace.append([self.tick_no, "react", kind, label,
-                           cv.canon(actions)])
+                           cv.hexify(actions)])
         for a in actions:
             do(self, a)
 
@@ -225,6 +263,14 @@ class World:
             w.fire("SetTarget", label)
             return set_target(t)
 
+        set_sub = ship.SetTargetSubsystem
+
+        def set_sub_w(sub):
+            w.row("SetTargetSubsystem", label,
+                  None if sub is None else sub.GetName())
+            w.fire("SetTargetSubsystem", label)
+            return set_sub(sub)
+
         end = ship._end_in_system_warp
 
         def end_w(reason="aborted"):
@@ -234,6 +280,7 @@ class World:
         ship.DestroySystem = destroy_system
         ship.SetDead = set_dead_w
         ship.SetTarget = set_target_w
+        ship.SetTargetSubsystem = set_sub_w
         ship._end_in_system_warp = end_w
 
 
@@ -321,13 +368,7 @@ def install(w):
         return add_event(evt)
     mp.setattr(App.g_kEventManager, "AddEvent", add_event_w)
 
-    for meth in ("rand", "random", "uniform", "gauss", "randrange"):
-        orig = getattr(presentation_rng, meth)
-
-        def p(*args, _orig=orig, _m=meth):
-            w.trace.append(["P", _m, cv.norm(list(args))])
-            return _orig(*args)
-        mp.setattr(presentation_rng, meth, p)
+    cv.install_p_log(mp, w.trace)
 
 
 # ── AI trees on a dying ship ─────────────────────────────────────────────────
@@ -376,9 +417,10 @@ class _CondHook:
             self.w.row("del", self.tag)
 
 
-def build_ai(w, label):
+def build_ai(w, label, stock=False):
     """A priority list over a hooked gate over a preprocessor over a leaf,
-    and a fallback leaf, on ship `label`."""
+    and a fallback leaf, on ship `label`; with `stock`, the gate also holds
+    a stock ConditionTimer and ConditionAttacked."""
     from engine.appc import ai
     s = w.obj(label)
 
@@ -397,7 +439,22 @@ def build_ai(w, label):
     cond.SetStatus(1)
     gate = named(ai.ConditionalAI_Create(s, label + ".gate"))
     gate.AddCondition(cond)
-    gate.SetEvaluationFunction(lambda b: 0 if b else 2)
+    if stock:
+        # Stock conditions that register a game timer (ConditionTimer) and a
+        # broadcast handler (ConditionAttacked): a released tree's must stop
+        # (review I2; watch()).
+        timer = ai.ConditionScript("Conditions.ConditionTimer",
+                                   "ConditionTimer", 12.0, 1)
+        attacked = ai.ConditionScript("Conditions.ConditionAttacked",
+                                      "ConditionAttacked", label, 0.1, 0.1,
+                                      5.0)
+        for k, c in enumerate((timer, attacked)):
+            w.labels.name(c, label + ".c")
+            w.stock.append(("%s.%s" % (label, ("timer", "attacked")[k]), c))
+            gate.AddCondition(c)
+        gate.SetEvaluationFunction(lambda b, t, a: 0 if b else 2)
+    else:
+        gate.SetEvaluationFunction(lambda b: 0 if b else 2)
     gate.SetContainedAI(pre)
     fb = named(ai.PlainAI_Create(s, label + ".fb"))
     fb._script_instance = _Script(w, fb, label + ".fb")
@@ -438,7 +495,29 @@ def do(w, op):
         s = w.obj(op[1])
         s.GetContainingSet().RemoveObjectFromSet(s.GetName())
     elif kind == "ai":
-        build_ai(w, op[1])
+        build_ai(w, op[1], stock=len(op) > 2 and op[2] == "stock")
+    elif kind == "target_sub":
+        ship = w.obj(op[1])
+        ship.SetTarget(w.obj(op[2]))
+        ship.SetTargetSubsystem(w.obj(op[2]).GetSensorSubsystem())
+    elif kind == "kill":
+        # The real path (review M5): the hull's condition written to 0
+        # (DamageableObject.DestroySystem past the instance spy): the zero
+        # crossing is queued and the death begins at the tick boundary.
+        from engine.appc.objects import DamageableObject
+        ship = w.obj(op[1])
+        DamageableObject.DestroySystem(ship, ship.GetHull())
+    elif kind == "weapon_hit":
+        # A weapon hit on `target` broadcast after its death: a released
+        # ConditionAttacked must not hear it.
+        from engine.appc.events import WeaponHitEvent
+        import App
+        evt = WeaponHitEvent(is_hull_hit=True)
+        evt.SetSource(w.obj(op[2]))
+        evt.SetTarget(w.obj(op[1]))
+        evt.SetDestination(w.obj(op[1]))
+        evt.SetDamage(200.0)             # past ConditionAttacked's 10 %
+        App.g_kEventManager.AddEvent(evt)
     elif kind == "ai_tick":
         w.tick_no_ai = getattr(w, "tick_no_ai", 0) + 1
         ai_driver.tick_all_ai(w.tick_no_ai / 60.0)
@@ -475,6 +554,7 @@ def run(mp, ops) -> list:
     App.g_kSetManager._sets.clear()
     App.g_kSetManager._sets["D"] = pset
     k1_fight._seed_every_rng(0)
+    mp.setattr(App.g_kTimerManager, "_time", 0.0)
     w = World(mp)
     install(w)
     gc_was = gc.isenabled()
@@ -486,7 +566,7 @@ def run(mp, ops) -> list:
                 from engine.appc.ship_iter import iter_ships
                 w.trace.append(["roster", [w.label(s) for s in iter_ships()]])
                 started = True
-            w.trace.append(["op", cv.canon(list(op))])
+            w.trace.append(["op", cv.hexify(list(op))])
             try:
                 do(w, op)
             except (Exception, HarnessAbort) as e:
@@ -537,12 +617,13 @@ CASES = {
         ("begin", "S0"), ("begin", "S1"),
         ("arm", "SetDead", "S0", [("retire", "S1"), ("lifetime", "S2", 0.6)])]
         + _ticks(70),
-    # A damaging blast's AddDamage zeroes a critical system on a neighbour
-    # (its death begins mid-cascade) and schedules this ship's subsystem
-    # cascade.
+    # A damaging blast's AddDamage zeroes a neighbour's hull, the critical
+    # system (review M5: the real path, a condition write whose zero crossing
+    # begins the death at the tick boundary), and schedules this ship's
+    # subsystem cascade.
     "blast_kills_neighbour": _ships(3) + [
         ("begin", "S0"),
-        ("arm", "AddDamage", "S0", [("begin", "S1"), ("cascade", "S0")])]
+        ("arm", "AddDamage", "S0", [("kill", "S1"), ("cascade", "S0")])]
         + _ticks(70),
     # A raise from SetDead escapes the walk (no swallow there): the walk
     # stops where Python's loop stops, the survivors write never runs.
@@ -578,10 +659,21 @@ CASES = {
     # lifetime made it dying), with a transit aborted; S1 through the
     # throes; S2's tree untouched; S2 and S3 lock on both.
     "ai_teardown": _ships(4) + [
-        ("ai", "S0"), ("ai", "S1"), ("ai", "S2"), ("ai_tick",), ("ai_tick",),
+        ("ai", "S0"), ("ai", "S1", "stock"), ("ai", "S2", "stock"),
+        ("ai_tick",), ("ai_tick",),
         ("transit", "S0", "dash"), ("target", "S2", "S0"),
-        ("target", "S3", "S1"), ("lifetime", "S0", 0.3), ("begin", "S0"),
-        ("begin", "S1"), ("collect",)] + _ticks(64) + [("collect",)],
+        ("target_sub", "S3", "S1"), ("target_sub", "S0", "S1"),
+        ("lifetime", "S0", 0.3), ("begin", "S0"),
+        ("begin", "S1"), ("collect",)] + _ticks(64) + [
+        ("collect",), ("weapon_hit", "S1", "S3"), ("weapon_hit", "S2", "S3")]
+        + _ticks(8),
+    # The lock scan's two callouts (review I1): every ship locked on the
+    # dying one, with a targeted subsystem on some, in roster order:
+    # SetTarget(None) then SetTargetSubsystem(None) per ship.
+    "lock_scan": _ships(5) + [
+        ("target_sub", "S1", "S0"), ("target", "S2", "S0"),
+        ("target_sub", "S4", "S0"), ("target_sub", "S3", "S2"),
+        ("lifetime", "S0", 0.2)] + _ticks(2),
     # object_lifetime: register order, refresh, a lifetime expiring on a
     # ship already dead, a retire from an expiry handler, removal from the
     # set before expiry.

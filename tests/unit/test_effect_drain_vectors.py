@@ -33,11 +33,13 @@ def test_record_write():
 
 def test_the_file_covers_every_case_and_rule():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == diff.FORMAT
     assert sorted(doc["cases"]) == sorted(diff.CASES)
     rows = [r for t in doc["cases"].values() for r in t]
     delivered = {r[2] for r in rows if r[0] == "deliver"}
-    assert set(diff.KINDS) <= delivered, sorted(set(diff.KINDS) - delivered)
+    assert set(diff.KINDS) | {"HIT_PRESENT"} <= delivered, sorted(
+        set(diff.KINDS) - delivered)
     raised = {r[1] for r in rows if r[0] == "raised"}
     assert {"DrainRaise", "DrainAbort"} <= raised, raised
     assert any(r[0] == "logged" for r in rows)

@@ -9,8 +9,11 @@ with their render feeds built natively (deleting host_loop's five
 scenes (:data:`CASES`), tick by tick.
 
 THE WORLD: the player ``P`` and a ship ``A`` in the viewed set ``"V"``, a
-ship ``B`` in set ``"W"`` (another frame: its effects are dropped from the
-feeds); render instances by ``fake_instances`` (``P`` 40, ``A`` 41). P is
+ship ``B`` in set ``"W"`` (a region of the same mapped system at another
+anchor: its effects reach the feeds SHIFTED) and ``C`` in ``"X"`` (an
+unmapped set, another frame: dropped); a non-zero render origin
+(:func:`map_sets`); headless render instances for ``P`` and ``A`` in a
+``fake_instances`` map. P is
 SCRIPTED (``hit_present_corpus.ScriptedP``, the mapping D1's ``script()``
 reproduces) and every P draw is an event; particle descriptors' ``seed`` is
 masked (a P value).
@@ -51,7 +54,8 @@ def tables(w) -> list:
     from engine.appc import (hit_vfx, shockwaves, warp_in_flash,
                              explosion_lights, camera_shake, particles)
     hv = [[_pt(e["position"]), _pt(e["normal"]), e["severity"], _f(e["age"]),
-           e["instance_id"], _pt(e["body_point"]), _pt(e["body_normal"]),
+           w.iid(e["instance_id"]), _pt(e["body_point"]),
+           _pt(e["body_normal"]),
            e["weapon_kind"], e["spark_count"], _set(e["set"])]
           for e in hit_vfx._active]
     sw = [[_pt(e["center"]), _set(e["set"]), _f(e["max_radius"]),
@@ -77,10 +81,14 @@ def feeds(w) -> list:
     parts = hl._build_particle_render_data(w.instances)
     for d in parts:
         d.pop("seed", None)
+        d["instance_id"] = w.iid(d["instance_id"])
+    hits = hl._build_hit_vfx_render_data()
+    for d in hits:
+        d["instance_id"] = w.iid(d["instance_id"])
     return cv.canon([cv.norm(hl._build_shockwave_render_data()),
                      cv.norm(hl._build_warp_in_flash_render_data()),
                      cv.norm(hl._warp_in_flash_params()),
-                     cv.norm(hl._build_hit_vfx_render_data()),
+                     cv.norm(hits),
                      cv.norm(parts),
                      cv.norm(hl._build_explosion_light_render_data())])
 
@@ -107,9 +115,35 @@ def reset() -> None:
     particles.reset()
 
 
+#: The mapped sets (review I4): V (viewed) and W are regions of one
+#: system at real anchors, so W's effects reach the feeds shifted by the
+#: anchors' difference; X is an unmapped set, its own frame (dropped).
+ANCHORS = {"V": (100.0, -50.0, 2.0), "W": (1100.5, -300.25, 9.0)}
+#: The render origin the feeds subtract (non-zero; review I4).
+RENDER_ORIGIN = (12.5, -3.25, 0.5)
+
+
+def map_sets(mp) -> None:
+    """V and W as mapped regions of system "Contract" (frames.frame_of reads
+    region_hooks.is_mapped, resolve.anchor_of and resolve.system_of), and
+    the render origin set, for the run."""
+    from engine.systems import frames, region_hooks, resolve
+    is_mapped, anchor_of, system_of = (region_hooks.is_mapped,
+                                       resolve.anchor_of, resolve.system_of)
+    mp.setattr(region_hooks, "is_mapped",
+               lambda pSet: pSet.GetName() in ANCHORS or is_mapped(pSet))
+    mp.setattr(resolve, "anchor_of",
+               lambda name: ANCHORS.get(name) or anchor_of(name))
+    mp.setattr(resolve, "system_of",
+               lambda name: "Contract" if name in ANCHORS else system_of(
+                   name))
+    frames.set_render_origin(RENDER_ORIGIN)
+
+
 class World:
     def __init__(self, mp):
         import App
+        import _dauntless_host as _h
         from tests.helpers import fake_instances
         from tests.helpers.sdk_ai_world import _equipped_ship
         self.mp = mp
@@ -117,13 +151,13 @@ class World:
         self.labels = cv.Labels()
         self.ships = {}
         self.sets = {}
-        for name in ("V", "W"):
+        for name in ("V", "W", "X"):
             s = App.SetClass_Create()
             s.SetName(name)
             App.g_kSetManager._sets[name] = s
             self.sets[name] = s
         for n, (label, set_name) in enumerate((("P", "V"), ("A", "V"),
-                                               ("B", "W"))):
+                                               ("B", "W"), ("C", "X"))):
             ship = _equipped_ship(5.0 * n, 2.0 * n)
             ship.SetName(label)
             ship.SetRadius(1.5)
@@ -131,22 +165,33 @@ class World:
             self.labels._held.append(ship)
             self.ships[label] = ship
             self.sets[set_name].AddObjectToSet(ship, label)
-        self.instances = fake_instances.make({self.ships["P"]: 40,
-                                              self.ships["A"]: 41})
+        # Headless instances (no model): the feeds read them only as a
+        # handle.
+        self.iids = [_h.create_instance(0), _h.create_instance(0)]
+        self.instances = fake_instances.make({self.ships["P"]: self.iids[0],
+                                              self.ships["A"]: self.iids[1]})
+
+    def iid(self, iid):
+        """An instance by label (I0 = P's, I1 = A's); None as is."""
+        if iid is None:
+            return None
+        for k, mine in enumerate(self.iids):
+            if (mine.index, mine.generation) == (iid.index, iid.generation):
+                return "I%d" % k
+        return "<iid>"
+
+    def close(self):
+        import _dauntless_host as _h
+        for i in self.iids:
+            _h.destroy_instance(i)
 
 
 def install(w):
-    from engine.appc import presentation_rng
+    """P scripted and every draw an event (contract_vectors.install_p_log:
+    D1 retargets it to native P's draw log). D2 / D3 change only
+    :func:`tables`, :func:`feeds` and :func:`advance`."""
     from tests.helpers.hit_present_corpus import ScriptedP
-    mp = w.mp
-    mp.setattr(presentation_rng, "_rng", ScriptedP())
-    for meth in ("rand", "random", "uniform", "gauss", "randrange"):
-        orig = getattr(presentation_rng, meth)
-
-        def p(*args, _orig=orig, _m=meth):
-            w.trace.append(["P", _m, cv.norm(list(args))])
-            return _orig(*args)
-        mp.setattr(presentation_rng, meth, p)
+    cv.install_p_log(w.mp, w.trace, ScriptedP())
 
 
 def do(w, op):
@@ -228,9 +273,11 @@ def do(w, op):
 def run(mp, ops) -> list:
     import App
     from engine.core.game import Game, _set_current_game
+    from engine.systems import frames
     from tests.helpers import game_clock
     reset()
     App.g_kSetManager._sets.clear()
+    map_sets(mp)
     w = World(mp)
     w.tick_no = 0
     install(w)
@@ -240,10 +287,12 @@ def run(mp, ops) -> list:
     game_clock.pin(mp, 0.0)
     try:
         for op in ops:
-            w.trace.append(["op", cv.canon(list(op))])
+            w.trace.append(["op", cv.hexify(list(op))])
             do(w, op)
     finally:
         reset()
+        w.close()
+        frames.reset_render_origin()
         _set_current_game(None)
         App.g_kSetManager._sets.clear()
     return cv.canon(w.trace)
@@ -261,18 +310,20 @@ CASES = {
         ("hit", (1.0, 2.0, 3.0), "V", 1, 0, None),
         ("hit", (1.5, 2.0, 3.0), "V", 2, 12, "A"),
         ("hit", (9.0, 0.0, 0.0), "W", 1, 6, None),
+        ("hit", (4.0, 4.0, 0.0), "X", 2, 0, None),
         ("hit", (0.0, 0.0, 0.0), None, 1, 0, None),
         ("hit", (2.0, 0.0, 0.0), "V", 0, 0, None),
         ("shock", (3.0, 1.0, 0.0), "V", 40.0, 1.4),
         ("shock", (3.0, 1.0, 0.0), "W", 20.0, 0.7, (0.5, 0.8, 1.0)),
+        ("shock", (6.0, 1.0, 0.0), "X", 15.0, 0.9),
     ] + _ticks(3) + [("hit", (1.0, 1.0, 1.0), "V", 1, 6, "P"),
                      ("shock", (0.0, 0.0, 1.0), "V", 10.0, 0.25)]
       + _ticks(35),
     # Warp-in flashes (a ship's, a placement's; in and out of the frame)
     # with the 1e-9 slack; camera kicks decaying.
     "warp_in_and_shake": [
-        ("warp_in", "A"), ("warp_in", "B", 0.5), ("warp_in_at", "V",
-                                                  (4.0, 4.0, 0.0), 0.0),
+        ("warp_in", "A"), ("warp_in", "B", 0.5), ("warp_in", "C", 0.5),
+        ("warp_in_at", "V", (4.0, 4.0, 0.0), 0.0),
         ("kick", 120.0), ("kick", 400.0)] + _ticks(4)
         + [("kick", 60.0), ("warp_in", "P", 0.30000000000000004)]
         + _ticks(30),
@@ -282,6 +333,7 @@ CASES = {
     "explosion_lights": [
         ("lights", "A", 0.6, 4, 0.15, 1.0),
         ("lights", "B", 0.4, 2, 0.0, 0.5),
+        ("lights", "C", 0.5, 1, 0.0, 0.5),
         ("light_at", (7.0, 0.0, 0.0), "V", 0.3, 0.8)] + _ticks(1)
         + [("move", "A", (20.0, 5.0, 0.0))] + _ticks(1)
         + [("move", "A", (30.0, -5.0, 1.0)), ("lights", "P", 1.0, 3, 0.3,
@@ -294,6 +346,7 @@ CASES = {
         ("effect", "smoke", "P", "node"),
         ("effect", "debris_smoke", "A", "root"),
         ("effect", "sparks", "B", "root"),
+        ("effect", "debris_smoke", "C", "root"),
         ("effect", "explosion", "A", "node")] + _ticks(3)
         + [("stop", "C1"), ("unrealise", "A")] + _ticks(3)
         + [("effect", "sparks", "P", "root")] + _ticks(30),

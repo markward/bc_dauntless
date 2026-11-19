@@ -72,6 +72,7 @@ def test_record():
 
 def test_the_file_covers_every_class_and_build():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == FORMAT
     assert sorted(doc["fresh"]) == sorted(FRESH)
     assert sorted(doc["builds"]) == sorted(BUILDS)

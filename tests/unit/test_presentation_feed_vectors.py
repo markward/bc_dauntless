@@ -34,6 +34,7 @@ def test_record_write():
 
 def test_the_file_covers_every_table_and_feed():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == scenes.FORMAT
     assert sorted(doc["cases"]) == sorted(scenes.CASES)
     tables = [r[2] for t in doc["cases"].values() for r in t
@@ -47,6 +48,10 @@ def test_the_file_covers_every_table_and_feed():
         assert any(f[k] for f in feeds), "feed %d never filled" % k
     # Something was dropped for another frame: a table entry with no feed.
     assert any(len(t[0]) > len(f[3]) for t, f in zip(tables, feeds))
+    # Frames (review I4): hit VFX in the viewed set, a mapped set at another
+    # anchor (shifted in), an unmapped one and none (dropped).
+    sets = {e[9] for t in tables for e in t[0]}
+    assert {"V", "W", "X", None} <= sets, sets
     # No particle seed reached the file.
     assert '"seed"' not in cv.read_text(FILE)
 

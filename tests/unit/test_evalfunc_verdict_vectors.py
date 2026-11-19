@@ -29,6 +29,7 @@ def test_record():
 
 def test_the_file_covers_the_corpus():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == FORMAT
     v = doc["verdicts"]
     sdk = [k for k in v if not k.startswith(("engine.", "tests."))]

@@ -161,6 +161,7 @@ def _doc():
 
 def test_the_file_covers_every_scene():
     doc = _doc()
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == FORMAT
     assert sorted(doc["cases"]) == sorted(scenes.SCENES)
 

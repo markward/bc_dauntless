@@ -37,6 +37,7 @@ def test_record_write():
 
 def test_the_file_covers_every_case_and_call():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == diff.FORMAT
     assert sorted(doc["cases"]) == sorted(diff.CASES)
     names = {r[1] for t in doc["cases"].values() for r in t

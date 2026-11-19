@@ -11,22 +11,30 @@ today's Python over directed op streams (:data:`CASES`).
 THE WORLD (per case): ships ``S0``, ``S1``, ... (``sdk_ai_world``'s
 equipment plus a warp core ``Core``, every subsystem at its own body-frame
 mount, a 2 GU radius, each ship at its own place and heading) in one
-registered set; the render instances are a ``fake_instances`` map that ops
-change (``realise`` / ``unrealise``). The renderer is a spy
-(:func:`install`): ``host_io.hull_damage_add`` / ``damage_decal_add`` /
-``breach_burst`` record their arguments, ``host_io.ray_trace_mesh`` and
-``host_io.world_to_body`` answer from a fixed rule of their inputs (a hit
-for some rays, a miss for others) and record the call;
-``shockwaves.spawn``, ``hit_vfx.spawn`` and ``hull_breakup.after_wear``
-record theirs. ``visible_damage``'s budget clock is injected: each read
-advances it by the case's step (``("clock", ms)``).
+registered set. The render instances are REAL: the renderer is brought up
+headless and a stock Galaxy hull is placed per realised ship
+(``tests/helpers/headless_models.py``, review C2), held in a
+``fake_instances`` map that ops change (``realise`` / ``unrealise``), so
+``ray_trace_mesh`` and ``world_to_body`` really hit or miss. Instances are
+recorded by label (``I0``, ``I1``, ... in placement order), never by id.
+The spies (:func:`install`) call the REAL ``host_io`` bodies and record
+their arguments and results; ``shockwaves.spawn``, ``hit_vfx.spawn`` and
+``hull_breakup.after_wear`` record theirs. ``visible_damage``'s budget
+clock is injected: read `n` of a tick returns ``n * step`` seconds
+(``("clock", step_s)``; a step of 0.75 ms puts a read exactly on the 3 ms
+budget).
 
-THE TRACE: ``["op", op]``, one row per spied call
-``[tick, name, args...]`` (floats by hex, ships by label), ``["react",
-...]`` when armed actions run, ``["raised", ...]``, and ``["tables", tick,
-...]`` after a tick that changed them (:func:`tables`). The table reads are
-only in :func:`tables` and the walks only in :func:`tick`: the port changes
-those two and nothing else.
+THE TRACE: ``["op", op]`` (floats by hex), one row per spied call
+``[tick, name, args...]`` (floats by hex, ships and instances by label),
+``["react", ...]`` when armed actions run, ``["raised", ...]``, and
+``["tables", tick, ...]`` after a tick that changed them (:func:`tables`).
+
+WHAT A PORT CHANGES: the table reads (:func:`tables`), the walks
+(:func:`tick`) and the spies (:func:`install`). C3's native tables call the
+host's own binding bodies, so :func:`install` must then observe those calls
+through C3's native observer and re-install the native callouts
+(``after_wear``, ``log_swallowed``) with its spies for the run, restoring
+them after; the rows it produces must not change.
 """
 from __future__ import annotations
 
@@ -88,17 +96,19 @@ def reset() -> None:
 # ── the world ────────────────────────────────────────────────────────────────
 
 class World:
-    def __init__(self, mp):
+    def __init__(self, mp, models):
         from tests.helpers import fake_instances
         self.mp = mp
+        self.models = models
         self.trace = []
         self.labels = cv.Labels()
         self.by_label = {}
+        self.iid_labels = {}
         self.instances = fake_instances.make()
         self.armed = {}
         self.tick_no = 0
-        self.now = 0.0
-        self.clock_step = 0.5
+        self.reads = 0
+        self.step_s = 0.0005
         self.last_tables = None
 
     def label(self, obj):
@@ -107,10 +117,17 @@ class World:
     def obj(self, label):
         return self.by_label[label]
 
+    def iid(self, iid):
+        """An instance id by its label (placement order); None as is."""
+        if iid is None:
+            return None
+        return self.iid_labels.get((iid.index, iid.generation), "<iid>")
+
     def clock(self):
-        """visible_damage's budget clock: seconds, `clock_step` ms a read."""
-        self.now += self.clock_step / 1000.0
-        return self.now
+        """visible_damage's budget clock: read n of this tick is n * step
+        seconds (exact multiples: 4 reads of 0.75 ms are 3.0 ms)."""
+        self.reads += 1
+        return self.reads * self.step_s
 
     def row(self, name, *args):
         self.trace.append([self.tick_no, name] + [cv.norm(a, self.labels)
@@ -120,9 +137,16 @@ class World:
         actions = self.armed.pop((kind, label), None)
         if actions is not None:
             self.trace.append([self.tick_no, "react", kind, label,
-                               cv.canon(actions)])
+                               cv.hexify(actions)])
             for a in actions:
                 do(self, a)
+
+    def realise(self, label):
+        ship = self.obj(label)
+        iid = self.models.place(ship, "galaxy")
+        self.iid_labels[(iid.index, iid.generation)] = "I%d" % len(
+            self.iid_labels)
+        self.instances[ship] = iid
 
     def ship(self, label):
         import App
@@ -173,51 +197,48 @@ def _sub(ship, name):
     raise KeyError(name)
 
 
-def _hits(origin, direction, max_dist):
-    """The scripted renderer: a ray hits at 0.3 or 0.6 of its length, normal
-    back along it, unless the rule says miss (a fixed function of the
-    inputs)."""
-    k = int(round((direction[0] * 7.0 + direction[1] * 3.0
-                   + direction[2] * 5.0) * 10.0)) % 3
-    if k == 0:
-        return None
-    d = max_dist * (0.3 if k == 1 else 0.6)
-    p = (origin[0] + direction[0] * d, origin[1] + direction[1] * d,
-         origin[2] + direction[2] * d)
-    return (p, (-direction[0], -direction[1], -direction[2]), d)
-
-
 def install(w):
+    """The spies: each calls the REAL ``host_io`` body and records its
+    arguments (and a query's result). C3 retargets this function (module
+    docstring)."""
     from engine import host_io
     from engine.appc import shockwaves, hit_vfx, hull_breakup
     mp = w.mp
+    real = {n: getattr(host_io, n) for n in (
+        "hull_damage_add", "damage_decal_add", "breach_burst",
+        "ray_trace_mesh", "world_to_body")}
 
     def hull_damage_add(iid, point, normal, radius, wear, kind,
                         rest_frame=False, *rest, **kw):
-        w.row("hull_damage_add", iid, point, normal, radius, wear, kind,
-              rest_frame)
-        w.fire("hull_damage_add", iid)
+        w.row("hull_damage_add", w.iid(iid), point, normal, radius, wear,
+              kind, rest_frame)
+        out = real["hull_damage_add"](iid, point, normal, radius, wear, kind,
+                                      rest_frame, *rest, **kw)
+        w.fire("hull_damage_add", w.iid(iid))
+        return out
 
     def damage_decal_add(iid, point, normal, radius, intensity, wclass,
                          t, **kw):
-        w.row("damage_decal_add", iid, point, normal, radius, intensity,
-              wclass, t, sorted(kw.items()))
+        w.row("damage_decal_add", w.iid(iid), point, normal, radius,
+              intensity, wclass, t, sorted(kw.items()))
+        return real["damage_decal_add"](iid, point, normal, radius,
+                                        intensity, wclass, t, **kw)
 
     def breach_burst(iid, body_point, radius):
-        w.row("breach_burst", iid, body_point, radius)
+        w.row("breach_burst", w.iid(iid), body_point, radius)
+        return real["breach_burst"](iid, body_point, radius)
 
     def ray_trace_mesh(iid, origin, direction, max_dist, rest_pose=False,
                        drawn=False):
-        hit = _hits(origin, direction, max_dist)
-        w.row("ray_trace_mesh", iid, origin, direction, max_dist, rest_pose,
-              hit is not None)
+        hit = real["ray_trace_mesh"](iid, origin, direction, max_dist,
+                                     rest_pose, drawn)
+        w.row("ray_trace_mesh", w.iid(iid), origin, direction, max_dist,
+              rest_pose, hit)
         return hit
 
     def world_to_body(iid, point, normal, drawn=False):
-        out = None if iid % 2 else (
-            (point[0] * 0.5, point[1] * 0.5, point[2] * 0.5),
-            tuple(normal))
-        w.row("world_to_body", iid, point, normal, out is not None)
+        out = real["world_to_body"](iid, point, normal, drawn)
+        w.row("world_to_body", w.iid(iid), point, normal, out)
         return out
     mp.setattr(host_io, "hull_damage_add", hull_damage_add)
     mp.setattr(host_io, "damage_decal_add", damage_decal_add)
@@ -231,6 +252,9 @@ def install(w):
     mp.setattr(shockwaves, "spawn", shock)
 
     def vfx(point, normal=None, severity=None, **kw):
+        kw = dict(kw)
+        if "instance_id" in kw:
+            kw["instance_id"] = w.iid(kw["instance_id"])
         w.row("hit_vfx", point, normal, getattr(severity, "name", severity),
               sorted((k, cv.norm(v, w.labels)) for k, v in kw.items()
                      if k != "pSet"))
@@ -238,7 +262,7 @@ def install(w):
 
     def after_wear(ship, iid, ship_instances=None):
         label = w.label(ship)
-        w.row("after_wear", label, iid, ship_instances is not None)
+        w.row("after_wear", label, w.iid(iid), ship_instances is not None)
         w.fire("after_wear", label)
     mp.setattr(hull_breakup, "after_wear", after_wear)
 
@@ -261,7 +285,7 @@ def do(w, op):
     if kind == "ship":
         w.ship(op[1])
     elif kind == "realise":
-        w.instances[w.obj(op[1])] = op[2]
+        w.realise(op[1])
     elif kind == "unrealise":
         w.instances.pop(w.obj(op[1]), None)
     elif kind == "arm":
@@ -287,18 +311,23 @@ def do(w, op):
     elif kind == "ib":
         ib.queue(_sub(w.obj(op[1]), op[2]))
     elif kind == "ib_many":
+        # Each blast distinguishable (its radius), so the table shows which
+        # end the cap evicts.
         for k in range(op[2]):
-            ib.queue(_sub(w.obj(op[1]), ("Sensors", "T", "WES")[k % 3]))
+            sub = _sub(w.obj(op[1]), ("Sensors", "T")[k % 2])
+            sub.SetRadius(0.3 + 0.01 * k)
+            ib.queue(sub)
     elif kind == "dying":
         w.obj(op[1]).SetDying(True)
     elif kind == "clock":
-        w.clock_step = op[1]
+        w.step_s = op[1]
     elif kind == "on":
         w.armed[(op[1], op[2])] = op[3]
     elif kind == "raise":
         raise RuntimeError("armed raise")
     elif kind == "tick":
         w.tick_no += 1
+        w.reads = 0
         tick(w, op[1])
         now = tables(w)
         if now != w.last_tables:
@@ -311,22 +340,24 @@ def do(w, op):
 def run(mp, ops) -> list:
     import App
     from tests.helpers import k1_fight
+    from tests.helpers.headless_models import Models
     reset()
     pset = App.SetClass_Create()
     pset.SetName("Q")
     App.g_kSetManager._sets.clear()
     App.g_kSetManager._sets["Q"] = pset
     k1_fight._seed_every_rng(0)
-    w = World(mp)
-    install(w)
     try:
-        for op in ops:
-            w.trace.append(["op", cv.canon(list(op))])
-            try:
-                do(w, op)
-            except Exception as e:
-                w.trace.append(["raised", type(e).__name__, str(e)])
-        w.trace.append(["end", tables(w)])
+        with Models(mp) as models:
+            w = World(mp, models)
+            install(w)
+            for op in ops:
+                w.trace.append(["op", cv.hexify(list(op))])
+                try:
+                    do(w, op)
+                except Exception as e:
+                    w.trace.append(["raised", type(e).__name__, str(e)])
+            w.trace.append(["end", tables(w)])
     finally:
         reset()
         App.g_kSetManager._sets.clear()
@@ -348,22 +379,22 @@ CASES = {
     # detonating (shockwave, no wound), the wound's three records over 1 s
     # then after_wear.
     "breach_fifo": _ships(4) + [
-        ("realise", "S0", 10), ("realise", "S1", 11), ("realise", "S2", 12),
+        ("realise", "S0"), ("realise", "S1"), ("realise", "S2"),
         ("arm", "S2"), ("arm", "S0"), ("arm", "S3"), ("arm", "S2"),
         ("on", "after_wear", "S0", [("arm", "S1"), ("arm", "S0")])]
         + _ticks(6) + [("arm", "S0")] + _ticks(2),
     # A chain armed inside a detonation's own tick: S1's wound's first
-    # record arms S2 (hull_damage_add on 11 -> arm S2), drained in the same
-    # while loop.
+    # record arms S2 (hull_damage_add on S1's instance I1 -> arm S2),
+    # drained in the same while loop.
     "breach_chain_same_tick": _ships(3) + [
-        ("realise", "S0", 10), ("realise", "S1", 11), ("realise", "S2", 12),
-        ("on", "hull_damage_add", 11, [("arm", "S2")]),
+        ("realise", "S0"), ("realise", "S1"), ("realise", "S2"),
+        ("on", "hull_damage_add", "I1", [("arm", "S2")]),
         ("arm", "S1"), ("arm", "S0")] + _ticks(6, 0.5),
     # visible damage: world holes (with a hole scale), body volumes,
     # scuffs, an unrealised ship's entries ageing to 5 s, realisation mid
     # queue, clear_for, a radius modifier, the blow-through strength.
     "visible_damage": _ships(3) + [
-        ("realise", "S0", 10),
+        ("realise", "S0"),
         ("vd_world", "S0", (0.5, 1.0, 0.2), 0.5, 300.0),
         ("vd_world", "S0", (31.0, 4.0, 1.0), 0.8, 600.0, 1.6),
         ("vd_body", "S1", (0.2, -0.4, 0.1), 0.3, 300.0),
@@ -371,22 +402,28 @@ CASES = {
         ("vd_body", "S2", (0.0, 0.0, 0.0), 0.1, 50.0),
         ("vd_radius_mod", "S0", 1.5),
         ("vd_body", "S0", (0.0, 0.9, -0.3), 0.2, 900.0)] + _ticks(2) + [
-        ("realise", "S2", 12), ("clear_for", "S1")] + _ticks(2) + [
+        ("realise", "S2"), ("clear_for", "S1")] + _ticks(2) + [
         ("vd_body", "S1", (0.1, 0.1, 0.1), 0.2, 300.0)] + _ticks(22),
     # The budget: a slow clock (2 ms a read) keeps entries for later ticks
-    # (at least one emits each tick); a budget-held entry never ages.
+    # (at least one emits each tick); a budget-held entry never ages. Then
+    # 0.75 ms a read: the 5th entry's check reads EXACTLY 3.0 ms (held:
+    # `>=`), and an unrealised entry ages.
     "visible_damage_budget": _ships(2) + [
-        ("realise", "S0", 10), ("clock", 2.0)]
+        ("realise", "S0"), ("clock", 0.002)]
         + [("vd_world", "S0", (0.1 * k, 0.5, 0.0), 0.3, 300.0)
            for k in range(6)]
         + [("vd_body", "S1", (0.0, 0.2, 0.0), 0.3, 300.0)] + _ticks(3)
-        + [("clock", 0.0), ("realise", "S1", 11)] + _ticks(2),
+        + [("clock", 0.00075)]
+        + [("vd_world", "S0", (0.0, 0.2 + 0.1 * k, 0.1), 0.3, 300.0)
+           for k in range(7)] + _ticks(2)
+        + [("clock", 0.0), ("realise", "S1")] + _ticks(2),
     # internal blasts: the hull and a dying ship are refused, an
-    # unrealised ship's blast ages to 5 s, exits found by the scripted
-    # trace (contained when none), the cap of 64 (oldest dropped),
+    # unrealised ship's blast ages to 5 s, exits found by the real mesh
+    # trace (contained when none), 70 distinguishable blasts queued on an
+    # unrealised ship: the cap keeps 64, the OLDEST six dropped;
     # after_wear raising (swallowed).
     "internal_blast": _ships(3) + [
-        ("realise", "S0", 10), ("realise", "S2", 13),
+        ("realise", "S0"), ("realise", "S2"),
         ("ib", "S0", "Sensors"), ("ib", "S0", "H"), ("ib", "S0", "T"),
         ("ib", "S1", "WES"), ("dying", "S2"), ("ib", "S2", "Sensors"),
         ("on", "after_wear", "S0", [("raise",)])] + _ticks(2)

@@ -231,3 +231,73 @@ def run_recorder(test_file: str, file_name: str, argv=None) -> int:
         if rc != 0:
             return rc
     return subprocess.call(base, cwd=root)
+
+
+def hexify(value):
+    """`value` with every float, however deep, as ``["f", hex]`` (tuples as
+    lists): for input echoes (op rows, hit inputs) so no raw float reaches a
+    vector."""
+    if isinstance(value, bool) or value is None or isinstance(
+            value, (int, str)):
+        return value
+    if isinstance(value, float):
+        return ["f", value.hex()]
+    if isinstance(value, (list, tuple)):
+        return [hexify(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): hexify(v) for k, v in value.items()}
+    return value
+
+
+# ── THE P DRAW EVENT (one format, one place) ────────────────────────────────
+#
+# Presentation RNG draws are recorded as EVENTS, never values (decision 3).
+# Today the events come from wrapping the ``presentation_rng`` module
+# functions (:func:`install_p_log`). Track D1 gives native P a TEST-ONLY draw
+# log that must reproduce exactly these events, in order, for every draw
+# (Python-called or native): :func:`p_event` is the format.
+
+#: The ``presentation_rng`` functions whose calls are draw events.
+P_METHODS = ("rand", "random", "uniform", "gauss", "randrange")
+
+
+def p_event(method: str, args) -> list:
+    """One P draw as recorded: ``["P", method, args]`` with `method` one of
+    :data:`P_METHODS` and `args` the call's positional arguments, floats by
+    hex (``["f", hex]``), ints as ints. The returned value is never
+    recorded."""
+    return ["P", method, hexify(list(args))]
+
+
+def install_p_log(mp, sink, scripted=None) -> None:
+    """For the run (`mp`, a MonkeyPatch): every P draw appends
+    :func:`p_event` to `sink`; with `scripted` (an object with
+    ``randrange`` / ``random`` / ``uniform`` / ``gauss`` / ``seed``),
+    ``presentation_rng._rng`` is replaced by it so the draws' outcomes are
+    fixed (hit_present_corpus.ScriptedP). D1 retargets this one function to
+    native P's test-only draw log and script."""
+    from engine.appc import presentation_rng
+    if scripted is not None:
+        mp.setattr(presentation_rng, "_rng", scripted)
+    for meth in P_METHODS:
+        orig = getattr(presentation_rng, meth)
+
+        def p(*args, _orig=orig, _m=meth):
+            sink.append(p_event(_m, args))
+            return _orig(*args)
+        mp.setattr(presentation_rng, meth, p)
+
+
+def raw_floats(doc, where="", out=None):
+    """Paths of every float stored RAW in `doc` (not ``.hex()``'d): the
+    completeness tests require none (review M3)."""
+    out = [] if out is None else out
+    if isinstance(doc, float):
+        out.append(where)
+    elif isinstance(doc, list):
+        for k, v in enumerate(doc):
+            raw_floats(v, "%s[%d]" % (where, k), out)
+    elif isinstance(doc, dict):
+        for k, v in doc.items():
+            raw_floats(v, "%s/%s" % (where, k), out)
+    return out

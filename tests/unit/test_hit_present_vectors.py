@@ -40,6 +40,7 @@ def test_record_write():
 
 def test_the_file_covers_every_effect():
     doc = cv.load(FILE)
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == corpus.FORMAT
     assert doc["p_values"] == list(corpus.P_VALUES)
     assert sorted(doc["cases"]) == sorted(corpus.CASES)

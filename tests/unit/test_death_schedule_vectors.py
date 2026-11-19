@@ -21,7 +21,8 @@ _RECORDED = {}
 #: Every callback kind the vectors must contain (completeness).
 REQUIRED = {"add_damage", "explosion", "light", "sound", "final", "SetDead",
             "end_warp", "SetTarget", "event", "splash", "DestroySystem",
-            "release", "breakup", "swallowed", "hook", "del", "react"}
+            "release", "breakup", "swallowed", "hook", "del", "react",
+            "SetTargetSubsystem"}
 
 
 @pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
@@ -42,6 +43,7 @@ def _doc():
 
 def test_the_file_covers_every_case_and_callback():
     doc = _doc()
+    assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]   # review M3
     assert doc["format"] == diff.FORMAT
     assert sorted(doc["cases"]) == sorted(diff.CASES)
     kinds = {r[1] for t in doc["cases"].values() for r in t
