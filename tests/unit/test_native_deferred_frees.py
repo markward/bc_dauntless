@@ -222,22 +222,54 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
 
 
 def test_a_queued_push_applies_the_current_value():
-    """A main-thread write after a queued off-main one must not be undone by
-    the drain: the drain pushes what the object holds then. That is a
-    MIRRORED field's push (`_containing_set`, mirrored until 7d; `_radius`
-    was until 7b Task 3); an owned field's queued write carries its value,
-    applied in order at the drain (spec 2026-11-18 §5.4)."""
+    """The MIRRORED rule: a main-thread write after a queued off-main one
+    must not be undone by the drain, because a mirrored push re-reads what
+    the object holds at the drain (`_main_or_queue`). Every mirrored
+    descriptor field is owned by now (`_radius` since 7b Task 3,
+    `_containing_set` since 7d), so this pins it on a value that is still
+    mirrored: a shared property's MaxCondition, which Python's data bag
+    holds and `push_property` copies to the Property row. The owned rule is
+    the next test's."""
+    from engine.appc.properties import SensorProperty
+    from engine.appc.subsystems import SensorSubsystem
+    nc.configure({})
+    prop = SensorProperty("Sensor Array")
+    SensorSubsystem("A").SetProperty(prop)
+    h = prop.__dict__["_nslot"]
+    _in_thread(lambda: prop.SetMaxCondition(100.0))
+    assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
+        (True, "push_property")]
+    prop.SetMaxCondition(300.0)                     # direct
+    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+    nc.drain()
+    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+    assert nc.pending_pushes() == []
+
+
+def test_an_off_main_owned_write_beats_a_later_main_write():
+    """The OWNED rule, as spec 2026-11-18 stage 7b §8 item 7 states it: an
+    owned write made off the main thread is queued with its value, so a
+    later main-thread write of the same field is overwritten by it at the
+    drain (the older value wins: a lost update). Our design, not
+    SDK-forced; no engine Python thread writes owned fields today, and the
+    threading stage (stage T, 7b §11.5: "An off-main owned write beats a
+    later main-thread write") owns changing it. `_containing_set` is owned
+    since 7d (an OwnedRef)."""
     import App
     nc.configure({})
     obj = _object()
     h = obj.__dict__["_nslot"]
     a, b = App.SetClass_Create(), App.SetClass_Create()
     _in_thread(lambda: setattr(obj, "_containing_set", a))
-    obj._containing_set = b                         # direct
-    want = b.__dict__["_nslot"]
-    assert _h.combat_dump(h)["_containing_set"] == want
-    nc.drain()
-    assert _h.combat_dump(h)["_containing_set"] == want
+    assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
+        (True, "_containing_set")]
+    obj._containing_set = b                         # direct: the row now
+    assert _h.combat_dump(h)["_containing_set"] == b.__dict__["_nslot"]
+    assert obj._containing_set is b
+    nc.drain()                                      # the queued `a` lands
+    assert _h.combat_dump(h)["_containing_set"] == a.__dict__["_nslot"]
+    assert obj._containing_set is a
+    assert nc.pending_pushes() == []
 
 
 def test_an_off_main_condition_watch_push_is_queued():
