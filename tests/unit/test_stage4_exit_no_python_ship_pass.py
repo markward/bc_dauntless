@@ -288,6 +288,15 @@ REMAINING: dict = {
     ("engine/appc/proximity_table.py", "location_is_stored"): (
         False, _PROX_BUILD),
     ("engine/appc/ai.py", "ProximityCheck._anchor"): (False, _PROX_BUILD),
+    # A freed event-handler owner's weakref finaliser (records its event
+    # types for the next AddEvent's prune; events.py _owner_freed_callback).
+    # It runs wherever a collection lands, once per freed owner: the death
+    # window frees more owners in the larger run (0 -> 14 lines at the
+    # stage end). Per freed object, not a pass over ships (controller
+    # ruling 2026-11-19).
+    ("engine/appc/events.py", "_owner_freed_callback.<locals>.freed"): (
+        False, "a freed handler owner's weakref finaliser: per freed "
+               "object, where a collection lands; records only"),
 }
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
