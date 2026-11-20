@@ -2,8 +2,6 @@
 #include "combat_effect_queue.h"
 #include "gil_guard.h"
 
-#include "dauntless/combat/mirror.h"  // the compute tripwire
-
 #include <cassert>
 #include <cstring>
 
@@ -183,21 +181,13 @@ void EffectQueue::append_native_entry(const EffectEntry& e) {
 }
 
 // THE DEBUG GIL GUARD (gil_guard.h) at the object entries, the take, the
-// clear and the release (host_bindings.cc's set_release); THE COMPUTE
-// TRIPWIRE (mirror.h compute_depth; Stage 11+12 Task A1) at the object
-// append: a post made while a compute is released is refused. The
-// references it hands over are the queue's from the call, so the refused
-// ones are released (by the poster's thread, which holds the GIL), then
-// the refusal throws.
+// clear and the release (host_bindings.cc's set_release). No compute
+// tripwire here (Track A+B fix round 1, ruling AB-1): no released compute
+// reads entries_, so another thread's post during one is GIL-serialised
+// and safe, as before Stage 11+12.
+// A future released compute that reads entries_ must add its own rule here.
 void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
     DAUNTLESS_REQUIRE_GIL("EffectQueue::append_objects");
-    if (dauntless::combat::compute_depth().load(std::memory_order_acquire) >
-        0) {
-        if (release_ != nullptr)
-            for (void* obj : objs) release_(obj);
-        dauntless::combat::refuse_during_compute(
-            "EffectQueue::append_objects");
-    }
     assert(objs.size() <= EffectEntry::kMaxOperands);
     assert(effect_kind_operands(kind) == nullptr ||
            std::strlen(effect_kind_operands(kind)) == objs.size());

@@ -237,9 +237,9 @@ public:
     void append_native_entry(const EffectEntry& e);
 
     // Python's entry: each pointer a reference the queue now owns (at most
-    // kMaxOperands). While a compute is released (mirror.h compute_depth)
-    // the entry is refused: its references released, then std::logic_error
-    // (THE COMPUTE TRIPWIRE, Stage 11+12 Task A1).
+    // kMaxOperands). The GIL held (Debug guard). Accepted while a compute
+    // is released (no released compute reads the entries; Track A+B fix
+    // round 1, ruling AB-1).
     void append_objects(EffectKind kind, std::span<void* const> objs);
 
     // Every entry, in order; the queue is empty after. The caller owns the
