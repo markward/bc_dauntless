@@ -292,3 +292,33 @@ def test_audio_records_cleared_by_reset():
 def _playing(pid):
     from engine.audio.tg_sound import _PlayingSound
     return _PlayingSound(pid)
+
+
+def test_a_raising_step_scan_leaves_no_held_roster(monkeypatch):
+    """Final review W-4: the combat step's ``finally`` drops the tick's
+    roster read even when the step scan raises before it records its scan
+    (``_step`` still None): neither ``_tick_ships`` nor the native held
+    roster outlives the step."""
+    import pytest
+
+    from engine import host_loop
+    from engine.appc import native_combat as nc
+    from tests.helpers.sdk_ai_world import world
+    ships, _target = world(n_ships=2)
+    nc.clear_step()
+    nc.tick_ships()                     # the host loop's list point
+    assert _h.combat_step_roster_held()
+
+    def boom(_ships):
+        raise RuntimeError("scan failed")
+
+    monkeypatch.setattr(nc, "resolve_stale_part_slots", boom)
+    try:
+        with pytest.raises(RuntimeError, match="scan failed"):
+            host_loop._advance_combat_step(ships, 1.0 / 60.0,
+                                           push_render_data=False)
+        assert nc._step is None
+        assert nc._tick_ships is None
+        assert not _h.combat_step_roster_held()
+    finally:
+        nc.clear_step()

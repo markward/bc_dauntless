@@ -1205,8 +1205,10 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     finally:
         # K3 was the scan's last reader: it must not outlive the step (it
         # holds ships_list), and no later update_all may read it as current.
-        if _native_combat._step is not None:
-            _native_combat.clear_step()
+        # Unconditional (final review W-4): a scan that raised before it
+        # recorded itself (_step None) still leaves the tick's roster read,
+        # natively held; clear_step checks both.
+        _native_combat.clear_step()
 
     with frame_profiler.scope("cb.vfx"):
         hit_vfx.update_ages(dt)
