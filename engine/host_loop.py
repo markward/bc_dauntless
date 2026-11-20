@@ -7254,9 +7254,12 @@ def _push_frame_view() -> None:
     """The viewed set (frames.viewing_set()) to the native frames rows'
     scalar (native/src/host/frames_rows.h; native App layer Stage 11+12
     Task A3): once a frame, live or frozen, immediately before the scene
-    reconcile, which reads the same view. A row-less view is -1 there
-    (nothing viewed). The live frame's native chunk tick (Task C2) reads it
-    earlier, so _run_frame_sim also pushes it right before that tick."""
+    reconcile. The reconcile does not read the scalar (it is handed the
+    view, D3-1); the scalar's readers are the native chunk tick
+    (debris_chunks.cc, Task C2) and the collision walk's stops
+    (collision_stops.cc), both after _run_frame_sim's own push right before
+    the chunk tick; this push keeps it current for the rest of the frame.
+    A row-less view is -1 there (nothing viewed)."""
     _native_host.frame_view_set(_frames.viewing_set())
 
 
@@ -11418,7 +11421,9 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # pushes the combined hide. Order guarded by
         # tests/host/test_scene_reconcile_ordering.py.
         with frame_profiler.scope("sim.reconcile"):
-            # The viewed set, once a frame, before its first reader.
+            # The viewed set again (the chunk tick's push came first: its
+            # readers are the chunk tick and the collision stops); the
+            # reconcile below is handed the view and reads no scalar.
             _push_frame_view()
             _reconcile_scene(
                 session, controller.renderer, nif_cache=controller,

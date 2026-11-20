@@ -28,10 +28,14 @@
 //   * the host's frame rule over Set objects and the SIM pose read
 //     (offset_between_sets, sim_world_location: below), shared by the
 //     scene reconcile and the attached-source pump;
-//   * the VIEWED SET, a scalar: frames.viewing_set()'s Set handle, pushed
-//     once a frame by host_loop._push_frame_view before its first reader
-//     (the scene reconcile). -1: nothing viewed, a row-less view, or a row
-//     freed since the push (view_handle() re-checks it).
+//   * the VIEWED SET, a scalar: frames.viewing_set()'s Set handle. Its
+//     readers are the native chunk tick (debris_chunks.cc) and the
+//     collision walk's stops (collision_stops.cc), both after host_loop.
+//     _run_frame_sim's push right before the chunk tick (dc.tick);
+//     host_loop._push_frame_view pushes it again once a frame, live or
+//     frozen, before the scene reconcile, which reads no scalar (it is
+//     handed the view: D3-1). -1: nothing viewed, a row-less view, or a
+//     row freed since the push (view_handle() re-checks it).
 //
 // Bindings (install):
 //   frame_system_id(name) -> int          the interned id of a system name

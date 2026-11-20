@@ -45,7 +45,7 @@ def begin_frame(frozen: bool = False) -> None:
 def hide(iid, reason: str) -> None:
     """Record `reason` on `iid`'s hull this frame (ValueError: not a
     reason, or `scope`: that bit is persistent, written by the scene
-    reconcile / `_set_scope_visible`, never by a per-frame hide)."""
+    reconcile (`_h.render_reconcile`), never by a per-frame hide)."""
     if reason == "scope":
         raise ValueError("'scope' is a persistent bit, not a per-frame hide")
     _h.hide_set(iid, reason, True)

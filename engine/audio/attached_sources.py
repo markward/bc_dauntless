@@ -29,8 +29,8 @@ try:
 except (ImportError, AttributeError):
     _h = None
     # Without the native module the module can only be IMPORTED (its shape):
-    # attach / detach / pump / node_world_position's table calls would raise
-    # on `_h.` -- they are not usable.
+    # attach / detach / pump's table calls would raise on `_h.` -- they are
+    # not usable (node_world_position makes none).
     _audio = None
 
 
