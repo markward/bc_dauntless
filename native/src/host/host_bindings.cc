@@ -54,6 +54,7 @@
 #include "hide_mask.h"
 #include "render_reconcile.h"
 #include "audio_attach.h"
+#include "contacts_refresh.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -7536,6 +7537,19 @@ void set_ships(PyObject* set, std::vector<PyObject*>& out) {
     for (const roster::Member& mb : members) {
         if (!mb.ship) continue;
         PyObject* o = si::member(mb.key);
+        Py_INCREF(o);
+        out.push_back(o);
+    }
+}
+
+void contact_ships(PyObject* set, std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::contact_ships");
+    out.clear();
+    const py::tuple view = si::contact_view(si::host(), py::handle(set),
+                                            si::host().ship_cls);
+    out.reserve(static_cast<std::size_t>(PyTuple_GET_SIZE(view.ptr())));
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(view.ptr()); ++i) {
+        PyObject* o = PyTuple_GET_ITEM(view.ptr(), i);
         Py_INCREF(o);
         out.push_back(o);
     }
@@ -22428,6 +22442,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::render_reconcile::install(m);
     dauntless::host::collision_stops::install(m);
     dauntless::host::audio_attach::install(m);
+    dauntless::host::contacts_refresh::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {

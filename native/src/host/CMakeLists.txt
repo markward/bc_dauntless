@@ -45,6 +45,7 @@ set(HOST_BINDINGS_SOURCES
     hide_mask.cc
     render_reconcile.cc
     audio_attach.cc
+    contacts_refresh.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -82,6 +83,10 @@ set(HOST_BINDINGS_SOURCES
 #                        frame shift's additions, the velocity and the
 #                        discontinuity guard (attached_sources.pump), the
 #                        deleted Python's arithmetic
+#   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
+#                        squared distance, its pow(x, 0.5) and the radius
+#                        subtraction, perception.refresh_distances' deleted
+#                        arithmetic
 #   presentation_rng.cc  the presentation generator P (Stage 9+10 D1): its
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
@@ -170,6 +175,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     hide_mask.cc
     render_reconcile.cc
     audio_attach.cc
+    contacts_refresh.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

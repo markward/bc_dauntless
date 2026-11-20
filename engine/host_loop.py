@@ -7511,6 +7511,8 @@ def reset_mission_state(renderer=None) -> None:
     _native_render_feed.reset_counts()
     # The scene reconcile's §12 counts (Stage 11+12 Task D3).
     _native_host.render_reconcile_reset_counts()
+    # The contact refresh's §12 counts (Stage 11+12 Task E2).
+    _native_host.contacts_refresh_reset_counts()
     # The first pump after a swap is a full contact rebuild.
     contact_refresh.reset()
     _hud_change_state.clear()
