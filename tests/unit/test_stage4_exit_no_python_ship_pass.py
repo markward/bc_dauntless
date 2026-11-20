@@ -80,7 +80,10 @@ never entered on the sim path outside an allowed driver.
 Blind spots (our design): a pass run only in C (``list(d.values())``) is not
 Python and not counted; the render stand-ins of host_frame_fight
 (_reconcile_scene, _sync_instance_transforms: GL) and the frame's render
-half are outside the sim path and not run; a pass that never fires in the
+half are outside the sim path and not run (the render half and the audio
+pump hold no Python per-ship pass since Stage 11+12: no REMAINING or DRIVERS
+entry names them, and the steady-frame pin is tests/unit/
+test_render_half_quiet.py, tests/unit/test_audio_pump_quiet.py); a pass that never fires in the
 window (a warp) is not seen -- the per-stage differentials cover those
 bodies. Deaths are in the window since Stage 9+10 Task D6 (above); a
 damaging blast's point (S2, GetRandomPointOnModel) still differs between

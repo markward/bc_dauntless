@@ -19,6 +19,10 @@ Track B's C build (B3) must replay it. Recorded by
 ``python -m tests.helpers.proximity_build_scenes --record``; a moved
 vector is BLOCKED after Task 0 (diagnose, then Mark rules), never
 re-recorded.
+
+The recorders' Python (the deleted engine bodies they recorded) is gone
+(Stage 11+12 Task P): the vectors can no longer be re-recorded, so the
+whole-file drift test is retired and every replay below is the contract.
 """
 import pytest
 
@@ -26,35 +30,14 @@ from tests.helpers import contract_vectors as cv
 from tests.helpers import proximity_build_scenes as scenes
 
 FILE = cv.path("proximity_build_vectors.json.gz")
-_RUNS = {}
 
 
 def _run(name, monkeypatch):
-    _RUNS[name] = cv.canon(scenes.run(monkeypatch, scenes.CASES[name]))
-    return _RUNS[name]
-
-
-def _doc(monkeypatch):
-    """Today's whole document: every case (each run once per session,
-    kept by the per-case test that ran it). A case not run yet runs here,
-    after the conftest's per-test reset, so it starts as clean as in its
-    own test."""
-    for name in scenes.CASES:
-        if name not in _RUNS:
-            import tests.conftest as conftest
-            conftest._reset_leakable_engine_globals()
-            with monkeypatch.context() as mp:
-                _run(name, mp)
-    return {"format": scenes.FORMAT,
-            "cases": {n: _RUNS[n] for n in scenes.CASES}}
+    return cv.canon(scenes.run(monkeypatch, scenes.CASES[name]))
 
 
 def _covered(monkeypatch):
-    """What the completeness test checks: the file, or in a recording run
-    (DAUNTLESS_CONTRACT_RECORD names it) today's document, which that run
-    writes (test_the_file_is_todays)."""
-    if cv.recording(FILE):
-        return cv.canon(_doc(monkeypatch))
+    """What the completeness test checks: the file."""
     return cv.load(FILE)
 
 
@@ -112,22 +95,12 @@ def test_the_file_covers_every_build_path(monkeypatch):
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
-    """Today's case against the file. In a recording run the case is only
-    kept: test_the_file_is_todays writes the file from it."""
+    """Today's case against the file."""
     live = _run(name, monkeypatch)
-    if cv.recording(FILE):
-        return
     stored = cv.load(FILE)["cases"][name]
     where = cv.first_difference(stored, live)
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])
-
-
-def test_the_file_is_todays(monkeypatch):
-    """The drift test (while the recorder's Python exists): today's whole
-    run, as text, is the file's decompressed text; a recording run writes
-    it instead (contract_vectors.compare_or_record)."""
-    cv.compare_or_record(FILE, _doc(monkeypatch))
 
 
 @pytest.mark.parametrize("name,end", [("death_advance", "throes end"),
