@@ -225,11 +225,13 @@ def observe_chunk(w, c):
 
 def observe_ghosts(w):
     """THE ghost list observer (spec §9 R3): ``[a, b, time_left hex]`` per
-    pair in list order. The task that makes ghosts native (C3) retargets
-    exactly this function to its readback (same rows)."""
-    from engine.rocks import death
+    pair in list order. Retargeted by Task C3 (the ghost pairs are the
+    native table of native/src/host/rock_ghosts.h): its readback
+    ``_h.ghosts_entries()``, fresh ``{"a", "b", "time_left"}`` dicts in the
+    table's order -- the rows the deleted ``death._ghosts`` list gave."""
+    import _dauntless_host as _h
     return [[w.get(g["a"]), w.get(g["b"]), float(g["time_left"]).hex()]
-            for g in death._ghosts]
+            for g in _h.ghosts_entries()]
 
 
 def _frame_row(w, frame):
@@ -264,10 +266,10 @@ PRODUCTION_STEPS = (
      "_h.chunks_tick(_player_dt)", "_h.chunks_tick(DT)"),
 )
 #: What the production steps nest: the GameLoop tick advances the rock
-#: deaths, which walks the ghosts first.
+#: deaths, which walks the ghosts first (native since Task C3).
 NESTED_STEPS = (
     ("engine.core.loop", "GameLoop.tick", "rock_death.advance(TICK_DELTA)"),
-    ("engine.rocks.death", "advance", "_advance_ghosts(dt)"),
+    ("engine.rocks.death", "advance", "_h.ghosts_advance(dt)"),
 )
 
 

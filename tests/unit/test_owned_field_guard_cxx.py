@@ -275,6 +275,13 @@ ALLOWED = {
            "made in C behind the same verdict (the row by handle on the "
            "main thread; the dict only when `_nslot` is absent, as "
            "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
+    # Stage 11+12 Task C3 (the rock ghost pairs).
+    **{("rock_ghosts.cc", name): (
+        1, _KEY + ": a ghost peer's `IsDead()` / `GetContainingSet()` "
+           "state reads for a peer with a live Object row (the row, else "
+           "the dict through owned_fast's stock-descriptor verdict, else "
+           "PyObject_GetAttr)")
+       for name in ("_containing_set", "_dead")},
     # Stage 9+10 Task C3 (the damage-system queues).
     ("damage_queues.cc", "_containing_set"): (
         1, _KEY + ": frames.containing_set(ship), the state the "

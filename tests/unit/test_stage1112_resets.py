@@ -158,3 +158,30 @@ def test_chunks_cleared_by_reset():
         App.g_kSetManager.DeleteSet("Chunks")
         for iid in iids:
             _h.destroy_instance(iid)
+
+
+def test_ghosts_cleared_by_reset():
+    """Task C3: the rock ghost pair table (native/src/host/rock_ghosts.h:
+    each pair's two objects and its time left) is emptied by both resets,
+    so no later tick unmasks (or keeps alive) an old mission's pieces."""
+    import App
+    from engine import host_loop
+    from engine.rocks.rock import RockClass_Create
+    from engine.appc.sets import SetClass_Create
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(s, "Ghosts")
+    try:
+        a = RockClass_Create(1.0, name="GA", hull=1.0e6, mass=100.0)
+        b = RockClass_Create(1.0, name="GB", hull=1.0e6, mass=100.0)
+        s.AddObjectToSet(a, "GA")
+        s.AddObjectToSet(b, "GB")
+        _h.ghosts_add([a, b])
+        assert [(e["a"], e["b"]) for e in _h.ghosts_entries()] == [(a, b)]
+        host_loop.reset_mission_state(None)
+        assert _h.ghosts_entries() == []
+        _h.ghosts_add([a, b])
+        assert len(_h.ghosts_entries()) == 1
+        _in_flight_resets()
+        assert _h.ghosts_entries() == []
+    finally:
+        App.g_kSetManager.DeleteSet("Ghosts")

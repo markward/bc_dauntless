@@ -85,9 +85,22 @@
 
 #include <pybind11/pybind11.h>
 
+namespace dauntless::combat {
+struct ChunkRow;
+}
+
 namespace dauntless::host::debris_chunks {
 
 void install(pybind11::module_& m);
+
+// ── For the rock ghost pairs (rock_ghosts.h, Stage 11+12 Task C3) ─────────
+// `any(c is chunk for c in live())` (the deleted collisions.ghost_peer_gone's
+// chunk rule): `chunk`'s `_ckey` names a live record whose object is
+// `chunk`. Never raises (an unreadable dict reads as not live).
+bool is_live(PyObject* chunk);
+// `chunk`'s record (the live row, else its released copy), what its C
+// getters read; nullptr with the error set (TypeError: neither).
+const dauntless::combat::ChunkRow* record_of(PyObject* chunk);
 
 // ── The C method descriptors (kFixed; c_getters._debris_chunks()) ─────────
 // Each reads `self`'s record: the live row (`_ckey`), else its released

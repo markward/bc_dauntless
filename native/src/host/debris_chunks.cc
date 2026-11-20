@@ -480,6 +480,31 @@ py::object v3(const V3& v) { return py::make_tuple(v[0], v[1], v[2]); }
 
 }  // namespace
 
+// ── For the rock ghost pairs ───────────────────────────────────────────────
+
+bool is_live(PyObject* chunk) {
+    PyObject* d = dict_of(chunk);
+    if (d == nullptr) {
+        PyErr_Clear();
+        return false;
+    }
+    PyObject* k = PyDict_GetItemWithError(d, g_n.ckey);  // borrowed
+    bool live = false;
+    if (k != nullptr && PyLong_Check(k)) {
+        const long long key = PyLong_AsLongLong(k);
+        if (!(key == -1 && PyErr_Occurred())) {
+            const auto it = objects().find(key);
+            live = it != objects().end() && it->second == chunk &&
+                   cb::collision_store().chunk(key) != nullptr;
+        }
+    }
+    PyErr_Clear();
+    Py_DECREF(d);
+    return live;
+}
+
+const cb::ChunkRow* record_of(PyObject* chunk) { return row_of(chunk); }
+
 // ── The C method descriptors ───────────────────────────────────────────────
 
 PyObject* get_world_location(PyObject* self, PyObject*) {

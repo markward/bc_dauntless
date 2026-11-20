@@ -461,7 +461,7 @@ def test_ghost_cap_forces_unmask_while_still_overlapping():
     for i, x in enumerate(pieces):
         for y in pieces[i + 1:]:
             assert not _pair_masked(x, y)
-    assert not death._ghosts
+    assert not death.ghost_entries()
 
 
 def test_unghost_is_safe_when_a_piece_is_gone():
@@ -473,7 +473,8 @@ def test_unghost_is_safe_when_a_piece_is_gone():
     pieces = _majors_of(pSet, "Asteroid 5b", 4.0)
     pSet.DeleteObjectFromSet(pieces[0].GetName())
     death.advance(1.0 / 60.0)                     # must not raise
-    assert not any(pieces[0] in (g["a"], g["b"]) for g in death._ghosts)
+    assert not any(pieces[0] in (g["a"], g["b"])
+                   for g in death.ghost_entries())
     _spread(pieces[1:])
     death.advance(1.0 / 60.0)
     assert not _pair_masked(pieces[1], pieces[2])

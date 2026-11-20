@@ -88,4 +88,8 @@ IN_FLIGHT_RESETS = (
     # argument: off): left set, it would leak a callback into every later
     # chunk tick.
     ("_dauntless_host", "chunks_set_render_observer"),
+    # The rock ghost pair table (Stage 11+12 Task C3, rock_ghosts.h): each
+    # pair's two objects. Left held, a later test's advance would unmask an
+    # old test's pieces (and keep them alive).
+    ("_dauntless_host", "ghosts_clear"),
 )

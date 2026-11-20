@@ -49,6 +49,7 @@
 #include "mesh_queries.h"
 #include "instance_ops.h"
 #include "debris_chunks.h"
+#include "rock_ghosts.h"
 
 #include <algorithm>
 #include <cstring>
@@ -22256,6 +22257,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     so::install(m);
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
+    dauntless::host::rock_ghosts::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {

@@ -23,7 +23,8 @@
 //     subsys_cascade_entries() [{"ship", "time_left"}], fresh dicts
 //     SUBSYS_CASCADE_DELAY     1.5 (CASCADE_DELAY)
 //   engine.rocks.death (is_dying_rock, entries; begin and advance stay
-//   Python and call; the ghost pairs stay Python, spec §2.2):
+//   Python and call; the ghost pairs, Python here, are rock_ghosts.h since
+//   Stage 11+12 Task C3):
 //     rock_death_install((holder, name))  the callout, ship_death.retire
 //     rock_death_begin(rock, life)  `_dying.append(...)` (float(life))
 //     rock_death_is_dying(rock), rock_death_advance(dt),
