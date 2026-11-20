@@ -297,6 +297,10 @@ class _K0Scene(k1d._Scene):
         """The K1 scene's host order (ops, N subsystem ticks, ops, N weapon
         and combat steps, each maybe followed by an op from `mid_ops`)."""
         import random
+        # The fight's damage only (as k1_fight.Scene.run, Stage 7a: the
+        # mirror is live through the load, so the load's own condition
+        # writes count natively in both arms).
+        dmg_base = nc.damage_counts()
         rng = random.Random(k1d.SEED)
         while self.tick < ticks:
             for _ in range(rng.randint(0, 2)):
@@ -327,7 +331,8 @@ class _K0Scene(k1d._Scene):
             assert _h.combat_k1_depth() == 0
             assert not _h.combat_k0_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         self.effects = effect_queue.counts()
         return self
 
