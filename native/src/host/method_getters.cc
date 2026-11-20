@@ -8,6 +8,7 @@
 #include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
 #include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
 #include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
+#include "subsystem_match.h"   // the rating's match callbacks (Stage 11+12 Task E3)
 #include "debris_chunks.h"     // the debris chunks (Stage 11+12 Task C2)
 
 #include <array>
@@ -562,6 +563,15 @@ const Fixed kFixed[] = {
     // The child getters (Stage 7b Task 2).
     {"ShipSubsystem.GetNumChildSubsystems", &get_num_child_subsystems, METH_NOARGS},
     {"ShipSubsystem.GetChildSubsystem", fast<get_child_subsystem>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    // The rating's App callbacks (Stage 11+12 Task E3, subsystem_match.h).
+    {"ShipSubsystem.GetCombinedConditionPercentage",
+     &subsystem_match::get_combined_condition_percentage, METH_NOARGS},
+    {"ShipClass.StartGetSubsystemMatch", fast<subsystem_match::start>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"ShipClass.GetNextSubsystemMatch", fast<subsystem_match::next_match>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"ShipClass.EndGetSubsystemMatch", fast<subsystem_match::end>(),
      METH_FASTCALL | METH_KEYWORDS},
     // GetRelativePositionInfo (Task 6).
     {"ShipClass.GetRelativePositionInfo", &get_relative_position_info, METH_O},

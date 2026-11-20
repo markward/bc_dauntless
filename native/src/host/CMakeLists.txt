@@ -46,6 +46,7 @@ set(HOST_BINDINGS_SOURCES
     render_reconcile.cc
     audio_attach.cc
     contacts_refresh.cc
+    subsystem_match.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -176,6 +177,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     render_reconcile.cc
     audio_attach.cc
     contacts_refresh.cc
+    subsystem_match.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

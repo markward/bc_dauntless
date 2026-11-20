@@ -173,7 +173,7 @@ def _fixed() -> tuple:
     ) + _row_getters() + _death_getters() + _condition_getters() + \
         _computed_getters() + _event_bus() + _node_getters() + \
         _ai_condition_getters() + _set_getters() + \
-        _child_getters() + _torpedo_getters() + _timers() + \
+        _child_getters() + _match_getters() + _torpedo_getters() + _timers() + \
         _time_slice() + _particles() + _debris_chunks()
 
 
@@ -370,6 +370,40 @@ def _child_getters() -> tuple:
                "GetChildSubsystem(arg=None): the child at index `arg` (an "
                "int; None out\nof range), the first child named `arg` (a "
                "str; None if none), else\nNone."),
+    )
+
+
+def _match_getters() -> tuple:
+    """The rating's App callbacks (Stage 11+12 Task E3; native/src/host/
+    subsystem_match.h; spec 2026-11-20-native-app-stage11-12-design.md
+    §8.1 E3): C methods with the deleted Python bodies' signatures. The
+    CT -> class table is pushed by engine.appc.subsystem_types at import
+    (`_h.subsystem_match_register`). The native target rating calls all
+    four by attribute, so a subclass's or an instance's own is used."""
+    sub = ("engine.appc.subsystems", "ShipSubsystem")
+    ship = ("engine.appc.ships", "ShipClass")
+    return (
+        sub + ("GetCombinedConditionPercentage",
+               "ShipSubsystem.GetCombinedConditionPercentage",
+               "The condition percentage of this subsystem and its children: "
+               "`self.GetConditionPercentage()` (asked by attribute; our "
+               "ships' subsystems report their own, a weapon system's "
+               "children being separate subsystems)."),
+        ship + ("StartGetSubsystemMatch", "ShipClass.StartGetSubsystemMatch",
+                "StartGetSubsystemMatch(match_type=None): an iterator over "
+                "the ship's subsystems matching `match_type`, a CT_* tag "
+                "(a snapshot of the twelve top-level slots, in slot order, "
+                "that are instances of the class the tag selects: "
+                "engine.appc.subsystem_types). A `None` or unknown filter "
+                "gives an empty iterator, so SDK while-loops end cleanly. "
+                "Pair with GetNextSubsystemMatch / EndGetSubsystemMatch."),
+        ship + ("GetNextSubsystemMatch", "ShipClass.GetNextSubsystemMatch",
+                "GetNextSubsystemMatch(iterator=None): the next subsystem of "
+                "an iterator from StartGetSubsystemMatch, or None when it is "
+                "spent (the SDK while-loop's end)."),
+        ship + ("EndGetSubsystemMatch", "ShipClass.EndGetSubsystemMatch",
+                "EndGetSubsystemMatch(iterator=None): a no-op, for symmetry "
+                "with the SDK's native iterator API; returns None."),
     )
 
 

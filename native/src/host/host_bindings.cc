@@ -55,6 +55,7 @@
 #include "render_reconcile.h"
 #include "audio_attach.h"
 #include "contacts_refresh.h"
+#include "subsystem_match.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -22443,6 +22444,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::collision_stops::install(m);
     dauntless::host::audio_attach::install(m);
     dauntless::host::contacts_refresh::install(m);
+    dauntless::host::subsystem_match::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {
