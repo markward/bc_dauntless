@@ -4285,6 +4285,22 @@ PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
 // round 1, ruling AB-3). Main thread, GIL held.
 std::uint64_t g_coll_frame_skips = 0;
 
+// THE COLLISION STEP'S INPUTS (native App layer Stage 11+12 Task C1; spec
+// 2026-11-20 §6.2 C1; our design): what combat_coll_begin reads besides its
+// four scalars. Main thread, GIL held.
+//  - the constants: the module constants native_collisions.constants()
+//    names, pushed by coll_push_constants (native_collisions.push_constants
+//    at import and after every setter), never per frame; begin before any
+//    push raises;
+//  - the roster: the (kind, key) list combat_coll_roster read (the
+//    Collidables members with GetRadius() > 0.0, then the debris chunks in
+//    their live order), held for the next begin, which consumes it (a begin
+//    with no roster read raises: never a stale roster).
+dauntless::combat::CollConstants g_coll_consts;
+bool g_coll_consts_pushed = false;
+std::vector<dauntless::combat::RosterEntry> g_coll_roster;
+bool g_coll_roster_held = false;
+
 // ── combat_step_scan ─────────────────────────────────────────────────────────
 // The per-step scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
 // over the tick's Ships roster read (native App layer Stage 11+12 Task B2):
@@ -4480,7 +4496,9 @@ private:
 // the rows' own, nothing goes back into Python) and, since Stage 11+12
 // Task B1 (spec 2026-11-20 §5.2 B1), the environment stages (the defensive
 // cloak, the warp states through warp_in_step_all, the nebula tracker, the
-// radiation driver, the tractor force) -- runs with the GIL
+// radiation driver, the tractor force) and, since Task C1 (§6.2 C1), the
+// collision step (begin's snapshot and each segment of the pair walk
+// between stops) -- runs with the GIL
 // released, and only the compute: everything before and
 // after it in a binding is CPython (the scans, the
 // resolver, the queue appends, the record build) and keeps the lock. Each
@@ -4552,6 +4570,21 @@ private:
 //       only on the main thread; off it (a mod thread's SetTriggerType)
 //       it is deferred, and native_combat.drain() drops the table for the
 //       next pass to rebuild (proximity_offmain_drain; ruling AB-2);
+//   [x] the collision step's inputs (Stage 11+12 Task C1, read by the
+//       released walk): coll_push_constants is a host-only door
+//       (native_collisions.push_constants, at its import and after a
+//       setter, main thread; no engine thread pushes), so off the main
+//       thread it RAISES (store_offmain::require_main; ruling AB-2); the
+//       held roster is written by combat_coll_roster and consumed by
+//       combat_coll_begin, main-thread steps of the driver; the collision
+//       store's writers (combat_coll_set_overlay, _add_overlay, _set_on,
+//       _set_disabled, _forget, _clear, _set_pieces; the chunk records'
+//       own doors already, debris_chunks.h) refuse inside a released
+//       compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
+//       off-main caller (a mod thread's SetCollisionsOn /
+//       EnableCollisionsWith) are @_main_or_queue in collision_state.py,
+//       so such a call is queued for the drain and never reaches them off
+//       the main thread;
 //   [x] the effect queue's object append is NOT a mirror mutator and no
 //       released compute reads its entries: accepted during a compute,
 //       GIL-serialised (ruling AB-1; combat_effect_queue.cc);
@@ -24587,27 +24620,83 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // (our design): the call runs once per member per tick, as the old
         // walk's did, but a side effect would now be ordered before the
         // chunk tail and not between members' pair work.
+        // The members' read, shared with combat_coll_roster: each kept member
+        // with a handle to objects + handles, a row-less one to refused.
+        static const auto collidable_members =
+            [](py::list& objects, std::vector<std::int64_t>& handles,
+               py::list& refused) {
+                auto rows = roster_rows(roster::Kind::Collidables);
+                for (auto& [o, h] : rows) {
+                    const int keep =
+                        dauntless::host::method_getters::radius_positive(o.ptr());
+                    if (keep < 0) throw py::error_already_set();
+                    if (keep == 0) continue;
+                    if (h < 0) {
+                        refused.append(o);
+                    } else {
+                        objects.append(o);
+                        handles.push_back(h);
+                    }
+                }
+            };
         m.def("combat_collidables",
               []() {
-                  auto rows = roster_rows(roster::Kind::Collidables);
-                  py::list objects, handles, refused;
-                  for (auto& [o, h] : rows) {
-                      const int keep =
-                          dauntless::host::method_getters::radius_positive(o.ptr());
-                      if (keep < 0) throw py::error_already_set();
-                      if (keep == 0) continue;
-                      if (h < 0) {
-                          refused.append(o);
-                      } else {
-                          objects.append(o);
-                          handles.append(h);
-                      }
-                  }
-                  return py::make_tuple(objects, handles, refused);
+                  py::list objects, refused;
+                  std::vector<std::int64_t> handles;
+                  collidable_members(objects, handles, refused);
+                  return py::make_tuple(objects, py::cast(handles), refused);
               },
               "The collision stage's members: (objects, handles, refused) "
               "-- the Collidables roster with GetRadius() > 0.0, in "
               "iter_collidables' order; `refused` the row-less ones.");
+        // THE COLLISION STEP'S ROSTER (Stage 11+12 Task C1, spec 2026-11-20
+        // §6.2 C1): the members above, then the debris chunks in their live
+        // order (debris_chunks.h live_entries: the deleted Python tail,
+        // `for o in chunks_live(): ... o.__dict__["_ckey"]`), held as (kind,
+        // key) for the next combat_coll_begin, which reads no roster from
+        // Python. Returns (objects, refused): the driver holds `objects` for
+        // the whole step (a stop's record names its roster indices) and
+        // refuses and counts `refused`. A raise (a GetRadius that raises)
+        // holds nothing.
+        m.def("combat_coll_roster",
+              []() {
+                  py::list objects, refused;
+                  std::vector<std::int64_t> handles;
+                  collidable_members(objects, handles, refused);
+                  std::vector<cb::RosterEntry> held;
+                  held.reserve(handles.size());
+                  for (const std::int64_t h : handles) {
+                      cb::RosterEntry e;
+                      e.kind = cb::kCollObject;
+                      e.key = h;
+                      held.push_back(e);
+                  }
+                  for (const auto& [key, chunk] :
+                       dauntless::host::debris_chunks::live_entries()) {
+                      objects.append(py::handle(chunk));
+                      cb::RosterEntry e;
+                      e.kind = cb::kCollChunk;
+                      e.key = key;
+                      held.push_back(e);
+                  }
+                  g_coll_roster = std::move(held);
+                  g_coll_roster_held = true;
+                  return py::make_tuple(objects, refused);
+              },
+              "The collision step's roster: (objects, refused) -- the "
+              "Collidables members with GetRadius() > 0.0 then the live "
+              "debris chunks oldest first; their (kind, key) held for the "
+              "next combat_coll_begin.");
+        m.def("combat_coll_roster_held",
+              []() -> py::object {
+                  if (!g_coll_roster_held) return py::none();
+                  py::list out;
+                  for (const cb::RosterEntry& e : g_coll_roster)
+                      out.append(py::make_tuple(e.kind, e.key));
+                  return std::move(out);
+              },
+              "The roster combat_coll_roster holds for the next begin, as "
+              "[(kind, key)], or None when none is held (tests).");
         // THE BLOCKER's planets (Stage 4c Task 4, spec 2026-11-15-native-
         // app-stage4c-rosters-design.md section 2.4; the walk it replaced,
         // _k2_step_sets / _k2_planet_rows, is recorded as vectors in
@@ -26246,9 +26335,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind"), py::arg("key"),
               "(overlay_set, ox, oy, oz, on, disabled ids) -- the default "
               "when nothing is stored.");
+        // Every writer below refuses while a compute is released (THE
+        // COMPUTE TRIPWIRE, mirror.h; Stage 11+12 Task C1, ruling AB-2): the
+        // released collision walk reads the store. The engine writes it on
+        // the main thread, never inside a compute, so a hit is another
+        // thread's call; the SDK doors (SetCollisionsOn, EnableCollisionsWith)
+        // queue an off-main call for the drain (collision_state.py) instead.
         m.def("combat_coll_set_overlay",
               [](int kind, std::int64_t key, bool set, double x, double y,
                  double z) {
+                  cb::refuse_during_compute("combat_coll_set_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   s.overlay_set = set;
                   s.overlay = set ? std::array<double, 3>{x, y, z}
@@ -26256,6 +26352,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_add_overlay",
               [](int kind, std::int64_t key, double dx, double dy, double dz) {
+                  cb::refuse_during_compute("combat_coll_add_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   if (!s.overlay_set) {
                       s.overlay_set = true;
@@ -26267,10 +26364,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_set_on",
               [](int kind, std::int64_t key, bool on) {
+                  cb::refuse_during_compute("combat_coll_set_on");
                   cb::collision_store().state(kind, key).on = on;
               });
         m.def("combat_coll_set_disabled",
               [](int kind, std::int64_t key, std::vector<std::int64_t> ids) {
+                  cb::refuse_during_compute("combat_coll_set_disabled");
                   std::sort(ids.begin(), ids.end());
                   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
                   cb::collision_store().state(kind, key).disabled =
@@ -26278,9 +26377,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_forget",
               [](int kind, std::int64_t key) {
+                  cb::refuse_during_compute("combat_coll_forget");
                   cb::collision_store().forget(kind, key);
               });
-        m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
+        m.def("combat_coll_clear", [] {
+            cb::refuse_during_compute("combat_coll_clear");
+            cb::collision_store().clear();
+        });
         m.def("combat_coll_frame_skips", [] { return g_coll_frame_skips; },
               "Sets the collision step's frames table left out for an "
               "UNRESOLVED row frame (frames.frame_of raised at the set's "
@@ -26292,6 +26395,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_coll_set_pieces",
               [](std::int64_t h, const std::vector<std::tuple<double, double,
                      double, double, std::int64_t>>& in, bool has_bounds) {
+                  cb::refuse_during_compute("combat_coll_set_pieces");
                   std::vector<cb::HullPiece> out;
                   out.reserve(in.size());
                   for (const auto& t : in) {
@@ -26363,6 +26467,42 @@ PYBIND11_MODULE(_dauntless_host, m) {
         static const auto coll_v3 = [](const cb::Vec3& v) {
             return py::make_tuple(v[0], v[1], v[2]);
         };
+        // THE CONSTANTS TABLE (Stage 11+12 Task C1): pushed, not handed to
+        // each begin. Host-only (native_collisions.push_constants: at its
+        // import and after a setter, both on the main thread; no engine
+        // thread pushes it), and the released walk reads it, so off the
+        // main thread it RAISES (store_offmain::require_main; ruling AB-2).
+        m.def("coll_push_constants",
+              [](const py::dict& consts) {
+                  dauntless::host::store_offmain::require_main(
+                      "coll_push_constants");
+                  const cb::CollConstants k = coll_consts(consts);
+                  g_coll_consts = k;
+                  g_coll_consts_pushed = true;
+              },
+              py::arg("consts"),
+              "Push the collision constants (native_collisions.constants()'s "
+              "dict) the step reads; main thread only.");
+        m.def("coll_constants",
+              []() -> py::object {
+                  if (!g_coll_consts_pushed) return py::none();
+                  const cb::CollConstants& k = g_coll_consts;
+                  py::dict d;
+                  d["COLLISION_RESTITUTION"] = k.restitution;
+                  d["COLLISION_DAMAGE_COEFF"] = k.damage_coeff;
+                  d["COLLISION_DECAY_TAU"] = k.decay_tau;
+                  d["COLLISION_FALLBACK_MASS"] = k.fallback_mass;
+                  d["COLLISION_GRIND_COEFF"] = k.grind_coeff;
+                  d["kGrindMinDamageRate"] = k.grind_min_damage_rate;
+                  d["COLLISION_RADIUS_SCALE"] = k.radius_scale;
+                  d["SCUFF_RADIUS_MIN_GU"] = k.scuff_min;
+                  d["SCUFF_RADIUS_MAX_GU"] = k.scuff_max;
+                  d["SHIELD_ELLIPSOID_AXIS_SCALE"] = k.shield_axis_scale;
+                  d["SHIELD_SPLASH_REACH_PER_RADIUS"] = k.shield_splash_reach;
+                  return std::move(d);
+              },
+              "The pushed collision constants as native_collisions."
+              "constants() names them, or None before any push (tests).");
         static const auto coll_pair =
             [](const cb::CollCtx& c, int ka, std::int64_t kya, int kb,
                std::int64_t kyb, const cb::Vec3& off) {
@@ -26500,20 +26640,28 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // when the walk is done. A roster entry's set is read here from its
         // row: the object's _containing_set (an OwnedRef since Stage 7d, what
         // GetContainingSet returns), the chunk's pushed set.
+        // Since Stage 11+12 Task C1 begin takes no Python inputs but its
+        // four scalars (THE COLLISION STEP'S INPUTS: the held roster, the
+        // pushed constants, the rows' frames), and begin's library call and
+        // each next()'s run with the GIL released at ComputeSite::Collisions
+        // (timer 12, collisions.compute): one release per segment between
+        // stops, never across one (ruling 5), so a stop's synchronous SDK
+        // events run held and every later pair reads what they changed.
         m.def("combat_coll_begin",
-              [](const std::vector<int>& kinds,
-                 const std::vector<std::int64_t>& keys,
-                 const py::dict& consts, double dt, bool resolve_pairs,
-                 bool npc_shields_off, std::int64_t player) {
-                  if (kinds.size() != keys.size())
-                      throw py::value_error(
-                          "combat_coll_begin: kinds and keys differ in length");
-                  std::vector<cb::RosterEntry> roster;
-                  roster.reserve(keys.size());
-                  for (size_t i = 0; i < keys.size(); ++i) {
-                      cb::RosterEntry e;
-                      e.kind = kinds[i];
-                      e.key = keys[i];
+              [](double dt, bool resolve_pairs, bool npc_shields_off,
+                 std::int64_t player) {
+                  if (!g_coll_consts_pushed)
+                      throw std::runtime_error(
+                          "combat_coll_begin: no collision constants pushed "
+                          "(native_collisions.push_constants)");
+                  if (!g_coll_roster_held)
+                      throw std::runtime_error(
+                          "combat_coll_begin: no roster held "
+                          "(combat_coll_roster first)");
+                  std::vector<cb::RosterEntry> roster = std::move(g_coll_roster);
+                  g_coll_roster.clear();
+                  g_coll_roster_held = false;
+                  for (cb::RosterEntry& e : roster) {
                       if (e.kind == cb::kCollChunk) {
                           const cb::ChunkRow* r =
                               cb::collision_store().chunk(e.key);
@@ -26524,11 +26672,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                          : nullptr;
                           e.set = o ? o->_containing_set : -1;
                       }
-                      roster.push_back(e);
                   }
                   // The mapped sets' frames from their rows (frames_table.h;
-                  // Stage 11+12 Task A3), until C1 moves this caller: the
-                  // manager's sets and the chunks' sets, as set_frames had.
+                  // Stage 11+12 Task A3): the manager's sets and the chunks'
+                  // sets, as the deleted set_frames had.
                   dauntless::host::frames_rows::sync_manager();
                   std::vector<std::int64_t> chunk_sets;
                   for (const cb::RosterEntry& e : roster)
@@ -26540,23 +26687,34 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   auto frames = cb::coll_frames_from_rows(
                       cb::mirror(), chunk_sets, &unresolved);
                   g_coll_frame_skips += unresolved;
-                  const auto failed = cb::collision_step().begin(
-                      std::move(roster), std::move(frames),
-                      coll_consts(consts), dt, resolve_pairs,
-                      npc_shields_off, player);
+                  // The overlays and the snapshot, released (Stage 11+12
+                  // Task C1; ComputeSite::Collisions, timer 12).
+                  const cb::CollConstants k = g_coll_consts;
+                  const auto failed =
+                      released_compute(ComputeSite::Collisions, [&] {
+                          return cb::collision_step().begin(
+                              std::move(roster), std::move(frames), k, dt,
+                              resolve_pairs, npc_shields_off, player);
+                      });
                   py::list out;
                   for (const cb::SnapshotFailure& f : failed)
                       out.append(py::make_tuple(f.index, f.why));
                   return out;
               },
-              py::arg("kinds"), py::arg("keys"),
-              py::arg("consts"), py::arg("dt"), py::arg("resolve_pairs"),
+              py::arg("dt"), py::arg("resolve_pairs"),
               py::arg("npc_shields_off"), py::arg("player"),
-              "Begin a collision step: overlays applied, bodies snapshotted. "
+              "Begin a collision step over the roster combat_coll_roster "
+              "held, the frames from the Set rows and the pushed constants: "
+              "overlays applied, bodies snapshotted (GIL released). "
               "[(roster index, why)] for bodies the snapshot could not take.");
         m.def("combat_coll_next",
               []() -> py::object {
-                  const auto r = cb::collision_step().next();
+                  // One segment of the pair walk, up to the next stop (or the
+                  // end), released (Stage 11+12 Task C1, ruling 5): a stop's
+                  // events run in Python between segments, GIL held.
+                  const auto r = released_compute(ComputeSite::Collisions, [] {
+                      return cb::collision_step().next();
+                  });
                   if (!r) return py::none();
                   static const auto body = [](const cb::CollBody& b) {
                       return py::make_tuple(coll_v3(b.center), b.radius,

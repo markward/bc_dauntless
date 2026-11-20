@@ -268,21 +268,31 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
             deaths.append(rock.GetName())
         return real_begin(rock, killer)
 
+    # The native step reads its constants from the table pushed at import
+    # (Stage 11+12 Task C1): a patched constant is pushed after the patch,
+    # and the module's value pushed back after the run.
+    from engine.appc import native_collisions
+    real_rate = collisions.kGrindMinDamageRate
     monkeypatch.setattr(collisions, "kGrindMinDamageRate", 0.0)
+    native_collisions.push_constants()
     monkeypatch.setattr(collisions, "_grind_contact", grind)
     monkeypatch.setattr(hit_vfx, "spawn", spawn)
     monkeypatch.setattr(death, "begin", begin)
     target.DamageSystem(target.GetHull(), 1e9)
     loop = GameLoop()
     dt = 1.0 / 60.0
-    for _ in range(600):                # 10 s
-        loop.tick()
-        # The chunks' frame (native since Stage 11+12 Task C2): the viewed
-        # set pushed, then the tick.
-        _h.frame_view_set(frames.viewing_set())
-        _h.chunks_tick(dt)
-        collisions.tick_collisions(dt)
-        death.drain_death_vfx()
+    try:
+        for _ in range(600):                # 10 s
+            loop.tick()
+            # The chunks' frame (native since Stage 11+12 Task C2): the
+            # viewed set pushed, then the tick.
+            _h.frame_view_set(frames.viewing_set())
+            _h.chunks_tick(dt)
+            collisions.tick_collisions(dt)
+            death.drain_death_vfx()
+    finally:
+        collisions.kGrindMinDamageRate = real_rate
+        native_collisions.push_constants()
     assert deaths == [target.GetName()]
     assert grind_vfx == []
 

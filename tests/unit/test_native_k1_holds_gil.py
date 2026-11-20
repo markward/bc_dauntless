@@ -78,6 +78,14 @@ RELEASED = {
     "combat_k4_eligible": (
         "K4", "cb::k4_eligible(cb::mirror(), cb::step_scan(), player, "
               "max_count, prox_w, size_w)"),
+    # The collision step (Stage 11+12 Task C1, spec 2026-11-20 §6.2 C1,
+    # ruling 5): begin's overlays and snapshot, and each segment of the
+    # pair walk between stops.
+    "combat_coll_begin": (
+        "Collisions", "cb::collision_step().begin(std::move(roster), "
+                      "std::move(frames), k, dt, resolve_pairs, "
+                      "npc_shields_off, player)"),
+    "combat_coll_next": ("Collisions", "cb::collision_step().next()"),
 }
 
 # free function -> (its ComputeSite, the one compute call the release

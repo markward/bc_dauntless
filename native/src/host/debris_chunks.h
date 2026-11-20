@@ -85,6 +85,10 @@
 
 #include <pybind11/pybind11.h>
 
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 namespace dauntless::combat {
 struct ChunkRow;
 }
@@ -101,6 +105,12 @@ bool is_live(PyObject* chunk);
 // `chunk`'s record (the live row, else its released copy), what its C
 // getters read; nullptr with the error set (TypeError: neither).
 const dauntless::combat::ChunkRow* record_of(PyObject* chunk);
+
+// ── For the collision step's roster (Stage 11+12 Task C1) ─────────────────
+// The live chunks in their live order (oldest first): (key, chunk), the
+// chunk BORROWED from the table, exactly the entries chunks_live() lists
+// (a key with no object is skipped, as it skips it).
+std::vector<std::pair<std::int64_t, PyObject*>> live_entries();
 
 // ── The C method descriptors (kFixed; c_getters._debris_chunks()) ─────────
 // Each reads `self`'s record: the live row (`_ckey`), else its released

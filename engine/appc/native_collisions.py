@@ -29,8 +29,18 @@ THE DRIVER (``tick``). The roster (above) less its refused entries
 freed mid-step. Each entry is a (kind, key) of the C++
 collision store: a mirror Object handle, or a debris chunk's key (its
 record IS its pose row since native App layer Stage 11+12 Task C2, so a
-chunk spawned after the chunk tick has one). Then the native step
-(native/src/combat/src/collision_step.cc):
+chunk spawned after the chunk tick has one). Since Stage 11+12 Task C1
+(spec 2026-11-20 §6.2 C1) the roster is read natively
+(``combat_coll_roster``, the chunk tail from the chunk table's live order)
+and held there for ``combat_coll_begin``, which takes no Python inputs but
+its scalars: the frames are the Set rows' (Task A3) and the constants the
+table ``push_constants`` pushed at import (never per frame). ``begin``'s
+library call and each ``combat_coll_next`` run with the GIL released
+(ComputeSite::Collisions; the ``collisions.compute`` profiler row under
+``sim.collisions``): one release per segment of the walk between stops,
+never across one (ruling 5), so a stop's synchronous SDK events run with
+the GIL held and every later pair reads what they changed. Then the
+native step (native/src/combat/src/collision_step.cc):
 
 * ``combat_coll_begin`` applies and decays every overlay, then snapshots
   the bodies of the entries whose ``_collisions_enabled`` twin holds;
@@ -125,7 +135,8 @@ def _log_once(key, message: str) -> None:
 
 def constants() -> dict:
     """The module constants the native collision code reads, by their Python
-    names, read from their one home each time (never typed twice)."""
+    names, read from their one home each time (never typed twice). The step
+    reads them from the table ``push_constants`` pushes, not from here."""
     from engine.appc import collisions as C
     from engine.appc.combat import SHIELD_ELLIPSOID_AXIS_SCALE
     from engine.appc.hit_feedback import SHIELD_SPLASH_REACH_PER_RADIUS
@@ -142,6 +153,18 @@ def constants() -> dict:
         "SHIELD_ELLIPSOID_AXIS_SCALE": SHIELD_ELLIPSOID_AXIS_SCALE,
         "SHIELD_SPLASH_REACH_PER_RADIUS": SHIELD_SPLASH_REACH_PER_RADIUS,
     }
+
+
+def push_constants() -> None:
+    """Push ``constants()`` to the native step's table
+    (``_dauntless_host.coll_push_constants``; native App layer Stage 11+12
+    Task C1, our design). Called once at this module's import and by every
+    setter of one of those constants -- the engine has none (they are
+    module constants); a test that patches one pushes after its patch and
+    again after restoring it -- never per frame. Main thread only: the
+    released collision walk reads the table (the binding raises off it)."""
+    from engine.appc import native_combat as nc
+    nc._h.coll_push_constants(constants())
 
 
 # ── The driver ───────────────────────────────────────────────────────────────
@@ -174,55 +197,57 @@ def tick(dt: float, ship_instances=None) -> list:
     from engine.dev_combat_cheats import (disable_collisions_active,
                                           disable_npc_shields_active)
     h = nc._h
-    # The members: the Collidables roster with GetRadius() > 0.0, in the
-    # frozen walk's order (module docstring, THE ROSTER).
-    objects, keys, refused = h.combat_collidables()
-    kinds = [0] * len(keys)
+    # The members (the Collidables roster with GetRadius() > 0.0, in the
+    # frozen walk's order; module docstring, THE ROSTER), then the live
+    # debris chunks in their live order: read natively and held for begin
+    # (Stage 11+12 Task C1). `objects` holds them all for the whole step.
+    objects, refused = h.combat_coll_roster()
     for o in refused:
         _refuse(o)
-    # The tail: the live debris chunks, in their live order, as the walk
-    # appended them (not set members; at most debris_chunk's cap). Each
-    # live chunk has a record, under its _ckey.
-    for o in h.chunks_live():
-        objects.append(o)
-        kinds.append(1)
-        keys.append(o.__dict__["_ckey"])
     npc_off = bool(disable_npc_shields_active())
     player = nc._k2_player_handle() if npc_off else nc.REF_NONE
-    failed = h.combat_coll_begin(
-        kinds, keys, constants(), float(dt),
-        not disable_collisions_active(), npc_off, player)
-    if failed:
-        # A body the native snapshot cannot take: the overlays are
-        # applied; the pairs run in Python, on a fresh snapshot.
-        h.combat_coll_end()
-        _counts["python_frames"] += 1
-        for _i, why in failed:
-            _log_once(("snapshot", why),
-                      "a body the native snapshot cannot take (%s): "
-                      "this frame's pairs run in Python" % why)
-        return C.resolve_collisions(
-            [o for o in objects if C._collisions_enabled(o)],
-            ship_instances=ship_instances, dt=dt)
-    _counts["native_frames"] += 1
-    hits = []
-    while True:
-        r = h.combat_coll_next()
-        if r is None:
-            break
-        kind = r["kind"]
-        a, b = objects[r["i"]], objects[r["k"]]
-        if kind == IMPACT:
-            _counts["impacts"] += 1
-            hits.append(_impact(r, a, b, ship_instances))
-        elif kind == GRIND:
-            _counts["grinds"] += 1
-            _grind(r, a, b, ship_instances)
-        else:
-            hit = _ask(r, a, b, ship_instances, dt)
-            if hit is not None:
-                hits.append(hit)
-    return hits
+    try:
+        # The frames are the Set rows', the constants the pushed table's
+        # (push_constants); begin and each next() run with the GIL
+        # released (ComputeSite::Collisions), one segment per call.
+        failed = h.combat_coll_begin(
+            float(dt), not disable_collisions_active(), npc_off, player)
+        if failed:
+            # A body the native snapshot cannot take: the overlays are
+            # applied; the pairs run in Python, on a fresh snapshot.
+            h.combat_coll_end()
+            _counts["python_frames"] += 1
+            for _i, why in failed:
+                _log_once(("snapshot", why),
+                          "a body the native snapshot cannot take (%s): "
+                          "this frame's pairs run in Python" % why)
+            return C.resolve_collisions(
+                [o for o in objects if C._collisions_enabled(o)],
+                ship_instances=ship_instances, dt=dt)
+        _counts["native_frames"] += 1
+        hits = []
+        while True:
+            r = h.combat_coll_next()
+            if r is None:
+                break
+            kind = r["kind"]
+            a, b = objects[r["i"]], objects[r["k"]]
+            if kind == IMPACT:
+                _counts["impacts"] += 1
+                hits.append(_impact(r, a, b, ship_instances))
+            elif kind == GRIND:
+                _counts["grinds"] += 1
+                _grind(r, a, b, ship_instances)
+            else:
+                hit = _ask(r, a, b, ship_instances, dt)
+                if hit is not None:
+                    hits.append(hit)
+        return hits
+    finally:
+        # The released compute's time, every segment of this step, to the
+        # profiler's collisions.compute row under sim.collisions (one take
+        # at the stage's end: its calls count the segments).
+        nc.site_compute_taken(nc.TIMER_COLLISIONS)
 
 
 def _points(r):
@@ -346,3 +371,7 @@ def _ask(r, a, b, ship_instances, dt):
     # the walk reads when it resumes (Stage 11+12 Task C2: no re-push).
     return C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
                            ship_instances, dt, b_offset=r["b_offset"])
+
+
+# The native step's constants table, pushed once (Stage 11+12 Task C1).
+push_constants()

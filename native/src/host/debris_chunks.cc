@@ -505,6 +505,17 @@ bool is_live(PyObject* chunk) {
 
 const cb::ChunkRow* record_of(PyObject* chunk) { return row_of(chunk); }
 
+// ── For the collision step's roster (Stage 11+12 Task C1) ──────────────────
+
+std::vector<std::pair<std::int64_t, PyObject*>> live_entries() {
+    std::vector<std::pair<std::int64_t, PyObject*>> out;
+    for (const std::int64_t key : cb::collision_store().chunk_order()) {
+        const auto it = objects().find(key);
+        if (it != objects().end()) out.emplace_back(key, it->second);
+    }
+    return out;
+}
+
 // ── The C method descriptors ───────────────────────────────────────────────
 
 PyObject* get_world_location(PyObject* self, PyObject*) {

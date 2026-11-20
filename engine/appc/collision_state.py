@@ -98,6 +98,17 @@ def collisions_on(obj) -> bool:
     return bool(_h().combat_coll_get(*k)[4])
 
 
+# THE SDK DOORS OFF THE MAIN THREAD (native App layer Stage 11+12 Task C1,
+# ruling AB-2; our design): the collision walk reads this store with the
+# GIL released, and its writers refuse inside a released compute (the
+# compute tripwire, host_bindings.cc). SetCollisionsOn and
+# EnableCollisionsWith are SDK calls a mod's own thread can make (a real
+# off-main caller, as AddSet and SetTriggerType are), so made off the main
+# thread they are queued for the main thread's drain
+# (native_combat._main_or_queue) and land there, in call order; the
+# engine's other writes here run on the main thread.
+
+@_nc._main_or_queue("SetCollisionsOn")
 def set_collisions_on(obj, on) -> None:
     k = key_of(obj)
     if k is None:
@@ -122,6 +133,7 @@ def set_disabled_ids(obj, ids) -> None:
     _h().combat_coll_set_disabled(k[0], k[1], sorted(ids))
 
 
+@_nc._main_or_queue("EnableCollisionsWith")
 def set_collision_with(obj, peer_id, enabled) -> None:
     """EnableCollisionsWith: (re-)enable or disable the pair with `peer_id`."""
     ids = set(disabled_ids(obj))

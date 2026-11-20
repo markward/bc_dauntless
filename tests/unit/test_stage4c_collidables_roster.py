@@ -84,8 +84,10 @@ class _ShadowedRadius(ShipClass):
 
 
 class _Recorder:
-    """``nc._h`` with ``combat_coll_begin`` recorded (what the stage hands
-    the native step)."""
+    """``nc._h`` with ``combat_coll_begin`` recorded: the (kind, key) roster
+    the step is handed, i.e. what ``combat_coll_roster`` holds for it
+    (native App layer Stage 11+12 Task C1: begin reads the held roster, no
+    Python list)."""
 
     def __init__(self, real):
         self._real = real
@@ -94,9 +96,10 @@ class _Recorder:
     def __getattr__(self, name):
         return getattr(self._real, name)
 
-    def combat_coll_begin(self, kinds, keys, *rest):
-        self.begun.append(list(zip(kinds, keys)))
-        return self._real.combat_coll_begin(kinds, keys, *rest)
+    def combat_coll_begin(self, *args):
+        self.begun.append(
+            [tuple(e) for e in self._real.combat_coll_roster_held()])
+        return self._real.combat_coll_begin(*args)
 
 
 def _record(monkeypatch):

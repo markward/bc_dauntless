@@ -319,8 +319,10 @@ _REQUIRED_BINDINGS = (
     "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
     "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
     "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
-    # The collision step (Task 5).
+    # The collision step (Task 5); its roster read natively and its
+    # constants pushed (Stage 11+12 Task C1).
     "combat_coll_begin", "combat_coll_next", "combat_coll_end",
+    "combat_coll_roster", "coll_push_constants", "coll_constants",
     # The debris chunks, native (Stage 11+12 Task C2, debris_chunks.h).
     "chunk_spawn", "chunks_tick", "chunks_live", "chunks_clear", "chunk_row",
     "chunk_set", "chunks_set_render_observer", "chunks_counts",
@@ -756,8 +758,8 @@ def reset() -> None:
         # drivers take theirs each call (site_compute_taken), but a test
         # calling a binding directly leaves its count: drained here so a
         # test never inherits another's (the proximity pass's driver,
-        # loop._proximity_pass, takes ProxReport's, 13, since Task B3).
-        # Collisions (12) has no driver take yet (Task C1).
+        # loop._proximity_pass, takes ProxReport's, 13, since Task B3;
+        # native_collisions.tick takes Collisions', 12, since Task C1).
         for k in range(_STAGE1112_TIMERS, len(_prof.COMPUTE_ROWS)):
             _h.combat_compute_take(k)
     # Pending frees apply to the mirror they were recorded against, before
@@ -10013,12 +10015,17 @@ _STAGE1112_TIMERS = 7
 # under the frame's "sim" phase). The row is _prof.COMPUTE_ROWS[k].
 TIMER_CLOAK, TIMER_WARP_STATES, TIMER_NEBULA, TIMER_RADIATION, \
     TIMER_TRACTORS = range(7, 12)
+# The collision step's released segments (Stage 11+12 Task C1: begin and
+# each next()), under host_loop's sim.collisions (its driver is
+# native_collisions.tick, which takes once per stage call).
+TIMER_COLLISIONS = 12
 # The proximity pass's released reports (Stage 11+12 Task B3), under
 # GameLoop.tick's gl.proximity (its driver is loop._proximity_pass).
 TIMER_PROX_REPORT = 13
 _SITE_HOME = {TIMER_CLOAK: "gl.cloak", TIMER_WARP_STATES: "gl.warp_states",
               TIMER_NEBULA: "sim", TIMER_RADIATION: "sim",
               TIMER_TRACTORS: "motion.tractors",
+              TIMER_COLLISIONS: "sim.collisions",
               TIMER_PROX_REPORT: "gl.proximity"}
 
 
