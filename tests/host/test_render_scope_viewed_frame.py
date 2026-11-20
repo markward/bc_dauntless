@@ -100,7 +100,8 @@ def _flush(r, sess):
 
 def _scope_hide(iid, hidden=True):
     """The render scope's persistent hide on `iid`'s session-map entry (the
-    hide mask's scope bit; host_loop._set_scope_visible's write)."""
+    hide mask's scope bit; the scene reconcile's write, natively since
+    Stage 11+12 Task D3: _h.render_reconcile)."""
     import _dauntless_host as h
     h.hide_set(iid, "scope", hidden)
 

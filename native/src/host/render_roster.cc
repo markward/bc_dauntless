@@ -142,6 +142,12 @@ std::vector<EntryRef> snapshot() {
 
 bool empty() { return st().order.empty(); }
 
+EntryRef find_key(PyObject* key) {
+    auto& s = st();
+    const auto it = s.index.find(key);
+    return it == s.index.end() ? EntryRef() : *it->second;
+}
+
 const std::list<EntryRef>& entries() { return st().order; }
 
 void find_by_value(PyObject* v, std::vector<Entry*>& out) {

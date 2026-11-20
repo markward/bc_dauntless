@@ -1,0 +1,69 @@
+// native/src/host/render_reconcile.h
+//
+// THE NATIVE RECONCILE DIFF (native App layer Stage 11+12 Task D3; spec
+// docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7.2
+// D3, ruling 12; our design).
+//
+// engine/host_loop.py `_reconcile_runtime_instances`'s viewed-frame branch,
+// its walk and its scope decisions (system-frames Plan 3 Task 3, Ruling 4)
+// in C, the deleted Python's order and arithmetic exactly:
+//
+//   for each set of App.g_kSetManager._sets.values() (iterated live, as the
+//   Python `for` did), in the VIEWED frame or the PLAYER's frame
+//   (frames.offset_between(view, set), then (player's set, set): the Set
+//   rows' frames, frames_rows.h; a set with no live Set row or an
+//   unresolved frame asks frames.offset_between itself, by attribute,
+//   counted `python_offsets`, the §12 rule):
+//     for each ShipClass of list(set._objects.values()):
+//       the player: visible iff the set is in the viewed frame;
+//       out of the viewed frame: hidden;
+//       no cull centre: no decision;
+//       else render_scope.within_draw_distance(GetWorldLocation() + the
+//       view offset, centre, shown) -- the SIM pose (the method, called by
+//       attribute: the transform store for every engine object), never the
+//       drawn pose -- `shown` = realized and its instance not scope-hidden
+//       when the walk began (the deleted `hidden = session.scope_hidden`
+//       snapshot);
+//       unrealized (no roster entry, or a None value): queued for realize
+//       when it is the player, visible, or undecided in the viewed set
+//       itself; the off-frame player is decided hidden after its realize;
+//     then the set's realize list is handed to `realize(set, ships)`
+//     (Python's unchanged realize_set_objects) BEFORE the next set is
+//     walked, and the set's decisions are applied after it (the scope bit
+//     on every roster entry holding the ship's instance, as hide_set):
+//     the deleted loop's order, so a ship held by two kept sets is
+//     realized in the first and decided in the second;
+//   then the TEARDOWN list: every roster entry, in roster (map) order,
+//   whose ship is in no kept set, as (ship, instance). Python runs its
+//   unchanged teardown body on each.
+// Steady state: no realize call, an empty list, no Python run but the
+// GetWorldLocation getters (C fixed getters for engine objects).
+//
+// THE SCOPE ARITHMETIC (render_scope.within_draw_distance, deleted): the
+// limit SHIP_DRAW_DISTANCE_GU, times (1 + SHIP_DRAW_HYSTERESIS) when
+// shown; dx*dx + dy*dy + dz*dz <= limit*limit, left to right. This TU is
+// on DAUNTLESS_HOST_EXACT_FP_SOURCES (no contraction), so it rounds as
+// Python did. The two constants are pushed by engine/systems/render_scope.py
+// at its import (render_reconcile_configure); a call before it raises.
+//
+// THREADS (ruling AB-2): it writes the hide mask's scope bit: main thread
+// only (store_offmain::require_main), never during a released compute.
+//
+// Holds no Python object between calls (nothing for the resets).
+//
+// Bindings (install):
+//   render_reconcile_configure(distance, hysteresis)
+//   render_reconcile(view, player, centre, realize) -> [(ship, iid)]
+//       view: the viewed set (not None); player: the game's player or
+//       None; centre: (x, y, z) in view coordinates or None; realize:
+//       realize(set, ships) for each set with ships to realize
+//   render_reconcile_counts() -> {"python_offsets": n}
+#pragma once
+
+#include <pybind11/pybind11.h>
+
+namespace dauntless::host::render_reconcile {
+
+void install(pybind11::module_& m);
+
+}  // namespace dauntless::host::render_reconcile

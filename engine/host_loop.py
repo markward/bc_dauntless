@@ -24,6 +24,9 @@ from engine.appc.ship_iter import (
     iter_active_ships as _iter_active_ships,
 )
 import _dauntless_host as _native_host  # required (native App layer 4a)
+# Imported for its side effect: it pushes the ship draw distance to the
+# native scene reconcile (Stage 11+12 Task D3, render_reconcile_configure).
+from engine.systems import render_scope as _render_scope  # noqa: F401
 import engine.dev_keybindings as dev_keybindings
 import engine.dev_mode as dev_mode
 import engine.dev_nebula_dials as dev_nebula_dials
@@ -6294,7 +6297,7 @@ class MissionSession:
         D2, native/src/host/hide_mask.h), on the session map's entries, so
         it leaves with an entry. Every other visibility writer is combined
         with it natively, so none re-shows them. A snapshot: written only
-        through _set_scope_visible."""
+        by the scene reconcile (_h.render_reconcile, Task D3)."""
         return hull_visibility.hidden_for("scope")
 
     def teardown(self, renderer) -> None:
@@ -6869,15 +6872,27 @@ def _cull_centre(view, player):
     return _frames.local_in(view, player)
 
 
-def _set_scope_visible(session, renderer, ship, visible: bool) -> None:
-    """Record `ship`'s render-scope visibility as the hide mask's persistent
-    scope bit on its session-map entry (native App layer Stage 11+12 Task D2;
-    never calls the renderer). `hull_visibility.flush` pushes the hull with
-    the other reasons; `session.scope_hidden` reads the bit back."""
-    iid = session.ship_instances.get(ship)
-    if iid is None:
-        return
-    _native_host.hide_set(iid, "scope", not visible)
+def _teardown_ship_instance(session, renderer, ship) -> None:
+    """The reconcile's REMOVAL of one realized ship: its instance destroyed
+    and every per-instance record keyed by it dropped. Both branches of
+    _reconcile_runtime_instances run it for each ship they remove."""
+    iid = session.ship_instances.pop(ship, None)
+    if iid is not None:
+        renderer.destroy_instance(iid)
+        # The per-instance records keyed by the dead iid (the same
+        # set teardown_set_objects drops): a recycled iid must not
+        # inherit them.
+        session.ship_glow_controllers.pop(iid, None)
+        session.ship_articulation.pop(iid, None)
+        session.ship_emitters.pop(iid, None)
+        session.ship_running_lights.pop(iid, None)
+        session.ship_running_light_specs.pop(iid, None)
+        _forget_part_labels(iid)
+        # (Its scope hide was a bit of its map entry: gone at the pop,
+        # Stage 11+12 Task D2.)
+        # The transform-slot binding died with the instance. (Its
+        # render-feed paths and native state went at the pop.)
+        session.slot_bindings.pop(ship, None)
 
 
 def _reconcile_runtime_instances(session, renderer, *,
@@ -6958,52 +6973,27 @@ def _reconcile_runtime_instances(session, renderer, *,
     # otherwise leave ghost planets of unrelated systems in the scene.
     view = _frames.viewing_set()
     if view is not None:
-        from engine.systems import render_scope
+        # These rules run natively (native App layer Stage 11+12 Task D3,
+        # native/src/host/render_reconcile.h): per kept set, in
+        # g_kSetManager._sets order, the set's ships in `_objects` order,
+        # the scope decision (render_scope's draw distance + hysteresis,
+        # from the SIM pose); each set's realize list comes back through
+        # `_realize` (realize_set_objects, unchanged) before the next set is
+        # walked, and its decisions (the hide mask's scope bit) are applied
+        # after it. The REMOVALS -- every realized ship in no kept set (a
+        # despawn, a set that left both the player's and the viewed frame;
+        # a ship merely out of range is HIDDEN, never removed) -- come back
+        # in the session map's order. Steady state: no realize, no removal.
         game = Game_GetCurrentGame()
         cur_player = game.GetPlayer() if game is not None else None
-        p_set = _frames.containing_set(cur_player)
         centre = _cull_centre(view, cur_player)
-        hidden = session.scope_hidden
-        live_ships = set()
-        for pSet in App.g_kSetManager._sets.values():
-            v_off = _frames.offset_between(view, pSet)
-            in_player_frame = (p_set is not None and
-                               _frames.offset_between(p_set, pSet) is not None)
-            if v_off is None and not in_player_frame:
-                continue
-            to_realize = []
-            decisions = []          # (ship, visible) to apply after realize
-            for ship in _iter_ships_in_set(pSet):
-                iid = session.ship_instances.get(ship)
-                if ship is cur_player:
-                    visible = v_off is not None
-                elif v_off is None:
-                    visible = False
-                elif centre is None:
-                    visible = None              # no decision this tick
-                else:
-                    loc = ship.GetWorldLocation()
-                    visible = render_scope.within_draw_distance(
-                        (loc.x + v_off[0], loc.y + v_off[1], loc.z + v_off[2]),
-                        centre, shown=iid is not None and iid not in hidden)
-                if iid is None:
-                    if (ship is cur_player or visible
-                            or (visible is None and pSet is view)):
-                        to_realize.append(ship)
-                        if visible is False:    # the player, off-frame
-                            decisions.append((ship, False))
-                    continue
-                live_ships.add(ship)
-                if visible is not None:
-                    decisions.append((ship, visible))
-            if to_realize:
-                realize_set_objects(session, pSet, renderer, verbose=verbose,
-                                    include_planets=pSet is view,
-                                    ships=to_realize)
-                live_ships.update(s_ for s_ in to_realize
-                                  if s_ in session.ship_instances)
-            for ship, visible in decisions:
-                _set_scope_visible(session, renderer, ship, visible)
+
+        def _realize(pSet, ships):
+            realize_set_objects(session, pSet, renderer, verbose=verbose,
+                                include_planets=pSet is view, ships=ships)
+        for ship, _iid in _native_host.render_reconcile(
+                view, cur_player, centre, _realize):
+            _teardown_ship_instance(session, renderer, ship)
     else:
         viewed = App.g_kSetManager.get_explicit_rendered_set()
         live_ships = set()
@@ -7013,30 +7003,10 @@ def _reconcile_runtime_instances(session, renderer, *,
             if any(ship not in session.ship_instances for ship in set_ships):
                 realize_set_objects(session, pSet, renderer, verbose=verbose,
                                     include_planets=pSet is viewed)
-
-    # REMOVALS: any realized ship not in the live (kept) roster is destroyed
-    # and forgotten — covers despawns and ships whose set left both the
-    # player's and the viewed frame. A ship merely out of range is HIDDEN
-    # above, never removed here.
-    for ship in list(session.ship_instances.keys()):
-        if ship not in live_ships:
-            iid = session.ship_instances.pop(ship, None)
-            if iid is not None:
-                renderer.destroy_instance(iid)
-                # The per-instance records keyed by the dead iid (the same
-                # set teardown_set_objects drops): a recycled iid must not
-                # inherit them.
-                session.ship_glow_controllers.pop(iid, None)
-                session.ship_articulation.pop(iid, None)
-                session.ship_emitters.pop(iid, None)
-                session.ship_running_lights.pop(iid, None)
-                session.ship_running_light_specs.pop(iid, None)
-                _forget_part_labels(iid)
-                # (Its scope hide was a bit of its map entry: gone at the
-                # pop, Stage 11+12 Task D2.)
-                # The transform-slot binding died with the instance. (Its
-                # render-feed paths and native state went at the pop.)
-                session.slot_bindings.pop(ship, None)
+        # REMOVALS: any realized ship in no set is destroyed and forgotten.
+        for ship in list(session.ship_instances.keys()):
+            if ship not in live_ships:
+                _teardown_ship_instance(session, renderer, ship)
 
     # PLAYER/CAMERA: detect a player identity change (covers RecreatePlayer).
     _sync_player_identity(session, on_player_change)

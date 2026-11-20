@@ -52,6 +52,7 @@
 #include "debris_chunks.h"
 #include "render_roster.h"
 #include "hide_mask.h"
+#include "render_reconcile.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -22394,6 +22395,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::rock_ghosts::install(m);
     dauntless::host::render_roster::install(m);
     dauntless::host::hide_mask::install(m);
+    dauntless::host::render_reconcile::install(m);
     dauntless::host::collision_stops::install(m);
 
     m.def("transform_get_rotation_col",

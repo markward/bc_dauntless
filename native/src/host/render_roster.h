@@ -123,6 +123,9 @@ bool empty();
 // The entries in map order, for a walk that makes no Python callout (one
 // that may would use snapshot()).
 const std::list<EntryRef>& entries();
+// The entry of key `key` (identity, as the map's), null for none (the
+// scene reconcile's `session.ship_instances.get(ship)`, Task D3).
+EntryRef find_key(PyObject* key);
 // The entries whose value is `v` (map order not kept): an InstanceId by its
 // code, any other value by Python == (a raised comparison is cleared and
 // reads unequal). Empty for none.

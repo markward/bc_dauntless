@@ -43,6 +43,7 @@ set(HOST_BINDINGS_SOURCES
     collision_stops.cc
     render_roster.cc
     hide_mask.cc
+    render_reconcile.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -72,6 +73,10 @@ set(HOST_BINDINGS_SOURCES
 #   hide_mask.cc         the hide mask (Stage 11+12 D2; no float
 #                        arithmetic: listed for the Debug -O2, as it walks
 #                        the roster every frame)
+#   render_reconcile.cc  the native reconcile diff (Stage 11+12 D3): the
+#                        view offset's additions and the draw-distance
+#                        compare (render_scope.within_draw_distance), the
+#                        deleted Python's arithmetic
 #   presentation_rng.cc  the presentation generator P (Stage 9+10 D1): its
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
@@ -158,6 +163,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     collision_stops.cc
     render_roster.cc
     hide_mask.cc
+    render_reconcile.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
