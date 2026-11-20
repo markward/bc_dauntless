@@ -17,10 +17,12 @@
 // docs/superpowers/specs/2026-11-12-native-app-stage1-collisions-design.md
 // section 3). The C++ twin of engine/appc/collisions.py's LOOP --
 // tick_collisions, _apply_overlay_all, resolve_collisions -- as a resumable
-// session that STOPS at every contact so Python can run its events and
-// damage (engine/appc/native_collisions.py, the driver). Its frozen Python
-// reference is tests/helpers/collision_oracle.py: a change here changes the
-// oracle in the same commit.
+// session that STOPS at every contact so its events and damage run between
+// segments (native/src/host/collision_stops.h, the stop loop, since native
+// App layer Stage 11+12 Task C4; engine/appc/native_collisions.py the
+// setup). Its frozen Python oracle was retired with C4 (ruling 24): the
+// contract is the recorded vectors, tests/unit/test_collision_vectors.py
+// (R2); a change here that moves one is a behaviour change.
 //
 // THE SESSION.
 //   coll_begin: _apply_overlay_all over EVERY roster entry (position +=

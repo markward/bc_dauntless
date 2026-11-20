@@ -4,15 +4,15 @@ its members from the SetIndex ``collidables`` roster, not the Python
 ``collisions.iter_collidables`` walk.
 
 The contract is ORDER EQUALITY with the frozen walk
-(tests/helpers/collision_oracle.iter_collidables): the (kind, key) list the
+(tests/helpers/collision_diff.iter_collidables, kept from the oracle Stage
+11+12 Task C4 retired): the (kind, key) list the
 step is handed -- members in ``_sets`` order, each set in slot order with
 multiplicity, the ``GetRadius() > 0.0`` filter read per member at scan time
 (GetRadius's own rule), row-less members refused and counted, then the
 debris-chunk tail in the chunks' live order (``debris_chunk.live()``) -- is the one the walk
 gives. Pair order, and so ET_OBJECT_COLLISION / ET_PLANET_COLLISION order,
-follows from it (the bit-exact differential,
-tests/integration/test_native_collisions_differential.py, checks the
-events themselves).
+follows from it (the collision vectors, tests/unit/
+test_collision_vectors.py (R2), check the events themselves).
 """
 import math
 import random
@@ -38,7 +38,7 @@ from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
-from tests.helpers import collision_oracle  # noqa: E402
+from tests.helpers import collision_diff  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
 DT = 1.0 / 60.0
@@ -238,7 +238,7 @@ def test_the_step_is_handed_the_frozen_walks_order(monkeypatch, seed):
     included; the own-GetRadius ships were asked."""
     _scene(seed)
     _OwnRadius.calls = 0
-    members = list(collision_oracle.iter_collidables())
+    members = list(collision_diff.iter_collidables())
     own_asks = _OwnRadius.calls
     rec = _record(monkeypatch)
     _OwnRadius.calls = 0
@@ -260,7 +260,7 @@ def test_the_scenes_reach_every_case():
         made = _scene(seed)
         listed = [o for s in App.g_kSetManager._sets.values()
                   for o in s._objects.values()]
-        members = list(collision_oracle.iter_collidables())
+        members = list(collision_diff.iter_collidables())
         for o in made:
             if isinstance(o, App._NamedStub):
                 continue
@@ -382,7 +382,7 @@ def test_a_nan_radius_is_filtered_as_python_filters_it(monkeypatch):
     b.SetRadius(2.0)
     b.SetScale(float("inf"))
     s.AddObjectToSet(_place(b, (100.0, 0.0, 0.0)), "B")
-    assert list(collision_oracle.iter_collidables()) == [b]
+    assert list(collision_diff.iter_collidables()) == [b]
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
     assert rec.begun == [[(0, b.__dict__["_nslot"])]]

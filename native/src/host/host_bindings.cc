@@ -13,6 +13,7 @@
 #include "aitree.h"
 #include "native_roster.h"
 #include "combat_effect_queue.h"
+#include "collision_stops.h"
 #include "combat_write_apply.h"
 #include "event_bus.h"
 #include "gil_guard.h"
@@ -4755,6 +4756,20 @@ bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
 }
 }  // namespace dauntless::host::proxpass
 
+// THE COLLISION WALK'S SEGMENT (Stage 11+12 Task C4, collision_stops.h): one
+// segment of the pair walk up to the next stop, released (ComputeSite::
+// Collisions, timer 12; C1's one release per segment, ruling 5). Its two
+// callers: the C stop loop (collisions_run) and the combat_coll_next
+// binding. (Declared in collision_stops.h, so defined outside this file's
+// anonymous namespace, which is closed and reopened around it.)
+namespace dauntless::host::collision_stops {
+std::optional<dauntless::combat::CollRecord> coll_next_step() {
+    namespace cb = dauntless::combat;
+    return released_compute(ComputeSite::Collisions,
+                            [] { return cb::collision_step().next(); });
+}
+}  // namespace dauntless::host::collision_stops
+
 namespace {
 
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
@@ -5874,6 +5889,25 @@ PyMethodDef g_dmg_set_max_condition_def = {
     "Python."};
 
 }  // namespace
+
+// The combat_apply_hit binding's body for a C caller (collision_stops.h:
+// the collision walk's damage entries, Stage 11+12 Task C4): the target's
+// representability, then damage.h apply_hit, under the applier context
+// `ctx` (dmg_fast_run: installed, the previous one restored and the pins
+// emptied after). True or the fallback's reason; nullptr with an error set.
+PyObject* dauntless::host::collision_stops::apply_hit_native(
+    const dauntless::combat::HitInput& in,
+    const dauntless::combat::DamageContext& dc, PyObject* source,
+    PyObject* ctx) {
+    namespace cb = dauntless::combat;
+    return dmg_fast_run(ctx, [&] {
+        if (!cb::dmg_target_representable(cb::mirror(), in.ship))
+            return DmgRun::Unrepresentable;
+        return damage_run_why(
+            [&](cb::DamageOut& out) { cb::apply_hit(cb::mirror(), in, dc, out); },
+            source);
+    });
+}
 
 // benchmark-only (phase 6 B0): the TGPoint3 class bench_new_point builds.
 // Intentionally leaked (never destroyed): a static py::object destructing at
@@ -22291,6 +22325,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
+    dauntless::host::collision_stops::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {
@@ -24607,7 +24642,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "for the step scan.");
         // The collision stage's members (Stage 4c Task 3, spec 2026-11-15-
         // native-app-stage4c-rosters-design.md section 2.3; the frozen walk
-        // is tests/helpers/collision_oracle.iter_collidables): the
+        // is tests/helpers/collision_diff.iter_collidables): the
         // Collidables roster, read whole as combat_roster_objects reads it
         // (the walk ran no Python between members but the filter below),
         // then, in roster order, each member kept when `obj.GetRadius() >
@@ -26710,54 +26745,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_coll_next",
               []() -> py::object {
                   // One segment of the pair walk, up to the next stop (or the
-                  // end), released (Stage 11+12 Task C1, ruling 5): a stop's
-                  // events run in Python between segments, GIL held.
-                  const auto r = released_compute(ComputeSite::Collisions, [] {
-                      return cb::collision_step().next();
-                  });
+                  // end), released (Stage 11+12 Task C1, ruling 5) through
+                  // the shared step the C stop loop uses (Task C4,
+                  // collision_stops.h): a stop's events run between
+                  // segments, GIL held.
+                  namespace cs = dauntless::host::collision_stops;
+                  const auto r = cs::coll_next_step();
                   if (!r) return py::none();
-                  static const auto body = [](const cb::CollBody& b) {
-                      return py::make_tuple(coll_v3(b.center), b.radius,
-                                            b.inv_mass, b.movable,
-                                            coll_v3(b.velocity),
-                                            coll_v3(b.angular), b.shrink);
-                  };
-                  py::dict d;
-                  d["kind"] = r->kind;
-                  d["i"] = r->i;
-                  d["k"] = r->k;
-                  d["b_offset"] = coll_v3(r->b_offset);
-                  if (r->kind == cb::kCollAsk) {
-                      d["why"] = r->why;
-                      d["body_a"] = body(r->body_a);
-                      d["body_b"] = body(r->body_b);
-                      return std::move(d);
-                  }
-                  d["contact"] = coll_v3(r->contact);
-                  d["normal"] = coll_v3(r->normal);
-                  d["pen"] = r->pen;
-                  d["r_small"] = r->r_small;
-                  d["boundary_a"] = coll_v3(r->boundary_a);
-                  d["boundary_b"] = coll_v3(r->boundary_b);
-                  d["reach"] = r->reach;
-                  d["j"] = r->j;
-                  d["v_rel"] = r->v_rel;
-                  d["damage"] = r->damage;
-                  d["scuff_r"] = r->scuff_r;
-                  d["flash_r"] = r->flash_r;
-                  d["tan_a"] = r->has_tan ? py::object(coll_v3(r->tan_a))
-                                          : py::object(py::none());
-                  d["tan_b"] = r->has_tan ? py::object(coll_v3(r->tan_b))
-                                          : py::object(py::none());
-                  d["shielded_a"] = r->shielded_a;
-                  d["shielded_b"] = r->shielded_b;
-                  d["bubble"] = r->bubble;
-                  d["ship_is_a"] = r->ship_is_a;
-                  d["movable_a"] = r->movable_a;
-                  d["movable_b"] = r->movable_b;
-                  return std::move(d);
+                  return cs::record_dict(*r);
               },
-              "The next stop of the collision step (a dict), or None.");
+              "The next stop of the collision step (a dict), or None "
+              "(tests; the stage's loop is collisions_run).");
         m.def("combat_coll_end", [] { cb::collision_step().end(); },
               "Abandon the collision step's session.");
         m.def("combat_k0_reset_counts",

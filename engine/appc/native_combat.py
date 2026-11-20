@@ -323,6 +323,10 @@ _REQUIRED_BINDINGS = (
     # constants pushed (Stage 11+12 Task C1).
     "combat_coll_begin", "combat_coll_next", "combat_coll_end",
     "combat_coll_roster", "coll_push_constants", "coll_constants",
+    # The collision walk's stops, native (Stage 11+12 Task C4,
+    # collision_stops.h).
+    "collisions_run", "collisions_stop_counts",
+    "collisions_reset_stop_counts",
     # The debris chunks, native (Stage 11+12 Task C2, debris_chunks.h).
     "chunk_spawn", "chunks_tick", "chunks_live", "chunks_clear", "chunk_row",
     "chunk_set", "chunks_set_render_observer", "chunks_counts",

@@ -40,6 +40,7 @@ set(HOST_BINDINGS_SOURCES
     frames_rows.cc
     debris_chunks.cc
     rock_ghosts.cc
+    collision_stops.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -100,6 +101,10 @@ set(HOST_BINDINGS_SOURCES
 #   rock_ghosts.cc       the rock ghost pairs (Stage 11+12 C3): the
 #                        countdown's -= dt, the frame shift and the
 #                        separation compare: the deleted Python's arithmetic
+#   collision_stops.cc   the collision walk's stops (Stage 11+12 C4): the
+#                        hull trace's origin, distance and frame shifts and
+#                        the hit point's translation back: the deleted
+#                        Python's arithmetic
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
 # native/src/combat does. MSVC gets /fp:precise, its default: whether that
@@ -142,6 +147,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     hit_present.cc
     debris_chunks.cc
     rock_ghosts.cc
+    collision_stops.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

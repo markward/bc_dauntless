@@ -80,10 +80,12 @@ SITE_BINDING = {
     "warp_states": "combat_warp_states_step",
     "nebula": "combat_nebula_step", "radiation": "combat_radiation_step",
     "tractors": "combat_tractor_force_step",
-    # The collision step (Task C1): begin's snapshot and each next()'s
-    # segment are released, so its compute calls are both bindings' calls
-    # (test_every_compute_call_runs_with_the_gil_released adds the begins).
-    "collisions": "combat_coll_next",
+    # The collision step (Task C1): begin's snapshot and each segment of
+    # the walk are released. Since Task C4 the segments are taken in C by
+    # collisions_run (one per stop, and the tail), so its compute calls are
+    # the begins, the runs and the stops
+    # (test_every_compute_call_runs_with_the_gil_released).
+    "collisions": "collisions_run",
     # The proximity pass (Task B3): one released compute per REPORT, i.e.
     # per pass plus one per row whose handler may have run, so its count is
     # the reports its test-only observer sees, not its binding's calls
@@ -193,6 +195,8 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         spied = _spy_calls(mp, tuple(SITE_BINDING[n] for n in LIVE)
                            + ("combat_coll_begin",))
         k1_before = nc.counts()["k1_records"]
+        from engine.appc import native_collisions
+        stops_before = native_collisions.counts()
         from engine.appc import proximity_table
         reports = []
         proximity_table.install_pass(
@@ -206,6 +210,9 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
             proximity_table.install_pass()
         got = _h.combat_gil_probe_take()
         k1_sessions = nc.counts()["k1_records"] - k1_before
+        stops_after = native_collisions.counts()
+        stops = sum(stops_after[k] - stops_before[k]
+                    for k in ("impacts", "grinds", "asks"))
     print("GIL probe:", got, "binding calls:", spied,
           "K1 sessions:", k1_sessions)
     # Every binding call made one compute call, and each ran released. K1
@@ -221,10 +228,10 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # The proximity pass: one released report per report its observer saw
     # (each pass at least one).
     want[PROX_REPORT] = len(reports)
-    # The collision step: one released begin and one released next() per
-    # segment.
+    # The collision step: one released begin, and per run one released
+    # segment per stop plus the tail.
     want[COLLISIONS] = (spied["combat_coll_begin"]
-                        + spied["combat_coll_next"])
+                        + spied["collisions_run"] + stops)
     assert reports.count(0) >= 240, reports[:10]
     assert got["calls"] == want, (got, spied, k1_sessions, len(reports))
     assert all(got["calls"][i] > 0 for i in LIVE_SITES), got

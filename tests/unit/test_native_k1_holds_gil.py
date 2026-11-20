@@ -79,13 +79,12 @@ RELEASED = {
         "K4", "cb::k4_eligible(cb::mirror(), cb::step_scan(), player, "
               "max_count, prox_w, size_w)"),
     # The collision step (Stage 11+12 Task C1, spec 2026-11-20 §6.2 C1,
-    # ruling 5): begin's overlays and snapshot, and each segment of the
-    # pair walk between stops.
+    # ruling 5): begin's overlays and snapshot. Each segment of the pair
+    # walk between stops is coll_next_step's (FUNCTIONS; Task C4).
     "combat_coll_begin": (
         "Collisions", "cb::collision_step().begin(std::move(roster), "
                       "std::move(frames), k, dt, resolve_pairs, "
                       "npc_shields_off, player)"),
-    "combat_coll_next": ("Collisions", "cb::collision_step().next()"),
 }
 
 # free function -> (its ComputeSite, the one compute call the release
@@ -93,6 +92,9 @@ RELEASED = {
 # combat_k1_next and the C K1 session, host_bindings.cc k1session).
 FUNCTIONS = {
     "k1_step": ("K1", "cb::k1_kernel().next()"),
+    # One segment of the collision walk (Stage 11+12 Task C4): the C stop
+    # loop (collision_stops.cc collisions_run) and combat_coll_next.
+    "coll_next_step": ("Collisions", "cb::collision_step().next()"),
 }
 
 # Any of these inside a binding would release (or let pybind release) the
@@ -219,6 +221,23 @@ def test_k1_applies_after_the_release(source):
     for gone in ("k1_scan(", "k1_launch_recheck(", "applier.apply("):
         assert gone not in code, gone
     assert code.index("k1_append_entries(") > at
+
+
+def test_the_collision_walks_two_callers_step_through_the_shared_function(
+        source):
+    """combat_coll_next and the C stop loop (collision_stops.cc, a unit of
+    its own) both run a segment of the walk through coll_next_step (Stage
+    11+12 Task C4): the Collisions site is released only there and in
+    begin's binding."""
+    _text, code = source
+    binding, _raw = _bindings(source)["combat_coll_next"]
+    assert "coll_next_step()" in binding
+    assert "released_compute" not in binding
+    assert len(re.findall(r"released_compute\(\s*ComputeSite::Collisions\b",
+                          code)) == 2
+    stops = (BINDINGS.parent / "collision_stops.cc").read_text()
+    assert "coll_next_step()" in stops
+    assert "released_compute" not in stops
 
 
 def test_k1s_two_callers_step_through_the_shared_function(source):

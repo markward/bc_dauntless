@@ -1169,9 +1169,11 @@ def tick_collisions(dt: float, ship_instances=None):
     excluded from pair resolution but its existing overlay still plays out.
 
     Always the native step (engine/appc/native_collisions.py; native App
-    layer Stage 1, no switch). The Python loop's frozen reference copy is
-    tests/helpers/collision_oracle.py (native App layer Stage 3e Task 6
-    deleted its live copy, the whole-frame fallback for a roster entry
-    with no mirror row: such an entry is now refused)."""
+    layer Stage 1, no switch; its stops in C since Stage 11+12 Task C4,
+    native/src/host/collision_stops.h). The Python loop's frozen reference
+    copy was retired with C4 (ruling 24): the contract is the collision
+    vectors, tests/unit/test_collision_vectors.py (R2). (Native App layer
+    Stage 3e Task 6 deleted its live copy, the whole-frame fallback for a
+    roster entry with no mirror row: such an entry is now refused.)"""
     from engine.appc import native_collisions
     return native_collisions.tick(dt, ship_instances)

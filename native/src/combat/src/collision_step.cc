@@ -1,9 +1,9 @@
 // The native collision step -- see collision_step.h. Each block ports the
 // Python named in its comment (engine/appc/collisions.py), statement by
 // statement: double everywhere, the same operand order, every NaN branch as
-// Python's comparison takes it. Pinned bitwise by
-// tests/integration/test_native_collisions_differential.py against the
-// frozen oracle (tests/helpers/collision_oracle.py).
+// Python's comparison takes it. Pinned bitwise by the collision vectors,
+// tests/unit/test_collision_vectors.py (R2; recorded while the retired
+// frozen oracle agreed with this step).
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

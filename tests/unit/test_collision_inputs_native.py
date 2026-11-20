@@ -8,8 +8,9 @@
   the debris chunks in their live order), the frames are the Set rows'
   (Task A3), the constants the table ``native_collisions.push_constants``
   pushed at import (and that every setter re-pushes), never per frame.
-* ``begin``'s snapshot and each ``combat_coll_next()`` (one segment of the
-  pair walk, up to the next stop) run with the GIL released at
+* ``begin``'s snapshot and each segment of the pair walk, up to the next
+  stop (``combat_coll_next()``'s step, which the C stop loop
+  ``collisions_run`` takes since Task C4) run with the GIL released at
   ``ComputeSite::Collisions`` (compute timer 12, the ``collisions.compute``
   profiler row under ``sim.collisions``), so a stop's SDK events still run
   between segments, with the GIL held (ruling 5: never across a stop).
@@ -197,23 +198,31 @@ def test_the_constants_push_refuses_off_the_main_thread(monkeypatch):
 
 # ── the release ────────────────────────────────────────────────────────────
 
+def _segments(calls):
+    """The walk's segments in a stage call: since Task C4 they are taken in
+    C (collisions_run), one per stop and the tail per run."""
+    c = native_collisions.counts()
+    return calls["collisions_run"] + c["impacts"] + c["grinds"] + c["asks"]
+
+
 def test_collisions_compute_released(monkeypatch):
     """With the probe armed, one stage call makes one released compute for
-    begin and one per next() (each segment up to a stop, and the tail),
-    all at the Collisions site and none elsewhere; the walk still stopped
-    at the contact, with the GIL held for its events."""
+    begin and one per segment of the walk (each up to a stop, and the
+    tail), all at the Collisions site and none elsewhere; the walk still
+    stopped at the contact, with the GIL held for its events."""
     _head_on()
-    calls = _spy(monkeypatch, "combat_coll_begin", "combat_coll_next")
+    calls = _spy(monkeypatch, "combat_coll_begin", "collisions_run")
     _h.combat_gil_probe_arm(True)
     try:
         collisions.tick_collisions(DT)
     finally:
         _h.combat_gil_probe_arm(False)
     got = _h.combat_gil_probe_take()
-    n = calls["combat_coll_begin"] + calls["combat_coll_next"]
+    n = calls["combat_coll_begin"] + _segments(calls)
     assert calls["combat_coll_begin"] == 1
+    assert calls["collisions_run"] == 1
     assert native_collisions.counts()["impacts"] == 1
-    assert calls["combat_coll_next"] == 2        # the stop, then the tail
+    assert n == 3                       # begin, the stop, then the tail
     assert got["calls"][SITE] == got["released"][SITE] == n, got
     assert sum(got["calls"]) == n, got
     assert got["released"] == got["calls"], got
@@ -259,11 +268,11 @@ def _profiled(scope):
 def test_the_driver_records_its_compute_row(monkeypatch):
     """Under the stage's scope (sim.collisions, host_loop's), one stage call
     reports collisions.compute once, its calls the segments (begin + each
-    next), parented to the stage; the timer is drained."""
+    segment of the walk), parented to the stage; the timer is drained."""
     _head_on()
-    calls = _spy(monkeypatch, "combat_coll_begin", "combat_coll_next")
+    calls = _spy(monkeypatch, "combat_coll_begin", "collisions_run")
     got, parents, raw = _profiled("sim.collisions")
-    n = calls["combat_coll_begin"] + calls["combat_coll_next"]
+    n = calls["combat_coll_begin"] + _segments(calls)
     assert n == 3
     assert got.get("collisions.compute") == n, got
     assert parents["collisions.compute"] == "sim.collisions", parents
