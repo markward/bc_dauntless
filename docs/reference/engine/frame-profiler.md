@@ -511,6 +511,16 @@ ships at lower frequency; (c) move hot paths to C++.
   (`combat_subsys_run`'s `subsystems::run`, compute timer 6), the only part
   of that stage run with the GIL released (native App layer Stage 3d); it
   reports apart as `subsystems.kernel@<scope>` under any other scope.
+  Stage 11+12 compute rows (native App layer; each is ONLY the released
+  compute call of one stage, taken by its driver in a `finally` via
+  `native_combat.site_compute_taken`, homes in `native_combat._SITE_HOME`):
+  `cloak.compute` under `gl.cloak`, `warp_states.compute` under
+  `gl.warp_states`, `nebula.compute` and `radiation.compute` under `sim`,
+  `tractors.compute` under `motion.tractors`, `collisions.compute` under
+  `sim.collisions` (one call per released segment of the walk) and
+  `prox.compute` under `gl.proximity` (the proximity report). As with the
+  kernel rows, a driver run under another scope reports apart as
+  `<row>@<scope>`.
   `planet_detail` (clipmap bake for the planet surface detail pass) is a
   top-level, GPU-timed scope — a sibling of `space`/`bloom`/`post`, not
   nested under any of them.

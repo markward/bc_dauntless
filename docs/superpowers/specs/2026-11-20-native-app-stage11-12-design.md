@@ -112,7 +112,7 @@ needs Python / the GIL" is what is left after the stage, by part.
 | A3 frames table on the Set row | `_beam_frames`, `_step_frames`, `set_frames`, the feeds' per-frame `frames.frame_of` walks | the doors (SetName, mark_mapped, resolve reset): Python, rare |
 | B1 env stages released | none (already native) | the gather/apply around each call (GIL, µs) |
 | B2 K4 + native step scan | the per-tick Python `ships` list into the scan | K4's PyList result build |
-| B3 proximity table native + released report | `_build` / `_build_pass` on every epoch move | `_run` per reported row (SDK `ConditionInRange` handlers: SDK-forced), `_finish_old_way` |
+| B3 proximity table native + released report (Corrected at END: a death moves the epoch once; see §5.2) | `_build` / `_build_pass` on every epoch move | `_run` per reported row (SDK `ConditionInRange` handlers: SDK-forced), `_finish_old_way` |
 | B4 AI walk guard | none | every bridge op (SDK scripts, preprocessors, conditions, EvalFuncs: SDK-forced); the walk stays GIL-held (ruling 2) |
 | C1 collision inputs + per-segment release | `set_frames`, `constants()`, the debris tail loop, `list(_manager_sets())` | the stops (C4 shrinks them to SDK event posts) |
 | C2 debris chunks | `debris_chunk.tick` per frame | `spawn` (S2 draws: gameplay), `_destroy` |
@@ -417,6 +417,11 @@ twice — the tree release's `ProximityCheck.RemoveAndDelete`
 removal (`ship_death._remove:211` → `sets.py:507`, `touch_sets`). This
 stage does not change it.
 
+**Corrected at END:** a ship death moves the proximity epoch ONCE, not
+twice. Only the tree release's `touch` moves it. `ship_death._remove` calls
+no proximity door (Task 0's R6 pins that, and B3 confirmed it). The same
+correction applies to the §1.2 B3 row and anywhere else this spec says "twice".
+
 **B4. The AI walk: guard, not release** (ruling 2). `enter_core` opens a
 `NoPythonScope` around each core segment (set on entry and on each op
 return, cleared for the op), so a Python touch from inside the core aborts
@@ -648,6 +653,17 @@ instance's `sim_view_offset`, as HIT_PRESENT (§7.5).
   before `_sync_instance_transforms`, the camera and `_apply_render_origin`
   (`tests/host/test_scene_reconcile_ordering.py`); the hand-off within a
   frame (`_rebase_player_render`, `_rebase_view`) precedes the view push.
+  **Corrected at END (the order as built, `engine/host_loop.py`):** the
+  hand-off itself (`handoff.tick(player)`, part of the sim) runs first. The
+  viewed set is then pushed (`_push_frame_view`) right before
+  `_reconcile_scene`; the chunk tick pushes it once earlier in the frame
+  for its own readers. After the reconcile, `_xform_buf.capture()` runs and
+  only then `_rebase_player_render` and `_rebase_view`, which re-seed the
+  drawn pose and the cameras for the new region. They run before the
+  handover smoother, `_sync_instance_transforms`, the camera and
+  `_apply_render_origin`. So the rebase calls FOLLOW the view push; they do
+  not precede it. A frozen frame (pause) pushes the view and reconciles the
+  same way.
 - Attached dynamic lights still resolve in `frame()` after the transform
   sweep (`test_attached_lights_resolve_ordering.py`); item E emits
   body-frame entries.
@@ -774,7 +790,7 @@ renderer recording its calls; `tests/helpers/fake_instances.py`).
 | R2 | Collisions | `tests/fixtures/collision_vectors.json.gz` | `collision_diff` scenes + directed ones (planet impact, ship-ship, grind, chunk-ship, chunk-chunk, ASK, disabled masks, a handler mutating shields mid-walk, a handler removing a member): per frame the event posts in order, each `apply_hit`'s normalised arguments, poses and chunk poses after |
 | R3 | Debris + ghosts | `tests/fixtures/debris_ghost_vectors.json.gz` | chunk spawn (S2 scripted), ticks across a frame change, cap eviction, mask release; ghost pairs: expiry, peer gone (chunk evicted, ship dead, out of set), clear, a raise in `spheres_clear` |
 | R4 | Audio pump | `tests/fixtures/audio_pump_vectors.json.gz` | null-backend call log over: owner moves, owner freed, dead pid, re-attach, cross-frame node, no view, a teleport (≥ c) |
-| R5 | Contacts | `tests/fixtures/contact_refresh_vectors.json.gz` | records before / after (planet radius, absent ship, observer in no set) |
+| R5 | Contacts | `tests/fixtures/contact_refresh_vectors.json.gz` | records before / after (planet radius, absent ship, observer in no set) | **Corrected at END:** a planet's contact record is KEPT, never re-measured (ruling M1; `perception.py` lists ships only), so "planet radius" is not an input. |
 | R6 | Proximity build | `tests/fixtures/proximity_build_vectors.json.gz` | the built table rows (order, want, centre, r2) for directed check lists; the epoch moves across a scripted death (tree release, end of linger) |
 | R7 | Step scan | `tests/fixtures/step_scan_vectors.json.gz` | `combat_step_dump()` after scans of scripted fleets (rocks, a row-less double, a ship leaving its set mid-tick) |
 | R8 | Frames | `tests/fixtures/frames_table_vectors.json` | for every set of scripted systems: `frame_of` key class (system / own) and anchor hex, across `mark_mapped`, `SetName`, `resolve.reset_cache` |
@@ -856,6 +872,22 @@ read through the C-API, counted, where the deleted Python read one
 a counted refusal where today's code refuses (roster keys with no row,
 collision `no_row`). No per-call patch gate on any App method (programme
 §3.2).
+
+**Corrected at END: the override split is a deliberate rule, not an
+accident.** Two groups of readers treat a class override of
+`GetWorldLocation`, `GetTranslate`, `GetRadius` and `GetContainingSet`
+differently:
+- The scene reconcile, the audio attached-source pump and the contact
+  refresh honour an override. They read the store or the row only while
+  the method is the stock one; an override is called and counted as a
+  fallback (`python_positions`, `python_radii`, the reconcile's and pump's
+  counted Python reads).
+- The rock ghost walk and the collision walk read rows and ignore an
+  override (rulings C3-3 and the collision rulings C1/C4: state reads come
+  from rows, the 9+10 patch rule).
+The reason: the first group draws or reports what a mod's override says a
+ship is; the second decides physics from the sim state, which an override
+must not change.
 
 ## 13. Rulings
 
@@ -1091,3 +1123,92 @@ survive a code read.
 | §1.4 "11d-2 waits for Stage 10" | **met** (HIT_PRESENT, decals, scuffs native in 9+10); see ruling 4 |
 | Costs from SIG-248 (pre-9+10) | **superseded** by SIG-252..254 (C-664..C-667) for planning |
 | Not covered by the recon: `tick_audio` (8.3%), `render_all` (6.5%), `_pump_contacts` (6.4%), the rating callbacks | **added** (E1, ruling 1, E2, E3) |
+
+## 19. Outcome (as built)
+
+Branch `ws/native-app-stage1112` off `ca70fd81b`; 55 commits to `a58ef07bd`.
+Task 0 recorded the contracts R1-R9 before any code moved
+(`6f6ba4b50`, `7029a601a`, `631eb5c99`, `83a917154`, `d7a38612c`). Reviews
+were folded into per-track reviews (ruling R0-1, R0-3); every track was
+reviewed and each fix round re-reviewed.
+
+**Track A (foundations).** A1 `4b14b3e71`: the compute-site enum and timers,
+the Debug GIL guard (`NoPythonScope` / `AllowPythonScope`), tripwires, source
+and CMake guards. A2 `7a6cd39b3`: the transform store's off-main rule (queue,
+defer frees, refuse alloc) and P's main-thread check. A3 `269d69019`,
+`6ad90358c`: the frames table on the Set row (system frame, anchor, -2 for
+unresolved, `set_in_manager`); `_beam_frames`, `_step_frames`, `set_frames`
+and `combat_step_frames` are deleted. Accepted: A2-1 (thread check before the
+tripwire), A2-2 (held-compute test on kernel M), A2-3 (only one owned_fast
+branch deleted), A3-1 (sets outside the set manager are refused as before),
+A3-2 (a broken system map is a counted `frames` skip, not a raise), P1.
+Fix round `c451db019`, `d5cb5cde8` (AB-1 to AB-5): the effect-queue tripwire
+is removed (AB-1); off-main writers never land in a released compute: queued
+if a real off-main caller exists, else refused (AB-2); the frame door logs
+(AB-3).
+
+**Track B (held sim stages).** B1 `5618c372a`, `46684c08a`: cloak, warp
+states, nebula, radiation and tractors released, with their `*.compute`
+profiler rows (B1-1). B2 `f7fd106cb`: K4 released; the step scan reads the
+Ships roster once a tick. B3 `672a2e098`, `df7c3f1ce`: the proximity table is
+built and held in C, the report released (`prox.compute`). B4 `5b5f5eb38`: the
+AI walk core runs under `NoPythonScope`, every bridge op under
+`AllowPythonScope`; ops are counted per tick. Spec corrected: a death moves
+the proximity epoch once (§5 B3 / §1.2).
+
+**Track C (collisions, debris, ghosts).** C2 `c1e7eda12`, `58303305b`,
+`298d5fb99`: debris chunks are native records with a native tick (C2-1: a
+chunk answers from its row frame for any set). C3 `b49d4bc06`: rock ghost
+pairs are a native table (C3-1: `obj_deleted` is not read, as the deleted
+Python did not; C3-2: a freed row reads as gone; C3-3: live-row peers use
+state reads). C1 `53aef46c0`: collision inputs come from rows and C state;
+the walk is released per segment (`collisions.compute`); the seven collision
+store writers refuse during a compute and the two mask setters queue (C1-1).
+C4 `8b104a5bc`: impacts and grinds decided in C, the SDK event posts made as
+callouts in order; `collision_oracle.py` and its differential retired
+(ruling 24). C4-1: `collisions_run` takes the roster objects. C4-2: the hull
+trace reads the view pushed at frame start. Fix round `10220da29`: the C
+damage entry is pinned, superseded queued writes drop at drain.
+
+**Track D (render half).** D1 `89fa3590c`, `ea4d18ee0`: the render roster; the
+five items walk it; the oracle, its diff and the 64-ship lockstep are
+retired, and `tests/unit/test_render_items_stock_native.py` pins that every
+stock ship's items run natively (D1-1, D1-2). D2 `83fdd36d6`: the hide mask
+on the roster (D2-1). D3 `0d34638ce`, `3fd79505d`: the native reconcile diff;
+ships come from the Set rows in `_objects` order, positions from the SIM
+store (D3-1, D3-2). D4 `4567f2567`, `c24b494fb`: the backdrop memo; K2 rests
+shift by the instance's view offset (ruling 13, Mark 2026-11-20: unify; the
+`[shift-*]` vectors were re-pinned).
+
+**Track E (other feeds).** E1 `64415ab3b`, `aaaa69316`: the attached-source
+table and pump are native; the table survives a mission swap, as at base
+(E1-1, E1-2). E2 `b2ddb1c59`: the contact distance refresh is native, with
+counted fallbacks for a non-stock `GetTranslate` or `GetRadius`; a planet's
+record is kept, never re-measured (ruling M1; the spec's R5 wording was
+wrong). E3 `917a8755f`: the rating's App callbacks (`GetCombinedCondition
+Percentage`, the subsystem match iterator) are C methods; the CT-to-class
+table is held from import.
+
+**Task P.** `2d3f36395`, `9cd5e88ea`, `a2480d718`, `fbe73e9ed`, `1b227c7ed`,
+`6d5ef498f`, then follow-up `79e431e4b`: the quiet pin
+(`test_render_half_quiet.py`: a steady frame runs no per-ship Python frame;
+the articulated running-light re-send is excluded by design), the R1-R7 drift
+tests retired with their replays kept, thread checks on roster counters, the
+audio liveness check made O(1), GC support for the match iterator, a hex
+differential for the contact refresh.
+
+**Final reviews and fix wave.** Two whole-branch reviews (C++ and Python), one
+Important finding (FR-I1: the released collision walk inserted into the
+collision store), fixed with eight minors in one wave (ruling FW-1, ruling
+W-3a): `9781feff0`, `95bb609f4`, `a8000755b`, `306742bf2`, `85aa447cc`,
+`1a3cedaca`, `9981a0899`, `79d69e24d`, `a58ef07bd`.
+
+**END results so far.** Golden A/B 11 of 11 identical at CP1 (`d5cb5cde8`),
+CP2 (`10220da29`) and END (`79e431e4b`); re-run at `a58ef07bd` was running
+when this section was written. END launch tier: 38 files, 657 passed, 0
+failed, 0 skipped. Vector replay: 443 passed (450 minus the seven R1-R7 drift
+tests retired by Task P). Two final reviews and one fix wave. No vector moved
+except the ruled `[shift-*]` re-pin.
+
+Release captures: pending (SIG to be added)
+Mark's live check: pending

@@ -776,7 +776,7 @@ kept for `perceived_by` and `measure_surface_gu_to`).
   `tests/unit/test_contacts_refresh_native.py`:
   `test_contact_shape_allows_copy` (Contact is a frozen dataclass with no
   `__post_init__`, no `InitVar`, every field `init=True`),
-  `test_absent_ship_keeps_same_record_object`, `test_planet_radius_used`,
+  `test_absent_ship_keeps_same_record_object`, `test_planet_record_kept` (Corrected at END, ruling M1: a planet's contact record is kept, never re-measured),
   `test_records_equal_dataclasses_replace`; `tests/unit/test_contacts_refresh_quiet.py`.
 - [ ] **Step 2: run; expect FAIL.**
 - [ ] **Step 3: implement.**
@@ -807,7 +807,7 @@ or a new `native/src/host/subsystem_match.{h,cc}`; `engine/appc/c_getters.py`.
 ### Task P: D+E pins, exit-test edits
 
 **Files:** create `tests/unit/test_render_half_quiet.py` (a steady frame:
-no Python frame under `_reconcile_runtime_instances`,
+no per-ship Python frame under `_reconcile_runtime_instances` (Corrected at END: "no per-ship Python frame", not "no Python frame"),
 `_sync_instance_transforms`, `_push_cloak_refraction`,
 `_push_running_lights` below their entries); `tests/unit/test_stage4_exit_no_python_ship_pass.py`
 (launch list: EDIT ONLY: render-half and audio entries leave its

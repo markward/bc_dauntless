@@ -2,6 +2,8 @@
 
 # Native combat off the lock (roadmap I): lock map
 
+> **Historical (before Stage 11+12):** `combat_step_frames` and the Python `_step_frames` are deleted (frames come from the Set rows); K4, the environment stages, the collision walk and the proximity report are now released compute sites with `*.compute` rows; `collision_oracle` is retired. Read this map for the lock reasoning, not the current call sites.
+
 Read-only map, 2026-11-02, worktree `native-combat-k3`, branch `ws/combat-native-damage`, **HEAD `ac21dc89a`**. Every line number is at that commit. Another agent is editing D's Task 3 in this worktree, so they will drift.
 
 Abbreviations:

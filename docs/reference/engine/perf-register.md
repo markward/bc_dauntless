@@ -38,6 +38,17 @@ The two are kept apart on purpose.
 > capture from a build that predates it (e.g. `passive1-cs64-bridge-*`).
 > (Reasoning from review of Task 1; no capture measures the size of the gap.)
 
+> **Note 2026-11-20 (not a signal): Debug captures are not like-for-like
+> across the Stage 11+12 merge.** From native App layer Stage 11+12 a Debug
+> build runs `DAUNTLESS_REQUIRE_GIL` on every AI-tree Ref and op, every
+> TimeSlice getter and every tick-queue entry, and the released stages run
+> under the `NoPythonScope` guard. That is added per-call work that only a
+> Debug build pays, so a Debug capture taken before the merge cannot be
+> compared with one taken after it. A Release build differs only by the
+> compiled-out guard. Compare Debug with Debug from the same side of the
+> merge, or compare Release with Release. (Reasoning from the stage's
+> final C++ review; no capture measures the size of the guard's cost.)
+
 > **Note 2026-11-19 (not a signal): `death.ship` no longer has the
 > `death.cascade`, `death.mark_dead` and `death.clear_locks` sub-scopes.**
 > Native App layer Stage 9+10 Task C1 moved the ship death walk into C
