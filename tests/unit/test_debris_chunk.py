@@ -497,3 +497,50 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         assert nc.damage_python_calls()["by_design"] == 1
     finally:
         App.g_kSetManager._sets.clear()
+
+
+@pytest.mark.parametrize("how", ["never_added", "deleted"])
+def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(how):
+    """The deleted Python tick placed a chunk through frames.in_view, which
+    answers for ANY set (frame_of reads the set's mapped flag and name): a
+    set never AddSet-ed, or DeleteSet-ed while its chunk lives (the chunk
+    holds the set, so its row lives on outside the manager). The native
+    tick gives that answer (Stage 11+12 Task C2 fix round; the K3/K4 rule,
+    not the feeds' refusal): the transform is pushed shifted into the
+    viewed set's coordinates, nothing is hidden, nothing skipped."""
+    import App
+    from engine.appc import debris_chunk as dc
+    from engine.appc.ships import ShipClass_Create
+    from engine.systems import frames
+    from tests.helpers.mapped_regions import load_region
+    from tests.unit.test_frames_outside_manager import _never_added
+    App.g_kSetManager._sets.clear()
+    try:
+        load_region("Ona", "Ona1")
+        App.g_kSetManager.MakeRenderedSet("Ona1")
+        outside = (_never_added() if how == "never_added"
+                   else load_region("Ona", "Ona2"))
+        parent = ShipClass_Create("Parent")
+        outside.AddObjectToSet(parent, "Parent")
+        parent.SetTranslateXYZ(3.0, -2.0, 7.0)
+        c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
+                     0.5, parent_mass=120.0, parent_occupied_cells=1000)
+        collision_state.set_disabled_ids(c, frozenset())   # no parent read
+        if how == "deleted":
+            App.g_kSetManager.DeleteSet("Ona2")
+            assert App.g_kSetManager.GetSet("Ona2") is None
+        assert c.GetContainingSet() is outside
+        loc = c.GetWorldLocation()
+        want = frames.in_view(frames.viewing_set(), outside,
+                              loc.x, loc.y, loc.z)
+        assert want is not None and want != (loc.x, loc.y, loc.z)  # premise
+        seen = _FakeRenderer()
+        _tick(0.0, seen)
+        m = seen.transforms[c.iid]
+        assert (m[3], m[7], m[11]) == want
+        assert c.iid not in seen.visible
+        assert c._frame_hidden is False
+        assert _h.chunks_counts()["frames"] == 0
+    finally:
+        App.g_kSetManager.ClearRenderedSet()
+        App.g_kSetManager._sets.clear()

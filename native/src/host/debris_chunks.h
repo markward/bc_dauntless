@@ -34,13 +34,17 @@
 //      host_loop pushes frames.viewing_set()) and pushed as the row-major
 //      TRS matrix (rotation * render_scale); outside the viewed frame the
 //      instance is hidden (once), and shown again (once) when it returns.
+//   The frame is frames.py's for ANY set, from the Set row (step_scan.h
+//   offset_between, the K3/K4 reader: no set-manager filter), so a set
+//   never AddSet-ed, or DeleteSet-ed while its chunk lives (the chunk holds
+//   it, so its row lives on), is placed as frames.py places it.
 //   A swallow is the deleted body's `except Exception as _e:
 //   dev_mode.log_swallowed("debris chunk transform push", _e)`: a chunk
-//   with no centroid (AttributeError), and a frame the rows cannot answer
-//   (a set outside the manager, freed, or unresolved: ValueError, counted
-//   "frames", nothing pushed; frames.py itself would answer the first two,
-//   the A3 feeds' rule). A raise in the integration or the mask release
-//   propagates, as it did.
+//   with no centroid (AttributeError), and a frame frames.py raises on (an
+//   unresolved frame: a broken map, ruling A3-2; or a set handle with no
+//   live row, unreachable while the chunk holds its set): ValueError,
+//   counted "frames", nothing pushed. A raise in the integration or the
+//   mask release propagates, as it did.
 //
 // RELEASE (eviction, chunks_clear): the record, its collision state and its
 // place are forgotten, `_ckey` leaves the __dict__ (collision_state then
@@ -72,7 +76,8 @@
 //   chunk_set(chunk, what, value)            what: "loc", "vel", "ang",
 //                                            "frame_hidden", "set"
 //   chunks_set_render_observer(fn=None)      TEST ONLY
-//   chunks_counts() -> {"frames": n}         since the last chunks_clear
+//   chunks_counts() -> {"frames": n}         unresolved-frame skips since
+//                                            the last chunks_clear
 // Main thread, the GIL held; a write refuses inside a released compute.
 #pragma once
 

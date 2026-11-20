@@ -22,9 +22,9 @@
 
 #include "app_rows.h"
 #include "dauntless/combat/collision_store.h"
-#include "dauntless/combat/frames_table.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/py_math.h"
+#include "dauntless/combat/step_scan.h"
 #include "frames_rows.h"
 #include "instance_ops.h"
 #include "scenegraph/instance.h"
@@ -325,12 +325,19 @@ void push_transform(std::int64_t key, PyObject* obj, std::int64_t view) {
     const double oz = m[6] * c[0] + m[7] * c[1] + m[8] * c[2];
     V3 pos{r->loc[0] - ox, r->loc[1] - oy, r->loc[2] - oz};
     // frames.in_view(view, set, *o): None outside the viewed frame; the
-    // point untouched for an offset == (0, 0, 0).
+    // point untouched for an offset == (0, 0, 0). frames.py answers for ANY
+    // set (frame_of reads its mapped flag and name), so the row offset is
+    // the K3/K4 one, with no set-manager filter: a set never AddSet-ed, or
+    // DeleteSet-ed while its chunk lives (the chunk holds it in `_cset`, so
+    // its row lives on), is framed from its row as frames.py frames it
+    // (Stage 11+12 Task C2 fix round; NOT the render feeds' refusal, which
+    // copied their deleted per-frame tables' manager filter).
+    static const cb::StepScan kNoScan{};
     cb::Vec3 off{0.0, 0.0, 0.0};
-    switch (cb::frame_offset(cb::mirror(), view, r->set, off)) {
-        case cb::FrameStatus::ok:
+    switch (cb::offset_between(cb::mirror(), kNoScan, view, r->set, off)) {
+        case cb::OffsetStatus::ok:
             break;
-        case cb::FrameStatus::none:
+        case cb::OffsetStatus::none:
             if (!r->frame_hidden) {
                 render_visible(obj, *r, false);
                 if ((r = st.chunk_mut(key)) == nullptr) return;
@@ -338,11 +345,14 @@ void push_transform(std::int64_t key, PyObject* obj, std::int64_t view) {
             }
             return;
         default:
+            // An unresolved frame (frame_of raised at the set's door: a
+            // broken map; ruling A3-2) or a handle naming no live row
+            // (unreachable while the chunk holds its set): frames.py
+            // raises there, and the deleted body swallowed it. Counted.
             ++g_frames;
             PyErr_SetString(PyExc_ValueError,
-                            "debris chunk: the rows cannot answer the "
-                            "chunk's frame (a set outside the set manager, "
-                            "freed, or unresolved)");
+                            "debris chunk: the chunk's frame is unresolved "
+                            "(or its set has no live row)");
             swallow(kPush);
             return;
     }
@@ -376,7 +386,7 @@ void tick(double dt) {
         if (gt == 0) break;
         release(st.chunk_order().front(), true);
     }
-    frames_rows::sync_manager();
+    // No set-manager sync: the offsets below read no membership.
     const std::int64_t view = frames_rows::view_handle();
     // 2. Integrate every chunk.
     const std::vector<std::int64_t> order = st.chunk_order();
@@ -665,8 +675,8 @@ void install(py::module_& m) {
               d["frames"] = g_frames;
               return d;
           },
-          "{'frames': n}: transform pushes skipped for a frame the rows "
-          "cannot answer, since the last chunks_clear.");
+          "{'frames': n}: transform pushes skipped for an unresolved "
+          "frame (frames.py raises there), since the last chunks_clear.");
 }
 
 }  // namespace dauntless::host::debris_chunks
