@@ -37,16 +37,28 @@ def _run(name, monkeypatch):
     return _RUNS[name]
 
 
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-@pytest.mark.parametrize("name", sorted(scenes.CASES))
-def test_record_case(name, monkeypatch):
-    _run(name, monkeypatch)
+def _doc(monkeypatch):
+    """Today's whole document: every case (each run once per session,
+    kept by the per-case test that ran it). A case not run yet runs here,
+    after the conftest's per-test reset, so it starts as clean as in its
+    own test (the row-less wipe, for one, needs the effect queue empty)."""
+    for name in scenes.CASES:
+        if name not in _RUNS:
+            import tests.conftest as conftest
+            conftest._reset_leakable_engine_globals()
+            with monkeypatch.context() as mp:
+                _run(name, mp)
+    return {"format": scenes.FORMAT,
+            "cases": {n: _RUNS[n] for n in scenes.CASES}}
 
 
-@pytest.mark.skipif(not cv.recording(FILE), reason="recording run only")
-def test_record_write():
-    assert sorted(_RUNS) == sorted(scenes.CASES)
-    cv.write(FILE, {"format": scenes.FORMAT, "cases": dict(_RUNS)})
+def _covered(monkeypatch):
+    """What the completeness test checks: the file, or in a recording run
+    (DAUNTLESS_CONTRACT_RECORD names it) today's document, which that run
+    writes (test_the_file_is_todays)."""
+    if cv.recording(FILE):
+        return cv.canon(_doc(monkeypatch))
+    return cv.load(FILE)
 
 
 def _calls(case, kind):
@@ -54,15 +66,13 @@ def _calls(case, kind):
             if c[0] == kind]
 
 
-def test_the_file_covers_every_chunk_and_ghost_path():
-    if cv.recording(FILE):
-        pytest.skip("recording run")
-    doc = cv.load(FILE)
+def test_the_file_covers_every_chunk_and_ghost_path(monkeypatch):
+    doc = _covered(monkeypatch)
     assert not cv.raw_floats(doc), cv.raw_floats(doc)[:5]
     assert doc["format"] == scenes.FORMAT
     assert sorted(doc["cases"]) == sorted(scenes.CASES)
     cases = doc["cases"]
-    text = cv.read_text(FILE)
+    text = cv.dumps(doc)
     assert '"<' not in text, "an object, iid or ObjID reached the file " \
         "unlabelled"
     for name, case in cases.items():
@@ -103,23 +113,19 @@ def test_the_file_covers_every_chunk_and_ghost_path():
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))
 def test_case_replays(name, monkeypatch):
-    if cv.recording(FILE):
-        pytest.skip("recording run")
-    stored = cv.load(FILE)["cases"][name]
+    """Today's case against the file. In a recording run the case is only
+    kept: test_the_file_is_todays writes the file from it."""
     live = _run(name, monkeypatch)
+    if cv.recording(FILE):
+        return
+    stored = cv.load(FILE)["cases"][name]
     where = cv.first_difference(stored, live)
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])
 
 
-def test_the_decompressed_text_is_todays(monkeypatch):
+def test_the_file_is_todays(monkeypatch):
     """The drift test (while the recorder's Python exists): today's whole
-    run, as text, is the file's decompressed text."""
-    if cv.recording(FILE):
-        pytest.skip("recording run")
-    for name in scenes.CASES:
-        if name not in _RUNS:
-            with monkeypatch.context() as mp:
-                _run(name, mp)
-    cv.compare(FILE, {"format": scenes.FORMAT,
-                      "cases": {n: _RUNS[n] for n in scenes.CASES}})
+    run, as text, is the file's decompressed text; a recording run writes
+    it instead (contract_vectors.compare_or_record)."""
+    cv.compare_or_record(FILE, _doc(monkeypatch))

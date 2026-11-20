@@ -207,12 +207,13 @@ def norm(value, labels: Labels | None = None, depth=0):
 
 
 def run_recorder(test_file: str, file_name: str, argv=None) -> int:
-    """A recorder tool's body: run `test_file`'s ``test_record`` under
-    pytest with :data:`RECORD_ENV` naming `file_name` (so the replay test's
-    recording path writes ``tests/fixtures/<file_name>`` from today's
-    run), then replay the whole file against what was written. Without
-    ``--record`` in `argv` it only replays (a dry run). A re-record after
-    Task 0 moves a contract: BLOCKED without Mark's ruling."""
+    """A recorder tool's body: run `test_file` under pytest with
+    :data:`RECORD_ENV` naming `file_name` (its tests then record instead of
+    compare: :func:`compare_or_record` writes ``tests/fixtures/<file_name>``
+    from today's run; nothing is skipped in either mode), then replay the
+    whole file against what was written. Without ``--record`` in `argv` it
+    only replays (a dry run). A re-record after Task 0 moves a contract:
+    BLOCKED without Mark's ruling."""
     import argparse
     import os
     import subprocess
@@ -227,7 +228,7 @@ def run_recorder(test_file: str, file_name: str, argv=None) -> int:
     if args.record:
         env = dict(os.environ)
         env[RECORD_ENV] = file_name
-        rc = subprocess.call(base + ["-k", "test_record"], cwd=root, env=env)
+        rc = subprocess.call(base, cwd=root, env=env)
         if rc != 0:
             return rc
     return subprocess.call(base, cwd=root)
