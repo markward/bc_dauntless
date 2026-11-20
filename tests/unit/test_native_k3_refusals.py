@@ -40,7 +40,7 @@ from engine.appc import damage_eligibility  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
-from engine.systems import frames  # noqa: E402
+from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import k3_fight  # noqa: E402
 from tests.unit.test_native_k3_dispatch import (  # noqa: E402
     DT, GALAXY_VORCHA, World, _Unnamed, _both, _calls, _hx)
@@ -142,24 +142,30 @@ def test_a_k3_build_with_asks_fails_the_self_check(monkeypatch):
 # ── Native answers (§4.3) ────────────────────────────────────────────────────
 
 def _two_regions(w, mp):
-    """A second set in the SAME frame as the world's own (frame_of patched
-    for both arms: one system key, anchors 1000 GU apart), the Vor'cha moved
+    """A second set in the SAME frame as the world's own (one system key,
+    anchors 1000 GU apart, for both arms), the Vor'cha moved
     into it (the same place in system coordinates), and the Bird of Prey,
     NOT in ships_list, there too. The player (the Galaxy) stays in the first
     set: the second is not the viewing set. The Vor'cha has a render
     instance (a stale InstanceId: the trace takes the sphere tier), so its
     hit is resolved with the second set's view offset."""
-    region = App.SetClass_Create()
     tag = w.tag + "_r2"
+    # The system's map is the resolver's answer for the two set names, and
+    # each set reaches its frame through the frame's real door, the region
+    # hook's mark_mapped (Stage 11+12 Task A3: the frame lives on the Set
+    # row, written at its doors; a frame_of patched after them would reach
+    # the Python arm only).
+    anchor = {w.tag: (0.0, 0.0, 0.0), tag: (1000.0, 0.0, 0.0)}
+    real_anchor, real_system = resolve.anchor_of, resolve.system_of
+    mp.setattr(resolve, "anchor_of",
+               lambda name: anchor[name] if name in anchor
+               else real_anchor(name))
+    mp.setattr(resolve, "system_of",
+               lambda name: "K3Test" if name in anchor else real_system(name))
+    region = App.SetClass_Create()
     App.g_kSetManager.AddSet(region, tag)
-    anchor = {w.set: (0.0, 0.0, 0.0), region: (1000.0, 0.0, 0.0)}
-    real = frames.frame_of
-
-    def frame_of(pSet):
-        if pSet in anchor:
-            return frames.Frame(("system", "K3Test"), anchor[pSet])
-        return real(pSet)
-    mp.setattr(frames, "frame_of", frame_of)
+    region_hooks.mark_mapped(w.set)
+    region_hooks.mark_mapped(region)
     for name in ("Vorcha", "Bop"):
         ship = w.ships[name]
         p = ship.GetWorldLocation()
@@ -173,6 +179,13 @@ def _two_regions(w, mp):
     def close_both():
         close()
         App.g_kSetManager.DeleteSet(tag)
+        # The arm's map ends through the map's door (resolve.reset_cache
+        # re-pushes every live set's frame), so a later arm's mirror audit
+        # meets these sets, still alive in the reference world, with the
+        # frames their real map gives them.
+        mp.setattr(resolve, "anchor_of", real_anchor)
+        mp.setattr(resolve, "system_of", real_system)
+        resolve.reset_cache()
     w.close = close_both
 
 
