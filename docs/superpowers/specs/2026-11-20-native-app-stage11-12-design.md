@@ -1210,5 +1210,5 @@ failed, 0 skipped. Vector replay: 443 passed (450 minus the seven R1-R7 drift
 tests retired by Task P). Two final reviews and one fix wave. No vector moved
 except the ruled `[shift-*]` re-pin.
 
-Release captures: pending (SIG to be added)
+Release captures (perf-register C-668..C-678, SIG-255, SIG-256): base/tip interleaved, two runs a side, the 128-ship Python phase is about 0.48 ms (8%) lower (6.07/6.24 -> 5.60/5.76 ms), scene_push halved, sim.render_xforms down ~60%, the sim rows flat; 16 ships 5-7% lower. The Python share of busy main-thread time outside rendering fell 63.5 -> 57.0% at 128 ships. Golden A/B after the final fix wave (a58ef07bd): 11/11 identical. py-spy split (C-667 recipe): pending Mark's run. Full gate 1 found 6 test-side failures (fixed, no production change) and the merge-tier budget overrun (lists regenerated, 83ed2416a).
 Mark's live check: pending
