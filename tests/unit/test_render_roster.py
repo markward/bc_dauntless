@@ -235,3 +235,21 @@ def test_the_doors_refuse_off_the_main_thread(monkeypatch):
     monkeypatch.undo()
     m[s] = _iid()
     _check(m)
+
+
+@pytest.mark.parametrize("call", [
+    lambda: _h.render_roster_force_python([]),
+    lambda: _h.render_roster_note_path(object(), "ships", True),
+    lambda: _h.render_roster_reset_counts(False),
+    lambda: _h.render_feed_cloak(None, lambda *a: None),
+    lambda: _h.hide_begin_frame(False),
+], ids=["force_python", "note_path", "reset_counts", "feed_cloak",
+        "hide_begin_frame"])
+def test_every_roster_and_mask_door_refuses_off_the_main_thread(
+        monkeypatch, call):
+    """P-2 / P-14: the writers that mutate roster state or the hide mask
+    (counts and paths, the force set, the cloak feed's mask writes) check
+    the thread like the map's doors."""
+    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    with pytest.raises(RuntimeError, match="main thread"):
+        call()

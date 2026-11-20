@@ -339,6 +339,7 @@ void install(py::module_& m) {
     m.def(
         "render_roster_force_python",
         [](const py::iterable& iids) {
+            door_check("render_roster_force_python");
             py::set s(iids);
             st().force = s.size() ? py::object(s) : py::object();
             py::list out;
@@ -354,6 +355,7 @@ void install(py::module_& m) {
         "render_roster_note_path",
         [](const py::object& key, const std::string& item, bool native,
            bool quiet, const std::string& reason) {
+            door_check("render_roster_note_path");
             const Item it = item_of(item);
             Entry* e = find(key.ptr());
             if (e == nullptr) {
@@ -392,7 +394,12 @@ void install(py::module_& m) {
         }
         return d;
     });
-    m.def("render_roster_reset_counts", &zero_counts, py::arg("keep_paths"),
+    m.def("render_roster_reset_counts",
+          [](bool keep_paths) {
+              door_check("render_roster_reset_counts");
+              zero_counts(keep_paths);
+          },
+          py::arg("keep_paths"),
           "Zero the counts and refusals; unless keep_paths, every entry's "
           "paths and log-once marks.");
 }

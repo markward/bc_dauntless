@@ -27275,6 +27275,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_cloak",
               [](const py::object& player, const py::object& decide,
                  const py::object& record) {
+                  // A writer door of the hide mask (hide_mask.h THREADS).
+                  so::require_main("render_feed_cloak");
+                  cb::refuse_during_compute("render_feed_cloak");
                   std::vector<rr::EntryRef> rowed;
                   std::vector<cb::CloakRow> in;
                   for (const rr::EntryRef& e : rr::snapshot()) {
