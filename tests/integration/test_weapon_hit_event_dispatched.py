@@ -13,9 +13,11 @@ from engine.appc import projectiles
 from engine.host_loop import _advance_combat, _combat_tick_boundary
 
 
-def test_per_ship_instance_handler_receives_hit(galaxy_red, target_ship_at):
+def test_per_ship_instance_handler_receives_hit(galaxy_red, target_ship_at,
+                                                rostered):
     ship = galaxy_red
     target = target_ship_at(0, 200, 0, hull_max=10000.0)
+    rostered(ship, target)   # in the Ships roster the scan reads
     ship._target = target
 
     received = []

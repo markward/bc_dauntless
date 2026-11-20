@@ -208,19 +208,27 @@ def test_k4_player_frame_reads_the_row(monkeypatch):
     """A player outside the step's ships, in a set no ship is in: its set
     is read from the row and joins the step's sets; its frame is that Set
     row's (Stage 11+12 Task A3): K4 refuses (`frame`) once the set's door
-    left it unresolved."""
+    left it unresolved. Outside the step's ships is outside the Ships
+    roster the scan reads (Stage 11+12 Task B2): a set outside the set
+    manager."""
     from tests.helpers.unresolved_frame import unresolve_frame
     s = _set("PlayerOnly")
     player = ShipClass_Create("Player")
     s.AddObjectToSet(player, "Player")
-    st = nc.step_scan([])
-    assert nc._slot_of(s) not in st.sets
-    assert nc._k4_player_frame(st, player)
-    assert nc._slot_of(s) in st.sets
-    unresolve_frame(monkeypatch, s)
-    st = nc.step_scan([])
-    assert not nc._k4_player_frame(st, player)
-    assert nc._slot_of(s) not in st.sets
+    App.g_kSetManager._sets.pop("PlayerOnly")
+    nc.clear_step()
+    try:
+        st = nc.step_scan()
+        assert all(o is not player for o in st.ships)
+        assert nc._slot_of(s) not in st.sets
+        assert nc._k4_player_frame(st, player)
+        assert nc._slot_of(s) in st.sets
+        unresolve_frame(monkeypatch, s)
+        st = nc.step_scan()
+        assert not nc._k4_player_frame(st, player)
+        assert nc._slot_of(s) not in st.sets
+    finally:
+        nc.clear_step()
 
 
 def test_k2_step_sets_follow_the_row_and_the_keep():

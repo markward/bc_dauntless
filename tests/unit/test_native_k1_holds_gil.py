@@ -22,8 +22,10 @@ guards the source:
   and the C K1 session both call it, FUNCTIONS below);
 - the helper releases the GIL before it opens the compute timer (the span
   never counts the re-acquire) and runs only the compute under it;
-- no combat_* binding releases the GIL any other way, and K4 and can_detect
-  keep it (single short calls: spec §2 goal 3).
+- no combat_* binding releases the GIL any other way, and can_detect keeps
+  it (a single short call: spec §2 goal 3). K4 releases since native App
+  layer Stage 11+12 Task B2 (spec 2026-11-20 §5.2 B2: its input, the step
+  scan, is the native roster read).
 
 The behavioural half (the release really happens; a throw re-acquires) is
 tests/unit/test_native_gil_release.py.
@@ -72,6 +74,10 @@ RELEASED = {
     "combat_tractor_force_step": (
         "Tractors", "cb::tractor_force_step(cb::mirror(), "
                     "dauntless::transform_store(), ships.rows, dt)"),
+    # K4 over the step scan (Stage 11+12 Task B2, spec 2026-11-20 §5.2 B2).
+    "combat_k4_eligible": (
+        "K4", "cb::k4_eligible(cb::mirror(), cb::step_scan(), player, "
+              "max_count, prox_w, size_w)"),
 }
 
 # free function -> (its ComputeSite, the one compute call the release
@@ -274,6 +280,37 @@ def test_environment_stage_cpython_stays_outside_the_release(source, name):
         assert code.index(token, e) > e, (name, token)
 
 
+def test_k4_cpython_stays_outside_the_release(source):
+    """Stage 11+12 Task B2: K4's binding releases around the kernel alone;
+    its counts and the result list (CPython) are made after, under the
+    GIL."""
+    code, _raw = _bindings(source)["combat_k4_eligible"]
+    at = code.index("released_compute(")
+    _s, e = _call_span(code, at)
+    for token in ("k4_counts()", "PyList_New(", "py::make_tuple("):
+        assert code.index(token, e) > e, token
+    head = code[:at].split("-> py::object {", 1)[1]
+    assert "py::" not in head and "Py" not in head, head
+
+
+def test_the_step_scan_takes_no_list(source):
+    """Stage 11+12 Task B2: combat_step_scan reads the tick's held Ships
+    roster read (combat_step_roster), never a Python sequence."""
+    text, code = source
+    b = _bindings(source)
+    scan, _raw = b["combat_step_scan"]
+    assert "py::handle" not in scan and not re.search(r"\bships\b", scan), \
+        scan
+    fn = code[code.index("PyObject* step_scan_ships("):]
+    fn = fn[:fn.index("\n}\n")]
+    for token in ("PySequence", "k2_dict_of", "PyDict_GetItem"):
+        assert token not in fn, token
+    assert "cb::gather_roster(s, obj_kind, kind_shift)" in fn
+    roster, _raw = b["combat_step_roster"]
+    assert "roster_rows(roster::Kind::Ships)" in roster
+    assert "hold_roster(" in roster
+
+
 def test_the_motion_publish_stays_held_by_ruling_5(source):
     """The motion publish keeps the GIL (one short copy; spec 2026-11-20
     ruling 5), and its comment says so."""
@@ -317,7 +354,7 @@ def test_subsystem_stage_cpython_stays_outside_the_release(source):
 
 def test_no_other_combat_binding_releases_the_gil(source):
     """Only the compute sites (RELEASED) release, and only through the helper.
-    K4 and can_detect keep the GIL."""
+    can_detect keeps the GIL (K4 releases since Stage 11+12 Task B2)."""
     bindings = _bindings(source)
     for name in ("combat_k0_begin", "combat_k1_begin_pump", "combat_k2_begin",
                  "combat_k3_begin", "combat_k4_eligible",

@@ -10,11 +10,19 @@
 // (spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 // §4.1).
 //
-// At the top of `cb.eligibility` the driver scans the step's `ships_list`
-// once (native_combat.step_scan -> the binding combat_step_scan): the
-// binding reads each entry's Object handle from its instance dict and fills
-// `ships` / `index`; check_rows() then checks the rows themselves and
-// collects the distinct Set handles in play. Their frames are the Set
+// The scan reads the tick's Ships roster (native App layer Stage 11+12 Task
+// B2, spec 2026-11-20 §5.2 B2), not a Python list. The roster is read ONCE
+// per tick, where the host takes the tick's ship list (native_combat.
+// tick_ships -> the binding combat_step_roster: the Ships roster, iter_ships'
+// order, each member's handle from the set index, -1 row-less) and HELD
+// (hold_roster) until the step ends (drop_roster: native_combat.clear_step,
+// a test's combat_clear). At the top of `cb.eligibility` the driver scans
+// it (native_combat.step_scan -> the binding combat_step_scan):
+// gather_roster() fills `ships` / `index` from the held handles, check_rows()
+// then checks the rows themselves and collects the distinct Set handles in
+// play. A ship that leaves its set, or is deleted from it, after the tick's
+// read stays in the step's scan; one added after it is in the next tick's
+// (as when the host passed the tick's list). Their frames are the Set
 // rows' (frames_table.h; native App layer Stage 11+12 Task A3): written by
 // the frame's one door (native_combat.push_set_frame), so no per-step
 // frame table is resolved or sent.
@@ -33,7 +41,7 @@ namespace dauntless::combat {
 
 // Why a ships_list entry was left out of the scan.
 enum class ScanWhy : int32_t {
-    no_row,     // an entry with no Object row (binding)
+    no_row,     // an entry with no Object row (gather_roster)
     stale,      // its handle names no live Object row
     is_dead,    // no real IsDead (is_damageable 0)
     not_ship,   // not a ShipClass (an engine ObjectClass subclass may
@@ -73,8 +81,20 @@ struct StepScan {
     uint32_t reported = 0;
     uint32_t fresh = 0;
 
-    // A new step: empties the step's state, bumps the serial.
+    // The tick's Ships roster read (Task B2): each member's handle (-1 for
+    // a member with no row), in roster order, held from the tick's list
+    // point until the step ends. begin() keeps it: a second scan in one
+    // step scans the same read.
+    std::vector<int64_t> roster;
+    bool roster_held = false;
+
+    // A new step: empties the step's state, bumps the serial. The held
+    // roster is kept.
     void begin();
+    // The tick's roster read, held (replacing any held one).
+    void hold_roster(std::vector<int64_t> handles);
+    // The step is over (or the mirror was cleared): no roster held.
+    void drop_roster();
     // One ships_list entry left out, counted.
     void exclude(ScanWhy why);
     void reset_counts();
@@ -83,7 +103,14 @@ struct StepScan {
 // Process-wide: one step at a time (GIL held, ruling J).
 StepScan& step_scan();
 
-// The row-level checks over s.ships / s.index (after the binding filled
+// The scan's gather (Task B2): s.ships / s.index from the held roster, in
+// its order, each member's index its roster position; a member whose handle
+// is not an Object handle (`(h >> kind_shift) != obj_kind`: -1 row-less) is
+// left out (no_row, counted). Sets s.fresh to 0 first (the whys counted for
+// the first time by this scan). Requires s.roster_held.
+void gather_roster(StepScan& s, int64_t obj_kind, int kind_shift);
+
+// The row-level checks over s.ships / s.index (after gather_roster filled
 // them): every handle a live ShipClass Object row with a real IsDead, no
 // handle twice, every _containing_set none or a live Set; an entry that
 // fails is left out (`exclude`, `excluded`). Fills s.sets (ships' sets,

@@ -61,7 +61,7 @@ def _a(cls_name):
 ENTRIES = {
     "k0_weapons": lambda: nc.k0_weapons([], DT),
     "k2_phasers": lambda: nc.k2_phasers([], DT, None),
-    "step_scan": lambda: nc.step_scan([]),
+    "step_scan": lambda: nc.step_scan(),
     "k4_update": lambda: nc.k4_update(None, []),
     "run_k3": lambda: nc.run_k3(DT, [], None),
     "tractor_force_step": lambda: nc.tractor_force_step([], DT),

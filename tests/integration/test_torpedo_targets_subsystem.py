@@ -15,7 +15,8 @@ from engine.appc.subsystems import SensorSubsystem
 from engine.host_loop import _advance_combat
 
 
-def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at):
+def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at,
+                                                rostered):
     """A subsystem centred on the ship and large enough to cover the hull
     radius will be hit by any torpedo impact on that ship.
 
@@ -26,6 +27,7 @@ def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at):
     """
     ship = galaxy_red
     target = target_ship_at(0, 200, 0, hull_max=10000.0)
+    rostered(ship, target)   # in the Ships roster the scan reads
 
     bridge = SensorSubsystem("Bridge")
     bridge.SetMaxCondition(500.0)

@@ -53,6 +53,25 @@ def combat_set():
 
 
 @pytest.fixture
+def rostered(combat_set):
+    """Opt-in: `combat_set` registered with the set manager, and a function
+    making objects its MEMBERS (AddObjectToSet, under their own names). The
+    combat step's scan reads the Ships roster -- every ShipClass member of
+    every managed set (native App layer Stage 11+12 Task B2), as the host's
+    tick list does -- so a ship a torpedo or a bolt must hit has to be in
+    it. The set leaves the manager at teardown."""
+    name = "IntegrationRosterSet"
+    App.g_kSetManager._sets[name] = combat_set
+
+    def enroll(*objs):
+        for obj in objs:
+            combat_set.AddObjectToSet(obj, obj.GetName())
+        return combat_set
+    yield enroll
+    App.g_kSetManager._sets.pop(name, None)
+
+
+@pytest.fixture
 def galaxy_red(combat_set):
     """Galaxy at RED alert with hardpoint loaded + input chain wired."""
     from engine.appc import projectiles, hit_vfx

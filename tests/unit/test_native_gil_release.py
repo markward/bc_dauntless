@@ -64,7 +64,7 @@ K0, K1, K2, K3, K3_HITS, MOTION, SUBSYSTEMS = range(7)
  PROX_REPORT) = range(7, 15)
 # The sites with a released compute today, which this fight reaches. The
 # Stage 11+12 tasks that release a site add it here (B1-B3, C1).
-LIVE = SITES[:7] + ("cloak", "warp_states", "nebula", "radiation",
+LIVE = SITES[:7] + ("k4", "cloak", "warp_states", "nebula", "radiation",
                     "tractors")
 LIVE_SITES = tuple(SITES.index(name) for name in LIVE)
 # Each live site's binding, whose Python-level calls are its compute calls
@@ -74,6 +74,7 @@ SITE_BINDING = {
     "k2": "combat_k2_next", "k3": "combat_k3_next",
     "k3_hits": "combat_k3_apply_hits", "motion": "combat_motion_step",
     "subsystems": "combat_subsys_run",
+    "k4": "combat_k4_eligible",
     "cloak": "combat_defensive_cloak_step",
     "warp_states": "combat_warp_states_step",
     "nebula": "combat_nebula_step", "radiation": "combat_radiation_step",

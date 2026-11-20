@@ -44,6 +44,16 @@ void StepScan::begin() {
     sets.clear();
 }
 
+void StepScan::hold_roster(std::vector<int64_t> handles) {
+    roster = std::move(handles);
+    roster_held = true;
+}
+
+void StepScan::drop_roster() {
+    roster.clear();
+    roster_held = false;
+}
+
 void StepScan::exclude(ScanWhy why) {
     const auto i = static_cast<size_t>(why);
     ++counts[i];
@@ -63,6 +73,21 @@ void StepScan::reset_counts() {
 StepScan& step_scan() {
     static StepScan s;
     return s;
+}
+
+void gather_roster(StepScan& s, int64_t obj_kind, int kind_shift) {
+    s.fresh = 0;
+    s.ships.reserve(s.roster.size());
+    s.index.reserve(s.roster.size());
+    for (size_t i = 0; i < s.roster.size(); ++i) {
+        const int64_t h = s.roster[i];
+        if ((h >> kind_shift) != obj_kind) {
+            s.exclude(ScanWhy::no_row);
+            continue;
+        }
+        s.ships.push_back(h);
+        s.index.push_back(static_cast<int64_t>(i));
+    }
 }
 
 void check_rows(const Mirror& m, StepScan& s) {

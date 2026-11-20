@@ -37,6 +37,10 @@ SET2 = "K3BindSet2"
 
 @pytest.fixture(autouse=True)
 def _switch():
+    # The step scan reads the Ships roster, every set in the manager (Stage
+    # 11+12 Task B2): only this file's sets while a test runs.
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
     assert nc._enabled
@@ -51,6 +55,8 @@ def _switch():
         projectiles.expire(t)
     App.g_kSetManager._sets.pop(SET, None)
     nc.reset()
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager._sets.update(others)
 
 
 class World:
@@ -116,7 +122,7 @@ def test_done_layout_writes_and_expiry_order(world):
     hit = _fire(w, (0.0, 40.0, 0.0), (0.0, 600.0, 0.0))
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
     ttl._age = 59.99
-    st = nc.step_scan(w.ships)
+    st = nc.step_scan()
     assert st.ok
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
@@ -163,7 +169,7 @@ def test_untraced_done_builds_no_write_log(world):
     w = world
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
     ttl._age = 1.5
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next()
     assert rec[0] == 0 and len(rec) == 5
@@ -183,7 +189,7 @@ def test_native_attribution_rides_on_done(world):
     w = world
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.x)
     t.SetTargetOffset(TGPoint3(1.0, 0.25, -0.5))
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0
@@ -193,7 +199,7 @@ def test_native_attribution_rides_on_done(world):
     row = _h.combat_torp_dump(_row(t))
     assert (row["mount_attributed"], row["mount_sub"],
             tuple(row["mount_offset"])) == (1, -1, (1.0, 0.25, -0.5))
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin() is None
     assert _h.combat_k3_next(trace=True)[1][0][5] is None
     _h.combat_k3_end()
@@ -213,7 +219,7 @@ def test_an_unattributable_steer_point_is_refused(world):
     t.SetTargetOffset(TGPoint3(1.0, 0.0, 0.0))
     order = _h.combat_dump(_slot(w.x))["mount_order"]
     _h.combat_set_mount_order(_slot(w.x), [-2] + list(order))
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0 and rec[4] == ["steer_point"]
@@ -226,7 +232,7 @@ def test_an_unattributable_steer_point_is_refused(world):
     assert c["k3_refusals"]["steer_point"] == 1
     assert c["k3_steer_reasons"]["unattributed"] == 1
     # Reported once.
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     _begin()
     assert _h.combat_k3_next()[4] == []
     _h.combat_k3_end()
@@ -253,7 +259,7 @@ def test_an_unresolved_frame_is_refused(two_sets, monkeypatch):
     from tests.helpers.unresolved_frame import unresolve_frame
     w = two_sets
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.y)
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     unresolve_frame(monkeypatch, w.other)
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
@@ -265,14 +271,16 @@ def test_an_unresolved_frame_is_refused(two_sets, monkeypatch):
 
 
 def test_the_scan_frames_a_target_outside_it(two_sets):
-    """A target outside ships_list in a set no listed ship is in: the step
+    """A target outside the scan in a set no scanned ship is in: the step
     scan frames its set too (step_scan.h), so the guide decides natively
     -- two plain sets are two frames, the shot goes ballistic -- with no
-    refusal."""
+    refusal. Out of the scan is out of the Ships roster (Stage 11+12 Task
+    B2): SET2 outside the set manager."""
     w = two_sets
-    w.ships = [w.x, w.src]           # w.y, in SET2, is not listed
+    App.g_kSetManager._sets.pop(SET2)    # w.y is not in the roster
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.y)
-    st = nc.step_scan(w.ships)
+    st = nc.step_scan()
+    assert [id(s) for s in st.ships] == [id(w.x), id(w.src)]
     assert _slot(w.other) in st.sets
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
@@ -292,7 +300,7 @@ def test_begin_protocol_errors_and_per_torpedo_refusals(world):
     with pytest.raises(RuntimeError, match="no step scan"):
         _begin()
     assert not _h.combat_k3_open()
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin(n_active=len(projectiles._active) + 1) is None
     rec = _h.combat_k3_next(trace=True)
     assert rec[4] == ["table"]
@@ -309,7 +317,7 @@ def test_protocol_errors_raise(world):
     _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.x)
     with pytest.raises(RuntimeError):
         _h.combat_k3_next()          # no session
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _begin() is None
     with pytest.raises(RuntimeError):
         _begin()                     # a session is open
@@ -325,7 +333,7 @@ def test_a_hit_with_no_view_offset_is_refused(world):
     (resolve_hit), the torpedo flies on -- no hit, not expired."""
     w = world
     t = _fire(w, (0.0, 40.0, 0.0), (0.0, 600.0, 0.0))
-    assert nc.step_scan(w.ships).ok
+    assert nc.step_scan().ok
     assert _h.combat_k3_begin(
         DT, (0.0, 0.0), False,
         {"n_active": len(projectiles._active), "iids": {_slot(w.x): 1},

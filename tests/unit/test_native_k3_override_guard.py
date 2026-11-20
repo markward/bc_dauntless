@@ -160,26 +160,44 @@ def test_no_engine_object_overrides_what_the_guide_reads():
 
 def test_step_scan_leaves_a_non_ship_out():
     """The premise of checking ShipClass subclasses only: an engine object
-    that is not a ShipClass (a DamageableObject, here) in ships_list is
-    left out of the scan (`not_ship`, counted), so K3 never hit-tests it
-    and K4 never scores it."""
+    that is not a ShipClass (a DamageableObject, here) is never in the
+    scan, so K3 never hit-tests it and K4 never scores it. Since native
+    App layer Stage 11+12 Task B2 the scan reads the Ships roster, which
+    lists ShipClass members only: one in a set beside a ship is not in the
+    scan's list at all (the scan's own `not_ship` exclusion, for a row the
+    roster listed, stays at 0)."""
     try:
         import _dauntless_host as _h
     except ImportError:
         pytest.skip("native combat bindings not built")
+    import App
     import engine.host_loop  # noqa: F401  (K2's class snapshot)
     from engine.appc import native_combat as nc
     from engine.appc.objects import DamageableObject
+    from engine.appc.sets import SetClass_Create
+    from engine.appc.ships import ShipClass_Create
     nc.reset()
     nc.configure({})
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     try:
         assert nc._enabled
+        pSet = SetClass_Create()
+        App.g_kSetManager.AddSet(pSet, "K3NotShip")
         rock = DamageableObject()
-        st = nc.step_scan([rock])
+        ship = ShipClass_Create("K3Ship")
+        pSet.AddObjectToSet(rock, "Rock")
+        pSet.AddObjectToSet(ship, "Ship")
+        nc.clear_step()
+        st = nc.step_scan()
         assert st.ok
+        assert [id(s) for s in st.ships] == [id(ship)]
         dump = _h.combat_step_dump()
-        assert dump["taken"] and dump["ships"] == []
-        assert dump["excluded"] == [rock.__dict__["_nslot"]]
-        assert nc.counts()["scan_excluded"]["not_ship"] == 1
+        assert dump["taken"] and dump["ships"] == [ship.__dict__["_nslot"]]
+        assert dump["excluded"] == []
+        assert nc.counts()["scan_excluded"]["not_ship"] == 0
     finally:
+        nc.clear_step()
+        App.g_kSetManager._sets.clear()
+        App.g_kSetManager._sets.update(others)
         nc.reset()

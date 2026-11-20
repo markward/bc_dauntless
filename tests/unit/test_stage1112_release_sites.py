@@ -41,9 +41,9 @@ DT = 1.0 / 60.0
 # host_bindings.cc ComputeSite, in enum order (the probe's index) -> its
 # compute timer (compute_kernel; the frame profiler's COMPUTE_ROWS).
 SITE_INDEX = {"cloak": 8, "warp_states": 9, "nebula": 10, "radiation": 11,
-              "tractors": 12}
+              "tractors": 12, "k4": 7}
 SITE_TIMER = {"cloak": 7, "warp_states": 8, "nebula": 9, "radiation": 10,
-              "tractors": 11}
+              "tractors": 11, "k4": 4}
 
 _KEEP = []
 
@@ -520,3 +520,109 @@ def test_a_throw_in_the_drivers_compute_still_drains(scene):
         _h.combat_gil_probe_arm(False)
         _h.combat_gil_probe_take()
     assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)
+
+
+# ── Task B2 (spec 2026-11-20 §5.2 B2): the step scan reads the Ships
+# roster, and K4's compute is released ─────────────────────────────
+
+def test_step_scan_order_is_iter_ships():
+    """The step scan takes no list: it reads the Ships roster
+    (engine.appc.ship_iter.iter_ships' order: every set in order, each set's
+    members in order, rocks included) and keeps each member with a row, at
+    its roster index. A row-less member (forget_row) is left out of the
+    scan (no_row, counted) but stays in the scan's list, as iter_ships
+    lists it."""
+    from engine.appc.ship_iter import iter_ships
+    from engine.rocks.rock import RockClass_Create
+    from tests.helpers.rowless import forget_row
+    a, b = _set("A"), _set("B")
+    s1 = ShipClass_Create("S1")
+    a.AddObjectToSet(s1, "S1")
+    rock = RockClass_Create(2.0, name="Rock", hull=1.0e6, mass=100.0)
+    a.AddObjectToSet(rock, "Rock")
+    ghost = ShipClass_Create("Ghost")
+    a.AddObjectToSet(ghost, "Ghost")
+    s2 = ShipClass_Create("S2")
+    b.AddObjectToSet(s2, "S2")
+    _KEEP.extend([s1, rock, ghost, s2])
+    forget_row(ghost)
+    roster = list(iter_ships())
+    assert [id(s) for s in roster] == [id(s) for s in (s1, rock, ghost, s2)]
+    nc.clear_step()
+    _h.combat_step_reset_counts()
+    try:
+        st = nc.step_scan()
+        d = _h.combat_step_dump()
+        assert [id(s) for s in st.ships] == [id(s) for s in roster]
+        want = [(nc.slot(s), i) for i, s in enumerate(roster)
+                if nc.slot(s) is not None]
+        assert list(zip(d["ships"], d["index"])) == want
+        assert len(want) == 3
+        assert _h.combat_step_counts()["scan_excluded"]["no_row"] == 1
+    finally:
+        nc.clear_step()
+
+
+def _k4_scene():
+    """A player and three ships in set A, the step scanned (the tick's
+    roster read); (call, state): one K4 binding call over the scan, and the
+    kernel's run count (written after the compute, under the GIL)."""
+    pset = _set("A")
+    ships = []
+    for i, (name, r) in enumerate((("P", 1.0), ("B", 3.0), ("C", 2.0),
+                                   ("D", 0.5))):
+        s = ShipClass_Create(name)
+        s.SetRadius(r)
+        s.SetTranslateXYZ(float(10 * i), 0.0, 0.0)
+        pset.AddObjectToSet(s, name)
+        ships.append(s)
+    _KEEP.extend(ships)
+    nc.clear_step()
+    nc.step_scan()
+    player = nc.slot(ships[0])
+
+    def call():
+        return _h.combat_k4_eligible(player, 3, 1.0, 1.0)
+
+    def state():
+        return (_h.combat_k4_counts()["k4_runs"], _h.combat_step_serial())
+    return ships, call, state
+
+
+def test_k4_compute_is_released():
+    """K4's binding makes ONE released_compute call (site K4, timer 4)
+    around the kernel: the GIL probe counts it released."""
+    _ships, call, _state = _k4_scene()
+    try:
+        _check_released("k4", call)
+        idx, fresh = call()
+        assert fresh is None and len(idx) == 2, (idx, fresh)
+    finally:
+        nc.clear_step()
+
+
+def test_k4_throw_abandons_cleanly():
+    """A probe throw inside K4's released compute: RuntimeError with the
+    GIL held again, no compute open, the kernel's count and the scan as
+    before; the next call decides."""
+    _ships, call, state = _k4_scene()
+    try:
+        _check_throw("k4", call, state)
+    finally:
+        nc.clear_step()
+
+
+def test_a_throw_in_k4s_compute_still_drains():
+    """k4_update takes K4's timer on the way out of a throw too (the B1
+    drivers' rule), so nothing is carried into the next call's row."""
+    ships, _call, _state = _k4_scene()
+    _h.combat_compute_take(4)
+    _h.combat_gil_probe_arm(True, throw_site=SITE_INDEX["k4"])
+    try:
+        with pytest.raises(RuntimeError, match="thrown in compute"):
+            nc.k4_update(ships[0], ships)
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+        nc.clear_step()
+    assert _h.combat_compute_take(4) == (0.0, 0)

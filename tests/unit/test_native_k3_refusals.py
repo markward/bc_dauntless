@@ -460,7 +460,7 @@ def test_k4_refusal_means_hull_only(monkeypatch):
             g = w.ships["Galaxy"]
             damage_eligibility.set_current({id(g), id(w.ships["Vorcha"])})
             forget_row(g)
-            nc.step_scan(w.listed)
+            nc.step_scan()
             nc.k4_update(g, w.listed)
             assert damage_eligibility.current() == frozenset()
             c = nc.counts()
@@ -480,7 +480,7 @@ def test_k4_reads_an_excluded_ship_as_ineligible(monkeypatch):
             b = w.ships["Bop"]
             forget_row(b)
             ships = [w.ships["Galaxy"], w.ships["Vorcha"], b]
-            nc.step_scan(ships)
+            nc.step_scan()      # the Ships roster: these three
             nc.k4_update(w.ships["Galaxy"], ships)
             got = damage_eligibility.current()
             assert id(b) not in got

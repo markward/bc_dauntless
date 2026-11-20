@@ -2,9 +2,10 @@
 R7; spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 §5 B2 and §9 R7).
 
-``tests/fixtures/step_scan_vectors.json.gz`` is today's step scan
-(``native_combat.step_scan``: the native ``combat_step_scan`` over the
-tick's ships list, then the step's frame table) over scripted fleets
+``tests/fixtures/step_scan_vectors.json.gz`` is the step scan as recorded
+at Task 0 (``native_combat.step_scan``: the native ``combat_step_scan``
+over the tick's ships list, then the step's frame table; since Task B2 over
+the tick's Ships roster read, held from the list point) over scripted fleets
 (:data:`CASES`), built in-process (no mission). Each step of a case takes
 the tick's list as the host does (``host_loop._all_ships_for_tick()``, the
 native Ships roster, as ``_ships_this_tick``), runs the step's beat (which
@@ -85,17 +86,19 @@ def rock(w, pSet, name, pos):
 
 
 def ships_for_tick():
-    """The tick's list, as the host takes it (``_ships_this_tick``)."""
-    from engine import host_loop
-    return list(host_loop._all_ships_for_tick())
-
-
-def scan(ships):
-    """THE scan call: today's ``native_combat.step_scan(ships)``. B2 makes
-    the native scan walk the Ships roster; if it changes this entry, it
-    retargets exactly this function (the recorded rows unchanged)."""
+    """The tick's list, as the host takes it (``_ships_this_tick``): since
+    Stage 11+12 Task B2, ``native_combat.tick_ships()``, the Ships roster
+    read once with its handles held for the step's scan."""
     from engine.appc import native_combat
-    return native_combat.step_scan(ships)
+    return native_combat.tick_ships()
+
+
+def scan():
+    """THE scan call: ``native_combat.step_scan()``. B2 retargeted it from
+    ``step_scan(ships)`` (the tick's list passed in) to the scan of the
+    tick's held roster read (the recorded rows unchanged)."""
+    from engine.appc import native_combat
+    return native_combat.step_scan()
 
 
 def observe_scan(w, serial0):
@@ -120,24 +123,25 @@ def observe_scan(w, serial0):
 
 #: The production steps :func:`drive_frame` mirrors, in order: (module,
 #: function, production text, driver text). engine/host_loop.py at
-#: 83a917154: the whole tick's list (``_run_frame_sim``'s ``_whole_tick``
-#: :11075), then the combat step's scan and its end
-#: (``_advance_combat_step`` :1227, :1241). The scene's beat sits where the
-#: tick's weapons advance runs in production (between the list and the
-#: scan: handlers there move, add and delete ships).
+#: 83a917154, B2's shape: the whole tick's list (``_run_frame_sim``'s
+#: ``_whole_tick``; since Task B2 the tick's roster read, held for the
+#: scan), then the combat step's scan and its end (``_advance_combat_step``).
+#: The scene's beat sits where the tick's weapons advance runs in
+#: production (between the list and the scan: handlers there move, add and
+#: delete ships).
 PRODUCTION_STEPS = (
     ("engine.host_loop", "_run_frame_sim",
-     "_ships_this_tick = list(_all_ships_for_tick())",
-     "ships = ships_for_tick()"),
+     "_ships_this_tick = _native_combat.tick_ships()",
+     "ships_for_tick()"),
     ("engine.host_loop", "_advance_combat_step",
-     "_native_combat.step_scan(ships_list)", "st = scan(ships)"),
+     "_native_combat.step_scan()", "st = scan()"),
     ("engine.host_loop", "_advance_combat_step",
      "_native_combat.clear_step()", "native_combat.clear_step()"),
 )
-#: What the production steps nest: the list is the native Ships roster.
+#: What the production steps nest: the list is the native Ships roster,
+#: read as host_loop._all_ships_for_tick reads it.
 NESTED_STEPS = (
-    ("engine.host_loop", "_all_ships_for_tick",
-     'combat_roster_object_list("ships")'),
+    ("engine.appc.native_combat", "tick_ships", "combat_step_roster()"),
 )
 
 
@@ -147,11 +151,14 @@ def drive_frame(w, k, beat, serial0):
     order (guarded against production); the scan's row."""
     import _dauntless_host as _h
     from engine.appc import native_combat
-    ships = ships_for_tick()
+    ships_for_tick()
     if beat is not None:
         beat(w, k)
-    st = scan(ships)
-    row = {"scan": k, "list": [w.labels.get(s) for s in ships],
+    st = scan()
+    # The observer (B2 retarget): the list the scan read, the step's
+    # _StepScan.ships (the tick's roster read), where it was the list the
+    # host passed in.
+    row = {"scan": k, "list": [w.labels.get(s) for s in st.ships],
            "ok": bool(st.ok)}
     row.update(observe_scan(w, serial0))
     row["counts"] = {k2: int(v) for k2, v in

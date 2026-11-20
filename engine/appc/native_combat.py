@@ -248,6 +248,8 @@ _REQUIRED_BINDINGS = (
     # Stage 3b Task 4: the scan leaves a ship out, counted (its counter
     # binding marks the build).
     "combat_step_counts",
+    # The step scan over the tick's Ships roster read (Stage 11+12 Task B2).
+    "combat_step_roster", "combat_step_roster_held",
     # The frames table on the Set row (Stage 11+12 Task A3, frames_rows.h).
     "frame_system_id", "combat_set_system_frame", "frame_of_set",
     "frame_offset", "frame_view_set", "frame_view_handle",
@@ -690,8 +692,9 @@ def reset() -> None:
     _k2_iids_sent[:] = [_K2_UNSENT, -1]
     _k2_present_sent[0] = None
     torpedo_table_clear()
-    global _step
+    global _step, _tick_ships
     _step = None
+    _tick_ships = None
     for k in _K4_PY_REFUSALS:
         _k4_refusals_py[k] = 0
     _k3_iids_sent[:] = [_K2_UNSENT, -1]
@@ -11363,19 +11366,26 @@ def vfx_feed_counts() -> dict:
 # ── The per-step scan (phase 3: shared by K4 and K3) ────────────────────────
 #
 # native/src/combat/include/dauntless/combat/step_scan.h is the contract.
-# host_loop calls step_scan(ships_list) once, at the top of `cb.eligibility`
-# (spec 2026-11-01 §4.1; ruling A3: K3 reuses it). The binding fills the
-# native ship-handle array in list order and returns the distinct sets in
-# play. Their frames are the Set rows' (frames_table.h; native App layer
-# Stage 11+12 Task A3, ruling 9): written by push_set_frame at every input
-# of frames.frame_of (SetName, mark_mapped, registration,
-# resolve.reset_cache), so nothing is resolved or sent per step. A ship the
-# scan cannot represent (no Object row, a stale
-# one, no real IsDead, not a ShipClass, listed again, an unnameable set) is
-# LEFT OUT of it, counted per ship in counts()["scan_excluded"] and logged
-# once per reason: never the whole step (Stage 3b spec 2026-11-13 §4.6; our
-# design). An instance attribute or a class override is not looked for
-# (the Appc contract, Mark 2026-11-13).
+# host_loop calls step_scan() once, at the top of `cb.eligibility` (spec
+# 2026-11-01 §4.1; ruling A3: K3 reuses it). The scan takes no list (native
+# App layer Stage 11+12 Task B2, spec 2026-11-20 §5.2 B2): it reads the
+# tick's Ships roster, read ONCE per tick where the host takes the tick's
+# ship list (tick_ships: the list and the native handles from one walk), so
+# a ship that leaves or joins a set later in the tick is scanned as the
+# tick's list has it (R7, tests/unit/test_step_scan_vectors.py). With no
+# read held (no list point since the step ended, or a test's mirror wipe)
+# step_scan reads it then. The binding fills the native ship-handle array
+# in roster order and returns the distinct sets in play. Their frames are
+# the Set rows' (frames_table.h; native App layer Stage 11+12 Task A3,
+# ruling 9): written by push_set_frame at every input of frames.frame_of
+# (SetName, mark_mapped, registration, resolve.reset_cache), so nothing is
+# resolved or sent per step. A ship the scan cannot represent (no Object
+# row, a stale one, no real IsDead, not a ShipClass, listed again, an
+# unnameable set) is LEFT OUT of it, counted per ship in
+# counts()["scan_excluded"] and logged once per reason: never the whole
+# step (Stage 3b spec 2026-11-13 §4.6; our design). An instance attribute
+# or a class override is not looked for (the Appc contract, Mark
+# 2026-11-13).
 
 #: What each step-scan exclusion means, for its one log line.
 _SCAN_EXCLUDED_TEXT = {
@@ -11389,7 +11399,8 @@ _SCAN_EXCLUDED_TEXT = {
 
 
 class _StepScan:
-    """One step's scan, as K4 and K3 read it: `ships` (the list scanned),
+    """One step's scan, as K4 and K3 read it: `ships` (the tick's roster
+    read it scanned: K4's indices are into it),
     `ok` (True: the scan is always usable), `sets` (Set handles in play)
     and `serial` (the native scan's, combat_step_serial: the drivers
     re-scan when the native state has been scanned since). `k4_fresh` is
@@ -11406,6 +11417,9 @@ class _StepScan:
 
 
 _step = None
+#: The tick's Ships roster read (tick_ships), held until the step ends
+#: (clear_step), with its handles natively (combat_step_roster_held).
+_tick_ships = None
 _frames_mod = None
 
 
@@ -11417,15 +11431,29 @@ def _frames():
     return _frames_mod
 
 
-def step_scan(ships) -> _StepScan:
-    """Scan `ships` (the step's ships_list) into the native step state;
-    returns the _StepScan K4 and K3 read. A ship the scan leaves out is
-    counted (scan_excluded) and its reason logged once. The sets' frames
-    are their rows' (a set whose frame_of raised at its door is
-    unresolved: a compare that needs it is the kernels' `frame`
-    refusal)."""
+def tick_ships() -> list:
+    """THE tick's ship list (host_loop's list point, once per tick): the
+    Ships roster read once (iter_ships' order, rocks included, a ship once
+    per identifier; the same walk as host_loop._all_ships_for_tick), its
+    handles held natively for this step's scan (combat_step_roster). A new
+    list."""
+    global _tick_ships
+    _tick_ships = _h.combat_step_roster()
+    return _tick_ships
+
+
+def step_scan() -> _StepScan:
+    """Scan the tick's Ships roster read (tick_ships; read now when none is
+    held) into the native step state; returns the _StepScan K4 and K3 read.
+    A ship the scan leaves out is counted (scan_excluded) and its reason
+    logged once. The sets' frames are their rows' (a set whose frame_of
+    raised at its door is unresolved: a compare that needs it is the
+    kernels' `frame` refusal)."""
     global _step
     _require_live()
+    ships = _tick_ships
+    if ships is None or not _h.combat_step_roster_held():
+        ships = tick_ships()
     # A step boundary: K3 (and the kernels after it) read fresh part slots.
     resolve_stale_part_slots(ships)
     st = _StepScan(ships)
@@ -11434,7 +11462,7 @@ def step_scan(ships) -> _StepScan:
     # rows, so every torpedo's set (and its target's and source's) is
     # framed now.
     _k3_table_current()
-    sets, fresh = _h.combat_step_scan(ships, _kind("Object"), _KIND_SHIFT)
+    sets, fresh = _h.combat_step_scan(_kind("Object"), _KIND_SHIFT)
     for why in fresh:
         _log_once(("scan_excluded", why), "torpedoes and eligibility: %s "
                   "-- that ship is left out of the step (scan_excluded %s)"
@@ -11445,24 +11473,25 @@ def step_scan(ships) -> _StepScan:
     return st
 
 
-def _current_scan(ships) -> _StepScan:
-    """This step's scan of `ships`, re-taken when there is none, it is
-    another list's, or the native state was scanned since (its serial)."""
+def _current_scan() -> _StepScan:
+    """This step's scan, re-taken when there is none or the native state
+    was scanned since (its serial)."""
     st = _step
-    if st is None or st.ships is not ships \
-            or st.serial != _h.combat_step_serial():
-        st = step_scan(ships)
+    if st is None or st.serial != _h.combat_step_serial():
+        st = step_scan()
     return st
 
 
 def clear_step() -> None:
     """The combat step is over (host_loop._advance_combat_step's finally) or
-    the mission is being swapped: drop the step's scan, so its ships_list
-    does not outlive the step (it would delay every ship's finalizer), and
-    empty the native step state, so nothing later reads it as current."""
-    global _step
-    if _step is not None:
+    the mission is being swapped: drop the step's scan and the tick's
+    roster read, so its list does not outlive the step (it would delay
+    every ship's finalizer), and empty the native step state, so nothing
+    later reads it as current."""
+    global _step, _tick_ships
+    if _step is not None or _tick_ships is not None:
         _step = None
+        _tick_ships = None
         if available():
             _h.combat_step_reset()
 
@@ -11577,20 +11606,21 @@ def k4_clear_marks() -> None:
 
 def k4_update(player, ships) -> None:
     """damage_eligibility.update's body through K4: the eligible set is
-    always stored (counts()["k4_runs"]); a refusal stores the empty set."""
+    always stored (counts()["k4_runs"]); a refusal stores the empty set.
+    The kernel decides over the step's scan (the tick's Ships roster read,
+    Stage 11+12 Task B2), so `ships` -- the caller's list, in the host the
+    same read -- is not read here; it is K4's frozen oracle's input
+    (tests/helpers/oracle_k4.install)."""
     _require_live()
     if _k4_de is None:
         from engine.appc import damage_eligibility  # noqa: F401 (snapshot)
     de = _k4_de
-    if type(ships) is not list and type(ships) is not tuple:
-        ships = list(ships)
-    # A scan K4 has already used is re-taken (a second call in one step may
-    # pass the same list, reordered in place).
+    # A scan K4 has already used is re-taken (of the same held read).
     st = _step
     if st is None or not st.k4_fresh:
-        st = step_scan(ships)
+        st = step_scan()
     else:
-        st = _current_scan(ships)
+        st = _current_scan()
     st.k4_fresh = False
     why = None
     if player is None:
@@ -11616,8 +11646,12 @@ def k4_update(player, ships) -> None:
     # `len(eligible) >= max_count`: any value past the list's length (or
     # below 0) decides the same as this clamp.
     max_count = max(-1, min(max_count, 1 << 62))
-    idx, fresh = _h.combat_k4_eligible(ph, max_count, pw, sw)
-    _compute_taken(4)
+    try:
+        idx, fresh = _h.combat_k4_eligible(ph, max_count, pw, sw)
+    finally:
+        # Raise or not (the compute is released: Stage 11+12 Task B2), so
+        # the timer never carries a call into the next one's row.
+        _compute_taken(4)
     if fresh is not None:
         _k4_refused(fresh)
     if idx is None:             # refused (counted by the kernel)
@@ -11629,8 +11663,9 @@ def k4_update(player, ships) -> None:
     if player is not None:
         ids.add(id(player))
         marks.append(ph)
+    scanned = st.ships
     for i in idx:
-        ship = ships[i]
+        ship = scanned[i]
         ids.add(id(ship))
         h = slot(ship)
         if h is not None:
@@ -11770,7 +11805,9 @@ class _K3Context(_K2Context):
 
 def run_k3(dt, all_ships, ship_instances) -> list:
     """projectiles.update_all's body through K3: always the (empty) `hits`
-    list -- the step's hits are applied here, after the expiries.
+    list -- the step's hits are applied here, after the expiries. The
+    torpedoes are hit-tested against the step's scan (the tick's Ships
+    roster read, Stage 11+12 Task B2); `all_ships` is not read.
 
     EXCEPTIONS. Exceptions propagate exactly as today (`cb.projectiles` is
     only a profiler scope). The kernel walk runs no Python, so nothing can
@@ -11781,7 +11818,7 @@ def run_k3(dt, all_ships, ship_instances) -> list:
     drain()                     # a session start (ruling R2)
     if _k3_proj is None:
         k3_snapshot_stock()
-    st = _current_scan(all_ships)
+    st = _current_scan()
     _k3_table_current()
     plain = (ship_instances is not None
              and type(ship_instances) is not _tracked_instances())

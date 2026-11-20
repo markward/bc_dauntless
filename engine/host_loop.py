@@ -1223,8 +1223,9 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     try:
         with frame_profiler.scope("cb.eligibility"):
             # The step scan K4 (here) and K3 (cb.projectiles) share: once a
-            # step.
-            _native_combat.step_scan(ships_list)
+            # step, over the tick's Ships roster read (taken with the tick's
+            # list, _native_combat.tick_ships; Stage 11+12 Task B2).
+            _native_combat.step_scan()
             damage_eligibility.update(ships_list)
 
         # K3 applies its own hits after its expiries (native damage Task 4;
@@ -11082,8 +11083,11 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # The tick may have killed or spawned a ship: the list is
         # materialized once per tick, after its GameLoop tick, and both
         # consumers below share it.
+        # The same read is the combat step's scan roster
+        # (_native_combat.tick_ships: the Ships roster, read once, as
+        # _all_ships_for_tick reads it; Stage 11+12 Task B2).
         with frame_profiler.scope("sim.ship_list"):
-            _ships_this_tick = list(_all_ships_for_tick())
+            _ships_this_tick = _native_combat.tick_ships()
         # Weapon events and sounds both produce are delivered
         # when this closes (_combat_effect_scope; always on).
         with _combat_effect_scope():

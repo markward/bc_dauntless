@@ -4278,50 +4278,26 @@ PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
 }
 
 // ── combat_step_scan ─────────────────────────────────────────────────────────
-// The per-step ship scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
-// a C loop over the instance dicts like k2_scan_rows (raw CPython calls: a
-// pybind loop was slower than the Python it replaced).
-//
-// Fills cb::step_scan().ships / .index with each entry's
-// __dict__["_nslot"] and its ships_list index, in list order, when it is an
-// int Object handle (`(h >> kind_shift) == obj_kind`); any other entry is
-// left out (no_row, counted). cb::check_rows then checks the rows (and
-// leaves out what it cannot represent). Returns ([set handle, ...],
-// [ScanWhy name counted for the first time, ...]).
-PyObject* step_scan_ships(PyObject* ships, long long obj_kind,
-                          int kind_shift) {
+// The per-step scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
+// over the tick's Ships roster read (native App layer Stage 11+12 Task B2):
+// no Python list. cb::gather_roster fills cb::step_scan().ships / .index
+// from the held roster's handles, in roster order, each member's roster
+// index (a member with no Object handle is left out: no_row, counted);
+// cb::check_rows then checks the rows (and leaves out what it cannot
+// represent). Returns ([set handle, ...], [ScanWhy name counted for the
+// first time, ...]). RuntimeError when no roster is held (the driver,
+// native_combat.step_scan, reads one first).
+PyObject* step_scan_ships(long long obj_kind, int kind_shift) {
     namespace cb = dauntless::combat;
     cb::StepScan& s = cb::step_scan();
-    s.begin();
-    PyObject* seq = PySequence_Fast(ships, "ships must be a sequence");
-    if (seq == nullptr) return nullptr;
-    PyObject* nslot = k2_scan_names().nslot;
-    const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
-    PyObject* const* items = PySequence_Fast_ITEMS(seq);
-    s.ships.reserve(static_cast<size_t>(n));
-    s.index.reserve(static_cast<size_t>(n));
-    s.fresh = 0;
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        PyObject* d = k2_dict_of(items[i]);
-        PyObject* h = d ? PyDict_GetItemWithError(d, nslot) : nullptr;
-        if (h == nullptr && PyErr_Occurred()) {
-            Py_DECREF(seq);
-            s.begin();
-            return nullptr;
-        }
-        int overflow = 0;
-        const long long hv = h != nullptr && PyLong_CheckExact(h)
-                                 ? PyLong_AsLongLongAndOverflow(h, &overflow)
-                                 : 0;
-        if (h == nullptr || !PyLong_CheckExact(h) || overflow != 0 ||
-            (hv >> kind_shift) != obj_kind) {
-            s.exclude(cb::ScanWhy::no_row);
-            continue;
-        }
-        s.ships.push_back(static_cast<std::int64_t>(hv));
-        s.index.push_back(static_cast<std::int64_t>(i));
+    if (!s.roster_held) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "combat_step_scan: no tick roster held "
+                        "(native_combat.tick_ships reads it)");
+        return nullptr;
     }
-    Py_DECREF(seq);
+    s.begin();
+    cb::gather_roster(s, obj_kind, kind_shift);
     cb::check_rows(cb::mirror(), s);
     PyObject* sets = PyList_New(static_cast<Py_ssize_t>(s.sets.size()));
     if (sets == nullptr) return nullptr;
@@ -23812,6 +23788,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k2_kernel().clear();
                   cb::k3_kernel().clear();
                   cb::mirror().clear();
+                  // The tick's held roster names rows the clear frees.
+                  cb::step_scan().drop_roster();
                   cb::collision_store().clear();
                   cb::ship_feed_cache().clear();
                   cb::glow_cache().clear();
@@ -24448,6 +24426,32 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind"),
               "A native roster, whole, as combat_roster_objects reads it: "
               "[object] in set order (a new list; a snapshot).");
+        // The tick's ship list AND the step scan's roster (native App
+        // layer Stage 11+12 Task B2, spec 2026-11-20 §5.2 B2): the Ships
+        // roster read once, as combat_roster_object_list("ships") reads it
+        // (the same walk, so the tick's list is unchanged), its members'
+        // handles (-1 row-less) held in the step state for the step's scan
+        // (combat_step_scan), the objects returned for the tick's Python
+        // readers. Called where the host takes the tick's list
+        // (native_combat.tick_ships), so the scan sees the roster as the
+        // tick's list does: a ship leaving or joining a set later in the
+        // tick changes neither.
+        m.def("combat_step_roster",
+              [] {
+                  auto rows = roster_rows(roster::Kind::Ships);
+                  std::vector<std::int64_t> handles;
+                  handles.reserve(rows.size());
+                  py::list out;
+                  for (auto& [o, h] : rows) {
+                      out.append(std::move(o));
+                      handles.push_back(h);
+                  }
+                  cb::step_scan().hold_roster(std::move(handles));
+                  return out;
+              },
+              "The tick's Ships roster read: [object] in iter_ships' order "
+              "(as combat_roster_object_list(\"ships\")), its handles held "
+              "for the step scan.");
         // The collision stage's members (Stage 4c Task 3, spec 2026-11-15-
         // native-app-stage4c-rosters-design.md section 2.3; the frozen walk
         // is tests/helpers/collision_oracle.iter_collidables): the
@@ -28032,21 +28036,31 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
         // ── The per-step scan (K3/K4, step_scan.h) ──────────────────────
         m.def("combat_step_scan",
-              [](py::handle ships, long long obj_kind, int kind_shift) {
-                  PyObject* r =
-                      step_scan_ships(ships.ptr(), obj_kind, kind_shift);
+              [](long long obj_kind, int kind_shift) {
+                  PyObject* r = step_scan_ships(obj_kind, kind_shift);
                   if (r == nullptr) throw py::error_already_set();
                   return py::reinterpret_steal<py::tuple>(r);
               },
-              py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
+              py::arg("obj_kind"), py::arg("kind_shift"),
               "([set handle, ...], [exclusion name counted for the first "
-              "time, ...]): scan the step's ships_list into the native step "
-              "state (step_scan.h); a ship it cannot represent is left out.");
+              "time, ...]): scan the tick's held Ships roster read "
+              "(combat_step_roster) into the native step state "
+              "(step_scan.h); a ship it cannot represent is left out.");
+        m.def("combat_step_roster_held",
+              [] { return cb::step_scan().roster_held; },
+              "Whether the tick's Ships roster read is held (taken by "
+              "combat_step_roster; dropped by combat_step_reset and "
+              "combat_clear).");
         m.def("combat_step_serial", [] { return cb::step_scan().serial; },
               "The current step scan's serial (bumped by every scan and "
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
-        m.def("combat_step_reset", [] { cb::step_scan().begin(); },
-              "Empty the step state: no scan taken this step.");
+        m.def("combat_step_reset",
+              [] {
+                  cb::step_scan().begin();
+                  cb::step_scan().drop_roster();
+              },
+              "Empty the step state: no scan taken this step, no tick "
+              "roster held.");
         m.def("combat_step_counts", [] {
             const auto& s = cb::step_scan();
             py::dict why;
@@ -28087,16 +28101,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["frames"] = frames;
             return d;
         });
+        // K4 (damage eligibility) over the step's scan: the kernel reads
+        // only the mirror rows and the native step state, so it runs with
+        // the GIL released (native App layer Stage 11+12 Task B2, spec
+        // 2026-11-20 §5.2 B2); its counts and the result list are made
+        // after, under the GIL.
         m.def("combat_k4_eligible",
               [](std::int64_t player, std::int64_t max_count, double prox_w,
                  double size_w) -> py::object {
-                  auto r = [&] {
-                      const ComputeSpan span(
-                          compute_kernel(ComputeSite::K4));
-                      return cb::k4_eligible(cb::mirror(), cb::step_scan(),
-                                             player, max_count, prox_w,
-                                             size_w);
-                  }();
+                  const cb::K4Result r =
+                      released_compute(ComputeSite::K4, [&] {
+                          return cb::k4_eligible(cb::mirror(),
+                                                 cb::step_scan(), player,
+                                                 max_count, prox_w, size_w);
+                      });
                   auto& c = cb::k4_counts();
                   ++c.runs;
                   if (!r.ok) {

@@ -30,6 +30,11 @@ SET_NAME = "A1EligibleSet"
 
 @pytest.fixture(autouse=True)
 def _live():
+    # K4 scans the Ships roster, every set in the manager (native App layer
+    # Stage 11+12 Task B2): only this file's set while a test runs, so
+    # another file's ships never compete for its slots.
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
     yield
@@ -37,6 +42,8 @@ def _live():
     de.reset()
     nc.drain()
     nc.reset()
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager._sets.update(others)
 
 
 @pytest.fixture

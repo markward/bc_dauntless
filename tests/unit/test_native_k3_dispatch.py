@@ -130,6 +130,12 @@ class World:
         isolate_fight_audio(mp)
         # The game clock itself (plan P2, B3): the K1 session reads it in C.
         self.clock = game_clock.pin(mp, 100.0)
+        # The step scan reads the Ships roster, every set in the manager
+        # (native App layer Stage 11+12 Task B2): only this world's set
+        # while it runs (the others are put back by close()), so the
+        # roster is the world's ships, as the oracle arm's list is.
+        self._others = dict(App.g_kSetManager._sets)
+        App.g_kSetManager._sets.clear()
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)
@@ -149,7 +155,9 @@ class World:
         mp.setattr(App, "Game_GetCurrentPlayer",
                    lambda p=self.ships["Galaxy"]: p)
         self.order = list(self.ships.values())
-        self.listed = list(self.order)      # the step's ships_list
+        # The step's ships_list: the Ships roster, the world's ships in
+        # set order (the native scan reads the roster itself).
+        self.listed = list(self.order)
         self.instances = None
         self.labels = {id(s): s.GetName() for s in self.order}
         self.torps = []
@@ -235,6 +243,7 @@ class World:
         for t in list(projectiles._active):
             projectiles.expire(t)
         App.g_kSetManager.DeleteSet(self.tag)
+        App.g_kSetManager._sets.update(self._others)
 
     def _torp_row(self, t):
         p = t.GetTranslate()
@@ -635,13 +644,13 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
     (the kernel writes the scan row itself, Stage 3c §3.3) exactly as the
     `_velocity` setter does in the reference arm: every torpedo's scan
     velocity and the table's incoming_ids answers compare per tick, and
-    both shots' turned velocities reach it in the native arm; a target
-    outside the step's ships_list included (guided natively from its row
-    since Stage 3b, §4.3)."""
-
-    def setup(w, mp):
-        # The Bird of Prey is in the set but NOT in ships_list.
-        w.listed = [w.ships["Galaxy"], w.ships["Vorcha"]]
+    both shots' turned velocities reach it in the native arm; the Bird of
+    Prey's shot guided from its row (Stage 3b, §4.3). Until Stage 11+12
+    Task B2 the Bird of Prey was in the set but left out of ships_list;
+    the scan now reads the Ships roster, where every ship of a managed set
+    is (as the host's list always had it), so both arms list it. A target
+    outside the scan is test_native_k3_bindings'
+    test_the_scan_frames_a_target_outside_it."""
 
     def script(w, t):
         _move_vorcha(w, t)
@@ -653,8 +662,7 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
 
     ships = GALAXY_VORCHA + (("Bop", "birdofprey", (-20.0, -150.0, 5.0),
                               0.0),)
-    ref, nat, counts = _both(monkeypatch, script, 90, ships=ships,
-                             setup=setup)
+    ref, nat, counts = _both(monkeypatch, script, 90, ships=ships)
     launch = {"T1": _hx((6.0, 59.0, 2.0)), "T2": _hx((5.0, -59.0, 1.0))}
     turned = {lbl for row in nat.log for r in row
               if r[0] == "scan" and r[1] is not None
@@ -738,23 +746,21 @@ def test_update_all_outside_a_step_scans_itself(monkeypatch):
 
 
 def test_a_stale_native_scan_is_retaken(monkeypatch):
-    """`_step` is this ships_list's, but the native step state was
-    re-scanned since (another list): the serial no longer matches, so the
-    driver re-scans this list before the kernel walks it (never the other
-    list's ships)."""
+    """`_step` is this step's scan, but the native step state was
+    re-scanned since (its serial no longer matches): the driver re-scans
+    (the tick's held roster read) before the kernel walks it."""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_stale")
         try:
             _volley(w, 0)
-            st = nc.step_scan(w.listed)
+            st = nc.step_scan()
             assert st.ok
-            _h.combat_step_scan([w.ships["Galaxy"]], nc._kind("Object"),
-                                nc._KIND_SHIFT)
+            _h.combat_step_scan(nc._kind("Object"), nc._KIND_SHIFT)
             assert _h.combat_step_serial() != st.serial
             projectiles.update_all(DT, w.listed)
             c = nc.counts()
             assert c["k3_runs"] == 1 and _refusals(c) == {}, c
-            assert nc._step is not st and nc._step.ships is w.listed
+            assert nc._step is not st and nc._step.ships is st.ships
             assert _h.combat_step_dump()["ships"] == [
                 s.__dict__["_nslot"] for s in w.listed]
         finally:
@@ -772,7 +778,7 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
             _volley(w, 0)
             nc.torpedo_table_mark_dirty()
             assert nc._k3_dirty
-            st = nc.step_scan(w.listed)
+            st = nc.step_scan()
             assert st.ok
             assert not nc._k3_dirty
             assert list(_h.combat_torp_handles()) == [
@@ -834,7 +840,7 @@ def test_mission_swap_clears_the_step_scan(monkeypatch):
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_swap")
         try:
-            assert nc.step_scan(w.listed).ok
+            assert nc.step_scan().ok
             assert _h.combat_step_dump()["taken"]
             h = HostController()
             h.renderer = _FakeRenderer()
@@ -849,9 +855,11 @@ def test_mission_swap_clears_the_step_scan(monkeypatch):
 
 
 def test_a_targets_raising_getter_is_never_called(monkeypatch):
-    """A target outside ships_list whose GetVelocityTG raises (a mod's
-    override): the walk reads the target's row and never calls it (the
-    Appc contract; no Python runs mid-walk), so the step completes."""
+    """A target whose GetVelocityTG raises (a mod's override): the walk
+    reads the target's row and never calls it (the Appc contract; no Python
+    runs mid-walk), so the step completes. (Until Stage 11+12 Task B2 it
+    was outside ships_list; the scan now reads the Ships roster, which
+    lists it.)"""
     with monkeypatch.context() as mp:
         w = World(mp, True, GALAXY_VORCHA, "k3_raise")
         try:
@@ -868,7 +876,7 @@ def test_a_targets_raising_getter_is_never_called(monkeypatch):
             second = w.fire(g, (1.0, 4.0, 0.0), (0.0, 60.0, 0.0),
                             target=stray)
             before = _hx(first.GetTranslate())
-            nc.step_scan(w.listed)
+            nc.step_scan()
             assert projectiles.update_all(DT, w.listed) == []
             assert not _h.combat_k3_open()
             assert _hx(first.GetTranslate()) != before
@@ -893,7 +901,7 @@ def test_a_kernel_error_abandons_and_reraises(monkeypatch):
             def boom():
                 raise RuntimeError("combat K3: protocol")
             mp.setattr(nc._h, "combat_k3_next", boom)
-            nc.step_scan(w.listed)
+            nc.step_scan()
             with pytest.raises(RuntimeError, match="protocol"):
                 projectiles.update_all(DT, w.listed)
             assert not _h.combat_k3_open()
@@ -918,7 +926,7 @@ def test_exception_right_after_begin_leaves_no_open_session(monkeypatch):
                 raise ZeroDivisionError("boom")
             with monkeypatch.context() as inner:
                 inner.setattr(nc, "_K1Walk", boom)
-                nc.step_scan(w.listed)
+                nc.step_scan()
                 try:
                     with pytest.raises(ZeroDivisionError):
                         projectiles.update_all(DT, w.listed)
@@ -938,7 +946,7 @@ def test_reset_clears_step_and_k3_state(monkeypatch):
         w = World(mp, True, GALAXY_VORCHA, "k3_reset")
         try:
             _volley(w, 0)
-            nc.step_scan(w.listed)
+            nc.step_scan()
             before = _h.combat_step_serial()
             nc.reset()
             assert nc._step is None

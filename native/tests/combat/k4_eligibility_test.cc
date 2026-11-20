@@ -270,6 +270,36 @@ TEST(StepScan, AnExclusionIsFreshOnce) {
     EXPECT_EQ(w.excluded(ScanWhy::duplicate), 2);
 }
 
+// The scan's gather over the tick's held roster read (native App layer
+// Stage 11+12 Task B2): each member with an Object handle kept at its
+// roster position, a row-less member (-1) or a non-Object handle left out
+// (no_row, counted, fresh once); begin() keeps the held read, so a second
+// scan in the step scans the same members; drop_roster() ends it.
+TEST(StepScan, GatherRosterKeepsRosterIndicesAndLeavesOutRowLess) {
+    World w;
+    const int64_t s = w.set();
+    const int64_t a = w.ship(s, 0.0, 1.0, 1), b = w.ship(s, 1.0, 1.0, 2);
+    const int64_t obj = static_cast<int64_t>(Kind::Object);
+    const int shift = 60;
+    w.scan.hold_roster({a, -1, b, s});
+    ASSERT_TRUE(w.scan.roster_held);
+    for (int pass = 0; pass < 2; ++pass) {
+        w.scan.begin();
+        gather_roster(w.scan, obj, shift);
+        check_rows(w.m, w.scan);
+        EXPECT_EQ(w.scan.ships, (std::vector<int64_t>{a, b}));
+        EXPECT_EQ(w.scan.index, (std::vector<int64_t>{0, 2}));
+        EXPECT_EQ(w.excluded(ScanWhy::no_row), 2 * (pass + 1));
+        const uint32_t bit = 1u << static_cast<int>(ScanWhy::no_row);
+        EXPECT_EQ(w.scan.fresh, pass == 0 ? bit : 0u);
+        EXPECT_TRUE(w.scan.taken);
+        EXPECT_TRUE(w.scan.roster_held);
+    }
+    w.scan.drop_roster();
+    EXPECT_FALSE(w.scan.roster_held);
+    EXPECT_TRUE(w.scan.roster.empty());
+}
+
 // A ship left out of the scan is never eligible, and its radius is not in
 // E1's maximum; K4 returns the kept ships' ships_list indices.
 TEST(K4, AnExcludedShipIsNeverEligible) {

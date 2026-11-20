@@ -89,13 +89,15 @@ def _build_target(at_y=40.0, hull_max=100000.0, radius=20.0):
     return tgt
 
 
-def test_held_disruptor_fire_damages_target_through_apply_hit():
+def test_held_disruptor_fire_damages_target_through_apply_hit(rostered):
     """One StartFiring + stepping the loop flies a bolt into the target
     ahead; its hull condition drops (damage routed via apply_hit)."""
     projectiles._active.clear()
     ship, parent = _build_ship(num_cannons=1)
     target = _build_target(at_y=40.0)
-    share_one_set(ship, target)   # a bolt only strikes a ship in its own set
+    # A bolt only strikes a ship in its own set, and in the Ships roster
+    # the combat step's scan reads (a managed set: Stage 11+12 Task B2).
+    rostered(ship, target)
     ship.SetTarget(target)
 
     hull_before = target._hull.GetCondition()
