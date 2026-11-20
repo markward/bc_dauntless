@@ -11336,9 +11336,11 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 # native/src/host/debris_chunks.h): it reads the viewed set
                 # from the frames rows, so the view is pushed first, as it
                 # is at this point (the reconcile's push, _push_frame_view,
-                # comes later in the frame and pushes it again).
-                _h.frame_view_set(_frames.viewing_set())
-                _h.chunks_tick(_player_dt)
+                # comes later in the frame and pushes it again). Through
+                # the native module, as every sim call here: `_h` is the
+                # window host, None on a headless frame.
+                _native_host.frame_view_set(_frames.viewing_set())
+                _native_host.chunks_tick(_player_dt)
             from engine.appc import hull_breakup as _hull_breakup
             with frame_profiler.scope("dc.breakup_drain"):
                 _hull_breakup.drain()

@@ -544,3 +544,22 @@ def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(h
     finally:
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager._sets.clear()
+
+
+def test_the_frames_chunk_tick_runs_without_a_window_host():
+    """host_loop's dc.tick block calls the native module (`_native_host`),
+    never `_h`: in _run_frame_sim `_h` is the window host (ctx.h), None on a
+    headless frame (tests/helpers/host_frame_fight.py), where the deleted
+    Python tick needed no host at all. Checkpoint 2 caught
+    `_h.frame_view_set` raising AttributeError on None there. A source pin:
+    running the frame needs a loaded mission (launch tier)."""
+    import inspect
+    import re
+    from engine import host_loop
+    src = inspect.getsource(host_loop._run_frame_sim)
+    start = src.index('frame_profiler.scope("dc.tick")')
+    end = src.index('frame_profiler.scope("dc.breakup_drain")', start)
+    block = src[start:end]
+    assert "_native_host.chunks_tick(_player_dt)" in block
+    assert "_native_host.frame_view_set(" in block
+    assert not re.search(r"(?<![\w.])_h\.", block), block

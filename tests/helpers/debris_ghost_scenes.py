@@ -260,10 +260,10 @@ PRODUCTION_STEPS = (
     ("engine.host_loop", "_run_frame_sim",
      "_tick_gameloop()", "death.advance(ghost_dt)"),
     ("engine.host_loop", "_run_frame_sim",
-     "_h.frame_view_set(_frames.viewing_set())",
+     "_native_host.frame_view_set(_frames.viewing_set())",
      "_h.frame_view_set(frames.viewing_set())"),
     ("engine.host_loop", "_run_frame_sim",
-     "_h.chunks_tick(_player_dt)", "_h.chunks_tick(DT)"),
+     "_native_host.chunks_tick(_player_dt)", "_h.chunks_tick(DT)"),
 )
 #: What the production steps nest: the GameLoop tick advances the rock
 #: deaths, which walks the ghosts first (native since Task C3).
