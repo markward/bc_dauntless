@@ -17,6 +17,10 @@ from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
+
 
 # ── Pure function ─────────────────────────────────────────────────────────────
 

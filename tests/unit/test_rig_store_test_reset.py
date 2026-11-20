@@ -4,6 +4,12 @@ never reaches the next. The two tests run in file order: the first leaves a
 leaf behind on purpose, the second must not see it."""
 from engine.appc import articulated_part
 
+import pytest
+
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
+
 
 def test_a_test_may_leave_a_leaf_behind():
     articulated_part._BY_LEAF["zz_reset_probe"] = ()

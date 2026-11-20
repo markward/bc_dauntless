@@ -841,6 +841,11 @@ def pytest_configure(config):
         "changed; the engine class guard (_guard_engine_classes) skips it")
     config.addinivalue_line(
         "markers",
+        "ordered: (module-level pytestmark) the file's tests read what an "
+        "earlier test in it left behind; the gate tiers keep it whole "
+        "(tests/helpers/gate_tiers.is_ordered)")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")

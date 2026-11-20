@@ -3,6 +3,12 @@ module state a test can leave behind. Each pair here is ORDERED: the first
 test leaves state, the second (run after it, in file order) must not see it.
 """
 
+import pytest
+
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
+
 
 def test_a_leaves_an_explosion_light_glowing():
     import _dauntless_host as _h
