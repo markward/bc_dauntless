@@ -26579,6 +26579,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return std::move(out);
               },
               py::arg("handle"), "The stored pieces, or None; tests only.");
+        m.def("combat_test_coll_state_counts",
+              [] {
+                  const auto& st = cb::collision_store();
+                  return py::make_tuple(st.state_count(cb::kCollObject),
+                                        st.state_count(cb::kCollChunk));
+              },
+              "(object states, chunk states) the collision store holds; "
+              "tests only (the released walk never inserts, W-1).");
         // ── Debris chunk records (collision_store.h ChunkRow; the chunk table
         // and its tick are debris_chunks.cc since Stage 11+12 Task C2) ──
         m.def("combat_test_coll_chunk",
@@ -26841,6 +26849,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   auto frames = cb::coll_frames_from_rows(
                       cb::mirror(), chunk_sets, &unresolved);
                   g_coll_frame_skips += unresolved;
+                  // Every roster entry's state exists before the release
+                  // (final review W-1; our design): the walk's knockback
+                  // (CollisionStep::add_overlay) then never inserts into
+                  // the store's hash maps while a find may run on another
+                  // thread (CanCollide -> combat_coll_get, ruling AB-2).
+                  // A default state reads exactly like an absent one
+                  // (combat_coll_get's kDefault; begin skips !overlay_set,
+                  // the walk's disabled() finds no ids), and an entry is
+                  // forgotten with its row or chunk, as any state is.
+                  // CollisionStore::state throws on an insert while a
+                  // compute is released.
+                  for (const cb::RosterEntry& e : roster)
+                      cb::collision_store().state(e.kind, e.key);
                   // The overlays and the snapshot, released (Stage 11+12
                   // Task C1; ComputeSite::Collisions, timer 12).
                   const cb::CollConstants k = g_coll_consts;

@@ -433,3 +433,37 @@ def test_an_offmain_pair_mask_superseded_by_a_main_write_never_lands(
     a.EnableCollisionsWith(b, 1)        # supersedes the (a, b) write only
     nc.drain()
     assert _h.combat_coll_get(*k)[5] == (c.GetObjID(),)
+
+
+# ── the released walk never inserts into the store (final review W-1) ────
+# A find on the store (CanCollide on a mod thread: combat_coll_get) may run
+# while the walk is released (ruling AB-2), so the walk must never insert
+# (an unordered_map insert may rehash under the find). combat_coll_begin
+# pre-creates every roster entry's state while the GIL is held; a default
+# state reads exactly like an absent one.
+
+def _walk():
+    stops = []
+    while True:
+        r = _h.combat_coll_next()
+        if r is None:
+            return stops
+        stops.append(r)
+
+
+def test_the_released_walk_never_inserts_a_first_contact_state():
+    """Two ships with no stored state meet for the first time: the walk's
+    knockback writes their overlays, yet the store's tables hold as many
+    states after the released segments as when begin handed over."""
+    a, b, _c = _head_on()
+    ka, kb = collision_state.key_of(a), collision_state.key_of(b)
+    default = (False, 0.0, 0.0, 0.0, True, ())
+    assert _h.combat_coll_get(*ka) == _h.combat_coll_get(*kb) == default
+    _h.combat_coll_roster()
+    assert _h.combat_coll_begin(DT, True, False, nc.REF_NONE) == []
+    after_begin = _h.combat_test_coll_state_counts()
+    stops = _walk()
+    assert [r["kind"] for r in stops] == [IMPACT]
+    assert _h.combat_coll_get(*ka)[0] is True       # the knockback landed
+    assert _h.combat_coll_get(*kb)[0] is True
+    assert _h.combat_test_coll_state_counts() == after_begin

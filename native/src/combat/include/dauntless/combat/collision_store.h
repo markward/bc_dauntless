@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -74,6 +75,9 @@ public:
     // The state under (kind, key), created default if absent.
     CollisionState& state(int kind, int64_t key);
     const CollisionState* find(int kind, int64_t key) const;
+    // How many states the table of `kind` holds (tests: the released
+    // collision walk never inserts, combat_coll_begin pre-creates).
+    std::size_t state_count(int kind) const;
     void forget(int kind, int64_t key);
     // A new chunk key (never reissued in this process).
     int64_t add_chunk();
