@@ -334,6 +334,28 @@ handle from Python's `_view_handle` (its `view_row` count); nothing reads
 `frame_view_handle()` yet. `combat_step_frames` is deleted;
 `combat_step_dump()["frames"]` reads the rows (R7's observer unchanged).
 
+*Track A+B fix round 1 (rulings AB-1 to AB-4):*
+- AB-1: the effect queue's object append keeps its Debug GIL check but NOT
+  A1's compute tripwire: no released compute reads the queue's entries, so
+  the tripwire only made a mod thread's post raise by timing. The store
+  doors keep theirs.
+- AB-2: a write to data a released compute reads never lands during one.
+  Off the main thread: `set_index_set_order` (a mod thread's `AddSet` /
+  `RemoveSet`) swaps the order at once but defers the Set rows' membership
+  to the main thread's next settle (`set_index_offmain_drain` in
+  `native_combat.drain()`, or the next main-thread push, which settles
+  whole); `proximity_retrigger` patches nothing, and the drain drops the
+  table for the next pass to rebuild (`proximity_offmain_drain`); the
+  host-only `combat_step_roster` / `_scan` / `_reset` raise. Pinned by
+  `tests/unit/test_stage1112_offmain_writers.py`.
+- AB-3: `push_set_frame` keeps -2 for a raising `frame_of` but logs its
+  type and text once; the collision step counts the sets its frames table
+  drops for an unresolved frame (`native_collisions.frame_skips()`).
+- AB-4: `transform_offmain_clear` applies queued frees (drops only the
+  writes); both resets drop the step scan's held roster; the walk-state
+  release's `NoPythonScope` is source-pinned; the walk-guard test asserts
+  the guard is compiled in (`_h.gil_guard_compiled()`, a Debug build).
+
 ### 4.3 Order to keep
 
 - Nothing computed moves: A changes no value. Frame ids are this process's

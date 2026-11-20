@@ -321,6 +321,22 @@ TEST(Mirror, SetInManager) {
     t = coll_frames_from_rows(f.m, {b});                 // a chunk's set
     EXPECT_EQ(t.size(), 2u);
     ASSERT_TRUE(coll_offset_between(a, b, t).has_value());
+    // The count of sets left out for an UNRESOLVED frame (Track A+B fix
+    // round 1, ruling AB-3): only those the table would otherwise hold.
+    std::size_t unresolved = 99;
+    t = coll_frames_from_rows(f.m, {}, &unresolved);
+    EXPECT_EQ(unresolved, 0u);
+    f.m.set_system_frame(a, kFrameUnresolved, {0.0, 0.0, 0.0});
+    f.m.set_system_frame(b, kFrameUnresolved, {0.0, 0.0, 0.0});
+    t = coll_frames_from_rows(f.m, {}, &unresolved);     // b outside
+    EXPECT_EQ(unresolved, 1u);
+    EXPECT_TRUE(t.empty());
+    t = coll_frames_from_rows(f.m, {b}, &unresolved);
+    EXPECT_EQ(unresolved, 2u);
+    const int64_t own = f.m.register_row(Kind::Set);       // own frame
+    f.m.set_i(own, Field::set_in_manager, 1);
+    t = coll_frames_from_rows(f.m, {b}, &unresolved);
+    EXPECT_EQ(unresolved, 2u);
 }
 
 TEST(Mirror, GlobalsByName) {

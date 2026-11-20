@@ -86,3 +86,23 @@ def test_proximity_table_cleared_by_reset():
         del held
     finally:
         App.g_kSetManager.DeleteSet("P")
+
+
+def test_step_roster_dropped_by_reset():
+    """Task B2 (Track A+B fix round 1, B-m2): the step scan's held Ships
+    roster read (StepScan.roster, combat_step_roster: Object row handles)
+    is dropped by both resets, so no later step reads an old mission's
+    handles as the tick's roster."""
+    from engine import host_loop
+    from engine.appc import native_combat as nc
+    from tests.helpers.sdk_ai_world import world
+    world(n_ships=2)
+    nc.tick_ships()
+    assert _h.combat_step_roster_held()
+    host_loop.reset_mission_state(None)
+    assert not _h.combat_step_roster_held()
+    nc.tick_ships()
+    assert _h.combat_step_roster_held()
+    _in_flight_resets()
+    assert not _h.combat_step_roster_held()
+    nc.clear_step()

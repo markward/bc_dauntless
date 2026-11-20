@@ -42,6 +42,10 @@
 //                                         Python's frame_of raised)
 //   frame_view_set(set_or_None)           the viewed-set push
 //   frame_view_handle() -> int            the viewed Set handle, -1 none
+//   (host_bindings.cc, beside set_index_set_order, which owns the order:)
+//   set_index_offmain_drain() -> bool     settle a deferred membership
+//                                         (native_combat.drain(); main
+//                                         thread, RuntimeError off it)
 #pragma once
 
 #include <cstdint>
@@ -86,6 +90,26 @@ void mark_members(const std::vector<pybind11::object>& sets, std::int64_t v);
 // set_in_manager on `set`'s live row: 1 when it is in `order` (identity).
 void refresh_member(pybind11::handle set,
                     const std::vector<pybind11::object>& order);
+
+// THE MEMBERSHIP'S OFF-MAIN RULE (Track A+B fix round 1, ruling AB-2; our
+// design). A set order pushed OFF native_combat._MAIN_IDENT's thread (a mod
+// thread's AddSet / RemoveSet: a real off-main caller) swaps the order at
+// once -- no compute reads it, as before Task A3 -- but writes no Set row:
+// a released compute (kernel M) writes the mirror and bumps its epoch, and
+// so would set_i. The membership is DEFERRED (defer_members) and settled on
+// the main thread, whole, from the order as it is THEN (settle_members:
+// every live Set row's set_in_manager = whether its set is in `order`), by
+// the first of: native_combat.drain() (set_index_offmain_drain, beside the
+// transform store's drain: once a tick at the latest) or the next
+// main-thread set order push (whose incremental marks alone would miss a
+// set the off-main order dropped). Invisible until then, as the store's
+// queued writes (store_offmain.h). Holds no Python object: nothing for the
+// resets to drop.
+void defer_members();
+bool members_deferred();
+// Settle a deferral against `order` (main thread; the compute tripwire):
+// true when one was pending.
+bool settle_members(const std::vector<pybind11::object>& order);
 
 // The viewed set: its handle as pushed, -1 for none / row-less / freed.
 void set_view(std::int64_t set);

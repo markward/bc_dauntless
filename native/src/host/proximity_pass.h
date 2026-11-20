@@ -54,9 +54,13 @@
 // one released compute per report (ComputeSite::ProxReport, timer 13,
 // prox.compute; host_bindings.cc `report_released`). The pass holds a
 // reference to the table for its length, so a touch made by a handler (or
-// another thread) cannot free the arrays under it. Off-main writes to the
-// table are unsupported (no engine thread makes one; retrigger is a main-
-// thread call from a handler).
+// another thread) cannot free the arrays under it. The one write to the
+// table's arrays, `proximity_retrigger`'s want-byte patch, is made only on
+// native_combat._MAIN_IDENT's thread: off it (a mod thread's
+// SetTriggerType) nothing is patched and the table is dropped at the main
+// thread's next native_combat.drain() (`proximity_offmain_drain`; Track
+// A+B fix round 1, ruling AB-2), so a released report never reads a want
+// byte another thread is writing.
 //
 // A quiet pass is one C call with no Python frame. `proximity_install`
 // registers RUN and FINISH (engine/appc/proximity_table.py's install_pass,
@@ -91,6 +95,7 @@ bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
 // `proximity_installed`, `proximity_reusable_table`, `proximity_table_rows`,
 // `proximity_table_levels`, `proximity_table_clear`, `proximity_builds`,
 // `proximity_build_rows` (a test seam), `proximity_retrigger`,
+// `proximity_offmain_drain`,
 // `proximity_location_is_stored`, `proximity_pass` and
 // `proximity_always_rows` to the module, and registers an atexit hook that
 // releases the held table and the installed callables while the interpreter

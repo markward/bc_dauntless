@@ -94,12 +94,24 @@ def refusals() -> dict:
     return dict(_refusals)
 
 
+def frame_skips() -> int:
+    """Sets the native step's frames table left out since the last reset
+    because their row frame is UNRESOLVED (``frames.frame_of`` raised at
+    the set's door; logged there once): such a set never interacts across
+    sets, as before, now counted once per step (Track A+B fix round 1,
+    ruling AB-3). 0 in the stock scenes."""
+    from engine.appc import native_combat as nc
+    return nc._h.combat_coll_frame_skips()
+
+
 def reset_counts() -> None:
     for k in _COUNT_KEYS:
         _counts[k] = 0
     for k in _refusals:
         _refusals[k] = 0
     _ask_reasons.clear()
+    from engine.appc import native_combat as nc
+    nc._h.combat_coll_reset_frame_skips()
 
 
 def _log_once(key, message: str) -> None:

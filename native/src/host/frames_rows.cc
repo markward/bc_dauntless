@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <pybind11/stl.h>
 
@@ -104,6 +105,32 @@ void refresh_member(py::handle set, const std::vector<py::object>& order) {
             break;
         }
     m.set_i(h, cb::Field::set_in_manager, v);
+}
+
+namespace {
+bool g_members_deferred = false;  // GIL-guarded (every caller holds it)
+}  // namespace
+
+void defer_members() { g_members_deferred = true; }
+
+bool members_deferred() { return g_members_deferred; }
+
+bool settle_members(const std::vector<py::object>& order) {
+    if (!g_members_deferred) return false;
+    cb::refuse_during_compute("set_index_offmain_drain");
+    g_members_deferred = false;
+    std::unordered_set<std::int64_t> in;
+    for (const py::object& s : order) {
+        const std::int64_t h = handle_of(s);
+        if (h >= 0) in.insert(h);
+    }
+    auto& m = cb::mirror();
+    for (const std::int64_t h : m.live_sets()) {
+        const std::int64_t v = in.count(h) != 0 ? 1 : 0;
+        if (m.set(h)->set_in_manager != v)
+            m.set_i(h, cb::Field::set_in_manager, v);
+    }
+    return true;
 }
 
 void set_view(std::int64_t set) { g_view = set; }

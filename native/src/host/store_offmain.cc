@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -75,6 +76,14 @@ int on_main_thread() {
     return PyThread_get_thread_ident() == ident ? 1 : 0;
 }
 
+void require_main(const char* door) {
+    const int main = on_main_thread();
+    if (main < 0) throw py::error_already_set();
+    if (main == 0)
+        throw std::runtime_error(std::string(door) +
+                                 ": off the main thread (native_combat._MAIN_IDENT)");
+}
+
 void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
                     double z) {
     push(Record{Kind::Position, index, generation, {x, y, z, 0, 0, 0, 0, 0, 0}});
@@ -94,11 +103,15 @@ std::size_t pending() {
     return queue().size();
 }
 
-std::size_t drain() {
+namespace {
+
+// Apply a batch taken from the queue, in order; with `writes` false only
+// its frees (the clear: the writes are dropped). The number applied.
+std::size_t apply(const char* door, bool writes) {
     // A store door on the main thread: the compute tripwire, as the four
     // doors' main-thread halves (a released kernel M reads and writes the
     // store).
-    dauntless::combat::refuse_during_compute("transform_offmain_drain");
+    dauntless::combat::refuse_during_compute(door);
     std::vector<Record> batch;
     {
         const std::lock_guard<std::mutex> lock(queue_mutex());
@@ -107,6 +120,7 @@ std::size_t drain() {
     TransformStore& store = transform_store();
     std::size_t applied = 0;
     for (const Record& r : batch) {
+        if (!writes && r.kind != Kind::Free) continue;
         try {
             switch (r.kind) {
                 case Kind::Position:
@@ -135,10 +149,11 @@ std::size_t drain() {
     return applied;
 }
 
-void clear() {
-    const std::lock_guard<std::mutex> lock(queue_mutex());
-    queue().clear();
-}
+}  // namespace
+
+std::size_t drain() { return apply("transform_offmain_drain", true); }
+
+void clear() { apply("transform_offmain_clear", false); }
 
 void install(py::module_& m) {
     m.def("transform_offmain_pending", []() { return pending(); },
@@ -157,8 +172,9 @@ void install(py::module_& m) {
           "Apply the transform store's off-main records in order (main thread; "
           "native_combat.drain()): the number applied, a stale one skipped.");
     m.def("transform_offmain_clear", []() { clear(); },
-          "Drop the transform store's off-main records unapplied (the mission "
-          "swap and the per-test reset).");
+          "Drop the transform store's off-main WRITES unapplied and apply its "
+          "deferred FREES, in order, so no slot freed off the main thread is "
+          "leaked (the mission swap and the per-test reset; main thread).");
 }
 
 }  // namespace dauntless::host::store_offmain

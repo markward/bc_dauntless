@@ -77,4 +77,8 @@ IN_FLIGHT_RESETS = (
     # objects; left held, a finished arm's (or test's) objects stay alive
     # until the next door.
     ("_dauntless_host", "proximity_table_clear"),
+    # The step scan's held Ships roster read (Stage 11+12 Task B2,
+    # step_scan.h; fix round 1 B-m2): Object row handles of the last tick;
+    # left held, a later step could read an old arm's (or test's) handles.
+    ("_dauntless_host", "combat_step_reset"),
 )

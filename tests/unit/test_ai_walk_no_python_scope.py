@@ -47,6 +47,12 @@ _NOT_OPS = ("walks", "bridge_free_walks", "held_ships", "python_calls",
 
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_stock_trees_walk_under_the_guard(name):
+    # The guard is compiled in (a Debug build: DAUNTLESS_REQUIRE_GIL is
+    # nothing under NDEBUG, so a clean walk would prove nothing; Track A+B
+    # fix round 1, B-m5). build/ is the Debug build.
+    assert _h.gil_guard_compiled(), (
+        "the Debug GIL guard is compiled out (an NDEBUG build): this walk "
+        "proves nothing; run against the Debug build/")
     # The recorded vector of the same scene in test_ai_sdk_scripts_vectors.
     case = awv.case_base(
         "tests/unit/test_ai_sdk_scripts_vectors.py::"
@@ -70,15 +76,26 @@ def test_ops_per_tick_counted():
     (ours,), target = sdk_ai_world.world(30.0, torpedo=True)
     ours.SetAI(CASES["compound/FedAttack"](ours, target))
     per_tick = []
-    for i in range(60):
-        c0 = _h.aitree_bridge_counts()
-        ai_driver.tick_all_ai((i + 1) / 60.0)
-        c1 = _h.aitree_bridge_counts()
-        # The tick's count is its ops: each op key's own count moved by it.
-        assert c1["ops_last_tick"] == _op_total(c1) - _op_total(c0), (i, c1)
-        assert c1["ops_max_tick"] >= c1["ops_last_tick"], (i, c1)
-        assert c1["ops_max_tick"] >= c0["ops_max_tick"], (i, c1)
-        per_tick.append(c1["ops_last_tick"])
+    try:
+        for i in range(60):
+            c0 = _h.aitree_bridge_counts()
+            ai_driver.tick_all_ai((i + 1) / 60.0)
+            c1 = _h.aitree_bridge_counts()
+            # The tick's count is its ops: each op key's own count moved.
+            assert c1["ops_last_tick"] == _op_total(c1) - _op_total(c0), (
+                i, c1)
+            assert c1["ops_max_tick"] >= c1["ops_last_tick"], (i, c1)
+            assert c1["ops_max_tick"] >= c0["ops_max_tick"], (i, c1)
+            per_tick.append(c1["ops_last_tick"])
+    finally:
+        # The tree released here (the scheduler's hold, then the ship's),
+        # so this test's world dies with it and the autouse fixture's
+        # retire collects the rest: left held, it was collected inside a
+        # LATER test, whose conditions' finalisers moved the proximity
+        # epoch there (test_proximity_build_vectors' death_advance failed
+        # when run after this file; Track A+B fix round 1).
+        g_kAIManager.clear()
+        ours.ClearAI()
     # The first walk activates the tree and steps its scripts: Python.
     assert per_tick[0] > 0, per_tick
     c = _h.aitree_bridge_counts()
@@ -153,3 +170,13 @@ def test_every_bridge_entry_declares_python():
     scope = re.search(r"\bNoPythonScope \w+;", ec)
     call = ec.index("body(b, g, status)")
     assert scope and scope.start() < call, ec
+    # The walk state's release (aitree_release_walk_state, and after each
+    # aitree_tick_all) is a core segment too: its bridge runs under a
+    # NoPythonScope opened before the core's release (Track A+B fix round
+    # 1, B-m4).
+    m = re.search(r"\bint release_walk_state\(\)\s*\{", code)
+    assert m, "no release_walk_state"
+    rw = _body(code, m.start())
+    scope = re.search(r"\bNoPythonScope \w+;", rw)
+    call = rw.index("aw::release_walk_state(b)")
+    assert scope and scope.start() < call, rw

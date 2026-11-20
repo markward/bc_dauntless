@@ -7585,6 +7585,12 @@ def reset_mission_state(renderer=None) -> None:
     # it holds the old mission's sets, checks and watched objects until the
     # next door; the next pass rebuilds.
     _native_host.proximity_table_clear()
+    # The step scan's held Ships roster read (Stage 11+12 Task B2,
+    # step_scan.h: Object row handles; Track A+B fix round 1, B-m2), and
+    # native_combat's Python half of the step (its scan and roster list):
+    # the old mission's ships, never a later step's roster.
+    _native_combat.clear_step()
+    _native_host.combat_step_reset()
     # The viewed-set scalar (Stage 11+12 Task A3, frames_rows.h): the old
     # mission's set until the next frame pushes the new view.
     _native_host.frame_view_set(None)

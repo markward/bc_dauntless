@@ -100,7 +100,11 @@ struct StepScan {
     void reset_counts();
 };
 
-// Process-wide: one step at a time (GIL held, ruling J).
+// Process-wide: one step at a time. Written ONLY on the main thread with
+// the GIL held (the host's combat_step_roster / _scan / _reset refuse off
+// native_combat._MAIN_IDENT's thread: Track A+B fix round 1, ruling AB-2),
+// so released K3/K4, which read it on the main thread, never see a write
+// land mid-compute.
 StepScan& step_scan();
 
 // The scan's gather (Task B2): s.ships / s.index from the held roster, in

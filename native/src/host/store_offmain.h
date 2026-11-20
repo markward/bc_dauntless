@@ -35,13 +35,16 @@
 // drain applies a batch it took under the lock, so a record appended during
 // the apply waits for the next drain. Emptied by transform_offmain_clear:
 // engine.host_loop.reset_mission_state and tests/helpers/in_flight.py
-// IN_FLIGHT_RESETS.
+// IN_FLIGHT_RESETS. The clear drops the queued WRITES but applies the
+// queued FREES (a stale one skipped), so a slot freed off the main thread
+// is never leaked by a swap (Track A+B fix round 1, A-m4).
 //
 // Bindings (install):
 //   transform_offmain_pending() -> int   the queued records (tests)
 //   transform_offmain_drain() -> int     apply them in order (main thread):
 //                                        the number applied
-//   transform_offmain_clear()            drop them unapplied
+//   transform_offmain_clear()            drop the writes unapplied, apply
+//                                        the frees (main thread)
 #pragma once
 
 #include <Python.h>
@@ -58,6 +61,13 @@ namespace dauntless::host::store_offmain {
 // (the module's import failed, or it has no `_MAIN_IDENT`). The GIL held.
 int on_main_thread();
 
+// A host-only door the engine calls on the main thread only (Track A+B fix
+// round 1, ruling AB-2: a write to data a released compute reads, with no
+// real off-main caller): off the main thread, RuntimeError "<door>: off
+// the main thread (native_combat._MAIN_IDENT)"; pybind11::error_already_set
+// on a Python error. The GIL held.
+void require_main(const char* door);
+
 // The doors' off-main halves (the GIL held, off the main thread).
 void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
                     double z);
@@ -69,6 +79,7 @@ std::size_t pending();
 // Main thread only: apply the queued records in order; the number applied
 // (a stale record is skipped, not counted).
 std::size_t drain();
+// Main thread only: drop the queued writes, apply the queued frees.
 void clear();
 
 void install(pybind11::module_& m);

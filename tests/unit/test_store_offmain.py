@@ -121,6 +121,32 @@ def test_offmain_free_is_deferred():
         _h.transform_get_position(xi, xg)
 
 
+def test_clear_applies_queued_frees_and_drops_writes():
+    """Track A+B fix round 1, A-m4: the clear (the mission swap's and the
+    per-test reset) drops the queued WRITES but applies the queued FREES:
+    a slot freed off the main thread is returned, never leaked."""
+    xi, xg = _slot()
+    yi, yg = _slot()
+    live = _h.transform_live_count()
+
+    def writes():
+        _h.transform_free(xi, xg)
+        _h.transform_set_position(yi, yg, 4.0, 5.0, 6.0)
+
+    out = _on_thread(writes)
+    assert "error" not in out, out
+    assert _h.transform_offmain_pending() == 2
+    try:
+        _h.transform_offmain_clear()
+        assert _h.transform_offmain_pending() == 0
+        assert _h.transform_live_count() == live - 1      # x freed
+        with pytest.raises(RuntimeError):
+            _h.transform_get_position(xi, xg)
+        assert tuple(_h.transform_get_position(yi, yg)) == (1.0, 2.0, 3.0)
+    finally:
+        _h.transform_free(yi, yg)
+
+
 def test_offmain_alloc_raises():
     live = _h.transform_live_count()
     out = _on_thread(_h.transform_alloc)

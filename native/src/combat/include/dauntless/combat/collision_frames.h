@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
@@ -31,9 +32,13 @@ struct SetFrame {
 // (native App layer Stage 11+12 Task A3; it replaced
 // native_collisions.set_frames, built over exactly those sets). A set in its
 // own frame, one whose frame is unresolved, or one outside both is left
-// out: never interacts across sets.
+// out: never interacts across sets. `unresolved`, when given, is set to the
+// number of sets left out for an UNRESOLVED frame (kFrameUnresolved) that
+// the table would otherwise hold (in the manager or in `also`): the host
+// counts them (combat_coll_frame_skips; Track A+B fix round 1, ruling AB-3).
 std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(
-    const Mirror& m, const std::vector<int64_t>& also = {});
+    const Mirror& m, const std::vector<int64_t>& also = {},
+    std::size_t* unresolved = nullptr);
 
 // The twin of engine/systems/frames.offset_between. Zero for the same set
 // handle (>= 0); nullopt for -1, for a set without a mapped frame, or for

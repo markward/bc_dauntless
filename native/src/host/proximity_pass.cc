@@ -22,6 +22,7 @@
 #include "proximity_pass_core.h"
 
 #include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
+#include "store_offmain.h"  // the main-thread test (ruling AB-2)
 
 #include <cstddef>
 #include <cstdint>
@@ -923,14 +924,32 @@ PyObject* build_rows_fn(PyObject*, PyObject* levels) {
     return rows_of(b);
 }
 
+// An off-main retrigger awaiting the main thread (retrigger_fn): the held
+// table is dropped there (offmain_drain_fn). GIL-guarded.
+bool g_offmain_retrigger = false;
+
 // retrigger(check, obj, tt): ProximityCheck.SetTriggerType(obj, tt) re-armed
 // `obj` on `check`. Patches the held table in place rather than dropping it:
 // ConditionInRange re-arms on every firing, and a rebuild per firing would
 // cost more than the pass it saves. The deleted Python `retrigger`.
+//
+// OFF the main thread (a mod thread's SetTriggerType; Track A+B fix round 1,
+// ruling AB-2; our design) it patches nothing: a released report may be
+// reading the want bytes. It is deferred to the main thread's
+// native_combat.drain() (proximity_offmain_drain), which DROPS the table,
+// so the next pass rebuilds it from the check lists as they are then: the
+// in-place patch is that rebuild made cheap, so the outcome is the same,
+// read at the drain (never an older tt over a newer main-thread re-arm).
 PyObject* retrigger_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 3) {
         PyErr_SetString(PyExc_TypeError, "proximity_retrigger(check, obj, tt)");
         return nullptr;
+    }
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        g_offmain_retrigger = true;
+        Py_RETURN_NONE;
     }
     if (g_held == nullptr) Py_RETURN_NONE;
     const Ref table(g_held);   // want_of may run an __eq__ that touches
@@ -944,6 +963,23 @@ PyObject* retrigger_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
             b.want[k] = static_cast<std::uint8_t>(want);
     }
     Py_RETURN_NONE;
+}
+
+// proximity_offmain_drain(): an off-main retrigger is settled -- the table
+// dropped (the epoch moves), the next pass rebuilds. Main thread only.
+PyObject* offmain_drain_fn(PyObject*, PyObject*) {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return nullptr;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "proximity_offmain_drain: off the main thread "
+                        "(native_combat._MAIN_IDENT)");
+        return nullptr;
+    }
+    if (!g_offmain_retrigger) Py_RETURN_FALSE;
+    g_offmain_retrigger = false;
+    touch();
+    Py_RETURN_TRUE;
 }
 
 PyObject* location_is_stored_fn(PyObject*, PyObject* obj) {
@@ -1011,6 +1047,11 @@ PyMethodDef kDefs[] = {
      METH_FASTCALL,
      "proximity_retrigger(check, obj, tt): ProximityCheck.SetTriggerType(obj, "
      "tt) re-armed obj on check: patch the held table's want bytes."},
+    {"proximity_offmain_drain", &offmain_drain_fn, METH_NOARGS,
+     "proximity_offmain_drain() -> bool: an off-main proximity_retrigger "
+     "settled on the main thread (native_combat.drain()): the held table "
+     "dropped, so the next pass rebuilds it from the check lists. True when "
+     "one was pending."},
     {"proximity_location_is_stored", &location_is_stored_fn, METH_O,
      "proximity_location_is_stored(obj) -> bool: is obj's GetWorldLocation "
      "exactly its transform-store slot? False for anything that answers "

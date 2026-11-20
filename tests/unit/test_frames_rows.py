@@ -193,6 +193,60 @@ def test_an_unresolvable_frame_is_no_answer(monkeypatch):
         App.g_kSetManager.DeleteAllSets()
 
 
+def _break_frame_of(monkeypatch, pSet, exc):
+    real = frames.frame_of
+
+    def broken(s):
+        if s is pSet:
+            raise exc
+        return real(s)
+
+    monkeypatch.setattr(frames, "frame_of", broken)
+
+
+def test_a_broken_map_is_logged_once_at_the_door(monkeypatch, capsys):
+    """Track A+B fix round 1, ruling AB-3: the door keeps the unresolved
+    outcome (-2) but logs frame_of's exception, its type and text, once."""
+    ona1 = load_region("Ona", "Ona1")
+    try:
+        _break_frame_of(monkeypatch, ona1,
+                        LookupError("AB-3 probe: no such region index"))
+        capsys.readouterr()
+        nc.push_set_frame(ona1)
+        nc.push_set_frame(ona1)
+        assert _h.frame_of_set(_handle(ona1))[0] == nc.FRAME_UNRESOLVED
+        lines = [ln for ln in capsys.readouterr().err.splitlines()
+                 if "AB-3 probe" in ln]
+        assert len(lines) == 1, lines
+        assert "LookupError" in lines[0], lines
+        assert "AB-3 probe: no such region index" in lines[0], lines
+    finally:
+        App.g_kSetManager.DeleteAllSets()
+
+
+def test_collisions_count_a_set_they_drop_for_its_frame(monkeypatch):
+    """Ruling AB-3: a set in the set manager whose row frame is unresolved
+    is left out of the collision step's frames table (never interacts
+    across sets, as before) and COUNTED, once per step, readable from
+    Python (native_collisions.frame_skips)."""
+    from engine.appc import native_collisions
+    from engine.appc.collisions import tick_collisions
+    ona1 = load_region("Ona", "Ona1")
+    try:
+        native_collisions.reset_counts()
+        tick_collisions(1.0 / 60.0)
+        assert native_collisions.frame_skips() == 0
+        unresolve_frame(monkeypatch, ona1)
+        tick_collisions(1.0 / 60.0)
+        assert native_collisions.frame_skips() == 1
+        tick_collisions(1.0 / 60.0)
+        assert native_collisions.frame_skips() == 2
+        native_collisions.reset_counts()
+        assert native_collisions.frame_skips() == 0
+    finally:
+        App.g_kSetManager.DeleteAllSets()
+
+
 def test_view_handle_tracks_push():
     """The viewed-set scalar: the pushed set's handle, -1 for None, for a
     row-less object, and once the set's row is gone."""

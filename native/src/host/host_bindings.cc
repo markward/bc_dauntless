@@ -4277,6 +4277,11 @@ PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
     return out;
 }
 
+// The sets the collision step's frames table left out for an unresolved
+// row frame, summed over its begins (combat_coll_frame_skips; Track A+B fix
+// round 1, ruling AB-3). Main thread, GIL held.
+std::uint64_t g_coll_frame_skips = 0;
+
 // ── combat_step_scan ─────────────────────────────────────────────────────────
 // The per-step scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
 // over the tick's Ships roster read (native App layer Stage 11+12 Task B2):
@@ -4527,6 +4532,26 @@ private:
 //       frames_rows.h): combat_set_system_frame is push_set_frame's write
 //       (@_main_or_queue, above); the viewed-set scalar (frame_view_set)
 //       is pushed by host_loop on the main thread, between stages;
+//   [x] the Set rows' set-manager membership (set_in_manager; Track A+B
+//       fix round 1, ruling AB-2): set_index_set_order, every
+//       SetManager._sets write, has a real off-main caller (a mod thread's
+//       AddSet / RemoveSet): off the main thread it swaps the order (no
+//       compute reads it) and DEFERS the rows' write to the main thread's
+//       next settle (set_index_offmain_drain in native_combat.drain(), or
+//       the next main-thread push); set_index_member_push is
+//       push_set_frame's (@_main_or_queue);
+//   [x] the step scan (step_scan.h, read by released K3/K4):
+//       combat_step_roster, combat_step_scan and combat_step_reset are
+//       host-only bindings the engine calls on the main thread, so off it
+//       they RAISE RuntimeError (store_offmain::require_main; ruling AB-2);
+//   [x] the proximity pass's table (proximity_pass.h, read by the
+//       released report): proximity_retrigger's want-byte patch is made
+//       only on the main thread; off it (a mod thread's SetTriggerType)
+//       it is deferred, and native_combat.drain() drops the table for the
+//       next pass to rebuild (proximity_offmain_drain; ruling AB-2);
+//   [x] the effect queue's object append is NOT a mirror mutator and no
+//       released compute reads its entries: accepted during a compute,
+//       GIL-serialised (ruling AB-1; combat_effect_queue.cc);
 //   [ ] off-main READS of rows a released compute writes are unsupported,
 //       whole-vector re-assigns included (RepairSubsystem.
 //       _cannot_complete_notified, the part poses): a reader could see a
@@ -22741,16 +22766,48 @@ PYBIND11_MODULE(_dauntless_host, m) {
               order.reserve(sets.size());
               for (py::handle s : sets)
                   order.push_back(py::reinterpret_borrow<py::object>(s));
+              namespace fr = dauntless::host::frames_rows;
+              const int main = dauntless::host::store_offmain::on_main_thread();
+              if (main < 0) throw py::error_already_set();
               auto& h = si::host();
+              if (main == 0) {
+                  // Off the main thread (a mod thread's AddSet /
+                  // RemoveSet): the order now (no compute reads it), the
+                  // Set rows' membership at the main thread's next settle
+                  // (frames_rows.h THE MEMBERSHIP'S OFF-MAIN RULE; ruling
+                  // AB-2): a released compute may be writing the mirror.
+                  h.order.swap(order);
+                  fr::defer_members();
+                  return;
+              }
+              if (fr::members_deferred()) {
+                  // An off-main order is unsettled: settle against the new
+                  // order whole (the incremental marks below would miss a
+                  // set the off-main order dropped).
+                  h.order.swap(order);
+                  fr::settle_members(h.order);
+                  return;
+              }
               // The manager's door for the Set rows' membership
               // (frames_rows.h): the old order's sets out, the new one's in.
-              dauntless::host::frames_rows::mark_members(h.order, 0);
-              dauntless::host::frames_rows::mark_members(order, 1);
+              fr::mark_members(h.order, 0);
+              fr::mark_members(order, 1);
               h.order.swap(order);
           },
           py::arg("sets"),
           "SetManager._sets changed: its values, in order (and each Set "
-          "row's set_in_manager).");
+          "row's set_in_manager; off the main thread deferred to "
+          "set_index_offmain_drain).");
+    m.def("set_index_offmain_drain",
+          [] {
+              dauntless::host::store_offmain::require_main(
+                  "set_index_offmain_drain");
+              return dauntless::host::frames_rows::settle_members(
+                  si::host().order);
+          },
+          "Settle the Set rows' membership an off-main set order push "
+          "deferred (frames_rows.h; native_combat.drain()): true when one "
+          "was pending.");
     m.def("set_index_member_push",
           [](py::handle set) {
               dauntless::host::frames_rows::refresh_member(set,
@@ -24474,6 +24531,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // tick changes neither.
         m.def("combat_step_roster",
               [] {
+                  // Main thread only (ruling AB-2): released K3/K4 read
+                  // the step state this writes.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_roster");
                   auto rows = roster_rows(roster::Kind::Ships);
                   std::vector<std::int64_t> handles;
                   handles.reserve(rows.size());
@@ -26199,6 +26260,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::collision_store().forget(kind, key);
               });
         m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
+        m.def("combat_coll_frame_skips", [] { return g_coll_frame_skips; },
+              "Sets the collision step's frames table left out for an "
+              "UNRESOLVED row frame (frames.frame_of raised at the set's "
+              "door), summed over every combat_coll_begin since the last "
+              "reset (Track A+B fix round 1, ruling AB-3).");
+        m.def("combat_coll_reset_frame_skips",
+              [] { g_coll_frame_skips = 0; },
+              "Zero combat_coll_frame_skips (native_collisions.reset_counts).");
         m.def("combat_coll_set_pieces",
               [](std::int64_t h, const std::vector<std::tuple<double, double,
                      double, double, std::int64_t>>& in, bool has_bounds) {
@@ -26466,9 +26535,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   for (const cb::RosterEntry& e : roster)
                       if (e.kind == cb::kCollChunk && e.set >= 0)
                           chunk_sets.push_back(e.set);
+                  // A set left out for an unresolved frame is counted
+                  // (ruling AB-3: combat_coll_frame_skips).
+                  std::size_t unresolved = 0;
+                  auto frames = cb::coll_frames_from_rows(
+                      cb::mirror(), chunk_sets, &unresolved);
+                  g_coll_frame_skips += unresolved;
                   const auto failed = cb::collision_step().begin(
-                      std::move(roster),
-                      cb::coll_frames_from_rows(cb::mirror(), chunk_sets),
+                      std::move(roster), std::move(frames),
                       coll_consts(consts), dt, resolve_pairs,
                       npc_shields_off, player);
                   py::list out;
@@ -28073,6 +28147,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // ── The per-step scan (K3/K4, step_scan.h) ──────────────────────
         m.def("combat_step_scan",
               [](long long obj_kind, int kind_shift) {
+                  // Main thread only (ruling AB-2), as combat_step_roster.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_scan");
                   PyObject* r = step_scan_ships(obj_kind, kind_shift);
                   if (r == nullptr) throw py::error_already_set();
                   return py::reinterpret_steal<py::tuple>(r);
@@ -28092,6 +28169,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
         m.def("combat_step_reset",
               [] {
+                  // Main thread only (ruling AB-2), as combat_step_roster.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_reset");
                   cb::step_scan().begin();
                   cb::step_scan().drop_roster();
               },
@@ -28242,6 +28322,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Test only. How many released computes are running now (THE "
               "COMPUTE TRIPWIRE, mirror.h): register_row and unregister_row "
               "throw while it is > 0.");
+        m.def("gil_guard_compiled",
+              [] {
+#ifdef NDEBUG
+                  return false;
+#else
+                  return true;
+#endif
+              },
+              "Whether THE DEBUG GIL GUARD (gil_guard.h "
+              "DAUNTLESS_REQUIRE_GIL) is compiled in: false under NDEBUG, "
+              "where a walk 'under the guard' proves nothing (tests).");
         m.def("combat_gil_probe_check", [] { return PyGILState_Check(); },
               "Test only. PyGILState_Check() here: 1 (a binding holds the "
               "GIL), the probe's negative control.");

@@ -322,6 +322,9 @@ _REQUIRED_BINDINGS = (
     # The collision step (Task 5).
     "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
     "combat_coll_end",
+    # The sets the step's frames table drops for an unresolved frame (Track
+    # A+B fix round 1, ruling AB-3; native_collisions.frame_skips).
+    "combat_coll_frame_skips", "combat_coll_reset_frame_skips",
     # The native render feed (native App layer, Stage 2): glow_maps' dark
     # state, items C and D (Task 4), item A (Task 5), item B (Task 6) and
     # item E (Task 7).
@@ -416,6 +419,10 @@ _REQUIRED_BINDINGS = (
     # store_offmain.h), applied first by drain().
     "transform_offmain_drain", "transform_offmain_pending",
     "transform_offmain_clear",
+    # The other off-main deferrals drain() settles (Track A+B fix round 1,
+    # ruling AB-2): the Set rows' membership (frames_rows.h) and an
+    # off-main proximity retrigger (proximity_pass.h).
+    "set_index_offmain_drain", "proximity_offmain_drain",
 )
 
 
@@ -6422,10 +6429,20 @@ def drain(boundary: bool = False) -> None:
     or a free another thread made, applied in the order made (a record
     whose slot went stale first is skipped, logged once). They are store
     writes, which the main thread may make while a kernel session is open,
-    so they do not wait for one to close."""
+    so they do not wait for one to close.
+
+    Then the other writes another thread deferred to here because a
+    released compute reads what they write (Track A+B fix round 1, ruling
+    AB-2): the Set rows' set-manager membership an off-main AddSet /
+    RemoveSet left unsettled (frames_rows.h), and an off-main
+    ProximityCheck.SetTriggerType's re-arm, which drops the pass's table
+    for the next pass to rebuild (proximity_pass.h). Neither is a kernel
+    session's state, so neither waits for one to close either."""
     if _off_main():
         return
     _h.transform_offmain_drain()
+    _h.set_index_offmain_drain()
+    _h.proximity_offmain_drain()
     if not (_pending_pushes or _h.combat_pending_free_count()):
         if _owned_pending:
             _clear_owned_pending()  # a flag left set on an empty queue
@@ -8017,7 +8034,9 @@ def _push_row_frame(pSet, h) -> None:
     11+12 Task A3, frames_table.h): the frame key's system as an interned
     id (FRAME_OWN for the set's own one-set frame) and its anchor_gu;
     FRAME_UNRESOLVED when frame_of raised, so every native reader refuses
-    the set where the per-frame tables it replaced refused it."""
+    the set where the per-frame tables it replaced refused it. The raise is
+    logged once per exception type and text (Track A+B fix round 1, ruling
+    AB-3): the outcome is kept, the error is not swallowed silently."""
     try:
         f = _frames().frame_of(pSet)
         if f.key[0] == "system":
@@ -8025,8 +8044,14 @@ def _push_row_frame(pSet, h) -> None:
             anchor = tuple(float(c) for c in f.anchor_gu)
         else:
             sys_id, anchor = FRAME_OWN, _ZERO
-    except Exception:  # noqa: BLE001 - the readers refuse the set (frames)
+    except Exception as e:  # noqa: BLE001 - the readers refuse the set (frames)
         sys_id, anchor = FRAME_UNRESOLVED, _ZERO
+        _log_once(("frame_of_raised", type(e).__name__, str(e)),
+                  lambda: "frames.frame_of raised for a set (%s: %s): its "
+                  "row frame is unresolved, so every native frames reader "
+                  "refuses the set (the feeds count a `frames` skip, "
+                  "collisions native_collisions.frame_skips)"
+                  % (type(e).__name__, e))
     _call(pSet, _h.combat_set_system_frame, h, sys_id, anchor)
     # Its set-manager membership (set_in_manager), for a row made while the
     # set is already in the manager; the manager's own doors keep it after
