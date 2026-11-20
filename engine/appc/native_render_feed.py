@@ -305,7 +305,7 @@ def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
                 _path[key] = AWAITING
                 _counts["ships"]["path_changes"] += 1
         fallback = native_combat._h.render_feed_ships(
-            [(h, iid) for _s, iid, h in rowed], native_combat._beam_frames(),
+            [(h, iid) for _s, iid, h in rowed],
             player_iid, bool(player_interpolated), hd_boost, model_scale,
             view, _op_log)
         fb = set(fallback)
@@ -801,14 +801,14 @@ def _emit_split(pairs, ship_emitters, transient=None, refused=None):
     return rowed
 
 
-def emitter_lights(ship_instances, ship_emitters, player, frames=None):
+def emitter_lights(ship_instances, ship_emitters, player):
     """Item E: this frame's emitter light dicts, every ship's, in roster
     order -- exactly what host_loop._build_emitter_light_render_data
     returns. The frame-level gates are the Python body's own (no ships, no
     lights, Cinematic Lighting off, nothing viewed). Every ship runs the
     Python body while the dev forced glow preview is on (OUR design, spec
-    §6 call 10: glow_state reads it). `frames` is the frame's
-    _beam_frames() table when the caller built it."""
+    §6 call 10: glow_state reads it). The frames are the Set rows'
+    (frames_table.h)."""
     from engine import host_loop as hl
     out = []
     if not ship_instances or not ship_emitters:
@@ -855,7 +855,6 @@ def emitter_lights(ship_instances, ship_emitters, player, frames=None):
     eye = hl._last_camera_eye
     lights, unregistered, reasons = native_combat._h.render_feed_emitter_lights(
         rows, App.g_kUtopiaModule.GetGameTime(), player_row, warp, view,
-        native_combat._beam_frames() if frames is None else frames,
         None if eye is None else tuple(eye),
         hl.DYN_LIGHT_FADE_START_GU, hl.DYN_LIGHT_CULL_GU)
     for n in unregistered:

@@ -388,9 +388,11 @@ def observe_feeds(w, mp):
             return out
         mp.setattr(h, name, wrapper)
 
+    # (Stage 11+12 Task A3 dropped the bindings' frames-table argument: the
+    # same inputs, one position earlier.)
     spy("render_feed_ships", lambda a: [
-        ship_rows(a[0]), w.enc(a[2]), a[3], w.enc(a[4]), w.enc(a[5]),
-        w.handle_label(a[6])])
+        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]), w.enc(a[4]),
+        w.handle_label(a[5])])
     spy("render_feed_cloak", lambda a: [
         ship_rows(a[0]), w.handle_label(a[1])])
     spy("render_feed_running_levels", lambda a: [
@@ -402,7 +404,7 @@ def observe_feeds(w, mp):
     # the light fade / cull; its output is the light dicts per row.
     spy("render_feed_emitter_lights", lambda a: [
         ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]),
-        w.handle_label(a[4]), w.enc(a[6]), w.enc(a[7]), w.enc(a[8])])
+        w.handle_label(a[4]), w.enc(a[5]), w.enc(a[6]), w.enc(a[7])])
     # What the frame's lights push (the emitter lights item E built, in
     # torpedo_feed), and the caps.
     spy("set_dynamic_lights_budgeted", lambda a: [w.enc(a[0]), w.enc(a[1])])
@@ -493,7 +495,9 @@ def _frame_row(w, frame):
 #: each driver text in :func:`drive_frame`'s: a task that changes the
 #: production frame (D2's ``begin_frame(frozen=True)``, A3's per-frame
 #: ``frame_view_set`` push) fails it until the driver is changed to match.
-#: At ``e9bf60e76``: host_loop.py:10739 begin_frame; :11380 the live
+#: At ``e9bf60e76``: host_loop.py:10739 begin_frame; (Stage 11+12 Task A3:
+#: the viewed-set push, ``_push_frame_view``, right before each reconcile,
+#: live and frozen); :11380 the live
 #: reconcile (``_reconcile_scene`` -> ``_reconcile_runtime_instances``,
 #: :7282); :11447 the pre-sync player mode; :11452 the capture; :11477 the
 #: sync; :11483-11495 the frozen branch (reconcile, the warp hide
@@ -507,6 +511,8 @@ def _frame_row(w, frame):
 PRODUCTION_STEPS = (
     ("engine.host_loop", "_run_frame_sim",
      "hull_visibility.begin_frame()", "hull_visibility.begin_frame()"),
+    ("engine.host_loop", "_run_frame_sim",
+     "_push_frame_view()", "hl._push_frame_view()"),
     ("engine.host_loop", "_run_frame_sim",
      "_reconcile_scene(", "hl._reconcile_runtime_instances(s, w.r)"),
     ("engine.host_loop", "_run_frame_sim",
@@ -558,6 +564,9 @@ def drive_frame(w, frame, beat):
     nrf._op_log = w.log
     try:
         with _seams(w):
+            # The viewed set, once a frame, before the reconcile (both the
+            # live and the frozen branch push it there).
+            hl._push_frame_view()
             hl._reconcile_runtime_instances(s, w.r)
             _note_handles(w)
             player = s.player

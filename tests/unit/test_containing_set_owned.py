@@ -204,9 +204,12 @@ def test_get_containing_set_c_path_equals_the_slow_body(state):
         == "getattr"
 
 
-def test_k4_player_frame_reads_the_row():
+def test_k4_player_frame_reads_the_row(monkeypatch):
     """A player outside the step's ships, in a set no ship is in: its set
-    joins the step's frame table from the row."""
+    is read from the row and joins the step's sets; its frame is that Set
+    row's (Stage 11+12 Task A3): K4 refuses (`frame`) once the set's door
+    left it unresolved."""
+    from tests.helpers.unresolved_frame import unresolve_frame
     s = _set("PlayerOnly")
     player = ShipClass_Create("Player")
     s.AddObjectToSet(player, "Player")
@@ -214,6 +217,10 @@ def test_k4_player_frame_reads_the_row():
     assert nc._slot_of(s) not in st.sets
     assert nc._k4_player_frame(st, player)
     assert nc._slot_of(s) in st.sets
+    unresolve_frame(monkeypatch, s)
+    st = nc.step_scan([])
+    assert not nc._k4_player_frame(st, player)
+    assert nc._slot_of(s) not in st.sets
 
 
 def test_k2_step_sets_follow_the_row_and_the_keep():

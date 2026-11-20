@@ -248,6 +248,9 @@ _REQUIRED_BINDINGS = (
     # Stage 3b Task 4: the scan leaves a ship out, counted (its counter
     # binding marks the build).
     "combat_step_counts",
+    # The frames table on the Set row (Stage 11+12 Task A3, frames_rows.h).
+    "frame_system_id", "combat_set_system_frame", "frame_of_set",
+    "frame_offset", "frame_view_set", "frame_view_handle",
     # ... and can_detect skips a set member it cannot name, counted.
     "combat_sensor_skip_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
@@ -7991,13 +7994,41 @@ def _new_profile_row(system: str, prof, replaced: bool) -> int:
     return ph
 
 
+#: SetRow.set_frame_sys's non-system values (mirror.h kFrameOwn /
+#: kFrameUnresolved).
+FRAME_OWN = -1
+FRAME_UNRESOLVED = -2
+
+
+def _push_row_frame(pSet, h) -> None:
+    """frames.frame_of(pSet) onto its Set row (native App layer Stage
+    11+12 Task A3, frames_table.h): the frame key's system as an interned
+    id (FRAME_OWN for the set's own one-set frame) and its anchor_gu;
+    FRAME_UNRESOLVED when frame_of raised, so every native reader refuses
+    the set where the per-frame tables it replaced refused it."""
+    try:
+        f = _frames().frame_of(pSet)
+        if f.key[0] == "system":
+            sys_id = _h.frame_system_id(f.key[1])
+            anchor = tuple(float(c) for c in f.anchor_gu)
+        else:
+            sys_id, anchor = FRAME_OWN, _ZERO
+    except Exception:  # noqa: BLE001 - the readers refuse the set (frames)
+        sys_id, anchor = FRAME_UNRESOLVED, _ZERO
+    _call(pSet, _h.combat_set_system_frame, h, sys_id, anchor)
+
+
 @_main_or_queue("push_set_frame")
 def push_set_frame(pSet) -> None:
-    """Push the set's RESOLVED profile frame. Called whenever an input of
-    frames.frame_of changes: SetClass.SetName and region_hooks.mark_mapped."""
+    """Push the set's frame onto its row: frames.frame_of (every set,
+    _push_row_frame) and the RESOLVED profile frame. Called whenever an
+    input of frames.frame_of changes: SetClass.SetName,
+    region_hooks.mark_mapped, a Set's registration, and resolve.reset_cache
+    (repush_set_frames)."""
     h = _slot_of(pSet)
     if h is None:
         return
+    _push_row_frame(pSet, h)
     found = _resolve_frame(pSet)
     if found is None:
         _call(pSet, _h.combat_set_frame, h, REF_NONE, _ZERO, _ZERO)
@@ -8021,6 +8052,18 @@ def push_set_frame(pSet) -> None:
     if sets is None:
         sets = _profile_sets[system] = weakref.WeakSet()
     sets.add(pSet)
+
+
+def repush_set_frames() -> None:
+    """Every live Set row's frame pushed again (resolve.reset_cache: the
+    map index a frame is resolved from was dropped). Nothing before
+    configure() (no rows yet: each is pushed at its registration)."""
+    if not available():
+        return
+    set_kind = _kind("Set")
+    for h, pSet in _h.combat_row_objects():
+        if (h >> _KIND_SHIFT) == set_kind:
+            push_set_frame(pSet)
 
 
 _SENSOR_DIALS = ("sensorless_range_gu", "cloak_bubble_cap_gu",
@@ -9789,6 +9832,19 @@ def _audit_set(pSet, row, name) -> None:
                     or float(prow["full_concealment"]).hex()
                     != full.hex()):
                 _failures.append((name, "profile.rows"))
+    # The frames table on the row (Stage 11+12 Task A3): frame_of again.
+    try:
+        f = _frames().frame_of(pSet)
+    except Exception:  # noqa: BLE001 - the door wrote it unresolved
+        want_frame = (FRAME_UNRESOLVED, _ZERO)
+    else:
+        want_frame = ((_h.frame_system_id(f.key[1]),
+                       tuple(float(c) for c in f.anchor_gu))
+                      if f.key[0] == "system" else (FRAME_OWN, _ZERO))
+    if row["set_frame_sys"] != want_frame[0]:
+        _failures.append((name, "set_frame_sys"))
+    if _hexes(row["set_frame_anchor"]) != _hexes(want_frame[1]):
+        _failures.append((name, "set_frame_anchor"))
     got = (row["profile"], row["mapped"], row["anchor"], row["star"])
     if got[:2] != want[:2]:
         _failures.append((name, "profile"))
@@ -10899,7 +10955,7 @@ def k2_phasers(ships, dt, ship_instances, planet_instances=None) -> bool:
 # is a plain dict draw natively; the only early
 # return is host_io with no native module (nothing to draw into). A patched
 # getter or helper is NOT obeyed (spec Part A). An item the mirror cannot
-# answer (a ship with no row, a set missing from the frames table, an unset
+# answer (a ship with no row, a set whose row frame is unresolved, an unset
 # colour, ...) is skipped, counted by reason (beam_feed_counts, on the frame
 # profiler's report line) and its reason logged once; every other item is
 # drawn.
@@ -10926,30 +10982,6 @@ def reset_beam_feed_counts() -> None:
     beam_feed_native = 0
     for k in _BEAM_SKIPS:
         _beam_skips[k] = 0
-
-
-def _beam_frames() -> dict:
-    """{Set handle: (frame id, ax, ay, az)}: frames.frame_of for every set
-    in the set manager with a Set row. Two sets share a frame id exactly
-    when their frame keys are equal; the ids are this call's."""
-    import App
-    frame_of = _frames().frame_of
-    set_kind = _kind("Set")
-    keys = {}
-    table = {}
-    for pSet in App.g_kSetManager._sets.values():
-        h = _slot_of(pSet)
-        if type(h) is not int or (h >> _KIND_SHIFT) != set_kind:
-            continue
-        f = frame_of(pSet)
-        if f is None:
-            continue
-        k = keys.get(f.key)
-        if k is None:
-            k = keys[f.key] = len(keys)
-        a = f.anchor_gu
-        table[h] = (k, a[0], a[1], a[2])
-    return table
 
 
 def _feed_ready():
@@ -10984,26 +11016,24 @@ def _view_handle(fr, skips, feed):
 
 def _count_skips(table, got, feed) -> None:
     """Add one frame's {reason: n} into `table`, each reason's first
-    occurrence logged once. A VFX entry's "frames" skip (D2 review Low-1) is
-    worded as what it is: an entry whose set is outside the frames table,
-    which frames.py dropped too unless both sets were mapped regions of one
-    system (a left-behind region set does stay in the table)."""
+    occurrence logged once. A VFX entry's "frames" skip is worded as what it
+    is since the frames moved onto the Set rows (Stage 11+12 Task A3): an
+    entry in a set whose frame is unresolved (frames.frame_of raised at the
+    set's door), where Python's to_render would have raised."""
     for why, n in got.items():
         table[why] = table.get(why, 0) + n
         if feed == "vfx feed" and why.endswith("_frames"):
             _log_once((feed, why),
-                      "%s: an entry in a set the frames table does not hold "
-                      "was skipped (%s); Python dropped it too unless both "
-                      "sets were mapped regions of one system; the rest of "
-                      "the frame is drawn" % (feed, why))
+                      "%s: an entry in a set whose frame is unresolved "
+                      "(frames.frame_of raised at its door) was skipped "
+                      "(%s); the rest of the frame is drawn" % (feed, why))
             continue
         _log_once((feed, why),
                   "%s: an item the mirror cannot answer was skipped (%s); "
                   "the rest of the frame is drawn" % (feed, why))
 
 
-def beam_feed(ships, ship_instances, planet_instances=None,
-              frames=None) -> bool:
+def beam_feed(ships, ship_instances, planet_instances=None) -> bool:
     """This frame's phaser and tractor beam feeds, built natively from the
     mirror and pushed: True. False only when host_io has no native module
     (nothing is pushed). Part slots made stale since the last step boundary
@@ -11041,14 +11071,13 @@ def beam_feed(ships, ship_instances, planet_instances=None,
         cx = _K2Context(None, sent=_beam_iids_sent)
         plain = True
     # The view as already sent: delta() then skips K2's view_offsets,
-    # which the feed does not read (it has the frames table).
+    # which the feed does not read (it reads the Set rows' frames).
     cx.view = view
     ctx = cx.delta()
     if plain:
         ctx["iids"] = _iids_table(ship_instances)
     ctx["view"] = vh
     ctx["origin"] = fr.render_origin()
-    ctx["frames"] = _beam_frames() if frames is None else frames
     ctx["use_memo"] = _beam_step_memo.active()
     ctx["width_mutator"] = hl.PHASER_BEAM_WIDTH_MUTATOR
     ctx["phaser_brightness"] = hl.PHASER_BEAM_BRIGHTNESS
@@ -11114,17 +11143,15 @@ def reset_torpedo_feed_counts() -> None:
         _torp_skips[k] = 0
 
 
-def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
+def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
     is pushed). The explosion lights are the native explosion-light
-    table's, built in the same call (vfx_bindings.h; an explosion the frames
-    table cannot answer is skipped, counted in vfx_feed_counts as
+    table's, built in the same call (vfx_bindings.h; an explosion the Set
+    rows' frames cannot answer is skipped, counted in vfx_feed_counts as
     "explosion_set_row" / "explosion_frames"); the emitter lights the
     native render feed's
-    (`ship_instances`, `ship_emitters`, `player` are theirs). `frames` is
-    the frame's _beam_frames() table when the caller built it (built here
-    otherwise, once, for both)."""
+    (`ship_instances`, `ship_emitters`, `player` are theirs)."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -11146,13 +11173,10 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     fr = _frames()
     view, vh = _view_handle(fr, _torp_skips, "torpedo feed")
     eye = hl._last_camera_eye
-    if vh != -1 and frames is None:
-        frames = _beam_frames()         # one table, shared with the lights
     try:
         _n_t, _n_l, skipped = _h.combat_torpedo_feed({
             "view": vh,
             "origin": fr.render_origin(),
-            "frames": frames if vh != -1 else {},
             "brightness": hl.TORPEDO_BRIGHTNESS,
             "light_radius_scale": hl._TORPEDO_LIGHT_RADIUS_SCALE,
             "light_intensity": hl._TORPEDO_LIGHT_INTENSITY,
@@ -11178,7 +11202,7 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     # raised as set_dynamic_lights raises it.
     from engine.appc import native_render_feed
     emitters = native_render_feed.emitter_lights(
-        ship_instances, ship_emitters, player, frames=frames)
+        ship_instances, ship_emitters, player)
     _h.set_dynamic_lights_budgeted(
         emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
@@ -11200,18 +11224,18 @@ def torpedo_feed_counts() -> dict:
 # natively from the native VFX tables and pushed into the renderer's lists:
 # host_loop's _build_shockwave / _warp_in_flash / _hit_vfx render-data
 # builders and _warp_in_flash_params are deleted, with no Python copy. An
-# entry the frames table cannot answer (a set with no Set row, a live set
-# outside the set manager) is skipped and counted (vfx_feed_counts), its
-# reason logged once; every other entry is drawn. A "frames" skip is not
-# always a difference from Python: frames.py dropped an entry in a set
-# outside the view's frame too, and placed one only when both sets were
-# mapped regions of one system (D2 review Low-1). The explosion lights are
+# entry the Set rows' frames cannot answer (a set with no Set row, a set
+# whose frame is unresolved: Stage 11+12 Task A3) is skipped and counted
+# (vfx_feed_counts), its reason logged once; every other entry is drawn. A
+# live set outside the set manager is framed as frames.py frames it (the
+# rows hold every set's frame): dropped, uncounted, outside the view's
+# frame, placed in it. The explosion lights are
 # built by torpedo_feed's binding (they blend with its lights) and their
 # skips counted here too. The particle emitters (Task D3,
 # native/src/host/particle_records.h) are pushed by the same call, from the
 # native particle registry, with the same frame context: host_loop's
 # _build_particle_render_data is deleted. An emitter attaches through its
-# row's render instance; an emitter the frames table cannot place is
+# row's render instance; an emitter the Set rows' frames cannot place is
 # skipped and counted ("particles_set_row" / "particles_frames"), as is one
 # whose object's session-map value is not an InstanceId ("particles_iid").
 
@@ -11231,27 +11255,23 @@ def reset_vfx_feed_counts() -> None:
     _h.vfx_take_explosion_skips()
 
 
-def _vfx_ctx(skips, frames):
-    """The feeds' frame context: the viewed set's handle (-1 none), the
-    render origin and the frames table (built when `frames` is None)."""
+def _vfx_ctx(skips):
+    """The feeds' frame context: the viewed set's handle (-1 none) and the
+    render origin (the frames are the Set rows')."""
     fr = _frames()
     _view, vh = _view_handle(fr, skips, "vfx feed")
-    if vh != -1 and frames is None:
-        frames = _beam_frames()
-    return {"view": vh, "origin": fr.render_origin(),
-            "frames": frames if vh != -1 else {}}
+    return {"view": vh, "origin": fr.render_origin()}
 
 
-def vfx_feed(frames=None) -> bool:
+def vfx_feed() -> bool:
     """This frame's hit-VFX, shockwave, warp-in flash and particle-emitter
     feeds, built natively from the VFX tables and the particle registry and
     pushed: True. False only when host_io has no native module (nothing is
-    pushed). `frames` is the frame's _beam_frames() table when the caller
-    built it."""
+    pushed)."""
     global vfx_feed_native
     if _feed_ready() is None:
         return False
-    ctx = _vfx_ctx(_vfx_skips, frames)
+    ctx = _vfx_ctx(_vfx_skips)
     skipped = _h.vfx_feed(ctx)
     if skipped:
         _count_skips(_vfx_skips, skipped, "vfx feed")
@@ -11267,7 +11287,7 @@ def vfx_feeds_debug() -> tuple:
     explosion_lights) as host_loop's deleted builders returned them, in
     doubles, for this frame's view (the R10 observer)."""
     _require_live()
-    return _h.vfx_feeds_debug(_vfx_ctx({}, None))
+    return _h.vfx_feeds_debug(_vfx_ctx({}))
 
 
 def particles_feed_debug() -> list:
@@ -11276,7 +11296,7 @@ def particles_feed_debug() -> list:
     positions in render space), in doubles, for this frame's view (the R10
     observer)."""
     _require_live()
-    return _h.particles_feed_debug(_vfx_ctx({}, None))
+    return _h.particles_feed_debug(_vfx_ctx({}))
 
 
 def vfx_feed_counts() -> dict:
@@ -11285,16 +11305,17 @@ def vfx_feed_counts() -> dict:
     return {"native": vfx_feed_native, "skips": dict(_vfx_skips)}
 
 
-# ── The per-step scan and frame table (phase 3: shared by K4 and K3) ────────
+# ── The per-step scan (phase 3: shared by K4 and K3) ────────────────────────
 #
 # native/src/combat/include/dauntless/combat/step_scan.h is the contract.
 # host_loop calls step_scan(ships_list) once, at the top of `cb.eligibility`
 # (spec 2026-11-01 §4.1; ruling A3: K3 reuses it). The binding fills the
 # native ship-handle array in list order and returns the distinct sets in
-# play; this module then resolves frames.frame_of(set) for each of them --
-# EVERY step, never cached, so a set's frame changing between steps
-# (mark_mapped, an in-system hand-off) is read at once -- and sends the
-# frame table. A ship the scan cannot represent (no Object row, a stale
+# play. Their frames are the Set rows' (frames_table.h; native App layer
+# Stage 11+12 Task A3, ruling 9): written by push_set_frame at every input
+# of frames.frame_of (SetName, mark_mapped, registration,
+# resolve.reset_cache), so nothing is resolved or sent per step. A ship the
+# scan cannot represent (no Object row, a stale
 # one, no real IsDead, not a ShipClass, listed again, an unnameable set) is
 # LEFT OUT of it, counted per ship in counts()["scan_excluded"] and logged
 # once per reason: never the whole step (Stage 3b spec 2026-11-13 §4.6; our
@@ -11314,22 +11335,18 @@ _SCAN_EXCLUDED_TEXT = {
 
 class _StepScan:
     """One step's scan, as K4 and K3 read it: `ships` (the list scanned),
-    `ok` (True: the scan is always usable), `sets` (Set handles in play),
-    `frames` (the table sent), `keys` (frame key -> the id interned for this
-    step) and `serial` (the native scan's, combat_step_serial: the drivers
+    `ok` (True: the scan is always usable), `sets` (Set handles in play)
+    and `serial` (the native scan's, combat_step_serial: the drivers
     re-scan when the native state has been scanned since). `k4_fresh` is
     True until K4 has used it."""
 
-    __slots__ = ("ships", "ok", "sets", "frames", "keys", "k4_fresh",
-                 "serial")
+    __slots__ = ("ships", "ok", "sets", "k4_fresh", "serial")
 
     def __init__(self, ships) -> None:
         self.ships = ships
         self.serial = -1
         self.ok = False
         self.sets = []
-        self.frames = []
-        self.keys = {}
         self.k4_fresh = True
 
 
@@ -11345,35 +11362,13 @@ def _frames():
     return _frames_mod
 
 
-def _step_frames(sets, keys) -> list:
-    """[(set_handle, key_id, ax, ay, az), ...]: frames.frame_of for each set
-    handle, the frame key interned in `keys` (this step's; -1: frame_of
-    returned None). A handle with no live object gets no entry (a compare
-    needing it is the kernels' `frame` refusal)."""
-    frame_of = _frames().frame_of
-    table = []
-    for h in sets:
-        pSet = _h.combat_row_object(h)
-        if pSet is None:
-            continue
-        f = frame_of(pSet)
-        if f is None:
-            table.append((h, -1, 0.0, 0.0, 0.0))
-            continue
-        k = keys.get(f.key)
-        if k is None:
-            k = keys[f.key] = len(keys)
-        a = f.anchor_gu
-        table.append((h, k, a[0], a[1], a[2]))
-    return table
-
-
 def step_scan(ships) -> _StepScan:
-    """Scan `ships` (the step's ships_list) into the native step state and
-    send this step's frame table; returns the _StepScan K4 and K3 read. A
-    ship the scan leaves out is counted (scan_excluded) and its reason
-    logged once. A frame_of that raises leaves that set out of the table
-    (a compare that needs it is the kernels' `frame` refusal)."""
+    """Scan `ships` (the step's ships_list) into the native step state;
+    returns the _StepScan K4 and K3 read. A ship the scan leaves out is
+    counted (scan_excluded) and its reason logged once. The sets' frames
+    are their rows' (a set whose frame_of raised at its door is
+    unresolved: a compare that needs it is the kernels' `frame`
+    refusal)."""
     global _step
     _require_live()
     # A step boundary: K3 (and the kernels after it) read fresh part slots.
@@ -11389,16 +11384,8 @@ def step_scan(ships) -> _StepScan:
         _log_once(("scan_excluded", why), "torpedoes and eligibility: %s "
                   "-- that ship is left out of the step (scan_excluded %s)"
                   % (_SCAN_EXCLUDED_TEXT.get(why, why), why))
-    table = []
-    for h in sets:
-        try:
-            table.extend(_step_frames((h,), st.keys))
-        except Exception:
-            pass        # no entry: the kernels refuse what needs it (frame)
-    _h.combat_step_frames(table)
     st.ok = True
     st.sets = sets
-    st.frames = table
     st.serial = _h.combat_step_serial()
     return st
 
@@ -11478,20 +11465,24 @@ def _k4_weight(w):
 
 
 def _k4_player_frame(st, player) -> bool:
-    """A player outside ships_list may sit in a set the scan never met: add
-    its frame to this step's table (False if frame_of raised). Its set is
-    read through the descriptor: the row's handle (C-owned since Stage 7d
-    Task 5), a -2 from the keep, a row-less object's dict."""
+    """A player outside ships_list may sit in a set the scan never met: it
+    joins the step's sets (K3's view offsets cover it too, _K3Context), or
+    False when that set's frame is unresolved (frames.frame_of raised at
+    its door), and K4 refuses (`frame`), as it did when the set's frame
+    could not be added to the step's table. A set the scan met is the
+    kernel's to refuse. Its set is read through the descriptor: the row's
+    handle (C-owned since Stage 7d Task 5), a -2 from the keep, a row-less
+    object's dict."""
     h = _slot_of(getattr(player, "_containing_set", None))
     if h is None or h in st.sets or (h >> _KIND_SHIFT) != _kind("Set"):
         return True
     try:
-        more = _step_frames((h,), st.keys)
-    except Exception:
+        sys_id = _h.frame_of_set(h)[0]
+    except ValueError:
+        sys_id = None   # no live row: the kernel's own refusal (set)
+    if sys_id == FRAME_UNRESOLVED:
         return False
     st.sets.append(h)
-    st.frames.extend(more)
-    _h.combat_step_frames(st.frames)
     return True
 
 

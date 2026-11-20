@@ -17,6 +17,16 @@ bool coll_is_warping(const Mirror& m, int64_t object) {
     return sub && sub->_warp_state != 0;
 }
 
+std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(const Mirror& m) {
+    std::unordered_map<int64_t, SetFrame> out;
+    for (const int64_t h : m.live_sets()) {
+        const SetRow& r = *m.set(h);
+        if (r.set_frame_sys < 0) continue;
+        out[h] = SetFrame{r.set_frame_sys, r.set_frame_anchor};
+    }
+    return out;
+}
+
 std::optional<Vec3> coll_offset_between(
     int64_t set_a, int64_t set_b,
     const std::unordered_map<int64_t, SetFrame>& frames) {

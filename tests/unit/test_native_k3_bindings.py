@@ -246,13 +246,15 @@ def two_sets(world):
     App.g_kSetManager._sets.pop(SET2, None)
 
 
-def test_a_missing_frame_is_refused(two_sets):
-    """A set with no frame-table entry (the table dropped after the scan):
-    refused (frame); the shot flies on, no guide write."""
+def test_an_unresolved_frame_is_refused(two_sets, monkeypatch):
+    """A set whose row frame is unresolved (frames.frame_of raised at its
+    door, Stage 11+12 Task A3): refused (frame); the shot flies on, no
+    guide write."""
+    from tests.helpers.unresolved_frame import unresolve_frame
     w = two_sets
     t = _fire(w, (0.0, -100.0, 0.0), (0.0, 60.0, 0.0), target=w.y)
     assert nc.step_scan(w.ships).ok
-    _h.combat_step_frames([])        # drop the table
+    unresolve_frame(monkeypatch, w.other)
     assert _begin() is None
     rec = _h.combat_k3_next(trace=True)
     assert rec[0] == 0 and rec[4] == ["frame"]

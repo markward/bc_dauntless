@@ -64,7 +64,8 @@
 //     guide            its target is a ship the scan left out (step_scan.h
 //                      `excluded`, or the ship cache's), or something on the
 //                      guide path the mirror cannot vouch for (guide_why);
-//     frame            a set with no frame-table entry (guide or broadphase);
+//     frame            a set whose row frame is unresolved (guide or
+//                      broadphase);
 //     steer_point      the steer point the mirror cannot compute
 //                      (SteerWhy, steer_why);
 //     shields_block, bubble, resolve_hit

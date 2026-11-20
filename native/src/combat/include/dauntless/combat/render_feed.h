@@ -117,7 +117,6 @@ struct ShipFeedInputs {
     double hd_boost = 1.0;             // the player's emissive boost
     double model_scale = 1.0;          // BC_MODEL_SCALE
     int64_t view = -1;                 // frames.viewing_set(); -1 None
-    const FrameTable* frames = nullptr;
 };
 
 enum class ShipOpKind : uint8_t {
@@ -187,7 +186,8 @@ ShipFeedCache& ship_feed_cache();
 // Appends each row's ops to `ops` and the rows the mirror cannot answer to
 // `fallback` (their indices; no op and no cache change for them): a stale
 // handle, an object that is not a ShipClass row or lacks the real IsDead,
-// no transform slot, a containing set the frames table cannot place.
+// no transform slot, a containing set the Set rows' frames cannot place
+// (frames_table.h).
 void render_feed_ships(const Mirror& m, const DarkState& dark,
                        const std::vector<ShipRow>& rows,
                        const ShipFeedInputs& in, ShipFeedCache& cache,
@@ -459,7 +459,6 @@ struct EmitterInputs {
     // host_loop._warp_glow_envelope(player): (drive, burst), None.
     std::optional<std::pair<double, double>> player_warp;
     int64_t view = -1;         // frames.viewing_set() Set handle
-    const FrameTable* frames = nullptr;
     // host_loop._last_camera_eye and the DYN_LIGHT_* knobs.
     std::optional<Vec3> eye;
     double fade_start = 0.0, cull = 0.0;

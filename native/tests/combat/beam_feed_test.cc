@@ -81,7 +81,7 @@ struct World {
     }
     int64_t add_set(int64_t frame_id, Vec3 anchor) {
         const int64_t s = m.register_row(Kind::Set);
-        ctx.frames[s] = BeamFrame{frame_id, anchor};
+        m.set_system_frame(s, frame_id, anchor);  // its row's frame
         return s;
     }
     // A ShipClass in `in_set` (the viewed set by default), no shields.
@@ -566,12 +566,14 @@ TEST(BeamFeed, UTilesIsAtLeastOne) {
     EXPECT_EQ(w.phasers[0].target, (Vec3{0.0, 1e-7, 0.0}));
 }
 
-TEST(BeamFeed, MissingFrameEntrySkipsTheShip) {
+TEST(BeamFeed, UnresolvedFrameSkipsTheShip) {
     World w;
     const Scene s = scene(w);
-    const int64_t unlisted = w.m.register_row(Kind::Set);  // no ctx.frames
-    w.m.set_ref(s.ship, Field::_containing_set, unlisted);
-    w.m.set_ref(s.target, Field::_containing_set, unlisted);
+    // A set whose frame_of raised at its door (the row's frame unresolved).
+    const int64_t unresolved = w.m.register_row(Kind::Set);
+    w.m.set_system_frame(unresolved, kFrameUnresolved, {0.0, 0.0, 0.0});
+    w.m.set_ref(s.ship, Field::_containing_set, unresolved);
+    w.m.set_ref(s.target, Field::_containing_set, unresolved);
     w.run({s.ship});
     EXPECT_TRUE(w.phasers.empty());
     EXPECT_EQ(w.skipped(BeamSkip::Frames), 1);
@@ -723,8 +725,11 @@ TEST(BeamFeed, SkippedItemDropsOnlyItself) {
                 w.m.set_ref(b, Field::_containing_set, kRefUnrepresentable);
                 break;
             case BeamSkip::Frames: {
-                const int64_t unlisted = w.m.register_row(Kind::Set);
-                w.m.set_ref(b, Field::_containing_set, unlisted);
+                // A set whose frame_of raised at its door (unresolved).
+                const int64_t unresolved = w.m.register_row(Kind::Set);
+                w.m.set_system_frame(unresolved, kFrameUnresolved,
+                                     {0.0, 0.0, 0.0});
+                w.m.set_ref(b, Field::_containing_set, unresolved);
                 break;
             }
             case BeamSkip::PartStale: {

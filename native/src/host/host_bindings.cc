@@ -36,6 +36,7 @@
 #include "ai_ids.h"
 #include "presentation_rng.h"
 #include "store_offmain.h"
+#include "frames_rows.h"
 #include "vfx_bindings.h"
 #include "hit_present.h"
 #include "instance_id_type.h"
@@ -3183,19 +3184,6 @@ static py::list beams_debug(const std::vector<renderer::PhaserBeamDescriptor>& v
     return out;
 }
 
-// The render feeds' frames table (frames_table.h) from native_combat.
-// _beam_frames' {Set handle: (frame id, ax, ay, az)}.
-static dauntless::combat::FrameTable frame_table_from_py(py::handle frames) {
-    dauntless::combat::FrameTable out;
-    for (auto kv : frames.cast<py::dict>()) {
-        const auto f = kv.second.cast<
-            std::tuple<std::int64_t, double, double, double>>();
-        out[kv.first.cast<std::int64_t>()] = dauntless::combat::BeamFrame{
-            std::get<0>(f), {std::get<1>(f), std::get<2>(f), std::get<3>(f)}};
-    }
-    return out;
-}
-
 // The bodies of the set_glow_region_dim / _gain / _impulse bindings, shared
 // with the native glow controller (render_feed_glow_update) so the two
 // cannot drift. A stale id, an out-of-range or inactive region: no-op.
@@ -4556,6 +4544,10 @@ private:
 //       counted by released_compute) makes register_row, unregister_row
 //       and combat_unregister throw std::logic_error while a compute is
 //       released, whoever calls them;
+//   [x] the frames table on the Set row (Stage 11+12 Task A3,
+//       frames_rows.h): combat_set_system_frame is push_set_frame's write
+//       (@_main_or_queue, above); the viewed-set scalar (frame_view_set)
+//       is pushed by host_loop on the main thread, between stages;
 //   [ ] off-main READS of rows a released compute writes are unsupported,
 //       whole-vector re-assigns included (RepairSubsystem.
 //       _cannot_complete_notified, the part poses): a reader could see a
@@ -22206,6 +22198,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("index"), py::arg("generation"), py::arg("rot9"),
           "Off the main thread: queued for native_combat.drain().");
     so::install(m);
+    dauntless::host::frames_rows::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {
@@ -26062,23 +26055,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"),
               "The native twin of warp_state.is_ship_warping.");
         m.def("combat_test_coll_offset",
-              [](std::int64_t a, std::int64_t b, const py::dict& table)
-                  -> py::object {
-                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
-                  for (auto kv : table) {
-                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
-                      cb::SetFrame f;
-                      f.system = t[0].cast<std::int64_t>();
-                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
-                                  t[3].cast<double>()};
-                      frames[kv.first.cast<std::int64_t>()] = f;
-                  }
-                  const auto off = cb::coll_offset_between(a, b, frames);
+              [](std::int64_t a, std::int64_t b) -> py::object {
+                  const auto off = cb::coll_offset_between(
+                      a, b, cb::coll_frames_from_rows(cb::mirror()));
                   if (!off) return py::none();
                   return py::make_tuple((*off)[0], (*off)[1], (*off)[2]);
               },
-              py::arg("set_a"), py::arg("set_b"), py::arg("frames"),
-              "The native twin of frames.offset_between (None for none).");
+              py::arg("set_a"), py::arg("set_b"),
+              "The native twin of frames.offset_between over the table "
+              "combat_coll_begin hands the step (coll_frames_from_rows; None "
+              "for none).");
         // ── Collision-owned state (collision_store.h) ────────────────────
         m.def("combat_coll_get",
               [](int kind, std::int64_t key) {
@@ -26368,7 +26354,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // GetContainingSet returns), the chunk's pushed set.
         m.def("combat_coll_begin",
               [](const std::vector<int>& kinds,
-                 const std::vector<std::int64_t>& keys, const py::dict& table,
+                 const std::vector<std::int64_t>& keys,
                  const py::dict& consts, double dt, bool resolve_pairs,
                  bool npc_shields_off, std::int64_t player) {
                   if (kinds.size() != keys.size())
@@ -26392,17 +26378,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       roster.push_back(e);
                   }
-                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
-                  for (auto kv : table) {
-                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
-                      cb::SetFrame f;
-                      f.system = t[0].cast<std::int64_t>();
-                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
-                                  t[3].cast<double>()};
-                      frames[kv.first.cast<std::int64_t>()] = f;
-                  }
+                  // The mapped sets' frames from their rows (frames_table.h;
+                  // Stage 11+12 Task A3), until C1 moves this caller.
                   const auto failed = cb::collision_step().begin(
-                      std::move(roster), std::move(frames),
+                      std::move(roster),
+                      cb::coll_frames_from_rows(cb::mirror()),
                       coll_consts(consts), dt, resolve_pairs,
                       npc_shields_off, player);
                   py::list out;
@@ -26410,7 +26390,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       out.append(py::make_tuple(f.index, f.why));
                   return out;
               },
-              py::arg("kinds"), py::arg("keys"), py::arg("frames"),
+              py::arg("kinds"), py::arg("keys"),
               py::arg("consts"), py::arg("dt"), py::arg("resolve_pairs"),
               py::arg("npc_shields_off"), py::arg("player"),
               "Begin a collision step: overlays applied, bodies snapshotted. "
@@ -26610,7 +26590,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "use_memo step_memo.active(); ctx as above.");
         // The native per-frame beam feed (beam_feed.h; native_combat.
         // beam_feed). ctx: "view" (Set handle, -1 none), "origin" (x, y, z),
-        // "frames" {Set handle: (frame id, ax, ay, az)}, "use_memo", the
+        // "use_memo", the
         // four host_loop constants ("width_mutator", "phaser_brightness",
         // "tractor_brightness", "tractor_end_width_scale"), and K2's
         // "npc_shields_off" / "player" / "iids" / "trace" / "planets"
@@ -26636,7 +26616,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::BeamFeedCtx c;
                   c.view = ctx["view"].cast<std::int64_t>();
                   c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.frames = frame_table_from_py(ctx["frames"]);
                   c.hooks = k2.hooks;
                   c.npc_shields_off = k2.npc_shields_off;
                   c.player = k2.player;
@@ -26728,7 +26707,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         // The native per-frame torpedo feed (torpedo_feed.h; native_combat.
         // torpedo_feed). ctx: "view" (Set handle, -1 none), "origin"
-        // (x, y, z), "frames" {Set handle: (frame id, ax, ay, az)}, the
+        // (x, y, z) (the frames are the Set rows', frames_table.h), the
         // host_loop knobs "brightness", "light_radius_scale",
         // "light_intensity", "fade_start", "cull", "eye" (None or x, y, z)
         // and "expected_rows" (len(projectiles._active)). Writes g_torpedoes
@@ -26742,7 +26721,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::TorpedoFeedCtx c;
                   c.view = ctx["view"].cast<std::int64_t>();
                   c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.frames = frame_table_from_py(ctx["frames"]);
                   c.brightness = ctx["brightness"].cast<double>();
                   c.light_radius_scale =
                       ctx["light_radius_scale"].cast<double>();
@@ -26813,7 +26791,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // The explosion lights, from the native table in the
                   // same frame space (vfx_bindings.h), for the blend.
                   dauntless::host::vfx::explosion_light_descriptors(
-                      c.view, c.origin, c.frames, g_explosion_lights_pending);
+                      c.view, c.origin, g_explosion_lights_pending);
                   g_torpedoes = std::move(out);
                   g_torpedo_lights_pending = std::move(lout);
                   g_torpedo_lights_ready = true;
@@ -26895,7 +26873,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // a list or None: each applied op is appended as a tuple (the
         // differential's record; production passes None).
         m.def("render_feed_ships",
-              [](const py::list& rows, const py::dict& frames,
+              [](const py::list& rows,
                  const py::object& player_iid, bool player_interpolated,
                  double hd_boost, double model_scale, std::int64_t view,
                  const py::object& log) {
@@ -26916,7 +26894,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                     cb::InstanceId{id.index, id.generation}});
                       pos.push_back(i);
                   }
-                  const cb::FrameTable table = frame_table_from_py(frames);
                   cb::ShipFeedInputs args;
                   if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
                       const auto p = player_iid.cast<scenegraph::InstanceId>();
@@ -26926,7 +26903,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   args.hd_boost = hd_boost;
                   args.model_scale = model_scale;
                   args.view = view;
-                  args.frames = &table;
                   std::vector<cb::ShipOp> ops;
                   std::vector<std::size_t> fb;
                   ops.reserve(in.size());
@@ -26945,7 +26921,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   std::sort(fallback.begin(), fallback.end());
                   return fallback;
               },
-              py::arg("rows"), py::arg("frames"), py::arg("player_iid"),
+              py::arg("rows"), py::arg("player_iid"),
               py::arg("player_interpolated"), py::arg("hd_boost"),
               py::arg("model_scale"), py::arg("view"),
               py::arg("log") = py::none());
@@ -27183,7 +27159,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_emitter_lights",
               [](const py::list& rows, double now, std::int64_t player_row,
                  std::optional<std::pair<double, double>> player_warp,
-                 std::int64_t view, const py::dict& frames,
+                 std::int64_t view,
                  std::optional<std::tuple<double, double, double>> eye,
                  double fade_start, double cull) {
                   std::vector<cb::EmitterRow> in;
@@ -27201,13 +27177,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                                     : inst->severed_parts});
                       objs.push_back(t[1]);
                   }
-                  const cb::FrameTable table = frame_table_from_py(frames);
                   cb::EmitterInputs args;
                   args.now = now;
                   args.player_row = player_row;
                   args.player_warp = player_warp;
                   args.view = view;
-                  args.frames = &table;
                   if (eye)
                       args.eye = cb::Vec3{std::get<0>(*eye), std::get<1>(*eye),
                                           std::get<2>(*eye)};
@@ -27257,7 +27231,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return py::make_tuple(per_row, unregistered, reasons);
               },
               py::arg("rows"), py::arg("now"), py::arg("player_row"),
-              py::arg("player_warp"), py::arg("view"), py::arg("frames"),
+              py::arg("player_warp"), py::arg("view"),
               py::arg("eye"), py::arg("fade_start"), py::arg("cull"));
         // Test only: set an instance's severed structure-part mask, as the
         // renderer's part severance does (Instance::severed_parts).
@@ -28006,7 +27980,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
             cb::k3_kernel().reset_counts();
         });
 
-        // ── The per-step scan and frame table (K3/K4, step_scan.h) ──────
+        // ── The per-step scan (K3/K4, step_scan.h) ──────────────────────
         m.def("combat_step_scan",
               [](py::handle ships, long long obj_kind, int kind_shift) {
                   PyObject* r =
@@ -28018,18 +27992,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "([set handle, ...], [exclusion name counted for the first "
               "time, ...]): scan the step's ships_list into the native step "
               "state (step_scan.h); a ship it cannot represent is left out.");
-        m.def("combat_step_frames",
-              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
-                                              double, double, double>>& t) {
-                  auto& f = cb::step_scan().frames;
-                  f.clear();
-                  f.reserve(t.size());
-                  for (const auto& [set, key, ax, ay, az] : t)
-                      f.push_back({set, key, {ax, ay, az}});
-              },
-              py::arg("table"),
-              "This step's frame table: [(set_handle, key_id, ax, ay, az), "
-              "...], frames.frame_of(set) per set (key_id -1: None).");
         m.def("combat_step_serial", [] { return cb::step_scan().serial; },
               "The current step scan's serial (bumped by every scan and "
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
@@ -28049,10 +28011,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { cb::step_scan().reset_counts(); });
         m.def("combat_step_dump", [] {
             const auto& s = cb::step_scan();
+            // The scan's sets' frames, from their rows (frames_table.h;
+            // Stage 11+12 Task A3 deleted the per-step table): (set, key,
+            // ax, ay, az), key the interned system id, or for a set's own
+            // frame the set's own handle (unique, and never a system id:
+            // a Set handle carries its kind in bits 60-62). A set whose
+            // frame is unresolved has no entry, as the table had none.
             py::list frames;
-            for (const auto& f : s.frames)
-                frames.append(py::make_tuple(f.set, f.key, f.anchor[0],
-                                             f.anchor[1], f.anchor[2]));
+            for (const std::int64_t h : s.sets) {
+                const cb::SetRow* r = cb::mirror().set(h);
+                if (r == nullptr || r->set_frame_sys == cb::kFrameUnresolved)
+                    continue;
+                const std::int64_t key =
+                    r->set_frame_sys == cb::kFrameOwn ? h : r->set_frame_sys;
+                const cb::Vec3& a = r->set_frame_anchor;
+                frames.append(py::make_tuple(h, key, a[0], a[1], a[2]));
+            }
             py::dict d;
             d["serial"] = s.serial;
             d["taken"] = s.taken;

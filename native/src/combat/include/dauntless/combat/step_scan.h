@@ -6,17 +6,18 @@
 
 #include "dauntless/combat/mirror.h"
 
-// The per-step ship scan and frame table that K4 (eligibility) and K3
-// (projectiles) share (spec docs/superpowers/specs/2026-11-01-native-combat-
-// k3-k4-design.md §4.1).
+// The per-step ship scan that K4 (eligibility) and K3 (projectiles) share
+// (spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
+// §4.1).
 //
 // At the top of `cb.eligibility` the driver scans the step's `ships_list`
 // once (native_combat.step_scan -> the binding combat_step_scan): the
 // binding reads each entry's Object handle from its instance dict and fills
 // `ships` / `index`; check_rows() then checks the rows themselves and
-// collects the distinct Set handles in play. Python resolves
-// frames.frame_of(set) for each of those sets, EVERY step (never cached
-// across steps), and sends the frame table (combat_step_frames).
+// collects the distinct Set handles in play. Their frames are the Set
+// rows' (frames_table.h; native App layer Stage 11+12 Task A3): written by
+// the frame's one door (native_combat.push_set_frame), so no per-step
+// frame table is resolved or sent.
 //
 // EXCLUSION, NOT STAND-DOWN (Stage 3b spec 2026-11-13 §4.6; our design: a
 // refusal applies to the smallest unit that names its cause). A ship the
@@ -46,15 +47,6 @@ static_assert(static_cast<int>(ScanWhy::kCount) <= 32,
 
 const char* scan_why_name(ScanWhy w);
 
-// One frame-table entry: frames.frame_of(set) as Python resolved it this
-// step. `key` is the frame key interned per step (two sets in one star
-// system share it); -1 when frame_of returned None. `anchor` is anchor_gu.
-struct FrameEntry {
-    int64_t set = -1;
-    int64_t key = -1;
-    Vec3 anchor{0.0, 0.0, 0.0};
-};
-
 struct StepScan {
     // Bumped by every begin(): a kernel can tell a scan from the last one.
     uint64_t serial = 0;
@@ -70,11 +62,9 @@ struct StepScan {
     std::vector<int64_t> excluded;
     // Distinct live Set handles named by the kept ship rows'
     // _containing_set, then by the torpedo rows' cset, their targets' and
-    // their sources', in first-seen order: every set a K3 or K4 compare can
-    // meet has a frame (the driver frames each).
+    // their sources', in first-seen order (every live Set row has its
+    // frame on the row).
     std::vector<int64_t> sets;
-    // This step's frame table (empty until combat_step_frames).
-    std::vector<FrameEntry> frames;
 
     // Ships left out, by why, since reset_counts() (not by begin()), and
     // the whys already reported (bit i): exclude() sets `fresh` for a why
@@ -85,8 +75,6 @@ struct StepScan {
 
     // A new step: empties the step's state, bumps the serial.
     void begin();
-    // The frame entry for `set`, or nullptr.
-    const FrameEntry* frame(int64_t set) const;
     // One ships_list entry left out, counted.
     void exclude(ScanWhy why);
     void reset_counts();
@@ -102,19 +90,23 @@ StepScan& step_scan();
 // then the torpedo table's, its targets' and sources') and sets s.taken.
 void check_rows(const Mirror& m, StepScan& s);
 
-// frames.offset_between(set_a, set_b) over this step's frame table.
+// frames.offset_between(set_a, set_b) over the Set rows' frames
+// (frames_table.h).
 enum class OffsetStatus : int32_t {
     ok,               // `out` holds the offset (exact zeros for one set)
     none,             // Python returns None: other frame, or no set
-    missing,          // a set with no frame-table entry
+    missing,          // a set whose row frame is unresolved (kFrameUnresolved:
+                      // frame_of raised at its door)
     unrepresentable,  // a -2 or stale set handle
 };
 
 // `a`, `b`: Set handles as an Object row's _containing_set holds them (-1
 // None, -2 unrepresentable). Same handle: exact zeros for a live Set (a
-// SetClass; frame never resolved), None for -1. Different: both frames
-// looked up; either frame None or keys differ -> none; else b.anchor -
-// a.anchor per component.
+// SetClass; frame never resolved), None for -1. Different: both rows'
+// frames read; either unresolved -> missing; either an own frame
+// (kFrameOwn) or the system ids differ -> none; else b.anchor - a.anchor
+// per component. The scan is not read (the frames are the rows'); the
+// parameter keeps the kernels' call shape.
 OffsetStatus offset_between(const Mirror& m, const StepScan& s, int64_t a,
                             int64_t b, Vec3& out);
 

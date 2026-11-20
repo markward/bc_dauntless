@@ -124,12 +124,6 @@ FeedCtx feed_ctx(const py::dict& ctx) {
     FeedCtx c;
     c.view = ctx["view"].cast<std::int64_t>();
     c.origin = ctx["origin"].cast<std::array<double, 3>>();
-    for (auto kv : ctx["frames"].cast<py::dict>()) {
-        const auto f = kv.second.cast<
-            std::tuple<std::int64_t, double, double, double>>();
-        c.frames[kv.first.cast<std::int64_t>()] = cb::BeamFrame{
-            std::get<0>(f), {std::get<1>(f), std::get<2>(f), std::get<3>(f)}};
-    }
     return c;
 }
 
@@ -509,13 +503,11 @@ void hit_append(const HitVfx& e) {
 
 void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
-    const cb::FrameTable& frames,
     std::vector<renderer::DynamicLightDescriptor>& out) {
     out.clear();
     FeedCtx c;
     c.view = view;
     c.origin = origin;
-    c.frames = frames;
     std::vector<BlastLight> lights;
     build_explosion_light_feed(cb::mirror(), c, st().expl, lights,
                                st().explosion_skips);

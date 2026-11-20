@@ -51,6 +51,7 @@ from engine.core import step_memo  # noqa: E402
 from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers.unresolved_frame import unresolve_frame  # noqa: E402
 
 SEED = 20261101
 CASES = 2000
@@ -140,13 +141,9 @@ def world():
     w.torp = Torpedo()
     projectiles.register(w.torp)
     assert "_k3_row" in w.torp.__dict__
-    _send_frames(w)
+    # The sets' frames are on their rows, pushed by their doors (SetName,
+    # mark_mapped; Stage 11+12 Task A3): nothing is sent per step.
     return w
-
-
-def _send_frames(w):
-    handles = [s.__dict__["_nslot"] for s in w.sets.values()]
-    _h.combat_step_frames(nc._step_frames(handles, {}))
 
 
 def _slot(obj):
@@ -640,9 +637,9 @@ def test_guide_matches(world):
     assert full in seen[12]
 
 
-def test_guide_missing_frame_asks_first(world):
-    """A set with no frame entry: ASK frame(set) before anything is decided
-    (no can_detect has run), then the same answer as Python."""
+def test_guide_missing_frame_asks_first(world, monkeypatch):
+    """A set whose row frame is unresolved: ASK frame(set) before anything
+    is decided (no can_detect has run), then the same answer as Python."""
     w = world
     t = w.torp
     t._source_ship = w.src_a1
@@ -652,13 +649,11 @@ def test_guide_missing_frame_asks_first(world):
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
     t._velocity = TGPoint3(0.0, 10.0, 0.0)
     a2 = _slot(w.sets["K3GeoA2"])
-    table = [e for e in nc._step_frames(
-        [_slot(s) for s in w.sets.values()], {}) if e[0] != a2]
-    _h.combat_step_frames(table)
+    undo = unresolve_frame(monkeypatch, w.sets["K3GeoA2"])
     drift, occ = _clocks()
     assert _h.combat_test_guide_torpedo(_row(t), 1.0 / 60.0, False, drift,
                                         occ) == ("frame", a2)
-    _send_frames(w)
+    undo()
     writes, _ = _compare_guide(t, 1.0 / 60.0)
     assert [n for n, _ in writes] == list(GUIDE_FIELDS)
 

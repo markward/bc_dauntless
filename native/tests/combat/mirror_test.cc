@@ -243,6 +243,43 @@ TEST(Mirror, SetFrameResolved) {
                  std::invalid_argument);                  // stale profile
 }
 
+// The frames table on the Set row (Stage 11+12 Task A3, frames_table.h):
+// the two fields named and typed, a fresh row its own frame, the write
+// round-trips and bumps the epoch, a value below -2 or a non-Set refused,
+// and live_sets lists exactly the live Set rows.
+TEST(Mirror, SetSystemFrame) {
+    EXPECT_STREQ(field_name(Field::set_frame_sys), "set_frame_sys");
+    EXPECT_STREQ(field_name(Field::set_frame_anchor), "set_frame_anchor");
+    EXPECT_EQ(field_kind(Field::set_frame_sys), Kind::Set);
+    EXPECT_EQ(field_kind(Field::set_frame_anchor), Kind::Set);
+    EXPECT_EQ(field_type(Field::set_frame_sys), FieldType::I);
+    EXPECT_EQ(field_type(Field::set_frame_anchor), FieldType::Vec3);
+    Fixture f;
+    const int64_t a = f.m.register_row(Kind::Set);
+    const int64_t b = f.m.register_row(Kind::Set);
+    const int64_t pr = f.m.register_row(Kind::Profile);
+    EXPECT_EQ(f.m.get_i(a, Field::set_frame_sys), kFrameOwn);
+    EXPECT_EQ(f.m.get_fv(a, Field::set_frame_anchor),
+              (std::vector<double>{0, 0, 0}));
+    const uint64_t e = f.m.epoch();
+    f.m.set_system_frame(a, 3, {1.5, -2.25, 1e9});
+    EXPECT_GT(f.m.epoch(), e);
+    EXPECT_EQ(f.m.set(a)->set_frame_sys, 3);
+    EXPECT_EQ(f.m.get_fv(a, Field::set_frame_anchor),
+              (std::vector<double>{1.5, -2.25, 1e9}));
+    f.m.set_system_frame(a, kFrameUnresolved, {0, 0, 0});
+    EXPECT_EQ(f.m.get_i(a, Field::set_frame_sys), kFrameUnresolved);
+    EXPECT_THROW(f.m.set_system_frame(a, -3, {0, 0, 0}),
+                 std::invalid_argument);
+    EXPECT_THROW(f.m.set_system_frame(pr, 0, {0, 0, 0}),
+                 std::invalid_argument);                  // not a Set
+    EXPECT_EQ(f.m.live_sets(), (std::vector<int64_t>{a, b}));
+    f.m.unregister_row(a);
+    EXPECT_EQ(f.m.live_sets(), (std::vector<int64_t>{b}));
+    EXPECT_THROW(f.m.set_system_frame(a, 0, {0, 0, 0}),
+                 std::invalid_argument);                  // stale
+}
+
 TEST(Mirror, GlobalsByName) {
     Fixture f;
     EXPECT_EQ(global_by_name("sensorless_range_gu"),

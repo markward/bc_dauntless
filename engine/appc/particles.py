@@ -28,7 +28,7 @@ hands them back) with their records. The render feed is
 native_combat.vfx_feed's (host_loop's ``_build_particle_render_data`` is
 deleted): an emitter attaches through its row's render instance with the
 row's velocity, an unattached one is anchored at its object's store
-position (the wreck site) and placed through the frames table (the Appc
+position (the wreck site) and placed through the Set rows' frames (the Appc
 contract: no Python GetWorldLocation / GetVelocity is called). The dead
 "tickables" (``register_tickable``, never called) are deleted.
 """

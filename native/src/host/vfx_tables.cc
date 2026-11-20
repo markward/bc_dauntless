@@ -233,7 +233,7 @@ std::optional<V3> place(const cb::Mirror& m, const FeedCtx& c,
     // own frame, which is never the viewed one (the view is a live row).
     if (m.set(set) == nullptr) return std::nullopt;
     try {
-        return cb::frames_to_render(m, c.frames, c.origin, c.view, set, p);
+        return cb::frames_to_render(m, c.origin, c.view, set, p);
     } catch (const std::invalid_argument&) {
         ++skips.frames;
         return std::nullopt;

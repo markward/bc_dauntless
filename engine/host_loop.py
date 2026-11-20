@@ -1314,25 +1314,20 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
         # table, blended with the explosion and emitter lights
         # (native_combat.torpedo_feed). No Python fallback: an item the
         # table cannot answer is skipped and counted, and with no native
-        # module there is nothing to draw into.
-        # One frames table a frame, shared by both feeds.
-        frames_table = (_native_combat._beam_frames()
-                        if _native_combat._feed_ready() is not None
-                        else None)
-        _native_combat.torpedo_feed(ship_instances, ship_emitters, player,
-                                    frames=frames_table)
+        # module there is nothing to draw into. Every feed reads the Set
+        # rows' frames (frames_table.h): no frames table is built.
+        _native_combat.torpedo_feed(ship_instances, ship_emitters, player)
         # The shockwaves, warp-in flashes (and their dial look), hit VFX
         # and particle emitters natively from the VFX tables and the
         # particle registry (native_combat.vfx_feed; Stage 9+10 D2 / D3): no
         # Python builders. An emitter attaches through its row's render
         # instance (the session map's, owned by ship_instances).
-        _native_combat.vfx_feed(frames=frames_table)
+        _native_combat.vfx_feed()
         # Both beam feeds natively from the mirror (native_combat.
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
         # ends on the first object in its path, where the damage lands.
         _native_combat.beam_feed(ships_list, ship_instances,
-                                 planet_instances=planet_instances,
-                                 frames=frames_table)
+                                 planet_instances=planet_instances)
 
 
 def _build_ship_emitter_cache(ship, specs_of=None):
@@ -7253,6 +7248,15 @@ def _check_mapped_bodies_untouched(view) -> None:
               f"-- drawn where the map puts it", flush=True)
 
 
+def _push_frame_view() -> None:
+    """The viewed set (frames.viewing_set()) to the native frames rows'
+    scalar (native/src/host/frames_rows.h; native App layer Stage 11+12
+    Task A3): once a frame, live or frozen, immediately before its first
+    reader, the scene reconcile, which reads the same view. A row-less view
+    is -1 there (nothing viewed)."""
+    _native_host.frame_view_set(_frames.viewing_set())
+
+
 def _reconcile_scene(session, renderer, *, nif_cache=None,
                      on_player_change=None, verbose: bool = False) -> None:
     """The frame's scene reconcile: load the player's system, then make the
@@ -7576,6 +7580,9 @@ def reset_mission_state(renderer=None) -> None:
     # (Stage 11+12 Task A2, store_offmain.h): their handles are the old
     # mission's slots.
     _native_host.transform_offmain_clear()
+    # The viewed-set scalar (Stage 11+12 Task A3, frames_rows.h): the old
+    # mission's set until the next frame pushes the new view.
+    _native_host.frame_view_set(None)
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked
@@ -11380,6 +11387,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # pushes the combined hide. Order guarded by
         # tests/host/test_scene_reconcile_ordering.py.
         with frame_profiler.scope("sim.reconcile"):
+            # The viewed set, once a frame, before its first reader.
+            _push_frame_view()
             _reconcile_scene(
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)
@@ -11489,6 +11498,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # changed the view; reconcile as every frame always has, still
         # ahead of the SPV / bridge-player / cloak visibility writers.
         with frame_profiler.scope("sim.reconcile"):
+            _push_frame_view()
             _reconcile_scene(
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)

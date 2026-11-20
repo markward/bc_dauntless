@@ -48,7 +48,6 @@ namespace dauntless::combat {
 struct BeamFeedCtx {
     int64_t view = -1;           // frames.viewing_set() Set handle; -1 none
     Vec3 origin{0, 0, 0};        // frames.render_origin()
-    FrameTable frames;           // every registered Set (frames_table.h)
     // ship_instances by target Object handle (K2's table and meaning).
     std::unordered_map<int64_t, K2Context::Iid> iids;
     TraceHooks hooks;
@@ -85,7 +84,8 @@ struct BeamOut {
 //                  hasattr(ship, "GetPhaserSystem"))
 //   TargetRow      a bank's _target that names no live Object
 //   ContainingSet  a _containing_set the mirror cannot name
-//   Frames         a set missing from ctx.frames, or a set handle unnamed
+//   Frames         a set whose row frame is unresolved, or a set handle
+//                  unnamed (frames_table.h)
 //   PartStale      a posed mount whose part slot is not current
 //   MountUnknown   a Manual Aim pick on a posed target whose mount the mirror
 //                  cannot tell

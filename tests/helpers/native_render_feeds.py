@@ -131,19 +131,12 @@ def light_values(d):
 
 
 def drop_from_frames(monkeypatch, pset):
-    """`pset` left out of the frames table the native feeds are sent
-    (native_combat._beam_frames), so its items are skipped as "frames"."""
-    gone = nc._slot_of(pset)
-    assert gone is not None, "premise: the set has a row"
-    table = nc._beam_frames
-
-    def without(*a, **k):
-        t = table(*a, **k)
-        assert gone in t, "premise: the set is in the table"
-        del t[gone]
-        return t
-
-    monkeypatch.setattr(nc, "_beam_frames", without)
+    """`pset`'s row frame left UNRESOLVED (frames.frame_of raised at its
+    door; Stage 11+12 Task A3 moved the frames onto the Set rows), so the
+    native feeds skip its items as "frames"."""
+    from tests.helpers.unresolved_frame import unresolve_frame
+    assert nc._slot_of(pset) is not None, "premise: the set has a row"
+    unresolve_frame(monkeypatch, pset)
 
 
 def _host():

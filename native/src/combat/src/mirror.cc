@@ -345,6 +345,8 @@ constexpr FieldInfo kInfo[] = {
     {"cond_inst_addr", Kind::Condition, FieldType::I},
     {"cond_inst_activate", Kind::Condition, FieldType::I},
     {"cond_inst_deactivate", Kind::Condition, FieldType::I},
+    {"set_frame_sys", Kind::Set, FieldType::I},
+    {"set_frame_anchor", Kind::Set, FieldType::Vec3},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -971,7 +973,11 @@ int64_t* iptr(ConditionRow& r, Field f) {
 }
 
 int64_t* iptr(SetRow& r, Field f) {
-    return f == Field::mapped ? &r.mapped : nullptr;
+    switch (f) {
+        case Field::mapped: return &r.mapped;
+        case Field::set_frame_sys: return &r.set_frame_sys;
+        default: return nullptr;
+    }
 }
 int64_t* rptr(SetRow& r, Field f) {
     return f == Field::profile ? &r.profile : nullptr;
@@ -987,6 +993,7 @@ Vec3* vptr(SetRow& r, Field f) {
     switch (f) {
         case Field::anchor: return &r.anchor;
         case Field::star: return &r.star;
+        case Field::set_frame_anchor: return &r.set_frame_anchor;
         default: return nullptr;
     }
 }
@@ -1591,6 +1598,24 @@ void Mirror::set_frame(int64_t h, int64_t profile, const Vec3& anchor,
     r.anchor = anchor;
     r.star = star;
     ++epoch_;
+}
+
+void Mirror::set_system_frame(int64_t h, int64_t sys, const Vec3& anchor) {
+    SetRow& r = checked(sets_, h, Kind::Set);
+    if (sys < kFrameUnresolved)
+        bad("frame system id below -2", Field::set_frame_sys);
+    r.set_frame_sys = sys;
+    r.set_frame_anchor = anchor;
+    ++epoch_;
+}
+
+std::vector<int64_t> Mirror::live_sets() const {
+    std::vector<int64_t> out;
+    for (size_t i = 0; i < sets_.rows.size(); ++i)
+        if (sets_.live[i])
+            out.push_back(make_handle(static_cast<uint32_t>(i), sets_.gen[i],
+                                      Kind::Set));
+    return out;
 }
 
 void Mirror::set_part_poses(int64_t h, std::vector<PartPose> poses) {

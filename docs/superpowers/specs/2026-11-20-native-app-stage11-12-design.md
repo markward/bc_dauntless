@@ -309,6 +309,24 @@ The **viewed set** (`frames.viewing_set()`, Python: the explicit rendered
 set or the player's) is pushed once per frame as a scalar
 (`_h.frame_view_set(set_or_None)`) before the first reader (the reconcile).
 
+*As built (Task A3):* `SetRow::set_frame_sys` takes a third value,
+`kFrameUnresolved` (-2), written when `frames.frame_of` raises at the door:
+every native reader refuses that set (the feeds' `frames` skip, K3/K4's
+`frame` refusal, `frame_offset`'s ValueError), where the per-frame tables
+it replaced refused a set they could not frame. The row rule is the combat
+library's (`frames_table.h` `frame_offset`, `frames_internal.h` for the
+feeds, `step_scan.cc` `offset_between` for K3/K4: each keeps its old
+refusal order); `native/src/host/frames_rows.{h,cc}` holds the interned
+system ids, the Python readers and the view scalar (`view_handle()`
+re-checks the row: -1 once freed). A set outside the set manager now has
+its frame like any other (`_beam_frames` walked only the manager's sets):
+the VFX feeds drop an unmapped one outside the view's frame UNCOUNTED, as
+`frames.to_render` does. Collisions build their step's table from the
+rows (`coll_frames_from_rows`) until C1. The feeds still take their view
+handle from Python's `_view_handle` (its `view_row` count); nothing reads
+`frame_view_handle()` yet. `combat_step_frames` is deleted;
+`combat_step_dump()["frames"]` reads the rows (R7's observer unchanged).
+
 ### 4.3 Order to keep
 
 - Nothing computed moves: A changes no value. Frame ids are this process's

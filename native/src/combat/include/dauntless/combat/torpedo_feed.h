@@ -39,7 +39,6 @@ namespace dauntless::combat {
 struct TorpedoFeedCtx {
     int64_t view = -1;           // frames.viewing_set() Set handle; -1 none
     Vec3 origin{0, 0, 0};        // frames.render_origin()
-    FrameTable frames;           // every registered Set
     // host_loop's knobs, read per frame: TORPEDO_BRIGHTNESS,
     // _TORPEDO_LIGHT_RADIUS_SCALE, _TORPEDO_LIGHT_INTENSITY,
     // DYN_LIGHT_FADE_START_GU and DYN_LIGHT_CULL_GU.
@@ -78,7 +77,8 @@ struct TorpedoLightOut {
 //                    from Torpedo.__init__; Create*Model replaces it)
 //   Transform        a dead or missing transform slot
 //   ContainingSet    a _containing_set ref whose row is gone
-//   Frames           a set missing from ctx.frames, or a set handle unnamed
+//   Frames           a set whose row frame is unresolved, or a set handle
+//                    unnamed (frames_table.h)
 //   CInt             num_flares or id outside a C int (set_torpedoes' cast)
 //   Error            any other exception (none is known to be reachable)
 enum class TorpedoSkip : int {

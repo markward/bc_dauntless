@@ -81,7 +81,7 @@ struct World {
     }
     int64_t add_set(int64_t frame_id, Vec3 anchor) {
         const int64_t s = m.register_row(Kind::Set);
-        ctx.frames[s] = BeamFrame{frame_id, anchor};
+        m.set_system_frame(s, frame_id, anchor);  // its row's frame
         return s;
     }
     int64_t torp(const Vec3& pos, const Vec3& v, int64_t in_set = -3,
@@ -344,8 +344,11 @@ TEST(TorpedoFeed, SkippedItemDropsOnlyItself) {
         int64_t gone_set = -3;
         if (c.why == TorpedoSkip::ContainingSet)
             gone_set = w.add_set(1, {0.0, 0.0, 0.0});
-        if (c.why == TorpedoSkip::Frames)
-            gone_set = w.m.register_row(Kind::Set);  // not in ctx.frames
+        if (c.why == TorpedoSkip::Frames) {
+            // A set whose frame_of raised at its door (unresolved).
+            gone_set = w.m.register_row(Kind::Set);
+            w.m.set_system_frame(gone_set, kFrameUnresolved, {0.0, 0.0, 0.0});
+        }
         w.torp({1.0, 0.0, 0.0}, {1.0, 0.0, 0.0});
         int64_t b = -1;
         if (c.why == TorpedoSkip::NoVisual) {

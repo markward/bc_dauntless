@@ -1,5 +1,6 @@
 """Scaffolding of the native render feed (native App layer, Stage 2, Task 3):
-the path counts and one frames table a frame. (The per-item getter gate was
+the path counts and no frames table (the Set rows' frames, Stage 11+12
+Task A3). (The per-item getter gate was
 removed 2026-11-13: SIG-235, the Appc-contract ruling.)"""
 import pytest
 
@@ -28,22 +29,22 @@ def _stock_cloak():
     return CloakingSubsystem.__new__(CloakingSubsystem)
 
 
-def test_frames_table_built_once_per_frame(monkeypatch):
+def test_no_frames_table_is_built_per_frame(monkeypatch):
+    """The feeds read the Set rows' frames (Stage 11+12 Task A3): the frame
+    builds no table and hands none to them, and the per-frame builder is
+    gone."""
     from engine import host_loop
-    calls = []
-    monkeypatch.setattr(native_combat, "_beam_frames",
-                        lambda: calls.append(1) or {})
-    monkeypatch.setattr(native_combat, "_feed_ready", lambda: host_loop)
+    assert not hasattr(native_combat, "_beam_frames")
     seen = {}
     monkeypatch.setattr(native_combat, "torpedo_feed",
-                        lambda *a, frames=None, **k: seen.setdefault("t", frames))
+                        lambda *a, **k: seen.setdefault("t", k))
     monkeypatch.setattr(native_combat, "beam_feed",
-                        lambda *a, frames=None, **k: seen.setdefault("b", frames))
+                        lambda *a, **k: seen.setdefault("b", k))
     monkeypatch.setattr(native_combat, "vfx_feed",
-                        lambda frames=None: seen.setdefault("v", frames))
+                        lambda *a, **k: seen.setdefault("v", (a, k)))
     host_loop._push_combat_render_data([], ship_instances={})
-    assert len(calls) == 1
-    assert seen["t"] is seen["b"] is seen["v"] is not None
+    assert "frames" not in seen["t"] and "frames" not in seen["b"]
+    assert seen["v"] == ((), {})
 
 
 def test_path_change_counted_once():

@@ -78,20 +78,20 @@ int64_t containing_set(const Mirror& m, int64_t object) {
     return s;
 }
 
-// The frames.py helpers over this feed's table (frames_internal.h).
-std::optional<Vec3> offset_between(const Mirror& m, const BeamFeedCtx& ctx,
+// The frames.py helpers over the Set rows' frames (frames_internal.h).
+std::optional<Vec3> offset_between(const Mirror& m, const BeamFeedCtx&,
                                    int64_t a, int64_t b) {
-    return detail::offset_between(m, ctx.frames, a, b);
+    return detail::offset_between(m, a, b);
 }
 
 std::optional<Vec3> to_render(const Mirror& m, const BeamFeedCtx& ctx,
                               int64_t view, int64_t pset, const Vec3& p) {
-    return detail::to_render(m, ctx.frames, ctx.origin, view, pset, p);
+    return detail::to_render(m, ctx.origin, view, pset, p);
 }
 
 std::optional<Vec3> view_offset(const Mirror& m, const BeamFeedCtx& ctx,
                                 int64_t pset) {
-    return detail::view_offset(m, ctx.frames, ctx.view, pset);
+    return detail::view_offset(m, ctx.view, pset);
 }
 
 // ── combat.shields_block, for any target ────────────────────────────────────
@@ -114,8 +114,8 @@ bool feed_shields_block(const Mirror& m, const BeamFeedCtx& ctx,
 
 // THE BLOCKER's inputs for one phaser walk (null for the tractor walk:
 // tractors are never blocked, spec section 3). `view_offsets` is
-// frames.view_offset(set) for every set of ctx.frames and None for -1, made
-// once per build from the same table the feed draws with.
+// frames.view_offset(set) for every live Set row and None for -1, made
+// once per build from the same rows the feed draws with.
 struct Blocking {
     const std::vector<int64_t>& ships;
     const std::unordered_map<int64_t, std::optional<Vec3>>& view_offsets;
@@ -393,15 +393,15 @@ void build_beam_feed(Mirror& m, const std::vector<int64_t>& ships,
     phasers.clear();
     tractors.clear();
     skips.fill(0);
-    // THE BLOCKER's view offsets: frames.view_offset(set) per set of the
-    // table (a set it cannot answer is left out: first_blocker then needs
-    // Python for a candidate there with an instance), None for no set.
+    // THE BLOCKER's view offsets: frames.view_offset(set) per live Set row
+    // (a set it cannot answer is left out: first_blocker then needs Python
+    // for a candidate there with an instance), None for no set.
     std::unordered_map<int64_t, std::optional<Vec3>> view_offsets{
         {-1, std::nullopt}};
     if (ctx.view != -1) {
-        for (const auto& entry : ctx.frames) {
+        for (const int64_t set : m.live_sets()) {
             try {
-                view_offsets[entry.first] = view_offset(m, ctx, entry.first);
+                view_offsets[set] = view_offset(m, ctx, set);
             } catch (const detail::FramesUnanswerable&) {
             }
         }

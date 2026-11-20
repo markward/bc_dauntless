@@ -37,6 +37,7 @@ set(HOST_BINDINGS_SOURCES
     hit_present.cc
     instance_id_type.cc
     store_offmain.cc
+    frames_rows.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

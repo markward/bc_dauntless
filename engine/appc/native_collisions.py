@@ -109,27 +109,6 @@ def _log_once(key, message: str) -> None:
     sys.stderr.write("[native-collisions] %s\n" % message)
 
 
-def set_frames(sets) -> dict:
-    """{set mirror handle: (system id, ax, ay, az)} for the mapped `sets`.
-
-    A twin input of ``frames.offset_between``: both come from
-    ``frames.frame_of``, so the anchor is exactly the one it subtracts. The
-    system id is the index of ``frame.key`` in a per-call key list, so two sets
-    share an id exactly when their frame keys are equal. An unmapped set (its own
-    one-set frame), a set with no mirror handle or no frame is left out (C++ reads that as 'never interacts')."""
-    keys: dict = {}
-    table: dict = {}
-    for s in sets:
-        h = s.__dict__.get("_nslot")
-        f = frames.frame_of(s)
-        if h is None or f is None or f.key[0] != "system":
-            continue
-        sid = keys.setdefault(f.key, len(keys))
-        ax, ay, az = f.anchor_gu
-        table[h] = (sid, ax, ay, az)
-    return table
-
-
 def constants() -> dict:
     """The module constants the native collision code reads, by their Python
     names, read from their one home each time (never typed twice)."""
@@ -193,7 +172,6 @@ def tick(dt: float, ship_instances=None) -> list:
     from engine.appc import debris_chunk
     h = nc._h
     chunks: dict = {}
-    sets = list(_manager_sets())
     # The members: the Collidables roster with GetRadius() > 0.0, in the
     # frozen walk's order (module docstring, THE ROSTER).
     objects, keys, refused = h.combat_collidables()
@@ -211,9 +189,6 @@ def tick(dt: float, ship_instances=None) -> list:
             objects.append(o)
             kinds.append(1)
             keys.append(ck)
-            s = d.get("_containing_set")
-            if s is not None:
-                sets.append(s)
             continue
         slot = d.get("_nslot")
         if slot is None:
@@ -225,7 +200,7 @@ def tick(dt: float, ship_instances=None) -> list:
     npc_off = bool(disable_npc_shields_active())
     player = nc._k2_player_handle() if npc_off else nc.REF_NONE
     failed = h.combat_coll_begin(
-        kinds, keys, set_frames(sets), constants(), float(dt),
+        kinds, keys, constants(), float(dt),
         not disable_collisions_active(), npc_off, player)
     try:
         if failed:
@@ -265,11 +240,6 @@ def tick(dt: float, ship_instances=None) -> list:
     finally:
         if chunks:
             _write_chunks(h, chunks)
-
-
-def _manager_sets():
-    import App
-    return App.g_kSetManager._sets.values()
 
 
 def _points(r):

@@ -16,13 +16,20 @@ namespace dauntless::combat {
 // handle or a ref the mirror cannot name.
 bool coll_is_warping(const Mirror& m, int64_t object);
 
-// One set's frame, as Python resolved it for this call
-// (native_collisions.set_frames): `system` is an index into a per-call list
-// of frame keys (equal ids mean one system), `anchor` the region's anchor.
+// One mapped set's frame: `system` its row's set_frame_sys (an interned
+// system id: equal ids mean one system), `anchor` the region's anchor
+// (frames_table.h).
 struct SetFrame {
     int64_t system = -1;
     Vec3 anchor{0, 0, 0};
 };
+
+// Every live Set row in a system's frame (set_frame_sys >= 0), by handle:
+// the table combat_coll_begin hands the step (native App layer Stage 11+12
+// Task A3; it replaced native_collisions.set_frames). A set in its own
+// frame, or one whose frame is unresolved, is left out: never interacts
+// across sets.
+std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(const Mirror& m);
 
 // The twin of engine/systems/frames.offset_between. Zero for the same set
 // handle (>= 0); nullopt for -1, for a set without a mapped frame, or for

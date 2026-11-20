@@ -18,6 +18,7 @@ from engine.appc import (camera_shake, explosion_lights, hit_vfx,
                          native_combat, shockwaves, warp_in_flash)
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
+from tests.helpers.unresolved_frame import unresolve_frame
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
 
 
@@ -87,7 +88,7 @@ def _full_tables():
 
 def test_a_frame_of_the_vfx_tables_runs_no_python():
     _full_tables()
-    ctx = native_combat._vfx_ctx({}, None)    # built outside the probe
+    ctx = native_combat._vfx_ctx({})    # built outside the probe
 
     def frame():
         for _ in range(3):
@@ -209,14 +210,43 @@ def test_the_tables_hold_no_python_reference():
     assert _h.explosion_lights_rows()[0][0][0] is ship
 
 
-def test_an_entry_the_frames_table_cannot_place_is_skipped_and_counted():
-    """A live set outside the set manager has no frames-table entry: its hit,
-    shockwave, flash and explosion light are dropped and counted, the rest
-    drawn. Python dropped them too here (an unmapped set outside the view's
-    frame); it placed such an entry only when both sets were mapped regions
-    of one system (D2 review Low-1)."""
+def _unresolved_set(monkeypatch):
+    """A live set whose row frame is UNRESOLVED: frames.frame_of raised at
+    its door (native_combat.push_set_frame; Stage 11+12 Task A3)."""
+    stray = App.SetClass_Create()
+    unresolve_frame(monkeypatch, stray)
+    return stray
+
+
+def test_a_set_outside_the_manager_is_framed_as_frames_py_frames_it():
+    """Since the frames moved onto the Set rows (Stage 11+12 Task A3), a
+    live set outside the set manager has its frame like any other: an
+    unmapped one is its own frame, outside the view's, so its hit,
+    shockwave, flash and explosion light are dropped UNCOUNTED, exactly as
+    frames.to_render drops them; the rest drawn."""
     viewed = viewed_set()
     stray = App.SetClass_Create()              # never added to the manager
+    native_combat.reset_vfx_feed_counts()
+    for pSet in (viewed, stray):
+        hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=pSet)
+        shockwaves.spawn((0.0, 0.0, 0.0), 1.0, 1.0, pSet=pSet)
+        warp_in_flash.spawn(pSet, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 1.0, 1.0)
+        explosion_lights.register_at((0.0, 0.0, 0.0), pSet, size_gu=1.0,
+                                     life_s=1.0)
+    explosion_lights.advance(0.05)             # out of the dark first frame
+    assert native_combat.vfx_feed() is True
+    assert native_combat.torpedo_feed(None, {}, None) is True
+    assert len(_h.hit_vfx_debug()) == len(_h.shockwaves_debug()) == \
+        len(_h.warp_in_flashes_debug()) == len(_h.dynamic_lights_debug()) == 1
+    assert not any(native_combat.vfx_feed_counts()["skips"].values())
+
+
+def test_an_entry_in_an_unresolved_frame_is_skipped_and_counted(monkeypatch):
+    """A live set whose row frame is unresolved (frames.frame_of raised at
+    its door, where Python's to_render would raise): its hit, shockwave,
+    flash and explosion light are dropped and counted, the rest drawn."""
+    viewed = viewed_set()
+    stray = _unresolved_set(monkeypatch)
     native_combat.reset_vfx_feed_counts()
     for pSet in (viewed, stray):
         hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=pSet)
@@ -237,13 +267,12 @@ def test_an_entry_the_frames_table_cannot_place_is_skipped_and_counted():
     assert not any(native_combat.vfx_feed_counts()["skips"].values())
 
 
-def test_the_frames_skip_is_logged_as_what_python_may_have_dropped(capsys):
-    """D2 review Low-1: the "frames" skip is not something Python would
-    always have drawn -- frames.py dropped an entry in a set outside the
-    view's frame too, unless both were mapped regions of one system. Its
-    one stderr line says so, not "the mirror cannot answer"."""
+def test_the_frames_skip_is_logged_as_an_unresolved_frame(capsys,
+                                                          monkeypatch):
+    """The "frames" skip's one stderr line says what it is (an entry in a
+    set whose frame is unresolved), not "the mirror cannot answer"."""
     viewed_set()
-    stray = App.SetClass_Create()              # never added to the manager
+    stray = _unresolved_set(monkeypatch)
     native_combat.reset_vfx_feed_counts()
     native_combat._logged_once.discard(("vfx feed", "hit_vfx_frames"))
     hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=stray)
@@ -253,7 +282,7 @@ def test_the_frames_skip_is_logged_as_what_python_may_have_dropped(capsys):
     line = [ln for ln in err.splitlines() if "hit_vfx_frames" in ln]
     assert len(line) == 1, err
     assert "cannot answer" not in line[0], line
-    assert "mapped regions of one system" in line[0], line
+    assert "frame is unresolved" in line[0], line
 
 
 class _BadBool:

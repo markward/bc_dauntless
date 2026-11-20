@@ -19,7 +19,7 @@
 //                          (and the dial look) pushed into the renderer's
 //                          lists: host_loop's deleted _build_* builders.
 //                          ctx {"view": Set handle or -1, "origin": (x, y,
-//                          z), "frames": native_combat._beam_frames()}.
+//                          z)}; the frames are the Set rows'.
 //                          Returns {skip reason: n} for this call.
 //   vfx_take_explosion_skips()  {skip reason: n} the explosion-light builds
 //                          (combat_torpedo_feed's) counted since the last
@@ -52,14 +52,14 @@ void install(pybind11::module_& m);
 
 // The explosion lights in render space as point-light descriptors (into
 // `out`, cleared), as host_loop's deleted _build_explosion_light_render_data
-// + set_dynamic_lights parsed them; `view` -1: none. Items the frames table
-// cannot answer are counted until vfx_take_explosion_skips() takes them.
+// + set_dynamic_lights parsed them; `view` -1: none. Items the Set rows'
+// frames cannot answer are counted until vfx_take_explosion_skips() takes
+// them.
 void explosion_light_descriptors(
     std::int64_t view, const std::array<double, 3>& origin,
-    const dauntless::combat::FrameTable& frames,
     std::vector<renderer::DynamicLightDescriptor>& out);
 
-// A feed's ctx dict ({"view", "origin", "frames"}: native_combat._vfx_ctx)
+// A feed's ctx dict ({"view", "origin"}: native_combat._vfx_ctx)
 // as the C context; shared with the particle feed (particle_records.h).
 FeedCtx feed_ctx(const pybind11::dict& ctx);
 

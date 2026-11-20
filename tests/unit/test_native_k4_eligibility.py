@@ -3,9 +3,9 @@ Task 2; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 §4.1, §4.2, §6).
 
 `damage_eligibility.update` asks the kernel for the eligible ships
-(`native_combat.k4_update`), over the per-step ship scan and the per-step
-frame table (`native_combat.step_scan`). The answer must be the SAME id set
-K4's frozen oracle (tests/helpers/oracle_k4.py, `select_eligible` as it
+(`native_combat.k4_update`), over the per-step ship scan
+(`native_combat.step_scan`) and the Set rows' frames (Stage 11+12 Task
+A3). The answer must be the SAME id set K4's frozen oracle (tests/helpers/oracle_k4.py, `select_eligible` as it
 stood; native App layer Stage 3b, Task 5) returns at the max_count the
 kernel reads, for every scene. K4 always decides (Stage 3b spec 2026-11-13 §4.4): what it
 cannot decide exactly (a non-finite radius, position or score, a player
@@ -422,7 +422,7 @@ def test_k4_a_patched_function_is_not_honoured(pool, monkeypatch, module,
     called = []
     monkeypatch.setattr(module, name,
                         lambda *a, **k: called.append(1) or real(*a, **k))
-    nc.step_scan(ships)     # frame_of is the scan's (the frame table)
+    nc.step_scan(ships)     # frame_of is the doors' (the Set rows)
     del called[:]
     assert _native(player, ships) == want
     assert called == []
@@ -474,7 +474,10 @@ def test_k4_audit_does_not_stand_down(pool):
     assert _reasons() == {}
 
 
-def test_frame_table_resolved_every_step(pool, _anchors):
+def test_frame_follows_the_reset_cache_door(pool, _anchors):
+    """A region's anchor moved under the resolver reaches K4 through the
+    door that re-pushes every set's frame (resolve.reset_cache; Stage 11+12
+    Task A3, ruling 9): the next step uses it."""
     anchors = _anchors
     sets, _every = pool
     player = _ship(sets["K4SysA1"], "FPlayer", at=(0.0, 0.0, 0.0))
@@ -486,15 +489,17 @@ def test_frame_table_resolved_every_step(pool, _anchors):
     try:
         nc.step_scan(ships)
         assert _native(player, ships) == frozenset({id(player), id(local)})
-        # Region A2's anchor moves right next to the player: the next step
-        # must use it, not the frame it resolved last step.
+        # Region A2's anchor moves right next to the player: once the
+        # resolver's index is dropped, the next step must use it.
         anchors["K4SysA2"] = ("K4SysA", (3.0, 0.0, 0.0))
+        resolve.reset_cache()
         nc.step_scan(ships)
         got = _native(player, ships)
         assert got == _want(player, ships)
         assert got == frozenset({id(player), id(a2)})
         # And A2 leaves the system: no proximity credit at all.
         anchors["K4SysA2"] = ("K4SysOther", (3.0, 0.0, 0.0))
+        resolve.reset_cache()
         nc.step_scan(ships)
         got = _native(player, ships)
         assert got == _want(player, ships)

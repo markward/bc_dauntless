@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 import App
-from engine.appc import native_collisions, warp_state
+from engine.appc import warp_state
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
@@ -57,11 +57,11 @@ def test_offset_matches_frames():
     plain = SetClass_Create()
     App.g_kSetManager.AddSet(plain, "QuickBattle")
     all_sets = [ona1, ona2, other, plain]
-    table = native_collisions.set_frames(all_sets)
-    assert set(table) == {_handle(s) for s in (ona1, ona2, other)}
+    # The step's table comes from the Set rows' frames (Stage 11+12 Task
+    # A3): the same answers as frames.offset_between, every pair.
     for a, b in itertools.product(all_sets, repeat=2):
         want = frames.offset_between(a, b)
-        got = _h.combat_test_coll_offset(_handle(a), _handle(b), table)
+        got = _h.combat_test_coll_offset(_handle(a), _handle(b))
         assert got == want, (a.GetName(), b.GetName())
-    assert _h.combat_test_coll_offset(-1, _handle(ona1), table) is None
-    assert _h.combat_test_coll_offset(_handle(ona1), -1, table) is None
+    assert _h.combat_test_coll_offset(-1, _handle(ona1)) is None
+    assert _h.combat_test_coll_offset(_handle(ona1), -1) is None

@@ -21,7 +21,17 @@ struct World {
     Mirror m{store};
     StepScan scan;
 
-    int64_t set() { return m.register_row(Kind::Set); }
+    // A set's frame starts UNRESOLVED (frame_of raised at its door: a
+    // compare that needs it is K4's `frame` refusal, as a set missing from
+    // the per-step table was) until frame() writes one.
+    int64_t set() {
+        const int64_t h = m.register_row(Kind::Set);
+        m.set_system_frame(h, kFrameUnresolved, {0.0, 0.0, 0.0});
+        return h;
+    }
+    void frame(int64_t s, int64_t sys, const Vec3& anchor) {
+        m.set_system_frame(s, sys, anchor);
+    }
 
     int64_t ship(int64_t in_set, double x, double radius, uint64_t py_id) {
         auto [i, g] = store.alloc();
@@ -142,13 +152,14 @@ TEST(K4, MaxROrOne) {
     EXPECT_TRUE(r.indices.empty());
 }
 
-// offset_between(a, a): exact zeros for a live set without a frame-table
-// entry (Python never resolves it); None for no set; -2 unrepresentable.
+// offset_between(a, a): exact zeros for a live set whose frame is
+// unresolved (Python never resolves it); None for no set; -2
+// unrepresentable.
 TEST(Frames, SameSetShortCircuit) {
     World w;
     const int64_t s = w.set();
     Vec3 out{9.0, 9.0, 9.0};
-    ASSERT_TRUE(w.scan.frames.empty());
+    ASSERT_EQ(w.m.set(s)->set_frame_sys, kFrameUnresolved);
     EXPECT_EQ(offset_between(w.m, w.scan, s, s, out), OffsetStatus::ok);
     EXPECT_EQ(std::signbit(out[0]), false);
     EXPECT_EQ(out, (Vec3{0.0, 0.0, 0.0}));
@@ -169,10 +180,10 @@ TEST(Frames, DifferentKeysNone) {
     World w;
     const int64_t a = w.set(), b = w.set(), c = w.set(), d = w.set(),
                   e = w.set();
-    w.scan.frames = {{a, 0, {10.0, 0.5, -2.0}},
-                     {b, 0, {1000.25, 0.5, 3.0}},
-                     {c, 1, {10.0, 0.5, -2.0}},
-                     {d, -1, {0.0, 0.0, 0.0}}};
+    w.frame(a, 0, {10.0, 0.5, -2.0});
+    w.frame(b, 0, {1000.25, 0.5, 3.0});
+    w.frame(c, 1, {10.0, 0.5, -2.0});
+    w.frame(d, kFrameOwn, {0.0, 0.0, 0.0});
     Vec3 out{};
     EXPECT_EQ(offset_between(w.m, w.scan, a, c, out), OffsetStatus::none);
     EXPECT_EQ(offset_between(w.m, w.scan, a, d, out), OffsetStatus::none);
@@ -238,7 +249,7 @@ TEST(StepScan, LeavesOutEachShipItCannotRepresent) {
     EXPECT_EQ(w.scan.serial, serial + 1);
     EXPECT_FALSE(w.scan.taken);
     EXPECT_TRUE(w.scan.ships.empty() && w.scan.sets.empty() &&
-                w.scan.frames.empty() && w.scan.index.empty());
+                w.scan.index.empty());
 }
 
 // A why is "fresh" the first time it is counted (the driver's one log
@@ -296,9 +307,9 @@ TEST(K4, CrossFrameNoProximity) {
     K4Result r = k4_eligible(w.m, w.scan, player, 3, 1.0, 1.0);
     EXPECT_FALSE(r.ok);
     EXPECT_EQ(r.why, K4Refusal::frame);
-    w.scan.frames = {{a1, 0, {0.0, 0.0, 0.0}},
-                     {a2, 0, {1000.0, 0.0, 0.0}},
-                     {b1, 1, {0.0, 0.0, 0.0}}};
+    w.frame(a1, 0, {0.0, 0.0, 0.0});
+    w.frame(a2, 0, {1000.0, 0.0, 0.0});
+    w.frame(b1, 1, {0.0, 0.0, 0.0});
     r = k4_eligible(w.m, w.scan, player, 3, 1.0, 1.0);
     ASSERT_TRUE(r.ok);
     EXPECT_EQ(r.indices, (std::vector<int64_t>{3, 2}));

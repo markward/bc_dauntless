@@ -642,7 +642,7 @@ def test_ships_row_the_binding_keeps_rejecting_resets_once(monkeypatch,
                                                          make_iid,
                                                          two_regions):
     """A ship whose row render_feed_ships rejects every frame (here: its
-    set missing from the frames table, FramesUnanswerable). Its first
+    set's row frame unresolved, FramesUnanswerable). Its first
     native attempt after a Python frame resets it once, counted (spec §6
     call 8); every later rejected frame neither resets nor counts, so the
     Python path pushes nothing on a steady frame."""
@@ -652,10 +652,8 @@ def test_ships_row_the_binding_keeps_rejecting_resets_once(monkeypatch,
     s.AddObjectToSet(there, "There")
     ih, it = make_iid(), make_iid()
     scene = rd.ShipScene({here: ih, there: it}, player=here)
-    real = native_combat._beam_frames
-    lost = native_combat._slot_of(s)
-    monkeypatch.setattr(native_combat, "_beam_frames", lambda: {
-        k: f for k, f in real().items() if k != lost})
+    from tests.helpers.unresolved_frame import unresolve_frame
+    unresolve_frame(monkeypatch, s)
     pushes = [rd.ship_pushes(scene, f) for f in range(6)]
     # Frame 0: first sight, every value pushed once by the Python path.
     assert [op[0] for op in pushes[0][rd._key(it)]][:2] == [

@@ -79,11 +79,12 @@ bool torp_translate(const Mirror& m, const TorpedoRow& row, Vec3& out) {
     return true;
 }
 
-// The OffsetStatus `missing` names no set: the first of the two without a
-// frame-table entry is the one to ask for (offset_between looks up `a`
+// The OffsetStatus `missing` names no set: the first of the two whose row
+// frame is unresolved is the one to ask for (offset_between reads `a`
 // first).
-int64_t missing_set(const StepScan& frames, int64_t a, int64_t b) {
-    return frames.frame(a) == nullptr ? a : b;
+int64_t missing_set(const Mirror& m, int64_t a, int64_t b) {
+    const SetRow* r = m.set(a);
+    return r != nullptr && r->set_frame_sys == kFrameUnresolved ? a : b;
 }
 
 // projectiles.py:1154-1176, from `to_aim = aim - torp_pos` to the
@@ -249,7 +250,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         case OffsetStatus::ok: break;
         case OffsetStatus::none: return {};  // ballistic, BEFORE IsDead
         case OffsetStatus::missing:
-            return need_frame(missing_set(frames, tset, gset));
+            return need_frame(missing_set(m, tset, gset));
         case OffsetStatus::unrepresentable:
             return need_guide("torpedo or target set");
     }
