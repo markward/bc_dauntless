@@ -247,10 +247,12 @@ def test_the_render_feed_sees_each_dying_write():
     owner = fake_instances.make({s: 0})
 
     def level():
+        # (lit, preview, native, now, resend): Stage 11+12 Task D2.
         levels, python = _h.render_feed_running_levels(
-            {0: 0.0}, (), (), {}, 0.0)
+            {0: 0.0}, (), True, 0.0, None)
         assert python == []
-        return levels[0]
+        assert levels[0][0] == 0
+        return levels[0][1]
     assert level() == 1.0
     s.SetDying(1)
     assert level() == 0.0

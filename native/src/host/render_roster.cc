@@ -1,5 +1,7 @@
 // native/src/host/render_roster.cc -- the render roster (render_roster.h).
-// No float arithmetic: a table of entries, their handles and path bytes.
+// No float arithmetic: a table of entries, their handles and path bytes
+// (and the hide mask's per-entry state, hide_mask.h, which this file keeps
+// with the entry: forgotten when the value changes).
 
 #include "render_roster.h"
 
@@ -12,7 +14,9 @@
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/combat/render_feed.h"
+#include "hide_mask.h"
 #include "instance_dict.h"
+#include "instance_id_type.h"
 #include "store_offmain.h"
 #include "sys_module.h"
 
@@ -37,6 +41,8 @@ constexpr const char* kCountNames[3] = {"native_ships", "python_ships",
 struct State {
     std::list<EntryRef> order;
     std::unordered_map<PyObject*, std::list<EntryRef>::iterator> index;
+    // The entries holding an InstanceId value, by its code (find_by_value).
+    std::unordered_multimap<std::int64_t, Entry*> by_code;
     py::object force;  // the frame's force-python set; null for none
     std::array<std::array<std::int64_t, 3>, kItems> counts{};
     std::array<std::array<std::int64_t, 2>, kItems> refusals{};
@@ -64,6 +70,36 @@ void forget_code(std::int64_t code) {
     cb::emitter_store().forget(id);
 }
 
+void index_code(Entry* e) {
+    if (e->code >= 0) st().by_code.emplace(e->code, e);
+}
+
+void unindex_code(Entry* e) {
+    if (e->code < 0) return;
+    auto& m = st().by_code;
+    const auto [lo, hi] = m.equal_range(e->code);
+    for (auto it = lo; it != hi; ++it) {
+        if (it->second == e) {
+            m.erase(it);
+            return;
+        }
+    }
+}
+
+// An overwrite keeps the instance (the hide mask's state stays) when the new
+// value is the old one: the same object, an equal InstanceId, or == for any
+// other value (tracked_instances._replaced's rule).
+bool same_value(const Entry& e, const py::object& value, std::int64_t code) {
+    if (e.value.ptr() == value.ptr()) return true;
+    if (code >= 0 || e.code >= 0) return code == e.code;
+    const int r = PyObject_RichCompareBool(e.value.ptr(), value.ptr(), Py_EQ);
+    if (r < 0) {
+        PyErr_Clear();
+        return false;
+    }
+    return r == 1;
+}
+
 Entry* find(PyObject* key) {
     auto& s = st();
     const auto it = s.index.find(key);
@@ -81,6 +117,7 @@ void clear_entries() {
     std::list<EntryRef> gone;
     gone.swap(s.order);
     s.index.clear();
+    s.by_code.clear();
     for (const EntryRef& e : gone) forget_code(e->code);
     // `gone` releases the keys and values here, the roster already empty.
 }
@@ -104,6 +141,29 @@ std::vector<EntryRef> snapshot() {
 }
 
 bool empty() { return st().order.empty(); }
+
+const std::list<EntryRef>& entries() { return st().order; }
+
+void find_by_value(PyObject* v, std::vector<Entry*>& out) {
+    out.clear();
+    std::int64_t code = -1;
+    if (dauntless::host::instance_id::code_of(v, code)) {
+        const auto [lo, hi] = st().by_code.equal_range(code);
+        for (auto it = lo; it != hi; ++it) out.push_back(it->second);
+        return;
+    }
+    // Not an InstanceId (a test's int, None): == against every value that
+    // is not one either (an InstanceId compares NotImplemented to it).
+    for (const EntryRef& e : st().order) {
+        if (e->code >= 0) continue;
+        const int r = PyObject_RichCompareBool(e->value.ptr(), v, Py_EQ);
+        if (r < 0) {
+            PyErr_Clear();
+            continue;
+        }
+        if (r == 1) out.push_back(e.get());
+    }
+}
 
 std::int64_t live_handle(const Entry& e) {
     if (e.handle < 0) return -1;
@@ -193,9 +253,13 @@ void install(py::module_& m) {
             if (it != s.index.end()) {
                 Entry& e = **it->second;  // an overwrite: in place
                 if (e.code != code) forget_code(e.code);
+                if (!same_value(e, value, code))
+                    hide_mask::forget(e);  // another instance: afresh
+                unindex_code(&e);
                 e.value = std::move(value);
                 e.handle = handle;
                 e.code = code;
+                index_code(&e);
                 return;
             }
             auto e = std::make_shared<Entry>();
@@ -204,6 +268,7 @@ void install(py::module_& m) {
             e->handle = handle;
             e->code = code;
             PyObject* k = e->key.ptr();
+            index_code(e.get());
             s.order.push_back(std::move(e));
             s.index[k] = std::prev(s.order.end());
         },
@@ -217,6 +282,7 @@ void install(py::module_& m) {
             const auto it = s.index.find(key.ptr());
             if (it == s.index.end()) return;
             const EntryRef e = *it->second;
+            unindex_code(e.get());
             s.order.erase(it->second);
             s.index.erase(it);
             forget_code(e->code);
@@ -244,6 +310,7 @@ void install(py::module_& m) {
             clear_entries();
             st().force = py::object();
             zero_counts(false);
+            hide_mask::reset_records();
         },
         "The resets: every entry, the force-python set, the counts.");
     m.def(

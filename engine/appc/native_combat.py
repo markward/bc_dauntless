@@ -353,6 +353,11 @@ _REQUIRED_BINDINGS = (
     "render_roster_unrowed", "render_roster_force_python",
     "render_roster_note_path", "render_roster_path", "render_roster_counts",
     "render_roster_refusals", "render_roster_reset_counts",
+    # The hide mask on the roster's entries (Stage 11+12 Task D2,
+    # hide_mask.h), and its readbacks.
+    "hide_reasons", "hide_begin_frame", "hide_set", "hide_warp",
+    "hide_flush", "hide_last_flush", "hide_hidden_iids", "hide_hidden_for",
+    "hide_clear", "cloak_last_push",
     # Owned lists, sets and watcher values (Stage 3a Task 2).
     "combat_get_floats", "combat_push_float_at", "combat_get_ids",
     # Owned refs and offsets (Stage 3b Task 7).

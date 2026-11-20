@@ -15,13 +15,16 @@ section):
    world: spawns, removals, cloak clocks, poses, the warp flag);
 2. ``host_loop._reconcile_runtime_instances`` (realize / teardown / scope);
 3. a LIVE frame: ``_set_player_interp_mode``, ``xform_buf.capture()``,
-   ``_sync_instance_transforms``; a FROZEN frame (pause, DevTools): no sync,
-   the warp hide re-recorded from ``session.warp_hidden_iids``;
+   ``_sync_instance_transforms`` (its one warp decision, ``hide_warp``); a
+   FROZEN frame (pause, DevTools): no sync,
+   ``hull_visibility.begin_frame(frozen=True)`` puts back the last sync's
+   warp decision (Task D2; before it, the warp hide re-recorded from
+   ``session.warp_hidden_iids``);
 4. the other hide writers the scene asks for (SPV, bridge);
 5. ``_push_cloak_refraction`` then ``_push_running_lights`` (the cloak
-   fractions handed on);
-6. ``hull_visibility.flush`` (it walks a set: its pushes are recorded
-   sorted by label).
+   item's fractions held natively since Task D2);
+6. ``hull_visibility.flush()`` (its pushes are recorded sorted by label, as
+   when it walked a set).
 
 Per frame it records (:func:`_frame_row`): every call on the fake renderer
 in order (realize / teardown order, ``set_visible``, the cloak list, the
@@ -32,8 +35,10 @@ teardown doors take over), interleaved in call order; the inputs and outputs of
 each native render item's kernel run (:func:`observe_feeds`: ONE function,
 retargeted at D1 from the bindings' arguments to the items' own record);
 ``native_render_feed.counts()`` / ``refusals()``; the session map's order;
-``session.scope_hidden`` and ``session.warp_hidden_iids``; anything a
-production ``try`` swallowed (``dev_mode.log_swallowed``).
+the scope and warp hides (``session.scope_hidden`` and, before Task D2,
+``session.warp_hidden_iids``: since D2 both are the hide mask's bits, read
+back with ``hull_visibility.hidden_for``); anything a production ``try``
+swallowed (``dev_mode.log_swallowed``).
 
 Labels by creation order (ships ``S<n>``, planets ``P<n>``, render
 instances ``I<n>`` by VALUE: ``InstanceId`` compares by (index,
@@ -120,6 +125,8 @@ class World:
         self.interpolated = None
         self.lightning = False
         self.game = None
+        # The cloak push serial last recorded (observe_renderer).
+        self.cloak_serial = None
 
     # labels ---------------------------------------------------------------
     def ship_label(self, obj, prefix="S"):
@@ -182,24 +189,51 @@ class World:
         self.log.append([kind, name, self.enc(list(args))])
 
 
-def observe_renderer(w, name, args):
+#: :func:`observe_renderer`'s "read it back natively" argument.
+NATIVE = object()
+
+
+def observe_renderer(w, name, args=NATIVE):
     """THE renderer-call observer (review I3): every call the render half
-    makes on the renderer object it is handed, as ``["r", name, args]`` in
-    the frame's call stream. ONE function, which the tasks that move those
-    pushes into C retarget to a native readback producing the same rows:
+    makes on the renderer, as ``["r", name, args]`` in the frame's call
+    stream. ONE function: the fake renderer hands it the calls still made
+    on the renderer object (realize, teardown, the planets' warp hide, the
+    running lights, ...), and the driver calls it with ``args`` left as
+    :data:`NATIVE` right after a push the render half now makes in C, to
+    record the same rows from a native readback:
 
-    * D2 (``_h.hide_flush()``, no renderer argument): the ``set_visible``
-      rows of ``hull_visibility.flush``, and the cloak item's
-      ``set_cloak_ships`` list, pushed natively. No readback of an
-      instance's visible flag or of the cloak-pass list exists today
-      (``_dauntless_host`` has neither): D2 adds one and points this
-      observer at it.
-    * D1 / D3: the realize and teardown calls stay Python (spec §7.2 D3),
-      so their rows keep coming from here.
+    * ``set_visible`` (RETARGETED at Task D2: ``hull_visibility.flush()`` ->
+      ``_h.hide_flush()`` pushes each hull natively, no renderer argument):
+      one row ``[iid, visible]`` per push of the last flush,
+      ``_h.hide_last_flush()``, in roster order (the driver sorts them, as
+      when the Python flush walked a set);
+    * ``set_cloak_ships`` (RETARGETED at Task D2: the cloak item pushes the
+      cloak pass's list natively): one row ``[list]`` when the item pushed
+      since the driver's mark (``w.cloak_serial``), the list as pushed
+      (``_h.cloak_last_push()``: ``(iid, frac)`` with frac the double the
+      item decided, as the Python push handed the renderer).
 
-    Native state that IS readable today is recorded beside it, every frame,
-    by :func:`observe_native_state`."""
-    w.call("r", name, args)
+    Those readbacks hold what the hide mask PUSHED; the renderer's own state
+    after it is ``_h.instance_visible`` / ``_h.cloak_ships_current`` (the
+    unit tests read those). D1 / D3: the realize and teardown calls stay
+    Python (spec §7.2 D3), so their rows keep coming from the fake.
+
+    Native state that IS readable is recorded beside it, every frame, by
+    :func:`observe_native_state`."""
+    if args is not NATIVE:
+        w.call("r", name, args)
+        return
+    import _dauntless_host as _h
+    if name == "set_visible":
+        for iid, visible in _h.hide_last_flush():
+            w.call("r", name, (iid, visible))
+    elif name == "set_cloak_ships":
+        serial, ships = _h.cloak_last_push()
+        if serial != w.cloak_serial:
+            w.cloak_serial = serial
+            w.call("r", name, (ships,))
+    else:
+        raise ValueError("no native readback for %r" % (name,))
 
 
 def observe_native_state(w):
@@ -208,10 +242,13 @@ def observe_native_state(w):
     comparable whichever side pushed it. Per roster instance (map order,
     then the planets): ``instance_translation`` drawn and sim (view
     space); the frame's dynamic lights (``dynamic_lights_debug``: item E's
-    emitter lights land here), each light's instance by label. Readbacks
-    that do NOT exist today, so not recorded here: an instance's visible
-    flag, the cloak-pass list, the running-light levels and positions
-    (the fake renderer takes those pushes: no native state to read)."""
+    emitter lights land here), each light's instance by label. Not
+    recorded here: the running-light levels and positions (the fake
+    renderer takes those pushes: no native state to read), and an
+    instance's visible flag and the cloak-pass list (Task D2 added their
+    readbacks, ``_h.instance_visible`` / ``_h.cloak_ships_current``, after
+    the vectors were recorded: the pushes that set them are rows of
+    :func:`observe_renderer`)."""
     import _dauntless_host as _h
     s = w.session
     poses = []
@@ -478,6 +515,7 @@ _SIM_SOURCE = ("set_instance_sim_source", "sim_source")
 
 
 def _frame_row(w, frame):
+    from engine import hull_visibility
     from engine.appc import native_render_feed as nrf
     s = w.session
     _note_handles(w)
@@ -502,7 +540,10 @@ def _frame_row(w, frame):
         "planets": [[w.labels.get(k), w.iid(v)]
                     for k, v in s.planet_instances.items()],
         "scope_hidden": sorted(w.iid(i) for i in s.scope_hidden),
-        "warp_hidden": sorted(w.iid(i) for i in s.warp_hidden_iids),
+        # The warp bits (Task D2): the last live sync's decision, as
+        # session.warp_hidden_iids held it (a frozen frame puts it back).
+        "warp_hidden": sorted(w.iid(i)
+                              for i in hull_visibility.hidden_for("warp")),
         "player": w.labels.get(s.player),
         "native": observe_native_state(w),
     }
@@ -521,7 +562,8 @@ def _frame_row(w, frame):
 #: reconcile (``_reconcile_scene`` -> ``_reconcile_runtime_instances``,
 #: :7282); :11447 the pre-sync player mode; :11452 the capture; :11477 the
 #: sync; :11483-11495 the frozen branch (reconcile, the warp hide
-#: re-recorded); :13479 the combat feeds (item E); :13977 the cloak;
+#: re-recorded; Task D2: ``begin_frame(frozen=True)`` in its place, the
+#: same position); :13479 the combat feeds (item E); :13977 the cloak;
 #: :13978 the running lights; :13998 the flush.
 #: NOT mirrored (no camera, no sim): the system load, minors, far tier and
 #: celestial parts of ``_reconcile_scene``; the ticks; the camera and
@@ -543,11 +585,8 @@ PRODUCTION_STEPS = (
     ("engine.host_loop", "_run_frame_sim",
      "_sync_instance_transforms(", "hl._sync_instance_transforms("),
     ("engine.host_loop", "_run_frame_sim",
-     "for _wiid in (session.warp_hidden_iids",
-     "for wiid in s.warp_hidden_iids:"),
-    ("engine.host_loop", "_run_frame_sim",
-     'hull_visibility.hide(_wiid, "warp")',
-     'hull_visibility.hide(wiid, "warp")'),
+     "hull_visibility.begin_frame(frozen=True)",
+     "hull_visibility.begin_frame(frozen=True)"),
     ("engine.host_loop", "run",
      "_push_combat_render_data(", "hl._push_combat_render_data("),
     ("engine.host_loop", "run",
@@ -556,7 +595,7 @@ PRODUCTION_STEPS = (
     ("engine.host_loop", "run",
      "_push_running_lights(r, session,", "hl._push_running_lights(w.r, s,"),
     ("engine.host_loop", "run",
-     "hull_visibility.flush(", "hull_visibility.flush(w.r,"),
+     "hull_visibility.flush()", "hull_visibility.flush()"),
 )
 #: And the two the production reconcile calls nest: ``_reconcile_scene``
 #: runs ``_reconcile_runtime_instances`` (the driver calls it directly).
@@ -569,6 +608,7 @@ NESTED_STEPS = (
 def drive_frame(w, frame, beat):
     """THE frame driver (review I4): one host frame's render half, in the
     order :data:`PRODUCTION_STEPS` lists (guarded against production)."""
+    import _dauntless_host as _h
     from engine import host_loop as hl
     from engine import hull_visibility
     from engine.appc import native_render_feed as nrf
@@ -604,8 +644,7 @@ def drive_frame(w, frame, beat):
                     player_is_interpolated=w.interpolated,
                     python_iids=spv)
             else:
-                for wiid in s.warp_hidden_iids:
-                    hull_visibility.hide(wiid, "warp")
+                hull_visibility.begin_frame(frozen=True)
             if spv:
                 hull_visibility.hide(piid, "spv")
             if w.bridge and piid is not None:
@@ -616,15 +655,18 @@ def drive_frame(w, frame, beat):
                     list(s.ship_instances), ship_instances=s.ship_instances,
                     ship_emitters=s.ship_emitters, player=player,
                     planet_instances=s.planet_instances)
-            fracs = hl._push_cloak_refraction(w.r, s, player)
+            w.cloak_serial = _h.cloak_last_push()[0]
+            ran = hl._push_cloak_refraction(w.r, s, player)
+            observe_renderer(w, "set_cloak_ships")     # pushed natively
             hl._push_running_lights(w.r, s, preview_iids=spv,
-                                    cloak_fracs=fracs)
-            # flush walks a SET of InstanceIds (hash order, which follows
-            # the run's instance numbering): its pushes are recorded as a
-            # set, sorted by label.
+                                    cloak_ran=ran)
+            # The flush walked a SET of InstanceIds before Task D2 (hash
+            # order, which follows the run's instance numbering), so its
+            # pushes are recorded as a set, sorted by label (it walks the
+            # roster now).
             mark = len(w.log)
-            hull_visibility.flush(w.r, s.ship_instances.values(),
-                                  s.scope_hidden)
+            hull_visibility.flush()
+            observe_renderer(w, "set_visible")         # pushed natively
             w.log[mark:] = sorted(w.log[mark:], key=cv.dumps)
     finally:
         nrf._op_log = None
@@ -783,8 +825,9 @@ def _warp(w):
     """The warp transit hide: the warp engaged (no streak: no hide), the
     streak (every non-player hull and the planet hidden; a ship spawned
     mid-hide caught), two FROZEN frames during the hide (no sync: the hide
-    re-recorded from session.warp_hidden_iids), the stop frame (all shown
-    again), the warp off."""
+    re-recorded from session.warp_hidden_iids before Task D2, the held
+    warp decision put back by begin_frame(frozen=True) since), the stop
+    frame (all shown again), the warp off."""
     from engine.appc.math import TGPoint3
     from engine.appc.planet import Planet
     s = make_set("Warp")

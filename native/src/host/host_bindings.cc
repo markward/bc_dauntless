@@ -51,6 +51,7 @@
 #include "instance_ops.h"
 #include "debris_chunks.h"
 #include "render_roster.h"
+#include "hide_mask.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -3306,6 +3307,7 @@ static void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
 // / interp_set_live bindings. ids[op.row] is the instance, objs[op.row] its
 // Python iid; `log` (a list, or None in production) gets one tuple per op.
 namespace rr = dauntless::host::render_roster;
+namespace hm = dauntless::host::hide_mask;
 
 // The render feed's Python reads (render_roster.h feeds): truthiness,
 // `v in container`, and `mapping.get(key)` (null for absent or None; a dict
@@ -16643,6 +16645,13 @@ void set_world_transform(scenegraph::InstanceId id, const double m[16]) {
 
 void set_visible(scenegraph::InstanceId id, bool v) { g_world.set_visible(id, v); }
 
+void set_cloak_ships(
+    const std::vector<std::pair<scenegraph::InstanceId, float>>& ships) {
+    g_cloak_ships.clear();
+    g_cloak_ships.reserve(ships.size());
+    for (const auto& s : ships) g_cloak_ships.push_back({s.first, s.second});
+}
+
 }  // namespace dauntless::host::instance_ops
 
 PYBIND11_MODULE(_dauntless_host, m) {
@@ -17705,6 +17714,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               dauntless::host::instance_ops::set_visible(id, v);
           },
           py::arg("id"), py::arg("visible"));
+    m.def("instance_visible",
+          [](scenegraph::InstanceId id) -> py::object {
+              const scenegraph::Instance* inst = g_world.get(id);
+              if (inst == nullptr) return py::none();
+              return py::bool_(inst->visible);
+          },
+          py::arg("id"),
+          "The renderer's visible flag for the instance (None for a stale "
+          "id): the state the hide mask's flush (hide_mask.h) and the other "
+          "set_visible writers left.");
     m.def("set_rim_eligible",
           [](scenegraph::InstanceId id, bool eligible) {
               g_world.set_rim_eligible(id, eligible);
@@ -20141,16 +20160,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() { return static_cast<int>(g_running_lights.size()); });
     m.def("set_cloak_ships",
           [](const std::vector<std::pair<scenegraph::InstanceId, float>>& ships) {
-              g_cloak_ships.clear();
-              g_cloak_ships.reserve(ships.size());
-              for (const auto& s : ships)
-                  g_cloak_ships.push_back({s.first, s.second});
+              dauntless::host::instance_ops::set_cloak_ships(ships);
           },
           py::arg("ships"),
           "Set the cloaking ships drawn as refractive shells this frame. Each "
           "entry is (instance_id, frac) where frac in [0,1] is cloak progress "
           "(0 = visible, 1 = fully cloaked). Replaces the prior list; pass an "
           "empty list to draw none. Takes effect next frame().");
+    m.def("cloak_ships_current",
+          []() {
+              py::list out;
+              for (const auto& c : g_cloak_ships)
+                  out.append(py::make_tuple(c.instance, c.frac));
+              return out;
+          },
+          "[(instance_id, frac)]: the cloak pass's list as it holds it now "
+          "(frac at float precision), whoever pushed it (the cloak item, "
+          "hide_mask.h, or set_cloak_ships).");
     m.def("set_cloak_dials",
           [](float strength, float dispersion, std::array<float, 3> tint,
              float opacity_floor, float opacity_ceiling, float shimmer_amp,
@@ -22367,6 +22393,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
     dauntless::host::render_roster::install(m);
+    dauntless::host::hide_mask::install(m);
     dauntless::host::collision_stops::install(m);
 
     m.def("transform_get_rotation_col",
@@ -27185,22 +27212,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // and outputs, (name, rows, args, out), exactly as they were (R1's
         // observer, tests/helpers/render_half_scenes.observe_feeds).
         //
-        // Item C: the entries whose instance is not in `scope_hidden`.
-        // Returns (decided, python): `decided` {iid: (frac, pushed)}, in
-        // roster order, for every entry answered here whose cloak is
-        // engaged, and {iid: None} holding the place of each the caller runs
-        // the Python body for; `python` [(ship, iid)] those. The kernel's
-        // rows are keyed by row position, never by iid (render_feed.h
-        // CloakRow).
+        // Item C: the entries the render scope does not hide (the hide
+        // mask's scope bit, hide_mask.h). The kernel's rows are keyed by row
+        // position, never by iid (render_feed.h CloakRow). `decide(ship,
+        // player)` (host_loop._cloak_decision_python) is called for each
+        // entry the kernel hands back, in roster order, after every path is
+        // noted: None, or (frac, pushed). Then, in roster order, every
+        // engaged entry (frac > 0) takes the cloak bit and keeps its
+        // fraction for item D, and the pushed ones go to the cloak pass
+        // (hide_mask::push_cloak, Stage 11+12 Task D2: the list, the hide
+        // and the fractions held natively, where Python built them).
         m.def("render_feed_cloak",
-              [](const py::object& player, const py::object& scope_hidden,
+              [](const py::object& player, const py::object& decide,
                  const py::object& record) {
-                  const bool any_hidden = feed_truthy(scope_hidden.ptr());
                   std::vector<rr::EntryRef> rowed;
                   std::vector<cb::CloakRow> in;
                   for (const rr::EntryRef& e : rr::snapshot()) {
-                      if (any_hidden && feed_contains(scope_hidden, e->value))
-                          continue;
+                      if ((e->hide & hm::kScope) != 0) continue;
                       const std::int64_t h = rr::live_handle(*e);
                       if (h < 0) {
                           rr::refuse(*e, rr::kCloak, rr::kNoRow);
@@ -27239,116 +27267,183 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                   }
                   for (const std::int64_t k : out.fallback) state[k] = 3;
-                  py::dict decided;
-                  py::list python;
+                  for (std::size_t k = 0; k < rowed.size(); ++k)
+                      rr::note_path(*rowed[k], rr::kCloak, state[k] != 3);
                   for (std::size_t k = 0; k < rowed.size(); ++k) {
-                      rr::Entry& e = *rowed[k];
-                      if (state[k] == 3) {
-                          decided[e.value] = py::none();
-                          python.append(py::make_tuple(e.key, e.value));
-                      } else if (state[k] != 0) {
-                          decided[e.value] =
-                              py::make_tuple(frac[k], state[k] == 1);
-                      }
-                      rr::note_path(e, rr::kCloak, state[k] != 3);
-                  }
-                  return py::make_tuple(decided, python);
-              },
-              py::arg("player"), py::arg("scope_hidden"),
-              py::arg("record") = py::none());
-        // Item D: the entries whose instance is a key of `lit` ({iid:
-        // phase}, session.ship_running_lights) and not in `hidden`; those in
-        // `force` run Python. `cloak_fracs` {iid: frac} from item C this
-        // frame. Returns (levels, python): `levels` {iid: level} for every
-        // entry answered here (0.0 for a refused one), `python`
-        // [(ship, iid, phase)] the caller runs the Python body for.
-        m.def("render_feed_running_levels",
-              [](const py::object& lit, const py::object& hidden,
-                 const py::object& force, const py::object& cloak_fracs,
-                 const py::object& now, const py::object& record) {
-                  struct Pending {
-                      rr::EntryRef e;
-                      py::object phase;
-                  };
-                  std::vector<Pending> pending;
-                  const bool any_hidden = feed_truthy(hidden.ptr());
-                  const bool any_force = feed_truthy(force.ptr());
-                  for (const rr::EntryRef& e : rr::snapshot()) {
-                      if (!feed_contains(lit, e->value)) continue;
-                      if (any_hidden && feed_contains(hidden, e->value))
+                      if (state[k] != 3) continue;
+                      const py::object d = decide(rowed[k]->key, player);
+                      if (d.is_none()) {
+                          state[k] = 0;    // no cloak, or fully decloaked
                           continue;
-                      PyObject* ph = PyObject_GetItem(lit.ptr(), e->value.ptr());
-                      if (ph == nullptr) throw py::error_already_set();
-                      pending.push_back(
-                          {e, py::reinterpret_steal<py::object>(ph)});
+                      }
+                      const py::tuple t(d);  // `frac, pushed = d`
+                      if (t.size() != 2)
+                          throw py::value_error(
+                              "cloak decision: expected (frac, pushed)");
+                      frac[k] = py::float_(t[0]).cast<double>();
+                      state[k] = feed_truthy(t[1].ptr()) ? 1 : 2;
                   }
+                  std::vector<std::pair<rr::EntryRef, double>> shells;
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      if (state[k] == 0) continue;
+                      // The hull leaves the opaque pass while the shell
+                      // owns it (the cloak bit; the flush decides).
+                      hm::engage_cloak(*rowed[k], frac[k]);
+                      if (state[k] == 1) shells.emplace_back(rowed[k], frac[k]);
+                  }
+                  hm::push_cloak(shells);
+              },
+              py::arg("player"), py::arg("decide"),
+              py::arg("record") = py::none());
+        // Item D: running-light levels, `lit` ({iid: phase},
+        // session.ship_running_lights) in ITS order: an iid no roster entry
+        // holds, or whose entry the hide mask darkens (hide_mask.h
+        // kDarkens: every reason but cloak and spv), reads 0.0; for each
+        // other one not in `preview` (the SPV's previewed instances)
+        // `resend(ship, iid, phase)` is called first (host_loop's articulated
+        // re-send), in that order. Then, with `native`, the kernel over those
+        // entries in ROSTER order (those with the spv bit or in `preview`
+        // run Python; a row-less one is refused: 0.0), the cloak item's
+        // fractions this frame from the entries; without it (the cloak item
+        // did not run, or the dev forced glow preview) every one runs
+        // Python. Returns (levels, python): `levels` [(iid, level)] in lit's
+        // order, (iid, None) holding the place of each entry in `python`,
+        // [(slot, ship, iid, phase)] the caller runs the Python body for
+        // and puts at levels[slot]. No entry to light: no kernel run.
+        m.def("render_feed_running_levels",
+              [](const py::object& lit, const py::object& preview,
+                 bool native, const py::object& now,
+                 const py::object& resend, const py::object& record) {
+                  // The entries stay alive across the re-send callouts.
+                  const std::vector<rr::EntryRef> snap = rr::snapshot();
+                  std::vector<std::pair<py::object, py::object>> items;
+                  {
+                      PyObject *k = nullptr, *v = nullptr;
+                      Py_ssize_t pos = 0;
+                      if (PyDict_Check(lit.ptr())) {
+                          while (PyDict_Next(lit.ptr(), &pos, &k, &v))
+                              items.emplace_back(
+                                  py::reinterpret_borrow<py::object>(k),
+                                  py::reinterpret_borrow<py::object>(v));
+                      } else {
+                          for (const py::handle kv : lit.attr("items")()) {
+                              const py::tuple t(
+                                  py::reinterpret_borrow<py::object>(kv));
+                              items.emplace_back(t[0], t[1]);
+                          }
+                      }
+                  }
+                  struct Pending {
+                      std::size_t slot;  // into `levels`
+                      rr::Entry* e;
+                      py::object iid, phase;
+                  };
+                  std::vector<Pending> pending;  // lit's order
+                  py::list levels;
                   py::list python;
-                  std::vector<std::size_t> rowed;  // into `pending`
-                  std::vector<char> refused(pending.size(), 0);
+                  const bool any_preview = feed_truthy(preview.ptr());
+                  std::vector<rr::Entry*> hit;
+                  for (const auto& [iid, phase] : items) {
+                      rr::find_by_value(iid.ptr(), hit);
+                      rr::Entry* e = hit.empty() ? nullptr : hit.front();
+                      if (e == nullptr || (e->hide & hm::kDarkens) != 0) {
+                          levels.append(py::make_tuple(iid, 0.0));
+                          continue;
+                      }
+                      if (!resend.is_none() &&
+                          !(any_preview && feed_contains(preview, iid)))
+                          resend(e->key, iid, phase);
+                      pending.push_back(
+                          {py::len(levels), e, iid, phase});
+                      levels.append(py::make_tuple(iid, py::none()));
+                  }
+                  if (pending.empty()) return py::make_tuple(levels, python);
+                  if (!native) {
+                      for (const Pending& p : pending) {
+                          rr::note_path(*p.e, rr::kRunning, false);
+                          python.append(py::make_tuple(p.slot, p.e->key,
+                                                       p.iid, p.phase));
+                      }
+                      return py::make_tuple(levels, python);
+                  }
+                  // The pending entries in roster order (the kernel's).
+                  std::unordered_map<const rr::Entry*, std::size_t> at;
+                  for (std::size_t i = 0; i < pending.size(); ++i)
+                      at.emplace(pending[i].e, i);
+                  std::vector<std::size_t> order;
+                  for (const rr::EntryRef& e : snap) {
+                      const auto it = at.find(e.get());
+                      if (it != at.end()) order.push_back(it->second);
+                  }
+                  std::vector<std::size_t> rowed;  // into `order`
+                  std::vector<char> refused(order.size(), 0);
                   std::vector<cb::RunningRow> in;
-                  for (std::size_t i = 0; i < pending.size(); ++i) {
-                      const rr::Entry& e = *pending[i].e;
-                      if (any_force && feed_contains(force, e.value)) {
-                          python.append(py::make_tuple(e.key, e.value,
-                                                       pending[i].phase));
+                  for (std::size_t j = 0; j < order.size(); ++j) {
+                      const Pending& p = pending[order[j]];
+                      const rr::Entry& e = *p.e;
+                      if ((e.hide & hm::kSpv) != 0 ||
+                          (any_preview && feed_contains(preview, e.value))) {
+                          python.append(py::make_tuple(p.slot, e.key, e.value,
+                                                       p.phase));
                           continue;
                       }
                       const std::int64_t h = rr::live_handle(e);
                       if (h < 0) {
                           rr::refuse(e, rr::kRunning, rr::kNoRow);
-                          refused[i] = 1;
+                          refused[j] = 1;
                           continue;
                       }
                       in.push_back({h, static_cast<std::int64_t>(rowed.size()),
-                                    pending[i].phase.cast<double>()});
-                      rowed.push_back(i);
+                                    p.phase.cast<double>()});
+                      rowed.push_back(j);
                   }
                   std::unordered_map<std::int64_t, double> fracs;
                   py::dict fracs_py;
                   for (std::size_t k = 0; k < rowed.size(); ++k) {
-                      const py::object f =
-                          feed_get(cloak_fracs, pending[rowed[k]].e->value);
-                      if (!f) continue;
-                      fracs[static_cast<std::int64_t>(k)] = f.cast<double>();
-                      fracs_py[py::int_(k)] = f;
+                      const rr::Entry& e = *pending[order[rowed[k]]].e;
+                      if (!e.cloak_engaged) continue;
+                      fracs[static_cast<std::int64_t>(k)] = e.cloak_frac;
+                      fracs_py[py::int_(k)] = py::float_(e.cloak_frac);
                   }
-                  std::vector<std::pair<std::int64_t, double>> levels;
+                  std::vector<std::pair<std::int64_t, double>> lv;
                   std::vector<std::int64_t> fallback;
-                  levels.reserve(in.size());
+                  lv.reserve(in.size());
                   cb::render_feed_running_levels(cb::mirror(), cb::dark_state(),
                                                  in, fracs, now.cast<double>(),
-                                                 levels, fallback);
+                                                 lv, fallback);
                   if (!record.is_none()) {
                       py::list rows;
                       for (std::size_t k = 0; k < in.size(); ++k)
                           rows.append(py::make_tuple(
                               in[k].ship, in[k].key,
-                              pending[rowed[k]].phase));
+                              pending[order[rowed[k]]].phase));
                       feed_record(record, "render_feed_running_levels", rows,
                                   py::make_tuple(fracs_py, now),
-                                  py::make_tuple(levels, fallback));
+                                  py::make_tuple(lv, fallback));
                   }
-                  py::dict out;
-                  for (const auto& [k, lv] : levels)
-                      out[pending[rowed[k]].e->value] = lv;
+                  std::vector<char> answered(order.size(), 0);
+                  for (const auto& [k, level] : lv) {
+                      const std::size_t j = rowed[k];
+                      const Pending& p = pending[order[j]];
+                      answered[j] = 1;
+                      levels[p.slot] = py::make_tuple(p.iid, level);
+                  }
                   for (const std::int64_t k : fallback) {
-                      const Pending& p = pending[rowed[k]];
-                      python.append(py::make_tuple(p.e->key, p.e->value,
-                                                   p.phase));
+                      const Pending& p = pending[order[rowed[k]]];
+                      python.append(py::make_tuple(p.slot, p.e->key,
+                                                   p.e->value, p.phase));
                   }
-                  for (std::size_t i = 0; i < pending.size(); ++i) {
-                      rr::Entry& e = *pending[i].e;
-                      if (refused[i]) {
-                          out[e.value] = 0.0;  // refused: dark
-                      } else {
-                          rr::note_path(e, rr::kRunning,
-                                        feed_contains(out, e.value));
-                      }
+                  for (std::size_t j = 0; j < order.size(); ++j) {
+                      const Pending& p = pending[order[j]];
+                      if (refused[j])
+                          levels[p.slot] = py::make_tuple(p.iid, 0.0);
+                      else
+                          rr::note_path(*p.e, rr::kRunning, answered[j] != 0);
                   }
-                  return py::make_tuple(out, python);
+                  return py::make_tuple(levels, python);
               },
-              py::arg("lit"), py::arg("hidden"), py::arg("force"),
-              py::arg("cloak_fracs"), py::arg("now"),
+              py::arg("lit"), py::arg("preview"), py::arg("native"),
+              py::arg("now"), py::arg("resend"),
               py::arg("record") = py::none());
         // Item A (render_feed.h render_feed_ships): every entry; the frame's
         // force-python set (render_roster_force_python) and, with `forced`

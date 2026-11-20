@@ -193,10 +193,11 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     # map's owner, Stage 11+12 Task D1.)
     iid = _h.InstanceId()
     owner = fake_instances.make({gone: iid})
-    decided, python = nrf.cloak(None)
-    assert (decided, python) == ({}, [])
-    levels, python = nrf.running_levels({}, 0.0, lit={iid: 1.0})
-    assert (levels, python) == ({iid: 0.0}, [])
+    nrf.cloak(None)
+    assert _h.cloak_last_push()[1] == []     # no shell (and no hide)
+    assert nrf.counts()["cloak"]["python_ships"] == 0
+    levels, python = nrf.running_levels(True, 0.0, lit={iid: 1.0})
+    assert (levels, python) == ([(iid, 0.0)], [])
     resets = []
     covered, python = nrf.ships(None, False, 1.0, 1.0,
                                 lambda s, i: resets.append(i))

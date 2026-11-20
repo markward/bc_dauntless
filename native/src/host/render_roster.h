@@ -40,10 +40,19 @@
 // main thread (store_offmain::require_main) and during a released compute
 // (TrackedInstances checks first, so the map never changes alone).
 //
+// THE HIDE MASK (Stage 11+12 Task D2, hide_mask.h): each entry also carries
+// its hull's hide reason bits, the visibility last pushed for it, the last
+// live sync's warp decision and the cloak item's fraction this frame. They
+// belong to the VALUE (the instance): an overwrite with another instance
+// starts them afresh, a drop forgets them (the flush never pushes an
+// instance that left). A value lookup (find_by_value: an InstanceId by its
+// code, any other value by ==) reaches the entries holding an instance.
+//
 // OWNS PYTHON OBJECTS (the key and the value, strongly: the map holds them
 // too). Emptied by render_roster_reset: engine.host_loop.reset_mission_state
-// and tests/helpers/in_flight.py IN_FLIGHT_RESETS. Never destroyed (no
-// teardown order at exit).
+// and tests/helpers/in_flight.py IN_FLIGHT_RESETS (with the hide mask's
+// readbacks, hide_mask::reset_records). Never destroyed (no teardown order
+// at exit).
 //
 // Bindings (install):
 //   render_roster_set(key, value, handle, code)  the owner's set door
@@ -70,6 +79,7 @@
 
 #include <array>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -93,6 +103,15 @@ struct Entry {
     std::int64_t code = -1;
     std::array<std::uint8_t, kItems> path{};
     std::uint8_t logged = 0;   // a bit per item: "Python path" said once
+    // The hide mask (hide_mask.h), the value's: the reason bits, the
+    // visibility last pushed (-1 never: the next flush pushes), the last
+    // live sync's warp decision (a frozen frame puts it back), and whether
+    // the cloak item found the cloak engaged this frame, at which fraction.
+    std::uint8_t hide = 0;
+    std::int8_t shown = -1;
+    bool warp_held = false;
+    bool cloak_engaged = false;
+    double cloak_frac = 0.0;
 };
 using EntryRef = std::shared_ptr<Entry>;
 
@@ -101,6 +120,13 @@ using EntryRef = std::shared_ptr<Entry>;
 // (its bookkeeping lands nowhere).
 std::vector<EntryRef> snapshot();
 bool empty();
+// The entries in map order, for a walk that makes no Python callout (one
+// that may would use snapshot()).
+const std::list<EntryRef>& entries();
+// The entries whose value is `v` (map order not kept): an InstanceId by its
+// code, any other value by Python == (a raised comparison is cleared and
+// reads unequal). Empty for none.
+void find_by_value(PyObject* v, std::vector<Entry*>& out);
 
 // The entry's live Object row handle, -1 for none (never set, freed, or
 // a row of another kind).

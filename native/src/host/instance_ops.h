@@ -12,6 +12,9 @@
 // Main thread, the GIL held.
 #pragma once
 
+#include <utility>
+#include <vector>
+
 #include "scenegraph/instance.h"
 
 namespace dauntless::host::instance_ops {
@@ -25,5 +28,10 @@ void set_world_transform(scenegraph::InstanceId id, const double m[16]);
 
 // set_visible(id, v).
 void set_visible(scenegraph::InstanceId id, bool v);
+
+// set_cloak_ships(ships): the cloak pass's shells this frame, replacing the
+// prior list (Stage 11+12 Task D2: the cloak item pushes it, hide_mask.h).
+void set_cloak_ships(
+    const std::vector<std::pair<scenegraph::InstanceId, float>>& ships);
 
 }  // namespace dauntless::host::instance_ops

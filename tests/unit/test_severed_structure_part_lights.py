@@ -102,10 +102,13 @@ class _LitShip:
 
 class _Session:
     def __init__(self, mapping):
-        self.ship_instances = dict(mapping)
+        # The session map's owner: the running lights find a lit instance's
+        # ship and hide state on its render roster entry (native App layer
+        # Stage 11+12 Tasks D1, D2).
+        from tests.helpers import fake_instances
+        self.ship_instances = fake_instances.make(mapping)
         self.ship_running_lights = {}
         self.ship_running_light_specs = {}
-        self.scope_hidden = set()
 
 
 def _sent(r, iid):

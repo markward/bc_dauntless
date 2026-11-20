@@ -902,19 +902,21 @@ def _resend_articulated_running_lights(r, session, ship, iid, phase) -> None:
         r.set_running_lights(iid, list(sent), phase)
 
 
-def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
+def _push_running_lights(r, session, preview_iids=(), cloak_ran=False) -> None:
     """Per-frame running-light brightness + dials (spec §4.3). Level folds in
     death, power-plant state and the live cloak fraction; a vanished ship, or
     one whose hull the host loop hides, is sent 0. No lit ships => no calls.
 
     The pass ignores the instance's visible flag on purpose (a cloaking hull
-    is hidden while its lights fade), so every OTHER hull hide must be
-    mirrored here or the lights float on their own: `session.scope_hidden`
-    and every `engine.hull_visibility` reason except two. Cloak is left out
+    is hidden while its lights fade), so every OTHER hull hide must darken
+    the lights or they float on their own. Since native App layer Stage
+    11+12 Task D2 that holds by construction: the native item D reads the
+    hide mask (native/src/host/hide_mask.h, engine.hull_visibility's
+    reasons) with a constant exclusion of two reasons. Cloak is left out
     because the lights fade as 1 - frac instead (`running_lights.level_for`);
     the Ship Property Viewer is left out because its hologram previews the
-    lights (OUR design). Everything else, warp transit and bridge view
-    included, darkens them.
+    lights (OUR design). Everything else, the render scope, warp transit and
+    bridge view included, darkens them.
 
     `preview_iids` are the instances the open Ship Property Viewer is
     previewing lights on (SPV running-lights spec §3.5): their articulated
@@ -922,10 +924,10 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
     preview with the spawn lights. Closing the SPV restores them
     (`_restore_running_lights`). Empty outside the SPV.
 
-    `cloak_fracs` is this frame's {iid: GetTransitionFraction} from
-    `_push_cloak_refraction`. The native item D (engine/appc/
-    native_render_feed.py, native App layer Stage 2) reads the level from
-    the combat mirror and takes the fraction from it; without it (None)
+    `cloak_ran` is `_push_cloak_refraction`'s result: the cloak item ran
+    this frame, so the native item D (engine/appc/native_render_feed.py,
+    native App layer Stage 2) reads each level from the combat mirror and
+    the cloak fraction the item left on the ship's roster entry. Without it
     every ship runs `_running_level_python`, as do gated and SPV-previewed
     ships (a row-less one is refused: level 0.0; Stage 3e Task 6).
     """
@@ -936,42 +938,21 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
     from engine.appc import running_light_dials
     from engine.appc import native_render_feed as _nrf
     now = App.g_kUtopiaModule.GetGameTime()
-    by_iid = {iid: ship for ship, iid in session.ship_instances.items()}
-    hidden = (set(getattr(session, "scope_hidden", ()))
-              | hull_visibility.hidden_iids(exclude=("cloak", "spv")))
-    levels = []
-    pending = []
-    for iid, phase in lit.items():
-        ship = by_iid.get(iid)
-        if ship is None or iid in hidden:
-            levels.append((iid, 0.0))
-            continue
-        if iid not in preview_iids:
-            try:
-                _resend_articulated_running_lights(r, session, ship, iid, phase)
-            except Exception as _e:
-                dev_mode.log_swallowed("running light articulation", _e)
-        levels.append(None)             # filled below, in roster order
-        pending.append((ship, iid, phase))
-    if pending:
-        # The Ship Property Viewer's previewed ship runs the Python body
-        # (spec §6 call 10, our design): its lights preview and live edits.
-        # The item walks the render roster for the same ships (`lit` and not
-        # `hidden`); with no cloak fractions every one runs Python.
-        got, python = _nrf.running_levels(
-            cloak_fracs, now, lit, hidden,
-            force_python=set(preview_iids) | hull_visibility.hidden_for("spv"))
-        if python is None:
-            python = pending
-            for ship, _iid, _phase in pending:
-                _nrf.note_path(ship, "running_lights", False)
-        for ship, iid, phase in python:
-            got[iid] = _running_level_python(ship, iid, phase, now)
-        it = iter(pending)
-        for i, v in enumerate(levels):
-            if v is None:
-                iid = next(it)[1]
-                levels[i] = (iid, got[iid])
+
+    def _resend(ship, iid, phase):
+        try:
+            _resend_articulated_running_lights(r, session, ship, iid, phase)
+        except Exception as _e:
+            dev_mode.log_swallowed("running light articulation", _e)
+    # The item walks `lit` (the levels in its order) and the render roster
+    # (the hide mask, the native kernel in roster order); the Ship Property
+    # Viewer's previewed ship runs the Python body (spec §6 call 10, our
+    # design): its lights preview and live edits.
+    levels, python = _nrf.running_levels(cloak_ran, now, lit, preview_iids,
+                                         _resend)
+    for slot, ship, iid, phase in python:
+        levels[slot] = (levels[slot][0],
+                        _running_level_python(ship, iid, phase, now))
     r.set_running_light_levels(levels)
     d = running_light_dials.current()
     r.set_running_light_dials(d["size_gu_per_radius"], d["min_px"], d["intensity"])
@@ -994,7 +975,7 @@ def _running_level_python(ship, iid, phase, now) -> float:
         return 0.0
 
 
-def _push_cloak_refraction(r, session, player) -> None:
+def _push_cloak_refraction(r, session, player) -> bool:
     """Per-frame cloak VFX wiring.
 
     For each cloak-capable ship: hide the opaque hull the moment cloaking
@@ -1012,46 +993,28 @@ def _push_cloak_refraction(r, session, player) -> None:
       * ``frac >= 1`` **enemy** — hidden and NOT pushed: truly invisible,
         preserving BC stealth gameplay.
 
-    The hide is a `hull_visibility` reason recomputed from the live cloak
+    The hide is the hide mask's cloak bit, recomputed from the live cloak
     state every frame, so any decloak — including an InstantDecloak that skips
     the DECLOAKING state — drops it with no leaked bookkeeping, and a decloaked
-    ship is no longer re-shown over a warp / bridge / SPV hide.
+    ship is no longer re-shown over a warp / bridge / SPV hide. A ship the
+    render scope hides gets no hull and no shell.
 
     The decision per ship is native (item C, engine/appc/native_render_feed
     .py, native App layer Stage 2: read from the combat mirror's cloak row);
     `_cloak_decision_python` is the per-ship fallback (gated ships; a
-    row-less one is refused, Stage 3e Task 6) and, with the native render feed off, every ship's.
+    row-less one is refused, Stage 3e Task 6). Since Stage 11+12 Task D2 the
+    item also sets the cloak bit, keeps each engaged ship's fraction for the
+    running lights and pushes the list to the cloak pass natively
+    (native/src/host/hide_mask.h): `r` is kept for the callers' signature.
 
-    Returns {iid: frac} for every ship whose cloak is engaged this frame
-    (frac > 0), pushed or hidden: `_push_running_lights`'s cloak_fracs."""
+    Returns True when the item ran (`_push_running_lights`' cloak_ran),
+    False with no session."""
     if session is None:
-        return {}
-    ships = getattr(session, "ship_instances", None)
-    if not ships:
-        r.set_cloak_ships([])
-        return {}
+        return False
     from engine.appc import native_render_feed as _nrf
-    # Hidden by the render scope: no hull, no shell. The item walks the
-    # render roster (the session map's order); `decided` holds a place for
-    # each ship whose Python body runs here.
-    decided, python = _nrf.cloak(player, getattr(session, "scope_hidden", ()))
-    for ship, iid in python:
-        decided[iid] = _cloak_decision_python(ship, player)
-    cloak_list = []
-    fracs = {}
-    for iid, d in decided.items():
-        if d is None:
-            continue                          # no cloak, or fully decloaked
-        frac, pushed = d
-        fracs[iid] = frac
-        # Hull leaves the opaque pass as soon as cloaking begins; the cloak
-        # shell renders it (translucent, fading) for the whole frac > 0 range.
-        # A reason, not a write: hull_visibility.flush decides once a frame.
-        hull_visibility.hide(iid, "cloak")
-        if pushed:
-            cloak_list.append((iid, frac))
-    r.set_cloak_ships(cloak_list)
-    return fracs
+    # The item walks the render roster (the session map's order).
+    _nrf.cloak(player, _cloak_decision_python)
+    return True
 
 
 def _cloak_decision_python(ship, player):
@@ -6310,14 +6273,6 @@ class MissionSession:
     # (ShipClass._articulation_poses); this just stops a settled hull from
     # re-crossing into C++ every frame.
     ship_articulation: dict[Any, tuple] = field(default_factory=dict)
-    # Ship instance ids the render scope has HIDDEN (out of the viewed frame
-    # or past the draw distance; _reconcile_runtime_instances). Consulted by
-    # every other per-frame visibility writer so none re-shows them.
-    scope_hidden: set = field(default_factory=set)
-    # Ship instance ids the warp-transit hide hid on the last
-    # _sync_instance_transforms run (empty when not warping). Read by
-    # _push_running_lights, whose pass ignores the visible flag.
-    warp_hidden_iids: set = field(default_factory=set)
     # The system map's planets and moons (system-frames Plan 3 Task 4),
     # diffed each tick against celestial.draw_list(viewing_set()) by
     # _reconcile_celestial_instances. celestial_instances: body key -> iid;
@@ -6330,6 +6285,17 @@ class MissionSession:
     # so a reposition re-pushes the matrix without re-reading the model.
     celestial_scale: dict[Any, float] = field(default_factory=dict)
     player: Optional[Any] = None
+
+    @property
+    def scope_hidden(self) -> frozenset:
+        """Ship instance ids the render scope has HIDDEN (out of the viewed
+        frame or past the draw distance; _reconcile_runtime_instances): the
+        hide mask's persistent scope bit (native App layer Stage 11+12 Task
+        D2, native/src/host/hide_mask.h), on the session map's entries, so
+        it leaves with an entry. Every other visibility writer is combined
+        with it natively, so none re-shows them. A snapshot: written only
+        through _set_scope_visible."""
+        return hull_visibility.hidden_for("scope")
 
     def teardown(self, renderer) -> None:
         from engine.planets import atmosphere as _atmosphere
@@ -6355,8 +6321,8 @@ class MissionSession:
         self.ship_running_lights.clear()
         self.ship_running_light_specs.clear()
         self.ship_articulation.clear()
-        self.scope_hidden.clear()
-        self.warp_hidden_iids.clear()
+        # (The scope and warp hides were bits of the map's entries: gone at
+        # its clear door above, native App layer Stage 11+12 Task D2.)
         self.planet_instances.clear()
         self.planet_natural_scale.clear()
         # The bindings themselves died with the instances above; drop the
@@ -6823,7 +6789,7 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             # look already-posed, or a re-realized BoP would render its wings
             # at the static pose until its deflection next CHANGED.
             session.ship_articulation.pop(iid, None)
-            session.scope_hidden.discard(iid)
+            # (Its scope hide was a bit of its map entry: gone at the pop.)
             # Per-iid light caches (emitter lights, running lights): a
             # recycled iid must not inherit a destroyed hull's lights.
             session.ship_emitters.pop(iid, None)
@@ -6904,18 +6870,14 @@ def _cull_centre(view, player):
 
 
 def _set_scope_visible(session, renderer, ship, visible: bool) -> None:
-    """Record `ship`'s render-scope visibility in `session.scope_hidden`
-    (never calls the renderer). `session.scope_hidden` is the record
-    `hull_visibility.flush` reads, so the hull is pushed there, with the other
-    reasons, never here."""
+    """Record `ship`'s render-scope visibility as the hide mask's persistent
+    scope bit on its session-map entry (native App layer Stage 11+12 Task D2;
+    never calls the renderer). `hull_visibility.flush` pushes the hull with
+    the other reasons; `session.scope_hidden` reads the bit back."""
     iid = session.ship_instances.get(ship)
     if iid is None:
         return
-    hidden = session.scope_hidden
-    if visible and iid in hidden:
-        hidden.discard(iid)
-    elif not visible and iid not in hidden:
-        hidden.add(iid)
+    _native_host.hide_set(iid, "scope", not visible)
 
 
 def _reconcile_runtime_instances(session, renderer, *,
@@ -7070,7 +7032,8 @@ def _reconcile_runtime_instances(session, renderer, *,
                 session.ship_running_lights.pop(iid, None)
                 session.ship_running_light_specs.pop(iid, None)
                 _forget_part_labels(iid)
-                session.scope_hidden.discard(iid)
+                # (Its scope hide was a bit of its map entry: gone at the
+                # pop, Stage 11+12 Task D2.)
                 # The transform-slot binding died with the instance. (Its
                 # render-feed paths and native state went at the pop.)
                 session.slot_bindings.pop(ship, None)
@@ -7298,9 +7261,10 @@ def _reconcile_scene(session, renderer, *, nif_cache=None,
     Order inside: _ensure_system_loaded first, so a region set it creates is
     realized by the scope reconcile in the same pass. The scope reconcile is
     the FIRST visibility writer of the frame: it only records
-    `session.scope_hidden`; the other reasons (warp hide, SPV hull hide,
-    bridge-player visibility, cloak) are recorded after it, and
-    `hull_visibility.flush` ORs them all and pushes the hull on a change."""
+    `session.scope_hidden` (the hide mask's scope bit); the other reasons
+    (warp hide, SPV hull hide, bridge-player visibility, cloak) are recorded
+    after it, and `hull_visibility.flush` ORs them all and pushes the hull
+    on a change."""
     with frame_profiler.scope("scene.system_load"):
         _ensure_system_loaded(session)
     if session is None:
@@ -10084,7 +10048,8 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     rest. `python_iids` are sent to Python whatever (the SPV's previewed
     player, spec §6 call 10). The glow controllers are item B: one native
     call steps every ship it can and `ShipGlowController.update` runs the
-    rest (the same `python_iids` rule). The warp hide stays Python here.
+    rest (the same `python_iids` rule). The warp hide is one native call
+    (`hide_warp`, the hide mask: native App layer Stage 11+12 Task D2).
     """
     # player is always set when a session exists, so _player_iid is a
     # real iid (never None) at runtime.
@@ -10110,9 +10075,6 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     _warp_hide = _wh.is_active() and _wh.streak_intensity() > 0.0
     _warp_apply_vis = _warp_hide or _warp_hidden
     _warp_hidden = _warp_hide
-    # The ships this frame's warp hide hides. A frozen frame skips this sync,
-    # so it re-records the reason from here (`_run_frame_sim`).
-    _warp_hid_iids = set()
     # Hull-discharge emissive boost for the player: `_hull_discharge` is a
     # module global (HullDischargeDriver | None).  Returns exactly 1.0 when
     # idle / toggle-off / driver-None, so the hull is never left stuck bright.
@@ -10158,17 +10120,19 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
             r, session, xform_buf, ship, iid, ship is player,
             iid == _player_iid and not player_is_interpolated,
             _hd_boost, model_scale, _view_offset)
-    if _warp_hide:
-        for ship, iid in list(session.ship_instances.items()):
-            # The player stays drawn in its own (viewed) set.
-            if iid == _player_iid and _view_offset(ship) is None:
-                continue
-            hull_visibility.hide(iid, "warp")
-            _warp_hid_iids.add(iid)
+    # The warp hide: ONE decision a frame for every ship hull, held by the
+    # native hide mask for the frozen frames that skip this sync (their
+    # begin_frame(frozen=True) puts it back; native App layer Stage 11+12
+    # Task D2). The player stays drawn in its own (viewed) set: decided
+    # here, once, by the same rule the per-ship loop applied to it.
+    _warp_exempt = None
+    if (_warp_hide and _player_iid is not None
+            and _view_offset(player) is None):
+        _warp_exempt = _player_iid
+    _native_host.hide_warp(_warp_hide, _warp_exempt)
     # One native call draws every tracked ship (contradiction 10: here, not
     # inside frame(), so every reader before frame() sees this frame's pose).
     host_io.interp_compose(interp_alpha)
-    session.warp_hidden_iids = _warp_hid_iids
     # (No prunes: an instance leaving the session map is untracked and its
     # glow controller and "last pushed" dicts dropped at the map's door --
     # MissionSession._instance_dropped, Stage 11+12 Task D1.)
@@ -11542,10 +11506,9 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)
             player = session.player if session is not None else None
-            # No sync ran, so the warp hide is not re-decided: re-record it.
-            for _wiid in (session.warp_hidden_iids
-                          if session is not None else ()):
-                hull_visibility.hide(_wiid, "warp")
+            # No sync ran, so the warp hide is not re-decided: the hide
+            # mask puts back the last live sync's decision (Task D2).
+            hull_visibility.begin_frame(frozen=True)
             # Same catch-up as the live branch above -- a frozen frame
             # (e.g. the pause menu opened the same tick RecreatePlayer
             # ran) must not leave the cameras on an unknown radius.
@@ -14027,11 +13990,11 @@ def run(mission_name: Optional[str] = None,
             suns, planets, lens_flares = _push_environment_feeds(
                 r, active_set, _warp_streaking, player=player)
 
-            _cloak_fracs = _push_cloak_refraction(r, session, player)
+            _cloak_ran = _push_cloak_refraction(r, session, player)
             _push_running_lights(r, session,
                 preview_iids=(ship_property_viewer.running_light_preview_iids()
                           if _spv_open else ()),
-                cloak_fracs=_cloak_fracs)
+                cloak_ran=_cloak_ran)
 
             _pump_letterbox(r, _letterbox_anim, _player_dt)
 
@@ -14047,10 +14010,9 @@ def run(mission_name: Optional[str] = None,
                 print(f"[host_loop] tick 0 lens flares: "
                       f"{len(lens_flares)} flare(s)", flush=True)
 
-            # One decision for every ship-hull hide this frame (spec §7).
-            hull_visibility.flush(
-                r, session.ship_instances.values() if session is not None else (),
-                session.scope_hidden if session is not None else ())
+            # One decision for every ship-hull hide this frame (spec §7),
+            # pushed natively over the render roster (Stage 11+12 Task D2).
+            hull_visibility.flush()
             frame_profiler.mark("r.frame")
             r.frame()
             if _notice_ended_at is not None:

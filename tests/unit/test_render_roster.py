@@ -139,8 +139,8 @@ def test_unrowed_keys_counted():
     # The items refuse every row-less entry (counted no_row), as the deleted
     # per-item splits did.
     nrf.reset_counts()
-    decided, python = nrf.cloak(None, frozenset())
-    assert python == []
+    nrf.cloak(None)
+    assert nrf.counts()["cloak"]["python_ships"] == 0
     assert nrf.refusals()["cloak"]["no_row"] == 2
     # A row-less key that registers later is found in place.
     del m[p]
@@ -169,7 +169,7 @@ def test_render_roster_recycled_row_is_a_new_entry():
     _check(m)
     assert _h.render_roster_entries() == [(-1, ia)]
     nrf.reset_counts()
-    nrf.cloak(None, frozenset())
+    nrf.cloak(None)
     assert nrf.refusals()["cloak"]["no_row"] == 1
     # (2) a leaves the map and dies; b takes the freed slot and joins: a NEW
     # entry at the end, a first sighting for every item (no path carried).

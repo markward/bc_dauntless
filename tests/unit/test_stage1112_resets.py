@@ -216,3 +216,51 @@ def test_render_roster_cleared_by_reset():
     finally:
         fake_instances.make({})
         _h.destroy_instance(iid)
+
+
+def test_hide_mask_cleared_by_reset():
+    """Task D2: the hide mask (native/src/host/hide_mask.h: per roster
+    entry its reason bits, last pushed visibility, held warp decision and
+    cloak fraction; the readbacks of the last flush's pushes and the last
+    cloak-pass push, which hold instances) is emptied by both resets, so no
+    old mission's hide, pushed flag or instance outlives the swap."""
+    from engine import host_loop, hull_visibility
+    from engine.appc.ships import ShipClass
+    from tests.helpers import fake_instances
+    iid = _h.create_instance(0)
+    try:
+        for reset in (lambda: host_loop.reset_mission_state(None),
+                      _in_flight_resets):
+            s = ShipClass()
+            m = fake_instances.make({s: iid})
+            hull_visibility.begin_frame()
+            _h.hide_set(iid, "scope", True)
+            _h.hide_warp(True, None)
+            hull_visibility.hide(iid, "bridge")
+            hull_visibility.flush()
+            host_loop._push_cloak_refraction(None, _Owner(m), None)
+            assert _h.hide_last_flush() == [(iid, False)]
+            assert hull_visibility.hidden_iids() == frozenset({iid})
+            assert _h.cloak_last_push()[1] == []
+            reset()
+            assert hull_visibility.hidden_iids() == frozenset()
+            assert hull_visibility.hidden_for("warp") == frozenset()
+            assert _h.hide_last_flush() == []
+            assert _h.cloak_last_push() == (0, [])
+            # The entry back through the door: a first sighting (pushed),
+            # no bit, no held warp decision kept.
+            m = fake_instances.make({s: iid})
+            hull_visibility.begin_frame(frozen=True)
+            hull_visibility.flush()
+            assert _h.hide_last_flush() == [(iid, True)]
+            del s, m
+    finally:
+        fake_instances.make({})
+        _h.destroy_instance(iid)
+
+
+class _Owner:
+    """A session holding the owning map (the cloak item walks its roster)."""
+
+    def __init__(self, ship_instances):
+        self.ship_instances = ship_instances

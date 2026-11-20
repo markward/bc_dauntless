@@ -117,38 +117,44 @@ def forget_dropped(iid) -> None:
 # ── Items C and D: cloak visibility and running-light levels (Task 4) ───────
 #
 # Neither item keeps per-ship state across frames (the cloak hide is a
-# per-frame hull_visibility reason; a level is a pure read), so a path
-# change needs no reset: note_path only counts it (spec §6 call 8).
+# per-frame bit of the hide mask; a level is a pure read), so a path change
+# needs no reset: note_path only counts it (spec §6 call 8). Since native App
+# layer Stage 11+12 Task D2 both read the hide mask (native/src/host/
+# hide_mask.h): item C skips the render scope's entries, sets the cloak bit,
+# keeps each engaged cloak's fraction on its entry and pushes the cloak
+# pass's list itself; item D darkens every reason but cloak and spv and
+# takes those fractions.
 
 
-def cloak(player, scope_hidden=()):
-    """Item C over the roster's entries whose instance is not in
-    `scope_hidden` (render scope: no hull, no shell). Returns (decided,
-    python): `decided` {iid: (frac, pushed)} in roster order for every
-    natively answered ship whose cloak is engaged (frac > 0), and
-    {iid: None} holding the place of each ship in `python`, the
-    [(ship, iid)] the caller must run the Python body for."""
-    return native_combat._h.render_feed_cloak(player, scope_hidden,
-                                              _feed_record)
+def cloak(player, decide=None):
+    """Item C over the roster's entries the render scope does not hide: the
+    cloak bit and fraction on every engaged entry, and the cloak pass's list
+    pushed to the renderer (all natively). `decide(ship, player)` is the
+    per-ship Python body for the entries the kernel hands back
+    (host_loop._cloak_decision_python by default)."""
+    if decide is None:
+        from engine.host_loop import _cloak_decision_python as decide
+    native_combat._h.render_feed_cloak(player, decide, _feed_record)
 
 
-def running_levels(cloak_fracs, now, lit=None, hidden=(), force_python=()):
-    """Item D over the roster's entries whose instance is a key of `lit`
-    ({iid: phase}, session.ship_running_lights) and not in `hidden`.
-    Returns (levels, python): `levels` {iid: level} for the natively
-    answered ships, `python` the [(ship, iid, phase)] the caller must run
-    the Python body for -- or None: EVERY such ship runs Python, when
-    `cloak_fracs` is None (the native item needs this frame's cloak item
-    fractions) or the dev-only forced glow preview is on (OUR design: that
-    preview is subsystem_glow.glow_state's, read in Python); the caller
-    holds that list and notes its paths (note_path). `force_python` iids
-    run Python too."""
+def running_levels(cloak_ran, now, lit=None, preview=(), resend=None):
+    """Item D over `lit` ({iid: phase}, session.ship_running_lights) in its
+    order. Returns (levels, python): `levels` [(iid, level)] (0.0 for an
+    iid with no roster entry or one the hide mask darkens), (iid, None)
+    holding the place of each entry in `python`, the [(slot, ship, iid,
+    phase)] the caller runs the Python body for and puts at levels[slot].
+    `resend(ship, iid, phase)` runs first for each lit, shown entry not in
+    `preview` (the SPV's previewed instances, which also run Python, as do
+    the spv-hidden ones). EVERY such ship runs Python when `cloak_ran` is
+    false (the native item needs this frame's cloak item fractions) or the
+    dev-only forced glow preview is on (OUR design: that preview is
+    subsystem_glow.glow_state's, read in Python); their paths are noted
+    there."""
     from engine import dev_light_preview
-    if (cloak_fracs is None
-            or dev_light_preview.forced_glow_state() is not None):
-        return {}, None
+    native = (bool(cloak_ran)
+              and dev_light_preview.forced_glow_state() is None)
     return native_combat._h.render_feed_running_levels(
-        {} if lit is None else lit, hidden, force_python, cloak_fracs, now,
+        {} if lit is None else lit, preview, native, now, resend,
         _feed_record)
 
 

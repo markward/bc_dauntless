@@ -20,11 +20,17 @@ def test_feed_off_when_viewscreen_off_or_missing():
 
 
 def _hidden(**kw):
+    """The hides the bridge writer records. The hide mask is on the render
+    roster's entries (native App layer Stage 11+12 Task D2): the player's
+    instance is a session-map entry, as in the host loop."""
     from engine import hull_visibility
+    from tests.helpers import fake_instances
+    m = fake_instances.make({object(): kw["player_iid"]})
     hull_visibility.clear()
     _apply_bridge_player_visibility(None, **kw)
     out = hull_visibility.hidden_iids()
     hull_visibility.clear()
+    del m
     return out
 
 
