@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine import host_loop  # noqa: E402
+from engine import host_loop, hull_visibility  # noqa: E402
 from engine.appc import ai_driver, collisions, combat  # noqa: E402
 from engine.appc import native_collisions  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
@@ -195,6 +195,7 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     owner = fake_instances.make({gone: iid})
     nrf.cloak(None)
     assert _h.cloak_last_push()[1] == []     # no shell (and no hide)
+    assert hull_visibility.hidden_for("cloak") == frozenset()
     assert nrf.counts()["cloak"]["python_ships"] == 0
     levels, python = nrf.running_levels(True, 0.0, lit={iid: 1.0})
     assert (levels, python) == ([(iid, 0.0)], [])

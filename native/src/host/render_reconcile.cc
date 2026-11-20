@@ -24,6 +24,7 @@
 #include "frames_rows.h"
 #include "getters_internal.h"
 #include "hide_mask.h"
+#include "render_scope_math.h"
 #include "instance_dict.h"
 #include "native_roster.h"
 #include "render_roster.h"
@@ -215,12 +216,8 @@ py::object containing_set(py::handle player) {
 
 // render_scope.within_draw_distance(pos, centre, shown=shown) (deleted).
 bool within_draw_distance(const Vec3& pos, const Vec3& centre, bool shown) {
-    double limit = g_distance;
-    if (shown) limit *= 1.0 + g_hysteresis;
-    const double dx = pos[0] - centre[0];
-    const double dy = pos[1] - centre[1];
-    const double dz = pos[2] - centre[2];
-    return dx * dx + dy * dy + dz * dz <= limit * limit;
+    return render_scope_math::within_draw_distance(pos, centre, g_distance,
+                                                   g_hysteresis, shown);
 }
 
 // _set_scope_visible (deleted): the scope bit on every roster entry holding

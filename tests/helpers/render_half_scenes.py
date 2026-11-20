@@ -45,6 +45,12 @@ instances ``I<n>`` by VALUE: ``InstanceId`` compares by (index,
 generation)), floats by ``float.hex()``. Recorded by
 ``python -m tests.helpers.render_half_scenes --record``; a moved vector is
 BLOCKED after Task 0 (diagnose, then Mark rules), never re-recorded.
+
+What R1 does NOT reach (P-20): the off-frame PLAYER's realize path of the
+native reconcile (a player in a set outside the viewed frame is realized,
+then decided hidden); no scene here puts the player out of frame. That path
+is pinned by the unit test ``tests/unit/test_render_reconcile.py``, not by
+a vector.
 """
 from __future__ import annotations
 
@@ -540,8 +546,10 @@ def _frame_row(w, frame):
         "planets": [[w.labels.get(k), w.iid(v)]
                     for k, v in s.planet_instances.items()],
         "scope_hidden": sorted(w.iid(i) for i in s.scope_hidden),
-        # The warp bits (Task D2): the last live sync's decision, as
-        # session.warp_hidden_iids held it (a frozen frame puts it back).
+        # The warp bits (Task D2): the last live sync's decision, a frozen
+        # frame ORs it back. Equal to what session.warp_hidden_iids held
+        # only while no hull is dropped during a frozen run: the old set
+        # kept a dropped hull's iid, the bit goes with its entry (P-15).
         "warp_hidden": sorted(w.iid(i)
                               for i in hull_visibility.hidden_for("warp")),
         "player": w.labels.get(s.player),

@@ -16,6 +16,7 @@ add_executable(host_tests
     damage_queues_test.cc
     effect_drain_test.cc
     gil_guard_test.cc
+    render_reconcile_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE

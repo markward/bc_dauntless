@@ -460,3 +460,64 @@ def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
     assert _set_positions() == [(7.0, 8.0, 9.0)]
     assert _dauntless_host.audio_attached() == [h_kept._pid]
     assert attached_sources.attached_node(h_kept)._owner() is kept
+
+
+# ── The counted fallbacks of a ROW record (Task P, P-24) ─────────────────────
+# audio_attach.h: a ROW record's owner with its own GetWorldLocation is
+# called by attribute (counted python_locations); the chainable stub answer
+# drops the record, as node_world_position did; the pump is a host-only door
+# that refuses inside a released compute.
+
+def test_an_owner_with_its_own_location_is_followed_and_counted(audio, scene):
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(s, "Own", (1.0, 2.0, 3.0))
+    ship.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)   # instance-level
+    handle2 = audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(9.0, 8.0, 7.0)]
+    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+    assert _dauntless_host.audio_attach_counts()["python_nodes"] == 0
+    assert _dauntless_host.audio_attached() == [handle2._pid]
+
+
+def test_an_owner_answering_the_chainable_stub_is_dropped(audio, scene):
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(s, "Stub", (1.0, 2.0, 3.0))
+    ship.GetWorldLocation = lambda: _ChainableStub()
+    audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    assert len(_dauntless_host.audio_attached()) == 1
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == []
+    assert _dauntless_host.audio_attached() == []
+    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+
+
+def test_the_pump_refuses_inside_a_released_compute(audio, scene):
+    """cb::refuse_during_compute("audio_pump"): called on the (patched) main
+    thread while a released compute holds row references, it raises."""
+    import threading
+    from engine.appc import native_combat as nc
+    from tests.helpers.sdk_ai_world import world
+    from tests.unit import test_stage1112_offmain_writers as ow
+    ships, _target = world(n_ships=2)
+    real = nc._MAIN_IDENT
+
+    def during():
+        nc._MAIN_IDENT = threading.get_ident()
+        try:
+            _dauntless_host.audio_pump(0.016, None)
+        except BaseException as e:      # noqa: BLE001 - asserted below
+            return e
+        finally:
+            nc._MAIN_IDENT = real
+        return None
+
+    got = ow._held(lambda: _dauntless_host.combat_motion_step_rows(
+        [s.__dict__["_nslot"] for s in ships], -1, 1.0 / 60.0, 0, False),
+        during, ow.MOTION_TIMER)
+    assert got is not None and "audio_pump" in str(got), got
+    assert "released compute" in str(got), got

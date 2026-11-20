@@ -198,10 +198,17 @@ def test_a_dropped_entry_forgets_its_paths_and_native_caches(monkeypatch):
     assert nrf.counts()["cloak"]["path_changes"] == 0
 
 
-def test_roster_audit_after_scripted_frames():
+def _case_names():
+    from tests.helpers import render_half_scenes as scenes
+    return sorted(scenes.CASES)
+
+
+@pytest.mark.parametrize("case", _case_names())
+def test_roster_audit_after_scripted_frames(case):
     """The roster equals the owner map after every host_loop door: realize,
     the removal sweep, a set teardown, the session clear and a re-insert,
-    over the render half's own frame driver (R1's lifecycle scene)."""
+    over the render half's own frame driver, in EVERY R1 scene (P-17: the
+    native reconcile walks the roster as the live owner's mirror)."""
     from tests.helpers import render_half_scenes as scenes
     seen = []
     real = scenes.drive_frame
@@ -214,10 +221,12 @@ def test_roster_audit_after_scripted_frames():
     mp = pytest.MonkeyPatch()
     try:
         mp.setattr(scenes, "drive_frame", drive)
-        scenes.run(mp, scenes.CASES["lifecycle"])
+        scenes.run(mp, scenes.CASES[case])
     finally:
         mp.undo()
-    assert max(seen) >= 4 and min(seen) <= 3, seen
+    assert seen, case
+    if case == "lifecycle":
+        assert max(seen) >= 4 and min(seen) <= 3, seen
     # run() ends with the session's teardown: the clear door.
     assert _h.render_roster_entries() == []
 
