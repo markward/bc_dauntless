@@ -1,6 +1,6 @@
 # Native App layer Stage 11+12: threading-ready native stages, and the per-frame feeds from C++ state
 
-**Status:** DRAFT 2026-11-20, for Mark. One branch for the whole stage,
+**Status:** agreed 2026-11-20 (Mark: §16 answered; executing). One branch for the whole stage,
 `ws/native-app-stage1112` off `release/0.4` at `ca70fd81b` (stages 0-10
 merged; the 9+10 tip `75ad2958e` and `ca70fd81b` have identical `engine/`,
 `native/` and `App.py`: `git diff --stat 75ad2958e ca70fd81b -- engine native App.py`
