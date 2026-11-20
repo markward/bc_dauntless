@@ -233,9 +233,14 @@ class RadiationDriver:
         global _active
         _active = self
         h = _native()
-        from engine.appc import effect_queue
+        from engine.appc import effect_queue, native_combat
         with effect_queue.session():
-            refused, not_stock = h.combat_radiation_step(pSet, dt, _mult())
+            try:
+                refused, not_stock = h.combat_radiation_step(pSet, dt,
+                                                             _mult())
+            finally:
+                native_combat.site_compute_taken(
+                    native_combat.TIMER_RADIATION)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n

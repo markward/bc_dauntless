@@ -335,7 +335,10 @@ def warp_states_step(dt: float) -> None:
     roster (``combat_warp_states_step``; warp_in_step.h), its refusals
     counted (``warp_refusals``) and logged once per reason (per class for
     ``not_stock``). No Python body runs; nothing falls back (R4, R5)."""
-    refused = _h.combat_warp_states_step(float(dt))
+    try:
+        refused = _h.combat_warp_states_step(float(dt))
+    finally:
+        native_combat.site_compute_taken(native_combat.TIMER_WARP_STATES)
     if refused:
         warp_refused(refused)
 

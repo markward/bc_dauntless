@@ -111,7 +111,11 @@ def _cloak_scene(_mp):
     def state():
         return (_h.combat_defensive_cloak_state(_slot(s)),
                 cloak._cloak_state, float(cloak._transition_elapsed).hex())
-    return call, state
+
+    def drive():
+        from engine.appc import defensive_cloak
+        defensive_cloak.tick_defensive_cloak(DT)
+    return call, state, drive
 
 
 def _warp_scene(_mp):
@@ -138,7 +142,11 @@ def _warp_scene(_mp):
         return (float(sub._dewarp_drive.elapsed).hex(),
                 float(sub._transition_remaining).hex(),
                 _hexes(s.GetWorldLocation()))
-    return call, state
+
+    def drive():
+        from engine.appc import warp_state
+        warp_state.tick_warp_states(DT)
+    return call, state, drive
 
 
 def _nebula_scene(_mp):
@@ -162,7 +170,13 @@ def _nebula_scene(_mp):
 
     def state():
         return tuple(_h.combat_nebula_inside_any(_slot(s)) for s in ships)
-    return call, state
+
+    from engine.appc.nebula_runtime import NebulaTracker
+    tracker = NebulaTracker()
+
+    def drive():
+        tracker.update(pset, 1.0 / 16.0)
+    return call, state, drive
 
 
 REGION = "Vesuvi4"
@@ -210,7 +224,7 @@ def _radiation_scene(mp):
     _KEEP.extend([probe, pset] + ships)
     from engine.appc.radiation import RadiationDriver
     from engine.systems import profile
-    RadiationDriver(profile.sample_for_object, rng=random.Random(5))
+    driver = RadiationDriver(profile.sample_for_object, rng=random.Random(5))
 
     def call():
         return _h.combat_radiation_step(pset, 1.0 / 16.0, 0.5)
@@ -220,7 +234,10 @@ def _radiation_scene(mp):
                 tuple(_h.combat_radiation_outages()),
                 tuple(float(s.GetShieldSubsystem().GetCurrentShields(0)).hex()
                       for s in ships))
-    return call, state
+
+    def drive():
+        driver.update(pset, 1.0 / 16.0)
+    return call, state, drive
 
 
 def _tractor_scene(mp):
@@ -245,7 +262,12 @@ def _tractor_scene(mp):
 
     def state():
         return (_hexes(g.GetWorldLocation()), _hexes(v.GetWorldLocation()))
-    return call, state
+
+    def drive():
+        # The motion stage's tractor step: it opens motion.tractors itself.
+        from engine.appc import ship_motion
+        ship_motion.tick_tractors(DT)
+    return call, state, drive
 
 
 SCENES = {"cloak": _cloak_scene, "warp_states": _warp_scene,
@@ -258,8 +280,8 @@ def scene(request, monkeypatch):
     site = request.param
     if site == "tractors":
         nc.reset()
-    call, state = SCENES[site](monkeypatch)
-    yield site, call, state
+    call, state, drive = SCENES[site](monkeypatch)
+    yield site, call, state, drive
     if site == "tractors":
         for w in _KEEP:
             if hasattr(w, "close"):
@@ -317,57 +339,57 @@ def _params(site):
 
 @pytest.mark.parametrize("scene", [_params("cloak")], indirect=True)
 def test_cloak_compute_is_released(scene):
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     _check_released(site, call)
 
 
 @pytest.mark.parametrize("scene", [_params("cloak")], indirect=True)
 def test_cloak_throw_abandons_cleanly(scene):
-    _check_throw(*scene)
+    _check_throw(*scene[:3])
 
 
 @pytest.mark.parametrize("scene", [_params("warp_states")], indirect=True)
 def test_warp_states_compute_is_released(scene):
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     _check_released(site, call)
 
 
 @pytest.mark.parametrize("scene", [_params("warp_states")], indirect=True)
 def test_warp_states_throw_abandons_cleanly(scene):
-    _check_throw(*scene)
+    _check_throw(*scene[:3])
 
 
 @pytest.mark.parametrize("scene", [_params("nebula")], indirect=True)
 def test_nebula_compute_is_released(scene):
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     _check_released(site, call)
 
 
 @pytest.mark.parametrize("scene", [_params("nebula")], indirect=True)
 def test_nebula_throw_abandons_cleanly(scene):
-    _check_throw(*scene)
+    _check_throw(*scene[:3])
 
 
 @pytest.mark.parametrize("scene", [_params("radiation")], indirect=True)
 def test_radiation_compute_is_released(scene):
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     _check_released(site, call)
 
 
 @pytest.mark.parametrize("scene", [_params("radiation")], indirect=True)
 def test_radiation_throw_abandons_cleanly(scene):
-    _check_throw(*scene)
+    _check_throw(*scene[:3])
 
 
 @pytest.mark.parametrize("scene", [_params("tractors")], indirect=True)
 def test_tractors_compute_is_released(scene):
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     _check_released(site, call)
 
 
 @pytest.mark.parametrize("scene", [_params("tractors")], indirect=True)
 def test_tractors_throw_abandons_cleanly(scene):
-    _check_throw(*scene)
+    _check_throw(*scene[:3])
 
 
 def test_the_warp_refusals_keep_their_shape_and_handle_order():
@@ -405,7 +427,96 @@ def test_reset_drains_the_sites_compute_timer(scene):
     profiler is on or not; native_combat.reset (every test's) drains it,
     as it drains K0-K4's, so no test inherits another's count (the
     profiler-row tests assert every accumulator is empty after a fight)."""
-    site, call, _state = scene
+    site, call, _state, _drive = scene
     call()
     nc.reset()
+    assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)
+
+
+# ── The profiler rows (fix round 1: the controller's ruling on concern 1) ───
+
+# Each site's driver and the profiler scope its stage runs under in the host
+# (GameLoop.tick's gl.cloak / gl.warp_states, the motion stage's
+# motion.tractors; the host runs the nebula and radiation stages straight
+# under the frame's "sim" phase). The row is <site>.compute there, and
+# <site>.compute@<scope> under any other scope.
+HOME = {"cloak": "gl.cloak", "warp_states": "gl.warp_states",
+        "nebula": None, "radiation": None, "tractors": None}
+ROW = {"cloak": "cloak.compute", "warp_states": "warp_states.compute",
+       "nebula": "nebula.compute", "radiation": "radiation.compute",
+       "tractors": "tractors.compute"}
+PARENT = {"cloak": "gl.cloak", "warp_states": "gl.warp_states",
+          "nebula": "sim", "radiation": "sim", "tractors": "motion.tractors"}
+
+
+def _profiled(drive, scope=None):
+    from engine.core import frame_profiler as fp
+    fp.set_enabled(True, native=False)
+    try:
+        fp.begin_frame()
+        fp.mark("sim")
+        if scope is None:
+            drive()
+        else:
+            with fp.scope(scope):
+                drive()
+        fp.end_frame()
+        return dict(fp.calls()), dict(fp.parents()), dict(fp._last_raw)
+    finally:
+        fp.set_enabled(False, native=False)
+        fp.reset()
+
+
+@pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],
+                         indirect=True)
+def test_the_driver_records_its_compute_row(scene):
+    """A driver call with the profiler on reports its site's compute as
+    <site>.compute under its stage's scope (one call), and the timer is
+    drained: nothing is left for the next call to carry."""
+    site, _call, _state, drive = scene
+    calls, parents, raw = _profiled(drive, HOME[site])
+    row = ROW[site]
+    assert calls.get(row) == 1, calls
+    assert parents[row] == PARENT[site], parents
+    assert 0.0 <= raw[row] <= raw[PARENT[site]], raw
+    assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)
+
+
+@pytest.mark.parametrize("scene", [_params(s) for s in ("cloak",
+                                                        "warp_states")],
+                         indirect=True)
+def test_a_driver_under_another_scope_reports_apart(scene):
+    """Run under a scope that is not its stage's, the row is
+    <site>.compute@<scope>, so no row has two parents."""
+    site, _call, _state, drive = scene
+    calls, parents, _raw = _profiled(drive, "elsewhere")
+    row = "%s@elsewhere" % ROW[site]
+    assert calls.get(row) == 1, calls
+    assert parents[row] == "elsewhere", parents
+    assert ROW[site] not in calls, calls
+
+
+@pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],
+                         indirect=True)
+def test_the_driver_drains_its_timer_with_the_profiler_off(scene):
+    """The take runs whether the profiler is on or not (as kernel M's and
+    the subsystem walk's), so the accumulator never grows in play."""
+    site, _call, _state, drive = scene
+    drive()
+    assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)
+
+
+@pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],
+                         indirect=True)
+def test_a_throw_in_the_drivers_compute_still_drains(scene):
+    """A probe throw inside the released compute: the driver's take runs
+    on the way out (the span counted the call), so nothing is carried."""
+    site, _call, _state, drive = scene
+    _h.combat_gil_probe_arm(True, throw_site=SITE_INDEX[site])
+    try:
+        with pytest.raises(RuntimeError, match="thrown in compute"):
+            drive()
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
     assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)

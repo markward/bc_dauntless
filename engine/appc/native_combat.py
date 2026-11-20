@@ -740,9 +740,11 @@ def reset() -> None:
         _h.combat_step_reset()
         for k in range(len(_COMPUTE_HOME)):
             _h.combat_compute_take(k)
-        # The Stage 11+12 sites' timers (7 on: the environment stages, Task
-        # B1), which no driver takes: drained here so a test never
-        # inherits another's count.
+        # The Stage 11+12 sites' timers (7 on). The environment stages'
+        # drivers take theirs each call (site_compute_taken), but a test
+        # calling a binding directly leaves its count: drained here so a
+        # test never inherits another's. Collisions (12) and ProxReport
+        # (13) have no driver take yet (Tasks C1, B3).
         for k in range(_STAGE1112_TIMERS, len(_prof.COMPUTE_ROWS)):
             _h.combat_compute_take(k)
     # Pending frees apply to the mirror they were recorded against, before
@@ -9973,6 +9975,31 @@ _k1_compute: list = []
 # drivers' resets.
 _STAGE1112_TIMERS = 7
 
+# The environment stages' timers (native App layer Stage 11+12 Task B1):
+# compute_kernel's index -> the profiler scope the stage runs under in the
+# host (GameLoop.tick's gl.cloak / gl.warp_states, the motion stage's
+# motion.tractors; the host runs the nebula and radiation stages straight
+# under the frame's "sim" phase). The row is _prof.COMPUTE_ROWS[k].
+TIMER_CLOAK, TIMER_WARP_STATES, TIMER_NEBULA, TIMER_RADIATION, \
+    TIMER_TRACTORS = range(7, 12)
+_SITE_HOME = {TIMER_CLOAK: "gl.cloak", TIMER_WARP_STATES: "gl.warp_states",
+              TIMER_NEBULA: "sim", TIMER_RADIATION: "sim",
+              TIMER_TRACTORS: "motion.tractors"}
+
+
+def site_compute_taken(k: int) -> None:
+    """An environment stage's binding call is over (or raised): its
+    released compute, timer `k`, to the profiler as `<row>` under the
+    stage's home scope (else `<row>@<scope>`), as kernel M reports
+    motion.kernel. The take runs whether the profiler is on or not, so the
+    accumulator never carries one call's time into another's report."""
+    ms, n = _h.combat_compute_take(k)
+    if n and _prof._enabled:
+        where = _prof.open_scope()
+        row = _prof.COMPUTE_ROWS[k]
+        _prof.record(row if where == _SITE_HOME[k]
+                     else "%s@%s" % (row, where), ms, n)
+
 
 def _compute_record(k, where, ms, n) -> None:
     """Report kernel `k`'s compute (`n` calls, `ms`) run under `where`."""
@@ -10329,8 +10356,11 @@ def tractor_force_step(ships, dt) -> None:
                     row_less += 1
                 continue
             handles.append(h)
-    _zero, _captures, _applied, skipped, native_row_less = \
-        _h.combat_tractor_force_step(handles, dt)
+    try:
+        _zero, _captures, _applied, skipped, native_row_less = \
+            _h.combat_tractor_force_step(handles, dt)
+    finally:
+        site_compute_taken(TIMER_TRACTORS)
     for _ in range(row_less + native_row_less):
         _k1_no_fire("tractor_row", "a ship with no mirror row: its "
                     "tractor moves nothing")
