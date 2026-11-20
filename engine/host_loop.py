@@ -7581,6 +7581,10 @@ def reset_mission_state(renderer=None) -> None:
     # (Stage 11+12 Task A2, store_offmain.h): their handles are the old
     # mission's slots.
     _native_host.transform_offmain_clear()
+    # The proximity pass's pair table (Stage 11+12 Task B3, proximity_pass.h):
+    # it holds the old mission's sets, checks and watched objects until the
+    # next door; the next pass rebuilds.
+    _native_host.proximity_table_clear()
     # The viewed-set scalar (Stage 11+12 Task A3, frames_rows.h): the old
     # mission's set until the next frame pushes the new view.
     _native_host.frame_view_set(None)

@@ -128,3 +128,27 @@ def test_the_file_is_todays(monkeypatch):
     run, as text, is the file's decompressed text; a recording run writes
     it instead (contract_vectors.compare_or_record)."""
     cv.compare_or_record(FILE, _doc(monkeypatch))
+
+
+@pytest.mark.parametrize("name,end", [("death_advance", "throes end"),
+                                      ("death_retire", "retire")])
+def test_proximity_epoch_moves_on_death(name, end, monkeypatch):
+    """B3 (spec §5 B3, corrected by R6): across a scripted death the epoch
+    moves where R6 recorded it, and nowhere else. The ConditionInRange's
+    proximity sphere moves it when the tree is built (``touch``); the
+    tree's release at the throes' end (or ``retire``) moves it again
+    through ``touch`` (ProximityCheck.RemoveAndDelete); the end-of-linger
+    removal (``ship_death._remove``) calls no proximity door and moves
+    nothing. (The spec's "a death moves the epoch twice", the second
+    through the set removal's ``touch_sets``, is not today's behaviour.)"""
+    rows = {r["step"]: r for r in cv.canon(
+        scenes.run(monkeypatch, scenes.CASES[name]))}
+    assert rows["ai"]["epoch"] > 0 and "touch" in rows["ai"]["doors"]
+    assert rows["begin"]["epoch"] == rows["ai"]["epoch"]
+    assert rows["begin"]["doors"] == []
+    assert rows[end]["epoch"] > rows["begin"]["epoch"]
+    assert "touch" in rows[end]["doors"]
+    assert "touch_sets" not in rows[end]["doors"]
+    if "remove" in rows:
+        assert rows["remove"]["epoch"] == rows[end]["epoch"]
+        assert rows["remove"]["doors"] == []

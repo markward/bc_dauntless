@@ -101,8 +101,10 @@ public:
     // object is inside (the within_radius compare, unfused), 1 when outside,
     // 2 always (its handles are never read), 3 never. A stale handle on any
     // other pair is reported rather than thrown, so Python re-runs it and
-    // fails as it always did. Backs engine/appc/proximity_table.py.
-    void proximity_report(const std::uint32_t* anchors,
+    // fails as it always did. Returns the number of rows appended. Backs
+    // the proximity pass (native/src/host/proximity_pass.cc; Stage 11+12
+    // Task B3 calls it with the GIL released).
+    std::size_t proximity_report(const std::uint32_t* anchors,
                           const std::uint32_t* objects, const double* r2,
                           const std::uint8_t* want, std::size_t n,
                           std::size_t start,

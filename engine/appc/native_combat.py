@@ -746,8 +746,9 @@ def reset() -> None:
         # The Stage 11+12 sites' timers (7 on). The environment stages'
         # drivers take theirs each call (site_compute_taken), but a test
         # calling a binding directly leaves its count: drained here so a
-        # test never inherits another's. Collisions (12) and ProxReport
-        # (13) have no driver take yet (Tasks C1, B3).
+        # test never inherits another's (the proximity pass's driver,
+        # loop._proximity_pass, takes ProxReport's, 13, since Task B3).
+        # Collisions (12) has no driver take yet (Task C1).
         for k in range(_STAGE1112_TIMERS, len(_prof.COMPUTE_ROWS)):
             _h.combat_compute_take(k)
     # Pending frees apply to the mirror they were recorded against, before
@@ -9985,9 +9986,13 @@ _STAGE1112_TIMERS = 7
 # under the frame's "sim" phase). The row is _prof.COMPUTE_ROWS[k].
 TIMER_CLOAK, TIMER_WARP_STATES, TIMER_NEBULA, TIMER_RADIATION, \
     TIMER_TRACTORS = range(7, 12)
+# The proximity pass's released reports (Stage 11+12 Task B3), under
+# GameLoop.tick's gl.proximity (its driver is loop._proximity_pass).
+TIMER_PROX_REPORT = 13
 _SITE_HOME = {TIMER_CLOAK: "gl.cloak", TIMER_WARP_STATES: "gl.warp_states",
               TIMER_NEBULA: "sim", TIMER_RADIATION: "sim",
-              TIMER_TRACTORS: "motion.tractors"}
+              TIMER_TRACTORS: "motion.tractors",
+              TIMER_PROX_REPORT: "gl.proximity"}
 
 
 def site_compute_taken(k: int) -> None:

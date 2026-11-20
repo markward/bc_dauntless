@@ -626,3 +626,126 @@ def test_a_throw_in_k4s_compute_still_drains():
         _h.combat_gil_probe_take()
         nc.clear_step()
     assert _h.combat_compute_take(4) == (0.0, 0)
+
+
+# ── Task B3: the proximity report (spec §5.2 B3) ────────────────────────────
+# The proximity pass (planet.evaluate_proximity_checks, one C entry) asks
+# the transform store which rows could fire with the GIL released: ONE
+# released_compute (site ProxReport, timer 13) per report, i.e. one per
+# pass plus one per row whose handler may have run (the rest re-tested).
+# Its driver is GameLoop.tick's proximity stage, loop._proximity_pass,
+# under gl.proximity.
+
+PROX_SITE = 14          # ComputeSite::ProxReport, the probe's index
+PROX_TIMER = 13         # compute_kernel(ProxReport): prox.compute
+
+
+@pytest.fixture
+def prox(monkeypatch):
+    """Set P: A anchors a check (radius 10) watching B (5 away: inside,
+    fires every pass) and C (500 away: quiet). The pass's reports are
+    logged through its test-only observer; the events are kept."""
+    from engine.appc import proximity_table
+    from engine.appc.ai import ProximityCheck_Create
+    from engine.appc.objects import ObjectClass
+    fired = []
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent",
+                        lambda evt: fired.append(evt)
+                        if hasattr(evt, "GetProximityCheck") else None)
+    s = _set("P")
+    a, b, c = ObjectClass(), ObjectClass(), ObjectClass()
+    b.SetTranslateXYZ(5.0, 0.0, 0.0)
+    c.SetTranslateXYZ(500.0, 0.0, 0.0)
+    for o, n in ((a, "A"), (b, "B"), (c, "C")):
+        s.AddObjectToSet(o, n)
+    chk = ProximityCheck_Create(900)
+    chk.SetRadius(10.0)
+    s.GetProximityManager().AddObject(chk)
+    a.AttachObject(chk)
+    chk.AddObjectToCheckList(b, 0)
+    chk.AddObjectToCheckList(c, 0)
+    _KEEP.extend([a, b, c, chk])
+    reports = []
+    proximity_table.install_pass(
+        observe=lambda start, rows: reports.append((start, rows)))
+    from engine.appc import planet
+    planet.evaluate_proximity_checks()          # builds the table
+    del reports[:], fired[:]
+    _h.combat_compute_take(PROX_TIMER)
+    try:
+        yield reports, fired
+    finally:
+        proximity_table.install_pass()
+        proximity_table.reset()
+        _h.combat_compute_take(PROX_TIMER)
+
+
+def test_prox_report_is_released(prox):
+    """Each report of a pass is one released_compute call at ProxReport
+    (and no other site), made with the GIL released; its compute timer
+    counts each. Here: the first report (B's row), B fires, the rest is
+    re-tested (a second report)."""
+    from engine.appc import planet
+    reports, fired = prox
+    got = _released("prox_report", planet.evaluate_proximity_checks)
+    assert reports == [(0, (0,)), (1, ())], reports
+    assert len(fired) == 1
+    assert got["calls"][PROX_SITE] == got["released"][PROX_SITE] == 2, got
+    assert sum(got["calls"]) == 2, got
+    assert got["released"] == got["calls"], got
+    assert _h.combat_compute_take(PROX_TIMER)[1] == 2
+
+
+def test_prox_report_throw_abandons_cleanly(prox):
+    """A probe throw inside the released report: RuntimeError reaches
+    Python with the GIL held again, no compute is open, no row ran; the
+    table is kept and the next pass runs it."""
+    from engine.appc import planet, proximity_table
+    reports, fired = prox
+    held = proximity_table.reusable_table()
+    assert held is not None
+    _h.combat_gil_probe_arm(True, throw_site=PROX_SITE)
+    try:
+        with pytest.raises(RuntimeError, match="thrown in compute"):
+            planet.evaluate_proximity_checks()
+    finally:
+        _h.combat_gil_probe_arm(False)
+    got = _h.combat_gil_probe_take()
+    assert got["thrown"] == 1, got
+    assert got["released"][PROX_SITE] == got["calls"][PROX_SITE] == 1, got
+    assert _h.combat_gil_probe_check() == 1
+    assert _h.combat_compute_depth() == 0
+    assert fired == [] and reports == []
+    assert proximity_table.reusable_table() == held
+    planet.evaluate_proximity_checks()
+    assert len(fired) == 1
+
+
+def test_the_proximity_driver_records_its_compute_row(prox):
+    """GameLoop's proximity stage (loop._proximity_pass) with the profiler
+    on reports the pass's released reports as prox.compute under
+    gl.proximity (two calls here), and the timer is drained."""
+    from engine.core import loop
+    calls, parents, raw = _profiled(loop._proximity_pass, "gl.proximity")
+    assert calls.get("prox.compute") == 2, calls
+    assert parents["prox.compute"] == "gl.proximity", parents
+    assert 0.0 <= raw["prox.compute"] <= raw["gl.proximity"], raw
+    assert _h.combat_compute_take(PROX_TIMER) == (0.0, 0)
+
+
+def test_the_proximity_driver_drains_with_the_profiler_off(prox):
+    from engine.core import loop
+    loop._proximity_pass()
+    assert _h.combat_compute_take(PROX_TIMER) == (0.0, 0)
+
+
+def test_a_throw_in_the_proximity_report_still_drains(prox):
+    from engine.core import loop
+    _h.combat_gil_probe_arm(True, throw_site=PROX_SITE)
+    try:
+        with pytest.raises(RuntimeError, match="thrown in compute"):
+            loop._proximity_pass()
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+    assert _h.combat_compute_take(PROX_TIMER) == (0.0, 0)

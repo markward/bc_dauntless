@@ -65,7 +65,7 @@ K0, K1, K2, K3, K3_HITS, MOTION, SUBSYSTEMS = range(7)
 # The sites with a released compute today, which this fight reaches. The
 # Stage 11+12 tasks that release a site add it here (B1-B3, C1).
 LIVE = SITES[:7] + ("k4", "cloak", "warp_states", "nebula", "radiation",
-                    "tractors")
+                    "tractors", "prox_report")
 LIVE_SITES = tuple(SITES.index(name) for name in LIVE)
 # Each live site's binding, whose Python-level calls are its compute calls
 # (K1: none since Stage 5b; counted by its sessions instead).
@@ -78,7 +78,12 @@ SITE_BINDING = {
     "cloak": "combat_defensive_cloak_step",
     "warp_states": "combat_warp_states_step",
     "nebula": "combat_nebula_step", "radiation": "combat_radiation_step",
-    "tractors": "combat_tractor_force_step"}
+    "tractors": "combat_tractor_force_step",
+    # The proximity pass (Task B3): one released compute per REPORT, i.e.
+    # per pass plus one per row whose handler may have run, so its count is
+    # the reports its test-only observer sees, not its binding's calls
+    # (test_every_compute_call_runs_with_the_gil_released).
+    "prox_report": "proximity_pass"}
 RADIUS = 4.0
 
 
@@ -132,6 +137,9 @@ class _Fight:
             # warp states before motion (whose last stage is the tractor
             # force), then the subsystems.
             defensive_cloak.tick_defensive_cloak(TICK_DELTA)
+            # GameLoop.tick's proximity stage (Task B3: its reports are
+            # released), between the AI window and the warp states.
+            game_loop._proximity_pass()
             warp_state.tick_warp_states(TICK_DELTA)
             ship_motion.tick_all_ship_motion(TICK_DELTA)
             game_loop._update_ship_subsystems()
@@ -176,10 +184,17 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
         assert idle["calls"] == [0] * len(SITES), idle
         spied = _spy_calls(mp, tuple(SITE_BINDING[n] for n in LIVE))
         k1_before = nc.counts()["k1_records"]
-        _h.combat_gil_probe_arm(True)
-        for _ in range(240):
-            fight.tick()
-        _h.combat_gil_probe_arm(False)
+        from engine.appc import proximity_table
+        reports = []
+        proximity_table.install_pass(
+            observe=lambda start, rows: reports.append(start))
+        try:
+            _h.combat_gil_probe_arm(True)
+            for _ in range(240):
+                fight.tick()
+            _h.combat_gil_probe_arm(False)
+        finally:
+            proximity_table.install_pass()
         got = _h.combat_gil_probe_take()
         k1_sessions = nc.counts()["k1_records"] - k1_before
     print("GIL probe:", got, "binding calls:", spied,
@@ -194,7 +209,11 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     assert spied["combat_k1_next"] == 0, spied
     want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
     want[K1] = k1_sessions
-    assert got["calls"] == want, (got, spied, k1_sessions)
+    # The proximity pass: one released report per report its observer saw
+    # (each pass at least one).
+    want[PROX_REPORT] = len(reports)
+    assert reports.count(0) >= 240, reports[:10]
+    assert got["calls"] == want, (got, spied, k1_sessions, len(reports))
     assert all(got["calls"][i] > 0 for i in LIVE_SITES), got
     assert got["released"] == got["calls"], got
 

@@ -41,11 +41,12 @@ def test_touch_bumps_the_epoch():
 # -- the doors ----------------------------------------------------------------
 
 def test_proximity_table_touch_moves_the_c_epoch_and_drops_the_table():
-    proximity_table._table = object()
+    planet.evaluate_proximity_checks()          # C builds and holds a table
+    assert _h.proximity_table_rows() is not None
     was = _h.proximity_epoch()
     proximity_table.touch()
     assert _h.proximity_epoch() == was + 1
-    assert proximity_table._table is None
+    assert _h.proximity_table_rows() is None
     assert proximity_table.epoch() == _h.proximity_epoch()
 
 
@@ -174,23 +175,28 @@ def test_every_check_write_moves_the_epoch(door):
 
 
 class _Counted:
+    """The builds since the fixture (C's count, Stage 11+12 B3: the build is
+    C's), the manager asks (every SetClass.GetProximityManager call: the
+    build's levels walk asks each set once) and the fires."""
+
     def __init__(self, monkeypatch):
-        self.builds, self.levels, self.fires = 0, 0, []
-        real_build, real_levels = proximity_table._build, proximity_table._levels
+        self.fires, self.asks = [], 0
+        self._builds0 = _h.proximity_builds()
+        from engine.appc.sets import SetClass
+        real_get = SetClass.GetProximityManager
 
-        def build(levels, key):
-            self.builds += 1
-            return real_build(levels, key)
-
-        def levels(sets):
-            self.levels += 1
-            return real_levels(sets)
-        monkeypatch.setattr(proximity_table, "_build", build)
-        monkeypatch.setattr(proximity_table, "_levels", levels)
+        def get_pm(pset):
+            self.asks += 1
+            return real_get(pset)
+        monkeypatch.setattr(SetClass, "GetProximityManager", get_pm)
         monkeypatch.setattr(App.g_kEventManager, "AddEvent",
                             lambda evt: self.fires.append(
                                 (evt.GetProximityCheck(), evt.GetObject()))
                             if hasattr(evt, "GetProximityCheck") else None)
+
+    @property
+    def builds(self):
+        return _h.proximity_builds() - self._builds0
 
 
 @pytest.fixture
@@ -213,8 +219,8 @@ def scene(monkeypatch):
     s0.GetProximityManager().AddObject(c)
     b0.AttachObject(c)
     c.AddObjectToCheckList(b1, 0)
-    counted = _Counted(monkeypatch)
     proximity_table.reset()
+    counted = _Counted(monkeypatch)
     yield m, (s0, s1), (b0, b1), c, counted
     proximity_table.reset()
     register_current_manager(old)   # before monkeypatch puts it back
@@ -234,13 +240,14 @@ def test_a_build_that_creates_managers_leaves_its_table_fresh(scene):
 
 def test_a_quiet_pass_reads_no_levels(scene):
     """With the epoch the pass no longer keys its table per tick: after the
-    build, a pass walks no set and asks no manager."""
+    build (which asks each of the two sets for its manager once), a pass
+    walks no set and asks no manager."""
     *_rest, n = scene
     planet.evaluate_proximity_checks()
-    assert (n.builds, n.levels) == (1, 1)
+    assert (n.builds, n.asks) == (1, 2)
     planet.evaluate_proximity_checks()
     planet.evaluate_proximity_checks()
-    assert (n.builds, n.levels) == (1, 1)
+    assert (n.builds, n.asks) == (1, 2)
 
 
 def test_a_door_between_passes_rebuilds_once(scene):

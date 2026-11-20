@@ -4664,6 +4664,38 @@ auto released_compute(ComputeSite site, F&& compute) {
     return compute();
 }
 
+// THE PROXIMITY REPORT (Stage 11+12 Task B3, spec 2026-11-20 §5.2 B3;
+// proximity_pass.h "THE REPORT"): the pass's table is C++ arrays the pass
+// holds a reference to for its length, so the store's report over them is
+// one released compute at ProxReport (timer 13, prox.compute). The pass is
+// a plain C-API function (proximity_pass.cc), not a pybind binding, so a
+// throw is translated here, after the release re-acquired the GIL as it
+// unwound: false with a Python error set. (Declared in proximity_pass.h,
+// so defined outside this file's anonymous namespace, which is closed and
+// reopened around it.)
+}  // namespace
+
+namespace dauntless::host::proxpass {
+bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
+                     const double* r2, const std::uint8_t* want, std::size_t n,
+                     std::size_t start, std::vector<std::uint32_t>& out) {
+    try {
+        released_compute(ComputeSite::ProxReport, [&] {
+            return dauntless::transform_store().proximity_report(
+                anchors, objects, r2, want, n, start, out);
+        });
+        return true;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    }
+    return false;
+}
+}  // namespace dauntless::host::proxpass
+
+namespace {
+
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
 // beside its cached state) or a pulse cannon's (push_pulse_params, beside
@@ -22385,9 +22417,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("handles"), py::arg("radii"), py::arg("x"), py::arg("y"),
           py::arg("z"), py::arg("r"));
 
-    // Backs engine/appc/proximity_table.py: the per-tick ProximityCheck pass
-    // keeps its pairs packed between ticks and asks once which few need
-    // Python. Returns a list because it is nearly always empty.
+    // TransformStore::proximity_report over four Python buffers (engine/
+    // appc/transform_store.py's NativeTransformStore.proximity_report; its
+    // compare's tests, tests/unit/test_transform_proximity_report.py). The
+    // proximity pass itself calls the store from C over its own table
+    // (proximity_pass.cc, released: report_released below; Stage 11+12
+    // Task B3). Holds the GIL. Returns a list because it is nearly always
+    // empty.
     m.def("transform_proximity_report",
           [](py::buffer anchors, py::buffer objects, py::buffer r2,
              py::buffer want, std::size_t start) {

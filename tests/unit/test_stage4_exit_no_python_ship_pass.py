@@ -262,8 +262,9 @@ DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 # event, not every tick.
 _RELEASE_TREE = ("§14 Q2: release_tree stays Python per tree (native "
                  "release is a follow-up)")
-_PROX_BUILD = ("Stage 8c P2 deferred: the proximity table build stays Python, "
-               "rebuilt on an epoch move (native build: Stage 11 input)")
+_PROX_BUILD = ("Stage 11+12 B3: the proximity table build is C (proximity_"
+               "pass.cc), rebuilt on an epoch move; it reads each check's "
+               "_anchor, a Python property (engine Python, per check)")
 REMAINING: dict = {
     ("engine/appc/ai_teardown.py", "silence"): (False, _RELEASE_TREE),
     ("engine/appc/ai_teardown.py", "silence.<locals>.owned"): (
@@ -274,19 +275,17 @@ REMAINING: dict = {
         False, _RELEASE_TREE),
     ("engine/appc/time_slice.py", "PythonMethodProcess._resolve_instance"): (
         False, _RELEASE_TREE),
-    # The proximity table's Python BUILD (GameLoop.tick -> proximity_table.
-    # _build_pass -> _rebuild -> _build), run when the proximity epoch moves:
-    # it walks every ProximityCheck and every object it checks. Stage 8 made
-    # the per-tick pass native and deferred the build (8c P2); the deaths in
-    # this window move the epoch (inferred, not traced), so the build shows
-    # here first. Controller ruling 2026-11-19: pre-existing Python, listed;
-    # a native build (and whether deaths moved the epoch at the base too) is
-    # a Stage 11 input.
-    ("engine/appc/proximity_table.py", "_build"): (False, _PROX_BUILD),
-    ("engine/appc/proximity_table.py", "_Table.add"): (False, _PROX_BUILD),
-    ("engine/appc/proximity_table.py", "_want"): (False, _PROX_BUILD),
-    ("engine/appc/proximity_table.py", "location_is_stored"): (
-        False, _PROX_BUILD),
+    # The proximity table's BUILD, run when the proximity epoch moves: it
+    # walks every ProximityCheck and every object it checks. Stage 8 made
+    # the per-tick pass native and deferred the build (8c P2); Stage 11+12
+    # Task B3 made it C (native/src/host/proximity_pass.cc), so its Python
+    # growers (proximity_table._build, _Table.add, _want, location_is_stored,
+    # now C's too) left this list. What stays: the C build reads
+    # `check._anchor` through the attribute (ProximityCheck's property, so
+    # the read runs where it ran), one Python getter call per check. The
+    # epoch moves in this window at each dying ship's tree release
+    # (ProximityCheck.RemoveAndDelete's touch; R6,
+    # tests/unit/test_proximity_build_vectors.py), not at its set removal.
     ("engine/appc/ai.py", "ProximityCheck._anchor"): (False, _PROX_BUILD),
     # A freed event-handler owner's weakref finaliser (records its event
     # types for the next AddEvent's prune; events.py _owner_freed_callback).

@@ -42,3 +42,47 @@ def test_store_offmain_queue_cleared_by_reset():
         assert tuple(_h.transform_get_position(xi, xg)) == (0.0, 0.0, 0.0)
     finally:
         _h.transform_free(xi, xg)
+
+
+def _held_proximity_table():
+    """A built proximity table: set P, A anchoring a check that watches B
+    (native/src/host/proximity_pass.cc holds it after the pass)."""
+    import App
+    from engine.appc import planet
+    from engine.appc.ai import ProximityCheck_Create
+    from engine.appc.objects import ObjectClass
+    from engine.appc.sets import SetClass_Create
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(s, "P")
+    a, b = ObjectClass(), ObjectClass()
+    s.AddObjectToSet(a, "A")
+    s.AddObjectToSet(b, "B")
+    c = ProximityCheck_Create(900)
+    c.SetRadius(1.0)
+    s.GetProximityManager().AddObject(c)
+    a.AttachObject(c)
+    c.AddObjectToCheckList(b, 1)
+    planet.evaluate_proximity_checks()
+    assert _h.proximity_table_rows() is not None
+    return s, a, b, c
+
+
+def test_proximity_table_cleared_by_reset():
+    """Task B3: the proximity pass's table (proximity_pass.cc), which holds
+    the last build's sets, checks and watched objects, is dropped by both
+    resets (it would otherwise keep a finished mission's objects alive
+    until the next door)."""
+    import App
+    from engine import host_loop
+    from engine.appc import planet
+    try:
+        held = _held_proximity_table()
+        host_loop.reset_mission_state(None)
+        assert _h.proximity_table_rows() is None
+        planet.evaluate_proximity_checks()
+        assert _h.proximity_table_rows() is not None
+        _in_flight_resets()
+        assert _h.proximity_table_rows() is None
+        del held
+    finally:
+        App.g_kSetManager.DeleteSet("P")

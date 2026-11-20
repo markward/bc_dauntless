@@ -12,8 +12,9 @@ today's code, in-process (no mission):
   neither inside nor outside, sets with and without a manager), then the
   doors between passes (a re-arm patched in place, a radius, a removed
   object, a new set). After each step ONE production pass
-  (``planet.evaluate_proximity_checks``, the C pass calling
-  ``proximity_table._build_pass`` when its table is stale) and
+  (``planet.evaluate_proximity_checks``, the C pass, building its table
+  in C when it is stale; since B3 through GameLoop's proximity stage,
+  ``loop._proximity_pass``) and
   :func:`observe_table`: the doors the step and the pass called
   (``proximity_table.touch`` / ``touch_sets``, spied by name), the epoch's
   move in the pass, the table by label (a rebuild is a new label),
@@ -54,6 +55,8 @@ class World:
     def __init__(self):
         self.labels = cv.Labels()
         self.names = {}
+        # A held table's build serial -> the token its label is given.
+        self.tables = {}
 
     def label(self, obj, prefix, name=None):
         lab = self.labels.name(obj, prefix)
@@ -133,59 +136,72 @@ def _xform_label(w, pair):
 
 def observe_table(w):
     """THE build observer (spec §9 R6): the table the pass holds, as
-    rows. B3 moves the build and the table into C (``_rebuild`` /
-    ``reusable_table`` become C readbacks); it retargets exactly this
-    function to that readback (same rows)."""
-    from engine.appc import proximity_table as pt
-    t = pt._table
-    if t is None:
+    rows. Since B3 the build and the table are C's
+    (native/src/host/proximity_pass.cc), so this reads C's readbacks:
+    ``_h.proximity_table_levels()`` (the held table's build serial and
+    its levels) and ``_h.proximity_table_rows()`` (its rows, in R6's
+    order: check, object, explicit anchor, where, r2, want, the anchor
+    and object slots; a whole-check row is the one with an explicit
+    anchor, its object None). A table is labelled by its build serial
+    (a rebuild is a new serial, so a new label, as a new ``_Table`` was);
+    the rows are the same."""
+    import _dauntless_host as _h
+    info = _h.proximity_table_levels()
+    if info is None:
         return None
+    serial, held_levels = info
     levels = [[w.get(s), None if checks is None else len(checks)]
-              for s, checks in t.levels]
+              for s, checks in held_levels]
     rows = []
-    for k in range(len(t.checks)):
-        obj = t.objs[k]
+    for (check, obj, anchor, where, r2, want, a_slot,
+         o_slot) in _h.proximity_table_rows():
         rows.append([
-            w.get(t.checks[k]),
-            "WHOLE" if obj is pt._WHOLE_CHECK else w.get(obj),
-            w.get(t.anchor_args[k]) if t.anchor_args[k] is not None
-            else None,
-            list(t.where[k]),
-            float(t.r2[k]).hex(),
-            int(t.want[k]),
-            _xform_label(w, t.anchors[2 * k:2 * k + 2]),
-            _xform_label(w, t.objects[2 * k:2 * k + 2]),
+            w.get(check),
+            "WHOLE" if anchor is not None else w.get(obj),
+            w.get(anchor) if anchor is not None else None,
+            list(where),
+            float(r2).hex(),
+            int(want),
+            _xform_label(w, a_slot),
+            _xform_label(w, o_slot),
         ])
-    return {"table": w.labels.name(t, "T"), "levels": levels,
+    token = w.tables.setdefault(serial, object())
+    return {"table": w.labels.name(token, "T"), "levels": levels,
             "rows": rows}
 
 
 #: The production step :func:`drive_frame` mirrors: (module, function,
-#: production text, driver text). engine/core/loop.py ``GameLoop.tick`` at
-#: 83a917154 :97 (the per-tick pass, the C pass calling ``_build_pass``
-#: when its table is stale). The rest of the GameLoop tick is not mirrored
-#: (no AI, motion or timer runs in these scenes).
+#: production text, driver text). engine/core/loop.py ``GameLoop.tick``'s
+#: proximity stage, ``_proximity_pass`` (since B3: the C pass, which builds
+#: its table in C when it is stale, then the ProxReport compute timer to the
+#: profiler). The rest of the GameLoop tick is not mirrored (no AI, motion
+#: or timer runs in these scenes).
 PRODUCTION_STEPS = (
     ("engine.core.loop", "GameLoop.tick",
-     "evaluate_proximity_checks()", "planet.evaluate_proximity_checks()"),
+     "_proximity_pass()", "loop._proximity_pass()"),
 )
-#: What the production step nests: the C pass calls the module's build.
+#: What the production step nests: the stage calls the C pass and takes its
+#: compute timer; the C pass calls the module's RUN and FINISH.
 NESTED_STEPS = (
+    ("engine.core.loop", "_proximity_pass", "evaluate_proximity_checks()"),
+    ("engine.core.loop", "_proximity_pass",
+     "native_combat.site_compute_taken(native_combat.TIMER_PROX_REPORT)"),
     ("engine.appc.proximity_table", "install_pass",
-     "_h.proximity_install(_build_pass, _run, _finish_old_way, observe)"),
+     "_h.proximity_install(_run, _finish_old_way, observe)"),
 )
 
 
 def drive_frame(w, name, step, doors):
     """THE frame driver (review I4): the step (a door, or nothing), then
     the production pass (guarded against production); the step's row."""
-    from engine.appc import planet, proximity_table
+    from engine.appc import proximity_table
+    from engine.core import loop
     del doors[:]
     step()
     step_doors = list(doors)
     del doors[:]
     e0 = proximity_table.epoch()
-    planet.evaluate_proximity_checks()
+    loop._proximity_pass()
     row = {"step": name, "step_doors": step_doors,
            "pass_doors": list(doors),
            "pass_moved_epoch": proximity_table.epoch() - e0}
