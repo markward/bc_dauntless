@@ -286,6 +286,33 @@ def test_hide_warp_hides_every_entry_but_the_exempt_player():
     del m
 
 
+def test_scope_is_not_a_per_frame_hide():
+    """P-13: `hide()` is the PER-FRAME writer; the persistent scope bit has
+    its own writers, so `hide(iid, "scope")` is refused."""
+    m = _roster(5)
+    with pytest.raises(ValueError):
+        hull_visibility.hide(5, "scope")
+    assert hull_visibility.hidden_for("scope") == frozenset()
+    del m
+
+
+def test_frozen_restore_is_or_only_no_reclear():
+    """P-12: the frozen branch only ORs the held warp back (the deleted
+    record_warp_hide); a per-frame hide written between the top begin_frame
+    and the frozen branch survives it (the old native re-cleared it)."""
+    m = _roster(3, 8)
+    hull_visibility.begin_frame()
+    _h.hide_warp(True, 3)
+    hull_visibility.begin_frame()                 # a frozen frame's top
+    hull_visibility.hide(3, "bridge")
+    hull_visibility.hide(8, "cloak")
+    hull_visibility.begin_frame(frozen=True)
+    assert hull_visibility.hidden_for("bridge") == frozenset({3})
+    assert hull_visibility.hidden_for("cloak") == frozenset({8})
+    assert hull_visibility.hidden_for("warp") == frozenset({8})
+    del m
+
+
 def test_hide_mask_frozen_frame_keeps_warp_bit():
     """Review Focus 2 (ruling 11): a paused warp transit (a frozen frame:
     no sync, so no warp decision) keeps the scene hidden. The frame's top
@@ -402,7 +429,10 @@ def test_running_lights_zero_for_every_reason_but_cloak_and_spv(
     def frame(hide):
         hull_visibility.begin_frame()
         if hide:
-            hull_visibility.hide(3, reason)
+            if reason == "scope":
+                _h.hide_set(3, "scope", True)   # persistent: not hide()'s
+            else:
+                hull_visibility.hide(3, reason)
         ran = host_loop._push_cloak_refraction(r, s, None) if native else None
         host_loop._push_running_lights(r, s, cloak_ran=ran)
         return dict(r.levels)

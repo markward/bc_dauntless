@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "dauntless/transform_store.h"
@@ -50,7 +51,9 @@ PyObject* name_of(PyObject*& slot, const char* text) {
 // `ship`'s transform-store position, as contact_index.ship_positions_in
 // reads it: `self._xform`, then the store (never an overriding
 // GetWorldLocation). A stale handle raises StaleHandleError, as the
-// bulk read did.
+// bulk read did. (Edge, P-22: a NON-exact `_xform` handle goes through
+// store_position_x, the getter's way, not through the old bulk read's
+// TypeError -> StaleHandleError conversion.)
 Vec3 stored_position(PyObject* ship) {
     PyObject* x = mg::read_xform(ship);
     if (x == nullptr) throw py::error_already_set();
@@ -149,31 +152,55 @@ double surface_gu(double dist_sq, PyObject* ship) {
     return d > r ? d - r : 0.0;
 }
 
-// dataclasses.replace(c, surface_gu=value): a fresh record of c's type with
-// c's fields copied and surface_gu replaced (Contact has no __post_init__,
-// InitVar or init=False field, so __init__ would only set the fields).
+// The dataclass FIELD names of `t` (dataclasses.fields), cached for the last
+// type seen. Never destroyed (no teardown order at exit).
+struct FieldNames {
+    py::object type;
+    std::vector<py::object> names;
+};
+
+const std::vector<py::object>& field_names(PyTypeObject* t) {
+    static auto* cache = new FieldNames();
+    if (cache->type.ptr() != reinterpret_cast<PyObject*>(t)) {
+        py::object fields = sys_module("dataclasses").attr("fields")(
+            py::handle(reinterpret_cast<PyObject*>(t)));
+        FieldNames fresh;
+        fresh.type = py::reinterpret_borrow<py::object>(
+            reinterpret_cast<PyObject*>(t));
+        for (py::handle f : fields) fresh.names.push_back(f.attr("name"));
+        *cache = std::move(fresh);
+    }
+    return cache->names;
+}
+
+// dataclasses.replace(c, surface_gu=value): a fresh record of c's type built
+// from c's dataclass FIELDS only (getattr each, surface_gu replaced), so a
+// non-field attribute on c is dropped exactly as replace drops it (Contact
+// has no __post_init__, InitVar or init=False field, so __init__ would only
+// set the fields).
 PyObject* replaced(PyObject* c, double value) {
     PyTypeObject* t = Py_TYPE(c);
+    const std::vector<py::object>& names = field_names(t);
     PyObject* empty = PyTuple_New(0);
     if (empty == nullptr) return nullptr;
     PyObject* n = t->tp_new(t, empty, nullptr);  // object.__new__
     Py_DECREF(empty);
     if (n == nullptr) return nullptr;
-    PyObject* od = PyObject_GenericGetDict(c, nullptr);
     PyObject* nd = PyObject_GenericGetDict(n, nullptr);
     PyObject* f = PyFloat_FromDouble(value);
-    if (od == nullptr || nd == nullptr || f == nullptr ||
-        PyDict_Update(nd, od) < 0 ||
-        PyDict_SetItemString(nd, "surface_gu", f) < 0) {
-        Py_XDECREF(od);
-        Py_XDECREF(nd);
-        Py_XDECREF(f);
+    bool ok = nd != nullptr && f != nullptr;
+    for (std::size_t i = 0; ok && i < names.size(); ++i) {
+        PyObject* v = PyObject_GetAttr(c, names[i].ptr());
+        ok = v != nullptr && PyDict_SetItem(nd, names[i].ptr(), v) == 0;
+        Py_XDECREF(v);
+    }
+    ok = ok && PyDict_SetItemString(nd, "surface_gu", f) == 0;
+    Py_XDECREF(nd);
+    Py_XDECREF(f);
+    if (!ok) {
         Py_DECREF(n);
         return nullptr;
     }
-    Py_DECREF(od);
-    Py_DECREF(nd);
-    Py_DECREF(f);
     return n;
 }
 

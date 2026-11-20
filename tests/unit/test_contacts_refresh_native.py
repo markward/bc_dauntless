@@ -112,3 +112,20 @@ def test_early_returns_hand_back_the_tuple():
         assert _h.contacts_refresh((), w.observer) == ()
     finally:
         _end()
+
+
+def test_extra_attribute_is_dropped_like_replace():
+    """P-21: the record is built from the dataclass FIELDS, so a non-field
+    attribute on the old record is dropped exactly as
+    ``dataclasses.replace`` drops it."""
+    try:
+        w, (alpha, big, haven, other) = _scene()
+        c = w.contacts[0]
+        object.__setattr__(c, "stray", 7)
+        got = _h.contacts_refresh((c,), w.observer)[0]
+        want = dataclasses.replace(c, surface_gu=got.surface_gu)
+        assert not hasattr(want, "stray")
+        assert not hasattr(got, "stray")
+        assert got == want and vars(got) == vars(want)
+    finally:
+        _end()

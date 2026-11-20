@@ -38,13 +38,16 @@ REASONS = ("scope", "warp", "bridge", "spv", "cloak")
 def begin_frame(frozen: bool = False) -> None:
     """Forget last frame's per-frame reasons (`scope` is persistent). With
     `frozen` (a frame that runs no sync: pause, DevTools), the last live
-    sync's warp decision is put back."""
+    sync's warp decision is ORed back (nothing is re-cleared)."""
     _h.hide_begin_frame(bool(frozen))
 
 
 def hide(iid, reason: str) -> None:
     """Record `reason` on `iid`'s hull this frame (ValueError: not a
-    reason)."""
+    reason, or `scope`: that bit is persistent, written by the scene
+    reconcile / `_set_scope_visible`, never by a per-frame hide)."""
+    if reason == "scope":
+        raise ValueError("'scope' is a persistent bit, not a per-frame hide")
     _h.hide_set(iid, reason, True)
 
 

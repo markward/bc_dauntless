@@ -70,9 +70,14 @@ scenegraph::InstanceId id_of(std::int64_t code) {
 
 void begin_frame(bool frozen) {
     for (const rr::EntryRef& e : rr::entries()) {
-        std::uint8_t h = e->hide & static_cast<std::uint8_t>(~kPerFrame);
-        if (frozen && e->warp_held) h |= kWarp;
-        e->hide = h;
+        if (frozen) {
+            // The frozen branch only ORs the held warp decision back (the
+            // deleted Python's record_warp_hide): it re-clears nothing, so a
+            // per-frame hide written since the top begin_frame survives.
+            if (e->warp_held) e->hide |= kWarp;
+            continue;
+        }
+        e->hide = e->hide & static_cast<std::uint8_t>(~kPerFrame);
         e->cloak_engaged = false;
     }
 }
@@ -136,7 +141,7 @@ void install(py::module_& m) {
         },
         py::arg("frozen") = false,
         "A frame's begin: every per-frame bit cleared; with frozen (a frame "
-        "that runs no sync) the last live sync's warp decision put back.");
+        "that runs no sync) ONLY the last live sync's warp decision ORed back.");
     m.def(
         "hide_set",
         [](const py::object& iid, const std::string& reason, bool on) {

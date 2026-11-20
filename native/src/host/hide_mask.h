@@ -24,7 +24,7 @@
 //           for every engaged cloak, natively): per frame.
 //
 // begin_frame(frozen=False) clears every per-frame bit (warp included);
-// begin_frame(frozen=True) clears them and sets warp from warp_held. The
+// begin_frame(frozen=True) clears nothing: it only ORs warp back from warp_held. The
 // host frame calls the first at its top and the second in its frozen
 // branch (host_loop._run_frame_sim), where the deleted Python re-recorded
 // the warp reason from session.warp_hidden_iids.
