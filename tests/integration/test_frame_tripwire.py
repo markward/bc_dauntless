@@ -221,8 +221,15 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     the first match in ship_cache order), so a legitimate same-frame hit at
     that exact point would mask whether a cross-region/cross-frame one would
     ALSO have matched -- the positive control below uses its OWN, separate
-    victim and point specifically so it cannot mask this check."""
+    victim and point specifically so it cannot mask this check.
+
+    Since Stage 11+12 Task B2 the step scan reads the Ships roster, not the
+    list update_all is handed, so the scene is built so that the roster IS
+    that list (plus the torpedoes' own source, which a torpedo never hits):
+    Ona1's sentinel, which sits at ARRIVAL in the torpedoes' own set, leaves
+    it, and the roster is checked to be exactly those ships."""
     sets, sentinels, bodies = world
+    sets["Ona1"].RemoveObjectFromSet("Ona1Sentinel")
     src = ShipClass()
     src.SetName("TorpSrc")
     src.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
@@ -257,11 +264,14 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
                                   ("Ona2", "Ona3", "XiEntrades4", "Starbase12")]
     # With native combat on, K3 applies its hits itself (update_all returns
     # none): see them where the driver applies them, as update_all's.
+    candidates = [victim] + ships_that_must_not_be_hit
+    roster = host_loop._all_ships_for_tick()
+    assert sorted(map(id, roster)) == sorted(map(id, candidates + [src]))
     from tests.helpers.k3_fight import spy_k3_hits
     landed = []
     spy_k3_hits(monkeypatch, lambda t, ship, point, normal:
                 landed.append((t, ship, point, normal)))
-    hits = projectiles.update_all(1.0, [victim] + ships_that_must_not_be_hit)
+    hits = projectiles.update_all(1.0, candidates)
     hits = list(hits) + landed
     hit_by_torpedo = {id(torp): ship for torp, ship, _pt, _n in hits}
     assert hit_by_torpedo.get(id(torp_positive)) is victim, (
