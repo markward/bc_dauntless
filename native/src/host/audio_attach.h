@@ -76,8 +76,12 @@
 // RuntimeError (store_offmain::require_main), and refuses inside a
 // released compute.
 //
-// Emptied (records and counts) by audio_attach_clear: engine.host_loop.
-// reset_mission_state and tests/helpers/in_flight.py IN_FLIGHT_RESETS.
+// Emptied (records and counts) by audio_attach_clear: tests/helpers/
+// in_flight.py IN_FLIGHT_RESETS (per test / per harness arm). NOT by
+// engine.host_loop.reset_mission_state: the deleted dict survived a mission
+// swap, and an owner can (the in-transit player carried in the "warp" set
+// across a warp mission change), so its sound keeps following it; a record
+// whose owner the swap freed drops at the next pump (owner gone).
 //
 // Bindings (install):
 //   audio_attach(pid, owner, node) -> bool   a record for `node`, an

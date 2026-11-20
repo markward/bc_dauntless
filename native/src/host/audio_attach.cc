@@ -462,8 +462,8 @@ void install(py::module_& m) {
             DAUNTLESS_REQUIRE_GIL("audio_attach_clear");
             clear();
         },
-        "Every record and count dropped (reset_mission_state, "
-        "IN_FLIGHT_RESETS).");
+        "Every record and count dropped (IN_FLIGHT_RESETS; never a "
+        "mission swap: the table survives it, as the Python dict did).");
 }
 
 }  // namespace dauntless::host::audio_attach

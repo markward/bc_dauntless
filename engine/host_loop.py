@@ -7604,9 +7604,11 @@ def reset_mission_state(renderer=None) -> None:
     # mission's ships and instances (empty after the session's teardown on
     # a swap), the frame's force-python set and the item counts.
     _native_host.render_roster_reset()
-    # The attached-source table (Stage 11+12 Task E1, audio_attach.h): the
-    # old mission's sounds and their nodes, and its python-node counts.
-    _native_host.audio_attach_clear()
+    # NOT the attached-source table (Stage 11+12 Task E1, audio_attach.h):
+    # as the Python dict before it, it survives the swap, so a sound
+    # attached to an owner the swap keeps (the in-transit player carried in
+    # the "warp" set across a warp mission change) keeps following it; a
+    # record whose owner the swap freed drops at the next pump (owner gone).
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked

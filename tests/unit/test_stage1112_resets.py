@@ -267,11 +267,13 @@ class _Owner:
 
 
 def test_audio_records_cleared_by_reset():
-    """Task E1: the attached-source table (audio_attach.h): each record
-    holds its node (and a row record names its owner's row); left held, an
-    old mission's (or test's) sounds would be pumped in the next one. The
-    python-node count goes with it."""
-    from engine import host_loop
+    """Task E1: the attached-source table (audio_attach.h) is emptied by
+    the per-test reset (IN_FLIGHT_RESETS: each record holds its node; left
+    held, an old test's sounds would be pumped in the next one), with its
+    python-node count. NOT by reset_mission_state: the deleted Python dict
+    survived a mission swap, so a sound keeps following an owner the swap
+    keeps (tests/audio/test_attached_sources.py
+    test_a_sound_follows_its_owner_through_reset_mission_state)."""
     from engine.audio import attached_sources
 
     class _Node:
@@ -279,15 +281,12 @@ def test_audio_records_cleared_by_reset():
             return None
 
     node = _Node()
-    for reset in (lambda: host_loop.reset_mission_state(None),
-                  _in_flight_resets):
-        _h.audio_attach_node(7, node)
-        assert _h.audio_attached() == [7]
-        assert attached_sources.attached_node(_playing(7)) \
-            is node
-        reset()
-        assert _h.audio_attached() == []
-        assert _h.audio_attach_counts()["python_nodes"] == 0
+    _h.audio_attach_node(7, node)
+    assert _h.audio_attached() == [7]
+    assert attached_sources.attached_node(_playing(7)) is node
+    _in_flight_resets()
+    assert _h.audio_attached() == []
+    assert _h.audio_attach_counts()["python_nodes"] == 0
 
 
 def _playing(pid):

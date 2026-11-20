@@ -431,3 +431,32 @@ def test_attach_from_another_thread_lands_at_once(audio, scene):
     assert got[0] is not None
     assert _dauntless_host.audio_attached() == [got[0]._pid]
     assert "off the main thread" in got[1]
+
+
+def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
+    """The table survives a mission swap's reset_mission_state, as the
+    deleted Python dict did: an owner the swap keeps (the in-transit player
+    carried in the "warp" set across a warp mission change) keeps its
+    attached sound following it; a record whose owner the swap freed drops
+    at the next pump by the owner-gone rule."""
+    import gc
+    from engine import host_loop
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    kept = _ship(s, "Kept", (1.0, 2.0, 3.0))
+    freed = _ship(s, "Freed", (4.0, 5.0, 6.0))
+    snd = audio.GetSound("Torp")
+    h_kept = snd.Play(attach_node=kept.GetNode())
+    h_freed = snd.Play(attach_node=freed.GetNode())
+    attached_sources.pump(dt=0.016)
+    host_loop.reset_mission_state(None)
+    assert _dauntless_host.audio_attached() == [h_kept._pid, h_freed._pid]
+    s.DeleteObjectFromSet("Freed")
+    del freed
+    gc.collect()
+    kept.SetTranslateXYZ(7.0, 8.0, 9.0)
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(7.0, 8.0, 9.0)]
+    assert _dauntless_host.audio_attached() == [h_kept._pid]
+    assert attached_sources.attached_node(h_kept)._owner() is kept

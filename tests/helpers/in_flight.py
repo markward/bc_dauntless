@@ -98,6 +98,8 @@ IN_FLIGHT_RESETS = (
     ("_dauntless_host", "render_roster_reset"),
     # The attached-source table (Stage 11+12 Task E1, audio_attach.h): each
     # record holds its node; left held, an old arm's (or test's) sounds
-    # would be pumped (and their nodes kept alive) in the next one.
+    # would be pumped (and their nodes kept alive) in the next one. (Not in
+    # reset_mission_state: the table survives a mission swap, as the
+    # Python dict did.)
     ("_dauntless_host", "audio_attach_clear"),
 )
