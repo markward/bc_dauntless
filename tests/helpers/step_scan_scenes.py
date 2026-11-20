@@ -169,13 +169,23 @@ def drive_frame(w, k, beat, serial0):
 
 def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a names header,
-    then one row per scan."""
+    then one row per scan.
+
+    The tick's list is the Ships roster (every ShipClass member of every
+    managed set), so a case is only its own fleet when the set manager
+    holds only the case's sets, as it did when the vectors were recorded:
+    any set an earlier test left in the manager (say a golden scene's
+    QuickBattleRegion, its ships row-less after a reset) is set aside for
+    the case, checked to leave the roster empty, and put back after it."""
     import _dauntless_host as _h
     from engine.appc import native_combat
     build, scans = case
     w = World()
     rows = []
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     try:
+        assert _h.combat_roster_object_list("ships") == []
         native_combat.clear_step()
         _h.combat_step_reset_counts()
         beat = build(w)
@@ -186,6 +196,7 @@ def run(mp, case):
         native_combat.clear_step()
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager.DeleteAllSets()
+        App.g_kSetManager._sets.update(others)
     return [{"names": dict(w.names)}] + rows
 
 
