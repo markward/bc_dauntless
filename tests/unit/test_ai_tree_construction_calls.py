@@ -180,7 +180,7 @@ def _normalise(calls):
                         value(args[5]), value(result)))
             continue
         norm = [value(a) for a in args]
-        if name == "set_index_set_handle":
+        if name in ("set_index_set_handle", "render_roster_rehandle"):
             norm[1] = handle(args[1])
         elif name == "aitree_kind_of":
             pass
@@ -274,7 +274,8 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                                   "combat_register"],
                               combat_row_bind=objects,
                               ai_id_init=EXPECTED_COUNTS["ai_node_init"],
-                              condition_script_id_bind=scripts)
+                              condition_script_id_bind=scripts,
+                              render_roster_rehandle=objects)
         # Stage 9+10 Task B6: each id call right after its row's init (the
         # constructors make no host call in between); no other call moved.
         for i, c in enumerate(seq):
@@ -287,6 +288,23 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                 assert seq[i - 1][-1] == c[1]
                 assert c[2] is None
         seq = [c for c in seq if c[0] not in _ID_CALLS]
+        # Stage 11+12 Task D1 (render_roster.h ROWS): each Object row's
+        # registration tells the render roster its handle, ONE
+        # `render_roster_rehandle(obj, h)` right after its
+        # set_index_set_handle (same object, same handle, no result); no
+        # other call moved: the sequence without them is the one recorded
+        # before D1 (its digests below unchanged).
+        rehandles = 0
+        for i, c in enumerate(seq):
+            if c[0] == "render_roster_rehandle":
+                rehandles += 1
+                assert seq[i - 1] == ("set_index_set_handle",) + c[1:], \
+                    seq[i - 1]
+                assert c[-1] is None
+            elif c[0] == "set_index_set_handle":
+                assert seq[i + 1][0] == "render_roster_rehandle", seq[i + 1]
+        assert rehandles == objects
+        seq = [c for c in seq if c[0] != "render_roster_rehandle"]
         # Stage 7e: each row's token, made at once, naming its handle and
         # making its row object entry (an Object's: just before, handle -1;
         # its entry bound just after); no other call moved.
