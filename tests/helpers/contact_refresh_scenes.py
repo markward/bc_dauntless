@@ -92,24 +92,44 @@ def observe_call(w, given, got) -> dict:
     return {"tuple": "same" if got is given else "new", "records": rows}
 
 
+#: The production step :func:`drive_frame` mirrors: (module, function,
+#: production text, driver text). engine/host_loop.py ``_pump_contacts``
+#: at 83a917154 :9602 (the frame that does not rebuild the records). Not
+#: mirrored: the rebuild branch (``_rebuild_contacts``) and the menu's
+#: ``set_contact_distances`` store; the recorder feeds the next frame the
+#: records returned, which is what that store hands back.
+PRODUCTION_STEPS = (
+    ("engine.host_loop", "_pump_contacts",
+     "perception.refresh_distances(menu.contacts(), player)",
+     "perception.refresh_distances(given, w.observer)"),
+)
+NESTED_STEPS = ()
+
+
+def drive_frame(w, frame, beat):
+    """THE frame driver (review I4): the scene's beat, then the one
+    production step (guarded against production); the frame's row."""
+    from engine.appc import perception
+    if beat is not None:
+        beat(w, frame)
+    given = w.contacts
+    got = perception.refresh_distances(given, w.observer)
+    row = {"frame": frame}
+    row.update(observe_call(w, given, got))
+    w.contacts = got
+    return row
+
+
 def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a names header,
     then one row per frame."""
-    from engine.appc import perception
     build, frames = case
     w = World()
     rows = []
     try:
         beat = build(w)
         for f in range(frames):
-            if beat is not None:
-                beat(w, f)
-            given = w.contacts
-            got = perception.refresh_distances(given, w.observer)
-            row = {"frame": f}
-            row.update(observe_call(w, given, got))
-            rows.append(row)
-            w.contacts = got
+            rows.append(drive_frame(w, f, beat))
     finally:
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager.DeleteAllSets()

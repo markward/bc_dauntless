@@ -118,6 +118,48 @@ def observe_scan(w, serial0):
             "serial": int(d["serial"]) - serial0}
 
 
+#: The production steps :func:`drive_frame` mirrors, in order: (module,
+#: function, production text, driver text). engine/host_loop.py at
+#: 83a917154: the whole tick's list (``_run_frame_sim``'s ``_whole_tick``
+#: :11075), then the combat step's scan and its end
+#: (``_advance_combat_step`` :1227, :1241). The scene's beat sits where the
+#: tick's weapons advance runs in production (between the list and the
+#: scan: handlers there move, add and delete ships).
+PRODUCTION_STEPS = (
+    ("engine.host_loop", "_run_frame_sim",
+     "_ships_this_tick = list(_all_ships_for_tick())",
+     "ships = ships_for_tick()"),
+    ("engine.host_loop", "_advance_combat_step",
+     "_native_combat.step_scan(ships_list)", "st = scan(ships)"),
+    ("engine.host_loop", "_advance_combat_step",
+     "_native_combat.clear_step()", "native_combat.clear_step()"),
+)
+#: What the production steps nest: the list is the native Ships roster.
+NESTED_STEPS = (
+    ("engine.host_loop", "_all_ships_for_tick",
+     'combat_roster_object_list("ships")'),
+)
+
+
+def drive_frame(w, k, beat, serial0):
+    """THE frame driver (review I4): the tick's list, the scene's beat,
+    the scan, the observation, the step's end, in :data:`PRODUCTION_STEPS`'
+    order (guarded against production); the scan's row."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat
+    ships = ships_for_tick()
+    if beat is not None:
+        beat(w, k)
+    st = scan(ships)
+    row = {"scan": k, "list": [w.labels.get(s) for s in ships],
+           "ok": bool(st.ok)}
+    row.update(observe_scan(w, serial0))
+    row["counts"] = {k2: int(v) for k2, v in
+                     _h.combat_step_counts()["scan_excluded"].items()}
+    native_combat.clear_step()
+    return row
+
+
 def run(mp, case):
     """Today's rows for `case` (a :data:`CASES` value): a names header,
     then one row per scan."""
@@ -132,17 +174,7 @@ def run(mp, case):
         beat = build(w)
         serial0 = _h.combat_step_serial()
         for k in range(scans):
-            ships = ships_for_tick()
-            if beat is not None:
-                beat(w, k)
-            st = scan(ships)
-            row = {"scan": k, "list": [w.labels.get(s) for s in ships],
-                   "ok": bool(st.ok)}
-            row.update(observe_scan(w, serial0))
-            row["counts"] = {k2: int(v) for k2, v in
-                             _h.combat_step_counts()["scan_excluded"].items()}
-            rows.append(row)
-            native_combat.clear_step()
+            rows.append(drive_frame(w, k, beat, serial0))
     finally:
         native_combat.clear_step()
         App.g_kSetManager.ClearRenderedSet()

@@ -160,10 +160,43 @@ def observe_table(w):
             "rows": rows}
 
 
+#: The production step :func:`drive_frame` mirrors: (module, function,
+#: production text, driver text). engine/core/loop.py ``GameLoop.tick`` at
+#: 83a917154 :97 (the per-tick pass, the C pass calling ``_build_pass``
+#: when its table is stale). The rest of the GameLoop tick is not mirrored
+#: (no AI, motion or timer runs in these scenes).
+PRODUCTION_STEPS = (
+    ("engine.core.loop", "GameLoop.tick",
+     "evaluate_proximity_checks()", "planet.evaluate_proximity_checks()"),
+)
+#: What the production step nests: the C pass calls the module's build.
+NESTED_STEPS = (
+    ("engine.appc.proximity_table", "install_pass",
+     "_h.proximity_install(_build_pass, _run, _finish_old_way, observe)"),
+)
+
+
+def drive_frame(w, name, step, doors):
+    """THE frame driver (review I4): the step (a door, or nothing), then
+    the production pass (guarded against production); the step's row."""
+    from engine.appc import planet, proximity_table
+    del doors[:]
+    step()
+    step_doors = list(doors)
+    del doors[:]
+    e0 = proximity_table.epoch()
+    planet.evaluate_proximity_checks()
+    row = {"step": name, "step_doors": step_doors,
+           "pass_doors": list(doors),
+           "pass_moved_epoch": proximity_table.epoch() - e0}
+    row.update(observe_table(w) or {"table": None})
+    return row
+
+
 def run_build(mp, case):
     """Today's rows for a :data:`BUILD_CASES` value: a names header, then
     one row per step."""
-    from engine.appc import planet, proximity_table
+    from engine.appc import proximity_table
     w = World()
     rows = []
     doors = []
@@ -172,17 +205,7 @@ def run_build(mp, case):
         _spy_doors(mp, doors)
         steps = case(w)
         for name, step in steps:
-            del doors[:]
-            step()
-            step_doors = list(doors)
-            del doors[:]
-            e0 = proximity_table.epoch()
-            planet.evaluate_proximity_checks()
-            row = {"step": name, "step_doors": step_doors,
-                   "pass_doors": list(doors),
-                   "pass_moved_epoch": proximity_table.epoch() - e0}
-            row.update(observe_table(w) or {"table": None})
-            rows.append(row)
+            rows.append(drive_frame(w, name, step, doors))
     finally:
         proximity_table.reset()
         App.g_kSetManager.ClearRenderedSet()

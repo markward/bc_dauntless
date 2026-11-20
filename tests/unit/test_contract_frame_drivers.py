@@ -3,7 +3,9 @@
 docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §9).
 
 Each recorder (R1 ``render_half_scenes``, R2 ``collision_diff``, R3
-``debris_ghost_scenes``) drives its frame through ONE function,
+``debris_ghost_scenes``, R4 ``audio_pump_scenes``, R5
+``contact_refresh_scenes``, R6 ``proximity_build_scenes``' build, R7
+``step_scan_scenes``) drives its frame through ONE function,
 ``drive_frame``, and lists the production steps it mirrors in
 ``PRODUCTION_STEPS``: (module, function, the production line's text, the
 driver's line's text), in order, plus ``NESTED_STEPS`` (a call a mirrored
@@ -25,14 +27,25 @@ import inspect
 
 import pytest
 
+from tests.helpers import audio_pump_scenes
 from tests.helpers import collision_diff
+from tests.helpers import contact_refresh_scenes
 from tests.helpers import debris_ghost_scenes
+from tests.helpers import proximity_build_scenes
 from tests.helpers import render_half_scenes
+from tests.helpers import step_scan_scenes
 
+#: R8 (frames_table_scenes) and R9 (subsystem_match_scenes) mirror no
+#: production frame step: frame_of and the subsystem match are queries
+#: their readers make on demand, and the recorders call them directly.
 RECORDERS = {
     "render_half_scenes": render_half_scenes,
     "collision_diff": collision_diff,
     "debris_ghost_scenes": debris_ghost_scenes,
+    "audio_pump_scenes": audio_pump_scenes,
+    "contact_refresh_scenes": contact_refresh_scenes,
+    "proximity_build_scenes": proximity_build_scenes,
+    "step_scan_scenes": step_scan_scenes,
 }
 
 
@@ -93,3 +106,13 @@ def test_the_recorders_drive_through_drive_frame():
         collision_diff.record)
     assert "drive_frame(w, f, beat, ghost_dt)" in inspect.getsource(
         debris_ghost_scenes.run)
+    assert "drive_frame(w, f, beat)" in inspect.getsource(
+        audio_pump_scenes.run)
+    assert "drive_frame(w, None, None)" in inspect.getsource(
+        audio_pump_scenes.preroll)
+    assert "drive_frame(w, f, beat)" in inspect.getsource(
+        contact_refresh_scenes.run)
+    assert "drive_frame(w, name, step, doors)" in inspect.getsource(
+        proximity_build_scenes.run_build)
+    assert "drive_frame(w, k, beat, serial0)" in inspect.getsource(
+        step_scan_scenes.run)
