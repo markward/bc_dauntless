@@ -214,3 +214,69 @@ def test_held_compute_never_sees_a_thread_write():
     nc.drain()
     p2 = ours.GetWorldLocation()
     assert (p2.x, p2.y, p2.z) == (5000.0, 6000.0, 7000.0)
+
+
+# ── never an older value over a newer main write (final review W-3) ────────
+# _main_or_queue's rule (native_combat.py) and collision_state's C-2: a
+# queued absolute write lands at the drain only if no main-thread door write
+# to that slot's position (or rotation) came after it was queued. A queued
+# write that lands does not count, so queued writes still land in order; a
+# kernel's write is no door write (the held-compute test above).
+
+def test_a_main_position_write_after_the_queue_survives_the_drain():
+    xi, xg = _slot()
+    out = _on_thread(lambda: _h.transform_set_position(xi, xg, 4.0, 5.0, 6.0))
+    assert "error" not in out, out
+    _h.transform_set_position(xi, xg, 7.0, 8.0, 9.0)     # the newer write
+    nc.drain()
+    assert _h.transform_offmain_pending() == 0
+    assert tuple(_h.transform_get_position(xi, xg)) == (7.0, 8.0, 9.0)
+    _h.transform_free(xi, xg)
+
+
+def test_a_main_rotation_write_after_the_queue_survives_the_drain():
+    xi, xg = _slot()
+    _h.transform_set_rotation(xi, xg, _IDENT)
+    out = _on_thread(lambda: _h.transform_set_rotation(xi, xg, _ROT_A))
+    assert "error" not in out, out
+    _h.transform_set_rotation(xi, xg, _ROT_B)            # the newer write
+    nc.drain()
+    assert tuple(_h.transform_get_rotation(xi, xg)) == _ROT_B
+    _h.transform_free(xi, xg)
+
+
+def test_a_superseded_slot_field_leaves_the_other_field_landing():
+    """The rule is per slot AND per field: a main position write drops the
+    queued position, never the queued rotation."""
+    xi, xg = _slot()
+    _h.transform_set_rotation(xi, xg, _IDENT)
+
+    def writes():
+        _h.transform_set_position(xi, xg, 4.0, 5.0, 6.0)
+        _h.transform_set_rotation(xi, xg, _ROT_A)
+
+    out = _on_thread(writes)
+    assert "error" not in out, out
+    _h.transform_set_position(xi, xg, 7.0, 8.0, 9.0)
+    nc.drain()
+    assert tuple(_h.transform_get_position(xi, xg)) == (7.0, 8.0, 9.0)
+    assert tuple(_h.transform_get_rotation(xi, xg)) == _ROT_A
+    _h.transform_free(xi, xg)
+
+
+def test_a_queued_write_after_the_main_write_still_lands():
+    """Only a write the main thread superseded is dropped: one queued
+    after the main write is the newer value, and two queued writes with no
+    main write between land in order."""
+    xi, xg = _slot()
+    _h.transform_set_position(xi, xg, 7.0, 8.0, 9.0)
+
+    def writes():
+        _h.transform_set_position(xi, xg, 4.0, 5.0, 6.0)
+        _h.transform_set_position(xi, xg, 1.5, 2.5, 3.5)
+
+    out = _on_thread(writes)
+    assert "error" not in out, out
+    nc.drain()
+    assert tuple(_h.transform_get_position(xi, xg)) == (1.5, 2.5, 3.5)
+    _h.transform_free(xi, xg)

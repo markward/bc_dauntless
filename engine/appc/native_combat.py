@@ -6452,7 +6452,9 @@ def drain(boundary: bool = False) -> None:
     First, the transform store's off-main records (Stage 11+12 Task A2,
     spec 2026-11-20 ruling 6; store_offmain.h): a position / rotation write
     or a free another thread made, applied in the order made (a record
-    whose slot went stale first is skipped, logged once). They are store
+    whose slot went stale first is skipped, logged once; a write a later
+    main-thread door write to the same slot field superseded is dropped,
+    _main_or_queue's rule; final review W-3). They are store
     writes, which the main thread may make while a kernel session is open,
     so they do not wait for one to close.
 

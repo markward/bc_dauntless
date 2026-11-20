@@ -19,10 +19,22 @@
 // native_combat.drain() (transform_offmain_drain, first, before the
 // pending frees and queued pushes). A queued write is invisible until then:
 // no read-your-writes overlay (ruling 6; a reader on the writing thread sees
-// the old pose until the drain). An absolute write applied at the drain
-// replaces a main-thread write made after it was queued, as a queued owned
-// field's does (Stage 7b). A record whose handle went stale before the drain
-// (its slot freed) is skipped, logged once per process on stderr.
+// the old pose until the drain). A record whose handle went stale before the
+// drain (its slot freed) is skipped, logged once per process on stderr.
+//
+// NEVER AN OLDER VALUE OVER A NEWER MAIN WRITE (_main_or_queue's rule,
+// native_combat.py; collision_state's C-2; final review W-3, our design):
+// each slot counts its main-thread DOOR writes, position and rotation apart
+// (transform_set_position / _set_rotation's main halves call
+// note_main_position / note_main_rotation); a queued write carries the
+// count it saw, and at the drain it lands only if no door write to that
+// slot field came since -- else it is dropped (not counted as applied). A
+// queued write that lands does not count, so queued writes still land in
+// call order. A kernel's store write (kernel M, the collision step, K3, the
+// tractor, the warp-in step) is no door write: it integrates from what it
+// read, and the queued write still lands over it at the drain (the
+// deferral, test_store_offmain.py's held-compute test). Frees and the
+// alloc are unchanged.
 //
 // The main-thread test is the descriptors' own (aitree.cc
 // on_descriptor_main_thread, host_bindings.cc on_main_thread):
@@ -74,6 +86,11 @@ void queue_position(std::uint32_t index, std::uint32_t generation, double x, dou
 void queue_rotation(std::uint32_t index, std::uint32_t generation,
                     const std::array<double, 9>& r);
 void queue_free(std::uint32_t index, std::uint32_t generation);
+
+// The doors' main-thread halves: count a write to the slot's position /
+// rotation (the supersede rule above).
+void note_main_position(std::uint32_t index);
+void note_main_rotation(std::uint32_t index);
 
 std::size_t pending();
 // Main thread only: apply the queued records in order; the number applied

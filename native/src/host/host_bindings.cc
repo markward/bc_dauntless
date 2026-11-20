@@ -22413,6 +22413,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               dauntless::combat::refuse_during_compute(
                   "transform_set_position");
               dauntless::transform_store().set_position(i, g, x, y, z);
+              so::note_main_position(i);   // supersedes a queued write (W-3)
           },
           py::arg("index"), py::arg("generation"),
           py::arg("x"), py::arg("y"), py::arg("z"),
@@ -22431,6 +22432,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               dauntless::combat::refuse_during_compute(
                   "transform_set_rotation");
               dauntless::transform_store().set_rotation(i, g, r);
+              so::note_main_rotation(i);   // supersedes a queued write (W-3)
           },
           py::arg("index"), py::arg("generation"), py::arg("rot9"),
           "Off the main thread: queued for native_combat.drain().");

@@ -19,13 +19,16 @@ namespace dauntless::host::store_offmain {
 
 namespace {
 
-enum class Kind : std::uint8_t { Position, Rotation, Free };
+enum class Kind : std::uint8_t { Position, Rotation, Free, Superseded };
 
 struct Record {
     Kind kind;
     std::uint32_t index;
     std::uint32_t generation;
     std::array<double, 9> v;  // Position: v[0..2]; Rotation: all nine
+    // The slot field's main-thread door writes when it was queued (a write
+    // only; final review W-3).
+    std::uint64_t seen = 0;
 };
 
 std::mutex& queue_mutex() {
@@ -39,9 +42,34 @@ std::vector<Record>& queue() {
     return *q;
 }
 
+// THE SUPERSEDE RULE's counts (final review W-3): per slot index, the main
+// thread's door writes to its position ([0]) and rotation ([1]), under the
+// queue's mutex. Keyed by index alone: a record whose slot was freed and
+// reissued is stale at the drain and skipped anyway. Never destroyed.
+std::vector<std::array<std::uint64_t, 2>>& main_writes() {
+    static auto* w = new std::vector<std::array<std::uint64_t, 2>>();
+    return *w;
+}
+
+int field_of(Kind k) { return k == Kind::Position ? 0 : 1; }
+
+// The count under the mutex (0 for a slot never written on the main thread).
+std::uint64_t main_writes_locked(std::uint32_t index, int field) {
+    const auto& w = main_writes();
+    return index < w.size() ? w[index][field] : 0;
+}
+
 void push(Record r) {
     const std::lock_guard<std::mutex> lock(queue_mutex());
+    if (r.kind != Kind::Free) r.seen = main_writes_locked(r.index, field_of(r.kind));
     queue().push_back(r);
+}
+
+void note_main_write(std::uint32_t index, int field) {
+    const std::lock_guard<std::mutex> lock(queue_mutex());
+    auto& w = main_writes();
+    if (index >= w.size()) w.resize(static_cast<std::size_t>(index) + 1, {0, 0});
+    ++w[index][field];
 }
 
 bool g_logged_stale = false;
@@ -98,6 +126,10 @@ void queue_free(std::uint32_t index, std::uint32_t generation) {
     push(Record{Kind::Free, index, generation, {}});
 }
 
+void note_main_position(std::uint32_t index) { note_main_write(index, 0); }
+
+void note_main_rotation(std::uint32_t index) { note_main_write(index, 1); }
+
 std::size_t pending() {
     const std::lock_guard<std::mutex> lock(queue_mutex());
     return queue().size();
@@ -116,10 +148,18 @@ std::size_t apply(const char* door, bool writes) {
     {
         const std::lock_guard<std::mutex> lock(queue_mutex());
         batch.swap(queue());
+        // A write a main-thread door write to its slot field superseded
+        // since it was queued never lands (W-3): dropped, not counted.
+        if (writes)
+            for (Record& r : batch)
+                if (r.kind != Kind::Free &&
+                    main_writes_locked(r.index, field_of(r.kind)) != r.seen)
+                    r.kind = Kind::Superseded;
     }
     TransformStore& store = transform_store();
     std::size_t applied = 0;
     for (const Record& r : batch) {
+        if (r.kind == Kind::Superseded) continue;
         if (!writes && r.kind != Kind::Free) continue;
         try {
             switch (r.kind) {
@@ -131,6 +171,8 @@ std::size_t apply(const char* door, bool writes) {
                     break;
                 case Kind::Free:
                     store.free(r.index, r.generation);
+                    break;
+                case Kind::Superseded:
                     break;
             }
             ++applied;
