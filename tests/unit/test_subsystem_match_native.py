@@ -168,10 +168,9 @@ def test_every_filter_shape_matches_the_frozen_python_body():
         assert [id(s) for s in got] == [id(s) for s in want], f
 
 
-def test_the_filter_resolves_through_the_held_function_for_non_ints(
-        monkeypatch):
-    """A Property class in the tag slot (a pre-flip save) is the held
-    subsystem_class_for_ct's to normalise; the table answers exact ints."""
+def test_the_filter_resolves_through_the_held_function_for_non_ints():
+    """A Property class in the tag slot (a pre-flip save) is normalised by
+    the held subsystem_class_for_ct; the table answers exact ints."""
     ship = ShipClass_Create("Test")
     ship.SetHull(HullSubsystem("Hull"))
     assert _drain(ship, ship.StartGetSubsystemMatch(App.HullProperty)) == \
@@ -245,3 +244,25 @@ def test_a_ship_overriding_the_match_methods_is_used_by_the_rating(monkeypatch):
     assert "start" in calls and "next" in calls, calls
     s = ai_native.stats()["select"]
     assert s["python"] == 0, s
+
+
+def test_the_iterator_is_gc_tracked_and_traverses_its_items():
+    """F-2: the iterator holds strong references to subsystems, so it is
+    GC-tracked and tp_traverse reports them (the list_iterator it replaced
+    did): a cycle through one (an iterator kept on a subsystem it holds) is
+    then visible to the collector. (Not tested by a weakref going None: every
+    subsystem is also held by the row object table until the mirror clears,
+    so no object here is ever garbage; the traverse is what the collector
+    sees.) A spent iterator holds nothing."""
+    import gc
+    ship = ShipClass_Create("Cycle")
+    hull = HullSubsystem("Hull")
+    ship.SetHull(hull)
+    it = ship.StartGetSubsystemMatch(App.CT_HULL_SUBSYSTEM)
+    hull._kept_iter = it
+    assert gc.is_tracked(it)
+    assert any(r is hull for r in gc.get_referents(it))
+    assert any(r is it for r in gc.get_referents(hull.__dict__))
+    assert next(it) is hull
+    assert not any(r is hull for r in gc.get_referents(it))
+    gc.collect()                      # the traverse and clear run: no crash

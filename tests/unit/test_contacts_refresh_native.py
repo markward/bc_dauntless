@@ -129,3 +129,58 @@ def test_extra_attribute_is_dropped_like_replace():
         assert got == want and vars(got) == vars(want)
     finally:
         _end()
+
+
+def _frozen_refresh(contacts, observer):
+    """A frozen copy of the deleted perception.refresh_distances body
+    (ca70fd81b): _surface_gu + dataclasses.replace, positions read from the
+    ships' world locations (the transform store's doubles)."""
+    ox, oy, oz = observer.GetWorldLocation().x, observer.GetWorldLocation().y, \
+        observer.GetWorldLocation().z
+    out = []
+    for c in contacts:
+        p = c.ship.GetWorldLocation()
+        dx, dy, dz = p.x - ox, p.y - oy, p.z - oz
+        d = (dx * dx + dy * dy + dz * dz) ** 0.5
+        r = c.ship.GetRadius()
+        out.append(dataclasses.replace(
+            c, surface_gu=d - r if d > r else 0.0))
+    return tuple(out)
+
+
+def _hexrow(rec):
+    return tuple(v.hex() if isinstance(v, float) else v
+                 for v in (getattr(rec, f.name)
+                           for f in dataclasses.fields(rec)))
+
+
+def test_randomized_differential_against_the_deleted_body_hex():
+    """F-1: seeded random positions and radii (tiny, huge, d == r exactly,
+    zero) against a frozen copy of the deleted Python body; every field of
+    every record equal, floats by .hex()."""
+    import random
+    rng = random.Random(1112)
+    try:
+        w = scenes.World()
+        a = scenes.make_set("A")
+        obs = scenes.ship(w, a, "Player", (1.5, -2.25, 0.125), radius=2.0)
+        ships = []
+        mags = (1e-9, 1e-3, 1.0, 37.5, 1e4, 1e7, 1e12)
+        for k in range(60):
+            m = rng.choice(mags)
+            pos = tuple(rng.uniform(-m, m) for _ in range(3))
+            r = rng.choice((0.0, 1e-9, rng.uniform(0, m), 5.0, 1e9))
+            ships.append(scenes.ship(w, a, "S%d" % k, pos, radius=r))
+        # d == r exactly: a 3-4-5 offset from the observer, radius 5.
+        ships.append(scenes.ship(w, a, "Edge", (4.5, 1.75, 0.125), radius=5.0))
+        # d just inside / outside, and exactly on the observer.
+        ships.append(scenes.ship(w, a, "On", (1.5, -2.25, 0.125), radius=0.0))
+        contacts = tuple(scenes.contact(s, k) for k, s in enumerate(ships))
+        got = _h.contacts_refresh(contacts, obs)
+        want = _frozen_refresh(contacts, obs)
+        assert len(got) == len(want) == len(contacts)
+        for g, x in zip(got, want):
+            assert type(g) is type(x)
+            assert _hexrow(g) == _hexrow(x)
+    finally:
+        _end()

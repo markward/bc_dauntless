@@ -66,7 +66,25 @@ struct MatchIter {
 
 PyTypeObject* g_iter_type = nullptr;
 
+// GC support (the list_iterator it replaces was GC-tracked): the items are
+// strong references, so a cycle through an iterator kept on its ship must be
+// visible to the collector.
+int iter_traverse(PyObject* o, visitproc visit, void* arg) {
+    auto* it = reinterpret_cast<MatchIter*>(o);
+    Py_VISIT(Py_TYPE(o));
+    for (Py_ssize_t k = it->i; k < it->n; ++k) Py_VISIT(it->items[k]);
+    return 0;
+}
+
+int iter_clear(PyObject* o) {
+    auto* it = reinterpret_cast<MatchIter*>(o);
+    for (Py_ssize_t k = 0; k < it->n; ++k) Py_CLEAR(it->items[k]);
+    it->i = it->n;
+    return 0;
+}
+
 void iter_dealloc(PyObject* o) {
+    PyObject_GC_UnTrack(o);
     auto* it = reinterpret_cast<MatchIter*>(o);
     for (Py_ssize_t k = 0; k < it->n; ++k) Py_XDECREF(it->items[k]);
     PyMem_Free(it->items);
@@ -91,7 +109,7 @@ PyObject* iter_next(PyObject* o) { return iter_step(o); }
 
 // A new iterator owning `items` (stolen: on failure they are released).
 PyObject* make_iter(std::vector<PyObject*>& items) {
-    auto* it = PyObject_New(MatchIter, g_iter_type);
+    auto* it = PyObject_GC_New(MatchIter, g_iter_type);
     if (it == nullptr) {
         for (PyObject* s : items) Py_DECREF(s);
         return nullptr;
@@ -107,6 +125,7 @@ PyObject* make_iter(std::vector<PyObject*>& items) {
         return PyErr_NoMemory();
     }
     for (std::size_t k = 0; k < items.size(); ++k) it->items[k] = items[k];
+    PyObject_GC_Track(reinterpret_cast<PyObject*>(it));
     return reinterpret_cast<PyObject*>(it);
 }
 
@@ -301,12 +320,15 @@ PyMethodDef register_def = {
 
 PyType_Slot iter_slots[] = {
     {Py_tp_dealloc, reinterpret_cast<void*>(&iter_dealloc)},
+    {Py_tp_traverse, reinterpret_cast<void*>(&iter_traverse)},
+    {Py_tp_clear, reinterpret_cast<void*>(&iter_clear)},
     {Py_tp_iter, reinterpret_cast<void*>(&iter_self)},
     {Py_tp_iternext, reinterpret_cast<void*>(&iter_next)},
     {0, nullptr},
 };
 PyType_Spec iter_spec = {"_dauntless_host.subsystem_match_iterator",
-                         static_cast<int>(sizeof(MatchIter)), 0, Py_TPFLAGS_DEFAULT,
+                         static_cast<int>(sizeof(MatchIter)), 0,
+                         Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
                          iter_slots};
 
 }  // namespace
