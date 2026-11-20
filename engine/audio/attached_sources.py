@@ -28,7 +28,10 @@ try:
     _audio = _dauntless_host.audio
 except (ImportError, AttributeError):
     _h = None
-    _audio = None  # tests can still import the module shape
+    # Without the native module the module can only be IMPORTED (its shape):
+    # attach / detach / pump / node_world_position's table calls would raise
+    # on `_h.` -- they are not usable.
+    _audio = None
 
 
 # Guide §3: BC's unitsPerMeter = 1.0 means the engine treats one game unit as
@@ -115,7 +118,8 @@ def node_world_position(node) -> Optional[tuple[float, float, float]]:
 # Python; any other node is read through its GetWorldLocation by the C
 # pump, with node_world_position's checks, counted
 # (`_dauntless_host.audio_attach_counts()["python_nodes"]`).
-# reset_mission_state and tests/helpers/in_flight.py empty it.
+# Emptied only by tests/helpers/in_flight.py IN_FLIGHT_RESETS (ruling E1-2);
+# it survives a mission swap (reset_mission_state leaves it alone).
 
 # pump()'s "ask frames.viewing_set() now" default (tick_audio passes the
 # view it has already computed).

@@ -18,7 +18,12 @@
 // overwrites a present one IN PLACE (dict order); render_roster_drop
 // erases one (a re-insert is then at the end); render_roster_clear empties
 // it; a new owner's takeover is a clear and a set per item. Keys compare by
-// identity (ships do: no __eq__ / __hash__ on the engine's objects).
+// identity (ships do: no __eq__ / __hash__ on the engine's objects). OUR
+// design (ruling 10), not BC's or the SDK's: a key type that defines
+// __eq__ / __hash__ would be a different key here than in the dict, so the
+// roster and the map would disagree on membership; the cost if the engine
+// ever gives ships a value hash is a desynced roster (the P-17 audit,
+// tests/unit/test_render_roster.py, would show it).
 //
 // ROWS: an entry keeps the handle its door read; a key whose row is freed
 // (a test's forget_rows) reads row-less (`live_handle` -1: the generation
@@ -34,6 +39,11 @@
 // paths go with it, so an object that later joins is a first sighting.
 // (The session's Python dicts and the interpolation buffer's track are
 // dropped by the map's drop hook: engine/core/tracked_instances.py.)
+// KNOWN EDGE (P-9): a Python callout made inside a feed item that drops an
+// entry mid-item (no production callout does; a test's can) leaves the glow
+// state and emitter store the item then writes for that instance until the
+// next reset: the drop's forget ran BEFORE the item's write, and the entry
+// is gone, so no later drop forgets it.
 //
 // THREADS (ruling AB-2): the feeds read the roster on the main thread; the
 // session map has no real off-main writer, so every door refuses off the

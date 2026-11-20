@@ -51,7 +51,9 @@ another value) is handed to the owner's DROP HOOK (``set_drop_hook``: the
 session prunes its per-instance dicts there). THREADS (ruling AB-2): the
 native render feeds read the roster; the session map has no real off-main
 writer, so the owner refuses a mutation off the main thread, before the
-map changes (RuntimeError). Non-owners are unchanged. An owner that dies
+map changes (RuntimeError). Non-owners are unchanged. The map changes BEFORE the roster (the door order above): a native door that
+raises (only a test, or a released compute, can make one) leaves the two
+desynced (P-3); no production path reaches it. An owner that dies
 without a clear leaves the roster as it leaves the rows' iids: the next
 owner's takeover (or a reset) empties it.
 """

@@ -449,7 +449,7 @@ struct EmitterRow {
     // A part one of the ship's lights sits on is detached where the pose
     // table cannot show it (the ship unposed, or the part not in the
     // table): the caller's read of `_parts_detached` against the
-    // registration (native_render_feed._emit_split).
+    // registration (the deleted native_render_feed._emit_split, native App layer Stage 11+12 Task D1).
     bool detached_unseen = false;
     // hull_breakup.severed_mask(iid) (Instance::severed_parts).
     uint32_t severed = 0;

@@ -12,7 +12,9 @@ fix wave's by_design damage calls and collected-object skips.
 The render feed's own stock pin was the 64-ship lockstep of
 tests/integration/test_native_render_feed_differential.py (no golden scene
 reaches the feed), retired with its oracle at native App layer Stage 11+12
-Task D1; its contract is R1 (tests/unit/test_render_half_vectors.py).
+Task D1; its contract is R1 (tests/unit/test_render_half_vectors.py), and its
+stock pin is tests/unit/test_render_items_stock_native.py (the native items
+run, zero Python bodies, on the stock scenes).
 """
 import pytest
 
