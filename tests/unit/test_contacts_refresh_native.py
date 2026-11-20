@@ -105,6 +105,34 @@ def test_records_equal_dataclasses_replace():
         _end()
 
 
+def _has_materialised_dict(obj) -> bool:
+    """True when *obj*'s attributes live in a real instance dict rather than
+    CPython's inline values. The collector visits a materialised dict as one
+    referent and inline values one by one, so this reads the layout without
+    touching ``__dict__`` (which would itself materialise the dict)."""
+    import gc
+    return any(isinstance(r, dict) for r in gc.get_referents(obj))
+
+
+def test_measured_records_keep_inline_attribute_values():
+    """A refreshed record is built the way ``dataclasses.replace`` builds one,
+    down to the attribute layout: its fields stay CPython's inline values,
+    never a materialised instance dict. A dict-backed record loses 3.11's
+    inline-value attribute reads; every reader of the contact list (the
+    target menu rows, the sensors panel) paid ~1.7x per field read
+    (perf-register SIG-258)."""
+    try:
+        w, (alpha, big, haven, other) = _scene()
+        want = dataclasses.replace(w.contacts[0], surface_gu=1.0)
+        assert not _has_materialised_dict(want)  # the reference layout
+        got = _h.contacts_refresh(w.contacts, w.observer)
+        for k in (0, 1):
+            assert got[k] is not w.contacts[k]  # measured, newly built
+            assert not _has_materialised_dict(got[k]), k
+    finally:
+        _end()
+
+
 def test_early_returns_hand_back_the_tuple():
     try:
         w, _ = _scene()

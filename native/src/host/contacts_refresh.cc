@@ -177,7 +177,11 @@ const std::vector<py::object>& field_names(PyTypeObject* t) {
 // from c's dataclass FIELDS only (getattr each, surface_gu replaced), so a
 // non-field attribute on c is dropped exactly as replace drops it (Contact
 // has no __post_init__, InitVar or init=False field, so __init__ would only
-// set the fields).
+// set the fields). Each field is set the way the frozen __init__ sets it,
+// object.__setattr__ (PyObject_GenericSetAttr), so the record keeps CPython's
+// inline attribute values. Never fill PyObject_GenericGetDict's dict: that
+// materialises the instance dict and every later field read loses the
+// inline-value fast path (~1.7x per read on 3.11; perf-register SIG-258).
 PyObject* replaced(PyObject* c, double value) {
     PyTypeObject* t = Py_TYPE(c);
     const std::vector<py::object>& names = field_names(t);
@@ -186,16 +190,21 @@ PyObject* replaced(PyObject* c, double value) {
     PyObject* n = t->tp_new(t, empty, nullptr);  // object.__new__
     Py_DECREF(empty);
     if (n == nullptr) return nullptr;
-    PyObject* nd = PyObject_GenericGetDict(n, nullptr);
+    static PyObject* surface = nullptr;
+    if (surface == nullptr) surface = PyUnicode_InternFromString("surface_gu");
     PyObject* f = PyFloat_FromDouble(value);
-    bool ok = nd != nullptr && f != nullptr;
+    bool ok = surface != nullptr && f != nullptr;
     for (std::size_t i = 0; ok && i < names.size(); ++i) {
-        PyObject* v = PyObject_GetAttr(c, names[i].ptr());
-        ok = v != nullptr && PyDict_SetItem(nd, names[i].ptr(), v) == 0;
+        PyObject* name = names[i].ptr();
+        if (PyUnicode_Compare(name, surface) == 0) {
+            ok = PyObject_GenericSetAttr(n, name, f) == 0;
+            continue;
+        }
+        if (PyErr_Occurred()) { ok = false; break; }
+        PyObject* v = PyObject_GetAttr(c, name);
+        ok = v != nullptr && PyObject_GenericSetAttr(n, name, v) == 0;
         Py_XDECREF(v);
     }
-    ok = ok && PyDict_SetItemString(nd, "surface_gu", f) == 0;
-    Py_XDECREF(nd);
     Py_XDECREF(f);
     if (!ok) {
         Py_DECREF(n);
