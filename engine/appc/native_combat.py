@@ -406,6 +406,10 @@ _REQUIRED_BINDINGS = (
     "ai_by_id", "condition_script_by_id",
     "condition_by_obj_id", "condition_obj_id_forget",
     "condition_obj_ids_clear",
+    # The transform store's off-main queue (Stage 11+12 Task A2,
+    # store_offmain.h), applied first by drain().
+    "transform_offmain_drain", "transform_offmain_pending",
+    "transform_offmain_clear",
 )
 
 
@@ -6396,9 +6400,17 @@ def drain(boundary: bool = False) -> None:
     Python records (a collection it triggers) waits for the next drain. A
     push that raises is logged once per site; the rest still apply.
     `boundary`: a tick boundary, where no session should be open, so a
-    skipped drain there is logged once."""
+    skipped drain there is logged once.
+
+    First, the transform store's off-main records (Stage 11+12 Task A2,
+    spec 2026-11-20 ruling 6; store_offmain.h): a position / rotation write
+    or a free another thread made, applied in the order made (a record
+    whose slot went stale first is skipped, logged once). They are store
+    writes, which the main thread may make while a kernel session is open,
+    so they do not wait for one to close."""
     if _off_main():
         return
+    _h.transform_offmain_drain()
     if not (_pending_pushes or _h.combat_pending_free_count()):
         if _owned_pending:
             _clear_owned_pending()  # a flag left set on an empty queue

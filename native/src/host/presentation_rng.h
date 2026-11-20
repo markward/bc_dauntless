@@ -4,7 +4,11 @@
 // D1; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md
 // §7.2 D1, decision 3: re-sequenced, not an MT19937 port). ONE process-wide
 // presrng::Generator (presentation_rng_core.h), main thread only, the GIL
-// held. engine/appc/presentation_rng.py's draws ARE these bindings (no
+// held: each draw binding (rand, random, uniform, gauss, randrange) raises
+// RuntimeError "presentation_rng: main thread only" on a thread other than
+// native_combat._MAIN_IDENT, before it logs or draws (Stage 11+12 Task A2,
+// spec 2026-11-20 ruling 7; the C draws below are the main thread's
+// callers', unchecked). engine/appc/presentation_rng.py's draws ARE these bindings (no
 // Python frame); its scope() / in_scope() / check_gameplay stay Python.
 //
 //   presrng_reset(seed=0x9E5E17)   reseed (any int, reduced mod 2^64); the

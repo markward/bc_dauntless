@@ -276,6 +276,23 @@ the END against C-664..C-667.
   forwarders' off-main bodies (condition_set_active, `_dispatch_lost_focus`,
   the detach, the B5 mutators) stay.
 
+*As built (Task A2):* the queue is `native/src/host/store_offmain.{h,cc}`
+(one locked list of position / rotation / free records; a record whose
+slot went stale before the drain is skipped and logged once on stderr).
+Order in the doors: the set and free doors test the thread FIRST, so an
+off-main call never reaches the store or A1's tripwire, which now guards
+their main-thread halves (A1's tripwire test names its thread the main one
+to reach them); the alloc runs the tripwire first, then the off-main
+refusal. `native_combat.drain()` applies the store queue first, also with a
+kernel session open (a main-thread store write is allowed then). P's
+main-thread test and the store's are one function
+(`store_offmain::on_main_thread`). The walk's one dead branch was
+`owned_fast`'s `pending_off_main()` read-your-writes test: `owned_get` is
+called only inside the walk, and `owned_set` / `memo_row` keep their own
+main-thread test, which their off-main callers (`dispatch_lost_focus_impl`,
+`aitree_eval_conditional`) reach. The held-compute test holds kernel M
+(which reads and writes the store), not K0 (which reads no transform).
+
 **A3. The frames table on the Set row.** `push_set_frame` (the existing
 door, same callers, plus `resolve.reset_cache`'s re-push) also writes
 `set_frame_sys` (int64: a process-wide interned id of the frame key's

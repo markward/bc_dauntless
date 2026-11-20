@@ -864,7 +864,13 @@ def test_store_and_effect_doors_refuse_while_a_compute_is_released():
     refused (RuntimeError naming the door) and changes nothing; the
     refused post's references are released. The probe holds the compute;
     the thread holds the GIL and is in no NoPythonScope (the scope is the
-    computing thread's), so no Debug guard fires on it."""
+    computing thread's), so no Debug guard fires on it.
+
+    Since Task A2 (store_offmain.h) a store door called off
+    native_combat._MAIN_IDENT never reaches the store (the writes and the
+    free queue for the drain; test_store_offmain.py), so the tripwire guards
+    the doors' MAIN-thread halves: the thread here is named the main thread
+    (`_MAIN_IDENT` is its ident) for its calls, so they take those halves."""
     import sys
     import threading
     import time
@@ -885,6 +891,15 @@ def test_store_and_effect_doors_refuse_while_a_compute_is_released():
                and time.monotonic() < until):
             time.sleep(0.0005)
         out["depth"] = _h.combat_compute_depth()
+        main_ident = nc._MAIN_IDENT
+        nc._MAIN_IDENT = threading.get_ident()
+        try:
+            _calls()
+        finally:
+            nc._MAIN_IDENT = main_ident
+        _h.combat_gil_probe_step()
+
+    def _calls():
         for name, call in (
                 ("transform_alloc", _h.transform_alloc),
                 ("transform_free", lambda: _h.transform_free(xi, xg)),
@@ -901,7 +916,6 @@ def test_store_and_effect_doors_refuse_while_a_compute_is_released():
                 out[name] = None
             except RuntimeError as e:
                 out[name] = str(e)
-        _h.combat_gil_probe_step()
 
     _h.combat_gil_probe_arm(False)
     _h.combat_gil_probe_take()
@@ -926,6 +940,7 @@ def test_store_and_effect_doors_refuse_while_a_compute_is_released():
     assert _h.combat_effect_size() == queued
     assert sys.getrefcount(sentinel) == refs
     assert tuple(_h.transform_get_position(xi, xg)) == (1.0, 2.0, 3.0)
+    assert _h.transform_offmain_pending() == 0
     _h.transform_set_position(xi, xg, 4.0, 5.0, 6.0)
     assert tuple(_h.transform_get_position(xi, xg)) == (4.0, 5.0, 6.0)
     _h.transform_free(xi, xg)

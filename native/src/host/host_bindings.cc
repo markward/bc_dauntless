@@ -35,6 +35,7 @@
 #include "ai_mutators.h"
 #include "ai_ids.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
 #include "vfx_bindings.h"
 #include "hit_present.h"
 #include "instance_id_type.h"
@@ -22137,19 +22138,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // the alloc, free and set doors throw std::logic_error (RuntimeError)
     // while a compute is released, as register_row does: a released kernel
     // (kernel M) reads and writes the store.
-    m.def("transform_alloc", []() {
+    // THE OFF-MAIN RULE (store_offmain.h; Stage 11+12 Task A2, ruling 6):
+    // off native_combat._MAIN_IDENT's thread the set doors queue a record
+    // and the free is deferred, all applied in order by native_combat.drain()
+    // -- the store is never touched there, so a released compute never sees
+    // another thread's write -- and the alloc raises. The tripwire guards
+    // the main-thread halves (the alloc's first: a refusal names the
+    // compute, as before).
+    namespace so = dauntless::host::store_offmain;
+    const auto main_thread = []() {
+        const int main = so::on_main_thread();
+        if (main < 0) throw py::error_already_set();
+        return main == 1;
+    };
+    m.def("transform_alloc", [main_thread]() {
               dauntless::combat::refuse_during_compute("transform_alloc");
+              if (!main_thread())
+                  throw std::runtime_error(
+                      "transform_alloc: off the main thread "
+                      "(native_combat._MAIN_IDENT)");
               return dauntless::transform_store().alloc();
           },
-          "Allocate a transform slot. Returns (index, generation).");
+          "Allocate a transform slot. Returns (index, generation). Main thread "
+          "only (RuntimeError off it).");
 
     m.def("transform_free",
-          [](std::uint32_t i, std::uint32_t g) {
+          [main_thread](std::uint32_t i, std::uint32_t g) {
+              if (!main_thread()) return so::queue_free(i, g);
               dauntless::combat::refuse_during_compute("transform_free");
               dauntless::transform_store().free(i, g);
           },
           py::arg("index"), py::arg("generation"),
-          "Release a transform slot. Raises RuntimeError if the handle is stale.");
+          "Release a transform slot. Raises RuntimeError if the handle is stale. "
+          "Off the main thread: deferred to native_combat.drain().");
 
     m.def("transform_get_position",
           [](std::uint32_t i, std::uint32_t g) {
@@ -22158,13 +22179,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("index"), py::arg("generation"));
 
     m.def("transform_set_position",
-          [](std::uint32_t i, std::uint32_t g, double x, double y, double z) {
+          [main_thread](std::uint32_t i, std::uint32_t g, double x, double y, double z) {
+              if (!main_thread()) return so::queue_position(i, g, x, y, z);
               dauntless::combat::refuse_during_compute(
                   "transform_set_position");
               dauntless::transform_store().set_position(i, g, x, y, z);
           },
           py::arg("index"), py::arg("generation"),
-          py::arg("x"), py::arg("y"), py::arg("z"));
+          py::arg("x"), py::arg("y"), py::arg("z"),
+          "Off the main thread: queued for native_combat.drain().");
 
     m.def("transform_get_rotation",
           [](std::uint32_t i, std::uint32_t g) {
@@ -22174,12 +22197,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Row-major nine doubles.");
 
     m.def("transform_set_rotation",
-          [](std::uint32_t i, std::uint32_t g, const std::array<double, 9>& r) {
+          [main_thread](std::uint32_t i, std::uint32_t g, const std::array<double, 9>& r) {
+              if (!main_thread()) return so::queue_rotation(i, g, r);
               dauntless::combat::refuse_during_compute(
                   "transform_set_rotation");
               dauntless::transform_store().set_rotation(i, g, r);
           },
-          py::arg("index"), py::arg("generation"), py::arg("rot9"));
+          py::arg("index"), py::arg("generation"), py::arg("rot9"),
+          "Off the main thread: queued for native_combat.drain().");
+    so::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {

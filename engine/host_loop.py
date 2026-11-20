@@ -7572,6 +7572,10 @@ def reset_mission_state(renderer=None) -> None:
     # keep the old groups and events alive.
     _native_host.tickq_clear("groups")
     _native_host.tickq_clear("conditions")
+    # Transform writes and frees another thread queued for the drain
+    # (Stage 11+12 Task A2, store_offmain.h): their handles are the old
+    # mission's slots.
+    _native_host.transform_offmain_clear()
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked

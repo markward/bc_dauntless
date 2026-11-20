@@ -1,0 +1,164 @@
+// native/src/host/store_offmain.cc -- the transform store's off-main queue
+// and the shared main-thread test (store_offmain.h).
+#include "store_offmain.h"
+
+#include <cstdio>
+#include <mutex>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+#include "dauntless/combat/mirror.h"
+#include "dauntless/transform_store.h"
+#include "gil_guard.h"
+
+namespace py = pybind11;
+
+namespace dauntless::host::store_offmain {
+
+namespace {
+
+enum class Kind : std::uint8_t { Position, Rotation, Free };
+
+struct Record {
+    Kind kind;
+    std::uint32_t index;
+    std::uint32_t generation;
+    std::array<double, 9> v;  // Position: v[0..2]; Rotation: all nine
+};
+
+std::mutex& queue_mutex() {
+    static auto* m = new std::mutex();
+    return *m;
+}
+
+// Never destroyed (no teardown order); holds no Python object.
+std::vector<Record>& queue() {
+    static auto* q = new std::vector<Record>();
+    return *q;
+}
+
+void push(Record r) {
+    const std::lock_guard<std::mutex> lock(queue_mutex());
+    queue().push_back(r);
+}
+
+bool g_logged_stale = false;
+
+}  // namespace
+
+int on_main_thread() {
+    DAUNTLESS_REQUIRE_GIL("store_offmain::on_main_thread");
+    static PyObject* mod = nullptr;  // engine.appc.native_combat, held for good
+    static PyObject* name = nullptr;
+    if (name == nullptr) {
+        name = PyUnicode_InternFromString("_MAIN_IDENT");
+        if (name == nullptr) return -1;
+    }
+    if (mod == nullptr) {
+        mod = PyImport_ImportModule("engine.appc.native_combat");
+        if (mod == nullptr) return -1;
+    }
+    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);  // borrowed
+    if (v == nullptr) {
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_SystemError,
+                            "store_offmain: engine.appc.native_combat has no _MAIN_IDENT");
+        return -1;
+    }
+    if (!PyLong_CheckExact(v)) return 0;  // the module's != then queues
+    const unsigned long ident = PyLong_AsUnsignedLong(v);
+    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
+        PyErr_Clear();  // out of range: never this thread
+        return 0;
+    }
+    return PyThread_get_thread_ident() == ident ? 1 : 0;
+}
+
+void queue_position(std::uint32_t index, std::uint32_t generation, double x, double y,
+                    double z) {
+    push(Record{Kind::Position, index, generation, {x, y, z, 0, 0, 0, 0, 0, 0}});
+}
+
+void queue_rotation(std::uint32_t index, std::uint32_t generation,
+                    const std::array<double, 9>& r) {
+    push(Record{Kind::Rotation, index, generation, r});
+}
+
+void queue_free(std::uint32_t index, std::uint32_t generation) {
+    push(Record{Kind::Free, index, generation, {}});
+}
+
+std::size_t pending() {
+    const std::lock_guard<std::mutex> lock(queue_mutex());
+    return queue().size();
+}
+
+std::size_t drain() {
+    // A store door on the main thread: the compute tripwire, as the four
+    // doors' main-thread halves (a released kernel M reads and writes the
+    // store).
+    dauntless::combat::refuse_during_compute("transform_offmain_drain");
+    std::vector<Record> batch;
+    {
+        const std::lock_guard<std::mutex> lock(queue_mutex());
+        batch.swap(queue());
+    }
+    TransformStore& store = transform_store();
+    std::size_t applied = 0;
+    for (const Record& r : batch) {
+        try {
+            switch (r.kind) {
+                case Kind::Position:
+                    store.set_position(r.index, r.generation, r.v[0], r.v[1], r.v[2]);
+                    break;
+                case Kind::Rotation:
+                    store.set_rotation(r.index, r.generation, r.v);
+                    break;
+                case Kind::Free:
+                    store.free(r.index, r.generation);
+                    break;
+            }
+            ++applied;
+        } catch (const StaleHandle& e) {
+            // Its slot was freed (or recycled) before the drain: nothing to
+            // write. The rest still apply.
+            if (!g_logged_stale) {
+                g_logged_stale = true;
+                std::fprintf(stderr,
+                             "[transform-store] an off-main write or free met a stale "
+                             "handle at the drain and was skipped (%s); logged once\n",
+                             e.what());
+            }
+        }
+    }
+    return applied;
+}
+
+void clear() {
+    const std::lock_guard<std::mutex> lock(queue_mutex());
+    queue().clear();
+}
+
+void install(py::module_& m) {
+    m.def("transform_offmain_pending", []() { return pending(); },
+          "The transform store's off-main records awaiting the drain "
+          "(store_offmain.h; tests).");
+    m.def("transform_offmain_drain",
+          []() {
+              const int main = on_main_thread();
+              if (main < 0) throw py::error_already_set();
+              if (main == 0)
+                  throw std::runtime_error(
+                      "transform_offmain_drain: off the main thread "
+                      "(native_combat._MAIN_IDENT)");
+              return drain();
+          },
+          "Apply the transform store's off-main records in order (main thread; "
+          "native_combat.drain()): the number applied, a stale one skipped.");
+    m.def("transform_offmain_clear", []() { clear(); },
+          "Drop the transform store's off-main records unapplied (the mission "
+          "swap and the per-test reset).");
+}
+
+}  // namespace dauntless::host::store_offmain

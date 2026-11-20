@@ -36,6 +36,7 @@ set(HOST_BINDINGS_SOURCES
     effect_drain.cc
     hit_present.cc
     instance_id_type.cc
+    store_offmain.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no

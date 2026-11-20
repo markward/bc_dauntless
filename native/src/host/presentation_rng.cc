@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "presentation_rng_core.h"
+#include "store_offmain.h"  // the main-thread test
 
 namespace dauntless::host::presrng {
 namespace {
@@ -154,6 +155,20 @@ int raise_range(Range r, std::int64_t start, std::int64_t stop) {
     return -1;
 }
 
+// THE MAIN THREAD ONLY (native App layer Stage 11+12 Task A2, spec ruling
+// 7): each draw binding refuses a thread other than native_combat's
+// `_MAIN_IDENT` (store_offmain::on_main_thread, the descriptors' own test)
+// with RuntimeError, before it logs or draws. 0, or -1 with an error.
+int require_main() {
+    const int main = dauntless::host::store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main == 0) {
+        PyErr_SetString(PyExc_RuntimeError, "presentation_rng: main thread only");
+        return -1;
+    }
+    return 0;
+}
+
 // ── The bindings ────────────────────────────────────────────────────────────
 
 PyObject* reset_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
@@ -170,6 +185,7 @@ PyObject* reset_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* rand_fn(PyObject*, PyObject* n) {
+    if (require_main() < 0) return nullptr;
     if (g_log != nullptr && log_fast(g_name_rand, &n, 1) < 0) return nullptr;
     std::int64_t v;
     if (PyLong_CheckExact(n)) {
@@ -197,11 +213,13 @@ PyObject* rand_fn(PyObject*, PyObject* n) {
 }
 
 PyObject* random_fn(PyObject*, PyObject*) {
+    if (require_main() < 0) return nullptr;
     if (g_log != nullptr && log_fast(g_name_random, nullptr, 0) < 0) return nullptr;
     return PyFloat_FromDouble(gen().random());
 }
 
 PyObject* uniform_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (require_main() < 0) return nullptr;
     if (g_log != nullptr && log_fast(g_name_uniform, args, nargs) < 0) return nullptr;
     if (check_nargs("uniform", nargs, 2) < 0) return nullptr;
     double a, b;
@@ -210,6 +228,7 @@ PyObject* uniform_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* gauss_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (require_main() < 0) return nullptr;
     if (g_log != nullptr && log_fast(g_name_gauss, args, nargs) < 0) return nullptr;
     if (check_nargs("gauss", nargs, 2) < 0) return nullptr;
     double mu, sigma;
@@ -218,6 +237,7 @@ PyObject* gauss_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 }
 
 PyObject* randrange_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (require_main() < 0) return nullptr;
     if (g_log != nullptr && log_fast(g_name_randrange, args, nargs) < 0) return nullptr;
     if (nargs < 1 || nargs > 3) {
         PyErr_Format(PyExc_TypeError, "randrange() takes from 1 to 3 positional arguments "

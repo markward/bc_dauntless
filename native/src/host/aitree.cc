@@ -19,7 +19,6 @@
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
 #include "native_roster.h"
-#include "owned_descr.h"  // read-your-writes: pending_off_main
 
 #include "instance_dict.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
@@ -635,10 +634,12 @@ int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
 #else
     namespace mg = method_getters::detail;
     if (resolve_owned(s, n) < 0) return -1;
-    // Read-your-writes (Stage 7b, spec §5.4): off the main thread with an
-    // owned write queued, the descriptor's Python body reads (it overlays
-    // the queue). On the main thread: one false bool.
-    if (owned_descr::pending_off_main()) return 0;
+    // No off-main read-your-writes branch here (Stage 11+12 Task A2, spec
+    // ruling 8): owned_get runs only inside the walk, which refuses any
+    // thread but native_combat._MAIN_IDENT first (require_main_walk); the
+    // off-main bodies that reach owned_set (dispatch_lost_focus_impl) and
+    // memo_row (aitree_eval_conditional) take the descriptor there by their
+    // own main-thread test, which follows this.
     PyObject* d = k1_built_dict(node);
     if (d == nullptr || !mg::str_keys_only(d)) return 0;
     PyObject* const name = n->*s.name;
