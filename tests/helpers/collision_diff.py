@@ -153,7 +153,7 @@ def fresh_world() -> None:
     host_loop.reset_mission_state(None)
     gc.collect()
     App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
-    debris_chunk.clear(None)
+    debris_chunk.clear(False)
     headless_mission.clear_in_flight()
     native_combat.drain(boundary=True)
     collision_state.clear()
@@ -699,27 +699,26 @@ def _v_drive(objs, spin=False):
     return beat
 
 
-class _VNullRenderer:
-    def set_visible(self, *a):
-        pass
-
-    def set_world_transform(self, *a):
-        pass
-
-    def destroy_instance(self, *a):
-        pass
+def _v_chunk_tick():
+    """The chunks' frame, as host_loop runs it: the viewed set pushed, then
+    the native chunk tick (Stage 11+12 Task C2). The scenes' chunks have no
+    render instance (iid 0: a null renderer's outcome, as before)."""
+    import _dauntless_host as _h
+    from engine.systems import frames
+    _h.frame_view_set(frames.viewing_set())
+    _h.chunks_tick(DT)
 
 
 def _v_chunk(parent, s, label, pos, vel, ang, n):
-    from engine.appc import debris_chunk
     from engine.appc.debris_chunk import DebrisChunk
     from engine.appc.math import TGMatrix3
+    # Constructing a chunk makes it live (the newest), as the deleted
+    # `_live.append` did here.
     c = DebrisChunk(0, parent, 3, 40.0, 0.8, 1.0, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(*pos), TGMatrix3(), TGPoint3(*vel),
                     TGPoint3(*ang), 0x7C100000 + n)
     c._containing_set = s
     collision_state.set_overlay(c, None)
-    debris_chunk._live.append(c)
     return c
 
 
@@ -830,7 +829,6 @@ def _v_cross_region(rng, mp):
 
 
 def _v_chunk_strike(rng, mp):
-    from engine.appc import debris_chunk
     s = _v_set()
     parent = _v_ship(s, "Parent", (-50.0, 0.0, 0.0))
     target = _v_ship(s, "Target", (0.0, 0.0, 0.0), radius=2.0)
@@ -839,12 +837,11 @@ def _v_chunk_strike(rng, mp):
               for i, (pos, vel) in enumerate(
                   (((4.0, 0.2, 0.0), (-3.0, 0.0, 0.0)),
                    ((0.0, 4.2, 0.1), (0.0, -2.5, 0.0))))]
-    renderer = _VNullRenderer()
     mover = _v_drive([parent, target])
 
     def beat(f):
         mover(f)
-        debris_chunk.tick(DT, renderer)
+        _v_chunk_tick()
     return Scene([parent, target] + chunks, beat=beat)
 
 
@@ -1023,19 +1020,17 @@ def _v_planet_impact(rng, mp):
 def _v_chunk_chunk(rng, mp):
     """Two chunks of one parent striking each other (no events: a chunk
     party posts none), the parent far away."""
-    from engine.appc import debris_chunk
     s = _v_set()
     parent = _v_ship(s, "Parent", (-80.0, 0.0, 0.0))
     chunks = [_v_chunk(parent, s, "c%d" % i, pos, vel, ang, i)
               for i, (pos, vel, ang) in enumerate((
                   ((0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.1, 0.0, 0.3)),
                   ((2.2, 0.3, 0.0), (-2.0, 0.0, 0.0), (0.0, -0.2, 0.1))))]
-    renderer = _VNullRenderer()
     mover = _v_drive([parent])
 
     def beat(f):
         mover(f)
-        debris_chunk.tick(DT, renderer)
+        _v_chunk_tick()
     return Scene([parent] + chunks, beat=beat)
 
 

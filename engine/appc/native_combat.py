@@ -310,18 +310,20 @@ _REQUIRED_BINDINGS = (
     # Collision-owned state in C++ (native App layer, Stage 1).
     "combat_test_coll_is_warping", "combat_test_coll_offset",
     "combat_coll_get", "combat_coll_set_overlay", "combat_coll_add_overlay",
-    "combat_coll_set_on", "combat_coll_set_disabled", "combat_coll_chunk_add",
+    "combat_coll_set_on", "combat_coll_set_disabled",
     "combat_coll_forget", "combat_coll_clear", "combat_coll_set_pieces",
     "combat_test_coll_pieces",
     # The contact geometry twins and the debris chunk pose row (Task 4).
-    "combat_coll_chunk_push", "combat_test_coll_chunk",
+    "combat_test_coll_chunk",
     "combat_test_coll_snapshot", "combat_test_coll_world_radius",
     "combat_test_coll_closest_on_ellipsoid", "combat_test_coll_piece_overlap",
     "combat_test_coll_bubble_contact", "combat_test_coll_hull_contact",
     "combat_test_coll_shield_contact", "combat_test_coll_scuff_radius",
     # The collision step (Task 5).
-    "combat_coll_begin", "combat_coll_next", "combat_coll_take_chunk_poses",
-    "combat_coll_end",
+    "combat_coll_begin", "combat_coll_next", "combat_coll_end",
+    # The debris chunks, native (Stage 11+12 Task C2, debris_chunks.h).
+    "chunk_spawn", "chunks_tick", "chunks_live", "chunks_clear", "chunk_row",
+    "chunk_set", "chunks_set_render_observer", "chunks_counts",
     # The sets the step's frames table drops for an unresolved frame (Track
     # A+B fix round 1, ruling AB-3; native_collisions.frame_skips).
     "combat_coll_frame_skips", "combat_coll_reset_frame_skips",

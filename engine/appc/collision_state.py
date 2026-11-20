@@ -3,8 +3,10 @@ flag and the EnableCollisionsWith disabled-id set.
 
 These three values live in C++ (native/src/combat/collision_store.h), keyed
 by the object's mirror Object handle (``obj.__dict__["_nslot"]``) or, for a
-debris chunk, by its ``_ckey``. Everything in the engine reads and writes
-them through this module.
+debris chunk, by its ``_ckey`` (its record's key, set while it is live by
+``_dauntless_host.chunk_spawn``; the record IS the chunk's pose row since
+native App layer Stage 11+12 Task C2, native/src/host/debris_chunks.h).
+Everything in the engine reads and writes them through this module.
 
 An object with no key (a duck-typed test double with neither a mirror row
 nor a chunk key; a Torpedo, row-less by design, has no collision state)
@@ -130,39 +132,9 @@ def set_collision_with(obj, peer_id, enabled) -> None:
     set_disabled_ids(obj, ids)
 
 
-def register_chunk(chunk) -> None:
-    chunk.__dict__["_ckey"] = _h().combat_coll_chunk_add()
-
-
-def push_chunk(chunk) -> None:
-    """Push `chunk`'s pose row (what the native collision step reads of a
-    DebrisChunk: GetWorldLocation, GetWorldRotation row-major, GetVelocity,
-    the body-frame _current_angular_velocity or None, GetMass, GetRadius,
-    GetScale, GetObjID and its set's mirror handle, -1 for none)."""
-    ck = chunk.__dict__.get("_ckey")
-    if ck is None:
-        return
-    loc, vel = chunk._loc, chunk._vel
-    cav = chunk._current_angular_velocity
-    s = chunk.__dict__.get("_containing_set")  # owned-guard: DebrisChunk, no ObjectClass
-    sh = s.__dict__.get("_nslot", -1) if s is not None else -1
-    _h().combat_coll_chunk_push(
-        ck, (loc.x, loc.y, loc.z), chunk._rot.as_tuple(),
-        (vel.x, vel.y, vel.z),
-        None if cav is None else (cav.x, cav.y, cav.z),
-        chunk.mass, chunk.radius, chunk.scale, chunk._obj_id, sh)
-
-
-def release_chunk(chunk) -> None:
-    ck = chunk.__dict__.get("_ckey")
-    if ck is not None:
-        _h().combat_coll_forget(_CHUNK, ck)
-        # Drop the key too: a later ASK re-push (or an overlay write) must
-        # not recreate a store entry nothing will ever forget.
-        chunk.__dict__.pop("_ckey", None)
-
-
 def clear() -> None:
+    """The collision state and the refusal count. The debris chunks'
+    records are the chunk table's (``_dauntless_host.chunks_clear``)."""
     _refusals["keyless"] = 0
     h = _h()
     if h is not None and hasattr(h, "combat_coll_clear"):

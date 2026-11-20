@@ -174,7 +174,7 @@ def _fixed() -> tuple:
         _computed_getters() + _event_bus() + _node_getters() + \
         _ai_condition_getters() + _set_getters() + \
         _child_getters() + _torpedo_getters() + _timers() + \
-        _time_slice() + _particles()
+        _time_slice() + _particles() + _debris_chunks()
 
 
 def _torpedo_getters() -> tuple:
@@ -784,6 +784,45 @@ def _timers() -> tuple:
         mgr + ("get_time", "TGTimerManager.get_time",
                "The manager's clock, in seconds (game time for "
                "g_kTimerManager)."),
+    )
+
+
+def _debris_chunks() -> tuple:
+    """The debris chunk's getters (native App layer Stage 11+12 Task C2;
+    native/src/host/debris_chunks.h): a chunk is a record in the collision
+    store, and DebrisChunk (engine/appc/debris_chunk.py) is a thin class
+    whose surface -- the one collisions._resolve_body and every other
+    reader of a body reads -- reads that record: the live row its
+    ``_ckey`` names, else the last values it was released with
+    (``_crow``). Each returns a fresh TGPoint3 / TGMatrix3 / float, where
+    the deleted Python returned its own attribute objects.
+    ``SetTranslateXYZ`` writes the record (``float()`` of each, as
+    ``TGPoint3(float(x), ...)`` did). Spec
+    docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §6.2
+    C2."""
+    chunk = ("engine.appc.debris_chunk", "DebrisChunk")
+
+    def row(name, doc):
+        return chunk + (name, "DebrisChunk.%s" % name, doc)
+    return (
+        row("GetWorldLocation", "The PIECE's centre (world, its set's "
+            "coordinates), a fresh TGPoint3."),
+        row("GetTranslate", "The PIECE's centre, a fresh TGPoint3 (the same "
+            "record read as GetWorldLocation)."),
+        row("SetTranslateXYZ", "SetTranslateXYZ(x, y, z): move the piece's "
+            "centre (the record)."),
+        row("GetWorldRotation", "The chunk's world rotation, a fresh "
+            "TGMatrix3 (row-major, column-vector convention)."),
+        row("GetVelocity", "The chunk's velocity (GU/s), a fresh TGPoint3."),
+        row("GetRadius", "The chunk's collision radius, already its world "
+            "size in GU (collisions.world_radius does not scale it)."),
+        row("GetMass", "The chunk's mass: the parent's, by its share of "
+            "the parent's cells."),
+        row("GetScale", "The RENDER scale of the parent's shared model (not "
+            "a size factor)."),
+        row("GetObjID", "The chunk's own id (far above any SDK ObjID band)."),
+        row("GetContainingSet", "The set the piece's coordinates are "
+            "expressed in: its parent's at severance, or None."),
     )
 
 

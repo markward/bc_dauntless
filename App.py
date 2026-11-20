@@ -2377,6 +2377,11 @@ apply_constants(
     correct_existing=CORRECT_EXISTING, named_stub_factory=_NamedStub,
 )
 
+# DebrisChunk's getters are C method descriptors too (Stage 11+12 Task C2):
+# its module is imported here so install_all finds the class (nothing App
+# imports above reaches it).
+from engine.appc import debris_chunk as _debris_chunk  # noqa: E402,F401
+
 # The App getters that are C method descriptors (native App layer Stage 4a;
 # engine/appc/c_getters.py): each defining module installed its own right
 # after the class body; this checks every one is in place (raises if not).

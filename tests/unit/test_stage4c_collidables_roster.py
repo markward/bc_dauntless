@@ -8,7 +8,7 @@ The contract is ORDER EQUALITY with the frozen walk
 step is handed -- members in ``_sets`` order, each set in slot order with
 multiplicity, the ``GetRadius() > 0.0`` filter read per member at scan time
 (GetRadius's own rule), row-less members refused and counted, then the
-debris-chunk tail in ``debris_chunk._live`` order -- is the one the walk
+debris-chunk tail in the chunks' live order (``debris_chunk.live()``) -- is the one the walk
 gives. Pair order, and so ET_OBJECT_COLLISION / ET_PLANET_COLLISION order,
 follows from it (the bit-exact differential,
 tests/integration/test_native_collisions_differential.py, checks the
@@ -48,12 +48,12 @@ DT = 1.0 / 60.0
 def _clean():
     _set_current_game(None)
     App.g_kSetManager._sets.clear()
-    debris_chunk._live.clear()
+    debris_chunk.clear(False)
     nc.reset()
     native_collisions.reset_counts()
     nc.configure({})
     yield
-    debris_chunk._live.clear()
+    debris_chunk.clear(False)
     App.g_kSetManager._sets.clear()
     nc.reset()
     native_collisions.reset_counts()
@@ -122,8 +122,7 @@ def _chunk(parent, pos, label):
     c = DebrisChunk(0, parent, 3, 40.0, 0.8, 1.0, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(*pos), m, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(0.0, 0.0, 0.0), 0x7C200000 + label)
-    collision_state.set_overlay(c, None)
-    debris_chunk._live.append(c)
+    collision_state.set_overlay(c, None)   # constructed: live (C2)
     return c
 
 
@@ -254,7 +253,7 @@ def test_the_scenes_reach_every_case():
     kinds = set()
     for seed in range(8):
         App.g_kSetManager._sets.clear()
-        debris_chunk._live.clear()
+        debris_chunk.clear(False)
         made = _scene(seed)
         listed = [o for s in App.g_kSetManager._sets.values()
                   for o in s._objects.values()]

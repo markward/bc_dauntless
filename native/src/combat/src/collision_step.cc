@@ -170,16 +170,6 @@ void CollisionStep::end() {
     q_ = 1;
 }
 
-std::vector<ChunkPose> CollisionStep::take_chunk_poses() {
-    std::vector<ChunkPose> out;
-    for (const int64_t key : dirty_chunks_) {
-        const ChunkRow* r = cs_.chunk(key);
-        if (r) out.push_back({key, r->loc[0], r->loc[1], r->loc[2]});
-    }
-    dirty_chunks_.clear();
-    return out;
-}
-
 // ── Live reads and writes ───────────────────────────────────────────────────
 
 std::optional<Vec3> CollisionStep::offset(int64_t set_a, int64_t set_b) {
@@ -236,10 +226,7 @@ void CollisionStep::set_position(int kind, int64_t key, const Vec3& p) {
     if (kind == kCollChunk) {
         ChunkRow* r = cs_.chunk_mut(key);
         if (!r) throw std::runtime_error("collision step: chunk has no row");
-        r->loc = p;
-        if (std::find(dirty_chunks_.begin(), dirty_chunks_.end(), key) ==
-            dirty_chunks_.end())
-            dirty_chunks_.push_back(key);
+        r->loc = p;   // the chunk's own record (Stage 11+12 Task C2)
         return;
     }
     const ObjectRow* o = m_.object(key);

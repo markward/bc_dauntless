@@ -15,7 +15,8 @@ planet (suns included) of every set, ``_sets`` order, each set in slot order
 with multiplicity, kept when ``obj.GetRadius() > 0.0`` read per member at
 scan time (the getter's own body where the call reaches it, else the call:
 method_getters.cc, -ffp-contract=off), then the live debris chunks in
-``debris_chunk._live`` order. That is the frozen walk
+their live order (``debris_chunk.live()``, the native chunk table's). That
+is the frozen walk
 (tests/helpers/collision_oracle.iter_collidables) entry for entry, so the
 pair order -- and with it ET_OBJECT_COLLISION / ET_PLANET_COLLISION order --
 is unchanged (tests/unit/test_stage4c_collidables_roster.py). No Python walk
@@ -26,9 +27,10 @@ engine caller, pinned by test_avoid_obstacles_engine_node.py).
 THE DRIVER (``tick``). The roster (above) less its refused entries
 (below) is held in a list for the whole step so no object it names is
 freed mid-step. Each entry is a (kind, key) of the C++
-collision store: a mirror Object handle, or a debris chunk's key (its pose
-row pushed here first, so a chunk spawned after ``debris_chunk.tick`` has
-one). Then the native step (native/src/combat/src/collision_step.cc):
+collision store: a mirror Object handle, or a debris chunk's key (its
+record IS its pose row since native App layer Stage 11+12 Task C2, so a
+chunk spawned after the chunk tick has one). Then the native step
+(native/src/combat/src/collision_step.cc):
 
 * ``combat_coll_begin`` applies and decays every overlay, then snapshots
   the bodies of the entries whose ``_collisions_enabled`` twin holds;
@@ -49,8 +51,9 @@ one). Then the native step (native/src/combat/src/collision_step.cc):
   when it returns IMPACT; it reads every later pair's live state (the
   disabled ids, positions, shields), so a handler's change is seen exactly
   as the Python loop sees it.
-* A chunk's moves are written back to ``chunk._loc`` (a new ``TGPoint3``,
-  as ``SetTranslateXYZ``) before each record's side effects and at the end.
+* A chunk's moves land in its record, which its getters read: nothing is
+  written back (Stage 11+12 Task C2; before, ``chunk._loc`` was rewritten
+  before each record's side effects and at the end).
 
 A ROSTER ENTRY WITH NO KEY (neither a mirror row nor a chunk key: only a
 test's forget_rows or an unregistered double since native_combat._drop
@@ -68,7 +71,6 @@ from __future__ import annotations
 
 import sys
 
-from engine.appc import collision_state
 from engine.systems import frames
 
 IMPACT, GRIND, ASK = 1, 2, 3
@@ -152,16 +154,6 @@ class _Ref:
         self.obj = obj
 
 
-def _write_chunks(h, chunks) -> None:
-    """The native step's chunk moves into ``chunk._loc``, as
-    ``DebrisChunk.SetTranslateXYZ`` writes them."""
-    from engine.appc.math import TGPoint3
-    for key, x, y, z in h.combat_coll_take_chunk_poses():
-        c = chunks.get(key)
-        if c is not None:
-            c._loc = TGPoint3(x, y, z)
-
-
 def _refuse(o) -> None:
     """A roster entry with no key: refused, left out of the frame (module
     docstring), counted and logged once per type."""
@@ -181,77 +173,56 @@ def tick(dt: float, ship_instances=None) -> list:
     from engine.appc import native_combat as nc
     from engine.dev_combat_cheats import (disable_collisions_active,
                                           disable_npc_shields_active)
-    from engine.appc import debris_chunk
     h = nc._h
-    chunks: dict = {}
     # The members: the Collidables roster with GetRadius() > 0.0, in the
     # frozen walk's order (module docstring, THE ROSTER).
     objects, keys, refused = h.combat_collidables()
     kinds = [0] * len(keys)
     for o in refused:
         _refuse(o)
-    # The tail: the live debris chunks, in _live order, as the walk
-    # appended them (not set members; at most debris_chunk's cap).
-    for o in debris_chunk.live():
-        d = o.__dict__
-        ck = d.get("_ckey")
-        if ck is not None:
-            collision_state.push_chunk(o)
-            chunks[ck] = o
-            objects.append(o)
-            kinds.append(1)
-            keys.append(ck)
-            continue
-        slot = d.get("_nslot")
-        if slot is None:
-            _refuse(o)
-            continue
+    # The tail: the live debris chunks, in their live order, as the walk
+    # appended them (not set members; at most debris_chunk's cap). Each
+    # live chunk has a record, under its _ckey.
+    for o in h.chunks_live():
         objects.append(o)
-        kinds.append(0)
-        keys.append(slot)
+        kinds.append(1)
+        keys.append(o.__dict__["_ckey"])
     npc_off = bool(disable_npc_shields_active())
     player = nc._k2_player_handle() if npc_off else nc.REF_NONE
     failed = h.combat_coll_begin(
         kinds, keys, constants(), float(dt),
         not disable_collisions_active(), npc_off, player)
-    try:
-        if failed:
-            # A body the native snapshot cannot take: the overlays are
-            # applied; the pairs run in Python, on a fresh snapshot.
-            _write_chunks(h, chunks)
-            h.combat_coll_end()
-            _counts["python_frames"] += 1
-            for _i, why in failed:
-                _log_once(("snapshot", why),
-                          "a body the native snapshot cannot take (%s): "
-                          "this frame's pairs run in Python" % why)
-            return C.resolve_collisions(
-                [o for o in objects if C._collisions_enabled(o)],
-                ship_instances=ship_instances, dt=dt)
-        _counts["native_frames"] += 1
-        hits = []
-        while True:
-            r = h.combat_coll_next()
-            if r is None:
-                break
-            if chunks:
-                _write_chunks(h, chunks)
-            kind = r["kind"]
-            a, b = objects[r["i"]], objects[r["k"]]
-            if kind == IMPACT:
-                _counts["impacts"] += 1
-                hits.append(_impact(r, a, b, ship_instances))
-            elif kind == GRIND:
-                _counts["grinds"] += 1
-                _grind(r, a, b, ship_instances)
-            else:
-                hit = _ask(r, a, b, ship_instances, dt)
-                if hit is not None:
-                    hits.append(hit)
-        return hits
-    finally:
-        if chunks:
-            _write_chunks(h, chunks)
+    if failed:
+        # A body the native snapshot cannot take: the overlays are
+        # applied; the pairs run in Python, on a fresh snapshot.
+        h.combat_coll_end()
+        _counts["python_frames"] += 1
+        for _i, why in failed:
+            _log_once(("snapshot", why),
+                      "a body the native snapshot cannot take (%s): "
+                      "this frame's pairs run in Python" % why)
+        return C.resolve_collisions(
+            [o for o in objects if C._collisions_enabled(o)],
+            ship_instances=ship_instances, dt=dt)
+    _counts["native_frames"] += 1
+    hits = []
+    while True:
+        r = h.combat_coll_next()
+        if r is None:
+            break
+        kind = r["kind"]
+        a, b = objects[r["i"]], objects[r["k"]]
+        if kind == IMPACT:
+            _counts["impacts"] += 1
+            hits.append(_impact(r, a, b, ship_instances))
+        elif kind == GRIND:
+            _counts["grinds"] += 1
+            _grind(r, a, b, ship_instances)
+        else:
+            hit = _ask(r, a, b, ship_instances, dt)
+            if hit is not None:
+                hits.append(hit)
+    return hits
 
 
 def _points(r):
@@ -371,19 +342,7 @@ def _ask(r, a, b, ship_instances, dt):
     if (b.GetObjID() in C._collision_disabled_ids(a)
             or a.GetObjID() in C._collision_disabled_ids(b)):
         return None
-    hit = C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
-                          ship_instances, dt, b_offset=r["b_offset"])
-    _repush_chunks((a, b))
-    return hit
-
-
-def _repush_chunks(objs) -> None:
-    """A chunk Python moved (an ASK): its row must say so before the walk
-    resumes. Only a chunk still live: one released meanwhile (evicted,
-    cleared) has had its row forgotten, and a push would leave an orphan."""
-    from engine.appc import debris_chunk
-    from engine.appc.debris_chunk import DebrisChunk
-    for o in objs:
-        if (isinstance(o, DebrisChunk)
-                and any(c is o for c in debris_chunk._live)):
-            collision_state.push_chunk(o)
+    # A chunk Python moved here (SetTranslateXYZ) moved its record, which
+    # the walk reads when it resumes (Stage 11+12 Task C2: no re-push).
+    return C._respond_pair(_body(a, r["body_a"]), _body(b, r["body_b"]),
+                           ship_instances, dt, b_offset=r["b_offset"])

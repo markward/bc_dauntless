@@ -103,8 +103,9 @@ def _spawn_chunk(ship, ship_iid, part_name) -> None:
     chunk = debris_chunk.spawn(chunk_iid, ship, int(max(1.0, frac * 1000.0)),
                                centre, radius, parent_mass, 1000)
     if not shown and chunk is not None:
-        # debris_chunk.tick re-shows a chunk only when this flag says it hid
-        # it; a chunk born hidden must carry it too.
+        # The chunk tick (native, _dauntless_host.chunks_tick) re-shows a
+        # chunk only when this flag says it hid it; a chunk born hidden must
+        # carry it too.
         chunk._frame_hidden = True
 
 
@@ -122,13 +123,13 @@ def _copy_render_state(ship, chunk_iid) -> None:
     matter instead:
 
       * world -- the ship's OWN world pose, not create_instance's default
-        IDENTITY. This one is CRITICAL: debris_chunk.tick (which pushes the
+        IDENTITY. This one is CRITICAL: the chunk tick (which pushes the
         chunk's real, drifting pose every frame) runs BEFORE
         collisions.tick_collisions, so a collision-triggered severance would
         otherwise draw its first frame at the world origin, in MODEL units,
         at scale 1 -- 100x too big, sitting at the centre of the map.
         It is pushed in the VIEWED set's coordinates (frames.in_view from the
-        ship's set), exactly as debris_chunk.tick pushes every later frame; a
+        ship's set), exactly as the chunk tick pushes every later frame; a
         ship outside the viewed frame (or nothing viewed) gives a chunk that
         starts hidden, and this returns False so the caller can mark it.
       * rim_eligible / rim_strength -- every ship hull is rim-eligible

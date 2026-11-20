@@ -26,11 +26,9 @@ IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
     ("engine.audio.attached_sources", "_attached"),
     ("engine.audio.hum_allocator", "_humming"),
-    # Detached hull chunks + the per-ship breakup throttle: a chunk left
-    # live by one test is yielded by collisions.iter_collidables() in
-    # every later test, and a stale _pending_wear entry re-runs a split
-    # on a ship that no longer exists.
-    ("engine.appc.debris_chunk", "_live"),
+    # The per-ship breakup throttle: a stale _pending_wear entry re-runs a
+    # split on a ship that no longer exists. (The detached hull chunks are
+    # a native table since Stage 11+12 Task C2: IN_FLIGHT_RESETS.)
     ("engine.appc.hull_breakup", "_pending_wear"),
     ("engine.appc.hull_breakup", "_last_wear_check"),
     ("engine.appc.hull_breakup", "_severed"),
@@ -81,4 +79,13 @@ IN_FLIGHT_RESETS = (
     # step_scan.h; fix round 1 B-m2): Object row handles of the last tick;
     # left held, a later step could read an old arm's (or test's) handles.
     ("_dauntless_host", "combat_step_reset"),
+    # The debris chunk table (Stage 11+12 Task C2, debris_chunks.h): the
+    # chunk objects and their records. A chunk left live by one test is
+    # yielded by collisions.iter_collidables() in every later test.
+    # (`chunks_clear()`, no argument: nothing drawn, nothing destroyed.)
+    ("_dauntless_host", "chunks_clear"),
+    # Its TEST-ONLY render observer (`chunks_set_render_observer()`, no
+    # argument: off): left set, it would leak a callback into every later
+    # chunk tick.
+    ("_dauntless_host", "chunks_set_render_observer"),
 )

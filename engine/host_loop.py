@@ -7252,9 +7252,10 @@ def _check_mapped_bodies_untouched(view) -> None:
 def _push_frame_view() -> None:
     """The viewed set (frames.viewing_set()) to the native frames rows'
     scalar (native/src/host/frames_rows.h; native App layer Stage 11+12
-    Task A3): once a frame, live or frozen, immediately before its first
-    reader, the scene reconcile, which reads the same view. A row-less view
-    is -1 there (nothing viewed)."""
+    Task A3): once a frame, live or frozen, immediately before the scene
+    reconcile, which reads the same view. A row-less view is -1 there
+    (nothing viewed). The live frame's native chunk tick (Task C2) reads it
+    earlier, so _run_frame_sim also pushes it right before that tick."""
     _native_host.frame_view_set(_frames.viewing_set())
 
 
@@ -7530,8 +7531,10 @@ def reset_mission_state(renderer=None) -> None:
     projectiles.reset()
     from engine.rocks import death as _rock_death
     _rock_death.reset()
-    from engine.appc import debris_chunk as _debris_chunk
-    _debris_chunk.clear(renderer)
+    # The debris chunks (native, Stage 11+12 Task C2): with a renderer (the
+    # swap) their instances are destroyed too; the per-test reset (None)
+    # only empties the table.
+    _native_host.chunks_clear(renderer is not None)
     from engine.rocks import minors as _minors
     _minors.reset(renderer)
     from engine.rocks import promotion as _promotion
@@ -11328,9 +11331,14 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         _warp_state.sync_flythrough(_wv_state.get().is_active())
 
         with frame_profiler.scope("sim.debris_chunks"):
-            from engine.appc import debris_chunk as _debris_chunk
             with frame_profiler.scope("dc.tick"):
-                _debris_chunk.tick(_player_dt, r)
+                # The chunk tick is native (Stage 11+12 Task C2,
+                # native/src/host/debris_chunks.h): it reads the viewed set
+                # from the frames rows, so the view is pushed first, as it
+                # is at this point (the reconcile's push, _push_frame_view,
+                # comes later in the frame and pushes it again).
+                _h.frame_view_set(_frames.viewing_set())
+                _h.chunks_tick(_player_dt)
             from engine.appc import hull_breakup as _hull_breakup
             with frame_profiler.scope("dc.breakup_drain"):
                 _hull_breakup.drain()

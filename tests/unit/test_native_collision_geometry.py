@@ -198,8 +198,7 @@ def _chunk(rng, pos=None):
                     rng.uniform(0.1, 2.0), rng.uniform(0.5, 2.0),
                     TGPoint3(0.0, 0.0, 0.0), loc, _rot(rng),
                     TGPoint3(*_r3(rng, -5.0, 5.0)), _spin(rng), 0x7C000001)
-    _maybe_overlay(rng, c)
-    collision_state.push_chunk(c)
+    _maybe_overlay(rng, c)   # its record IS its pose row (Stage 11+12 C2)
     return c
 
 
@@ -579,7 +578,7 @@ def test_chunk_row_round_trips_and_is_forgotten():
     c = _chunk(rng)
     key = c.__dict__["_ckey"]
     assert _h.combat_test_coll_chunk(key) is not None
-    collision_state.release_chunk(c)
+    _h.chunks_clear(False)        # a release: the chunk table's (C2)
     assert _h.combat_test_coll_chunk(key) is None
     with pytest.raises(ValueError):
         _h.combat_test_coll_snapshot(1, key, _k())

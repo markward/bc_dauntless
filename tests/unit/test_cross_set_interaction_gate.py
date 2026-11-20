@@ -243,9 +243,9 @@ def _chunk_scene(other_in_same_set):
 @pytest.fixture
 def _no_chunks():
     from engine.appc import debris_chunk as dc
-    dc._live.clear()
+    dc.clear(False)
     yield
-    dc._live.clear()
+    dc.clear(False)
 
 
 def test_a_chunk_is_in_its_parents_set(_no_chunks):

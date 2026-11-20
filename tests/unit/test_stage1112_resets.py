@@ -106,3 +106,55 @@ def test_step_roster_dropped_by_reset():
     _in_flight_resets()
     assert not _h.combat_step_roster_held()
     nc.clear_step()
+
+
+def _spawned_chunk(parent):
+    """One chunk through the production spawn (a real render instance)."""
+    import random
+    from engine.appc import debris_chunk
+    return debris_chunk.spawn(_h.create_instance(0), parent, 5,
+                              (0.5, 0.0, 0.0), 0.3, 100.0, 100,
+                              rng=random.Random(1))
+
+
+def test_chunks_cleared_by_reset():
+    """Task C2: the debris chunk table (native/src/host/debris_chunks.h:
+    the chunk objects, their render instances and their records) is emptied
+    by both resets. A chunk dropped by a reset keeps answering its getters
+    from its last record, and a chunk made afterwards gets a fresh key, so
+    no later chunk's record is ever read through an old object."""
+    import App
+    from engine import host_loop
+    from engine.appc.sets import SetClass_Create
+    from engine.appc.ships import ShipClass_Create
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(s, "Chunks")
+    iids = []
+    try:
+        parent = ShipClass_Create("Parent")
+        parent.SetRadius(1.0)
+        parent.SetMass(100.0)
+        s.AddObjectToSet(parent, "Parent")
+        old = _spawned_chunk(parent)
+        iids.append(old.iid)
+        key = old.__dict__["_ckey"]
+        where = old.GetWorldLocation()
+        assert _h.chunks_live() == [old]
+        host_loop.reset_mission_state(None)
+        assert _h.chunks_live() == []
+        assert "_ckey" not in old.__dict__
+        assert _h.combat_test_coll_chunk(key) is None
+        new = _spawned_chunk(parent)
+        iids.append(new.iid)
+        assert new.__dict__["_ckey"] != key
+        new.SetTranslateXYZ(9.0, 9.0, 9.0)
+        got = old.GetWorldLocation()
+        assert (got.x, got.y, got.z) == (where.x, where.y, where.z)
+        assert _h.chunks_live() == [new]
+        _in_flight_resets()
+        assert _h.chunks_live() == []
+        assert "_ckey" not in new.__dict__
+    finally:
+        App.g_kSetManager.DeleteSet("Chunks")
+        for iid in iids:
+            _h.destroy_instance(iid)

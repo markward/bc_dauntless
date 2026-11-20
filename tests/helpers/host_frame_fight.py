@@ -51,7 +51,8 @@ HEADLESS_STANDINS = {
         "a renderer toggle (False: no nebula lightning)",
     "engine.renderer:volumetric_nebulae_enabled":
         "a renderer toggle (False: no nebula wake)",
-    "engine.appc.debris_chunk:tick": "spawns debris render instances (GL)",
+    "_dauntless_host:chunks_tick":
+        "pushes debris render instances (GL; native since Stage 11+12 C2)",
 }
 
 

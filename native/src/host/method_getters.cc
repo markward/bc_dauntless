@@ -8,6 +8,7 @@
 #include "time_slice_bindings.h"  // the TimeSlice scheduler (Stage 8b)
 #include "condition_edges.h"  // TGCondition.IsActive (Stage 9+10 Task B1)
 #include "particle_records.h"  // the particle controllers (Stage 9+10 Task D3)
+#include "debris_chunks.h"     // the debris chunks (Stage 11+12 Task C2)
 
 #include <array>
 #include <cstddef>
@@ -664,6 +665,19 @@ const Fixed kFixed[] = {
     {"AnimTSParticleController._effective_stop_age", &particles::effective_stop_age, METH_NOARGS},
     {"SparkParticleController.SetDamping", &particles::set_damping, METH_O},
     {"SparkParticleController.SetTailLength", &particles::set_tail_length, METH_O},
+    // The debris chunk's getters (Stage 11+12 Task C2, debris_chunks.h):
+    // the chunk's native record, read (and SetTranslateXYZ written).
+    {"DebrisChunk.GetWorldLocation", &debris_chunks::get_world_location, METH_NOARGS},
+    {"DebrisChunk.GetTranslate", &debris_chunks::get_translate, METH_NOARGS},
+    {"DebrisChunk.SetTranslateXYZ", fast<debris_chunks::set_translate_xyz>(),
+     METH_FASTCALL | METH_KEYWORDS},
+    {"DebrisChunk.GetWorldRotation", &debris_chunks::get_world_rotation, METH_NOARGS},
+    {"DebrisChunk.GetVelocity", &debris_chunks::get_velocity, METH_NOARGS},
+    {"DebrisChunk.GetRadius", &debris_chunks::get_radius, METH_NOARGS},
+    {"DebrisChunk.GetMass", &debris_chunks::get_mass, METH_NOARGS},
+    {"DebrisChunk.GetScale", &debris_chunks::get_scale, METH_NOARGS},
+    {"DebrisChunk.GetObjID", &debris_chunks::get_obj_id, METH_NOARGS},
+    {"DebrisChunk.GetContainingSet", &debris_chunks::get_containing_set, METH_NOARGS},
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},

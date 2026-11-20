@@ -25,7 +25,7 @@ try:
 except ImportError:
     _h = None
 
-assert _h is not None and hasattr(_h, "combat_coll_chunk_add"), (
+assert _h is not None and hasattr(_h, "chunks_tick"), (
     "stale build: rebuild build/ (cmake --build build -j 6)")
 
 FILE = cv.path("debris_ghost_vectors.json.gz")

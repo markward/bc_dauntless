@@ -281,13 +281,10 @@ def _breakup(monkeypatch):
     from engine.appc import debris_chunk as dc, damage_geometry as dg
     from engine.appc import hull_breakup
 
-    class _R:
-        def set_world_transform(self, *a): pass
-        def destroy_instance(self, *a): pass
-    dc.clear(_R()); dg.reset(); hull_breakup.reset(); particles.reset()
+    dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
     monkeypatch.setattr(dc, "spawn", lambda *a, **k: ("chunk", a[0]))
     yield hull_breakup
-    dc.clear(_R()); dg.reset(); hull_breakup.reset(); particles.reset()
+    dc.clear(True); dg.reset(); hull_breakup.reset(); particles.reset()
 
 
 def _controller(emit_from, emit_pos=None):

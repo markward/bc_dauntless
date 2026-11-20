@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine.appc import collision_state, debris_chunk  # noqa: E402
+from engine.appc import collision_state  # noqa: E402
 from engine.appc import hull_bounds as hb  # noqa: E402
 from engine.appc.debris_chunk import DebrisChunk  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
@@ -357,17 +357,6 @@ def test_cross_region_pair():
     assert not [r for r in cd.calls("apply_hit") if r[2][0][1] == "obj:C"]
 
 
-class _NullRenderer:
-    def set_visible(self, *a):
-        pass
-
-    def set_world_transform(self, *a):
-        pass
-
-    def destroy_instance(self, *a):
-        pass
-
-
 def test_debris_chunk_strike():
     def build(rng):
         s = _set()
@@ -383,15 +372,16 @@ def test_debris_chunk_strike():
                             0x7C100000 + i)
             c._containing_set = s
             c.__dict__["_diff_label"] = "chunk%d" % i
-            collision_state.set_overlay(c, None)
-            debris_chunk._live.append(c)
+            collision_state.set_overlay(c, None)   # constructed: live (C2)
             chunks.append(c)
-        renderer = _NullRenderer()
         mover = _drive([parent, target])
 
         def beat(f):
             mover(f)
-            debris_chunk.tick(DT, renderer)
+            # The chunks' frame (native since Stage 11+12 Task C2).
+            from engine.systems import frames
+            _h.frame_view_set(frames.viewing_set())
+            _h.chunks_tick(DT)
         return cd.Scene([parent, target] + chunks, beat=beat)
     _ok(build, 60)
     assert [r for r in cd.calls("apply_hit") if r[2][0][1] == "obj:Target"]

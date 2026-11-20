@@ -172,8 +172,16 @@ def test_debris_chunk_radius_is_not_multiplied_by_its_render_scale():
     """A DebrisChunk's GetRadius() is already its world size in GU; its
     GetScale() is the RENDER scale of a shared model, not a size factor."""
     from engine.appc import debris_chunk
-    c = debris_chunk.DebrisChunk.__new__(debris_chunk.DebrisChunk)
-    c.radius, c.scale = 0.3, 57.0
+    from engine.appc.math import TGMatrix3
+
+    class _Parent:
+        pass
+    # A chunk's numbers live in its native record (Stage 11+12 Task C2).
+    parent = _Parent()
+    c = debris_chunk.DebrisChunk(0, parent, 1, 1.0, 0.3, 57.0, None,
+                                 TGPoint3(), TGMatrix3(), TGPoint3(), None,
+                                 0x7C0FFFFF)
+    assert (c.radius, c.scale) == (0.3, 57.0)
     assert collisions.world_radius(c) == pytest.approx(0.3)
 
 
@@ -182,8 +190,7 @@ def test_hull_chunk_parent_mask_holds_until_clear_of_the_scaled_parent():
     parent's CONTACT boundary; that boundary now follows the parent's scale,
     so the release must too, or the grind path abrades a scaled parent."""
     from engine.appc import debris_chunk as dc
-    from tests.unit.test_debris_chunk import _FakeRenderer, _real_parent
-    r = _FakeRenderer()
+    from tests.unit.test_debris_chunk import _real_parent, _tick
     parent = _real_parent()
     parent.SetScale(3.0)
     c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
@@ -191,12 +198,12 @@ def test_hull_chunk_parent_mask_holds_until_clear_of_the_scaled_parent():
     p = parent.GetWorldLocation()
     unscaled = (c.GetRadius() + parent.GetBaseRadius()) * collisions.COLLISION_RADIUS_SCALE
     c._loc = TGPoint3(p.x + unscaled + 0.01, p.y, p.z)   # clear only of the raw sphere
-    dc.tick(0.0, r)
+    _tick(0.0)
     assert parent.GetObjID() in collision_state.disabled_ids(c)
     clear = c.GetRadius() * collisions.COLLISION_RADIUS_SCALE \
         + collisions.contact_radius(parent)
     c._loc = TGPoint3(p.x + clear + 0.01, p.y, p.z)
-    dc.tick(0.0, r)
+    _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
 

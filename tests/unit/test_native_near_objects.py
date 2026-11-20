@@ -136,9 +136,13 @@ def _grid(rng):
 
 
 def _debris(rng):
+    from engine.appc.math import TGMatrix3
     origin = ShipClass()
+    # A chunk is a native record (Stage 11+12 Task C2): it needs a rotation
+    # and a velocity (identity, rest); the near query reads neither.
     return DebrisChunk(0, origin, 1, 1.0, rng.choice([0.0, 2.0]), 1.0, None,
-                       TGPoint3(*_grid(rng)), None, None, None, 4242)
+                       TGPoint3(*_grid(rng)), TGMatrix3(), TGPoint3(), None,
+                       4242)
 
 
 class _Scene:

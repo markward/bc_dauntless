@@ -47,6 +47,8 @@
 #include "countdown_walks.h"
 #include "damage_queues.h"
 #include "mesh_queries.h"
+#include "instance_ops.h"
+#include "debris_chunks.h"
 
 #include <algorithm>
 #include <cstring>
@@ -16487,6 +16489,53 @@ std::optional<std::pair<V3d, V3d>> world_to_body(scenegraph::InstanceId id,
 
 }  // namespace dauntless::host::mesh_queries
 
+// ── The render-instance bodies (instance_ops.h; Stage 11+12 Task C2) ───────
+// ONE body each for the binding of the same name and debris_chunks.cc's
+// native chunk tick. Moved here from the bindings' lambdas unchanged.
+namespace dauntless::host::instance_ops {
+
+void destroy(scenegraph::InstanceId id) {
+    // g_world.destroy_instance silently no-ops on a stale id (index
+    // reused by a later generation, or already-destroyed). Guard the
+    // purge below the same way: only fire it when this id was
+    // actually the CURRENT occupant of that index. Without this, a
+    // double-destroy on a stale id whose index has since been
+    // recycled by a live instance would wipe that live instance's
+    // bridge node-anim clips out from under it.
+    const bool was_valid = g_world.is_valid(id);
+    g_world.destroy_instance(id);
+    if (was_valid) {
+        g_running_lights.erase(id);
+        g_severance_jobs.forget(id);   // its result is never applied
+        interp_forget(interp_key(id));  // never inherited
+        // Purge any bridge node-anim state keyed on this index BEFORE
+        // it can be recycled by a new instance in the same Python step
+        // (the lazy per-frame sweep in update_bridge_node_anims runs
+        // too late if teardown+reload happen inside a single frame).
+        g_bridge_node_anims.stop(id.index);
+        g_bridge_node_ids.erase(id.index);
+        // Its set_instance_decals override (keyed on the full id,
+        // so unreachable anyway -- but not leaked).
+        renderer::clear_instance_decal_override(id);
+    }
+}
+
+void set_world_transform(scenegraph::InstanceId id, const double m[16]) {
+    // Row-major DOUBLES from Python (pybind converts Python floats
+    // losslessly); glm is column-major. Rotation*scale narrows to
+    // float here (bounded, precision is fine); the translation
+    // column stays double until the render origin is subtracted.
+    glm::mat3 linear;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            linear[c][r] = static_cast<float>(m[r * 4 + c]);
+    g_world.set_world_transform_d(id, linear, glm::dvec3(m[3], m[7], m[11]));
+}
+
+void set_visible(scenegraph::InstanceId id, bool v) { g_world.set_visible(id, v); }
+
+}  // namespace dauntless::host::instance_ops
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -16666,29 +16715,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("model"));
     m.def("destroy_instance",
           [](scenegraph::InstanceId id) {
-              // g_world.destroy_instance silently no-ops on a stale id (index
-              // reused by a later generation, or already-destroyed). Guard the
-              // purge below the same way: only fire it when this id was
-              // actually the CURRENT occupant of that index. Without this, a
-              // double-destroy on a stale id whose index has since been
-              // recycled by a live instance would wipe that live instance's
-              // bridge node-anim clips out from under it.
-              const bool was_valid = g_world.is_valid(id);
-              g_world.destroy_instance(id);
-              if (was_valid) {
-                  g_running_lights.erase(id);
-                  g_severance_jobs.forget(id);   // its result is never applied
-                  interp_forget(interp_key(id));  // never inherited
-                  // Purge any bridge node-anim state keyed on this index BEFORE
-                  // it can be recycled by a new instance in the same Python step
-                  // (the lazy per-frame sweep in update_bridge_node_anims runs
-                  // too late if teardown+reload happen inside a single frame).
-                  g_bridge_node_anims.stop(id.index);
-                  g_bridge_node_ids.erase(id.index);
-                  // Its set_instance_decals override (keyed on the full id,
-                  // so unreachable anyway -- but not leaked).
-                  renderer::clear_instance_decal_override(id);
-              }
+              dauntless::host::instance_ops::destroy(id);
           },
           py::arg("id"));
     m.def("set_world_transform",
@@ -16696,16 +16723,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (m.size() != 16) {
                   throw std::runtime_error("set_world_transform: need 16 doubles");
               }
-              // Row-major DOUBLES from Python (pybind converts Python floats
-              // losslessly); glm is column-major. Rotation*scale narrows to
-              // float here (bounded, precision is fine); the translation
-              // column stays double until the render origin is subtracted.
-              glm::mat3 linear;
-              for (int r = 0; r < 3; ++r)
-                  for (int c = 0; c < 3; ++c)
-                      linear[c][r] = static_cast<float>(m[r * 4 + c]);
-              g_world.set_world_transform_d(id, linear,
-                                            glm::dvec3(m[3], m[7], m[11]));
+              dauntless::host::instance_ops::set_world_transform(id, m.data());
           },
           py::arg("id"), py::arg("mat4"),
           "Push an instance's VIEW-space pose as a row-major 4x4 of doubles. "
@@ -17574,7 +17592,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "[{name, duration, tracks:[{node, translation:[(t,x,y,z)], "
           "rotation:[(t,x,y,z,w)]}]}]. Quaternions are (x,y,z,w).");
     m.def("set_visible",
-          [](scenegraph::InstanceId id, bool v) { g_world.set_visible(id, v); },
+          [](scenegraph::InstanceId id, bool v) {
+              dauntless::host::instance_ops::set_visible(id, v);
+          },
           py::arg("id"), py::arg("visible"));
     m.def("set_rim_eligible",
           [](scenegraph::InstanceId id, bool eligible) {
@@ -22235,6 +22255,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Off the main thread: queued for native_combat.drain().");
     so::install(m);
     dauntless::host::frames_rows::install(m);
+    dauntless::host::debris_chunks::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {
@@ -26253,8 +26274,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::collision_store().state(kind, key).disabled =
                       std::move(ids);
               });
-        m.def("combat_coll_chunk_add",
-              [] { return cb::collision_store().add_chunk(); });
         m.def("combat_coll_forget",
               [](int kind, std::int64_t key) {
                   cb::collision_store().forget(kind, key);
@@ -26300,30 +26319,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return std::move(out);
               },
               py::arg("handle"), "The stored pieces, or None; tests only.");
-        // ── Debris chunk pose rows (collision_store.h ChunkRow) ──────────
-        m.def("combat_coll_chunk_push",
-              [](std::int64_t key, const std::array<double, 3>& loc,
-                 const std::array<double, 9>& rot,
-                 const std::array<double, 3>& vel, const py::object& ang,
-                 double mass, double radius, double scale,
-                 std::int64_t obj_id, std::int64_t set) {
-                  cb::ChunkRow r;
-                  r.loc = loc;
-                  for (int i = 0; i < 9; ++i) r.rot[i] = rot[i];
-                  r.vel = vel;
-                  r.ang_set = !ang.is_none();
-                  if (r.ang_set) r.ang = ang.cast<std::array<double, 3>>();
-                  r.mass = mass;
-                  r.radius = radius;
-                  r.scale = scale;
-                  r.obj_id = obj_id;
-                  r.set = set;
-                  cb::collision_store().set_chunk(key, r);
-              },
-              py::arg("key"), py::arg("loc"), py::arg("rot"), py::arg("vel"),
-              py::arg("angular"), py::arg("mass"), py::arg("radius"),
-              py::arg("scale"), py::arg("obj_id"), py::arg("set_handle"),
-              "A debris chunk's pose row (collision_state.push_chunk).");
+        // ── Debris chunk records (collision_store.h ChunkRow; the chunk table
+        // and its tick are debris_chunks.cc since Stage 11+12 Task C2) ──
         m.def("combat_test_coll_chunk",
               [](std::int64_t key) -> py::object {
                   const cb::ChunkRow* r = cb::collision_store().chunk(key);
@@ -26338,7 +26335,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       py::make_tuple(r->vel[0], r->vel[1], r->vel[2]), ang,
                       r->mass, r->radius, r->scale, r->obj_id, r->set);
               },
-              py::arg("key"), "A chunk's pose row, or None; tests only.");
+              py::arg("key"), "A chunk's record's pose, or None; tests only.");
         // ── The contact geometry twins (collision_geometry.h); tests only.
         // Roster entries are (kind, key); `consts` is
         // native_collisions.constants(). A pair binding snapshots both
@@ -26601,15 +26598,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return std::move(d);
               },
               "The next stop of the collision step (a dict), or None.");
-        m.def("combat_coll_take_chunk_poses",
-              [] {
-                  py::list out;
-                  for (const cb::ChunkPose& p :
-                       cb::collision_step().take_chunk_poses())
-                      out.append(py::make_tuple(p.key, p.x, p.y, p.z));
-                  return out;
-              },
-              "[(chunk key, x, y, z)] the step moved since the last take.");
         m.def("combat_coll_end", [] { cb::collision_step().end(); },
               "Abandon the collision step's session.");
         m.def("combat_k0_reset_counts",
