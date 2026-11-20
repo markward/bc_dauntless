@@ -45,14 +45,32 @@ _NOT_OPS = ("walks", "bridge_free_walks", "held_ships", "python_calls",
             "ops_last_tick", "ops_max_tick")
 
 
+#: The configurations CMake builds with NDEBUG (the guard compiled out).
+_NDEBUG_TYPES = ("Release", "RelWithDebInfo", "MinSizeRel")
+
+
+def _build_type():
+    """CMAKE_BUILD_TYPE of the build the host module was loaded from (its
+    CMakeCache.txt, as tests/host/test_native_beam_trace.py reads it)."""
+    cache = Path(_h.__file__).resolve().parents[1] / "CMakeCache.txt"
+    assert cache.is_file(), "no CMakeCache.txt beside %s" % _h.__file__
+    for line in cache.read_text(encoding="utf-8").splitlines():
+        if line.startswith("CMAKE_BUILD_TYPE:"):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_stock_trees_walk_under_the_guard(name):
-    # The guard is compiled in (a Debug build: DAUNTLESS_REQUIRE_GIL is
-    # nothing under NDEBUG, so a clean walk would prove nothing; Track A+B
-    # fix round 1, B-m5). build/ is the Debug build.
-    assert _h.gil_guard_compiled(), (
-        "the Debug GIL guard is compiled out (an NDEBUG build): this walk "
-        "proves nothing; run against the Debug build/")
+    # The guard is compiled in exactly when the build has no NDEBUG
+    # (DAUNTLESS_REQUIRE_GIL is nothing under NDEBUG; Track A+B fix round
+    # 1, B-m5): a Debug build/ proves the walk runs clean under it, and a
+    # Release build still passes (final review W-8). An empty
+    # CMAKE_BUILD_TYPE sets no NDEBUG either.
+    build_type = _build_type()
+    assert _h.gil_guard_compiled() == (build_type not in _NDEBUG_TYPES), (
+        "gil_guard_compiled() %r disagrees with the %r build"
+        % (_h.gil_guard_compiled(), build_type))
     # The recorded vector of the same scene in test_ai_sdk_scripts_vectors.
     case = awv.case_base(
         "tests/unit/test_ai_sdk_scripts_vectors.py::"
