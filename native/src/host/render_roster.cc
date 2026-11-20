@@ -240,7 +240,9 @@ void refuse(const Entry& e, Item item, Why why) {
                 "nothing is drawn for it")
             .format(kItemNames[item], py::repr(e.key), kWhyText[why],
                     kWhyNames[why]);
-    py::module_::import("engine.appc.native_combat")
+    // sys.modules' native_combat (sys_module.h; final review W-7): no
+    // import machinery per refused entry per item per frame.
+    sys_module("engine.appc.native_combat")
         .attr("_log_once")(py::make_tuple("render-feed-refusal",
                                           kItemNames[item], kWhyNames[why]),
                            msg);

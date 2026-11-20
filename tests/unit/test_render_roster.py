@@ -262,3 +262,34 @@ def test_every_roster_and_mask_door_refuses_off_the_main_thread(
     monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
     with pytest.raises(RuntimeError, match="main thread"):
         call()
+
+
+def test_a_refusal_logs_without_the_import_machinery(monkeypatch):
+    """Final review W-7: a refused entry's log-once finds native_combat in
+    sys.modules (sys_module.h), as the other per-frame walks' callouts do:
+    no builtins.__import__ call per refused entry per item per frame. The
+    log still goes through native_combat._log_once (a patch is read)."""
+    import builtins
+
+    class _Plain:
+        pass
+    m = fake_instances.make({_Plain(): _iid(), _Plain(): _iid()})
+    _check(m)
+    imports = []
+    real_import = builtins.__import__
+
+    def counting(name, *a, **k):
+        imports.append(name)
+        return real_import(name, *a, **k)
+
+    logged = []
+    monkeypatch.setattr(nc, "_log_once",
+                        lambda key, msg: logged.append(key))
+    monkeypatch.setattr(builtins, "__import__", counting)
+    try:
+        nrf.cloak(None)
+    finally:
+        monkeypatch.setattr(builtins, "__import__", real_import)
+    assert nrf.refusals()["cloak"]["no_row"] == 2
+    assert logged == [("render-feed-refusal", "cloak", "no_row")] * 2
+    assert "engine.appc.native_combat" not in imports, imports
