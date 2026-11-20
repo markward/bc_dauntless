@@ -7,10 +7,12 @@
 // source's `#pragma clang fp contract(off)`.
 //
 // Every helper throws FramesUnanswerable (a std::invalid_argument) where the
-// rows cannot answer as frames.py would: a set handle with no live Set row,
-// or (FramesUnresolved, a FramesUnanswerable) a set whose frame_of raised at
-// its door. The feeds skip that item (counted "frames"). -1 is Python's
-// None.
+// rows cannot answer as the deleted per-frame table did: a set handle with
+// no live Set row; (FramesOutsideManager) a set outside App.g_kSetManager
+// (SetRow::set_in_manager 0: the table, built from the manager's sets, had
+// no entry for it, though frames.py would answer); (FramesUnresolved) a set
+// whose frame_of raised at its door. The feeds skip that item (counted
+// "frames"). -1 is Python's None.
 
 #include <optional>
 #include <stdexcept>
@@ -30,6 +32,10 @@ struct FramesUnanswerable : std::invalid_argument {
 struct FramesUnresolved : FramesUnanswerable {
     using FramesUnanswerable::FramesUnanswerable;
 };
+// A set outside the set manager (SetRow::set_in_manager 0).
+struct FramesOutsideManager : FramesUnanswerable {
+    using FramesUnanswerable::FramesUnanswerable;
+};
 
 [[noreturn]] inline void frames_unanswerable(const char* why) {
     throw FramesUnanswerable(std::string("combat frames: ") + why);
@@ -41,6 +47,9 @@ inline const SetRow* frame_of(const Mirror& m, int64_t s) {
     if (s == -1) return nullptr;
     const SetRow* r = s < 0 ? nullptr : m.set(s);
     if (r == nullptr) frames_unanswerable("set handle unnamed");
+    if (r->set_in_manager == 0)
+        throw FramesOutsideManager(
+            "combat frames: the set is not in the set manager");
     if (r->set_frame_sys == kFrameUnresolved)
         throw FramesUnresolved("combat frames: the set's frame is unresolved");
     return r;

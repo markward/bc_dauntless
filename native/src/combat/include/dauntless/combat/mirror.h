@@ -616,7 +616,11 @@ enum class Field : int32_t {
     // process-interned id (>= 0), kFrameOwn (-1) for the set's own one-set
     // frame, kFrameUnresolved (-2) when frame_of raised at the door; and
     // set_frame_anchor, its anchor_gu (zero unless a system's).
-    set_frame_sys, set_frame_anchor,
+    // set_in_manager: 1 while the set is in App.g_kSetManager (written at the
+    // manager's doors, the set order push), else 0: the render feeds and the
+    // collision step refuse a set outside the manager, as the deleted
+    // per-frame tables (built from the manager's sets) had no entry for it.
+    set_frame_sys, set_frame_anchor, set_in_manager,
     kCount
 };
 
@@ -1047,6 +1051,8 @@ struct SetRow {
     // own frame, which is what frame_of answers for a set never mapped.
     int64_t set_frame_sys = -1;
     Vec3 set_frame_anchor{0, 0, 0};
+    // In App.g_kSetManager (the Field comment above); 0 until a door says.
+    int64_t set_in_manager = 0;
 };
 
 // The scalar dials, flags and module constants can_detect reads, keyed by

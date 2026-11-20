@@ -12,6 +12,7 @@
 
 #include <pybind11/stl.h>
 
+#include "aitree.h"
 #include "dauntless/combat/frames_table.h"
 
 namespace py = pybind11;
@@ -57,11 +58,52 @@ std::optional<cb::Vec3> offset_between(std::int64_t a, std::int64_t b) {
             throw std::invalid_argument(
                 "frame_offset: a set's frame is unresolved (frame_of raised "
                 "at its door)");
+        case cb::FrameStatus::outside:
+            throw std::invalid_argument(
+                "frame_offset: a set is not in the set manager");
         case cb::FrameStatus::unnamed:
         default:
             throw std::invalid_argument(
                 "frame_offset: a handle names no live Set row");
     }
+}
+
+void sync_manager() {
+    if (dauntless::host::aitree::sets_manager_sync() < 0)
+        throw py::error_already_set();
+}
+
+std::int64_t handle_of(py::handle set) {
+    if (set.is_none()) return -1;
+    const py::object d = py::getattr(set, "__dict__", py::none());
+    if (!py::isinstance<py::dict>(d)) return -1;
+    const py::dict dd = py::reinterpret_borrow<py::dict>(d);
+    if (!dd.contains("_nslot")) return -1;
+    const py::handle slot = dd["_nslot"];
+    if (!py::isinstance<py::int_>(slot)) return -1;
+    return slot.cast<std::int64_t>();
+}
+
+void mark_members(const std::vector<py::object>& sets, std::int64_t v) {
+    auto& m = cb::mirror();
+    for (const py::object& s : sets) {
+        const std::int64_t h = handle_of(s);
+        if (h >= 0 && m.set(h) != nullptr)
+            m.set_i(h, cb::Field::set_in_manager, v);
+    }
+}
+
+void refresh_member(py::handle set, const std::vector<py::object>& order) {
+    const std::int64_t h = handle_of(set);
+    auto& m = cb::mirror();
+    if (h < 0 || m.set(h) == nullptr) return;
+    std::int64_t v = 0;
+    for (const py::object& s : order)
+        if (s.ptr() == set.ptr()) {
+            v = 1;
+            break;
+        }
+    m.set_i(h, cb::Field::set_in_manager, v);
 }
 
 void set_view(std::int64_t set) { g_view = set; }
@@ -97,6 +139,7 @@ void install(py::module_& m) {
           "unresolved). ValueError: no live Set row.");
     m.def("frame_offset",
           [](std::int64_t a, std::int64_t b) -> py::object {
+              sync_manager();
               const auto off = offset_between(a, b);
               if (!off) return py::none();
               return py::make_tuple((*off)[0], (*off)[1], (*off)[2]);
@@ -106,19 +149,8 @@ void install(py::module_& m) {
           "point in b's set to express it in a's; None for another frame.");
     m.def("frame_view_set",
           [](py::handle view) {
-              std::int64_t h = -1;
-              if (!view.is_none()) {
-                  const py::object d = py::getattr(view, "__dict__", py::none());
-                  if (py::isinstance<py::dict>(d)) {
-                      const py::dict dd = py::reinterpret_borrow<py::dict>(d);
-                      if (dd.contains("_nslot")) {
-                          const py::handle slot = dd["_nslot"];
-                          if (py::isinstance<py::int_>(slot))
-                              h = slot.cast<std::int64_t>();
-                      }
-                  }
-                  if (h < 0 || cb::mirror().set(h) == nullptr) h = -1;
-              }
+              std::int64_t h = handle_of(view);
+              if (h < 0 || cb::mirror().set(h) == nullptr) h = -1;
               set_view(h);
           },
           py::arg("view"),

@@ -24,18 +24,21 @@ namespace dauntless::combat {
 //   none        Python returns None: another frame, or a None set
 //   unresolved  a set whose frame_of raised at its door (kFrameUnresolved):
 //               Python would raise here
+//   outside     a set outside App.g_kSetManager (SetRow::set_in_manager 0):
+//               the deleted per-frame table had no entry for it
 //   unnamed     a handle naming no live Set row (-2, stale)
 // Same handle: zeros for a live Set (its frame never resolved, as `a is b`
 // short-cuts), None for -1. Otherwise both frames are looked up in Python's
 // order (a, then b) before either None decides.
-enum class FrameStatus : int32_t { ok, none, unresolved, unnamed };
+enum class FrameStatus : int32_t { ok, none, unresolved, outside, unnamed };
 FrameStatus frame_offset(const Mirror& m, int64_t a, int64_t b, Vec3& out);
 
 // frames.to_render(view, pSet, *p): `p` (in pSet's coordinates) in RENDER
 // space, or nullopt (Python's None: another frame, -1 for either set).
 // Throws std::invalid_argument (frames_internal.h FramesUnanswerable) where
-// the rows cannot answer as frames.py would: a set handle with no live Set
-// row, or a set whose frame is unresolved. For readers outside this library
+// the rows cannot answer as the deleted table did: a set handle with no
+// live Set row, a set outside the set manager, or one whose frame is
+// unresolved. For readers outside this library
 // (the host's VFX feeds); the feeds here use frames_internal.h directly.
 std::optional<Vec3> frames_to_render(const Mirror& m, const Vec3& origin,
                                      int64_t view, int64_t pset,

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include "dauntless/combat/mirror.h"
 
@@ -24,12 +25,15 @@ struct SetFrame {
     Vec3 anchor{0, 0, 0};
 };
 
-// Every live Set row in a system's frame (set_frame_sys >= 0), by handle:
-// the table combat_coll_begin hands the step (native App layer Stage 11+12
-// Task A3; it replaced native_collisions.set_frames). A set in its own
-// frame, or one whose frame is unresolved, is left out: never interacts
-// across sets.
-std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(const Mirror& m);
+// Every live Set row in a system's frame (set_frame_sys >= 0) that is in
+// the set manager (set_in_manager) or is one of `also` (the roster's debris
+// chunks' sets), by handle: the table combat_coll_begin hands the step
+// (native App layer Stage 11+12 Task A3; it replaced
+// native_collisions.set_frames, built over exactly those sets). A set in its
+// own frame, one whose frame is unresolved, or one outside both is left
+// out: never interacts across sets.
+std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(
+    const Mirror& m, const std::vector<int64_t>& also = {});
 
 // The twin of engine/systems/frames.offset_between. Zero for the same set
 // handle (>= 0); nullopt for -1, for a set without a mapped frame, or for

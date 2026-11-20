@@ -211,34 +211,14 @@ def test_the_tables_hold_no_python_reference():
 
 
 def _unresolved_set(monkeypatch):
-    """A live set whose row frame is UNRESOLVED: frames.frame_of raised at
-    its door (native_combat.push_set_frame; Stage 11+12 Task A3)."""
+    """A live set in the set manager whose row frame is UNRESOLVED:
+    frames.frame_of raised at its door (native_combat.push_set_frame; Stage
+    11+12 Task A3). A set outside the manager: test_frames_outside_
+    manager.py."""
     stray = App.SetClass_Create()
+    App.g_kSetManager.AddSet(stray, "Stray")
     unresolve_frame(monkeypatch, stray)
     return stray
-
-
-def test_a_set_outside_the_manager_is_framed_as_frames_py_frames_it():
-    """Since the frames moved onto the Set rows (Stage 11+12 Task A3), a
-    live set outside the set manager has its frame like any other: an
-    unmapped one is its own frame, outside the view's, so its hit,
-    shockwave, flash and explosion light are dropped UNCOUNTED, exactly as
-    frames.to_render drops them; the rest drawn."""
-    viewed = viewed_set()
-    stray = App.SetClass_Create()              # never added to the manager
-    native_combat.reset_vfx_feed_counts()
-    for pSet in (viewed, stray):
-        hit_vfx.spawn(TGPoint3(0.0, 0.0, 0.0), pSet=pSet)
-        shockwaves.spawn((0.0, 0.0, 0.0), 1.0, 1.0, pSet=pSet)
-        warp_in_flash.spawn(pSet, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 1.0, 1.0)
-        explosion_lights.register_at((0.0, 0.0, 0.0), pSet, size_gu=1.0,
-                                     life_s=1.0)
-    explosion_lights.advance(0.05)             # out of the dark first frame
-    assert native_combat.vfx_feed() is True
-    assert native_combat.torpedo_feed(None, {}, None) is True
-    assert len(_h.hit_vfx_debug()) == len(_h.shockwaves_debug()) == \
-        len(_h.warp_in_flashes_debug()) == len(_h.dynamic_lights_debug()) == 1
-    assert not any(native_combat.vfx_feed_counts()["skips"].values())
 
 
 def test_an_entry_in_an_unresolved_frame_is_skipped_and_counted(monkeypatch):

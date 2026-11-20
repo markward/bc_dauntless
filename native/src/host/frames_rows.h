@@ -16,6 +16,15 @@
 //     when their ids are equal and >= 0; ids are this process's, never
 //     compared across runs: only equality is observable);
 //   * frame_of / offset_between over cb::mirror() (frames_table.h's rule);
+//   * the set-manager membership on each Set row (SetRow::set_in_manager):
+//     written at the manager's doors -- the set order push of
+//     SetManager._sets (host_bindings.cc set_index_set_order: the old
+//     order's sets cleared, the new one's set) and a Set's frame push
+//     (set_index_member_push: a row made while its set is already in the
+//     manager). The render feeds, the collision step and frame_offset
+//     refuse a set outside the manager, as the deleted per-frame tables
+//     (built from the manager's sets) had no entry for it; each reader
+//     first syncs a replaced App.g_kSetManager (sync_manager);
 //   * the VIEWED SET, a scalar: frames.viewing_set()'s Set handle, pushed
 //     once a frame by host_loop._push_frame_view before its first reader
 //     (the scene reconcile). -1: nothing viewed, a row-less view, or a row
@@ -27,7 +36,8 @@
 //                                         the row write (push_set_frame)
 //   frame_of_set(h) -> (sys, ax, ay, az)  ValueError: no live Set row
 //   frame_offset(a, b) -> (x, y, z)|None  frames.offset_between's rule;
-//                                         ValueError: an unnamed handle or
+//                                         ValueError: an unnamed handle, a
+//                                         set outside the set manager, or
 //                                         an unresolved frame (where
 //                                         Python's frame_of raised)
 //   frame_view_set(set_or_None)           the viewed-set push
@@ -37,6 +47,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <pybind11/pybind11.h>
 
@@ -59,6 +70,22 @@ Frame frame_of(std::int64_t set);
 // std::invalid_argument for an unnamed handle or an unresolved frame.
 std::optional<dauntless::combat::Vec3> offset_between(std::int64_t a,
                                                       std::int64_t b);
+
+// sets.current_manager_sync made natively (aitree::sets_manager_sync): a
+// replaced App.g_kSetManager is registered (its order pushed, so the
+// membership follows) before a reader reads set_in_manager. GIL held;
+// throws pybind11::error_already_set on a Python error.
+void sync_manager();
+
+// `set`'s row handle (`__dict__["_nslot"]`), or -1 (none, not an int).
+std::int64_t handle_of(pybind11::handle set);
+
+// set_in_manager = `v` on the live Set row of each object in `sets`.
+void mark_members(const std::vector<pybind11::object>& sets, std::int64_t v);
+
+// set_in_manager on `set`'s live row: 1 when it is in `order` (identity).
+void refresh_member(pybind11::handle set,
+                    const std::vector<pybind11::object>& order);
 
 // The viewed set: its handle as pushed, -1 for none / row-less / freed.
 void set_view(std::int64_t set);

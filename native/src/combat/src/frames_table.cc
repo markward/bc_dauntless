@@ -21,6 +21,8 @@ FrameStatus frame_offset(const Mirror& m, int64_t a, int64_t b, Vec3& out) {
         return FrameStatus::ok;
     } catch (const detail::FramesUnresolved&) {
         return FrameStatus::unresolved;
+    } catch (const detail::FramesOutsideManager&) {
+        return FrameStatus::outside;
     } catch (const detail::FramesUnanswerable&) {
         return FrameStatus::unnamed;
     }

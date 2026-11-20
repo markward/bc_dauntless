@@ -251,6 +251,7 @@ _REQUIRED_BINDINGS = (
     # The frames table on the Set row (Stage 11+12 Task A3, frames_rows.h).
     "frame_system_id", "combat_set_system_frame", "frame_of_set",
     "frame_offset", "frame_view_set", "frame_view_handle",
+    "set_index_member_push",
     # ... and can_detect skips a set member it cannot name, counted.
     "combat_sensor_skip_counts",
     "combat_k4_eligible", "combat_k3_begin", "combat_set_part_poses",
@@ -8016,6 +8017,10 @@ def _push_row_frame(pSet, h) -> None:
     except Exception:  # noqa: BLE001 - the readers refuse the set (frames)
         sys_id, anchor = FRAME_UNRESOLVED, _ZERO
     _call(pSet, _h.combat_set_system_frame, h, sys_id, anchor)
+    # Its set-manager membership (set_in_manager), for a row made while the
+    # set is already in the manager; the manager's own doors keep it after
+    # (set_index.push_set_order).
+    _h.set_index_member_push(pSet)
 
 
 @_main_or_queue("push_set_frame")
@@ -9845,6 +9850,12 @@ def _audit_set(pSet, row, name) -> None:
         _failures.append((name, "set_frame_sys"))
     if _hexes(row["set_frame_anchor"]) != _hexes(want_frame[1]):
         _failures.append((name, "set_frame_anchor"))
+    import App
+    from engine.appc import sets as _sets
+    _sets.current_manager_sync()
+    member = any(s is pSet for s in App.g_kSetManager._sets.values())
+    if row["set_in_manager"] != int(member):
+        _failures.append((name, "set_in_manager"))
     got = (row["profile"], row["mapped"], row["anchor"], row["star"])
     if got[:2] != want[:2]:
         _failures.append((name, "profile"))
@@ -11018,15 +11029,17 @@ def _count_skips(table, got, feed) -> None:
     """Add one frame's {reason: n} into `table`, each reason's first
     occurrence logged once. A VFX entry's "frames" skip is worded as what it
     is since the frames moved onto the Set rows (Stage 11+12 Task A3): an
-    entry in a set whose frame is unresolved (frames.frame_of raised at the
-    set's door), where Python's to_render would have raised."""
+    entry in a set outside the set manager (which the deleted table, built
+    from the manager's sets, never held) or whose frame is unresolved
+    (frames.frame_of raised at the set's door)."""
     for why, n in got.items():
         table[why] = table.get(why, 0) + n
         if feed == "vfx feed" and why.endswith("_frames"):
             _log_once((feed, why),
-                      "%s: an entry in a set whose frame is unresolved "
-                      "(frames.frame_of raised at its door) was skipped "
-                      "(%s); the rest of the frame is drawn" % (feed, why))
+                      "%s: an entry in a set outside the set manager, or "
+                      "whose frame is unresolved (frames.frame_of raised at "
+                      "its door), was skipped (%s); the rest of the frame "
+                      "is drawn" % (feed, why))
             continue
         _log_once((feed, why),
                   "%s: an item the mirror cannot answer was skipped (%s); "
@@ -11224,12 +11237,14 @@ def torpedo_feed_counts() -> dict:
 # natively from the native VFX tables and pushed into the renderer's lists:
 # host_loop's _build_shockwave / _warp_in_flash / _hit_vfx render-data
 # builders and _warp_in_flash_params are deleted, with no Python copy. An
-# entry the Set rows' frames cannot answer (a set with no Set row, a set
-# whose frame is unresolved: Stage 11+12 Task A3) is skipped and counted
+# entry the Set rows' frames cannot answer (a set with no Set row; a set
+# outside the set manager, which the deleted table never held; a set whose
+# frame is unresolved: Stage 11+12 Task A3) is skipped and counted
 # (vfx_feed_counts), its reason logged once; every other entry is drawn. A
-# live set outside the set manager is framed as frames.py frames it (the
-# rows hold every set's frame): dropped, uncounted, outside the view's
-# frame, placed in it. The explosion lights are
+# "frames" skip is not always a difference from Python: frames.py dropped
+# an entry in a set outside the view's frame too, and placed one only when
+# both sets were mapped regions of one system (D2 review Low-1). The
+# explosion lights are
 # built by torpedo_feed's binding (they blend with its lights) and their
 # skips counted here too. The particle emitters (Task D3,
 # native/src/host/particle_records.h) are pushed by the same call, from the

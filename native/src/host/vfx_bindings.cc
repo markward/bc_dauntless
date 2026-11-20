@@ -23,6 +23,7 @@
 #include "app_rows.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
+#include "frames_rows.h"
 #include "presentation_observer.h"
 #include "scenegraph/instance.h"
 #include "vfx_tables.h"
@@ -121,6 +122,8 @@ py::object iid_obj(bool has, std::uint32_t index, std::uint32_t gen) {
 }  // namespace
 
 FeedCtx feed_ctx(const py::dict& ctx) {
+    // A replaced App.g_kSetManager first: the rows' membership follows it.
+    frames_rows::sync_manager();
     FeedCtx c;
     c.view = ctx["view"].cast<std::int64_t>();
     c.origin = ctx["origin"].cast<std::array<double, 3>>();

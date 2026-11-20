@@ -27,6 +27,13 @@ using dauntless::TransformStore;
 
 namespace {
 
+// A Set row in the set manager with its frame (frames_table.h; Stage 11+12
+// Task A3): what the manager's door and the frame's door leave on it.
+void in_manager(Mirror& m, int64_t s, int64_t sys, const Vec3& anchor) {
+    m.set_system_frame(s, sys, anchor);
+    m.set_i(s, Field::set_in_manager, 1);
+}
+
 constexpr double kBright = 0.25, kRadScale = 50.0, kIntensity = 1.5,
                  kFadeStart = 13.0 / 0.175, kCull = 15.0 / 0.175;
 
@@ -81,7 +88,7 @@ struct World {
     }
     int64_t add_set(int64_t frame_id, Vec3 anchor) {
         const int64_t s = m.register_row(Kind::Set);
-        m.set_system_frame(s, frame_id, anchor);  // its row's frame
+        in_manager(m, s, frame_id, anchor);  // its row's frame
         return s;
     }
     int64_t torp(const Vec3& pos, const Vec3& v, int64_t in_set = -3,
@@ -237,6 +244,23 @@ TEST(TorpedoFeed, OtherFrameDrawsNothing) {
     EXPECT_EQ(w.lights[0].position, w.torps[0].position);
 }
 
+// A set OUTSIDE the set manager (set_in_manager 0), in the view's frame:
+// skipped and counted (Frames), as the deleted table (the manager's sets)
+// had no entry for it; the sibling in the manager draws (Stage 11+12 Task
+// A3 fix 1).
+TEST(TorpedoFeed, SetOutsideTheManagerIsSkipped) {
+    World w;
+    const int64_t outside = w.add_set(1, {100.0, 0.0, -50.0});
+    w.m.set_i(outside, Field::set_in_manager, 0);
+    const int64_t inside = w.add_set(1, {100.0, 0.0, -50.0});
+    w.torp({1.0, 1.0, 1.0}, {1.0, 0.0, 0.0}, outside);
+    w.torp({1.0, 1.0, 1.0}, {1.0, 0.0, 0.0}, inside);
+    w.run();
+    ASSERT_EQ(w.torps.size(), 1u);
+    EXPECT_EQ(w.skipped(TorpedoSkip::Frames), 1);
+    EXPECT_EQ(w.total_skipped(), 1);
+}
+
 TEST(TorpedoFeed, FadeBandScalesIntensity) {
     World w;
     // The fade is judged on the VIEW position: a non-zero origin must not
@@ -347,7 +371,7 @@ TEST(TorpedoFeed, SkippedItemDropsOnlyItself) {
         if (c.why == TorpedoSkip::Frames) {
             // A set whose frame_of raised at its door (unresolved).
             gone_set = w.m.register_row(Kind::Set);
-            w.m.set_system_frame(gone_set, kFrameUnresolved, {0.0, 0.0, 0.0});
+            in_manager(w.m, gone_set, kFrameUnresolved, {0.0, 0.0, 0.0});
         }
         w.torp({1.0, 0.0, 0.0}, {1.0, 0.0, 0.0});
         int64_t b = -1;

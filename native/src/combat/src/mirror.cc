@@ -347,6 +347,7 @@ constexpr FieldInfo kInfo[] = {
     {"cond_inst_deactivate", Kind::Condition, FieldType::I},
     {"set_frame_sys", Kind::Set, FieldType::I},
     {"set_frame_anchor", Kind::Set, FieldType::Vec3},
+    {"set_in_manager", Kind::Set, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -976,6 +977,7 @@ int64_t* iptr(SetRow& r, Field f) {
     switch (f) {
         case Field::mapped: return &r.mapped;
         case Field::set_frame_sys: return &r.set_frame_sys;
+        case Field::set_in_manager: return &r.set_in_manager;
         default: return nullptr;
     }
 }

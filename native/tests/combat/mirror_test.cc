@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "dauntless/combat/collision_frames.h"
+#include "dauntless/combat/frames_table.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/transform_store.h"
 
@@ -278,6 +280,47 @@ TEST(Mirror, SetSystemFrame) {
     EXPECT_EQ(f.m.live_sets(), (std::vector<int64_t>{b}));
     EXPECT_THROW(f.m.set_system_frame(a, 0, {0, 0, 0}),
                  std::invalid_argument);                  // stale
+}
+
+// The set-manager membership on the Set row (Stage 11+12 Task A3 fix 1):
+// the field, default 0; frame_offset refuses a set outside the manager
+// (`outside`, after `unnamed`, before `unresolved`), the same set to itself
+// excepted; the collision table holds a mapped set only while it is in the
+// manager or one of the chunks' sets.
+TEST(Mirror, SetInManager) {
+    EXPECT_STREQ(field_name(Field::set_in_manager), "set_in_manager");
+    EXPECT_EQ(field_kind(Field::set_in_manager), Kind::Set);
+    EXPECT_EQ(field_type(Field::set_in_manager), FieldType::I);
+    Fixture f;
+    const int64_t a = f.m.register_row(Kind::Set);
+    const int64_t b = f.m.register_row(Kind::Set);
+    EXPECT_EQ(f.m.get_i(a, Field::set_in_manager), 0);
+    f.m.set_system_frame(a, 0, {1.0, 0.0, 0.0});
+    f.m.set_system_frame(b, 0, {3.0, 0.0, 0.0});
+    f.m.set_i(a, Field::set_in_manager, 1);
+    Vec3 out{};
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, b, a, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, -1, b, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, b, b, out), FrameStatus::ok);
+    EXPECT_EQ(frame_offset(f.m, a, kRefUnrepresentable, out),
+              FrameStatus::unnamed);
+    f.m.set_system_frame(b, kFrameUnresolved, {0.0, 0.0, 0.0});
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::outside);
+    f.m.set_i(b, Field::set_in_manager, 1);
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::unresolved);
+    f.m.set_system_frame(b, 0, {3.0, 0.0, 0.0});
+    ASSERT_EQ(frame_offset(f.m, a, b, out), FrameStatus::ok);
+    EXPECT_EQ(out, (Vec3{2.0, 0.0, 0.0}));
+    // The collision table.
+    f.m.set_i(b, Field::set_in_manager, 0);
+    auto t = coll_frames_from_rows(f.m);
+    EXPECT_EQ(t.size(), 1u);
+    EXPECT_EQ(t.count(a), 1u);
+    EXPECT_FALSE(coll_offset_between(a, b, t).has_value());
+    t = coll_frames_from_rows(f.m, {b});                 // a chunk's set
+    EXPECT_EQ(t.size(), 2u);
+    ASSERT_TRUE(coll_offset_between(a, b, t).has_value());
 }
 
 TEST(Mirror, GlobalsByName) {

@@ -28,6 +28,13 @@ using dauntless::TransformStore;
 
 namespace {
 
+// A Set row in the set manager with its frame (frames_table.h; Stage 11+12
+// Task A3): what the manager's door and the frame's door leave on it.
+void in_manager(Mirror& m, int64_t s, int64_t sys, const Vec3& anchor) {
+    m.set_system_frame(s, sys, anchor);
+    m.set_i(s, Field::set_in_manager, 1);
+}
+
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kMut = 3.0, kPhaserB = 0.6, kTractorB = 0.5,
                  kTractorEnd = 1.25;
@@ -81,7 +88,7 @@ struct World {
     }
     int64_t add_set(int64_t frame_id, Vec3 anchor) {
         const int64_t s = m.register_row(Kind::Set);
-        m.set_system_frame(s, frame_id, anchor);  // its row's frame
+        in_manager(m, s, frame_id, anchor);  // its row's frame
         return s;
     }
     // A ShipClass in `in_set` (the viewed set by default), no shields.
@@ -571,9 +578,25 @@ TEST(BeamFeed, UnresolvedFrameSkipsTheShip) {
     const Scene s = scene(w);
     // A set whose frame_of raised at its door (the row's frame unresolved).
     const int64_t unresolved = w.m.register_row(Kind::Set);
-    w.m.set_system_frame(unresolved, kFrameUnresolved, {0.0, 0.0, 0.0});
+    in_manager(w.m, unresolved, kFrameUnresolved, {0.0, 0.0, 0.0});
     w.m.set_ref(s.ship, Field::_containing_set, unresolved);
     w.m.set_ref(s.target, Field::_containing_set, unresolved);
+    w.run({s.ship});
+    EXPECT_TRUE(w.phasers.empty());
+    EXPECT_EQ(w.skipped(BeamSkip::Frames), 1);
+    EXPECT_EQ(w.total_skipped(), 1);
+}
+
+// A set OUTSIDE the set manager (set_in_manager 0), though in the view's
+// frame (frames.py would place it): skipped, as the deleted table (built
+// from the manager's sets) had no entry for it (Stage 11+12 Task A3 fix 1).
+TEST(BeamFeed, SetOutsideTheManagerSkipsTheShip) {
+    World w;
+    const Scene s = scene(w);
+    const int64_t outside = w.add_set(1, {50.0, 0.0, 0.0});
+    w.m.set_i(outside, Field::set_in_manager, 0);
+    w.m.set_ref(s.ship, Field::_containing_set, outside);
+    w.m.set_ref(s.target, Field::_containing_set, outside);
     w.run({s.ship});
     EXPECT_TRUE(w.phasers.empty());
     EXPECT_EQ(w.skipped(BeamSkip::Frames), 1);
@@ -727,7 +750,7 @@ TEST(BeamFeed, SkippedItemDropsOnlyItself) {
             case BeamSkip::Frames: {
                 // A set whose frame_of raised at its door (unresolved).
                 const int64_t unresolved = w.m.register_row(Kind::Set);
-                w.m.set_system_frame(unresolved, kFrameUnresolved,
+                in_manager(w.m, unresolved, kFrameUnresolved,
                                      {0.0, 0.0, 0.0});
                 w.m.set_ref(b, Field::_containing_set, unresolved);
                 break;

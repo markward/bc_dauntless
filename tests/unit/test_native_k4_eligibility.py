@@ -508,6 +508,31 @@ def test_frame_follows_the_reset_cache_door(pool, _anchors):
         _kw()["max_count"] = 6
 
 
+def test_k4_frames_a_set_outside_the_set_manager(pool):
+    """K3 / K4 do NOT check set-manager membership (Stage 11+12 Task A3 fix
+    round 1, like for like): the deleted per-step table framed every set in
+    play through frames.frame_of with no manager filter, so a mapped set
+    outside the manager is still compared, and its ships get proximity
+    credit as the oracle gives it."""
+    sets, _every = pool
+    loose = SetClass()
+    loose.SetName("K4SysA2")                 # mapped, never in the manager
+    region_hooks.mark_mapped(loose)
+    assert all(s is not loose for s in App.g_kSetManager._sets.values())
+    player = _ship(sets["K4SysA1"], "LPlayer", at=(0.0, 0.0, 0.0))
+    near = _ship(loose, "LNear", at=(-1000.0, 20.25, -3.0))  # ~0.5 GU away
+    far = _ship(sets["K4SysA1"], "LFar", at=(500.0, 0.0, 0.0))
+    ships = [player, near, far]
+    _kw()["max_count"] = 2
+    try:
+        got = _native(player, ships)
+        want = _want(player, ships)
+    finally:
+        _kw()["max_count"] = 6
+    assert got == want
+    assert got == frozenset({id(player), id(near)})
+
+
 def test_step_scan_returns_the_sets_in_play(pool):
     sets, _every = pool
     a = _ship(sets["K4SysA1"], "SA")

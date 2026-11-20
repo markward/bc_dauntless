@@ -318,11 +318,18 @@ library's (`frames_table.h` `frame_offset`, `frames_internal.h` for the
 feeds, `step_scan.cc` `offset_between` for K3/K4: each keeps its old
 refusal order); `native/src/host/frames_rows.{h,cc}` holds the interned
 system ids, the Python readers and the view scalar (`view_handle()`
-re-checks the row: -1 once freed). A set outside the set manager now has
-its frame like any other (`_beam_frames` walked only the manager's sets):
-the VFX feeds drop an unmapped one outside the view's frame UNCOUNTED, as
-`frames.to_render` does. Collisions build their step's table from the
-rows (`coll_frames_from_rows`) until C1. The feeds still take their view
+re-checks the row: -1 once freed). Fix round 1 (like for like): the Set
+row also carries `set_in_manager`, written at the manager's doors (the
+`SetManager._sets` order push, `set_index_set_order`; a row made while its
+set is already in: `set_index_member_push` from `push_set_frame`); every
+reader the deleted manager-built tables fed (the beam, torpedo, VFX,
+explosion-light, particle, ship and emitter-light feeds, `frame_offset`)
+refuses a set outside the manager as the missing entry did, after
+`sets.current_manager_sync` made natively (`frames_rows::sync_manager`).
+Collisions build their step's table from the rows of the manager's sets
+and the chunks' sets (`coll_frames_from_rows`), as `set_frames` did, until
+C1. K3/K4 do NOT check membership: the deleted per-step table framed the
+step's sets with no manager filter. The feeds still take their view
 handle from Python's `_view_handle` (its `view_row` count); nothing reads
 `frame_view_handle()` yet. `combat_step_frames` is deleted;
 `combat_step_dump()["frames"]` reads the rows (R7's observer unchanged).

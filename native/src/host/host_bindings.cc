@@ -22727,10 +22727,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
               for (py::handle s : sets)
                   order.push_back(py::reinterpret_borrow<py::object>(s));
               auto& h = si::host();
+              // The manager's door for the Set rows' membership
+              // (frames_rows.h): the old order's sets out, the new one's in.
+              dauntless::host::frames_rows::mark_members(h.order, 0);
+              dauntless::host::frames_rows::mark_members(order, 1);
               h.order.swap(order);
           },
           py::arg("sets"),
-          "SetManager._sets changed: its values, in order.");
+          "SetManager._sets changed: its values, in order (and each Set "
+          "row's set_in_manager).");
+    m.def("set_index_member_push",
+          [](py::handle set) {
+              dauntless::host::frames_rows::refresh_member(set,
+                                                           si::host().order);
+          },
+          py::arg("set"),
+          "The set's row set_in_manager from the pushed set order (a row "
+          "made while its set is already in the manager: "
+          "native_combat.push_set_frame).");
     m.def("set_index_set_order_now",
           [] {
               py::list out;
@@ -26056,6 +26070,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "The native twin of warp_state.is_ship_warping.");
         m.def("combat_test_coll_offset",
               [](std::int64_t a, std::int64_t b) -> py::object {
+                  dauntless::host::frames_rows::sync_manager();
                   const auto off = cb::coll_offset_between(
                       a, b, cb::coll_frames_from_rows(cb::mirror()));
                   if (!off) return py::none();
@@ -26379,10 +26394,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       roster.push_back(e);
                   }
                   // The mapped sets' frames from their rows (frames_table.h;
-                  // Stage 11+12 Task A3), until C1 moves this caller.
+                  // Stage 11+12 Task A3), until C1 moves this caller: the
+                  // manager's sets and the chunks' sets, as set_frames had.
+                  dauntless::host::frames_rows::sync_manager();
+                  std::vector<std::int64_t> chunk_sets;
+                  for (const cb::RosterEntry& e : roster)
+                      if (e.kind == cb::kCollChunk && e.set >= 0)
+                          chunk_sets.push_back(e.set);
                   const auto failed = cb::collision_step().begin(
                       std::move(roster),
-                      cb::coll_frames_from_rows(cb::mirror()),
+                      cb::coll_frames_from_rows(cb::mirror(), chunk_sets),
                       coll_consts(consts), dt, resolve_pairs,
                       npc_shields_off, player);
                   py::list out;
@@ -26609,6 +26630,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   std::vector<std::int64_t> handles;
                   if (!k0_ship_handles(ships.ptr(), handles))
                       throw py::error_already_set();
+                  dauntless::host::frames_rows::sync_manager();
                   cb::K2Context k2;
                   k2.hooks = cb::installed_trace_hooks();
                   k2_apply_ctx(k2, ctx);
@@ -26718,6 +26740,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_torpedo_feed",
               [](const py::dict& ctx) {
                   g_torpedo_lights_ready = false;
+                  dauntless::host::frames_rows::sync_manager();
                   cb::TorpedoFeedCtx c;
                   c.view = ctx["view"].cast<std::int64_t>();
                   c.origin = ctx["origin"].cast<std::array<double, 3>>();
@@ -26877,6 +26900,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                  const py::object& player_iid, bool player_interpolated,
                  double hd_boost, double model_scale, std::int64_t view,
                  const py::object& log) {
+                  dauntless::host::frames_rows::sync_manager();
                   std::vector<cb::ShipRow> in;
                   std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
                   std::vector<std::size_t> fallback;
@@ -27162,6 +27186,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                  std::int64_t view,
                  std::optional<std::tuple<double, double, double>> eye,
                  double fade_start, double cull) {
+                  dauntless::host::frames_rows::sync_manager();
                   std::vector<cb::EmitterRow> in;
                   in.reserve(rows.size());
                   std::vector<py::handle> objs;

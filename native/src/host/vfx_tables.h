@@ -199,12 +199,13 @@ struct FeedCtx {
 };
 
 // Items a feed dropped, counted: `set_row` an entry whose set has no Set
-// row (-2), `frames` a live set whose row frame is unresolved (frame_of
-// raised at its door, where Python's to_render would raise). Since Stage
-// 11+12 Task A3 the frames are the Set rows' (frames_table.h): a set
-// outside the set manager is framed as frames.py frames it (an unmapped
-// one outside the view's frame is dropped, uncounted, as Python dropped
-// it; a mapped region of the view's system is placed).
+// row (-2), `frames` a live set the Set rows' frames cannot place
+// (frames_table.h; Stage 11+12 Task A3): one outside the set manager (the
+// deleted table, built from the manager's sets, had no entry for it) or
+// one whose frame is unresolved (frame_of raised at its door). Neither is
+// always a difference from Python: frames.py dropped such an entry too (an
+// unmapped set outside the view's frame), and placed one only when both
+// sets were mapped regions of one system (D2 review Low-1).
 struct FeedSkips {
     std::int64_t set_row = 0, frames = 0;
 };

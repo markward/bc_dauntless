@@ -287,6 +287,7 @@ def test_an_emitter_in_an_unresolved_frame_is_dropped_and_counted(
     door; Stage 11+12 Task A3): its emitter is dropped and counted."""
     viewed = viewed_set()
     stray = App.SetClass_Create()
+    App.g_kSetManager.AddSet(stray, "Stray")
     unresolve_frame(monkeypatch, stray)
     for pSet in (viewed, stray):
         c = _controller()

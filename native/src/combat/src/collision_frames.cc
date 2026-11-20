@@ -5,6 +5,8 @@
 
 #include "dauntless/combat/collision_frames.h"
 
+#include <algorithm>
+
 namespace dauntless::combat {
 
 bool coll_is_warping(const Mirror& m, int64_t object) {
@@ -17,11 +19,15 @@ bool coll_is_warping(const Mirror& m, int64_t object) {
     return sub && sub->_warp_state != 0;
 }
 
-std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(const Mirror& m) {
+std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(
+    const Mirror& m, const std::vector<int64_t>& also) {
     std::unordered_map<int64_t, SetFrame> out;
     for (const int64_t h : m.live_sets()) {
         const SetRow& r = *m.set(h);
         if (r.set_frame_sys < 0) continue;
+        if (r.set_in_manager == 0 &&
+            std::find(also.begin(), also.end(), h) == also.end())
+            continue;
         out[h] = SetFrame{r.set_frame_sys, r.set_frame_anchor};
     }
     return out;

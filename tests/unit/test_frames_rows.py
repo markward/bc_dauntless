@@ -93,8 +93,10 @@ def test_offset_between_matches_python(name):
 
 def test_none_and_unnamed_handles():
     """-1 is None (no frame, no offset); a handle naming no live Set row is
-    a ValueError, as a stale handle is everywhere in the mirror."""
+    a ValueError, as a stale handle is everywhere in the mirror. (A set
+    outside the set manager: test_frames_outside_manager.py.)"""
     s = App.SetClass_Create()
+    App.g_kSetManager.AddSet(s, "Handles")
     h = _handle(s)
     assert _h.frame_offset(-1, -1) is None
     assert _h.frame_offset(-1, h) is None and _h.frame_offset(h, -1) is None
@@ -103,6 +105,7 @@ def test_none_and_unnamed_handles():
         _h.frame_of_set(-1)
     with pytest.raises(ValueError):
         _h.frame_offset(h, -2)
+    App.g_kSetManager.DeleteAllSets()
 
 
 def test_mark_mapped_repushes():
