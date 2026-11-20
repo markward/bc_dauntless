@@ -15,6 +15,7 @@
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
 #include "event_bus.h"
+#include "gil_guard.h"
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
@@ -4447,15 +4448,17 @@ struct K2Delivering {
 // around exactly each kernel's compute call -- K0-K3's next(), K3's
 // apply_hits (counted as K3's) and K4's k4_eligible -- accumulated per
 // kernel (index 0-4; 5 is kernel M, the motion step; 6 the subsystem
-// stage's walk, native App layer Stage 3d) and read-and-reset by
-// combat_compute_take. Pure C++
+// stage's walk, native App layer Stage 3d; 7-13 the sites native App layer
+// Stage 11+12 releases, one each: compute_kernel below) and read-and-reset
+// by combat_compute_take. Each index reports as one frame profiler row
+// (engine/core/frame_profiler.py COMPUTE_ROWS). Pure C++
 // inside the span (no CPython): the GIL release (THE GIL RELEASE, below)
 // encloses it. A throwing compute still closes its span (RAII) and counts.
 struct ComputeTimer {
     std::int64_t ns = 0;
     std::int64_t calls = 0;
 };
-constexpr int kComputeKernels = 7;
+constexpr int kComputeKernels = 14;
 
 std::array<ComputeTimer, kComputeKernels>& compute_timers() {
     static std::array<ComputeTimer, kComputeKernels> t;
@@ -4564,19 +4567,44 @@ private:
 // re-acquires the GIL as it unwinds (the release's destructor), before
 // pybind translates it; the driver then abandons its session as for any
 // exception.
+//
+// The sites (native App layer Stage 11+12 Task A1, spec 2026-11-20 §4.2
+// A1; edited ONLY there): K4 onwards are the stages Stage 11+12 releases
+// (Tasks B1-B3, C1). A site with no released_compute call yet is a name
+// and a timer only. tests/unit/test_native_k1_holds_gil.py pins the enum,
+// compute_kernel and the profiler rows to one table.
 enum class ComputeSite : int {
-    K0, K1, K2, K3, K3Hits, Motion, Subsystems, kCount
+    K0, K1, K2, K3, K3Hits, Motion, Subsystems, K4, Cloak, WarpStates,
+    Nebula, Radiation, Tractors, Collisions, ProxReport, kCount
 };
 constexpr int kComputeSites = static_cast<int>(ComputeSite::kCount);
 
-// The timer index: K0-K3 0-3 (K3Hits is K3's), K4 4, kernel M 5, the
-// subsystem stage's walk 6.
+// The timer index (one per frame profiler row, COMPUTE_ROWS): K0-K3 0-3
+// (K3Hits is K3's), K4 4, kernel M 5, the subsystem stage's walk 6, then
+// one each for the Stage 11+12 sites.
 constexpr int compute_kernel(ComputeSite s) {
-    if (s == ComputeSite::K3Hits) return 3;
-    if (s == ComputeSite::Motion) return 5;
-    if (s == ComputeSite::Subsystems) return 6;
-    return static_cast<int>(s);
+    switch (s) {
+        case ComputeSite::K0: return 0;
+        case ComputeSite::K1: return 1;
+        case ComputeSite::K2: return 2;
+        case ComputeSite::K3: return 3;
+        case ComputeSite::K3Hits: return 3;
+        case ComputeSite::Motion: return 5;
+        case ComputeSite::Subsystems: return 6;
+        case ComputeSite::K4: return 4;
+        case ComputeSite::Cloak: return 7;
+        case ComputeSite::WarpStates: return 8;
+        case ComputeSite::Nebula: return 9;
+        case ComputeSite::Radiation: return 10;
+        case ComputeSite::Tractors: return 11;
+        case ComputeSite::Collisions: return 12;
+        case ComputeSite::ProxReport: return 13;
+        case ComputeSite::kCount: break;
+    }
+    return -1;
 }
+static_assert(compute_kernel(ComputeSite::ProxReport) == kComputeKernels - 1,
+              "a ComputeSite past the compute timers");
 
 // THE GIL PROBE (test only; tests/unit/test_native_gil_release.py,
 // tests/integration/test_native_off_lock_stress.py). Unarmed -- always, in
@@ -4651,10 +4679,13 @@ public:
     ComputeDepth& operator=(const ComputeDepth&) = delete;
 };
 
+// The region also opens a NoPythonScope (gil_guard.h; Stage 11+12 Task A1):
+// a DAUNTLESS_REQUIRE_GIL chokepoint reached inside it aborts in Debug.
 template <class F>
 auto released_compute(ComputeSite site, F&& compute) {
     const ComputeDepth depth;
     const py::gil_scoped_release release;
+    const dauntless::host::NoPythonScope no_python;
     const ComputeSpan span(compute_kernel(site));
     if (gil_probe().armed.load(std::memory_order_relaxed)) [[unlikely]]
         return gil_probe_compute(site, compute);
@@ -4669,6 +4700,7 @@ auto released_compute(ComputeSite site, F&& compute) {
 // does. Released when its row is unregistered (combat_unregister), by
 // combat_clear and by a None set.
 std::unordered_map<std::int64_t, PyObject*>& k1_launch_modules() {
+    DAUNTLESS_REQUIRE_GIL("k1_launch_modules");
     static auto* m = new std::unordered_map<std::int64_t, PyObject*>();
     return *m;  // never destroyed: it may own references at exit
 }
@@ -4699,10 +4731,12 @@ void k1_launch_module_release(std::int64_t h) {
 // target and the shot's target always were (Review Focus 5).
 class K1Held {
 public:
-    K1Held() = default;
+    K1Held() { DAUNTLESS_REQUIRE_GIL("K1Held"); }
     K1Held(const K1Held&) = delete;
     K1Held& operator=(const K1Held&) = delete;
     ~K1Held() {
+        if (owned_.empty()) return;
+        DAUNTLESS_REQUIRE_GIL("~K1Held");
         for (PyObject* o : owned_) Py_DECREF(o);
     }
 
@@ -6995,6 +7029,7 @@ struct Cursor {
     // natively: a Python call only when App.g_kSetManager was replaced;
     // review M-9), then the set order it pushed.
     void begin(Kind k) {
+        DAUNTLESS_REQUIRE_GIL("roster::Cursor::begin");
         clear();
         if (dauntless::host::aitree::sets_manager_sync() < 0)
             throw py::error_already_set();
@@ -7005,6 +7040,7 @@ struct Cursor {
     // A released set can run its finaliser: the set order is moved out
     // first, so a finaliser re-entering finds the cursor empty.
     void clear() {
+        DAUNTLESS_REQUIRE_GIL("roster::Cursor::clear");
         std::vector<py::object> s = std::move(sets);
         sets.clear();
         members.clear();
@@ -7149,6 +7185,7 @@ struct Lazy {
     // then owned copies of the set order: Py_INCREF only. 0, or -1 with
     // the error set (the walk then holds nothing).
     int begin(Kind k) {
+        DAUNTLESS_REQUIRE_GIL("roster::Lazy::begin");
         release_all();
         if (dauntless::host::aitree::sets_manager_sync() < 0) return -1;
         kind = k;
@@ -7159,6 +7196,7 @@ struct Lazy {
     // A released set can run its finaliser: the set order is moved out
     // before it is released, so a finaliser finds the cursor consistent.
     void release_all() {
+        DAUNTLESS_REQUIRE_GIL("roster::Lazy::release_all");
         members.clear();
         at = 0;
         last_valid = false;
@@ -22095,13 +22133,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── Transform store ──────────────────────────────────────────────────────
     // Authoritative position/rotation for every ObjectClass. See
     // docs/superpowers/specs/2026-09-05-native-transform-ownership-design.md.
+    // THE COMPUTE TRIPWIRE (mirror.h compute_depth; Stage 11+12 Task A1):
+    // the alloc, free and set doors throw std::logic_error (RuntimeError)
+    // while a compute is released, as register_row does: a released kernel
+    // (kernel M) reads and writes the store.
     m.def("transform_alloc", []() {
+              dauntless::combat::refuse_during_compute("transform_alloc");
               return dauntless::transform_store().alloc();
           },
           "Allocate a transform slot. Returns (index, generation).");
 
     m.def("transform_free",
           [](std::uint32_t i, std::uint32_t g) {
+              dauntless::combat::refuse_during_compute("transform_free");
               dauntless::transform_store().free(i, g);
           },
           py::arg("index"), py::arg("generation"),
@@ -22115,6 +22159,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("transform_set_position",
           [](std::uint32_t i, std::uint32_t g, double x, double y, double z) {
+              dauntless::combat::refuse_during_compute(
+                  "transform_set_position");
               dauntless::transform_store().set_position(i, g, x, y, z);
           },
           py::arg("index"), py::arg("generation"),
@@ -22129,6 +22175,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("transform_set_rotation",
           [](std::uint32_t i, std::uint32_t g, const std::array<double, 9>& r) {
+              dauntless::combat::refuse_during_compute(
+                  "transform_set_rotation");
               dauntless::transform_store().set_rotation(i, g, r);
           },
           py::arg("index"), py::arg("generation"), py::arg("rot9"));
@@ -25558,9 +25606,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k0_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k1_next: no CPython call inside the walk.
-            cb::K0Session& k = cb::k0_session();
-            cb::K0Record r = released_compute(ComputeSite::K0, [&k] {
-                return k.next();
+            cb::K0Record r = released_compute(ComputeSite::K0, [] {
+                return cb::k0_session().next();
             });
             // No write goes to Python (native App layer Stage 3b: the rows
             // own every field K0 writes, k0_charging.h THE WRITES). Its
@@ -27488,8 +27535,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // posted. engine/appc/effect_queue.py delivers them.
         {
             namespace hq = dauntless::host;
-            hq::effect_queue().set_release(
-                [](void* p) { Py_DECREF(static_cast<PyObject*>(p)); });
+            hq::effect_queue().set_release([](void* p) {
+                DAUNTLESS_REQUIRE_GIL("EffectQueue release");
+                Py_DECREF(static_cast<PyObject*>(p));
+            });
             auto kind_of = [](long k) {
                 if (k < 0 || k >= static_cast<long>(hq::EffectKind::kCount))
                     throw py::value_error("combat effect: unknown kind");
@@ -27992,7 +28041,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](std::int64_t player, std::int64_t max_count, double prox_w,
                  double size_w) -> py::object {
                   auto r = [&] {
-                      const ComputeSpan span(4);
+                      const ComputeSpan span(
+                          compute_kernel(ComputeSite::K4));
                       return cb::k4_eligible(cb::mirror(), cb::step_scan(),
                                              player, max_count, prox_w,
                                              size_w);
@@ -28038,8 +28088,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](int kernel) {
                   if (kernel < 0 || kernel >= kComputeKernels)
                       throw py::value_error(
-                          "combat_compute_take: kernel 0-6 (K0-K4, M, "
-                          "the subsystem walk)");
+                          "combat_compute_take: kernel 0-13 (K0-K4, M, "
+                          "the subsystem walk, the Stage 11+12 sites: "
+                          "compute_kernel)");
                   const ComputeTaken taken = compute_take(kernel);
                   return py::make_tuple(taken.ms, taken.calls);
               },
@@ -28052,7 +28103,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](bool armed, int holds, double hold_ms, int throw_site) {
                   if (throw_site < -1 || throw_site >= kComputeSites)
                       throw py::value_error(
-                          "combat_gil_probe_arm: throw_site -1 or 0-6");
+                          "combat_gil_probe_arm: throw_site -1 or 0-14 "
+                          "(a ComputeSite)");
                   GilProbe& p = gil_probe();
                   p.holds = holds;
                   p.hold_ns = static_cast<std::int64_t>(hold_ms * 1e6);
@@ -28062,8 +28114,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("armed"), py::arg("holds") = 0,
               py::arg("hold_ms") = 0.0, py::arg("throw_site") = -1,
               "Test only. Arm (or disarm) the GIL probe: count each released "
-              "compute call per site (K0, K1, K2, K3 next(), K3 apply_hits, "
-              "the motion step, the subsystem walk) "
+              "compute call per site (a ComputeSite: K0, K1, K2, K3 next(), "
+              "K3 apply_hits, the motion step, the subsystem walk, then the "
+              "Stage 11+12 sites K4 to ProxReport) "
               "and whether the GIL was released in it; hold the next "
               "`holds` calls until another thread steps (up to hold_ms); "
               "throw from inside the next call at `throw_site`.");

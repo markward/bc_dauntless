@@ -15,6 +15,7 @@
 
 #include "aitree.h"
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
+#include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
 #include "native_roster.h"
@@ -46,7 +47,9 @@
 namespace dauntless::host::aitree {
 namespace {
 
-// An owned reference (steals on construction).
+// An owned reference (steals on construction). Each release of a held
+// reference is a DAUNTLESS_REQUIRE_GIL chokepoint (gil_guard.h; Stage
+// 11+12 Task A1): a raw Py_DECREF pybind's Debug assert cannot see.
 class Ref {
 public:
     Ref() = default;
@@ -58,10 +61,17 @@ public:
         PyObject* old = p_;
         p_ = o.p_;
         o.p_ = nullptr;
-        Py_XDECREF(old);
+        if (old != nullptr) {
+            DAUNTLESS_REQUIRE_GIL("aitree Ref (assign)");
+            Py_DECREF(old);
+        }
         return *this;
     }
-    ~Ref() { Py_XDECREF(p_); }
+    ~Ref() {
+        if (p_ == nullptr) return;
+        DAUNTLESS_REQUIRE_GIL("aitree Ref (release)");
+        Py_DECREF(p_);
+    }
     PyObject* get() const { return p_; }
     // Hands the reference to the caller.
     PyObject* steal() {
@@ -1973,9 +1983,13 @@ private:
     bool breakdown_ = false;
 };
 
-// One op's extent (g_op_depth) and its P3 pin step.
+// One op's extent (g_op_depth) and its P3 pin step. Every op's entry is a
+// DAUNTLESS_REQUIRE_GIL chokepoint (gil_guard.h; Stage 11+12 Task A1).
 struct OpScope {
-    OpScope() { ++g_op_depth; }
+    OpScope() {
+        DAUNTLESS_REQUIRE_GIL("aitree HostBridge op");
+        ++g_op_depth;
+    }
     ~OpScope() { --g_op_depth; }
     OpScope(const OpScope&) = delete;
     OpScope& operator=(const OpScope&) = delete;
@@ -3319,6 +3333,7 @@ PyObject* tick_name_of(const Names* n, int kind) {
 // order, the node fetched by handle (R4). 0, or -1 with a Python error.
 
 int HostBridge::init(int known) {
+    DAUNTLESS_REQUIRE_GIL("aitree HostBridge::init");
     if (known >= 0) {
         breakdown_ = known != 0;
         return 0;
@@ -3597,6 +3612,7 @@ int HostBridge::focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t 
 // PlainAI / PreprocessingAI row) captured. focus_instance_of reads the
 // owned fields' keeps there: no Python code runs.
 std::int64_t HostBridge::focus_capture(std::int64_t node) {
+    DAUNTLESS_REQUIRE_GIL("aitree HostBridge::focus_capture");
     Ref ai(live_object(node));
     if (!ai) return -1;
     Ref inst(focus_instance_of_impl(c_, ai.get()));

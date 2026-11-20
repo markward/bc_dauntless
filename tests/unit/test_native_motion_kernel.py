@@ -849,10 +849,86 @@ def test_compute_runs_with_the_gil_released_and_is_timed_as_kernel_m():
     finally:
         _h.combat_gil_probe_arm(False)
     got = _h.combat_gil_probe_take()
-    # Index 6 is the subsystem stage's walk (Stage 3d Task 5): not run.
-    assert got["calls"] == [0, 0, 0, 0, 0, 1, 0], got
+    # Index 6 is the subsystem stage's walk (Stage 3d Task 5), 7-14 the
+    # Stage 11+12 sites (host_bindings.cc ComputeSite): not run.
+    assert got["calls"] == [0, 0, 0, 0, 0, 1] + [0] * 9, got
     assert got["released"] == got["calls"], got
     assert _h.combat_compute_take(5)[1] == 1
+
+
+def test_store_and_effect_doors_refuse_while_a_compute_is_released():
+    """THE COMPUTE TRIPWIRE on the transform store's alloc, free and set
+    doors and the effect queue's object append (native App layer Stage
+    11+12 Task A1, spec 2026-11-20 §4.2 A1): kernel M reads and writes the
+    store with the GIL released, so another thread's call meanwhile is
+    refused (RuntimeError naming the door) and changes nothing; the
+    refused post's references are released. The probe holds the compute;
+    the thread holds the GIL and is in no NoPythonScope (the scope is the
+    computing thread's), so no Debug guard fires on it."""
+    import sys
+    import threading
+    import time
+
+    ship, _ = _ship()
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    xi, xg = _h.transform_alloc()
+    _h.transform_set_position(xi, xg, 1.0, 2.0, 3.0)
+    sentinel = object()
+    refs = sys.getrefcount(sentinel)
+    kind = _h.combat_effect_kinds()["FIRE_SOUND"]
+    queued = _h.combat_effect_size()
+    out = {}
+
+    def other():
+        until = time.monotonic() + 10.0
+        while (_h.combat_compute_depth() == 0
+               and time.monotonic() < until):
+            time.sleep(0.0005)
+        out["depth"] = _h.combat_compute_depth()
+        for name, call in (
+                ("transform_alloc", _h.transform_alloc),
+                ("transform_free", lambda: _h.transform_free(xi, xg)),
+                ("transform_set_position",
+                 lambda: _h.transform_set_position(xi, xg, 7.0, 8.0, 9.0)),
+                ("transform_set_rotation",
+                 lambda: _h.transform_set_rotation(
+                     xi, xg, (0.0, 1.0, 0.0, 1.0, 0.0, 0.0,
+                              0.0, 0.0, 1.0))),
+                ("EffectQueue::append_objects",
+                 lambda: _h.combat_effect_post(kind, sentinel))):
+            try:
+                call()
+                out[name] = None
+            except RuntimeError as e:
+                out[name] = str(e)
+        _h.combat_gil_probe_step()
+
+    _h.combat_gil_probe_arm(False)
+    _h.combat_gil_probe_take()
+    th = threading.Thread(target=other)
+    _h.combat_gil_probe_arm(True, holds=1, hold_ms=10000.0)
+    try:
+        th.start()
+        _native([ship])
+        th.join(10.0)
+    finally:
+        _h.combat_gil_probe_arm(False)
+        _h.combat_gil_probe_take()
+        _h.combat_compute_take(5)
+    assert out.get("depth", 0) >= 1, out
+    for door in ("transform_alloc", "transform_free",
+                 "transform_set_position", "transform_set_rotation",
+                 "EffectQueue::append_objects"):
+        msg = out.get(door) or ""
+        assert door in msg and "while a released compute" in msg, (door, out)
+    # Nothing changed, and the doors work again once the compute is over.
+    assert _h.combat_compute_depth() == 0
+    assert _h.combat_effect_size() == queued
+    assert sys.getrefcount(sentinel) == refs
+    assert tuple(_h.transform_get_position(xi, xg)) == (1.0, 2.0, 3.0)
+    _h.transform_set_position(xi, xg, 4.0, 5.0, 6.0)
+    assert tuple(_h.transform_get_position(xi, xg)) == (4.0, 5.0, 6.0)
+    _h.transform_free(xi, xg)
 
 
 # ── Review fix round 1 ───────────────────────────────────────────────────────

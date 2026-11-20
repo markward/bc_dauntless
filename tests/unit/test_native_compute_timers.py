@@ -37,7 +37,9 @@ pytestmark = pytest.mark.skipif(
 HOME = {0: "sim.weapons", 1: "cb.held_weapons", 2: "cb.phasers",
         3: "cb.projectiles", 4: "cb.eligibility"}
 # The accumulators: K0-K4, kernel M (5), the subsystem stage's walk (6).
-KERNELS = 7
+# 0-4 K0-K4, 5 kernel M, 6 the subsystem walk, 7-13 the Stage 11+12 sites
+# (host_bindings.cc compute_kernel; frame_profiler.COMPUTE_ROWS).
+KERNELS = 14
 SUBSYSTEMS = 6
 
 
@@ -85,10 +87,11 @@ def test_each_kernel_has_its_own_accumulator():
         _h.combat_compute_take(k)
     with pytest.raises(Exception):
         _h.combat_k2_next()
-    # Kernel M (5, native motion phase 2) and the subsystem stage's walk (6,
-    # Stage 3d Task 5) have their own accumulators too.
+    # Kernel M (5, native motion phase 2), the subsystem stage's walk (6,
+    # Stage 3d Task 5) and the Stage 11+12 sites (7-13) have their own
+    # accumulators too.
     assert [_h.combat_compute_take(k)[1] for k in range(KERNELS)] == \
-        [0, 0, 1, 0, 0, 0, 0]
+        [0, 0, 1] + [0] * (KERNELS - 3)
 
 
 def test_take_rejects_an_unknown_kernel():

@@ -1,5 +1,8 @@
 // native/src/host/combat_effect_queue.cc -- see combat_effect_queue.h.
 #include "combat_effect_queue.h"
+#include "gil_guard.h"
+
+#include "dauntless/combat/mirror.h"  // the compute tripwire
 
 #include <cassert>
 #include <cstring>
@@ -179,7 +182,22 @@ void EffectQueue::append_native_entry(const EffectEntry& e) {
     entries_.back().native = true;
 }
 
+// THE DEBUG GIL GUARD (gil_guard.h) at the object entries, the take, the
+// clear and the release (host_bindings.cc's set_release); THE COMPUTE
+// TRIPWIRE (mirror.h compute_depth; Stage 11+12 Task A1) at the object
+// append: a post made while a compute is released is refused. The
+// references it hands over are the queue's from the call, so the refused
+// ones are released (by the poster's thread, which holds the GIL), then
+// the refusal throws.
 void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::append_objects");
+    if (dauntless::combat::compute_depth().load(std::memory_order_acquire) >
+        0) {
+        if (release_ != nullptr)
+            for (void* obj : objs) release_(obj);
+        dauntless::combat::refuse_during_compute(
+            "EffectQueue::append_objects");
+    }
     assert(objs.size() <= EffectEntry::kMaxOperands);
     assert(effect_kind_operands(kind) == nullptr ||
            std::strlen(effect_kind_operands(kind)) == objs.size());
@@ -194,6 +212,7 @@ void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
 }
 
 void EffectQueue::clear() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::clear");
     // Detach first: a release may run arbitrary code (a Python finaliser)
     // that must not see half-dropped entries.
     std::vector<EffectEntry> dropped;
@@ -206,6 +225,7 @@ void EffectQueue::clear() {
 }
 
 std::vector<EffectEntry> EffectQueue::take() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::take");
     std::vector<EffectEntry> out;
     out.swap(entries_);
     return out;

@@ -53,6 +53,8 @@
 
 #include <Python.h>
 
+#include "gil_guard.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -103,8 +105,11 @@ struct Table {
 // meets a destroyed static.
 Table& table();
 
-// The entry naming exactly `h`, or nullptr.
+// The entry naming exactly `h`, or nullptr. Every lookup comes through
+// here: GIL held, outside any NoPythonScope (THE DEBUG GIL GUARD,
+// gil_guard.h; the entries own weak references).
 inline const Entry* entry(std::int64_t h) {
+    DAUNTLESS_REQUIRE_GIL("rowobj lookup");
     if (h < 0) return nullptr;
     const std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
     const auto i = static_cast<std::size_t>(h & kIndexMask);

@@ -49,9 +49,15 @@ pytestmark = pytest.mark.skipif(
 
 # The probe's sites (host_bindings.cc ComputeSite), in order; "motion" is
 # kernel M's (native motion phase 2), driven by the motion stage;
-# "subsystems" the subsystem stage's walk (Stage 3d, Task 5).
-SITES = ("k0", "k1", "k2", "k3", "k3_hits", "motion", "subsystems")
+# "subsystems" the subsystem stage's walk (Stage 3d, Task 5); from "k4" on
+# the sites native App layer Stage 11+12 releases (Task A1 named them).
+SITES = ("k0", "k1", "k2", "k3", "k3_hits", "motion", "subsystems",
+         "k4", "cloak", "warp_states", "nebula", "radiation", "tractors",
+         "collisions", "prox_report")
 K0, K1, K2, K3, K3_HITS, MOTION, SUBSYSTEMS = range(7)
+# The sites with a released compute today, which this fight reaches. The
+# Stage 11+12 tasks that release a site add it here (B1-B3, C1).
+LIVE = SITES[:7]
 RADIUS = 4.0
 
 
@@ -151,13 +157,14 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # (k1_records) is K1's call count (test_native_write_apply's
     # test_kernel_records_carry_no_writes observes K1 the same way).
     assert spied["combat_k1_next"] == 0, spied
-    assert got["calls"] == [spied["combat_k0_next"], k1_sessions,
-                            spied["combat_k2_next"], spied["combat_k3_next"],
-                            spied["combat_k3_apply_hits"],
-                            spied["combat_motion_step"],
-                            spied["combat_subsys_run"]], (got, spied,
-                                                          k1_sessions)
-    assert all(n > 0 for n in got["calls"]), got
+    live = len(LIVE)
+    assert got["calls"][:live] == [
+        spied["combat_k0_next"], k1_sessions, spied["combat_k2_next"],
+        spied["combat_k3_next"], spied["combat_k3_apply_hits"],
+        spied["combat_motion_step"], spied["combat_subsys_run"]], (
+            got, spied, k1_sessions)
+    assert all(n > 0 for n in got["calls"][:live]), got
+    assert got["calls"][live:] == [0] * (len(SITES) - live), got
     assert got["released"] == got["calls"], got
 
 
@@ -176,7 +183,7 @@ def _throw_arm(fight, site, ticks=400):
                          % (SITES[site], ticks))
 
 
-@pytest.mark.parametrize("site", range(len(SITES)), ids=SITES)
+@pytest.mark.parametrize("site", range(len(LIVE)), ids=LIVE)
 def test_a_throw_in_compute_reacquires_and_abandons(monkeypatch, site):
     """Review Focus 3: compute throws with the GIL released. The release's
     destructor re-acquires the GIL as the throw unwinds (pybind translates

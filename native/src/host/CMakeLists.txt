@@ -154,6 +154,12 @@ add_library(dauntless_host_core STATIC
 target_compile_features(dauntless_host_core PUBLIC cxx_std_20)
 target_include_directories(dauntless_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dauntless_host_core PUBLIC renderer assets dauntless_combat)
+# gil_guard.h (the Debug GIL guard at the effect queue's entries) needs
+# <Python.h>: headers only, as dauntless_audio (never the embed libpython in
+# a static lib the _dauntless_host module pulls in). The consumers provide
+# Python: the `dauntless` executable and host_tests link Python3::Python,
+# the module resolves it at load.
+target_link_libraries(dauntless_host_core PRIVATE pybind11::headers Python3::Module)
 set_target_properties(dauntless_host_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Python extension module (.so / .pyd / .dylib) for pytest.

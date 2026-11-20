@@ -15,11 +15,17 @@ add_executable(host_tests
     countdown_walks_test.cc
     damage_queues_test.cc
     effect_drain_test.cc
+    gil_guard_test.cc
 )
 target_link_libraries(host_tests
     PRIVATE
         dauntless_host_core
         GTest::gtest_main
+        # gil_guard.h's PyGILState_Check (the Debug GIL guard, also reached
+        # through the effect queue's guarded entries): the executable
+        # provides libpython, as the `dauntless` host does. Python is never
+        # initialised here (gil_guard_test.cc).
+        Python3::Python
 )
 # model_build.h (assets' private header): the identity-maps test builds a
 # model through the real loader.
