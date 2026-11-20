@@ -178,25 +178,72 @@ class World:
         self.log.append([kind, name, self.enc(list(args))])
 
 
+def observe_renderer(w, name, args):
+    """THE renderer-call observer (review I3): every call the render half
+    makes on the renderer object it is handed, as ``["r", name, args]`` in
+    the frame's call stream. ONE function, which the tasks that move those
+    pushes into C retarget to a native readback producing the same rows:
+
+    * D2 (``_h.hide_flush()``, no renderer argument): the ``set_visible``
+      rows of ``hull_visibility.flush``, and the cloak item's
+      ``set_cloak_ships`` list, pushed natively. No readback of an
+      instance's visible flag or of the cloak-pass list exists today
+      (``_dauntless_host`` has neither): D2 adds one and points this
+      observer at it.
+    * D1 / D3: the realize and teardown calls stay Python (spec §7.2 D3),
+      so their rows keep coming from here.
+
+    Native state that IS readable today is recorded beside it, every frame,
+    by :func:`observe_native_state`."""
+    w.call("r", name, args)
+
+
+def observe_native_state(w):
+    """THE native-state observer (review I3): what the renderer holds after
+    the frame, read back from the host's own bindings, so it stays
+    comparable whichever side pushed it. Per roster instance (map order,
+    then the planets): ``instance_translation`` drawn and sim (view
+    space); the frame's dynamic lights (``dynamic_lights_debug``: item E's
+    emitter lights land here), each light's instance by label. Readbacks
+    that do NOT exist today, so not recorded here: an instance's visible
+    flag, the cloak-pass list, the running-light levels and positions
+    (the fake renderer takes those pushes: no native state to read)."""
+    import _dauntless_host as _h
+    s = w.session
+    poses = []
+    for iid in list(s.ship_instances.values()) + list(
+            s.planet_instances.values()):
+        drawn = _h.instance_translation(iid, drawn=True)
+        sim = _h.instance_translation(iid)
+        poses.append([w.iid(iid), w.enc(drawn), w.enc(sim)])
+    lights = []
+    for row in _h.dynamic_lights_debug():
+        *body, index, generation = row
+        lights.append(w.enc(list(body)) + [
+            ["iid", w.iid(_h.InstanceId(index, generation))]])
+    return {"poses": poses, "dynamic_lights": lights}
+
+
 class Renderer:
-    """The renderer surface the render half calls, recorded in order.
-    ``create_instance`` makes a REAL (model-0) native instance, so the
-    native items apply to it; ``destroy_instance`` destroys it."""
+    """The renderer surface the render half calls, recorded in order
+    through :func:`observe_renderer`. ``create_instance`` makes a REAL
+    (model-0) native instance, so the native items apply to it;
+    ``destroy_instance`` destroys it."""
 
     def __init__(self, world):
         self._w = world
 
     def load_model(self, path, *args, **kw):
         # Only the path: the texture search lists are absolute paths.
-        self._w.call("r", "load_model", [path, sorted(kw)])
+        observe_renderer(self._w, "load_model", [path, sorted(kw)])
         return 7
 
     def model_aabb(self, h):
-        self._w.call("r", "model_aabb", [h])
+        observe_renderer(self._w, "model_aabb", [h])
         return ((0.0, 0.0, 0.0), (100.0, 150.0, 40.0))
 
     def model_bounds(self, h):
-        self._w.call("r", "model_bounds", [h])
+        observe_renderer(self._w, "model_bounds", [h])
         return []
 
     def create_instance(self, h):
@@ -204,12 +251,12 @@ class Renderer:
         iid = _h.create_instance(0)
         self._w.made.append(iid)
         self._w.iid(iid)
-        self._w.call("r", "create_instance", [h, iid])
+        observe_renderer(self._w, "create_instance", [h, iid])
         return iid
 
     def destroy_instance(self, iid):
         import _dauntless_host as _h
-        self._w.call("r", "destroy_instance", [iid])
+        observe_renderer(self._w, "destroy_instance", [iid])
         _h.render_feed_forget(iid)
         _h.destroy_instance(iid)
 
@@ -221,7 +268,7 @@ class Renderer:
 
     def __getattr__(self, name):
         if name.startswith(("set_", "prefetch_", "prewarm_")):
-            return lambda *a: self._w.call("r", name, a)
+            return lambda *a: observe_renderer(self._w, name, a)
         raise AttributeError(name)
 
 
@@ -261,6 +308,32 @@ def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
     pSet.AddObjectToSet(s, name)
     w.ship_label(s)
     return s
+
+
+def emitter(kind, position, intensity=2.0):
+    """One subsystem light emitter spec (item E), as the SPV authors it."""
+    from engine.appc import light_emitters
+    s = light_emitters.default_emitter_spec(kind)
+    s["position"] = position
+    s["intensity"] = intensity
+    s["color"] = (0.25, 0.5, 1.0)
+    if kind == "strip":
+        s["length"] = 1.5
+        s["axis"] = (1.0, 0.0, 0.0)
+    if kind == "cone":
+        s["length"] = 3.0
+        s["radius_y"] = 0.5
+        s["up"] = (0.0, 0.3, 1.0)
+    return s
+
+
+def add_emitters(w, ship, specs):
+    """`specs` on `ship`'s power plant, through the production rebuild of
+    the instance's emitter cache (host_loop.refresh_ship_emitters, the SPV
+    Save path): the ship must be realized."""
+    from engine import host_loop as hl
+    hl.refresh_ship_emitters(w.session, ship,
+                             {id(ship.GetPowerSubsystem()): list(specs)})
 
 
 def advance_cloak(ship):
@@ -324,6 +397,15 @@ def observe_feeds(w, mp):
         ship_rows(a[0]), w.enc(a[1]), w.enc(a[2])])
     spy("render_feed_glow_update", lambda a: [
         ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]), w.enc(a[4])])
+    # Item E (the subsystem emitter lights): its rows (handle, iid,
+    # detached), the clock, the player row, the warp envelope, the view and
+    # the light fade / cull; its output is the light dicts per row.
+    spy("render_feed_emitter_lights", lambda a: [
+        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]),
+        w.handle_label(a[4]), w.enc(a[6]), w.enc(a[7]), w.enc(a[8])])
+    # What the frame's lights push (the emitter lights item E built, in
+    # torpedo_feed), and the caps.
+    spy("set_dynamic_lights_budgeted", lambda a: [w.enc(a[0]), w.enc(a[1])])
 
 
 def _note_handles(w):
@@ -400,10 +482,67 @@ def _frame_row(w, frame):
         "scope_hidden": sorted(w.iid(i) for i in s.scope_hidden),
         "warp_hidden": sorted(w.iid(i) for i in s.warp_hidden_iids),
         "player": w.labels.get(s.player),
+        "native": observe_native_state(w),
     }
 
 
-def run_frame(w, frame, beat):
+#: The production steps :func:`drive_frame` mirrors, in order (review I4):
+#: (module, function, the production line's text, the driver's line's
+#: text). ``tests/unit/test_contract_frame_drivers.py`` checks that each
+#: production text appears, in this order, in that function's source, and
+#: each driver text in :func:`drive_frame`'s: a task that changes the
+#: production frame (D2's ``begin_frame(frozen=True)``, A3's per-frame
+#: ``frame_view_set`` push) fails it until the driver is changed to match.
+#: At ``e9bf60e76``: host_loop.py:10739 begin_frame; :11380 the live
+#: reconcile (``_reconcile_scene`` -> ``_reconcile_runtime_instances``,
+#: :7282); :11447 the pre-sync player mode; :11452 the capture; :11477 the
+#: sync; :11483-11495 the frozen branch (reconcile, the warp hide
+#: re-recorded); :13479 the combat feeds (item E); :13977 the cloak;
+#: :13978 the running lights; :13998 the flush.
+#: NOT mirrored (no camera, no sim): the system load, minors, far tier and
+#: celestial parts of ``_reconcile_scene``; the ticks; the camera and
+#: ``_apply_render_origin`` (the render origin stays zero); the SPV and
+#: bridge hides are applied by the scene's switches where those writers
+#: run (after the sync, before the cloak).
+PRODUCTION_STEPS = (
+    ("engine.host_loop", "_run_frame_sim",
+     "hull_visibility.begin_frame()", "hull_visibility.begin_frame()"),
+    ("engine.host_loop", "_run_frame_sim",
+     "_reconcile_scene(", "hl._reconcile_runtime_instances(s, w.r)"),
+    ("engine.host_loop", "_run_frame_sim",
+     "_set_player_interp_mode(session, _xform_buf, player,",
+     "hl._set_player_interp_mode("),
+    ("engine.host_loop", "_run_frame_sim",
+     "_xform_buf.capture()", "w.xbuf.capture()"),
+    ("engine.host_loop", "_run_frame_sim",
+     "_sync_instance_transforms(", "hl._sync_instance_transforms("),
+    ("engine.host_loop", "_run_frame_sim",
+     "for _wiid in (session.warp_hidden_iids",
+     "for wiid in s.warp_hidden_iids:"),
+    ("engine.host_loop", "_run_frame_sim",
+     'hull_visibility.hide(_wiid, "warp")',
+     'hull_visibility.hide(wiid, "warp")'),
+    ("engine.host_loop", "run",
+     "_push_combat_render_data(", "hl._push_combat_render_data("),
+    ("engine.host_loop", "run",
+     "_push_cloak_refraction(r, session, player)",
+     "hl._push_cloak_refraction(w.r, s, player)"),
+    ("engine.host_loop", "run",
+     "_push_running_lights(r, session,", "hl._push_running_lights(w.r, s,"),
+    ("engine.host_loop", "run",
+     "hull_visibility.flush(", "hull_visibility.flush(w.r,"),
+)
+#: And the two the production reconcile calls nest: ``_reconcile_scene``
+#: runs ``_reconcile_runtime_instances`` (the driver calls it directly).
+NESTED_STEPS = (
+    ("engine.host_loop", "_reconcile_scene",
+     "_reconcile_runtime_instances("),
+)
+
+
+def drive_frame(w, frame, beat):
+    """THE frame driver (review I4): one host frame's render half, in the
+    order :data:`PRODUCTION_STEPS` lists (guarded against production)."""
     from engine import host_loop as hl
     from engine import hull_visibility
     from engine.appc import native_render_feed as nrf
@@ -442,6 +581,12 @@ def run_frame(w, frame, beat):
                 hull_visibility.hide(piid, "spv")
             if w.bridge and piid is not None:
                 hull_visibility.hide(piid, "bridge")
+            if not w.frozen:
+                # A frame frozen from its top pushes no combat feeds.
+                hl._push_combat_render_data(
+                    list(s.ship_instances), ship_instances=s.ship_instances,
+                    ship_emitters=s.ship_emitters, player=player,
+                    planet_instances=s.planet_instances)
             fracs = hl._push_cloak_refraction(w.r, s, player)
             hl._push_running_lights(w.r, s, preview_iids=spv,
                                     cloak_fracs=fracs)
@@ -479,12 +624,14 @@ def run(mp, case):
     mp.setattr(planet_surface, "enabled", lambda: False)
     hl._note_camera_eye(None)
     nrf.reset_counts()
+    import _dauntless_host as _h
+    _h.set_dynamic_lights([])           # no earlier test's lights
     observe_feeds(w, mp)
     beat = build(w)
     rows = []
     try:
         for f in range(frames):
-            rows.append(run_frame(w, f, beat))
+            rows.append(drive_frame(w, f, beat))
     finally:
         w.session.teardown(w.r)
         App.g_kSetManager.ClearRenderedSet()
@@ -530,7 +677,8 @@ def _cloak(w):
     """Cloak on / off: an enemy cloaker (hidden and not pushed once fully
     cloaked: BC stealth), the player cloaking (pushed at 1.0), a decloak
     through the transition and an instant decloak; running lights fade with
-    the cloak."""
+    the cloak; both cloakers carry an emitter light (item E) from frame
+    1."""
     s = make_set("Cloak")
     App.g_kSetManager.MakeRenderedSet("Cloak")
     p = add_ship(w, s, "Player", (0.0, 0.0, 0.0), cloak=True,
@@ -544,6 +692,8 @@ def _cloak(w):
         for o in (p, e):
             advance_cloak(o)
         if f == 1:
+            add_emitters(w, e, [emitter("point", (0.0, -1.0, 0.2))])
+            add_emitters(w, p, [emitter("cone", (0.0, 1.5, 0.0), 1.5)])
             e.GetCloakingSubsystem().StartCloaking()
         if f == 12:
             p.GetCloakingSubsystem().StartCloaking()
@@ -564,7 +714,9 @@ def _lights(w):
     disabled (flicker), then destroyed, then the ship dying; a Bird of Prey
     rig with a light on its starboard wing (the articulated re-send as the
     wing swings, steady, then back at rest) and one on its body; an unlit
-    ship."""
+    ship. Item E: emitter lights (point, strip, cone) on the player, the
+    flickering ship and the Bird of Prey (one on the swinging wing) from
+    frame 1."""
     from engine.appc import native_combat
     s = make_set("Lights")
     App.g_kSetManager.MakeRenderedSet("Lights")
@@ -577,6 +729,12 @@ def _lights(w):
     add_ship(w, s, "Dark", (0.0, -30.0, 0.0))
 
     def beat(w, f):
+        if f == 1:
+            add_emitters(w, p, [emitter("point", (0.0, -2.0, 0.1))])
+            add_emitters(w, a, [emitter("strip", (1.5, -1.0, 0.0)),
+                                emitter("cone", (0.0, 2.5, 0.0), 1.25)])
+            add_emitters(w, bop, [emitter("cone", STAR_TIP),
+                                  emitter("point", (0.0, -0.33, 0.0))])
         if 1 <= f <= 6:
             bop._articulation_poses = {WING: _wing_pose(3.0 * f)}
         if f == 10:

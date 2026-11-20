@@ -141,6 +141,26 @@ def test_the_file_covers_every_collision_path(monkeypatch):
     assert {f for f, c in _calls(hr, "apply_hit") if c[1][0] == c_lab} == {0}
     # Cross-region: a shield point shifted back into B's region.
     assert _calls(cases["rock_first_cross_region"], "apply_hit")
+    # The mesh scenes (review I2): the trace reached a real mesh, so the
+    # damage carries a MESH normal. On the boundary fallback A's normal is
+    # the contact normal and B's its exact negative; on a mesh they differ.
+    for name in ("mesh_ram", "mesh_rock"):
+        hits = _calls(cases[name], "apply_hit")
+        assert hits, name
+        by_frame = {}
+        for f, c in hits:
+            by_frame.setdefault(f, []).append(_kw(c)["normal"])
+        meshed = 0
+        for normals in by_frame.values():
+            if len(normals) == 2 and None not in normals:
+                a, b = normals
+                neg_b = ["pt"] + [x[1:] if x.startswith("-") else "-" + x
+                                  for x in b[1:]]
+                if a != neg_b:
+                    meshed += 1
+        assert meshed, "%s: every normal is the contact normal" % name
+    assert cases["mesh_ram"][0]["names"] and _calls(
+        cases["mesh_rock"], "apply_hit")
 
 
 @pytest.mark.parametrize("name", sorted(cd.VECTOR_CASES))

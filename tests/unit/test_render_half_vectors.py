@@ -129,10 +129,24 @@ def test_the_file_covers_every_render_half_path(monkeypatch):
     rowless = cases["rowless"]
     assert all(rowless[-1]["refusals"][i]["no_row"] == 1
                for i in ("cloak", "running_lights", "ships", "glow"))
-    # The feed inputs of every item are observed.
+    # The feed inputs of every item are observed, item E's included.
     for item in ("render_feed_ships", "render_feed_cloak",
-                 "render_feed_running_levels"):
+                 "render_feed_running_levels", "render_feed_glow_update",
+                 "render_feed_emitter_lights", "set_dynamic_lights_budgeted"):
         assert '"%s"' % item in text, item
+    # Item E ran natively, its lights reached the native light list (the
+    # readback), and moved with the Bird of Prey's swinging wing.
+    for name in ("lights", "cloak"):
+        assert any(r["counts"]["emitters"]["native_ships"] > 0
+                   for r in cases[name][1:]), name
+        assert any(r["native"]["dynamic_lights"] for r in cases[name][1:])
+    wing = [cv.dumps(r["native"]["dynamic_lights"])
+            for r in cases["lights"][2:8]]
+    assert len(set(wing)) == len(wing), "item E's wing light did not move"
+    # The native state read back every frame: drawn and sim poses, the
+    # sibling region's sim pose shifted by the view offset.
+    assert all("native" in r and r["native"]["poses"]
+               for c in cases.values() for r in c[1:] if r["roster"])
 
 
 @pytest.mark.parametrize("name", sorted(scenes.CASES))

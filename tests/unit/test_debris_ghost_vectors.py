@@ -101,6 +101,17 @@ def test_the_file_covers_every_chunk_and_ghost_path(monkeypatch):
     assert destroyed == ["iid:C0", "iid:C1", "iid:C2"], destroyed
     assert all(len(r["chunks"]) == 32 for r in cap[1:])
     assert ["enable", "O1", "C0", 1] in [c for _f, c in _calls(cap, "enable")]
+    # The chunks' native state (review I3): the drawn translation read back
+    # every frame, moving with the chunk and shifted by the view change;
+    # an evicted chunk's instance gone (None).
+    drawn = [cv.dumps(r["instances"]) for r in chunks[1:]
+             if not any(c[6] for c in r["chunks"])]     # shown frames
+    assert len(drawn) >= 12 and len(set(drawn)) == len(drawn), \
+        "a shown chunk's instance did not move"
+    evicted = {lab: t for lab, t in cap[1]["instances"]}
+    assert evicted["C0"] is None and evicted["C1"] is None
+    assert evicted["C2"] is not None
+    assert {lab: t for lab, t in cap[3]["instances"]}["C2"] is None
     # Ghosts: every release path, and the fail-open swallow.
     ghosts = cases["ghosts"]
     assert ghosts[1]["ghosts"] and not ghosts[-1]["ghosts"]

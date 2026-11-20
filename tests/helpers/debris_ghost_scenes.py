@@ -6,10 +6,12 @@ C3 and §9 R3).
 ``tests/fixtures/debris_ghost_vectors.json.gz`` is today's
 ``engine.appc.debris_chunk`` and ``engine.rocks.death``'s ghost pairs over
 scripted scenes (:data:`CASES`), built in-process from objects (no
-mission). Each frame: the scene's beat, then ``debris_chunk.tick(DT, r)``
-(r a fake renderer recording its calls), then ``rocks.death.advance(dt)``
-(the ghost pairs, then the native dying countdown; the scene's dt, so a
-10 s ghost cap is reached in a few frames).
+mission). Each frame (:func:`drive_frame`, the production order guarded by
+``tests/unit/test_contract_frame_drivers.py``): the scene's beat, then
+``rocks.death.advance(dt)`` (GameLoop's tick: the ghost pairs, then the
+native dying countdown; the scene's dt, so a 10 s ghost cap is reached in
+a few frames), then ``debris_chunk.tick(DT, r)`` (r a renderer recording
+its calls and applying them to the chunks' REAL model-0 instances).
 
 Spawns are scripted: ``debris_chunk.spawn`` gets a seeded
 ``random.Random`` as ``rng`` (the tumble axis, S2), never the module
@@ -52,7 +54,6 @@ class World:
         self.names = {}
         self.log = []
         self.r = Renderer(self)
-        self.next_iid = 900
 
     def label(self, obj, prefix):
         lab = self.labels.name(obj, prefix)
@@ -90,20 +91,59 @@ class World:
         return "<%s>" % type(v).__name__
 
 
+def observe_chunk_renderer(w, name, iid, args):
+    """THE chunk renderer-call observer (review I3): every call
+    ``debris_chunk`` makes on the renderer it is handed (``set_visible``,
+    ``set_world_transform``, ``destroy_instance``), as ``["r", name, chunk
+    iid label, args...]`` in the frame's call stream. ONE function, which
+    the task that makes chunks native (C2: ``_h.chunks_tick(dt)`` does the
+    cap eviction's destroy and the transform push natively, no renderer
+    argument) retargets to a native readback producing the same rows. The
+    resulting native state is ALSO recorded every frame
+    (:func:`observe_chunk_instances`); an instance's visible flag has no
+    readback today, so the visibility rows come only from here."""
+    w.log.append(["r", name, w.iid_label(iid)] + list(args))
+
+
+def observe_chunk_instances(w):
+    """THE chunk native-state observer (review I3): per chunk ever spawned
+    (label order), its render instance's drawn translation
+    (``instance_translation(iid, drawn=True)``, view space) or None once
+    the instance is destroyed: readable whichever side pushed it."""
+    import _dauntless_host as _h
+    from engine.appc import debris_chunk
+    out = []
+    for obj in w.labels._held:
+        if isinstance(obj, debris_chunk.DebrisChunk):
+            t = _h.instance_translation(obj.iid, drawn=True)
+            out.append([w.get(obj), None if t is None else [
+                float(x).hex() for x in t]])
+    return out
+
+
 class Renderer:
+    """The renderer surface ``debris_chunk`` calls: each call recorded
+    through :func:`observe_chunk_renderer`, then applied to the REAL
+    (model-0) instance, so the native state can be read back."""
+
     def __init__(self, w):
         self._w = w
 
     def set_visible(self, iid, visible):
-        self._w.log.append(["r", "set_visible", self._w.iid_label(iid),
-                            bool(visible)])
+        import _dauntless_host as _h
+        observe_chunk_renderer(self._w, "set_visible", iid, [bool(visible)])
+        _h.set_visible(iid, bool(visible))
 
     def set_world_transform(self, iid, m):
-        self._w.log.append(["r", "set_world_transform",
-                            self._w.iid_label(iid), self._w.enc(list(m))])
+        import _dauntless_host as _h
+        observe_chunk_renderer(self._w, "set_world_transform", iid,
+                               [self._w.enc(list(m))])
+        _h.set_world_transform(iid, list(m))
 
     def destroy_instance(self, iid):
-        self._w.log.append(["r", "destroy_instance", self._w.iid_label(iid)])
+        import _dauntless_host as _h
+        observe_chunk_renderer(self._w, "destroy_instance", iid, [])
+        _h.destroy_instance(iid)
 
 
 class Duck:
@@ -205,7 +245,45 @@ def _frame_row(w, frame):
     masks = [[w.get(o), _mask(w, o)] for o in w.labels._held
              if isinstance(o, ObjectClass)]
     return {"frame": frame, "calls": list(w.log), "chunks": chunks,
-            "ghosts": ghosts, "masks": masks}
+            "ghosts": ghosts, "masks": masks,
+            "instances": observe_chunk_instances(w)}
+
+
+#: The production steps :func:`drive_frame` mirrors, in order (review I4):
+#: (module, function, the production line's text, the driver's line's
+#: text); ``tests/unit/test_contract_frame_drivers.py`` checks both orders.
+#: At ``e9bf60e76``: host_loop.py:11070 the whole tick's GameLoop tick
+#: (``_tick_gameloop`` -> ``loop.tick()`` :12630 -> GameLoop.tick's
+#: ``rock_death.advance(TICK_DELTA)``, engine/core/loop.py:132: the ghost
+#: walk), then host_loop.py:11308 the chunks' tick. NOT mirrored: the
+#: rest of the tick, the collisions after the chunks (R2's), hull_breakup's
+#: drain; the ghost walk's dt is the scene's (the cap in a few frames).
+PRODUCTION_STEPS = (
+    ("engine.host_loop", "_run_frame_sim",
+     "_tick_gameloop()", "death.advance(ghost_dt)"),
+    ("engine.host_loop", "_run_frame_sim",
+     "_debris_chunk.tick(_player_dt, r)", "debris_chunk.tick(DT, w.r)"),
+)
+#: What the production steps nest: the GameLoop tick advances the rock
+#: deaths, which walks the ghosts first.
+NESTED_STEPS = (
+    ("engine.core.loop", "GameLoop.tick", "rock_death.advance(TICK_DELTA)"),
+    ("engine.rocks.death", "advance", "_advance_ghosts(dt)"),
+)
+
+
+def drive_frame(w, frame, beat, ghost_dt):
+    """THE frame driver (review I4): the scene's beat, then the frame's
+    steps in the order :data:`PRODUCTION_STEPS` lists (guarded against
+    production); the frame's row."""
+    from engine.appc import debris_chunk
+    from engine.rocks import death
+    w.log = []
+    if beat is not None:
+        beat(w, frame)
+    death.advance(ghost_dt)
+    debris_chunk.tick(DT, w.r)
+    return _frame_row(w, frame)
 
 
 def run(mp, case):
@@ -226,14 +304,9 @@ def run(mp, case):
     rows = []
     try:
         for f in range(frames):
-            w.log = []
-            if beat is not None:
-                beat(w, f)
-            debris_chunk.tick(DT, w.r)
-            death.advance(ghost_dt)
-            rows.append(_frame_row(w, f))
+            rows.append(drive_frame(w, f, beat, ghost_dt))
     finally:
-        debris_chunk.clear(None)
+        debris_chunk.clear(w.r)          # destroys the live instances
         death.reset()
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager.DeleteAllSets()
@@ -278,8 +351,9 @@ def rock(w, pSet, name, pos, radius=1.0):
 def spawn(w, parent, rng, centroid, radius=0.3, cells=5, occupied=100):
     """One chunk through the production spawn (S2: `rng` scripted)."""
     from engine.appc import debris_chunk
-    w.next_iid += 1
-    c = debris_chunk.spawn(w.next_iid, parent, cells, centroid, radius,
+    import _dauntless_host as _h
+    iid = _h.create_instance(0)          # a REAL instance (read back)
+    c = debris_chunk.spawn(iid, parent, cells, centroid, radius,
                            parent.GetMass(), occupied, rng=rng)
     w.label(c, "C")
     return c

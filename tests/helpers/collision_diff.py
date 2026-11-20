@@ -480,6 +480,12 @@ class _VLabels:
 def _venc(v, label):
     if v is None or isinstance(v, (bool, str)):
         return v
+    from engine.core.tracked_instances import TrackedInstances
+    if isinstance(v, TrackedInstances):
+        return "ship_instances-map"     # the scene's map, one per scene
+    import _dauntless_host as _h
+    if isinstance(v, _h.InstanceId):
+        return ["iid", label(v)]
     if isinstance(v, int):
         return v
     if isinstance(v, float):
@@ -526,10 +532,48 @@ def observe_damage(mp, calls, label):
     mp.setattr(combat, "apply_hit", apply_hit)
 
 
+#: The production steps :func:`drive_frame` mirrors, in order (review I4):
+#: (module, function, the production line's text, the driver's line's
+#: text); ``tests/unit/test_contract_frame_drivers.py`` checks both orders.
+#: At ``e9bf60e76``: host_loop.py:11308 the chunks' tick (the chunk scenes'
+#: beat runs it, so it is not in the driver), :11316 the collision stage,
+#: :11339 the frame-end effect boundary. NOT mirrored: the ticks (the
+#: beat moves the world), hull_breakup's drain, rock_vfx and the scenery
+#: and minor contacts between the collisions and the boundary.
+PRODUCTION_STEPS = (
+    ("engine.host_loop", "_run_frame_sim",
+     "collisions.tick_collisions(", "collisions.tick_collisions("),
+    ("engine.host_loop", "_run_frame_sim",
+     "_effect_queue.boundary()", "effect_queue.boundary()"),
+)
+#: What the production steps nest: the stage is the native walk.
+NESTED_STEPS = (
+    ("engine.appc.collisions", "tick_collisions",
+     "native_collisions.tick(dt, ship_instances)"),
+)
+
+
+def drive_frame(scene, f, dt, calls, label):
+    """THE frame driver (review I4): the scene's beat, then the frame's
+    steps in the order :data:`PRODUCTION_STEPS` lists (guarded against
+    production); the frame's row. `calls` is the frame's call stream (the
+    spies append to it)."""
+    from engine.appc import effect_queue
+    del calls[:]
+    if scene.beat is not None:
+        scene.beat(f)
+    hits = collisions.tick_collisions(dt, ship_instances=scene.ship_instances)
+    hits = [_venc(list(h), label) for h in hits]
+    frame_calls = list(calls)
+    if scene.boundary:
+        effect_queue.boundary()
+    return {"frame": f, "calls": frame_calls, "hits": hits,
+            "state": _vstate(label)}
+
+
 def record(mp, build, frames, dt=DT):
     """Today's rows for one scene: a names header, one row per frame, the
     counts. `build(rng, mp) -> Scene`."""
-    from engine.appc import effect_queue
     label = _VLabels()
     calls = []
 
@@ -565,19 +609,12 @@ def record(mp, build, frames, dt=DT):
     observe_damage(mp, calls, label)
     rows = []
     for f in range(frames):
-        del calls[:]
-        if scene.beat is not None:
-            scene.beat(f)
-        hits = collisions.tick_collisions(
-            dt, ship_instances=scene.ship_instances)
-        hits = [_venc(list(h), label) for h in hits]
-        frame_calls = list(calls)
-        if scene.boundary:
-            effect_queue.boundary()
-        rows.append({"frame": f, "calls": frame_calls, "hits": hits,
-                     "state": _vstate(label)})
+        rows.append(drive_frame(scene, f, dt, calls, label))
     tail = {"counts": native_collisions.counts(),
             "refusals": native_collisions.refusals()}
+    cleanup = getattr(scene, "cleanup", None)
+    if cleanup is not None:
+        cleanup()
     mp.undo()
     import engine.dev_combat_cheats as cheats
     cheats.reset()
@@ -1062,6 +1099,68 @@ def _v_handler_removes(rng, mp):
     return Scene(objs, beat=_v_drive([a, b, d]))
 
 
+# The mesh scenes (review I2): REAL hull instances in ship_instances, so
+# _trace_own_hull's ray_trace_mesh hits a mesh and the damage carries the
+# MESH normal (with no instance it falls back to the boundary point and the
+# contact normal). The renderer comes up headless with stock hulls
+# (tests/helpers/headless_models.py, as the K2 rest vectors); each instance
+# reads its ship's SIM pose (set_instance_sim_source: the trace's pose, the
+# CLAUDE.md "Native ship motion" rule) while its DRAWN transform stays where
+# the scene placed it, so drawn and sim poses differ as the ships move.
+
+def _v_mesh_world(mp, hulls):
+    """(Models, place(ship, hull) -> iid, the owning instance map)."""
+    from engine import host_io
+    from tests.helpers import fake_instances
+    from tests.helpers.headless_models import MODEL_SCALE, Models
+    models = Models(mp).__enter__()
+    instances = fake_instances.make()
+
+    def place(ship, hull):
+        iid = models.place(ship, hull)
+        xf = ship.__dict__["_xform"]
+        host_io.set_instance_sim_source(iid, xf[0], xf[1],
+                                        MODEL_SCALE * ship.GetScale(),
+                                        (0.0, 0.0, 0.0))
+        instances[ship] = iid
+        return iid
+    return models, place, instances
+
+
+def _v_mesh_ram(rng, mp):
+    """Two Galaxy hulls ramming beam to beam, a Vor'cha closing on the
+    second one's bow: every party traced onto its own mesh (sim pose)."""
+    s = _v_set()
+    models, place, inst = _v_mesh_world(mp, ("galaxy", "vorcha"))
+    a = _v_ship(s, "A", (0.0, 0.0, 0.0), (3.0, 0.0, 0.0), radius=3.2)
+    b = _v_ship(s, "B", (6.9, 0.0, 0.0), (-3.0, 0.0, 0.0), radius=3.2)
+    c = _v_ship(s, "C", (6.9, 5.4, 0.0), (0.0, -3.0, 0.0), radius=2.5)
+    place(a, "galaxy")
+    place(b, "galaxy")
+    place(c, "vorcha")
+    scene = Scene([a, b, c], beat=_v_drive([a, b, c]), ship_instances=inst)
+    scene.cleanup = lambda: models.__exit__(None, None, None)
+    return scene
+
+
+def _v_mesh_rock(rng, mp):
+    """A rock into a Vor'cha hull with shields down, and a grind of a
+    Galaxy along it: the hull's trace on its mesh (sim pose, drawn pose left
+    at spawn)."""
+    s = _v_set()
+    models, place, inst = _v_mesh_world(mp, ("galaxy", "vorcha"))
+    ship = _v_ship(s, "Hull", (0.0, 0.0, 0.0), (0.0, 0.5, 0.0), radius=2.5)
+    rock = _v_rock(s, "Rock", (0.0, 4.2, 0.4), (0.0, -3.0, 0.0), radius=1.0)
+    other = _v_ship(s, "Grinder", (3.6, 0.0, 0.0), (0.0, 1.0, 0.0),
+                    radius=2.6)
+    place(ship, "vorcha")
+    place(other, "galaxy")
+    scene = Scene([ship, rock, other], beat=_v_drive([ship, rock, other]),
+                  ship_instances=inst)
+    scene.cleanup = lambda: models.__exit__(None, None, None)
+    return scene
+
+
 #: name -> (build(rng, mp), frames).
 VECTOR_CASES = {
     "head_on": (_v_head_on, 60),
@@ -1086,6 +1185,8 @@ VECTOR_CASES = {
     "masks": (_v_masks, 30),
     "handler_shields": (_v_handler_shields, 20),
     "handler_removes": (_v_handler_removes, 20),
+    "mesh_ram": (_v_mesh_ram, 30),
+    "mesh_rock": (_v_mesh_rock, 30),
 }
 
 
