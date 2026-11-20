@@ -12,13 +12,29 @@ pure-Python twin oracle. `advance_ticks` drives `roll()` and
 `reseat_from_live()`.
 """
 
+import weakref
+
 from engine import host_io
 from engine.appc.math import TGMatrix3, TGPoint3
+
+#: Every live buffer (the host loop's one, and tests'), for forget().
+_live = weakref.WeakSet()
+
+
+def forget(iid) -> None:
+    """`iid` left the session map: every buffer tracking it untracks it.
+    The session map's drop hook calls this (host_loop.MissionSession.
+    _instance_dropped; native App layer Stage 11+12 Task D1): the per-frame
+    prune of the sync before it, at the door instead."""
+    for buf in list(_live):
+        if iid in buf._tracked:
+            buf.untrack(iid)
 
 
 class NativeTransformBuffer:
     def __init__(self):
         self._tracked = set()
+        _live.add(self)
 
     def has(self, iid) -> bool:
         return iid in self._tracked

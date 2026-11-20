@@ -18,9 +18,11 @@
 // docs/superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md
 // §3). Per-ship render decisions answered from the combat Mirror, with no
 // Python crossing. Each item is a line-for-line port of the Python body it
-// replaces in engine/host_loop.py, which stays as the per-ship fallback;
-// the frozen oracle is tests/helpers/render_feed_oracle.py, compared
-// bitwise by tests/integration/test_native_render_feed_differential.py.
+// replaces in engine/host_loop.py, which stays as the per-ship fallback.
+// Its frozen oracle and the bitwise differential were recorded into R1
+// (tests/unit/test_render_half_vectors.py) and retired at native App layer
+// Stage 11+12 Task D1 (ruling 24); since D1 the items iterate the render
+// roster (native/src/host/render_roster.h).
 //
 // Item C (cloak) and item D (running-light levels). A row the mirror cannot
 // answer is returned in `fallback` (its key) and the caller runs the Python

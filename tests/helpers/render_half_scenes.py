@@ -28,9 +28,9 @@ in order (realize / teardown order, ``set_visible``, the cloak list, the
 running-light levels and re-sends, glow pushes, transforms), the native
 item A's applied ops (``native_render_feed._op_log``) and the Python
 item A's host_io seams (not the transform buffer's prune: bookkeeping D1's
-teardown doors take over), interleaved in call order; the inputs of each
-``render_feed_*`` binding call (:func:`observe_feeds`: ONE function, which
-the task that moves the roster natively (D1) retargets to its readback);
+teardown doors take over), interleaved in call order; the inputs and outputs of
+each native render item's kernel run (:func:`observe_feeds`: ONE function,
+retargeted at D1 from the bindings' arguments to the items' own record);
 ``native_render_feed.counts()`` / ``refusals()``; the session map's order;
 ``session.scope_hidden`` and ``session.warp_hidden_iids``; anything a
 production ``try`` swallowed (``dev_mode.log_swallowed``).
@@ -98,17 +98,21 @@ class World:
         self.xbuf = NativeTransformBuffer()
         # The transform buffer's prune (untrack every dead iid, a SET walk)
         # is bookkeeping the roster's teardown doors take over (spec §7.2
-        # D1), not a render-half output: its seams are not recorded.
+        # D1), not a render-half output: its seams are not recorded. Since
+        # Task D1 the session map's drop hook untracks at the door
+        # (native_transform_buffer.forget -> untrack), likewise unrecorded.
         self.quiet = False
-        prune = self.xbuf.prune
 
-        def quiet_prune(live, _prune=prune):
-            self.quiet = True
-            try:
-                _prune(live)
-            finally:
-                self.quiet = False
-        self.xbuf.prune = quiet_prune
+        def quiet(fn):
+            def call(*a, _fn=fn):
+                self.quiet = True
+                try:
+                    return _fn(*a)
+                finally:
+                    self.quiet = False
+            return call
+        self.xbuf.prune = quiet(self.xbuf.prune)
+        self.xbuf.untrack = quiet(self.xbuf.untrack)
         self.warp = _Warp()
         self.frozen = False
         self.spv = False
@@ -366,18 +370,51 @@ def set_player(w, ship):
 # ── The frame ────────────────────────────────────────────────────────────────
 
 def observe_feeds(w, mp):
-    """THE render-feed input observer (spec §9 R1): every ``render_feed_*``
-    binding call this frame, as ``["feed", item, inputs]`` rows in the
-    frame's call stream, the ships by label in the order the item was
-    given them. The task that moves the roster natively (D1) retargets
-    exactly this function to its native readback, producing the same
-    rows."""
+    """THE render-feed input observer (spec §9 R1): every native render
+    item's kernel run this frame, as ``["feed", item, inputs, outputs]``
+    rows in the frame's call stream, the ships by label in the order the
+    item ran them.
+
+    RETARGETED at Task D1 (the render roster): the items no longer take a
+    row list from Python, so there is no binding input to spy. Each item
+    builds the same rows from the roster natively and hands them, with the
+    rest of the deleted binding's inputs and its outputs in their old
+    shapes, to ``native_render_feed._feed_record`` (None in production),
+    called once per kernel run at the point the old binding returned (after
+    the ops it applied, before the per-ship Python bodies), exactly when
+    the old binding was called. Set here, this records the same rows as the
+    pre-D1 spy of each binding's arguments: (rows, args, out) with `args`
+    the old arguments after the rows, in order."""
     from engine.appc import native_combat
+    from engine.appc import native_render_feed as nrf
     h = native_combat._h
 
     def ship_rows(rows):
         return [[w.handle_label(r[0])] + [w.enc(x) for x in r[1:]]
                 for r in rows]
+
+    # (Stage 11+12 Task A3 dropped the bindings' frames-table argument: the
+    # same inputs, one position earlier.)
+    shapes = {
+        "render_feed_ships": lambda a: [
+            w.enc(a[0]), a[1], w.enc(a[2]), w.enc(a[3]),
+            w.handle_label(a[4])],
+        "render_feed_cloak": lambda a: [w.handle_label(a[0])],
+        "render_feed_running_levels": lambda a: [w.enc(a[0]), w.enc(a[1])],
+        "render_feed_glow_update": lambda a: [
+            w.enc(a[0]), a[1], w.enc(a[2]), w.enc(a[3])],
+        # Item E (the subsystem emitter lights): its rows (handle, iid,
+        # detached), the clock, the player row, the warp envelope, the view
+        # and the light fade / cull; its output is the light dicts per row.
+        "render_feed_emitter_lights": lambda a: [
+            w.enc(a[0]), a[1], w.enc(a[2]), w.handle_label(a[3]),
+            w.enc(a[4]), w.enc(a[5]), w.enc(a[6])],
+    }
+
+    def record(name, rows, args, out):
+        w.log.append(["feed", name, [ship_rows(rows)] + shapes[name](args),
+                      w.enc(out)])
+    mp.setattr(nrf, "_feed_record", record)
 
     def spy(name, shape):
         real = getattr(h, name)
@@ -388,23 +425,6 @@ def observe_feeds(w, mp):
             return out
         mp.setattr(h, name, wrapper)
 
-    # (Stage 11+12 Task A3 dropped the bindings' frames-table argument: the
-    # same inputs, one position earlier.)
-    spy("render_feed_ships", lambda a: [
-        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]), w.enc(a[4]),
-        w.handle_label(a[5])])
-    spy("render_feed_cloak", lambda a: [
-        ship_rows(a[0]), w.handle_label(a[1])])
-    spy("render_feed_running_levels", lambda a: [
-        ship_rows(a[0]), w.enc(a[1]), w.enc(a[2])])
-    spy("render_feed_glow_update", lambda a: [
-        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]), w.enc(a[4])])
-    # Item E (the subsystem emitter lights): its rows (handle, iid,
-    # detached), the clock, the player row, the warp envelope, the view and
-    # the light fade / cull; its output is the light dicts per row.
-    spy("render_feed_emitter_lights", lambda a: [
-        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]),
-        w.handle_label(a[4]), w.enc(a[5]), w.enc(a[6]), w.enc(a[7])])
     # What the frame's lights push (the emitter lights item E built, in
     # torpedo_feed), and the caps.
     spy("set_dynamic_lights_budgeted", lambda a: [w.enc(a[0]), w.enc(a[1])])

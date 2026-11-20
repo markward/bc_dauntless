@@ -185,3 +185,34 @@ def test_ghosts_cleared_by_reset():
         assert _h.ghosts_entries() == []
     finally:
         App.g_kSetManager.DeleteSet("Ghosts")
+
+
+def test_render_roster_cleared_by_reset():
+    """Task D1: the render roster (native/src/host/render_roster.h: each
+    entry holds its ship and render instance) is emptied by both resets,
+    so no later frame feeds (or keeps alive) an old mission's ships, and
+    its counts, refusals and the frame's force-python set go with it."""
+    from engine import host_loop
+    from engine.appc import native_combat as nc
+    from engine.appc import native_render_feed as nrf
+    from engine.appc.ships import ShipClass
+    from tests.helpers import fake_instances
+    nc.configure({})
+    iid = _h.create_instance(0)
+    try:
+        for reset in (lambda: host_loop.reset_mission_state(None),
+                      _in_flight_resets):
+            s = ShipClass()
+            fake_instances.make({s: iid})
+            assert _h.render_roster_entries() == [(s.__dict__["_nslot"], iid)]
+            assert _h.render_roster_force_python([iid]) == [(s, iid)]
+            nrf.note_path(s, "cloak", False)
+            assert nrf.counts()["cloak"]["python_ships"] == 1
+            reset()
+            assert _h.render_roster_entries() == []
+            assert _h.render_roster_force_python([]) == []
+            assert nrf.counts()["cloak"]["python_ships"] == 0
+            del s
+    finally:
+        fake_instances.make({})
+        _h.destroy_instance(iid)

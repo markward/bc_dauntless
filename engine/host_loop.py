@@ -956,10 +956,15 @@ def _push_running_lights(r, session, preview_iids=(), cloak_fracs=None) -> None:
     if pending:
         # The Ship Property Viewer's previewed ship runs the Python body
         # (spec §6 call 10, our design): its lights preview and live edits.
-        native = _nrf.running_levels(
-            pending, cloak_fracs, now,
+        # The item walks the render roster for the same ships (`lit` and not
+        # `hidden`); with no cloak fractions every one runs Python.
+        got, python = _nrf.running_levels(
+            cloak_fracs, now, lit, hidden,
             force_python=set(preview_iids) | hull_visibility.hidden_for("spv"))
-        got, python = native
+        if python is None:
+            python = pending
+            for ship, _iid, _phase in pending:
+                _nrf.note_path(ship, "running_lights", False)
         for ship, iid, phase in python:
             got[iid] = _running_level_python(ship, iid, phase, now)
         it = iter(pending)
@@ -1026,19 +1031,15 @@ def _push_cloak_refraction(r, session, player) -> None:
         r.set_cloak_ships([])
         return {}
     from engine.appc import native_render_feed as _nrf
-    scope_hidden = getattr(session, "scope_hidden", ())
-    # Hidden by the render scope: no hull, no shell.
-    pairs = [(ship, iid) for ship, iid in list(ships.items())
-             if iid not in scope_hidden]
-    decided, python = _nrf.cloak(pairs, player)
+    # Hidden by the render scope: no hull, no shell. The item walks the
+    # render roster (the session map's order); `decided` holds a place for
+    # each ship whose Python body runs here.
+    decided, python = _nrf.cloak(player, getattr(session, "scope_hidden", ()))
     for ship, iid in python:
-        d = _cloak_decision_python(ship, player)
-        if d is not None:
-            decided[iid] = d
+        decided[iid] = _cloak_decision_python(ship, player)
     cloak_list = []
     fracs = {}
-    for _ship, iid in pairs:
-        d = decided.get(iid)
+    for iid, d in decided.items():
         if d is None:
             continue                          # no cloak, or fully decloaked
         frac, pushed = d
@@ -1639,8 +1640,8 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
     for every ship it can and calls this for the rest, one ship at a time
     (a ship the mirror cannot answer, a severed structure part): this body is the per-ship Python path, and the whole frame's
     while the forced glow preview is on or the switch is off. Its frozen
-    oracle is tests/helpers/render_feed_oracle.
-    build_emitter_light_render_data."""
+    oracle was retired at Stage 11+12 Task D1: R1 (tests/unit/
+    test_render_half_vectors.py) records it."""
     out = []
     if not ship_instances or not ship_emitters:
         return out
@@ -6336,7 +6337,8 @@ class MissionSession:
         for iid in list(self.ship_instances.values()):
             renderer.destroy_instance(iid)
             _forget_part_labels(iid)
-            _nrf.forget_iid(iid)
+        # (Each instance's native render state is forgotten at the map's
+        # clear door below: the render roster, Stage 11+12 Task D1.)
         for iid in list(self.planet_instances.values()):
             renderer.destroy_instance(iid)
         for iid in list(self.celestial_instances.values()):
@@ -6364,6 +6366,32 @@ class MissionSession:
         self.sim_sources.clear()
         self.interp_modes.clear()
         self.player = None
+
+    def __post_init__(self) -> None:
+        # The map's drop hook (engine/core/tracked_instances.py): the
+        # per-instance dicts the sync pruned every frame before Stage 11+12
+        # Task D1, pruned at the door instead.
+        from engine.core import tracked_instances as _ti
+        if _ti.owner() is self.ship_instances:
+            _ti.set_drop_hook(self.ship_instances, self._instance_dropped)
+
+    def _instance_dropped(self, ship, iid) -> None:
+        """`iid` left the session map (a pop, a clear, an overwrite): the
+        dicts keyed by it go (the glow controller, item A's Python "last
+        pushed"), its emitter registration and its interpolation track. Its
+        native render state went at the roster's door."""
+        try:
+            self.ship_glow_controllers.pop(iid, None)
+            self.emissive_scales.pop(iid, None)
+            self.sim_sources.pop(iid, None)
+            self.interp_modes.pop(iid, None)
+        except TypeError:
+            return                      # an unhashable test value
+        _nrf.forget_dropped(iid)
+        # And the interpolation buffer's track: the per-frame prune of the
+        # sync before D1 (native_transform_buffer.forget).
+        from engine.core import native_transform_buffer as _ntb
+        _ntb.forget(iid)
 
 
 def _iter_ships_in_set(pSet) -> Iterable:
@@ -6779,14 +6807,6 @@ def realize_set_objects(session, pSet, renderer, *, verbose: bool = False,
         session.planet_natural_scale[planet] = natural_scale
 
 
-def _forget_render_feed(ship, iid) -> None:
-    """The ship left the render roster: the native render feed forgets its
-    per-ship paths (keyed by id(), which a later object may reuse) and its
-    instance's native state (item A's "last pushed", item B's glow state)."""
-    _nrf.forget(ship)
-    _nrf.forget_iid(iid)
-
-
 def teardown_set_objects(session, pSet, renderer) -> None:
     """Destroy render instances for this set's REMAINING objects and forget them.
 
@@ -6811,9 +6831,10 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             session.ship_running_light_specs.pop(iid, None)
             _forget_part_labels(iid)
             # The transform-slot binding died with the instance; drop the
-            # re-bind guard so a re-realized object binds afresh.
+            # re-bind guard so a re-realized object binds afresh. (Its
+            # render-feed paths and native state went at the pop: the
+            # render roster's door, Stage 11+12 Task D1.)
             session.slot_bindings.pop(ship, None)
-            _forget_render_feed(ship, iid)
     from engine.planets import atmosphere as _atmosphere
     from engine.planets import surface as _surface
     for planet in list(_iter_planets_in_set(pSet)):
@@ -7050,9 +7071,9 @@ def _reconcile_runtime_instances(session, renderer, *,
                 session.ship_running_light_specs.pop(iid, None)
                 _forget_part_labels(iid)
                 session.scope_hidden.discard(iid)
-                # The transform-slot binding died with the instance.
+                # The transform-slot binding died with the instance. (Its
+                # render-feed paths and native state went at the pop.)
                 session.slot_bindings.pop(ship, None)
-                _forget_render_feed(ship, iid)
 
     # PLAYER/CAMERA: detect a player identity change (covers RecreatePlayer).
     _sync_player_identity(session, on_player_change)
@@ -7597,6 +7618,10 @@ def reset_mission_state(renderer=None) -> None:
     # The viewed-set scalar (Stage 11+12 Task A3, frames_rows.h): the old
     # mission's set until the next frame pushes the new view.
     _native_host.frame_view_set(None)
+    # The render roster (Stage 11+12 Task D1, render_roster.h): the old
+    # mission's ships and instances (empty after the session's teardown on
+    # a swap), the frame's force-python set and the item counts.
+    _native_host.render_roster_reset()
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked
@@ -10032,8 +10057,10 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
 
     Also ages each ship's glow controller on `game_time` (the same game
     clock the decal system ages on, engine.appc.damage_decals), drops
-    self-illumination for out-of-action hulks, prunes the transform
-    buffer + dead glow controllers, and pushes planet transforms.
+    self-illumination for out-of-action hulks, and pushes planet
+    transforms. (An instance that left the session map was untracked and
+    its glow controller dropped at the map's door: the render roster,
+    Stage 11+12 Task D1, iterated by items A and B.)
     `model_scale` is BC_MODEL_SCALE; non-player ships additionally
     multiply by their live GetScale().
 
@@ -10105,16 +10132,17 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # regions are never touched at all. Same read the emitter lights make, so
     # volumes and cast light spool up and burst together.
     _player_warp_glow = _warp_glow_envelope(player)
-    _pairs = list(session.ship_instances.items())
+    # Items A and B walk the render roster (Stage 11+12 Task D1: the session
+    # map's order, no pair list); the SPV's previewed player is pushed once
+    # as the frame's force-python set.
+    _nrf.push_force_python(python_iids)
     _native = _nrf.ships(
-        _pairs, _player_iid, player_is_interpolated, _hd_boost, model_scale,
-        lambda _s, _i: _reset_ship_render(session, _i),
-        force_python=python_iids)
+        _player_iid, player_is_interpolated, _hd_boost, model_scale,
+        lambda _s, _i: _reset_ship_render(session, _i))
     # The glow controllers (item B): one native call steps every ship it
     # can; ShipGlowController.update runs the rest.
-    _glow = _nrf.glow(_pairs, session.ship_glow_controllers, player,
-                      game_time, _player_throttle_frac, _player_warp_glow,
-                      force_python=python_iids)
+    _glow = _nrf.glow(session.ship_glow_controllers, player,
+                      game_time, _player_throttle_frac, _player_warp_glow)
     for ship, iid, _wg in _glow:
         # The player polls its glow state every frame; AI ships at 20 Hz
         # (subsystem_glow.AI_GLOW_POLL_S).
@@ -10130,9 +10158,8 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
             r, session, xform_buf, ship, iid, ship is player,
             iid == _player_iid and not player_is_interpolated,
             _hd_boost, model_scale, _view_offset)
-    _live_ship_iids = [iid for _s, iid in _pairs]
     if _warp_hide:
-        for ship, iid in _pairs:
+        for ship, iid in list(session.ship_instances.items()):
             # The player stays drawn in its own (viewed) set.
             if iid == _player_iid and _view_offset(ship) is None:
                 continue
@@ -10141,22 +10168,10 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # One native call draws every tracked ship (contradiction 10: here, not
     # inside frame(), so every reader before frame() sees this frame's pose).
     host_io.interp_compose(interp_alpha)
-    xform_buf.prune(_live_ship_iids)
     session.warp_hidden_iids = _warp_hid_iids
-    # Drop controllers for instances no longer present.
-    _wg_live_iids = set(session.ship_instances.values())
-    for _dead in list(session.ship_glow_controllers.keys()):
-        if _dead not in _wg_live_iids:
-            del session.ship_glow_controllers[_dead]
-    for _dead in list(session.emissive_scales.keys()):
-        if _dead not in _wg_live_iids:
-            del session.emissive_scales[_dead]
-    for _dead in list(session.sim_sources.keys()):
-        if _dead not in _wg_live_iids:
-            del session.sim_sources[_dead]
-    for _dead in list(session.interp_modes.keys()):
-        if _dead not in _wg_live_iids:
-            del session.interp_modes[_dead]
+    # (No prunes: an instance leaving the session map is untracked and its
+    # glow controller and "last pushed" dicts dropped at the map's door --
+    # MissionSession._instance_dropped, Stage 11+12 Task D1.)
     for planet, iid in session.planet_instances.items():
         ns = session.planet_natural_scale.get(planet, 1.0)
         # Planets render at their live pose (no interpolation), so the store

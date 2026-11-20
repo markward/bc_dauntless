@@ -92,4 +92,9 @@ IN_FLIGHT_RESETS = (
     # pair's two objects. Left held, a later test's advance would unmask an
     # old test's pieces (and keep them alive).
     ("_dauntless_host", "ghosts_clear"),
+    # The render roster (Stage 11+12 Task D1, render_roster.h): each entry
+    # holds its ship and render instance; left held, an old arm's (or
+    # test's) ships stay alive and a later frame's feeds would walk them.
+    # With it the frame's force-python set and the render-feed counts.
+    ("_dauntless_host", "render_roster_reset"),
 )

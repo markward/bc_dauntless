@@ -14,6 +14,7 @@ import App  # noqa: F401  (loads the engine shim)
 from engine import hull_visibility
 from engine.host_loop import _push_cloak_refraction
 from engine.appc.subsystems import CloakingSubsystem
+from tests.helpers import fake_instances
 from tests.helpers.subsystem_stage import ship_for, tick_subsystem
 
 
@@ -49,7 +50,9 @@ def _FakeShip(cloak=None):
 
 class _FakeSession:
     def __init__(self, mapping):
-        self.ship_instances = mapping
+        # The session map's owner: the cloak item walks its render roster
+        # (native App layer Stage 11+12 Task D1).
+        self.ship_instances = fake_instances.make(mapping)
 
 
 def _push(r, session, player):

@@ -240,13 +240,17 @@ def test_configure_pushes_values_written_before_it():
 
 
 def test_the_render_feed_sees_each_dying_write():
+    from tests.helpers import fake_instances
     s = _ship()
+    # Item D walks the render roster (Stage 11+12 Task D1): `s` is a key of
+    # the session map's owner, its instance 0 a lit one.
+    owner = fake_instances.make({s: 0})
 
     def level():
-        levels, fallback = _h.render_feed_running_levels(
-            [(_slot(s), 0, 0.0)], {}, 0.0)
-        assert fallback == []
-        return dict(levels)[0]
+        levels, python = _h.render_feed_running_levels(
+            {0: 0.0}, (), (), {}, 0.0)
+        assert python == []
+        return levels[0]
     assert level() == 1.0
     s.SetDying(1)
     assert level() == 0.0
@@ -260,6 +264,7 @@ def test_the_render_feed_sees_each_dying_write():
     assert level() == 1.0
     s._dead = True
     assert level() == 0.0
+    del owner
 
 
 # ── the differential, in the four modes ─────────────────────────────────────

@@ -50,6 +50,7 @@
 #include "mesh_queries.h"
 #include "instance_ops.h"
 #include "debris_chunks.h"
+#include "render_roster.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -3304,6 +3305,46 @@ static void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
 // set_emissive_scale / set_instance_sim_source / interp_snap / interp_track
 // / interp_set_live bindings. ids[op.row] is the instance, objs[op.row] its
 // Python iid; `log` (a list, or None in production) gets one tuple per op.
+namespace rr = dauntless::host::render_roster;
+
+// The render feed's Python reads (render_roster.h feeds): truthiness,
+// `v in container`, and `mapping.get(key)` (null for absent or None; a dict
+// read directly), each raising what Python would.
+static bool feed_truthy(PyObject* o) {
+    const int r = PyObject_IsTrue(o);
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
+}
+
+static bool feed_contains(const py::handle& container, const py::handle& v) {
+    const int r = PySequence_Contains(container.ptr(), v.ptr());
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
+}
+
+static py::object feed_get(const py::handle& mapping, const py::handle& key) {
+    if (PyDict_Check(mapping.ptr())) {
+        PyObject* v = PyDict_GetItemWithError(mapping.ptr(), key.ptr());
+        if (v == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            return py::object();
+        }
+        if (v == Py_None) return py::object();
+        return py::reinterpret_borrow<py::object>(v);
+    }
+    py::object v = mapping.attr("get")(key);
+    return v.is_none() ? py::object() : v;
+}
+
+// native_render_feed._feed_record (None in production): one kernel run's
+// inputs and outputs, as the deleted row-taking bindings took and returned
+// them (R1's observer).
+static void feed_record(const py::object& record, const char* name,
+                        const py::object& rows, const py::tuple& args,
+                        const py::object& out) {
+    record(py::str(name), rows, args, out);
+}
+
 static void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
                            const std::vector<scenegraph::InstanceId>& ids,
                            const std::vector<py::handle>& objs,
@@ -22325,6 +22366,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::frames_rows::install(m);
     dauntless::host::debris_chunks::install(m);
     dauntless::host::rock_ghosts::install(m);
+    dauntless::host::render_roster::install(m);
     dauntless::host::collision_stops::install(m);
 
     m.def("transform_get_rotation_col",
@@ -27132,108 +27174,316 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_clear_dark",
               [] { cb::dark_state().clear_objects(); },
               "Forget every per-object disable (glow_maps' epoch bump).");
-        // Item C: rows (ship handle, key) in roster order, the key the
-        // caller's row position (never an InstanceId: render_feed.h
-        // CloakRow); returns ([(key, frac)] for set_cloak_ships, [key] to
-        // hide for "cloak", [key] the mirror could not answer: run the
-        // Python body).
+        // The render feed items C, D, A, B and E iterate THE RENDER ROSTER
+        // (render_roster.h, native App layer Stage 11+12 Task D1), in its
+        // order, with no pair list from Python: native_render_feed's
+        // _split_rowed / _glow_split / _emit_split, ported. A row-less entry
+        // is refused (no_row, counted and logged once per item and reason);
+        // note_path and the per-item counts are the roster's. `record`
+        // (native_render_feed._feed_record; None in production) is called
+        // once per kernel run with the deleted row-taking bindings' inputs
+        // and outputs, (name, rows, args, out), exactly as they were (R1's
+        // observer, tests/helpers/render_half_scenes.observe_feeds).
+        //
+        // Item C: the entries whose instance is not in `scope_hidden`.
+        // Returns (decided, python): `decided` {iid: (frac, pushed)}, in
+        // roster order, for every entry answered here whose cloak is
+        // engaged, and {iid: None} holding the place of each the caller runs
+        // the Python body for; `python` [(ship, iid)] those. The kernel's
+        // rows are keyed by row position, never by iid (render_feed.h
+        // CloakRow).
         m.def("render_feed_cloak",
-              [](const std::vector<std::pair<std::int64_t, std::int64_t>>&
-                     rows,
-                 std::int64_t player_handle) {
+              [](const py::object& player, const py::object& scope_hidden,
+                 const py::object& record) {
+                  const bool any_hidden = feed_truthy(scope_hidden.ptr());
+                  std::vector<rr::EntryRef> rowed;
                   std::vector<cb::CloakRow> in;
-                  in.reserve(rows.size());
-                  for (const auto& r : rows) in.push_back({r.first, r.second});
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      if (any_hidden && feed_contains(scope_hidden, e->value))
+                          continue;
+                      const std::int64_t h = rr::live_handle(*e);
+                      if (h < 0) {
+                          rr::refuse(*e, rr::kCloak, rr::kNoRow);
+                          continue;
+                      }
+                      in.push_back(
+                          {h, static_cast<std::int64_t>(rowed.size())});
+                      rowed.push_back(e);
+                  }
+                  const std::int64_t ph =
+                      player.is_none() ? -1 : rr::slot_of(player.ptr());
                   cb::CloakOut out;
-                  cb::render_feed_cloak(cb::mirror(), in, player_handle, out);
-                  return py::make_tuple(out.push, out.hide, out.fallback);
+                  cb::render_feed_cloak(cb::mirror(), in, ph, out);
+                  if (!record.is_none()) {
+                      py::list rows;
+                      for (const cb::CloakRow& r : in)
+                          rows.append(py::make_tuple(r.ship, r.key));
+                      feed_record(record, "render_feed_cloak", rows,
+                                  py::make_tuple(ph),
+                                  py::make_tuple(out.push, out.hide,
+                                                 out.fallback));
+                  }
+                  // 0 undecided, 1 pushed, 2 hidden only, 3 the Python body.
+                  std::vector<int> state(rowed.size(), 0);
+                  std::vector<double> frac(rowed.size(), 0.0);
+                  for (const auto& [k, f] : out.push) {
+                      state[k] = 1;
+                      frac[k] = f;
+                  }
+                  for (const std::int64_t k : out.hide) {
+                      if (state[k] == 0) {
+                          // Hidden and not pushed: a fully cloaked
+                          // non-player, GetTransitionFraction exactly 1.0.
+                          state[k] = 2;
+                          frac[k] = 1.0;
+                      }
+                  }
+                  for (const std::int64_t k : out.fallback) state[k] = 3;
+                  py::dict decided;
+                  py::list python;
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      rr::Entry& e = *rowed[k];
+                      if (state[k] == 3) {
+                          decided[e.value] = py::none();
+                          python.append(py::make_tuple(e.key, e.value));
+                      } else if (state[k] != 0) {
+                          decided[e.value] =
+                              py::make_tuple(frac[k], state[k] == 1);
+                      }
+                      rr::note_path(e, rr::kCloak, state[k] != 3);
+                  }
+                  return py::make_tuple(decided, python);
               },
-              py::arg("rows"), py::arg("player_handle"));
-        // Item D: rows (ship handle, key, phase); cloak_fracs {key: frac}
-        // from item C this frame. Returns ([(key, level)], [key] the mirror
-        // could not answer: run the Python body).
+              py::arg("player"), py::arg("scope_hidden"),
+              py::arg("record") = py::none());
+        // Item D: the entries whose instance is a key of `lit` ({iid:
+        // phase}, session.ship_running_lights) and not in `hidden`; those in
+        // `force` run Python. `cloak_fracs` {iid: frac} from item C this
+        // frame. Returns (levels, python): `levels` {iid: level} for every
+        // entry answered here (0.0 for a refused one), `python`
+        // [(ship, iid, phase)] the caller runs the Python body for.
         m.def("render_feed_running_levels",
-              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
-                                              double>>& rows,
-                 const std::unordered_map<std::int64_t, double>& cloak_fracs,
-                 double now) {
+              [](const py::object& lit, const py::object& hidden,
+                 const py::object& force, const py::object& cloak_fracs,
+                 const py::object& now, const py::object& record) {
+                  struct Pending {
+                      rr::EntryRef e;
+                      py::object phase;
+                  };
+                  std::vector<Pending> pending;
+                  const bool any_hidden = feed_truthy(hidden.ptr());
+                  const bool any_force = feed_truthy(force.ptr());
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      if (!feed_contains(lit, e->value)) continue;
+                      if (any_hidden && feed_contains(hidden, e->value))
+                          continue;
+                      PyObject* ph = PyObject_GetItem(lit.ptr(), e->value.ptr());
+                      if (ph == nullptr) throw py::error_already_set();
+                      pending.push_back(
+                          {e, py::reinterpret_steal<py::object>(ph)});
+                  }
+                  py::list python;
+                  std::vector<std::size_t> rowed;  // into `pending`
+                  std::vector<char> refused(pending.size(), 0);
                   std::vector<cb::RunningRow> in;
-                  in.reserve(rows.size());
-                  for (const auto& r : rows)
-                      in.push_back({std::get<0>(r), std::get<1>(r),
-                                    std::get<2>(r)});
+                  for (std::size_t i = 0; i < pending.size(); ++i) {
+                      const rr::Entry& e = *pending[i].e;
+                      if (any_force && feed_contains(force, e.value)) {
+                          python.append(py::make_tuple(e.key, e.value,
+                                                       pending[i].phase));
+                          continue;
+                      }
+                      const std::int64_t h = rr::live_handle(e);
+                      if (h < 0) {
+                          rr::refuse(e, rr::kRunning, rr::kNoRow);
+                          refused[i] = 1;
+                          continue;
+                      }
+                      in.push_back({h, static_cast<std::int64_t>(rowed.size()),
+                                    pending[i].phase.cast<double>()});
+                      rowed.push_back(i);
+                  }
+                  std::unordered_map<std::int64_t, double> fracs;
+                  py::dict fracs_py;
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      const py::object f =
+                          feed_get(cloak_fracs, pending[rowed[k]].e->value);
+                      if (!f) continue;
+                      fracs[static_cast<std::int64_t>(k)] = f.cast<double>();
+                      fracs_py[py::int_(k)] = f;
+                  }
                   std::vector<std::pair<std::int64_t, double>> levels;
                   std::vector<std::int64_t> fallback;
                   levels.reserve(in.size());
-                  cb::render_feed_running_levels(cb::mirror(),
-                                                 cb::dark_state(), in,
-                                                 cloak_fracs, now, levels,
-                                                 fallback);
-                  return py::make_tuple(levels, fallback);
-              },
-              py::arg("rows"), py::arg("cloak_fracs"), py::arg("now"));
-        // Item A (render_feed.h render_feed_ships): rows [(ship handle,
-        // iid)], the iid an InstanceId (anything else falls back); applies
-        // each op to the renderer here, through the same bodies as
-        // set_emissive_scale / set_instance_sim_source / interp_snap /
-        // interp_track / interp_set_live. Returns the row indices the
-        // mirror could not answer (run the Python body for those). `log`,
-        // a list or None: each applied op is appended as a tuple (the
-        // differential's record; production passes None).
-        m.def("render_feed_ships",
-              [](const py::list& rows,
-                 const py::object& player_iid, bool player_interpolated,
-                 double hd_boost, double model_scale, std::int64_t view,
-                 const py::object& log) {
-                  dauntless::host::frames_rows::sync_manager();
-                  std::vector<cb::ShipRow> in;
-                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
-                  std::vector<std::size_t> fallback;
-                  in.reserve(rows.size());
-                  pos.reserve(rows.size());
-                  for (std::size_t i = 0; i < rows.size(); ++i) {
-                      const py::tuple t = rows[i].cast<py::tuple>();
-                      const py::handle iid = t[1];
-                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
-                          fallback.push_back(i);
-                          continue;
+                  cb::render_feed_running_levels(cb::mirror(), cb::dark_state(),
+                                                 in, fracs, now.cast<double>(),
+                                                 levels, fallback);
+                  if (!record.is_none()) {
+                      py::list rows;
+                      for (std::size_t k = 0; k < in.size(); ++k)
+                          rows.append(py::make_tuple(
+                              in[k].ship, in[k].key,
+                              pending[rowed[k]].phase));
+                      feed_record(record, "render_feed_running_levels", rows,
+                                  py::make_tuple(fracs_py, now),
+                                  py::make_tuple(levels, fallback));
+                  }
+                  py::dict out;
+                  for (const auto& [k, lv] : levels)
+                      out[pending[rowed[k]].e->value] = lv;
+                  for (const std::int64_t k : fallback) {
+                      const Pending& p = pending[rowed[k]];
+                      python.append(py::make_tuple(p.e->key, p.e->value,
+                                                   p.phase));
+                  }
+                  for (std::size_t i = 0; i < pending.size(); ++i) {
+                      rr::Entry& e = *pending[i].e;
+                      if (refused[i]) {
+                          out[e.value] = 0.0;  // refused: dark
+                      } else {
+                          rr::note_path(e, rr::kRunning,
+                                        feed_contains(out, e.value));
                       }
-                      const auto id = iid.cast<scenegraph::InstanceId>();
-                      in.push_back({t[0].cast<std::int64_t>(),
-                                    cb::InstanceId{id.index, id.generation}});
-                      pos.push_back(i);
                   }
-                  cb::ShipFeedInputs args;
-                  if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
-                      const auto p = player_iid.cast<scenegraph::InstanceId>();
-                      args.player = cb::InstanceId{p.index, p.generation};
-                  }
-                  args.player_interpolated = player_interpolated;
-                  args.hd_boost = hd_boost;
-                  args.model_scale = model_scale;
-                  args.view = view;
-                  std::vector<cb::ShipOp> ops;
-                  std::vector<std::size_t> fb;
-                  ops.reserve(in.size());
-                  cb::render_feed_ships(cb::mirror(), cb::dark_state(), in,
-                                        args, cb::ship_feed_cache(), ops, fb);
-                  for (std::size_t k : fb) fallback.push_back(pos[k]);
-                  std::vector<scenegraph::InstanceId> ids;
-                  std::vector<py::handle> objs;
-                  ids.reserve(in.size());
-                  objs.reserve(in.size());
-                  for (std::size_t k = 0; k < in.size(); ++k) {
-                      ids.push_back({in[k].iid.index, in[k].iid.generation});
-                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
-                  }
-                  apply_ship_ops(ops, ids, objs, log);
-                  std::sort(fallback.begin(), fallback.end());
-                  return fallback;
+                  return py::make_tuple(out, python);
               },
-              py::arg("rows"), py::arg("player_iid"),
-              py::arg("player_interpolated"), py::arg("hd_boost"),
-              py::arg("model_scale"), py::arg("view"),
-              py::arg("log") = py::none());
+              py::arg("lit"), py::arg("hidden"), py::arg("force"),
+              py::arg("cloak_fracs"), py::arg("now"),
+              py::arg("record") = py::none());
+        // Item A (render_feed.h render_feed_ships): every entry; the frame's
+        // force-python set (render_roster_force_python) and, with `forced`
+        // (the dev forced glow preview), every entry run Python; `view_ok`
+        // false (a viewed set with no Set row) sends the rowed ones to
+        // Python too. Each applied op goes to the renderer here, through the
+        // same bodies as set_emissive_scale / set_instance_sim_source /
+        // interp_snap / interp_track / interp_set_live, and to `log` (a list,
+        // or None: the ops' record). `reset(ship, iid)` is called for each
+        // entry whose path changed, before its new path runs. Returns
+        // (covered, python): the [iid] the mirror served, and [(ship, iid)]
+        // the caller runs the Python body for.
+        m.def("render_feed_ships",
+              [](const py::object& player_iid, bool player_interpolated,
+                 const py::object& hd_boost, const py::object& model_scale,
+                 bool forced, bool view_ok, std::int64_t view,
+                 const py::object& reset, const py::object& log,
+                 const py::object& record) {
+                  const std::vector<rr::EntryRef> snap = rr::snapshot();
+                  std::vector<rr::EntryRef> python, rowed;
+                  std::vector<std::int64_t> handles;
+                  if (forced) {
+                      python = snap;
+                  } else {
+                      for (const rr::EntryRef& e : snap) {
+                          if (rr::forced(*e)) {
+                              python.push_back(e);
+                              continue;
+                          }
+                          const std::int64_t h = rr::live_handle(*e);
+                          if (h < 0) {
+                              rr::refuse(*e, rr::kShips, rr::kNoRow);
+                              continue;
+                          }
+                          rowed.push_back(e);
+                          handles.push_back(h);
+                      }
+                      if (!rowed.empty() && !view_ok) {
+                          python.insert(python.end(), rowed.begin(),
+                                        rowed.end());
+                          rowed.clear();
+                          handles.clear();
+                      }
+                  }
+                  py::list covered;
+                  if (!rowed.empty()) {
+                      // Python -> native: the reset runs before the kernel
+                      // pushes, once and counted. A row the kernel then
+                      // rejects stays AWAITING, so a row it rejects every
+                      // frame is not reset every frame.
+                      for (const rr::EntryRef& e : rowed) {
+                          if (e->path[rr::kShips] == rr::kPython) {
+                              reset(e->key, e->value);
+                              rr::mark_awaiting(*e, rr::kShips);
+                          }
+                      }
+                      dauntless::host::frames_rows::sync_manager();
+                      std::vector<cb::ShipRow> in;
+                      std::vector<std::size_t> pos;  // in[k] is rowed[pos[k]]
+                      std::vector<std::size_t> fallback;
+                      in.reserve(rowed.size());
+                      pos.reserve(rowed.size());
+                      for (std::size_t i = 0; i < rowed.size(); ++i) {
+                          const py::handle iid = rowed[i]->value;
+                          if (!py::isinstance<scenegraph::InstanceId>(iid)) {
+                              fallback.push_back(i);
+                              continue;
+                          }
+                          const auto id = iid.cast<scenegraph::InstanceId>();
+                          in.push_back({handles[i],
+                                        cb::InstanceId{id.index, id.generation}});
+                          pos.push_back(i);
+                      }
+                      cb::ShipFeedInputs args;
+                      if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
+                          const auto p = player_iid.cast<scenegraph::InstanceId>();
+                          args.player = cb::InstanceId{p.index, p.generation};
+                      }
+                      args.player_interpolated = player_interpolated;
+                      args.hd_boost = hd_boost.cast<double>();
+                      args.model_scale = model_scale.cast<double>();
+                      args.view = view;
+                      std::vector<cb::ShipOp> ops;
+                      std::vector<std::size_t> fb;
+                      ops.reserve(in.size());
+                      cb::render_feed_ships(cb::mirror(), cb::dark_state(), in,
+                                            args, cb::ship_feed_cache(), ops, fb);
+                      for (std::size_t k : fb) fallback.push_back(pos[k]);
+                      std::vector<scenegraph::InstanceId> ids;
+                      std::vector<py::handle> objs;
+                      ids.reserve(in.size());
+                      objs.reserve(in.size());
+                      for (std::size_t k = 0; k < in.size(); ++k) {
+                          ids.push_back({in[k].iid.index, in[k].iid.generation});
+                          objs.push_back(rowed[pos[k]]->value);
+                      }
+                      apply_ship_ops(ops, ids, objs, log);
+                      std::sort(fallback.begin(), fallback.end());
+                      if (!record.is_none()) {
+                          py::list rows;
+                          for (std::size_t i = 0; i < rowed.size(); ++i)
+                              rows.append(py::make_tuple(handles[i],
+                                                         rowed[i]->value));
+                          feed_record(record, "render_feed_ships", rows,
+                                      py::make_tuple(player_iid,
+                                                     player_interpolated,
+                                                     hd_boost, model_scale,
+                                                     view),
+                                      py::cast(fallback));
+                      }
+                      std::vector<char> back(rowed.size(), 0);
+                      for (const std::size_t k : fallback) back[k] = 1;
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          if (back[k]) {
+                              python.push_back(rowed[k]);
+                          } else {
+                              covered.append(rowed[k]->value);
+                              rr::note_path(*rowed[k], rr::kShips, true);
+                          }
+                      }
+                  }
+                  // Native -> Python (a fallback included): reset before the
+                  // Python body.
+                  py::list out;
+                  for (const rr::EntryRef& e : python) {
+                      if (rr::note_path(*e, rr::kShips, false))
+                          reset(e->key, e->value);
+                      out.append(py::make_tuple(e->key, e->value));
+                  }
+                  return py::make_tuple(covered, out);
+              },
+              py::arg("player_iid"), py::arg("player_interpolated"),
+              py::arg("hd_boost"), py::arg("model_scale"), py::arg("forced"),
+              py::arg("view_ok"), py::arg("view"), py::arg("reset"),
+              py::arg("log") = py::none(), py::arg("record") = py::none());
         // The frame's pre-sync player mode, while the player's item runs
         // natively (render_feed.h render_feed_interp_mode): the same cache
         // the sync reads. A non-InstanceId is a no-op.
@@ -27294,68 +27544,190 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("iid"), py::arg("regions"),
               py::arg("warp_unknown"));
-        // Item B (render_feed.h render_feed_glow_update): rows [(ship handle,
-        // iid)], the iid an InstanceId (anything else falls back);
-        // `player_row` the player's row index (-1 none, our design: by row,
-        // never by iid -- see CloakRow); `player_throttle` None or the
-        // notch fraction; `player_warp` None or (drive, burst). Applies each
-        // op to the renderer here. Returns the row indices the mirror could
-        // not answer (run ShipGlowController.update for those) and those it
-        // refused (an UnnamedRef read: no op, no Python; Stage 3e Task 6),
-        // as (fallback, refused). `log` as render_feed_ships'.
+        // Item B (render_feed.h render_feed_glow_update) over the roster:
+        // the entries with a controller in `controllers` ({iid:
+        // ShipGlowController}). Python: every one with `forced` (the dev
+        // forced glow preview), the frame's force-python set, an instance
+        // that is not an InstanceId, and a controller whose regions the
+        // mirror cannot step (`_native_reg` False). Refused (no_row): a
+        // row-less entry (its `_native_reg` back to None). A controller is
+        // registered (render_feed.h GlowCache) on first sight, a new
+        // controller, or Python -> native (a fresh state, counted once);
+        // its regions are checked again (`check(ctrl, cgen)`, native_
+        // render_feed._glow_check: 0 ok, 1 Python, 2 a region with no row:
+        // refused dropped_ref) then and whenever native_combat.
+        // _children_gen moved (`cgen`). `player_throttle` / `player_warp`
+        // as before (spec §6 call 5). Each op goes to the renderer here and
+        // to `log`. Returns [(ship, iid, ctrl)]: the controllers whose
+        // ShipGlowController.update the caller must run (after a
+        // native -> Python change, `_reset_state()` was called here).
         m.def("render_feed_glow_update",
-              [](const py::list& rows, double now, std::int64_t player_row,
-                 std::optional<double> player_throttle,
-                 std::optional<std::pair<double, double>> player_warp,
-                 const py::object& log) {
-                  std::vector<cb::GlowRow> in;
-                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
-                  std::vector<std::size_t> fallback;
-                  in.reserve(rows.size());
-                  pos.reserve(rows.size());
-                  cb::GlowInputs args;
-                  args.now = now;
-                  args.player_throttle = player_throttle;
-                  args.player_warp = player_warp;
-                  for (std::size_t i = 0; i < rows.size(); ++i) {
-                      const py::tuple t = rows[i].cast<py::tuple>();
-                      const py::handle iid = t[1];
-                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
-                          fallback.push_back(i);
-                          continue;
+              [](const py::object& controllers, const py::object& player,
+                 const py::object& now, const py::object& player_throttle,
+                 const py::object& player_warp, bool forced,
+                 const py::object& cgen, const py::object& check,
+                 const py::object& log, const py::object& record) {
+                  struct Todo {
+                      rr::EntryRef e;
+                      py::object ctrl;
+                  };
+                  struct Rowed {
+                      Todo t;
+                      std::int64_t h;
+                      bool reg;
+                  };
+                  std::vector<Todo> todo;
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      py::object c = feed_get(controllers, e->value);
+                      if (c) todo.push_back({e, std::move(c)});
+                  }
+                  py::list out;
+                  if (todo.empty()) return out;
+                  std::vector<Todo> python;
+                  std::vector<Rowed> rowed;
+                  if (forced) {
+                      python = todo;
+                  } else {
+                      for (const Todo& t : todo) {
+                          // The binding steps real render instances only (a
+                          // test's int iid takes the Python path).
+                          if (rr::forced(*t.e) ||
+                              !py::isinstance<scenegraph::InstanceId>(t.e->value)) {
+                              python.push_back(t);
+                              continue;
+                          }
+                          const std::int64_t h = rr::live_handle(*t.e);
+                          if (h < 0) {
+                              rr::refuse(*t.e, rr::kGlow, rr::kNoRow);
+                              // Registers afresh with a row again.
+                              py::setattr(t.ctrl, "_native_reg", py::none());
+                              continue;
+                          }
+                          const py::object reg = t.ctrl.attr("_native_reg");
+                          if (reg.ptr() == Py_False) {
+                              python.push_back(t);
+                              continue;
+                          }
+                          const bool registering =
+                              reg.is_none() || t.e->path[rr::kGlow] == rr::kPython;
+                          bool recheck = registering;
+                          if (!recheck) {
+                              const py::object have = t.ctrl.attr("_native_cgen");
+                              const int ne = PyObject_RichCompareBool(
+                                  have.ptr(), cgen.ptr(), Py_NE);
+                              if (ne < 0) throw py::error_already_set();
+                              recheck = ne == 1;
+                          }
+                          if (recheck) {
+                              const int v = check(t.ctrl, cgen).cast<int>();
+                              if (v == 2) {
+                                  rr::refuse(*t.e, rr::kGlow, rr::kDroppedRef);
+                                  continue;
+                              }
+                              if (v == 1) {
+                                  python.push_back(t);
+                                  continue;
+                              }
+                          }
+                          rowed.push_back({t, h, registering});
                       }
-                      const auto id = iid.cast<scenegraph::InstanceId>();
-                      if (static_cast<std::int64_t>(i) == player_row)
-                          args.player_row =
-                              static_cast<std::int64_t>(in.size());
-                      in.push_back({t[0].cast<std::int64_t>(),
-                                    cb::InstanceId{id.index, id.generation}});
-                      pos.push_back(i);
                   }
-                  std::vector<cb::GlowOp> ops;
-                  std::vector<std::size_t> fb, rf;
-                  cb::render_feed_glow_update(cb::mirror(), in, args,
-                                              cb::glow_cache(), ops, fb, &rf);
-                  for (std::size_t k : fb) fallback.push_back(pos[k]);
-                  std::vector<std::size_t> refused;
-                  refused.reserve(rf.size());
-                  for (std::size_t k : rf) refused.push_back(pos[k]);
-                  std::vector<scenegraph::InstanceId> ids;
-                  std::vector<py::handle> objs;
-                  ids.reserve(in.size());
-                  objs.reserve(in.size());
-                  for (std::size_t k = 0; k < in.size(); ++k) {
-                      ids.push_back({in[k].iid.index, in[k].iid.generation});
-                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  if (!rowed.empty()) {
+                      std::vector<cb::GlowRow> in;
+                      in.reserve(rowed.size());
+                      cb::GlowInputs args;
+                      args.now = now.cast<double>();
+                      args.player_throttle =
+                          player_throttle.cast<std::optional<double>>();
+                      args.player_warp = player_warp.cast<
+                          std::optional<std::pair<double, double>>>();
+                      std::int64_t player_row = -1;
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          Rowed& r = rowed[k];
+                          rr::Entry& e = *r.t.e;
+                          const auto id = e.value.cast<scenegraph::InstanceId>();
+                          if (r.reg) {
+                              // First sight, a new controller or Python ->
+                              // native: a fresh native state (the renderer
+                              // may hold a warp gain the Python path pushed:
+                              // warp_unknown).
+                              const bool from_python =
+                                  e.path[rr::kGlow] == rr::kPython;
+                              std::vector<cb::GlowRegionSpec> specs;
+                              for (const py::handle& g :
+                                   r.t.ctrl.attr("_native_regs")) {
+                                  const auto t4 = g.cast<std::tuple<
+                                      int, std::int64_t, bool, bool>>();
+                                  specs.push_back({std::get<0>(t4),
+                                                   std::get<1>(t4),
+                                                   std::get<2>(t4),
+                                                   std::get<3>(t4)});
+                              }
+                              cb::glow_cache().register_ship(
+                                  cb::InstanceId{id.index, id.generation}, r.h,
+                                  specs, from_python);
+                              py::setattr(r.t.ctrl, "_native_reg", py::bool_(true));
+                              // This was the transition's reset, counted
+                              // once; a row the kernel then rejects stays
+                              // AWAITING, so it is not registered every frame.
+                              if (from_python) rr::mark_awaiting(e, rr::kGlow);
+                          }
+                          if (e.key.ptr() == player.ptr())
+                              player_row = static_cast<std::int64_t>(k);
+                          in.push_back({r.h, cb::InstanceId{id.index, id.generation}});
+                      }
+                      args.player_row = player_row;
+                      std::vector<cb::GlowOp> ops;
+                      std::vector<std::size_t> fb, rf;
+                      cb::render_feed_glow_update(cb::mirror(), in, args,
+                                                  cb::glow_cache(), ops, fb, &rf);
+                      std::vector<scenegraph::InstanceId> ids;
+                      std::vector<py::handle> objs;
+                      ids.reserve(in.size());
+                      objs.reserve(in.size());
+                      for (std::size_t k = 0; k < in.size(); ++k) {
+                          ids.push_back({in[k].iid.index, in[k].iid.generation});
+                          objs.push_back(rowed[k].t.e->value);
+                      }
+                      apply_glow_ops(ops, ids, objs, log);
+                      std::sort(fb.begin(), fb.end());
+                      std::sort(rf.begin(), rf.end());
+                      if (!record.is_none()) {
+                          py::list rows;
+                          for (std::size_t k = 0; k < rowed.size(); ++k)
+                              rows.append(py::make_tuple(rowed[k].h,
+                                                         rowed[k].t.e->value));
+                          feed_record(record, "render_feed_glow_update", rows,
+                                      py::make_tuple(now, player_row,
+                                                     player_throttle,
+                                                     player_warp),
+                                      py::make_tuple(fb, rf));
+                      }
+                      std::vector<char> state(rowed.size(), 0);
+                      for (const std::size_t k : rf) state[k] = 2;
+                      for (const std::size_t k : fb) state[k] = 1;  // first
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          if (state[k] == 1)
+                              python.push_back(rowed[k].t);
+                          else if (state[k] == 2)
+                              rr::refuse(*rowed[k].t.e, rr::kGlow,
+                                         rr::kDroppedRef);
+                          else
+                              rr::note_path(*rowed[k].t.e, rr::kGlow, true);
+                      }
                   }
-                  apply_glow_ops(ops, ids, objs, log);
-                  std::sort(fallback.begin(), fallback.end());
-                  std::sort(refused.begin(), refused.end());
-                  return py::make_tuple(fallback, refused);
+                  for (const Todo& t : python) {
+                      // Native -> Python: a fresh state.
+                      if (rr::note_path(*t.e, rr::kGlow, false))
+                          t.ctrl.attr("_reset_state")();
+                      out.append(py::make_tuple(t.e->key, t.e->value, t.ctrl));
+                  }
+                  return out;
               },
-              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("controllers"), py::arg("player"), py::arg("now"),
               py::arg("player_throttle"), py::arg("player_warp"),
-              py::arg("log") = py::none());
+              py::arg("forced"), py::arg("cgen"), py::arg("check"),
+              py::arg("log") = py::none(), py::arg("record") = py::none());
         m.def("render_feed_glow_cached",
               [] { return cb::glow_cache().size(); },
               "How many render instances the glow cache holds (tests).");
@@ -27454,55 +27826,178 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_emitters_cached",
               [] { return cb::emitter_store().size(); },
               "How many render instances the emitter store holds (tests).");
-        // Item E (render_feed.h render_feed_emitter_lights): rows [(ship
-        // handle, iid, maybe_detached)], the iid an InstanceId; the
-        // severed structure-part mask is read here, per row, from the
-        // instance (instance_severed_parts' read). Returns (lights,
-        // unregistered): `lights` one entry per row, None where the row
-        // falls back (run the Python body for it) else the row's light
-        // dicts, each exactly _build_emitter_light_render_data's (keys in
-        // its order, `instance_id` the caller's own object); `unregistered`
-        // the fallback rows that had no registration; `reasons` {row: text}
-        // for the fallbacks that are not routine transients (severed or
-        // detached part, stale slots).
+        // Item E (render_feed.h render_feed_emitter_lights) over the roster:
+        // the entries whose `ship_emitters.get(iid)` is non-empty, in roster
+        // order. With `native_ok` (no forced glow preview, the viewed set
+        // has a Set row) each is split as native_render_feed._emit_split
+        // did: an instance that is not an InstanceId, or a list that could
+        // not register (its `_emit_reg` record not ok), runs Python; a
+        // row-less entry is refused (no_row); its registration (`emit_reg`
+        // {iid: _EmitReg}) is redone (`refresh(ship, iid, handle,
+        // entries)`, None: a subsystem with no row, refused dropped_ref)
+        // when the list, the row or `part_gen` moved; a rig whose pose table
+        // (`slot_names`, native_combat._slot_names) is not in its
+        // registration's order yet runs Python, quietly; `detached(ship,
+        // rec)` (native_render_feed._detached_unseen) is asked only for a
+        // ship with a part detached. The severed structure-part mask is read
+        // per row from the instance. `python_body({ship: iid})` builds the
+        // Python path's lights (host_loop._build_emitter_light_render_data);
+        // with no row served natively it is called ONCE for every entry not
+        // refused. Returns the frame's light dicts, every ship's, in roster
+        // order -- exactly the Python body's.
         m.def("render_feed_emitter_lights",
-              [](const py::list& rows, double now, std::int64_t player_row,
-                 std::optional<std::pair<double, double>> player_warp,
-                 std::int64_t view,
-                 std::optional<std::tuple<double, double, double>> eye,
-                 double fade_start, double cull) {
+              [](const py::object& ship_emitters, const py::object& player,
+                 bool native_ok, std::int64_t view, const py::object& now,
+                 const py::object& eye, const py::object& fade_start,
+                 const py::object& cull, const py::object& part_gen,
+                 const py::object& emit_reg, const py::object& slot_names,
+                 const py::object& refresh, const py::object& detached,
+                 const py::object& python_body, const py::object& warp_of,
+                 const py::object& record) {
+                  std::vector<rr::EntryRef> pairs;
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      const py::object got = feed_get(ship_emitters, e->value);
+                      if (got && feed_truthy(got.ptr())) pairs.push_back(e);
+                  }
+                  py::list out;
+                  if (pairs.empty()) return out;
+                  struct Rowed {
+                      std::size_t k;  // into `pairs`
+                      std::int64_t h;
+                      bool detached;
+                  };
+                  std::vector<Rowed> rowed;
+                  std::vector<char> refused(pairs.size(), 0);
+                  std::vector<char> transient(pairs.size(), 0);
+                  if (native_ok) {
+                      for (std::size_t k = 0; k < pairs.size(); ++k) {
+                          const rr::Entry& e = *pairs[k];
+                          if (!py::isinstance<scenegraph::InstanceId>(e.value))
+                              continue;
+                          const std::int64_t h = rr::live_handle(e);
+                          if (h < 0) {
+                              rr::refuse(e, rr::kEmitters, rr::kNoRow);
+                              refused[k] = 1;
+                              continue;
+                          }
+                          PyObject* raw =
+                              PyObject_GetItem(ship_emitters.ptr(), e.value.ptr());
+                          if (raw == nullptr) throw py::error_already_set();
+                          const py::object entries =
+                              py::reinterpret_steal<py::object>(raw);
+                          py::object rec = feed_get(emit_reg, e.value);
+                          bool stale = !rec;
+                          if (!stale) {
+                              stale = rec.attr("entries").ptr() != entries.ptr() ||
+                                      rec.attr("h").cast<std::int64_t>() != h;
+                              if (!stale) {
+                                  const int ne = PyObject_RichCompareBool(
+                                      rec.attr("gen").ptr(), part_gen.ptr(),
+                                      Py_NE);
+                                  if (ne < 0) throw py::error_already_set();
+                                  stale = ne == 1;
+                              }
+                          }
+                          if (stale) {
+                              rec = refresh(e.key, e.value, h, entries);
+                              if (rec.is_none()) {
+                                  rr::refuse(e, rr::kEmitters, rr::kDroppedRef);
+                                  refused[k] = 1;
+                                  continue;
+                              }
+                          }
+                          if (!feed_truthy(rec.attr("ok").ptr())) continue;
+                          // A rig's slots index posed_part_names; the
+                          // mirror's pose table is in the order
+                          // native_combat._slot_names records: the Python
+                          // path, routine and quiet, until they agree.
+                          if (feed_truthy(rec.attr("rigged").ptr())) {
+                              const py::object names =
+                                  feed_get(slot_names, py::int_(h));
+                              bool differ = !names;
+                              if (!differ) {
+                                  const int ne = PyObject_RichCompareBool(
+                                      names.ptr(), rec.attr("names").ptr(),
+                                      Py_NE);
+                                  if (ne < 0) throw py::error_already_set();
+                                  differ = ne == 1;
+                              }
+                              if (differ) {
+                                  transient[k] = 1;
+                                  continue;
+                              }
+                          }
+                          // _detached_unseen costs a dict read for a ship
+                          // with no part shot off.
+                          bool det = false;
+                          if (PyObject* d = k2_dict_of(e.key.ptr())) {
+                              PyObject* parts =
+                                  PyDict_GetItemString(d, "_parts_detached");
+                              if (parts != nullptr && feed_truthy(parts))
+                                  det = feed_truthy(
+                                      detached(e.key, rec).ptr());
+                          }
+                          rowed.push_back({k, h, det});
+                      }
+                  }
+                  if (rowed.empty()) {
+                      py::dict served;
+                      for (std::size_t k = 0; k < pairs.size(); ++k) {
+                          if (refused[k]) continue;
+                          rr::note_path(*pairs[k], rr::kEmitters, false,
+                                        transient[k] != 0);
+                          served[pairs[k]->key] = pairs[k]->value;
+                      }
+                      if (served.empty()) return out;
+                      return py::list(python_body(served));
+                  }
                   dauntless::host::frames_rows::sync_manager();
+                  std::int64_t player_row = -1;
                   std::vector<cb::EmitterRow> in;
-                  in.reserve(rows.size());
-                  std::vector<py::handle> objs;
-                  objs.reserve(rows.size());
-                  for (const py::handle& h : rows) {
-                      const py::tuple t = h.cast<py::tuple>();
-                      const auto id = t[1].cast<scenegraph::InstanceId>();
+                  in.reserve(rowed.size());
+                  py::list rows_rec;
+                  for (std::size_t n = 0; n < rowed.size(); ++n) {
+                      const rr::Entry& e = *pairs[rowed[n].k];
+                      if (e.key.ptr() == player.ptr())
+                          player_row = static_cast<std::int64_t>(n);
+                      const auto id = e.value.cast<scenegraph::InstanceId>();
                       const auto* inst = g_world.get(id);
-                      in.push_back({t[0].cast<std::int64_t>(),
+                      in.push_back({rowed[n].h,
                                     cb::InstanceId{id.index, id.generation},
-                                    t[2].cast<bool>(),
-                                    inst == nullptr ? 0u
-                                                    : inst->severed_parts});
-                      objs.push_back(t[1]);
+                                    rowed[n].detached,
+                                    inst == nullptr ? 0u : inst->severed_parts});
+                      if (!record.is_none())
+                          rows_rec.append(py::make_tuple(rowed[n].h, e.value,
+                                                         rowed[n].detached));
+                  }
+                  // The player's warp envelope (spec §6 call 5): read as the
+                  // Python body reads it; falsy is "not warping" there too.
+                  py::object warp = py::none();
+                  if (player_row != -1) {
+                      const py::object w = warp_of(player);
+                      if (feed_truthy(w.ptr()))
+                          warp = py::make_tuple(py::float_(w[py::int_(0)]),
+                                                py::float_(w[py::int_(1)]));
                   }
                   cb::EmitterInputs args;
-                  args.now = now;
+                  args.now = now.cast<double>();
                   args.player_row = player_row;
-                  args.player_warp = player_warp;
+                  args.player_warp =
+                      warp.cast<std::optional<std::pair<double, double>>>();
                   args.view = view;
-                  if (eye)
-                      args.eye = cb::Vec3{std::get<0>(*eye), std::get<1>(*eye),
-                                          std::get<2>(*eye)};
-                  args.fade_start = fade_start;
-                  args.cull = cull;
-                  std::vector<cb::EmitterLight> out;
+                  if (!eye.is_none()) {
+                      const auto t = eye.cast<std::tuple<double, double, double>>();
+                      args.eye = cb::Vec3{std::get<0>(t), std::get<1>(t),
+                                          std::get<2>(t)};
+                  }
+                  args.fade_start = fade_start.cast<double>();
+                  args.cull = cull.cast<double>();
+                  std::vector<cb::EmitterLight> lights;
                   std::vector<std::pair<std::size_t, cb::EmitterFallback>> fb;
                   std::vector<std::pair<std::size_t, std::string>> why_text;
                   cb::render_feed_emitter_lights(cb::mirror(), cb::dark_state(),
                                                  cb::emitter_store(), in, args,
-                                                 out, fb, &why_text);
+                                                 lights, fb, &why_text);
                   py::list per_row(in.size());
                   for (std::size_t i = 0; i < in.size(); ++i)
                       per_row[i] = py::list();
@@ -27515,7 +28010,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   auto tup = [](const cb::Vec3& v) {
                       return py::make_tuple(v[0], v[1], v[2]);
                   };
-                  for (const cb::EmitterLight& l : out) {
+                  for (const cb::EmitterLight& l : lights) {
                       // emitter_spec_to_struct's keys, in its order, then
                       // the producer's intensity and instance_id.
                       py::dict d;
@@ -27531,18 +28026,72 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           d["spot_tan_x"] = l.spot_tan_x;
                           d["spot_tan_y"] = l.spot_tan_y;
                       }
-                      d["instance_id"] = objs[l.row];
+                      d["instance_id"] = pairs[rowed[l.row].k]->value;
                       per_row[l.row].cast<py::list>().append(std::move(d));
                   }
                   // The non-routine fallbacks' reasons, {row: text}.
                   py::dict reasons;
                   for (const auto& [row, text] : why_text)
                       reasons[py::int_(row)] = text;
-                  return py::make_tuple(per_row, unregistered, reasons);
+                  if (!record.is_none())
+                      feed_record(record, "render_feed_emitter_lights", rows_rec,
+                                  py::make_tuple(now, player_row, warp, view,
+                                                 eye, fade_start, cull),
+                                  py::make_tuple(per_row, unregistered,
+                                                 reasons));
+                  for (const py::handle& n : unregistered) {
+                      // The native store dropped it (a row unregistered, a
+                      // clear): it registers again next frame.
+                      const py::object iid =
+                          pairs[rowed[n.cast<std::size_t>()].k]->value;
+                      if (PyDict_Check(emit_reg.ptr())) {
+                          if (PyDict_DelItem(emit_reg.ptr(), iid.ptr()) < 0)
+                              PyErr_Clear();
+                      } else {
+                          emit_reg.attr("pop")(iid, py::none());
+                      }
+                  }
+                  std::vector<std::int64_t> row_of(pairs.size(), -1);
+                  for (std::size_t n = 0; n < rowed.size(); ++n)
+                      row_of[rowed[n].k] = static_cast<std::int64_t>(n);
+                  for (std::size_t k = 0; k < pairs.size(); ++k) {
+                      if (refused[k]) continue;  // nothing drawn for it
+                      rr::Entry& e = *pairs[k];
+                      const std::int64_t n = row_of[k];
+                      if (n != -1 && !per_row[n].is_none()) {
+                          rr::note_path(e, rr::kEmitters, true);
+                          for (const py::handle& d : per_row[n]) out.append(d);
+                          continue;
+                      }
+                      // Our design. Quiet: a rig whose table is not in its
+                      // order yet, an unregistered row (re-registers next
+                      // frame) and the kernel's routine transients
+                      // (severed or detached part, stale slots). Any other
+                      // reason is loud, with its text.
+                      std::string why;
+                      bool has_why = false;
+                      if (n != -1) {
+                          const py::object w = feed_get(reasons, py::int_(n));
+                          if (w) {
+                              why = w.cast<std::string>();
+                              has_why = true;
+                          }
+                      }
+                      rr::note_path(e, rr::kEmitters, false,
+                                    transient[k] != 0 || (n != -1 && !has_why),
+                                    why);
+                      py::dict one;
+                      one[e.key] = e.value;
+                      for (const py::handle& d : python_body(one)) out.append(d);
+                  }
+                  return out;
               },
-              py::arg("rows"), py::arg("now"), py::arg("player_row"),
-              py::arg("player_warp"), py::arg("view"),
-              py::arg("eye"), py::arg("fade_start"), py::arg("cull"));
+              py::arg("ship_emitters"), py::arg("player"), py::arg("native_ok"),
+              py::arg("view"), py::arg("now"), py::arg("eye"),
+              py::arg("fade_start"), py::arg("cull"), py::arg("part_gen"),
+              py::arg("emit_reg"), py::arg("slot_names"), py::arg("refresh"),
+              py::arg("detached"), py::arg("python_body"), py::arg("warp_of"),
+              py::arg("record") = py::none());
         // Test only: set an instance's severed structure-part mask, as the
         // renderer's part severance does (Instance::severed_parts).
         m.def("render_feed_test_set_severed",

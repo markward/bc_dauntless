@@ -8,7 +8,7 @@ import pytest
 import App  # noqa: F401  (loads the engine shim)
 from engine import hull_visibility, host_loop
 from engine.appc.subsystems import CloakingSubsystem
-from tests.helpers import host_frame_source
+from tests.helpers import fake_instances, host_frame_source
 
 
 class _R:
@@ -79,7 +79,9 @@ class _Ship:
 
 class _Session:
     def __init__(self, mapping):
-        self.ship_instances = dict(mapping)
+        # The session map's owner (the render items walk its render roster,
+        # native App layer Stage 11+12 Task D1).
+        self.ship_instances = fake_instances.make(mapping)
         self.scope_hidden = set()
         self.ship_running_lights = {}
         self.ship_running_light_specs = {}

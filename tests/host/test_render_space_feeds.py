@@ -403,8 +403,12 @@ def test_drawn_ship_matrices_are_view_space(far_scene, monkeypatch):
     frames.set_render_origin(EYE)
     iid = h.create_instance(0)
 
+    from tests.helpers import fake_instances
+
     class _Session:
-        ship_instances = {npc: iid}
+        # The session map's owner: item A walks its render roster (native
+        # App layer Stage 11+12 Task D1).
+        ship_instances = fake_instances.make({npc: iid})
         ship_glow_controllers = {}
         slot_bindings = {}
         emissive_scales = {}

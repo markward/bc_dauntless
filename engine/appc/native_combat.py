@@ -346,6 +346,13 @@ _REQUIRED_BINDINGS = (
     "render_feed_emitters_set", "render_feed_emitters_forget",
     "render_feed_emitters_clear", "render_feed_emitters_cached",
     "render_feed_emitter_lights",
+    # The render roster the items iterate (Stage 11+12 Task D1,
+    # render_roster.h).
+    "render_roster_set", "render_roster_drop", "render_roster_clear",
+    "render_roster_rehandle", "render_roster_reset", "render_roster_entries",
+    "render_roster_unrowed", "render_roster_force_python",
+    "render_roster_note_path", "render_roster_path", "render_roster_counts",
+    "render_roster_refusals", "render_roster_reset_counts",
     # Owned lists, sets and watcher values (Stage 3a Task 2).
     "combat_get_floats", "combat_push_float_at", "combat_get_ids",
     # Owned refs and offsets (Stage 3b Task 7).
@@ -3864,7 +3871,8 @@ def _handle_of(value, target: str) -> int:
 # native_render_feed's glow item re-checks a controller's region classes
 # when it moved since the controller's last check, because render_feed.cc
 # walks an aggregate's LIVE children with the stock IsDisabled/IsDestroyed
-# rule (native_render_feed._glow_split). Monotonic for the process.
+# rule (the glow item, host_bindings.cc render_feed_glow_update).
+# Monotonic for the process.
 _children_gen = 0
 
 
@@ -5874,6 +5882,10 @@ def _register_row(obj, kind: str) -> int:
     _h.set_index_set_handle(obj, h)
     if kind != "AiNode" and kind != "Condition":
         if kind == "Object":
+            # And the render roster (Stage 11+12 Task D1, render_roster.h
+            # ROWS): a no-op unless obj is a key of the session map already
+            # (the same two cases).
+            _h.render_roster_rehandle(obj, h)
             _part_registered(obj, h)
         if cls not in _k2_seen_set:
             _k2_seen_set.add(cls)
@@ -6952,8 +6964,9 @@ _part_gen = 1
 # mirror's order can still LAG posed_part_names: a rig snapshot, restore
 # or reset bumps the generation without a push, and a class shadowing
 # PartLeafField is only polled. Until the next resolve_part_slots pushes
-# the new order, native_render_feed._emit_split sends a rig whose
-# registration names differ from this entry to Python (our design).
+# the new order, the emitter item (host_bindings.cc
+# render_feed_emitter_lights) sends a rig whose registration names
+# differ from this entry to Python (our design).
 _slot_names: dict = {}
 # ship handle -> the _part_gen its slots were last resolved at
 _resolved_gen: dict = {}
@@ -11300,8 +11313,9 @@ def torpedo_feed(ship_instances, ship_emitters, player) -> bool:
     # ship, its Python body the fallback). An error in those is today's,
     # raised as set_dynamic_lights raises it.
     from engine.appc import native_render_feed
-    emitters = native_render_feed.emitter_lights(
-        ship_instances, ship_emitters, player)
+    # Item E iterates the render roster (Stage 11+12 Task D1): the session
+    # map, whatever `ship_instances` was handed here.
+    emitters = native_render_feed.emitter_lights(ship_emitters, player)
     _h.set_dynamic_lights_budgeted(
         emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,

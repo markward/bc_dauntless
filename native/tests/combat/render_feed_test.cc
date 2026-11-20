@@ -1,6 +1,7 @@
 // The native render feed's cloak and running-light items (render_feed.h) on
-// hand-built mirror rows. The bit-exact native-vs-Python differential runs
-// from tests/integration/test_native_render_feed_differential.py.
+// hand-built mirror rows. The render half's contract is R1
+// (tests/unit/test_render_half_vectors.py), which replaced the bit-exact
+// native-vs-Python differential at native App layer Stage 11+12 Task D1.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

@@ -41,6 +41,7 @@ set(HOST_BINDINGS_SOURCES
     debris_chunks.cc
     rock_ghosts.cc
     collision_stops.cc
+    render_roster.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -64,6 +65,9 @@ set(HOST_BINDINGS_SOURCES
 #   proximity_pass.cc    the proximity pass loop (Stage 8c; no float
 #                        arithmetic: listed for the Debug -O2, as it runs
 #                        every tick; spec 2026-11-18 section 9)
+#   render_roster.cc     the render roster (Stage 11+12 D1; no float
+#                        arithmetic: listed for the Debug -O2, as the
+#                        render feeds walk it every frame)
 #   presentation_rng.cc  the presentation generator P (Stage 9+10 D1): its
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
@@ -148,6 +152,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     debris_chunks.cc
     rock_ghosts.cc
     collision_stops.cc
+    render_roster.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

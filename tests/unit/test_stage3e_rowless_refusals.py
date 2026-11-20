@@ -40,7 +40,7 @@ from engine.appc.subsystems import (  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from engine.rocks import motion as rock_motion  # noqa: E402
 from engine.rocks.rock import RockClass_Create  # noqa: E402
-from tests.helpers import ai_walk_spy  # noqa: E402
+from tests.helpers import ai_walk_spy, fake_instances  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.viewed_set import release_viewed_set, viewed_set  # noqa: E402
 
@@ -189,19 +189,22 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     assert "no_row" not in nc.damage_python_calls()
 
     # The render feed: every item refuses the row-less ship, no Python body.
+    # (The items walk the render roster: the ship is a key of the session
+    # map's owner, Stage 11+12 Task D1.)
     iid = _h.InstanceId()
-    pairs = [(gone, iid)]
-    decided, python = nrf.cloak(pairs, None)
+    owner = fake_instances.make({gone: iid})
+    decided, python = nrf.cloak(None)
     assert (decided, python) == ({}, [])
-    levels, python = nrf.running_levels([(gone, iid, 1.0)], {}, 0.0)
+    levels, python = nrf.running_levels({}, 0.0, lit={iid: 1.0})
     assert (levels, python) == ({iid: 0.0}, [])
     resets = []
-    covered, python = nrf.ships(pairs, None, False, 1.0, 1.0,
+    covered, python = nrf.ships(None, False, 1.0, 1.0,
                                 lambda s, i: resets.append(i))
     assert (covered, python, resets) == ([], [], [])
     ctrl = types.SimpleNamespace(_native_reg=None)
-    assert nrf.glow(pairs, {iid: ctrl}, None, 0.0, None, None) == []
-    assert nrf.emitter_lights({gone: iid}, {iid: [object()]}, None) == []
+    assert nrf.glow({iid: ctrl}, None, 0.0, None, None) == []
+    assert nrf.emitter_lights({iid: [object()]}, None) == []
+    del owner
     feed = nrf.counts()
     assert not any(n["python_ships"] for n in feed.values()), feed
     assert nrf.refusals() == {
@@ -270,7 +273,9 @@ def test_refusal_counts_reset_with_the_mission():
     combat.apply_hit(gone, 50.0, TGPoint3(0.0, 1.0, 0.0), None,
                      bypass_shields=True)
     native_collisions.tick(DT)
-    nrf.cloak([(gone, _h.InstanceId())], None)
+    owner = fake_instances.make({gone: _h.InstanceId()})
+    nrf.cloak(None)
+    del owner
     assert nc.damage_refusals()["no_row"] == 1
     assert native_collisions.refusals()["no_row"] == 1
     assert nrf.refusals()["cloak"]["no_row"] == 1
