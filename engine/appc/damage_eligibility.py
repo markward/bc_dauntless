@@ -47,8 +47,10 @@ def is_eligible(ship) -> bool:
 
 
 def reset() -> None:
-    """Clear eligibility (tests, mission swaps, view-mode transitions)."""
+    """Clear eligibility (tests, mission swaps, view-mode transitions): the
+    stored set, and the rows K4 marked (obj_eligible, Stage 9+10 Task A1)."""
     set_current(frozenset())
+    _native_combat.k4_clear_marks()
 
 
 def update(ships) -> None:

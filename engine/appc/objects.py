@@ -1189,7 +1189,8 @@ class DamageableObject(PhysicsObjectClass):
         stats). Stored only: nothing reads it since the voxel carve was
         deleted (layered hull damage phase 4) -- a hole's wear comes from the
         layered damage dials, and only the RADIUS modifier is applied
-        (visible_damage._radius_mod)."""
+        (the native visible-damage advance, native/src/host/damage_queues.cc
+        radius_mod)."""
         try:
             self._vis_dmg_strength_mod = float(value)
         except (TypeError, ValueError):
@@ -1639,6 +1640,26 @@ def ObjectGroupWithInfo_Cast(obj):
 
 # ── ObjectClass module-level helpers ──────────────────────────────────────────
 
+def _mark_deleted(obj) -> None:
+    """Mark `obj` gone from the world (THE GONE-OBJECT RULE: an effect-queue
+    entry naming it is skipped at delivery). The one marker (native App
+    layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design):
+    `__dict__["_deleted"] = True`, kept for warp's Python read and for the
+    effect drain's gone rule (native/src/host/effect_drain.h: the row flag,
+    else this key, for a row-less object or a row made after the mark), and
+    the Object row's `obj_deleted` when `obj` has one. A row-less object (a
+    torpedo) keeps only the `__dict__` key, which native code reads through
+    the C-API; an object with no `__dict__` is left alone."""
+    d = getattr(obj, "__dict__", None)
+    if d is None:
+        return
+    d["_deleted"] = True
+    from engine.appc import native_combat
+    h = native_combat.slot(obj)
+    if h is not None:
+        native_combat._h.combat_set_i(h, native_combat._fid("obj_deleted"), 1)
+
+
 def broadcast_object_deleted(obj) -> None:
     """Post ET_DELETE_OBJECT_PUBLIC (source == destination == obj) — BC's
     "this object is leaving the world" notice. 14 SDK files subscribe with
@@ -1658,9 +1679,7 @@ def broadcast_object_deleted(obj) -> None:
     # Gone from the world: an effect-queue entry naming it is skipped at
     # delivery (native damage, THE GONE-OBJECT RULE in
     # engine/appc/effect_queue.py).
-    d = getattr(obj, "__dict__", None)
-    if d is not None:
-        d["_deleted"] = True
+    _mark_deleted(obj)
     import App
     evt = App.TGEvent_Create()
     evt.SetEventType(App.ET_DELETE_OBJECT_PUBLIC)
@@ -1689,15 +1708,13 @@ def forget_deleted_all(objs) -> None:
     is attached to them (release_ids' scan, per object, copies the whole
     registry: a mission swap deleting a set of a hundred objects would copy
     it a hundred times). Each is marked gone first (THE GONE-OBJECT RULE:
-    an effect-queue entry naming it is skipped at delivery,
-    effect_queue._subject_gone) -- broadcast_object_deleted marks it before
+    an effect-queue entry naming it is skipped at delivery, the C drain's
+    gone rule, effect_drain.h) -- broadcast_object_deleted marks it before
     its notice too; a set deletion posts none."""
     from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
     attached = []
     for obj in objs:
-        d = getattr(obj, "__dict__", None)
-        if d is not None:
-            d["_deleted"] = True
+        _mark_deleted(obj)
         if isinstance(obj, Torpedo):
             _forget_torpedo(obj)
         else:

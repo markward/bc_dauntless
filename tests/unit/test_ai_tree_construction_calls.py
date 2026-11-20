@@ -21,6 +21,26 @@ its kind name, an object its type name, an int that is an address (an
 kind (transform slot, object id, address) are dropped. Our design: a test
 pin, not BC behaviour.
 
+Stage 9+10 Task A3 records engine.appc.ai's `_h` too: an AI node's or a
+condition's row is now ONE ``ai_node_init(obj, ship)`` /
+``condition_init(obj)`` call there (normalised as the object's type name,
+the ship's type name and the handle), no combat_register.
+
+Stage 9+10 Task B5 records the AI tree mutators' single calls there too
+(``ai_add_child``, ``ai_set_contained``, ``ai_add_condition``,
+``ai_set_script_instance``, ``ai_set_preprocessing``: the node as its
+handle, each object argument as its handle or type name), and the
+BuilderAI activation, whose body is C, makes no ``_h`` call of its own.
+
+Stage 9+10 Task B6 records the id calls (native/src/host/ai_ids.h): each
+AI node's ``ai_id_init(node)`` (the old ``_allocate_id``, the last
+statement of its base constructor) right after its ``ai_node_init``, and
+each ConditionScript's ``condition_script_id_bind(cond)`` (the old
+``ConditionScript._registry`` store) right after its ``condition_init``
+(which now makes the condition's object id too: no call of its own). The
+pin checks exactly those, and that the sequence WITHOUT them is the one
+recorded before B6 (its digests unchanged).
+
 Stage 7e Task 2 added ONE call per row, its token (which replaced its
 ``weakref.finalize``): ``combat_row_token(h)`` right after its
 ``combat_register``, or for an ObjectClass ``combat_row_token(-1, slot)``
@@ -45,6 +65,7 @@ import re
 
 import pytest
 
+from engine.appc import ai
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
@@ -73,6 +94,13 @@ class _Recorder:
 
 
 _FIELD_CALLS = ("combat_set_", "combat_push_", "combat_get_")
+#: Stage 9+10 Task B5: the AI tree mutators' single calls (engine.appc.ai's
+#: `_h`; native/src/host/ai_mutators.h).
+_MUTATOR_CALLS = ("ai_add_child", "ai_set_contained", "ai_add_condition",
+                  "ai_set_script_instance", "ai_set_preprocessing")
+#: Stage 9+10 Task B6: the id calls (engine.appc.ai's `_h`;
+#: native/src/host/ai_ids.h), each naming its node's / condition's row.
+_ID_CALLS = ("ai_id_init", "condition_script_id_bind")
 
 
 def _normalise(calls):
@@ -96,10 +124,34 @@ def _normalise(calls):
             return "type:" + v.__name__
         return type(v).__name__
 
+    def obj(v):
+        # An object argument: its row's handle, else its type name.
+        d = getattr(v, "__dict__", None)
+        h = d.get("_nslot") if isinstance(d, dict) else None
+        return handle(h) if isinstance(h, int) else value(v)
+
     out = []
     for name, args, result in calls:
+        if name in _ID_CALLS:
+            out.append((name, obj(args[0]), value(result)))
+            continue
+        if name in _MUTATOR_CALLS:
+            # Stage 9+10 Task B5: (name, node, each argument: an object as
+            # obj(), anything else as value(), the result).
+            out.append((name, obj(args[0]))
+                       + tuple(obj(a) if hasattr(a, "__dict__") else value(a)
+                               for a in args[1:]) + (value(result),))
+            continue
         if name == "combat_register":
             out.append((name, kinds[args[0]], handle(result)))
+            continue
+        if name == "ai_node_init":
+            # Stage 9+10 Task A3: an AI node's whole row in one call.
+            out.append((name, value(args[0]), value(args[1]),
+                        handle(result)))
+            continue
+        if name == "condition_init":
+            out.append((name, value(args[0]), handle(result)))
             continue
         if name == "combat_row_token":
             out.append((name, handle(args[0]), value(result)))
@@ -112,6 +164,12 @@ def _normalise(calls):
             # Stage 7c Task 3: an owned child list's Python read resolves
             # its members' handles (a read, as combat_get_*).
             out.append((name, handle(args[0]), value(result)))
+            continue
+        if name == "condition_set_active":
+            # Stage 9+10 Task B1: TGCondition / ConditionScript SetActive /
+            # SetInactive (cond, on, body): the condition's row by handle.
+            out.append((name, handle(args[0].__dict__.get("_nslot")))
+                       + tuple(value(a) for a in args[1:]) + (value(result),))
             continue
         if name == "aitree_set_children":
             # Stage 7c Task 3: a container node's owned `_ais` in one write
@@ -164,12 +222,16 @@ def _read_free(seq):
             and c[0] != "combat_row_object"]
 
 
+_INITS = ("combat_register", "ai_node_init", "condition_init")
+
+
 def _row_calls(seq, token):
-    """Every call made for row `token`: its registration and each call
-    naming it as its first or second argument."""
+    """Every call made for row `token`: its registration (or, since Stage
+    9+10 Task A3, its row init) and each call naming it as its first or
+    second argument."""
     return [c for c in seq
-            if (c[0] == "combat_register" and c[-1] == token)
-            or token in c[1:3]]
+            if (c[0] in _INITS and c[-1] == token)
+            or (c[0] not in _INITS and token in c[1:3])]
 
 
 def _build_fed_attack(monkeypatch):
@@ -177,6 +239,8 @@ def _build_fed_attack(monkeypatch):
     ships, target = sdk_ai_world.world()
     rec = _Recorder(nc._h)
     monkeypatch.setattr(nc, "_h", rec)
+    # The row init is engine.appc.ai's call (Stage 9+10 Task A3).
+    monkeypatch.setattr(ai, "_h", rec)
     gc.collect()
     gc.disable()        # no finaliser of an older object runs in the window
     try:
@@ -191,6 +255,7 @@ def _build_fed_attack(monkeypatch):
     # both, so retire_previous_side can collect the tree (review M-1).
     rec.calls.clear()
     monkeypatch.setattr(nc, "_h", rec._real)
+    monkeypatch.setattr(ai, "_h", rec._real)
     nc._forget_available()
     return builder, seq
 
@@ -201,10 +266,27 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
         counts = dict(collections.Counter(c[0] for c in seq))
         objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))
         assert objects > 0
+        scripts = sum(1 for c in seq if c[:2] == ("condition_init",
+                                                    "ConditionScript"))
+        assert scripts > 0
         assert counts == dict(EXPECTED_COUNTS,
                               combat_row_token=EXPECTED_COUNTS[
                                   "combat_register"],
-                              combat_row_bind=objects)
+                              combat_row_bind=objects,
+                              ai_id_init=EXPECTED_COUNTS["ai_node_init"],
+                              condition_script_id_bind=scripts)
+        # Stage 9+10 Task B6: each id call right after its row's init (the
+        # constructors make no host call in between); no other call moved.
+        for i, c in enumerate(seq):
+            if c[0] == "ai_id_init":
+                assert seq[i - 1][0] == "ai_node_init", seq[i - 1]
+                assert seq[i - 1][-1] == c[1]
+                assert c[2] is None
+            elif c[0] == "condition_script_id_bind":
+                assert seq[i - 1][:2] == ("condition_init", "ConditionScript")
+                assert seq[i - 1][-1] == c[1]
+                assert c[2] is None
+        seq = [c for c in seq if c[0] not in _ID_CALLS]
         # Stage 7e: each row's token, made at once, naming its handle and
         # making its row object entry (an Object's: just before, handle -1;
         # its entry bound just after); no other call moved.
@@ -219,11 +301,13 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                 assert seq[i + 1] == ("combat_row_token", c[-1], "RowToken")
         seq = [c for c in seq
                if c[0] not in ("combat_row_token", "combat_row_bind")]
-        root = seq[0][-1]
-        assert seq[0][:2] == ("combat_register", "AiNode")
+        # Stage 9+10 Task A3: an AI row is made by ONE init call, the
+        # first being the root BuilderAI's (after its plan's kind lookup).
+        assert seq[0] == ("aitree_kind_of", "type:BuilderAI", 7)
+        assert seq[1][:2] == ("ai_node_init", "BuilderAI")
+        root = seq[1][-1]
         assert _row_calls(seq, root) == EXPECTED_ROOT_CALLS
-        cond = next(c[-1] for c in seq
-                    if c[:2] == ("combat_register", "Condition"))
+        cond = next(c[-1] for c in seq if c[0] == "condition_init")
         assert _row_calls(seq, cond) == EXPECTED_CONDITION_CALLS
         digest = hashlib.sha256(repr(seq).encode()).hexdigest()
         assert digest == EXPECTED_SEQUENCE_SHA256
@@ -388,7 +472,10 @@ def test_reset_lets_go_of_a_class_the_owned_cache_saw():
                                        (TGCondition, "Condition")])
 def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
     """An AiNode or Condition row's flags and extras are decided by its own
-    kind first: no lookup of the five Object-side kinds per row."""
+    kind first: no lookup of the five Object-side kinds per row. Since
+    Stage 9+10 Task A3 a constructed row looks up no kind at all (its
+    type's row plan holds everything); register() (unpickling,
+    re-registration) still looks up only its own."""
     assert nc._enabled
     cls()                           # every id this needs resolved already
     seen = []
@@ -400,6 +487,10 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
     monkeypatch.setattr(nc, "_kind", spy)
     obj = cls()
     assert "_nslot" in obj.__dict__
+    assert seen == []               # the row init: the plan, no lookup
+    bare = cls.__new__(cls)
+    nc.register(bare, kind)
+    assert "_nslot" in bare.__dict__
     assert seen == [kind]           # register's own combat_register
 
 
@@ -417,67 +508,121 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 # combat_get_ids 147 -> 81 (only ain_ais / ain_ais_priority, the
 # OwnedChildList's Python read, are left) and combat_row_object 106 -> 57.
 # Reads only: every other count, and the read-free sequence, unchanged.
+# Stage 9+10 Task A2 (spec 2026-11-19-native-app-stage9-10 §4.2 A2, §4.4;
+# the coordinator's ruling: re-pinned now, A3 re-pins again for its one
+# init call per row): PlainAI `_script_instance` and ConditionScript
+# `_instance` became OwnedKeptInstances (presence, address and two method
+# flags per write: combat_set_i), `_preprocessing_instance` also writes the
+# two focus flags, and TGCondition `_active` is an OwnedScalar(bool) push:
+# combat_set_i 499 -> 1333, combat_push_scalar 847 -> 915. The kept fields'
+# Python reads (`_present`) are combat_get_scalar reads: 4 -> 200.
+# Stage 9+10 cleanup 1 (A2 review M3: the kept field read once into a local
+# in GetScriptInstance, RegisterExternalFunctions, SetActive, SetInactive):
+# combat_get_scalar 200 -> 102, nothing else moved.
+# Stage 9+10 Task A3 (spec §4.2 A3, §4.4: a test ruling, not a behaviour
+# change): each of the tree's 164 AI / condition rows is ONE init call
+# (ai_node_init 97, condition_init 67) copying its type's row plan, in
+# place of combat_register + its token + set_index_set_handle + the flags
+# + every owned write of the constructor chain; a plan is built once per
+# type (aitree_kind_of 97 -> 7, the AiNode types). Before -> after:
+#   combat_register 169 -> 5, combat_row_token 169 -> 5,
+#   set_index_set_handle 169 -> 5 (the 5 Object rows are unchanged),
+#   combat_set_i 1333 -> 598, combat_push_scalar 915 -> 181,
+#   combat_set_ref 191 -> 49, combat_set_ids 103 -> 66,
+#   aitree_set_children 71 -> 52; every read and every other count
+#   unchanged. THE EXACTNESS ARGUMENT is the R3 row-init vectors
+#   (tests/unit/test_ai_row_init_vectors.py: every row, attribute and dict
+#   key of the fresh classes and of FedAttack / NonFedAttack builds,
+#   byte-identical) and tests/unit/test_row_plan.py (each stock class's
+#   template equals the old chain's descriptor writes). Proved before the
+#   re-pin, on the A2 code's sequence: removing each AI / condition row's
+#   registration block (register, token, set_index_set_handle, an AiNode's
+#   kind lookup, then exactly as many writes as its template has ops less
+#   the new hook) leaves the new sequence without its init and kind
+#   lookups, call for call (1416 calls); and each removed block's writes
+#   equal its type's template, field for field and value for value (all
+#   164 blocks; the probe is in the A3 report).
+# Stage 9+10 Task B1 (spec §5.2 B-E1/E3: SetActive / SetInactive native, a
+# test ruling, not a behaviour change): the one condition SetActive the
+# build makes (ConditionScript's, during the builder's activation) is ONE
+# `condition_set_active(cond, True, 1)` call; the row write and the kept
+# `_instance` read it replaced are made in C. combat_push_scalar 181 -> 180,
+# combat_get_scalar 102 -> 101, condition_set_active 0 -> 1. Proved before
+# the re-pin: replacing that call by the old push ('combat_push_scalar', h,
+# 'cond_active', 2, True, None) then the old read ('combat_get_scalar', h,
+# 'cond_inst_set', 1, 1) reproduces the old sequence's and the old
+# read-free sequence's digests exactly.
+# Stage 9+10 Task B5 (spec §5.2 B-construction / B-builder: the mutators as
+# single calls, the BuilderAI activation in C; a test ruling, not a
+# behaviour change): each AddAI is ONE `ai_add_child` (52), each
+# SetContainedAI ONE `ai_set_contained` (43), each AddCondition's list write
+# ONE `ai_add_condition` (66), each SetScriptModule's instance write ONE
+# `ai_set_script_instance` (34), each SetPreprocessingMethod's field writes
+# ONE `ai_set_preprocessing` (6); the builder's own `_contained_ai` /
+# `_activated` writes are made in C with no `_h` call. Before -> after:
+#   combat_set_i 598 -> 408, combat_set_ref 49 -> 5,
+#   combat_push_scalar 180 -> 179, combat_set_ids 66 -> 0,
+#   combat_get_ids 81 -> 0, combat_row_object 57 -> 0,
+#   aitree_set_children 52 -> 0; the five new calls 0 -> 201; every other
+#   count unchanged. Proved before the re-pin: on the B4 code
+#   (b5a32ad60), with each stock mutator body replaced by a copy of itself
+#   that marks the statements B5 turns into one call (the marked bodies'
+#   sequence was checked to be exactly this pin's recorded digest a0e37e...
+#   8fd9), every marked block replaced by its one new call (and the
+#   builder's root write by nothing) gives, normalised by the rule below,
+#   the new sequence call for call (1198 calls with the token and bind
+#   calls); the probe is in the B5 report.
 EXPECTED_COUNTS = {
-    'combat_register': 169,
-    'set_index_set_handle': 169,
-    'aitree_kind_of': 97,
-    'combat_set_i': 499,
-    'combat_set_ref': 191,
-    'combat_push_scalar': 847,
+    'combat_register': 5,
+    'set_index_set_handle': 5,
+    'aitree_kind_of': 7,
+    'ai_node_init': 97,
+    'condition_init': 67,
+    'combat_set_i': 408,
+    'combat_set_ref': 5,
+    'combat_push_scalar': 179,
     'combat_set_f': 12,
-    'combat_get_scalar': 4,
-    'combat_set_ids': 103,
-    'combat_get_ids': 81,
-    'combat_row_object': 57,
-    'aitree_set_children': 71,
+    'combat_get_scalar': 101,
+    'condition_set_active': 1,
+    'ai_add_child': 52,
+    'ai_set_contained': 43,
+    'ai_add_condition': 66,
+    'ai_set_script_instance': 34,
+    'ai_set_preprocessing': 6,
     'combat_get_floats': 72,
     'combat_set_floats': 18,
     'combat_set_art_leaf': 5,
     'combat_set_art_detached': 5,
 }
 
-# The root BuilderAI's row, in call order.
+# The root BuilderAI's row, in call order: its init (Stage 9+10 Task A3:
+# the 25 registration and constructor calls the A2 pin listed are its row
+# plan's template). Its activation's two writes (`_contained_ai`, then
+# `_activated`: before Task B5 ('combat_set_ref', 'h0', 'ain_contained',
+# 'h170', None) and ('combat_push_scalar', 'h0', 'ain_activated', 2, True,
+# None)) are made in C since Task B5, with no `_h` call.
 EXPECTED_ROOT_CALLS = [
-    ('combat_register', 'AiNode', 'h0'),
-    ('set_index_set_handle', 'BuilderAI', 'h0', None),
-    ('combat_set_i', 'h0', 'ain_kind', 7, None),
-    ('combat_set_i', 'h0', 'ain_isa', 96, None),
-    ('combat_set_ref', 'h0', 'ain_ship', 'h1', None),
-    ('combat_push_scalar', 'h0', 'ain_interruptable', 2, True, None),
-    ('combat_push_scalar', 'h0', 'ain_has_focus', 2, False, None),
-    ('combat_push_scalar', 'h0', 'ain_got_focus_called', 2, False, None),
-    ('combat_push_scalar', 'h0', 'ain_status', 1, 0, None),
-    ('combat_push_scalar', 'h0', 'ain_next_update_time', 0, 0.0, None),
-    ('combat_push_scalar', 'h0', 'ain_is_active_in_tree', 2, False, None),
-    ('combat_set_ref', 'h0', 'ain_contained', -1, None),
-    # Stage 7c Task 3: OwnedKeptMethod's presence ("" is set, and falsy).
-    ('combat_set_i', 'h0', 'ain_pre_method_set', 1, None),
-    ('combat_set_i', 'h0', 'ain_pre_method_truth', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_method_id', 'method:', None),
-    ('combat_set_i', 'h0', 'ain_pre_inst_set', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_inst_addr', 0, None),
-    ('combat_set_i', 'h0', 'ain_pre_inst_damage_event', 0, None),
-    ('combat_set_i', 'h0', 'ain_select_latched', 0, None),
-    ('combat_push_scalar', 'h0', 'ain_last_preprocess_status', 1, 0, None),
-    ('combat_push_scalar', 'h0', 'ain_activated', 2, False, None),
-    ('combat_push_scalar', 'h0', 'ain_activation_failed', 2, False, None),
-    # h171 since Stage 7b (h175 before): four handles a combat_get_scalar
-    # read named first are named later, the reads being C's (below).
-    ('combat_set_ref', 'h0', 'ain_contained', 'h171', None),
-    ('combat_push_scalar', 'h0', 'ain_activated', 2, True, None),
+    ('ai_node_init', 'BuilderAI', 'ShipClass', 'h0'),
 ]
 
 # The first Condition's row, in call order.
 EXPECTED_CONDITION_CALLS = [
-    ('combat_register', 'Condition', 'h3'),
-    ('set_index_set_handle', 'ConditionScript', 'h3', None),
-    # Stage 7c Task 3: OwnedScalar(int) pushes (P14's exact flag gone).
-    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
-    ('combat_push_scalar', 'h3', 'cond_status', 1, 0, None),
-    # 7c Task 3 also pinned the owned `_conditions` reads naming it here
-    # (AddCondition's whole write reads the tuple first: two
-    # combat_row_object calls); since the merge of the 7b final tip that
-    # read is OwnedRefList's C read (Task 6b), which the recorder never sees.
+    # Stage 9+10 Task A3: its init (cond_status 0, cond_active False and
+    # `_instance = None`'s presence, address and flags are its template).
+    ('condition_init', 'ConditionScript', 'h2'),
+    # The script's own __init__ sets its status (SetStatus), then the
+    # built instance is stored.
+    ('combat_push_scalar', 'h2', 'cond_status', 1, 0, None),
+    ('combat_set_i', 'h2', 'cond_inst_set', 1, None),
+    ('combat_set_i', 'h2', 'cond_inst_addr', '<addr>', None),
+    ('combat_set_i', 'h2', 'cond_inst_activate', 0, None),
+    ('combat_set_i', 'h2', 'cond_inst_deactivate', 0, None),
+    # Stage 9+10 Task B5: its ConditionalAI's AddCondition list write, one
+    # call naming it (before, a combat_set_ids naming it third).
+    ('ai_add_condition', 'h7', 'h2', None),
+    # One read of the kept `_instance` (its presence) naming the row
+    # (RegisterExternalFunctions; two before cleanup 1's M3 fix).
+    ('combat_get_scalar', 'h2', 'cond_inst_set', 1, 1),
 ]
 
 # The whole normalised sequence, in call order (2584 calls), without the
@@ -514,8 +659,24 @@ EXPECTED_CONDITION_CALLS = [
 # reads 7b Task 6b moved into C left it (the counts above); the read-free
 # sequence below is 7c's, call for call. The lone run and the run after
 # tests/integration/test_ai_driver_preprocess_arg.py give the same digests.
+#
+# Re-pinned by Stage 9+10 Task A2 (3498 calls; before, 39a381...4e15): the
+# owned writes and reads above. Proved before the re-pin: with every call
+# on an A2 row field dropped, the read-free sequence is the old one call
+# for call (2186 calls, 46fe0c...8f85): no other write moved.
+#
+# Re-pinned by Stage 9+10 Task A3 (1577 calls; before, 3498, 7a9483...8cf1):
+# one init call per AI / condition row (the counts above, and the proof).
+# Re-pinned by Stage 9+10 cleanup 1 (A2 review M3): the same 1577-call
+# sequence minus 98 duplicate kept-field combat_get_scalar reads (no other
+# call kind's count moved); before 011dbd9e...0ef2.
+# Re-pinned by Stage 9+10 Task B1 (1478 calls; before, 1479,
+# 7eac52...4bee): one condition_set_active for a push and a read (the
+# counts above, and the proof).
+# Re-pinned by Stage 9+10 Task B5 (1188 calls; before, 1478, a0e37e...
+# 8fd9): the single-call mutators (the counts above, and the proof).
 EXPECTED_SEQUENCE_SHA256 = (
-    "39a381e3d2ef7cff1201008684b5fbd5dd78e162abb0c43f42d6553a6e3b4e15")
+    "bb55033e2e7cd703a670fafa13972e7f0139ba438523002e13fd424ec79a006e")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -523,6 +684,14 @@ EXPECTED_SEQUENCE_SHA256 = (
 # Re-pinned by Stage 7c Task 3 (2186 calls; before, 2438, ca9796...6b32):
 # combat_row_object is a read too since then. Unchanged by the merge of
 # the 7b final tip (7b alone, 777c9d...f19c).
-EXPECTED_READ_FREE_CALLS = 2186
+# Re-pinned by Stage 9+10 Task A2 (3088 calls; before, 2186, 46fe0c...8f85,
+# which the A2-field-free subsequence still reproduces).
+# Re-pinned by Stage 9+10 Task A3 (1167 calls; before, 3088, c2377b...0d55):
+# the init calls, as above.
+# Re-pinned by Stage 9+10 Task B1 (1167 calls; before, e3e0ec...2fac): the
+# push became the condition_set_active call, in its place.
+# Re-pinned by Stage 9+10 Task B5 (1015 calls; before, 1167, 53af91...
+# c0c6): the mutators' writes became their single calls, in place.
+EXPECTED_READ_FREE_CALLS = 1015
 EXPECTED_READ_FREE_SHA256 = (
-    "46fe0c37a67994ced87dbd704bf2ea78b6d35896e7f101588192cda27f518f85")
+    "2b5b0a9a56954635f29e46339f05ab47732a9dc9418de16503f97738ec274b6e")

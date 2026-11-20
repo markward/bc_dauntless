@@ -380,7 +380,7 @@ def test_lifetime_countdown_never_crosses_the_threshold(world):
     from engine.appc import object_lifetime
     from engine.appc.objects import DYING_THRESHOLD
     world.alpha.SetLifeTime(DYING_THRESHOLD * 2.0)
-    assert not any(o is world.alpha for o in object_lifetime._timed)
+    assert not any(o is world.alpha for o in object_lifetime.entries())
     assert world.alpha.IsDying() == 0
 
 

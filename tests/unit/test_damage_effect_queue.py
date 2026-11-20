@@ -78,6 +78,11 @@ def delivered(monkeypatch):
 
     monkeypatch.setattr(eq, "_DELIVER", tuple(
         wrap(k, fn) for k, fn in enumerate(eq._DELIVER)))
+    # HIT_PRESENT's delivery is native (Stage 9+10 Task D5): logged here,
+    # its presentation body stood in for (this file is about the queue).
+    from tests.helpers.hit_present_spy import stub_hit_present
+    stub_hit_present(monkeypatch,
+                     lambda *ops: log.append(("HIT_PRESENT", ops)))
     return log
 
 
@@ -302,7 +307,7 @@ def test_a_handlers_invincibility_saves_the_ship_from_a_same_tick_kill(
         apply_hit(ship, 5000.0, away, source=None)
     assert hull.GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
@@ -421,7 +426,7 @@ def test_a_ship_hit_again_after_its_killing_hit_dies_once(delivered, events):
     assert kinds.index("SPLASH") > len(kinds) - 1 - kinds[::-1].index(
         "WEAPON_HIT")                             # after both hits' entries
     assert [t for t, _ in events].count(App.ET_OBJECT_EXPLODING) == 1
-    assert sum(1 for rec in ship_death._active if rec["ship"] is ship) == 1
+    assert sum(1 for rec in ship_death.entries() if rec["ship"] is ship) == 1
 
 
 def test_the_killing_hits_death_precedes_its_weapon_hit(events):
@@ -488,7 +493,7 @@ def test_an_invincible_ship_at_hull_zero_is_not_killed_retroactively():
     eq.boundary()
     assert ship.GetHull().GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     ship.SetInvincible(0)
     eq.boundary()
     assert not ship.IsDying()
@@ -636,10 +641,10 @@ def test_a_destroyed_plant_kills_at_the_boundary_through_the_seam():
     plant._condition = 0.0                       # destroyed, unannounced
     tick_subsystem(plant, 0.1)
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
     eq.boundary()
     assert ship.IsDying()
-    assert warp_core_breach._armed == [ship]
+    assert warp_core_breach.armed() == [ship]
 
 
 def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
@@ -649,7 +654,7 @@ def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
     ship.SetInvincible(1)
     eq.boundary()
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
 
 
 # ── Decision 13 on the new kinds ─────────────────────────────────────────────

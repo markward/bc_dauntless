@@ -73,14 +73,22 @@ def test_a_planet_target_reads_zero_speed(monkeypatch):
 
 
 def test_a_dying_ship_skips_objects_with_no_target_of_their_own(monkeypatch):
-    from engine.appc import ship_death, ship_iter
+    # The lock scan is native since Stage 9+10 Task C1: it walks
+    # iter_ships()'s roster (ships only, by the set index's flags), so an
+    # object with no GetTarget of its own in the same set is never asked.
+    from engine.appc import ship_death
     dying = App.ShipClass_Create("Dying")
     shooter = App.ShipClass_Create("Shooter")
     shooter.SetTarget(dying)
     hulk = DamageableObject()                   # no GetTarget of its own
-    monkeypatch.setattr(ship_iter, "iter_ships",
-                        lambda **_k: iter((hulk, shooter, dying)))
-    ship_death._clear_target_locks(dying)
+    pSet = App.SetClass_Create()
+    for name, obj in (("Hulk", hulk), ("Shooter", shooter), ("Dying", dying)):
+        pSet.AddObjectToSet(obj, name)
+    App.g_kSetManager.AddSet(pSet, "catch_all_locks")
+    try:
+        ship_death._clear_target_locks(dying)
+    finally:
+        App.g_kSetManager._sets.pop("catch_all_locks", None)
     assert shooter.GetTarget() is None
 
 

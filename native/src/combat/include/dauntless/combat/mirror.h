@@ -566,6 +566,51 @@ enum class Field : int32_t {
     // mirror cannot name (kept in the ship's `_target_keep`). The same
     // write sets has_target, the referent's Python truth.
     ship_target,
+    // Object, native App layer Stage 9+10 Task A1 (spec
+    // 2026-11-19-native-app-stage9-10 §4.2 A1; our design): what native
+    // presentation reads of an object instead of three Python tables.
+    // obj_iid: the object's render instance in the session map
+    // (host_loop's MissionSession.ship_instances), written ONLY by the
+    // owning engine.core.tracked_instances.TrackedInstances on every
+    // mutating door: -1 no entry (or a None value), an InstanceId as
+    // (index << 32) | generation, -2 a value that is not an InstanceId
+    // (K2's iids rule: the sphere tier). obj_deleted: 1 once
+    // objects._mark_deleted marked the object gone (THE GONE-OBJECT RULE;
+    // the `__dict__["_deleted"]` key stays for Python readers).
+    // obj_eligible: K4's verdict (native_combat.k4_update), 1 while the
+    // object is in damage_eligibility's eligible set.
+    obj_iid, obj_deleted, obj_eligible,
+    // AiNode and Condition, native App layer Stage 9+10 Task A2 (spec
+    // 2026-11-19-native-app-stage9-10 §4.2 A2; our design): what the AI
+    // edges read of a node or a condition. Every one an int. The method
+    // flags are native_combat._method_flag's values (0 NONE: nothing
+    // callable, 1 CLASS: a class-level callable, 2 ASK: Python decides),
+    // decided from the instance's CLASS at the write.
+    // AiNode: ain_hook, whose `_on_activated` / `_on_deactivated` the type
+    // has (0 ArtificialIntelligence's, 1 ConditionalAI's, 2 anything else;
+    // 2 until the type's row plan writes it, Task A3). PlainAI
+    // `_script_instance`, OWNED (native_combat.OwnedKeptInstance, the object
+    // in `_script_instance_keep`): ain_script_inst_set (not None) and
+    // ain_script_inst_addr (`id()`, 0 for None). ain_focus_got /
+    // ain_focus_lost: GotFocus / LostFocus's flags for the node's FOCUS
+    // instance (`_script_instance` when not None, else
+    // `_preprocessing_instance`), recomputed on every write of either.
+    // ain_done_fired / ain_done_fired_set: `_done_event_fired`'s truth and
+    // whether it was ever set (unset reads AttributeError). The EvalFunc
+    // verdict memo (Task B3): ain_memo_verdict_fn_addr (the EvalFunc's
+    // `id()`, 0 no entry) and ain_memo_verdict.
+    ain_hook, ain_script_inst_set, ain_script_inst_addr, ain_focus_got,
+    ain_focus_lost, ain_done_fired, ain_done_fired_set,
+    ain_memo_verdict_fn_addr, ain_memo_verdict,
+    // Condition: cond_hook, whose SetActive / SetInactive the type has (0
+    // TGCondition's, 1 ConditionScript's, 2 foreign; 2 until the row plan
+    // writes it). cond_active: TGCondition `_active`, OWNED
+    // (OwnedScalar(bool)). ConditionScript `_instance`, OWNED
+    // (OwnedKeptInstance, the object in `_instance_keep`): cond_inst_set,
+    // cond_inst_addr, and Activate / Deactivate's flags
+    // (cond_inst_activate / cond_inst_deactivate).
+    cond_hook, cond_active, cond_inst_set, cond_inst_addr,
+    cond_inst_activate, cond_inst_deactivate,
     kCount
 };
 
@@ -746,6 +791,8 @@ struct ObjectRow {
     // Articulation inputs (Stage 3c Task 11; Field comment above).
     int64_t has_target = 0, alert_level = 0;
     int64_t ship_target = -1;  // Stage 7c Task 2 (Field comment above)
+    // Stage 9+10 Task A1 (Field comment above).
+    int64_t obj_iid = -1, obj_deleted = 0, obj_eligible = 0;
     // Not Fields (set by set_art_leaf / set_art_detached, shown by
     // combat_dump): the ship's hardpoint leaf as an interned leaf id
     // (Mirror::leaf_id; -1: not resolved -- ObjectClass._articulation_leaf is
@@ -958,11 +1005,20 @@ struct AiNodeRow {
     // A root's lists (Task 8; the Field comment above).
     std::vector<int64_t> ain_focused, ain_active;
     int64_t ain_focused_set = 0, ain_active_set = 0;
+    // The edge fields (Stage 9+10 Task A2; the Field comment above).
+    int64_t ain_hook = 2, ain_script_inst_set = 0, ain_script_inst_addr = 0,
+            ain_focus_got = 0, ain_focus_lost = 0, ain_done_fired = 0,
+            ain_done_fired_set = 0, ain_memo_verdict_fn_addr = 0,
+            ain_memo_verdict = 0;
 };
 
 // A TGCondition's row (the Field comment above).
 struct ConditionRow {
     int64_t cond_status = 0;
+    // Stage 9+10 Task A2 (the Field comment above).
+    int64_t cond_hook = 2, cond_active = 0, cond_inst_set = 0,
+            cond_inst_addr = 0, cond_inst_activate = 0,
+            cond_inst_deactivate = 0;
 };
 
 struct SetRow {

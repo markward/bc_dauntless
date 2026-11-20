@@ -2,8 +2,9 @@
 //
 // The combat effect queue (spec 2026-11-02-combat-fire-events-design.md
 // §4.1-4.2, roadmap decision 6): ONE ordered queue for the weapon events and
-// weapon sounds the combat step produces, delivered by Python
-// (engine/appc/effect_queue.py) at the tick boundary.
+// weapon sounds the combat step produces, delivered at the tick boundary by
+// the C drain (effect_drain.h, Stage 9+10 D4; each delivery a call of
+// engine/appc/effect_queue.py's _DELIVER).
 //
 // An entry is a kind plus its operands (at most kMaxOperands: a spelled
 // HIT_PRESENT is the longest), in one emission order whoever appends it:

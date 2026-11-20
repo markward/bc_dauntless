@@ -346,11 +346,14 @@ def test_a_coerced_preprocessor_result_is_counted_by_the_walk():
     assert native_combat.ai_row_counts()["last_status_coerced"] - before == 1
 
 
-def test_the_walk_writes_the_row_only_where_the_descriptor_would(
+def test_the_walk_off_the_main_thread_raises_and_writes_nothing(
         monkeypatch):                                                  # h4
-    """The walk's row write takes the descriptor's own main-thread test
-    (`native_combat._get_ident() == _MAIN_IDENT`): where the descriptor
-    would queue its push, the walk hands the write to it."""
+    """Was h4 (the walk's row write takes the descriptor's main-thread test,
+    handing an off-main write to the descriptor's queue). Superseded by the
+    Stage 9+10 A+B review M-1 ruling (our design): since Track B the walk
+    writes owned fields straight into the rows, so every walk entry refuses
+    a thread other than `native_combat._MAIN_IDENT` with RuntimeError
+    before anything is walked or written (aitree.cc require_main_walk)."""
     import threading
     from engine.appc import ai_driver
     root, pre, seq, leaf = _stock_tree()
@@ -358,12 +361,14 @@ def test_the_walk_writes_the_row_only_where_the_descriptor_would(
     monkeypatch.setattr(native_combat, "_MAIN_IDENT",
                         threading.get_ident() + 1)
     before = _owned_counts()
-    ai_driver.tick_ai(root, 1.0)
+    with pytest.raises(RuntimeError, match="main thread"):
+        ai_driver.tick_ai(root, 1.0)
     after = _owned_counts()
     monkeypatch.undo()
     delta = {k: after[k] - before[k] for k in after}
-    assert delta["row_writes"] == 0 and delta["generic_writes"] > 0, delta
+    assert delta["row_writes"] == 0 and delta["generic_writes"] == 0, delta
     native_combat.drain()
+    ai_driver.tick_ai(root, 1.0)
     assert leaf._next_update_time == 1.5 and pre._next_update_time == 1.25
 
 

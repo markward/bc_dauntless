@@ -120,4 +120,4 @@ def test_reset_clears_hulks():
     _kill(ship)
     ship_death.reset()
     assert ship_death.is_targetable_wreck(ship) is False
-    assert ship_death._active == []
+    assert ship_death.entries() == []

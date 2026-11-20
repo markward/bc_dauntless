@@ -134,16 +134,32 @@ def SetupController(sType, fSize, fLifeTime, fRed, fGreen, fBlue, fBrightness):
 
 
 def _emit_source(pEmitFrom, pAttachTo):
-    """The object to emit from. A stub (e.g. the result of
-    App.TGModelUtils_CastNodeToAVObject, which stays a stub so stock effects
-    are unchanged) or None falls back to the owner of pAttachTo when that is
-    an object's GetNode() handle; a set effect root means world space."""
+    """(the object to emit from, the emit position it imposes or None). A
+    stub (e.g. the result of App.TGModelUtils_CastNodeToAVObject, which
+    stays a stub so stock effects are unchanged) or None falls back to the
+    owner of pAttachTo when that is an object's GetNode() handle; a set
+    effect root means world space.
+
+    A SUBSYSTEM (a mod's emitter on a mount; no stock caller) is mapped
+    ONCE, here: its parent ship (GetParentShip, which climbs a child's
+    chain) with the subsystem's body-frame position as the emit position,
+    so the native feed attaches it through the ship's render instance at
+    the mount. The deleted per-frame feed asked the subsystem's
+    GetWorldLocation (ship + R * mount) instead, whatever vEmitPos said;
+    the mount is read at creation (Stage 9+10 D3 review Low-1, our
+    design). A subsystem on no ship keeps the old rule (emitted from as
+    given)."""
     from engine.appc.objects import _ObjectNodeRef
+    from engine.appc.subsystems import ShipSubsystem
+    if isinstance(pEmitFrom, ShipSubsystem):
+        ship = pEmitFrom.GetParentShip()
+        if ship is not None:
+            return ship, pEmitFrom.GetPosition()
     if pEmitFrom is not None and not isinstance(pEmitFrom, App._Stub):
-        return pEmitFrom
+        return pEmitFrom, None
     if isinstance(pAttachTo, _ObjectNodeRef):
-        return pAttachTo._owner()      # a weakref to the owning object
-    return None
+        return pAttachTo._owner(), None   # a weakref to the owning object
+    return None, None
 
 
 def CreateControllerFX(sFile, pEmitFrom, pAttachTo, fSize=1.0, vEmitPos=None,
@@ -170,9 +186,11 @@ def CreateControllerFX(sFile, pEmitFrom, pAttachTo, fSize=1.0, vEmitPos=None,
         c.SetDamping(fDamping)
     if sType in ("Normal", "Plasma", "Blinker", "StaticBlinker", "Atmosphere"):
         c.SetTargetAlphaBlendModes(0, 0 if sType != "Atmosphere" else 7)
-    source = _emit_source(pEmitFrom, pAttachTo)
+    source, mount = _emit_source(pEmitFrom, pAttachTo)
     if source is not None:
         c.SetEmitFromObject(source)
+    if mount is not None:
+        vEmitPos = mount
     c.SetEmitPositionAndDirection(vEmitPos if vEmitPos is not None else App.NiPoint3(0.0, 0.0, 0.0),
                                   vEmitDir if vEmitDir is not None else App.NiPoint3(0.0, 0.0, 0.0))
     c.SetInheritsVelocity(bInheritVel)

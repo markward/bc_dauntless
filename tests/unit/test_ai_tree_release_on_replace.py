@@ -110,9 +110,9 @@ def _tracked(before):
         if id(o) in before:
             continue
         if isinstance(o, ai.ArtificialIntelligence):
-            d = o.__dict__
             add("node %s %s" % (type(o).__name__, o.GetName()), o)
-            add("script of %s" % o.GetName(), d.get("_script_instance"))
+            add("script of %s" % o.GetName(),
+                getattr(o, "_script_instance", None))   # owned (9+10 A2)
             add("preprocessor of %s" % o.GetName(),
                 getattr(o, "_preprocessing_instance", None))   # owned (7c)
         elif isinstance(o, ai.ConditionScript):
@@ -230,7 +230,7 @@ class _Leaf:
 
     def LostFocus(self):
         # The script is still the node's own when LostFocus runs.
-        self.lost.append(self.node.__dict__.get("_script_instance") is self)
+        self.lost.append(self.node._script_instance is self)
 
 
 @pytest.mark.parametrize("how", ["SetAI", "ClearAI()"])
@@ -263,7 +263,7 @@ def test_lost_focus_runs_with_scripts_attached_and_ai_done_posts(how):
     assert leaf.lost == [True]
     assert done == [plain.GetID()]
     # ... and then the tree is released.
-    assert plain.__dict__["_script_instance"] is None
+    assert plain._script_instance is None
 
 
 def test_the_memo_keeps_are_released_on_replace_and_on_death():
@@ -391,7 +391,7 @@ def test_a_finished_root_is_released_by_the_walks_clear_ai(unraisable):
     ai_driver.tick_all_ai(0.0)
     ai_driver.tick_all_ai(1.0 / 60.0)
     assert ship.GetAI() is None
-    assert plain.__dict__["_script_instance"] is None
+    assert plain._script_instance is None
     assert unraisable == []
 
 
@@ -428,7 +428,7 @@ def test_a_script_replacing_its_own_ships_ai_mid_walk(unraisable):
               if isinstance(n, ai.PlainAI) and n.HasFocus()]
     assert leaves
     leaf = leaves[0]
-    inst = leaf.__dict__["_script_instance"]
+    inst = leaf._script_instance
     stock_update = type(inst).Update
     inst_ref = weakref.ref(inst)
     swapped = []
@@ -478,11 +478,12 @@ def _reachable_objects(root):
     the script / preprocessing / condition instances, labelled."""
     out = []
     for node in root.GetAllAIsInTree():
-        d = node.__dict__
         out.append(("node " + node.GetName(), weakref.ref(node)))
         # `_preprocessing_instance` and `_conditions` are owned since Stage
-        # 7c Task 3: their attributes (`_script_instance` is plain).
-        for key, inst in (("_script_instance", d.get("_script_instance")),
+        # 7c Task 3, `_script_instance` since Stage 9+10 Task A2: their
+        # attributes.
+        for key, inst in (("_script_instance",
+                           getattr(node, "_script_instance", None)),
                           ("_preprocessing_instance",
                            getattr(node, "_preprocessing_instance", None))):
             if inst is not None:
@@ -574,7 +575,7 @@ def test_a_partial_graft_keeps_that_subtree_and_releases_the_rest(
     from engine.appc.ai import _AIScriptInstance
     assert counter.updates > 0
     for node in sub.GetAllAIsInTree():
-        inst = node.__dict__.get("_script_instance")
+        inst = getattr(node, "_script_instance", None)
         assert not isinstance(inst, _AIScriptInstance), node.GetName()
     assert all(c._instance is not None for c in _torps_conditions(sub))
     assert _torps_entries() == {TORPS_KEY: n_kept_torps}

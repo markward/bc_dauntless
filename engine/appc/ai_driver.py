@@ -36,7 +36,8 @@ from engine.appc.ai import (
     ConditionalAI, PreprocessingAI, BuilderAI, RandomAI,
 )
 from engine.appc import sensor_media
-from engine.core import gc_freeze
+# Read by name by the C activation (ai_mutators.cc: `gc_freeze.note_growth()`).
+from engine.core import gc_freeze  # noqa: F401
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DONE = ArtificialIntelligence.US_DONE
@@ -50,8 +51,9 @@ PS_DONE = PreprocessingAI.PS_DONE
 # The walk's scratch state (the depth, the one-slot out-of-action cache, the
 # reached / pending-GotFocus lists) is not here: since Stage 5a Task 6b it is
 # native, and since Stage 5c Task 5 the walk core's (handle vectors in
-# native/src/combat/src/ai_walk.cc; pending GotFocus stays a host list in
-# aitree.cc), reset at each root walk's start and dropped when the roster
+# native/src/combat/src/ai_walk.cc; since Stage 9+10 Task B2 pending
+# GotFocus too, with its instances captured in native/src/host/
+# focus_edges.cc), reset at each root walk's start and dropped when the roster
 # returns (`_dauntless_host.aitree_focus_depth()` /
 # `aitree_release_walk_state()`).
 
@@ -277,45 +279,29 @@ def _resolve_dispatch(node_type):
 def _memoisable_evalfunc(fn) -> bool:
     """True when `fn` provably depends only on its arguments (and App).
 
+    A forwarder for test callers (Stage 9+10 Task B3, spec §5.2 B-memo): the
+    body is C, `_dauntless_host.aitree_memoisable`
+    (native/src/host/evalfunc_verdict.cc), and the walk calls it directly,
+    so a patch of this name is not seen by the walk. Its rule:
+
     co_names holds global reads AND attribute names indistinguishably, so the
     test asks a narrower question that is decidable: does the name resolve to
     something in the function's own module globals, and if so, is it App? An
     attribute name like US_ACTIVE is not a module global, so it is ignored;
     ChainFollow's `iIndex` IS one, so it is caught. Erring toward declining is
     the safe direction -- a declined function just keeps the old behaviour.
+    Nested code objects (a lambda or nested def compiles to its own code
+    object in co_consts, whose LOAD_GLOBALs never reach the outer co_names)
+    are walked too, and any free variable declines. An object without
+    `__code__` or `__globals__` (a builtin, a callable object) is declined.
 
     Conservative in one way worth knowing: a function reading a US_* constant
     imported directly into its module is declined too. Real SDK EvalFuncs reach
     those through App.ArtificialIntelligence, an attribute chain, which is why
-    450 of 458 pass.
+    450 of 458 pass. The verdicts over the corpus are a recorded contract
+    (tests/fixtures/evalfunc_memoisable_vectors.json, R4).
     """
-    code = getattr(fn, "__code__", None)
-    if code is None:
-        return False                     # builtin / callable object: decline
-    g = getattr(fn, "__globals__", None)
-    if g is None:
-        return False
-    app = g.get("App")
-
-    # Walk nested code objects too. A lambda or nested def inside the EvalFunc
-    # compiles to its OWN code object stored in co_consts, so its LOAD_GLOBALs
-    # never reach the outer co_names -- without this the gate would admit a
-    # function that reads live module state through one level of indirection
-    # and the memo would pin its first answer forever. No shipped SDK EvalFunc
-    # nests a function today; the gate is the only thing standing between the
-    # memo and a stall, so it should be as strong as its docstring claims.
-    import types as _types
-    pending = [code]
-    while pending:
-        c = pending.pop()
-        if c.co_freevars:
-            return False                 # closes over something live
-        for name in c.co_names:
-            if name in g and g[name] is not app:
-                return False
-        pending.extend(k for k in c.co_consts
-                       if isinstance(k, _types.CodeType))
-    return True
+    return _aitree_memoisable(fn)
 
 
 # Types a memo key may be built from. The key comparison below is the one `==`
@@ -484,70 +470,34 @@ def _ensure_select_target_initialized(inst) -> None:
     inst._dauntless_codeaiset_done = True
 
 
+# The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
+# body is C (native/src/host/ai_mutators.h), which reads `gc_freeze` and
+# `US_DONE` from this module's globals and `__import__` as the old body's
+# LOAD_GLOBAL did, at the call.
+_aitree_activate_builder = _aitree("aitree_activate_builder")
+if _host is not None and hasattr(_host, "aitree_builder_install"):
+    _host.aitree_builder_install(globals())
+
+
 def _activate_builder(ai: BuilderAI) -> None:
-    """Kahn's-algorithm topological sort + dependency-injected build."""
-    import sys
+    """Kahn's-algorithm topological sort + dependency-injected build.
 
-    try:
-        # Build adjacency lists. blocks: {name: (builder_func_name, [dep_names])}.
-        block_names = list(ai._blocks.keys())
-        builder_funcs = dict(ai._blocks)  # name → func_name (str)
-
-        deps_by_block: dict[str, list[str]] = {n: [] for n in block_names}
-        for child, parent in ai._dependencies:
-            # ai._dependencies stores (block_name, dep_block_name). The
-            # block depends on dep_block_name being built first.
-            deps_by_block.setdefault(child, []).append(parent)
-
-        dep_objects_by_block: dict[str, dict] = {n: {} for n in block_names}
-        for block, attr, value in ai._dep_objects:
-            dep_objects_by_block.setdefault(block, {})[attr] = value
-
-        # Topological sort (Kahn).
-        in_degree = {n: len(deps_by_block[n]) for n in block_names}
-        queue = [n for n in block_names if in_degree[n] == 0]
-        sorted_names: list[str] = []
-        while queue:
-            n = queue.pop(0)
-            sorted_names.append(n)
-            for child in block_names:
-                if n in deps_by_block.get(child, ()):
-                    in_degree[child] -= 1
-                    if in_degree[child] == 0:
-                        queue.append(child)
-        if len(sorted_names) != len(block_names):
-            unresolved = [n for n in block_names if n not in sorted_names]
-            raise RuntimeError(f"cyclic dependency in BuilderAI: {unresolved}")
-
-        # Resolve the owning module.
-        mod = sys.modules.get(ai._module_name)
-        if mod is None:
-            mod = __import__(ai._module_name)
-
-        # Build each block.
-        results: dict[str, object] = {}
-        for name in sorted_names:
-            func_name = builder_funcs[name]
-            fn = getattr(mod, func_name, None)
-            if fn is None:
-                raise AttributeError(f"module {ai._module_name!r} has no function {func_name!r}")
-            dep_args = [results[d] for d in deps_by_block[name]]
-            kwargs = dep_objects_by_block.get(name, {})
-            results[name] = fn(ai._ship, *dep_args, **kwargs)
-
-        # Last block in topological order becomes the contained AI.
-        last = sorted_names[-1] if sorted_names else None
-        last_result = results.get(last) if last else None
-        if last_result is None:
-            raise RuntimeError(f"BuilderAI root block {last!r} returned None")
-        ai._contained_ai = last_result
-        ai._activated = True
-        # A built tree is the heap growth a GC refreeze is for.
-        gc_freeze.note_growth()
-    except Exception as e:
-        ai._activation_failed = True
-        ai._activation_error = (type(e).__name__, str(e))
-        ai._status = US_DONE
+    A forwarder (Stage 9+10 Task B5): the body is C,
+    `_dauntless_host.aitree_activate_builder`
+    (native/src/host/ai_mutators.h), and the walk runs it directly, so a
+    patch of this name is not seen by the walk (as `_memoisable_evalfunc`).
+    Its rule, the old body's, statement for statement: the blocks in
+    `_blocks` order, each block's dependencies in AddDependency order, a
+    FIFO Kahn sort (a cycle, or a dependency on no block, is RuntimeError
+    "cyclic dependency in BuilderAI: [...]"); the module from sys.modules,
+    else `__import__(name)`; each block's builder looked up in the module
+    at its call (AttributeError "module ... has no function ..."), called
+    as `fn(ai._ship, *dep_results, **dep_objects)`; the last block in that
+    order is the contained AI (None: RuntimeError "BuilderAI root block ...
+    returned None"); then `_activated` and `gc_freeze.note_growth()`. An
+    Exception sets `_activation_failed`, `_activation_error = (type name,
+    message)` and `_status = US_DONE`; a BaseException propagates."""
+    _aitree_activate_builder(ai)
 
 
 def fire_ai_done(ship, ai) -> None:
@@ -676,6 +626,8 @@ _aitree_tick_all = _aitree("aitree_tick_all")
 # The native condition evaluation.
 _aitree_refresh_conditional = _aitree("aitree_refresh_conditional")
 _aitree_eval_conditional = _aitree("aitree_eval_conditional")
+# The EvalFunc memo verdict (`_memoisable_evalfunc`'s body, Stage 9+10 B3).
+_aitree_memoisable = _aitree("aitree_memoisable")
 # The native walk (aitree_tick): tick_ai, _dispatch_ai and every stock
 # _tick_* handler.
 _aitree_tick = _aitree("aitree_tick")
@@ -794,7 +746,10 @@ def _tick_builder(ai, game_time: float) -> int:
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
     focus latches so a later re-entry re-fires GotFocus(). Also called by
-    ships._deactivate_ai_tree."""
+    ships._deactivate_ai_tree. A forwarder (Stage 9+10 Task B2): on the main
+    thread the walk core's body (ai_walk.h THE FOCUS EDGES), which calls
+    Python only for a LostFocus the rows cannot rule out; a node with no
+    AiNode row raises TypeError."""
     return _aitree_run("_dispatch_lost_focus", _GLOBALS, node)
 
 

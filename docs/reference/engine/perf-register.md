@@ -38,6 +38,30 @@ The two are kept apart on purpose.
 > capture from a build that predates it (e.g. `passive1-cs64-bridge-*`).
 > (Reasoning from review of Task 1; no capture measures the size of the gap.)
 
+> **Note 2026-11-19 (not a signal): `death.ship` no longer has the
+> `death.cascade`, `death.mark_dead` and `death.clear_locks` sub-scopes.**
+> Native App layer Stage 9+10 Task C1 moved the ship death walk into C
+> (`native/src/host/death_walk.h`), so their time is now inside
+> `death.ship` (spec 2026-11-19 §6.2 C1). The profiler can time C work
+> (`frame_profiler.record()` with a `ComputeSpan`, the `k*.compute` rows),
+> but a recorded span is a leaf and cannot parent the Python `casc.*`
+> scopes the walk calls back into, so the sub-scopes fold. The
+> blast's own `casc.*` scopes stay (`death_cascade._fire_blast` is Python),
+> now direct children of `death.ship`. Compare a `death.ship` row against
+> the sum of the three old rows plus their parent's own time (SIG-043 read
+> `death.cascade`).
+
+> **Note 2026-11-19 (not a signal): `dmg.visible` no longer has the
+> `vd.resolve` and `vd.after_wear` sub-scopes.** Native App layer Stage
+> 9+10 Task C3 moved the visible-damage queue into C
+> (`native/src/host/damage_queues.h`), so the resolve (and its
+> first-trace BVH build, SIG-039) and the part check are now inside
+> `dmg.visible`: a `record()` span is a leaf and could not parent the
+> Python `hb.*` scopes the part check opens. `hb.*` scopes the part check
+> opens stay (`hull_breakup.after_wear` is Python), now direct children of
+> `dmg.visible`. Compare a `dmg.visible` row against the old row with its
+> two children (SIG-039 / SIG-040 read `vd.resolve`).
+
 ---
 
 ## Baseline scenarios
@@ -746,6 +770,19 @@ turns off the periodic report, so it needs its own run (M-5).
 | C-648 | 2026-11-18 22:16 | as C-647, tip run 1 | `f0589b6d2` (stage 7+8 integration) | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s78-tip-ft-run1-…`. sim 3.915, gl.ai 1.607, sim.combat 0.630, frame 10.514, ui_panels 1.175 ms. |
 | C-649 | 2026-11-18 22:18 | as C-647, base run 2 | `5522e542a` | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s78-base-ft-run2-…`. sim 4.025, gl.ai 1.646, sim.combat 0.622, frame 10.310, ui_panels 1.111 ms. |
 | C-650 | 2026-11-18 22:20 | as C-647, tip run 2 | `f0589b6d2` | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s78-tip-ft-run2-…`. sim 3.870, gl.ai 1.553, sim.combat 0.635, frame 10.337, ui_panels 1.181 ms. |
+| C-651 | 2026-11-19 20:13 | Golden A/B, all 11 scenes (as C-627) | base `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) / tip `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | - | 11 of 11 identical. Runner `scratchpad s910/end/perf_batch.sh` (the `s78_batch.sh` pattern: base/tip interleaved, 60 s cool-down, load < 4). Also identical at every Stage 9+10 task commit from CP1 on. |
+| C-652 | 2026-11-19 20:14 | as C-647 (`combat_stress` 128 exterior, 3,000 frames, audio off), base run 1 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s910-base-ft-run1-20261119-2013.{log,uptime}`. Means over reports after the first two: sim 2.355, gl.ai 0.831, sim.combat 0.306, frame 4.204, ui_panels 0.745 ms. ⚠️ Run 1 of BOTH sides ran ≈ 4 ms frames against ≈ 10 ms for run 2 (same scene: 129 ships, 20-30 hull-damaged, 25-71 projectiles): a machine/display state, not the build; compare within a pair. |
+| C-653 | 2026-11-19 20:16 | as C-652, tip run 1 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s910-tip-ft-run1-…`. sim 2.215, gl.ai 0.773, sim.combat 0.277, frame 4.256, ui_panels 0.825 ms. |
+| C-654 | 2026-11-19 20:18 | as C-652, base run 2 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s910-base-ft-run2-…`. sim 3.858, gl.ai 1.603, sim.combat 0.630, frame 10.387, ui_panels 1.167 ms. |
+| C-655 | 2026-11-19 20:20 | as C-652, tip run 2 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | 3,000 / 24 | `s910-tip-ft-run2-…`. sim 4.128, gl.ai 1.695, sim.combat 0.657, frame 10.271, ui_panels 1.225 ms. |
+| C-656 | 2026-11-19 20:22 | as C-642 (spike log ≥ 25 ms, 3,000 frames), base run 1 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | 3,000 / 0 | `s910-base-spikes-run1-…spikes`. Frames ≥ 120: 5 dips, worst 38.4, sum 149.5 ms; frame 258 (38 ms, gl.ai 30) the engagement / construction dip. |
+| C-657 | 2026-11-19 20:24 | as C-656, tip run 1 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | 3,000 / 0 | `s910-tip-spikes-run1-…`. 4 dips, worst 34.5, sum 120.2; frame 261 (34 ms, gl.ai 28). |
+| C-658 | 2026-11-19 20:26 | as C-656, base run 2 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | 3,000 / 0 | `s910-base-spikes-run2-…`. 3 dips, worst 35.0, sum 91.1; frame 262 (35 ms, gl.ai 27). |
+| C-659 | 2026-11-19 20:28 | as C-656, tip run 2 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | 3,000 / 0 | `s910-tip-spikes-run2-…`. 3 dips, worst 38.9, sum 100.5; frame 262 (35 ms, gl.ai 27). |
+| C-660 | 2026-11-19 20:30 | B2d (headless 1280x720, `felix_destroy`, Sovereign destroyed by script), spike log ≥ 25 ms, base run 1 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | - / 0 | `s910-base-b2d-run1-…spikes`. Frames ≥ 120: 3 dips, worst 53.2; the death frame 593: 53.2 ms, `sim.effects` 45.1. |
+| C-661 | 2026-11-19 20:31 | as C-660, tip run 1 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | - / 0 | `s910-tip-b2d-run1-…`. 2 dips, worst 51.1; death frame 593: 51.1 ms, `sim.effects` 44.4. |
+| C-662 | 2026-11-19 20:33 | as C-660, base run 2 | `f0589b6d2` (`perf-s6-fix`, release/0.4 engine) | **Release** | M3 Pro, 1280x720 | - / 0 | `s910-base-b2d-run2-…`. 3 dips, worst 49.6; death frame 593: 49.6 ms. |
+| C-663 | 2026-11-19 20:34 | as C-660, tip run 2 | `0dbc31112` (stage 9+10 tip, `perf-s910-tip`; engine ≡ `a971a11ee`) | **Release** | M3 Pro, 1280x720 | - / 0 | `s910-tip-b2d-run2-…`. 2 dips, worst 50.4; death frame 594: 50.4 ms. |
 
 `DAUNTLESS_BRIDGE_EXP` (C-164–C-186) and the `rp.*` `render_prep` scopes (C-174) were temporary and are gone from `perf/bridge-4k`'s final state; re-running those captures needs a build from commit `420515087` (scopes, switch) up to `9fac34de9`.
 
@@ -801,6 +838,8 @@ bound, not the actual size.
 
 | ID | Capture | What the data shows | Tier | Feeds |
 |---|---|---|---|---|
+| SIG-251 | C-660..C-663 (B2d, two runs a side, interleaved) | **The B2d death frame does not move with Stage 9+10**: 53.2 / 49.6 ms (base) vs 51.1 / 50.4 ms (tip), and on both sides ≈ 45 ms of it is `sim.effects` (the death presentation through the SDK's Python `Effects` scripts, which this stage did not move). The tip has one dip fewer per run (base frame 125, a 34-39 ms `cef.pump`: render side, not the stage). Two runs a side. | Measured (frames, rows); the `sim.effects` attribution to the SDK Effects scripts inferred from the scope | Native App layer Stage 9+10 (death walk native; death presentation is a Stage 12 input) |
+| SIG-250 | C-651..C-659 (two runs a side per kind, base/tip interleaved; golden A/B 11 of 11 identical) | **Stage 9+10 against release/0.4 is flat within run-to-run noise, and the engagement dip does not grow.** Base `f0589b6d2` vs tip `0dbc31112`, Release, 128 ships exterior, means over reports after the first two, compared WITHIN a pair (run 1 of both sides ran ≈ 4 ms frames, run 2 ≈ 10 ms: machine state): run 1 base → tip sim 2.355 → 2.215, gl.ai 0.831 → 0.773, sim.combat 0.306 → 0.277, frame 4.204 → 4.256; run 2 sim 3.858 → 4.128, gl.ai 1.603 → 1.695, sim.combat 0.630 → 0.657, frame 10.387 → 10.271. Spike logs (frames ≥ 120): dips 5 / 3 (base) vs 4 / 3 (tip), worst 38.4 / 35.0 vs 34.5 / 38.9 ms, summed 149.5 / 91.1 vs 120.2 / 100.5 ms; the engagement / AI-construction dip at frames 258-262 is 38 / 35 ms (gl.ai 30 / 27) base vs 34 / 35 ms (gl.ai 28 / 27) tip, so the construction work this stage cut (host calls 2,400 → 1,188 a FedAttack tree, 201 fewer tracked objects) is not visible in a frame dip. ⚠️ Two runs a side; the InstanceId C-slot hash (D+E review I1) was in place before these captures. | Measured | Native App layer Stages 9+10 |
 | SIG-249 | C-646..C-650 (two runs a side, base/tip interleaved; golden A/B 11 of 11 identical) | **Stage 7+8 against the 6b base is flat within run-to-run noise.** Base `5522e542a` vs tip `f0589b6d2`, Release, 128 ships exterior (ms, means over reports after the first two): sim 3.704 / 4.025 (base) vs 3.915 / 3.870 (tip); gl.ai 1.401 / 1.646 vs 1.607 / 1.553; sim.combat 0.616 / 0.622 vs 0.630 / 0.635; frame 10.131 / 10.310 vs 10.514 / 10.337 (tip ≈ +2%); ui_panels 1.125 / 1.111 vs 1.175 / 1.181. The two base runs differ from each other by ≈ 0.3 ms sim, as much as base differs from tip. Two runs a side only. | Measured | Native App layer Stages 7 and 8 |
 | SIG-248 | C-642..C-645 (two spike runs a side, ≥ 25 ms) and C-638..C-641 | **Stage 6b removes the GC-shaped dips.** Frames ≥ 120, base `b028b8f47` (merged `release/0.4`, Stage 6a included) → tip `923b1c667` (6b), run 1 / run 2: dips 5 / 7 → 4 / 2; worst 42.1 / 42.6 → 38.3 / 33.1 ms; summed dip time 166.8 / 218.9 → 117.3 / 59.2 ms. The base's late dips (frame ≥ 690: frame 699 / 702 with `ui.contacts` 18.0 / 17.8 ms, and frame 983 / 1016 at 42.1 / 42.6 ms) have the shape of SIG-243's gen-2 passes (inferred: no GC timing in these runs); the tip has one late dip of 26.9 ms (frame 1053, `gl.ai` 8.9) in run 1 and none in run 2. What remains on the tip, every one with `gl.ai` the largest row: the engagement cluster at frames 261 / 263 (33.1 / 38.3 ms, `gl.ai` 26.0 / 27.4) and frames 416 / 518 (26.1 / 26.2 ms, `gl.ai` 16.5 / 16.2), plus run 1's frame 687 (25.9 ms, `gl.ai` 12.2): by SIG-243 AI tree construction in BuilderAI activation (inferred). The tip's profiler reports `gc refreeze: passes 4, refrozen 4, skipped 0` by the end of every 3,000-frame run (C-639, C-641, C-643, C-645): every automatic gen-2 pass was followed by a refreeze. Steady state does not move: CPU frame 6.34 / 6.90 → 6.55 / 6.73 ms (p90 7.80 / 8.19 → 7.65 / 7.87), `gl.ai` a tick 1.39 / 1.39 → 1.03 / 1.68, `sim` a tick 4.54 / 4.04 → 3.85 / 4.32 — within the spread. ⚠️ Two spike runs a side; the counts are indicative. | Measured (dips, rows, refreeze counts); the GC reading of the base's late dips and the construction reading of the remaining cluster inferred | Stage 6b exit |
 | SIG-247 | C-637 | **Golden A/B, base `b028b8f47` against the Stage 6b tip `923b1c667`, both Release: 11 of 11 scenes identical** (fix 1's earlier release of a released tree's event-creator children and fix 2's refreeze move nothing in the golden scenes). | Measured | Stage 6b exit (no behaviour change in the goldens) |

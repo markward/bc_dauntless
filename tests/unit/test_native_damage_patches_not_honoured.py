@@ -22,7 +22,6 @@ try:
 except ImportError:
     _h = None
 
-from engine import host_loop
 from engine.appc import combat
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
@@ -94,9 +93,6 @@ def test_a_class_defined_with_a_foreign_override_is_not_honoured():
 
 def test_the_kernels_context_ignores_patched_arithmetic(monkeypatch):
     _sensor()
-    assert nc._kdmg_ctx("phaser", None)["ok"]
-    monkeypatch.setattr(host_loop, "_phaser_damage_for_tick",
-                        lambda *a: 0.0)
     assert nc._kdmg_ctx("phaser", None)["ok"]
     monkeypatch.setattr(Torpedo, "GetDamageRadiusFactor",
                         lambda self: 1.0)

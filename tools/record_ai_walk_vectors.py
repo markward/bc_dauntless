@@ -25,6 +25,10 @@ records ONLY the two launch cases (``test_k1_gameloop_ai_trees``,
 with consent for a launch. Without it they are never run. They are stored as
 per-tick digests (Mark 2026-11-18: full, they would be 8.2 MB and 4.4 MB;
 ``ai_walk_vectors.DIGEST_GROUPS``); every other case is a full vector.
+Each tick's log is hashed with the fixed R1 filter applied first
+(``ai_walk_vectors.tick_digest`` / ``FILTERED_NAMES``; Stage 9+10
+controller ruling, 2026-11-19), the filter ``check`` applies to the full
+vectors.
 
 A re-record moves a vector: BLOCKED unless Mark has ruled that case a
 behaviour change (spec §10.1). The two launch cases are first recorded at

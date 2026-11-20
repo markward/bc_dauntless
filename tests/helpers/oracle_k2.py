@@ -13,16 +13,19 @@ around it.
 What they call stays live in the engine (our design): the sensor gate
 (``can_detect``), the arc and offline tests (``engine.appc.subsystems``),
 the bank's strip, dwell and stop methods, the hit point and shield bubble
-(``combat``), the blockers (``beam_blockers``), the contact feedback
-(``hit_feedback.beam_contact``) and the damage path (``combat.apply_hit``,
-live for every non-kernel caller: spec §4.5).
+(``combat``), the blockers (``beam_blockers``) and the damage path
+(``combat.apply_hit``, live for every non-kernel caller: spec §4.5). The
+contact feedback (``hit_feedback.beam_contact``) is CUT (native App layer
+Stage 9+10 Task E1, spec 2026-11-19 §8.2): a resting contact's inputs go to
+the no-op hook :func:`rest_contact`; K2's presentation is held by the K2
+rest vectors (tests/fixtures/k2_rest_vectors.json.gz).
 
 FROZEN (our design): nothing here is maintained alongside the engine. It is
 the reference the K2 differentials compare the native kernel against.
 ⚠️ A change to K2's behaviour changes this oracle IN THE SAME COMMIT, or the
 differential no longer proves anything.
 """
-from engine.appc import beam_blockers, combat, hit_feedback
+from engine.appc import beam_blockers, combat
 from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.math import TGPoint3
 from engine.appc.sensor_detection import can_detect
@@ -248,6 +251,12 @@ def _phaser_level(sys_):
 _EVALUATE = object()
 
 
+def rest_contact(**kw) -> None:
+    """A resting contact's inputs (beam_contact's kwargs): presents nothing
+    (Task E1 cut the oracle's rest presentation). A hook for the
+    differentials' spies (tests/helpers/k3_fight.spy_rest_contacts)."""
+
+
 def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
                     flush_dwell: float, level, impact_point, impact_normal,
                     bubble_entry, ship_instances,
@@ -258,12 +267,15 @@ def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
     beam_contact evaluates its own."""
     if flush_dwell <= 0.0:
         # Not a damage pulse: the beam is still resting on the
-        # target, so it still glows and throws sparks there. The
-        # spark threshold reads this frame's slice of the beam, so
-        # the burst behaves as it did when damage was per-tick.
+        # target. Its PRESENTATION is cut from this oracle (native App
+        # layer Stage 9+10 Task E1, spec 2026-11-19 §8.2: the K2 drain
+        # presents every rest natively, held by the K2 rest vectors, R11);
+        # the rest's inputs -- what hit_feedback.beam_contact (deleted)
+        # took -- still reach rest_contact, which the differentials' spies
+        # wrap (k3_fight.spy_rest_contacts).
         given = {} if shields_block is _EVALUATE \
             else {"shields_block": shields_block}
-        hit_feedback.beam_contact(
+        rest_contact(
             ship=target, source=ship,
             point=impact_point, normal=impact_normal,
             shield_point=bubble_entry,
@@ -290,7 +302,7 @@ def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
         # LIGHT (PP_LOW) phaser power is "disable, don't destroy":
         # damage routes to subsystems only, the hull takes no condition
         # damage (verified by dev-console probe) and no plating wear
-        # or severance share (hit_feedback._structural_hit).
+        # or severance share (the structural gate, hit_present.h).
         # `sys_` is the firing PhaserSystem; read PP_LOW off it directly.
         damage_hull = (sys_.GetPowerLevel() != sys_.PP_LOW
                        if hasattr(sys_, "GetPowerLevel") else True)

@@ -1357,3 +1357,122 @@ TEST(Mirror, ConditionIsTheLastKindThatFits) {
     EXPECT_EQ(c >> 60, 7);
     EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
 }
+
+// Stage 9+10 Task A1 (spec 2026-11-19-native-app-stage9-10 §4.2 A1): the
+// Object row's presentation fields, their names, types and defaults (-1 no
+// instance, 0 not deleted, 0 not eligible), and that each is a plain
+// writable int on an Object row only.
+TEST(Mirror, ObjectRowPresentationFields) {
+    Fixture f;
+    const Field fields[] = {Field::obj_iid, Field::obj_deleted,
+                            Field::obj_eligible};
+    const char* names[] = {"obj_iid", "obj_deleted", "obj_eligible"};
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_STREQ(field_name(fields[i]), names[i]);
+        EXPECT_EQ(field_kind(fields[i]), Kind::Object);
+        EXPECT_EQ(field_type(fields[i]), FieldType::I);
+    }
+    const int64_t o = f.m.register_row(Kind::Object);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_iid), -1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_deleted), 0);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_eligible), 0);
+    const int64_t packed = (int64_t{7} << 32) | 3;
+    f.m.set_i(o, Field::obj_iid, packed);
+    f.m.set_i(o, Field::obj_deleted, 1);
+    f.m.set_i(o, Field::obj_eligible, 1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_iid), packed);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_deleted), 1);
+    EXPECT_EQ(f.m.get_i(o, Field::obj_eligible), 1);
+    const int64_t s = f.m.register_row(Kind::Subsystem);
+    EXPECT_THROW(f.m.set_i(s, Field::obj_iid, 1), std::invalid_argument);
+    // A freed row's slot comes back with the defaults.
+    f.m.unregister_row(o);
+    const int64_t o2 = f.m.register_row(Kind::Object);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_iid), -1);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_deleted), 0);
+    EXPECT_EQ(f.m.get_i(o2, Field::obj_eligible), 0);
+}
+
+// Stage 9+10 Task A2 (spec 2026-11-19-native-app-stage9-10 §4.2 A2): the
+// AiNode and Condition fields the AI edges read, their names, kinds, types
+// and defaults (a hook 2: not decided, ask Python; every flag 0, NONE;
+// nothing set), each a plain writable int on its own kind only, and a freed
+// slot coming back with the defaults.
+TEST(Mirror, AiAndConditionEdgeFields) {
+    Fixture f;
+    struct Spec {
+        Field field;
+        const char* name;
+        Kind kind;
+        int64_t initial;
+    };
+    const Spec specs[] = {
+        {Field::ain_hook, "ain_hook", Kind::AiNode, 2},
+        {Field::ain_script_inst_set, "ain_script_inst_set", Kind::AiNode, 0},
+        {Field::ain_script_inst_addr, "ain_script_inst_addr", Kind::AiNode, 0},
+        {Field::ain_focus_got, "ain_focus_got", Kind::AiNode, 0},
+        {Field::ain_focus_lost, "ain_focus_lost", Kind::AiNode, 0},
+        {Field::ain_done_fired, "ain_done_fired", Kind::AiNode, 0},
+        {Field::ain_done_fired_set, "ain_done_fired_set", Kind::AiNode, 0},
+        {Field::ain_memo_verdict_fn_addr, "ain_memo_verdict_fn_addr", Kind::AiNode, 0},
+        {Field::ain_memo_verdict, "ain_memo_verdict", Kind::AiNode, 0},
+        {Field::cond_hook, "cond_hook", Kind::Condition, 2},
+        {Field::cond_active, "cond_active", Kind::Condition, 0},
+        {Field::cond_inst_set, "cond_inst_set", Kind::Condition, 0},
+        {Field::cond_inst_addr, "cond_inst_addr", Kind::Condition, 0},
+        {Field::cond_inst_activate, "cond_inst_activate", Kind::Condition, 0},
+        {Field::cond_inst_deactivate, "cond_inst_deactivate", Kind::Condition, 0},
+    };
+    int64_t n = f.m.register_row(Kind::AiNode);
+    int64_t c = f.m.register_row(Kind::Condition);
+    int64_t v = 101;
+    for (const Spec& s : specs) {
+        EXPECT_STREQ(field_name(s.field), s.name);
+        EXPECT_EQ(field_kind(s.field), s.kind);
+        EXPECT_EQ(field_type(s.field), FieldType::I);
+        const int64_t own = s.kind == Kind::AiNode ? n : c;
+        const int64_t other = s.kind == Kind::AiNode ? c : n;
+        EXPECT_EQ(f.m.get_i(own, s.field), s.initial) << s.name;
+        f.m.set_i(own, s.field, v);
+        EXPECT_EQ(f.m.get_i(own, s.field), v) << s.name;
+        EXPECT_THROW(f.m.set_i(other, s.field, 1), std::invalid_argument) << s.name;
+        ++v;
+    }
+    f.m.unregister_row(n);
+    f.m.unregister_row(c);
+    n = f.m.register_row(Kind::AiNode);
+    c = f.m.register_row(Kind::Condition);
+    for (const Spec& s : specs) {
+        const int64_t own = s.kind == Kind::AiNode ? n : c;
+        EXPECT_EQ(f.m.get_i(own, s.field), s.initial) << s.name;
+    }
+}
+
+// Native App layer Stage 9+10 Task B3 (spec §5.2 B-memo; our design): the
+// EvalFunc memo verdict is stored by the function's address, for the node's
+// own kept EvalFunc only. A write of ain_eval_fn_addr (the EvalFunc
+// rebound) to another address drops it (address and verdict), since the
+// old function may then die and its address be reused; the same address
+// (the same function written again) keeps it.
+TEST(Mirror, RebindingTheEvalFuncDropsTheVerdict) {
+    Fixture f;
+    const int64_t n = f.m.register_row(Kind::AiNode);
+    const AiNodeRow* r = f.m.ai_node(n);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict, 1);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);       // the same function
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 4096);
+    EXPECT_EQ(r->ain_memo_verdict, 1);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 8192);       // another one
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    EXPECT_EQ(r->ain_memo_verdict, 0);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 4096);       // a reused address
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    // None (address 0) drops it too.
+    f.m.set_i(n, Field::ain_memo_verdict_fn_addr, 4096);
+    f.m.set_i(n, Field::ain_memo_verdict, 0);
+    f.m.set_i(n, Field::ain_eval_fn_addr, 0);
+    EXPECT_EQ(r->ain_memo_verdict_fn_addr, 0);
+    EXPECT_EQ(f.m.get_i(n, Field::ain_eval_fn_addr), 0);
+}

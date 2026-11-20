@@ -55,15 +55,21 @@ TARGET_Y = 30.0
 ALLOWED = {
     ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
-    ("engine.appc.ai_driver", "_activate_builder"): "once per BuilderAI",
-    ("engine.appc.ai_driver", "_memoisable_evalfunc"): "once per (node, EvalFunc)",
+    # Stage 9+10 Task B5: the BuilderAI activation is C (ai_mutators.cc),
+    # run by the walk directly; the one engine Python it calls by name is
+    # the refreeze note, once per tree it builds.
+    ("engine.core.gc_freeze", "note_growth"): "once per BuilderAI built",
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
     ("engine.appc.ships", "ShipClass.ClearAI"): "root done",
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
-    ("engine.appc.ai", "ArtificialIntelligence._on_activated"): "edge",
-    ("engine.appc.ai", "ArtificialIntelligence._on_deactivated"): "edge",
-    ("engine.appc.ai", "ConditionalAI._on_activated"): "edge",
-    ("engine.appc.ai", "ConditionalAI._on_deactivated"): "edge",
+    # Stage 9+10 Task B7: the four activation-edge hooks
+    # (ArtificialIntelligence's and ConditionalAI's `_on_activated` /
+    # `_on_deactivated`) left ALLOWED. Since Task B1 (spec §5.2 B-E1/E3) a
+    # stock node's edge is the walk's `activation()` in C: ArtificialIntel-
+    # ligence's empty hooks are not called, ConditionalAI's condition loop
+    # runs in C, and the hook op (Python's own method lookup) runs only for
+    # a class or instance with a hook of its own. This scene's stock trees
+    # have none, so the walk enters none of the four.
     # Not in the plan's list: the native death check (Task 1) reads the
     # ship's `_dying` / `_life_time` / `_dead` row fields, and the C getters
     # resolve each field's id ONCE per process through the descriptor's own
@@ -87,12 +93,9 @@ ALLOWED = {
 }
 
 _SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
-_BUILDER = ("engine.appc.ai_driver", "_activate_builder")
-_MEMO = ("engine.appc.ai_driver", "_memoisable_evalfunc")
+_GROWTH = ("engine.core.gc_freeze", "note_growth")
 _FID = ("engine.appc.native_combat", "_fid")
 _ARM = ("engine.appc.native_combat", "OwnedField._arm")
-_ACTIVATED = ("engine.appc.ai", "ArtificialIntelligence._on_activated")
-_COND_ACTIVATED = ("engine.appc.ai", "ConditionalAI._on_activated")
 _MEMO_FILLS = frozenset({
     ("engine.appc.ai_native", "preprocessor_is_stock"),
     ("engine.appc.ai_native", "is_stock_sdk_function"),
@@ -115,15 +118,21 @@ FIRE_STEPS_LATE = 10
 
 #: One ship's direct engine callees over the whole run (measured on this
 #: scene, 2026-11-16; 5b's chain left it 2026-11-17): the first walk's
-#: activation edges, one builder, one SelectTarget init, one memo check per
-#: EvalFunc reached. The FireScript's Update and its sync are C (Stage 5b)
-#: and enter no engine Python.
+#: activation edges, one builder, one SelectTarget init. The FireScript's Update and its sync are C (Stage 5b)
+#: and enter no engine Python. Stage 9+10 Task B1 made the activation edges
+#: native (spec 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's
+#: `_on_activated` (ArtificialIntelligence's empty one: 10 a ship) and a
+#: ConditionalAI's condition loop (2 a ship) are no longer entered; ALLOWED
+#: keeps them for a class with hooks of its own. Task B3 made the EvalFunc
+#: memo verdict C (§5.2 B-memo): `_memoisable_evalfunc` (9 a ship, once per
+#: (node, EvalFunc)) is a forwarder the walk never enters, so it left
+#: ALLOWED and PER_SHIP. Task B5 made the BuilderAI activation C
+#: (`_activate_builder` is a forwarder the walk never enters): its own
+#: `gc_freeze.note_growth()` call, made by name from C, is now the walk's
+#: direct callee in its place (1 a ship, as `_activate_builder` was).
 PER_SHIP = {
     _SELECT: 1,
-    _BUILDER: 1,
-    _MEMO: 9,
-    _ACTIVATED: 10,
-    _COND_ACTIVATED: 2,
+    _GROWTH: 1,
 }
 
 
@@ -262,12 +271,11 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     n_select_target_nodes = len(selects)
     assert direct[_SELECT] == n_select_target_nodes
     assert _ids(args[_SELECT]) == _ids(selects)
-    # Each builder activates once.
-    assert _ids(args[_BUILDER]) == _ids(builders)
-    # The EvalFunc memo check runs once per (node, EvalFunc): never twice for
-    # one function.
-    memo_fns = [id(fn) for fn in args[_MEMO]]
-    assert len(memo_fns) == len(set(memo_fns))
+    # Each builder activates once: built, and one refreeze note each (the
+    # note takes no argument naming its tree).
+    assert all(b._activated and b.GetContainedAI() is not None
+               for b in builders)
+    assert direct[_GROWTH] == len(builders)
     # Each row field id is resolved at most once (once per process: 0 calls
     # when an earlier test resolved them, so no exact count here); each memo
     # fill of the C FireScript Update likewise.

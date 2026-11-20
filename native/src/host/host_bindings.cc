@@ -27,11 +27,29 @@
 #include "timer_bindings.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
+#include "ai_row_init.h"
+#include "condition_edges.h"
+#include "focus_edges.h"
+#include "evalfunc_verdict.h"
+#include "ai_mutators.h"
+#include "ai_ids.h"
+#include "presentation_rng.h"
+#include "vfx_bindings.h"
+#include "hit_present.h"
+#include "instance_id_type.h"
+#include "k2_present.h"
+#include "effect_drain.h"
+#include "particle_records.h"
+#include "death_walk.h"
+#include "countdown_walks.h"
+#include "damage_queues.h"
+#include "mesh_queries.h"
 
 #include <algorithm>
 #include <cstring>
 #include <exception>
 
+#include <pybind11/operators.h>
 #include <pybind11/pybind11.h>
 #include <structmember.h>
 #include <pybind11/stl.h>
@@ -499,6 +517,10 @@ std::vector<renderer::DynamicLightDescriptor> g_dynamic_lights;
 // follows it in the same frame; `ready` is consumed by that call, so a light
 // list is never blended twice or from a feed that threw.
 std::vector<renderer::DynamicLightDescriptor> g_torpedo_lights_pending;
+// The explosion lights the same combat_torpedo_feed built from the native
+// explosion-light table (vfx_bindings.h; Stage 9+10 Task D2), blended with
+// the torpedo lights by set_dynamic_lights_budgeted under the same `ready`.
+std::vector<renderer::DynamicLightDescriptor> g_explosion_lights_pending;
 bool g_torpedo_lights_ready = false;
 std::vector<renderer::ShockwaveDescriptor> g_shockwaves;
 std::unique_ptr<renderer::ShockwavePass>   g_shockwave_pass;
@@ -1321,6 +1343,7 @@ void reset_frame_state() {
     g_particle_emitters.clear();
     g_dynamic_lights.clear();
     g_torpedo_lights_pending.clear();
+    g_explosion_lights_pending.clear();
     g_torpedo_lights_ready = false;
     g_lens_flares.clear();
     g_hull_discharges.clear();
@@ -2983,6 +3006,27 @@ void resolve_ambient_gradient() {
 
 }  // namespace
 
+// The renderer's per-frame VFX lists, for the native VFX feeds
+// (vfx_bindings.h; Stage 9+10 Task D2).
+namespace dauntless::host::vfx {
+std::vector<renderer::HitVfxDescriptor>& sink_hit_vfx() { return g_hit_vfx; }
+std::vector<renderer::ShockwaveDescriptor>& sink_shockwaves() { return g_shockwaves; }
+std::vector<renderer::WarpInFlashDescriptor>& sink_warp_in_flashes() {
+    return g_warp_in_flashes;
+}
+renderer::WarpInFlashParams& sink_warp_in_flash_params() {
+    return g_warp_in_flash_params;
+}
+}  // namespace dauntless::host::vfx
+
+// The renderer's particle-emitter list, for the native particle feed
+// (particle_records.h; Stage 9+10 Task D3).
+namespace dauntless::host::particles {
+std::vector<renderer::ParticleEmitterDescriptor>& sink_particle_emitters() {
+    return g_particle_emitters;
+}
+}  // namespace dauntless::host::particles
+
 // Toggle for the opaque-pass Fresnel rim term. Defined in frame.cc.
 namespace dauntless_rim {
     void set_enabled(bool v);  // defined in frame.cc
@@ -4386,133 +4430,9 @@ void k2_contact_fields(py::list& items, const dauntless::combat::K2Contact& c,
     items.append(c.flush_dwell);
 }
 
-// ── K2's native presentation at the drain (spec 2026-11-02 §4.4) ─────────
-// What Python sends once per change (combat_k2_present_constants), the test
-// capture (combat_present_capture) and the rests presented here
-// ("k2_present_native", combat_k2_counts).
-struct K2Present {
-    bool have_consts = false;     // nothing is presented natively until sent
-    double intensity = 0.0;       // hit_feedback.shield_impact_intensity("phaser")
-    double default_radius = 0.0;  // combat.PHASER_DEFAULT_DAMAGE_RADIUS
-    PyObject* capture = nullptr;  // owned: a list, or nullptr (off)
-    std::int64_t presented = 0;
-};
-
-K2Present& k2_present() {
-    static K2Present* p = new K2Present;  // never destroyed: owns a reference
-    return *p;
-}
-
-// A Python error on the native-presentation path: an Exception is cleared
-// (the caller then routes the entry to the Python batch, which meets the
-// same call again in Python -- a raising or side-effecting
-// GetDamageRadiusFactor runs twice; accepted under ruling Q2); anything
-// else (KeyboardInterrupt, SystemExit) propagates out of the drain.
-void k2_present_clear_or_raise() {
-    if (!PyErr_ExceptionMatches(PyExc_Exception))
-        throw py::error_already_set();
-    PyErr_Clear();
-}
-
-// combat.weapon_splash_radius(bank, None): the bank's own
-// GetDamageRadiusFactor() when > 0 (as float()), else the default. nullopt,
-// the Exception cleared (k2_present_clear_or_raise), when any step raises:
-// the entry then goes to the Python batch, which repeats the call
-// (hasattr included) in Python.
-std::optional<double> k2_splash_radius(PyObject* bank, double fallback) {
-    py::object r = py::reinterpret_steal<py::object>(
-        PyObject_CallMethod(bank, "GetDamageRadiusFactor", nullptr));
-    if (!r) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    if (PyFloat_CheckExact(r.ptr())) {
-        const double d = PyFloat_AS_DOUBLE(r.ptr());
-        return d > 0.0 ? d : fallback;
-    }
-    const py::float_ zero(0.0);
-    const int gt = PyObject_RichCompareBool(r.ptr(), zero.ptr(), Py_GT);
-    if (gt < 0) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    if (!gt) return fallback;
-    py::object f = py::reinterpret_steal<py::object>(PyNumber_Float(r.ptr()));
-    if (!f) {
-        k2_present_clear_or_raise();
-        return std::nullopt;
-    }
-    return PyFloat_AS_DOUBLE(f.ptr());
-}
-
-// hit_feedback.beam_contact's shield branch for one drained rest, here,
-// when it can be: the shields answer True, the target's instance id and its
-// set's view offset known at contact time, the constants sent, the four
-// objects it names still live (walk.live, through the session's applier
-// context: else the Python batch counts it gone) and the bank's radius
-// factor read cleanly. Then exactly what Python pushes: the anchor (the
-// bubble entry, else the impact point) shifted into VIEW coordinates in
-// double (hit_feedback._mesh_xyz: frames.shifted keeps the point itself for
-// a zero offset), minus the instance's double translation
-// (host_io._instance_relative; a stale instance pushes nothing), narrowed as
-// the binding narrows, through push_shield_hit. rgba (0, 0, 0, 0): the
-// ship's default ShieldGlowColor. False: the entry goes to Python.
-template <class Vec>
-bool k2_present_rest(const dauntless::combat::K2Rest& e, const Vec& vec) {
-    namespace cb = dauntless::combat;
-    K2Present& st = k2_present();
-    const cb::K2Contact& c = e.contact;
-    if (!st.have_consts || !c.shields_block || !*c.shields_block || !e.iid ||
-        !e.view_known)
-        return false;
-    auto& applier = dauntless::host::write_applier();
-    if (!applier.has_context()) return false;
-    py::object bank;
-    for (const std::int64_t h : {c.bank, c.target, c.ship, c.system}) {
-        py::object o = py::reinterpret_steal<py::object>(applier.live(h));
-        if (!o) {
-            // To the Python batch, whose walk.live meets it again.
-            k2_present_clear_or_raise();
-            return false;
-        }
-        if (o.is_none()) return false;
-        if (!bank) bank = std::move(o);
-    }
-    const std::optional<double> radius =
-        k2_splash_radius(bank.ptr(), st.default_radius);
-    if (!radius) return false;
-    const cb::Vec3& a = c.bubble ? *c.bubble : c.hit.point;
-    cb::Vec3 p = a;
-    if (e.view_offset) {
-        const cb::Vec3& o = *e.view_offset;
-        if (!(o[0] == 0.0 && o[1] == 0.0 && o[2] == 0.0))
-            p = {a[0] + o[0], a[1] + o[1], a[2] + o[2]};
-    }
-    const scenegraph::InstanceId id{e.iid->index, e.iid->generation};
-    std::optional<cb::Vec3> rel;
-    if (const auto t = instance_translation_for_python(id))
-        rel = cb::Vec3{p[0] - t->x, p[1] - t->y, p[2] - t->z};
-    // The capture first: an append that raises (a test's list) leaves this
-    // splash unpushed and uncounted; the drain then raises, run_k2 abandons
-    // the step, and the later rests it had taken are not presented.
-    if (st.capture != nullptr) {
-        py::tuple item = py::make_tuple(
-            c.bank, c.target, id, vec(p),
-            rel ? py::object(vec(*rel)) : py::object(py::none()),
-            py::make_tuple(0.0, 0.0, 0.0, 0.0), st.intensity, *radius);
-        if (PyList_Append(st.capture, item.ptr()) < 0)
-            throw py::error_already_set();
-    }
-    if (rel)
-        push_shield_hit(id,
-                        glm::vec3(static_cast<float>((*rel)[0]),
-                                  static_cast<float>((*rel)[1]),
-                                  static_cast<float>((*rel)[2])),
-                        glm::vec4(0.0f), static_cast<float>(st.intensity),
-                        static_cast<float>(*radius));
-    ++st.presented;
-    return true;
-}
+// ── K2's presentation at the drain: k2_present.h (Stage 9+10 Task E1) ────
+// Every drained rest is presented natively there (the shield splash, or the
+// hull flash and sparks); combat_k2_counts reads its counts.
 
 // Marks the delivery for its scope (cleared on a throw too).
 struct K2Delivering {
@@ -7387,6 +7307,24 @@ std::uint64_t NonRockShips::passed_row_less() const {
     return impl_->lazy.row_less_passed;
 }
 
+// iter_ships' order (Stage 9+10 Task C1): the same lazy roster, kind Ships.
+struct Ships::Impl {
+    roster::Lazy lazy;
+    bool started = false;
+};
+
+Ships::Ships() : impl_(std::make_unique<Impl>()) {}
+
+Ships::~Ships() { impl_->lazy.release_all(); }
+
+PyObject* Ships::next(std::int64_t* handle) {
+    if (!impl_->started) {
+        impl_->started = true;
+        if (impl_->lazy.begin(roster::Kind::Ships) < 0) return nullptr;
+    }
+    return impl_->lazy.next(handle);
+}
+
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
     const auto r = si::host().ix.record(si::key_of(obj));
     return r ? r->handle : fallback;
@@ -9496,6 +9434,12 @@ void requeue(const py::list& tail) {
 }  // namespace rowtok
 }  // namespace
 
+// A row's token for another unit (Stage 9+10 Task A3: ai_row_init.cc's
+// one init call per AI / condition row; host_bindings.h).
+PyObject* dauntless::host::rowtok_api::make_token(std::int64_t h) {
+    return rowtok::make_token(h, -1, -1);
+}
+
 // combat_row_object(h) -> object or None: THE ROW OBJECT TABLE's lookup
 // (combat_write_apply.h; Stage 7e Task 3), as a METH_O C function: the
 // readers it serves (an owned ref's read, every member of an owned ref
@@ -9546,10 +9490,10 @@ PyMethodDef g_row_object_def = {
 //     open session, open_scope() unless frame_profiler is exactly off, the
 //     row recorded (native_combat._compute_record) only when it has calls
 //     and the profiler is not exactly off;
-//   * the session's own deferral: flush(boundary=False) only when the
-//     native effect queue holds an entry (outside a flush `_held` is
-//     empty, so an empty flush delivers nothing); a body error gets the
-//     delivery error as a note, effect_queue.session's text;
+//   * the session's own deferral: the C drain's (effect_drain.h, Stage
+//     9+10 D4: its state is C, no effect_queue global is read); a body
+//     error gets the delivery error as a note, effect_queue.session's
+//     text;
 //   * _k1_no_fire / _k1_log_kernel_no_fires only on a no-fire.
 // The module state is read and written in place (B4): an exact bool / int /
 // container is read here, any other value calls the Python predicate it
@@ -9615,7 +9559,6 @@ auto kernel(F&& f) -> decltype(f()) {
 
 struct Host {
     PyObject* nc_d;     // native_combat's globals (the module is held)
-    PyObject* eq_d;     // effect_queue's
     PyObject* sm_d;     // engine.core.step_memo's
     PyObject* ws;       // weapon_subsystems (held)
     // Interned names.
@@ -9628,10 +9571,10 @@ struct Host {
     PyObject *s_active, *s_now, *s_k1_compute, *s_k1_compute_enter;
     PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
     PyObject *s_k1_log_kernel_no_fires, *s_k1_no_fire;
-    PyObject *s_nslot, *s_sessions, *s_draining, *s_epoch, *s_deferring;
-    PyObject *s_flush, *s_boundary, *s_add_note, *s_notes, *s_name;
+    PyObject *s_nslot;
+    PyObject *s_add_note, *s_notes, *s_name;
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
-    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App, *kw_boundary;
+    PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App;
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
     PyObject *zero, *one, *sixty, *k1_index, *float_zero;
 };
@@ -9650,7 +9593,6 @@ Host& host() {
             return PyModule_GetDict(m);                 // borrowed; m is held
         };
         p->nc_d = globals_of("engine.appc.native_combat");
-        p->eq_d = globals_of("engine.appc.effect_queue");
         p->sm_d = globals_of("engine.core.step_memo");
         p->ws = PyImport_ImportModule("engine.appc.weapon_subsystems");
         if (p->ws == nullptr) throw py::error_already_set();
@@ -9684,12 +9626,6 @@ Host& host() {
         p->s_k1_log_kernel_no_fires = intern("_k1_log_kernel_no_fires");
         p->s_k1_no_fire = intern("_k1_no_fire");
         p->s_nslot = intern("_nslot");
-        p->s_sessions = intern("_sessions");
-        p->s_draining = intern("_draining");
-        p->s_epoch = intern("_epoch");
-        p->s_deferring = intern("deferring");
-        p->s_flush = intern("flush");
-        p->s_boundary = intern("boundary");
         p->s_add_note = intern("add_note");
         p->s_notes = intern("__notes__");
         p->s_name = intern("__name__");
@@ -9702,8 +9638,6 @@ Host& host() {
         p->s_y = intern("y");
         p->s_z = intern("z");
         p->s__App = intern("_App");
-        p->kw_boundary = PyTuple_Pack(1, p->s_boundary);
-        if (p->kw_boundary == nullptr) throw py::error_already_set();
         p->why_no_row = intern("no_row");
         p->msg_no_row = intern("a weapon system with no mirror row");
         p->why_tractor_row = intern("tractor_row");
@@ -10082,51 +10016,12 @@ void compute_exit(Host& h) {
 }
 
 // ── The session's deferral (effect_queue.session / session_ended) ─────────
+// The drain's state is C (effect_drain.h, Stage 9+10 D4): read and written
+// there, no module global.
 
-// effect_queue.deferring().
-bool deferring(Host& h) {
-    Ref sessions = global(h.eq_d, h.s_sessions);
-    Ref depth = global(h.eq_d, h.s_depth);
-    Ref draining = global(h.eq_d, h.s_draining);
-    if (PyLong_CheckExact(sessions.p) && PyLong_CheckExact(depth.p) &&
-        (draining.p == Py_True || draining.p == Py_False)) {
-        const int s = PyObject_RichCompareBool(sessions.p, h.zero, Py_GT);
-        if (s < 0) throw py::error_already_set();
-        if (s == 1) return true;
-        const int d = PyObject_RichCompareBool(depth.p, h.zero, Py_GT);
-        if (d < 0) throw py::error_already_set();
-        return d == 1 && draining.p == Py_False;
-    }
-    Ref v = call_global(h.eq_d, h.s_deferring, {});
-    return truth(v.p);
-}
-
-// `_sessions += delta` (+1 / -1).
-void bump_sessions(Host& h, int delta) {
-    Ref sessions = global(h.eq_d, h.s_sessions);
-    Ref next = own(delta > 0 ? PyNumber_InPlaceAdd(sessions.p, h.one)
-                             : PyNumber_InPlaceSubtract(sessions.p, h.one));
-    store_global(h.eq_d, h.s_sessions, next.p);
-}
-
-// _end_session(epoch).
-bool end_session(Host& h, PyObject* epoch) {
-    Ref now = global(h.eq_d, h.s_epoch);
-    const int ne = PyObject_RichCompareBool(epoch, now.p, Py_NE);
-    if (ne < 0) throw py::error_already_set();
-    if (ne == 1) return false;
-    bump_sessions(h, -1);
-    return true;
-}
-
-// session_ended(): `if not deferring(): flush(boundary=False)`, the flush
-// skipped when the native queue is empty (it would deliver nothing).
-void session_ended(Host& h) {
-    if (deferring(h)) return;
-    if (dauntless::host::effect_queue().size() == 0) return;
-    Ref flush = global(h.eq_d, h.s_flush);
-    PyObject* args[] = {Py_False};   // flush(boundary=False)
-    own(PyObject_Vectorcall(flush.p, args, 0, h.kw_boundary));
+// session_ended(): `if not deferring(): flush(boundary=False)`.
+void session_ended(Host&) {
+    if (dauntless::host::effect_drain::session_ended() < 0) throw py::error_already_set();
 }
 
 // The body's exception `body` gets the delivery error `x` as notes.
@@ -10209,9 +10104,9 @@ Ref body(Host& h, PyObject* sys) {
 
 // effect_queue.session() around the body.
 Ref session(Host& h, PyObject* sys) {
-    if (deferring(h)) return body(h, sys);   // the enclosing one delivers
-    Ref epoch = global(h.eq_d, h.s_epoch);
-    bump_sessions(h, +1);
+    namespace drain = dauntless::host::effect_drain;
+    if (drain::deferring()) return body(h, sys);   // the enclosing one delivers
+    const std::uint64_t epoch = drain::session_enter();
     Ref r;
     try {
         r = body(h, sys);
@@ -10219,7 +10114,7 @@ Ref session(Host& h, PyObject* sys) {
         // except BaseException as body: deliver, a delivery error noted
         py::error_already_set err = caught();
         try {
-            if (end_session(h, epoch.p)) {
+            if (drain::session_exit(epoch)) {
                 try {
                     session_ended(h);
                 } catch (py::error_already_set& x) {
@@ -10233,7 +10128,7 @@ Ref session(Host& h, PyObject* sys) {
         }
         throw err;
     }
-    if (end_session(h, epoch.p)) session_ended(h);
+    if (drain::session_exit(epoch)) session_ended(h);
     return r;
 }
 
@@ -15986,7 +15881,8 @@ PyMethodDef field_native_def = {
 //     called (a type test, not an override check: programme spec §3.2);
 //   * App.TGObject_GetTGObjectPtr(id): engine.core.ids' get_object_by_id
 //     on `_registry` / `_weak_registry` read in place, a dead weak entry
-//     popped (B4);
+//     popped (B4), then a condition from the native object-id map
+//     (ai_ids.h; Stage 9+10 B6 review M1);
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
 //   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
 //     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
@@ -16131,7 +16027,10 @@ Ref object_by_id(PyObject* obj_id) {
     }
     Ref weak = pyhelp::global(h.ids_d, h.s_weak_registry);
     Ref ref = get(weak.p, obj_id);
-    if (ref.p == Py_None) return ref;
+    // A condition (not a TGObject): the native object-id map's answer, as
+    // the Python body's `_h.condition_by_obj_id(obj_id)` (Stage 9+10 Task
+    // B6; B6 review M1).
+    if (ref.p == Py_None) return own(dauntless::host::ai_ids::object_id_lookup(obj_id));
     // ref(): a plain weakref read here, anything else called.
     Ref obj;
     if (PyWeakref_CheckRefExact(ref.p)) {
@@ -16353,6 +16252,26 @@ PyObject* sync_fn(PyObject*, PyObject* inst) {
     }
 }
 
+// THE TWIN PROBE (test only; tests/unit/test_ai_id_registry.py, B6 review
+// M1): `object_by_id(id)` above, the C twin of engine.core.ids'
+// get_object_by_id, called directly so the two can be compared.
+PyObject* test_object_by_id_fn(PyObject*, PyObject* obj_id) {
+    try {
+        return object_by_id(obj_id).release();
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    } catch (...) {
+        py::detail::try_translate_exceptions();
+        return nullptr;
+    }
+}
+
+PyMethodDef test_object_by_id_def = {
+    "_test_object_by_id", &test_object_by_id_fn, METH_O,
+    "_test_object_by_id(id): the FireScript sync's C twin of "
+    "ids.get_object_by_id (test only)."};
+
 PyMethodDef sync_def = {
     "fire_sync_target_subsystem", &sync_fn, METH_O,
     "fire_sync_target_subsystem(inst) -> None: a FireScript's chosen target subsystem "
@@ -16361,6 +16280,145 @@ PyMethodDef sync_def = {
 
 }  // namespace firesync
 }  // namespace
+
+// ── The mesh-query bodies (mesh_queries.h; Stage 9+10 Task C3) ─────────────
+// ONE body each for the binding of the same name and damage_queues.cc's
+// native record laying. Moved here from the bindings' lambdas unchanged.
+namespace dauntless::host::mesh_queries {
+
+std::optional<V3d> translation(scenegraph::InstanceId id) {
+    const auto t = instance_translation_for_python(id);
+    if (!t) return std::nullopt;
+    return V3d{t->x, t->y, t->z};
+}
+
+void shield_hit(scenegraph::InstanceId id, const float point[3],
+                float intensity, float radius) {
+    push_shield_hit(id, glm::vec3(point[0], point[1], point[2]),
+                    glm::vec4(0.0f), intensity, radius);
+}
+
+std::optional<Hit> ray_trace(scenegraph::InstanceId id, const float origin[3],
+                             const float direction[3], float max_dist,
+                             bool rest_pose) {
+    const auto hit = trace_instance_for_python(
+        id, glm::vec3(origin[0], origin[1], origin[2]),
+        glm::vec3(direction[0], direction[1], direction[2]), max_dist,
+        rest_pose);
+    if (!hit) return std::nullopt;
+    Hit h;
+    h.point = {hit->point.x, hit->point.y, hit->point.z};
+    h.normal = {hit->normal.x, hit->normal.y, hit->normal.z};
+    h.t = hit->t;
+    return h;
+}
+
+void hull_damage_add(scenegraph::InstanceId id, const float point[3],
+                     const float normal[3], float radius, float wear,
+                     std::uint32_t kind, bool rest_frame) {
+    if (kind != 1u && kind != 3u) return;  // only Surface/Internal
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id -- drop silently
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // Same body-frame conversion as damage_decal_add: pw is
+    // INSTANCE-RELATIVE; radius game-units -> model units. Then
+    // into the struck part's REST frame.
+    const auto bf = to_body_frame(*inst, pw, nw, radius);
+    const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
+    const auto r = inst->hull_damage.add(
+        glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
+        glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
+        static_cast<scenegraph::HullDamageKind>(kind), wn.node);
+    vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+}
+
+void hull_damage_add_body(scenegraph::InstanceId id, const float point[3],
+                          const float normal[3], float radius, float wear,
+                          std::uint32_t kind, bool rest_frame) {
+    if (kind != 1u && kind != 3u) return;  // only Surface/Internal
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id -- drop silently
+    const glm::vec3 pb(point[0], point[1], point[2]);
+    const glm::vec3 nb(normal[0], normal[1], normal[2]);
+    const WearNode wn = wear_node_for(*inst, pb, rest_frame);
+    const auto r = inst->hull_damage.add(
+        glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
+        radius_to_model(*inst, radius), wear,
+        static_cast<scenegraph::HullDamageKind>(kind), wn.node);
+    vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+}
+
+std::optional<V3d> view_offset(scenegraph::InstanceId id) {
+    const auto* inst = g_world.get(id);
+    if (inst == nullptr) return std::nullopt;
+    return V3d{inst->sim_view_offset.x, inst->sim_view_offset.y,
+               inst->sim_view_offset.z};
+}
+
+void damage_decal_add(scenegraph::InstanceId id, const float point[3],
+                      const float normal[3], float radius, float intensity,
+                      std::uint32_t weapon_class, float time,
+                      const float tangent[3], float dent) {
+    if (weapon_class > 2u) return;  // unknown weapon class — drop silently
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;  // stale id — drop silently
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // pw is INSTANCE-RELATIVE (floating render origin).
+    const auto bf = to_body_frame(*inst, pw, nw, radius);
+    const glm::vec3 pb = bf.point;
+    const glm::vec3 nb = bf.normal;
+    const glm::vec3 tw(tangent[0], tangent[1], tangent[2]);
+    // Zero stays zero (dir_to_body returns a length-0 input
+    // unchanged); the ring then derives a perpendicular.
+    const glm::vec3 tb = scenegraph::dir_to_body(
+        hit_pose_of(*inst, /*drawn=*/false).linear, tw);
+    // Convert radius game-units -> NIF/model units here (the same
+    // space as pb), so the ring's merge test and the shader both work
+    // in model units. s = |world's X column| = the uniform NIF->world
+    // scale baked into inst->world.
+    const float radius_model = bf.radius_model;
+    inst->decals.add(pb, nb, radius_model, intensity,
+                     static_cast<scenegraph::WeaponClass>(weapon_class),
+                     time, tb, dent);
+}
+
+void breach_burst(scenegraph::InstanceId id, const float body_point_gu[3],
+                  float radius_gu) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return;
+    const float s = glm::length(glm::vec3(inst->world[0]));
+    const float inv_s = (s > 0.0f) ? 1.0f / s : 1.0f;
+    const glm::vec3 pb(body_point_gu[0] * inv_s, body_point_gu[1] * inv_s,
+                       body_point_gu[2] * inv_s);
+    const glm::vec3 nb = (glm::length(pb) > 1e-4f) ? glm::normalize(pb)
+                                                    : glm::vec3(0.f, 0.f, 1.f);
+    // The body (node -1): its rest frame is the body frame. The rim
+    // is therefore drawn in the BODY frame: a burst on a POSED part
+    // glows on body meshes near that point, or nowhere (accepted:
+    // a sub-floor component's transient VFX; venting and debris use
+    // the posed point as given).
+    inst->breach_events.push(pb, radius_gu * inv_s, nb, g_decal_game_time,
+                             next_breach_seed(), /*node=*/-1, pb);
+}
+
+std::optional<std::pair<V3d, V3d>> world_to_body(scenegraph::InstanceId id,
+                                                 const float point[3],
+                                                 const float normal[3],
+                                                 bool drawn) {
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return std::nullopt;  // stale id
+    const glm::vec3 pw(point[0], point[1], point[2]);
+    const glm::vec3 nw(normal[0], normal[1], normal[2]);
+    // pw is INSTANCE-RELATIVE (floating render origin).
+    const glm::mat3 linear = hit_pose_of(*inst, drawn).linear;
+    const glm::vec3 pb = scenegraph::relative_to_body(linear, pw);
+    const glm::vec3 nb = scenegraph::dir_to_body(linear, nw);
+    return std::make_pair(V3d{pb.x, pb.y, pb.z}, V3d{nb.x, nb.y, nb.z});
+}
+
+}  // namespace dauntless::host::mesh_queries
 
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
@@ -16532,10 +16590,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "text), the fix is parsed and applied in memory first, exactly as the "
           "loader does; a parse failure or refusal raises RuntimeError.");
 
-    py::class_<scenegraph::InstanceId>(m, "InstanceId")
-        .def(py::init<>())
-        .def_readonly("index", &scenegraph::InstanceId::index)
-        .def_readonly("generation", &scenegraph::InstanceId::generation);
+    // A VALUE (index, generation): equal and hashed by value in C slots
+    // (instance_id_type.h).
+    dauntless::host::instance_id::install(m);
 
     m.def("create_instance",
           [](scenegraph::ModelHandle h) { return g_world.create_instance(h); },
@@ -19444,7 +19501,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("shockwaves"),
-          "Replace the active warp-core breach shockwaves: a list of dicts with "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): replace the active warp-core breach "
+          "shockwaves: a list of dicts with "
           "keys world_center (a (cx,cy,cz) tuple), max_radius, age, lifetime.");
 
     m.def("set_warp_in_flashes",
@@ -19464,7 +19523,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("flashes"),
-          "Replace the active warp-in flashes (warp-in spec 6.3; NOT the "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): replace the active warp-in flashes "
+          "(warp-in spec 6.3; NOT the "
           "screen-space set_warp_flash_intensity): a list of dicts with keys "
           "world_center (render-space (x,y,z)), forward (unit (x,y,z)), "
           "radius (GU), age, lifetime.");
@@ -19484,7 +19545,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("params"),
-          "Warp-in flash look (the \"warp in\" dials): dict with any of "
+          "TEST-ONLY (the live look is pushed by warp_in_dials through "
+          "warp_in_flash_set_params; Stage 9+10 D2): warp-in flash look (the "
+          "\"warp in\" dials): dict with any of "
           "core_radii, streak_radii, ring_radii, intensity, streak_end, "
           "ring_rise (fractions of the life), tint ((r,g,b)). "
           "Absent keys keep their value.");
@@ -19522,7 +19585,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("vfx"),
-          "Set the active hit-VFX list, applied each frame(). Each dict has "
+          "TEST-ONLY (the live feed is vfx_bindings.h vfx_feed, from the "
+          "native table; Stage 9+10 D2): set the active hit-VFX list, "
+          "applied each frame(). Each dict has "
           "position + normal + severity + age, plus optional spark fields "
           "(instance_id, body_point, body_normal, weapon_kind, spark_count).");
 
@@ -19606,7 +19671,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               }
           },
           py::arg("emitters"),
-          "Set the active particle-emitter list, applied each frame().");
+          "TEST-ONLY (the live feed is particle_records.h particles_feed, "
+          "from the native registry; Stage 9+10 D3): set the active "
+          "particle-emitter list, applied each frame().");
 
     m.def("set_phaser_beams",
           [](const std::vector<py::dict>& descs) {
@@ -20890,25 +20957,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> world_point,
              std::tuple<float, float, float> world_normal,
              float radius, float wear, std::uint32_t kind, bool rest_frame) {
-              if (kind != 1u && kind != 3u) return;  // only Surface/Internal
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id -- drop silently
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // Same body-frame conversion as damage_decal_add: pw is
-              // INSTANCE-RELATIVE; radius game-units -> model units. Then
-              // into the struck part's REST frame.
-              const auto bf = to_body_frame(*inst, pw, nw, radius);
-              const WearNode wn = wear_node_for(*inst, bf.point, rest_frame);
-              const auto r = inst->hull_damage.add(
-                  glm::vec3(wn.to_rest * glm::vec4(bf.point, 1.0f)),
-                  glm::mat3(wn.to_rest) * bf.normal, bf.radius_model, wear,
-                  static_cast<scenegraph::HullDamageKind>(kind), wn.node);
-              vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              dauntless::host::mesh_queries::hull_damage_add(id, p, n, radius, wear,
+                                                             kind, rest_frame);
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("radius"), py::arg("wear"), py::arg("kind"),
@@ -20927,19 +20981,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> body_point,
              std::tuple<float, float, float> body_normal,
              float radius, float wear, std::uint32_t kind, bool rest_frame) {
-              if (kind != 1u && kind != 3u) return;  // only Surface/Internal
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id -- drop silently
-              const glm::vec3 pb(std::get<0>(body_point), std::get<1>(body_point),
-                                 std::get<2>(body_point));
-              const glm::vec3 nb(std::get<0>(body_normal), std::get<1>(body_normal),
-                                 std::get<2>(body_normal));
-              const WearNode wn = wear_node_for(*inst, pb, rest_frame);
-              const auto r = inst->hull_damage.add(
-                  glm::vec3(wn.to_rest * glm::vec4(pb, 1.0f)), glm::mat3(wn.to_rest) * nb,
-                  radius_to_model(*inst, radius), wear,
-                  static_cast<scenegraph::HullDamageKind>(kind), wn.node);
-              vent_on_breach_crossing(*inst, r, kind, wn.to_posed);
+              const float p[3] = {std::get<0>(body_point), std::get<1>(body_point),
+                                  std::get<2>(body_point)};
+              const float n[3] = {std::get<0>(body_normal), std::get<1>(body_normal),
+                                  std::get<2>(body_normal)};
+              dauntless::host::mesh_queries::hull_damage_add_body(id, p, n, radius, wear,
+                                                                  kind, rest_frame);
           },
           py::arg("instance_id"), py::arg("body_point"), py::arg("body_normal"),
           py::arg("radius"), py::arg("wear"), py::arg("kind"),
@@ -21054,34 +21101,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
              float radius, float intensity,
              std::uint32_t weapon_class, float time,
              std::tuple<float, float, float> world_tangent, float dent) {
-              if (weapon_class > 2u) return;  // unknown weapon class — drop silently
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;  // stale id — drop silently
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // pw is INSTANCE-RELATIVE (floating render origin).
-              const auto bf = to_body_frame(*inst, pw, nw, radius);
-              const glm::vec3 pb = bf.point;
-              const glm::vec3 nb = bf.normal;
-              const glm::vec3 tw(std::get<0>(world_tangent),
-                                 std::get<1>(world_tangent),
-                                 std::get<2>(world_tangent));
-              // Zero stays zero (dir_to_body returns a length-0 input
-              // unchanged); the ring then derives a perpendicular.
-              const glm::vec3 tb = scenegraph::dir_to_body(
-                  hit_pose_of(*inst, /*drawn=*/false).linear, tw);
-              // Convert radius game-units -> NIF/model units here (the same
-              // space as pb), so the ring's merge test and the shader both work
-              // in model units. s = |world's X column| = the uniform NIF->world
-              // scale baked into inst->world.
-              const float radius_model = bf.radius_model;
-              inst->decals.add(pb, nb, radius_model, intensity,
-                               static_cast<scenegraph::WeaponClass>(weapon_class),
-                               time, tb, dent);
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              const float t[3] = {std::get<0>(world_tangent), std::get<1>(world_tangent),
+                                  std::get<2>(world_tangent)};
+              dauntless::host::mesh_queries::damage_decal_add(
+                  id, p, n, radius, intensity, weapon_class, time, t, dent);
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("radius"), py::arg("intensity"),
@@ -21193,22 +21220,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("breach_burst",
           [](scenegraph::InstanceId id, std::tuple<float, float, float> body_point_gu,
              float radius_gu) {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return;
-              const float s = glm::length(glm::vec3(inst->world[0]));
-              const float inv_s = (s > 0.0f) ? 1.0f / s : 1.0f;
-              const glm::vec3 pb(std::get<0>(body_point_gu) * inv_s,
-                                 std::get<1>(body_point_gu) * inv_s,
-                                 std::get<2>(body_point_gu) * inv_s);
-              const glm::vec3 nb = (glm::length(pb) > 1e-4f) ? glm::normalize(pb)
-                                                              : glm::vec3(0.f, 0.f, 1.f);
-              // The body (node -1): its rest frame is the body frame. The rim
-              // is therefore drawn in the BODY frame: a burst on a POSED part
-              // glows on body meshes near that point, or nowhere (accepted:
-              // a sub-floor component's transient VFX; venting and debris use
-              // the posed point as given).
-              inst->breach_events.push(pb, radius_gu * inv_s, nb, g_decal_game_time,
-                                       next_breach_seed(), /*node=*/-1, pb);
+              const float p[3] = {std::get<0>(body_point_gu), std::get<1>(body_point_gu),
+                                  std::get<2>(body_point_gu)};
+              dauntless::host::mesh_queries::breach_burst(id, p, radius_gu);
           },
           py::arg("instance_id"), py::arg("body_point_gu"), py::arg("radius_gu"),
           "Transient breach VFX (debris, venting, rim) at a body-frame point, "
@@ -21504,21 +21518,15 @@ PYBIND11_MODULE(_dauntless_host, m) {
              std::tuple<float, float, float> world_point,
              std::tuple<float, float, float> world_normal, bool drawn)
               -> py::object {
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return py::none();  // stale id
-              const glm::vec3 pw(std::get<0>(world_point),
-                                 std::get<1>(world_point),
-                                 std::get<2>(world_point));
-              const glm::vec3 nw(std::get<0>(world_normal),
-                                 std::get<1>(world_normal),
-                                 std::get<2>(world_normal));
-              // pw is INSTANCE-RELATIVE (floating render origin).
-              const glm::mat3 linear = hit_pose_of(*inst, drawn).linear;
-              const glm::vec3 pb = scenegraph::relative_to_body(linear, pw);
-              const glm::vec3 nb = scenegraph::dir_to_body(linear, nw);
-              return py::make_tuple(
-                  py::make_tuple(pb.x, pb.y, pb.z),
-                  py::make_tuple(nb.x, nb.y, nb.z));
+              const float p[3] = {std::get<0>(world_point), std::get<1>(world_point),
+                                  std::get<2>(world_point)};
+              const float n[3] = {std::get<0>(world_normal), std::get<1>(world_normal),
+                                  std::get<2>(world_normal)};
+              const auto out = dauntless::host::mesh_queries::world_to_body(id, p, n, drawn);
+              if (!out) return py::none();  // stale id
+              const auto& [pb, nb] = *out;
+              return py::make_tuple(py::make_tuple(pb[0], pb[1], pb[2]),
+                                    py::make_tuple(nb[0], nb[1], nb[2]));
           },
           py::arg("instance_id"), py::arg("world_point"), py::arg("world_normal"),
           py::arg("drawn") = false,
@@ -22213,6 +22221,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.add_object(firesync::sync_def.ml_name,
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &firesync::sync_def, nullptr, m.attr("__name__").ptr())));
+    m.add_object(firesync::test_object_by_id_def.ml_name,
+                 py::reinterpret_steal<py::object>(PyCFunction_NewEx(
+                     &firesync::test_object_by_id_def, nullptr,
+                     m.attr("__name__").ptr())));
     m.add_object("prox_near",
                  py::reinterpret_steal<py::object>(PyCFunction_NewEx(
                      &proxnear::prox_near_def, nullptr, m.attr("__name__").ptr())));
@@ -22781,6 +22793,32 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::timers::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
+    if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
+    if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The focus edges' captures (focus_edges.h; Stage 9+10 B2) ─────────────
+    if (dauntless::host::focus_edges::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The EvalFunc memo verdict (evalfunc_verdict.h; Stage 9+10 B3) ────────
+    if (dauntless::host::evalfunc_verdict::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The AI mutators and the builder (ai_mutators.h; Stage 9+10 B5) ─────
+    if (dauntless::host::ai_mutators::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The AI node and condition id lookups (ai_ids.h; Stage 9+10 B6) ────
+    if (dauntless::host::ai_ids::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The presentation generator P (presentation_rng.h; Stage 9+10 D1) ──
+    if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
+    dauntless::host::vfx::install(m);
+    // ── The particle records, registry and feed (particle_records.h; D3) ───
+    dauntless::host::particles::install(m);
+    dauntless::host::death_walk::install(m);
+    dauntless::host::countdown_walks::install(m);
+    dauntless::host::damage_queues::install(m);
+    // ── K2's resting contacts presented natively (k2_present.h; E1) ──────
+    dauntless::host::k2_present::install(m);
+    dauntless::host::hit_present::install(m);
+    // ── The combat effect drain (effect_drain.h; Stage 9+10 D4) ───────────
+    if (dauntless::host::effect_drain::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
@@ -26489,6 +26527,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k2_kernel().begin(std::move(ships), dt, now, use_memo,
                                         drift_now, std::move(c),
                                         !ctx.contains("iids"));
+                  dauntless::host::k2_present::begin(dt);
               },
               py::arg("ship_handles"), py::arg("dt"), py::arg("now"),
               py::arg("use_memo"), py::arg("drift_now"), py::arg("ctx"),
@@ -26698,6 +26737,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       l.intensity = f(o.intensity);
                       lout.push_back(l);
                   }
+                  // The explosion lights, from the native table in the
+                  // same frame space (vfx_bindings.h), for the blend.
+                  dauntless::host::vfx::explosion_light_descriptors(
+                      c.view, c.origin, c.frames, g_explosion_lights_pending);
                   g_torpedoes = std::move(out);
                   g_torpedo_lights_pending = std::move(lout);
                   g_torpedo_lights_ready = true;
@@ -26712,10 +26755,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("ctx"),
               "Build this frame's torpedo descriptors (into the render feed) "
-              "and torpedo lights (held for set_dynamic_lights_budgeted) from "
-              "the torpedo table; returns (n_torpedoes, n_torpedo_lights, "
-              "{skip reason: count}). A torpedo the table cannot answer is "
-              "skipped and counted, never raised.");
+              "and torpedo lights from the torpedo table, and the explosion "
+              "lights from the explosion-light table (both held for "
+              "set_dynamic_lights_budgeted); returns (n_torpedoes, "
+              "n_torpedo_lights, {skip reason: count}). An item the tables "
+              "cannot answer is skipped and counted, never raised.");
         // The native render feed (native App layer Stage 2, render_feed.h):
         // glow_maps.is_dark's state, pushed by glow_maps on every change.
         m.def("render_feed_set_dark",
@@ -27154,18 +27198,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("iid"), py::arg("mask"));
         // The per-category light budget (torpedo_feed.h budget_lights) +
-        // set_dynamic_lights, with the
-        // torpedo group the lights the combat_torpedo_feed just before this
-        // call built. `explosions` / `emitters` are the Python builders'
-        // lists of set_dynamic_lights dicts; caps (_LIGHT_CAP,
+        // set_dynamic_lights, with the explosion and torpedo groups the
+        // lights the combat_torpedo_feed just before this call built (the
+        // explosion-light table's, Stage 9+10 D2). `emitters` is the
+        // emitter feed's list of set_dynamic_lights dicts; caps (_LIGHT_CAP,
         // _LIGHT_BUDGET_EXPLOSIONS, _LIGHT_BUDGET_TORPEDOES,
         // _LIGHT_BUDGET_EMITTERS). Only the dicts the blend keeps are parsed,
         // in blend order (as set_dynamic_lights parses the blended list),
         // clamped to kMaxDynamicLightsPerFrame; g_dynamic_lights is assigned
         // only once all are. ValueError when no feed is pending.
         m.def("set_dynamic_lights_budgeted",
-              [](const py::list& explosions, const py::list& emitters,
-                 const py::tuple& caps) {
+              [](const py::list& emitters, const py::tuple& caps) {
                   if (!g_torpedo_lights_ready)
                       throw py::value_error(
                           "set_dynamic_lights_budgeted: no torpedo feed "
@@ -27176,8 +27219,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   const cb::LightBudget b{std::get<0>(c), std::get<1>(c),
                                           std::get<2>(c), std::get<3>(c)};
                   const std::vector<cb::LightPick> picks = cb::budget_lights(
-                      explosions.size(), g_torpedo_lights_pending.size(),
-                      emitters.size(), b);
+                      g_explosion_lights_pending.size(),
+                      g_torpedo_lights_pending.size(), emitters.size(), b);
                   const std::size_t n = std::min(
                       picks.size(), static_cast<std::size_t>(
                                         renderer::kMaxDynamicLightsPerFrame));
@@ -27195,7 +27238,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   for (std::size_t k = 0; k < n; ++k) {
                       const cb::LightPick& p = picks[k];
                       if (p.group == 0)
-                          out.push_back(parse(explosions, p.index));
+                          out.push_back(g_explosion_lights_pending[p.index]);
                       else if (p.group == 1)
                           out.push_back(g_torpedo_lights_pending[p.index]);
                       else
@@ -27204,10 +27247,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   g_dynamic_lights = std::move(out);
                   return g_dynamic_lights.size();
               },
-              py::arg("explosions"), py::arg("emitters"), py::arg("caps"),
-              "Blend the explosion and emitter light dicts with the pending "
-              "native torpedo lights under the per-category budget, into "
-              "the dynamic-light feed; returns its length.");
+              py::arg("emitters"), py::arg("caps"),
+              "Blend the emitter light dicts with the pending native "
+              "explosion and torpedo lights under the per-category budget, "
+              "into the dynamic-light feed; returns its length.");
         // The driver's per-ship check (k2_scan_rows), answered from the
         // mirror. Its name is native_combat._REQUIRED_BINDINGS' stale-build
         // marker for the mirror scan (phase 6 follow-up 3b).
@@ -27291,19 +27334,35 @@ PYBIND11_MODULE(_dauntless_host, m) {
             return py::make_tuple(static_cast<int>(r.kind), fresh);
         }, "The session's walk: (DONE, refused_new) (see above).");
         m.def("combat_k2_drain",
-              [vec] {
+              [] {
                   k2_not_delivering("drain()");
-                  // A shielded rest whose instance and view offset the
-                  // kernel knew is presented here, in queue order
-                  // (k2_present_rest); every other one is returned, in
-                  // queue order, for the Python batch: CONTACT's fields
-                  // from `bank` to `flush_dwell`, then what the kernel took
-                  // at contact time (k2_beams.h, K2Rest): level, iid (an
-                  // InstanceId) or None, view offset or None.
-                  std::vector<cb::K2Rest> rests = cb::k2_kernel().take_rests();
+                  // Every queued rest is presented here, in queue order
+                  // (k2_present.h: the shield splash, or the hull flash and
+                  // sparks; a rest naming a freed object skipped and
+                  // counted gone). What comes back: the presentation
+                  // refusals counted for the first time (E1 review M2).
+                  const std::vector<cb::K2Rest> rests =
+                      cb::k2_kernel().take_rests();
+                  dauntless::host::k2_present::present_all(rests);
+                  py::list fresh;
+                  for (const char* name :
+                       dauntless::host::k2_present::take_fresh())
+                      fresh.append(name);
+                  return fresh;
+              },
+              "Present the resting contacts queued for the drain, taken "
+              "(the queue is left empty): after DONE, before combat_k2_end "
+              "(k2_beams.h, RESTING CONTACTS; k2_present.h). Needs the "
+              "session's applier context and the constants "
+              "(combat_k2_present_constants) when there is one to present. "
+              "Returns the presentation refusals counted for the first time "
+              "since the counts' reset (\"k2_present_unpresentable\"), for "
+              "native_combat._k2_log_refusals.");
+        m.def("combat_k2_rests",
+              [vec] {
+                  // TEST-ONLY readback: the queue as it stands (not taken).
                   py::list out;
-                  for (const cb::K2Rest& e : rests) {
-                      if (k2_present_rest(e, vec)) continue;
+                  for (const cb::K2Rest& e : cb::k2_kernel().rests()) {
                       py::list items;
                       k2_contact_fields(items, e.contact, vec);
                       items.append(e.level);
@@ -27318,41 +27377,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   }
                   return out;
               },
-              "The resting contacts queued for the drain, taken (the queue "
-              "is left empty): after DONE, before combat_k2_end (k2_beams.h, "
-              "RESTING CONTACTS). The shielded ones whose instance and view "
-              "offset "
-              "the kernel knew are presented here (the shield splash, spec "
-              "2026-11-02 §4.4); the rest are returned, in walk order.");
-        m.def("combat_k2_present_constants",
-              [](double intensity, double default_radius) {
-                  K2Present& st = k2_present();
-                  st.intensity = intensity;
-                  st.default_radius = default_radius;
-                  st.have_consts = true;
-              },
-              py::arg("intensity"), py::arg("default_radius"),
-              "The drain's native presentation constants: "
-              "hit_feedback.shield_impact_intensity(\"phaser\") and "
-              "combat.PHASER_DEFAULT_DAMAGE_RADIUS (sent by k2_phasers when "
-              "they change; until then the drain presents nothing).");
-        m.def("combat_present_capture",
-              [](py::object lst) {
-                  if (!lst.is_none() && !PyList_Check(lst.ptr()))
-                      throw py::type_error(
-                          "combat_present_capture: a list or None");
-                  K2Present& st = k2_present();
-                  PyObject* old = st.capture;
-                  st.capture = lst.is_none() ? nullptr : Py_NewRef(lst.ptr());
-                  Py_XDECREF(old);
-              },
-              py::arg("lst"),
-              "Tests: while set, every rest the drain presents natively is "
-              "also appended to `lst` as (bank, target, iid, view_xyz, "
-              "relative_xyz | None, rgba, intensity, radius) -- view_xyz "
-              "the point host_io.shield_hit would be given, relative_xyz "
-              "what host_io._instance_relative would make of it (None: the "
-              "instance is stale, nothing pushed). None turns it off.");
+              "TEST-ONLY: the resting contacts queued for the drain, in walk "
+              "order, not taken: CONTACT's fields from `bank` to "
+              "`flush_dwell`, then what the kernel took at contact time "
+              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None, "
+              "view offset or None.");
         m.def("combat_k2_end",
               [] {
                   k2_not_delivering("end()");
@@ -27394,8 +27423,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                 entries[cb::k1_effect_name(static_cast<cb::K1Effect>(i))] =
                     c.entries[i];
             d["k2_entries"] = entries;
-            // Drained rests the drain presented itself (the shield splash).
-            d["k2_present_native"] = k2_present().presented;
+            // Drained rests the drain presented, skipped as gone, and could
+            // not present (k2_present.h).
+            const auto& pc = dauntless::host::k2_present::counts();
+            d["k2_present_native"] = pc.presented;
+            d["k2_present_gone"] = pc.gone;
+            d["k2_present_unpresentable"] = pc.unpresentable;
             // THE DAMAGE PULSE: pulses applied in the walk.
             d["k2_native_pulses"] = c.native_pulses;
             // THE BLOCKER: contacts a ship in the way took, banks a planet
@@ -27433,7 +27466,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                          m.attr("__name__").ptr())));
         m.def("combat_k2_reset_counts", [] {
             cb::k2_kernel().reset_counts();
-            k2_present().presented = 0;
+            dauntless::host::k2_present::counts() = {};
         });
 
         // ── The queue entries' resolver (combat_write_apply.h) ───────────

@@ -1,22 +1,25 @@
-"""K2's resting contacts on a shielded target are presented natively at the
-drain (spec 2026-11-02 §4.4; plan Task 3).
+"""K2's resting contacts are presented natively at the drain (spec
+2026-11-02 §4.4; plan Task 3; every one since native App layer Stage 9+10
+Task E1, native/src/host/k2_present.h).
 
-After the K2 step's DONE, combat_k2_drain presents every queued rest whose
-shields answer is True and whose target's instance id and view offset the
-kernel knew at contact time: the shield splash beam_contact would push --
-anchor = the bubble entry, else the impact point; shifted into VIEW
-coordinates (frames.shifted, doubles); minus the instance's double
-translation (host_io._instance_relative); then the shield_hit binding's own
-body conversion and push. Every other entry comes back from the drain for
-the Python batch (_k2_present_batch -> beam_contact).
+After the K2 step's DONE, combat_k2_drain presents every queued rest. On a
+shielded target with an instance id: the shield splash the deleted
+beam_contact pushed -- anchor = the bubble entry, else the impact point;
+shifted into VIEW coordinates (frames.shifted, doubles); minus the
+instance's double translation (host_io._instance_relative); then the
+shield_hit binding's own body conversion and push. Otherwise the hull flash
+(test_presentation_observer_rows.py and R11's vectors hold it). Nothing
+comes back to Python.
 
 Each scenario lights the Galaxy's in-arc banks at the Vor'cha by hand (beams
-on, no dwell: every contact rests) and runs ONE combat step twice: native
-off (the Python step; a host_io.shield_hit spy sees what beam_contact
-pushes) and native on (combat_present_capture records what the drain
-pushes, or would push headless). Unit tests have no renderer: the shield
-pass is absent, so the drain pushes nothing and only the capture shows it
-(Review Focus 5).
+on, no dwell: every contact rests) and runs ONE combat step twice: the
+oracle arm (its rest presentation is cut by Task E1: it reports each rest's
+inputs through oracle_k2.rest_contact, the World's beam_contact rows) and
+native on (the presentation observer's "shield_hit" records what the drain
+pushes, or would push headless; capture_native_shield_hits). Each splash is
+checked bit-exact against the formula worked out here from the oracle's
+contact inputs. Unit tests have no renderer: the shield pass is absent, so
+the drain pushes nothing and only the capture shows it (Review Focus 5).
 """
 import pytest
 
@@ -37,7 +40,8 @@ from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from engine.systems import frames  # noqa: E402
-from tests.helpers.k3_fight import capture_native_shield_hits  # noqa: E402
+from tests.helpers.k3_fight import (  # noqa: E402
+    ShieldedContact, capture_native_shield_hits)
 from tests.unit.test_native_k2_dispatch import (  # noqa: E402
     GALAXY_VORCHA, World, _banks_in_arc, _light)
 
@@ -53,7 +57,6 @@ HULL_BOX = ((0.0, 0.5, 0.0), (1.2, 2.5, 0.6))
 def _switch():
     nc.reset()
     yield
-    _h.combat_present_capture(None)
     if _h.combat_k2_open():
         _h.combat_k2_abandon()
     nc.reset()
@@ -80,27 +83,28 @@ def _id(iid):
 
 
 class Arm:
-    """One step of the lit volley, native off or on. `iids` maps ship name
+    """One step of the lit volley, oracle or native. `iids` maps ship name
     -> InstanceId; `view` is the Vor'cha set's view offset (None: none) or
     "unknown" (the native arm's kernel is handed no entry for the set; the
-    Python arm cannot tell, and needs none); `setup(world, mp)` runs before
-    the step; `before_drain(world)` just before the native drain."""
+    oracle arm cannot tell, and needs none); `setup(world, mp)` runs before
+    the step."""
 
     def __init__(self, mp, native, *, iids, view=None, hull_box=True,
-                 setup=None, before_drain=None):
+                 setup=None):
         self.native = native
         tag = "present_%d" % native
         self.w = w = World(mp, native, GALAXY_VORCHA, tag,
                            instances=lambda w: TrackedInstances(
                                {w.ships[n]: i for n, i in iids.items()}))
-        self.hits = []          # what host_io.shield_hit received
+        self.hits = []          # what host_io.shield_hit received (Python)
         self.captured = []      # what the drain pushed natively
-        self.drained = []       # what the drain handed back
+        self.drained = []       # the rests queued for the drain
+        self.translation = {}   # the instances' translations at the drain
         try:
             v = w.ships["Vorcha"]
             if hull_box:
                 v._shield_hull_box = HULL_BOX
-            self._spy(mp, view, before_drain)
+            self._spy(mp, view, iids)
             if setup is not None:
                 setup(w, mp)
             w.lit = _banks_in_arc(w.ships["Galaxy"], v)
@@ -119,7 +123,7 @@ class Arm:
             _light(bank, w.ships["Vorcha"], countdown=0.0)
             bank._dwell = 0.0
 
-    def _spy(self, mp, view, before_drain):
+    def _spy(self, mp, view, iids):
         w = self.w
         real_hit = host_io.shield_hit
 
@@ -134,10 +138,6 @@ class Arm:
         mp.setattr(host_io, "shield_hit", hit_spy)
 
         if not self.native:
-            if view is not None and view != "unknown":
-                real_view = frames.view_offset
-                mp.setattr(frames, "view_offset",
-                           lambda s: view if s is w.set else real_view(s))
             return
         real_begin = _h.combat_k2_begin
 
@@ -153,11 +153,10 @@ class Arm:
         real_drain = _h.combat_k2_drain
 
         def drain():
-            if before_drain is not None:
-                before_drain(w)
-            entries = real_drain()
-            self.drained.extend(entries)
-            return entries
+            self.drained.extend(_h.combat_k2_rests())
+            for name, iid in iids.items():
+                self.translation[name] = _h.instance_translation(iid)
+            return real_drain()
         mp.setattr(_h, "combat_k2_begin", begin)
         mp.setattr(_h, "combat_k2_drain", drain)
 
@@ -170,6 +169,28 @@ class Arm:
                  float(intensity).hex(), float(radius).hex())
                 for (_b, _t, iid, view, rel, rgba, intensity, radius)
                 in self.captured]
+
+
+def _expected_hits(ref, nat, iid, view):
+    """The splash the deleted beam_contact pushed for each of the oracle
+    arm's contacts (its inputs: the World's beam_contact rows), worked out
+    here: the bubble entry, else the point, shifted by the set's view
+    offset (frames.shifted), minus the native arm's instance translation at
+    its drain (host_io._instance_relative), the phaser intensity, the
+    bank's splash radius (combat.weapon_splash_radius)."""
+    t = nat.translation.get("Vorcha")
+    out = []
+    for c in ref.contacts():
+        anchor = c[6] if c[6] is not None else c[4]
+        p = tuple(float.fromhex(x) for x in anchor)
+        if view is not None:
+            p = (p[0] + view[0], p[1] + view[1], p[2] + view[2])
+        rel = None if t is None else (p[0] - t[0], p[1] - t[1], p[2] - t[2])
+        out.append((_id(iid), _hex3(p), _hex3(rel), (0.0, 0.0, 0.0, 0.0),
+                    float(hit_feedback.shield_impact_intensity(
+                        "phaser")).hex(),
+                    float.fromhex(c[10]).hex()))
+    return out
 
 
 def _both(monkeypatch, **kw):
@@ -190,34 +211,36 @@ def _native_ran(counts):
 def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
                                                    hull_box, view):
     """Every rest on the shielded Vor'cha is presented by the drain: the
-    captured splash is exactly what beam_contact pushes on the Python path
-    (instance, view point, rgba, intensity, radius, by .hex()), and its
-    relative point is exactly host_io._instance_relative's. None comes back
-    for Python."""
+    captured splash is exactly the one beam_contact pushed (instance, view
+    point, rgba, intensity, radius, by .hex()), its relative point exactly
+    host_io._instance_relative's; the contacts are the oracle's."""
     ref, nat = _both(monkeypatch, iids={"Vorcha": instance}, view=view,
                      hull_box=hull_box)
     _native_ran(nat.counts)
-    n = len(ref.hits)
-    assert n == len(ref.w.lit) and n == len(ref.contacts()), ref.w.calls
+    n = len(ref.contacts())
+    assert n == len(ref.w.lit) == len(nat.contacts()), ref.w.calls
+    assert all(isinstance(c, ShieldedContact) for c in nat.contacts())
+    assert [tuple(c) for c in nat.contacts()] == \
+        [tuple(c) for c in ref.contacts()]
     bubbles = [c[6] is not None for c in ref.contacts()]
     assert all(bubbles) if hull_box else not any(bubbles), bubbles
-    assert nat.as_hits() == ref.hits
-    assert all(h[2] is not None for h in ref.hits)      # a live instance
+    assert nat.as_hits() == _expected_hits(ref, nat, instance, view)
+    assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
         (bank.__dict__["_nslot"], nc.slot(nat.w.ships["Vorcha"]))
         for bank in nat.w.lit]
-    assert nat.drained == [] and nat.contacts() == [] and nat.hits == []
+    assert ref.hits == nat.hits == []           # no Python shield_hit
     c = nat.counts
     assert (c["k2_present_native"], c["k2_present_python"]) == (n, 0), c
     assert c["k2_batched_contacts"] == n, c
 
 
 def test_unshielded_and_unknown_go_to_python(monkeypatch, instance):
-    """Shields down: every rest comes back from the drain and runs
-    beam_contact (the hull flash), exactly as the Python step. A rest whose
-    shields the kernel could not answer (no aim direction, and a shield
-    subsystem the mirror cannot read) comes back unknown and beam_contact
-    evaluates its own -- here the splash, so shield_hit is Python's."""
+    """Shields down: every rest is presented by the drain too (the hull
+    flash), none comes back to Python (Stage 9+10 Task E1); its contacts
+    are the oracle's, and nothing touches the shields.
+    (Its name is kept: the generated deep tier list names it,
+    tests/gate_tiers/deep_pytest.txt.)"""
 
     def shields_off(w, mp):
         w.ships["Vorcha"].GetShields().TurnOff()
@@ -230,19 +253,21 @@ def test_unshielded_and_unknown_go_to_python(monkeypatch, instance):
     assert [e[12] for e in nat.drained] == [False] * len(nat.contacts())
     assert nat.captured == [] and ref.hits == nat.hits == []
     c = nat.counts
-    assert c["k2_present_native"] == 0, c
-    assert c["k2_present_python"] == len(nat.contacts()), c
+    assert (c["k2_present_native"], c["k2_present_python"]) == (
+        len(nat.contacts()), 0), c
 
 
 def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     """A point-blank bank (its emit point IS the target point: no aim
     direction) on a target whose shield subsystem the mirror cannot read:
-    the kernel cannot answer shields_block for the entry, its shields are
-    unknown and it comes back from the drain; beam_contact evaluates its
-    own and splashes the shield (shield_hit, Python's). Every other lit
-    bank aims with a direction, where the loop itself asks shields_block:
-    each is refused (Stage 3b §4.4, shields_block: it does not fire this
-    tick)."""
+    the kernel cannot answer shields_block for the entry, so the drain
+    cannot present it (Stage 9+10 Task E1, our design: the deleted
+    beam_contact evaluated combat.shields_block in Python): it is counted
+    k2_present_unpresentable, nothing drawn. Every other lit bank aims with
+    a direction, where the loop itself asks shields_block: each is refused
+    (Stage 3b §4.4, shields_block: it does not fire this tick).
+    (Its name is kept: the generated deep tier list names it,
+    tests/gate_tiers/deep_pytest.txt.)"""
 
     class Shields:
         """A shield generator that is not an engine subsystem (no row)."""
@@ -273,27 +298,30 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     assert nat.counts["k2_records"] > 0, nat.counts
     refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
     assert refused == {"shields_block": len(nat.w.lit) - 1}, refused
-    unknown = [e for e in nat.drained if e[12] is None]
     bank = nat.w.point_blank.__dict__["_nslot"]
     assert [e[0] for e in nat.drained] == [bank], nat.drained
-    assert [e[0] for e in unknown] == [bank]
-    assert len(nat.hits) == 1 and nat.captured == [], (nat.hits,
-                                                       nat.captured)
-    assert nat.hits[0] in ref.hits, (nat.hits, ref.hits)
-    assert [c[3] for c in nat.contacts()] == ["Galaxy"], nat.contacts()
-    assert nat.contacts()[0][11] == ("bool", True), nat.contacts()
+    assert [e[12] for e in nat.drained] == [None]
+    assert nat.hits == [] and nat.captured == [] and nat.contacts() == []
+    # The oracle answers the unreadable shields in Python, so every lit
+    # bank, the point-blank one included, rests there.
+    assert len(ref.contacts()) == len(ref.w.lit), ref.contacts()
+    assert {c[3] for c in ref.contacts()} == {"Galaxy"}, ref.contacts()
+    c = nat.counts
+    assert (c["k2_present_unpresentable"], c["k2_present_native"]) == (
+        1, 0), c
 
 
 @pytest.mark.parametrize("missing", ("iid", "view_offset"))
 def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
                                                    missing):
     """Review Focus 4. A shielded rest whose target had no instance id at
-    contact time is neither dropped nor presented natively: it comes back
-    from the drain and beam_contact presents it (no instance: nothing). A
-    target with an instance whose set has no view-offset entry cannot be
-    traced: since Stage 3b that is the refusal resolve_hit, the contact
-    lost (the driver sends an entry for every set of the step, so only a
-    test meets it)."""
+    contact time is presented by the drain as beam_contact did: nothing
+    pushed. A target with an instance whose set has no view-offset entry
+    cannot be traced: since Stage 3b that is the refusal resolve_hit, the
+    contact lost (the driver sends an entry for every set of the step, so
+    only a test meets it).
+    (Its name is kept: the generated deep tier list names it,
+    tests/gate_tiers/deep_pytest.txt.)"""
     if missing == "iid":
         # The Galaxy has an instance (so the kernel is handed the view
         # offsets); the Vor'cha has none.
@@ -316,7 +344,7 @@ def test_missing_iid_or_view_offset_goes_to_python(monkeypatch, instance,
     assert ref.hits == nat.hits == []
     assert nat.contacts() == ref.contacts()
     c = nat.counts
-    assert (c["k2_present_native"], c["k2_present_python"]) == (0, n), c
+    assert (c["k2_present_native"], c["k2_present_python"]) == (n, 0), c
 
 
 def test_headless_drops_but_captures(monkeypatch):
@@ -329,53 +357,51 @@ def test_headless_drops_but_captures(monkeypatch):
     assert _h.instance_translation(stale) is None
     ref, nat = _both(monkeypatch, iids={"Vorcha": stale})
     _native_ran(nat.counts)
-    n = len(ref.hits)
+    n = len(ref.contacts())
     assert n == len(ref.w.lit)
-    assert all(h[2] is None for h in ref.hits)
-    assert nat.as_hits() == ref.hits
+    assert nat.as_hits() == _expected_hits(ref, nat, stale, None)
     assert all(item[4] is None for item in nat.captured)
-    assert nat.drained == [] and nat.contacts() == []
+    assert nat.hits == []
     assert nat.counts["k2_present_native"] == n
 
 
-def test_patched_radius_factor_is_read_at_drain(monkeypatch, instance):
-    """The splash radius is the bank's own GetDamageRadiusFactor() when it
-    is > 0, else the phaser default -- read at the drain (spec §5, Q2): a
-    factor changed after the step's DONE, before its drain, is the one
-    captured."""
-    factor = {}
+def test_patched_radius_factor_is_not_seen(monkeypatch, instance):
+    """The splash radius is the bank's _damage_radius_factor when > 0, else
+    the phaser default, read from the bank's ROW at the drain (Stage 9+10
+    Task E1: a state read, the one patch rule; the deleted drain called
+    GetDamageRadiusFactor in Python): a factor patched on the bank
+    instances is not seen."""
 
     def setup(w, mp):
         g = w.ships["Galaxy"].GetPhaserSystem()
         for i in range(g.GetNumWeapons()):
             b = g.GetWeapon(i)
-            mp.setattr(b, "GetDamageRadiusFactor",
-                       lambda b=b: factor.get(b.GetName(), 0.0))
-
-    def before_drain(w):
-        # Half the lit banks get a factor now, after DONE: the rest keep 0.
-        for i, bank in enumerate(w.lit):
-            if i % 2 == 0:
-                factor[bank.GetName()] = 0.375 + i
+            mp.setattr(b, "GetDamageRadiusFactor", lambda: 0.375)
 
     with monkeypatch.context() as mp:
-        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup,
-                  before_drain=before_drain)
+        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup)
     _native_ran(nat.counts)
     radii = [item[7] for item in nat.captured]
-    want = [0.375 + i if i % 2 == 0 else combat.PHASER_DEFAULT_DAMAGE_RADIUS
-            for i in range(len(nat.w.lit))]
-    assert [r.hex() for r in radii] == [float(r).hex() for r in want]
+    want = []
+    for bank in nat.w.lit:
+        drf = bank._damage_radius_factor
+        want.append(drf if drf > 0.0
+                    else combat.PHASER_DEFAULT_DAMAGE_RADIUS)
+    assert radii and [r.hex() for r in radii] == [
+        float(r).hex() for r in want]
+    assert 0.375 not in radii
     assert {item[6] for item in nat.captured} == {
         hit_feedback.shield_impact_intensity("phaser")}
 
 
 @pytest.mark.parametrize("exc", (ValueError, KeyboardInterrupt))
 def test_raising_radius_factor(monkeypatch, instance, exc):
-    """A GetDamageRadiusFactor that raises an Exception sends the entry to
-    the Python batch, which calls it again and raises it there (after
-    presenting the rest); a KeyboardInterrupt (not an Exception) is never
-    cleared: it propagates out of the drain itself, the call made once."""
+    """A GetDamageRadiusFactor that raises is never called (Stage 9+10 Task
+    E1: the drain reads the bank's row; the deleted drain called it in
+    Python and handed a raising one to the Python batch): every rest is
+    presented, nothing raises.
+    (Its name is kept: the generated deep tier list names it,
+    tests/gate_tiers/deep_pytest.txt.)"""
     calls = []
 
     def setup(w, mp):
@@ -385,13 +411,12 @@ def test_raising_radius_factor(monkeypatch, instance, exc):
 
             def factor(b=b):
                 calls.append(b.GetName())
-                if b is w.lit[0]:
-                    raise exc("factor")
-                return 0.0
+                raise exc("factor")
             mp.setattr(b, "GetDamageRadiusFactor", factor)
 
     with monkeypatch.context() as mp:
-        with pytest.raises(exc):
-            Arm(mp, True, iids={"Vorcha": instance}, setup=setup)
-    first = calls[0]
-    assert calls.count(first) == (2 if exc is ValueError else 1), calls
+        nat = Arm(mp, True, iids={"Vorcha": instance}, setup=setup)
+    _native_ran(nat.counts)
+    assert calls == []
+    assert len(nat.captured) == len(nat.w.lit)
+    assert nat.counts["k2_present_native"] == len(nat.w.lit)

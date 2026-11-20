@@ -51,6 +51,7 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/render_feed.cc
     src/ai_walk.cc
     src/field_strength.cc
+    src/frames_table.cc
 )
 
 add_library(dauntless_combat STATIC ${DAUNTLESS_COMBAT_SOURCES})

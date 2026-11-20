@@ -268,11 +268,18 @@ def _real_pair(slip):
 
 
 def _vfx_spy(monkeypatch):
+    """Every hit VFX spawned: a Python caller's (hit_vfx.spawn) and a hit's
+    presentation (HIT_PRESENT's native hull visual since Stage 9+10 Task
+    D5, observed)."""
     from engine.appc import hit_vfx
+    from tests.helpers import presentation_observer
     spawns = []
     real = hit_vfx.spawn
     monkeypatch.setattr(hit_vfx, "spawn",
                         lambda *a, **k: spawns.append(1) or real(*a, **k))
+    presentation_observer.add(
+        monkeypatch,
+        lambda kind, *a: spawns.append(1) if kind == "hit_vfx" else None)
     return spawns
 
 

@@ -99,8 +99,10 @@
 // THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
 // P5, P13; our design). Every ArtificialIntelligence node and TGCondition
 // has a combat mirror row of kind AiNode / Condition (mirror.h), registered
-// as the first statement of its constructor (native_combat.register; off
-// the main thread that raises RuntimeError naming the class). An AiNode
+// as the first statement of its constructor (since Stage 9+10 Task A3 by
+// ONE row init call from its type's row plan, ai_row_init.h; else
+// native_combat.register; off the main thread either raises RuntimeError
+// naming the class). An AiNode
 // row records its handler kind (`ain_kind`, kind_of's answer for its type)
 // and the stock classes the type subclasses (`ain_isa`), pushed at
 // registration (a node built before configure() is registered, and pushed,
@@ -190,8 +192,9 @@
 // asks the `store_root_keep` op, which replaces the keep by the same rule
 // (the old tuple released there, at the store statement). An unchanged
 // list writes and asks nothing, so a settled walk makes no op.
-// `ships._deactivate_ai_tree` writes [] through the descriptor; the AI
-// inspector and the oracle read and write through it (R16).
+// `ships._deactivate_ai_tree` (native since Stage 9+10 Task B4: ai_walk.h
+// THE TREE DETACH) stores [] by the root end's rule; the AI inspector
+// reads and writes through the descriptor (R16).
 //
 // THE NATIVE MEMOS AND THE SELECTTARGET LATCH (Stage 5c Task 4; spec R8,
 // R14; plan P14; pre-flight PF3, PF10; our design). The EvalFunc memo
@@ -243,9 +246,12 @@
 // of them is not seen by the walk.
 // Glue with a real Python body of its own (class ii:
 // `_ensure_select_target_initialized` and `_sync_fire_script_target_subsystem`
-// behind their C gates, `_activate_builder`, `_memoisable_evalfunc`,
-// `fire_ai_done`, `_report_script_error`, `_resolve_dispatch`,
-// `_timed_dispatch`) is still called by its module-global name at the call.
+// behind their C gates, `fire_ai_done`, `_report_script_error`,
+// `_resolve_dispatch`, `_timed_dispatch`) is still called by its
+// module-global name at the call. `_memoisable_evalfunc` left class ii in
+// Stage 9+10 Task B3: its body is C (evalfunc_verdict.h), run directly; the
+// name is a forwarder for test callers. `_activate_builder` left it in Task
+// B5 the same way (ai_mutators.h).
 //
 // THE WALK CORE AND THE BRIDGE (native App layer Stage 5c Task 5; spec R4,
 // R5, R6, R12; plan P1-P3, P6-P8, P12, P19, P21; our design, the SDK sees
@@ -278,7 +284,8 @@
 // the `_last_preprocess_status` store, the FireScript sync gate and call by
 // name, the reschedule, `_note_due`, then the PS_* tests on the raw result,
 // ps_decision), `select_target_impl`, `arity_impl`, `queue_got_focus_impl`
-// (after its latch test), `_activate_builder` by name,
+// (after its latch test), the BuilderAI activation (C since Stage 9+10
+// Task B5: ai_mutators.h, run directly),
 // `retain_subtree_focus_impl` (a subtree the rows cannot follow) and
 // `bad_ref` (a contained reference the row cannot follow: R3's TypeError,
 // or `None._status`'s AttributeError). A PreprocessingAI visit's Python
@@ -351,10 +358,10 @@
 // `_pending_got_focus`) are the core's process-wide state: a depth counter,
 // the out-of-action slot (a ship handle and its verdict) and the reached
 // and reached-all lists as handle vectors (the reached-all dedup reads the
-// vector itself). Pending GotFocus stays here, an exact Python list of
-// (node, inst) tuples appended only by `_queue_got_focus`'s body; the core
-// reads its length in C and truncates it through the bridge. No Python
-// code can read or write any of it.
+// vector itself). Since Stage 9+10 Task B2 pending GotFocus is the core's
+// too: node handles, each with a capture token (the instance's strong
+// reference, focus_edges.h THE CAPTURES) and its GotFocus flag (ai_walk.h
+// THE FOCUS EDGES). No Python code can read or write any of it.
 //  - A ROOT walk (depth 0) resets it at its start, in Python's order: the
 //    slot, then reached, reached-all, pending. A list is emptied in place
 //    (no allocation) and its pinned items released after (STORE_GLOBAL's
@@ -393,12 +400,15 @@
 //
 // S3, THE ROOT END (since Stage 5c Task 5, in the core). The order is
 // Python's: LostFocus in the root's previous `_focused_preprocessors` order,
-// GotFocus in arrival (`_pending_got_focus`) order (the flush op only when
-// the pending list is non-empty), SetInactive in the previous
+// GotFocus in arrival (`_pending_got_focus`) order (since Stage 9+10 Task
+// B2 the queue, flush, cut and each departure are the core's, Python only
+// through the `focus_hook` op: ai_walk.h THE FOCUS EDGES), SetInactive in
+// the previous
 // `_active_nodes` order, SetActive in reached order. The `{id(n) for n in
 // reached}` sets are membership tests by handle. The root's lists are its
-// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them and
-// the AI inspector reads them, both through the descriptor. Every
+// row's (THE ROOT LISTS above); `ships._deactivate_ai_tree` resets them
+// (the core's detach, Stage 9+10 Task B4) and the AI inspector reads them
+// through the descriptor. Every
 // LostFocus / GotFocus is called as a script step (below).
 //
 // THE ROSTER BY HANDLE (Stage 5c Task 8; spec R11, R15, plan P10, P12,
@@ -414,9 +424,15 @@
 // raises R3's TypeError naming its type). The root walk is the core's,
 // with the roster's own bridge; the stamp `min(_walk_min_due, cap)` is a
 // double into the row; `status == US_DONE` is the walk's int against the
-// core's constant (R15), and the oracle's tail (`_done_event_fired`, the
-// still-installed GetAI check, ClearAI or `fire_ai_done`) is the
-// `root_done` op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
+// core's constant (R15), and the oracle's tail is read on the rows since
+// Stage 9+10 Task B4 (spec §5.2 B-E5): the root's `ain_done_fired` (owned
+// `_done_event_fired`, absent until set) tested and set, then "still
+// installed" as the ship row's `ai_root` (re-found through the set index
+// when the walk ran Python; a ship whose row went mid-walk reads not
+// installed); only then the `root_done` op: `getattr(ship, "ClearAI")()`
+// (the attribute: the vector recorder wraps it per ship) else
+// `fire_ai_done(ship, ai)` by global name. A done root already fired, or
+// replaced, makes no op. THE ROSTER'S HELD SLOTS: the frame's `ship` and `ai`
 // locals are filled only by the first bridge op of that ship's walk (or a
 // roster op), from the roster's object() and THE ROW TABLE, and released
 // where the oracle rebinds them: `ship` at the next ship yielded, `ai` at
@@ -516,14 +532,18 @@
 // AiNode row raises TypeError naming its type (plan P7: 5a's type-test arm,
 // which called a test double's IsInterruptable(), is gone).
 // `ai.GetScriptInstance()` in `_tick_plain`: the walk reads
-// `ai._script_instance` (generic attribute lookup) and calls the method
+// `ai._script_instance` (on a PlainAI the owned field's row presence and
+// keep, Stage 9+10 Task A2; else generic attribute lookup) and calls the method
 // only when that is None (it builds the lazy `_AIScriptInstance`, Python).
 // The oracle still calls both methods.
 //
-// S2 resolves at call time, through `globals`: `_memoisable_evalfunc`
-// (called on a verdict miss, exactly as Python; the verdict itself is
-// Python's, in `ai.__dict__["_evalfn_memoisable"]`, stored with its
-// function, so the row memo needs no invalidating), `_MEMO_KEY_TYPES`, `US_*`. `c.GetStatus()` (Stage 5a Task
+// S2 resolves at call time, through `globals`: `_MEMO_KEY_TYPES`, `US_*`.
+// The EvalFunc memo verdict (Stage 9+10 Task B3) is C
+// (evalfunc_verdict::memoisable), taken on a verdict miss and kept in the
+// node's row (ain_memo_verdict_fn_addr + ain_memo_verdict) for the node's
+// own kept EvalFunc only; the mirror drops it when ain_eval_fn_addr is
+// rebound to another address (the old function may die and its address be
+// reused). `c.GetStatus()` (Stage 5a Task
 // 6c; spec R1; our design): the walk runs TGCondition's body, `return
 // self._status`, and never looks the method up: since Stage 5c Task 7 it
 // reads the Condition row (`cond_status`; an int since Stage 7c Task 3,
@@ -539,7 +559,7 @@
 // throughout; nothing borrowed is held across a Python call.
 //
 // FRAME-LOCAL LIFETIMES (a standing rule for every native walker function):
-// each Python local (the roster's max_sleep, ship, ai, get_ai, clear; its
+// each Python local (the roster's max_sleep, ship, ai, clear; its
 // `due` and `status` are C values since Stage 5c Task 8, and `ship` / `ai`
 // held slots, THE ROSTER BY HANDLE) is an owned slot
 // at function scope that keeps its object until the statement rebinding that
@@ -550,6 +570,15 @@
 // In the walk core (Stage 5c) the same rule holds by pinning (THE PINS
 // above): a core frame holds handles, pinned at the first bridge op after
 // it took them and released where Python released the local.
+// One departure, ruled (Stage 9+10 Task B4; B4 review m-1): the roster's
+// `get_ai` local (the ship's bound GetAI, from a done root's still-
+// installed check to the next done root or the roster's return) is gone,
+// because that check now reads the ship row (the Appc contract). A ship
+// that left every set and replaced its AI in its own walk is therefore
+// released at the next ship's yield (`ship` rebound) instead of at the
+// next done root or the roster's end, so its and its tree's finalisers run
+// earlier. Only a ship no set holds is affected (the replays cannot see
+// it).
 //
 // `_aitree_run` and `_GLOBALS` are not patch points either: the forwarders
 // are Python entry points into the walk, which never calls them.
@@ -571,8 +600,10 @@
 //    instance) where the roster reads `ai_root` -- every ship whose slot
 //    holds None or a node with a row (the Appc contract); the oracle still
 //    calls all three. GetAI IS looked up and called, as the oracle does,
-//    by the `get_ai` op (a slot holding an AI with no row) and by the
-//    `root_done` op's still-installed check after a tree ends US_DONE.
+//    by the `get_ai` op (a slot holding an AI with no row); since Stage
+//    9+10 Task B4 the still-installed check after a tree ends US_DONE is
+//    the ship row's `ai_root`, so an overridden GetAI is not seen there
+//    either.
 //  - The roster's globals (Stage 5c Task 8, spec R15): `_TICK_SECONDS` (and
 //    with it the cap) is read once per roster run, in its prologue, as
 //    `AI_MAX_SLEEP_TICKS` and `_AI_BREAKDOWN` are; the oracle reads
@@ -695,11 +726,15 @@
 //      (`child_entry`); a negative index reads from the end, as Python's;
 //    * the frame's `eval_fn` local is not held across the contained AI's
 //      tick: a script rebinding the EvalFunc mid-walk drops the frame's
-//      hold at the rebinding, not at the frame's return; the old function
-//      is still held by the node's `_evalfn_memoisable` verdict (and the
-//      memo's keep) until the node's next evaluation, so its release is not
-//      observable there (Task 7 review o3), and `args` holds no Python
-//      object (the `c*` status probes that pinned it are gone, PF1);
+//      hold at the rebinding, not at the frame's return; until Stage 9+10
+//      Task B3 the old function was still held by the node's
+//      `_evalfn_memoisable` verdict tuple until the node's next evaluation,
+//      so its release was not observable there (Task 7 review o3). The
+//      verdict is the row's since B3 and holds nothing: the old function
+//      is held on by the memo's keep when it has an entry, else it is
+//      released at the rebinding (seen only by a finaliser or weakref on
+//      the function or what it alone holds; our design). `args` holds no
+//      Python object (the `c*` status probes that pinned it are gone, PF1);
 //    * the memo's hit is tested on the row against the node's owned
 //      `_evaluation_function` and the condition rows, never through the
 //      `_evalfn_cache` attribute, so a node class with a `__getattribute__`
@@ -862,6 +897,33 @@ namespace dauntless::host::aitree {
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();
+
+// `ShipClass._deactivate_ai_tree(root)` (Stage 9+10 Task B4, spec §5.2
+// B-E5; the binding `aitree_deactivate_tree`, and Track C's death walk):
+// on the main thread, a root with an AiNode row goes to the walk core
+// (ai_walk.h THE TREE DETACH: per node of GetAllAIsInTree on the rows,
+// LostFocus where it has focus, then the SetInactive edge; then the
+// root's two lists emptied), calling Python only for a hook the rows
+// cannot rule out; a root with no row, or the detach off the main thread,
+// runs the old Python body through the attributes (the descriptors queue
+// off-main writes). GIL held; 0, or -1 with a Python error set.
+// THE CALLER'S CONTRACT (B4 review n-2): `root` is borrowed, and the caller
+// must OWN a reference to it for the whole call. The rows path pins each
+// member through the core's frames, but the attribute body holds `root`
+// only through the bound `GetAllAIsInTree` it read; a non-method callable
+// there would not keep it alive, and a hook running `ship._ai = None`
+// could then free a borrowed root (so never pass the `_ai` keep's
+// borrowed pointer straight in: take a reference first). A caller that
+// swallows the failure (Track C's death walk, as `ShipClass`'s `except
+// Exception`) must swallow only `PyExc_Exception`: a BaseException that is
+// not an Exception propagates, as before.
+// A row-less MEMBER (B4 review n-4): on the main thread it sends the tree
+// to the `tree_nodes` op, which raises R3's TypeError (`_handle_of`) before
+// any hook; off the main thread the attribute body calls the member's own
+// `HasFocus` / `SetInactive` (duck typing, as the old body did). The
+// asymmetry is ruled (B2 review N-4's precedent: the main-thread TypeError
+// is raised up front instead of mid-loop).
+int deactivate_tree(PyObject* root);
 
 // sets.current_manager_sync() made natively (native App layer Stage 3c,
 // review M-9; our design): App.g_kSetManager against sets._current_manager

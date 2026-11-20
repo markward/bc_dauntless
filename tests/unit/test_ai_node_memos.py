@@ -304,9 +304,9 @@ def test_the_memo_keeps_its_function_alive():
     _refresh(c)
     r = weakref.ref(f)
     c.SetEvaluationFunction(other)
-    # The plain verdict slot names f too: drop it, so only the memo's
-    # keep can hold f.
-    del c.__dict__["_evalfn_memoisable"]
+    # Only the memo's keep can hold f (the verdict is the row's address
+    # since Stage 9+10 Task B3, and holds nothing).
+    assert "_evalfn_memoisable" not in c.__dict__
     del f
     gc.collect()
     assert r() is not None and c.__dict__["_evalfn_cache_keep"] is r()

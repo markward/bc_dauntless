@@ -15,7 +15,7 @@ NOT a dev cheat, so these apply with dev mode OFF:
 Before this surface existed, all four methods fell through to the truthy
 TGObject _Stub and combat.apply_hit had no immunity gate at all, so an
 "invincible" mission ship could be destroyed."""
-from unittest.mock import patch
+from tests.helpers.hit_present_spy import presented
 
 import pytest
 
@@ -47,7 +47,7 @@ def test_invincible_ship_takes_damage_and_feedback_fires():
     ship = _ship("Vorcha")
     ship.SetInvincible(1)
     ship.GetShields().SetCurrentShields(0, 0.0)   # drained: hit would reach hull
-    with patch("engine.appc.hit_feedback.dispatch") as mock_dispatch:
+    with presented() as mock_dispatch:
         apply_hit(ship, 500.0, TGPoint3(0, 10, 0), source=None)
         effect_queue.boundary()             # the tick boundary
     assert ship.GetHull().GetCondition() == 1500.0   # damage lands (M1)
@@ -68,7 +68,7 @@ def test_unhurtable_ship_takes_no_damage_but_feedback_fires():
     ship = _ship("Player")
     ship.SetHurtable(0)
     ship.GetShields().SetCurrentShields(0, 0.0)
-    with patch("engine.appc.hit_feedback.dispatch") as mock_dispatch:
+    with presented() as mock_dispatch:
         apply_hit(ship, 5000.0, TGPoint3(0, 10, 0), source=None)
         effect_queue.boundary()             # the tick boundary
     assert ship.GetHull().GetCondition() == 2000.0   # no damage

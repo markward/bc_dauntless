@@ -20,14 +20,22 @@ clutter) and emits all of a ship's volumes at once, within the frame budget.
 
 The hole is sized by the volume's radius (floored at MIN_HOLE_RADIUS_GU, times
 BC's DamageRadMod) under a cap that scales with `strength`; see ADD_DAMAGE_*.
-"""
-import time
 
-import engine.dev_mode as dev_mode
-from engine import host_io
-from engine.core import frame_profiler
-from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.hit_feedback import _mesh_xyz
+The queue is NATIVE (native App layer Stage 9+10 Task C3;
+native/src/host/damage_queues.h): the queue_* functions keep their checks
+and conversions here and append to it; ``clear_for``, ``reset`` and
+``advance`` ARE the C bindings, which resolve each entry in the ship body
+frame, probe the hull (``ray_trace_mesh``), lay the record
+(``hull_damage_add`` / ``damage_decal_add``) through the host's own binding
+bodies and call ``hull_breakup.after_wear`` (looked up at each call).
+``entries()`` is a readback. The budget is wall clock (steady_clock, spec
+2026-11-19 §14 Q1); ``advance``'s `clock` (seconds) replaces it for tests.
+"""
+import _dauntless_host as _h
+
+# The native advance reads internal_blast's constants and the plating dials'
+# wear: both modules push theirs at import.
+from engine.appc import internal_blast, plating_dials  # noqa: F401
 
 # Pending requests linger at most this long (game seconds) waiting for the
 # ship's render instance to be realized, then drop — so a headless run, a culled
@@ -97,9 +105,11 @@ def current_hole_scale() -> float:
     return _hole_scale
 
 
-# Registry of not-yet-emitted volumes. Each entry:
-#   {"ship", "kind": "body"|"world"|"scuff", "pt": (x, y, z), ..., "age": float}
-_pending: list[dict] = []
+# The native queue reads these (pushed once; their only home is here).
+_h.dq_vd_configure(MAX_PENDING_AGE, CARVE_BUDGET_MS, NORMAL_PROBE_MARGIN_GU,
+                   MIN_HOLE_RADIUS_GU, ADD_DAMAGE_HOLE_SCALE_MIN,
+                   ADD_DAMAGE_HOLE_SCALE_MAX, ADD_DAMAGE_ROOM_FRACTION,
+                   ADD_DAMAGE_BLOW_THROUGH_STRENGTH)
 
 
 def queue_body_volume(ship, x, y, z, influRad, strength=0.0) -> None:
@@ -109,31 +119,27 @@ def queue_body_volume(ship, x, y, z, influRad, strength=0.0) -> None:
     nearby combat damage."""
     if ship is None:
         return
-    _pending.append({
-        "ship": ship, "kind": "body",
-        "pt": (float(x), float(y), float(z)),
-        "influ": float(influRad), "strength": float(strength), "age": 0.0,
-    })
+    _h.dq_vd_queue_body(ship, float(x), float(y), float(z), float(influRad),
+                        float(strength))
 
 
 def queue_world_hole(ship, pEmitPos, fRadius, fDamage=0.0) -> None:
     """Queue AddDamage's visible hole (DamageableObject.AddDamage, e.g.
     Effects.DeathExplosionDamage): once the ship's render instance exists it
     becomes ONE Internal hull-damage record at the world-space point, sized
-    and worn by `_advance_one` (ADD_DAMAGE_*), posed-frame. `pEmitPos` is a point
-    object (NiPoint3/TGPoint3 with .x/.y/.z); `fRadius` and `fDamage` are
-    BC's radius and field strength, both scaled by an active `hole_scale`."""
+    and worn by the native advance (ADD_DAMAGE_*), posed-frame. `pEmitPos` is
+    a point object (NiPoint3/TGPoint3 with .x/.y/.z); `fRadius` and `fDamage`
+    are BC's radius and field strength, both scaled by an active
+    `hole_scale`."""
     if ship is None or pEmitPos is None:
         return
     try:
         wp = (float(pEmitPos.x), float(pEmitPos.y), float(pEmitPos.z))
     except (AttributeError, TypeError):
         return
-    _pending.append({
-        "ship": ship, "kind": "world",
-        "pt": wp, "influ": float(fRadius) * _hole_scale,
-        "strength": float(fDamage) * _hole_scale, "age": 0.0,
-    })
+    _h.dq_vd_queue_world(ship, wp[0], wp[1], wp[2],
+                         float(fRadius) * _hole_scale,
+                         float(fDamage) * _hole_scale)
 
 
 def queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1.0, 0.0, 0.0),
@@ -142,288 +148,35 @@ def queue_body_scuff(ship, x, y, z, radius_gu, tangent_body=(1.0, 0.0, 0.0),
     the developer Damage Preview mission to seed known scuffs for live tuning.
     `tangent_body` is the slip direction in the body frame; `dent` is the
     impact weight (1 crumples, 0 scrapes); realised through
-    host_io.damage_decal_add once the ship's render instance exists."""
+    host_io.damage_decal_add's body once the ship's render instance exists."""
     if ship is None:
         return
-    _pending.append({
-        "ship": ship, "kind": "scuff",
-        "pt": (float(x), float(y), float(z)),
-        "radius": float(radius_gu), "intensity": float(intensity),
-        "tangent": tuple(float(c) for c in tangent_body), "age": 0.0,
-        "dent": float(dent),
-    })
+    pt = (float(x), float(y), float(z))
+    radius, inten = float(radius_gu), float(intensity)
+    # Stored as given: a tangent not of length 3 fails at advance's unpack
+    # (logged and dropped there), as the deleted Python's did.
+    tangent = tuple(float(c) for c in tangent_body)
+    _h.dq_vd_queue_scuff(ship, pt[0], pt[1], pt[2], radius, inten, tangent,
+                         float(dent))
 
 
-def clear_for(ship) -> None:
-    """Drop a ship's not-yet-emitted volumes (DamageableObject.RemoveVisibleDamage).
-
-    NOTE: clears only PENDING volumes. Clearing already-emitted records needs
-    a native HullDamageStore clear binding (not yet implemented)."""
-    _pending[:] = [e for e in _pending if e["ship"] is not ship]
-
-
-def reset() -> None:
-    """Clear the registry (mission swap / test teardown)."""
-    _pending.clear()
-
-
-def advance(dt=0.0, ship_instances=None, budget_ms=CARVE_BUDGET_MS,
-            clock=time.perf_counter) -> None:
-    """Emit queued volumes for any ship whose render instance is now realized,
-    in queue order, until `budget_ms` is spent (always at least one); keep the
-    rest -- unrealized ones age out after MAX_PENDING_AGE, budget-held ones
-    never age. Raise-safe per entry."""
-    if not _pending:
-        return
-    start = clock()
-    emitted = False
-    survivors = []
-    for entry in _pending:
-        realized = (ship_instances is not None
-                    and ship_instances.get(entry["ship"]) is not None)
-        if realized and emitted and (clock() - start) * 1000.0 >= budget_ms:
-            survivors.append(entry)
-            continue
-        try:
-            keep = _advance_one(entry, float(dt), ship_instances)
-        except Exception as _e:
-            dev_mode.log_swallowed("visible damage advance", _e)
-            keep = False
-        if realized:
-            emitted = True
-        if keep:
-            survivors.append(entry)
-    _pending[:] = survivors
+#: ``clear_for(ship)``: drop a ship's not-yet-emitted volumes
+#: (DamageableObject.RemoveVisibleDamage). Clears only PENDING volumes:
+#: clearing already-emitted records needs a native HullDamageStore clear
+#: binding (not yet implemented).
+clear_for = _h.dq_vd_clear_for
+#: ``reset()``: clear the queue (mission swap / test teardown).
+reset = _h.dq_vd_reset
+#: ``advance(dt=0.0, ship_instances=None, budget_ms=None, clock=None)``:
+#: emit queued volumes for any ship whose render instance is now realized,
+#: in queue order, until `budget_ms` (None: CARVE_BUDGET_MS) is spent (always
+#: at least one); keep the rest -- unrealized ones age out after
+#: MAX_PENDING_AGE, budget-held ones never age. Raise-safe per entry.
+advance = _h.dq_vd_advance
 
 
-def _advance_one(entry, dt, ship_instances) -> bool:
-    """Emit one entry if its ship is realized (returns False -> drop it), else
-    age it and keep it until MAX_PENDING_AGE."""
-    ship = entry["ship"]
-    iid = ship_instances.get(ship) if ship_instances is not None else None
-    if iid is None:
-        entry["age"] += dt
-        return entry["age"] < MAX_PENDING_AGE
-
-    if entry.get("kind") == "scuff":
-        world_pt, normal = _resolve(dict(entry, kind="body"), ship, iid)
-        if world_pt is None:
-            return False
-        # Anchor at the hull SURFACE, not the authored (interior) point: a
-        # real collision decal is anchored at _resolve_hit_point's mesh point
-        # (combat.py), and the authored body point sits 0.1-0.3 GU below the
-        # surface like any other AddObjectDamageVolume sphere -- see
-        # _mesh_probe. Take BOTH the point and normal when the trace
-        # succeeds; keep the authored point + radial-normal guess otherwise
-        # (headless / no instance -- the existing scuff tests exercise this).
-        mesh_pt, mesh_normal = _mesh_probe(iid, world_pt, normal, ship)
-        if mesh_normal is not None:
-            normal = mesh_normal
-        if mesh_pt is not None:
-            world_pt = mesh_pt
-        tx, ty, tz = entry["tangent"]
-        tangent = _body_dir_to_world(ship, tx, ty, tz)
-        from engine.appc import damage_decals
-        host_io.damage_decal_add(
-            iid,
-            _mesh_xyz(ship, world_pt),
-            (normal.x, normal.y, normal.z),
-            entry["radius"], entry["intensity"],
-            damage_decals.WEAPON_CLASS_SCUFF,
-            damage_decals.current_game_time(),
-            world_tangent=(tangent.x, tangent.y, tangent.z),
-            dent=entry.get("dent", 0.0),
-        )
-        return False
-
-    with frame_profiler.scope("vd.resolve"):
-        world_pt, normal = _resolve(entry, ship, iid)
-    if world_pt is None:
-        return False
-
-    from engine.appc import internal_blast, plating_dials
-    strength = entry["strength"]
-    # The volume's own size, floored and scaled by BC's DamageRadMod, capped
-    # near BC's 0.30 GU largest hole times strength relative to BC's 600
-    # "major hull breach"; see ADD_DAMAGE_* above for the wear (a deliberate
-    # departure, Ruling 5).
-    floor = max(MIN_HOLE_RADIUS_GU, entry["influ"]) * _radius_mod(ship)
-    rel = max(ADD_DAMAGE_HOLE_SCALE_MIN,
-              min(ADD_DAMAGE_HOLE_SCALE_MAX, strength / 600.0))
-    hole = min(floor, internal_blast.ADD_DAMAGE_MAX_HOLE_GU * rel)
-    if strength < ADD_DAMAGE_BLOW_THROUGH_STRENGTH:
-        dials = plating_dials.current()
-        breach = dials["breach_wear"]
-        wear = breach + ADD_DAMAGE_ROOM_FRACTION * (dials["deck_break_wear"] - breach)
-    else:
-        wear = internal_blast.STRENGTH
-    # An authored DamageTool volume (kind "body") is REST-frame content: it
-    # probes the rest skin and is attributed in rest space by the binding
-    # (rest_frame). AddDamage ("world") lands at posed-time points: it probes
-    # the pose as drawn and is attributed to the posed part (layered damage
-    # phase 4 §2.1).
-    authored = entry["kind"] == "body"
-    mesh_pt, mesh_normal = _mesh_probe(iid, world_pt, normal, ship, rest_pose=authored)
-    if mesh_pt is not None:
-        world_pt = mesh_pt
-    if mesh_normal is not None:
-        normal = mesh_normal
-    host_io.hull_damage_add(iid, _mesh_xyz(ship, world_pt),
-                            (normal.x, normal.y, normal.z), hole, wear, 3,
-                            rest_frame=authored)
-    # A dying ship sheds parts like a fighting one: the cascade's wear asks
-    # for the part check as combat wear does.
-    from engine.appc import hull_breakup
-    with frame_profiler.scope("vd.after_wear"):
-        hull_breakup.after_wear(ship, iid, ship_instances)
-    return False   # emitted once -> drop
-
-
-def _resolve(entry, ship, iid=None):
-    """Return (world_point, outward_normal) as TGPoint3s, or (None, None) when
-    the ship carries no world transform."""
-    if not hasattr(ship, "GetWorldLocation"):
-        return None, None
-    loc = ship.GetWorldLocation()
-    px, py, pz = entry["pt"]
-
-    if entry["kind"] == "world":
-        world_pt = TGPoint3(px, py, pz)
-        radial = _outward_normal(world_pt, loc, ship)
-        mesh = _mesh_normal(iid, world_pt, radial, ship)
-        return world_pt, (radial if mesh is None else mesh)
-
-    # Body frame: world = loc + R . (x, y, z); NO scale (BC stores authored
-    # volumes in world units relative to the ship centre, like subsystem mounts
-    # — see subsystems.subsystem_world_position).
-    offset = TGPoint3(px, py, pz)
-    if hasattr(ship, "GetWorldRotation"):
-        rot = ship.GetWorldRotation()
-        if isinstance(rot, TGMatrix3):
-            offset.MultMatrixLeft(rot)
-    world_pt = TGPoint3(loc.x + offset.x, loc.y + offset.y, loc.z + offset.z)
-    normal = TGPoint3(offset.x, offset.y, offset.z)   # outward radial
-    if normal.Unitize() <= 1e-6:
-        normal = _ship_up(ship)
-    return world_pt, normal
-
-
-def _mesh_probe(iid, world_pt, radial, ship=None, rest_pose=False):
-    """Ray-trace the true hull surface near `world_pt`, along `radial`.
-
-    Returns `(surface_point, surface_normal)` as TGPoint3s, or `(None, None)`
-    if unobtainable (no instance, no radial, miss, or a raised trace). Holds
-    the trace logic shared by `_mesh_normal` (normal only -- see its
-    docstring for why the normal matters) and `_advance_one` (point AND
-    normal, so a scuff decal or a damage record anchors at the visible skin
-    rather than the authored point, which sits inside the hull like any other
-    AddObjectDamageVolume sphere).
-
-    `rest_pose`: probe the model's REST geometry, not the pose it is drawn at
-    -- an authored DamageTool volume is rest-frame content, so on a ship with
-    a part posed it must anchor on the rest skin and keep rest coordinates
-    (layered damage phase 4 §2.1).
-    """
-    if iid is None or radial is None:
-        return None, None
-    # `world_pt` is in the ship's own set coordinates; the trace speaks the
-    # renderer's view coordinates. In, and the surface point back out.
-    from engine.systems import frames
-    to_view = frames.view_offset(frames.containing_set(ship))
-    q = frames.shifted(world_pt, to_view)
-    try:
-        origin = (q.x + radial.x * NORMAL_PROBE_MARGIN_GU,
-                  q.y + radial.y * NORMAL_PROBE_MARGIN_GU,
-                  q.z + radial.z * NORMAL_PROBE_MARGIN_GU)
-        direction = (-radial.x, -radial.y, -radial.z)
-        if rest_pose:
-            hit = host_io.ray_trace_mesh(iid, origin, direction,
-                                         NORMAL_PROBE_MARGIN_GU * 2.0,
-                                         rest_pose=True)
-        else:
-            hit = host_io.ray_trace_mesh(iid, origin, direction,
-                                         NORMAL_PROBE_MARGIN_GU * 2.0)
-    except Exception as _e:
-        dev_mode.log_swallowed("probe hull surface point/normal", _e)
-        return None, None
-    if not hit:
-        return None, None
-    (px, py, pz), (nx, ny, nz), _t = hit
-    normal = TGPoint3(float(nx), float(ny), float(nz))
-    if normal.Unitize() <= 1e-6:
-        return None, None
-    return (frames.shifted(TGPoint3(float(px), float(py), float(pz)),
-                           to_view, -1.0), normal)
-
-
-def _mesh_normal(iid, world_pt, radial, ship=None):
-    """The TRUE hull surface normal at `world_pt`, or None if unobtainable.
-
-    `_outward_normal`'s radial-from-centre guess is nearly TANGENTIAL on a wide
-    flat structure -- a Galaxy saucer sits ~2 GU off the axis but only ~0.3 GU
-    above centre, so the radial direction is almost horizontal where the real
-    surface normal is almost vertical, and the record is oriented by it.
-
-    The combat path never had this problem -- it passes ray_trace's mesh
-    normal (hit_feedback.py). This gives the AddDamage path the same quality
-    of normal: stand off along the radial and cast back inward, taking the
-    first hit. ray_trace flips its normal against the incoming ray, so the
-    result is outward-facing, matching the convention decals and records use.
-
-    Raise-safe and miss-safe: the caller keeps the radial guess, because an
-    approximate hole beats none (authored wrecks must still appear headless,
-    where there is no instance to trace against).
-
-    Thin wrapper over `_mesh_probe`; the point half of the probe is unused
-    here.
-    """
-    return _mesh_probe(iid, world_pt, radial, ship)[1]
-
-
-def _outward_normal(world_pt, loc, ship):
-    """Unit vector from the ship centre toward `world_pt`; ship-up at the centre.
-
-    Fallback only for world volumes -- see `_mesh_normal` for why a real surface
-    normal is worth the ray cast. Still the primary path for BODY-frame authored
-    volumes, whose points sit inside the hull rather than on its surface, so
-    there is no surface to probe."""
-    n = TGPoint3(world_pt.x - loc.x, world_pt.y - loc.y, world_pt.z - loc.z)
-    if n.Unitize() <= 1e-6:
-        return _ship_up(ship)
-    return n
-
-
-def _body_dir_to_world(ship, x, y, z) -> TGPoint3:
-    """Rotate a body-frame direction into world space via `R = ship.
-    GetWorldRotation()` (`v_world = R . v_body`, CLAUDE.md's column-vector
-    convention), or return it unrotated when the ship exposes no real
-    `TGMatrix3` rotation (legacy test fakes / headless). Shared "rotate a
-    body vector through GetWorldRotation if it is a TGMatrix3" guard --
-    `_resolve`'s body-frame offset keeps its own copy (a slightly different
-    shape: it also folds the outward-normal fallback), left alone here."""
-    v = TGPoint3(x, y, z)
-    if hasattr(ship, "GetWorldRotation"):
-        rot = ship.GetWorldRotation()
-        if isinstance(rot, TGMatrix3):
-            v.MultMatrixLeft(rot)
-    return v
-
-
-def _ship_up(ship):
-    """Ship world-up (R.GetCol(2)), or world +Z when unavailable."""
-    if hasattr(ship, "GetWorldRotation"):
-        rot = ship.GetWorldRotation()
-        if hasattr(rot, "GetCol"):
-            up = rot.GetCol(2)
-            return TGPoint3(up.x, up.y, up.z)
-    return TGPoint3(0.0, 0.0, 1.0)
-
-
-def _radius_mod(ship) -> float:
-    """Per-ship visible-damage radius multiplier (SetVisibleDamageRadiusModifier),
-    defaulting to 1.0. Guards against the TGObject _Stub fallback."""
-    try:
-        m = float(getattr(ship, "_vis_dmg_radius_mod", 1.0))
-    except (TypeError, ValueError):
-        return 1.0
-    return m if m > 0.0 else 1.0
+def entries() -> list:
+    """The queue as fresh dicts, in order (a readback): {"ship", "kind",
+    "pt", "influ", "strength", "age"} for "body" / "world", {"ship", "kind",
+    "pt", "radius", "intensity", "tangent", "dent", "age"} for "scuff"."""
+    return _h.dq_vd_rows()

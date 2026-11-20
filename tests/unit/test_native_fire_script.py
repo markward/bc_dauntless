@@ -43,7 +43,8 @@ from engine.appc import ai_sensor_gate
 from engine.appc import native_combat as nc
 from engine.appc.ai import PreprocessingAI_Create
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.appc.objects import DamageableObject, PhysicsObjectClass
+from engine.appc.objects import (DamageableObject, PhysicsObjectClass,
+                                  _ObjectNodeRef)
 from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -191,6 +192,12 @@ def _canon(v, depth=0):
                 ship.GetName() if ship is not None else None, v.GetName())
     if isinstance(v, _Holder):
         return ("holder", _canon(v.receiver, depth + 1))
+    if isinstance(v, _ObjectNodeRef):
+        # A GetNode() handle (a fire sound attached to the firing ship asks
+        # it for its set, once the tactical sounds are loaded): by the
+        # object it names. Its chainable GetName() answers a fresh stub,
+        # which never compares equal.
+        return ("node", _canon(v._owner(), depth + 1))
     if isinstance(v, Torpedo):
         # A launched torpedo (the real StartFiring launches): its name ends
         # in a process-wide counter ("Torpedo 17"), by its stem only.

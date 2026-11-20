@@ -9,25 +9,21 @@ twice). Each entry is (module name, attribute); the attribute has `.clear()`.
 Not a list, so not here: the combat effect queue's held entries (a condition
 write's or a hit's effects awaiting the tick boundary, the death check among
 them). tests/conftest.py drops them through native_combat.reset();
-headless_mission.clear_in_flight through effect_queue.reset().
+headless_mission.clear_in_flight through effect_queue.reset(). Nor the
+native VFX tables (Stage 9+10 Task D2: hit VFX, shockwaves, explosion
+lights), the ship death walk (C1), the subsystem cascade and the lifetime
+countdown (C2), the damage-system queues and their test observer (C3), the
+presentation observer (E1), the effect drain's test body (D4): both clear
+them through :data:`IN_FLIGHT_RESETS`. Not the warp-in flash table (D2): it
+was never in either list; conftest resets it on its own, with the "warp in"
+dials (warp_in_flash.reset), and clear_in_flight leaves it, as before (D2
+review Nit-1). Not the particle registry (D3): it was never in either list;
+conftest clears it through host_loop.reset_mission_state (particles.reset),
+as it cleared the Python list.
 """
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    ("engine.appc.hit_vfx", "_active"),
-    ("engine.appc.ship_death", "_active"),
-    # A hull-0 ship's pending subsystem cascade: left queued, it destroys
-    # the dead arm's ship's subsystems in the next arm (or test), posting
-    # ET_SUBSYSTEM_DESTROYED there.
-    ("engine.appc.subsystem_cascade", "_active"),
-    ("engine.appc.object_lifetime", "_timed"),
-    ("engine.appc.visible_damage", "_pending"),
-    ("engine.appc.internal_blast", "_pending"),
-    ("engine.appc.warp_core_breach", "_growing"),
-    # The single-fire guarantee's queue + set: a ship armed or breached
-    # by one test would never detonate (or detonate) in a later one.
-    ("engine.appc.warp_core_breach", "_armed"),
-    ("engine.appc.warp_core_breach", "_breached"),
     ("engine.audio.attached_sources", "_attached"),
     ("engine.audio.hum_allocator", "_humming"),
     # Detached hull chunks + the per-ship breakup throttle: a chunk left
@@ -40,4 +36,36 @@ IN_FLIGHT = (
     ("engine.appc.hull_breakup", "_severed"),
     ("engine.appc.hull_breakup", "_part_labels"),
     ("engine.appc.hull_breakup", "_awaiting"),
+)
+
+# The native tables in flight: (module name, function) each called with no
+# arguments, by the same two users as IN_FLIGHT.
+IN_FLIGHT_RESETS = (
+    ("engine.appc.ship_death", "reset"),
+    # A hull-0 ship's pending subsystem cascade: left queued, it destroys
+    # the dead arm's ship's subsystems in the next arm (or test), posting
+    # ET_SUBSYSTEM_DESTROYED there. Native since Stage 9+10 Task C2, with
+    # the lifetime countdown.
+    ("engine.appc.subsystem_cascade", "reset"),
+    ("engine.appc.object_lifetime", "reset"),
+    ("engine.appc.hit_vfx", "reset"),
+    ("engine.appc.shockwaves", "reset"),
+    ("engine.appc.explosion_lights", "reset"),
+    # The damage-system queues (native since Stage 9+10 Task C3). The
+    # breach's single-fire queue + set: a ship armed or breached by one test
+    # would never detonate (or detonate) in a later one.
+    ("engine.appc.warp_core_breach", "reset"),
+    ("engine.appc.visible_damage", "reset"),
+    ("engine.appc.internal_blast", "reset"),
+    # Their TEST-ONLY observer (`dq_set_observer()`, no argument: off): a
+    # test that sets it without a finally would leak a Python callback into
+    # every later native record and mesh query (C3 review m-2).
+    ("_dauntless_host", "dq_set_observer"),
+    # The TEST-ONLY presentation observer (Stage 9+10 Task E1,
+    # `presentation_set_observer()`, no argument: off): the same leak.
+    ("_dauntless_host", "presentation_set_observer"),
+    # The effect drain's TEST-ONLY native body (Stage 9+10 Task D4,
+    # `effect_drain_set_test_body()`, no argument: detached): left attached,
+    # it would deliver its kind in every later test instead of `_DELIVER`.
+    ("_dauntless_host", "effect_drain_set_test_body"),
 )

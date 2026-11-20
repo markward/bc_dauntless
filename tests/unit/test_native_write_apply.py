@@ -245,7 +245,7 @@ def test_reset_abandons_a_leaked_k2_session_and_its_queue(monkeypatch):
             contacts = sum(1 for c in w.calls if c[0] == "beam_contact")
             nc.reset()
             assert not _h.combat_k2_open()
-            assert _h.combat_k2_drain() == []
+            assert _h.combat_k2_rests() == []
             nc.configure({})
             before = nc.counts()["k2_records"]
             w.tick()                        # begins, and next() may run

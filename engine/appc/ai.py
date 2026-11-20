@@ -122,22 +122,26 @@ class TGCondition:
     # (TypeError, counted) for a value int() would lose. A subclass may not
     # redefine it as its own attribute (native_combat.register raises at
     # construction).
-    _status = native_combat.OwnedScalar(int, key="cond_status")
+    _status = native_combat.OwnedScalar(int, key="cond_status", init=0)
+    # OWNED by the condition's row (Stage 9+10 Task A2, spec §4.2 A2; our
+    # design): SetActive / SetInactive's flag, a bool.
+    _active = native_combat.OwnedScalar(bool, key="cond_active", init=False)
 
     def __init__(self):
-        # The condition's mirror row first (Stage 5c, spec R3): it lives
-        # exactly as long as this object.
-        native_combat.register(self, "Condition")
-        from engine.core import ids
-        self._obj_id: int = ids.allocate_id()
-        # Weak, not strong: E2M0.py:156 needs conditions findable by id, but
-        # SDK condition scripts rely on __del__ for teardown (ConditionInRange
-        # removes its ProximityCheck there; ConditionSingleShieldBelow calls
-        # RemoveShieldWatcher; ConditionPulseReady drops its range checks). A
-        # strong registry entry would keep every condition alive for the rest
-        # of the process and that teardown would never run.
-        ids.register_weak(self)
-        self._status: int = 0
+        # The condition's mirror row first (Stage 5c, spec R3), made in ONE
+        # call from the type's row plan (Stage 9+10 Task A3, spec §4.2 A3:
+        # every owned field's `init=` above is written there, so no owned
+        # field is assigned below): it lives exactly as long as this object.
+        # Then, in the same call (Stage 9+10 Task B6, native/src/host/
+        # ai_ids.h; spec 2026-11-19-native-app-stage9-10 §5 B-registries):
+        # `self._obj_id = next(ids._counter)` and its entry in the native id
+        # map: E2M0.py:156 finds a condition by id (ids.get_object_by_id).
+        # The entry names the row, never the object: SDK condition scripts
+        # rely on __del__ for teardown (ConditionInRange removes its
+        # ProximityCheck there; ConditionSingleShieldBelow calls
+        # RemoveShieldWatcher; ConditionPulseReady drops its range checks),
+        # which a strong entry would never let run.
+        _h.condition_init(self)
         # Weak references to the handlers (ConditionalAI, TGConditionAction,
         # ConditionEventCreator), as BC's non-owning C++ pointers: a
         # condition never keeps the AI that watches it alive. Held strongly,
@@ -145,7 +149,6 @@ class TGCondition:
         # g_dInternalInstances (condition -> code condition -> its AIs ->
         # their ship) kept every Quick Battle ship alive for good.
         self._handlers: list = []
-        self._active: bool = False
 
     def __reduce_ex__(self, protocol):
         return (_rebuild_row, (type(self), "Condition"), _row_state(self))
@@ -214,15 +217,20 @@ class TGCondition:
                 out.append(h)
         return out
 
+    # SetActive / SetInactive are the native body (Stage 9+10 Task B1; spec
+    # 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): `_active` written on
+    # the condition's row. One-line forwarders that name THIS class's body
+    # (0), so a subclass's own SetActive calling super() runs it and never
+    # re-enters itself. SDK signature: SetActive() with no args (any are
+    # ignored, as before). IsActive is a C getter (c_getters).
     def SetActive(self, *args) -> None:
-        # SDK signature: SetActive() with no args toggles to active.
-        self._active = True
+        _h.condition_set_active(self, True, 0)
 
     def SetInactive(self, *args) -> None:
-        self._active = False
+        _h.condition_set_active(self, False, 0)
 
-    def IsActive(self) -> int:
-        return 1 if self._active else 0
+
+_c_getters.install(TGCondition)
 
 
 class TGConditionHandler:
@@ -255,20 +263,29 @@ class ConditionScript(TGCondition):
     call `self.pCodeCondition.GetObjID()` on the first line of their
     `RegisterExternalFunctions`, and the resulting id is what
     `CallExternalFunction` resolves back to this object to find the script
-    instance to call. Weakref registry, mirroring ArtificialIntelligence's --
-    a strong one would keep every condition alive past its AI tree and
-    ConditionInRange.__del__ (which deletes its proximity sphere) would never
-    run.
+    instance to call. Found through the native id map, as
+    ArtificialIntelligence's (Stage 9+10 Task B6, ai_ids.h): it names the
+    row, so it never keeps a condition alive past its AI tree
+    (ConditionInRange.__del__, which deletes its proximity sphere, runs).
     """
-    _registry: dict = {}
+    # OWNED by the condition's row (Stage 9+10 Task A2, spec §4.2 A2, §15
+    # item 12; our design): the script instance kept as itself in
+    # `_instance_keep`, the row holding its presence, its id() and
+    # Activate / Deactivate's method flags (a class with `__bool__` /
+    # `__len__` asks: SetActive tests the instance by truthiness). Read and
+    # write it as the attribute, never through __dict__.
+    _instance = native_combat.OwnedKeptInstance(
+        "cond_inst_set", "cond_inst_addr",
+        flags=("Activate", "Deactivate"),
+        flag_keys=("cond_inst_activate", "cond_inst_deactivate"), init=None)
 
     def __init__(self, module_name: str = "", class_name: str = "", *args):
         super().__init__()
-        ConditionScript._registry[self._obj_id] = weakref.ref(self)
+        # The id entry ConditionScript_GetByID reads (Stage 9+10 B6).
+        _h.condition_script_id_bind(self)
         self._module_name = module_name
         self._class_name = class_name
         self._args = args
-        self._instance = None
         self._init_error: tuple[str, str] | None = None
         if module_name and class_name:
             try:
@@ -294,8 +311,9 @@ class ConditionScript(TGCondition):
         the AI tree down with it, the same way a condition whose __init__
         raises is already tolerated above.
         """
-        register = getattr(self._instance, "RegisterExternalFunctions", None) \
-            if self._instance is not None else None
+        inst = self._instance       # owned kept field: read once
+        register = getattr(inst, "RegisterExternalFunctions", None) \
+            if inst is not None else None
         if not callable(register):
             return
         try:
@@ -318,23 +336,19 @@ class ConditionScript(TGCondition):
     # (65 SDK uses), whose Activate() re-arms the timer when bResetOnActivate is
     # set (Conditions/ConditionTimer.py:66-81). Without the forward it fires once
     # and latches true forever.
+    #
+    # The native body (Stage 9+10 Task B1): `_active` written, then
+    # `inst = self._instance`, `getattr(inst, "Activate", None) if inst`,
+    # `callable`, the call under `except Exception` ->
+    # `dev_mode.log_swallowed("condition Activate", e)` -- skipped with no
+    # Python call when the condition's row proves the instance's class has
+    # no such method (and that class is unchanged since). This class's body
+    # (1), as TGCondition's forwarders name theirs.
     def SetActive(self, *args) -> None:
-        super().SetActive(*args)
-        activate = getattr(self._instance, "Activate", None) if self._instance else None
-        if callable(activate):
-            try:
-                activate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Activate", _e)
+        _h.condition_set_active(self, True, 1)
 
     def SetInactive(self, *args) -> None:
-        super().SetInactive(*args)
-        deactivate = getattr(self._instance, "Deactivate", None) if self._instance else None
-        if callable(deactivate):
-            try:
-                deactivate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Deactivate", _e)
+        _h.condition_set_active(self, False, 1)
 
 
 def ConditionScript_Create(module_name: str, class_name: str, *args) -> ConditionScript:
@@ -358,15 +372,10 @@ def ConditionScript_GetByID(obj_id) -> "ConditionScript | None":
     than the `{"Name": <method>}` an AI script sends, because the method lives
     on the *condition's* script instance, not the AI's. Dispatch therefore has
     to come back through this lookup. Mirrors
-    ArtificialIntelligence_GetAIByID.
+    ArtificialIntelligence_GetAIByID: the native id map's answer, None once
+    the condition is dead (Stage 9+10 Task B6, ai_ids.h).
     """
-    ref = ConditionScript._registry.get(obj_id)
-    if ref is None:
-        return None
-    cond = ref()
-    if cond is None:
-        ConditionScript._registry.pop(obj_id, None)
-    return cond
+    return _h.condition_script_by_id(obj_id)
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────
@@ -457,11 +466,12 @@ class ArtificialIntelligence:
     US_INVALID = 3
     US_NUM_STATUSES = 4
 
+    # The id counter (stays Python: spec 2026-11-19 §5 B-registries). The
+    # id -> AI lookup for ArtificialIntelligence_GetAIByID is native (Stage
+    # 9+10 Task B6, ai_ids.h): it names the node's row, so a node that goes
+    # out of scope is not pinned; SDK look-ups against a stale ID return
+    # None, matching Appc's "AI was destroyed" semantics.
     _next_id = 1
-    # id -> AI registry for ArtificialIntelligence_GetAIByID. Weak refs so
-    # AIs that go out of scope don't pin the registry; SDK look-ups against
-    # a stale ID return None, matching Appc's "AI was destroyed" semantics.
-    _registry: "dict[int, weakref.ref[ArtificialIntelligence]]" = {}
 
     # ── Conformance to BC's AI base, checked 2026-08-10 ──────────────────────
     # spec/ArtificialIntelligence.md §2 (reviewed-not-tested) gives the real
@@ -491,14 +501,17 @@ class ArtificialIntelligence:
     # its own attribute raises TypeError at construction (native_combat
     # .register's hidden-field rule; pre-flight PF2): the walk never honours
     # a shadow. Read and write them as attributes, never through __dict__.
-    _status = native_combat.OwnedScalar(int, key="ain_status")
-    _has_focus = native_combat.OwnedScalar(bool, key="ain_has_focus")
+    # `init=` (Stage 9+10 Task A3): what the constructor chain assigned,
+    # written by the row init from the type's row plan.
+    _status = native_combat.OwnedScalar(int, key="ain_status", init=0)
+    _has_focus = native_combat.OwnedScalar(
+        bool, key="ain_has_focus", init=False)
     _got_focus_called = native_combat.OwnedScalar(
-        bool, key="ain_got_focus_called")
+        bool, key="ain_got_focus_called", init=False)
     _next_update_time = native_combat.OwnedScalar(
-        float, key="ain_next_update_time")
+        float, key="ain_next_update_time", init=0.0)
     _is_active_in_tree = native_combat.OwnedScalar(
-        bool, key="ain_is_active_in_tree")
+        bool, key="ain_is_active_in_tree", init=False)
     # A ROOT's focus and activation lists (Stage 5c Task 8, spec R10, plan
     # P20; our design): owned by the row too, which the walk's root end
     # reads and writes in C. A read is a fresh list (AttributeError while
@@ -509,6 +522,13 @@ class ArtificialIntelligence:
         "ain_focused", "ain_focused_set")
     _active_nodes = native_combat.RootNodeList(
         "ain_active", "ain_active_set")
+    # A root's "ET_AI_DONE already announced" flag (Stage 9+10 Task B4,
+    # spec §5.2 B-E5): owned by the row (`ain_done_fired`), which the
+    # roster's root end reads and sets in C. Absent until set (a read
+    # raises AttributeError, so `getattr(ai, "_done_event_fired", False)`
+    # is False).
+    _done_event_fired = native_combat.OwnedPresentBool(
+        "ain_done_fired", "ain_done_fired_set")
 
     # ── Owned links and flags (native App layer Stage 7c Task 3) ────────────
     # Fields only Python writes but the walk reads, OWNED by the node's row
@@ -521,23 +541,23 @@ class ArtificialIntelligence:
     # (`type(self)._ais.edit(...)` keeps the list's version, an assignment
     # takes a new one, spec §5.2). A subclass may not redefine one as its
     # own attribute (register raises at construction).
+    # The ship ref is the row init's own argument (no `init=`).
     _ship = native_combat.OwnedRef("Object", key="ain_ship")
-    _interruptable = native_combat.OwnedScalar(bool, key="ain_interruptable")
+    _interruptable = native_combat.OwnedScalar(
+        bool, key="ain_interruptable", init=True)
 
     def __init__(self, pShip=None, name: str = ""):
-        # The node's mirror row first (Stage 5c, spec R3): it lives exactly
-        # as long as this object.
-        native_combat.register(self, "AiNode")
-        self._ship = pShip
+        # The node's mirror row first (Stage 5c, spec R3), made in ONE call
+        # from the type's row plan (Stage 9+10 Task A3, spec §4.2 A3): the
+        # ship ref and every owned field's `init=` (this class's and its
+        # subclasses': `_status` US_ACTIVE, `_interruptable` True, the focus
+        # latch `_got_focus_called` False, the due stamp `_next_update_time`
+        # 0.0 so the first driver tick runs, `_is_active_in_tree` False,
+        # ...) are written there, so no constructor in the chain assigns an
+        # owned field. It lives exactly as long as this object.
+        _h.ai_node_init(self, pShip)
         self._name = name
-        self._interruptable = True
         self._paused = False
-        self._has_focus = False
-        # Whether this node's GotFocus has run since it gained focus (the
-        # walk's latch; Stage 5c: initialised here, where the oracle read an
-        # absent key as False).
-        self._got_focus_called = False
-        self._status = self.US_ACTIVE
         # External-function registry (SDK RegisterExternalFunction): every
         # Appc AI exposes this surface so preprocessors like FireScript can
         # do ``self.pCodeAI.RegisterExternalFunction("SetTarget", ...)``
@@ -546,20 +566,15 @@ class ArtificialIntelligence:
         # the base no-op (see below) — registration storage lives here so
         # the call site doesn't care about node type.
         self._external_functions: dict = {}
-        # Per-node update cadence (game seconds). The driver consults this to
-        # decide whether a node's own Update runs this tick (see
-        # ai_driver._tick_plain / _tick_preprocessing). Starts at 0.0 so the
-        # very first driver tick (game_time >= 0) always runs. Lives on the
-        # base so every node type — not just PlainAI — can be rescheduled by
-        # ForceUpdate. Interior nodes that don't self-gate simply ignore it.
-        self._next_update_time: float = 0.0
-        # Node-in-tree activation state (BaseAI vtable +0x20/+0x24 in
-        # ai-architecture.md Sec.6) -- distinct from IsActive()/_status
-        # (US_ACTIVE vs US_DORMANT/US_DONE, "is this node's own work
-        # currently eligible"). This is "has the AI driver's dispatch
-        # reached this node on the active path this tick", set/cleared by
-        # SetActive()/SetInactive() below.
-        self._is_active_in_tree: bool = False
+        # `_next_update_time` (row init: 0.0) is the per-node update cadence
+        # in game seconds, which the driver consults to decide whether a
+        # node's own Update runs this tick (ai_driver._tick_plain /
+        # _tick_preprocessing); on the base so ForceUpdate can reschedule
+        # any node. `_is_active_in_tree` (row init: False) is node-in-tree
+        # activation (BaseAI vtable +0x20/+0x24, ai-architecture.md Sec.6),
+        # distinct from IsActive()/_status: "has the driver's dispatch
+        # reached this node on the active path this tick", set and cleared
+        # by the walk's activation edge (and SetInactive() below).
         # Per-node script-exception record, set by
         # ai_driver._report_script_error (from the native walk, or from
         # _run_script_step for Python callers) when this node's SDK script
@@ -568,19 +583,16 @@ class ArtificialIntelligence:
         # for inspection (the AI inspector may surface it later); always
         # eagerly initialised so a reader always finds it.
         self._last_script_error: "tuple | None" = None
-        type(self)._allocate_id(self)
+        # self._id = ArtificialIntelligence._next_id, the counter advanced,
+        # and the id's entry in the native map (Stage 9+10 Task B6,
+        # ai_ids.h; the old _allocate_id).
+        _h.ai_id_init(self)
 
     def __reduce_ex__(self, protocol):
         return (_rebuild_row, (type(self), "AiNode"), _row_state(self))
 
     def __setstate__(self, state) -> None:
         _set_row_state(self, state)
-
-    @classmethod
-    def _allocate_id(cls, ai) -> None:
-        ai._id = ArtificialIntelligence._next_id
-        ArtificialIntelligence._next_id += 1
-        ArtificialIntelligence._registry[ai._id] = weakref.ref(ai)
 
     # ── Identity ─────────────────────────────────────────────────────────────
     def GetID(self) -> int:               return self._id
@@ -650,10 +662,10 @@ class ArtificialIntelligence:
         """
         self._status = self.US_ACTIVE
         self._next_update_time = 0.0
-        # `_preprocessing_instance` is owned (Stage 7c Task 3): the
-        # attribute, never GetPreprocessingInstance (which creates one).
-        d = getattr(self, "__dict__", {})
-        inst = d.get("_script_instance") or \
+        # `_script_instance` (Stage 9+10 Task A2) and `_preprocessing_
+        # instance` (Stage 7c Task 3) are owned: the attributes, never
+        # GetScriptInstance / GetPreprocessingInstance (which create one).
+        inst = getattr(self, "_script_instance", None) or \
             getattr(self, "_preprocessing_instance", None)
         reset = getattr(inst, "Reset", None) if inst is not None else None
         if callable(reset):
@@ -773,15 +785,12 @@ class ArtificialIntelligence:
     # path this tick), guarded so each fires exactly once per transition --
     # not every tick. This is a different question from IsActive()
     # (US_ACTIVE vs DORMANT/DONE) above; do not conflate the two.
-    def SetActive(self) -> None:
-        """Node became active in the tree. Appc guards this with a byte flag
-        so it fires ONCE per activation, not every tick (BaseAI vtable
-        +0x20)."""
-        if self._is_active_in_tree:
-            return
-        self._is_active_in_tree = True
-        self._on_activated()
-
+    # The activation edge is the walk's own (ai_walk.cc `activation()`: the
+    # `_is_active_in_tree` row, then `_on_activated`); a node's SetActive is
+    # no App surface (the retail App lists none for ArtificialIntelligence)
+    # and nothing called it, so it is gone (A+B review M-3). SetInactive
+    # stays: the tree detach's attribute body (row-less roots, off the main
+    # thread) calls it.
     def SetInactive(self) -> None:
         """Node was deactivated (BaseAI vtable +0x24). Matching edge."""
         if not self._is_active_in_tree:
@@ -841,10 +850,21 @@ _c_getters.install(ArtificialIntelligence)
 # ── PlainAI ──────────────────────────────────────────────────────────────────
 
 class PlainAI(ArtificialIntelligence):
+    # OWNED by the node's row (native App layer Stage 9+10 Task A2, spec
+    # 2026-11-19-native-app-stage9-10 §4.2 A2; our design): the script
+    # instance kept as itself in `_script_instance_keep`, the row holding
+    # its presence, its id() and GotFocus / LostFocus's method flags for
+    # the node's focus instance. Read and write it as the attribute, never
+    # through __dict__.
+    _script_instance = native_combat.OwnedKeptInstance(
+        "ain_script_inst_set", "ain_script_inst_addr",
+        flags=("GotFocus", "LostFocus"),
+        flag_keys=("ain_focus_got", "ain_focus_lost"), focus=True,
+        init=None)
+
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
         self._script_module: str = ""
-        self._script_instance = None
         # _external_functions and _next_update_time inherited from the
         # ArtificialIntelligence base. _tick_plain gates on _next_update_time
         # (first Update fires at game_time >= 0.0) and reschedules it after each
@@ -861,25 +881,29 @@ class PlainAI(ArtificialIntelligence):
         imported or doesn't define the expected class — keeps Phase-1 mission
         init working for scripts we haven't validated yet.
         """
+        # The `_script_instance` writes are ONE host call each (Stage 9+10
+        # Task B5, native/src/host/ai_mutators.h); the import and the class
+        # call stay here, in order.
         self._script_module = module_name
         try:
             mod = __import__("AI.PlainAI." + module_name, None, None, [module_name])
             cls = getattr(mod, module_name, None)
             if cls is not None:
-                self._script_instance = cls(self)
+                _h.ai_set_script_instance(self, cls(self))
                 return
         except (ImportError, AttributeError):
             pass
         # Fallback: data-bag for unimplemented scripts.
-        self._script_instance = _AIScriptInstance(self)
+        _h.ai_set_script_instance(self, _AIScriptInstance(self))
 
     def GetScriptModule(self) -> str:
         return self._script_module
 
     def GetScriptInstance(self):
-        if self._script_instance is None:
-            self._script_instance = _AIScriptInstance(self)
-        return self._script_instance
+        inst = self._script_instance        # owned kept field: read once
+        if inst is None:
+            inst = self._script_instance = _AIScriptInstance(self)
+        return inst
 
     # RegisterExternalFunction / GetExternalFunctions / CallExternalFunction
     # are inherited from the base; PlainAI only has to say WHICH instance a
@@ -903,21 +927,19 @@ class PriorityListAI(ArtificialIntelligence):
     # Owned with a version (Stage 7c Task 3, spec §5): handles and
     # priorities. AddAI is an EDIT (the version kept, as Python's in-place
     # append + sort); RemoveAI and RemoveAIByPriority REBIND (a new list).
-    _ais = native_combat.OwnedChildList(priority=True)
+    # Sorted (priority, ai) tuples — lowest priority first. Mission code
+    # adds AIs at differing priorities; SDK invokes them in priority order
+    # during the AI tick. Reads a tuple; the row init rebinds it empty.
+    _ais = native_combat.OwnedChildList(priority=True, init=())
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
-        # Sorted (priority, ai) tuples — lowest priority first. Mission
-        # code adds AIs at differing priorities; SDK invokes them in
-        # priority order during the AI tick. Reads a tuple.
-        self._ais = []
 
     def AddAI(self, ai, priority: int = 0) -> None:
-        # The in-place `append` then stable `sort` by priority, as one edit.
-        entries = list(self._ais)
-        entries.append((int(priority), ai))
-        entries.sort(key=lambda pair: pair[0])
-        type(self)._ais.edit(self, entries)
+        # The in-place `append` of `(int(priority), ai)` then stable `sort`
+        # by priority, as one edit (the version kept): ONE host call (Stage
+        # 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_child(self, ai, priority)
 
     def RemoveAI(self, ai) -> None:
         self._ais = [(p, a) for p, a in self._ais if a is not ai]
@@ -940,30 +962,30 @@ class SequenceAI(ArtificialIntelligence):
 
     # Owned by the node's row (Stage 5c Task 2; ArtificialIntelligence's
     # owned scalars above).
-    _current_index = native_combat.OwnedScalar(int, key="ain_current_index")
+    # `_current_index`: the child the walk resumes at (row init 0).
+    # `_loops_remaining`: passes remaining, -1 = forever (ai-architecture.md
+    # sec.2: the C++ node keeps the remaining-loop count at +0x34 and
+    # decrements it on wrap; row init 1).
+    _current_index = native_combat.OwnedScalar(
+        int, key="ain_current_index", init=0)
     _loops_remaining = native_combat.OwnedScalar(
-        int, key="ain_loops_remaining")
+        int, key="ain_loops_remaining", init=1)
     # Owned (Stage 7c Task 3): every child-list mutator is an EDIT (the
     # version kept, spec §5.2); `_skip_dormant` a bool.
-    _ais = native_combat.OwnedChildList()
-    _skip_dormant = native_combat.OwnedScalar(bool, key="ain_skip_dormant")
+    _ais = native_combat.OwnedChildList(init=())
+    _skip_dormant = native_combat.OwnedScalar(
+        bool, key="ain_skip_dormant", init=False)
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
-        self._ais = []
-        # The child the walk resumes at (Stage 5c: initialised here, where
-        # the walk read an absent attribute as 0).
-        self._current_index = 0
         self._loop_count: int = 1
-        # Passes remaining. -1 = forever (ai-architecture.md sec.2: the C++ node
-        # keeps the remaining-loop count at +0x34 and decrements it on wrap).
-        self._loops_remaining: int = 1
         self._reset_if_interrupted: bool = False
         self._double_check_all_done: bool = False
-        self._skip_dormant: bool = False
 
     def AddAI(self, ai) -> None:
-        type(self)._ais.edit(self, tuple(self._ais) + (ai,))
+        # `type(self)._ais.edit(self, tuple(self._ais) + (ai,))`: ONE host
+        # call (Stage 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_child(self, ai)
 
     def RemoveAI(self, ai) -> None:
         entries = list(self._ais)
@@ -1026,15 +1048,14 @@ class RandomAI(ArtificialIntelligence):
     # Owned (Stage 7c Task 3): AddAI is an EDIT (spec §5.2); the pick an
     # AiNode reference (the walk's draw stores it through aitree.cc's
     # current_child_set, the descriptor's store in C).
-    _ais = native_combat.OwnedChildList()
+    # `_current_child`: the child currently being ticked; re-picked when
+    # it reaches DONE (row init None).
+    _ais = native_combat.OwnedChildList(init=())
     _current_child = native_combat.OwnedRef(
-        "AiNode", key="ain_current_child")
+        "AiNode", key="ain_current_child", init=None)
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
-        self._ais = []
-        # The child currently being ticked; re-picked when it reaches DONE.
-        self._current_child = None
         # Children not yet drawn this cycle. The C++ node keeps this as an
         # "already tried" byte array (+0x2C) and draws only from the un-tried
         # entries, refilling when they run out — so every maneuver runs before any
@@ -1042,8 +1063,9 @@ class RandomAI(ArtificialIntelligence):
         self._untried: list = []
 
     def AddAI(self, ai) -> None:
-        """SDK Appc.RandomAI_AddAI — append a child AI."""
-        type(self)._ais.edit(self, tuple(self._ais) + (ai,))
+        """SDK Appc.RandomAI_AddAI — append a child AI (the `_ais` edit is
+        ONE host call, Stage 9+10 Task B5)."""
+        _h.ai_add_child(self, ai)
         self._untried.append(ai)
 
     def GetAIs(self) -> list:
@@ -1073,15 +1095,24 @@ class PreprocessingAI(ArtificialIntelligence):
 
     # Owned by the node's row, and stores only an int 0-4 (Stage 5c Task 2;
     # spec R9, plan P17): native_combat.PreprocessStatusField.
+    # Last PS_* result from the preprocessor's Update, so cadence-skipped
+    # ticks (game_time < _next_update_time) can reproduce its effect instead
+    # of blindly dispatching the contained AI (ai_driver._tick_preprocessing;
+    # row init PS_NORMAL).
     _last_preprocess_status = native_combat.PreprocessStatusField(
-        key="ain_last_preprocess_status")
+        key="ain_last_preprocess_status", init=0)
     # Owned (Stage 7c Task 3, spec §4.4): the contained node as an AiNode
     # reference; the preprocessor and its method KEPT as themselves (the
     # row: the instance's presence / id() / class DamageEvent flag, the
     # method's presence, truth and interned id).
-    _contained_ai = native_combat.OwnedRef("AiNode", key="ain_contained")
-    _preprocessing_instance = native_combat.OwnedKeptInstance()
-    _preprocessing_method = native_combat.OwnedKeptMethod()
+    _contained_ai = native_combat.OwnedRef(
+        "AiNode", key="ain_contained", init=None)
+    _preprocessing_instance = native_combat.OwnedKeptInstance(
+        "ain_pre_inst_set", "ain_pre_inst_addr",
+        flags=("GotFocus", "LostFocus"),
+        flag_keys=("ain_focus_got", "ain_focus_lost"),
+        select_gate=True, focus=True, init=None)
+    _preprocessing_method = native_combat.OwnedKeptMethod(init="")
     # The arity probe's cache, `(inst, method, arity)`, OWNED by the row
     # (Stage 5c Task 4, spec R8): a view; the instance is kept alive in
     # `_preprocess_arity_cache_keep`.
@@ -1089,17 +1120,10 @@ class PreprocessingAI(ArtificialIntelligence):
 
     def __init__(self, pShip=None, name: str = ""):
         super().__init__(pShip, name)
-        self._contained_ai = None
-        self._preprocessing_method: str = ""
-        self._preprocessing_instance: "_AIScriptInstance | None" = None
-        # Last PS_* result from the preprocessor's Update, so cadence-skipped
-        # ticks (game_time < _next_update_time) can reproduce its effect
-        # instead of blindly dispatching the contained AI. See
-        # ai_driver._tick_preprocessing.
-        self._last_preprocess_status: int = PreprocessingAI.PS_NORMAL
 
     def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
+        # `self._contained_ai = ai`: ONE host call (Stage 9+10 Task B5).
+        _h.ai_set_contained(self, ai)
 
     def GetContainedAI(self):
         return self._contained_ai
@@ -1127,9 +1151,12 @@ class PreprocessingAI(ArtificialIntelligence):
                 return name[:-2]
             return name
 
+        # The field writes are ONE host call per form (Stage 9+10 Task B5,
+        # native/src/host/ai_mutators.h), in each form's order: the method
+        # then a fresh `_AIScriptInstance(self)` (made by the call), or the
+        # instance then the method.
         if len(args) == 1:
-            self._preprocessing_method = _normalize_method_name(args[0])
-            self._preprocessing_instance = _AIScriptInstance(self)
+            _h.ai_set_preprocessing(self, _normalize_method_name(args[0]))
         elif len(args) >= 2:
             # (script_instance, method_name) — keep the caller's object so
             # GetPreprocessingInstance returns what they constructed…
@@ -1144,8 +1171,8 @@ class PreprocessingAI(ArtificialIntelligence):
             # ship's whole AI (PS_DONE -> US_DONE). See engine/appc/ai_optimized.py.
             from engine.appc.ai_optimized import optimized_version_of
             instance = optimized_version_of(args[0])
-            self._preprocessing_instance = instance
-            self._preprocessing_method = _normalize_method_name(args[1])
+            _h.ai_set_preprocessing(
+                self, _normalize_method_name(args[1]), instance)
             # SDK preprocessor classes (SelectTarget, FireScript) call
             # self.pCodeAI.GetShip()/GetAllAIsInTree() throughout their
             # Update bodies. The C++ optimized engine wires pCodeAI when
@@ -1227,10 +1254,11 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
     # Owned (Stage 7c Task 3): the contained node, the EvalFunc KEPT as
     # itself (the row: its presence and id()), and the conditions as
     # Condition handles read as a tuple (AddCondition is a whole write).
-    _contained_ai = native_combat.OwnedRef("AiNode", key="ain_contained")
-    _evaluation_function = native_combat.OwnedKeptCallable()
+    _contained_ai = native_combat.OwnedRef(
+        "AiNode", key="ain_contained", init=None)
+    _evaluation_function = native_combat.OwnedKeptCallable(init=None)
     _conditions = native_combat.OwnedRefList(
-        "Condition", key="ain_conditions")
+        "Condition", key="ain_conditions", init=())
     # The EvalFunc memo, `(eval_fn, key, status)`, OWNED by the row (Stage
     # 5c Task 4, spec R8, plan P14): a view; a key that is not all exact
     # ints stores no entry; the function is kept alive in
@@ -1239,12 +1267,10 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
 
     def __init__(self, pShip=None, name: str = ""):
         ArtificialIntelligence.__init__(self, pShip, name)
-        self._contained_ai = None
-        self._evaluation_function = None
-        self._conditions = ()
 
     def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
+        # `self._contained_ai = ai`: ONE host call (Stage 9+10 Task B5).
+        _h.ai_set_contained(self, ai)
 
     def GetContainedAI(self):
         return self._contained_ai
@@ -1256,9 +1282,11 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
         return self._evaluation_function
 
     def AddCondition(self, cond: TGCondition) -> None:
-        # A whole write (Stage 7c Task 3): `tuple()` because a row-less
-        # node's handed-back value is a list (OwnedRefList).
-        self._conditions = tuple(self._conditions) + (cond,)
+        # A whole write (Stage 7c Task 3), `self._conditions =
+        # tuple(self._conditions) + (cond,)` (`tuple()` because a row-less
+        # node's handed-back value is a list, OwnedRefList): ONE host call
+        # (Stage 9+10 Task B5, native/src/host/ai_mutators.h).
+        _h.ai_add_condition(self, cond)
         cond.AddHandler(self)
         # Binding a condition to an AI is what wires its external-function
         # callbacks. Ten shipped Condition scripts have a
@@ -1295,13 +1323,21 @@ class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
     # ConditionTimer.Activate() and re-arms it -- but only when the AI
     # driver actually calls it on node (re)activation (see ai_driver.py
     # _reconcile_active), not once at AddCondition time.
+    #
+    # The walk runs this loop natively on an edge (Stage 9+10 Task B1;
+    # ai_walk.cc conditions_edge): `ain_hook` 1 names these two methods.
+    # They stay as `freeze_stock_hooks`' identity sentinels and so a Python
+    # caller (ArtificialIntelligence.SetInactive in the detach's attribute
+    # body, a subclass's super()) gets the same loop: each condition's
+    # SetActive / SetInactive as the native edge dispatches it, over the
+    # list as read.
     def _on_activated(self) -> None:
         for cond in self._conditions:
-            cond.SetActive()
+            _h.condition_set_active(cond, True)
 
     def _on_deactivated(self) -> None:
         for cond in self._conditions:
-            cond.SetInactive()
+            _h.condition_set_active(cond, False)
 
 
 def ConditionalAI_Create(pShip=None, name: str = "") -> ConditionalAI:
@@ -1387,6 +1423,14 @@ def _log_condition_event_failure(e) -> None:
 
 # The two Python bodies the native drains call (Stage 8d).
 _h.tickq_install(ObjectGroup._post_changed, _log_condition_event_failure)
+# The module the row init calls read (Stage 9+10 Task A3, ai_row_init.h).
+_h.ai_row_init_install(native_combat.__dict__)
+# The class and module the id calls read their counters from (Stage 9+10
+# Task B6, ai_ids.h).
+from engine.core import ids as _ids  # noqa: E402
+_h.ai_ids_install(ArtificialIntelligence, _ids.__dict__)
+# The stock hooks a row's hook verdict names, as defined (Stage 9+10 B1).
+native_combat.freeze_stock_hooks()
 
 
 # ── BuilderAI ────────────────────────────────────────────────────────────────
@@ -1403,10 +1447,14 @@ class BuilderAI(PreprocessingAI):
     Phase 1 captures the dependency graph; activation is Phase 2 work.
     """
     # Owned as bools (Stage 7c Task 3): the walk reads both on every
-    # visit; only ai_driver._activate_builder writes them.
-    _activated = native_combat.OwnedScalar(bool, key="ain_activated")
+    # visit; only the activation (ai_driver._activate_builder, whose body
+    # is C since Stage 9+10 Task B5) writes them.
+    # Activation state, set by the activation on the first
+    # tick; the row init writes both False (eager, not a getattr fallback).
+    _activated = native_combat.OwnedScalar(
+        bool, key="ain_activated", init=False)
     _activation_failed = native_combat.OwnedScalar(
-        bool, key="ain_activation_failed")
+        bool, key="ain_activation_failed", init=False)
 
     def __init__(self, pShip=None, name: str = "", module_name: str = ""):
         super().__init__(pShip, name)
@@ -1414,12 +1462,6 @@ class BuilderAI(PreprocessingAI):
         self._blocks: dict = {}                # name -> AI
         self._dependencies: list = []          # (block_name, dep_block_name)
         self._dep_objects: list = []           # (block_name, attr, value)
-        # Activation state — set by ai_driver._tick_builder on first tick.
-        # Eager init, not getattr-fallback (written when TGObject's
-        # catch-all __getattr__, removed in Stage 4d, broke the
-        # `getattr(self, "_field", None) is None` idiom).
-        self._activated: bool = False
-        self._activation_failed: bool = False
         self._activation_error: tuple[str, str] | None = None  # (exc_type, msg)
 
     def GetModuleName(self) -> str:
@@ -1442,6 +1484,31 @@ class BuilderAI(PreprocessingAI):
 
     def GetDependencyObjects(self) -> list:
         return list(self._dep_objects)
+
+
+# The stock descriptors the single-call mutators prove a node against, and
+# the data-bag SetPreprocessingMethod's one-argument form makes (Stage 9+10
+# Task B5, native/src/host/ai_mutators.h): an identity check, so a
+# subclass's own descriptor is its own (the descriptors' path).
+def _class_descriptor(cls, name):
+    """`name`'s descriptor as `cls` itself defines it (none runs)."""
+    return cls.__dict__[name]  # owned-guard: a class dict, not an instance's
+
+
+_h.ai_mutators_install({
+    "pl_ais": _class_descriptor(PriorityListAI, "_ais"),
+    "seq_ais": _class_descriptor(SequenceAI, "_ais"),
+    "rnd_ais": _class_descriptor(RandomAI, "_ais"),
+    "pre_contained": _class_descriptor(PreprocessingAI, "_contained_ai"),
+    "cnd_contained": _class_descriptor(ConditionalAI, "_contained_ai"),
+    "conditions": _class_descriptor(ConditionalAI, "_conditions"),
+    "script_instance": _class_descriptor(PlainAI, "_script_instance"),
+    "pre_instance": _class_descriptor(
+        PreprocessingAI, "_preprocessing_instance"),
+    "pre_method": _class_descriptor(PreprocessingAI, "_preprocessing_method"),
+    "activated": _class_descriptor(BuilderAI, "_activated"),
+    "bag": _AIScriptInstance,
+}, native_combat.__dict__)
 
 
 def BuilderAI_Create(pShip=None, name: str = "", module_name: str = "") -> BuilderAI:
@@ -2632,9 +2699,7 @@ def ArtificialIntelligence_GetAIByID(ai_id: int):
     + AI/Preprocessors.py:1405): an AI tree records leaf IDs via GetID() and
     later resolves them back through App.ArtificialIntelligence_GetAIByID for
     cross-tick dispatch (the tree may have been re-entrant-edited in
-    between, so a stale ID must safely return None).
+    between, so a stale ID must safely return None). The native id map's
+    answer (Stage 9+10 Task B6, ai_ids.h).
     """
-    ref = ArtificialIntelligence._registry.get(int(ai_id))
-    if ref is None:
-        return None
-    return ref()
+    return _h.ai_by_id(int(ai_id))

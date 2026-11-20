@@ -10,12 +10,28 @@ SetDestroyBrokenSystems(0) derelict keeps its subsystems.
 
 See docs/superpowers/specs/2026-06-20-warp-core-breach-design.md.
 """
+import sys as _sys
+
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
 
-CASCADE_DELAY = 1.5  # seconds from hull-0 to all-subsystems-0
+CASCADE_DELAY = _h.SUBSYS_CASCADE_DELAY  # 1.5 s from hull-0 to all-subsystems-0
 
-# Registry of pending cascades: each entry is {"ship": ship, "time_left": float}.
-_active: list[dict] = []
+# The registry of pending cascades is native (native App layer Stage 9+10
+# Task C2; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-
+# design.md §6.2 "C2 countdowns"; native/src/host/countdown_walks.h): a C
+# table of {ship, time_left}, walked LIVE (a cascade scheduled from a
+# DestroySystem handler is visited in the same walk), each due ship's
+# `_fire` (looked up by name at every call) called, then only the survivors
+# kept.
+#
+#   advance(dt)  tick every pending cascade; on expiry, zero all subsystems
+#   reset()      clear the registry (mission swap / test teardown)
+#   entries()    the registry read back: fresh {"ship", "time_left"} dicts
+advance = _h.subsys_cascade_advance
+reset = _h.subsys_cascade_reset
+entries = _h.subsys_cascade_entries
 
 
 def _destroy_broken_systems(ship) -> bool:
@@ -39,24 +55,7 @@ def schedule(ship) -> None:
     or is already scheduled is ignored."""
     if ship is None or not _destroy_broken_systems(ship):
         return
-    for entry in _active:
-        if entry["ship"] is ship:
-            return
-    _active.append({"ship": ship, "time_left": CASCADE_DELAY})
-
-
-def advance(dt: float) -> None:
-    """Tick every pending cascade; on expiry, zero all subsystems. Prunes."""
-    if not _active:
-        return
-    survivors = []
-    for entry in _active:
-        entry["time_left"] -= dt
-        if entry["time_left"] > 0.0:
-            survivors.append(entry)
-            continue
-        _fire(entry["ship"])
-    _active[:] = survivors
+    _h.subsys_cascade_schedule(ship)
 
 
 def _fire(ship) -> None:
@@ -83,6 +82,4 @@ def _fire(ship) -> None:
         dev_mode.log_swallowed("subsystem cascade fire", _e)
 
 
-def reset() -> None:
-    """Clear the registry (mission swap / test teardown)."""
-    _active.clear()
+_h.subsys_cascade_install((_sys.modules[__name__], "_fire"))

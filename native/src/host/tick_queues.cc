@@ -13,6 +13,7 @@
 // Released batches are freed last to first, as the Python lists were
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
+#include "walk_support.h"  // while_handling
 
 #include <deque>
 #include <utility>
@@ -90,29 +91,8 @@ PyObject* take_exception() {
 #endif
 }
 
-// `exc` is the exception being handled while `body` runs (sys.exc_info(),
-// and the __context__ of anything raised meanwhile), as an `except` arm
-// makes it: written into the thread's topmost exc_info item, the previous
-// value put back after (aitree.cc's while_handling; platform: the item is
-// read directly on 3.11-3.14, the public pair elsewhere).
-template <class F>
-PyObject* while_handling(PyObject* exc, F&& body) {
-#if PY_VERSION_HEX >= 0x030B0000 && PY_VERSION_HEX < 0x030F0000
-    _PyErr_StackItem* item = PyThreadState_Get()->exc_info;
-    PyObject* prev = item->exc_value;
-    item->exc_value = Py_NewRef(exc);
-    PyObject* r = body();
-    Py_XSETREF(item->exc_value, prev);
-    return r;
-#else
-    PyObject* prev = PyErr_GetHandledException();
-    PyErr_SetHandledException(exc);
-    PyObject* r = body();
-    PyErr_SetHandledException(prev);
-    Py_XDECREF(prev);
-    return r;
-#endif
-}
+// while_handling: walk_support.h (the ONE copy of its 3.11-3.14 gate).
+using dauntless::host::walk_support::while_handling;
 
 // Q1: `pending = list(_pending_alert_levels); del _pending_alert_levels[:];
 // for ship, level in pending: ship.SetAlertLevel(level)`. No try: a raise
@@ -411,6 +391,8 @@ PyMethodDef kDefs[] = {
 };
 
 }  // namespace
+
+int drain_condition_events() { return drain_conditions(); }
 
 int install(PyObject* module) {
     struct {

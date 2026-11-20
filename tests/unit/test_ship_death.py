@@ -134,17 +134,27 @@ def test_is_targetable_wreck_false_for_untracked_ship():
     assert ship_death.is_targetable_wreck(ship) is False
 
 
-def test_locks_clear_when_the_throes_end(monkeypatch):
-    """V7: the lock (and reticule) clear on the sample the dying phase ends."""
-    cleared = []
-    monkeypatch.setattr(ship_death, "_clear_target_locks",
-                        lambda s: cleared.append(s))
-    ship = FakeShip()
-    ship_death.begin(ship)
-    ship_death.advance(death_cascade.THROES_MIN / 2.0)
-    assert cleared == []                 # mid-throes: still locked
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    assert cleared == [ship]             # cleared at throes end
+def test_locks_clear_when_the_throes_end():
+    """V7: the lock (and reticule) clear on the sample the dying phase ends.
+    The scan is native since Stage 9+10 Task C1 (it is no patch point): seen
+    through a ship locked on the dying one, in a registered set."""
+    import App
+    from engine.appc.ships import ShipClass
+    victim = ShipClass(); victim.SetName("Victim")
+    shooter = ShipClass(); shooter.SetName("Shooter")
+    pSet = App.SetClass()
+    for s in (victim, shooter):
+        pSet.AddObjectToSet(s, s.GetName())
+    App.g_kSetManager.AddSet(pSet, "locks_at_end")
+    try:
+        shooter.SetTarget(victim)
+        ship_death.begin(victim)
+        ship_death.advance(death_cascade.THROES_MIN / 2.0)
+        assert shooter.GetTarget() is victim    # mid-throes: still locked
+        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        assert shooter.GetTarget() is None      # cleared at throes end
+    finally:
+        App.g_kSetManager._sets.pop("locks_at_end", None)
 
 
 def test_destroyed_event_fires_at_throes_not_linger():
@@ -288,7 +298,7 @@ def test_killing_blow_on_dying_ship_is_no_op():
     obj.DamageSystem(obj.GetHull(), 100.0)  # second blow -> still just dying
     effect_queue.boundary()
     assert obj.IsDying() == 1
-    assert len(ship_death._active) == 1
+    assert len(ship_death.entries()) == 1
 
 
 # --- Task 3: DestroySystem --------------------------------------------------
@@ -739,13 +749,16 @@ def test_anim_controller_texture_cells_default_and_set():
     """AnimTSParticleController defaults to a 1x1 grid (whole texture); the
     descriptor carries atlas_cols/atlas_rows; SetTextureCells overrides them."""
     from engine.appc import particles
+    particles.reset()
     c = particles.AnimTSParticleController_Create()
     c.CreateTarget("x.tga")
-    d = particles._descriptor_for(c, None)
+    particles.register(c)
+    (d,) = particles.snapshot_descriptors()
     assert d["atlas_cols"] == 1 and d["atlas_rows"] == 1   # default whole-texture
     c.SetTextureCells(8, 8)
-    d = particles._descriptor_for(c, None)
+    (d,) = particles.snapshot_descriptors()
     assert d["atlas_cols"] == 8 and d["atlas_rows"] == 8
+    particles.reset()
 
 
 def test_death_explosion_is_explosionA_8x8_sheet():
@@ -801,11 +814,15 @@ def test_emitter_seed_is_stable_and_distinct():
     constant across snapshots (a moving emitter must not re-roll particles
     every frame) and differs between emitters (no twin explosions)."""
     from engine.appc import particles
+    particles.reset()
     c1 = particles.AnimTSParticleController_Create()
     c2 = particles.AnimTSParticleController_Create()
-    s1a = particles._descriptor_for(c1, None)["seed"]
-    s1b = particles._descriptor_for(c1, None)["seed"]
-    s2 = particles._descriptor_for(c2, None)["seed"]
+    particles.register(c1)
+    particles.register(c2)
+    s1a, s2 = [d["seed"] for d in particles.snapshot_descriptors()]
+    particles.advance(0.5)            # a later frame
+    s1b = particles.snapshot_descriptors()[0]["seed"]
+    particles.reset()
     assert s1a == s1b                 # stable across snapshots
     assert s1a != s2                  # distinct between emitters
     assert 0.0 <= s1a < 1.0
@@ -814,19 +831,20 @@ def test_emitter_seed_is_stable_and_distinct():
 def test_descriptor_anchors_at_last_world_location_when_unresolved():
     """When the emit-from ship has no render instance (removed at death),
     the descriptor anchors at the ship's last world location so the
-    explosion finishes at the wreck site."""
+    explosion finishes at the wreck site. Native (Stage 9+10 D3): the ship's
+    row has no render instance, and its store position is the anchor."""
+    import App
     from engine.appc import particles
-
-    class _Loc:
-        x, y, z = 10.0, -5.0, 3.0
-
-    class _Wreck:
-        def GetWorldLocation(self):
-            return _Loc()
-
+    pSet = App.SetClass_Create()
+    wreck = App.ShipClass_Create()
+    pSet.AddObjectToSet(wreck, "Wreck")
+    wreck.SetTranslateXYZ(10.0, -5.0, 3.0)
+    particles.reset()
     c = particles.AnimTSParticleController_Create()
-    c.SetEmitFromObject(_Wreck())
-    d = particles._descriptor_for(c, resolve_attach=lambda obj: None)
+    c.SetEmitFromObject(wreck)
+    particles.register(c)
+    (d,) = particles.snapshot_descriptors()
+    particles.reset()
     assert d["instance_id"] is None
     assert d["emit_pos"] == (10.0, -5.0, 3.0)
 
@@ -884,12 +902,23 @@ def test_out_of_action_false_for_non_damageable_object():
 
 # ── explosion lights ─────────────────────────────────────────────────────
 # The death fireball is sprite-only in BC; these cover the dynamic lights that
-# make it actually cast onto nearby hulls.
+# make it actually cast onto nearby hulls. A blast is born at its ship's store
+# position, read through the ship's row (the native table, Stage 9+10 Task
+# D2), so these ships are real.
+
+def _lit_ship(radius, xyz=(0.0, 0.0, 0.0)):
+    """A real ship of `radius` at `xyz`, in a set."""
+    import App
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("Enemy1")
+    App.SetClass_Create().AddObjectToSet(ship, "Enemy1")
+    ship.SetRadius(radius)
+    ship.SetTranslateXYZ(*xyz)
+    return ship
 
 def test_begin_schedules_explosion_lights():
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 1.0, "y": 2.0, "z": 3.0})()
+    ship = _lit_ship(20.0, (1.0, 2.0, 3.0))
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)        # cascade fires blast 0
@@ -906,8 +935,7 @@ def test_explosion_light_radius_follows_the_fireball_size(monkeypatch):
     blast size tier is pinned to 1 (BC's base size)."""
     monkeypatch.setattr(death_cascade, "roll_blast_scale", lambda rand=None: 1.0)
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
@@ -927,8 +955,7 @@ def test_blasts_keep_lighting_the_scene_across_the_throes():
     (which bears them); ticking only the latter would make this vacuous.
     """
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
     # Pin the death window instead of leaving FakeShip.GetLifeTime at its
     # default "unset" sentinel (1e30): that sentinel sends
     # death_cascade.roll_duration down the RANDOM 5-15s branch, drawing from
@@ -959,7 +986,9 @@ def test_blasts_keep_lighting_the_scene_across_the_throes():
     # maximum possible one.
     assert lit_frames > int(pinned_duration * 60 * 0.5), (
         f"scene was lit for only {lit_frames} frames of the death")
-    assert not explosion_lights._sequences, "every blast should have been borne"
+    import _dauntless_host as _h
+    assert _h.explosion_lights_rows()[0] == [], \
+        "every blast should have been borne"
 
 
 def test_reset_clears_explosion_lights_too():
@@ -967,8 +996,7 @@ def test_reset_clears_explosion_lights_too():
     previous mission must not keep lighting the next one from its old
     world position."""
     from engine.appc import explosion_lights
-    ship = FakeShip(radius=20.0)
-    ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
+    ship = _lit_ship(20.0)
 
     ship_death.begin(ship)
     ship_death.advance(1.0 / 60.0)
@@ -1034,7 +1062,7 @@ def test_throes_duration_varies_per_ship():
         ship_death.reset()
         ship = CarveRecordingShip()
         ship_death.begin(ship)
-        durations.add(ship_death._active[0]["time_left"])
+        durations.add(ship_death.entries()[0]["time_left"])
     ship_death.reset()
     assert len(durations) > 1, "every ship got an identical death window"
     from engine.appc import death_cascade
@@ -1115,7 +1143,7 @@ def test_mission_set_lifetime_still_drives_the_window():
             return 4.0
     ship = TimedShip()
     ship_death.begin(ship)
-    assert ship_death._active[0]["time_left"] == pytest.approx(4.0)
+    assert ship_death.entries()[0]["time_left"] == pytest.approx(4.0)
 
 
 def test_reset_clears_cascades():

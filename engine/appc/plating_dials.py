@@ -80,6 +80,17 @@ _defaults: dict = dict(DEFAULTS)
 _dials: dict = dict(DEFAULTS)
 
 
+def _mirror() -> None:
+    """The two wear dials the native visible-damage advance reads
+    (native/src/host/damage_queues.h; Stage 9+10 Task C3), pushed on every
+    change of `_dials` (the old body read `current()` at each record)."""
+    import _dauntless_host as _h
+    _h.dq_set_plating(_dials["breach_wear"], _dials["deck_break_wear"])
+
+
+_mirror()
+
+
 def _f32_shortest(v: float) -> float:
     """The shortest decimal that round-trips float32 `v` (0.4f -> 0.4), so
     native defaults compare equal to the Python literals they mirror."""
@@ -111,6 +122,7 @@ def defaults() -> dict:
 def reset() -> None:
     global _dials
     _dials = dict(_defaults)
+    _mirror()
 
 
 def reset_state() -> None:
@@ -119,6 +131,7 @@ def reset_state() -> None:
     global _defaults, _dials
     _defaults = dict(DEFAULTS)
     _dials = dict(DEFAULTS)
+    _mirror()
 
 
 def current() -> dict:
@@ -148,6 +161,7 @@ def _clamp(name: str, v: float) -> float:
 def _step(name: str, direction: int) -> None:
     _dials[name] = _clamp(name, _dials[name] + (
         _STEP[name] if direction > 0 else -_STEP[name]))
+    _mirror()
     push()
 
 
@@ -155,6 +169,7 @@ def set_value(name: str, value: float) -> None:
     """Set one dial (clamped like a dial step) and push: the Developer
     Options rows write through here, the same path as / L O."""
     _dials[name] = _clamp(name, value)
+    _mirror()
     push()
 
 
@@ -162,6 +177,7 @@ def set_values(values: dict) -> None:
     """Several dials, one push."""
     for name, value in values.items():
         _dials[name] = _clamp(name, value)
+    _mirror()
     push()
 
 
@@ -188,4 +204,5 @@ def register() -> None:
         except ValueError:
             pass
     dev_dial_groups.register_group("plating", DIAL_ORDER, current, _step)
+    _mirror()
     push()

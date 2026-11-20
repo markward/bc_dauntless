@@ -148,13 +148,19 @@ def test_kind_of_answers_by_type_in_the_walk_order():
 
 
 def test_conditions_have_a_condition_row():
-    for c in (TGCondition(), ConditionScript()):
+    for c, hook in ((TGCondition(), 0), (ConditionScript(), 1)):
         h = slot(c)
         assert h >> 60 == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
         # Its fields are a condition's own (Task 3: the status; Stage 7c
-        # Task 3 deleted P14's exact flag: the row OWNS an int status).
-        assert _h.combat_dump(h) == {"cond_status": 0}
+        # Task 3 deleted P14's exact flag: the row OWNS an int status;
+        # Stage 9+10 Task A2: the hook, `_active` and the script instance
+        # with its Activate / Deactivate flags; Task A3: the hook decided
+        # by the type's row plan, TGCondition's 0, ConditionScript's 1).
+        assert _h.combat_dump(h) == {
+            "cond_status": 0, "cond_hook": hook, "cond_active": 0,
+            "cond_inst_set": 0, "cond_inst_addr": 0,
+            "cond_inst_activate": 0, "cond_inst_deactivate": 0}
 
 
 def test_the_kinds_are_named_in_order():

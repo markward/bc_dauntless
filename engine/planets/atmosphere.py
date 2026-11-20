@@ -61,20 +61,11 @@ def record_live(iid, key, set_name: str, obj_name: str, nif_path: str,
                             obj_name=obj_name, nif_path=nif_path, source=source))
 
 
-def iid_eq(a, b) -> bool:
-    """InstanceId equality: pybind's InstanceId has no __eq__, only readonly
-    `index`/`generation`, so plain `==` is identity there and would never
-    match two Python wrappers of the same engine instance. Plain values
-    (tests use strings) fall through to `==`."""
-    ai, bi = getattr(a, "index", None), getattr(b, "index", None)
-    if ai is not None and bi is not None:
-        return ai == bi and getattr(a, "generation", None) == getattr(b, "generation", None)
-    return a == b
-
-
 def forget_live(iid) -> None:
-    """Drop the live entry for a destroyed instance (any source)."""
-    _live[:] = [lp for lp in _live if not iid_eq(lp.iid, iid)]
+    """Drop the live entry for a destroyed instance (any source). An
+    InstanceId is a value (equal by index and generation), so any wrapper
+    of the same instance matches."""
+    _live[:] = [lp for lp in _live if lp.iid != iid]
 
 
 def live() -> tuple:

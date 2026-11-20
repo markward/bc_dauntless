@@ -28,7 +28,11 @@ racing the one `ship_death` fires at the end of its own throes. 24 SDK missions
 do kill-detection on those events, so double-firing them is a correctness bug,
 not a cosmetic one. The parameters and structure here are BC's; only the timer
 is ours, ticked by `ship_death.advance` so the cascade pauses with the game and
-clears on mission swap.
+clears on mission swap. Since native App layer Stage 9+10 Task C1 that tick
+is C (native/src/host/death_walk_core.h cascade_advance: `elapsed`, the
+blast index, the sound throttle, the final barrage), calling `_fire_blast`
+per due blast and `_fire_final` once; `begin` returns the plan for the
+native entry.
 
 The damage call goes straight to `ship.AddDamage` rather than through BC's
 `DamageableObject_GetObjectByID(...)` round-trip: that lookup exists only
@@ -51,6 +55,8 @@ sparks, the sound, the final barrage -- and draws the presentation generator
 roll. That is why the damage roll comes FIRST in `_fire`: BC draws the point
 before it.
 """
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
 from engine.appc import presentation_rng
 from engine.core import frame_profiler
@@ -133,9 +139,11 @@ PUFF_LIFE = 1.0            # per-puff life = the ANIMATION duration. The rendere
 PUFF_EMIT_INTERVAL = 0.2   # SDK CreateDebrisExplosion's own emit frequency
 PUFFS_MIN = 1              # puffs per blast, rolled per blast so explosions
 PUFFS_MAX = 5              # vary between small pops and fuller bursts
-SOUND_MIN_GAP = 0.4          # "don't play a sound for every explosion, or we
-                             # end up flooding all the 3D sound handles"
-FINAL_BARRAGE_LEAD = 2.5     # the big finish lands at fTotalLifeLeft - 2.5
+# "don't play a sound for every explosion, or we end up flooding all the 3D
+# sound handles" (0.4 s), and the big finish at fTotalLifeLeft - 2.5: the C
+# walk's constants (death_walk_core.h kSoundMinGap, kFinalBarrageLead).
+SOUND_MIN_GAP = _h.DEATH_SOUND_MIN_GAP
+FINAL_BARRAGE_LEAD = _h.DEATH_FINAL_BARRAGE_LEAD
 
 # A zero roll from GetRandomNumber(4) advances BC's loop by nothing, so its
 # worst case is unbounded. BC tolerates that; we cap it. The cap is ~3x the
@@ -196,56 +204,18 @@ def plan(duration: float, rand=None) -> list:
     return times
 
 
-def begin(ship, duration: float, rand=None) -> dict:
-    """Start a cascade for `ship` over `duration` seconds. Returns the state
-    `advance` ticks; the caller owns it (ship_death parks it on its entry, so
-    the registry reset clears cascades too)."""
-    return {
-        "ship": ship,
-        "duration": float(duration),
-        "elapsed": 0.0,
-        "blasts": plan(float(duration), rand),
-        "next_index": 0,
-        "last_sound_at": None,   # None = no sound played yet
-        "final_fired": False,
-        "rand": rand,
-    }
+def begin(ship, duration: float, rand=None) -> list:
+    """Plan a cascade for `ship` over `duration` seconds: the blast times
+    (`plan`, BC's stream unless `rand`). ship_death.begin hands them to the
+    native entry (`_h.death_begin`), whose walk fires them."""
+    return plan(float(duration), rand)
 
 
-def advance(state: dict, dt: float) -> None:
-    """Fire every blast whose time has come, then the final barrage."""
-    state["elapsed"] += dt
-    now = state["elapsed"]
-
-    blasts = state["blasts"]
-    while state["next_index"] < len(blasts) and blasts[state["next_index"]] <= now:
-        _fire(state, sound_ok=_sound_due(state, blasts[state["next_index"]]))
-        state["next_index"] += 1
-
-    # BC schedules the finish at fTotalLifeLeft - 2.5. A window shorter than the
-    # lead (an asteroid's 0.5 s) would put it in the past, so it fires at once
-    # rather than being skipped.
-    if not state["final_fired"]:
-        final_at = state["duration"] - FINAL_BARRAGE_LEAD
-        if now >= max(0.0, final_at):
-            _fire_final(state)
-            state["final_fired"] = True
-
-
-def _sound_due(state: dict, blast_time: float) -> bool:
-    """BC throttles death-explosion sounds to one per 0.4 s so the cascade does
-    not exhaust the 3D sound handles."""
-    last = state["last_sound_at"]
-    if last is not None and blast_time - last <= SOUND_MIN_GAP:
-        return False
-    state["last_sound_at"] = blast_time
-    return True
-
-
-def _fire(state: dict, sound_ok: bool) -> None:
+def _fire_blast(ship, sound_ok: bool, rand=None) -> None:
     """One explosion of the cascade: roll whether it damages, sample a point
     on the hull, maybe damage it there, then play the debris explosion (and
-    maybe a sound) at it.
+    maybe a sound) at it. The native walk calls it per due blast, with the
+    sound throttle's verdict and the plan's stream (None: BC's, `_rand`).
 
     The damage roll comes before the point (BC samples the point first): a
     damaging blast's point is gameplay and is drawn from the module random,
@@ -259,8 +229,7 @@ def _fire(state: dict, sound_ok: bool) -> None:
     must never cost the ship its damage. Raise-safe as a whole -- death logic
     cannot depend on VFX succeeding.
     """
-    ship = state["ship"]
-    rand = state["rand"] or _rand
+    rand = rand or _rand
     try:
         damaging = rand(10) < DAMAGE_CHANCE_IN_10
         with frame_profiler.scope("casc.point"):
@@ -292,12 +261,11 @@ def _fire(state: dict, sound_ok: bool) -> None:
         dev_mode.log_swallowed("death cascade blast", _e)
 
 
-def _fire_final(state: dict) -> None:
+def _fire_final(ship) -> None:
     """BC's closing barrage: sparks plus full-ship-radius explosions at fresh
     points, two more of them above the MEDIUM effect level. Presentation
     only, so every draw in it (the points, the SDK sparks and sound) is the
-    presentation generator's."""
-    ship = state["ship"]
+    presentation generator's. The native walk calls it once per death."""
     try:
         radius = float(ship.GetRadius())
         import App

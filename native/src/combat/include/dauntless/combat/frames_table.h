@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 #include "dauntless/combat/mirror.h"
@@ -20,5 +21,15 @@ struct BeamFrame {
 
 // Set handle -> its frame.
 using FrameTable = std::unordered_map<int64_t, BeamFrame>;
+
+// frames.to_render(view, pSet, *p): `p` (in pSet's coordinates) in RENDER
+// space, or nullopt (Python's None: another frame, -1 for either set).
+// Throws std::invalid_argument (frames_internal.h FramesUnanswerable) where
+// the table cannot answer as frames.py would: a set handle with no live Set
+// row, or a set missing from the table. For readers outside this library
+// (the host's VFX feeds); the feeds here use frames_internal.h directly.
+std::optional<Vec3> frames_to_render(const Mirror& m, const FrameTable& frames,
+                                     const Vec3& origin, int64_t view,
+                                     int64_t pset, const Vec3& p);
 
 }  // namespace dauntless::combat

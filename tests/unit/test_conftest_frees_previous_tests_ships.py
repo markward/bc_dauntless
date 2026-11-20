@@ -17,6 +17,12 @@ import weakref
 
 import App
 
+import pytest
+
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
+
 _left = {}
 
 

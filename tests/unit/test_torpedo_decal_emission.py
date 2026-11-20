@@ -53,35 +53,23 @@ class _Hull:
 
 
 class _Host:
-    """host_io spy holder: a successful mesh trace + a recording decal sink,
-    installed onto the host_io wrappers by the `host` fixture."""
+    """host_io spy holder: a successful mesh trace, installed onto the
+    host_io wrapper by the `make_host` fixture."""
     def __init__(self, normal):
         self._normal = normal          # 3-tuple, as the real binding returns
-        self.decal_calls = []
 
     def ray_trace_mesh(self, iid, origin, direction, max_dist):
         # (point, normal, t) — same shape the real binding returns.
         return ((5.0, 0.0, 0.0), self._normal, 5.0)
 
-    def damage_decal_add(self, instance_id, world_point, world_normal,
-                         radius, intensity, weapon_class, time,
-                         world_tangent=None, dent=0.0):
-        self.decal_calls.append(dict(
-            instance_id=instance_id, world_point=world_point,
-            world_normal=world_normal, weapon_class=weapon_class))
-
 
 @pytest.fixture
 def make_host(monkeypatch):
-    """Return a factory that installs an _Host spy onto the host_io wrappers
-    (ray_trace_mesh + damage_decal_add) and returns it. world_to_body → None
-    so the spark path never hits the strict real native binding."""
+    """Return a factory that installs an _Host spy onto host_io's
+    ray_trace_mesh and returns it."""
     def _factory(normal):
         h = _Host(normal=normal)
         monkeypatch.setattr(host_io, "ray_trace_mesh", h.ray_trace_mesh)
-        monkeypatch.setattr(host_io, "damage_decal_add", h.damage_decal_add)
-        monkeypatch.setattr(host_io, "hull_damage_add", lambda *a, **k: None)
-        monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
         return h
     return _factory
 
@@ -117,19 +105,26 @@ def test_update_all_forwards_resolved_hit_normal(make_host):
     assert abs(normal.z - 1.0) < 1e-6
 
 
-def test_torpedo_path_emits_decal_end_to_end(make_host):
-    """The full torpedo hit path (update_all -> apply_hit) emits a decal.
-    The target is a duck-typed fake with no mirror row, which
-    combat.apply_hit refuses since native App layer Stage 3e Task 6
-    (damage_refusals no_row): the Python body, combat._apply_hit, is the
-    reference pinned here."""
+def test_torpedo_path_emits_decal_end_to_end(make_host, monkeypatch):
+    """The full torpedo hit path (update_all -> apply_hit) hands the hit's
+    presentation everything its decal needs: the normal, hull damage, an
+    instance map, persist_decal, a scorch weapon. The target is a duck-typed
+    fake with no mirror row, which combat.apply_hit refuses since native App
+    layer Stage 3e Task 6 (damage_refusals no_row): the Python body,
+    combat._apply_hit, is the reference pinned here. The decal itself is
+    HIT_PRESENT's native body's (Stage 9+10 Task D5), which reads the ship
+    ROW's instance -- a row-less fake has none; the decal's own gates are
+    pinned on real ships by test_decal_emission."""
     from engine.appc.combat import _apply_hit as apply_hit
-    from engine.appc import damage_decals as dd
+    from engine.appc import hit_feedback
+    from tests.helpers.hit_present_spy import observe
 
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
     src = _FakeShip(-100, 0, 0)
     target = _FakeShip(5, 0, 0, radius=10.0)
-    torp = _torp(src)
-    host = make_host(normal=(0.0, 0.0, 1.0))
+    _torp(src)
+    make_host(normal=(0.0, 0.0, 1.0))
     ship_instances = {target: "IID"}
 
     hits = update_all(0.1, [src, target], ship_instances=ship_instances)
@@ -142,10 +137,13 @@ def test_torpedo_path_emits_decal_end_to_end(make_host):
                   weapon_type="torpedo", hardpoint_weapon=torpedo)
     effect_queue.boundary()             # the tick boundary
 
-    assert len(host.decal_calls) == 1, "torpedo hull hit did not emit a decal"
-    call = host.decal_calls[0]
-    assert call["instance_id"] == "IID"
-    assert call["weapon_class"] == dd.WEAPON_CLASS_SCORCH
+    [kw] = calls.hits
+    assert kw["ship"] is target
+    assert kw["normal"] is not None, "torpedo hull hit lost its normal"
+    assert abs(kw["normal"].z - 1.0) < 1e-6
+    assert kw["absorbed_hull"] > 0.0
+    assert kw["ship_instances"] and kw["persist_decal"]
+    assert kw["weapon_type"] == "torpedo"
 
 
 @pytest.fixture(autouse=True)

@@ -15,11 +15,14 @@ step (host_loop._advance_combat), and compares after every tick:
   hit's presentation, HIT_PRESENT as hit_feedback.present delivers it at
   the tick boundary in both arms (k3_fight.spy_hits: since Stage 3b a spy
   on combat.apply_hit is not obeyed, and the kernel's pulses never call
-  it), in order; and every
-  hit_feedback.beam_contact (arguments by .hex(), and the shields_block it
-  acted on: the kwarg when given, else its own evaluation) -- presentation,
-  compared per tick as a multiset (ruling Q1, spec 2026-11-02 §5: K2
-  presents resting contacts after the step's last record);
+  it), in order; and every resting contact's inputs, the arguments the
+  deleted hit_feedback.beam_contact took (by .hex(), and the shields_block
+  it acted on: the kwarg when given, else its own evaluation), from the
+  oracle's rest_contact hook and the native drain's "k2_rest" report
+  (k3_fight.spy_rest_contacts; Stage 9+10 Task E1 cut the oracle's rest
+  presentation: R11's vectors hold what a rest presents) -- compared per
+  tick as a multiset (ruling Q1, spec 2026-11-02 §5: K2 presents resting
+  contacts after the step's last record);
 - the event log (every AddEvent: type, source, destination, tick, order; a
   weapon hit's damage, point and normal by .hex()).
 
@@ -50,7 +53,6 @@ from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
-from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers import oracle_k0  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
@@ -65,9 +67,10 @@ from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
-    ShieldedContact, capture_native_shield_hits, compare_calls, contact_row,
-    spy_hits)
+    RestRow, ShieldedContact, capture_native_shield_hits, compare_calls,
+    contact_row, spy_hits, spy_rest_contacts)
 
 DT = 1.0 / 60.0
 
@@ -199,7 +202,6 @@ class World:
     def _spy(self, mp):
         bank_stop = ws.PhaserBank.StopFiring
         sys_stop = ws.PhaserSystem.StopFiring
-        beam_contact = hit_feedback.beam_contact
 
         def bank_spy(bank, _orig=bank_stop):
             # A FIRING bank's stop only: a stop of a bank not firing is pure
@@ -224,11 +226,12 @@ class World:
             return _orig(sys_, *args)
 
         def contact_spy(**kw):
-            # What it acts on: the kwarg (K2 passes the loop's answer) or its
-            # own evaluation (the Python path; K2 when the loop had none).
+            # A resting contact's inputs (Stage 9+10 Task E1: the oracle's
+            # rest_contact hook, the native drain's "k2_rest" report;
+            # k3_fight.spy_rest_contacts). What it acts on: the kwarg (K2
+            # passes the loop's answer) or its own evaluation (the oracle).
             # A shielded contact on a target with an instance id is a
-            # ShieldedContact: its shield hit stands for it in the compare
-            # (the drain presents most natively).
+            # ShieldedContact: left out of the compare in both arms.
             if "shields_block" in kw:
                 acted = kw["shields_block"]
             else:
@@ -241,7 +244,6 @@ class World:
                 self.instances, _hx(kw.get("weapon_type")),
                 _hx(kw.get("radius")), _hx(acted)), acted,
                 kw["ship_instances"], kw["ship"]))
-            return beam_contact(**kw)
 
         def shield_row(point, rgba, intensity, radius):
             return ("shield_hit", self.n,
@@ -257,17 +259,29 @@ class World:
 
         def native_hit(item):
             # A splash the K2 drain presented natively (its capture): the
-            # row shield_spy logs for the same push.
+            # row shield_spy logs for the same push. A RestRow: the oracle
+            # presents no rest any more (its rest presentation is cut, Task
+            # E1), so compare_calls leaves it out; R11's vectors hold it.
             _b, _t, _iid, view, _rel, rgba, intensity, radius = item
-            self.calls.append(shield_row(view, rgba, intensity, radius))
+            self.calls.append(RestRow(shield_row(view, rgba, intensity,
+                                                 radius)))
 
         mp.setattr(ws.PhaserBank, "StopFiring", bank_spy)
         mp.setattr(ws.PhaserSystem, "StopFiring", sys_spy)
         # (K0 has no override guard, phase 6 A2: the bank spy does not make
         # it stand down; a drained bank's stop is logged natively.)
-        mp.setattr(hit_feedback, "beam_contact", contact_spy)
+        spy_rest_contacts(mp, contact_spy, ship_instances=self.instances)
         mp.setattr(host_io, "shield_hit", shield_spy)
         capture_native_shield_hits(mp, native_hit)
+
+        def hit_present_shield(kind, *a):
+            # A HIT_PRESENT's shield flash (its delivery is native in both
+            # arms since Stage 9+10 Task D5): the row shield_spy logged for
+            # the deleted dispatch's host_io.shield_hit call.
+            if kind == "hit_shield":
+                _iid, view, _rel, rgba, intensity, radius = a
+                self.calls.append(shield_row(view, rgba, intensity, radius))
+        presentation_observer.add(mp, hit_present_shield)
         # Every hit as its HIT_PRESENT delivers it, in both arms; the
         # after_hit hooks after each.
         spy_hits(mp, self.calls, lambda: self.n, self.label, _hx,
@@ -574,7 +588,12 @@ def test_off_system_stops_every_tick(monkeypatch):
 
 
 def _tracked(w):
-    return TrackedInstances({w.ships["Vorcha"]: _h.InstanceId()})
+    """The session map as the host has it: an OWNING TrackedInstances (its
+    doors write each ship row's obj_iid, which HIT_PRESENT's native body
+    reads since Stage 9+10 Task D5; a non-owning map gave the deleted
+    Python dispatch its instance through the map handover instead)."""
+    return TrackedInstances({w.ships["Vorcha"]: _h.InstanceId()},
+                            owns_rows=True)
 
 
 def _native_only(monkeypatch, ships, script, ticks, instances=None,
@@ -1330,35 +1349,6 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
     assert during and not any(during), during
 
 
-# ── A drained rest's points keep Python's object identity ───────────────────
-
-def test_contact_points_keep_tier_identity():
-    """`_k2_points` rebuilds a drained rest's points as the Python made them:
-    the fallback tier's impact IS target_pos, the origin tier's IS
-    emitter_pos, the mesh and sphere tiers' are their own points; a missing
-    normal or bubble is None."""
-    e, t = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)
-    for tier, impact in (("fallback", t), ("origin", e),
-                         ("mesh", (7.0, 8.0, 9.0)),
-                         ("sphere", (7.5, 8.5, 9.5))):
-        normal = (0.0, 1.0, 0.0) if tier == "mesh" else None
-        bubble = (1.5, 2.5, 3.5) if tier == "sphere" else None
-        emitter, target_pos, point, n, b = nc._k2_points(
-            e, t, impact, normal, tier, bubble)
-        assert isinstance(point, TGPoint3)
-        assert _hx(point) == _hx(TGPoint3(*impact))
-        assert (point is target_pos) == (tier == "fallback"), tier
-        assert (point is emitter) == (tier == "origin"), tier
-        assert _hx(emitter) == _hx(TGPoint3(*e))
-        assert _hx(target_pos) == _hx(TGPoint3(*t))
-        assert (n is None) == (normal is None)
-        assert (b is None) == (bubble is None)
-        if n is not None:
-            assert isinstance(n, TGPoint3) and _hx(n) == _hx(TGPoint3(*normal))
-        if b is not None:
-            assert isinstance(b, TGPoint3) and _hx(b) == _hx(TGPoint3(*bubble))
-
-
 # ── A target (or walked ship) whose class K2 never saw (Ruling C2, item 2) ──
 
 def _aim_galaxy_at_a_rowless(mp, w, cls):
@@ -1801,20 +1791,20 @@ def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
 
 # ── Round trips Task 3: resting contacts batched, offline stops logged ──────
 #
-# A resting contact (`flush_dwell <= 0`: _phaser_contact's beam_contact
-# branch, presentation only): the kernel queues it, in walk order, with its
-# power level, shields answer, instance and view offset as they were at
-# contact time, and the queue is presented once, after DONE (combat_k2_drain;
-# spec 2026-11-02 §4.3-4.4): the shield splashes it can, natively, by the
-# drain itself; the rest by run_k2's Python batch, from the entries the
-# drain returns. An offline system whose banks are all idle is stopped with
-# the system's five writes and each bank's StopFiring writes, logged.
+# A resting contact (`flush_dwell <= 0`, presentation only): the kernel
+# queues it, in walk order, with its power level, shields answer, instance
+# and view offset as they were at contact time, and the queue is presented
+# once, after DONE (combat_k2_drain; spec 2026-11-02 §4.3-4.4): every one
+# natively by the drain itself since Stage 9+10 Task E1 (native/src/host/
+# k2_present.h; the Python batch and beam_contact are gone). An offline
+# system whose banks are all idle is stopped with the system's five writes
+# and each bank's StopFiring writes, logged.
 
 def _spy_k2_records(mp, log):
     """Log every K2 record as it is returned (DONE: the only kind since
     Stage 3b) -- ("DONE", None) -- and every drain: ("DRAIN", [(flush,
-    level, shields) of each entry it returned], how many it presented
-    natively)."""
+    level, shields) of each rest queued for it (combat_k2_rests, TEST-ONLY,
+    read before it)], how many it presented)."""
     names = {v: k for k, v in _h.combat_k2_kinds().items()}
     real, real_drain = _h.combat_k2_next, _h.combat_k2_drain
 
@@ -1825,24 +1815,24 @@ def _spy_k2_records(mp, log):
 
     def drain_spy():
         before = _h.combat_k2_counts()["k2_present_native"]
-        entries = real_drain()
-        log.append(("DRAIN", [(e[13], e[14], e[12]) for e in entries],
+        queued = _h.combat_k2_rests()
+        out = real_drain()
+        log.append(("DRAIN", [(e[13], e[14], e[12]) for e in queued],
                     _h.combat_k2_counts()["k2_present_native"] - before))
-        return entries
+        return out
     mp.setattr(_h, "combat_k2_next", spy)
     mp.setattr(_h, "combat_k2_drain", drain_spy)
 
 
 def _mark_contacts(w, mp, log):
-    """Each beam_contact also marks the record log (native arm), so a test
-    sees where the presentations ran among the records."""
-    inner = hit_feedback.beam_contact
-
-    def mark(**kw):
-        if w.native:
+    """Each resting contact the drain presents also marks the record log
+    (native arm; the presentation observer's "k2_rest", made inside the
+    drain, so before its DRAIN row), so a test sees where the
+    presentations ran among the records."""
+    def mark(kind, *a):
+        if kind == "k2_rest" and w.native:
             log.append(("beam_contact", w.n))
-        return inner(**kw)
-    mp.setattr(hit_feedback, "beam_contact", mark)
+    presentation_observer.add(mp, mark)
 
 
 def _spy_presentation(w, mp):
@@ -1861,18 +1851,33 @@ def _spy_presentation(w, mp):
 
     mp.setattr(hit_vfx, "spawn", spawn_spy)
 
+    # A HIT_PRESENT's hull visual (native in both arms since Stage 9+10
+    # Task D5): the row spawn_spy logged for the deleted dispatch's
+    # hit_vfx.spawn. A K2 rest's ("k2_rest" first) stays out, as before.
+    source = [None]
+
+    def native(kind, *a):
+        if kind in ("k2_rest", "hit_present"):
+            source[0] = kind
+        elif kind == "hit_vfx" and source[0] == "hit_present":
+            (position, normal, severity, _iid, body, _bn, weapon_kind,
+             spark_count, pset) = a
+            w.calls.append((
+                "vfx", w.n, _hx(TGPoint3(*position)),
+                _hx(None if normal is None else TGPoint3(*normal)),
+                repr(hit_vfx.Severity(severity)), weapon_kind, spark_count,
+                repr(None if body is None else tuple(body)), w.label(pset)))
+    presentation_observer.add(mp, native)
+
 
 def test_resting_contacts_presented_after_the_steps_last_record(
         monkeypatch):
     """A volley each way, the Vor'cha's shields up and then down. Each
     tick's resting contacts are presented after the step's one record,
-    DONE, from its one drain -- the Vor'cha's shield splashes by the drain
-    itself (it has an instance in the viewed set), in walk order, exactly
-    the shield hits the Python step pushes; every other contact (the
-    Galaxy has no instance; the Vor'cha unshielded) by the Python batch,
-    the same beam_contact calls, in the same order, as the Python step
-    makes -- and the hit VFX they draw equal Python's (per tick, as a
-    multiset)."""
+    DONE, inside its one drain, every one natively (Stage 9+10 Task E1):
+    the drain presents each queued rest, none comes back to Python, and
+    each tick's rests are the oracle's, in walk order -- the same contact
+    inputs (beam_contact's arguments) as the reference step makes."""
     log = []
     _spy_k2_records(monkeypatch, log)
 
@@ -1898,40 +1903,34 @@ def test_resting_contacts_presented_after_the_steps_last_record(
     assert not _refusals(counts), counts
     resting = _calls(nat, "beam_contact")
     native = counts.get("k2_present_native", 0)
-    assert native > 0 and resting, (counts, len(resting))
-    assert counts.get("k2_batched_contacts", 0) == len(resting) + native, \
-        counts
-    assert counts.get("k2_present_python", 0) == len(resting), counts
+    assert native > 0 and len(resting) == native, (counts, len(resting))
+    assert counts.get("k2_batched_contacts", 0) == native, counts
+    assert counts.get("k2_present_python", 0) == 0, counts
+    assert counts.get("k2_present_gone", 0) == 0, counts
     assert {r[0] for r in log} == {"DONE", "DRAIN", "beam_contact"}, \
         log[:10]
-    # Every presentation follows the step's DONE and its drain: the drain
-    # presents its native ones, then one beam_contact per entry it returned;
-    # nothing is presented between records.
-    drained = presented = 0
+    # Every presentation follows the step's DONE, inside its drain: each
+    # DRAIN row is preceded by one mark per rest it presented, and those by
+    # the DONE; nothing is presented between records.
+    drained = 0
     for i, row in enumerate(log):
         if row[0] != "DRAIN":
             continue
-        assert log[i - 1][0] == "DONE", log[i - 1:i + 1]
-        assert all(f == 0.0 for f, _l, _s in row[1]), row
         n = len(row[1])
-        assert [r[0] for r in log[i + 1:i + 1 + n]] == ["beam_contact"] * n
+        assert row[2] == n, row
+        assert all(f == 0.0 for f, _l, _s in row[1]), row
+        assert [r[0] for r in log[i - n:i]] == ["beam_contact"] * n
+        assert log[i - n - 1][0] == "DONE", log[i - n - 1:i + 1]
         drained += n
-        presented += row[2]
     assert drained == len(resting) == sum(
         1 for r in log if r[0] == "beam_contact")
-    assert presented == native
-    assert max(len(r[1]) + r[2] for r in log if r[0] == "DRAIN") > 1, \
-        log[:20]
-    # Walk order: each tick's natively presented splashes are the Python
-    # step's Vor'cha shield hits, in its order; its other contacts are the
-    # Python batch's, in its order.
+    assert max(len(r[1]) for r in log if r[0] == "DRAIN") > 1, log[:20]
+    # Walk order: each tick's rests are the reference's, the same inputs in
+    # the same order (shielded ones included: ShieldedContact rows).
     for t in range(1, 161):
-        assert [c for c in _calls(nat, "shield_hit") if c[1] == t] == \
-            [c for c in _calls(ref, "shield_hit") if c[1] == t], t
-        assert [c for c in _calls(nat, "beam_contact") if c[1] == t] == \
-            [c for c in _calls(ref, "beam_contact") if c[1] == t
-             and not (isinstance(c, ShieldedContact)
-                      and c[2] == "Vorcha")], t
+        assert [tuple(c) for c in _calls(nat, "beam_contact")
+                if c[1] == t] == \
+            [tuple(c) for c in _calls(ref, "beam_contact") if c[1] == t], t
 
 
 def _lit_volley(w):
@@ -2072,62 +2071,22 @@ def test_rest_on_target_killed_later_in_step_presents_once(monkeypatch):
     rest = len(nat.lit) - 1
     at = [c[1] for c in _calls(nat, "beam_contact")]
     assert at == [1] * rest, at
-    assert counts["k2_present_python"] == rest, counts
+    assert (counts["k2_present_native"], counts["k2_present_python"]) == (
+        rest, 0), counts
 
 
-def test_drained_rest_naming_a_freed_object_is_skipped(monkeypatch):
-    """A drained entry whose bank, target, ship or system was freed between
-    its queueing and the drain (its handle names no pinned or live object)
-    is skipped and counted, never raised: Python would have presented it
-    before the free. The other entries still present."""
-    nc.configure({})
-    ran = []
-    monkeypatch.setattr(nc, "_k2_present_rest",
-                        lambda e, *a, **kw: ran.append(e[0]))
-    walk = nc._K2Walk()
-    live = App.ShipClass_Create("Live")
-    h = nc.slot(live)
-    gone = h + 1 if nc.row_object(h + 1) is None else h + 2
-    assert nc.row_object(gone) is None
-    row = (h, h, h, h) + (None,) * 10 + (2, None, None)
-    dead = (h, gone, h, h) + (None,) * 10 + (2, None, None)
-    nc._k2_present_batch([dead, row], walk, DT, None)
-    assert ran == [h]
-    c = nc.counts()
-    assert (c["k2_present_gone"], c["k2_present_python"]) == (1, 1), c
-
-
-def test_batch_reraises_the_first_raise_noting_the_later_ones(monkeypatch):
-    """Review Focus 2. Two of three presentations raise: all three run, the
-    first exception is re-raised, and the later one rides on it as a note
-    (its type and message), never dropped silently."""
-    nc.configure({})
-    ran = []
-
-    def run(e, *a, **kw):
-        ran.append(len(ran))
-        if len(ran) == 1:
-            raise KeyError("first")
-        if len(ran) == 3:
-            raise ValueError("third")
-    monkeypatch.setattr(nc, "_k2_present_rest", run)
-    ship = App.ShipClass_Create("Live")
-    h = nc.slot(ship)
-    row = (h, h, h, h) + (None,) * 10 + (2, None, None)
-    with pytest.raises(KeyError) as e:
-        nc._k2_present_batch([row, row, row], nc._K2Walk(), DT, None)
-    assert ran == [0, 1, 2]
-    notes = getattr(e.value, "__notes__", [])
-    assert len(notes) == 1 and "ValueError" in notes[0] \
-        and "third" in notes[0], notes
+# A drained rest naming a freed object: skipped and counted natively
+# (k2_present_gone), tests/unit/test_presentation_observer_rows.py (Stage
+# 9+10 Task E1; the Python batch and its re-raise are gone).
 
 
 def test_abandoned_step_presents_nothing_next_step(monkeypatch):
-    """Review Focus 3. The drain's Python batch raises on its first entry
-    (the only Python a K2 session runs before it ends): run_k2 abandons the
-    session, so the rest of that batch is the batch's to finish (it does,
-    then re-raises: test_batch_reraises...), and the next tick's drain
-    presents only its own."""
+    """Review Focus 3. A Python error inside the drain (here the TEST-ONLY
+    presentation observer raising on the tick's first rest: the drain is
+    native since Stage 9+10 Task E1, and only the observer or walk.live can
+    raise in it) ends the drain: the rests after it are not presented,
+    run_k2 abandons the session, the queue is gone, and the next tick's
+    drain presents only its own."""
 
     class Boom(Exception):
         pass
@@ -2137,21 +2096,19 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
         try:
             _lit_setup(w, mp)
             raised = []
-            real = nc._k2_present_rest
 
-            def boom(e, *a, **kw):
-                if not raised:
+            def boom(kind, *a):
+                if kind == "k2_rest" and not raised:
                     raised.append(w.n)
                     raise Boom()
-                return real(e, *a, **kw)
-            mp.setattr(nc, "_k2_present_rest", boom)
+            presentation_observer.add(mp, boom)
             log = []
             _spy_k2_records(mp, log)
             with pytest.raises(Boom):
                 w.tick(before=lambda w: _lit_volley(w))
             assert raised == [1]
             assert not _h.combat_k2_open()
-            assert _h.combat_k2_drain() == []
+            assert _h.combat_k2_rests() == []
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
             before = nc.counts()["k2_batched_contacts"]
@@ -2160,7 +2117,7 @@ def test_abandoned_step_presents_nothing_next_step(monkeypatch):
             queued = nc.counts()["k2_batched_contacts"] - before
             drains = [r for r in log if r[0] == "DRAIN"]
             assert len(drains) == 1 \
-                and len(drains[0][1]) + drains[0][2] == queued > 0
+                and len(drains[0][1]) == drains[0][2] == queued > 0
             assert [c[1] for c in _calls(w, "beam_contact")
                     if c[1] == 2] == [2] * queued
         finally:
@@ -2253,13 +2210,13 @@ def test_a_patched_stop_firing_is_not_honoured(monkeypatch, where):
     assert calls[True] == [], calls          # not obeyed
 
 
-def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
-        monkeypatch):
-    """Review Focus 2. One drained resting contact's presentation raises
-    (beam_contact itself, on the tick's first entry): run_k2 presents every
-    other entry of the batch, then re-raises; the session is abandoned
-    after DONE (every write already applied: the mirror equals Python), the
-    queue is gone, and the fight goes on natively."""
+def test_raise_in_the_drain_stops_it_then_the_fight_goes_on(monkeypatch):
+    """Review Focus 2. A Python error inside the drain (the TEST-ONLY
+    observer raising on one tick's first rest; Stage 9+10 Task E1: there is
+    no Python batch to finish the others) propagates at once: the rests
+    after it that tick are not presented, the session is abandoned after
+    DONE (every write already applied: the mirror equals Python), the queue
+    is gone, and the fight goes on natively."""
     raise_at = 40
 
     class Boom(Exception):
@@ -2271,16 +2228,15 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
-            spied = hit_feedback.beam_contact
-            tried, shown = [], []
+            tried = []
 
-            def boom(**kw):
+            def boom(kind, *a):
+                if kind != "k2_rest":
+                    return
                 tried.append(w.n)
                 if w.n == raise_at and tried.count(raise_at) == 1:
                     raise Boom()
-                shown.append(w.n)
-                return spied(**kw)
-            mp.setattr(hit_feedback, "beam_contact", boom)
+            presentation_observer.add(mp, boom)
             log = []
             _spy_k2_records(mp, log)
             for _ in range(raise_at - 1):
@@ -2289,21 +2245,17 @@ def test_raise_in_a_batch_presentation_presents_the_rest_then_raises(
             with pytest.raises(Boom):
                 w.tick()
             assert not _h.combat_k2_open()
-            (drain,) = [r for r in log if r[0] == "DRAIN"]
-            n = len(drain[1])
-            assert n > 1, log
-            assert log[-1] == drain and log[-2][0] == "DONE", log[-3:]
-            assert _h.combat_k2_drain() == []
-            assert tried.count(raise_at) == n
-            assert shown.count(raise_at) == n - 1
-            assert nc.counts()["k2_present_python"] >= n
+            assert [r[0] for r in log] == ["DONE"], log
+            assert _h.combat_k2_rests() == []
+            assert tried.count(raise_at) == 1
+            assert nc.counts()["k2_present_python"] == 0
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
             # ... and the fight goes on natively.
             before = nc.counts()["k2_records"]
             w.tick()
             assert nc.counts()["k2_records"] > before
-            assert shown.count(raise_at + 1) > 0
+            assert tried.count(raise_at + 1) > 0
             nc.audit_mirror()
             assert nc.audit_failures() == [], nc.audit_failures()
         finally:

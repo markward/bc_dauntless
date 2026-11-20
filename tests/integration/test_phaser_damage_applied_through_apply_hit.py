@@ -147,14 +147,37 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
 # hull impact and the ejected debris disappearing.
 
 def _count_impacts(ship, target, ticks, dt=1.0 / 60):
-    from engine.appc import hit_vfx
-    from engine import host_io
+    """Count the hull flashes and shield splashes a resting beam presents.
+
+    Since Stage 9+10 Task E1 the K2 drain presents a resting contact
+    natively (it appends to the native hit-VFX table and calls the shield
+    splash itself), so the count comes from the native presentation
+    observer (tests/helpers/presentation_observer.py), not from Python
+    spies on hit_vfx.spawn / host_io.shield_hit. The target gets a real
+    headless instance through an owning session map, as the host's is."""
+    import pytest
+    import _dauntless_host as _h
+    from engine.core.tracked_instances import TrackedInstances
+    from tests.helpers import presentation_observer
     spawns, splashes = [], []
-    with patch.object(hit_vfx, "spawn", lambda *a, **k: spawns.append(1)), \
-         patch.object(host_io, "shield_hit", lambda *a, **k: splashes.append(1)), \
-         patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        for _ in range(ticks):
-            _advance_combat([ship, target], dt=dt, ship_instances={target: 1})
+
+    def seen(kind, *args):
+        if kind == "hit_vfx":
+            spawns.append(1)
+        elif kind == "shield_hit":
+            splashes.append(1)
+
+    iid = _h.create_instance(0)
+    try:
+        with pytest.MonkeyPatch.context() as mp, \
+             patch("engine.audio.tg_sound.TGSoundManager.instance"):
+            presentation_observer.add(mp, seen)
+            instances = TrackedInstances({target: iid}, owns_rows=True)
+            for _ in range(ticks):
+                _advance_combat([ship, target], dt=dt,
+                                ship_instances=instances)
+    finally:
+        _h.destroy_instance(iid)
     return len(spawns), len(splashes)
 
 

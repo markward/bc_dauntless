@@ -565,7 +565,7 @@ def effects(world, objects) -> dict:
         **state(world, objects),
         "events": list(world.event_log.events)
         if world.event_log is not None else None,
-        "effect_queue": dict(effect_queue._counts),
+        "effect_queue": effect_queue.counts(),
         "nc": _nc_counts(),
         "ai_native": ai_native.stats(),
         "rng": (App.g_kSystemWrapper._rng.getstate(), random.getstate()),

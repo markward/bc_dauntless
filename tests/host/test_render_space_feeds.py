@@ -76,7 +76,7 @@ def _isolate():
         _set_current_game(None)
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
         frames.reset_render_origin()
     _clear()
@@ -203,16 +203,15 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
     from engine.appc import particles, shockwaves
     pSet, player = far_scene
     ships = _combat_feeds(pSet, player, monkeypatch)
-    # The torpedoes, the dynamic lights and both beam feeds are built
-    # natively and written into the render feeds (native_combat.torpedo_feed,
-    # beam_feed): read back from there. The rest goes through host_io.
+    # The torpedoes, the dynamic lights, both beam feeds and the VFX feeds
+    # (shockwaves, hit VFX; Stage 9+10 D2; the particle emitters, D3) are
+    # built natively and written into the render feeds
+    # (native_combat.torpedo_feed, beam_feed, vfx_feed): read back from
+    # there.
     from engine.appc import native_combat
     native_combat.reset_torpedo_feed_counts()
     native_combat.reset_beam_feed_counts()
-    pushed = {}
-    for name in ("set_shockwaves", "set_hit_vfx", "set_particle_emitters"):
-        monkeypatch.setattr(host_io, name,
-                            lambda lst, _n=name: pushed.__setitem__(_n, lst))
+    native_combat.reset_vfx_feed_counts()
     h = host_io._h
     assert h is not None, "premise: the native host module"
     r = _Recorder()
@@ -225,6 +224,9 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         lights = h.dynamic_lights_debug()
         phasers = h.phaser_beams_debug()
         tractors = h.tractor_beams_debug()
+        shocks = h.shockwaves_debug()
+        hits = h.hit_vfx_debug()
+        emitters = h.particle_emitters_debug()
     finally:
         shockwaves.reset()
         particles.reset()
@@ -232,16 +234,20 @@ def test_every_combat_feed_is_in_render_space(far_scene, monkeypatch):
         h.set_dynamic_lights([])
         h.set_phaser_beams([])
         h.set_tractor_beams([])
+        h.set_shockwaves([])
+        h.set_hit_vfx([])
+        h.set_particle_emitters([])
     assert native_combat.torpedo_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
     assert not any(native_combat.beam_feed_counts()["skips"].values())
     assert not any(native_combat.torpedo_feed_counts()["skips"].values())
+    assert not any(native_combat.vfx_feed_counts()["skips"].values())
     positions = {
         "set_torpedoes": [tuple(t[0]) for t in torps],
         "set_dynamic_lights": [tuple(l[0]) for l in lights],
-        "set_shockwaves": [d["world_center"] for d in pushed["set_shockwaves"]],
-        "set_hit_vfx": [d["position"] for d in pushed["set_hit_vfx"]],
-        "set_particle_emitters": [d["emit_pos"] for d in pushed["set_particle_emitters"]],
+        "set_shockwaves": [tuple(s[0]) for s in shocks],
+        "set_hit_vfx": [tuple(v[0]) for v in hits],
+        "set_particle_emitters": [d["emit_pos"] for d in emitters],
         "set_phaser_beams": [p for b in phasers for p in (b[0:3], b[3:6])],
         "set_tractor_beams": [p for b in tractors for p in (b[0:3], b[3:6])],
     }
@@ -611,37 +617,74 @@ def _small(points):
 
 
 def test_hit_feedback_hands_every_query_a_relative_point(sibling_target, monkeypatch):
-    from engine.appc import damage_decals, damage_eligibility, hit_feedback
+    """HIT_PRESENT is native since Stage 9+10 Task D5 (hit_present.h): it
+    forms the instance-relative point inside C, through the host's own
+    bodies (host_io._h is not on its path). What it hands them is in VIEW
+    coordinates: the target's own set shifted by the offset host_loop
+    pushed with the instance's sim source (frames.view_offset of its set),
+    observed through the presentation observer, minus the instance's
+    translation (its store pose plus that offset): a small point."""
+    import _dauntless_host
+    from engine.appc import hit_feedback
+    from tests.helpers import game_clock
+    from tests.helpers.hit_present_spy import mark_eligible, observe, present
     target, local, native = sibling_target
-    monkeypatch.setattr(damage_decals, "current_game_time", lambda: 1.0)
-    monkeypatch.setattr(damage_eligibility, "is_eligible", lambda s: True)
+    game_clock.pin(monkeypatch, 1.0)
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
     hit = TGPoint3(*_plus(local, (-3.0, 0.0, 0.0)))
-    hit_feedback.dispatch(
-        ship=target, source=None, point=hit, normal=TGPoint3(-1.0, 0.0, 0.0),
-        damage=10.0, subsystem=None, absorbed_shields=5.0,
-        absorbed_subsystem=0.0, absorbed_hull=5.0, sub_transition=None,
-        ship_instances={target: 3}, weapon_type="torpedo", radius=0.2)
-    names = {n for n, _ in native.points}
-    assert {"shield_hit", "damage_decal_add", "hull_damage_add",
-            "world_to_body"} <= names, names
-    _small(native.points)
-    decal = dict(native.points)["damage_decal_add"]
+    off = frames.view_offset(frames.containing_set(target))
+    assert off is not None          # premise: a sibling set, a real shift
+    iid = _dauntless_host.create_instance(0)
+    try:
+        h = target._xform
+        _dauntless_host.set_instance_sim_source(iid, h[0], h[1], 1.0,
+                                                tuple(off))
+        mark_eligible(target)
+        present(
+            ship=target, source=None, point=hit,
+            normal=TGPoint3(-1.0, 0.0, 0.0), damage=10.0, subsystem=None,
+            absorbed_shields=5.0, absorbed_subsystem=0.0, absorbed_hull=5.0,
+            sub_transition=None, ship_instances={target: iid},
+            weapon_type="torpedo", radius=0.2)
+        t = _dauntless_host.instance_translation(iid)
+    finally:
+        _dauntless_host.destroy_instance(iid)
+    views = [("shield_hit", calls.shield_hits[0]["point"]),
+             ("damage_decal_add", calls.decals[0][0][1]),
+             ("hull_damage_add", calls.wear[0][0][1])]
+    views += [("world_to_body", w[1]) for w in calls.world_to_body]
+    rel = [(n, (p[0] - t[0], p[1] - t[1], p[2] - t[2])) for n, p in views]
+    _small(rel)
+    decal = dict(rel)["damage_decal_add"]
     assert decal == pytest.approx((-3.0, 0.0, 0.0), abs=1e-6)
 
 
 def test_visible_damage_probe_and_record_are_relative(sibling_target, monkeypatch):
+    """The native queue (Stage 9+10 Task C3) forms the instance-relative
+    point inside C, through the host's own bodies (host_io._h is not on its
+    path); what it hands them is in VIEW coordinates: the target's own set
+    shifted into the viewed one (frames.view_offset), observed through the
+    test observer."""
+    import _dauntless_host
     from engine.appc import visible_damage
     target, local, native = sibling_target
-    visible_damage._pending.clear()
+    visible_damage.reset()
     visible_damage.queue_world_hole(
         target, TGPoint3(*_plus(local, (-2.0, 0.0, 0.0))), 0.5)
+    calls = []
+    iid = _dauntless_host.create_instance(0)
+    _dauntless_host.dq_set_observer(lambda n, *a: calls.append((n, a)))
     try:
-        visible_damage.advance(0.0, {target: 3})
+        visible_damage.advance(0.0, {target: iid}, clock=lambda: 0.0)
     finally:
-        visible_damage._pending.clear()
-    names = [n for n, _ in native.points]
-    assert "ray_trace_mesh" in names and "hull_damage_add" in names, names
-    _small(native.points)
+        _dauntless_host.dq_set_observer(None)
+        _dauntless_host.destroy_instance(iid)
+        visible_damage.reset()
+    adds = [a for n, a in calls if n == "hull_damage_add"]
+    assert len(adds) == 1, calls
+    point = adds[0][1]
+    assert point == pytest.approx(_plus((FAR, 0.0, 0.0), (-2.0, 0.0, 0.0)))
 
 
 def test_manual_aim_offset_is_taken_in_the_targets_own_set(sibling_target,

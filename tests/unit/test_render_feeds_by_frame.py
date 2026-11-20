@@ -14,7 +14,7 @@ import pytest
 
 import App
 import engine.host_loop as host_loop
-from engine.appc import explosion_lights, hit_vfx, projectiles
+from engine.appc import explosion_lights, hit_vfx, native_combat, projectiles
 from engine.appc.lens_flare import LensFlare_Create, aggregate_lens_flares_for_renderer
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet, Sun
@@ -34,7 +34,7 @@ def _isolate():
         App.g_kSetManager.ClearRenderedSet()
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
     _clear()
     yield
@@ -58,6 +58,13 @@ def world():
 
 def _shifted(p, off):
     return (p[0] + off[0], p[1] + off[1], p[2] + off[2])
+
+
+def _vfx_feeds():
+    """The native VFX feeds in doubles (native_combat.vfx_feeds_debug:
+    shockwaves, warp-in flashes, params, hit VFX, explosion lights)."""
+    from engine.appc import native_combat
+    return native_combat.vfx_feeds_debug()
 
 
 A, B, C = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)
@@ -252,7 +259,7 @@ def test_explosion_lights_by_frame(world):
     _dying_ship(ona2, "b", B)
     _dying_ship(other, "c", C)
     explosion_lights.advance(1.0 / 60.0)
-    out = host_loop._build_explosion_light_render_data()
+    out = _vfx_feeds()[4]
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -266,11 +273,14 @@ def test_explosion_lights_by_frame(world):
 # ── hit VFX ─────────────────────────────────────────────────────────────────
 
 def test_hit_vfx_by_frame(world):
+    import _dauntless_host as _h
     ona1, ona2, other, off = world
-    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=3)
+    iid = _h.create_instance(0)
+    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=iid)
     hit_vfx.spawn(TGPoint3(*B), pSet=ona2)
     hit_vfx.spawn(TGPoint3(*C), pSet=other)
-    out = host_loop._build_hit_vfx_render_data()
+    out = _vfx_feeds()[3]
+    _h.destroy_instance(iid)
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -284,11 +294,12 @@ def test_a_hull_hit_records_the_ships_set(world, monkeypatch):
     ship = App.ShipClass_Create()
     ship.SetName("S")
     ona2.AddObjectToSet(ship, "S")
-    hit_feedback._hull_impact_visual(
-        ship=ship, point=TGPoint3(*B), normal=None,
-        severity=hit_feedback.Severity.HULL, weapon_type="phaser",
-        absorbed_hull=1.0, ship_instances=None)
-    (entry,) = hit_vfx._active
+    from tests.helpers.hit_present_spy import present
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    present(ship=ship, source=None, point=TGPoint3(*B), normal=None,
+            damage=1.0, absorbed_hull=1.0, weapon_type="phaser",
+            ship_instances=None)
+    (entry,) = hit_vfx.snapshot()
     assert entry["set"] is ona2
 
 
@@ -420,7 +431,7 @@ def test_shockwaves_by_frame(world):
         shockwaves.spawn(TGPoint3(*A), 1.0, 5.0, pSet=ona1)
         shockwaves.spawn(TGPoint3(*B), 2.0, 5.0, pSet=ona2)
         shockwaves.spawn(TGPoint3(*C), 3.0, 5.0, pSet=other)
-        out = host_loop._build_shockwave_render_data()
+        out = _vfx_feeds()[0]
     finally:
         shockwaves.reset()
     by_r = {e["max_radius"]: e["world_center"] for e in out}
@@ -431,21 +442,22 @@ def test_shockwaves_by_frame(world):
         assert set(e) == {"world_center", "max_radius", "age", "lifetime", "tint"}
 
 
-def test_a_breach_shockwave_records_the_ships_set(world, monkeypatch):
+def test_a_breach_shockwave_records_the_ships_set(world):
+    """The native detonation (Stage 9+10 Task C3) spawns into the native
+    shockwave table with the ship's containing set (its owned reference)."""
     from engine.appc import shockwaves, warp_core_breach
+    from engine.appc.subsystems import PowerSubsystem
     ona1, ona2, *_ = world
     ship = App.ShipClass_Create()
     ship.SetName("Doomed")
+    ship.SetPowerSubsystem(PowerSubsystem("Core"))
     ona2.AddObjectToSet(ship, "Doomed")
-    seen = []
-    monkeypatch.setattr(shockwaves, "spawn",
-                        lambda c, r, l, pSet=None: seen.append(pSet))
-    monkeypatch.setattr(ship, "GetPowerSubsystem", lambda: object())
-    import engine.appc.subsystems as subs
-    monkeypatch.setattr(subs, "subsystem_world_position",
-                        lambda core, s: TGPoint3(*B))
-    warp_core_breach.detonate(ship)
-    assert seen == [ona2]
+    shockwaves.reset()
+    try:
+        warp_core_breach.detonate(ship)
+        assert [e["set"] for e in shockwaves.render_data()] == [ona2]
+    finally:
+        shockwaves.reset()
 
 
 # ── (3) world-anchored particles ────────────────────────────────────────────
@@ -469,7 +481,7 @@ def test_world_anchored_particles_by_frame(world):
         _world_smoke(ona1, A)
         _world_smoke(ona2, B)
         _world_smoke(other, C)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -479,7 +491,8 @@ def test_world_anchored_particles_by_frame(world):
 
 def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
     """The wreck-site branch: an emit-from ship with no render instance --
-    every ship in a left-behind set -- is drawn at its GetWorldLocation."""
+    every ship in a left-behind set -- is drawn at its store position (its
+    GetWorldLocation)."""
     from engine.appc import particles as P
     ona1, ona2, other, off = world
     P.reset()
@@ -491,7 +504,7 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
             s.SetTranslateXYZ(*xyz)
             c = _world_smoke(pSet, (0.0, 0.0, 0.0))
             c.SetEmitFromObject(s)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in native_combat.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -501,20 +514,28 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
 
 def test_instance_attached_particles_pass_through_untouched(world):
     """Resolved in C++ through inst->world (particle_pass.cc:185-189): the
-    body-frame emit_pos must not be shifted."""
+    body-frame emit_pos must not be shifted. The instance is the ship row's
+    (Stage 9+10 D3), which the session map owns."""
+    import _dauntless_host as _h
     from engine.appc import particles as P
+    from tests.helpers import fake_instances
     ona1, *_ = world
     P.reset()
+    iid = _h.create_instance(0)
     try:
         s = App.ShipClass_Create()
         s.SetName("a")
         ona1.AddObjectToSet(s, "a")
+        fake_instances.make({s: iid})
         c = _world_smoke(ona1, (0.0, 1.0, 0.0))
         c.SetEmitFromObject(s)
-        (d,) = host_loop._build_particle_render_data({s: 7})
+        (d,) = native_combat.particles_feed_debug()
     finally:
         P.reset()
-    assert d["instance_id"] == 7
+        fake_instances.make({})
+        _h.destroy_instance(iid)
+    assert (d["instance_id"].index, d["instance_id"].generation) == \
+        (iid.index, iid.generation)
     assert d["emit_pos"] == (0.0, 1.0, 0.0)
 
 

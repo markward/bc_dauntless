@@ -21,10 +21,15 @@ that is NOT part of an object's own state, per object, as a slope between
 two batch sizes (a one-off cache or a dict resize cancels). Own state is
 what an object's ``__dict__`` reaches through objects made in the batch,
 except through ``ROW_KEYS`` (row bookkeeping kept in the ``__dict__``: a
-token that IS tracked would count). The id registry's weak entry for a
-condition (``ids.register_weak``: a weakref, its callback and that
-callback's defaults) is the id lookup E2M0 needs, not the row, and 7e
-leaves it alone: excluded.
+token that IS tracked would count).
+
+The id lookups count too (Stage 9+10 Task B6, spec 2026-11-19-native-app-
+stage9-10 §5 "B-registries"): until B6 a condition's ``ids.register_weak``
+entry (a weakref, its callback and that callback's defaults: 3 tracked
+objects, which 7e excluded) made a Condition row cost 4. The id -> row
+handle map is native now and costs nothing tracked, so ``ConditionScript``
+(``ConditionScript_GetByID``'s registry too) and every other kind meet the
+target with nothing excluded.
 """
 import gc
 from collections import Counter
@@ -44,7 +49,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 
 ROW_COST_TARGET = 1
 
-KINDS = ("Object", "Subsystem", "AiNode", "Condition")
+KINDS = ("Object", "Subsystem", "AiNode", "Condition", "ConditionScript")
 
 # Row bookkeeping an object keeps in its own __dict__: the row token's key,
 # so a token that turned out to be tracked would be counted, not taken for
@@ -70,25 +75,11 @@ def _make(kind):
     if kind == "AiNode":
         from engine.appc.ai import PlainAI
         return PlainAI()
+    if kind == "ConditionScript":
+        from engine.appc.ai import ConditionScript
+        return ConditionScript()
     from engine.appc.ai import TGCondition
     return TGCondition()
-
-
-def _id_entries(new):
-    """ids' weak entries made in the batch: the weakref, its callback, the
-    callback's defaults."""
-    from engine.core import ids
-    out = set()
-    for ref in list(ids._weak_registry.values()):
-        if id(ref) not in new:
-            continue
-        out.add(id(ref))
-        cb = ref.__callback__
-        if cb is not None:
-            out.add(id(cb))
-            if cb.__defaults__ is not None:
-                out.add(id(cb.__defaults__))
-    return out
 
 
 def _bookkeeping(kind, n):
@@ -124,7 +115,6 @@ def _bookkeeping(kind, n):
             continue
         own.add(id(x))
         todo.extend(gc.get_referents(x))
-    own |= _id_entries(new)
     rest = Counter(type(o).__qualname__ for i, o in new.items()
                    if i not in own)
     del objs

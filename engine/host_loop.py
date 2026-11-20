@@ -1119,34 +1119,11 @@ def _combat_tick_boundary():
 # MED and HIGH share the scale; only LOW halves it. Without this the engine
 # dealt MaxDamage per second flat: 2× BC at HIGH/MED, 4× at LOW.
 PHASER_INTENSITY_SCALE = (0.25, 0.5, 0.5)
-
-
-def _phaser_damage_for_tick(max_damage: float,
-                             max_damage_distance: float,
-                             dist: float,
-                             dt: float) -> float:
-    """Phaser damage: plateau within MaxDamageDistance, then R/d decay.
-
-    Verified against the real BC engine via dev-console instrumentation
-    (docs/reference/instrumented_experiments/2026-06-29-weapon-exchange-console-probe.md,
-    probe q09). Damage is FULL while `dist <= MaxDamageDistance` (R), then
-    decays inverse-linearly as `MaxDamage * (R / dist)` beyond R — so a shot
-    still deals ~30% at ~2.9*R. The curve is continuous at dist=R (both
-    branches give `MaxDamage * dt`). Returns 0 if MaxDamageDistance is 0
-    (uninitialized property).
-
-    This replaced the earlier inverse-square `MaxDamage/(1+(dist/R)**2)`
-    guess, which under-damaged at every range beyond ~0.5*R.
-
-    No hard distance cutoff here — the system-level fire gate
-    (PhaserSystem at PHASER_MAX_RANGE_GU = 700 GU ≈ 122.5 km) prevents
-    fire on out-of-range targets, so this function only runs for shots
-    the engine already decided to take."""
-    if max_damage_distance <= 0.0:
-        return 0.0
-    if dist <= max_damage_distance:
-        return max_damage * dt                       # plateau within R
-    return max_damage * (max_damage_distance / dist) * dt   # R/d beyond
+# The per-tick falloff it scales (full within MaxDamageDistance, R/d beyond:
+# probe q09) is native: the K2 kernel's pulse and the rest presentation
+# (k2_beams.cc, k2_present.cc). Its Python form, _phaser_damage_for_tick,
+# left with Stage 9+10 Task D6 (E1 review M5: no engine caller remained);
+# tests/helpers/oracle_k2.py keeps its text as the oracle's.
 
 
 def _pump_held_weapons(ships_list, dt: float) -> None:
@@ -1168,38 +1145,10 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
 # (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
 # the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
 # is a refusal). Its frozen Python oracle, the former loop body, is
-# tests/helpers/oracle_k2.py. After its walk the drained resting contacts are
-# presented through _phaser_contact. A damage pulse never reaches it: the
-# kernel applies pulses natively (the oracle keeps its own damage branch).
-
-_EVALUATE = object()
-
-
-def _phaser_contact(ship, bank, target, dist: float, dt: float, level,
-                    impact_point, impact_normal, bubble_entry,
-                    ship_instances, shields_block=_EVALUATE) -> None:
-    """One bank's resting contact on a tick with no damage pulse: the beam
-    is still resting on the target, so it still glows and throws sparks
-    there. The spark threshold reads this frame's slice of the beam, so the
-    burst behaves as it did when damage was per-tick. `shields_block` is
-    the kernel's own answer when it has one that nothing has run since (K2's
-    drain); by default beam_contact evaluates its own."""
-    given = {} if shields_block is _EVALUATE \
-        else {"shields_block": shields_block}
-    hit_feedback.beam_contact(
-        ship=target, source=ship,
-        point=impact_point, normal=impact_normal,
-        shield_point=bubble_entry,
-        tick_damage=_phaser_damage_for_tick(
-            max_damage=bank.GetMaxDamage(),
-            max_damage_distance=bank.GetMaxDamageDistance(),
-            dist=dist, dt=dt,
-        ) * PHASER_INTENSITY_SCALE[level],
-        ship_instances=ship_instances,
-        weapon_type="phaser",
-        radius=combat.weapon_splash_radius(bank, None),
-        **given,
-    )
+# tests/helpers/oracle_k2.py. After its walk the drain presents every resting
+# contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
+# Python _phaser_contact went), and the kernel applies the damage pulses
+# natively (the oracle keeps its own damage branch).
 
 
 # K2 stands in for this loop body's helpers: snapshot them now, before any
@@ -1248,16 +1197,16 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     render space. Standalone callers (tests, tools) keep the push here.
 
     Walks the active torpedo registry, advances motion, routes hits
-    through combat.apply_hit (which calls hit_feedback.dispatch and
-    broadcasts WeaponHitEvent), ages out expired VFX, and pushes current
+    through combat.apply_hit (which queues the hit's HIT_PRESENT and
+    WEAPON_HIT), ages out expired VFX, and pushes current
     torpedo + hit-VFX lists to the renderer.
 
     All hit/damage/VFX native touches route through the engine.host_io
     façade (which no-ops when headless), so no raw host module is needed.
 
     `ship_instances` maps ship → renderer instance id; passed through to
-    apply_hit so hit_feedback.dispatch can fire the shield flash (via
-    host_io.shield_hit) on the SHIELD severity path. `ship_emitters` is
+    apply_hit so the hit's HIT_PRESENT (native, hit_present.h) can fire
+    the shield flash on the SHIELD severity path. `ship_emitters` is
     `session.ship_emitters` (render instance id -> cached body-frame
     subsystem light-emitter list); combined with `ship_instances` to feed
     `_build_emitter_light_render_data`, which emits each light body-frame and
@@ -1334,8 +1283,8 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     # Continuous phaser damage tick.  Each ship's PhaserSystem has banks
     # set firing by the weapon tick above; advance them here: re-check arc
     # (auto-stop drifters), compute distance falloff, and route damage through
-    # apply_hit (which routes shields → subsystem → hull, calls
-    # hit_feedback.dispatch, and broadcasts WeaponHitEvent).
+    # apply_hit (which routes shields → subsystem → hull and queues the hit's
+    # HIT_PRESENT and WEAPON_HIT).
     with frame_profiler.scope("cb.phasers"):
         _native_combat.k2_phasers(ships_list, dt, ship_instances,
                                   planet_instances)
@@ -1372,11 +1321,12 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
                         else None)
         _native_combat.torpedo_feed(ship_instances, ship_emitters, player,
                                     frames=frames_table)
-        host_io.set_shockwaves(_build_shockwave_render_data())
-        host_io.set_warp_in_flashes(_build_warp_in_flash_render_data())
-        host_io.set_warp_in_flash_params(_warp_in_flash_params())
-        host_io.set_hit_vfx(_build_hit_vfx_render_data())
-        host_io.set_particle_emitters(_build_particle_render_data(ship_instances))
+        # The shockwaves, warp-in flashes (and their dial look), hit VFX
+        # and particle emitters natively from the VFX tables and the
+        # particle registry (native_combat.vfx_feed; Stage 9+10 D2 / D3): no
+        # Python builders. An emitter attaches through its row's render
+        # instance (the session map's, owned by ship_instances).
+        _native_combat.vfx_feed(frames=frames_table)
         # Both beam feeds natively from the mirror (native_combat.
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
         # ends on the first object in its path, where the damage lands.
@@ -1571,51 +1521,6 @@ _LIGHT_BUDGET_TORPEDOES = 10
 _LIGHT_BUDGET_EMITTERS = 40
 
 
-def _build_explosion_light_render_data():
-    """One point light per live death-explosion blast.
-
-    BC's death fireball is sprite-only -- it reads bright but casts nothing --
-    so this is the light that makes it fall on neighbouring hulls. The blasts
-    and their bloom-and-fade envelope come from engine.appc.explosion_lights,
-    which owns every tunable; this function only applies the same
-    camera-distance fade the torpedo lights use, so a distant battle does not
-    fill the light list with entries no hull on screen can see.
-    """
-    # DELIBERATELY NOT camera-distance culled, unlike the torpedo lights (the
-    # native torpedo feed's) and the emitter lights (below).
-    #
-    # _camera_distance_fade drops anything past DYN_LIGHT_CULL_GU (~86 GU,
-    # 15 km). That is right for a hull-local light -- a torpedo glow or a
-    # subsystem emitter genuinely cannot matter to anything once the camera is
-    # that far away. An explosion light has a radius of 110+ GU and exists to
-    # light the ships AROUND it, so how far the CAMERA is from it says nothing
-    # about whether it matters: combat routinely happens beyond 15 km, and the
-    # cull silently discarded every fireball light before it was ever built.
-    # That, not intensity or radius, is why the effect could not be seen.
-    #
-    # Nothing is lost by skipping the cull here. The category budget caps
-    # explosions at 10 entries, and the renderer already scores every light
-    # per instance (select_dynamic_lights) -- a genuinely irrelevant one
-    # scores ~0 and is never selected. The camera distance was the wrong
-    # question to ask of this light.
-    #
-    # Each entry carries the set its blast was born in ("set"): it is dropped
-    # outside the viewed frame, converted into the viewed set's coordinates
-    # inside it, and the key itself never reaches the renderer.
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _explosion_lights.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["position"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["position"] = pos
-        out.append(d)
-    return out
-
-
 _PART_SEVERED = object()
 
 
@@ -1715,8 +1620,8 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
     """Body-frame dynamic lights from subsystem-attached light emitters,
     tagged with each ship's render `instance_id`.
 
-    `ship_instances` is the ship->render-instance-id dict (same one passed to
-    `_build_particle_render_data`); `ship_emitters` is `session.ship_emitters`
+    `ship_instances` is the ship->render-instance-id dict (the session map);
+    `ship_emitters` is `session.ship_emitters`
     (instance id -> the `_build_ship_emitter_cache` list, cached at spawn).
     Body-frame structs (cached at spawn by `_build_ship_emitter_cache`) are
     emitted as-is, tagged with the ship's render `instance_id`; the renderer
@@ -1811,149 +1716,6 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
                 dev_mode.log_swallowed("emitter light produce", _e)
                 continue
     return out
-
-
-def _build_shockwave_render_data():
-    """Warp-core breach shockwaves in the viewed frame, centred in the viewed
-    set's coordinates. A breach in a left-behind set stays out of the scene;
-    the birth set ("set") never reaches the renderer."""
-    from engine.appc import shockwaves as _shockwaves
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _shockwaves.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["world_center"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["world_center"] = pos
-        out.append(d)
-    return out
-
-
-def _build_warp_in_flash_render_data():
-    """Warp-in flashes (warp-in spec 6.3) in the viewed frame: the centre in
-    RENDER space, the forward axis unshifted (a direction). A flash whose set
-    is outside the viewed frame (or gone) stays out of the scene."""
-    import App  # deferred, as elsewhere in this module
-    from engine.appc import warp_in_flash as _warp_in_flash
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for f in _warp_in_flash.active():
-        pSet = App.g_kSetManager.GetSet(f.set_name)
-        if pSet is None:
-            continue
-        pos = _frames.to_render(view, pSet, *f.center)
-        if pos is None:
-            continue
-        out.append({
-            "world_center": pos,
-            "forward": f.forward,
-            "radius": f.radius,
-            "age": f.age,
-            "lifetime": f.lifetime,
-        })
-    return out
-
-
-def _warp_in_flash_params() -> dict:
-    """The "warp in" dials as the native set_warp_in_flash_params dict."""
-    from engine.appc import warp_in_dials
-    d = warp_in_dials.current()
-    return {
-        "core_radii": d["core_radii"],
-        "streak_radii": d["streak_radii"],
-        "ring_radii": d["ring_radii"],
-        "intensity": d["intensity"],
-        "streak_end": d["streak_end"],
-        "ring_rise": d["ring_rise"],
-        "tint": (d["tint_r"], d["tint_g"], d["tint_b"]),
-    }
-
-
-def _build_hit_vfx_render_data():
-    """Impact flashes/sparks in the viewed frame, their world position in the
-    viewed set's coordinates. Off-screen combat in a left-behind set spawns
-    these too; they carry their ship's set ("set") so they can be dropped.
-    The body-frame spark anchor needs no conversion: it resolves through the
-    instance's own transform in C++."""
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in hit_vfx.snapshot():
-        p = entry["position"]
-        pos = _frames.to_render(view, entry.get("set"), p.x, p.y, p.z)
-        if pos is None:
-            continue
-        n = entry["normal"]
-        out.append({
-            "position":    pos,
-            "normal":      (n.x, n.y, n.z) if n is not None else (0.0, 0.0, 0.0),
-            "severity":    entry["severity"],
-            "age":         entry["age"],
-            "instance_id": entry.get("instance_id"),
-            "body_point":  entry.get("body_point"),
-            "body_normal": entry.get("body_normal"),
-            "weapon_kind": entry.get("weapon_kind", 1),
-            "spark_count": entry.get("spark_count", 0),
-        })
-    return out
-
-
-def _emit_from_instance_id(emit_from, ship_instances):
-    """Map an emit-from object to its renderer instance id.
-
-    Reuses the session.ship_instances dict passed through from
-    _advance_combat (the same map used by set_hit_vfx). Returns None
-    when the object isn't a known live ship or when ship_instances is
-    unavailable.
-    """
-    if ship_instances is None or emit_from is None:
-        return None
-    return ship_instances.get(emit_from)
-
-
-def _build_particle_render_data(ship_instances=None):
-    """Build one render descriptor per active particle controller.
-
-    `ship_instances` is the session's ship→instance-id map (same dict
-    used by set_hit_vfx). When None, emitters render unattached at their
-    world emit_pos (instance_id will be None in every descriptor).
-
-    World-anchored descriptors (no instance) are frame-scoped: kept only in
-    the viewed frame, their emit_pos in the viewed set's coordinates -- an
-    effect on a left-behind set's (unrealized) ship stays out of the scene.
-    Instance-attached ones are body-frame; the pass resolves them through
-    inst->world. No viewed set: nothing is sent.
-    """
-    view = _frames.viewing_set()
-    if view is None:
-        return []
-
-    def _resolve_emit_attach(emit_from):
-        """Map a controller's emit-from object to its renderer instance id +
-        world velocity. Returns None when the object isn't a live attachable
-        ship. Exception-safe: any failure yields None rather than aborting
-        the frame."""
-        try:
-            inst = _emit_from_instance_id(emit_from, ship_instances)
-            if inst is None:
-                return None
-            vel = (0.0, 0.0, 0.0)
-            if hasattr(emit_from, "GetVelocity"):
-                v = emit_from.GetVelocity()
-                vel = (v.x, v.y, v.z)
-            return {"instance_id": inst, "velocity": vel}
-        except Exception:
-            return None
-
-    return particles.snapshot_descriptors(
-        resolve_attach=_resolve_emit_attach,
-        to_view=lambda pSet, p: _frames.to_render(view, pSet, *p))
 
 
 # Tunable scale applied to SDK-declared beam radii (PhaserWidth /
@@ -5763,16 +5525,6 @@ def _apply_planet_atmosphere(r_, iid, set_name: str, obj_name: str,
     _atmosphere.record_live(iid, key, set_name, obj_name, nif_path, source=source)
 
 
-def _iid_eq(a, b) -> bool:
-    """InstanceId equality: pybind's InstanceId has no __eq__, only readonly
-    `index`/`generation`, so plain `==` is identity there and would never
-    match two Python wrappers of the same engine instance. Plain values
-    (the dial group's tests use strings) fall through to `==`. One rule,
-    shared with the live registry's forget_live."""
-    from engine.planets import atmosphere as _atmosphere
-    return _atmosphere.iid_eq(a, b)
-
-
 def _nearest_live_entry(session, entries, is_valid):
     """The entry in `entries` (an atmosphere.LivePlanet / surface.LiveSurface
     sequence) nearest the player, by SURFACE distance (|p_player - centre| -
@@ -5803,7 +5555,7 @@ def _nearest_live_entry(session, entries, is_valid):
         centre = None
         radius = None
         for planet, iid in session.planet_instances.items():
-            if _iid_eq(iid, entry.iid):
+            if iid == entry.iid:
                 ploc = planet.GetWorldLocation()
                 centre = _frames.in_view(view, _frames.containing_set(planet),
                                          ploc.x, ploc.y, ploc.z)
@@ -5811,7 +5563,7 @@ def _nearest_live_entry(session, entries, is_valid):
                 break
         if centre is None:
             for key, iid in session.celestial_instances.items():
-                if _iid_eq(iid, entry.iid):
+                if iid == entry.iid:
                     body = session.celestial_placed.get(key)
                     if body is not None:
                         centre = body.position
@@ -6512,7 +6264,11 @@ class MissionSession:
     manager (which is itself about to be cleared).
     """
     mission_name: str
-    ship_instances:   dict[Any, int] = field(default_factory=TrackedInstances)
+    # The OWNER of the Object rows' obj_iid (Stage 9+10 Task A1): each
+    # mutation here writes the key's row (engine/core/tracked_instances.py),
+    # and a new session's map takes over from the previous one.
+    ship_instances:   dict[Any, int] = field(
+        default_factory=lambda: TrackedInstances(owns_rows=True))
     # Subsystem glow-dimming controllers, keyed by render instance id.
     # Best-effort VFX; ships without the relevant subsystems get fewer regions.
     ship_glow_controllers: dict[int, Any] = field(default_factory=dict)
@@ -7799,6 +7555,9 @@ def reset_mission_state(renderer=None) -> None:
     shockwaves.reset()
     from engine.appc import warp_in_flash as _warp_in_flash
     _warp_in_flash.reset()
+    # Hit VFX of the old mission's sets (their set handles are the old
+    # rows'; the native table holds no set alive).
+    hit_vfx.reset()
     # Quick Battle late arrivals: pending orders and the cached event
     # type (forgetting the type is no longer needed: the counter is never
     # reset at mission start).
@@ -7830,11 +7589,9 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import particles
     particles.reset()
     damage_eligibility.reset()
-    # The decal emission throttle is keyed by id(ship), and id() is a
-    # RECYCLED address: a dead ship's entry is inherited by whatever lands
-    # at that address next, which silently suppresses the new ship's
-    # first decal.
-    hit_feedback._last_decal_emit.clear()
+    # HIT_PRESENT's decal throttle and pending wear (native, hit_present.h):
+    # a mission starts with none (the pending entries hold their ships).
+    hit_feedback.reset_decal_throttle()
     from engine.appc import hull_wear
     hull_wear.reset()
     from engine.appc import hull_hit_smoke
@@ -11552,9 +11309,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             from engine.appc import hull_breakup as _hull_breakup
             with frame_profiler.scope("dc.breakup_drain"):
                 _hull_breakup.drain()
-            from engine.appc import hull_wear as _hull_wear
             with frame_profiler.scope("dc.wear_drain"):
-                _hull_wear.drain()
+                _native_host.hull_wear_drain()
 
         with frame_profiler.scope("sim.collisions"):
             collisions.tick_collisions(

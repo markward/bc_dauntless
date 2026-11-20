@@ -44,12 +44,14 @@ def test_conditional_ai_activates_the_conditions_it_is_given():
     active in the tree (Task 4b) -- ConditionalAI._on_activated is what
     drives SetActive across the condition list, on node activation, not at
     wiring time (see tests/unit/test_ai_activation_lifecycle.py)."""
+    from engine.appc.ai_driver import tick_ai
     cond = _Spy()
     ai = ConditionalAI(None, "gate")
+    ai.SetEvaluationFunction(lambda *_status: 0)    # US_ACTIVE
     ai.AddCondition(cond)
     assert cond.activated == 0, "AddCondition alone must not activate a condition"
 
-    ai.SetActive()   # node becomes active in the tree
+    tick_ai(ai, 0.0)   # node becomes active in the tree
     assert cond.activated == 1, "node activation must activate its conditions"
 
 

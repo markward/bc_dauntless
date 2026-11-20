@@ -190,9 +190,106 @@ ALLOWED = {
         1, "Names: kept_value's fallback name (PyObject_GetAttr); the C "
            "read is the row's ain_pre_method_set and "
            "`_preprocessing_method_keep`"),
+    ("aitree.cc", "_script_instance"): (
+        1, "Names: PlainAI's OwnedKeptInstance (Stage 9+10 Task A2) is read "
+           "through kept_value (the row's ain_script_inst_set, then "
+           "`_script_instance_keep`) or PyObject_GetAttr (the descriptor "
+           "runs); the one dict_get of the name is the NON-PlainAI arm, "
+           "whose class declares no such field, so its instance dict is "
+           "the truth"),
+    ("time_slice_bindings.cc", "_instance"): (
+        1, "not an owned field: PythonMethodProcess's own plain `_instance` "
+           "(time_slice.py), read by PyObject_GetAttr; collides with "
+           "ConditionScript's owned `_instance`, a different class"),
     ("aitree.cc", "_target"): (
         1, "not a field: the stock `_current_child` descriptor's `_target` "
            "attribute (its referent kind), read from the descriptor"),
+    # Stage 9+10 Task B1 (the activation edges).
+    ("condition_edges.cc", "_active"): (
+        1, _KEY + " (kScalar: TGCondition.IsActive's owned bool, the row's "
+           "cond_active)"),
+    ("aitree.cc", "_active"): (
+        1, "off_main_set_active (B1 review M-3): PyObject_SetAttr, so the "
+           "OwnedScalar's own __set__ queues the push off the main thread; "
+           "never a dict key"),
+    ("aitree.cc", "_instance"): (
+        1, "off_main_set_active (B1 review M-3): PyObject_GetAttr, the "
+           "OwnedKeptInstance's read; never a dict key"),
+    ("condition_edges.cc", "_instance"): (
+        1, "Names: condition_instance's fallback name (PyObject_GetAttr, the "
+           "OwnedKeptInstance runs); the C read is the row's cond_inst_set "
+           "and `_instance_keep`, never `_instance` as a dict key"),
+    # Stage 9+10 Task B2 (the focus edges).
+    ("focus_edges.cc", "_script_instance"): (
+        1, "Names: verdict_state's identity check on a node with NO PlainAI "
+           "isa bit (its class declares no such field: a dict entry of the "
+           "name is the oracle's `__dict__.get` answer, which the row's "
+           "flags cannot speak for -> Override); the PlainAI read is the "
+           "row's ain_script_inst_set and `_script_instance_keep`"),
+    ("focus_edges.cc", "_preprocessing_instance"): (
+        1, "Names: verdict_state's identity check on a node with NO "
+           "PreprocessingAI isa bit (a class attribute or dict entry of the "
+           "name answers the oracle's getattr -> Override); the "
+           "PreprocessingAI read is the row's ain_pre_inst_set and "
+           "`_preprocessing_instance_keep`"),
+    # Stage 9+10 Task B4 (the tree detach).
+    **{("aitree.cc", name): (
+        1, "detach_by_attributes (a row-less root, or off the main thread; "
+           "the B1 review M-3 pattern): PyObject_SetAttr of [], so the "
+           "RootNodeList's own __set__ runs (and queues off-main); the "
+           "core's detach stores the row by handle; never a dict key")
+       for name in ("_focused_preprocessors", "_active_nodes")},
+    # Stage 9+10 Task B5 (the mutators as single calls, the builder in C).
+    **{("ai_mutators.cc", name): (
+        1, "Names: the mutators' fields, each proven against its stock "
+           "descriptor (_PyType_Lookup identity) before the C store writes "
+           "the row by handle and pops the name (the descriptor's own "
+           "`d.pop(name, None)`, absent by the owned invariant); otherwise "
+           "PyObject_GetAttr / PyObject_SetAttr, so the descriptor runs; "
+           "never read as a dict key")
+       for name in ("_ais", "_contained_ai", "_conditions",
+                    "_script_instance", "_preprocessing_instance",
+                    "_preprocessing_method", "_activated")},
+    **{("ai_mutators.cc", name): (
+        1, "Names: the builder's reads and its error capture, through "
+           "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
+           "never a dict key")
+       for name in ("_ship", "_activation_failed", "_status")},
+    # Stage 9+10 Task C1 (the ship death walk in C).
+    **{("death_walk.cc", name): (
+        1, "Names: _mark_dead's `getattr(ship, name, None)` reads, its "
+           "`ship._ai = None` write and the lock scan's `_target` read when "
+           "the Object row cannot name the referent, all through "
+           "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
+           "never a dict key")
+       for name in ("_ai", "_insystem_warp_transit", "_target")},
+    # Stage 9+10 Task C2 (the lifetime, cascade and rock death countdowns).
+    **{("countdown_walks.cc", name): (
+        1, _KEY + ": the lifetime step's read and the rock skip's "
+           "`GetContainingSet() is None or IsDead()` state reads (the row, "
+           "else the dict through owned_fast's stock-descriptor verdict, "
+           "else PyObject_GetAttr)")
+       for name in ("_containing_set", "_dead")},
+    ("countdown_walks.cc", "_life_time"): (
+        1, _KEY + " (the read), and the stock OwnedScalar(float)'s store "
+           "made in C behind the same verdict (the row by handle on the "
+           "main thread; the dict only when `_nslot` is absent, as "
+           "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
+    # Stage 9+10 Task C3 (the damage-system queues).
+    ("damage_queues.cc", "_containing_set"): (
+        1, _KEY + ": frames.containing_set(ship), the state the "
+           "GetContainingSet C getter reads (the row, else the dict through "
+           "owned_fast's stock-descriptor verdict, else PyObject_GetAttr)"),
+    ("damage_queues.cc", "_power_subsystem"): (
+        1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
+           "(the OwnedMountRef descriptor runs); never a dict key"),
+    # Stage 9+10 Task D4 (the combat effect drain in C).
+    **{("effect_drain.cc", name): (
+        1, "Names: the gone rule's port of ShipSubsystem._owning_ship, "
+           "`getattr(obj, name, None)` through PyObject_GetAttr (the "
+           "OwnedRef descriptor runs: the row, else the keep); never a dict "
+           "key")
+       for name in ("_parent_ship", "_parent_subsystem")},
 }
 
 

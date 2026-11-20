@@ -129,15 +129,14 @@ _counts = {"native_calls": 0, "fallbacks": 0}
 _K1_PY_NO_FIRE = ("no_row", "unnamed_target", "sdk_can_fire", "tractor_row")
 _k1_no_fire_py = dict.fromkeys(_K1_PY_NO_FIRE, 0)
 # K2 (Stage 3b: no whole-step stand-down is left; the kernel refuses what
-# it cannot represent, counts()["k2_refusals"]). The drain (run_k2, spec
-# 2026-11-02 §4.4): "k2_present_python", resting
-# contacts presented by the Python batch; "k2_present_gone", drained
-# contacts skipped because an object they name was freed or unregistered
-# before the drain. (The ones the drain presents natively, the shield
-# splash, are the binding's "k2_present_native", combat_k2_counts.)
-_k2_steps = {"k2_present_python": 0, "k2_present_gone": 0}
-# The drain's native presentation constants as last sent
-# (combat_k2_present_constants): (intensity, default radius), None unsent.
+# it cannot represent, counts()["k2_refusals"]). The drain presents every
+# resting contact natively since Stage 9+10 Task E1 (native/src/host/
+# k2_present.h; the binding's "k2_present_native", "k2_present_gone",
+# "k2_present_unpresentable"): "k2_present_python", the rests a Python batch
+# presented, is pinned at 0 (no Python batch is left).
+_k2_steps = {"k2_present_python": 0}
+# The drain's presentation constants as last sent
+# (combat_k2_present_constants: _k2_present_constants()), None unsent.
 _k2_present_sent = [None]
 # THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
 # row-tokens-design.md §2.2; our design): handle -> object for every row
@@ -190,6 +189,22 @@ OFFSET = "offset"
 #: NativeField type for an int-or-None (``TorpedoSystem._selected_slot``):
 #: None pushes -1 (slots are never negative).
 OPT_INT = "opt int"
+
+
+class _NoInit:
+    def __repr__(self) -> str:
+        return "NO_INIT"
+
+
+#: An owned field's `init=` when the old `__init__` chain never assigned it
+#: (Stage 9+10 Task A3, spec §4.2 A3): the row plan leaves it unset, so it
+#: reads what an unset field reads (AttributeError, or a kind's default).
+NO_INIT = _NoInit()
+#: A row plan template op's code (ai_row_init.cc's OpCode, in order): an int
+#: field, a float field, a ref field, an Ids field, a container node's child
+#: list (a rebind: a fresh version), the AI node's ship ref (the init call's
+#: argument; the value names its keep).
+INIT_I, INIT_F, INIT_REF, INIT_IDS, INIT_CHILDREN, INIT_SHIP = range(6)
 
 # system name -> (the map's Profile object, its Profile row handle). One row
 # per system map, registered lazily at the first frame push that needs it.
@@ -383,6 +398,14 @@ _REQUIRED_BINDINGS = (
     # A container node's owned `_ais` with its version and the rebind
     # stash (Stage 7c Task 3, spec §5).
     "aitree_set_children", "aitree_list_counts",
+    # One init call per AI / condition row, from its type's row plan
+    # (Stage 9+10 Task A3, spec §4.2 A3; ai_row_init.cc).
+    "ai_node_init", "condition_init", "ai_row_plans_clear",
+    # The AI node and condition id lookups (Stage 9+10 Task B6, ai_ids.h).
+    "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_ids_bind_deferred",
+    "ai_by_id", "condition_script_by_id",
+    "condition_by_obj_id", "condition_obj_id_forget",
+    "condition_obj_ids_clear",
 )
 
 
@@ -506,6 +529,7 @@ def _go_live() -> None:
         _take_back_rows([h for h, _ in row_objects() if h not in before])
         raise
     _pending_rows.clear()
+    _pending_id_binds.clear()
 
 
 def _push_mirror_state() -> None:
@@ -639,6 +663,7 @@ def reset() -> None:
     _warp_in_by_type.clear()
     _warp_hold_by_type.clear()
     _ain_isa_by_type.clear()
+    clear_row_plans()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -666,6 +691,7 @@ def reset() -> None:
     _beam_iids_sent[:] = [_K2_UNSENT, -1]
     reset_beam_feed_counts()
     reset_torpedo_feed_counts()
+    reset_vfx_feed_counts()
     # Entries a previous test left queued, and a scope it left open, go
     # undelivered (tests/conftest.py resets between tests; nothing in the
     # engine calls reset()).
@@ -779,10 +805,13 @@ def counts() -> dict:
     refused ship or bank (which undo the writes and entries they counted)
     can overcount} (k2_beams.h), plus "k2_present_native" (drained resting
     contacts the drain presented itself: the shield splash, spec 2026-11-02
-    §4.4), "k2_present_python" (drained resting contacts the Python batch
-    presented) and "k2_present_gone" (drained ones skipped: an object they
-    name was freed or unregistered before the drain; the three sum to the
-    drained contacts).
+    §4.4; every one since Stage 9+10 Task E1, native/src/host/
+    k2_present.h), "k2_present_gone" (drained ones skipped: an object they
+    name was freed or unregistered before the drain),
+    "k2_present_unpresentable" (drained ones the drain could not present:
+    shields unknown, a power level that indexes no intensity, an instance
+    with no view offset; the three sum to the drained contacts) and
+    "k2_present_python" (pinned at 0: no Python batch is left).
 
     can_detect (sensor_detect.h SensorSkips): "sensor_skipped_members"
     ({rock_members, concealment_nebulae, jammed_nebulae: n}): set-list
@@ -1241,6 +1270,11 @@ class OwnedField(NativeField, _h.OwnedDescr):
     `__get__` of its own keeps it (the C slot is then never called):
     OwnedOptView, AngularSpaceField, the memos."""
 
+    #: The value the old constructor chain assigned (Stage 9+10 Task A3;
+    #: row_plan), or NO_INIT. A kind that takes `init=` sets it and has an
+    #: `_init_ops(value)`: the template ops and dict keeps a fresh row gets.
+    _init = NO_INIT
+
     def _get_slow(self, obj, owner=None):
         """The read: the row, a stale handle's dict copy, the dict, or
         `_off_row`."""
@@ -1397,10 +1431,21 @@ class OwnedScalar(OwnedField):
                what has a truth value; stored as given, the row
                `value is True` (so 1 reads not out)."""
 
-    def __init__(self, type_=float, key=None) -> None:
+    def __init__(self, type_=float, key=None, init=NO_INIT) -> None:
         if type_ not in (float, bool, int, IS_TRUE):
             raise TypeError("OwnedScalar is float, bool, int or IS_TRUE")
         super().__init__(type_, key)
+        if init is not NO_INIT:
+            self._validate(init)
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """Row plan (Stage 9+10 Task A3): what `__set__` of `value` writes
+        into a fresh row, as template ops (the push's own encoding)."""
+        if self._type is int:
+            value = int(value)
+        code = INIT_F if self._type is float else INIT_I
+        return ((code, _fid(self._key), self._encode(value)),), ()
 
     def _validate(self, value) -> None:
         try:
@@ -1506,8 +1551,12 @@ class PreprocessStatusField(OwnedScalar):
     #: pinned by tests/unit/test_ai_node_owned_fields.py).
     _PS = (0, 1, 2, 3, 4)
 
-    def __init__(self, key=None) -> None:
-        super().__init__(int, key)
+    def __init__(self, key=None, init=NO_INIT) -> None:
+        if init is not NO_INIT and (type(init) is not int
+                                    or not 0 <= init <= 4):
+            raise TypeError("a PreprocessStatusField init is an exact int "
+                            "0-4 (stored as given)")
+        super().__init__(int, key, init)
 
     def _validate(self, value) -> None:
         return None                 # every value maps (__set__)
@@ -1964,10 +2013,17 @@ class OwnedRef(_OwnedRefKind):
     (host_bindings.cc owned::set_held_target) replicates `_write`."""
 
     def __init__(self, target: str, key=None, lazy: bool = False,
-                 part_key: bool = False) -> None:
+                 part_key: bool = False, init=NO_INIT) -> None:
         super().__init__(target, None, key)
         self._lazy = lazy
         self._part_key = part_key
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedRef's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_REF, self._id(), REF_NONE),), ()
 
     def __set__(self, obj, value) -> None:
         self._store(obj, self._validate(value))
@@ -2104,8 +2160,15 @@ class OwnedRefList(_OwnedRefKind):
     counted (owned_ref_counts()["ref_list_mismatch"]) and logged once per
     field (our design)."""
 
-    def __init__(self, target: str, key=None) -> None:
+    def __init__(self, target: str, key=None, init=NO_INIT) -> None:
         super().__init__(target, list, key)
+        if init is not NO_INIT and tuple(init) != ():
+            raise TypeError("an OwnedRefList's init is empty (a row plan "
+                            "cannot name a member)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_IDS, self._id(), ()),), ()
 
     def __set_name__(self, owner, name) -> None:
         super().__set_name__(owner, name)
@@ -3343,33 +3406,116 @@ class OwnedKeptPresence(OwnedKept):
 
 
 class OwnedKeptInstance(OwnedKept):
-    """PreprocessingAI._preprocessing_instance, the preprocessor's script
-    instance (Stage 7c Task 3, spec §4.4; our design): the row holds its
-    presence (ain_pre_inst_set), its `id()` (ain_pre_inst_addr; the keep
-    holds the object, so the address is not reused while the row names it)
-    and what the SelectTarget gate's DamageEvent test is for its CLASS
-    (ain_pre_inst_damage_event, `_damage_event_flag`, decided at the write;
-    spec R14: an instance-level DamageEvent is not seen); the object sits in
-    the keep. Every write also clears the walk's SelectTarget latch
-    (ain_select_latched; 5c Task 4, PF10): a new instance is gated
-    afresh."""
+    """A script instance kept as itself (Stage 7c Task 3, spec §4.4;
+    generalised by Stage 9+10 Task A2, spec 2026-11-19-native-app-stage9-10
+    §4.2 A2; our design): the row holds its presence (`key`), its `id()`
+    (`addr_key`, 0 for None; the keep holds the object, so the address is
+    not reused while the row names it) and, for each method name in
+    `flags`, `_method_flag` of it into the matching `flag_keys` field,
+    decided from the instance's CLASS at the write (R14: an instance-level
+    method is not seen); the object sits in `<name>_keep`. Declared as:
 
-    def __init__(self) -> None:
-        super().__init__(int, key="ain_pre_inst_set")
+    - PreprocessingAI._preprocessing_instance (ain_pre_inst_set /
+      ain_pre_inst_addr, `select_gate`): also what the SelectTarget gate's
+      DamageEvent test is for its class (ain_pre_inst_damage_event,
+      `_damage_event_flag`), and every write clears the walk's SelectTarget
+      latch (ain_select_latched; 5c Task 4, PF10): a new instance is gated
+      afresh.
+    - PlainAI._script_instance (ain_script_inst_set / ain_script_inst_addr).
+    - ConditionScript._instance (cond_inst_set / cond_inst_addr; Activate /
+      Deactivate into cond_inst_activate / cond_inst_deactivate).
+
+    A `focus` field (the first two) has GotFocus / LostFocus's flags for
+    the node's FOCUS instance (aitree's focus_instance_of: `_script_instance`
+    when not None, else `_preprocessing_instance`), so they are written
+    from that instance, after the row and the keep, on every write of
+    either (`_write_focus_flags`)."""
+
+    def __init__(self, key, addr_key, flags=(), flag_keys=(),
+                 select_gate=False, focus=False, init=NO_INIT) -> None:
+        if len(flags) != len(flag_keys):
+            raise TypeError("one flag key per flag name")
+        super().__init__(int, key=key)
+        self._addr_key = addr_key
+        self._flags = tuple(zip(flags, flag_keys))
+        self._select_gate = select_gate
+        self._focus = focus
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedKeptInstance's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """`_row_write(h, None)` then, for a focus field, its focus flags:
+        on a fresh row every focus field reads None, so every flag is
+        METHOD_NONE (`_method_flag(None, ...)`)."""
+        ops = [(INIT_I, self._id(), 0), (INIT_I, _fid(self._addr_key), 0)]
+        if not self._focus:
+            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
+        if self._select_gate:
+            ops += [(INIT_I, _fid("ain_pre_inst_damage_event"),
+                     DAMAGE_EVENT_NONE),
+                    (INIT_I, _fid("ain_select_latched"), 0)]
+        if self._focus:
+            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
+        return tuple(ops), ()
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
                                     _push_code("PUSH_INT")) != 0
 
     def _row_write(self, h, value) -> None:
-        if value is None:
-            vals = (0, 0, DAMAGE_EVENT_NONE)
+        # Every flag first: a class whose MRO walk raises writes nothing.
+        flags = () if self._focus else tuple(
+            (key, _method_flag(value, name)) for name, key in self._flags)
+        gate = _damage_event_flag(value) if (
+            self._select_gate and value is not None) else DAMAGE_EVENT_NONE
+        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
+        _h.combat_set_i(h, _fid(self._addr_key),
+                        0 if value is None else id(value))
+        for key, flag in flags:
+            _h.combat_set_i(h, _fid(key), flag)
+        if self._select_gate:
+            _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), gate)
+            _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+
+    def _write(self, obj, h, value) -> None:
+        super()._write(obj, h, value)
+        if self._focus:
+            _write_focus_flags(obj, h, self, value)
+
+
+#: The focus instance's fields, in focus_instance_of's order (aitree.cc):
+#: `_script_instance` when not None, else `_preprocessing_instance`.
+_FOCUS_FIELDS = ("_script_instance", "_preprocessing_instance")
+
+
+def _write_focus_flags(obj, h, written, value) -> None:
+    """The node's focus-instance flags (`written._flags`: (method name, row
+    key) pairs, GotFocus / LostFocus) after focus field `written` took
+    `value` (Stage 9+10 Task A2; our design): the focus instance from the
+    node's owned focus fields in `_FOCUS_FIELDS` order, `value` standing
+    for `written` and every other one read through its descriptor (only a
+    node declaring both, a mod's multiple inheritance, reads one). A focus
+    field the node's class does not declare as a focus OwnedKeptInstance
+    is not read: the flags speak for the owned fields only."""
+    inst = None
+    cls = type(obj)
+    for name in _FOCUS_FIELDS:
+        field = _class_attr(cls, name)
+        if field is written:
+            inst = value
+        elif type(field) is not OwnedKeptInstance or not field._focus:
+            continue
         else:
-            vals = (1, id(value), _damage_event_flag(value))
-        _h.combat_set_i(h, self._id(), vals[0])
-        _h.combat_set_i(h, _fid("ain_pre_inst_addr"), vals[1])
-        _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), vals[2])
-        _h.combat_set_i(h, _fid("ain_select_latched"), 0)
+            try:
+                inst = field._get_slow(obj)
+            except AttributeError:
+                inst = None         # never set
+        if inst is not None:
+            break
+    for name, key in written._flags:
+        _h.combat_set_i(h, _fid(key), _method_flag(inst, name))
 
 
 class OwnedKeptMethod(OwnedKept):
@@ -3383,8 +3529,19 @@ class OwnedKeptMethod(OwnedKept):
     method-name table (ain_pre_method_id; -1 any other value). A truth
     test that raises raises at the assignment and writes nothing."""
 
-    def __init__(self) -> None:
+    def __init__(self, init=NO_INIT) -> None:
         super().__init__(int, key="ain_pre_method_set")
+        if init is not NO_INIT and init is not None and type(init) is not str:
+            raise TypeError("an OwnedKeptMethod's init is an exact str or "
+                            "None")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """`_row_write(h, value)` and the keep (the value as itself)."""
+        ops = ((INIT_I, self._id(), 0 if value is None else 1),
+               (INIT_I, _fid("ain_pre_method_truth"), 1 if value else 0),
+               (INIT_I, _fid("ain_pre_method_id"), _method_id(value)))
+        return ops, (() if value is None else ((self._keep, value),))
 
     def __set__(self, obj, value) -> None:
         # The truth test runs ONCE per write, at the assignment (Task 3
@@ -3423,8 +3580,16 @@ class OwnedKeptCallable(OwnedKept):
     and its `id()` (ain_eval_fn_addr, 0 for None; the keep holds the
     function, so the address is not reused while the row names it)."""
 
-    def __init__(self) -> None:
+    def __init__(self, init=NO_INIT) -> None:
         super().__init__(int, key="ain_eval_fn_set")
+        if init is not NO_INIT and init is not None:
+            raise TypeError("an OwnedKeptCallable's init is None (a row plan cannot "
+                            "name a referent)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        return ((INIT_I, self._id(), 0),
+                (INIT_I, _fid("ain_eval_fn_addr"), 0)), ()
 
     def _present(self, h) -> bool:
         return _h.combat_get_scalar(h, self._id(),
@@ -3496,10 +3661,20 @@ class OwnedChildList(_OwnedRefKind):
     is queued with its value (an edit stays an edit). forget_rows hands
     back the tuple."""
 
-    def __init__(self, priority: bool = False) -> None:
+    def __init__(self, priority: bool = False, init=NO_INIT) -> None:
         super().__init__("AiNode", list, "ain_ais")
         self._priority = priority
         self._prio_fid = None
+        if init is not NO_INIT and tuple(init) != ():
+            raise TypeError("an OwnedChildList's init is empty (a row plan "
+                            "cannot name a member)")
+        self._init = init
+
+    def _init_ops(self, value) -> tuple:
+        """An empty REBIND (the old `self._ais = []`): a fresh version. On
+        a fresh row no loop can pin its version (0, never issued), so the
+        rebind stashes nothing (aitree_set_children's stash)."""
+        return ((INIT_CHILDREN, self._id(), ()),), ()
 
     def __set_name__(self, owner, name) -> None:
         super().__set_name__(owner, name)
@@ -3842,18 +4017,57 @@ def _damage_event_flag(value) -> int:
 
     Accepted divergence (R14): an instance-level DamageEvent (in the
     instance's own __dict__) is not seen."""
-    cls = type(value)
+    return _class_method_flag(type(value), "DamageEvent")
+
+
+def _class_method_flag(cls, name) -> int:
+    """`_damage_event_flag`'s rule for any method `name` of class `cls`
+    (R14): ASK (2) when the class answers attributes through code or the
+    attribute is a descriptor other than a plain function, CLASS (1) for a
+    plain function or a non-descriptor callable, NONE (0) otherwise."""
     if (_class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE
             or _class_attr(cls, "__getattr__") is not _NO_CLASS_ATTR):
-        return DAMAGE_EVENT_ASK
-    attr = _class_attr(cls, "DamageEvent")
+        return METHOD_ASK
+    attr = _class_attr(cls, name)
     if attr is _NO_CLASS_ATTR:
-        return DAMAGE_EVENT_NONE
+        return METHOD_NONE
     if type(attr) is _FUNCTION_TYPE:
-        return DAMAGE_EVENT_CLASS
+        return METHOD_CLASS
     if _class_attr(type(attr), "__get__") is not _NO_CLASS_ATTR:
-        return DAMAGE_EVENT_ASK
-    return DAMAGE_EVENT_CLASS if callable(attr) else DAMAGE_EVENT_NONE
+        return METHOD_ASK
+    return METHOD_CLASS if callable(attr) else METHOD_NONE
+
+
+#: `_method_flag`'s three values (native App layer Stage 9+10 Task A2, spec
+#: 2026-11-19-native-app-stage9-10 §4.2 A2; our design). The same numbers
+#: as DAMAGE_EVENT_*.
+METHOD_NONE = 0     # nothing callable: native code calls nothing
+METHOD_CLASS = 1    # a class-level callable: native code may call it
+METHOD_ASK = 2      # decided by Python every time
+
+
+def _method_flag(value, name) -> int:
+    """What `callable(getattr(value, name, None))` is for `value`, decided
+    from its CLASS at the write (Stage 9+10 Task A2; spec §4.2 A2; our
+    design): `_damage_event_flag`'s rule (`_class_method_flag`) for method
+    `name`, PLUS METHOD_ASK when the class defines `__bool__` or `__len__`
+    anywhere in its MRO: a caller that tests the instance by truthiness
+    first (`ConditionScript.SetActive`'s `if self._instance`, spec §15 item
+    12) runs Python there. None is the absent instance: METHOD_NONE.
+    Accepted divergence (R14): an instance-level `name` is not seen. The
+    flag does not say whether the call raises.
+
+    TWINS (change all three together; A+B review M-3): ai_mutators.cc
+    `method_flag` / `class_method_flag_c` (the same rule in C) and
+    condition_edges.cc `instance_method_state` (its narrow NONE proof);
+    test_stage910_method_flags.py cross-checks them."""
+    if value is None:
+        return METHOD_NONE
+    cls = type(value)
+    if (_class_attr(cls, "__bool__") is not _NO_CLASS_ATTR
+            or _class_attr(cls, "__len__") is not _NO_CLASS_ATTR):
+        return METHOD_ASK
+    return _class_method_flag(cls, name)
 
 
 _FUNCTION_TYPE = type(_damage_event_flag)
@@ -4109,6 +4323,61 @@ class RootNodeList(_OwnedAggregate):
             except AttributeError:
                 pass                # never set: nothing to hand back
         d.pop(self._keep, None)     # __dict__[name] holds them from here
+
+
+class OwnedPresentBool(_OwnedAggregate):
+    """A bool that is ABSENT until first written, the row OWNS (native App
+    layer Stage 9+10 Task B4; our design): ArtificialIntelligence.
+    `_done_event_fired`, which the AI roster's root end reads and sets in C
+    (aitree.cc, `ain_done_fired`). The row holds the truth (`<key>`, 0 / 1)
+    and a presence flag (`<set_key>`) that every write sets. Never written,
+    a read raises AttributeError as a plain attribute's (so `getattr(ai,
+    "_done_event_fired", False)` is False). A write takes any value with a
+    truth value, stored as `bool(value)` (a raising truth test raises
+    TypeError, nothing written); it reads back True or False. Off the main
+    thread a write is queued with its value. With no row it is a plain
+    __dict__ attribute; forget_rows hands back the bool, or nothing for an
+    absent one."""
+
+    def __init__(self, key: str, set_key: str) -> None:
+        super().__init__(bool, key=key)
+        self._set_key = set_key
+        self._fids = None
+
+    def _ids(self) -> tuple:
+        f = self._fids
+        if f is None:
+            f = self._fids = (_fid(self._key), _fid(self._set_key),
+                              _push_code("PUSH_INT"))
+        return f
+
+    def _validate(self, value):
+        try:
+            return bool(value)
+        except (TypeError, ValueError) as e:
+            raise _cannot_hold(self, value, e) from None
+
+    def _write(self, obj, h, value) -> None:
+        f = self._ids()
+        _h.combat_set_i(h, f[0], 1 if value else 0)
+        _h.combat_set_i(h, f[1], 1)
+
+    def _read_view(self, h):
+        f = self._ids()
+        if not _h.combat_get_scalar(h, f[1], f[2]):
+            raise AttributeError(self._name)
+        return bool(_h.combat_get_scalar(h, f[0], f[2]))
+
+    def _read(self, h):
+        return self._read_view(h)
+
+    def _hand_back(self, obj, h) -> None:
+        d = obj.__dict__
+        if self._name not in d:
+            try:
+                d[self._name] = self._read_view(h)
+            except AttributeError:
+                pass                # never set: it stays absent
 
 
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
@@ -5219,6 +5488,275 @@ def _hidden_fields(cls) -> tuple:
     return plan
 
 
+def _refuse_hidden(cls, refs, scalars) -> None:
+    raise TypeError(
+        "%s.%s hides mirrored fields %s behind its own attributes: its "
+        "writes would never reach the mirror row"
+        % (cls.__module__, cls.__qualname__,
+           sorted([n for n, _ in refs] + list(scalars))))
+
+
+# ── Row plans: one init call per AI / condition row (Stage 9+10 Task A3) ─────
+
+class RowPlan:
+    """A type's row plan (spec 2026-11-19-native-app-stage9-10 §4.2 A3; our
+    design), built at its first construction by `row_plan`:
+
+    - `kind`: "AiNode" or "Condition";
+    - `flags`: the row's class facts, `_flags`' (an AiNode's `ain_kind`,
+      `ain_isa` and `ain_hook`; a condition's `cond_hook`);
+    - `inits`: ((name, field, value), ...) every owned field with an
+      `init=`, base class first and each class's fields in declaration
+      order: what the old `__init__` chain assigned (the ship ref is the
+      init call's argument, not here);
+    - `template`: what `_h.ai_node_init` / `_h.condition_init` copy into a
+      fresh row, `(kind id, ops, keeps)`: ops `(code, field id, value)`
+      (INIT_*: the flags, then an AiNode's ship ref, then each init's
+      `_init_ops`), keeps `((dict key, value), ...)` set into the new
+      object's `__dict__` after them.
+
+    ORDER (our design): the template and the fallback `_init_by_assignment`
+    both write `inits` in base-class-first declaration order, NOT the old
+    chain's statement order (spec §4.2 A3 asked for the chain's order;
+    e.g. ArtificialIntelligence's `_status` now comes before
+    `_interruptable`, and every init before the constructors' plain
+    attributes). Ruled by the controller 2026-11-19 (A3 review M1,
+    progress.md): accepted, because the row it leaves is the same either
+    way: each op writes its own field, except the focus flags, which every
+    focus field's op writes with the same METHOD_NONE, and the template's
+    stores are not observable to Python. A future owned field whose write
+    reads another owned field (as the focus fields' do) would see a
+    different neighbour value than the chain's order gave it: re-check
+    this then.
+
+    ACCEPTED DIVERGENCES from the old chain, foreign subclasses only (our
+    design; no engine, SDK or local mod class subclasses the AI or
+    condition classes, A3 report and review greps):
+    1. a subclass defining `__setattr__` no longer sees the owned fields'
+       assignments at construction (the template writes the row directly);
+    2. a subclass skipping an intermediate `__init__` (calling
+       `ArtificialIntelligence.__init__` straight from a PreprocessingAI
+       subclass) now gets that class's init values (e.g.
+       `_preprocessing_method` "") where it used to read row defaults;
+    3. a subclass REDECLARING an owned field (A3 review M2): the init is
+       the winning descriptor's own, not the base constructor's value. The
+       old chain wrote the base's value through the subclass's descriptor;
+       now a redeclaration without `init=` reads the row default (e.g.
+       `_interruptable` False, not ArtificialIntelligence's True; checked
+       2026-11-19), and one with its own `init=` gets that value instead
+       of the base's. Observable only where the init differs from the row
+       default (`_loops_remaining` does not: both 1)."""
+
+    __slots__ = ("kind", "flags", "inits", "template")
+
+    def __init__(self, kind, flags, inits, template) -> None:
+        self.kind = kind
+        self.flags = flags
+        self.inits = inits
+        self.template = template
+
+
+_row_plans: dict = {}
+
+
+def row_plan(cls, kind: str) -> RowPlan:
+    """`cls`'s row plan for a row of `kind` ("AiNode" / "Condition"),
+    built once and cached (cleared by `clear_row_plans`). A class that hides
+    a mirrored field raises register()'s TypeError and stores no plan, so
+    every construction raises, as before. The C init (ai_row_init.cc) calls
+    it at a type's first construction and keeps its own copy of the
+    template."""
+    plan = _row_plans.get((cls, kind))
+    if plan is None:
+        plan = _build_row_plan(cls, kind)
+        _row_plans[(cls, kind)] = plan
+    return plan
+
+
+def _build_row_plan(cls, kind: str) -> RowPlan:
+    refs, scalars = _hidden_fields(cls)
+    if refs or scalars:
+        _refuse_hidden(cls, refs, scalars)
+    flags = _ai_flags(cls, kind)
+    winners = dict(_fields_of(cls))
+    inits = []
+    for klass in reversed(cls.__mro__):
+        for name, attr in vars(klass).items():
+            if winners.get(name) is attr and getattr(
+                    attr, "_init", NO_INIT) is not NO_INIT:
+                inits.append((name, attr, attr._init))
+    ops = [(INIT_I, _fid(k), v) for k, v in flags.items()]
+    keeps = []
+    if kind == "AiNode":
+        ship = winners["_ship"]
+        ops.append((INIT_SHIP, ship._id(), ship._keep))
+    for _name, field, value in inits:
+        o, k = field._init_ops(value)
+        ops.extend(o)
+        keeps.extend(k)
+    return RowPlan(kind, flags, tuple(inits),
+                   (_kind(kind), tuple(ops), tuple(keeps)))
+
+
+def clear_row_plans() -> None:
+    """Drop every row plan, Python's and the C init's (each keys its class
+    strongly): reset() and the per-test reset."""
+    _row_plans.clear()
+    if _h is not None and hasattr(_h, "ai_row_plans_clear"):
+        _h.ai_row_plans_clear()
+
+
+def _init_by_assignment(obj, kind: str, ship=None) -> int:
+    """The row made as the old `__init__` chain made it: register(), then
+    the ship ref and every init value assigned through its descriptor (in
+    the chain's place, the base constructor's first statement, and in the
+    plan's base-class-first declaration order, not the chain's statement
+    order: RowPlan's ORDER, the same final row). The C init
+    takes this path when the template cannot stand for it (our design;
+    §4.2 A3's "no pre-configure fallback" keeps the deferred path): before
+    configure() (register defers, the values wait in __dict__ for
+    configure's push), a constructor run again on an object with a row,
+    and a subclass that filled its __dict__ before its super().__init__
+    (register pushes what it set first). Returns the row handle, -1 for
+    none yet."""
+    register(obj, kind)
+    plan = row_plan(type(obj), kind)
+    if kind == "AiNode":
+        obj._ship = ship
+    for name, _field, value in plan.inits:
+        setattr(obj, name, value)
+    return obj.__dict__.get("_nslot", -1)
+
+
+def _ai_hook(cls) -> int:
+    """ain_hook (spec §4.2 A2): 0 when the type's `_on_activated` and
+    `_on_deactivated` are ArtificialIntelligence's, 1 ConditionalAI's, 2
+    anything else (a class answering attributes through a
+    `__getattribute__` of its own too: `_class_method_flag`'s rule)."""
+    return _hook_kind(cls, ("_on_activated", "_on_deactivated"), "ai")
+
+
+def _cond_hook(cls) -> int:
+    """cond_hook (spec §4.2 A2): 0 when the type's `SetActive` and
+    `SetInactive` are TGCondition's, 1 ConditionScript's, 2 foreign."""
+    return _hook_kind(cls, ("SetActive", "SetInactive"), "cond")
+
+
+def _hook_kind(cls, names, key) -> int:
+    """0 / 1 when `cls`'s `names` are exactly the base's / the stock
+    class's methods as `freeze_stock_hooks` took them (a stock class patched
+    since reads as its own: 2), else 2. ConditionScript's (key "cond", 1)
+    also needs its super() target to be TGCondition's own for both names
+    (`_super_is_stock`; B1 review I-1)."""
+    if _class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE:
+        return 2
+    if key not in _STOCK_HOOKS:
+        freeze_stock_hooks()
+    got = tuple(_class_attr(cls, n) for n in names)
+    for k, want in enumerate(_STOCK_HOOKS[key]):
+        if all(g is w for g, w in zip(got, want)):
+            if key == "cond" and k == 1 and not all(
+                    _super_is_stock(cls, n, base_fn) for n, base_fn in
+                    zip(names, _STOCK_HOOKS["cond"][0])):
+                return 2
+            return k
+    return 2
+
+
+def _super_is_stock(cls, name, want) -> bool:
+    """ConditionScript's `super().<name>()` on an instance of `cls` would
+    run TGCondition's own `want`: the next class after ConditionScript in
+    `cls.__mro__` defining `name` is TGCondition, defining exactly `want`
+    (a patch on TGCondition, or a mixin between them, is not; B1 review
+    I-1). condition_edges.cc super_is_stock is its C twin."""
+    tg, cs = _STOCK_HOOKS["cond_classes"]
+    mro = cls.__mro__
+    if cs not in mro:
+        return False
+    for klass in mro[mro.index(cs) + 1:]:
+        if name in klass.__dict__:
+            return klass is tg and klass.__dict__[name] is want
+    return False
+
+
+def refresh_verdicts(obj) -> None:
+    """Decide `obj`'s row verdicts again from its classes as they are NOW
+    (native App layer Stage 9+10 Task B1, A3 review M5; our design). The
+    walk calls this (the `refresh_verdict` op) when its native check
+    (native/src/host/condition_edges.cc verdict_current) cannot confirm a
+    verdict that would let it SKIP a Python call -- a method patched onto
+    the class or a base since the verdict was cached -- and follows the row
+    as this leaves it. An AiNode: `ain_hook`. A condition: `cond_hook`, and
+    its `_instance`'s Activate / Deactivate flags. A hook verdict that
+    changed also drops the row plans (Python's and the C init's), so the
+    next row of that type is built with the new one. An AiNode's focus
+    flags (`ain_focus_got` / `ain_focus_lost`, Stage 9+10 Task B2) are
+    written again from its focus instance as it is now."""
+    h = obj.__dict__.get("_nslot", -1)
+    if h < 0:
+        return
+    cls = type(obj)
+    ai_node, condition = _ai_kinds()
+    k = h >> _KIND_SHIFT
+    if k == ai_node:
+        field, hook = "ain_hook", _ai_hook(cls)
+    elif k == condition:
+        field, hook = "cond_hook", _cond_hook(cls)
+    else:
+        return
+    if hook != _h.combat_get_scalar(h, _fid(field), _push_code("PUSH_INT")):
+        _h.combat_set_i(h, _fid(field), hook)
+        clear_row_plans()
+    if k == condition:
+        descr = _class_attr(cls, "_instance")
+        if isinstance(descr, OwnedKeptInstance):
+            descr._row_write(h, obj._instance)
+        return
+    for name in _FOCUS_FIELDS:
+        descr = _class_attr(cls, name)
+        if type(descr) is OwnedKeptInstance and descr._focus:
+            _write_focus_flags(obj, h, descr, getattr(obj, name))
+            return
+
+
+#: The stock hook methods a row's hook verdict names (Stage 9+10 Task B1):
+#: frozen when engine.appc.ai finishes importing (`freeze_stock_hooks`), so
+#: a later patch of a STOCK class's own method reads as a class of its own
+#: (verdict 2: Python calls it), never as the stock body.
+_STOCK_HOOKS: dict = {}
+
+
+def freeze_stock_hooks() -> None:
+    """Take the stock classes' hook methods as they are now, for
+    `_hook_kind` and the native check (`_h.aitree_set_stock_hooks`, which
+    keeps the same objects). engine.appc.ai calls it once, at the end of
+    its import."""
+    from engine.appc import ai
+    pairs = {
+        "ai": (ai.ArtificialIntelligence, ai.ConditionalAI,
+               ("_on_activated", "_on_deactivated")),
+        "cond": (ai.TGCondition, ai.ConditionScript,
+                 ("SetActive", "SetInactive")),
+    }
+    for key, (base, stock, names) in pairs.items():
+        _STOCK_HOOKS[key] = tuple(
+            tuple(owner.__dict__[n] for n in names) for owner in (base, stock))
+    _STOCK_HOOKS["cond_classes"] = (ai.TGCondition, ai.ConditionScript)
+    _h.aitree_set_stock_hooks(*(f for key in ("ai", "cond")
+                                for pair in _STOCK_HOOKS[key] for f in pair),
+                              ai.TGCondition, ai.ConditionScript)
+
+
+def _ai_flags(cls, kind: str) -> dict:
+    """An AI row's class facts (`_flags`): per type, as the class is when
+    its plan is built or its row registers (Stage 5c P5: a `__class__`
+    reassignment later is not seen)."""
+    if kind == "AiNode":
+        return {"ain_kind": _h.aitree_kind_of(cls), "ain_isa": _ain_isa(cls),
+                "ain_hook": _ai_hook(cls)}
+    return {"cond_hook": _cond_hook(cls)}
+
+
 # ── Rows ─────────────────────────────────────────────────────────────────────
 
 def register(obj, kind: str) -> None:
@@ -5261,11 +5799,7 @@ def register(obj, kind: str) -> None:
     if refs or scalars:
         if _is_torpedo_class(cls):
             return      # row-less by design: the torpedo table mirrors it
-        raise TypeError(
-            "%s.%s hides mirrored fields %s behind its own attributes: its "
-            "writes would never reach the mirror row"
-            % (cls.__module__, cls.__qualname__,
-               sorted([n for n, _ in refs] + list(scalars))))
+        _refuse_hidden(cls, refs, scalars)
     if kind == "Subsystem" and not isinstance(obj, _ship_subsystem_class()):
         raise TypeError(
             "%s is not a ShipSubsystem: only a ShipSubsystem gets a "
@@ -5327,6 +5861,21 @@ def new_row_token(xform):
 # forget_rows (every object row-less from there).
 _pending_rows: dict = {}
 
+# The id entries (native/src/host/ai_ids.h) a pending object's constructor
+# could not make with no row (A+B review M-2; our design): (the pending
+# entry's weakref, map, key), in call order. _register_pending makes them
+# once the rows exist; emptied with _pending_rows.
+_pending_id_binds: list = []
+
+
+def _defer_id_bind(obj, which: int, key) -> None:
+    """ai_ids.cc's `defer`: an id entry for row-less `obj`, kept for
+    configure() when `obj` waits for its deferred row (else nothing: a
+    row-less object after forget_rows enters no id, as before)."""
+    ent = _pending_rows.get(id(obj))
+    if ent is not None and ent[0]() is obj:
+        _pending_id_binds.append((ent[0], which, key))
+
 
 def _defer(obj, kind: str) -> None:
     key = id(obj)
@@ -5349,13 +5898,22 @@ def _register_pending() -> list:
     registration order, nothing pushed yet (every handle exists before any
     push: a reference to an object recorded later resolves). An
     ObjectClass's token (made at construction, handle -1) takes its row's
-    handle: one token, never two. Returns [(handle, object)] for
-    _push_pending."""
+    handle: one token, never two. Then the id entries the constructors
+    deferred (_pending_id_binds, A+B review M-2), in call order, as
+    construction made them once configured: an AI node or condition built
+    before configure() is found by GetAIByID / ConditionScript_GetByID /
+    TGObject_GetTGObjectPtr from here. A failed go-live takes the rows back
+    (_take_back_rows: their entries go with them) and keeps the list for
+    the next. Returns [(handle, object)] for _push_pending."""
     rows = []
     for ref, kind in list(_pending_rows.values()):
         obj = ref()
         if obj is not None and "_nslot" not in obj.__dict__:
             rows.append((_register_row(obj, kind), obj))
+    for ref, which, key in list(_pending_id_binds):
+        obj = ref()
+        if obj is not None:
+            _h.ai_ids_bind_deferred(obj, which, key)
     return rows
 
 
@@ -5418,6 +5976,7 @@ def forget_rows() -> None:
     # left for it to name.
     _h.combat_rows_clear()
     _pending_rows.clear()           # row-less from here too
+    _pending_id_binds.clear()
     # The Profile rows go with the clear too: no set row is left to name
     # one, and the next set push registers its system's row afresh.
     _profiles.clear()
@@ -5431,6 +5990,7 @@ def forget_rows() -> None:
     bump_part_gen()     # the cleared mirror's generation is back at 1
     _k2_seen.clear()
     _k2_seen_set.clear()
+    _k4_marked.clear()      # no row it marked is left (Stage 9+10 A1)
     # Every handle changes (the K2 iids cache is keyed on the map and its
     # version only): the kernels' iids tables, which combat_clear empties,
     # are built afresh and sent again.
@@ -6017,14 +6577,11 @@ def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
     ai_node, condition = _ai_kinds()
     if k == ai_node:
-        # The walk's handler kind and the stock classes the type subclasses
-        # (Stage 5c P5; our design), per type as the class is when its row
-        # registers: a `__class__` reassignment later is not seen.
-        cls = type(obj)
-        return {"ain_kind": _h.aitree_kind_of(cls),
-                "ain_isa": _ain_isa(cls)}
+        # The walk's handler kind, the stock classes the type subclasses
+        # (Stage 5c P5; our design) and its hook kind (Stage 9+10 A3).
+        return _ai_flags(type(obj), "AiNode")
     if k == condition:
-        return {}
+        return _ai_flags(type(obj), "Condition")
     if k == _kind("Object"):
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
@@ -9838,10 +10395,9 @@ def _run_k0() -> None:
 # batch after the walk (spec 2026-11-13 §3.2, until Stage 3d) and appends the
 # queue entries (a firing bank's LOOP_STOP, each pulse's HIT_PRESENT /
 # WEAPON_HIT ...). After DONE run_k2 drains the resting contacts the kernel
-# queued: the drain presents the shield splashes it can itself (spec 2026-11-02
-# §4.4, with the constants _k2_send_present_constants sent) and returns the
-# rest, which run_k2 presents in one batch (_k2_present_batch): presentation,
-# after the kernel.
+# queued: the drain presents every one natively (native/src/host/
+# k2_present.h, with the constants _k2_send_present_constants sent; Stage
+# 9+10 Task E1): presentation, after the kernel.
 #
 # NO PYTHON MID-KERNEL (spec 2026-11-13 §4.1-§4.4; our design, fire
 # control's k1_no_fire precedent). What the mirror answers is answered
@@ -9861,13 +10417,14 @@ def _run_k0() -> None:
 # (DamageableObject adds IsDead): the kernel ports those
 # (tests/unit/test_native_k2_override_guard.py, statically, reads
 # _K2_ROLES). Presentation internals are not a mod surface either (ruling
-# Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2):
-# hit_feedback.beam_contact, hit_feedback._mesh_xyz, host_io.shield_hit and
-# combat.weapon_splash_radius. The drain's native shield splash stands in
-# for them, so a patch of one is not obeyed for a splash the drain presents
-# (it still is for every entry the drain returns to the Python batch). The
-# differentials spy them and compare the native splashes through
-# combat_present_capture.
+# Q5, spec 2026-11-02-combat-effect-queue; roadmap decision 2): the drain
+# presents every rest natively (Stage 9+10 Task E1; the deleted
+# hit_feedback.beam_contact / host_loop._phaser_contact), reading the bank's
+# values from its row, so a patch of (the since-deleted) hit_feedback._mesh_xyz,
+# host_io.shield_hit / world_to_body, hit_vfx.spawn, combat.
+# weapon_splash_radius or a bank getter is not obeyed for a rest. The
+# differentials and the golden spies see the drain's presentation through
+# the TEST-ONLY presentation observer (presentation_observer.h).
 
 _k2_done_id = None
 _k2_hl = None
@@ -9988,6 +10545,11 @@ _K2_REFUSAL_TEXT = {
                    "not applied",
     "pulse_fallback": "a hit the native damage chain cannot apply -- the "
                       "pulse is not applied",
+    # The drain's (k2_present.h; E1 review M2), named by combat_k2_drain.
+    "k2_present_unpresentable": "a resting contact the drain cannot present "
+                                "(its shields unknown, a power level with "
+                                "no intensity, an instance with no view "
+                                "offset) -- nothing is drawn for it",
 }
 
 
@@ -10178,93 +10740,18 @@ class _K2PhaserContext(_K2Context):
 # (Stage 7d Task 5): tests/fixtures/k2_planets_vectors.json.
 
 
-def _k2_points(emitter_xyz, target_xyz, impact_xyz, normal_xyz, tier,
-               bubble_xyz) -> tuple:
-    """A drained rest's points as the Python loop held them: (emitter_pos,
-    target_pos, impact_point, impact_normal, bubble_entry). The impact IS
-    target_pos on the "fallback" tier and IS emitter_pos on the "origin"
-    tier (combat._resolve_hit_point / ray_sphere_entry return the very
-    object they were given); the mesh and sphere tiers made their own. The
-    "bubble" tier is a beam blocker's met at its shield bubble with no mesh
-    normal: its point IS the bubble entry (beam_blockers.first_blocker's
-    `point = b`; k2_beams.h, THE BLOCKER)."""
-    emitter = TGPoint3(*emitter_xyz)
-    target_pos = TGPoint3(*target_xyz)
-    bubble = None if bubble_xyz is None else TGPoint3(*bubble_xyz)
-    if tier == "fallback":
-        point = target_pos
-    elif tier == "origin":
-        point = emitter
-    elif tier == "bubble":
-        point = bubble
-    else:
-        point = TGPoint3(*impact_xyz)
-    normal = None if normal_xyz is None else TGPoint3(*normal_xyz)
-    return emitter, target_pos, point, normal, bubble
-
-
-def _k2_present_batch(entries, walk, dt, ship_instances) -> None:
-    """The drained resting contacts (combat_k2_drain), in queue order: each
-    presented by host_loop._phaser_contact on the rebuilt points, with the
-    power level and shields answer the kernel took at contact time
-    (k2_beams.h, RESTING CONTACTS; a shields answer of None, which the
-    kernel could not give, is left to beam_contact's own evaluation). An
-    entry naming an object freed or unregistered since it was queued is
-    skipped (counted "k2_present_gone"): Python would have presented it
-    before then. A presentation that raises does not stop the others:
-    every entry is presented, then the first exception is re-raised, each
-    later one noted on it (its type and message)."""
-    err = None
-    for e in entries:
-        if any(walk.live(h) is None for h in e[:4]):
-            _k2_steps["k2_present_gone"] += 1
-            continue
-        _k2_steps["k2_present_python"] += 1
-        try:
-            _k2_present_rest(e, walk, dt, ship_instances)
-        except Exception as x:
-            if err is None:
-                err = x
-            else:
-                err.add_note("combat K2: a later resting contact's "
-                             "presentation raised %s: %s"
-                             % (type(x).__name__, x))
-    if err is not None:
-        raise err
-
-
-def _k2_present_rest(e, walk, dt, ship_instances) -> None:
-    """One drained rest (never a pulse: the kernel applies those):
-    host_loop._phaser_contact on the rebuilt points. The system (`yh`) is
-    resolved as before, so a rest naming a freed one still raises."""
-    (bh, th, sh, yh, emitter, target_pos, dist, _aim, impact, normal,
-     tier, bubble, shields, _flush, level) = e[:15]
-    bank, target, ship, _sys = (walk.obj(bh), walk.obj(th), walk.obj(sh),
-                                walk.obj(yh))
-    _e, _t, point, n, b = _k2_points(emitter, target_pos, impact, normal,
-                                     tier, bubble)
-    if shields is None:
-        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
-                               n, b, ship_instances)
-    else:
-        _k2_hl._phaser_contact(ship, bank, target, dist, dt, level, point,
-                               n, b, ship_instances, shields_block=shields)
-
-
 def run_k2(ships, dt, ship_instances) -> None:
     """Drive the open K2 session: ONE combat_k2_next() call, which returns
     DONE (the walk writes the rows only -- they own every weapon field it
     writes, Stage 3b -- and the binding applies the damage pulses' writes
     in one batch and appends the queue entries before it returns);
     then the resting contacts the kernel queued are drained: the drain
-    presents a shielded one whose instance and view offset the kernel knew
-    itself (the shield splash, natively), and the rest are presented in one
-    batch (_k2_present_batch). The refusals counted for the first time are
-    logged (_k2_log_refusals). On any exception the session is abandoned
-    (the kernel undoes what it wrote; an abandoned walk's queue of
-    resting contacts is dropped unpresented, its effect-queue entries kept:
-    ruling F5) and the exception re-raised, a raise in the batch after the
-    batch.
+    presents every one natively (native/src/host/k2_present.h: the shield
+    splash, or the hull flash and sparks; Stage 9+10 Task E1). The refusals
+    counted for the first time are logged (_k2_log_refusals). On any
+    exception the session is abandoned (the kernel undoes what it wrote; an
+    abandoned walk's queue of resting contacts is dropped unpresented, its
+    effect-queue entries kept: ruling F5) and the exception re-raised.
 
     THE EFFECT QUEUE (ruling F3): begun while nothing defers (a caller
     stepping `cb.phasers` outside the tick's scope), the session opens its
@@ -10290,9 +10777,9 @@ def _run_k2(ships, dt, ship_instances) -> None:
             raise RuntimeError("combat K2: unknown record %r" % (rec,))
         if rec[1]:
             _k2_log_refusals(rec[1])
-        entries = _h.combat_k2_drain()
-        if entries:
-            _k2_present_batch(entries, walk, dt, ship_instances)
+        fresh = _h.combat_k2_drain()
+        if fresh:
+            _k2_log_refusals(fresh)
         _h.combat_k2_end()
     except BaseException:
         if _h.combat_k2_open():
@@ -10302,9 +10789,11 @@ def _run_k2(ships, dt, ship_instances) -> None:
         # counted so far instead (_log_once keeps it to one line each).
         # Never masks the exception being raised.
         try:
-            _k2_log_refusals([k for k, n in
-                              _h.combat_k2_counts()["k2_refusals"].items()
-                              if n])
+            counts = _h.combat_k2_counts()
+            _k2_log_refusals([k for k, n in counts["k2_refusals"].items()
+                              if n] + (["k2_present_unpresentable"]
+                                       if counts["k2_present_unpresentable"]
+                                       else []))
         except Exception:
             pass
         raise
@@ -10324,13 +10813,26 @@ def _tracked_instances():
     return _tracked_cls
 
 
+def _k2_present_constants() -> tuple:
+    """What the drain's native presentation reads from Python (k2_present.h),
+    each from its one home: the shield splash's intensity and default
+    radius, host_loop.PHASER_INTENSITY_SCALE and Severity.HULL. The hull
+    visual's spark policy is the body it shares with HIT_PRESENT
+    (hit_present.h), pushed at hit_feedback's import."""
+    from engine.appc import combat, hit_feedback as hf
+    return (float(hf.shield_impact_intensity("phaser")),
+            float(combat.PHASER_DEFAULT_DAMAGE_RADIUS),
+            tuple(float(x) for x in _k2_hl.PHASER_INTENSITY_SCALE),
+            int(hf.Severity.HULL))
+
+
 def _k2_send_present_constants() -> None:
-    """The drain's native shield splash takes beam_contact's intensity and
-    its default radius from here, never from C++ literals: sent when they
-    differ from what was last sent (spec 2026-11-02 §4.4)."""
-    from engine.appc import combat, hit_feedback
-    consts = (float(hit_feedback.shield_impact_intensity("phaser")),
-              float(combat.PHASER_DEFAULT_DAMAGE_RADIUS))
+    """The drain's presentation constants (_k2_present_constants), never
+    C++ literals: sent when they differ from what was last sent (spec
+    2026-11-02 §4.4; Stage 9+10 Task E1)."""
+    if _k2_hl is None:          # host_loop's import takes the snapshot
+        import engine.host_loop  # noqa: F401
+    consts = _k2_present_constants()
     if consts != _k2_present_sent[0]:
         _h.combat_k2_present_constants(*consts)
         _k2_present_sent[0] = consts
@@ -10470,9 +10972,19 @@ def _view_handle(fr, skips, feed):
 
 def _count_skips(table, got, feed) -> None:
     """Add one frame's {reason: n} into `table`, each reason's first
-    occurrence logged once."""
+    occurrence logged once. A VFX entry's "frames" skip (D2 review Low-1) is
+    worded as what it is: an entry whose set is outside the frames table,
+    which frames.py dropped too unless both sets were mapped regions of one
+    system (a left-behind region set does stay in the table)."""
     for why, n in got.items():
         table[why] = table.get(why, 0) + n
+        if feed == "vfx feed" and why.endswith("_frames"):
+            _log_once((feed, why),
+                      "%s: an entry in a set the frames table does not hold "
+                      "was skipped (%s); Python dropped it too unless both "
+                      "sets were mapped regions of one system; the rest of "
+                      "the frame is drawn" % (feed, why))
+            continue
         _log_once((feed, why),
                   "%s: an item the mirror cannot answer was skipped (%s); "
                   "the rest of the frame is drawn" % (feed, why))
@@ -10593,10 +11105,14 @@ def reset_torpedo_feed_counts() -> None:
 def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
     """This frame's torpedo descriptors and dynamic lights, built natively
     and pushed: True. False only when host_io has no native module (nothing
-    is pushed). The explosion lights are the Python builder's; the emitter
-    lights the native render feed's (`ship_instances`, `ship_emitters`,
-    `player` are theirs). `frames` is the frame's _beam_frames() table when
-    the caller built it (built here otherwise, once, for both)."""
+    is pushed). The explosion lights are the native explosion-light
+    table's, built in the same call (vfx_bindings.h; an explosion the frames
+    table cannot answer is skipped, counted in vfx_feed_counts as
+    "explosion_set_row" / "explosion_frames"); the emitter lights the
+    native render feed's
+    (`ship_instances`, `ship_emitters`, `player` are theirs). `frames` is
+    the frame's _beam_frames() table when the caller built it (built here
+    otherwise, once, for both)."""
     global torpedo_feed_native
     hl = _feed_ready()
     if hl is None:
@@ -10640,16 +11156,18 @@ def torpedo_feed(ship_instances, ship_emitters, player, frames=None) -> bool:
         skipped = dict(skipped, duplicate=repeats)
     if skipped:
         _count_skips(_torp_skips, skipped, "torpedo feed")
+    lights_skipped = _h.vfx_take_explosion_skips()
+    if lights_skipped:
+        _count_skips(_vfx_skips, lights_skipped, "vfx feed")
     # The torpedo descriptors are pushed; the lights blend with the
-    # explosion lights (Python) and the emitter lights (the native render
-    # feed's item E, native_render_feed.emitter_lights: per ship, its Python
-    # body the fallback). An error
-    # in those is today's, raised as set_dynamic_lights raises it.
+    # explosion lights (native, built above) and the emitter lights (the
+    # native render feed's item E, native_render_feed.emitter_lights: per
+    # ship, its Python body the fallback). An error in those is today's,
+    # raised as set_dynamic_lights raises it.
     from engine.appc import native_render_feed
     emitters = native_render_feed.emitter_lights(
         ship_instances, ship_emitters, player, frames=frames)
     _h.set_dynamic_lights_budgeted(
-        hl._build_explosion_light_render_data(),
         emitters,
         (hl._LIGHT_CAP, hl._LIGHT_BUDGET_EXPLOSIONS,
          hl._LIGHT_BUDGET_TORPEDOES, hl._LIGHT_BUDGET_EMITTERS))
@@ -10661,6 +11179,98 @@ def torpedo_feed_counts() -> dict:
     """Since the last reset(): {"native": frames built natively,
     "skips": {reason: torpedoes skipped}} (every reason, zeros included)."""
     return {"native": torpedo_feed_native, "skips": dict(_torp_skips)}
+
+
+# ── The VFX feeds (native App layer Stage 9+10 Task D2) ─────────────────────
+#
+# native/src/host/vfx_bindings.h is the contract. The hit VFX, the
+# shockwaves and the warp-in flashes (and the "warp in" dial look) are built
+# natively from the native VFX tables and pushed into the renderer's lists:
+# host_loop's _build_shockwave / _warp_in_flash / _hit_vfx render-data
+# builders and _warp_in_flash_params are deleted, with no Python copy. An
+# entry the frames table cannot answer (a set with no Set row, a live set
+# outside the set manager) is skipped and counted (vfx_feed_counts), its
+# reason logged once; every other entry is drawn. A "frames" skip is not
+# always a difference from Python: frames.py dropped an entry in a set
+# outside the view's frame too, and placed one only when both sets were
+# mapped regions of one system (D2 review Low-1). The explosion lights are
+# built by torpedo_feed's binding (they blend with its lights) and their
+# skips counted here too. The particle emitters (Task D3,
+# native/src/host/particle_records.h) are pushed by the same call, from the
+# native particle registry, with the same frame context: host_loop's
+# _build_particle_render_data is deleted. An emitter attaches through its
+# row's render instance; an emitter the frames table cannot place is
+# skipped and counted ("particles_set_row" / "particles_frames"), as is one
+# whose object's session-map value is not an InstanceId ("particles_iid").
+
+vfx_feed_native = 0
+_VFX_SKIPS = ("hit_vfx_set_row", "hit_vfx_frames", "shockwaves_set_row",
+              "shockwaves_frames", "warp_in_set_row", "warp_in_frames",
+              "explosion_set_row", "explosion_frames", "particles_set_row",
+              "particles_frames", "particles_iid", "view_row")
+_vfx_skips = dict.fromkeys(_VFX_SKIPS, 0)
+
+
+def reset_vfx_feed_counts() -> None:
+    global vfx_feed_native
+    vfx_feed_native = 0
+    for k in _VFX_SKIPS:
+        _vfx_skips[k] = 0
+    _h.vfx_take_explosion_skips()
+
+
+def _vfx_ctx(skips, frames):
+    """The feeds' frame context: the viewed set's handle (-1 none), the
+    render origin and the frames table (built when `frames` is None)."""
+    fr = _frames()
+    _view, vh = _view_handle(fr, skips, "vfx feed")
+    if vh != -1 and frames is None:
+        frames = _beam_frames()
+    return {"view": vh, "origin": fr.render_origin(),
+            "frames": frames if vh != -1 else {}}
+
+
+def vfx_feed(frames=None) -> bool:
+    """This frame's hit-VFX, shockwave, warp-in flash and particle-emitter
+    feeds, built natively from the VFX tables and the particle registry and
+    pushed: True. False only when host_io has no native module (nothing is
+    pushed). `frames` is the frame's _beam_frames() table when the caller
+    built it."""
+    global vfx_feed_native
+    if _feed_ready() is None:
+        return False
+    ctx = _vfx_ctx(_vfx_skips, frames)
+    skipped = _h.vfx_feed(ctx)
+    if skipped:
+        _count_skips(_vfx_skips, skipped, "vfx feed")
+    skipped = _h.particles_feed(ctx)
+    if skipped:
+        _count_skips(_vfx_skips, skipped, "vfx feed")
+    vfx_feed_native += 1
+    return True
+
+
+def vfx_feeds_debug() -> tuple:
+    """TEST-ONLY: (shockwaves, warp_in_flashes, warp_in_params, hit_vfx,
+    explosion_lights) as host_loop's deleted builders returned them, in
+    doubles, for this frame's view (the R10 observer)."""
+    _require_live()
+    return _h.vfx_feeds_debug(_vfx_ctx({}, None))
+
+
+def particles_feed_debug() -> list:
+    """TEST-ONLY: the particle emitters as host_loop's deleted
+    _build_particle_render_data returned them (one dict per emitter, world
+    positions in render space), in doubles, for this frame's view (the R10
+    observer)."""
+    _require_live()
+    return _h.particles_feed_debug(_vfx_ctx({}, None))
+
+
+def vfx_feed_counts() -> dict:
+    """Since the last reset(): {"native": frames pushed, "skips": {reason:
+    entries skipped}} (every reason, zeros included)."""
+    return {"native": vfx_feed_native, "skips": dict(_vfx_skips)}
 
 
 # ── The per-step scan and frame table (phase 3: shared by K4 and K3) ────────
@@ -10830,6 +11440,10 @@ _K4_REFUSAL_TEXT = {
 }
 _k4_de = None
 _K4_EXACT = float(2 ** 53)
+#: The Object rows k4_update last marked eligible (obj_eligible = 1; native
+#: App layer Stage 9+10 Task A1, spec 2026-11-19 §4.2 A1; our design): the
+#: rows the next verdict, a refusal or damage_eligibility.reset() clears.
+_k4_marked: list = []
 
 
 def k4_snapshot_stock(de_module) -> None:
@@ -10877,6 +11491,32 @@ def _k4_refused(why: str) -> None:
               % (_K4_REFUSAL_TEXT.get(why, why), why))
 
 
+def _k4_mark(handles) -> None:
+    """K4's verdict onto the rows (Stage 9+10 Task A1): obj_eligible 0 on
+    each row marked before and not now, then 1 on each of `handles` (Object
+    row handles, in the stored set). A row freed since its mark (its ship
+    collected, or a test's forget_rows) raises ValueError and is skipped:
+    there is nothing left to clear."""
+    fid = _fid("obj_eligible")
+    keep = set(handles)
+    for h in _k4_marked:
+        if h not in keep:
+            try:
+                _h.combat_set_i(h, fid, 0)
+            except ValueError:
+                pass
+    for h in handles:
+        _h.combat_set_i(h, fid, 1)
+    _k4_marked[:] = handles
+
+
+def k4_clear_marks() -> None:
+    """Every row k4_update marked eligible back to 0
+    (damage_eligibility.reset: the stored set is empty)."""
+    if _k4_marked:
+        _k4_mark(())
+
+
 def k4_update(player, ships) -> None:
     """damage_eligibility.update's body through K4: the eligible set is
     always stored (counts()["k4_runs"]); a refusal stores the empty set."""
@@ -10907,6 +11547,7 @@ def k4_update(player, ships) -> None:
         _k4_refusals_py[why] += 1
         _k4_refused(why)
         de.set_current(frozenset())
+        k4_clear_marks()
         return
     max_count = de.DEFAULT_MAX_ELIGIBLE
     pw, sw = _k4_weight(de.PROX_WEIGHT), _k4_weight(de.SIZE_WEIGHT)
@@ -10923,13 +11564,21 @@ def k4_update(player, ships) -> None:
         _k4_refused(fresh)
     if idx is None:             # refused (counted by the kernel)
         de.set_current(frozenset())
+        k4_clear_marks()
         return
     ids = set()
+    marks = []
     if player is not None:
         ids.add(id(player))
+        marks.append(ph)
     for i in idx:
-        ids.add(id(ships[i]))
+        ship = ships[i]
+        ids.add(id(ship))
+        h = slot(ship)
+        if h is not None:
+            marks.append(h)
     de.set_current(ids)
+    _k4_mark(marks)
 
 # ── K3: the native torpedo kernel's driver (phase 3) ────────────────────────
 #
@@ -11502,10 +12151,6 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
         return _dmg_refused("unrepresentable")     # the reference raises it
     if player_h is None:
         return _dmg_refused("unrepresentable")
-    if ship_instances is not None:
-        # The map HIT_PRESENT's delivery presents with (R13).
-        from engine.appc import hit_feedback
-        hit_feedback.use_instances(ship_instances)
     done = _dmg_call(_h.combat_apply_hit, *args, player_h,
                      bool(cheats.god_mode_active()),
                      bool(cheats.double_player_weapons_active()),
@@ -11661,7 +12306,7 @@ def set_max_condition(sub, value) -> bool:
 def _kdmg_ctx(weapon: str, ship_instances) -> dict:
     """The kernels' damage context (the binding's k2_pulse_ctx keys) for a
     `weapon` ("phaser" / "torpedo") step: computed exactly as combat.
-    apply_hit and host_loop._phaser_contact read them."""
+    apply_hit and the K2 damage pulse read them."""
     import App
     from engine.appc import combat
     from engine.appc.weapon_subsystems import PhaserSystem
@@ -11713,13 +12358,11 @@ def _k2_pulse_ctx(ship_instances) -> dict:
 def _kernel_hits_landed(ship_instances) -> None:
     """A kernel applied hits in its compute since its last record: clear the
     step memo's Python tables before Python reads them (combat.apply_hit
-    forgets on every hit; the kernel cleared its own memo, DM H13), and make
-    the hits' map the one their HIT_PRESENT delivers with (R13)."""
+    forgets on every hit; the kernel cleared its own memo, DM H13). Their
+    HIT_PRESENT reads each ship row's obj_iid (Stage 9+10 Task D5: no map
+    handover)."""
     from engine.core import step_memo
     step_memo.forget_tables()
-    if ship_instances is not None:
-        from engine.appc import hit_feedback
-        hit_feedback.use_instances(ship_instances)
 
 
 def _k3_apply_hits(ship_instances, walk) -> None:

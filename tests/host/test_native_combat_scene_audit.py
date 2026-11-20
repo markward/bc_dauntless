@@ -162,8 +162,8 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
     # ran in the live loop: K1 walks with no WALK_START record (Task 1), lit
     # beams sustained and idle banks stopped as logged writes (Task 2), K2
     # resting contacts queued for the drain (Task 3; spec 2026-11-02 §4.3)
-    # and presented by the drain itself (the shield splashes, §4.4) or its
-    # Python batch. NOT asserted: K2's logged offline
+    # and presented by the drain itself (every one since Stage 9+10 Task
+    # E1). NOT asserted: K2's logged offline
     # system stop (nothing switches a phaser system off in this scene:
     # measured 0) and K3's native mount attributions (measured 10 here; like
     # the posed steers below, whether a guided shot at a subsystem flies in
@@ -173,8 +173,10 @@ def test_combat_stress_walks_beams_natively_without_the_audit(monkeypatch):
         assert logged[key] > 0, (key, logged)
     assert counts["k2_batched_contacts"] > 0, counts
     assert counts["k2_present_native"] > 0, counts
-    assert counts["k2_present_native"] + counts["k2_present_python"] == \
-        counts["k2_batched_contacts"], counts
+    # Every rest presented by the drain itself (Stage 9+10 Task E1).
+    assert counts["k2_present_native"] == counts["k2_batched_contacts"], \
+        counts
+    assert counts["k2_present_python"] == 0, counts
     # K2 walked the beams natively, with the session's real instances,
     # refusing nothing.
     assert counts["k2_records"] > 0, counts

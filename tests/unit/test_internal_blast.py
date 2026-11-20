@@ -1,15 +1,20 @@
-"""SPIKE (damage redesign): a destroyed subsystem blows out from inside, but
-only where its blast reaches the hull."""
-import math
+"""SPIKE (damage redesign): internal explosions (engine/appc/internal_blast.py;
+the queue native since Stage 9+10 Task C3, native/src/host/damage_queues.h).
 
+``queue`` keeps its checks in Python (any object reaches them); the blast
+itself reads the ships' rows and traces the REAL mesh, so it runs on real
+ships with real headless instances (tests/helpers/damage_queue_rig.py). The
+exact rows, the cap's evicted end and the swallowed part check are R7's
+(tests/unit/test_damage_queue_vectors.py "internal_blast")."""
 import pytest
 
 from engine.appc import internal_blast as ib
+from tests.helpers.damage_queue_rig import rig as _rig
 
 
 class _Ship:
     def __init__(self):
-        self.hull = object()
+        self.hull = None
         self.dying = 0
 
     def GetHull(self):
@@ -20,29 +25,41 @@ class _Ship:
 
 
 class _Sub:
-    def __init__(self, ship, radius=0.25, name="Port Impulse"):
-        self.ship, self.radius, self.name = ship, radius, name
+    def __init__(self, ship, radius=0.5):
+        self._ship = ship
+        self._radius = radius
 
     def _climb_to_ship(self):
-        return self.ship
+        return self._ship
 
     def GetRadius(self):
-        return self.radius
+        return self._radius
 
-    def GetName(self):
-        return self.name
+
+@pytest.fixture(autouse=True)
+def _clean():
+    ib.reset()
+    yield
+    ib.reset()
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    with _rig(monkeypatch) as r:
+        yield r
 
 
 def test_queue_takes_a_destroyed_subsystem_scaled_by_its_radius():
-    ib.reset()
     ship = _Ship()
-    ib.queue(_Sub(ship, radius=0.25))
-    assert len(ib._pending) == 1
-    assert ib._pending[0]["radius"] == 0.25 * ib.RADIUS_SCALE
+    sub = _Sub(ship, radius=0.25)
+    ib.queue(sub)
+    (e,) = ib.entries()
+    assert e["ship"] is ship and e["sub"] is sub
+    assert e["radius"] == 0.25 * ib.RADIUS_SCALE
+    assert e["age"] == 0.0
 
 
 def test_queue_ignores_the_hull_a_dying_ship_and_zero_radius():
-    ib.reset()
     ship = _Ship()
     hull = _Sub(ship)
     ship.hull = hull
@@ -51,116 +68,78 @@ def test_queue_ignores_the_hull_a_dying_ship_and_zero_radius():
     dying = _Ship()
     dying.dying = 1
     ib.queue(_Sub(dying))
-    assert ib._pending == []
+    assert ib.entries() == []
+
+
+def test_the_cap_evicts_the_oldest():
+    ship = _Ship()
+    subs = [_Sub(ship, radius=0.1 + 0.001 * k) for k in range(ib.MAX_PENDING + 3)]
+    for s in subs:
+        ib.queue(s)
+    got = [e["sub"] for e in ib.entries()]
+    assert len(got) == ib.MAX_PENDING
+    assert got == subs[3:]
 
 
 def test_unrealized_ship_waits_then_ages_out():
-    ib.reset()
     ib.queue(_Sub(_Ship()))
     ib.advance(1.0, ship_instances={})
-    assert len(ib._pending) == 1
+    assert [e["age"] for e in ib.entries()] == [1.0]
     ib.advance(ib.MAX_PENDING_AGE, ship_instances={})
-    assert ib._pending == []
-
-
-def test_find_exits_keeps_hull_inside_the_sphere_nearest_first(monkeypatch):
-    # A flat hull at z = 0.2: rays from above hit it at distance 0.2 from the
-    # centre; rays from below or sideways miss.
-    def trace(iid, origin, direction, max_dist):
-        if direction[2] >= -1e-6:
-            return None
-        t = (origin[2] - 0.2) / -direction[2]
-        if t < 0 or t > max_dist:
-            return None
-        p = tuple(origin[i] + direction[i] * t for i in range(3))
-        return p, (0.0, 0.0, 1.0), t
-    monkeypatch.setattr(ib.host_io, "ray_trace_mesh", trace)
-    exits = ib.find_exits(1, (0.0, 0.0, 0.0), 0.35, ib.EXIT_DIRS)
-    assert exits, "the hull 0.2 above the centre is inside a 0.35 sphere"
-    assert math.isclose(exits[0][2], 0.2, abs_tol=1e-6)
-    assert all(e[2] <= 0.35 for e in exits)
-    assert len(exits) <= ib.MAX_EXITS
-
-
-def test_find_exits_is_empty_when_the_hull_is_out_of_reach(monkeypatch):
-    def trace(iid, origin, direction, max_dist):
-        if direction[2] >= -1e-6:
-            return None
-        t = (origin[2] - 1.0) / -direction[2]
-        p = tuple(origin[i] + direction[i] * t for i in range(3))
-        return p, (0.0, 0.0, 1.0), t
-    monkeypatch.setattr(ib.host_io, "ray_trace_mesh", trace)
-    assert ib.find_exits(1, (0.0, 0.0, 0.0), 0.35, ib.EXIT_DIRS) == []
+    assert ib.entries() == []
 
 
 def test_hole_grows_the_deeper_the_hull_sits_inside_the_blast():
-    R = 0.35
+    R = 0.4
     grazing, mid, deep = (ib.hole_radius(R, d) for d in (0.99 * R, 0.5 * R, 0.1 * R))
-    assert grazing == ib.HOLE_MIN * R          # floor: a grazing blast still opens
+    assert grazing == pytest.approx(R * ib.HOLE_MIN)
     assert grazing < mid < deep
+    assert deep == pytest.approx(R * ib.HOLE_K * (0.9 ** 0.5))
 
 
-def test_exit_point_adds_an_internal_wear_record_not_a_decal(monkeypatch):
-    from engine import host_io
-    from engine.appc import hit_vfx
-    from engine.appc.math import TGPoint3
-    wear, decals = [], []
-    monkeypatch.setattr(host_io, "hull_damage_add",
-                        lambda *a, **k: wear.append((a, k)))
-    monkeypatch.setattr(host_io, "damage_decal_add",
-                        lambda *a, **k: decals.append(a))
-    monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "breach_burst", lambda *a, **k: None)
-    monkeypatch.setattr(hit_vfx, "spawn", lambda *a, **k: None)
-    monkeypatch.setattr("engine.appc.subsystems.subsystem_world_position",
-                        lambda sub, ship: TGPoint3(0.0, 0.0, 0.0))
-    monkeypatch.setattr("engine.appc.hit_feedback._mesh_xyz",
-                        lambda ship, p: (p.x, p.y, p.z))
-    monkeypatch.setattr(ib, "find_exits",
-                        lambda iid, c, r, d: [((0.0, 0.0, 0.3), (0.0, 0.0, 1.0), 0.1)])
-    monkeypatch.setattr(ib, "_world_to_body", lambda ship, v: v)
-
-    class _Loc:
-        x = y = z = 0.0
-
-    ship = _Ship()
-    ship.GetWorldLocation = lambda: _Loc()
-    ib._blast({"ship": ship, "sub": _Sub(ship), "radius": 0.25}, 5)
-    assert decals == []
-    (args, _kw), = wear
-    assert args[0] == 5
-    assert args[3] == pytest.approx(ib.hole_radius(0.25, 0.1))
-    assert args[4] == ib.STRENGTH
-    assert args[5] == 3
+def _sensors(ship):
+    return ship.GetSensorSubsystem()
 
 
-def test_blast_asks_for_severed_parts_after_its_wear(monkeypatch):
-    """A blow-out's wear can cut a part off: once its records are in the
-    store, the blast hands the ship to hull_breakup.after_wear (once)."""
-    from engine import host_io
-    from engine.appc import hit_vfx, hull_breakup
-    from engine.appc.math import TGPoint3
-    wear, asked = [], []
-    monkeypatch.setattr(host_io, "hull_damage_add",
-                        lambda *a, **k: wear.append((a, k)))
-    monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "breach_burst", lambda *a, **k: None)
-    monkeypatch.setattr(hit_vfx, "spawn", lambda *a, **k: None)
-    monkeypatch.setattr("engine.appc.subsystems.subsystem_world_position",
-                        lambda sub, ship: TGPoint3(0.0, 0.0, 0.0))
-    monkeypatch.setattr("engine.appc.hit_feedback._mesh_xyz",
-                        lambda ship, p: (p.x, p.y, p.z))
-    monkeypatch.setattr(ib, "find_exits",
-                        lambda iid, c, r, d: [((0.0, 0.0, 0.3), (0.0, 0.0, 1.0), 0.1),
-                                              ((0.0, 0.3, 0.0), (0.0, 1.0, 0.0), 0.1)])
-    monkeypatch.setattr(ib, "_world_to_body", lambda ship, v: v)
+def test_exit_points_add_internal_wear_records_not_decals(rig):
+    ship = rig.ship()
+    iid = rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(2.0)                    # a 2.8 GU blast: the hull is in reach
+    ib.queue(sensors)
+    ib.advance(0.0, ship_instances=rig.instances)
+    adds = rig.named("hull_damage_add")
+    assert 1 <= len(adds) <= ib.MAX_EXITS
+    for (i, p, n, radius, wear, kind, rest) in adds:
+        assert i == iid and kind == 3 and wear == ib.STRENGTH and rest is False
+        assert ib.HOLE_MIN * 2.8 <= radius + 1e-12
+    assert rig.named("damage_decal_add") == []
+    assert len(rig.named("breach_burst")) == len(adds)
+    assert ib.entries() == []                 # realised: dropped after its blast
+
+
+def test_blast_asks_for_severed_parts_after_its_wear(rig, monkeypatch):
+    from engine.appc import hull_breakup
+    ship = rig.ship()
+    iid = rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(2.0)
     monkeypatch.setattr(hull_breakup, "after_wear",
-                        lambda ship, iid, *a, **k: asked.append((ship, iid, len(wear))))
+                        lambda s, i, *a: rig.calls.append(("wear", (s, i) + a)))
+    ib.queue(sensors)
+    ib.advance(0.0, ship_instances=rig.instances)
+    names = [n for n, _ in rig.calls if n in ("hull_damage_add", "wear")]
+    assert names[-1] == "wear" and names.count("wear") == 1
+    assert "hull_damage_add" in names
+    assert rig.calls[-1][1] == (ship, iid), "after the adds, once, no map"
 
-    class _Loc:
-        x = y = z = 0.0
 
-    ship = _Ship()
-    ship.GetWorldLocation = lambda: _Loc()
-    ib._blast({"ship": ship, "sub": _Sub(ship), "radius": 0.25}, 5)
-    assert asked == [(ship, 5, 2)]
+def test_a_contained_blast_lays_nothing(rig):
+    ship = rig.ship()
+    rig.realise(ship)
+    sensors = _sensors(ship)
+    sensors.SetRadius(0.01)                   # buried: no hull in reach
+    ib.queue(sensors)
+    ib.advance(0.0, ship_instances=rig.instances)
+    assert rig.named("hull_damage_add") == []
+    assert rig.wear == []

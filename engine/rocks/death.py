@@ -16,7 +16,10 @@ import random
 import zlib
 from dataclasses import dataclass
 
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
+from engine.appc import ship_death as _ship_death
 from engine.appc.math import TGPoint3
 from engine.rocks import breakup, stats
 
@@ -26,7 +29,10 @@ kRockDeathLife = 0.5
 # the cap the OLDEST entries go (a stale burst matters least).
 kMaxQueuedSpecs = 256
 
-_dying: list = []           # [{"rock", "time_left"}]
+# The dying rocks are native (native App layer Stage 9+10 Task C2; spec
+# docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 "C2
+# countdowns"; native/src/host/countdown_walks.h): a C table of {rock,
+# time_left}, appended by begin(), walked by advance() after the ghosts.
 _ghosts: list = []          # [{"a", "b", "time_left"}], one per masked pair
 _vfx_specs: list = []
 _warned_setless = False
@@ -39,8 +45,10 @@ class DeathVfxSpec:
     pSet: object
 
 
-def is_dying_rock(rock) -> bool:
-    return any(e["rock"] is rock for e in _dying)
+#: `any(e["rock"] is rock for e in <the dying table>)`.
+is_dying_rock = _h.rock_death_is_dying
+#: The dying table read back: fresh {"rock", "time_left"} dicts, in order.
+entries = _h.rock_death_entries
 
 
 def _life(rock) -> float:
@@ -73,7 +81,7 @@ def begin(rock, killer=None) -> None:
     # the same), so the grind path cannot damage the pieces born inside it.
     rock.SetCollisionsOn(0)
     # Read the lifetime AFTER the death script: that is where E1M2 sets it.
-    _dying.append({"rock": rock, "time_left": _life(rock)})
+    _h.rock_death_begin(rock, _life(rock))
     if pSet is not None:
         try:
             _break_up(rock, pSet, name, killer)
@@ -199,7 +207,7 @@ def _break_up(rock, pSet, name, killer=None) -> None:
     the ghost set (masked until separated), and when it is immovable every
     piece's velocity toward its centre is removed.
 
-    Called from begin() after the rock joined _dying: minors'
+    Called from begin() after the rock joined the dying table: minors'
     register_free_cloud contract (the halo is detached, not re-created)."""
     from engine.rocks import minors
     from engine.rocks.rock import RockClass_Create, effective_radius
@@ -349,28 +357,18 @@ def _remove_entries(registry: list, done: list) -> None:
 
 
 def advance(dt: float) -> None:
+    """The ghost pairs (Python), then the dying countdown (C,
+    countdown_walks.h). retire() dispatches ET_OBJECT_DESTROYED /
+    EXITED_SET / ET_DELETE_OBJECT_PUBLIC synchronously, and a handler may
+    kill another rock (begin() appends): the countdown walks a SNAPSHOT,
+    `time_left -= dt`, each rock at `<= 0.0` dropped and, unless a mission
+    removed it first (no containing set) or object_lifetime already retired
+    it (dead: a death script's SetLifeTime also registers the rock there),
+    `ship_death.retire(rock)` (looked up by name at every call); then only
+    what it processed is removed, by identity."""
     if _ghosts:
         _advance_ghosts(dt)
-    if not _dying:
-        return
-    from engine.appc import ship_death
-    # retire() dispatches ET_OBJECT_DESTROYED / EXITED_SET /
-    # ET_DELETE_OBJECT_PUBLIC synchronously, and a handler may kill another
-    # rock (begin() appends to _dying). Iterate a snapshot, drop only what
-    # was processed.
-    done = []
-    for e in list(_dying):
-        e["time_left"] -= dt
-        if e["time_left"] > 0.0:
-            continue
-        done.append(e)
-        rock = e["rock"]
-        # A mission removed it first, or object_lifetime already retired it
-        # (a death script's SetLifeTime also registers the rock there).
-        if rock.GetContainingSet() is None or rock.IsDead():
-            continue
-        ship_death.retire(rock)
-    _remove_entries(_dying, done)
+    _h.rock_death_advance(dt)
 
 
 def drain_death_vfx() -> list:
@@ -382,6 +380,9 @@ def drain_death_vfx() -> list:
 def reset() -> None:
     global _warned_setless
     _warned_setless = False
-    _dying.clear()
+    _h.rock_death_reset()
     _ghosts.clear()
     _vfx_specs.clear()
+
+
+_h.rock_death_install((_ship_death, "retire"))

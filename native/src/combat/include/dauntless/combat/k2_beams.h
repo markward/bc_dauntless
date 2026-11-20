@@ -80,19 +80,18 @@
 // system's `_power_level` (indexing PHASER_INTENSITY_SCALE), the loop's
 // shields_block answer ALWAYS carried (with no aim unit the loop never
 // evaluated it, so the kernel does, natively, for the entry, and leaves it
-// unknown if the mirror cannot answer), the target's instance id (ctx.iids)
+// unknown if the mirror cannot answer: the drain then counts the rest
+// unpresentable), the target's instance id (ctx.iids)
 // and its set's view offset (ctx.view_offsets). The driver drains the queue
 // once, after DONE and before end() (combat_k2_drain, take_rests()):
 // presentation has no order inside a tick (spec 2026-11-02 §5, Q1). The
-// drain presents a rest itself -- beam_contact's shield splash, through the
-// shield pass -- when its shields answer is True and its iid and view
-// offset are known (`view_known`), and returns every other one, in queue
-// order, for Python's beam_contact (spec 2026-11-02 §4.4); beam_contact,
-// _mesh_xyz, host_io.shield_hit and weapon_splash_radius are deliberately
-// not watched (ruling Q5: a patch of them is not obeyed for a native
-// splash). begin(), end() and abandon() clear the queue: an abandoned step
-// presents nothing it queued. The drain is presentation, after the kernel
-// (spec §4.7).
+// drain presents every rest itself (native App layer Stage 9+10 Task E1,
+// native/src/host/k2_present.h: the shield splash through the shield pass,
+// or the hull flash and sparks through the hit-VFX table); nothing comes
+// back to Python, and no Python presentation function is watched (ruling
+// Q5: a patch of one is not obeyed). begin(), end() and abandon() clear the
+// queue: an abandoned step presents nothing it queued. The drain is
+// presentation, after the kernel (spec §4.7).
 //
 // THE DAMAGE PULSE (native damage, spec 2026-11-02-native-damage §3 goal 2;
 // Stage 3b §3.2). A contact with `flush_dwell > 0.0` is _phaser_contact's

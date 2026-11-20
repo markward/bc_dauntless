@@ -153,9 +153,9 @@ def _tracked(before):
         if id(o) in before:
             continue
         if isinstance(o, ai.ArtificialIntelligence):
-            d = o.__dict__
             add("node %s %s" % (type(o).__name__, o.GetName()), o)
-            add("script of %s" % o.GetName(), d.get("_script_instance"))
+            add("script of %s" % o.GetName(),
+                getattr(o, "_script_instance", None))   # owned (9+10 A2)
             add("preprocessor of %s" % o.GetName(),
                 getattr(o, "_preprocessing_instance", None))  # owned (7c)
         elif isinstance(o, ai.ConditionScript):

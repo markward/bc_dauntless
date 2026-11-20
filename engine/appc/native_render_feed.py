@@ -179,9 +179,9 @@ def cloak(pairs, player):
     the Python body for."""
     rowed, python, _refused = _split_rowed(pairs, "cloak")
     ph = native_combat.slot(player) if player is not None else None
-    # The binding is keyed by row position, never by iid: production iids
-    # are InstanceId objects compared by identity (render_feed.h CloakRow),
-    # so every answer maps back to the caller's own object here.
+    # The binding is keyed by row position, never by iid (render_feed.h
+    # CloakRow): every answer maps back to the caller's own InstanceId
+    # object here.
     push, hide, fallback = native_combat._h.render_feed_cloak(
         [(h, k) for k, (_s, _i, h) in enumerate(rowed)],
         -1 if ph is None else ph)

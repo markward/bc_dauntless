@@ -339,21 +339,49 @@ def test_no_hull_box_hull_contact_but_shields_still_absorb():
 # single-impact seed and a splash sized to the rock; grind frames are a
 # per-frame push and keep the per-tick seed.
 
-def _capture_shield_hits(monkeypatch):
-    from engine import host_io
-    calls = []
+_MADE = []
 
-    def spy(iid, point, rgba=(0.0, 0.0, 0.0, 0.0), intensity=1.0, radius=0.0):
-        calls.append({"iid": iid, "point": point, "intensity": intensity,
-                      "radius": radius})
-    monkeypatch.setattr(host_io, "shield_hit", spy)
+
+@pytest.fixture(autouse=True)
+def _instances():
+    yield
+    import _dauntless_host as _h
+    for iid in _MADE:
+        _h.destroy_instance(iid)
+    _MADE.clear()
+
+
+def _capture_shield_hits(monkeypatch, ship):
+    """The shield flashes HIT_PRESENT's native body pushed (Stage 9+10 Task
+    D5: observed, the host_io.shield_hit arguments), `ship`'s row given a
+    real headless instance (the session map's door, which the body reads).
+    The instance id is `calls.iid`."""
+    import _dauntless_host as _h
+    from engine.appc import hit_feedback
+    from tests.helpers import fake_instances, presentation_observer
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    iid = _h.create_instance(0)
+    _MADE.append(iid)
+    fake_instances.make({ship: iid})
+
+    class _Calls(list):
+        pass
+    calls = _Calls()
+    calls.iid = iid
+
+    def on(kind, *a):
+        if kind == "hit_shield":
+            got, point, _rel, _rgba, intensity, radius = a
+            calls.append({"iid": got, "point": point, "intensity": intensity,
+                          "radius": radius})
+    presentation_observer.add(monkeypatch, on)
     return calls
 
 
 def test_rock_impact_on_shields_flashes_at_the_rock_seed(monkeypatch):
     from engine.appc import hit_feedback
-    calls = _capture_shield_hits(monkeypatch)
     ship = _ship()
+    calls = _capture_shield_hits(monkeypatch, ship)
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.05, 0.0), (0.0, -2.0, 0.0))
     share_one_set(ship, rock)
     collisions.resolve_collisions([ship, rock], ship_instances={ship: 7},
@@ -361,7 +389,8 @@ def test_rock_impact_on_shields_flashes_at_the_rock_seed(monkeypatch):
     effect_queue.boundary()             # the tick boundary
     assert len(calls) == 1
     c = calls[0]
-    assert c["iid"] == 7
+    assert (c["iid"].index, c["iid"].generation) == (calls.iid.index,
+                                                     calls.iid.generation)
     assert c["point"] == pytest.approx((0.0, SEMI[1], 0.0), abs=1e-6)
     # Fully absorbed (face 1e5 >> damage): the full rock seed, 10x a torpedo's
     # (tuned live 2026-10-01; at the torpedo seed the flash read as invisible).
@@ -379,8 +408,8 @@ def test_rock_impact_on_shields_flashes_at_the_rock_seed(monkeypatch):
 
 def test_rock_grind_on_shields_keeps_the_per_tick_flash(monkeypatch):
     from engine.appc import hit_feedback
-    calls = _capture_shield_hits(monkeypatch)
     ship = _ship()
+    calls = _capture_shield_hits(monkeypatch, ship)
     # Overlapping the bubble, sliding along it: no closing speed -> grind.
     rock = _rock((0.0, SEMI[1] + ROCK_R - 0.05, 0.0), (1.0, 0.0, 0.0))
     share_one_set(ship, rock)
@@ -396,10 +425,15 @@ def test_rock_grind_on_shields_keeps_the_per_tick_flash(monkeypatch):
 
 
 def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
-    """Pin the weapon paths: torpedo 1.3 at its DRF, phaser beam 0.325."""
+    """Pin the weapon paths: torpedo 1.3 at its DRF, phaser beam 0.325 at
+    the phaser default radius. A beam's resting splash is the K2 drain's,
+    native since Stage 9+10 Task E1 (native/src/host/k2_present.h; R11's
+    "shielded" vectors hold its rows): it takes its intensity and default
+    radius from the constants native_combat sends it."""
     from engine.appc import combat, hit_feedback
-    calls = _capture_shield_hits(monkeypatch)
+    from engine.appc import native_combat as nc
     ship = _ship()
+    calls = _capture_shield_hits(monkeypatch, ship)
     src = _ship("Src")
 
     class _Photon:
@@ -410,10 +444,8 @@ def test_torpedo_and_phaser_shield_flash_unchanged(monkeypatch):
                      ship_instances={ship: 7},
                      shield_point=TGPoint3(0.0, SEMI[1], 0.0))
     effect_queue.boundary()             # the tick boundary
-    hit_feedback.beam_contact(
-        ship=ship, source=src, point=TGPoint3(0.0, 3.0, 0.0), normal=None,
-        shield_point=TGPoint3(0.0, SEMI[1], 0.0), tick_damage=1.0,
-        ship_instances={ship: 7}, radius=0.15)
     assert [(c["intensity"], c["radius"]) for c in calls] == [
-        (pytest.approx(1.3), pytest.approx(0.13)),
-        (pytest.approx(0.325), pytest.approx(0.15))]
+        (pytest.approx(1.3), pytest.approx(0.13))]
+    intensity, radius = nc._k2_present_constants()[:2]
+    assert (intensity, radius) == (pytest.approx(0.325), pytest.approx(0.15))
+    assert hit_feedback.SHIELD_IMPACT_INTENSITY == intensity

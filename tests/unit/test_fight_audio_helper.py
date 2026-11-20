@@ -10,13 +10,20 @@ from tests.helpers.fight_audio import isolate_fight_audio
 
 
 def test_clears_the_memories_and_runs_the_gaps_on_game_time(monkeypatch):
+    import _dauntless_host as _h
+    from engine.appc.math import TGPoint3
+    from tests.helpers.hit_present_spy import present, ship as make_ship
     LoadTacticalSounds.g_dRecentSounds[("a", "b")] = ["a"]
-    hit_feedback._last_dispatch_time[(1, "x")] = 5.0
+    # An audio edge stamp (HIT_PRESENT's native body, Stage 9+10 Task D5).
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    present(ship=make_ship("Heard"), point=TGPoint3(0.0, 0.0, 0.0),
+            damage=1.0, absorbed_hull=1.0)
+    assert _h.hit_present_throttles()["audio"]
     monkeypatch.setattr(App.g_kTimerManager, "_time", 12.5)
     with monkeypatch.context() as mp:
         isolate_fight_audio(mp)
         assert LoadTacticalSounds.g_dRecentSounds == {}
-        assert hit_feedback._last_dispatch_time == {}
+        assert _h.hit_present_throttles()["audio"] == {}
         for module in (crew_speech, speak_queue):
             assert module.time.monotonic() == 12.5, module
         App.g_kTimerManager._time = 13.0

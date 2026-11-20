@@ -56,12 +56,11 @@ def _reachable(root) -> set:
     out = set()
     for node in _nodes_of(root):
         out.add(id(node))
-        d = getattr(node, "__dict__", None)
-        if d is None:
+        if getattr(node, "__dict__", None) is None:
             continue
-        # `_script_instance` is a plain attribute; `_preprocessing_instance`
-        # is owned (Stage 7c Task 3): its attribute.
-        for inst in (d.get("_script_instance"),
+        # Both are owned (`_script_instance` since Stage 9+10 Task A2,
+        # `_preprocessing_instance` since Stage 7c Task 3): the attributes.
+        for inst in (getattr(node, "_script_instance", None),
                      getattr(node, "_preprocessing_instance", None)):
             if inst is not None:
                 out.add(id(inst))
@@ -104,19 +103,13 @@ def release_tree(root, spare=None) -> None:
         if d is None:
             continue
         for key in ("_script_instance", "_preprocessing_instance"):
-            # `_script_instance` is a plain attribute; `_preprocessing_
-            # instance` is owned by the node's row (Stage 7c Task 3): read
-            # and written as the attribute, so the row drops it too.
-            if key == "_script_instance":
-                inst = d.get(key)
-            else:
-                inst = getattr(node, key, None)
+            # Both owned by the node's row (Stage 9+10 Task A2, Stage 7c
+            # Task 3): read and written as the attribute, so the row drops
+            # it too.
+            inst = getattr(node, key, None)
             if inst is not None and id(inst) not in keep:
                 owners.append(inst)
-                if key == "_script_instance":
-                    d[key] = None           # plain: no row field
-                else:
-                    setattr(node, key, None)
+                setattr(node, key, None)
         for memo in _MEMOS:
             if (memo in d or memo + "_keep" in d) and \
                     getattr(type(node), memo, None) is not None:
@@ -130,8 +123,8 @@ def release_tree(root, spare=None) -> None:
             remove = getattr(cond, "RemoveHandler", None)
             if remove is not None:
                 remove(node)
-            cd = getattr(cond, "__dict__", None)
-            inst = cd.get("_instance") if cd is not None else None
+            # `_instance` is owned (Stage 9+10 Task A2): the attribute.
+            inst = _condition_instance(cond)
             if inst is None:
                 continue
             # A condition something outside the released nodes also watches
@@ -141,9 +134,18 @@ def release_tree(root, spare=None) -> None:
             if _watched_outside(cond, in_tree):
                 continue
             owners.append(inst)
-            cd["_instance"] = None
+            cond._instance = None
     _release_event_creator_children(owners, in_tree)
     silence(owners)
+
+
+def _condition_instance(cond):
+    """`cond`'s script instance (ConditionScript `_instance`, owned since
+    Stage 9+10 Task A2: the attribute), or None for an object with none (a
+    plain TGCondition, an object with no `__dict__`)."""
+    if getattr(cond, "__dict__", None) is None:
+        return None
+    return getattr(cond, "_instance", None)
 
 
 def _watched_outside(cond, *released) -> bool:
@@ -206,14 +208,13 @@ def _release_event_creator_children(owners, in_tree) -> None:
         # far; what that releases is scanned on the next pass.
         for creator in list(creators.values()):
             for cond in list(getattr(creator, "_conditions", ())):
-                cd = getattr(cond, "__dict__", None)
-                inst = cd.get("_instance") if cd is not None else None
+                inst = _condition_instance(cond)
                 if inst is None:
                     continue
                 if _watched_outside(cond, in_tree, creators):
                     continue
                 owners.append(inst)
-                cd["_instance"] = None
+                cond._instance = None
 
 
 def silence(owners) -> None:

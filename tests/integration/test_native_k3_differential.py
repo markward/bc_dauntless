@@ -435,6 +435,10 @@ class _Scene:
     # ── Run ──────────────────────────────────────────────────────────────────
 
     def run(self, ticks_per_frame, ticks=TICKS, before_tick=None):
+        # The fight's damage only (as k1_fight.Scene.run, Stage 7a: the
+        # mirror is live through the load, so the load's own condition
+        # writes count natively in both arms).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         beat_rng = random.Random(SEED + 1)
         p_op = 0.05 * ticks_per_frame
@@ -470,7 +474,8 @@ class _Scene:
             self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
-        self.damage_counts = nc.damage_counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         return self
 
 

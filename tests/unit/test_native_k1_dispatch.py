@@ -1275,7 +1275,7 @@ def test_session_started_by_a_delivery_delivers_nested_in_order(
 
             def hook(evt, w=w, started=started):
                 if evt.GetEventType() == App.ET_WEAPON_FIRED and not started:
-                    started.append(eq._draining)
+                    started.append(_h.effect_drain_state()["draining"])
                     w.ships["Vorcha"].GetPhaserSystem().StartFiring(
                         w.ships["Galaxy"])
             w.hooks.append(hook)

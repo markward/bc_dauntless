@@ -13,7 +13,15 @@ returns, the same way the old `_spawn_explosion` did.
 """
 import pytest
 
-from engine.appc import death_cascade, explosion_lights, particles
+import _dauntless_host as _h
+from engine.appc import death_cascade, explosion_lights, particles, ship_death
+
+
+def _begin(ship, duration, rand=None):
+    """A cascade is a native death entry (Stage 9+10 Task C1), ticked by
+    ship_death.advance."""
+    _h.death_begin(ship, duration, death_cascade.begin(ship, duration, rand),
+                   rand)
 
 
 class FakeShip:
@@ -34,15 +42,15 @@ class FakeShip:
 @pytest.fixture(autouse=True)
 def _clean():
     particles.reset()
-    explosion_lights.reset()
+    ship_death.reset()
     yield
     particles.reset()
-    explosion_lights.reset()
+    ship_death.reset()
 
 
 def _one_blast_descriptor():
-    state = death_cascade.begin(FakeShip(), duration=10.0)
-    death_cascade.advance(state, 1.0 / 60.0)
+    _begin(FakeShip(), 10.0)
+    ship_death.advance(1.0 / 60.0)
     ds = particles.snapshot_descriptors()
     assert ds, "the cascade emitted no fireball at all"
     return ds[0]
@@ -69,9 +77,9 @@ def test_a_blast_emits_only_a_few_puffs():
 def test_blast_puff_count_varies_between_blasts():
     """A fixed count makes every explosion the same size; the cascade should
     mix small pops with fuller bursts."""
-    state = death_cascade.begin(FakeShip(), duration=30.0)
+    _begin(FakeShip(), 30.0)
     for _ in range(int(30.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        ship_death.advance(1.0 / 60.0)
     # Fireballs only: the final barrage's spark controller has its own
     # stop_age, which would satisfy this without any blast varying at all.
     spans = {round(d["stop_age"], 4)
@@ -89,9 +97,9 @@ def test_whole_death_puff_count_is_bounded():
     property of the test order rather than of this code.
     """
     mid = lambda n: n // 2                     # spacing 0.3 s, 3 puffs a blast
-    state = death_cascade.begin(FakeShip(), duration=10.0, rand=mid)
+    _begin(FakeShip(), 10.0, rand=mid)
     for _ in range(int(10.0 * 60)):
-        death_cascade.advance(state, 1.0 / 60.0)
+        ship_death.advance(1.0 / 60.0)
 
     total = 0
     for d in particles.snapshot_descriptors():
@@ -107,10 +115,10 @@ def test_explosion_light_tracks_the_puff_not_the_emitter():
     the same coupling the old sequence kept between puff life and light life."""
     ship = FakeShip(radius=20.0)
     ship.GetWorldLocation = lambda: type("P", (), {"x": 0.0, "y": 0.0, "z": 0.0})()
-    state = death_cascade.begin(ship, duration=10.0)
-    death_cascade.advance(state, 1.0 / 60.0)
+    _begin(ship, 10.0)
+    ship_death.advance(1.0 / 60.0)
 
-    lives = [s["life_s"] for s in explosion_lights._sequences]
+    lives = [s[4] for s in _h.explosion_lights_rows()[0]]
     assert lives, "no light was scheduled for the blast"
     for life in lives:
         assert life == pytest.approx(death_cascade.PUFF_LIFE)

@@ -37,9 +37,10 @@ reaches:
   ``"sdk.<class>.Update"`` with `who` = the instance's ``pCodeAI``;
 * ConditionalAI: the EvalFunc (a wrapper that still exposes ``__code__`` and
   ``__globals__``, so the driver's memoisable-function test gives the same
-  verdict) and each condition's ``SetActive`` / ``SetInactive`` (called by
-  the node's ``_on_activated`` / ``_on_deactivated``, Python), and
-  ``Activate`` / ``Deactivate`` of a ConditionScript's instance. A
+  verdict) and ``Activate`` / ``Deactivate`` of a ConditionScript's
+  instance (each condition's ``SetActive`` / ``SetInactive`` were wrapped
+  until Stage 9+10 Task B1 made the edge native; their recorded lines are
+  filtered, :data:`FILTERED_NAMES`). A
   condition's ``GetStatus`` is never wrapped: the native walk reads a
   TGCondition's ``_status``; the statuses are compared through the EvalFunc
   arguments and the snapshot;
@@ -434,14 +435,13 @@ class _Recorder:
 
             def no_instance(_args, node_ref=node_ref):
                 n = node_ref()
-                return n is not None and \
-                    n.__dict__.get("_script_instance") is None
+                return n is not None and n._script_instance is None
             self._wrap_attr(node, "GetScriptInstance", "GetScriptInstance",
                             who, gate=no_instance)
         pre_method = _attr(node, "_preprocessing_method")
         if pre_method is _ABSENT or not pre_method:
             pre_method = ""
-        for inst, extra in ((d.get("_script_instance"), ()),
+        for inst, extra in ((_attr(node, "_script_instance"), ()),
                             (_attr(node, "_preprocessing_instance"),
                              (pre_method,))):
             if inst is None or inst is _ABSENT:
@@ -458,10 +458,12 @@ class _Recorder:
         conds = _attr(node, "_conditions")
         for cond in (() if conds is _ABSENT else conds or ()):
             cwho = ("cond", _cond_key(cond))
-            for m in ("SetActive", "SetInactive"):
-                self._wrap_attr(cond, m, "cond." + m, cwho)
-            ci = getattr(cond, "__dict__", {}).get("_instance")
-            if ci is not None:
+            # A condition's SetActive / SetInactive are not wrapped (Stage
+            # 9+10 Task B1): the native edge runs their stock bodies itself,
+            # and the stored vectors' lines for them are filtered
+            # (FILTERED_NAMES).
+            ci = _attr(cond, "_instance")
+            if ci is not None and ci is not _ABSENT:
                 for m in ("Activate", "Deactivate"):
                     self._wrap_attr(ci, m, "cond." + m, cwho)
         mod_name = d.get("_module_name")
@@ -604,11 +606,13 @@ class _Recorder:
     # The fields a node's mirror row OWNS (Stage 5c Task 2; a root's lists
     # since Task 8, R10; Stage 7c's since 7c Task 3): read through the
     # attribute (an unset list raises AttributeError: `_ABSENT`).
+    # `_done_event_fired` since Stage 9+10 Task B4 (absent until set: an
+    # unset one reads `_ABSENT`, as its missing __dict__ key did).
     _OWNED_NODE_FIELDS = frozenset((
         "_status", "_has_focus", "_got_focus_called", "_next_update_time",
         "_last_preprocess_status", "_is_active_in_tree", "_current_index",
         "_loops_remaining", "_focused_preprocessors",
-        "_active_nodes")) | STAGE7C_NODE_FIELDS
+        "_active_nodes", "_done_event_fired")) | STAGE7C_NODE_FIELDS
     #: Read through the attribute; every other node field is read from the
     #: __dict__, which is its truth, so a missing key reads `_ABSENT` rather
     #: than a class attribute.
@@ -1118,10 +1122,21 @@ def _tick_json(tick):
     return json.dumps(tick, sort_keys=True, separators=(",", ":"))
 
 
+def _filtered_tick(tick):
+    """`tick` (``[log, snapshot]``) with its log filtered by the fixed R1
+    filter (:data:`FILTERED_NAMES`, :func:`filter_log`)."""
+    return [filter_log(tick[0]), tick[1]]
+
+
 def tick_digest(tick):
-    """The sha256 (hex) of one canonical tick, ``[log, snapshot]``."""
+    """The sha256 (hex) of one canonical tick, ``[log, snapshot]``, its log
+    FILTERED first (:func:`filter_log`; Stage 9+10 controller ruling on
+    R1, 2026-11-19): the launch cases' digests are recorded and checked
+    through this one function, so the fixed filter applies to them as
+    :func:`check` applies it to the full vectors."""
     import hashlib
-    return hashlib.sha256(_tick_json(tick).encode()).hexdigest()
+    return hashlib.sha256(
+        _tick_json(_filtered_tick(tick)).encode()).hexdigest()
 
 
 def _run_ticks(rec):
@@ -1296,7 +1311,7 @@ def verify_digests(vector, digests, entries, ticks):
                 len(expect), len(digests))
         return None
     tick = next(itertools.islice(iter(ticks), first, None))
-    shown = _tick_json(tick)
+    shown = _tick_json(_filtered_tick(tick))
     if len(shown) > _SHOW_CHARS:
         shown = shown[:_SHOW_CHARS] + "... (%d more chars)" % (
             len(shown) - _SHOW_CHARS)
@@ -1304,6 +1319,34 @@ def verify_digests(vector, digests, entries, ticks):
             "The run's tick %d in full:\n  %s"
             % (first, expect[first][:16], digests[first][:16], first - 1,
                first, shown))
+
+
+#: The call-log names the FIXED filter drops (Stage 9+10 ruling 5, spec
+#: docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §0 item 5
+#: and §9 R1): ``call`` / ``ret`` / ``raise`` entries of a condition's
+#: ``SetActive`` / ``SetInactive`` METHOD. Track B (B-E1/E3) makes the
+#: activation edge native: it writes the condition's active bit and calls
+#: only the condition instance's own hook (``cond.Activate`` /
+#: ``cond.Deactivate``, still logged), never the method the recorder wraps.
+#: Applied by :func:`check` to BOTH the stored vector and the live log, and
+#: by :func:`tick_digest` to each tick before hashing (the launch cases'
+#: digests, recorder and checker alike).
+FILTERED_NAMES = frozenset(("cond.SetActive", "cond.SetInactive"))
+_FILTERED_KINDS = ("call", "ret", "raise")
+
+
+def filter_log(log):
+    """`log` (a canonical tick's call log) without the entries the fixed
+    filter drops (:data:`FILTERED_NAMES`)."""
+    return [e for e in log
+            if not (e[0] in _FILTERED_KINDS and len(e) > 1
+                    and e[1] in FILTERED_NAMES)]
+
+
+def filter_ticks(ticks):
+    """Canonical `ticks` (``[[log, snapshot], ...]``) with every log
+    filtered (:func:`filter_log`)."""
+    return [[filter_log(log), snap] for log, snap in ticks]
 
 
 def check(case, scene, ticks, warm_ticks=0, root=None):
@@ -1322,7 +1365,8 @@ def check(case, scene, ticks, warm_ticks=0, root=None):
         msg = verify_digests(vector, [tick_digest(t) for t in _run_ticks(rec)],
                              rec.entries, _run_ticks(rec))
     else:
-        msg = verify(vector, _ticks_of(rec), rec.entries)
+        msg = verify(dict(vector, ticks=filter_ticks(vector["ticks"])),
+                     filter_ticks(_ticks_of(rec)), rec.entries)
     assert msg is None, "case %s: %s" % (case, msg)
     return rec
 

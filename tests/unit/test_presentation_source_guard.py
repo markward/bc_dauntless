@@ -15,10 +15,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Whole modules that only present.
+# Whole modules that only present. The final list (Stage 9+10 Task D6): the
+# thin bindings left after Track D (the VFX tables' modules, Task D2) are
+# here too, so a Python body grown back into one cannot draw a gameplay
+# stream; the bodies that left Python are the native list below.
 PRESENTATION_MODULES = (
     "engine/appc/hull_hit_smoke.py",
     "engine/appc/particles.py",
+    "engine/appc/hit_vfx.py",
+    "engine/appc/shockwaves.py",
+    "engine/appc/warp_in_flash.py",
+    "engine/appc/explosion_lights.py",
+    "engine/appc/camera_shake.py",
     "engine/appc/viewscreen_static.py",
     "engine/rocks/minor_contact.py",
     "engine/appc/crew_speech.py",
@@ -35,7 +43,7 @@ GAMEPLAY_FUNCTIONS = {
 }
 
 # The presentation functions of modules that also hold gameplay draws.
-# roll_blast_scale names no stream itself: its caller (_fire) passes S1 for a
+# roll_blast_scale names no stream itself: its caller (_fire_blast) passes S1 for a
 # damaging blast and P for one that only shows, and the cascade's S1 pin
 # (test_death_cascade) checks that choice.
 PRESENTATION_FUNCTIONS = {
@@ -108,3 +116,64 @@ def test_the_guard_sees_a_gameplay_draw():
            "    return _rand(4)\n")
     assert [w for _l, w in _gameplay_draws(ast.parse(src))] == [
         "import random", "from random import", "GetRandomNumber", "_rand"]
+
+
+# ── The native presentation bodies (Stage 9+10 Tasks D2, D3, D5, E1) ──────
+#
+# The presentation code that left Python in Track D and E: HIT_PRESENT's
+# delivery and the hull-wear table (native/src/host/hit_present.cc), the
+# particle records' seed (particle_records.cc), K2's resting contacts
+# (k2_present.cc) and the VFX tables and feeds (vfx_tables.cc,
+# vfx_bindings.cc). They must never reach a gameplay stream: the SDK's
+# GetRandomNumber (S1, a Python call) or Python's `random` module (S2,
+# imported by name). The first two draw P natively (presentation_rng.h
+# presrng::draw_*); the other three draw nothing at all. C++ is not parsed:
+# its comments are stripped and the code text read.
+
+#: Native presentation sources -> whether they draw P (the premise checked).
+NATIVE_PRESENTATION_BODIES = {
+    "native/src/host/hit_present.cc": True,
+    "native/src/host/particle_records.cc": True,
+    "native/src/host/k2_present.cc": False,
+    "native/src/host/vfx_tables.cc": False,
+    "native/src/host/vfx_bindings.cc": False,
+}
+
+
+def _cxx_code(rel):
+    """`rel`'s C++ text with comments blanked (string literals kept)."""
+    import re
+    text = (ROOT / rel).read_text()
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
+def _native_gameplay_draws(code):
+    import re
+    found = []
+    if "GetRandomNumber" in code:
+        found.append("GetRandomNumber")
+    if re.search(r'"random"', code):
+        found.append('"random" (the S2 module)')
+    for m in re.finditer(r"\b(std::rand|rand_r|std::mt19937|random_device)\b",
+                         code):
+        found.append(m.group(1))
+    return found
+
+
+@pytest.mark.parametrize("rel", sorted(NATIVE_PRESENTATION_BODIES))
+def test_native_presentation_body_draws_only_p(rel):
+    code = _cxx_code(rel)
+    assert _native_gameplay_draws(code) == [], rel
+    draws_p = NATIVE_PRESENTATION_BODIES[rel]
+    assert ("presrng::draw_" in code) == draws_p, (
+        "premise: %s %s P natively" % (rel, "draws" if draws_p else
+                                       "draws no"))
+
+
+def test_the_native_guard_sees_a_gameplay_draw():
+    code = ('PyObject_CallMethod(w, "GetRandomNumber", "i", 3);\n'
+            'PyImport_ImportModule("random");\n'
+            'int x = std::rand();\n')
+    assert _native_gameplay_draws(code) == [
+        "GetRandomNumber", '"random" (the S2 module)', "std::rand"]

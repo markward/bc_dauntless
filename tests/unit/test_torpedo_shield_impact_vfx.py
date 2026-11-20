@@ -79,19 +79,38 @@ def _torpedo_inbound(src, tgt, speed_gu_s=55.0):
     return t
 
 
+@pytest.fixture
+def spawned(monkeypatch):
+    """Every hit VFX the hit's native presentation spawned (its severity)."""
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)
+
+    class _View:
+        def __len__(self):
+            return len(calls.spawns)
+    return _View()
+
+
 def _run_tick(ships, dt, ship_instances, monkeypatch):
-    """Drive _advance_combat, capturing host_io.shield_hit calls."""
+    """Drive _advance_combat, capturing the shield flashes (the native
+    HIT_PRESENT body's, Stage 9+10 Task D5: observed). The target's ROW
+    holds a real headless instance (the session map's door, which the body
+    reads); the kernel's own map stays `ship_instances` (an int: its sphere
+    tier, as before)."""
+    import _dauntless_host as _h
     from engine import host_loop
-    calls = []
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit",
-                        lambda iid, point, rgba, intensity, radius=0.0:
-                            calls.append(point))
-    # Everything else the frame pushes to the renderer is irrelevant here.
-    for name in ("set_shockwaves", "set_hit_vfx", "set_particle_emitters"):
-        monkeypatch.setattr(host_loop.host_io, name, lambda *a, **k: None)
-    host_loop._advance_combat(ships, dt, ship_instances=ship_instances)
-    host_loop._combat_tick_boundary()   # as the host does (native damage)
-    return calls
+    from tests.helpers import fake_instances
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
+    iid = _h.create_instance(0)
+    try:
+        fake_instances.make({s: iid for s in ship_instances})
+        host_loop._advance_combat(ships, dt, ship_instances=ship_instances)
+        host_loop._combat_tick_boundary()   # as the host does (native damage)
+    finally:
+        _h.destroy_instance(iid)
+    return [c["point"] for c in calls.shield_hits]
 
 
 def test_torpedo_absorbed_by_shields_fires_a_shield_flash(monkeypatch):
@@ -132,7 +151,8 @@ def test_torpedo_shield_flash_is_anchored_on_the_bubble(monkeypatch):
 # — the normal state after any sustained exchange — torpedoes stopped flashing
 # the shields entirely, which reads as "torpedoes don't hit shields".
 
-def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch):
+def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch,
+                                                                    spawned):
     src, tgt = _shooter(), _target()
     # Facing worn down to 200 of 1000 (f = 0.2, above the 0.1 bypass): the
     # ramp says absorb 52 % = 260 of the torpedo's 500, but the face only
@@ -142,11 +162,6 @@ def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
     _place_one_step_outside_the_bubble(t, dt)
-
-    from engine.appc import hit_vfx
-    spawned = []
-    monkeypatch.setattr(hit_vfx, "spawn",
-                        lambda *a, **k: spawned.append(k.get("severity")))
 
     calls = _run_tick([src, tgt], dt, {tgt: 1}, monkeypatch)
 

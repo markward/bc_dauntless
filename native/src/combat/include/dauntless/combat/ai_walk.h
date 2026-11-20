@@ -44,8 +44,9 @@
 //    a due PlainAI step (`plain_step`), a due PreprocessingAI step
 //    (`preprocess_step`: the script step, our 5a preprocessor kinds, the
 //    FireScript sync gate and call, the reschedule, and the PS_* tests on
-//    the raw result), the GotFocus queue while `_got_focus_called` is clear
-//    (`queue_got_focus`), the SelectTarget gate while the row's DamageEvent
+//    the raw result), the GotFocus queue's Python arm (`focus_hook` Queue,
+//    only for a node the rows cannot describe: THE FOCUS EDGES), the
+//    SelectTarget gate while the row's DamageEvent
 //    flag asks (`select_target_init`, R14), the arity probe when the row
 //    cannot prove a hit (`arity_probe`, R8), and the builder's activation
 //    (`activate_builder`). The status gate, `_has_focus`, the reached push,
@@ -137,13 +138,150 @@
 //    test harness's walk marker is the ROOT's GetShip; it filters).
 //  - The root end: the focus reconcile reads the root's previous focus list
 //    from its row (`ain_focused`, R10; unset reads empty, the oracle's
-//    `getattr(root_ai, name, ())`), sends each departure to `lost_focus`,
-//    and stores the reached list into the row; `flush_got_focus` only when
-//    the bridge's pending list is non-empty (P2: its length is a C count,
-//    no Python); the activation reconcile reads `ain_active`, tests and
+//    `getattr(root_ai, name, ())`), sends each departure to the native
+//    `lost_focus` (THE FOCUS EDGES), and stores the reached list into the
+//    row; then the GotFocus flush (THE FOCUS EDGES); the activation
+//    reconcile reads `ain_active`, tests and
 //    stores each node's `ain_is_active_in_tree` row (a departure clears it,
-//    a reached node sets it) and calls `activation_hook` on an EDGE only,
-//    then stores the reached-all list. A store compares the row as it is
+//    a reached node sets it) and on an EDGE only runs the node's hook,
+//    then stores the reached-all list.
+//  - THE ACTIVATION EDGES (Stage 9+10 Task B1, spec
+//    2026-11-19-native-app-stage9-10 §5.2 B-E1/E3; our design unless
+//    labelled): on an edge the row's `ain_hook` decides the hook. 0
+//    (ArtificialIntelligence's empty `_on_activated` / `_on_deactivated`):
+//    nothing. 1 (ConditionalAI's, trusted only on a row with the
+//    ConditionalAI isa bit, A2 review M4): the condition loop here, over
+//    `ain_conditions` as it was when the loop began (Python iterated the
+//    tuple it read; each member held as that tuple held it), each member
+//    through condition_set_active (a member with no Condition row raises
+//    through bad_ref at its place, P7). 2: `activation_hook`, Python's own
+//    method lookup. A condition's SetActive / SetInactive: `cond_hook` 2 is
+//    the `condition_activate` op (its class's own method); 0 / 1 the stock
+//    body here: `_active` written FIRST (SDK-observable: an Activate reads
+//    it), then for 1 (ConditionScript's) the instance's Activate /
+//    Deactivate through `condition_hook` unless the row proves there is
+//    none (no instance, or a NONE flag). ConditionScript's body writes
+//    `_active` natively only while its super() target (the next
+//    SetActive / SetInactive in the MRO after ConditionScript) is
+//    TGCondition's own, as defined; else the `condition_super` op makes
+//    that super() call in Python (a patched TGCondition, a mixin between
+//    them; B1 review I-1). A condition shared by two nodes is set by each.
+//    Every SKIP (hook 0, the native loop for 1, a stock condition body, a
+//    NONE flag) is taken only after `verdict_state` says Current: the
+//    cached verdict holds for the class as it is NOW (else, Stale, the
+//    `refresh_verdict` op decides it again first: A3 review M5, a method
+//    patched on after the verdict was cached is CALLED), and the object's
+//    own instance dict does not override that hook name (else, Override,
+//    the Python path: the B1 review M-1 ruling). An in-place `__code__`
+//    swap of a stock hook keeps its identity and is not seen (accepted).
+//    So an edge on nodes and conditions with no hook makes no op and no
+//    CPython call. After a Stale verdict is decided again (`refresh_verdict`),
+//    the state is asked once more: an instance-dict override present then
+//    still wins (B1 re-review R-1).
+//  - THE FOCUS EDGES (Stage 9+10 Task B2, spec §5.2 B-E4; our design unless
+//    labelled). A node's FOCUS instance is the oracle's
+//    `_focus_instance_of`: `_script_instance` when not None, else
+//    `_preprocessing_instance`. The row speaks for it only with the PlainAI
+//    or PreprocessingAI isa bit (A2 review M4): the owned fields' presence
+//    (`ain_script_inst_set`, `ain_pre_inst_set`) and its GotFocus /
+//    LostFocus flags (`ain_focus_got` / `ain_focus_lost`, METHOD_NONE /
+//    CLASS / ASK, A2). Any other row, or a `verdict_state(node, Focus)`
+//    that answers Override (the node's own dict, or for a PlainAI with no
+//    PreprocessingAI bit its class, holds a focus name the flags cannot
+//    speak for), takes Python's path through the `focus_hook` op.
+//    * The queue (`_queue_got_focus`): the latch on the row; no focus
+//      instance -> nothing; already pending -> nothing (dedup on the core's
+//      vector of node handles); else the entry: the node, its instance
+//      CAPTURED (`focus_capture`, a non-op strong reference, every entry
+//      with an instance: Python's tuple held it, so a mid-walk rebind still
+//      calls the old one and the old one lives until the flush returns;
+//      our design, a superset of the spec's "flagged only"), and the
+//      GotFocus flag as it was. A node the rows cannot describe: the
+//      `focus_hook(Queue)` op decides the instance in Python and captures it.
+//    * The flush (`_flush_pending_got_focus`): the vector moved out (the
+//      oracle's `pending = list(...)`, `del pending[:]`; a nested root walk
+//      starts its own), each node held by this frame; per entry: latch set
+//      -> skip; a non-NONE flag, or a captured instance whose class no
+//      longer proves "no GotFocus" (`capture_has_no_hook`: no Python code;
+//      a class patched on between the queue and the flush included) ->
+//      `focus_hook(Got)` on the captured instance (the script-step policy);
+//      then the latch, on the row.
+//    * A departure (`_dispatch_lost_focus`; also the forwarder's body):
+//      `focus_hook(Lost)` (the CURRENT focus instance, Python's lookup)
+//      unless the row proves there is nothing to call (no instance, or a
+//      NONE flag), once `verdict_state(node, Focus, false)` says Current;
+//      then `_has_focus` and `_got_focus_called` cleared on the row.
+//    * Releases: an entry's node is pinned as the tuple held it (THE PINS:
+//      `unpinned` reports a pending node until an op's pin step takes it).
+//      A cut (the rollback's `del l[n:]`, a root walk's reset,
+//      release_walk_state) releases the entries last first, each its
+//      capture and THEN its node, as the tuple's dealloc did (B2 review
+//      M-1); the flush's return releases the list's tuples the same way,
+//      then the loop variables' node and instance. A capture goes through
+//      `release_capture_quiet` (no op) while that cannot finalise it and
+//      nothing before it in the batch went to the op; anything else as a
+//      `PinRef` (a capture with `capture` set) in order, through `unpin`.
+//      Accepted (B2 review N-1): the flush's `got` local is not kept to its
+//      return (a rebound-away instance whose entry is the last latch-clear
+//      one but not the last finalises in list order, not last).
+//  - THE TREE DETACH (Stage 9+10 Task B4, spec §5.2 B-E5; our design
+//    unless labelled): `ShipClass._deactivate_ai_tree(root)`, the core's
+//    `deactivate_tree`. The node list is `root.GetAllAIsInTree()` built on
+//    the rows BEFORE any hook runs (Python built the list first): self;
+//    each `ain_ais` member in list order, recursively (a PriorityList
+//    entry's child); then `ain_contained` when not None; duplicates kept;
+//    followed only where the class declares the owned descriptor
+//    (`ain_isa`, as `_retain_subtree_focus`). A tree the rows cannot follow
+//    (a -2 member: no AiNode row, or None; a NotStock node, whose class
+//    may hold its own lists) is listed by the `tree_nodes` op (the root's
+//    own GetAllAIsInTree). A cyclic tree fails with kDepthError before any
+//    hook (Python's RecursionError). Each member is held by this frame as
+//    the list held it (THE PINS). Per node, in list order: when its row
+//    has focus (`HasFocus()`, the C getter's read), the departure (THE
+//    FOCUS EDGES: LostFocus unless the rows prove none); then the
+//    SetInactive edge (THE ACTIVATION EDGES' `activation()`); so a gate's
+//    conditions Deactivate before the LostFocus of a leaf below it
+//    (SDK-observable, R6). Then the root's two lists stored empty
+//    (`_focused_preprocessors` first; a store as the root end's: one the
+//    row already holds empty writes nothing). Releases: the list's
+//    entries last first at the loop's end, the last one kept as the loop
+//    variable until the return (after the lists' stores); on an error,
+//    the entries the loop variables held (`node`, and `set_inactive`'s
+//    node, the previous one while a LostFocus raised) outlive the list,
+//    in that order. Not called (THE PATCH RULE, below): a node's own
+//    `GetAllAIsInTree`, `HasFocus` or `SetInactive`, or a patched
+//    `ai_driver._dispatch_lost_focus`; the hooks behind them (LostFocus,
+//    `_on_deactivated`, a condition's SetInactive and Deactivate) are
+//    edges, decided as on a walk's edge, so a patch is called. So an
+//    override of `GetAllAIsInTree` on a stock-kind class, a patch of a
+//    stock class or an instance attribute is NOT called for a tree the
+//    rows can follow (only a NotStock node or a -2 member sends the tree to
+//    `tree_nodes`); pinned by test_stage910_edges.py. A row-less member raises R3's TypeError
+//    there on the main thread; off the main thread the host's attribute
+//    body duck-types it (aitree.h `deactivate_tree`; B4 review n-4).
+//  - THE PATCH RULE (controller ruling on the Stage 9+10 A+B review I-1;
+//    our design). It supersedes the B4 review m-3 premise, which called
+//    `GetAllAIsInTree` "App (SWIG) surface": the SDK's App.py binds none,
+//    though the retail App exposes one (tools/probes/results/
+//    q13b_method_surface.txt). EDGE / ACTION hooks are CALLED when
+//    patched, on the class, a base or the instance (THE ACTIVATION EDGES'
+//    and THE FOCUS EDGES' identity checks: Stale -> `refresh_verdict`,
+//    Override -> Python's path): a node's `_on_activated` /
+//    `_on_deactivated`; a condition's `SetActive` / `SetInactive`
+//    (TGCondition's, ConditionScript's) and its instance's `Activate` /
+//    `Deactivate`; a focus instance's `GotFocus` / `LostFocus`; the ship's
+//    `ClearAI` at the root end (`root_done`); builder and SDK block
+//    functions, EvalFuncs and script-instance hooks. Tree-STATE READS are
+//    read from the rows and a patch is NOT seen: `HasFocus`, `GetAI`,
+//    `GetAllAIsInTree` (on a tree the rows can follow), `GetStatus`,
+//    `IsActive`, and a node's `_is_active_in_tree` latch (its own
+//    SetInactive is not called on the rows; ArtificialIntelligence's
+//    SetActive is gone, A+B review M-3): the stage-5 walk's rule for a
+//    stock GetStatus, extended. Internal ai_driver glue
+//    (`_dispatch_lost_focus`, `_memoisable_evalfunc`, `_activate_builder`)
+//    are forwarders into C, not patch points. The walk itself runs on the
+//    main thread only (the host's `require_main_walk`, A+B review M-1).
+//  - The root end's lists: a store compares the row as it is
 //    then (a hook may have rewritten it) with the list: unchanged (and
 //    set), it writes nothing and asks nothing; else it writes the row and
 //    asks `store_root_keep` (R10: an arrival or a departure is an edge,
@@ -158,9 +296,8 @@
 //    (ship handle + verdict), and the reached and reached-all lists as
 //    handle vectors. A root walk's start empties them in place (no
 //    allocation) unless a running reconciler still holds one, which is then
-//    retired and replaced (P1). Pending GotFocus stays bridge-side (an
-//    arrival is an edge): the core reads `pending_len()` and truncates
-//    through `pending_truncate`.
+//    retired and replaced (P1). Pending GotFocus is the core's too (Stage
+//    9+10 Task B2): node handles and capture tokens (THE FOCUS EDGES).
 //  - THE PINS (R6, P3; our design): what the core holds that Python's
 //    frames would hold -- each frame's node, a container's loop variable and
 //    its loop's child list (R7), the root end's loaded lists and loop
@@ -220,14 +357,38 @@ enum class NodeKind : int64_t {
 };
 enum class RootList : int { Focused = 0, Active = 1 };
 enum class Op : int {
-    Foreign, Timed, LostFocus, FlushGotFocus, PendingTruncate,
+    Foreign, Timed,
     ActivationHook, ObserveRoot, Unpin,
-    /* Task 6 */ QueueGotFocus, PlainStep, PreprocessStep,
+    /* Task 6 */ PlainStep, PreprocessStep,
     SelectTargetInit, ArityProbe, ActivateBuilder,
     /* Task 7 */ EvalConditional, RandomDraw, ChildEntry,
     /* Task 8 */ StoreRootKeep, GetAI, RootDone,
-    /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef, kCount
+    /* Task 6, beyond the plan's list */ RetainSubtreeFocus, BadRef,
+    /* Stage 9+10 Task B1 */ ConditionActivate, ConditionHook, RefreshVerdict,
+    ConditionSuper, /* Stage 9+10 Task B2 */ FocusHook,
+    /* Stage 9+10 Task B4 */ TreeNodes, kCount
 };
+
+// Stage 9+10 Task B1: a row's cached method verdict (spec §5.2 B-E1/E3;
+// A3 review M5): `ain_hook` (NodeHook, the node's class), `cond_hook`
+// (CondHook, the condition's class), and `cond_inst_activate` /
+// `cond_inst_deactivate` (CondInstance, the class of the condition's
+// `_instance`), each cached from the class as it was when written; and
+// CondSuper, not cached: whether ConditionScript's super() target for the
+// method is TGCondition's own, as defined (B1 review I-1). Focus (Stage 9+10
+// Task B2): the node row's focus instance and flags (`on` true: the
+// queue's question, the instance's identity; false: a departure's, also
+// its LostFocus flag when NONE) still describe the object (THE FOCUS EDGES).
+enum class Verdict : int {
+    NodeHook = 0, CondHook = 1, CondInstance = 2, CondSuper = 3, Focus = 4
+};
+// The `focus_hook` op's arms (THE FOCUS EDGES): GotFocus on a captured
+// instance, LostFocus on the current one, the queue's Python path.
+enum class FocusHook : int { Got = 0, Lost = 1, Queue = 2 };
+// What `Bridge::verdict_state` found: the verdict holds (Current), its
+// class changed since it was cached (Stale: decide it again), or the
+// object's own instance dict overrides the hook (Override: Python).
+enum class VerdictState : int { Current = 0, Stale = 1, Override = 2 };
 
 // The deepest walk the core recurses into (our design; Python's default
 // recursion limit), and its error.
@@ -243,9 +404,12 @@ const char* op_name(Op op);
 // `ain_ais_version` its row held when a loop over it began (R7: a loop's
 // iterator holds its list; Stage 7c §5.4: the bridge stashes that list's
 // content into the pin if a rebind replaces it while the pin lives).
+// Stage 9+10 Task B2: `capture` set, `h` is a focus capture's token (THE
+// FOCUS EDGES), released by the bridge in the item's place.
 struct PinRef {
     int64_t h;
     int64_t version = 0;
+    bool capture = false;
 };
 
 // Each op: 0, or -1 with a Python error pending (the core unwinds at that
@@ -261,10 +425,6 @@ public:
     // A stock kind with the breakdown on: `_timed_dispatch(_tick_<kind>,
     // ai, game_time)`, *status as for foreign.
     virtual int timed(int64_t node, NodeKind kind, double gt, int64_t* status) = 0;
-    virtual int lost_focus(int64_t node) = 0;        // `_dispatch_lost_focus`'s body
-    virtual int flush_got_focus() = 0;               // `_flush_pending_got_focus`'s body
-    virtual size_t pending_len() const = 0;          // P2: no Python
-    virtual int pending_truncate(size_t n) = 0;      // PF4: del _pending_got_focus[n:]
     virtual int activation_hook(int64_t node, bool activated) = 0;  // _on_(de)activated
     // R10 (Task 8): the root's row list `which` (ain_focused / ain_active)
     // was just rewritten by the core -- its content or order changed, or it
@@ -287,9 +447,6 @@ public:
 
     // ── Task 6: the leaf kinds' Python arms (P11). The visit's `inst` /
     // `method` are the top visit record (THE VISIT LOCALS). ──
-    // `_queue_got_focus(node)` after its latch test (the core read
-    // `ain_got_focus_called == 0`): the focus instance, the dedup, the append.
-    virtual int queue_got_focus(int64_t node) = 0;
     // A due PlainAI step: `inst = ai.GetScriptInstance()` to `_note_due`
     // (it writes ain_status / ain_next_update_time through the descriptors).
     virtual int plain_step(int64_t node, double gt) = 0;
@@ -354,10 +511,70 @@ public:
     // hasattr(ship, "GetAI") else None`; *root -1 for None, else the AI's
     // handle (R3's TypeError naming a row-less one's type, P7).
     virtual int get_ai(int64_t ship, int64_t* root) = 0;
-    // The oracle's US_DONE tail for root `root`: `if not getattr(ai,
-    // "_done_event_fired", False)`, the flag, the still-installed check
-    // through the ship's GetAI, then ClearAI (else `fire_ai_done`).
+    // The oracle's US_DONE tail for root `root`, after the host's roster
+    // decided on the rows (Stage 9+10 Task B4, spec §5.2 B-E5) that the
+    // root's `ain_done_fired` was clear (now set) and the ship row's
+    // `ai_root` is still `root`: `clear = getattr(ship, "ClearAI", None)`,
+    // `if callable(clear): clear()`, else `fire_ai_done(ship, ai)` by
+    // global name.
     virtual int root_done(int64_t ship, int64_t root) = 0;
+
+    // ── Stage 9+10 Task B1: the activation edges' Python arms (spec §5.2
+    // B-E1/E3). `cond` is a Condition row handle. ──
+    // `cond.SetActive()` / `cond.SetInactive()` through Python's own method
+    // lookup: a condition whose class defines its own (cond_hook 2).
+    virtual int condition_activate(int64_t cond, bool on) = 0;
+    // ConditionScript's instance hook after the core wrote `_active`:
+    // `inst = self._instance`, `getattr(inst, "Activate" | "Deactivate",
+    // None) if inst else None`, `callable`, the call under `except
+    // Exception` -> `dev_mode.log_swallowed("condition Activate" |
+    // "condition Deactivate", e)` (a BaseException propagates).
+    virtual int condition_hook(int64_t cond, bool on) = 0;
+    // NOT an op (no Python code runs): whether row `h`'s verdict `v` (for
+    // CondInstance, the flag of Activate when `on`, else Deactivate; for
+    // the hooks, the method of `on`) still holds for its class as the class
+    // is NOW (the host: condition_edges.h), and no instance-dict entry of
+    // that hook's name overrides it. Asked only before the core SKIPS a
+    // Python call on that verdict. The A3 review M5 rule and the B1 review
+    // M-1 ruling (our design): a method patched onto the class or a base,
+    // or set on the object itself, is CALLED.
+    virtual VerdictState verdict_state(int64_t h, Verdict v, bool on) = 0;
+    // The verdicts of row `h` decided again from its classes as they are
+    // now (native_combat.refresh_verdicts): a Python call, so an op.
+    virtual int refresh_verdict(int64_t h) = 0;
+    // ConditionScript's `super().SetActive()` / `SetInactive()` through
+    // Python (`super(ConditionScript, cond)`): its super() target is not
+    // TGCondition's own (B1 review I-1).
+    virtual int condition_super(int64_t cond, bool on) = 0;
+
+    // ── Stage 9+10 Task B2: the focus edges (THE FOCUS EDGES). ──
+    // The op. Got: `got = getattr(<capture keep>, "GotFocus", None)`,
+    // `if callable(got): _run_script_step(node, got)`. Lost: `inst =
+    // _focus_instance_of(node)`, `lost = getattr(inst, "LostFocus", None)
+    // if inst is not None else None`, the same call. Queue (a node the
+    // rows cannot describe): `inst = _focus_instance_of(node)`; None, or
+    // the node already pending (pending_has) -> *captured -1; else the
+    // instance captured, its token in *captured.
+    virtual int focus_hook(int64_t node, FocusHook which, int64_t keep, int64_t* captured) = 0;
+    // NOT ops (no Python code runs): node `node`'s focus instance (the row
+    // says one is set) captured as a strong reference, its token (-1 with
+    // a Python error: out of memory, or a dict the C read cannot use);
+    // whether capture `keep`'s instance provably has no GotFocus (`got`) /
+    // LostFocus (its class defines none, no `__getattr__`, object's
+    // `__getattribute__`, no `__bool__` / `__len__`, and it has no such
+    // attribute of its own); and capture `keep` released here when that
+    // cannot finalise its instance (true), else left for `unpin` (false).
+    virtual int64_t focus_capture(int64_t node) = 0;
+    virtual bool capture_has_no_hook(int64_t keep, bool got) = 0;
+    virtual bool release_capture_quiet(int64_t keep) = 0;
+
+    // ── Stage 9+10 Task B4: the tree detach (THE TREE DETACH). ──
+    // A tree the rows cannot follow: `get_tree = getattr(root,
+    // "GetAllAIsInTree", None)`; not callable -> 1 (the detach does
+    // nothing more, as Python's `return`); else `get_tree()` iterated, each
+    // member's handle appended to *nodes (R3's TypeError for a row-less
+    // one) -> 0.
+    virtual int tree_nodes(int64_t root, std::vector<int64_t>* nodes) = 0;
 };
 
 struct Counts {
@@ -378,6 +595,28 @@ struct Counts {
 
 // tick_ai's body: the walk of one subtree (node -1: `ai is None`).
 int tick(Mirror& m, Bridge& b, int64_t node, double gt, int64_t* status);
+
+// Stage 9+10 Task B1 (spec §5.2 B-E1/E3): `cond.SetActive()` (`on`) /
+// `cond.SetInactive()` on Condition row `cond`: its class's own method
+// through `condition_activate` when the row's `cond_hook` is 2, else that
+// stock body here (condition_body). -1 with error() set for a stale handle.
+int condition_set_active(Mirror& m, Bridge& b, int64_t cond, bool on);
+// The stock body `body` of SetActive / SetInactive on `cond`: 0
+// TGCondition's (`self._active = on`), 1 ConditionScript's (that, then the
+// instance's Activate / Deactivate through `condition_hook` unless the row
+// proves there is none). The forwarders' entry (`_h.condition_set_active`).
+int condition_body(Mirror& m, Bridge& b, int64_t cond, bool on, int body);
+
+// Stage 9+10 Task B2 (THE FOCUS EDGES): `_dispatch_lost_focus(node)` on
+// AiNode row `node` (the walk's departures and the forwarder's body).
+int lost_focus(Mirror& m, Bridge& b, int64_t node);
+// Stage 9+10 Task B4 (spec §5.2 B-E5, THE TREE DETACH):
+// `ShipClass._deactivate_ai_tree(root)` on AiNode row `root`.
+int deactivate_tree(Mirror& m, Bridge& b, int64_t root);
+// Node `node` is in the pending GotFocus queue (the Queue op's dedup), and
+// the queue's length (tests).
+bool pending_has(int64_t node);
+size_t pending_len();
 
 // A stock kind's handler (`_tick_plain` ... `_tick_builder`) run on `node`
 // as a call, outside a dispatch (ai_driver's forwarders through aitree_run:

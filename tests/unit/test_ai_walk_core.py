@@ -183,11 +183,10 @@ def test_a_foreign_result_that_is_no_exact_int_raises(monkeypatch):  # P19
 
 def test_the_bridge_counts_its_ops():
     names = {"walks", "bridge_free_walks", "foreign", "timed",
-             "lost_focus", "flush_got_focus", "pending_truncate",
-             "activation_hook", "observe_root", "unpin",
+             "focus_hook", "activation_hook", "observe_root", "unpin",
              "eval_conditional", "random_draw",
              "child_entry", "store_root_keep", "get_ai", "root_done",
-             "held_ships"}
+             "held_ships", "tree_nodes"}
     before = _h.aitree_bridge_counts()
     assert names <= set(before)
     # Stage 7c Task 3: P14's op is gone (a condition status is the row's
@@ -195,6 +194,11 @@ def test_the_bridge_counts_its_ops():
     assert "condition_status" not in before
     assert "run_kind" not in before        # Task 7: the transitional op is gone
     assert "root_list" not in before       # Task 8: P21's op is gone
+    # Stage 9+10 Task B2: the focus queue, flush and cut are the core's;
+    # LostFocus / GotFocus are the one `focus_hook` op
+    for gone in ("lost_focus", "flush_got_focus", "pending_truncate",
+                 "queue_got_focus"):
+        assert gone not in before, gone
     tick_ai(_CountingNode(), 0.0)
     after = _h.aitree_bridge_counts()
     delta = {k: after[k] - before[k] for k in after}
@@ -638,8 +642,9 @@ def test_a_non_node_ai_slot_asks_get_ai_then_raises_on_walk(monkeypatch):
 
 
 def test_a_done_root_goes_to_the_root_done_op(monkeypatch):
-    """The oracle's US_DONE tail is one op (`root_done`): the flag, the
-    still-installed check, ClearAI."""
+    """The oracle's US_DONE tail: the flag and the still-installed check
+    are C, on the rows (Stage 9+10 Task B4), then one op (`root_done`):
+    ClearAI."""
     (ship,) = _rostered(monkeypatch, "A")
     root = ship._ai
     root._status = ai_driver.US_DONE

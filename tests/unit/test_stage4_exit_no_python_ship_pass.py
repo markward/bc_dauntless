@@ -18,7 +18,10 @@ in NATIVE_ENTRIES either: that table pins Python bodies the probe traces
 push NO native context, by ruling: the Python passes they replaced were
 never DRIVERS, so the engine frames their callbacks enter stay judged
 "plain", as before; "delivery" is reserved for the timer and TimeSlice
-walks (Stage 8 spec §3.3, §3.4).
+walks (Stage 8 spec §3.3, §3.4) and, since Stage 9+10 Task D4, the C
+effect drain's: effect_queue._drain, (c)'s driver until then, left DRIVERS
+(its deliveries run under "delivery", spec 2026-11-19-native-app-stage9-10
+§7.2 D4 and §15 item 2) and effect_queue.flush left REMAINING (it is C).
 
 METHOD. A Python pass over ships is Python work whose size grows with the
 number of ships. So the same scene runs twice, through the host's own frame
@@ -26,7 +29,20 @@ entry (host_loop._run_frame_sim, headless, tests/helpers/host_frame_fight; no
 binary): combat_stress with FLEET ships and with 2 x FLEET (the same type mix,
 doubled), an armed MetaNebula over the whole ring (so the nebula stage, the
 radiation stage and both of their deliveries run), cloaking ships (Warbird,
-Bird of Prey: the defensive cloak), and a real fight. After a warm-up, a
+Bird of Prey: the defensive cloak), a real fight, and a DEATH WINDOW (Stage
+9+10 Task D6, spec 2026-11-19-native-app-stage9-10 §11): the same two ships
+(DEATH_SHIPS, one per side, the same types in both runs) are destroyed on
+the window's first tick, through the `]` dev key's death path
+(DestroySystem of the hull), with a short fixed death (DEATH_THROES_S and
+DEATH_PLAN stand in for BC's 5-15 s roll and its random blast spacing, and
+the cascade's S1 helper answers 0, so both runs fire the same blasts: test
+scaffolding, our design),
+so the throes, every blast, the final barrage, the end of the throes
+(SetDead, the AI teardown, the lock scan, ET_OBJECT_DESTROYED) and the hulk
+all run inside the traced window. A death's own Python is per EVENT and the
+same in both runs (two deaths each); a pass over the fleet inside a death
+(a scan, a broadcast into per-ship handlers, a released tree whose lists
+are sized by the fleet) grows with it and is seen. After a warm-up, a
 sys.settrace probe counts the Python LINES each engine code object runs over
 the same frames in both runs. A code object that runs at least one more line
 per added ship, and either loops itself or is called at least once more per
@@ -65,8 +81,10 @@ Blind spots (our design): a pass run only in C (``list(d.values())``) is not
 Python and not counted; the render stand-ins of host_frame_fight
 (_reconcile_scene, _sync_instance_transforms: GL) and the frame's render
 half are outside the sim path and not run; a pass that never fires in the
-window (a warp, a death) is not seen -- the per-stage differentials cover
-those bodies.
+window (a warp) is not seen -- the per-stage differentials cover those
+bodies. Deaths are in the window since Stage 9+10 Task D6 (above); a
+damaging blast's point (S2, GetRandomPointOnModel) still differs between
+the runs, held flat only by the growth floor.
 """
 import collections
 import dis
@@ -111,23 +129,27 @@ TRACED_FRAMES = 30
 # added ship, once in the window.
 GROWTH_FLOOR = ADDED
 
+# THE DEATH WINDOW (Stage 9+10 Task D6; spec 2026-11-19-native-app-stage9-10
+# §11): these ships die in both runs, on the traced window's first tick
+# (combat_stress names Friend-N / Enemy-N in the same type order whatever
+# the fleet: an Akira and a Galor, neither cloaks). Their death is short and
+# fixed: DEATH_THROES_S stands in for death_cascade.roll_duration's 5-15 s
+# (an S1 draw) and DEATH_PLAN for death_cascade.plan's random spacing (S1
+# draws), so the window (72 ticks, 1.2 s) holds the whole death -- the
+# throes, five blasts, the final barrage (due at once: the throes are
+# shorter than its lead), the end of the throes and the hulk -- and both
+# runs fire the same blasts. The cascade's own S1 helper (death_cascade.
+# _rand: each blast's damage roll and its size tier, whose pick loop runs
+# a roll-dependent number of lines) answers 0, so the blasts are the same
+# in both runs too (every one damages, at the smallest tier).
+DEATH_SHIPS = ("Friend-2", "Enemy-3")
+DEATH_THROES_S = 0.75
+DEATH_PLAN = (0.0, 0.15, 0.3, 0.45, 0.6)
+
 # The allowed drivers: (module file relative to the project, co_qualname) ->
 # (own body may grow, reason). "own body may grow" is False for an entry that
 # hands the walk to C++: its own lines must stay flat.
 DRIVERS = {
-    ("engine/appc/effect_queue.py", "_drain"): (
-        True, "NAMED EXCEPTION (c), SDK-visible event deliveries: one "
-              "delivery per queued effect or event (the native stages' "
-              "events, damage), never a walk over ships -- but per EVENT "
-              "into SDK Python handlers, and some streams are per ship: in "
-              "an armed nebula every contained ship gets "
-              "ET_ENVIRONMENT_DAMAGE at 16 Hz (SDK-forced: BC raises it per "
-              "contained ship), whose delivery includes the radiation "
-              "listener's Python profile sample "
-              "(RadiationDriver.on_local_event; our design); in a "
-              "radiation zone RAD_ENV is the same 16 Hz per-ship stream "
-              "(our design; not exercised by this scene). Not removable "
-              "while the handlers are Python"),
     ("engine/appc/sensor_contacts.py", "_sweep"): (
         True, "the player's 1 Hz sensor sweep over its own set "
               "(perf-cadences-and-latency.md): not per tick or frame"),
@@ -159,19 +181,30 @@ DRIVERS = {
 # the activation side of the same edges, ConditionalAI._on_activated,
 # ConditionScript.SetActive and TGCondition.SetActive (10 condition
 # activations in the 8-ship window, 20 in the 16-ship one: per edge, not
-# every tick), ruled in below with _EDGE (5c spec §4: the activation edges
-# stay Python after 5c). It did not show ArtificialIntelligence._on_activated
-# / _on_deactivated, the SetInactive pair or _memoisable_evalfunc (and its
-# genexpr): per-event entries the non-launch fire scene saw, kept (they are
-# not held by the staleness check). effect_queue.flush stays not-every-tick:
+# every tick), ruled in with an _EDGE reason (5c spec §4: the activation
+# edges stay Python after 5c; removed in Stage 9+10 Task B7, below). It did
+# not show ArtificialIntelligence._on_activated / _on_deactivated, the
+# SetInactive pair or _memoisable_evalfunc (and its genexpr): per-event
+# entries the non-launch fire scene saw, kept then (they are not held by
+# the staleness check). effect_queue.flush stays not-every-tick:
 # it grew by 16 lines (7456 -> 7472) against a floor of 8, a margin too thin
 # to hold it every window.
-_EDGE = ("an AI node's activation edge. The edges are SDK-forced (BaseAI's "
-         "activate / deactivate contract: ConditionalAI turns its "
-         "conditions on and off, a ConditionScript calls the SDK "
-         "instance's Deactivate); the Python body the native walk calls for "
-         "each is our design (our App class's hook). Per edge, not per "
-         "tick; follow-up: the edge hooks native (not 5a / 5b work)")
+# Stage 9+10 Task B1 made those edges native for the stock classes (spec
+# 2026-11-19-native-app-stage9-10 §5.2 B-E1/E3): a stock node's or
+# condition's edge enters none of the eight bodies REMAINING listed for it
+# (ArtificialIntelligence's and ConditionalAI's `_on_activated` /
+# `_on_deactivated`, ConditionScript's and TGCondition's SetActive /
+# SetInactive): the core runs ConditionalAI's condition loop and each
+# condition's SetActive / SetInactive body itself, calling Python only for
+# a hook the rows say exists (an SDK condition instance's Activate /
+# Deactivate: SDK-forced, attributed to the SDK). Task B7 removed the eight
+# `_EDGE` entries from REMAINING (and `_EDGE` with them): a stock tree's
+# edge that grew one of them again is a regression this test must name. A
+# class with hooks of its own, and an SDK or engine caller of the
+# condition forwarders, are not in this scene.
+# Stage 9+10 Task B3 made the EvalFunc memo verdict C (§5.2 B-memo):
+# `_memoisable_evalfunc` is a forwarder the walk never enters and its
+# genexpr is gone, so both entries left REMAINING.
 # An AI torpedo system that runs dry: its fire attempt posts ET_CANT_FIRE.
 # A DRIVER, not REMAINING entries: _origin attributes every frame entered under
 # the post (its TGEvent build, the destination ship's ProcessEvent, the id
@@ -193,34 +226,77 @@ DRIVERS[("engine/appc/weapon_subsystems.py",
 # walk is C (native/src/host/time_slice_bindings.h), so its former driver,
 # TimeSliceProcessManager.tick, left DRIVERS; each due process's Update runs
 # under "delivery" and is attributed here.
-_DELIVERY = ("a due timer or process delivered into its handlers: NAMED "
-             "EXCEPTION (c)'s family, one delivery per due timer or "
-             "process, into SDK-visible handlers (Stage 8; our design)")
+_DELIVERY = ("NAMED EXCEPTION (c), SDK-visible event deliveries, all "
+             "under the 'delivery' native context: a due timer or process "
+             "delivered into its handlers (Stage 8), and each queued effect "
+             "or event the C effect drain delivers (Stage 9+10 D4: "
+             "effect_queue._drain was this exception's driver; the drain is "
+             "native/src/host/effect_drain.h now). One delivery per due "
+             "timer, process or queued effect, never a walk over ships -- "
+             "but per EVENT into SDK Python handlers, and some streams are "
+             "per ship: in an armed nebula every contained ship gets "
+             "ET_ENVIRONMENT_DAMAGE at 16 Hz (SDK-forced: BC raises it per "
+             "contained ship), whose delivery includes the radiation "
+             "listener's Python profile sample "
+             "(RadiationDriver.on_local_event; our design); in a radiation "
+             "zone RAD_ENV is the same 16 Hz per-ship stream (our design; "
+             "not exercised by this scene). Not removable while the "
+             "handlers are Python")
 DRIVERS[("<native>", "delivery")] = (True, _DELIVERY)
 
-REMAINING = {
-    ("engine/appc/ai.py", "ArtificialIntelligence._on_activated"): (
-        False, _EDGE),
-    ("engine/appc/ai.py", "ArtificialIntelligence._on_deactivated"): (
-        False, _EDGE),
-    ("engine/appc/ai.py", "ConditionalAI._on_activated"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionalAI._on_deactivated"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionScript.SetActive"): (False, _EDGE),
-    ("engine/appc/ai.py", "ConditionScript.SetInactive"): (False, _EDGE),
-    ("engine/appc/ai.py", "TGCondition.SetActive"): (False, _EDGE),
-    ("engine/appc/ai.py", "TGCondition.SetInactive"): (False, _EDGE),
-    ("engine/appc/ai_driver.py", "_memoisable_evalfunc"): (
-        False, "once per (node, EvalFunc), on a node's first visit: whether "
-               "the EvalFunc's answer may be memoised (5a glue pin)"),
-    ("engine/appc/ai_driver.py", "_memoisable_evalfunc.<locals>.<genexpr>"): (
-        False, "the same check's scan of the EvalFunc's names"),
-    ("engine/appc/effect_queue.py", "flush"): (
-        False, "a K1 session's end delivers its held effects "
-              "(session_ended's flush(boundary=False), 5b spec B5): one "
-              "call per firing session, at the fire cadence (about 5 Hz a "
-              "ship), so every tick in a fight -- not a walk over ships; "
-              "its own loop re-posts the held damage kinds, its deliveries "
-              "are _drain's (exception (c))"),
+# Stage 9+10 Task D4: effect_queue.flush (a K1 session's end delivering its
+# held effects, ruled here at the Stage 5 exit) is the C drain's
+# (effect_drain.h): no Python body, so it left REMAINING; its deliveries are
+# the ("<native>", "delivery") driver's.
+#
+# Stage 9+10 Task D6 (the death window's first launched run): the AI tree a
+# dying ship releases at the end of its throes is ONE Python call per tree,
+# ai_teardown.release_tree (spec 2026-11-19-native-app-stage9-10 §14 Q2,
+# controller ruling): its silence walk over the tree's conditions and
+# handlers grows with the fleet (a tree's target lists and condition
+# handlers are sized by it). Each entry below was verified a DESCENDANT of
+# release_tree by the probe's call stacks (every call, in the 16-ship run;
+# GetPyWrapper's but 2, from the tick boundary, the same in both runs).
+# release_tree is reached from the dying ships' teardown AND from ClearAI
+# (tick_all_ai: a tree ending, as trees whose target died do), both per
+# event, not every tick.
+_RELEASE_TREE = ("§14 Q2: release_tree stays Python per tree (native "
+                 "release is a follow-up)")
+_PROX_BUILD = ("Stage 8c P2 deferred: the proximity table build stays Python, "
+               "rebuilt on an epoch move (native build: Stage 11 input)")
+REMAINING: dict = {
+    ("engine/appc/ai_teardown.py", "silence"): (False, _RELEASE_TREE),
+    ("engine/appc/ai_teardown.py", "silence.<locals>.owned"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/ai_teardown.py", "silence.<locals>.teardown"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/events.py", "TGPythonInstanceWrapper.GetPyWrapper"): (
+        False, _RELEASE_TREE),
+    ("engine/appc/time_slice.py", "PythonMethodProcess._resolve_instance"): (
+        False, _RELEASE_TREE),
+    # The proximity table's Python BUILD (GameLoop.tick -> proximity_table.
+    # _build_pass -> _rebuild -> _build), run when the proximity epoch moves:
+    # it walks every ProximityCheck and every object it checks. Stage 8 made
+    # the per-tick pass native and deferred the build (8c P2); the deaths in
+    # this window move the epoch (inferred, not traced), so the build shows
+    # here first. Controller ruling 2026-11-19: pre-existing Python, listed;
+    # a native build (and whether deaths moved the epoch at the base too) is
+    # a Stage 11 input.
+    ("engine/appc/proximity_table.py", "_build"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "_Table.add"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "_want"): (False, _PROX_BUILD),
+    ("engine/appc/proximity_table.py", "location_is_stored"): (
+        False, _PROX_BUILD),
+    ("engine/appc/ai.py", "ProximityCheck._anchor"): (False, _PROX_BUILD),
+    # A freed event-handler owner's weakref finaliser (records its event
+    # types for the next AddEvent's prune; events.py _owner_freed_callback).
+    # It runs wherever a collection lands, once per freed owner: the death
+    # window frees more owners in the larger run (0 -> 14 lines at the
+    # stage end). Per freed object, not a pass over ships (controller
+    # ruling 2026-11-19).
+    ("engine/appc/events.py", "_owner_freed_callback.<locals>.freed"): (
+        False, "a freed handler owner's weakref finaliser: per freed "
+               "object, where a collection lands; records only"),
 }
 
 # The four passes Stage 4d made native, and the AI walk's entry: each must run
@@ -334,7 +410,25 @@ def _run(mp, ships):
     loop = GameLoop(owns_boundary=False)
     player = App.Game_GetCurrentPlayer()
     scene = types.SimpleNamespace(player=player)
-    ctx = hff.headless_context(mp, scene, loop)
+    # The death window: a short fixed death (DEATH_THROES_S, DEATH_PLAN) for
+    # every ship that dies here, and the hook that kills DEATH_SHIPS on the
+    # traced window's first tick (armed after the warm-up).
+    from engine.appc import death_cascade, ship_death
+    mp.setattr(death_cascade, "roll_duration",
+               lambda ship, rand=None: DEATH_THROES_S)
+    mp.setattr(death_cascade, "plan",
+               lambda duration, rand=None: list(DEATH_PLAN))
+    mp.setattr(death_cascade, "_rand", lambda n: 0)
+    doomed = [player.GetContainingSet().GetObject(n) for n in DEATH_SHIPS]
+    assert all(s is not None for s in doomed), DEATH_SHIPS
+    kill = {"armed": False}
+
+    def tick_hook():
+        if kill["armed"]:
+            kill["armed"] = False
+            for ship in doomed:
+                ship.DestroySystem(ship.GetHull())   # the `]` dev key's path
+    ctx = hff.headless_context(mp, scene, loop, tick_hook=tick_hook)
     # An armed nebula over the whole ring: the nebula stage's ENTER/ENV
     # events and the radiation stage's ride on them run every tick.
     nebula = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.5, "i.tga",
@@ -351,11 +445,21 @@ def _run(mp, ships):
     probe = _Probe()
     from engine import host_loop
     probe.ships = len(host_loop._all_ships_for_tick())
+    assert not ship_death.entries(), "a death before the window"
+    kill["armed"] = True
     sys.settrace(probe.trace)
     try:
         hff.drive(ctx, hff.FRAME_TICKS, TRACED_FRAMES)
     finally:
         sys.settrace(None)
+    # The death window's outcome (read untraced): every death sequence in
+    # the table, by ship name and phase, and the doomed ships' IsDead.
+    probe.deaths = sorted((e["ship"].GetName(), e["phase"])
+                          for e in ship_death.entries())
+    probe.doomed_dead = [bool(s.IsDead()) for s in doomed]
+    # Hold no ship past the run: the large run must measure its own fleet
+    # (the `runs` fixture's docstring).
+    doomed.clear()
     return probe
 
 
@@ -440,10 +544,9 @@ def test_no_unlisted_python_pass_over_ships(runs):
 
 def test_every_remaining_pass_is_still_there(runs):
     """REMAINING cannot go stale: an every-tick entry that no longer grows
-    has been fixed; delete it. Holds effect_queue.flush (a session ends
-    every tick in this fight: each AI ship fires at about 5 Hz, the window
-    is 72 ticks); the per-event entries are not checked. Its shape is
-    checked so a malformed entry cannot slip past the loop."""
+    has been fixed; delete it. Since Stage 9+10 Task D6 it holds only the
+    per-event release_tree entries (not checked here); its shape is checked
+    so a malformed entry cannot slip past the loop."""
     for key, value in REMAINING.items():
         assert (isinstance(key, tuple) and len(key) == 2
                 and all(isinstance(k, str) for k in key)), key
@@ -494,12 +597,25 @@ def test_no_python_walk_primitive_on_the_sim_path(runs):
 
 def test_the_scene_reaches_every_stage(runs):
     """Non-vacuity: the large run has twice the AI ships (and the player),
-    the nebula's events are delivered, the 1 Hz sweep runs."""
+    the nebula's events are delivered -- by the C effect drain, under the
+    "delivery" native context (Stage 9+10 Task D4) -- the 1 Hz sweep
+    runs, and the death window ran whole in both runs (Stage 9+10 Task D6):
+    exactly DEATH_SHIPS died, each is dead and a hulk at the window's end,
+    and the death's Python bodies (the begin, the native walk's blast and
+    final-barrage callouts) ran in it."""
     small, large = runs
     assert (small.ships, large.ships) == (FLEET + 1, 2 * FLEET + 1)
     for probe in runs:
         seen = {k for _o, k in probe.calls}
         for key in (("engine/appc/nebula_runtime.py", "deliver_env"),
-                    ("engine/appc/effect_queue.py", "_drain"),
-                    ("engine/appc/sensor_contacts.py", "_sweep")):
+                    ("engine/appc/sensor_contacts.py", "_sweep"),
+                    ("engine/appc/ship_death.py", "begin"),
+                    ("engine/appc/death_cascade.py", "_fire_blast"),
+                    ("engine/appc/death_cascade.py", "_fire_final")):
             assert key in seen, key
+        assert probe.deaths == sorted((n, "hulk") for n in DEATH_SHIPS), (
+            probe.deaths)
+        assert probe.doomed_dead == [True] * len(DEATH_SHIPS)
+        delivered = {k for o, k in probe.calls
+                     if o == ("<native>", "delivery")}
+        assert ("engine/appc/effect_queue.py", "_neb_env") in delivered

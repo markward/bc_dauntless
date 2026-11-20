@@ -56,7 +56,7 @@ def retire_previous_side():
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.
     ids._registry.clear()
-    ids._weak_registry.clear()
+    ids.clear_weak()        # the conditions' native id entries too (B6)
     side_counter = ids._counter
     ids._counter = itertools.count(10 ** 9)
     try:

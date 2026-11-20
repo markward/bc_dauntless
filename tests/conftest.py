@@ -841,6 +841,11 @@ def pytest_configure(config):
         "changed; the engine class guard (_guard_engine_classes) skips it")
     config.addinivalue_line(
         "markers",
+        "ordered: (module-level pytestmark) the file's tests read what an "
+        "earlier test in it left behind; the gate tiers keep it whole "
+        "(tests/helpers/gate_tiers.is_ordered)")
+    config.addinivalue_line(
+        "markers",
         "deep: runs only in the full gate (scripts/gate_full.sh); set from "
         "the GENERATED tests/gate_tiers/deep_pytest.txt, never by hand. The "
         "merge gate (scripts/gate_merge.sh) runs -m 'not deep'")
@@ -1422,9 +1427,10 @@ def _reset_leakable_engine_globals_body():
         _hl._note_static_backdrops([])
     except Exception:
         pass
-    # Hit-feedback emission throttle. It is keyed by id(ship) and
-    # id() is a RECYCLED address, so a dead ship's entry is inherited by a
-    # LATER test's ship that happens to land there. Every decal test pins the
+    # Hit-feedback emission throttle (native since Stage 9+10 Task D5, keyed
+    # by row handle; before that by id(ship)). id() is a RECYCLED address,
+    # so a dead ship's entry was inherited by a LATER test's ship that
+    # happened to land there. Every decal test pins the
     # clock to the same instant, so an inherited entry makes `now - last == 0`
     # and the decal is throttled away -- the test fails, alone it passes, and
     # the culprit is whichever earlier test allocated. Diagnosed 2026-09-25
@@ -1432,14 +1438,22 @@ def _reset_leakable_engine_globals_body():
     # flaked only in full-suite runs.
     try:
         from engine.appc import hit_feedback as _hf
-        _hf._last_decal_emit.clear()
-        # HIT_PRESENT's delivery map (the last a hit was given) holds an
-        # earlier test's ships.
-        _hf.use_instances(None)
+        _hf.reset_decal_throttle()
+        # The audio edge's stamps (native since Stage 9+10 Task D5).
+        _hf.reset_audio_throttle()
+        # HIT_PRESENT's pending wear (native) holds an earlier test's ships.
         from engine.appc import hull_wear as _hw
         _hw.reset()
     except Exception:
         pass
+    # HIT_PRESENT's constants live in C, pushed from Python by
+    # hit_feedback._install_native at import (Track D+E review Minor 6). A
+    # test that re-installs under a monkeypatch and fails before its
+    # `finally` re-install would leave C holding its patched values for
+    # every later test: re-push the modules' own values (install replaces
+    # them all). NOT swallowed: a failed push must fail loudly.
+    from engine.appc import hit_feedback as _hf_install
+    _hf_install._install_native()
     # Developer Options -> "Hull damage" rows mutate module globals
     # (hull_wear.PHASER_RATE / COLLISION_MIN_HULL_DAMAGE, death_cascade's
     # BLAST_SIZE_TIERS, plating_dials' _defaults / _dials, the tuning
@@ -1489,9 +1503,11 @@ def _reset_leakable_engine_globals_body():
         _host.set_bridge_probe_scales((1.0,) * 5)
     except Exception:
         pass
-    # Hull-hit smoke beam throttle: keyed by (id(target), id(source)), and
-    # ids of short-lived test doubles get recycled, so a stale entry can
-    # silence a later test's first puff.
+    # Hull-hit smoke beam throttle (native since Stage 9+10 Task D5): keyed
+    # by row handle, but a row-less double by its address, which is
+    # recycled, so a stale entry can silence a later test's first puff
+    # (also reset by reset_mission_state above; pinned by
+    # test_conftest_leak_resets.py's g6 / h6 pair).
     try:
         from engine.appc import hull_hit_smoke as _hhs
         _hhs.reset()
@@ -1646,13 +1662,23 @@ def _reset_leakable_engine_globals_body():
                 getattr(_m, _attr).clear()
         except Exception:
             pass
-    # Explosion lights (engine.appc.explosion_lights): blasts and pending
-    # death sequences; a rock's crack flash (register_at) or a ship death
-    # left glowing by one test would light every later test's scene.
+    # The native VFX tables (Stage 9+10 Task D2; tests/helpers/in_flight.py
+    # IN_FLIGHT_RESETS): hit VFX, shockwaves and the explosion lights'
+    # blasts and pending death sequences -- a rock's crack flash
+    # (register_at) or a ship death left glowing by one test would light
+    # every later test's scene. The camera shake's energy too.
+    from tests.helpers.in_flight import IN_FLIGHT_RESETS as _in_flight_resets
+    for _mod, _fn in _in_flight_resets:
+        try:
+            _m = sys.modules.get(_mod)
+            if _m is not None:
+                getattr(_m, _fn)()
+        except Exception:
+            pass
     try:
-        _el = sys.modules.get("engine.appc.explosion_lights")
-        if _el is not None:
-            _el.reset()
+        _cs = sys.modules.get("engine.appc.camera_shake")
+        if _cs is not None:
+            _cs.reset()
     except Exception:
         pass
     # Rock death registry + the render-side chunk/VFX queues it fills: a rock
@@ -1759,6 +1785,14 @@ def _reset_leakable_engine_globals_body():
         from engine.appc import ai_driver as _ai_driver
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
+        pass
+    # The AI / condition row plans (Stage 9+10 Task A3), Python's and the C
+    # init's, key their class strongly too (native_combat.reset clears them
+    # as well; spec §4.2 A3 names this place).
+    try:
+        from engine.appc import native_combat as _nc_plans
+        _nc_plans.clear_row_plans()
+    except ImportError:
         pass
     try:
         import _dauntless_host as _h_kind
@@ -1893,9 +1927,14 @@ def _reset_leakable_engine_globals_body():
         pass
     # The presentation generator (engine/appc/presentation_rng.py): reseeded
     # at every mission load in play, so per test here, for the same reason.
+    # Its TEST-ONLY hooks too (Stage 9+10 D1 review): a script or a draw log
+    # a test left set would answer, or log, every later test's draws.
     try:
         from engine.appc import presentation_rng
         presentation_rng.reset()
+        import _dauntless_host as _presrng_h
+        _presrng_h.presrng_script(None)
+        _presrng_h.presrng_set_log(None)
     except Exception:
         pass
     # Defensive-cloak controller: per-ship DEFENSIVE mode set (mirrors

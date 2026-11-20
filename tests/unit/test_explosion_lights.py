@@ -1,29 +1,26 @@
 """Dynamic lights for death-explosion fireballs.
 
-The registry is pure Python with no renderer dependency, so every rule about
-WHEN a blast lights and how bright it is can be tested headlessly.
+The registry is native (Stage 9+10 Task D2, vfx_bindings.h) with no
+renderer dependency, so every rule about WHEN a blast lights and how bright
+it is can be tested headlessly. A blast is born at its ship's store
+position, read through the ship's row: the ships here are real.
 """
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import explosion_lights
 
 
-class _Pt:
-    def __init__(self, x, y, z):
-        self.x, self.y, self.z = x, y, z
+def _Ship(x=0.0, y=0.0, z=0.0):
+    """A real ship (an Object row and a transform) at (x, y, z)."""
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("Dying")
+    ship.SetTranslateXYZ(x, y, z)
+    return ship
 
 
-class _Ship:
-    """Minimal stand-in: the registry only ever asks for a world position."""
-
-    def __init__(self, x=0.0, y=0.0, z=0.0):
-        self._p = _Pt(x, y, z)
-
-    def move_to(self, x, y, z):
-        self._p = _Pt(x, y, z)
-
-    def GetWorldLocation(self):
-        return self._p
+def _move(ship, x, y, z):
+    ship.SetTranslateXYZ(x, y, z)
 
 
 @pytest.fixture(autouse=True)
@@ -94,8 +91,7 @@ def test_the_registry_empties_itself_completely():
     for _ in range(60 * 20):
         explosion_lights.advance(1.0 / 60.0)
     assert explosion_lights.render_data() == []
-    assert not explosion_lights._active
-    assert not explosion_lights._sequences
+    assert _h.explosion_lights_rows() == ([], [])
 
 
 # ── position is captured at birth ────────────────────────────────────────
@@ -110,7 +106,7 @@ def test_position_is_captured_at_birth_not_tracked():
     born_at = explosion_lights.render_data()[0]["position"]
     assert born_at == pytest.approx((100.0, 0.0, 0.0))
 
-    ship.move_to(500.0, 0.0, 0.0)
+    _move(ship, 500.0, 0.0, 0.0)
     explosion_lights.advance(0.1)
     assert explosion_lights.render_data()[0]["position"] == pytest.approx(born_at)
 
@@ -121,7 +117,7 @@ def test_successive_blasts_track_the_tumbling_hull():
     ship = _Ship(0.0, 0.0, 0.0)
     _register(ship, count=2, spacing_s=1.0, life_s=100.0)
     explosion_lights.advance(1.0 / 60.0)
-    ship.move_to(50.0, 0.0, 0.0)
+    _move(ship, 50.0, 0.0, 0.0)
     explosion_lights.advance(1.0)
 
     positions = [e["position"][0] for e in explosion_lights.render_data()]
@@ -132,7 +128,8 @@ def test_successive_blasts_track_the_tumbling_hull():
 def test_a_vanished_ship_does_not_raise():
     """The hull is removed after the throes. Every scheduled birth lands while
     it still exists, but a missing one must be survivable rather than take the
-    render path down."""
+    render path down: an object with no Object row (nothing to read) spends
+    its blasts lighting nothing."""
     class _Gone:
         def GetWorldLocation(self):
             return None
@@ -141,6 +138,53 @@ def test_a_vanished_ship_does_not_raise():
     explosion_lights.advance(1.0 / 60.0)
     explosion_lights.advance(1.0)
     assert explosion_lights.render_data() == []
+    assert _h.explosion_lights_rows() == ([], [])
+
+
+def test_a_blast_is_born_in_the_ships_set():
+    """The ship's set is captured with the position (the render feed needs
+    it to place the blast in the viewed frame)."""
+    import App
+    pSet = App.SetClass_Create()
+    ship = _Ship(1.0, 2.0, 3.0)
+    pSet.AddObjectToSet(ship, "Dying")
+    _register(ship, count=1)
+    explosion_lights.advance(1.0 / 60.0)
+    (entry,) = explosion_lights.render_data()
+    assert entry["set"] is pSet
+    assert entry["position"] == (1.0, 2.0, 3.0)
+
+
+def test_a_sequence_names_its_ship_by_row():
+    ship = _Ship()
+    _register(ship, count=3, spacing_s=1.0)
+    (seq,), blasts = _h.explosion_lights_rows()
+    assert seq[0] is ship and seq[2] == 3 and blasts == []
+
+
+def test_registration_is_refused_for_nothing_to_light():
+    _register(_Ship(), count=0)
+    _register(_Ship(), size_gu=0.0)
+    _register(_Ship(), life_s=0.0)
+    explosion_lights.register_at((0.0, 0.0, 0.0), None, size_gu=0.0,
+                                 life_s=1.0)
+    explosion_lights.register_at((0.0, 0.0, 0.0), None, size_gu=1.0,
+                                 life_s=0.0)
+    assert _h.explosion_lights_rows() == ([], [])
+
+
+def test_a_live_nudge_moves_burning_blasts():
+    """Radius and intensity resolve per frame, so a dev nudge moves blasts
+    already burning (the native table reads the pushed tuning)."""
+    _register(_Ship(), size_gu=10.0, count=1)
+    explosion_lights.advance(1.0 / 60.0)
+    before = explosion_lights.render_data()[0]["radius"]
+    try:
+        explosion_lights.nudge_radius_factor(2.0)
+        after = explosion_lights.render_data()[0]["radius"]
+    finally:
+        explosion_lights.nudge_radius_factor(-2.0)
+    assert after == pytest.approx(before + 20.0)
 
 
 # ── the intensity envelope ───────────────────────────────────────────────

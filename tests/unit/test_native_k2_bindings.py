@@ -1,6 +1,7 @@
 """The K2 beam kernel's bindings (native combat phase 2, Task 4; Stage 3b
-Task 3): the one DONE record, the context dict and the drained rests of
-combat_k2_* on real ships (k2_beams.h documents every layout). The walk
+Task 3): the one DONE record, the context dict and the queued rests
+(combat_k2_rests, TEST-ONLY; the drain presents them: Stage 9+10 Task E1,
+tests/unit/test_presentation_observer_rows.py) of combat_k2_* on real ships (k2_beams.h documents every layout). The walk
 itself is pinned by the gtests (native/tests/combat/k2_beams_test.cc); the
 native-vs-Python differential is tests/unit/test_native_k2_dispatch.py."""
 import importlib
@@ -107,23 +108,24 @@ def test_done_record_layout(scene):
     rec = _h.combat_k2_next()
     assert rec == (k["DONE"], ["pulse_context"])
     assert bank._dwell == 0.0
-    assert _h.combat_k2_drain() == []
+    assert _h.combat_k2_rests() == []
     _h.combat_k2_end()
-    # A resting contact: DONE carries the writes and the drain (after DONE,
-    # before end) hands it over as the contact's fields plus the values
-    # taken at contact time (level, iid, view offset).
+    # A resting contact: DONE carries the writes and the queue (after DONE,
+    # before end; combat_k2_rests reads it, the drain presents it: Stage
+    # 9+10 Task E1) holds the contact's fields plus the values taken at
+    # contact time (level, iid, view offset).
     bank._dwell = 0.125
     sys_.SetPowerLevel(sys_.PP_LOW)
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and len(rec) == 2
     assert rec[1] == []                         # reported once already
-    entries = _h.combat_k2_drain()
+    entries = _h.combat_k2_rests()
     assert len(entries) == 1
     (rbank, rtarget, rship, rsys, emitter, target_pos, dist, aim_unit,
      impact, normal, tier, bubble, shields, flush, level, iid,
      view_offset) = entries[0]
-    assert _h.combat_k2_drain() == []           # the drain empties it
+    assert _h.combat_k2_rests() == entries      # a readback: not taken
     assert level == sys_.PP_LOW and type(level) is int
     assert iid is None and view_offset is None  # no instance; no shift
     assert (rbank, rtarget, rship, rsys) == (
@@ -142,6 +144,7 @@ def test_done_record_layout(scene):
     assert bubble is None
     _h.combat_k2_end()
     assert not _h.combat_k2_open()
+    assert _h.combat_k2_rests() == []           # end() clears the queue
     # The kernel wrote the mirror; Python applies the log.
     assert _h.combat_dump(_sub(bank))["_dwell"] == 0.125 + DT
     counts = _h.combat_k2_counts()
@@ -149,7 +152,8 @@ def test_done_record_layout(scene):
                            "k2_batched_contacts", "k2_logged_system_stop",
                            "k2_logged_firing_system_stop",
                            "k2_logged_bank_stop", "k2_entries",
-                           "k2_present_native", "k2_native_pulses",
+                           "k2_present_native", "k2_present_gone",
+                           "k2_present_unpresentable", "k2_native_pulses",
                            "k2_blocked"}
     assert counts["k2_records"] == 2, counts
     assert counts["k2_blocked"] == {"ship": 0, "planet": 0}, counts
@@ -169,8 +173,9 @@ def test_done_record_layout(scene):
         "FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
         "SPAWN", "AMMO_CONSUMED", "TRACTOR_STARTED", "TRACTOR_STOPPED"}
     assert counts["k2_batched_contacts"] == 1, counts
-    # No applier context (and no constants sent): the drain presented none.
+    # Never drained: the drain presented none.
     assert counts["k2_present_native"] == 0, counts
+    assert counts["k2_present_gone"] == 0, counts
     assert counts["k2_posed"] == {"banks": 0, "lock_aims": 0}
 
 
@@ -196,7 +201,7 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked(scene):
         _h.combat_k2_begin(ships, DT, 100.0, True, 0.0, ctx)
         rec = _h.combat_k2_next()
         assert rec[0] == k["DONE"]
-        entries = _h.combat_k2_drain()
+        entries = _h.combat_k2_rests()
         _h.combat_k2_end()
         return rec, entries
 
@@ -226,7 +231,7 @@ def test_context_and_view_offsets(scene):
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and rec[1] == ["resolve_hit"]
-    assert _h.combat_k2_drain() == []
+    assert _h.combat_k2_rests() == []
     _h.combat_k2_end()
 
     # With the set's view offset in the context, the bad iid takes the
@@ -235,7 +240,7 @@ def test_context_and_view_offsets(scene):
                        dict(ctx, view_offsets={_set_handle(a): None}))
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"]
-    assert _h.combat_k2_drain()[0][10] in ("sphere", "fallback", "origin")
+    assert _h.combat_k2_rests()[0][10] in ("sphere", "fallback", "origin")
     _h.combat_k2_end()
 
     # An InstanceId and a shifted set: both ride the entry, as they were.
@@ -245,7 +250,7 @@ def test_context_and_view_offsets(scene):
                         "view_offsets": {_set_handle(a): (1.0, 2.0, 3.0)},
                         "trace": False})
     assert _h.combat_k2_next()[0] == k["DONE"]
-    (entry,) = _h.combat_k2_drain()
+    (entry,) = _h.combat_k2_rests()
     got = entry[15]
     assert isinstance(got, _h.InstanceId)
     assert (got.index, got.generation) == (iid.index, iid.generation)
@@ -269,7 +274,8 @@ def test_protocol_errors_raise(scene):
         _h.combat_k2_next()             # already DONE
     _h.combat_k2_abandon()
     assert not _h.combat_k2_open()
-    assert _h.combat_k2_drain() == []   # no session: nothing queued
+    assert _h.combat_k2_rests() == []   # no session: nothing queued
+    assert _h.combat_k2_drain() == []  # nothing to present, nothing new
 
 
 def test_offline_stop_and_a_refused_ship(scene):

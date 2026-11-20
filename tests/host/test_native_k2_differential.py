@@ -47,14 +47,15 @@ with its type): every phaser bank's `_dwell`, `_firing`, `_target` and
 `_beam_on_countdown`; every phaser system's held-fire state; every ship's
 death flag, hull condition and six shield faces; the ordered call log of
 every bank and phaser-system StopFiring that runs with a bank firing (an
-idle one is logged writes, round trips Tasks 2-3), every
-hit_feedback.beam_contact (all arguments, and the shields_block it acted on;
-a shielded one stands out of the compare for the shield hit it makes),
-every hit VFX spawn and shield hit those make -- and every shield splash the
-K2 drain presents natively, from its capture (all arguments: the
-presentation, round trips Task 5; per tick as a multiset, since K2 presents
-resting contacts after the step's last record -- spec 2026-11-02 §4.4, §5,
-Q1)
+idle one is logged writes, round trips Tasks 2-3), every resting
+contact's inputs (the deleted hit_feedback.beam_contact's arguments, and
+the shields_block it acted on, from the oracle's rest_contact hook and the
+native drain's "k2_rest" report: k3_fight.spy_rest_contacts; a shielded one
+stands out of the compare), every hit VFX spawn and shield hit the hits
+make (the presentation, round trips Task 5; per tick as a multiset, since
+K2 presents resting contacts after the step's last record -- spec
+2026-11-02 §4.4, §5, Q1; what a REST presents is held by R11's vectors
+since Stage 9+10 Task E1 cut the oracle's rest presentation)
 and every hit as its HIT_PRESENT delivers it (all inputs: K2 applies its
 damage pulses in the walk, native damage Task 4); and the full ordered event
 log,
@@ -94,7 +95,6 @@ from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
-from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import sensor_contacts  # noqa: E402
@@ -113,7 +113,7 @@ from tests.helpers.k1_fight import (  # noqa: E402
     ORACLE, install_oracles, native_damage_done)
 from tests.helpers.k3_fight import (  # noqa: E402
     capture_native_shield_hits, compare_calls, contact_row, presented,
-    spy_hits, spy_presentation)
+    spy_hits, spy_presentation, spy_rest_contacts)
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
@@ -284,25 +284,18 @@ class _Tally:
             self.objects(bh, bank, target, bank.GetParentShip(), 1.0)
 
     def drain(self):
-        """Wraps combat_k2_drain: the resting contacts queued for the drain,
-        each tallied as it is handed over (after DONE, before Python
-        presents it)."""
-        entries = self.orig_drain()
-        for e in entries:
+        """Wraps combat_k2_drain: the resting contacts queued for the drain
+        (combat_k2_rests, TEST-ONLY), each tallied before the drain
+        presents it (every one natively since Stage 9+10 Task E1)."""
+        for e in _h.combat_k2_rests():
             self.bump("queued_contact")
             self.contact(e[:14])
-        return entries
+        return self.orig_drain()
 
     def native(self, item):
-        """A rest the drain presented natively (its capture,
-        capture_native_shield_hits): a shielded resting contact, tallied by
-        what its bank, target and ship say (the capture has no trace tier or
-        bubble)."""
-        bh, th = item[0], item[1]
-        bank, target = nc.row_object(bh), nc.row_object(th)
+        """A shield splash the drain presented (capture_native_shield_hits);
+        its contact is tallied with the queue (drain)."""
         self.bump("native_contact")
-        self.bump("shields:True")
-        self.objects(bh, bank, target, bank.GetParentShip(), 0.0)
 
     def contact(self, c):
         """One contact's fields, CONTACT's layout from `bank` to
@@ -428,7 +421,6 @@ class _Scene:
     def _spy(self, mp):
         bank_stop = ws.PhaserBank.StopFiring
         sys_stop = ws.PhaserSystem.StopFiring
-        beam_contact = hit_feedback.beam_contact
 
         def bank_spy(bank, _orig=bank_stop):
             # A FIRING bank's stop only: a stop of a bank not firing is pure
@@ -455,10 +447,11 @@ class _Scene:
                 acted = kw["shields_block"]
             else:
                 acted = bool(combat.shields_block(kw["ship"]))
-            # A shielded contact on a target with an instance id is a
-            # ShieldedContact: its shield hit stands for it in the compare
-            # (the drain presents most of them natively, with no
-            # beam_contact call; spec 2026-11-02 §4.4).
+            # A resting contact's inputs (Stage 9+10 Task E1: the oracle's
+            # rest_contact hook, the native drain's "k2_rest" report;
+            # k3_fight.spy_rest_contacts). A shielded contact on a target
+            # with an instance id is a ShieldedContact: left out of the
+            # compare in both arms.
             self.calls.append(contact_row((
                 "beam_contact", self.tick, self.label(kw["ship"]),
                 self.label(kw["source"]), _t(kw["point"]), _t(kw["normal"]),
@@ -469,13 +462,13 @@ class _Scene:
                 # acted on is compared above); every other kwarg must match.
                 sorted(k for k in kw if k != "shields_block")), acted,
                 kw["ship_instances"], kw["ship"]))
-            return beam_contact(**kw)
 
         mp.setattr(ws.PhaserBank, "StopFiring", bank_spy)
         mp.setattr(ws.PhaserSystem, "StopFiring", sys_spy)
         # (K0 has no override guard, phase 6 A2: the bank spy does not make
         # it stand down; a drained bank's stop is logged natively.)
-        mp.setattr(hit_feedback, "beam_contact", contact_spy)
+        spy_rest_contacts(mp, contact_spy,
+                          ship_instances=self.session.ship_instances)
         # Every hit as its HIT_PRESENT delivers it (native damage Task 4:
         # K2 applies a pulse in its walk, with no combat.apply_hit call --
         # and a spy ON it is not obeyed since Stage 3b).
@@ -1009,19 +1002,16 @@ def test_k2_matches_the_oracle_with_real_instances(monkeypatch, host,
     assert nat.counts["k2_logged_bank_stop"] > 0, nat.counts
     assert nat.counts["k2_logged_firing_system_stop"] > 0, nat.counts
     assert nat.counts["k2_entries"]["LOOP_STOP"] > 0, nat.counts
-    # Resting contacts were queued for the drain (spec 2026-11-02 §4.3):
-    # the shield splashes presented by the drain itself (compared through
-    # its capture), the rest returned and presented by the Python batch;
-    # offline stops with every bank idle were logged writes; a CONTACT
-    # record is a pulse.
-    assert nat.counts["k2_present_native"] == n["native_contact"] > 0, (
-        nat.counts, n)
-    assert nat.counts["k2_present_python"] > 0, nat.counts
-    assert nat.counts["k2_batched_contacts"] == (
-        n["queued_contact"] + n["native_contact"]), (nat.counts, n)
-    assert nat.counts["k2_present_python"] == n["queued_contact"], (
-        nat.counts, n)
+    # Resting contacts were queued for the drain (spec 2026-11-02 §4.3) and
+    # every one presented by the drain itself (Stage 9+10 Task E1), the
+    # shield splashes among them seen through its capture; offline stops
+    # with every bank idle were logged writes; a CONTACT record is a pulse.
+    assert n.get("native_contact", 0) > 0, n
+    assert nat.counts["k2_present_native"] == n["queued_contact"] \
+        == nat.counts["k2_batched_contacts"] > 0, (nat.counts, n)
+    assert nat.counts["k2_present_python"] == 0, nat.counts
     assert nat.counts["k2_present_gone"] == 0, nat.counts
+    assert nat.counts["k2_present_unpresentable"] == 0, nat.counts
     assert nat.counts["k2_logged_system_stop"] > 0, nat.counts
     # Every damage pulse was applied in the walk (native damage Task 4): no
     # CONTACT record, none handed back.

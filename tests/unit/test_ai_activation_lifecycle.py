@@ -14,7 +14,10 @@ NODE activation, not at wiring time -- and re-activation (a PriorityListAI
 picking a sibling back up) is what re-arms a repeating timer.
 
 This file proves:
-  1. The base ArtificialIntelligence.SetActive/SetInactive edge guard.
+  1. The activation edge guard: the walk's activation (the
+     `_is_active_in_tree` row, then `_on_activated`) and SetInactive each
+     fire once per transition. (ArtificialIntelligence.SetActive is gone:
+     no App surface and no caller; Stage 9+10 A+B review M-3.)
   2. ConditionalAI drives its condition list from real dispatch (no hand
      calls), via a PriorityListAI whose picked child changes.
   3. AddCondition on a not-yet-active node must NOT activate the condition;
@@ -25,7 +28,7 @@ This file proves:
 """
 import App
 from engine.appc.ai import (
-    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create,
+    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create, PlainAI,
     PriorityListAI_Create, TGCondition,
 )
 from engine.appc.ai_driver import tick_ai
@@ -36,35 +39,44 @@ US_DORMANT = ArtificialIntelligence.US_DORMANT
 
 # ── 1. Base edge guard ───────────────────────────────────────────────────────
 
-class _Probe(ArtificialIntelligence):
-    def __init__(self):
-        super().__init__(None, "probe")
-        self.calls: list = []
+class _Idle:
+    def Update(self):
+        return US_ACTIVE
 
-    def _on_activated(self) -> None:
-        self.calls.append("activated")
-
-    def _on_deactivated(self) -> None:
-        self.calls.append("deactivated")
+    def GetNextUpdateTime(self):
+        return 100.0
 
 
-def test_set_active_fires_on_activated_exactly_once_per_transition():
-    node = _Probe()
+def _probe(calls):
+    class Probe(PlainAI):
+        def _on_activated(self) -> None:
+            calls.append("activated")
+
+        def _on_deactivated(self) -> None:
+            calls.append("deactivated")
+    node = Probe(None, "probe")
+    node._script_instance = _Idle()
+    return node
+
+
+def test_the_activation_edge_fires_on_activated_exactly_once_per_transition():
+    calls = []
+    node = _probe(calls)
     assert node._is_active_in_tree is False
 
-    node.SetActive()
-    node.SetActive()          # repeated call -- must NOT refire
-    node.SetActive()
-    assert node.calls == ["activated"]
+    tick_ai(node, 0.0)
+    tick_ai(node, 1.0)        # reached again -- must NOT refire
+    tick_ai(node, 2.0)
+    assert calls == ["activated"]
     assert node._is_active_in_tree is True
 
     node.SetInactive()
     node.SetInactive()        # repeated call -- must NOT refire
-    assert node.calls == ["activated", "deactivated"]
+    assert calls == ["activated", "deactivated"]
     assert node._is_active_in_tree is False
 
-    node.SetActive()          # the edge guard resets, so this fires again
-    assert node.calls == ["activated", "deactivated", "activated"]
+    tick_ai(node, 3.0)        # the edge guard resets, so this fires again
+    assert calls == ["activated", "deactivated", "activated"]
 
 
 # ── 2. ConditionalAI driven by real dispatch (no hand-called SetActive) ─────
@@ -119,11 +131,16 @@ def test_conditional_ai_activates_and_deactivates_conditions_via_dispatch():
 
 def test_add_condition_only_activates_immediately_on_an_already_active_node():
     node = ConditionalAI_Create(None, "n")
+    node.SetEvaluationFunction(lambda *_status: US_ACTIVE)
+    leaf = PlainAI(None, "n.leaf")
+    leaf._script_instance = _Idle()
+    node.SetContainedAI(leaf)
     cond1 = TGCondition()
     node.AddCondition(cond1)
     assert cond1.IsActive() == 0, "node is not yet active in the tree"
 
-    node.SetActive()   # node becomes active in the tree
+    tick_ai(node, 0.0)   # node becomes active in the tree
+    assert node._is_active_in_tree is True
     assert cond1.IsActive() == 1, "pre-existing condition activates with the node"
 
     cond2 = TGCondition()

@@ -312,8 +312,8 @@ def test_the_memoisable_verdict_is_re_taken_when_the_evalfunc_is_swapped():
 
     A declined function leaves the cache empty, so a re-check condition written
     as "the cached entry names a different function" can never fire -- there is
-    no cached entry. The node would then carry `_evalfn_memoisable = False`
-    forever and the replacement function, however pure, is never memoised.
+    no cached entry. The node would then carry a False verdict (the row's
+    ain_memo_verdict since Stage 9+10 Task B3) forever and the replacement function, however pure, is never memoised.
     Lost saving only, never a wrong answer, which is why nothing else here
     would notice.
     """
@@ -453,6 +453,7 @@ def test_an_evalfunc_raising_a_base_exception_propagates():
         ai._evalfn_cache
     assert _memo_set(ai) == 0
     assert "_evalfn_memoisable" not in ai.__dict__
+    assert _h.combat_dump(ai.__dict__["_nslot"])["ain_memo_verdict_fn_addr"] == 0
 
 
 def test_an_unparseable_status_escapes_int():
@@ -542,7 +543,12 @@ def test_the_memo_key_includes_the_function_args_and_answer():
     fn, key, status = ai._evalfn_cache
     assert fn is EvalFunc and key == (1, 0) and type(key) is tuple
     assert status == US_ACTIVE and type(status) is int
-    assert ai.__dict__["_evalfn_memoisable"] == (EvalFunc, True)
+    # The verdict is the row's (Stage 9+10 Task B3): the function's address
+    # and True, nothing in the instance dict.
+    row = _h.combat_dump(ai.__dict__["_nslot"])
+    assert row["ain_memo_verdict_fn_addr"] == id(EvalFunc)
+    assert row["ain_memo_verdict"] == 1
+    assert "_evalfn_memoisable" not in ai.__dict__
 
 
 def test_a_cached_answer_for_other_args_is_not_reused():

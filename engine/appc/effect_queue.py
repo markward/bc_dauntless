@@ -116,7 +116,7 @@ call, then its entries are delivered in emission order:
                               (radiation.deliver_env), so a later chunk's
                               handler reads what this one drained
 Its subject is the ship (operand 0). ITS GONE RULE (R3; our design): skipped
-when the ship was DELETED by its delivery (_subject_gone, the ship itself) --
+when the ship was DELETED by its delivery (the gone rule, the ship itself) --
 today's loop, deciding each ship after the earlier deliveries, re-read a
 deleted ship's frame and found no radiation; a ship killed or moved by an
 earlier delivery is served (a moved one is R1's accepted difference: today's
@@ -169,7 +169,8 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
                               destroyed-plant trigger's (R9)
   SPLASH(ship)                appended by ship_death.begin after its
                               ET_OBJECT_EXPLODING: the death splash
-  HIT_PRESENT(*HIT_PRESENT_FIELDS)  hit_feedback.present (dispatch, F7
+  HIT_PRESENT(*HIT_PRESENT_FIELDS)  the hit's presentation, delivered
+                              natively (native/src/host/hit_present.h;
                               severance included)
   WEAPON_HIT(*WEAPON_HIT_FIELDS)    combat.post_weapon_hit
 THEIR ENTRIES ARE A FROZEN CONTRACT (I4) the native arm reproduces: one
@@ -180,10 +181,10 @@ death's killer), D a float, I an int code (the named constants below,
 combat_effect_codes), B a bool -- with exactly those Python types in BOTH
 arms once taken, so the two compare without normalising. HIT_PRESENT
 spells its points as xyz with presence flags, its weapon type as a code,
-carries no instances map (delivery looks it up: hit_feedback.
-delivery_instances) and flags its shield point standing for the hit point
-itself (DM H14), so delivery rebuilds that alias (hit_present_operands /
-_hit_present are the encoding's two halves). ONE GONE-OBJECT RULE (I4):
+carries no instances map (delivery reads the ship row's obj_iid, the
+session map's) and flags its shield point standing for the hit point
+itself (DM H14) (hit_present_operands and the native body's decode are the
+encoding's two halves). ONE GONE-OBJECT RULE (I4):
 an entry whose subject -- its ship, or for COND_WATCH / SUBSYS_EVENT /
 REPAIR_ADD and the seven stage kinds its subsystem's ship -- has left the world (objects.
 broadcast_object_deleted: DeleteObjectFromSet, a death's linger end, the
@@ -200,16 +201,21 @@ a boundary: its flush delivers its own entries (F3) and puts the held
 damage kinds back, in order. Entries a delivery appends (a splash's hits, a
 handler's write) are delivered in the same flush.
 
-DELIVERY (``flush``). The queue is taken whole and each entry performed in
-order with the scope closed -- so a delivered event's handler, and anything
-it produces, acts at once -- by the producer's own method (deferring() is
-False while the queue drains). A kernel entry naming an object freed or
-unregistered by the time its batch is taken is skipped and counted
-("skipped_gone"). A live object never loses its row (Stage 3e deleted
-native_combat._drop and the rebind that went with it), and a batch being
-delivered had its handles resolved when it was taken (_drain). Two
-consequences of delivering
-later than the reference acted:
+DELIVERY (``flush``; the drain is C since native App layer Stage 9+10 Task
+D4: native/src/host/effect_drain.h, its rules effect_drain_core.h, its
+contract R8). The queue is taken whole and each entry performed in order
+with the scope closed -- so a delivered event's handler, and anything it
+produces, acts at once -- by the producer's own method (deferring() is
+False while the queue drains), ``_DELIVER[kind](*ops)`` looked up at that
+delivery, under the "delivery" native context (the drain was a Stage 4 exit
+DRIVER: its deliveries are the ("<native>", "delivery") driver's). The gone
+rule reads the Object row's ``obj_deleted`` and, failing that, the
+``__dict__["_deleted"]`` mark (objects._mark_deleted writes both). A kernel
+entry naming an object freed or unregistered by the time its batch is taken
+is skipped and counted ("skipped_gone"). A live object never loses its row
+(Stage 3e deleted native_combat._drop and the rebind that went with it), and
+a batch being delivered had its handles resolved when it was taken. Two
+consequences of delivering later than the reference acted:
   * A LOOP_STOP whose bank is gone by delivery (skipped_gone) stops
     nothing: the queue holds the bank, never its loop handle, so that loop
     would play on. Not reachable today: the host loop's tick list
@@ -252,44 +258,14 @@ import contextlib
 import logging
 import sys
 
-# Optional for the damage queue (_PyQueue below), but boundary() requires it:
-# the condition events live in the native tick queues (Stage 8d), so without
-# the host module boundary() raises. The host module is required anyway
-# (ai.py, ships.py, objects.py and core/loop.py import it plainly).
-try:
-    import _dauntless_host as _h
-except ImportError:
-    _h = None
+# The queue (combat_effect_queue.h) and the drain (effect_drain.h, native
+# App layer Stage 9+10 Task D4) are the host module's; it is required
+# (configure-first: the queue binding always exists, so the Python list
+# fallback _PyQueue was deleted with the Python drain).
+import _dauntless_host as _h
 
 _logger = logging.getLogger(__name__)
 
-
-class _PyQueue:
-    """The queue without the native module (task review M4): the binding's
-    four calls over a Python list, so the hold-and-boundary rules -- and
-    with them KillGonDev's survival and R2's order -- are the same with or
-    without it. Python entries only (nothing native runs without it)."""
-
-    def __init__(self):
-        self._entries = []
-
-    def combat_effect_post(self, kind, *ops):
-        self._entries.append((kind, False, ops))
-
-    def combat_effect_take(self):
-        out, self._entries = self._entries, []
-        return out
-
-    def combat_effect_clear(self):
-        del self._entries[:]
-
-    def combat_effect_size(self):
-        return len(self._entries)
-
-
-#: The queue: the native one (combat_effect_queue.h) when built.
-_q = (_h if _h is not None and hasattr(_h, "combat_effect_take")
-      else _PyQueue())
 
 #: The kinds, in combat_effect_queue.h's order (combat_effect_kinds()).
 KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
@@ -313,27 +289,32 @@ KIND_NAMES = ("FIRE_SOUND", "LOOP_STOP", "WEAPON_FIRED", "WEAPON_FIRE_FAILED",
  REPAIR_DONE, NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE, RAD_ENV,
  CLOAK_BEGIN, DECLOAK_BEGIN, DEF_LOG, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD,
  ZERO_CROSS, SPLASH, HIT_PRESENT, WEAPON_HIT) = range(len(KIND_NAMES))
+# The kind families are the C drain's (effect_drain_core.h), read once here,
+# never kept twice (Stage 9+10 Task D4).
+_FAMILIES = _h.effect_kind_families()
 #: The subsystem stage's kinds (native App layer Stage 3a): the SDK-visible
 #: events its walk reports. Delivered on ANY flush like the weapon kinds,
 #: never held for a boundary (our design); a stage entry whose ship is gone
 #: is skipped like a damage kind (the gone rule).
-STAGE_KINDS = frozenset((SHIELD_CROSS, BATTERY_CROSS, BREACH, DECLOAK,
-                         CLOAK_DONE, REPAIR_CANNOT, REPAIR_DONE))
+STAGE_KINDS = _FAMILIES["stage"]
 #: The nebula tracker's kinds (native App layer Stage 4d Task 1; THE NEBULA
 #: KINDS in the module docstring): delivered on ANY flush like the stage
 #: kinds, never held for a boundary, and never skipped for a deleted ship.
-NEBULA_KINDS = frozenset((NEB_ENTER, NEB_ENV, NEB_EXIT, NEB_RESTORE))
+NEBULA_KINDS = _FAMILIES["nebula"]
 #: The radiation driver's kind (native App layer Stage 4d Task 2; THE
 #: RADIATION KIND in the module docstring): delivered on ANY flush like the
 #: stage kinds, never held for a boundary, skipped when its ship is deleted.
-RADIATION_KINDS = frozenset((RAD_ENV,))
+RADIATION_KINDS = _FAMILIES["radiation"]
 #: The defensive-cloak controller's kinds (native App layer Stage 4d Task 3;
 #: THE DEFENSIVE-CLOAK KINDS in the module docstring): delivered on ANY flush
 #: like the stage kinds, never held for a boundary, skipped when the ship
 #: (the cloak's, for the first two) is deleted.
-CLOAK_KINDS = frozenset((CLOAK_BEGIN, DECLOAK_BEGIN, DEF_LOG))
-DAMAGE_KINDS = frozenset((COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS,
-                          SPLASH, HIT_PRESENT, WEAPON_HIT))
+CLOAK_KINDS = _FAMILIES["cloak"]
+#: THE DAMAGE KINDS (the module docstring): held for a boundary.
+DAMAGE_KINDS = _FAMILIES["damage"]
+#: The kinds whose first operand is a subsystem, not a ship (the gone rule
+#: reads its ship).
+_SUBSYSTEM_SUBJECT_KINDS = _FAMILIES["subsystem_subject"]
 
 # ── The damage kinds' code operands (combat_effect_queue.h's enums, by the
 # same names: combat_effect_codes) ──
@@ -364,7 +345,7 @@ _TRANSITION_CODES = {t: i for i, t in enumerate(_TRANSITIONS)}
 _HIT_WEAPONS = (None, "phaser", "torpedo", "tractor", "collision")
 _HIT_WEAPON_CODES = {w: i for i, w in enumerate(_HIT_WEAPONS)}
 
-#: HIT_PRESENT's operands, in order: hit_feedback.dispatch's inputs, points
+#: HIT_PRESENT's operands, in order: the hit's presentation inputs, points
 #: spelled as xyz behind a presence flag (hit_present_operands).
 HIT_PRESENT_FIELDS = (
     "ship", "source", "has_instances",
@@ -414,21 +395,52 @@ OPERANDS = {
     WEAPON_HIT: "RHDDDDBDDDDRIB",
 }
 
-_depth = 0              # open scopes
-_sessions = 0           # open native-session deferrals (session())
-_draining = False       # a flush is delivering: producers act at once
-_boundary = True        # the delivering flush is a boundary (not a session's)
-_held: list = []        # damage entries a session's flush set aside
-_errors: list = []      # (kind, exception) of the outermost flush
-_epoch = 0              # bumped by reset(): a scope opened before it is gone
-_counts = {"delivered": 0, "skipped_gone": 0, "failed": 0, "damage": 0}
+# ── The drain: C (native/src/host/effect_drain.h; Stage 9+10 Task D4) ─────────
+# The state the deleted module globals held (depth, sessions, draining,
+# boundary, held, errors, epoch, counts) is the drain's; these are its C
+# functions, bound here under the names every caller uses. No Python frame
+# runs in them but the deliveries' (_DELIVER, looked up at each delivery).
 
+#: Whether a producer must append (post) rather than act: inside an open
+#: native session (even mid-delivery), or the scope while it is not
+#: draining.
+deferring = _h.effect_deferring
 
-def deferring() -> bool:
-    """Whether a producer must append (post) rather than act: inside an
-    open native session (even mid-delivery), or the scope while it is not
-    draining."""
-    return _sessions > 0 or (_depth > 0 and not _draining)
+#: flush(boundary=True): deliver every queued entry, in order (see the
+#: module docstring). Inside a delivery (nested): deliver what is queued now
+#: -- appended since the outer drain took its batch -- and leave the errors
+#: to it. `boundary` False (a native session's end, session_ended): the
+#: damage kinds are set aside and put back, in order, for the next boundary
+#: (ruling R8); everything else is delivered.
+flush = _h.effect_drain
+
+#: session_ended(): a native session (a kernel run of Tasks 3-4) has ended:
+#: deliver what it appended, now, unless something still defers (the tick's
+#: scope or an enclosing session then delivers it). Safe anywhere, inside a
+#: delivery included; session() calls it.
+session_ended = _h.effect_session_ended
+
+#: boundary(): THE TICK BOUNDARY (native damage, rulings M5, R8): deliver
+#: every queued entry, the damage kinds held since the last boundary
+#: included, unless something still defers (the tick's scope then delivers
+#: at its exit, which is the boundary). host_loop calls it after each tick's
+#: combat step (_combat_tick_boundary) and once more after the frame's
+#: post-step pass (radiation, collisions, scenery, hull_breakup); a GameLoop
+#: the host does not drive, at the end of its tick. Inside a delivery: what
+#: is queued now is delivered there. Condition events a delivery queued (a
+#: watcher crossing flips a ConditionScript; ai.ConditionEventCreator) go
+#: out after it (tickq_drain_conditions), so the handler reads the status
+#: the boundary left.
+boundary = _h.effect_boundary
+
+#: counts(): since the last reset(), entries delivered (failed ones
+#: included), kernel entries skipped because an object they name was gone,
+#: deliveries that raised, and -- of those delivered -- the damage kinds.
+counts = _h.effect_counts
+
+#: reset(): native_combat.reset(): drop every queued entry undelivered,
+#: close any scope or session left open, zero the counts.
+reset = _h.effect_reset
 
 
 @contextlib.contextmanager
@@ -437,13 +449,11 @@ def scope(profile=None):
     reset() closed exits doing nothing. `profile`: a frame-profiler row the
     exit's flush is timed under (host_loop: "sim.effects"), None for no
     timing."""
-    global _depth
-    epoch = _epoch
-    _depth += 1
+    epoch = _h.effect_scope_enter()
     try:
         yield
     except BaseException as body:
-        if _close(epoch):
+        if _h.effect_scope_exit(epoch):
             # The tick raised: what it produced is still delivered, and a
             # delivery error rides on the tick's own, never replaces it.
             try:
@@ -455,7 +465,7 @@ def scope(profile=None):
                     body.add_note(note)
         raise
     else:
-        if _close(epoch):
+        if _h.effect_scope_exit(epoch):
             _exit_flush(profile)
 
 
@@ -468,16 +478,6 @@ def _exit_flush(profile) -> None:
         flush()
 
 
-def _close(epoch) -> bool:
-    """Leave a scope opened at `epoch`; True when it was the outermost (a
-    scope a reset() closed is already gone: False)."""
-    global _depth
-    if epoch != _epoch:
-        return False
-    _depth -= 1
-    return _depth == 0
-
-
 @contextlib.contextmanager
 def session():
     """A native session's own deferral (see the module docstring, A NATIVE
@@ -486,16 +486,14 @@ def session():
     raised -- an abandoned kernel session's entries stand for effects that
     already happened (ruling F5) -- with a delivery error then noted on
     the body's own. A session a reset() closed exits doing nothing."""
-    global _sessions
     if deferring():
         yield                   # the enclosing scope or session delivers
         return
-    epoch = _epoch
-    _sessions += 1
+    epoch = _h.effect_session_enter()
     try:
         yield
     except BaseException as body:
-        if _end_session(epoch):
+        if _h.effect_session_exit(epoch):
             try:
                 session_ended()
             except Exception as x:
@@ -506,45 +504,8 @@ def session():
                     body.add_note(note)
         raise
     else:
-        if _end_session(epoch):
+        if _h.effect_session_exit(epoch):
             session_ended()
-
-
-def _end_session(epoch) -> bool:
-    """Leave a session opened at `epoch`; False when a reset() closed it
-    already."""
-    global _sessions
-    if epoch != _epoch:
-        return False
-    _sessions -= 1
-    return True
-
-
-def session_ended() -> None:
-    """A native session (a kernel run of Tasks 3-4) has ended: deliver what
-    it appended, now, unless something still defers (the tick's scope or an
-    enclosing session then delivers it). Safe anywhere, inside a delivery
-    included (see the module docstring); session() calls it."""
-    if not deferring():
-        flush(boundary=False)
-
-
-def boundary() -> None:
-    """THE TICK BOUNDARY (native damage, rulings M5, R8): deliver every
-    queued entry, the damage kinds held since the last boundary included,
-    unless something still defers (the tick's scope then delivers at its
-    exit, which is the boundary). host_loop calls it after each tick's
-    combat step (_combat_tick_boundary, both switch states) and once more
-    after the frame's post-step pass (radiation, collisions, scenery,
-    hull_breakup); a GameLoop the host does not drive, at the end of its
-    tick. Inside a delivery: what is queued now is delivered there.
-
-    Condition events a delivery queued (a watcher crossing flips a
-    ConditionScript; ai.ConditionEventCreator) go out here too, after it,
-    so the handler reads the status the boundary left."""
-    if not deferring():
-        flush()
-        _h.tickq_drain_conditions()
 
 
 def emit(kind: int, *operands) -> None:
@@ -553,7 +514,7 @@ def emit(kind: int, *operands) -> None:
     scope, outside it (held for the next flush) or during a delivery
     (delivered in the same flush). A damage kind's operands fit its layout
     (OPERANDS), Python types exact."""
-    _q.combat_effect_post(kind, *operands)
+    _h.combat_effect_post(kind, *operands)
 
 
 def _xyz(p):
@@ -567,12 +528,13 @@ def hit_present_operands(*, ship, source, point, normal, damage, subsystem,
                          persist_decal, allow_structural_wear, shield_point,
                          tangent, decal_radius, decal_dent, single_impact,
                          shield_radius) -> tuple:
-    """HIT_PRESENT's operands (HIT_PRESENT_FIELDS) from dispatch's inputs:
-    the encoding _hit_present decodes. `has_instances`: the hit was given an
-    instances map (delivery uses delivery_instances, not a carried one). A
-    weapon type with no code is HIT_WEAPON_NONE: dispatch only ever compares
-    it with "phaser", "torpedo" and "collision", so any other string acts as
-    None does (as WEAPON_HIT's id makes it NON_WEAPON)."""
+    """HIT_PRESENT's operands (HIT_PRESENT_FIELDS) from a hit's inputs: the
+    encoding the native body (hit_present.h) decodes. `has_instances`: the
+    hit was given an instances map (delivery reads the ship row's obj_iid,
+    not a carried map). A weapon type with no code is HIT_WEAPON_NONE: the
+    body only ever compares it with "phaser", "torpedo" and "collision", so
+    any other string acts as None does (as WEAPON_HIT's id makes it
+    NON_WEAPON)."""
     weapon = _HIT_WEAPON_CODES.get(weapon_type, HIT_WEAPON_NONE)
     return ((ship, source, bool(has_instances)) + _xyz(point)
             + (normal is not None,) + _xyz(normal)
@@ -613,29 +575,7 @@ def check_acting_directly(what: str) -> None:
 
 def post(kind: int, *operands) -> None:
     """Append Python's entry (the caller checked deferring())."""
-    _q.combat_effect_post(kind, *operands)
-
-
-def counts() -> dict:
-    """Since the last reset(): entries delivered (failed ones included),
-    kernel entries skipped because an object they name was gone, deliveries
-    that raised, and -- of those delivered -- the damage kinds."""
-    return dict(_counts)
-
-
-def reset() -> None:
-    """native_combat.reset(): drop every queued entry undelivered, close
-    any scope or session left open, zero the counts."""
-    global _depth, _sessions, _draining, _epoch, _boundary
-    _depth = 0
-    _sessions = 0
-    _draining = False
-    _boundary = True
-    del _held[:]
-    _epoch += 1
-    for k in _counts:
-        _counts[k] = 0
-    _q.combat_effect_clear()
+    _h.combat_effect_post(kind, *operands)
 
 
 def _strict(modules=None) -> bool:
@@ -645,130 +585,6 @@ def _strict(modules=None) -> bool:
     if modules is None:
         modules = sys.modules
     return "pytest" in modules or dev_mode.is_enabled()
-
-
-def flush(boundary: bool = True) -> None:
-    """Deliver every queued entry, in order (see the module docstring).
-    Inside a delivery (nested): deliver what is queued now -- appended
-    since the outer drain took its batch -- and leave the errors to it.
-    `boundary` False (a native session's end, session_ended): the damage
-    kinds are set aside and put back, in order, for the next boundary
-    (ruling R8); everything else is delivered."""
-    global _draining, _errors, _boundary
-    if _draining:
-        _drain()
-        return
-    _draining = True
-    _boundary = boundary
-    _errors = []
-    epoch = _epoch
-    try:
-        _drain()
-    finally:
-        _draining = False
-        _boundary = True
-        errors, _errors = _errors, []
-        held = list(_held)
-        del _held[:]
-        if epoch == _epoch:
-            for kind, ops in held:
-                _q.combat_effect_post(kind, *ops)
-    if not errors:
-        return
-    if not _strict():
-        for kind, x in errors:
-            _logger.error("combat effect queue: %s delivery raised %r",
-                          KIND_NAMES[kind], x, exc_info=x)
-        return
-    first = errors[0][1]
-    for kind, x in errors[1:]:
-        first.add_note("combat effect queue: a later %s delivery raised "
-                       "%s: %s" % (KIND_NAMES[kind], type(x).__name__, x))
-    raise first
-
-
-def _drain() -> None:
-    """Take and deliver until the queue is empty; errors into _errors. A
-    batch's kernel handles are resolved as it is taken, before any of its
-    entries is delivered, so a later entry of the same batch holds its
-    object whatever an earlier delivery does to the mirror. A delivery
-    that resets the queue (reset(): a mission swap) ends the drain: the rest
-    of the batch is the old mission's, and is dropped like the queue."""
-    epoch = _epoch
-    while True:
-        entries = _q.combat_effect_take()
-        if not entries:
-            break
-        batch = [(kind, _resolve(kind, ops) if native else ops)
-                 for kind, native, ops in entries]
-        for kind, ops in batch:
-            if _epoch != epoch:
-                return
-            if ops is None:
-                _counts["skipped_gone"] += 1
-                continue
-            if kind in DAMAGE_KINDS:
-                if not _boundary:
-                    _held.append((kind, ops))   # for the next boundary (R8)
-                    continue
-                if _subject_gone(kind, ops):
-                    _counts["skipped_gone"] += 1    # the gone rule (I4)
-                    continue
-                _counts["damage"] += 1
-            elif kind in STAGE_KINDS and _subject_gone(kind, ops):
-                _counts["skipped_gone"] += 1        # the gone rule (I4)
-                continue
-            elif kind in RADIATION_KINDS and _subject_gone(kind, ops):
-                _counts["skipped_gone"] += 1        # its gone rule (R3)
-                continue
-            elif kind in CLOAK_KINDS and _subject_gone(kind, ops):
-                _counts["skipped_gone"] += 1        # their gone rule (R3)
-                continue
-            _counts["delivered"] += 1
-            try:
-                _DELIVER[kind](*ops)
-            except Exception as x:
-                _counts["failed"] += 1
-                _errors.append((kind, x))
-
-
-def _resolve(kind, ops):
-    """A kernel entry's operands: a handle -> its object (-1 None), a
-    number kept. None when a handle names no live registered object. A
-    damage or stage kind's by its layout (OPERANDS): only an R operand is a handle
-    (an I is an int code); an H is held, an int there only -1 (None)."""
-    from engine.appc import native_combat
-    layout = OPERANDS.get(kind)
-    out = []
-    for i, v in enumerate(ops):
-        if type(v) is int and (layout is None or layout[i] in "RH"):
-            if v == native_combat.REF_NONE or layout is not None and \
-                    layout[i] == "H":
-                v = None
-            else:
-                o = native_combat.row_object(v)
-                if o is None or o.__dict__.get("_nslot") != v:
-                    return None
-                v = o
-        out.append(v)
-    return out
-
-
-#: The kinds whose first operand is a subsystem, not a ship.
-_SUBSYSTEM_SUBJECT_KINDS = STAGE_KINDS | frozenset(
-    (COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, CLOAK_BEGIN, DECLOAK_BEGIN))
-
-
-def _subject_gone(kind, ops) -> bool:
-    """THE GONE-OBJECT RULE (I4): the entry's subject -- its ship, or a
-    subsystem's ship for the per-subsystem kinds -- has left the world
-    (objects.broadcast_object_deleted) by its delivery."""
-    subject = ops[0]
-    if kind in _SUBSYSTEM_SUBJECT_KINDS and subject is not None:
-        owning = getattr(type(subject), "_owning_ship", None)
-        subject = owning(subject) if owning is not None else None
-    d = getattr(subject, "__dict__", None)
-    return d is not None and d.get("_deleted", False) is True
 
 
 # ── Delivery: each kind's producer, acting now ───────────────────────────────
@@ -949,35 +765,11 @@ def _point(has, x, y, z):
     return TGPoint3(x, y, z)
 
 
-def _hit_present(ship, source, has_instances, px, py, pz, has_normal,
-                 nx, ny, nz, damage, subsystem, absorbed_shields,
-                 absorbed_subsystem, absorbed_hull, transition, weapon,
-                 radius, persist_decal, allow_structural_wear,
-                 has_shield_point, shield_point_is_point, sx, sy, sz,
-                 has_tangent, tx, ty, tz, has_decal_radius, decal_radius,
-                 decal_dent, single_impact, has_shield_radius, shield_radius):
-    # hit_present_operands' inverse: the points rebuilt, the shield point
-    # the hit point itself when it was (DM H14), the instances map the one
-    # in force now.
-    from engine.appc import hit_feedback
-    point = _point(True, px, py, pz)
-    hit_feedback.present(
-        ship=ship, source=source, point=point,
-        normal=_point(has_normal, nx, ny, nz), damage=damage,
-        subsystem=subsystem, absorbed_shields=absorbed_shields,
-        absorbed_subsystem=absorbed_subsystem, absorbed_hull=absorbed_hull,
-        sub_transition=_TRANSITIONS[transition],
-        ship_instances=(hit_feedback.delivery_instances() if has_instances
-                        else None),
-        weapon_type=_HIT_WEAPONS[weapon], radius=radius,
-        persist_decal=persist_decal,
-        allow_structural_wear=allow_structural_wear,
-        shield_point=(point if shield_point_is_point
-                      else _point(has_shield_point, sx, sy, sz)),
-        tangent=_point(has_tangent, tx, ty, tz),
-        decal_radius=decal_radius if has_decal_radius else None,
-        decal_dent=decal_dent, single_impact=single_impact,
-        shield_radius=shield_radius if has_shield_radius else None)
+def _hit_present(*ops):
+    """HIT_PRESENT is delivered by its native body (native/src/host/
+    hit_present.h, attached to the drain at the extension's load; Stage 9+10
+    Task D5): this slot only keeps _DELIVER indexed by kind."""
+    raise RuntimeError("HIT_PRESENT is delivered natively (hit_present.h)")
 
 
 def _weapon_hit(ship, source, damage, hx, hy, hz, has_normal, nx, ny, nz,
@@ -998,3 +790,13 @@ _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,
             _neb_enter, _neb_env, _neb_exit, _neb_restore, _rad_env,
             _cloak_begin, _decloak_begin, _def_log, _cond_watch,
             _subsys_event, _repair_add, _zero_cross, _splash, _hit_present, _weapon_hit)
+
+# The drain reads _DELIVER, _strict and _logger on this module at each use
+# (R8 replaces _DELIVER for its run).
+_h.effect_drain_install(sys.modules[__name__])
+
+# HIT_PRESENT's native body (native/src/host/hit_present.h) reads its
+# constants and callouts from hit_feedback's import (_install_native): the
+# module that queues the kind installs it, so no delivery ever finds the
+# body without them (configure-first).
+from engine.appc import hit_feedback as _hit_feedback  # noqa: E402,F401

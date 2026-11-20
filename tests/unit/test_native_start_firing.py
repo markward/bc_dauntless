@@ -61,7 +61,7 @@ def _reset():
 def _outside_delivery(seen, item):
     """Record `item` unless a session-end delivery is running (the event
     handlers' own calls are not the StartFiring body's)."""
-    if not effect_queue._draining:
+    if not _h.effect_drain_state()["draining"]:
         seen.append(item)
 
 

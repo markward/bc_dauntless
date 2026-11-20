@@ -10,6 +10,12 @@ from engine import dev_hull_damage_tuning as tuning
 from engine import renderer
 from engine.appc import death_cascade, hull_wear, plating_dials
 
+import pytest
+
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
+
 # The two tests below run in file order: the first leaves every knob mutated
 # WITHOUT cleaning up, the second proves the autouse conftest reset restored
 # them. reset_python_state itself must never reach the native host.

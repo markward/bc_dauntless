@@ -714,7 +714,7 @@ def WeaponEventHandler(_dest, evt):
     system = getattr(weapon, "GetParentSubsystem", lambda: None)()
     if system is None or rng.random() < 0.3:
         return
-    if effect_queue._draining:
+    if _h.effect_drain_state()["draining"]:
         _HANDLER["in_delivery"] += 1
     _HANDLER["depth"] += 1
     _HANDLER["calls"] += 1
@@ -761,7 +761,7 @@ def handler_arm(monkeypatch, env, ticks_per_frame, stats):
             k1_system = nc.k1_system
 
             def counting_k1_system(system, dt, _orig=k1_system):
-                if effect_queue._draining:
+                if _h.effect_drain_state()["draining"]:
                     _HANDLER["k1_in_delivery"] += 1
                 return _orig(system, dt)
             mp.setattr(nc, "k1_system", counting_k1_system)

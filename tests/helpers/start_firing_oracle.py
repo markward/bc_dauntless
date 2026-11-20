@@ -26,14 +26,22 @@ StartFiring preambles of engine/appc/weapon_subsystems.py (TorpedoSystem
 :1627, _HeldFireWeaponSystem :2102, TractorBeamSystem :2277), the K1 session
 of engine/appc/native_combat.py (run_k1 :7389, _run_k1 :7417, _k1_entry
 :7439, k1_system :7466, k1_tractor_start :7483, _k1_system_ships :7654) and
-effect_queue.session (:478) / session_ended (:519). The holder classes
+effect_queue.session (:478; its text replaced by the live one in Stage 9+10
+Task D4, when the drain's state became C) / session_ended (:519). The holder
+classes
 (``class TorpedoSystem:`` ...) only carry the text; they are never used.
 
 EVOLUTION RULE (as tests/helpers/event_bus_oracle.py): a change to one of
 these bodies' BEHAVIOUR changes this oracle in the same commit. A PORT never
 edits an oracle body: when a task replaces a body with C (or a thin call
 into C) it adds the key to :data:`PORTED`, so :func:`compare_with_live`
-stops comparing it, and leaves the text here as it is. While a body still
+stops comparing it, and leaves the text here as it is. ONE EXCEPTION: a
+frozen body that reads module state the port DELETED (it would raise
+NameError when installed, so the oracle side could not run at all) is
+replaced, in the port's commit, with the live text that reads the same
+state through its new home, behaviour unchanged, and the commit says so
+(Stage 9+10 Task D4 did this to ``session``: ``_epoch`` / ``_sessions`` /
+``_end_session`` became the C entry / exit calls; D4 review Info 3). While a body still
 exists in Python and is not PORTED, :func:`compare_with_live` (run by
 tests/unit/test_stage5b_oracles.py) fails on any drift between the two.
 
@@ -261,6 +269,11 @@ def _k1_system_ships(system) -> list:
 
 
 # ── The session deferral (effect_queue.py, VERBATIM) ────────────────────
+# Stage 9+10 Task D4 moved the drain's state into C (native/src/host/
+# effect_drain.h): session() stayed Python, a thin context manager over the
+# C entry / exit, so its text here was replaced with the live one in that
+# commit (the same behaviour: the deleted body's `_epoch` / `_sessions` /
+# `_end_session` are the C calls'). session_ended became C itself: PORTED.
 
 @contextlib.contextmanager
 def session():
@@ -270,16 +283,14 @@ def session():
     raised -- an abandoned kernel session's entries stand for effects that
     already happened (ruling F5) -- with a delivery error then noted on
     the body's own. A session a reset() closed exits doing nothing."""
-    global _sessions
     if deferring():
         yield                   # the enclosing scope or session delivers
         return
-    epoch = _epoch
-    _sessions += 1
+    epoch = _h.effect_session_enter()
     try:
         yield
     except BaseException as body:
-        if _end_session(epoch):
+        if _h.effect_session_exit(epoch):
             try:
                 session_ended()
             except Exception as x:
@@ -290,7 +301,7 @@ def session():
                     body.add_note(note)
         raise
     else:
-        if _end_session(epoch):
+        if _h.effect_session_exit(epoch):
             session_ended()
 
 
@@ -360,6 +371,11 @@ PORTED = frozenset({
     # namespace startfire) and the three Python preambles are deleted.
     "TorpedoSystem.StartFiring", "_HeldFireWeaponSystem.StartFiring",
     "TractorBeamSystem.StartFiring",
+    # Stage 9+10 Task D4: effect_queue.session_ended is the C drain's
+    # (`_dauntless_host.effect_session_ended`, native/src/host/
+    # effect_drain.h); its text here still runs over the C deferring() and
+    # flush() when installed.
+    "effect_queue.session_ended",
 })
 
 _BY_KEY = {e.key: e for e in ENTRIES}

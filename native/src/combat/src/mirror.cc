@@ -327,6 +327,24 @@ constexpr FieldInfo kInfo[] = {
     {"ain_active", Kind::AiNode, FieldType::Ids},
     {"ain_active_set", Kind::AiNode, FieldType::I},
     {"ship_target", Kind::Object, FieldType::Ref},
+    {"obj_iid", Kind::Object, FieldType::I},
+    {"obj_deleted", Kind::Object, FieldType::I},
+    {"obj_eligible", Kind::Object, FieldType::I},
+    {"ain_hook", Kind::AiNode, FieldType::I},
+    {"ain_script_inst_set", Kind::AiNode, FieldType::I},
+    {"ain_script_inst_addr", Kind::AiNode, FieldType::I},
+    {"ain_focus_got", Kind::AiNode, FieldType::I},
+    {"ain_focus_lost", Kind::AiNode, FieldType::I},
+    {"ain_done_fired", Kind::AiNode, FieldType::I},
+    {"ain_done_fired_set", Kind::AiNode, FieldType::I},
+    {"ain_memo_verdict_fn_addr", Kind::AiNode, FieldType::I},
+    {"ain_memo_verdict", Kind::AiNode, FieldType::I},
+    {"cond_hook", Kind::Condition, FieldType::I},
+    {"cond_active", Kind::Condition, FieldType::I},
+    {"cond_inst_set", Kind::Condition, FieldType::I},
+    {"cond_inst_addr", Kind::Condition, FieldType::I},
+    {"cond_inst_activate", Kind::Condition, FieldType::I},
+    {"cond_inst_deactivate", Kind::Condition, FieldType::I},
 };
 static_assert(sizeof(kInfo) / sizeof(kInfo[0]) ==
               static_cast<size_t>(Field::kCount));
@@ -584,6 +602,9 @@ int64_t* iptr(ObjectRow& r, Field f) {
         case Field::def_cooldown_set: return &r.def_cooldown_set;
         case Field::def_ship_stock: return &r.def_ship_stock;
         case Field::warp_hold_stock: return &r.warp_hold_stock;
+        case Field::obj_iid: return &r.obj_iid;
+        case Field::obj_deleted: return &r.obj_deleted;
+        case Field::obj_eligible: return &r.obj_eligible;
         default: return nullptr;
     }
 }
@@ -898,6 +919,15 @@ int64_t* iptr(AiNodeRow& r, Field f) {
         case Field::ain_select_latched: return &r.ain_select_latched;
         case Field::ain_focused_set: return &r.ain_focused_set;
         case Field::ain_active_set: return &r.ain_active_set;
+        case Field::ain_hook: return &r.ain_hook;
+        case Field::ain_script_inst_set: return &r.ain_script_inst_set;
+        case Field::ain_script_inst_addr: return &r.ain_script_inst_addr;
+        case Field::ain_focus_got: return &r.ain_focus_got;
+        case Field::ain_focus_lost: return &r.ain_focus_lost;
+        case Field::ain_done_fired: return &r.ain_done_fired;
+        case Field::ain_done_fired_set: return &r.ain_done_fired_set;
+        case Field::ain_memo_verdict_fn_addr: return &r.ain_memo_verdict_fn_addr;
+        case Field::ain_memo_verdict: return &r.ain_memo_verdict;
         default: return nullptr;
     }
 }
@@ -930,6 +960,12 @@ std::vector<int64_t>* idptr(AiNodeRow& r, Field f) {
 int64_t* iptr(ConditionRow& r, Field f) {
     switch (f) {
         case Field::cond_status: return &r.cond_status;
+        case Field::cond_hook: return &r.cond_hook;
+        case Field::cond_active: return &r.cond_active;
+        case Field::cond_inst_set: return &r.cond_inst_set;
+        case Field::cond_inst_addr: return &r.cond_inst_addr;
+        case Field::cond_inst_activate: return &r.cond_inst_activate;
+        case Field::cond_inst_deactivate: return &r.cond_inst_deactivate;
         default: return nullptr;
     }
 }
@@ -1326,6 +1362,14 @@ void Mirror::set_i(int64_t h, Field f, int64_t v) {
         // present (Stage 4d Task 4; Field::_angular_space_set).
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>)
             if (f == Field::_angular_space) row._angular_space_set = 1;
+        // The EvalFunc memo verdict is the kept EvalFunc's (Stage 9+10 Task
+        // B3): rebound to another address, the old function may die and its
+        // address be reused, so the verdict is dropped with it.
+        if constexpr (std::is_same_v<std::decay_t<decltype(row)>, AiNodeRow>)
+            if (f == Field::ain_eval_fn_addr && row.ain_memo_verdict_fn_addr != v) {
+                row.ain_memo_verdict_fn_addr = 0;
+                row.ain_memo_verdict = 0;
+            }
     });
     ++epoch_;
 }

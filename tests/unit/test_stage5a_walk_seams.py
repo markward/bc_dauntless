@@ -248,9 +248,10 @@ def _probe_handler(ai, game_time):
 def test_the_spy_does_not_report_the_post_walk_check_after_a_successor(
         monkeypatch):
     """A tree that ends US_DONE after installing a successor: the roster
-    sets `_done_event_fired` on the WALKED root, then calls GetAI again
-    (the still-installed check), which returns the successor (its flag still
-    False). That call is not a walk."""
+    sets `_done_event_fired` on the WALKED root, then makes the
+    still-installed check on the ship row (Stage 9+10 Task B4: no GetAI
+    call), which names the successor (its flag still False). The check is
+    not a walk."""
     from engine.appc.ships import ShipClass
     monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Probe, _probe_handler)
     ship = ShipClass()

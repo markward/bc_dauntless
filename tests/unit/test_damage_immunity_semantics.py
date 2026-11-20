@@ -100,7 +100,7 @@ def test_invincible_ship_at_hull_zero_keeps_its_systems():
     ship.SetInvincible(1)
     ship.DamageSystem(ship.GetHull(), 5000.0)
     effect_queue.boundary()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_invincible_ship_reactor_at_zero_does_not_arm_a_breach(monkeypatch):
@@ -175,9 +175,9 @@ def test_set_condition_percentage_zero_on_the_hull_kills_at_the_boundary():
 def test_hull_zero_crossing_schedules_the_cascade_at_the_boundary():
     ship = _ship()
     ship.GetHull().SetCondition(0.0)
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     effect_queue.boundary()
-    assert [e["ship"] for e in subsystem_cascade._active] == [ship]
+    assert [e["ship"] for e in subsystem_cascade.entries()] == [ship]
 
 
 def test_non_critical_subsystem_at_zero_does_not_kill():
@@ -197,7 +197,7 @@ def test_hull_zeroed_then_made_invincible_survives():
     ship.SetInvincible(1)
     effect_queue.boundary()
     assert ship.IsDying() == 0
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_hull_restored_before_the_boundary_does_not_die():
@@ -209,7 +209,7 @@ def test_hull_restored_before_the_boundary_does_not_die():
     ship.GetHull().SetCondition(500.0)
     effect_queue.boundary()
     assert ship.IsDying() == 0
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.5)
     effect_queue.boundary()
     assert ship.GetHull().GetCondition() == 500.0
@@ -227,7 +227,7 @@ def test_plant_restored_before_the_boundary_arms_no_breach():
     plant.SetCondition(0.0)
     plant.SetCondition(50.0)
     effect_queue.boundary()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
     assert ship.IsDying() == 0
 
 
@@ -321,26 +321,13 @@ def test_reset_drops_pending_checks():
     assert ship.IsDying() == 0
 
 
-# ── M4: the same semantics without the native module ─────────────────────────
+# ── M4: the hold-and-boundary rules on the queue ─────────────────────────────
+# (Task review M4 ran these on the native queue and on the Python list
+# effect_queue fell back to without the native module. Stage 9+10 Task D4
+# deleted that fallback, _PyQueue, with the Python drain: configure-first,
+# the queue binding always exists. They run on the one queue.)
 
-@pytest.fixture(params=["native queue", "python queue"])
-def either_queue(request, monkeypatch):
-    """Each test below runs on the queue the build has and on the Python
-    list effect_queue falls back to without the native module (task review
-    M4): the hold-and-boundary rules must not depend on it."""
-    if request.param == "python queue":
-        # No native module means no native damage either: the Python damage
-        # arm, every native damage entry refusing (native damage posts to
-        # the native queue, which this Python list replaces).
-        from tests.helpers.k1_fight import refuse_native_damage
-        refuse_native_damage(monkeypatch)
-        monkeypatch.setattr(effect_queue, "_q", effect_queue._PyQueue())
-    elif isinstance(effect_queue._q, effect_queue._PyQueue):
-        pytest.skip("native module not built")
-    return request.param
-
-
-def test_without_the_native_module_kill_gon_dev_still_survives(either_queue):
+def test_kill_gon_dev_still_survives_the_boundary():
     ship = _ship()
     ship.GetHull().SetCondition(0)
     assert ship.IsDying() == 0               # held, not delivered at once
@@ -349,8 +336,7 @@ def test_without_the_native_module_kill_gon_dev_still_survives(either_queue):
     assert ship.IsDying() == 0
 
 
-def test_without_the_native_module_a_kill_waits_for_the_boundary(
-        either_queue, monkeypatch):
+def test_a_kill_waits_for_the_boundary(monkeypatch):
     import App
     order = []
     orig = App.g_kEventManager.AddEvent
@@ -370,8 +356,7 @@ def test_without_the_native_module_a_kill_waits_for_the_boundary(
     assert order == [App.ET_OBJECT_EXPLODING, App.ET_WEAPON_HIT]   # R2
 
 
-def test_without_the_native_module_a_session_end_still_holds_damage(
-        either_queue):
+def test_a_session_end_still_holds_damage():
     ship = _ship()
     ship.GetHull().SetCondition(0.0)
     with effect_queue.session():

@@ -7,6 +7,8 @@
 
 #include "combat_write_apply.h"
 
+#include "ai_ids.h"
+
 #include "dauntless/combat/mirror.h"
 
 #include <algorithm>
@@ -231,6 +233,9 @@ int bind(std::int64_t h, PyObject* obj) {
 
 void forget(std::int64_t h) {
     if (h < 0) return;
+    // The row's id entries go with it (ai_ids.h; Stage 9+10 B6), also when
+    // its index already names a later row (a bind replaced it first).
+    ai_ids::forget_row(h);
     std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
     const auto i = static_cast<std::size_t>(h & kIndexMask);
     if (i >= v.size() || v[i].handle != h) return;
@@ -240,6 +245,7 @@ void forget(std::int64_t h) {
 }
 
 void clear() {
+    ai_ids::clear_all();  // no row is left for an id entry to name (B6)
     for (std::vector<Entry>& v : table().kinds) {
         if (v.empty()) continue;
         std::vector<Entry> old;

@@ -218,7 +218,8 @@ class TorpedoScene(BeamScene):
         explosion_lights.register_at(
             (base[0], base[1], base[2] - 30.0), self.scene.set,
             size_gu=4.0, life_s=1000.0)
-        explosion_lights._active[-1]["age"] = 50.0
+        import _dauntless_host as _h
+        _h.explosion_lights_test_set_age(-1, 50.0)
         # A homing photon: a `_target_ship`, so K3 steers its velocity (and
         # its drawn `forward`) every tick. Launched 40 GU above the ring at
         # 2 GU/s, sideways to its target, with guidance for the whole run.
@@ -363,10 +364,13 @@ def _native_feed(scene, spied=None):
         returned["feed"].append(r)
         return r
 
-    def budgeted_spy(explosions, emitters, caps):
-        r = budgeted(explosions, emitters, caps)
+    def budgeted_spy(emitters, caps):
+        # The explosion group is the native table's (Stage 9+10 D2), built
+        # by combat_torpedo_feed: its size is the explosion feed's, read
+        # back in the same frame (nothing moves between the two calls).
+        r = budgeted(emitters, caps)
         returned["lights"].append(r)
-        returned["groups"] = (len(explosions), len(emitters))
+        returned["groups"] = (len(nc.vfx_feeds_debug()[4]), len(emitters))
         return r
 
     _h.combat_torpedo_feed = feed_spy
@@ -534,7 +538,7 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
     try:
         assert nc.torpedo_feed(*args) is True
         with pytest.raises(ValueError):
-            _h.set_dynamic_lights_budgeted([], [], caps)
+            _h.set_dynamic_lights_budgeted([], caps)
         # A feed straight from the binding, so nothing blends it ...
         _h.combat_torpedo_feed({
             "view": -1, "origin": (0.0, 0.0, 0.0), "frames": {},
@@ -544,7 +548,7 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
         # ... then any Python push of the lights.
         _h.set_dynamic_lights([POINT])
         with pytest.raises(ValueError):
-            _h.set_dynamic_lights_budgeted([], [], caps)
+            _h.set_dynamic_lights_budgeted([], caps)
         assert _lights() == [_pack_light_dict(POINT)]
     finally:
         _h.set_torpedoes([])
