@@ -1,0 +1,742 @@
+"""The render half's recorder (native App layer Stage 11+12, Task 0, R1;
+spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7
+and §9 R1).
+
+``tests/fixtures/render_half_vectors.json.gz`` is today's render half over
+scripted scenes (:data:`CASES`), built in-process from objects (no mission,
+no game binary): ships in sets, a REAL ``MissionSession`` (its
+``ship_instances`` an owning ``TrackedInstances``), real native render
+instances (``_h.create_instance(0)``, model 0) and a FAKE renderer object
+recording every call made on it. Each frame runs the host frame's render
+half in its production order (``host_loop._run_frame_sim`` and the render
+section):
+
+1. ``hull_visibility.begin_frame()``, then the scene's beat (it moves the
+   world: spawns, removals, cloak clocks, poses, the warp flag);
+2. ``host_loop._reconcile_runtime_instances`` (realize / teardown / scope);
+3. a LIVE frame: ``_set_player_interp_mode``, ``xform_buf.capture()``,
+   ``_sync_instance_transforms``; a FROZEN frame (pause, DevTools): no sync,
+   the warp hide re-recorded from ``session.warp_hidden_iids``;
+4. the other hide writers the scene asks for (SPV, bridge);
+5. ``_push_cloak_refraction`` then ``_push_running_lights`` (the cloak
+   fractions handed on);
+6. ``hull_visibility.flush`` (it walks a set: its pushes are recorded
+   sorted by label).
+
+Per frame it records (:func:`_frame_row`): every call on the fake renderer
+in order (realize / teardown order, ``set_visible``, the cloak list, the
+running-light levels and re-sends, glow pushes, transforms), the native
+item A's applied ops (``native_render_feed._op_log``) and the Python
+item A's host_io seams (not the transform buffer's prune: bookkeeping D1's
+teardown doors take over), interleaved in call order; the inputs of each
+``render_feed_*`` binding call (:func:`observe_feeds`: ONE function, which
+the task that moves the roster natively (D1) retargets to its readback);
+``native_render_feed.counts()`` / ``refusals()``; the session map's order;
+``session.scope_hidden`` and ``session.warp_hidden_iids``; anything a
+production ``try`` swallowed (``dev_mode.log_swallowed``).
+
+Labels by creation order (ships ``S<n>``, planets ``P<n>``, render
+instances ``I<n>`` by VALUE: ``InstanceId`` compares by (index,
+generation)), floats by ``float.hex()``. Recorded by
+``python -m tests.helpers.render_half_scenes --record``; a moved vector is
+BLOCKED after Task 0 (diagnose, then Mark rules), never re-recorded.
+"""
+from __future__ import annotations
+
+import contextlib
+
+import App
+
+from tests.helpers import contract_vectors as cv
+
+FORMAT = 1
+DT = 1.0 / 60.0
+T0 = 50.0
+
+# The stock Bird of Prey rig the conftest seeds (bop_fixture_rig): a point on
+# its starboard wing, and the part it sits on.
+STAR_TIP = (1.0, 0.45, -0.67)
+WING = "left wing01"
+
+
+# ── The world ────────────────────────────────────────────────────────────────
+
+class _Warp:
+    """``warp_vfx.get()``'s surface the render half reads."""
+
+    def __init__(self):
+        self.active = False
+        self.streak = 0.0
+
+    def is_active(self):
+        return self.active
+
+    def streak_intensity(self):
+        return self.streak
+
+    def engine_glow(self):
+        return None
+
+
+class World:
+    """One scene's state: the session, the fake renderer, the labels and
+    the per-frame switches the beat flips."""
+
+    def __init__(self, mp):
+        from engine import host_loop as hl
+        from engine.core.native_transform_buffer import NativeTransformBuffer
+        self.mp = mp
+        self.log = []
+        self.labels = cv.Labels()
+        self.names = {}
+        self.iid_labels = {}
+        self.made = []
+        self.handles = {}
+        self.xforms = {}
+        self.session = hl.MissionSession(mission_name="R1")
+        self.r = Renderer(self)
+        self.xbuf = NativeTransformBuffer()
+        # The transform buffer's prune (untrack every dead iid, a SET walk)
+        # is bookkeeping the roster's teardown doors take over (spec §7.2
+        # D1), not a render-half output: its seams are not recorded.
+        self.quiet = False
+        prune = self.xbuf.prune
+
+        def quiet_prune(live, _prune=prune):
+            self.quiet = True
+            try:
+                _prune(live)
+            finally:
+                self.quiet = False
+        self.xbuf.prune = quiet_prune
+        self.warp = _Warp()
+        self.frozen = False
+        self.spv = False
+        self.bridge = False
+        self.interpolated = None
+        self.lightning = False
+        self.game = None
+
+    # labels ---------------------------------------------------------------
+    def ship_label(self, obj, prefix="S"):
+        lab = self.labels.name(obj, prefix)
+        self.names.setdefault(lab, str(obj.GetName()))
+        return lab
+
+    def iid(self, v):
+        try:
+            got = self.iid_labels.get(v)
+        except TypeError:
+            return "<unhashable>"
+        if got is None:
+            got = "I%d" % len(self.iid_labels)
+            self.iid_labels[v] = got
+        return got
+
+    def handle_label(self, h):
+        return self.handles.get(h, "<h>")
+
+    def enc(self, v, depth=0):
+        """A call argument as a canonical JSON value."""
+        import _dauntless_host as _h
+        if v is None or isinstance(v, (bool, str)):
+            return v
+        if isinstance(v, int):
+            return v
+        if isinstance(v, float):
+            return ["f", v.hex()]
+        if isinstance(v, _h.InstanceId):
+            return ["iid", self.iid(v)]
+        if depth > 6:
+            return "<deep>"
+        if isinstance(v, (list, tuple)):
+            return [self.enc(x, depth + 1) for x in v]
+        if isinstance(v, (set, frozenset)):
+            return ["set", sorted(cv.dumps(self.enc(x, depth + 1))
+                                  for x in v)]
+        if isinstance(v, dict):
+            return [[self.enc(k, depth + 1), self.enc(x, depth + 1)]
+                    for k, x in sorted(v.items(),
+                                       key=lambda kv: cv.dumps(
+                                           self.enc(kv[0], depth + 1)))]
+        got = self.labels._by_id.get(id(v))
+        if got is not None:
+            return got
+        import dataclasses
+        if dataclasses.is_dataclass(v) and not isinstance(v, type):
+            return ["dc", type(v).__name__,
+                    self.enc(dataclasses.asdict(v), depth + 1)]
+        if all(hasattr(v, a) for a in ("x", "y", "z")):
+            try:
+                return ["pt", float(v.x).hex(), float(v.y).hex(),
+                        float(v.z).hex()]
+            except (TypeError, ValueError):
+                pass
+        return "<%s>" % type(v).__name__
+
+    def call(self, kind, name, args):
+        self.log.append([kind, name, self.enc(list(args))])
+
+
+class Renderer:
+    """The renderer surface the render half calls, recorded in order.
+    ``create_instance`` makes a REAL (model-0) native instance, so the
+    native items apply to it; ``destroy_instance`` destroys it."""
+
+    def __init__(self, world):
+        self._w = world
+
+    def load_model(self, path, *args, **kw):
+        # Only the path: the texture search lists are absolute paths.
+        self._w.call("r", "load_model", [path, sorted(kw)])
+        return 7
+
+    def model_aabb(self, h):
+        self._w.call("r", "model_aabb", [h])
+        return ((0.0, 0.0, 0.0), (100.0, 150.0, 40.0))
+
+    def model_bounds(self, h):
+        self._w.call("r", "model_bounds", [h])
+        return []
+
+    def create_instance(self, h):
+        import _dauntless_host as _h
+        iid = _h.create_instance(0)
+        self._w.made.append(iid)
+        self._w.iid(iid)
+        self._w.call("r", "create_instance", [h, iid])
+        return iid
+
+    def destroy_instance(self, iid):
+        import _dauntless_host as _h
+        self._w.call("r", "destroy_instance", [iid])
+        _h.render_feed_forget(iid)
+        _h.destroy_instance(iid)
+
+    def nebula_lightning_enabled(self):
+        return self._w.lightning
+
+    def procedural_sky_enabled(self):
+        return False
+
+    def __getattr__(self, name):
+        if name.startswith(("set_", "prefetch_", "prewarm_")):
+            return lambda *a: self._w.call("r", name, a)
+        raise AttributeError(name)
+
+
+# ── Ships ────────────────────────────────────────────────────────────────────
+
+def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
+             rig=False):
+    """A ship in `pSet` at `pos`: a power plant (running lights read it),
+    a cloak with a 0.5 s transition, BlinkingLightProperty lights at
+    `lights` (rest positions), and with `rig` the conftest's Bird of Prey
+    rig."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import CloakingSubsystem, PowerSubsystem
+    s = ShipClass_Create(name)
+    if cloak:
+        c = CloakingSubsystem("Cloak")
+        c._transition_duration = 0.5
+        s.SetCloakingSubsystem(c)
+    if power:
+        p = PowerSubsystem("Power Plant")
+        p.SetMaxCondition(1000.0)
+        p.SetCondition(1000.0)
+        p.SetDisabledPercentage(0.5)
+        s.SetPowerSubsystem(p)
+    for k, at in enumerate(lights):
+        prop = App.BlinkingLightProperty_Create("Light %d" % k)
+        prop.SetPosition(TGPoint3(*at))
+        prop.SetColor(App.TGColorA(1.0, 0.25 * (k + 1), 0.0, 1.0))
+        prop.SetRadius(0.2 + 0.05 * k)
+        prop.SetPeriod(2.0)
+        prop.SetDuration(0.75)
+        s.GetPropertySet().AddToSet("Scene Root", prop)
+    if rig:
+        s._articulation_leaf = "birdofprey"
+    s.SetTranslateXYZ(*pos)
+    pSet.AddObjectToSet(s, name)
+    w.ship_label(s)
+    return s
+
+
+def advance_cloak(ship):
+    """The subsystem stage's cloak clock, by hand: one frame, then the snap
+    at the end of a transition."""
+    c = ship.GetCloakingSubsystem()
+    if c.IsCloaking() or c.IsDecloaking():
+        c._transition_elapsed = c._transition_elapsed + DT
+        if c._transition_elapsed >= c._transition_duration:
+            c._cloak_state = (c.CLOAK_CLOAKED if c.IsCloaking()
+                              else c.CLOAK_DECLOAKED)
+            c._transition_elapsed = 0.0
+
+
+def make_set(name):
+    from engine.appc.sets import SetClass_Create
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(s, name)
+    return s
+
+
+def set_player(w, ship):
+    from engine.core.game import Game, _set_current_game
+    if w.game is None:
+        w.game = Game()
+        _set_current_game(w.game)
+    w.game.SetPlayer(ship)
+
+
+# ── The frame ────────────────────────────────────────────────────────────────
+
+def observe_feeds(w, mp):
+    """THE render-feed input observer (spec §9 R1): every ``render_feed_*``
+    binding call this frame, as ``["feed", item, inputs]`` rows in the
+    frame's call stream, the ships by label in the order the item was
+    given them. The task that moves the roster natively (D1) retargets
+    exactly this function to its native readback, producing the same
+    rows."""
+    from engine.appc import native_combat
+    h = native_combat._h
+
+    def ship_rows(rows):
+        return [[w.handle_label(r[0])] + [w.enc(x) for x in r[1:]]
+                for r in rows]
+
+    def spy(name, shape):
+        real = getattr(h, name)
+
+        def wrapper(*args):
+            out = real(*args)
+            w.log.append(["feed", name, shape(args), w.enc(out)])
+            return out
+        mp.setattr(h, name, wrapper)
+
+    spy("render_feed_ships", lambda a: [
+        ship_rows(a[0]), w.enc(a[2]), a[3], w.enc(a[4]), w.enc(a[5]),
+        w.handle_label(a[6])])
+    spy("render_feed_cloak", lambda a: [
+        ship_rows(a[0]), w.handle_label(a[1])])
+    spy("render_feed_running_levels", lambda a: [
+        ship_rows(a[0]), w.enc(a[1]), w.enc(a[2])])
+    spy("render_feed_glow_update", lambda a: [
+        ship_rows(a[0]), w.enc(a[1]), a[2], w.enc(a[3]), w.enc(a[4])])
+
+
+def _note_handles(w):
+    """Row handles -> object labels (a handle is a number the run hands
+    out, never recorded)."""
+    from engine.appc import native_combat
+    w.handles = {}
+    for obj in list(w.labels._held):
+        h = native_combat._slot_of(obj)
+        if type(h) is int:
+            w.handles[h] = w.labels.get(obj)
+        xf = obj.__dict__.get("_xform")
+        if xf is not None:
+            w.xforms[tuple(xf)] = w.labels.get(obj)
+    from engine.systems import frames
+    view = frames.viewing_set()
+    if view is not None:
+        h = native_combat._slot_of(view)
+        if type(h) is int:
+            w.handles[h] = "view"
+    w.handles[-1] = None
+
+
+@contextlib.contextmanager
+def _seams(w):
+    """The Python item A body's host_io seams, recorded and applied."""
+    from engine import host_io
+    names = ("set_instance_sim_source", "interp_snap", "interp_set_live",
+             "interp_track")
+    old = {n: getattr(host_io, n) for n in names}
+
+    def wrap(n, f):
+        def call(*a):
+            if not w.quiet:
+                w.call("io", n, a)
+            return f(*a)
+        return call
+    for n in names:
+        setattr(host_io, n, wrap(n, old[n]))
+    try:
+        yield
+    finally:
+        for n, f in old.items():
+            setattr(host_io, n, f)
+
+
+_SIM_SOURCE = ("set_instance_sim_source", "sim_source")
+
+
+def _frame_row(w, frame):
+    from engine.appc import native_render_feed as nrf
+    s = w.session
+    _note_handles(w)
+    ops = []
+    for row in w.log:
+        if isinstance(row, tuple):           # the native items' op log
+            row = ["op", row[0], w.enc(list(row[1:]))]
+        if row[1] in _SIM_SOURCE:
+            # (iid, slot index, generation, scale, offset): the slot by
+            # its object's label (a slot number is the run's, not ours).
+            a = row[2]
+            row = row[:2] + [[a[0], ["xf", w.xforms.get(
+                (a[1], a[2]), "<xf>")]] + a[3:]] + row[3:]
+        ops.append(row)
+    return {
+        "frame": frame,
+        "calls": ops,
+        "counts": nrf.counts(),
+        "refusals": nrf.refusals(),
+        "roster": [[w.labels.get(k), w.iid(v)]
+                   for k, v in s.ship_instances.items()],
+        "planets": [[w.labels.get(k), w.iid(v)]
+                    for k, v in s.planet_instances.items()],
+        "scope_hidden": sorted(w.iid(i) for i in s.scope_hidden),
+        "warp_hidden": sorted(w.iid(i) for i in s.warp_hidden_iids),
+        "player": w.labels.get(s.player),
+    }
+
+
+def run_frame(w, frame, beat):
+    from engine import host_loop as hl
+    from engine import hull_visibility
+    from engine.appc import native_render_feed as nrf
+    s = w.session
+    w.log = []
+    nrf.reset_counts(keep_paths=True)
+    hull_visibility.begin_frame()
+    t = T0 + frame * DT
+    w.mp.setattr(App.g_kUtopiaModule, "GetGameTime", lambda: t)
+    if beat is not None:
+        beat(w, frame)
+    _note_handles(w)
+    nrf._op_log = w.log
+    try:
+        with _seams(w):
+            hl._reconcile_runtime_instances(s, w.r)
+            _note_handles(w)
+            player = s.player
+            piid = s.ship_instances.get(player)
+            spv = (piid,) if (w.spv and piid is not None) else ()
+            if not w.frozen:
+                if piid is not None:
+                    hl._set_player_interp_mode(
+                        s, w.xbuf, player, piid, not w.interpolated,
+                        python_iids=spv)
+                w.xbuf.capture()
+                hl._sync_instance_transforms(
+                    w.r, s, player, w.xbuf, 0.5, t, hl.BC_MODEL_SCALE,
+                    player_control=None,
+                    player_is_interpolated=w.interpolated,
+                    python_iids=spv)
+            else:
+                for wiid in s.warp_hidden_iids:
+                    hull_visibility.hide(wiid, "warp")
+            if spv:
+                hull_visibility.hide(piid, "spv")
+            if w.bridge and piid is not None:
+                hull_visibility.hide(piid, "bridge")
+            fracs = hl._push_cloak_refraction(w.r, s, player)
+            hl._push_running_lights(w.r, s, preview_iids=spv,
+                                    cloak_fracs=fracs)
+            # flush walks a SET of InstanceIds (hash order, which follows
+            # the run's instance numbering): its pushes are recorded as a
+            # set, sorted by label.
+            mark = len(w.log)
+            hull_visibility.flush(w.r, s.ship_instances.values(),
+                                  s.scope_hidden)
+            w.log[mark:] = sorted(w.log[mark:], key=cv.dumps)
+    finally:
+        nrf._op_log = None
+    return _frame_row(w, frame)
+
+
+def run(mp, case):
+    """Today's rows for `case` (a :data:`CASES` value): a header, then
+    one row per frame."""
+    from engine import dev_mode, host_loop as hl, warp_vfx
+    from engine.appc import native_render_feed as nrf
+    build, frames = case
+    w = World(mp)
+    mp.setattr(dev_mode, "log_swallowed",
+               lambda what, e=None: w.log.append(
+                   ["swallowed", what, type(e).__name__]))
+    mp.setattr(warp_vfx, "get", lambda: w.warp)
+    mp.setattr(hl, "_warp_hidden", False)
+    mp.setattr(hl, "_ship_nif_path", lambda ship, **k: "fake.nif")
+    mp.setattr(hl, "_planet_nif_path", lambda planet, **k: "planet.nif")
+    # A planet's atmosphere and surface are catalogue reads, not the render
+    # half: off, so a catalogue edit cannot move this contract (the calls
+    # are still made, with None).
+    from engine import planet_atmosphere, planet_surface
+    mp.setattr(planet_atmosphere, "enabled", lambda: False)
+    mp.setattr(planet_surface, "enabled", lambda: False)
+    hl._note_camera_eye(None)
+    nrf.reset_counts()
+    observe_feeds(w, mp)
+    beat = build(w)
+    rows = []
+    try:
+        for f in range(frames):
+            rows.append(run_frame(w, f, beat))
+    finally:
+        w.session.teardown(w.r)
+        App.g_kSetManager.ClearRenderedSet()
+        App.g_kSetManager.DeleteAllSets()
+        hl._note_camera_eye(None)
+    return [{"names": w.names}] + rows
+
+
+# ── The scenes ───────────────────────────────────────────────────────────────
+
+def _lifecycle(w):
+    """Realize at the first frame, a runtime spawn, a removal (the
+    reconcile's teardown pop), a re-insert (to the END of the map), a
+    whole-set teardown (``teardown_set_objects``), the session clear
+    (``MissionSession.teardown``) and the re-realize after it."""
+    from engine import host_loop as hl
+    s = make_set("Life")
+    App.g_kSetManager.MakeRenderedSet("Life")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0))
+    set_player(w, p)
+    a = add_ship(w, s, "Alpha", (10.0, 20.0, 0.0))
+    b = add_ship(w, s, "Beta", (-30.0, 5.0, 2.0))
+    late = []
+
+    def beat(w, f):
+        if f == 2:
+            late.append(add_ship(w, s, "Gamma", (0.0, 60.0, 0.0)))
+        if f == 4:
+            s.RemoveObjectFromSet("Beta")
+        if f == 6:
+            s.AddObjectToSet(b, "Beta")
+        if f == 8:
+            hl.teardown_set_objects(w.session, s, w.r)
+        if f == 10:
+            w.session.teardown(w.r)
+        for o in (a, b):
+            loc = o.GetTranslate()
+            o.SetTranslateXYZ(loc.x + 0.5, loc.y, loc.z)
+    return beat
+
+
+def _cloak(w):
+    """Cloak on / off: an enemy cloaker (hidden and not pushed once fully
+    cloaked: BC stealth), the player cloaking (pushed at 1.0), a decloak
+    through the transition and an instant decloak; running lights fade with
+    the cloak."""
+    s = make_set("Cloak")
+    App.g_kSetManager.MakeRenderedSet("Cloak")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0), cloak=True,
+                 lights=((0.0, 1.0, 0.5),))
+    set_player(w, p)
+    e = add_ship(w, s, "Enemy", (40.0, 0.0, 0.0), cloak=True,
+                 lights=((0.5, 0.0, 0.0), (-0.5, 0.0, 0.0)))
+    add_ship(w, s, "Bystander", (-40.0, 0.0, 0.0), lights=((0.0, 0.0, 1.0),))
+
+    def beat(w, f):
+        for o in (p, e):
+            advance_cloak(o)
+        if f == 1:
+            e.GetCloakingSubsystem().StartCloaking()
+        if f == 12:
+            p.GetCloakingSubsystem().StartCloaking()
+        if f == 40:
+            e.GetCloakingSubsystem().StopCloaking()
+        if f == 50:
+            p.GetCloakingSubsystem().InstantDecloak()
+    return beat
+
+
+def _wing_pose(deg):
+    from engine.appc import part_pose
+    return part_pose.hinge_pose((0.3, 0.0, 0.0), (0.0, 1.0, 0.3), deg)
+
+
+def _lights(w):
+    """Running lights: a lit player and a lit ship whose power plant is
+    disabled (flicker), then destroyed, then the ship dying; a Bird of Prey
+    rig with a light on its starboard wing (the articulated re-send as the
+    wing swings, steady, then back at rest) and one on its body; an unlit
+    ship."""
+    from engine.appc import native_combat
+    s = make_set("Lights")
+    App.g_kSetManager.MakeRenderedSet("Lights")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0),
+                 lights=((0.0, 1.0, 0.5), (0.0, -1.0, 0.5)))
+    set_player(w, p)
+    a = add_ship(w, s, "Alpha", (30.0, 0.0, 0.0), lights=((0.2, 0.0, 0.0),))
+    bop = add_ship(w, s, "BoP", (0.0, 30.0, 0.0), rig=True,
+                   lights=(STAR_TIP, (0.0, -0.33, 0.0)))
+    add_ship(w, s, "Dark", (0.0, -30.0, 0.0))
+
+    def beat(w, f):
+        if 1 <= f <= 6:
+            bop._articulation_poses = {WING: _wing_pose(3.0 * f)}
+        if f == 10:
+            bop._articulation_poses = {}
+        if f == 4:
+            a.GetPowerSubsystem().SetCondition(400.0)
+        if f == 8:
+            a.GetPowerSubsystem().SetCondition(0.0)
+        if f == 12:
+            a.GetPowerSubsystem().SetCondition(1000.0)
+            a.SetDying(1)
+        native_combat.resolve_stale_part_slots(list(w.session.ship_instances))
+    return beat
+
+
+def _warp(w):
+    """The warp transit hide: the warp engaged (no streak: no hide), the
+    streak (every non-player hull and the planet hidden; a ship spawned
+    mid-hide caught), two FROZEN frames during the hide (no sync: the hide
+    re-recorded from session.warp_hidden_iids), the stop frame (all shown
+    again), the warp off."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.planet import Planet
+    s = make_set("Warp")
+    App.g_kSetManager.MakeRenderedSet("Warp")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0), lights=((0.0, 1.0, 0.5),))
+    set_player(w, p)
+    add_ship(w, s, "Alpha", (30.0, 0.0, 0.0), lights=((0.2, 0.0, 0.0),))
+    add_ship(w, s, "Beta", (-30.0, 0.0, 0.0))
+    planet = Planet(150.0, "")
+    planet.SetWorldLocation(TGPoint3(0.0, 2000.0, 0.0))
+    s.AddObjectToSet(planet, "Haven")
+    w.ship_label(planet, "P")
+
+    def beat(w, f):
+        if f == 2:
+            w.warp.active = True
+        if f == 3:
+            w.warp.streak = 0.5
+        if f == 4:
+            add_ship(w, s, "Gamma", (0.0, 40.0, 0.0))
+        w.frozen = f in (6, 7)
+        if f == 10:
+            w.warp.streak = 0.0
+        if f == 12:
+            w.warp.active = False
+    return beat
+
+
+def _scope(w):
+    """Scope crossings with hysteresis (shown inside 30,000 GU, hidden only
+    past 33,000), a far ship never realized until it would be visible, the
+    cull centre moved by a camera eye noted in this view, then a cutscene
+    viewing another frame (the player and its frame's ships hidden, the
+    cutscene set's ship realized with no decision: no centre), and the
+    sweep of that set when the cutscene ends."""
+    from engine import host_loop as hl
+    s = make_set("Scope")
+    App.g_kSetManager.MakeRenderedSet("Scope")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0), lights=((0.0, 1.0, 0.5),))
+    set_player(w, p)
+    near = add_ship(w, s, "Near", (100.0, 0.0, 0.0))
+    far = add_ship(w, s, "Far", (31000.0, 0.0, 0.0),
+                   lights=((0.2, 0.0, 0.0),))
+    cut = make_set("Cut")
+    add_ship(w, cut, "Extra", (5.0, 0.0, 0.0))
+    xs = {2: 29000.0, 4: 32000.0, 6: 34000.0, 8: 32000.0, 10: 29500.0}
+
+    def beat(w, f):
+        if f in xs:
+            far.SetTranslateXYZ(xs[f], 0.0, 0.0)
+        if f == 12:
+            hl._note_camera_eye((40000.0, 0.0, 0.0))
+        if f == 14:
+            hl._note_camera_eye(None)
+        if f == 16:
+            App.g_kSetManager.MakeRenderedSet("Cut")
+        if f == 19:
+            App.g_kSetManager.MakeRenderedSet("Scope")
+        near.SetTranslateXYZ(100.0, 0.25 * f, 0.0)
+    return beat
+
+
+def _regions(w):
+    """Two mapped regions of one system (Ona1, Ona2): a ship in the sibling
+    region near the player (realized, its sim source carrying the view
+    offset), one far; the player handed off into Ona2 (the view moves: the
+    offsets re-pushed)."""
+    from engine.systems import frames
+    from tests.helpers.mapped_regions import load_region
+    ona1 = load_region("Ona", "Ona1")
+    ona2 = load_region("Ona", "Ona2")
+    off = frames.offset_between(ona1, ona2)
+    p = add_ship(w, ona1, "Player", (0.0, 0.0, 0.0))
+    set_player(w, p)
+    add_ship(w, ona1, "Local", (60.0, 0.0, 0.0))
+    add_ship(w, ona2, "Sibling",
+             (-off[0] + 50.0, -off[1], -off[2] + 5.0))
+    add_ship(w, ona2, "Remote", (0.0, 0.0, 0.0))
+
+    def beat(w, f):
+        if f == 4:
+            ona1.RemoveObjectFromSet("Player")
+            p.SetTranslateXYZ(-off[0], -off[1], -off[2])
+            ona2.AddObjectToSet(p, "Player")
+    return beat
+
+
+def _spv(w):
+    """The Ship Property Viewer over the player (its item A and its running
+    lights on the Python path, the spv hide), then closed (back native);
+    the player interpolated for a stretch (a scripted move); the bridge
+    view (the bridge hide darkens the lights)."""
+    s = make_set("SPV")
+    App.g_kSetManager.MakeRenderedSet("SPV")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0),
+                 lights=((0.0, 1.0, 0.5), (0.3, 0.0, 0.0)))
+    set_player(w, p)
+    add_ship(w, s, "Alpha", (30.0, 0.0, 0.0), lights=((0.2, 0.0, 0.0),))
+
+    def beat(w, f):
+        w.spv = 2 <= f <= 6
+        w.interpolated = True if 3 <= f <= 8 else None
+        w.bridge = f in (10, 11)
+        p.SetTranslateXYZ(0.0, 0.1 * f, 0.0)
+    return beat
+
+
+def _rowless(w):
+    """A ship with no mirror row (a test's forget_row): refused by every
+    item (nothing drawn for it, its running lights 0.0), the others
+    native."""
+    from tests.helpers.rowless import forget_row
+    s = make_set("Rowless")
+    App.g_kSetManager.MakeRenderedSet("Rowless")
+    p = add_ship(w, s, "Player", (0.0, 0.0, 0.0))
+    set_player(w, p)
+    ghost = add_ship(w, s, "Ghost", (20.0, 0.0, 0.0), cloak=True,
+                     lights=((0.2, 0.0, 0.0),))
+    add_ship(w, s, "Alpha", (-20.0, 0.0, 0.0), lights=((0.2, 0.0, 0.0),))
+
+    def beat(w, f):
+        if f == 1:
+            forget_row(ghost)
+    return beat
+
+
+CASES = {
+    "lifecycle": (_lifecycle, 13),
+    "cloak": (_cloak, 74),
+    "lights": (_lights, 15),
+    "warp": (_warp, 14),
+    "scope": (_scope, 22),
+    "regions": (_regions, 7),
+    "spv": (_spv, 13),
+    "rowless": (_rowless, 4),
+}
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cv.run_recorder("tests/unit/test_render_half_vectors.py",
+                             "render_half_vectors.json.gz", sys.argv[1:]))
