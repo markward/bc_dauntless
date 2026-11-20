@@ -25,6 +25,9 @@
 //     refuse a set outside the manager, as the deleted per-frame tables
 //     (built from the manager's sets) had no entry for it; each reader
 //     first syncs a replaced App.g_kSetManager (sync_manager);
+//   * the host's frame rule over Set objects and the SIM pose read
+//     (offset_between_sets, sim_world_location: below), shared by the
+//     scene reconcile and the attached-source pump;
 //   * the VIEWED SET, a scalar: frames.viewing_set()'s Set handle, pushed
 //     once a frame by host_loop._push_frame_view before its first reader
 //     (the scene reconcile). -1: nothing viewed, a row-less view, or a row
@@ -114,6 +117,44 @@ bool settle_members(const std::vector<pybind11::object>& order);
 // The viewed set: its handle as pushed, -1 for none / row-less / freed.
 void set_view(std::int64_t set);
 std::int64_t view_handle();
+
+// ── THE HOST FRAME RULE over Set OBJECTS (final review W-6; our design) ──
+// The one host copy of frames.offset_between and of the SIM pose read that
+// the scene reconcile (render_reconcile.cc) and the attached-source pump
+// (audio_attach.cc) share; each keeps its own counts (passed in) and its
+// own handling of a raised read and of a returned point.
+//
+// offset_between_sets(a, b, python_offsets): frames.offset_between(a, b)
+// over the Set rows (kept by push_set_frame's doors: ruling 9), Python's
+// rule -- the combat library's frames_internal.h detail::offset_between
+// without its set-manager membership refusal (Python's offset_between asks
+// none, and a viewed set outside the manager must still answer) -- one
+// set: zeros; two sets: the same system frame (an interned id >= 0, equal)
+// gives anchor_b - anchor_a, any other pair None (nullopt). A set with no
+// live Set row (no `_nslot`, another kind, a row freed since), or whose
+// frame is unresolved (frame_of raised at its door: Python would resolve
+// again), asks frames.offset_between itself, by attribute, counted in
+// `python_offsets` (the §12 rule). GIL held; a Python error throws
+// pybind11::error_already_set.
+std::optional<dauntless::combat::Vec3> offset_between_sets(
+    PyObject* a, PyObject* b, std::int64_t& python_offsets);
+
+// sim_world_location(obj, python_locations, out, point): `obj.
+// GetWorldLocation()`, the SIM pose. Where the call would reach the stock
+// fixed getter (method_getters' verdict, g_loc_verdicts: the type resolves
+// it so, the instance dict lacks the name) its body runs here: `self.
+// _xform` read, the transform store's position, as getters_rosters.cc
+// planet_location reads it -- kDoubles, `out` filled (no point built).
+// Where the getter builds its point its own way, or a class has its own
+// GetWorldLocation (called by attribute, counted in `python_locations`:
+// §12, the 9+10 patch rule), kPoint with the returned object in `point`,
+// for the caller to read. kRaised: the read raised, the Python error set
+// (the reconcile propagates it; the pump drops the record on an
+// Exception). A failed verdict lookup throws pybind11::error_already_set.
+enum class SimLocation { kDoubles, kPoint, kRaised };
+SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
+                               dauntless::combat::Vec3& out,
+                               pybind11::object& point);
 
 void install(pybind11::module_& m);
 

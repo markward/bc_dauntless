@@ -1,9 +1,17 @@
 // native/src/host/frames_rows.cc -- the frames table on the Set row, host
-// side: the interned system ids, the row readers and the viewed-set scalar
-// (frames_rows.h). No arithmetic here: the offsets are the combat
-// library's (frames_table.cc, built with fp contraction off).
+// side: the interned system ids, the row readers, the viewed-set scalar and
+// the host's frame rule over Set objects with the SIM pose read
+// (frames_rows.h). On DAUNTLESS_HOST_EXACT_FP_SOURCES: the one arithmetic
+// here is offset_between_sets' anchor difference (Python's `b - a`); the
+// row-handle offsets are the combat library's (frames_table.cc, built with
+// fp contraction off).
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
 
 #include "frames_rows.h"
+
+#include <Python.h>
 
 #include <array>
 #include <stdexcept>
@@ -14,7 +22,11 @@
 #include <pybind11/stl.h>
 
 #include "aitree.h"
+#include "app_rows.h"
 #include "dauntless/combat/frames_table.h"
+#include "dauntless/transform_store.h"
+#include "getters_internal.h"
+#include "sys_module.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -67,6 +79,101 @@ std::optional<cb::Vec3> offset_between(std::int64_t a, std::int64_t b) {
             throw std::invalid_argument(
                 "frame_offset: a handle names no live Set row");
     }
+}
+
+// ── The host frame rule over Set objects (frames_rows.h) ─────────────────
+
+namespace {
+
+namespace mg = dauntless::host::method_getters::detail;
+
+// `s`'s live Set row handle, -1 for none (no `_nslot`, another kind, or a
+// row freed since). Runs no Python.
+std::int64_t live_set_row(PyObject* s) {
+    std::int64_t h = -1;
+    if (dmg_fast_handle(s, cb::Kind::Set, &h) != 1 || h < 0) return -1;
+    return cb::mirror().set(h) != nullptr ? h : -1;
+}
+
+// frames.offset_between(a, b) itself, by attribute (the module's current
+// function, as the deleted Python called it): counted.
+std::optional<cb::Vec3> python_offset(PyObject* a, PyObject* b,
+                                      std::int64_t& python_offsets) {
+    ++python_offsets;
+    const py::object r = sys_module("engine.systems.frames")
+                             .attr("offset_between")(py::handle(a), py::handle(b));
+    if (r.is_none()) return std::nullopt;
+    cb::Vec3 out{};
+    for (Py_ssize_t i = 0; i < 3; ++i) {
+        PyObject* item = PySequence_GetItem(r.ptr(), i);
+        if (item == nullptr) throw py::error_already_set();
+        out[static_cast<std::size_t>(i)] = PyFloat_AsDouble(item);
+        Py_DECREF(item);
+        if (out[static_cast<std::size_t>(i)] == -1.0 && PyErr_Occurred())
+            throw py::error_already_set();
+    }
+    return out;
+}
+
+PyObject* get_world_location_name() {
+    static PyObject* name = nullptr;
+    if (name == nullptr &&
+        (name = PyUnicode_InternFromString("GetWorldLocation")) == nullptr)
+        throw py::error_already_set();
+    return name;
+}
+
+}  // namespace
+
+std::optional<cb::Vec3> offset_between_sets(PyObject* a, PyObject* b,
+                                            std::int64_t& python_offsets) {
+    const std::int64_t ha = live_set_row(a);
+    if (a == b) {
+        if (ha >= 0) return cb::Vec3{0.0, 0.0, 0.0};
+        return python_offset(a, b, python_offsets);
+    }
+    const std::int64_t hb = live_set_row(b);
+    if (ha < 0 || hb < 0) return python_offset(a, b, python_offsets);
+    const Frame fa = frame_of(ha);
+    const Frame fb = frame_of(hb);
+    if (fa.sys == cb::kFrameUnresolved || fb.sys == cb::kFrameUnresolved)
+        return python_offset(a, b, python_offsets);
+    if (fa.sys < 0 || fa.sys != fb.sys) return std::nullopt;
+    return cb::Vec3{fb.anchor[0] - fa.anchor[0], fb.anchor[1] - fa.anchor[1],
+                    fb.anchor[2] - fa.anchor[2]};
+}
+
+SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
+                               cb::Vec3& out, py::object& point) {
+    PyObject* const name = get_world_location_name();
+    if (mg::reaches_fixed(mg::g_loc_verdicts, obj, name,
+                          "ObjectClass.GetWorldLocation")) {
+        PyObject* x = mg::read_xform(obj);
+        if (x == nullptr) return SimLocation::kRaised;
+        std::uint32_t i, g;
+        if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
+            mg::g_vec.point == registered_point_type() && mg::point_stock()) {
+            Py_DECREF(x);
+            mg::fast_hit(mg::kFastStoreRead);
+            try {
+                out = dauntless::transform_store().position(i, g);
+                return SimLocation::kDoubles;
+            } catch (const std::exception& e) {
+                mg::store_failed(e);
+                return SimLocation::kRaised;
+            }
+        }
+        PyObject* p = mg::store_position_x(x);  // the getter's own way (steals x)
+        if (p == nullptr) return SimLocation::kRaised;
+        point = py::reinterpret_steal<py::object>(p);
+        return SimLocation::kPoint;
+    }
+    if (PyErr_Occurred()) throw py::error_already_set();
+    ++python_locations;
+    PyObject* p = PyObject_CallMethodNoArgs(obj, name);
+    if (p == nullptr) return SimLocation::kRaised;
+    point = py::reinterpret_steal<py::object>(p);
+    return SimLocation::kPoint;
 }
 
 void sync_manager() {

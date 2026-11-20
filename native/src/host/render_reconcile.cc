@@ -20,7 +20,6 @@
 
 #include "app_rows.h"
 #include "dauntless/combat/mirror.h"
-#include "dauntless/transform_store.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
 #include "hide_mask.h"
@@ -73,22 +72,6 @@ PyObject* name_of(PyObject*& slot, const char* text) {
 
 using Vec3 = std::array<double, 3>;
 
-// `s`'s live Set row handle, -1 for none (no `_nslot`, another kind, or a
-// row freed since). Runs no Python.
-std::int64_t set_row(PyObject* s) {
-    PyObject* d = k2_dict_of(s);
-    if (d == nullptr) return -1;
-    PyObject* v = PyDict_GetItemString(d, "_nslot");  // borrowed
-    if (v == nullptr || !PyLong_CheckExact(v)) return -1;
-    const long long h = PyLong_AsLongLong(v);
-    if (h == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (((h >> 60) & 7) != static_cast<long long>(cb::Kind::Set)) return -1;
-    return cb::mirror().set(h) != nullptr ? static_cast<std::int64_t>(h) : -1;
-}
-
 // A sequence of three numbers as doubles (a Python offset or the centre).
 Vec3 triple(PyObject* seq) {
     Vec3 out{};
@@ -103,83 +86,28 @@ Vec3 triple(PyObject* seq) {
     return out;
 }
 
-// frames.offset_between(a, b) itself, by attribute (the module's current
-// function, as the deleted walk called it): counted.
-std::optional<Vec3> python_offset(PyObject* a, PyObject* b) {
-    ++g_python_offsets;
-    py::object f = sys_module("engine.systems.frames").attr("offset_between");
-    py::object r = f(py::handle(a), py::handle(b));
-    if (r.is_none()) return std::nullopt;
-    return triple(r.ptr());
-}
-
-// frames.offset_between(a, b): the Set rows' frames (frames_rows.h, kept by
-// push_set_frame's doors: ruling 9), Python's rule -- the same rule as the
-// combat library's frames_internal.h detail::offset_between, without its
-// set-manager membership refusal (Python's offset_between asks none, and a
-// viewed set outside the manager must still answer) -- one set: zeros; two
-// sets: the same system frame (an interned id >= 0, equal) gives
-// anchor_b - anchor_a, any other pair None. A set with no live Set row, or
-// whose frame is unresolved (frame_of raised at its door: Python would
-// resolve again), asks Python.
+// frames.offset_between(a, b): THE HOST FRAME RULE (frames_rows.h
+// offset_between_sets, shared with the attached-source pump; final review
+// W-6), counted in python_offsets.
 std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
-    const std::int64_t ha = set_row(a);
-    if (a == b) {
-        if (ha >= 0) return Vec3{0.0, 0.0, 0.0};
-        return python_offset(a, b);
-    }
-    const std::int64_t hb = set_row(b);
-    if (ha < 0 || hb < 0) return python_offset(a, b);
-    const frames_rows::Frame fa = frames_rows::frame_of(ha);
-    const frames_rows::Frame fb = frames_rows::frame_of(hb);
-    if (fa.sys == cb::kFrameUnresolved || fb.sys == cb::kFrameUnresolved)
-        return python_offset(a, b);
-    if (fa.sys < 0 || fa.sys != fb.sys) return std::nullopt;
-    return Vec3{fb.anchor[0] - fa.anchor[0], fb.anchor[1] - fa.anchor[1],
-                fb.anchor[2] - fa.anchor[2]};
+    return frames_rows::offset_between_sets(a, b, g_python_offsets);
 }
 
-// `ship.GetWorldLocation()` as three doubles, the SIM pose. Where the call
-// would reach the stock fixed getter (method_getters' verdict,
-// g_loc_verdicts: the type resolves it so, the instance dict lacks the
-// name) its body runs here: `self._xform` read, the transform store's
-// position, as getters_rosters.cc planet_location reads it (the doubles the
-// stock TGPoint3 would hold in its x / y / z slots: no point built). A
-// class with its own GetWorldLocation is called by attribute, counted
-// (python_locations: §12, the 9+10 patch rule), and its point read.
+// `ship.GetWorldLocation()` as three doubles, the SIM pose: the shared read
+// (frames_rows.h sim_world_location; W-6), a class's own counted in
+// python_locations. A raised read propagates; a returned point is read as
+// a stock TGPoint3's float slots, else by its x / y / z (an error raises).
 Vec3 world_location(PyObject* ship) {
-    static PyObject* name = nullptr;
-    name_of(name, "GetWorldLocation");
+    Vec3 out{};
     py::object loc;
-    if (mg::reaches_fixed(mg::g_loc_verdicts, ship, name,
-                          "ObjectClass.GetWorldLocation")) {
-        PyObject* x = mg::read_xform(ship);
-        if (x == nullptr) throw py::error_already_set();
-        std::uint32_t i, g;
-        if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
-            mg::g_vec.point == registered_point_type() && mg::point_stock()) {
-            Py_DECREF(x);
-            mg::fast_hit(mg::kFastStoreRead);
-            try {
-                return dauntless::transform_store().position(i, g);
-            } catch (const std::exception& e) {
-                mg::store_failed(e);
-                throw py::error_already_set();
-            }
-        }
-        PyObject* p = mg::store_position_x(x);  // the getter's own way (steals x)
-        if (p == nullptr) throw py::error_already_set();
-        loc = py::reinterpret_steal<py::object>(p);
-    } else {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        ++g_python_locations;
-        PyObject* p = PyObject_CallMethodNoArgs(ship, name);
-        if (p == nullptr) throw py::error_already_set();
-        loc = py::reinterpret_steal<py::object>(p);
+    switch (frames_rows::sim_world_location(ship, g_python_locations, out,
+                                            loc)) {
+        case frames_rows::SimLocation::kDoubles: return out;
+        case frames_rows::SimLocation::kRaised: throw py::error_already_set();
+        case frames_rows::SimLocation::kPoint: break;
     }
     double v[3];
     if (mg::point_doubles(loc.ptr(), v)) return Vec3{v[0], v[1], v[2]};
-    Vec3 out{};
     const char* axes[3] = {"x", "y", "z"};
     for (int k = 0; k < 3; ++k) {
         PyObject* c = PyObject_GetAttrString(loc.ptr(), axes[k]);

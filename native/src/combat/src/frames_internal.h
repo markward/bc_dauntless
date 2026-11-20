@@ -55,6 +55,10 @@ inline const SetRow* frame_of(const Mirror& m, int64_t s) {
     return r;
 }
 
+// THE FRAME RULE's combat-library copy (final review W-6): the host's one
+// copy over Set objects is native/src/host/frames_rows.h offset_between_sets
+// (the reconcile and the audio pump); this one refuses a set outside the set
+// manager and an unnamed handle, as the deleted per-frame tables had none.
 // offset_between(set_a, set_b): `set_a is set_b` -> _ZERO when it is a Set
 // (without resolving its frame), else None; different frames -> None (an
 // own frame, kFrameOwn, is never another set's); else

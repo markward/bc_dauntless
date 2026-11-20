@@ -2,7 +2,10 @@
 // frames_to_render for readers outside this library (the host's frames_rows
 // and VFX feeds, native/src/host/{frames_rows,vfx_tables}.cc), through the
 // same helpers the beam and torpedo feeds use (frames_internal.h), so there
-// is one copy of the rule.
+// is one copy of the rule in this library (final review W-6: the host's
+// copy over Set objects, which asks Python where a row cannot answer and
+// refuses no set outside the manager, is native/src/host/frames_rows.h
+// offset_between_sets).
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

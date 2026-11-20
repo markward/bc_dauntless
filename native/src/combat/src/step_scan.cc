@@ -141,6 +141,9 @@ void check_rows(const Mirror& m, StepScan& s) {
     s.taken = true;
 }
 
+// THE FRAME RULE, the step's copy (final review W-6; the host's shared one
+// is native/src/host/frames_rows.h offset_between_sets): statuses instead of
+// a Python fallback, no set-manager refusal, as frames.py for K3 / K4.
 OffsetStatus offset_between(const Mirror& m, const StepScan&, int64_t a,
                             int64_t b, Vec3& out) {
     if (a == b) {

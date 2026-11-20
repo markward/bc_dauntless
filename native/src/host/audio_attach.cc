@@ -28,7 +28,6 @@
 #include "app_rows.h"
 #include "combat_write_apply.h"
 #include "dauntless/combat/mirror.h"
-#include "dauntless/transform_store.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
 #include "gil_guard.h"
@@ -175,52 +174,11 @@ bool point_of(PyObject* loc, Vec3& out) {
     return true;
 }
 
-// `s`'s live Set row handle, -1 for none (no `_nslot`, another kind, or a
-// row freed since). Runs no Python.
-std::int64_t set_row(PyObject* s) {
-    std::int64_t h = -1;
-    if (dmg_fast_handle(s, cb::Kind::Set, &h) != 1 || h < 0) return -1;
-    return cb::mirror().set(h) != nullptr ? h : -1;
-}
-
-// frames.offset_between(a, b) itself, by attribute: counted.
-std::optional<Vec3> python_offset(PyObject* a, PyObject* b) {
-    ++g_python_offsets;
-    py::object r = sys_module("engine.systems.frames")
-                       .attr("offset_between")(py::handle(a), py::handle(b));
-    if (r.is_none()) return std::nullopt;
-    Vec3 out{};
-    for (Py_ssize_t i = 0; i < 3; ++i) {
-        PyObject* item = PySequence_GetItem(r.ptr(), i);
-        if (item == nullptr) throw py::error_already_set();
-        out[static_cast<std::size_t>(i)] = PyFloat_AsDouble(item);
-        Py_DECREF(item);
-        if (out[static_cast<std::size_t>(i)] == -1.0 && PyErr_Occurred())
-            throw py::error_already_set();
-    }
-    return out;
-}
-
-// frames.offset_between(view, set) over the Set rows (frames_rows.h; the
-// rule render_reconcile.cc's offset_between reads, without the set-manager
-// refusal: Python's asks none): one set zero, the same system frame the
-// anchors' difference, any other pair None; a set with no live Set row or
-// an unresolved frame asks Python.
+// frames.offset_between(view, set): THE HOST FRAME RULE (frames_rows.h
+// offset_between_sets, shared with the scene reconcile; final review W-6),
+// counted in python_offsets.
 std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
-    const std::int64_t ha = set_row(a);
-    if (a == b) {
-        if (ha >= 0) return Vec3{0.0, 0.0, 0.0};
-        return python_offset(a, b);
-    }
-    const std::int64_t hb = set_row(b);
-    if (ha < 0 || hb < 0) return python_offset(a, b);
-    const frames_rows::Frame fa = frames_rows::frame_of(ha);
-    const frames_rows::Frame fb = frames_rows::frame_of(hb);
-    if (fa.sys == cb::kFrameUnresolved || fb.sys == cb::kFrameUnresolved)
-        return python_offset(a, b);
-    if (fa.sys < 0 || fa.sys != fb.sys) return std::nullopt;
-    return Vec3{fb.anchor[0] - fa.anchor[0], fb.anchor[1] - fa.anchor[1],
-                fb.anchor[2] - fa.anchor[2]};
+    return frames_rows::offset_between_sets(a, b, g_python_offsets);
 }
 
 // node_world_position's frame step on an already-vetted position.
@@ -232,39 +190,17 @@ bool in_view(PyObject* view, PyObject* node_set, Vec3& pos) {
     return true;
 }
 
-// The ROW owner's GetWorldLocation: the transform store's SIM position
-// where the call reaches the stock fixed getter (render_reconcile.cc
-// world_location's read), else the class's own, by attribute, counted.
+// The ROW owner's GetWorldLocation: the shared SIM pose read (frames_rows.h
+// sim_world_location, the scene reconcile's; final review W-6), a class's
+// own counted in python_locations. A raised read is location_failed's; a
+// returned point is vetted by point_of.
 bool owner_location(PyObject* owner, Vec3& out) {
-    static PyObject* name = nullptr;
-    name_of(name, "GetWorldLocation");
     py::object loc;
-    if (mg::reaches_fixed(mg::g_loc_verdicts, owner, name,
-                          "ObjectClass.GetWorldLocation")) {
-        PyObject* x = mg::read_xform(owner);
-        if (x == nullptr) return location_failed();
-        std::uint32_t i, g;
-        if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
-            mg::g_vec.point == registered_point_type() && mg::point_stock()) {
-            Py_DECREF(x);
-            mg::fast_hit(mg::kFastStoreRead);
-            try {
-                out = dauntless::transform_store().position(i, g);
-                return true;
-            } catch (const std::exception& e) {
-                mg::store_failed(e);
-                return location_failed();
-            }
-        }
-        PyObject* p = mg::store_position_x(x);  // the getter's own way (steals x)
-        if (p == nullptr) return location_failed();
-        loc = py::reinterpret_steal<py::object>(p);
-    } else {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        ++g_python_locations;
-        PyObject* p = PyObject_CallMethodNoArgs(owner, name);
-        if (p == nullptr) return location_failed();
-        loc = py::reinterpret_steal<py::object>(p);
+    switch (frames_rows::sim_world_location(owner, g_python_locations, out,
+                                            loc)) {
+        case frames_rows::SimLocation::kDoubles: return true;
+        case frames_rows::SimLocation::kRaised: return location_failed();
+        case frames_rows::SimLocation::kPoint: break;
     }
     return point_of(loc.ptr(), out);
 }

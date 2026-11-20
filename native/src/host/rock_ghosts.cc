@@ -272,6 +272,9 @@ double contact_radius(const Peer& p) {
 }
 
 // frames.offset_between(set_a, set_b): the offset, or nullopt for None.
+// (Final review W-6: the host's shared copy is frames_rows.h
+// offset_between_sets; this one keeps frames.py's SetClass isinstance test
+// and the step's statuses, its counts its own.)
 std::optional<V3> offset_between(const py::object& sa, const py::object& sb) {
     if (sa.is(sb)) {
         if (isinstance_of(sa.ptr(), "engine.appc.sets", "SetClass"))

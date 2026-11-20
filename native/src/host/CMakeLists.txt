@@ -76,6 +76,10 @@ set(HOST_BINDINGS_SOURCES
 #   hide_mask.cc         the hide mask (Stage 11+12 D2; no float
 #                        arithmetic: listed for the Debug -O2, as it walks
 #                        the roster every frame)
+#   frames_rows.cc       the host frame rule over Set objects (final
+#                        review W-6): the anchor difference and the SIM
+#                        pose read the reconcile and the audio pump share,
+#                        every frame (the deleted Python's `b - a`)
 #   render_reconcile.cc  the native reconcile diff (Stage 11+12 D3): the
 #                        view offset's additions and the draw-distance
 #                        compare (render_scope.within_draw_distance), the
@@ -174,6 +178,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     collision_stops.cc
     render_roster.cc
     hide_mask.cc
+    frames_rows.cc
     render_reconcile.cc
     audio_attach.cc
     contacts_refresh.cc
