@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "dauntless/combat/mirror.h"
 #include "dauntless/transform_store.h"
@@ -89,6 +90,22 @@ struct WarpStepResult {
 // One ship's warp-state step (the list above).
 WarpStepResult warp_in_step(Mirror& m, dauntless::TransformStore& store,
                             int64_t ship, double dt);
+
+// One refused ship of warp_in_step_all: its handle (-1 kept), the reason
+// and the not-stock handle (-1 unless NotStock).
+struct WarpStepRefused {
+    int64_t handle = -1;
+    WarpRefusal why = WarpRefusal::None;
+    int64_t not_stock = -1;
+};
+
+// The stage (warp_state.tick_warp_states; native App layer Stage 11+12
+// Task B1): warp_in_step per handle, in `handles` order (a handle listed
+// twice is stepped twice), its refusals collected in that order. One call,
+// so the binding releases the GIL around the whole loop.
+std::vector<WarpStepRefused> warp_in_step_all(
+    Mirror& m, dauntless::TransformStore& store,
+    const std::vector<int64_t>& handles, double dt);
 
 // One warp engine's step_dewarp_drive or tick_transition alone (the
 // Python methods' bodies; the stage runs both through warp_in_step). `sub`

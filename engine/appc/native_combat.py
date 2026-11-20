@@ -740,6 +740,11 @@ def reset() -> None:
         _h.combat_step_reset()
         for k in range(len(_COMPUTE_HOME)):
             _h.combat_compute_take(k)
+        # The Stage 11+12 sites' timers (7 on: the environment stages, Task
+        # B1), which no driver takes: drained here so a test never
+        # inherits another's count.
+        for k in range(_STAGE1112_TIMERS, len(_prof.COMPUTE_ROWS)):
+            _h.combat_compute_take(k)
     # Pending frees apply to the mirror they were recorded against, before
     # a test's combat_clear rebuilds it; queued pushes apply too.
     drain()
@@ -9962,6 +9967,11 @@ def now() -> float:
 _COMPUTE_HOME = ("sim.weapons", "cb.held_weapons", "cb.phasers",
                  "cb.projectiles", "cb.eligibility")
 _k1_compute: list = []
+# The first Stage 11+12 site's timer (host_bindings.cc compute_kernel: 7,
+# the defensive cloak): it and every later one (_prof.COMPUTE_ROWS) are
+# drained by reset(); kernel M's (5) and the subsystem walk's (6) by their
+# drivers' resets.
+_STAGE1112_TIMERS = 7
 
 
 def _compute_record(k, where, ms, n) -> None:

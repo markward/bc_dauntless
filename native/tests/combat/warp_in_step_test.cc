@@ -258,6 +258,90 @@ TEST(WarpInStep, Refusals) {
     }
 }
 
+// warp_in_step_all (Stage 11+12 Task B1): the stage's whole per-handle loop
+// in one library call, so its binding releases the GIL around one call.
+// Its refusals, in handle order, are the per-handle loop's, and so is
+// every write (the same world built twice, run each way).
+TEST(WarpInStepAll, RefusalsInHandleOrderEqualThePerHandleLoop) {
+    struct Built {
+        std::vector<int64_t> handles;
+        std::vector<int64_t> ships;
+    };
+    auto build = [](World& w) {
+        Built b;
+        const int64_t ok = w.ship();
+        w.slide(ok);
+        const int64_t not_stock = w.ship(10.0);
+        w.slide(not_stock);
+        w.m.set_i(not_stock, Field::warp_lookup_stock, 0);
+        const int64_t other_engine = w.ship(20.0);
+        w.slide(other_engine);
+        w.m.set_i(w.sub(other_engine), Field::warp_in_kind, kOtherWarpEngine);
+        const int64_t dropped = w.ship(30.0);
+        w.slide(dropped);
+        w.m.set_ref(w.sub(dropped), Field::_parent_ship, kRefUnrepresentable);
+        const int64_t landing = w.ship(40.0);
+        w.slide(landing);
+        // Every refusal kind the loop meets, a ship listed twice, and the
+        // stepped ships between them.
+        b.handles = {ok, -1, not_stock, ok, other_engine, dropped, -1,
+                     landing};
+        b.ships = {ok, not_stock, other_engine, dropped, landing};
+        return b;
+    };
+    World loop_w, all_w;
+    const Built a = build(loop_w);
+    const Built b = build(all_w);
+    ASSERT_EQ(a.handles, b.handles);
+
+    for (int tick = 0; tick < 130; ++tick) {
+        std::vector<WarpStepRefused> want;
+        for (const int64_t h : a.handles) {
+            const WarpStepResult r = loop_w.step(h);
+            if (r.refusal != WarpRefusal::None)
+                want.push_back(WarpStepRefused{h, r.refusal, r.not_stock});
+        }
+        const std::vector<WarpStepRefused> got =
+            warp_in_step_all(all_w.m, all_w.store, b.handles, kDt);
+        ASSERT_EQ(got.size(), want.size()) << "tick " << tick;
+        for (size_t i = 0; i < want.size(); ++i) {
+            EXPECT_EQ(got[i].handle, want[i].handle) << tick << " " << i;
+            EXPECT_EQ(got[i].why, want[i].why) << tick << " " << i;
+            EXPECT_EQ(got[i].not_stock, want[i].not_stock)
+                << tick << " " << i;
+        }
+        for (size_t i = 0; i < a.ships.size(); ++i) {
+            EXPECT_EQ(all_w.pos(b.ships[i]), loop_w.pos(a.ships[i]))
+                << tick << " " << i;
+            EXPECT_EQ(all_w.w(b.ships[i])._dewarp_drive,
+                      loop_w.w(a.ships[i])._dewarp_drive)
+                << tick << " " << i;
+            EXPECT_EQ(all_w.w(b.ships[i])._transition_remaining,
+                      loop_w.w(a.ships[i])._transition_remaining)
+                << tick << " " << i;
+        }
+    }
+    // The first tick's refusals, spelled out: handle order, -1 kept.
+    World w;
+    const Built c = build(w);
+    const std::vector<WarpStepRefused> first =
+        warp_in_step_all(w.m, w.store, c.handles, kDt);
+    ASSERT_EQ(first.size(), 5u);
+    EXPECT_EQ(first[0].handle, -1);
+    EXPECT_EQ(first[0].why, WarpRefusal::NoRow);
+    EXPECT_EQ(first[1].handle, c.ships[1]);
+    EXPECT_EQ(first[1].why, WarpRefusal::NotStock);
+    EXPECT_EQ(first[1].not_stock, c.ships[1]);
+    EXPECT_EQ(first[2].handle, c.ships[2]);
+    EXPECT_EQ(first[2].not_stock, w.sub(c.ships[2]));
+    EXPECT_EQ(first[3].handle, c.ships[3]);
+    EXPECT_EQ(first[3].why, WarpRefusal::DroppedRef);
+    EXPECT_EQ(first[4].handle, -1);
+    EXPECT_EQ(first[4].why, WarpRefusal::NoRow);
+    // An empty roster: no refusal, nothing written.
+    EXPECT_TRUE(warp_in_step_all(w.m, w.store, {}, kDt).empty());
+}
+
 TEST(WarpInStep, ArrivingReadsTheParentsOwnWarpEngine) {
     World w;
     const int64_t s = w.ship();

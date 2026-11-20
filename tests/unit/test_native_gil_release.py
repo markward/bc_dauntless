@@ -5,8 +5,11 @@ plan Review Focus 3).
 host_bindings.cc's released_compute releases the GIL around exactly each
 compute call -- K0-K3's next(), K3's apply_hits (the native damage of its
 hits), kernel M's motion step (native motion phase 2: the fight runs the
-motion stage too) and the subsystem stage's walk (native App layer Stage
-3d, Task 5) -- and its source guard is
+motion stage too), the subsystem stage's walk (native App layer Stage
+3d, Task 5) and the environment stages (native App layer Stage 11+12 Task
+B1: the defensive cloak, the warp states, the nebula tracker, the
+radiation driver, the tractor force; the fight runs them too) -- and its
+source guard is
 tests/unit/test_native_k1_holds_gil.py. This
 file is the behavioural half, through the test-only GIL probe
 (combat_gil_probe_*): armed, each released compute call records whether
@@ -35,8 +38,10 @@ except ImportError:
 
 from engine import host_loop
 from engine.appc import effect_queue
+from engine.appc import defensive_cloak
 from engine.appc import native_combat as nc
 from engine.appc import ship_motion
+from engine.appc import warp_state
 from engine.appc.ship_iter import iter_ships
 from engine.core import frame_profiler as fp
 from engine.core import loop as game_loop
@@ -55,9 +60,24 @@ SITES = ("k0", "k1", "k2", "k3", "k3_hits", "motion", "subsystems",
          "k4", "cloak", "warp_states", "nebula", "radiation", "tractors",
          "collisions", "prox_report")
 K0, K1, K2, K3, K3_HITS, MOTION, SUBSYSTEMS = range(7)
+(K4, CLOAK, WARP_STATES, NEBULA, RADIATION, TRACTORS, COLLISIONS,
+ PROX_REPORT) = range(7, 15)
 # The sites with a released compute today, which this fight reaches. The
 # Stage 11+12 tasks that release a site add it here (B1-B3, C1).
-LIVE = SITES[:7]
+LIVE = SITES[:7] + ("cloak", "warp_states", "nebula", "radiation",
+                    "tractors")
+LIVE_SITES = tuple(SITES.index(name) for name in LIVE)
+# Each live site's binding, whose Python-level calls are its compute calls
+# (K1: none since Stage 5b; counted by its sessions instead).
+SITE_BINDING = {
+    "k0": "combat_k0_next", "k1": "combat_k1_next",
+    "k2": "combat_k2_next", "k3": "combat_k3_next",
+    "k3_hits": "combat_k3_apply_hits", "motion": "combat_motion_step",
+    "subsystems": "combat_subsys_run",
+    "cloak": "combat_defensive_cloak_step",
+    "warp_states": "combat_warp_states_step",
+    "nebula": "combat_nebula_step", "radiation": "combat_radiation_step",
+    "tractors": "combat_tractor_force_step"}
 RADIUS = 4.0
 
 
@@ -90,6 +110,15 @@ class _Fight:
         # apply_hits computes.
         for s in self.scene.ships:
             s.SetRadius(RADIUS)
+        # The environment stages (Stage 11+12 Task B1), as the host builds
+        # them (host_loop: the radiation driver listens to the tracker).
+        from engine.appc.nebula_runtime import NebulaTracker
+        from engine.appc.radiation import RadiationDriver
+        from engine.systems import profile as _profile
+        self.nebula = NebulaTracker()
+        self.radiation = RadiationDriver(_profile.sample_for_object)
+        self.nebula.env_listeners.append(self.radiation.on_local_event)
+        self.set = self.scene.player.GetContainingSet()
 
     def tick(self):
         """One frame of one tick. An exception (the probe's throw) still
@@ -98,6 +127,11 @@ class _Fight:
             for _ in range(self.rng.randint(0, 2)):
                 self.scene.op(self.rng, self.k1d.OPS)
             App.g_kTimerManager._time += TICK_DELTA
+            # GameLoop.tick's order: the cloak before the AI window, the
+            # warp states before motion (whose last stage is the tractor
+            # force), then the subsystems.
+            defensive_cloak.tick_defensive_cloak(TICK_DELTA)
+            warp_state.tick_warp_states(TICK_DELTA)
             ship_motion.tick_all_ship_motion(TICK_DELTA)
             game_loop._update_ship_subsystems()
             ships = list(iter_ships())
@@ -106,6 +140,9 @@ class _Fight:
                 host_loop._advance_combat(ships, TICK_DELTA,
                                           player=self.scene.player,
                                           push_render_data=False)
+            # The host's per-tick nebula then radiation stages.
+            self.nebula.update(self.set, TICK_DELTA)
+            self.radiation.update(self.set, TICK_DELTA)
         finally:
             host_loop._combat_tick_boundary()
 
@@ -136,10 +173,7 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
             fight.tick()
         idle = _h.combat_gil_probe_take()
         assert idle["calls"] == [0] * len(SITES), idle
-        spied = _spy_calls(mp, ("combat_k0_next", "combat_k1_next",
-                                "combat_k2_next", "combat_k3_next",
-                                "combat_k3_apply_hits",
-                                "combat_motion_step", "combat_subsys_run"))
+        spied = _spy_calls(mp, tuple(SITE_BINDING[n] for n in LIVE))
         k1_before = nc.counts()["k1_records"]
         _h.combat_gil_probe_arm(True)
         for _ in range(240):
@@ -157,14 +191,10 @@ def test_every_compute_call_runs_with_the_gil_released(monkeypatch):
     # (k1_records) is K1's call count (test_native_write_apply's
     # test_kernel_records_carry_no_writes observes K1 the same way).
     assert spied["combat_k1_next"] == 0, spied
-    live = len(LIVE)
-    assert got["calls"][:live] == [
-        spied["combat_k0_next"], k1_sessions, spied["combat_k2_next"],
-        spied["combat_k3_next"], spied["combat_k3_apply_hits"],
-        spied["combat_motion_step"], spied["combat_subsys_run"]], (
-            got, spied, k1_sessions)
-    assert all(n > 0 for n in got["calls"][:live]), got
-    assert got["calls"][live:] == [0] * (len(SITES) - live), got
+    want = [spied[SITE_BINDING[n]] if n in LIVE else 0 for n in SITES]
+    want[K1] = k1_sessions
+    assert got["calls"] == want, (got, spied, k1_sessions)
+    assert all(got["calls"][i] > 0 for i in LIVE_SITES), got
     assert got["released"] == got["calls"], got
 
 
@@ -183,7 +213,7 @@ def _throw_arm(fight, site, ticks=400):
                          % (SITES[site], ticks))
 
 
-@pytest.mark.parametrize("site", range(len(LIVE)), ids=LIVE)
+@pytest.mark.parametrize("site", LIVE_SITES, ids=LIVE)
 def test_a_throw_in_compute_reacquires_and_abandons(monkeypatch, site):
     """Review Focus 3: compute throws with the GIL released. The release's
     destructor re-acquires the GIL as the throw unwinds (pybind translates

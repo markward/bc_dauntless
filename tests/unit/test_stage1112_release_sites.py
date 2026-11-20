@@ -1,0 +1,411 @@
+"""Native App layer Stage 11+12 Task B1 (spec docs/superpowers/specs/
+2026-11-20-native-app-stage11-12-design.md §5.2 B1, rulings 5 and 12):
+the five environment stages -- the defensive cloak, the warp states, the
+nebula tracker, the radiation driver and the tractor force -- run their
+compute with the GIL released. Each binding gathers under the GIL into C++
+values, makes ONE released_compute call around its library call, and
+applies under the GIL (the effect-queue appends, the result objects).
+
+Per site, on a small in-process scene (built as the test_stage4d_* files
+build theirs; nothing here boots a mission):
+- `test_<site>_compute_is_released`: the GIL probe armed, one binding call
+  is one compute call at that site (and no other), made with the GIL
+  released; its compute timer counts it;
+- `test_<site>_throw_abandons_cleanly`: the probe throws inside the
+  released region: RuntimeError reaches Python with the GIL held again,
+  the effect queue and the stage's state are as before the call, no
+  compute is left open, and the next call works.
+
+The source half (each released lambda is one library call; the gather and
+the apply stay outside it) is tests/unit/test_native_k1_holds_gil.py; the
+library's warp-state loop is native/tests/combat/warp_in_step_test.cc
+(WarpInStepAll).
+"""
+import random
+
+import pytest
+
+import App
+import _dauntless_host as _h
+from engine.appc import effect_queue
+from engine.appc import native_combat as nc
+from engine.appc.placement import PlacementObject
+from engine.appc.sets import SetClass_Create
+from engine.appc.ships import ShipClass, ShipClass_Create
+from engine.appc.subsystems import (CloakingSubsystem, HullSubsystem,
+                                    PowerSubsystem, SensorSubsystem,
+                                    ShieldSubsystem, WarpEngineSubsystem)
+
+DT = 1.0 / 60.0
+
+# host_bindings.cc ComputeSite, in enum order (the probe's index) -> its
+# compute timer (compute_kernel; the frame profiler's COMPUTE_ROWS).
+SITE_INDEX = {"cloak": 8, "warp_states": 9, "nebula": 10, "radiation": 11,
+              "tractors": 12}
+SITE_TIMER = {"cloak": 7, "warp_states": 8, "nebula": 9, "radiation": 10,
+              "tractors": 11}
+
+_KEEP = []
+
+
+@pytest.fixture(autouse=True)
+def _isolate():
+    App.g_kSetManager._sets.clear()
+    _h.combat_gil_probe_arm(False)
+    _h.combat_gil_probe_take()
+    _h.combat_effect_take()
+    for k in SITE_TIMER.values():
+        _h.combat_compute_take(k)
+    yield
+    _h.combat_gil_probe_arm(False)
+    _h.combat_gil_probe_take()
+    _h.combat_effect_take()
+    App.g_kSetManager._sets.clear()
+    del _KEEP[:]
+
+
+def _slot(obj):
+    return obj.__dict__["_nslot"]
+
+
+def _set(name):
+    s = App.g_kSetManager.GetSet(name)
+    if s is None:
+        s = SetClass_Create()
+        App.g_kSetManager.AddSet(s, name)
+    return s
+
+
+def _hexes(p):
+    return tuple(float(c).hex() for c in (p.x, p.y, p.z))
+
+
+# ── The scenes: (call, state) -- one binding call, and the stage's state ────
+
+def _cloak_scene(_mp):
+    """Ship S in set A: an AI, a target, a working cloak, its hull at 30%
+    (under the 35% threshold): the step hides it (CLOAK_BEGIN)."""
+    target = ShipClass()
+    s = ShipClass()
+    s.SetName("S")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1000.0)
+    hull.SetCondition(300.0)
+    s.SetHull(hull)
+    cloak = CloakingSubsystem("Cloak")
+    cloak.SetMaxCondition(100.0)
+    cloak.SetDisabledPercentage(0.5)
+    cloak.SetCondition(100.0)
+    s.SetCloakingSubsystem(cloak)
+    s.SetAI(object())
+    s.SetTarget(target)
+    pset = _set("A")
+    pset.AddObjectToSet(target, "T")
+    pset.AddObjectToSet(s, "S")
+    _KEEP.extend([target, s])
+    effect_queue.boundary()
+
+    def call():
+        return _h.combat_defensive_cloak_step(DT, False)
+
+    def state():
+        return (_h.combat_defensive_cloak_state(_slot(s)),
+                cloak._cloak_state, float(cloak._transition_elapsed).hex())
+    return call, state
+
+
+def _warp_scene(_mp):
+    """One ship in set A sliding onto a placement (test_stage4d_warp_state_
+    step's _slide)."""
+    s = ShipClass()
+    s.SetName("slider")
+    s.SetRadius(2.0)
+    s.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp"))
+    _set("A").AddObjectToSet(s, "slider")
+    s.SetTranslateXYZ(-50.0, 20.0, 5.0)
+    p = PlacementObject()
+    p.SetTranslateXYZ(100.0, 0.0, 0.0)
+    sub = s.GetWarpEngineSubsystem()
+    sub.SetPlacement(p)
+    sub.SetWarpState(WarpEngineSubsystem.WES_WARPING)
+    sub.TransitionToState(WarpEngineSubsystem.WES_DEWARP_INITIATED)
+    _KEEP.extend([s, p])
+
+    def call():
+        return _h.combat_warp_states_step(DT)
+
+    def state():
+        return (float(sub._dewarp_drive.elapsed).hex(),
+                float(sub._transition_remaining).hex(),
+                _hexes(s.GetWorldLocation()))
+    return call, state
+
+
+def _nebula_scene(_mp):
+    """Nebula N0 (radius 100 at the origin, armed), ship A inside it, ship B
+    outside (test_stage4d_nebula_tracker's _two_ship_world)."""
+    pset = App.SetClass_Create()
+    n = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 1.0, "i.tga", "e.tga")
+    n.AddNebulaSphere(0.0, 0.0, 0.0, 100.0)
+    n.SetupDamage(0.0, 1600.0)
+    pset.AddObjectToSet(n, "N0")
+    ships = []
+    for name, y in (("A", 0.0), ("B", 500.0)):
+        s = ShipClass_Create(name)
+        s.SetTranslateXYZ(0.0, y, 0.0)
+        pset.AddObjectToSet(s, name)
+        ships.append(s)
+    _KEEP.extend([pset, n] + ships)
+
+    def call():
+        return _h.combat_nebula_step(pset, 1.0 / 16.0)
+
+    def state():
+        return tuple(_h.combat_nebula_inside_any(_slot(s)) for s in ships)
+    return call, state
+
+
+REGION = "Vesuvi4"
+
+
+def _radiation_scene(mp):
+    """A mapped set (REGION) irradiated at 0.5 everywhere, ships A and B
+    1000 GU from the star, shields up (test_stage4d_radiation_driver's
+    _two_ship_world)."""
+    from engine.systems import frames, region_hooks, resolve
+    from engine.systems.profile import Profile, ProfileRow
+    probe = App.SetClass_Create()
+    probe.SetName(REGION)
+    region_hooks.mark_mapped(probe)
+    f = frames.frame_of(probe)
+    m = resolve.map_of(f.key[1])
+    star = next(b for b in m.bodies if b.orbits is None)
+    anchor = tuple(f.anchor_gu)
+    star = tuple(float(c) for c in star.position_gu)
+    mp.setattr(m, "profile", Profile(rows=[ProfileRow(0.0, radiation=0.5)]))
+    pset = App.SetClass_Create()
+    pset.SetName(REGION)
+    region_hooks.mark_mapped(pset)
+    ships = []
+    for name in ("A", "B"):
+        s = ShipClass_Create(name)
+        hull = HullSubsystem("Hull")
+        hull.SetMaxCondition(10000.0)
+        s.SetHull(hull)
+        sh = ShieldSubsystem("Shield Generator")
+        for face in range(ShieldSubsystem.NUM_SHIELDS):
+            sh.SetMaxShields(face, 5000.0)
+            sh.SetCurrentShields(face, 500.0)
+        s.SetShieldSubsystem(sh)
+        sh.TurnOn()
+        s.SetPowerSubsystem(PowerSubsystem("Power"))
+        sensor = SensorSubsystem("Sensors")
+        sensor.SetBaseSensorRange(2000.0)
+        s.SetSensorSubsystem(sensor)
+        s.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp"))
+        s.SetTranslateXYZ(star[0] + 1000.0 - anchor[0], star[1] - anchor[1],
+                          star[2] - anchor[2])
+        pset.AddObjectToSet(s, name)
+        ships.append(s)
+    _KEEP.extend([probe, pset] + ships)
+    from engine.appc.radiation import RadiationDriver
+    from engine.systems import profile
+    RadiationDriver(profile.sample_for_object, rng=random.Random(5))
+
+    def call():
+        return _h.combat_radiation_step(pset, 1.0 / 16.0, 0.5)
+
+    def state():
+        return (tuple(_h.combat_radiation_accumulators()),
+                tuple(_h.combat_radiation_outages()),
+                tuple(float(s.GetShieldSubsystem().GetCurrentShields(0)).hex()
+                      for s in ships))
+    return call, state
+
+
+def _tractor_scene(mp):
+    """test_native_tractor's world: the Vor'cha 30 GU ahead of the Galaxy,
+    whose tractors grip it in PULL mode."""
+    from engine.appc import weapon_subsystems as ws
+    from tests.helpers.k0_fight import World
+    w = World(mp, True, "release_sites_tractor")
+    g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+    v.SetTranslateXYZ(0.0, 30.0, 0.0)
+    tractors = g.GetTractorBeamSystem()
+    tractors.TurnOn()
+    tractors.SetMode(ws.TractorBeamSystem.TBS_PULL)
+    tractors.StartFiring(v)
+    assert any(tractors.GetWeapon(i).IsFiring()
+               for i in range(tractors.GetNumWeapons()))
+    _KEEP.append(w)
+    handles = [_slot(g), _slot(v)]
+
+    def call():
+        return _h.combat_tractor_force_step(handles, DT)
+
+    def state():
+        return (_hexes(g.GetWorldLocation()), _hexes(v.GetWorldLocation()))
+    return call, state
+
+
+SCENES = {"cloak": _cloak_scene, "warp_states": _warp_scene,
+          "nebula": _nebula_scene, "radiation": _radiation_scene,
+          "tractors": _tractor_scene}
+
+
+@pytest.fixture
+def scene(request, monkeypatch):
+    site = request.param
+    if site == "tractors":
+        nc.reset()
+    call, state = SCENES[site](monkeypatch)
+    yield site, call, state
+    if site == "tractors":
+        for w in _KEEP:
+            if hasattr(w, "close"):
+                w.close()
+        nc.reset()
+        App.g_kModelPropertyManager.ClearLocalTemplates()
+
+
+def _released(site, call):
+    _h.combat_gil_probe_arm(True)
+    try:
+        call()
+    finally:
+        _h.combat_gil_probe_arm(False)
+    return _h.combat_gil_probe_take()
+
+
+def _check_released(site, call):
+    i = SITE_INDEX[site]
+    got = _released(site, call)
+    assert got["released"][i] == got["calls"][i] > 0, got
+    # One binding call: one compute, at this site only.
+    assert got["calls"][i] == 1, got
+    assert sum(got["calls"]) == 1, got
+    assert got["released"] == got["calls"], got
+    assert _h.combat_compute_take(SITE_TIMER[site])[1] == 1
+
+
+def _check_throw(site, call, state):
+    i = SITE_INDEX[site]
+    size = _h.combat_effect_size()
+    before = state()
+    _h.combat_gil_probe_arm(True, throw_site=i)
+    try:
+        with pytest.raises(RuntimeError, match="thrown in compute"):
+            call()
+    finally:
+        _h.combat_gil_probe_arm(False)
+    got = _h.combat_gil_probe_take()
+    assert got["thrown"] == 1, got
+    assert got["released"][i] == got["calls"][i] == 1, got
+    # The GIL is held again, no compute is open, nothing was written.
+    assert _h.combat_gil_probe_check() == 1
+    assert _h.combat_compute_depth() == 0
+    assert _h.combat_effect_size() == size
+    assert state() == before
+    # The next call works: the stage steps.
+    call()
+    assert state() != before or _h.combat_effect_size() > size
+
+
+def _params(site):
+    return pytest.param(site, id=site)
+
+
+@pytest.mark.parametrize("scene", [_params("cloak")], indirect=True)
+def test_cloak_compute_is_released(scene):
+    site, call, _state = scene
+    _check_released(site, call)
+
+
+@pytest.mark.parametrize("scene", [_params("cloak")], indirect=True)
+def test_cloak_throw_abandons_cleanly(scene):
+    _check_throw(*scene)
+
+
+@pytest.mark.parametrize("scene", [_params("warp_states")], indirect=True)
+def test_warp_states_compute_is_released(scene):
+    site, call, _state = scene
+    _check_released(site, call)
+
+
+@pytest.mark.parametrize("scene", [_params("warp_states")], indirect=True)
+def test_warp_states_throw_abandons_cleanly(scene):
+    _check_throw(*scene)
+
+
+@pytest.mark.parametrize("scene", [_params("nebula")], indirect=True)
+def test_nebula_compute_is_released(scene):
+    site, call, _state = scene
+    _check_released(site, call)
+
+
+@pytest.mark.parametrize("scene", [_params("nebula")], indirect=True)
+def test_nebula_throw_abandons_cleanly(scene):
+    _check_throw(*scene)
+
+
+@pytest.mark.parametrize("scene", [_params("radiation")], indirect=True)
+def test_radiation_compute_is_released(scene):
+    site, call, _state = scene
+    _check_released(site, call)
+
+
+@pytest.mark.parametrize("scene", [_params("radiation")], indirect=True)
+def test_radiation_throw_abandons_cleanly(scene):
+    _check_throw(*scene)
+
+
+@pytest.mark.parametrize("scene", [_params("tractors")], indirect=True)
+def test_tractors_compute_is_released(scene):
+    site, call, _state = scene
+    _check_released(site, call)
+
+
+@pytest.mark.parametrize("scene", [_params("tractors")], indirect=True)
+def test_tractors_throw_abandons_cleanly(scene):
+    _check_throw(*scene)
+
+
+def test_the_warp_refusals_keep_their_shape_and_handle_order():
+    """combat_warp_states_step's result after the move into the library
+    (warp_in_step_all): [(ship handle, reason, not-stock handle or -1)] in
+    the roster's order -- here two row-less ships (refused, nothing of them
+    written) around one that slides."""
+    from tests.helpers.rowless import forget_row
+    s, sub = [], []
+    for name, x in (("a", -10.0), ("b", 0.0), ("c", 10.0)):
+        ship = ShipClass()
+        ship.SetName(name)
+        ship.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp"))
+        _set("A").AddObjectToSet(ship, name)
+        ship.SetTranslateXYZ(x, 0.0, 0.0)
+        p = PlacementObject()
+        p.SetTranslateXYZ(x, 100.0, 0.0)
+        w = ship.GetWarpEngineSubsystem()
+        w.SetPlacement(p)
+        w.SetWarpState(WarpEngineSubsystem.WES_WARPING)
+        w.TransitionToState(WarpEngineSubsystem.WES_DEWARP_INITIATED)
+        _KEEP.extend([ship, p])
+        s.append(ship)
+        sub.append(w)
+    forget_row(s[0], s[2])
+    refused = _h.combat_warp_states_step(DT)
+    assert refused == [(-1, "no_row", -1), (-1, "no_row", -1)], refused
+    assert float(sub[1]._dewarp_drive.elapsed) == DT
+
+
+@pytest.mark.parametrize("scene", [_params(s) for s in sorted(SCENES)],
+                         indirect=True)
+def test_reset_drains_the_sites_compute_timer(scene):
+    """The released compute counts into its site's timer whether the
+    profiler is on or not; native_combat.reset (every test's) drains it,
+    as it drains K0-K4's, so no test inherits another's count (the
+    profiler-row tests assert every accumulator is empty after a fight)."""
+    site, call, _state = scene
+    call()
+    nc.reset()
+    assert _h.combat_compute_take(SITE_TIMER[site]) == (0.0, 0)

@@ -264,6 +264,18 @@ WarpStepResult warp_in_step(Mirror& m, TransformStore& store, int64_t ship,
     });
 }
 
+std::vector<WarpStepRefused> warp_in_step_all(
+    Mirror& m, TransformStore& store, const std::vector<int64_t>& handles,
+    double dt) {
+    std::vector<WarpStepRefused> refused;
+    for (const int64_t h : handles) {
+        const WarpStepResult r = warp_in_step(m, store, h, dt);
+        if (r.refusal != WarpRefusal::None)
+            refused.push_back(WarpStepRefused{h, r.refusal, r.not_stock});
+    }
+    return refused;
+}
+
 WarpStepResult dewarp_drive_step(Mirror& m, TransformStore& store,
                                  int64_t sub, double dt) {
     return run([&] {

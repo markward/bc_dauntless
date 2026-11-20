@@ -4493,7 +4493,10 @@ private:
 // kernel M's motion step and, since native App layer Stage 3d (spec
 // 2026-11-14-native-app-stage3d-conditions-design.md §4.2), the subsystem
 // stage's walk (subsystems::run: its repair piece's condition writes are
-// the rows' own, nothing goes back into Python) -- runs with the GIL
+// the rows' own, nothing goes back into Python) and, since Stage 11+12
+// Task B1 (spec 2026-11-20 §5.2 B1), the environment stages (the defensive
+// cloak, the warp states through warp_in_step_all, the nebula tracker, the
+// radiation driver, the tractor force) -- runs with the GIL
 // released, and only the compute: everything before and
 // after it in a binding is CPython (the scans, the
 // resolver, the queue appends, the record build) and keeps the lock. Each
@@ -24727,15 +24730,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // row), the whole step natively, then its entries appended to the
         // effect queue in emission order as CLOAK_BEGIN / DECLOAK_BEGIN /
         // DEF_LOG (their delivery is Python's: effect_queue). No Python
-        // runs in between.
+        // runs in between. The step runs with the GIL released (Stage
+        // 11+12 Task B1): the roster gathered before, the appends after.
         m.def("combat_defensive_cloak_step",
               [](double dt, bool dev) {
                   namespace dc = cb::defensive_cloak;
                   namespace hq = dauntless::host;
                   const roster::Handles ships =
                       roster::handles_of(roster::Kind::Ships, false);
-                  dc::DefensiveSession s =
-                      dc::step(cb::mirror(), ships.rows, dt, dev);
+                  const dc::DefensiveSession s =
+                      released_compute(ComputeSite::Cloak, [&] {
+                          return cb::defensive_cloak::step(
+                              cb::mirror(), ships.rows, dt, dev);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const dc::DefensiveEntry& e : s.entries) {
                       switch (e.kind) {
@@ -24810,8 +24817,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // roster read whole at the call (every set in order, each set's
         // members in `_objects` order, multiplicity kept; a member is
         // admitted on the row's slide or transition, -1 for one with no
-        // row), then warp_in_step per handle in that order. No Python runs
-        // in between and no event is emitted. Admission read at the
+        // row), then warp_in_step per handle in that order
+        // (warp_in_step_all: the loop is the library's, so one release
+        // covers it; Stage 11+12 Task B1). No Python runs in between and
+        // no event is emitted. Admission read at the
         // snapshot is exact: a step only ever clears a slide or a
         // transition, so it never makes a later member admissible, and a
         // later member an earlier step cleared reads nothing to do.
@@ -24820,15 +24829,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   namespace wi = cb::warp_in;
                   const roster::Handles ships =
                       roster::handles_of(roster::Kind::WarpActive, false);
+                  const std::vector<wi::WarpStepRefused> r =
+                      released_compute(ComputeSite::WarpStates, [&] {
+                          return cb::warp_in::warp_in_step_all(
+                              cb::mirror(), dauntless::transform_store(),
+                              ships.rows, dt);
+                      });
                   py::list refused;
-                  for (const std::int64_t h : ships.rows) {
-                      const wi::WarpStepResult r = wi::warp_in_step(
-                          cb::mirror(), dauntless::transform_store(), h, dt);
-                      if (r.refusal != wi::WarpRefusal::None)
-                          refused.append(py::make_tuple(
-                              h, wi::warp_refusal_name(r.refusal),
-                              r.not_stock));
-                  }
+                  for (const wi::WarpStepRefused& x : r)
+                      refused.append(py::make_tuple(
+                          x.handle, wi::warp_refusal_name(x.why),
+                          x.not_stock));
                   return refused;
               },
               py::arg("dt"),
@@ -24880,6 +24891,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // with the tick. GIL held: one short copy, mirror unwritten. With
         // `handles` None the rows are the native non-rock roster's (the
         // stage's; roster::handles_of), -1 for a ship with no row.
+        // Held by policy, not released (spec 2026-11-20 ruling 5: few
+        // coarse release points; this is a µs copy).
         m.def("combat_motion_publish",
               [](const std::optional<std::vector<std::int64_t>>& handles,
                  std::int64_t tick) {
@@ -25893,7 +25906,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // entries appended to the effect queue in emission order as the
         // NEB_* kinds (their delivery is Python's: nebula_runtime). No
         // Python runs in between: the member keys are borrowed only until
-        // the snapshot is copied into handles.
+        // the snapshot is copied into handles. The step runs with the GIL
+        // released (Stage 11+12 Task B1).
         m.def("combat_nebula_step",
               [](py::handle pset, double dt) {
                   namespace nb = cb::nebula;
@@ -25908,7 +25922,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       members.push_back(mb);
                   }
-                  nb::NebulaSession s = nb::step(cb::mirror(), members, dt);
+                  const nb::NebulaSession s =
+                      released_compute(ComputeSite::Nebula, [&] {
+                          return cb::nebula::step(cb::mirror(), members, dt);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const nb::NebulaEntry& e : s.entries) {
                       switch (e.kind) {
@@ -25966,7 +25983,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // The set's members from the set index, as combat_nebula_step reads
         // them, the whole step natively, then its entries appended to the
         // effect queue in emission order as RAD_ENV (delivery: radiation.
-        // deliver_env).
+        // deliver_env). The step runs with the GIL released (Stage 11+12
+        // Task B1).
         m.def("combat_radiation_step",
               [](py::handle pset, double dt, double mult) {
                   namespace rd = cb::radiation;
@@ -25981,8 +25999,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       members.push_back(mb);
                   }
-                  rd::RadiationSession s =
-                      rd::step(cb::mirror(), members, dt, mult);
+                  const rd::RadiationSession s =
+                      released_compute(ComputeSite::Radiation, [&] {
+                          return cb::radiation::step(cb::mirror(), members,
+                                                     dt, mult);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const rd::RadiationEntry& e : s.entries)
                       q.append_native(hq::EffectKind::RAD_ENV, e.ship, e.r,
@@ -26037,7 +26058,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // kind 1 hold_point / 2 tow_offset, (x, y, z)), already in the
         // mirror -- the firing projectors applied, the tractors the mirror
         // could not name, and the roster's ships with no Object row (left
-        // out; 0 for explicit handles).
+        // out; 0 for explicit handles). The step runs with the GIL released
+        // (Stage 11+12 Task B1): the roster before, the result after.
         m.def("combat_tractor_force_step",
               [](const std::optional<std::vector<std::int64_t>>& handles,
                  double dt) {
@@ -26046,9 +26068,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       ships.rows = *handles;
                   else
                       ships = roster::handles_of(roster::Kind::Ships, true);
-                  const cb::TractorForceResult r = cb::tractor_force_step(
-                      cb::mirror(), dauntless::transform_store(), ships.rows,
-                      dt);
+                  const cb::TractorForceResult r =
+                      released_compute(ComputeSite::Tractors, [&] {
+                          return cb::tractor_force_step(
+                              cb::mirror(), dauntless::transform_store(),
+                              ships.rows, dt);
+                      });
                   py::list captures;
                   for (const cb::TractorEngageCapture& c : r.captures)
                       captures.append(py::make_tuple(

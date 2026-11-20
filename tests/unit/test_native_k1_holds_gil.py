@@ -56,6 +56,22 @@ RELEASED = {
     "combat_subsys_run": (
         "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt, "
                       "articulate)"),
+    # The environment stages (native App layer Stage 11+12 Task B1, spec
+    # 2026-11-20 §5.2 B1): gather, ONE release around the library call,
+    # apply.
+    "combat_defensive_cloak_step": (
+        "Cloak", "cb::defensive_cloak::step(cb::mirror(), ships.rows, dt, "
+                 "dev)"),
+    "combat_warp_states_step": (
+        "WarpStates", "cb::warp_in::warp_in_step_all(cb::mirror(), "
+                      "dauntless::transform_store(), ships.rows, dt)"),
+    "combat_nebula_step": (
+        "Nebula", "cb::nebula::step(cb::mirror(), members, dt)"),
+    "combat_radiation_step": (
+        "Radiation", "cb::radiation::step(cb::mirror(), members, dt, mult)"),
+    "combat_tractor_force_step": (
+        "Tractors", "cb::tractor_force_step(cb::mirror(), "
+                    "dauntless::transform_store(), ships.rows, dt)"),
 }
 
 # free function -> (its ComputeSite, the one compute call the release
@@ -225,6 +241,52 @@ def test_k2_and_k3_cpython_stays_outside_the_release(source):
     assert code.index("damage_append_held(") > at
     for name in ("combat_k2_next", "combat_k3_apply_hits"):
         assert ".apply(" not in b[name][0], name
+
+
+_ENV_STAGES = {
+    # binding -> (CPython that gathers before the release, CPython that
+    # applies after it)
+    "combat_defensive_cloak_step": (("roster::handles_of(",),
+                                    ("append_native(", "py::dict")),
+    "combat_warp_states_step": (("roster::handles_of(",),
+                                ("py::list", ".append(")),
+    "combat_nebula_step": (("si::key_of(", "ix.record("),
+                           ("append_native(", "py::dict")),
+    "combat_radiation_step": (("si::key_of(", "ix.record("),
+                              ("append_native(", "py::dict")),
+    "combat_tractor_force_step": (("roster::handles_of(",),
+                                  ("py::list", "py::make_tuple(")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ENV_STAGES))
+def test_environment_stage_cpython_stays_outside_the_release(source, name):
+    """Stage 11+12 Task B1: each environment stage gathers under the GIL
+    (the roster or the set index), releases around its one library call,
+    and applies under the GIL (the queue appends, the result objects)."""
+    code, _raw = _bindings(source)[name]
+    at = code.index("released_compute(")
+    _s, e = _call_span(code, at)
+    before, after = _ENV_STAGES[name]
+    for token in before:
+        assert code.index(token) < at, (name, token)
+    for token in after:
+        assert code.index(token, e) > e, (name, token)
+
+
+def test_the_motion_publish_stays_held_by_ruling_5(source):
+    """The motion publish keeps the GIL (one short copy; spec 2026-11-20
+    ruling 5), and its comment says so."""
+    code, raw = _bindings(source)["combat_motion_publish"]
+    assert "released_compute" not in code
+    text, _code = source
+    at = text.index('m.def("combat_motion_publish"')
+    lines = text[:at].splitlines()[:-1]
+    comment = []
+    while lines and lines[-1].strip().startswith("//"):
+        comment.insert(0, lines.pop().strip())
+    head = " ".join(comment)
+    assert "ruling 5" in head, head
 
 
 def test_motion_step_writes_no_python_object(source):
