@@ -11,7 +11,8 @@
 //
 //   scope   the render scope (out of the viewed frame or past the draw
 //           distance): PERSISTENT, written by the scene reconcile on a
-//           change (host_loop._set_scope_visible); begin_frame keeps it.
+//           change (_h.render_reconcile, render_reconcile.h, Stage
+//           11+12 Task D3); begin_frame keeps it.
 //   warp    the warp transit (every hull but the player in the viewed
 //           frame while the streak runs): decided once per LIVE frame by
 //           the sync (hide_warp), which also holds the decision

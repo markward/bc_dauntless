@@ -413,3 +413,114 @@ def test_a_rowless_set_reads_its_frame_from_python(hl, session):
     assert away not in sess.ship_instances
     assert not _hidden(sess, p) and not _hidden(sess, near)
     assert _h.render_reconcile_counts()["python_offsets"] > before
+
+
+# ── Fix round 1 (review D3-2): the walk reads the native tables ─────────────
+
+def test_the_walk_reads_iter_ships_in_set(hl):
+    """The walk's per-set ships come from the set index
+    (``render_reconcile_ships``), equal to ``_iter_ships_in_set``'s list:
+    ``_objects`` slot order, a ship under two names twice, rocks (a ship
+    reclassified to RockClass after it joined) in, planets and plain
+    objects out; a ship removed is gone."""
+    from engine.appc.objects import ObjectClass
+    from engine.appc.planet import Planet_Create
+    from engine.appc.properties import HullProperty, ShipProperty
+    from engine.rocks.rock import RockClass
+    s = _make_set("S")
+    a = _add_ship(s, "Alpha")
+    s.AddObjectToSet(Planet_Create(10.0, ""), "Haven")
+    s.AddObjectToSet(ObjectClass(), "Thing")
+    rock = _add_ship(s, "Rock")
+    b = _add_ship(s, "Beta")
+    s.AddObjectToSet(a, "Alpha again")
+    ps = rock.GetPropertySet()
+    sp = ShipProperty("Mass")
+    sp.SetGenus(App.GENUS_ASTEROID)
+    sp.SetMass(400.0)
+    ps.AddToSet("Scene Root", sp)
+    hp = HullProperty("Hull")
+    hp.SetMaxCondition(100.0)
+    hp.SetPrimary(1)
+    ps.AddToSet("Scene Root", hp)
+    rock.SetupProperties()
+    assert type(rock) is RockClass
+
+    def same():
+        want = list(hl._iter_ships_in_set(s))
+        got = _h.render_reconcile_ships(s)
+        assert len(got) == len(want)
+        assert all(g is w for g, w in zip(got, want))
+        return got
+    got = same()
+    assert [id(x) for x in got] == [id(a), id(rock), id(b), id(a)]
+    s.RemoveObjectFromSet("Beta")
+    same()
+    assert _h.render_reconcile_ships(_make_set("Empty")) == []
+
+
+def test_a_get_world_location_override_is_called_and_counted(hl, session):
+    """A class with its own GetWorldLocation is asked (by attribute,
+    counted python_locations): its answer decides, not the transform
+    store's. Stock ships are read from the store (not counted)."""
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass
+    sess, r = session
+
+    class _Elsewhere(ShipClass):
+        def GetWorldLocation(self):
+            return TGPoint3(2.0 * L, 0.0, 0.0)
+
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    near = _add_ship(s, "Near", (100.0, 0.0, 0.0))
+    liar = _add_ship(s, "Liar", (100.0, 0.0, 0.0))   # stored: near
+    liar.__class__ = _Elsewhere
+    _set_player(p)
+    _h.render_reconcile_reset_counts()
+
+    hl._reconcile_runtime_instances(sess, r)
+
+    assert near in sess.ship_instances
+    assert liar not in sess.ship_instances           # the override: far
+    assert _h.render_reconcile_counts()["python_locations"] == 1
+    # And an instance-assigned method is the instance's.
+    near.GetWorldLocation = lambda: TGPoint3(0.0, 2.0 * L, 0.0)
+    hl._reconcile_runtime_instances(sess, r)
+    assert _hidden(sess, near)
+    assert _h.render_reconcile_counts()["python_locations"] == 3
+
+
+def test_the_draw_distance_boundary_is_inclusive(hl, session):
+    """``<=``: an unrealized ship exactly at the limit (dx^2 == L^2) is
+    within it, so realized; one ulp further is not."""
+    import math
+    sess, r = session
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    edge = _add_ship(s, "Edge", (L, 0.0, 0.0))
+    past = _add_ship(s, "Past", (0.0, math.nextafter(L, math.inf), 0.0))
+    _set_player(p)
+    assert L * L == 900000000.0
+
+    hl._reconcile_runtime_instances(sess, r)
+
+    assert edge in sess.ship_instances and not _hidden(sess, edge)
+    assert past not in sess.ship_instances
+
+
+def test_the_counts_are_zeroed_by_reset_mission_state(hl, session):
+    from tests.helpers.rowless import forget_row
+    sess, r = session
+    s = _make_set("S")
+    App.g_kSetManager.MakeRenderedSet("S")
+    p = _add_ship(s, "Player")
+    _set_player(p)
+    forget_row(s)
+    hl._reconcile_runtime_instances(sess, r)
+    assert _h.render_reconcile_counts()["python_offsets"] > 0
+    hl.reset_mission_state(None)
+    assert _h.render_reconcile_counts() == {
+        "python_offsets": 0, "python_locations": 0, "python_containing": 0}

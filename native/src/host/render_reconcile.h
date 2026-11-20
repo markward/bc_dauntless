@@ -8,20 +8,27 @@
 // its walk and its scope decisions (system-frames Plan 3 Task 3, Ruling 4)
 // in C, the deleted Python's order and arithmetic exactly:
 //
-//   for each set of App.g_kSetManager._sets.values() (iterated live, as the
-//   Python `for` did), in the VIEWED frame or the PLAYER's frame
-//   (frames.offset_between(view, set), then (player's set, set): the Set
-//   rows' frames, frames_rows.h; a set with no live Set row or an
-//   unresolved frame asks frames.offset_between itself, by attribute,
-//   counted `python_offsets`, the §12 rule):
-//     for each ShipClass of list(set._objects.values()):
+//   for each set of App.g_kSetManager._sets.values() (the set index's
+//   pushed order, after the manager sync: native_roster.h set_order), in
+//   the VIEWED frame or the PLAYER's frame (frames.offset_between(view,
+//   set), then (player's set, set): the Set rows' frames, frames_rows.h; a
+//   set with no live Set row or an unresolved frame asks
+//   frames.offset_between itself, by attribute, counted `python_offsets`,
+//   the §12 rule; the player's set is its C GetContainingSet getter, a
+//   Python one asked through frames.containing_set, counted
+//   `python_containing`):
+//     for each ShipClass of list(set._objects.values()) (the set index's
+//     entries, slot order, multiplicity and LEAVING entries included, the
+//     ship flag: native_roster.h set_ships):
 //       the player: visible iff the set is in the viewed frame;
 //       out of the viewed frame: hidden;
 //       no cull centre: no decision;
 //       else render_scope.within_draw_distance(GetWorldLocation() + the
-//       view offset, centre, shown) -- the SIM pose (the method, called by
-//       attribute: the transform store for every engine object), never the
-//       drawn pose -- `shown` = realized and its instance not scope-hidden
+//       view offset, centre, shown) -- the SIM pose: the transform store
+//       read where the call reaches the stock fixed getter (method_getters'
+//       verdict), else the class's own method called, counted
+//       `python_locations`; never the drawn pose -- `shown` = realized and
+//       its instance not scope-hidden
 //       when the walk began (the deleted `hidden = session.scope_hidden`
 //       snapshot);
 //       unrealized (no roster entry, or a None value): queued for realize
@@ -36,8 +43,8 @@
 //   then the TEARDOWN list: every roster entry, in roster (map) order,
 //   whose ship is in no kept set, as (ship, instance). Python runs its
 //   unchanged teardown body on each.
-// Steady state: no realize call, an empty list, no Python run but the
-// GetWorldLocation getters (C fixed getters for engine objects).
+// Steady state: no realize call, an empty list, no Python run (engine
+// objects: the stock getters' reads are made here).
 //
 // THE SCOPE ARITHMETIC (render_scope.within_draw_distance, deleted): the
 // limit SHIP_DRAW_DISTANCE_GU, times (1 + SHIP_DRAW_HYSTERESIS) when
@@ -57,7 +64,11 @@
 //       view: the viewed set (not None); player: the game's player or
 //       None; centre: (x, y, z) in view coordinates or None; realize:
 //       realize(set, ships) for each set with ships to realize
-//   render_reconcile_counts() -> {"python_offsets": n}
+//   render_reconcile_counts() -> {"python_offsets", "python_locations",
+//       "python_containing": n}
+//   render_reconcile_reset_counts()      (reset_mission_state)
+//   render_reconcile_ships(set) -> list  the walk's read of a set's ships
+//                                        (tests)
 #pragma once
 
 #include <pybind11/pybind11.h>

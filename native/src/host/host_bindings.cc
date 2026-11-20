@@ -7511,6 +7511,35 @@ std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
     return r ? r->handle : fallback;
 }
 
+int set_order(std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::set_order");
+    out.clear();
+    if (dauntless::host::aitree::sets_manager_sync() < 0) return -1;
+    const std::vector<py::object>& order = si::host().order;
+    out.reserve(order.size());
+    for (const py::object& s : order) {  // no Python runs: INCREF only
+        Py_INCREF(s.ptr());
+        out.push_back(s.ptr());
+    }
+    return 0;
+}
+
+void set_ships(PyObject* set, std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::set_ships");
+    out.clear();
+    std::vector<roster::Member> members;
+    roster::snapshot(si::key_of(py::handle(set)), members);
+    out.reserve(members.size());
+    // Plain data until here; the members are live (the set holds them and
+    // no Python ran since the snapshot), INCREF'd before any can run.
+    for (const roster::Member& mb : members) {
+        if (!mb.ship) continue;
+        PyObject* o = si::member(mb.key);
+        Py_INCREF(o);
+        out.push_back(o);
+    }
+}
+
 }  // namespace dauntless::host::native_roster
 
 // ── SDK set iteration and lookup (set_iteration.h; Stage 7d Task 4) ─────────

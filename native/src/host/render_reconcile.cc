@@ -18,13 +18,17 @@
 #include <utility>
 #include <vector>
 
+#include "app_rows.h"
 #include "dauntless/combat/mirror.h"
+#include "dauntless/transform_store.h"
 #include "frames_rows.h"
 #include "getters_internal.h"
 #include "hide_mask.h"
 #include "instance_dict.h"
+#include "native_roster.h"
 #include "render_roster.h"
 #include "store_offmain.h"
+#include "sys_module.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -41,9 +45,30 @@ bool g_configured = false;
 double g_distance = 0.0;
 double g_hysteresis = 0.0;
 
-// Offsets frames.offset_between answered (a set with no live Set row, or an
-// unresolved frame): the §12 rule's count.
+// The §12 rule's counts (render_reconcile_counts; zeroed by
+// reset_mission_state, render_reconcile_reset_counts): offsets
+// frames.offset_between answered (a set with no live Set row, or an
+// unresolved frame); locations a class's own GetWorldLocation answered;
+// the player's containing set frames.containing_set answered (a class whose
+// GetContainingSet is not a C getter).
 std::int64_t g_python_offsets = 0;
+std::int64_t g_python_locations = 0;
+std::int64_t g_python_containing = 0;
+
+// RAII for the accessors' new references.
+std::vector<py::object> owned(std::vector<PyObject*>& raw) {
+    std::vector<py::object> out;
+    out.reserve(raw.size());
+    for (PyObject* o : raw) out.push_back(py::reinterpret_steal<py::object>(o));
+    raw.clear();
+    return out;
+}
+
+PyObject* name_of(PyObject*& slot, const char* text) {
+    if (slot == nullptr && (slot = PyUnicode_InternFromString(text)) == nullptr)
+        throw py::error_already_set();
+    return slot;
+}
 
 using Vec3 = std::array<double, 3>;
 
@@ -81,15 +106,17 @@ Vec3 triple(PyObject* seq) {
 // function, as the deleted walk called it): counted.
 std::optional<Vec3> python_offset(PyObject* a, PyObject* b) {
     ++g_python_offsets;
-    py::object f = py::module_::import("engine.systems.frames")
-                       .attr("offset_between");
+    py::object f = sys_module("engine.systems.frames").attr("offset_between");
     py::object r = f(py::handle(a), py::handle(b));
     if (r.is_none()) return std::nullopt;
     return triple(r.ptr());
 }
 
 // frames.offset_between(a, b): the Set rows' frames (frames_rows.h, kept by
-// push_set_frame's doors: ruling 9), Python's rule -- one set: zeros; two
+// push_set_frame's doors: ruling 9), Python's rule -- the same rule as the
+// combat library's frames_internal.h detail::offset_between, without its
+// set-manager membership refusal (Python's offset_between asks none, and a
+// viewed set outside the manager must still answer) -- one set: zeros; two
 // sets: the same system frame (an interned id >= 0, equal) gives
 // anchor_b - anchor_a, any other pair None. A set with no live Set row, or
 // whose frame is unresolved (frame_of raised at its door: Python would
@@ -111,30 +138,79 @@ std::optional<Vec3> offset_between(PyObject* a, PyObject* b) {
                 fb.anchor[2] - fa.anchor[2]};
 }
 
-// `ship.GetWorldLocation()` as three doubles: the method by attribute (the
-// SIM pose: the transform store for every engine object), its point read
-// as the slots' floats when provably so, else `.x` / `.y` / `.z`.
+// `ship.GetWorldLocation()` as three doubles, the SIM pose. Where the call
+// would reach the stock fixed getter (method_getters' verdict,
+// g_loc_verdicts: the type resolves it so, the instance dict lacks the
+// name) its body runs here: `self._xform` read, the transform store's
+// position, as getters_rosters.cc planet_location reads it (the doubles the
+// stock TGPoint3 would hold in its x / y / z slots: no point built). A
+// class with its own GetWorldLocation is called by attribute, counted
+// (python_locations: §12, the 9+10 patch rule), and its point read.
 Vec3 world_location(PyObject* ship) {
-    static PyObject* name = nullptr;  // interned, held for the process
-    if (name == nullptr &&
-        (name = PyUnicode_InternFromString("GetWorldLocation")) == nullptr)
-        throw py::error_already_set();
-    PyObject* loc = PyObject_CallMethodNoArgs(ship, name);
-    if (loc == nullptr) throw py::error_already_set();
-    py::object held = py::reinterpret_steal<py::object>(loc);
+    static PyObject* name = nullptr;
+    name_of(name, "GetWorldLocation");
+    py::object loc;
+    if (mg::reaches_fixed(mg::g_loc_verdicts, ship, name,
+                          "ObjectClass.GetWorldLocation")) {
+        PyObject* x = mg::read_xform(ship);
+        if (x == nullptr) throw py::error_already_set();
+        std::uint32_t i, g;
+        if (mg::exact_handle(x, &i, &g) && mg::g_vec.point != nullptr &&
+            mg::g_vec.point == registered_point_type() && mg::point_stock()) {
+            Py_DECREF(x);
+            mg::fast_hit(mg::kFastStoreRead);
+            try {
+                return dauntless::transform_store().position(i, g);
+            } catch (const std::exception& e) {
+                mg::store_failed(e);
+                throw py::error_already_set();
+            }
+        }
+        PyObject* p = mg::store_position_x(x);  // the getter's own way (steals x)
+        if (p == nullptr) throw py::error_already_set();
+        loc = py::reinterpret_steal<py::object>(p);
+    } else {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        ++g_python_locations;
+        PyObject* p = PyObject_CallMethodNoArgs(ship, name);
+        if (p == nullptr) throw py::error_already_set();
+        loc = py::reinterpret_steal<py::object>(p);
+    }
     double v[3];
-    if (mg::point_doubles(loc, v)) return Vec3{v[0], v[1], v[2]};
+    if (mg::point_doubles(loc.ptr(), v)) return Vec3{v[0], v[1], v[2]};
     Vec3 out{};
     const char* axes[3] = {"x", "y", "z"};
-    for (int i = 0; i < 3; ++i) {
-        PyObject* c = PyObject_GetAttrString(loc, axes[i]);
+    for (int k = 0; k < 3; ++k) {
+        PyObject* c = PyObject_GetAttrString(loc.ptr(), axes[k]);
         if (c == nullptr) throw py::error_already_set();
-        out[static_cast<std::size_t>(i)] = PyFloat_AsDouble(c);
+        out[static_cast<std::size_t>(k)] = PyFloat_AsDouble(c);
         Py_DECREF(c);
-        if (out[static_cast<std::size_t>(i)] == -1.0 && PyErr_Occurred())
+        if (out[static_cast<std::size_t>(k)] == -1.0 && PyErr_Occurred())
             throw py::error_already_set();
     }
     return out;
+}
+
+// frames.containing_set(player): None unless ids.implements(player,
+// "GetContainingSet") (getters_rosters.cc planet_contained's reading: the
+// name on the MRO), then player.GetContainingSet(). A C method descriptor
+// (Stage 4a's slot getter, every ObjectClass) is never an app_surface stub
+// and runs no Python frame: called here. Anything else (a Python function:
+// an override, or a marked stub implements() rejects) goes to
+// frames.containing_set itself, counted (python_containing).
+py::object containing_set(py::handle player) {
+    if (player.is_none()) return py::none();
+    static PyObject* name = nullptr;
+    name_of(name, "GetContainingSet");
+    PyObject* found = _PyType_Lookup(Py_TYPE(player.ptr()), name);  // borrowed
+    if (found == nullptr) return py::none();
+    if (!Py_IS_TYPE(found, &PyMethodDescr_Type)) {
+        ++g_python_containing;
+        return sys_module("engine.systems.frames").attr("containing_set")(player);
+    }
+    PyObject* r = PyObject_CallMethodNoArgs(player.ptr(), name);
+    if (r == nullptr) throw py::error_already_set();
+    return py::reinterpret_steal<py::object>(r);
 }
 
 // render_scope.within_draw_distance(pos, centre, shown=shown) (deleted).
@@ -162,25 +238,11 @@ void set_scope_visible(PyObject* ship, bool visible) {
     }
 }
 
-// getattr(o, name, None) as a new reference (nullptr: absent), or throws.
-PyObject* attr_or_null(PyObject* o, const char* name) {
-    PyObject* r = PyObject_GetAttrString(o, name);
-    if (r != nullptr) return r;
-    if (!PyErr_ExceptionMatches(PyExc_AttributeError))
-        throw py::error_already_set();
-    PyErr_Clear();
-    return nullptr;
-}
-
-// list(getattr(pSet, "_objects", {}).values()) (ship_iter.iter_set_objects).
-py::list set_objects(PyObject* set) {
-    PyObject* objs = attr_or_null(set, "_objects");
-    if (objs == nullptr) return py::list();
-    py::object held = py::reinterpret_steal<py::object>(objs);
-    py::object values = held.attr("values")();
-    PyObject* l = PySequence_List(values.ptr());
-    if (l == nullptr) throw py::error_already_set();
-    return py::reinterpret_steal<py::list>(l);
+// _iter_ships_in_set(set) from the set index (native_roster.h set_ships).
+std::vector<py::object> set_ships(PyObject* set) {
+    std::vector<PyObject*> raw;
+    native_roster::set_ships(set, raw);
+    return owned(raw);
 }
 
 py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
@@ -194,10 +256,7 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
 
     PyObject* const cur_player = player.ptr();
     // p_set = frames.containing_set(cur_player).
-    py::object p_set = py::none();
-    if (!player.is_none())
-        p_set = py::module_::import("engine.systems.frames")
-                    .attr("containing_set")(player);
+    const py::object p_set = containing_set(player);
     const bool have_centre = !centre_obj.is_none();
     const Vec3 centre = have_centre ? triple(centre_obj.ptr()) : Vec3{};
 
@@ -216,9 +275,6 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
         return true;
     };
 
-    py::object ship_cls =
-        py::module_::import("engine.appc.ships").attr("ShipClass");
-
     // live_ships: the kept roster keys (held, compared by identity).
     std::vector<py::object> kept_refs;
     std::unordered_set<PyObject*> kept;
@@ -226,13 +282,11 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
         if (kept.insert(ship.ptr()).second) kept_refs.push_back(ship);
     };
 
-    py::object sets = py::module_::import("App")
-                          .attr("g_kSetManager")
-                          .attr("_sets")
-                          .attr("values")();
-    py::iterator it = py::iter(sets);
-    for (; it != py::iterator::sentinel(); ++it) {
-        py::object pset = py::reinterpret_borrow<py::object>(*it);
+    // g_kSetManager._sets.values(), from the index's pushed order.
+    std::vector<PyObject*> raw_sets;
+    if (native_roster::set_order(raw_sets) < 0) throw py::error_already_set();
+    const std::vector<py::object> sets = owned(raw_sets);
+    for (const py::object& pset : sets) {
         const std::optional<Vec3> v_off = offset_between(view.ptr(), pset.ptr());
         const bool in_player_frame =
             !p_set.is_none() &&
@@ -240,12 +294,7 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
         if (!v_off && !in_player_frame) continue;
         py::list to_realize;
         std::vector<std::pair<py::object, bool>> decisions;
-        const py::list objs = set_objects(pset.ptr());
-        for (py::handle h : objs) {
-            const int is_ship = PyObject_IsInstance(h.ptr(), ship_cls.ptr());
-            if (is_ship < 0) throw py::error_already_set();
-            if (is_ship == 0) continue;
-            py::object ship = py::reinterpret_borrow<py::object>(h);
+        for (const py::object& ship : set_ships(pset.ptr())) {
             const rr::EntryRef e = rr::find_key(ship.ptr());
             const bool realized = e && !e->value.is_none();
             // -1 no decision, else visible.
@@ -286,7 +335,6 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
         for (const auto& [ship, vis] : decisions)
             set_scope_visible(ship.ptr(), vis);
     }
-    if (PyErr_Occurred()) throw py::error_already_set();
 
     // REMOVALS: every roster entry whose ship is in no kept set, in order.
     py::list teardown;
@@ -318,8 +366,22 @@ void install(py::module_& m) {
     m.def("render_reconcile_counts", [] {
         py::dict d;
         d["python_offsets"] = g_python_offsets;
+        d["python_locations"] = g_python_locations;
+        d["python_containing"] = g_python_containing;
         return d;
-    }, "{'python_offsets': n}: offsets frames.offset_between answered.");
+    }, "The §12 counts: offsets frames.offset_between answered, locations "
+       "a class's own GetWorldLocation answered, player sets "
+       "frames.containing_set answered.");
+    m.def("render_reconcile_reset_counts", [] {
+        g_python_offsets = g_python_locations = g_python_containing = 0;
+    }, "Zero the counts (reset_mission_state).");
+    m.def("render_reconcile_ships", [](py::handle set) {
+        py::list out;
+        for (const py::object& o : set_ships(set.ptr())) out.append(o);
+        return out;
+    }, py::arg("set"),
+       "The walk's read of a set's ships (host_loop._iter_ships_in_set's "
+       "list), from the set index (tests).");
 }
 
 }  // namespace dauntless::host::render_reconcile
