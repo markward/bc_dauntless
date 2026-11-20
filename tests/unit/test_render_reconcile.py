@@ -391,6 +391,43 @@ def test_a_ship_in_two_kept_sets_is_decided_after_its_realize(hl, session):
     assert not _hidden(sess, p)
 
 
+def test_a_second_set_reads_the_first_sets_scope_decision(hl, session):
+    """Final review W-2: the hysteresis reads the scope bit LIVE, as the
+    deleted walk's ``shown=iid not in hidden`` did (``hidden`` aliased
+    ``session.scope_hidden``, which ``_set_scope_visible`` updated after
+    each set). A shown ship held by two kept sets of one frame: the first
+    set (Ona1, offset 0) puts it past 1.1x the limit and hides it; the
+    second (Ona2) puts it at 1.05x, inside the hysteresis band, where the
+    first set's decision makes it ``shown=False``, so it stays hidden (a
+    start-of-walk snapshot would read it shown and show it again)."""
+    from engine.systems import frames
+    from tests.helpers.mapped_regions import load_region
+    sess, r = session
+    ona1 = load_region("Ona", "Ona1")
+    ona2 = load_region("Ona", "Ona2")
+    off = frames.offset_between(ona1, ona2)
+    norm = sum(c * c for c in off) ** 0.5
+    assert norm > 2.15 * L          # Ona1's reading is past 1.1x the limit
+    order = list(App.g_kSetManager._sets.values())
+    assert order.index(ona1) < order.index(ona2)
+    p = _add_ship(ona1, "Player")
+    _set_player(p)
+    # Ona2 reads the ship at loc + off: at its origin first, shown.
+    twice = _add_ship(ona1, "Twice", tuple(-c for c in off))
+    ona2.AddObjectToSet(twice, "Twice")
+    hl._reconcile_runtime_instances(sess, r)
+    assert twice in sess.ship_instances and not _hidden(sess, twice)
+
+    # Ona1: |loc| = |off| - 1.05 L > 1.1 L (hide); Ona2: |loc + off| =
+    # 1.05 L, in (L, 1.1 L].
+    band = 1.05 * L / norm
+    twice.SetTranslateXYZ(*(c * (band - 1.0) for c in off))
+    hl._reconcile_runtime_instances(sess, r)
+
+    assert _hidden(sess, twice)
+    assert not _hidden(sess, p)
+
+
 def test_a_rowless_set_reads_its_frame_from_python(hl, session):
     """A set with no Set row (a test's forget_row): its offsets are
     frames.offset_between's, called by attribute and counted (the §12

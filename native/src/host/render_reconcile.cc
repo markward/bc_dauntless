@@ -257,18 +257,17 @@ py::list reconcile(py::handle view, py::handle player, py::handle centre_obj,
     const bool have_centre = !centre_obj.is_none();
     const Vec3 centre = have_centre ? triple(centre_obj.ptr()) : Vec3{};
 
-    // hidden = session.scope_hidden, as the walk began: the entries whose
-    // instance was scope-hidden then (held: the walk's callouts may drop
-    // nothing, but a pointer outlives no entry here).
-    std::vector<rr::EntryRef> roster = rr::snapshot();
-    std::unordered_set<const rr::Entry*> scoped;
-    for (const rr::EntryRef& e : roster)
-        if ((e->hide & hm::kScope) != 0) scoped.insert(e.get());
+    // shown = iid not in session.scope_hidden, read LIVE (final review
+    // W-2): the deleted walk's `hidden` ALIASED session.scope_hidden, which
+    // _set_scope_visible updated after each set, so a ship held by two kept
+    // sets is decided in the second with the first set's decision. The scope
+    // bit of every roster entry holding the instance, as set_scope_visible
+    // writes it, now.
     std::vector<rr::Entry*> same;
     auto shown = [&](const rr::EntryRef& e) {
         rr::find_by_value(e->value.ptr(), same);
         for (const rr::Entry* x : same)
-            if (scoped.count(x) != 0) return false;
+            if ((x->hide & hm::kScope) != 0) return false;
         return true;
     };
 
