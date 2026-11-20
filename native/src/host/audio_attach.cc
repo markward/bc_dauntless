@@ -51,6 +51,10 @@ struct Record {
     py::object node;          // the attach node, held as the _Entry held it
     bool prev_set = false;
     Vec3 prev{0.0, 0.0, 0.0};
+    // In the table now: set by put, cleared by every way out (put's
+    // replace, drop, clear), so the pump's "detached by a callout" test is
+    // O(1) (P-27) with the same answer as a scan.
+    bool live = false;
 };
 
 using RecordPtr = std::shared_ptr<Record>;
@@ -88,8 +92,10 @@ void put(RecordPtr rec) {
     auto& t = table();
     const std::ptrdiff_t i = find(rec->pid);
     RecordPtr old;
+    rec->live = true;
     if (i >= 0) {
         old = std::move(t[static_cast<std::size_t>(i)]);
+        old->live = false;
         t[static_cast<std::size_t>(i)] = std::move(rec);
     } else {
         t.push_back(std::move(rec));
@@ -103,17 +109,14 @@ void drop(const RecordPtr& rec) {
     for (auto it = t.begin(); it != t.end(); ++it) {
         if (*it == rec) {
             RecordPtr gone = std::move(*it);
+            gone->live = false;
             t.erase(it);
             return;
         }
     }
 }
 
-bool in_table(const RecordPtr& rec) {
-    for (const RecordPtr& r : table())
-        if (r == rec) return true;
-    return false;
-}
+bool in_table(const RecordPtr& rec) { return rec->live; }
 
 // A location read that raised: an Exception is the deleted `except
 // Exception: return None` (the record drops); anything else propagates.
@@ -362,6 +365,7 @@ const RecordPtr& record(std::uint32_t pid) {
 void clear() {
     std::vector<RecordPtr> gone;
     gone.swap(table());
+    for (const RecordPtr& r : gone) r->live = false;
     g_python_nodes = g_python_locations = g_python_containing = g_python_offsets = 0;
     // `gone` released here, the table already empty.
 }

@@ -9567,14 +9567,15 @@ def drive_viewscreen_static_and_brightness(r, controller, ramp, dt,
         controller._vs_off_texture_sent = off_path
 
 
-def _apply_bridge_player_visibility(r, player_iid, *, is_bridge, spv_open,
-                                    scope_hidden=False) -> None:
+def _apply_bridge_player_visibility(r, player_iid, *, is_bridge,
+                                    spv_open) -> None:
     """Hide the player ship while in bridge view so it doesn't appear on its
     own viewscreen feed (and the centre-mounted forward cam doesn't clip its
     hull). No-op while the Ship Property Viewer owns the frame (it manages
     visibility itself). Records a "bridge" hull_visibility reason each frame;
     the push happens in `hull_visibility.flush`, which also folds in the render
-    scope, so `scope_hidden` and `r` are kept only for the callers' signature.
+    scope, so `r` is kept only for the callers' signature (the unused
+    `scope_hidden` kwarg went with Stage 11+12 Task P, P-11).
     The running lights go dark with the hull through the same reason."""
     if spv_open or player_iid is None or not is_bridge:
         return
@@ -13845,9 +13846,7 @@ def run(mission_name: Optional[str] = None,
             # cutscene exterior empty — the ship you're watching is invisible.
             _apply_bridge_player_visibility(
                 r, _player_iid_vs,
-                is_bridge=view_mode.is_bridge and _cc is None, spv_open=_spv_open,
-                scope_hidden=(session is not None
-                              and _player_iid_vs in session.scope_hidden))
+                is_bridge=view_mode.is_bridge and _cc is None, spv_open=_spv_open)
 
             # Audio listener (skipped while paused — silence the rumble).
             if not pause.sim_frozen:

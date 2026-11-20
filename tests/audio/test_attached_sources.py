@@ -521,3 +521,40 @@ def test_the_pump_refuses_inside_a_released_compute(audio, scene):
         during, ow.MOTION_TIMER)
     assert got is not None and "audio_pump" in str(got), got
     assert "released compute" in str(got), got
+
+
+def test_a_record_a_callout_detaches_or_replaces_is_skipped_this_pump(audio):
+    """P-27 (the O(1) liveness flag keeps the scan's answer): the pump walks
+    a snapshot; a record a callout detaches, or replaces by re-attaching its
+    id, is skipped (a replacement waits for the next pump)."""
+    snd = audio.GetSound("Torp")
+    log = []
+
+    class _Hook:
+        def __init__(self, tag, act=None):
+            self.tag, self.act = tag, act
+
+        def GetWorldLocation(self):
+            log.append(self.tag)
+            if self.act:
+                self.act()
+            return _Loc(1.0, 2.0, 3.0)
+
+    first = _Hook("first")           # (Play reads each node once: no action yet)
+    h1 = snd.Play(attach_node=first)
+    h2 = snd.Play(attach_node=_Hook("second"))
+    h3 = snd.Play(attach_node=_Hook("third"))
+    first.act = lambda: attached_sources.detach(h2)
+    del log[:]
+    attached_sources.pump(dt=0.016)
+    assert log == ["first", "third"]
+    assert _dauntless_host.audio_attached() == [h1._pid, h3._pid]
+
+    del log[:]
+    replacement = _Hook("replacement")
+    first.act = lambda: attached_sources.attach(h3, replacement)
+    attached_sources.pump(dt=0.016)
+    assert log == ["first"], "the replaced record ran, or its new one did"
+    first.act = None
+    attached_sources.pump(dt=0.016)
+    assert log[1:] == ["first", "replacement"]

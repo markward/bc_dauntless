@@ -594,7 +594,7 @@ def test_the_bridge_view_toggle_does_not_reshow_a_scope_hidden_player():
     _scope_hide(1)
     hull_visibility.begin_frame()
     host_loop._apply_bridge_player_visibility(
-        r, 1, is_bridge=False, spv_open=False, scope_hidden=True)
+        r, 1, is_bridge=False, spv_open=False)
     _flush(r, sess)
     assert r.visible[1] is False
     _scope_hide(1, False)
