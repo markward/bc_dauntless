@@ -147,14 +147,19 @@ def _call(w, c):
 
 def observe_attached(w):
     """THE attached-table observer (spec §9 R4): ``[source label, prev
-    position hex or None]`` per entry in the table's order. The task that
-    makes the table native (E1, ``audio_attach.{h,cc}``) retargets exactly
-    this function to its readback (same rows)."""
-    from engine.audio import attached_sources
+    position hex or None]`` per entry in the table's order. Retargeted by
+    Task E1 to the native table's readback (native/src/host/
+    audio_attach.h): ``_h.audio_attached()`` (the playing ids, in order)
+    and ``_h.audio_attached_prev(pid)`` (the previous position, None
+    before the first pump); a source's label is its handle's (looked up
+    by playing id among the handles played: a record's id is a live
+    handle's, as the deleted dict's key was)."""
+    import _dauntless_host as _h
+    by_pid = {h._pid: h for h in w.handles if h._pid}
     rows = []
-    for entry in attached_sources._attached.values():
-        prev = entry.prev_pos
-        rows.append([w.labels.get(entry.handle),
+    for pid in _h.audio_attached():
+        prev = _h.audio_attached_prev(pid)
+        rows.append([w.labels.get(by_pid.get(pid)),
                      None if prev is None else [float(x).hex()
                                                 for x in prev]])
     return rows
@@ -190,8 +195,10 @@ def observe_owner_frames(w):
 #: (module, function, production text, driver text). engine/host_loop.py
 #: ``tick_audio`` at 83a917154: ``viewed = _frames.viewing_set()`` :282,
 #: ``scene_scope.set_active_frame(...)`` :283, ``attached_sources.pump(``
-#: :286. Not mirrored (they read no attached source): the hum allocator,
-#: the hum diagnostic, the listener update, the music pump.
+#: :286 (Task E1: the viewed set passed on, ``pump(dt, viewed)``; the
+#: driver passes its own ``viewed``). Not mirrored (they read no attached
+#: source): the hum allocator, the hum diagnostic, the listener update, the
+#: music pump.
 PRODUCTION_STEPS = (
     ("engine.host_loop", "tick_audio",
      "viewed = _frames.viewing_set()", "viewed = frames.viewing_set()"),
@@ -223,7 +230,7 @@ def drive_frame(w, frame, beat):
     viewed = frames.viewing_set()
     scene_scope.set_active_frame(
         frames.frame_of(viewed).key if viewed is not None else None)
-    attached_sources.pump(w.dt)
+    attached_sources.pump(w.dt, viewed)
     if frame is None:
         return None
     row = {"frame": frame, "dt": float(w.dt).hex(),

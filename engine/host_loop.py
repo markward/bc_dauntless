@@ -286,7 +286,7 @@ def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
     scene_scope.set_active_frame(_frames.frame_of(viewed).key if viewed is not None else None)
     # Guide §9, in order: (1) attached emitters from their nodes,
     # (2) the nearest-≤4 hum allocator, (3) the listener from the active camera.
-    attached_sources.pump(dt if source_dt is None else source_dt)
+    attached_sources.pump(dt if source_dt is None else source_dt, viewed)
     hum_allocator.maybe_update(camera_position, _time_mod.monotonic())
     # Dev-only diagnostic (F8-toggled, --developer only): a single boolean
     # short-circuit inside maybe_report keeps this out of the 60 Hz hot path
@@ -7604,6 +7604,9 @@ def reset_mission_state(renderer=None) -> None:
     # mission's ships and instances (empty after the session's teardown on
     # a swap), the frame's force-python set and the item counts.
     _native_host.render_roster_reset()
+    # The attached-source table (Stage 11+12 Task E1, audio_attach.h): the
+    # old mission's sounds and their nodes, and its python-node counts.
+    _native_host.audio_attach_clear()
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked

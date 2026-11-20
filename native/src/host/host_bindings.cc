@@ -53,6 +53,7 @@
 #include "render_roster.h"
 #include "hide_mask.h"
 #include "render_reconcile.h"
+#include "audio_attach.h"
 #include "rock_ghosts.h"
 
 #include <algorithm>
@@ -22426,6 +22427,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     dauntless::host::hide_mask::install(m);
     dauntless::host::render_reconcile::install(m);
     dauntless::host::collision_stops::install(m);
+    dauntless::host::audio_attach::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {

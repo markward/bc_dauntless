@@ -15,7 +15,7 @@ import types
 import pytest
 
 os.environ.setdefault("OPEN_STBC_AUDIO", "0")
-pytest.importorskip("_dauntless_host")
+_dauntless_host = pytest.importorskip("_dauntless_host")
 
 import App
 from engine.appc import warp
@@ -59,8 +59,8 @@ def _ship(set_name):
 
 
 def _attached_owner(handle):
-    entry = attached_sources._attached.get(handle._pid)
-    return None if entry is None else entry.node._owner()
+    node = attached_sources.attached_node(handle)
+    return None if node is None else node._owner()
 
 
 @pytest.mark.parametrize("name", ["Enter Warp", "Exit Warp"])
@@ -102,8 +102,8 @@ def test_the_tunnels_warp_sounds_are_attached_to_the_warping_ship(
     assert sounds[0][1] == pytest.approx(burst[0] - warp._SFX_ENTER_FLASH_AT)
     for action, _ in sounds:
         assert action._ship is ship
-        before = set(attached_sources._attached)
+        before = set(_dauntless_host.audio_attached())
         action._do_play()
-        new = set(attached_sources._attached) - before
+        new = set(_dauntless_host.audio_attached()) - before
         assert len(new) == 1
-        assert attached_sources._attached[new.pop()].node._owner() is ship
+        assert _dauntless_host.audio_attached_node(new.pop())._owner() is ship

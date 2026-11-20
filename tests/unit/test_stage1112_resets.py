@@ -264,3 +264,32 @@ class _Owner:
 
     def __init__(self, ship_instances):
         self.ship_instances = ship_instances
+
+
+def test_audio_records_cleared_by_reset():
+    """Task E1: the attached-source table (audio_attach.h): each record
+    holds its node (and a row record names its owner's row); left held, an
+    old mission's (or test's) sounds would be pumped in the next one. The
+    python-node count goes with it."""
+    from engine import host_loop
+    from engine.audio import attached_sources
+
+    class _Node:
+        def GetWorldLocation(self):
+            return None
+
+    node = _Node()
+    for reset in (lambda: host_loop.reset_mission_state(None),
+                  _in_flight_resets):
+        _h.audio_attach_node(7, node)
+        assert _h.audio_attached() == [7]
+        assert attached_sources.attached_node(_playing(7)) \
+            is node
+        reset()
+        assert _h.audio_attached() == []
+        assert _h.audio_attach_counts()["python_nodes"] == 0
+
+
+def _playing(pid):
+    from engine.audio.tg_sound import _PlayingSound
+    return _PlayingSound(pid)

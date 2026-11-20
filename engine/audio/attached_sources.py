@@ -7,7 +7,10 @@ world transform into the emitter every frame.
 We have no scene graph. In the deferred-renderer model Python owns object
 transforms and `ObjectClass.GetNode()` hands back an `_ObjectNodeRef` — a weak
 handle to the owning object exposing `GetWorldLocation()`. So the "node" here
-is that ref, and this module is BC's per-frame copy.
+is that ref, and this module is BC's per-frame copy: its table and pump are
+native since Stage 11+12 Task E1 (native/src/host/audio_attach.h); the
+functions here forward to it, and node_world_position stays for its other
+callers (TGSound.Play's launch position, TGSoundAction, the hum allocator).
 
 Weakness matters: a queued torpedo sound must never keep a dead ship alive, and
 a GC'd owner must drop out of the pump rather than freeze its emitter in place.
@@ -16,12 +19,15 @@ from __future__ import annotations
 
 from typing import Optional
 
+from engine.appc.objects import _ObjectNodeRef
 from engine.systems import frames
 
 try:
     import _dauntless_host
+    _h = _dauntless_host
     _audio = _dauntless_host.audio
 except (ImportError, AttributeError):
+    _h = None
     _audio = None  # tests can still import the module shape
 
 
@@ -101,29 +107,43 @@ def node_world_position(node) -> Optional[tuple[float, float, float]]:
     return (x + off[0], y + off[1], z + off[2])
 
 
-class _Entry:
-    __slots__ = ("handle", "node", "prev_pos")
+# The table and the pump are native (native App layer Stage 11+12 Task E1,
+# native/src/host/audio_attach.h): records keyed by the playing id, in
+# attach order (a re-attach replaces its record in place). A node that is
+# an _ObjectNodeRef of an owner with an Object row is pumped from the row
+# (the transform store's position, the Set rows' frames) and runs no
+# Python; any other node is read through its GetWorldLocation by the C
+# pump, with node_world_position's checks, counted
+# (`_dauntless_host.audio_attach_counts()["python_nodes"]`).
+# reset_mission_state and tests/helpers/in_flight.py empty it.
 
-    def __init__(self, handle, node) -> None:
-        self.handle = handle
-        self.node = node
-        self.prev_pos: Optional[tuple[float, float, float]] = None
-
-
-# Keyed by the playing-source id so a re-attached handle replaces cleanly.
-_attached: dict[int, _Entry] = {}
+# pump()'s "ask frames.viewing_set() now" default (tick_audio passes the
+# view it has already computed).
+_VIEWING = object()
 
 
 def attach(handle, node) -> None:
     """Track `handle` against `node` until the handle stops or the node dies."""
     if handle is None or node is None or not handle._pid:
         return
-    _attached[handle._pid] = _Entry(handle, node)
+    if type(node) is _ObjectNodeRef:
+        owner = node._owner()
+        if owner is not None:
+            _h.audio_attach(handle._pid, owner, node)
+            return
+    _h.audio_attach_node(handle._pid, node)
 
 
 def detach(handle) -> None:
     if handle is not None and handle._pid:
-        _attached.pop(handle._pid, None)
+        _h.audio_detach(handle._pid)
+
+
+def attached_node(handle):
+    """The node `handle` is attached to, or None when it is not."""
+    if handle is None or not handle._pid:
+        return None
+    return _h.audio_attached_node(handle._pid)
 
 
 def owner_frame(handle):
@@ -134,54 +154,35 @@ def owner_frame(handle):
     started in: `scene_scope.set_active_frame` asks this so a sound follows
     its owner across a set change (the player's "Enter Warp" into BC's warp
     set) instead of being stopped with the frame the owner left."""
-    if handle is None or not handle._pid:
+    node = attached_node(handle)
+    if node is None:
         return None
-    entry = _attached.get(handle._pid)
-    if entry is None:
-        return None
-    node_set = frames.containing_set(entry.node)
+    node_set = frames.containing_set(node)
     frame = frames.frame_of(node_set) if node_set is not None else None
     return frame.key if frame is not None else None
 
 
-def pump(dt: float) -> None:
+def pump(dt: float, viewed=_VIEWING) -> None:
     """Copy every attached node's world position and velocity into its source.
 
     Velocity is the per-frame position delta (guide §4/§6), in raw game units
     per second. Called once per tick from host_loop.tick_audio, before the
-    listener update so the positional math sees current source positions.
+    listener update so the positional math sees current source positions,
+    with the viewed set it computed (`viewed`; default: frames.
+    viewing_set() now). Positions are expressed in that set's coordinates
+    (node_world_position's rule).
 
-    Also reaps entries whose handle has gone dead (see
+    Also reaps records whose source has finished (see
     `_PlayingSound.is_live`): a one-shot's C++ AudioSystem source is reaped
-    (`sources_.erase`) as soon as the backend reports it stopped, but nothing
-    tells this Python-side pump; without this check every one-shot ever
-    played (e.g. every phaser "Start" sound) would leave a permanent entry
-    issuing a dead-pid set_position forever.
+    (`sources_.erase`) as soon as the backend reports it stopped; without
+    this every one-shot ever played (e.g. every phaser "Start" sound) would
+    leave a permanent record issuing a dead-pid set_position forever.
+    The body is native (audio_attach.h).
     """
-    for pid, entry in list(_attached.items()):
-        if not entry.handle.is_live():
-            del _attached[pid]
-            continue
-        pos = node_world_position(entry.node)
-        if pos is None:                    # owner GC'd or unresolvable
-            del _attached[pid]
-            continue
-        entry.handle.SetPosition(*pos)
-        if entry.prev_pos is not None and dt > 0.0:
-            vx = (pos[0] - entry.prev_pos[0]) / dt
-            vy = (pos[1] - entry.prev_pos[1]) / dt
-            vz = (pos[2] - entry.prev_pos[2]) / dt
-            # Discontinuity guard (review #1): a ship teleport during a warp
-            # set-swap must not be differentiated as motion. Nothing in this
-            # game legitimately moves at or above SPEED_OF_SOUND_GU, so a
-            # derived speed >= c is definitionally a teleport/cut.
-            if (vx * vx + vy * vy + vz * vz) >= SPEED_OF_SOUND_GU ** 2:
-                vx = vy = vz = 0.0
-        else:
-            vx = vy = vz = 0.0
-        entry.handle.SetVelocity(vx, vy, vz)
-        entry.prev_pos = pos
+    if viewed is _VIEWING:
+        viewed = frames.viewing_set()
+    _h.audio_pump(dt, viewed)
 
 
 def reset_for_tests() -> None:
-    _attached.clear()
+    _h.audio_attach_clear()

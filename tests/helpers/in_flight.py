@@ -24,7 +24,6 @@ as it cleared the Python list.
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    ("engine.audio.attached_sources", "_attached"),
     ("engine.audio.hum_allocator", "_humming"),
     # The per-ship breakup throttle: a stale _pending_wear entry re-runs a
     # split on a ship that no longer exists. (The detached hull chunks are
@@ -97,4 +96,8 @@ IN_FLIGHT_RESETS = (
     # test's) ships stay alive and a later frame's feeds would walk them.
     # With it the frame's force-python set and the render-feed counts.
     ("_dauntless_host", "render_roster_reset"),
+    # The attached-source table (Stage 11+12 Task E1, audio_attach.h): each
+    # record holds its node; left held, an old arm's (or test's) sounds
+    # would be pumped (and their nodes kept alive) in the next one.
+    ("_dauntless_host", "audio_attach_clear"),
 )
