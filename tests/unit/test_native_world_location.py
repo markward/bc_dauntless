@@ -107,12 +107,26 @@ def test_the_native_store_path_builds_the_point_natively(monkeypatch, name):
 
 
 def test_an_unregistered_point_class_is_not_a_stale_handle():
+    """A fresh process with no TGPoint3 registered: a LIVE handle's point
+    raises SystemError, never the RuntimeError a stale handle gets.
+
+    Since Stage 11+12 Task A2 (store_offmain.h, ruling 6) transform_alloc
+    reads native_combat._MAIN_IDENT, importing engine.appc.native_combat,
+    which imports engine.appc.math and so registers TGPoint3. The process
+    therefore names its own thread the main one through a bare stand-in
+    module (all the alloc reads), and checks the point class was never
+    imported before the read."""
     import subprocess
     import sys
     import os
     code = (
+        "import sys, threading, types\n"
+        "nc = types.ModuleType('engine.appc.native_combat')\n"
+        "nc._MAIN_IDENT = threading.get_ident()\n"
+        "sys.modules['engine.appc.native_combat'] = nc\n"
         "import _dauntless_host as h\n"
         "i, g = h.transform_alloc()\n"
+        "assert 'engine.appc.math' not in sys.modules\n"
         "try:\n"
         "    h.transform_point(i, g)\n"
         "except RuntimeError as e:\n"
