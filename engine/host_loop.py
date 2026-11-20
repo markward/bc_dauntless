@@ -5985,21 +5985,66 @@ def _authored_backdrops(pSet):
     return aggregate_for_renderer(pSet, _paths.game_root())
 
 
+# The backdrop memo (Stage 11+12 Task D4): ONE entry,
+# (key, pSet, model, result, projected). The pSet and model are held so an
+# id() in the key cannot be recycled while the entry stands.
+_backdrop_memo = None
+# The list object last handed to the renderer (`_push_backdrops`).
+_backdrop_pushed = None
+
+
+def _backdrop_memo_clear() -> None:
+    """Forget the memo and the last push (reset_mission_state)."""
+    global _backdrop_memo, _backdrop_pushed
+    _backdrop_memo = None
+    _backdrop_pushed = None
+
+
+def _push_backdrops(renderer, backdrops) -> None:
+    """r.set_backdrops(backdrops), skipped when it is the very list object
+    the renderer was last given (the memo returned it again)."""
+    global _backdrop_pushed
+    if backdrops is _backdrop_pushed:
+        return
+    renderer.set_backdrops(backdrops)
+    _backdrop_pushed = backdrops
+
+
 def _aggregate_backdrops(pSet):
     """Backdrop descriptors for the active set.
 
     Procedural toggle ON  -> map-driven sky (the sector model projected from
     this system's vantage), falling back to authored backdrops if the system
     is unmapped. Toggle OFF -> stock BC (authored backdrops).
+
+    Memoised on (set, set name, toggle, id(model)); a projected hit returns
+    the SAME list object. Authored backdrops read a mutable set, so that
+    branch is always recomputed and the previous list is returned only when
+    the new one is equal to it.
     """
-    name = pSet.GetName() if pSet is not None else None
-    if r.procedural_sky_enabled():
+    global _backdrop_memo
+    procedural = bool(r.procedural_sky_enabled())
+    model = None
+    if procedural:
         from engine.appc import sky_projection as sp
         model = sp.load_sector_model()
+    name = pSet.GetName() if pSet is not None else None
+    key = (id(pSet), name, procedural, id(model))
+    memo = _backdrop_memo
+    hit = memo is not None and memo[0] == key
+    if procedural:
+        if hit and memo[4]:
+            return memo[3]
         vantage = sp.vantage_for_set(pSet, model)
         if vantage is not None:
-            return sp.project_sky(vantage, model)
-    return _authored_backdrops(pSet)
+            out = sp.project_sky(vantage, model)
+            _backdrop_memo = (key, pSet, model, out, True)
+            return out
+    out = _authored_backdrops(pSet)
+    if hit and not memo[4] and memo[3] == out:
+        return memo[3]
+    _backdrop_memo = (key, pSet, model, out, False)
+    return out
 
 
 # BC's universal NIF→world scale.  Sourced from BC's ModelPropertyEditor
@@ -7456,6 +7501,7 @@ def reset_mission_state(renderer=None) -> None:
     """
     from engine.appc import ship_lifecycle
     ship_lifecycle.reset()
+    _backdrop_memo_clear()
     hull_visibility.clear()
     from engine.appc import collision_state as _collision_state
     _collision_state.clear()
@@ -13945,7 +13991,7 @@ def run(mission_name: Optional[str] = None,
                 # itself stands), so this is the last chance to see it.
                 if not r.procedural_sky_enabled():
                     _note_static_backdrops(backdrops)
-            r.set_backdrops(backdrops)
+            _push_backdrops(r, backdrops)
 
             # In-warp lighting: the system's sun is gone (torn down at burst), so
             # replace the earlier set_lighting() with a cool warp-tunnel key from
