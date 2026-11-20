@@ -48,8 +48,13 @@ from tests.unit.test_native_k2_dispatch import (  # noqa: E402
 # The Vor'cha's render instance, far from the origin (a float32 would round
 # it: the relative point must be formed in double).
 FAR = (1e6 + 0.3, -3e5 + 0.1, 7.5)
-# A view shift for the Vor'cha's set (frames.view_offset): not zero.
+# A view shift for the Vor'cha's set (frames.view_offset): not zero. It
+# shifts the kernel's TRACE only; the drain shifts a splash by the INSTANCE's
+# own sim_view_offset (INST_SHIFT, a different value: the two differ only in
+# the frame after a view / set change before the next sync push). Ruling 13,
+# Mark 2026-11-20: unify (it was SHIFT, the set's offset at contact time).
 SHIFT = (0.25, -1.5, 3.0)
+INST_SHIFT = (-0.75, 2.0, 0.5)
 HULL_BOX = ((0.0, 0.5, 0.0), (1.2, 2.5, 0.6))
 
 
@@ -104,6 +109,11 @@ class Arm:
             v = w.ships["Vorcha"]
             if hull_box:
                 v._shield_hull_box = HULL_BOX
+            if native and isinstance(view, tuple):
+                # The instance's own sim view offset (no transform slot:
+                # index -1 leaves its drawn pose alone): what the drain reads.
+                for i in iids.values():
+                    host_io.set_instance_sim_source(i, -1, 0, 1.0, INST_SHIFT)
             self._spy(mp, view, iids)
             if setup is not None:
                 setup(w, mp)
@@ -174,8 +184,9 @@ class Arm:
 def _expected_hits(ref, nat, iid, view):
     """The splash the deleted beam_contact pushed for each of the oracle
     arm's contacts (its inputs: the World's beam_contact rows), worked out
-    here: the bubble entry, else the point, shifted by the set's view
-    offset (frames.shifted), minus the native arm's instance translation at
+    here: the bubble entry, else the point, shifted by the INSTANCE's view
+    offset at the drain (`view`: its sim_view_offset, as HIT_PRESENT does;
+    ruling 13), minus the native arm's instance translation at
     its drain (host_io._instance_relative), the phaser intensity, the
     bank's splash radius (combat.weapon_splash_radius)."""
     t = nat.translation.get("Vorcha")
@@ -224,7 +235,8 @@ def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
         [tuple(c) for c in ref.contacts()]
     bubbles = [c[6] is not None for c in ref.contacts()]
     assert all(bubbles) if hull_box else not any(bubbles), bubbles
-    assert nat.as_hits() == _expected_hits(ref, nat, instance, view)
+    assert nat.as_hits() == _expected_hits(
+        ref, nat, instance, None if view is None else INST_SHIFT)
     assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
         (bank.__dict__["_nslot"], nc.slot(nat.w.ships["Vorcha"]))

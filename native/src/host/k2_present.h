@@ -20,9 +20,8 @@
 //             unknown (the kernel could not read the target's shields; the
 //             deleted Python evaluated combat.shields_block itself), its
 //             power level not an index of PHASER_INTENSITY_SCALE (Python
-//             raised IndexError), or an instance id with no view offset for
-//             its set (the driver sends one for every set of the step);
-//             the first one since the counts' reset is named once
+//             raised IndexError); the first one since the counts' reset is named
+//             once
 //             (take_fresh -> combat_k2_drain's return -> the K2 refusals'
 //             one-line log; E1 review M2);
 //   the point the Python rebuilt (_k2_points): the impact IS target_pos on
@@ -39,8 +38,10 @@
 //             a Python patch of GetMaxDamage / GetDamageRadiusFactor is not
 //             seen, as the damage pulse never saw one);
 //   shields up: with an instance id, the splash at the bubble entry (else
-//             the point), shifted into VIEW coordinates (frames.shifted:
-//             the point itself for a zero offset), minus the instance's
+//             the point), shifted into VIEW coordinates by the INSTANCE's
+//             sim_view_offset at presentation (ruling 13, Mark 2026-11-20:
+//             unify; as HIT_PRESENT; the point itself for a zero offset or a
+//             stale id), minus the instance's
 //             double translation (a stale instance pushes nothing), narrowed,
 //             through the shield_hit binding's body (rgba 0: the default
 //             glow); no instance id: nothing (beam_contact's return);

@@ -126,7 +126,7 @@ def _rest_values(e, objs):
     """(point, normal, bubble, tick_damage, radius) of a queued rest, as the
     deleted Python worked them out (host_loop._phaser_contact)."""
     (_b, _t, _s, _y, emitter, target_pos, dist, _aim, impact, normal, tier,
-     bubble, _shields, _flush, level, _iid, _view) = e
+     bubble, _shields, _flush, level, _iid) = e
     bank = objs[0]
     point = _point(impact, tier, emitter, target_pos, bubble)
     if -3 <= level < 3:

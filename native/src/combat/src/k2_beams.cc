@@ -642,14 +642,6 @@ bool Walker::queue_contact() {
     e.level = y->_power_level;
     const auto it = ctx_.iids.find(s_.target);
     if (it != ctx_.iids.end() && !it->second.bad) e.iid = it->second.id;
-    const ObjectRow* t = objrow(s_.target);
-    if (t && set_ok(m_, t->_containing_set)) {
-        const auto vo = ctx_.view_offsets.find(t->_containing_set);
-        if (vo != ctx_.view_offsets.end()) {
-            e.view_known = true;
-            e.view_offset = vo->second;
-        }
-    }
     s_.rests.push_back(std::move(e));
     ++c_.batched_contacts;
     s_.st = St::BANK_NEXT;

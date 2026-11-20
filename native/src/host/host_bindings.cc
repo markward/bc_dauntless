@@ -28373,9 +28373,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           e.iid ? py::cast(scenegraph::InstanceId{
                                       e.iid->index, e.iid->generation})
                                 : py::object(py::none()));
-                      items.append(e.view_offset
-                                       ? py::object(vec(*e.view_offset))
-                                       : py::object(py::none()));
                       out.append(py::tuple(items));
                   }
                   return out;
@@ -28383,8 +28380,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "TEST-ONLY: the resting contacts queued for the drain, in walk "
               "order, not taken: CONTACT's fields from `bank` to "
               "`flush_dwell`, then what the kernel took at contact time "
-              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None, "
-              "view offset or None.");
+              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None.");
         m.def("combat_k2_end",
               [] {
                   k2_not_delivering("end()");

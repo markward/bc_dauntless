@@ -84,6 +84,15 @@ V3 shifted(const V3& p, const std::optional<V3>& off) {
     return {p[0] + o[0], p[1] + o[1], p[2] + o[2]};
 }
 
+// The instance's VIEW offset at presentation (its sim_view_offset: the frame
+// its translation is in), as HIT_PRESENT reads it (hit_present.cc view_of):
+// nullopt for a stale id, no shift. Ruling 13, Mark 2026-11-20: unify.
+std::optional<V3> view_of(scenegraph::InstanceId id) {
+    const auto o = mq::view_offset(id);
+    if (!o) return std::nullopt;
+    return V3{(*o)[0], (*o)[1], (*o)[2]};
+}
+
 // host_io._instance_relative(iid, p): p minus the instance's double
 // translation, or nullopt (stale).
 std::optional<V3> relative(scenegraph::InstanceId id, const V3& p) {
@@ -114,8 +123,8 @@ void present_shield(const cb::K2Rest& e, const V3& point, double radius) {
     const cb::K2Contact& c = e.contact;
     if (!e.iid) return;
     const V3 anchor = c.bubble ? *c.bubble : point;
-    const V3 p = shifted(anchor, e.view_offset);
     const scenegraph::InstanceId id{e.iid->index, e.iid->generation};
+    const V3 p = shifted(anchor, view_of(id));
     const std::optional<V3> rel = relative(id, p);
     if (presentation::observing())
         presentation::observe("shield_hit", c.bank, c.target, iid_obj(e.iid),
@@ -147,7 +156,7 @@ void present_hull(const cb::K2Rest& e, bool rock, std::int64_t set,
     v.rock = rock;
     if (e.iid) {
         v.iid = scenegraph::InstanceId{e.iid->index, e.iid->generation};
-        v.view_offset = e.view_offset;
+        v.view_offset = view_of(*v.iid);
     }
     v.set = set;
     hit_present::hull_impact_visual(v);
@@ -169,8 +178,7 @@ void present(const cb::K2Rest& e) {
     }
     // PHASER_INTENSITY_SCALE[level]: a 3-tuple, indexed as Python indexes.
     const std::int64_t index = e.level < 0 ? e.level + 3 : e.level;
-    if (!c.shields_block || index < 0 || index >= 3 ||
-        (e.iid && !e.view_known)) {
+    if (!c.shields_block || index < 0 || index >= 3) {
         ++s.n.unpresentable;
         return;
     }
