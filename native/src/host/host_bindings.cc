@@ -4633,6 +4633,16 @@ private:
 //       EnableCollisionsWith) are @_main_or_queue in collision_state.py,
 //       so such a call is queued for the drain and never reaches them off
 //       the main thread;
+//   [x] B1's state writers (final review W-5): combat_defensive_cloak_set
+//       / _reset (the controller state released Cloak reads),
+//       combat_nebula_reset (the tracker released Nebula reads),
+//       combat_radiation_outage_start / combat_radiation_reset / _forget
+//       (the outages and accumulators released Radiation reads),
+//       combat_warp_sub_step (the slide / transition released WarpStates
+//       reads and writes) and chunks_clear (debris_chunks.h; the chunk
+//       records the released collision walk reads) are host-only doors
+//       every engine caller makes on the main thread, so off it they
+//       RAISE (store_offmain::require_main; ruling AB-2);
 //   [x] the effect queue's object append is NOT a mirror mutator and no
 //       released compute reads its entries: accepted during a compute,
 //       GIL-serialised (ruling AB-1; combat_effect_queue.cc);
@@ -25164,6 +25174,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_defensive_cloak_set",
               [](std::int64_t ship, std::int64_t hiding, double elapsed,
                  std::optional<double> cooldown) {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_defensive_cloak_set");
                   cb::mirror().set_defensive(ship, hiding, elapsed,
                                              cooldown ? 1 : 0,
                                              cooldown ? *cooldown : 0.0);
@@ -25173,7 +25185,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Write Object handle `ship`'s controller state (tests; the "
               "step is the engine's only writer).");
         m.def("combat_defensive_cloak_reset",
-              [] { cb::mirror().clear_defensive(); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_defensive_cloak_reset");
+                  cb::mirror().clear_defensive();
+              },
               "reset_defensive_cloak_state: every row's controller state "
               "cleared.");
         m.def("combat_defensive_cloak_tracked",
@@ -25219,6 +25235,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_warp_sub_step",
               [](std::int64_t sub, double dt, int part) {
                   namespace wi = cb::warp_in;
+                  dauntless::host::store_offmain::require_main(
+                      "combat_warp_sub_step");
                   wi::WarpStepResult r;
                   if (part == 0)
                       r = wi::dewarp_drive_step(
@@ -26345,7 +26363,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ship"),
               "Whether Object handle `ship` is inside any tracked nebula.");
         m.def("combat_nebula_reset",
-              [] { cb::nebula::reset(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_nebula_reset");
+                  cb::nebula::reset(cb::mirror());
+              },
               "NebulaTracker.reset: the tracker's state gone, every row's "
               "nebula_sensor_saved cleared.");
         // ── The radiation driver (radiation_step.h; Stage 4d Task 2) ─────
@@ -26392,6 +26414,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "NOT_STOCK ship or warp engine]).");
         m.def("combat_radiation_outage_start",
               [](std::int64_t sub, std::int64_t ship, double seconds) {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_outage_start");
                   return cb::radiation::outage_start(cb::mirror(), sub, ship,
                                                      seconds);
               },
@@ -26410,11 +26434,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { return cb::radiation::accumulators(cb::mirror()); },
               "[(ship handle, seconds banked)] for every accumulator.");
         m.def("combat_radiation_reset",
-              [] { cb::radiation::reset(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_reset");
+                  cb::radiation::reset(cb::mirror());
+              },
               "RadiationDriver.reset: every outage ended (written 0), every "
               "accumulator dropped.");
         m.def("combat_radiation_forget",
-              [] { cb::radiation::forget(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_forget");
+                  cb::radiation::forget(cb::mirror());
+              },
               "A new RadiationDriver: the outage list and the accumulators "
               "forgotten, nothing written.");
         // ── The tractor force (tractor_force.h) ──────────────────────────

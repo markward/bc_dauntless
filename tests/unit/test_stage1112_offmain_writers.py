@@ -17,6 +17,9 @@ design): such a write never lands during a compute.
 * ``combat_step_scan`` / ``combat_step_reset`` / ``combat_step_roster``
   write the step state released K3/K4 read; host-only bindings the engine
   calls on the main thread, so off it they RAISE.
+* B1's state writers (final review W-5: the defensive-cloak controller
+  state, the nebula tracker, the radiation outages, a warp engine's step,
+  ``chunks_clear``): host-only too, so off the main thread they RAISE.
 
 The held compute is the GIL probe's (``combat_gil_probe_arm(holds=1)``):
 the compute waits, GIL released, until the other thread steps. Nothing here
@@ -266,3 +269,35 @@ def test_step_scan_writers_raise_off_the_main_thread(name, call):
         assert _h.combat_step_roster_held() == held
     finally:
         nc.clear_step()
+
+
+# ── B1's state writers: refused off the main thread (final review W-5) ─────
+# Doors that write what a released B1 compute reads (the defensive-cloak
+# controller state, the nebula tracker, the radiation outages and
+# accumulators, a warp engine's slide / transition, the debris chunk
+# table): host-only, every engine caller on the main thread, so off it they
+# RAISE (store_offmain::require_main; ruling AB-2).
+
+@pytest.mark.parametrize("name, call", [
+    ("combat_defensive_cloak_set",
+     lambda h: _h.combat_defensive_cloak_set(h, 1, 5.0, None)),
+    ("combat_defensive_cloak_reset",
+     lambda h: _h.combat_defensive_cloak_reset()),
+    ("combat_nebula_reset", lambda h: _h.combat_nebula_reset()),
+    ("combat_radiation_outage_start",
+     lambda h: _h.combat_radiation_outage_start(-1, h, 1.0)),
+    ("combat_radiation_reset", lambda h: _h.combat_radiation_reset()),
+    ("combat_radiation_forget", lambda h: _h.combat_radiation_forget()),
+    ("combat_warp_sub_step", lambda h: _h.combat_warp_sub_step(-1, 0.0, 0)),
+    ("chunks_clear", lambda h: _h.chunks_clear(False)),
+])
+def test_b1_state_writers_raise_off_the_main_thread(name, call):
+    from tests.helpers.sdk_ai_world import world
+    ships, _target = world(n_ships=1)
+    h = ships[0].__dict__["_nslot"]
+    before = _h.combat_defensive_cloak_state(h)
+    out = _on_thread(lambda: call(h))
+    err = out.get("error")
+    assert isinstance(err, RuntimeError), out
+    assert name in str(err) and "off the main thread" in str(err), err
+    assert _h.combat_defensive_cloak_state(h) == before

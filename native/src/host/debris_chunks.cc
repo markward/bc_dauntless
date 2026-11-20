@@ -28,6 +28,7 @@
 #include "frames_rows.h"
 #include "instance_ops.h"
 #include "scenegraph/instance.h"
+#include "store_offmain.h"
 #include "sys_module.h"
 #include "walk_support.h"
 
@@ -650,10 +651,18 @@ void install(py::module_& m) {
               return out;
           },
           "The live chunks, oldest first (debris_chunk.live()).");
-    m.def("chunks_clear", &clear, py::arg("destroy") = false,
+    m.def("chunks_clear",
+          [](bool destroy) {
+              // Host-only, main thread (final review W-5, ruling AB-2): the
+              // released collision walk reads the chunk records it drops.
+              store_offmain::require_main("chunks_clear");
+              clear(destroy);
+          },
+          py::arg("destroy") = false,
           "Release every chunk (oldest first); with `destroy`, destroy its "
           "render instance too (the mission swap). No argument: the "
-          "per-test reset (nothing drawn).");
+          "per-test reset (nothing drawn). Main thread only (RuntimeError "
+          "off it).");
     m.def("chunk_row",
           [](py::handle chunk) {
               const cb::ChunkRow& r = row_or_throw(chunk.ptr());
