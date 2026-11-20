@@ -97,10 +97,14 @@ EXCLUDED = {}
 
 #: The counts a bridge-free walk moves.
 _WALK_KEYS = ("walks", "bridge_free_walks")
+#: ``aitree_bridge_counts()``'s gauges (Stage 11+12 Task B4, THE OPS PER
+#: TICK): not counts, so out of every delta; a qualifying tick's own
+#: ``ops_last_tick`` is its ``ops``.
+_GAUGE_KEYS = ("ops_last_tick", "ops_max_tick")
 
 Qualifying = collections.namedtuple(
     "Qualifying",
-    "script tick ships_walked root_walks nodes_walked delta events")
+    "script tick ships_walked root_walks nodes_walked delta events ops")
 Event = collections.namedtuple("Event", "kind name")
 
 
@@ -248,10 +252,10 @@ def _scene(case, n):
         after = _snapshot([_root_of(s) for s in ships])
         if after != before:
             continue
-        delta = {k: c1[k] - c0[k] for k in c1}
+        delta = {k: c1[k] - c0[k] for k in c1 if k not in _GAUGE_KEYS}
         nodes = sum(len(rows[root]["ain_active"]) for root, rows in before)
         qualifying.append(Qualifying(case, i, walked, r1 - r0, nodes, delta,
-                                     list(events)))
+                                     list(events), c1["ops_last_tick"]))
     calls = _h.aitree_bridge_counts()["python_calls"] - calls0
     return qualifying, reasons, calls
 
@@ -332,6 +336,7 @@ def test_a_nothing_due_tick_makes_no_bridge_or_python_call(n):
         assert q.delta["unpin"] == 0, q        # Task 7 review o1
         assert all(v == 0 for k, v in q.delta.items()
                    if k not in _WALK_KEYS), q
+        assert q.ops == 0, q        # the tick's own count (Stage 11+12 B4)
     # The count is live: the measured ticks that did not qualify (a due
     # step, an edge) called Python, and it counted them.
     assert _RUNS[n][1] > 0
@@ -462,7 +467,8 @@ def _edge_scene(case, n):
         if not changed or not changed <= _EDGE_FIELDS or \
                 changed <= {"ain_status"}:
             continue
-        out.append(EdgeTick(case, i, {k: c1[k] - c0[k] for k in c1},
+        out.append(EdgeTick(case, i, {k: c1[k] - c0[k] for k in c1
+                                      if k not in _GAUGE_KEYS},
                             list(frames)))
     return out
 
