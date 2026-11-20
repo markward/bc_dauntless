@@ -28,6 +28,7 @@
 #include "frames_rows.h"
 #include "instance_ops.h"
 #include "scenegraph/instance.h"
+#include "sys_module.h"
 #include "walk_support.h"
 
 namespace py = pybind11;
@@ -282,7 +283,7 @@ void release_parent_mask_if_clear(std::int64_t key, PyObject* obj) {
     }
     const py::object parent = py::reinterpret_borrow<py::object>(parent_b);
     // from engine.appc.collisions import COLLISION_RADIUS_SCALE, contact_radius
-    const py::module_ coll = py::module_::import("engine.appc.collisions");
+    const py::object coll = sys_module("engine.appc.collisions");
     const py::object scale_o = coll.attr("COLLISION_RADIUS_SCALE");
     const py::object contact_radius = coll.attr("contact_radius");
     const py::object p = parent.attr("GetWorldLocation")();
@@ -378,7 +379,7 @@ void tick(double dt) {
     auto& st = cb::collision_store();
     // 1. while len(_live) > kMaxLiveChunks: evict the oldest.
     const py::object cap =
-        py::module_::import("engine.appc.debris_chunk").attr("kMaxLiveChunks");
+        sys_module("engine.appc.debris_chunk").attr("kMaxLiveChunks");
     for (;;) {
         const py::int_ n(st.chunk_order().size());
         const int gt = PyObject_RichCompareBool(n.ptr(), cap.ptr(), Py_GT);

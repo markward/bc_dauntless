@@ -19,6 +19,8 @@ lookups, never getattr: the object's own values only.
 """
 from __future__ import annotations
 
+import weakref
+
 from engine.appc.math import TGPoint3
 from engine.appc import native_combat as _nc
 
@@ -107,14 +109,60 @@ def collisions_on(obj) -> bool:
 # thread they are queued for the main thread's drain
 # (native_combat._main_or_queue) and land there, in call order; the
 # engine's other writes here run on the main thread.
+#
+# NEVER AN OLDER VALUE OVER A NEWER MAIN WRITE (_main_or_queue's invariant;
+# Track C fix round 1, ruling C-2). Both doors carry their state in their
+# arguments (the flag, the peer and enabled), so a plain re-run at the
+# drain would land a value queued BEFORE a later main-thread write over it.
+# Each key -- an object's flag, an object's pair with one peer id -- counts
+# its main-thread writes (_MAIN_WRITES, weakly per object); a queued call
+# carries the count it saw when it was queued, and its replay at the drain
+# lands only if no main-thread write to that key came since. A queued write
+# that lands does not count, so two queued writes land in call order.
 
-@_nc._main_or_queue("SetCollisionsOn")
+_MAIN_WRITES = weakref.WeakKeyDictionary()   # obj -> {key: main writes}
+_ON = "on"
+
+
+def _main_writes(obj, key) -> int:
+    try:
+        return _MAIN_WRITES.get(obj, {}).get(key, 0)
+    except TypeError:               # an object weakref cannot hold
+        return 0
+
+
+def _count_main_write(obj, key) -> None:
+    try:
+        per = _MAIN_WRITES.setdefault(obj, {})
+    except TypeError:
+        return
+    per[key] = per.get(key, 0) + 1
+
+
 def set_collisions_on(obj, on) -> None:
+    """SetCollisionsOn: the flag (queued off the main thread)."""
+    _set_on(obj, on, _main_writes(obj, _ON))
+
+
+def _write_on(obj, on) -> None:
     k = key_of(obj)
     if k is None:
         _refuse(obj, "SetCollisionsOn")
         return
     _h().combat_coll_set_on(k[0], k[1], bool(on))
+
+
+def _set_on_at_drain(obj, on, seen) -> None:
+    """The queued SetCollisionsOn at the drain: dropped when a main-thread
+    write to the flag came after it was queued."""
+    if _main_writes(obj, _ON) == seen:
+        _write_on(obj, on)
+
+
+@_nc._main_or_queue("SetCollisionsOn", replay=_set_on_at_drain)
+def _set_on(obj, on, _seen) -> None:
+    _count_main_write(obj, _ON)
+    _write_on(obj, on)
 
 
 def disabled_ids(obj) -> frozenset:
@@ -133,15 +181,32 @@ def set_disabled_ids(obj, ids) -> None:
     _h().combat_coll_set_disabled(k[0], k[1], sorted(ids))
 
 
-@_nc._main_or_queue("EnableCollisionsWith")
 def set_collision_with(obj, peer_id, enabled) -> None:
-    """EnableCollisionsWith: (re-)enable or disable the pair with `peer_id`."""
+    """EnableCollisionsWith: (re-)enable or disable the pair with `peer_id`
+    (queued off the main thread)."""
+    _set_with(obj, peer_id, enabled, _main_writes(obj, ("with", peer_id)))
+
+
+def _write_with(obj, peer_id, enabled) -> None:
     ids = set(disabled_ids(obj))
     if enabled:
         ids.discard(peer_id)
     else:
         ids.add(peer_id)
     set_disabled_ids(obj, ids)
+
+
+def _set_with_at_drain(obj, peer_id, enabled, seen) -> None:
+    """The queued EnableCollisionsWith at the drain: dropped when a
+    main-thread write to the same pair came after it was queued."""
+    if _main_writes(obj, ("with", peer_id)) == seen:
+        _write_with(obj, peer_id, enabled)
+
+
+@_nc._main_or_queue("EnableCollisionsWith", replay=_set_with_at_drain)
+def _set_with(obj, peer_id, enabled, _seen) -> None:
+    _count_main_write(obj, ("with", peer_id))
+    _write_with(obj, peer_id, enabled)
 
 
 def clear() -> None:

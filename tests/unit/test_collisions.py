@@ -347,9 +347,14 @@ def _live_pair():
 
 
 def test_set_collisions_on_false_excludes_object_from_resolution(monkeypatch):
-    import engine.appc.combat as combat
+    # The stage's damage entries are C since native App layer Stage 11+12
+    # Task C4: observed through native_collisions._damage_observer (each
+    # entry's arguments), not combat.apply_hit, which the walk no longer
+    # calls (Track C fix round 1, C-m5).
+    from engine.appc import native_collisions
     calls = []
-    monkeypatch.setattr(combat, "apply_hit", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(native_collisions, "_damage_observer",
+                        lambda args, kw: calls.append(args[0]))
     from engine.appc.collisions import tick_collisions, _overlay_vec
     a, b = _live_pair()
     b.SetCollisionsOn(0)

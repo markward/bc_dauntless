@@ -26,6 +26,7 @@
 #include "frames_rows.h"
 #include "getters_internal.h"
 #include "instance_dict.h"
+#include "sys_module.h"
 #include "walk_support.h"
 
 namespace py = pybind11;
@@ -61,9 +62,10 @@ mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing
 mg::FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead",
                     mg::FieldKind::kScalar};
 
-// `<module>.<name>`, looked up now (a test's patch of it is the one used).
+// `<module>.<name>`, looked up now (a test's patch of it is the one used);
+// the module from sys.modules (sys_module.h, Track C fix round 1 C-m4).
 py::object module_attr(const char* module, const char* name) {
-    return py::module_::import(module).attr(name);
+    return sys_module(module).attr(name);
 }
 
 PyObject* interned(PyObject*& slot, const char* s) {

@@ -382,3 +382,54 @@ def test_a_store_write_refuses_during_the_released_walk(door):
     assert "released compute" in str(out["error"]), out
     assert (_h.combat_coll_get(kind, key),
             _h.combat_test_coll_pieces(key)) == before
+
+
+# ── a queued off-main write never lands over a newer main write (C-m2) ────
+# _main_or_queue's invariant (native_combat.py): the drain never writes an
+# older value over a newer main-thread write. SetCollisionsOn /
+# EnableCollisionsWith carry their state in their arguments, so each has a
+# replay that drops a queued write a later main-thread write to the same
+# key superseded (Track C fix round 1, ruling C-2).
+
+def _offmain(monkeypatch, fn):
+    """`fn()` as if on another thread (its doors queue for the drain)."""
+    real = nc._MAIN_IDENT
+    monkeypatch.setattr(nc, "_MAIN_IDENT", -1)
+    try:
+        fn()
+    finally:
+        monkeypatch.setattr(nc, "_MAIN_IDENT", real)
+
+
+def test_an_offmain_set_on_superseded_by_a_main_write_never_lands(
+        monkeypatch):
+    a, _b, _c = _head_on()
+    k = collision_state.key_of(a)
+    _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
+    assert _h.combat_coll_get(*k)[4] is True        # queued, not written
+    a.SetCollisionsOn(1)                            # the newer main write
+    nc.drain()
+    assert _h.combat_coll_get(*k)[4] is True
+
+
+def test_an_offmain_set_on_after_the_main_write_still_lands(monkeypatch):
+    """Only a write the main thread superseded is dropped: one queued after
+    the main write is the newer value and lands."""
+    a, _b, _c = _head_on()
+    k = collision_state.key_of(a)
+    _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
+    a.SetCollisionsOn(1)
+    _offmain(monkeypatch, lambda: a.SetCollisionsOn(0))
+    nc.drain()
+    assert _h.combat_coll_get(*k)[4] is False
+
+
+def test_an_offmain_pair_mask_superseded_by_a_main_write_never_lands(
+        monkeypatch):
+    a, b, c = _head_on()
+    k = collision_state.key_of(a)
+    _offmain(monkeypatch, lambda: a.EnableCollisionsWith(b, 0))
+    _offmain(monkeypatch, lambda: a.EnableCollisionsWith(c, 0))
+    a.EnableCollisionsWith(b, 1)        # supersedes the (a, b) write only
+    nc.drain()
+    assert _h.combat_coll_get(*k)[5] == (c.GetObjID(),)

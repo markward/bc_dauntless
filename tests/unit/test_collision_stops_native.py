@@ -206,3 +206,16 @@ def test_handler_change_seen_by_next_pair(monkeypatch):
     assert _frame_hits(stream, rock), stream
     assert not [kw for kw in _frame_hits(stream, ship)
                 if kw["bypass_shields"] is False], stream
+
+
+def test_the_walk_units_look_modules_up_in_sys_modules():
+    """Track C fix round 1, C-m4: the per-tick native walks of Track C (the
+    stops, the rock ghost pairs, the debris chunks) find a callout's module
+    in sys.modules (native/src/host/sys_module.h), never through
+    py::module_::import (builtins.__import__ on every lookup)."""
+    from pathlib import Path
+    host = Path(__file__).resolve().parents[2] / "native" / "src" / "host"
+    for name in ("collision_stops.cc", "rock_ghosts.cc", "debris_chunks.cc"):
+        text = (host / name).read_text()
+        assert "module_::import" not in text, name
+        assert "sys_module(" in text, name

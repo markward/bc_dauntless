@@ -28,6 +28,7 @@
 #include "mesh_queries.h"
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
+#include "sys_module.h"
 
 namespace py = pybind11;
 namespace cb = dauntless::combat;
@@ -44,18 +45,9 @@ struct Counts {
 };
 Counts g_counts;
 
-// sys.modules[name] (imported only when absent): the module a callout is
-// looked up on at its call.
-py::object module(const char* name) {
-    const py::str n(name);
-    PyObject* m = PyImport_GetModule(n.ptr());
-    if (m == nullptr) {
-        if (PyErr_Occurred()) throw py::error_already_set();
-        m = PyImport_Import(n.ptr());
-        if (m == nullptr) throw py::error_already_set();
-    }
-    return py::reinterpret_steal<py::object>(m);
-}
+// sys.modules[name] (imported only when absent; sys_module.h): the module
+// a callout is looked up on at its call.
+py::object module(const char* name) { return sys_module(name); }
 
 // `d[key]`, borrowed, or nullptr (no error set) when absent.
 PyObject* item(PyObject* d, const char* key) {
@@ -69,21 +61,14 @@ bool truthy(const py::object& o) {
     return t != 0;
 }
 
-// `d[key] += 1` (native_collisions._counts, native_combat._dmg_counts).
+// `d[key] += 1` (native_collisions._counts, native_combat._dmg_counts): any
+// mapping, as the Python statement takes it (C-m3).
 void bump(PyObject* d, const char* key) {
-    PyObject* v = PyDict_GetItemString(d, key);
-    if (v == nullptr) {
-        PyErr_SetString(PyExc_KeyError, key);
-        throw py::error_already_set();
-    }
-    PyObject* one = PyLong_FromLong(1);
-    if (one == nullptr) throw py::error_already_set();
-    PyObject* n = PyNumber_InPlaceAdd(v, one);
-    Py_DECREF(one);
+    const py::object m = py::reinterpret_borrow<py::object>(d);
+    const py::object v = m[key];
+    PyObject* n = PyNumber_InPlaceAdd(v.ptr(), py::int_(1).ptr());
     if (n == nullptr) throw py::error_already_set();
-    const int rc = PyDict_SetItemString(d, key, n);
-    Py_DECREF(n);
-    if (rc < 0) throw py::error_already_set();
+    m[key] = py::reinterpret_steal<py::object>(n);
 }
 
 double as_double(PyObject* v) {
@@ -285,24 +270,37 @@ void check_gameplay() {
     if (in_scope) prng.attr("check_gameplay")("combat.apply_hit");
 }
 
+// `for x in seq: f(x)`: a list by index (re-reading its length, as list
+// iteration does), anything else through its iterator.
+template <class F>
+void for_each(const py::object& seq, F&& f) {
+    if (PyList_Check(seq.ptr())) {
+        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(seq.ptr()); ++i)
+            f(py::reinterpret_borrow<py::object>(PyList_GET_ITEM(seq.ptr(), i)));
+        return;
+    }
+    for (const py::handle x : seq) f(py::reinterpret_borrow<py::object>(x));
+}
+
 // step_memo.forget(): every table cleared, then every hook called.
 void forget() {
     const py::object sm = module("engine.core.step_memo");
-    const py::object tables = sm.attr("_tables");
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(tables.ptr()); ++i) {
-        PyObject* t = PyList_GET_ITEM(tables.ptr(), i);
-        if (PyDict_CheckExact(t)) {
-            PyDict_Clear(t);
+    for_each(sm.attr("_tables"), [](const py::object& t) {
+        if (PyDict_CheckExact(t.ptr())) {
+            PyDict_Clear(t.ptr());
         } else {
-            py::reinterpret_borrow<py::object>(t).attr("clear")();
+            t.attr("clear")();
         }
-    }
-    const py::object hooks = sm.attr("_forget_hooks");
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(hooks.ptr()); ++i) {
-        const py::object fn =
-            py::reinterpret_borrow<py::object>(PyList_GET_ITEM(hooks.ptr(), i));
-        fn();
-    }
+    });
+    for_each(sm.attr("_forget_hooks"), [](const py::object& fn) { fn(); });
+}
+
+// The pending error is one native_combat.apply_hit's argument build
+// catches and refuses: (TypeError, ValueError, AttributeError,
+// OverflowError).
+bool refusable(const py::error_already_set& e) {
+    return e.matches(PyExc_TypeError) || e.matches(PyExc_ValueError) ||
+           e.matches(PyExc_AttributeError) || e.matches(PyExc_OverflowError);
 }
 
 // `<flag> and dev_mode.is_enabled()` (dev_combat_cheats' *_active()).
@@ -388,23 +386,22 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
         PyErr_SetString(PyExc_NameError, "PHASER_DEFAULT_DAMAGE_RADIUS");
         throw py::error_already_set();
     }
-    PyObject* rf = PyNumber_Float(radius);
-    if (rf == nullptr) {
-        if (PyErr_ExceptionMatches(PyExc_TypeError) ||
-            PyErr_ExceptionMatches(PyExc_ValueError) ||
-            PyErr_ExceptionMatches(PyExc_OverflowError)) {
-            PyErr_Clear();
-            return truthy(nc.attr("_dmg_refused")("unrepresentable"));
-        }
-        throw py::error_already_set();
+    // The argument build: float(r_hit) and the two weapon codes, under the
+    // reference's `except (TypeError, ValueError, AttributeError,
+    // OverflowError): refused "unrepresentable"` (C-m3).
+    double r_hit = 0.0;
+    py::object hit_weapon, hit_type;
+    try {
+        r_hit = py::float_(py::reinterpret_borrow<py::object>(radius));
+        const py::object eq = module("engine.appc.effect_queue");
+        hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
+            "collision", eq.attr("HIT_WEAPON_NONE"));
+        hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr("get")(
+            "collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
+    } catch (py::error_already_set& e) {
+        if (!refusable(e)) throw;
+        return truthy(nc.attr("_dmg_refused")("unrepresentable"));
     }
-    const double r_hit = PyFloat_AS_DOUBLE(rf);
-    Py_DECREF(rf);
-    const py::object eq = module("engine.appc.effect_queue");
-    const py::object hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
-        "collision", eq.attr("HIT_WEAPON_NONE"));
-    const py::object hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr(
-        "get")("collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
     if (ph == 0) return truthy(nc.attr("_dmg_refused")("unrepresentable"));
 
     cb::HitInput in;
@@ -455,7 +452,13 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
     if (done == nullptr) throw py::error_already_set();
     const py::object answer = py::reinterpret_steal<py::object>(done);
     if (done == Py_True) {
-        bump(PyDict_GetItemString(ncd, "_dmg_counts"), "hits");
+        PyObject* counts = item(ncd, "_dmg_counts");
+        if (counts == nullptr) {
+            PyErr_SetString(PyExc_NameError,
+                            "name '_dmg_counts' is not defined");
+            throw py::error_already_set();
+        }
+        bump(counts, "hits");
         return true;
     }
     return truthy(nc.attr("_dmg_refused")(answer));
