@@ -334,6 +334,8 @@ from engine.appc import native_combat  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.sets import SetClass_Create  # noqa: E402
 from engine.systems import frames as _frames  # noqa: E402
+from engine.systems import region_hooks as _region_hooks  # noqa: E402
+from engine.systems import resolve as _resolve  # noqa: E402
 
 
 @pytest.fixture
@@ -448,22 +450,29 @@ def test_ships_disable_glow_alpha_maps(monkeypatch, make_iid):
 @pytest.fixture
 def two_regions(monkeypatch):
     """Two sets of one star system's frame (anchors 1000 GU apart), the
-    viewed one switchable: frames.frame_of and viewing_set patched (the
-    region maps are BC content)."""
+    viewed one switchable. The system's map is the resolver's answer for
+    the two set names (resolve.anchor_of / system_of patched: the region
+    maps are BC content), and each set reaches its frame through the
+    frame's real door, the region hook's mark_mapped (Stage 11+12 Task A3:
+    the frame lives on the Set row, written at its doors, no longer
+    re-resolved every frame, so a frame_of patched after the doors ran
+    would reach Python's readers and not the row). viewing_set patched."""
+    anchors = {"RfdView": (100.0, 0.0, 0.0),
+               "RfdSibling": (1100.0, -5.0, 2.5)}
+    real_anchor, real_system = _resolve.anchor_of, _resolve.system_of
+    monkeypatch.setattr(
+        _resolve, "anchor_of",
+        lambda name: anchors[name] if name in anchors else real_anchor(name))
+    monkeypatch.setattr(
+        _resolve, "system_of",
+        lambda name: "Rfd" if name in anchors else real_system(name))
     v = SetClass_Create()
     s = SetClass_Create()
     App.g_kSetManager.AddSet(v, "RfdView")
     App.g_kSetManager.AddSet(s, "RfdSibling")
-    anchors = {id(v): (100.0, 0.0, 0.0), id(s): (1100.0, -5.0, 2.5)}
-    real_frame_of = _frames.frame_of
-
-    def frame_of(pSet):
-        a = anchors.get(id(pSet))
-        if a is None:
-            return real_frame_of(pSet)
-        return _frames.Frame(("system", "Rfd"), a)
+    _region_hooks.mark_mapped(v)
+    _region_hooks.mark_mapped(s)
     view = [v]
-    monkeypatch.setattr(_frames, "frame_of", frame_of)
     monkeypatch.setattr(_frames, "viewing_set", lambda: view[0])
     try:
         yield v, s, view
