@@ -4,6 +4,7 @@
 #include <cstring>
 #include <random>
 
+#include "gil_guard.h"
 #include "presentation_rng.h"
 
 namespace dauntless::rng {
@@ -256,6 +257,7 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 Stream& game_stream() {
+    DAUNTLESS_REQUIRE_GIL("game_stream");
     static Stream* s = [] {
         auto* st = new Stream();
         seed_from_entropy(*st);
@@ -265,6 +267,7 @@ Stream& game_stream() {
 }
 
 PyObject* get_random_number(PyObject* n) {
+    DAUNTLESS_REQUIRE_GIL("game_rng.get_random_number");
     if (intern() < 0) return nullptr;
     // Inside a presentation scope (an SDK script the engine runs only to
     // present) the draw comes from P, so it never shifts a gameplay roll

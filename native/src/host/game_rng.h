@@ -27,7 +27,8 @@
 // holds it for any other includer.
 //
 // ONE process-wide Stream (game_stream()), used with the GIL held, by any
-// thread holding it (as random.Random was). The presentation generator P
+// thread holding it (as random.Random was); game_stream() and
+// get_random_number() check it in Debug (DAUNTLESS_REQUIRE_GIL, gil_guard.h). The presentation generator P
 // (presentation_rng.h) stays separate: inside a presentation scope (its
 // depth is per thread, in C) get_random_number answers from P.
 //
@@ -160,8 +161,15 @@ public:
         } else {
             const double x2pi = random() * (2.0 * 3.141592653589793);
             const double g2rad = std::sqrt(-2.0 * std::log(1.0 - random()));
-            z = std::cos(x2pi) * g2rad;
-            gauss_next_ = std::sin(x2pi) * g2rad;
+            // Python's math.cos and math.sin are two separate libm calls;
+            // clang fuses cos(x) and sin(x) of one x into one sincos call
+            // (__sincos_stret) at -O2. Reading x through a volatile keeps
+            // them two calls. Guard: test_game_rng.py's
+            // test_state_is_cpythons_state_draw_for_draw and
+            // test_uniform_gauss_and_choice_are_cpython_interleaved.
+            const volatile double x = x2pi;
+            z = std::cos(x) * g2rad;
+            gauss_next_ = std::sin(x) * g2rad;
             gauss_valid_ = true;
         }
         return mu + z * sigma;

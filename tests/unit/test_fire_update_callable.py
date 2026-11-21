@@ -630,24 +630,27 @@ def _run_choose(force_python):
                 w.clock[0] += 0.2
                 inst.Update(w.clock[0])
             delta = _h.combat_ai_fire_rng_draws() - before
-            moved = _h.rng_state() != s1
+            end = _h.rng_state()
         finally:
             w.close()
-    return draws, delta, moved
+    return draws, delta, end, end != s1
 
 
 def test_rng_draw_counter_counts_native_subsystem_draws():
     """The native body's subsystem-choice draws are counted by the host
     and come from the C stream directly (the patched attribute never sees
     them); the SDK's are its ChooseTargetSubsystem's GetRandomNumber calls.
-    Both sides draw the same number for the same scene."""
-    (sdk_drawn, other), delta, moved = _run_choose(False)
+    From the same seed both sides draw the same number AND leave the game
+    stream in the same state: the native picks are the SDK's draws, on the
+    one stream, in its order."""
+    (sdk_drawn, other), delta, native_end, moved = _run_choose(False)
     assert delta > 0, "the subsystem-choice RNG never drew"
     assert sdk_drawn == 0 and other == 0
     assert moved
-    (sdk_drawn, _other), py_delta, moved = _run_choose(True)
+    (sdk_drawn, _other), py_delta, python_end, moved = _run_choose(True)
     assert sdk_drawn > 0 and py_delta == 0
     assert sdk_drawn == delta and moved
+    assert native_end == python_end
 
 
 def test_rng_draw_counter_is_monotonic():

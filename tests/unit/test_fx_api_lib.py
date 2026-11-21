@@ -49,6 +49,9 @@ def _script_steps(seq):
 
 
 def test_flicker_ends_on_requested_state_and_caps_concurrency(lib, monkeypatch):
+    # Pins the flicker jitter: NanoFX_Lib.CreateFlickerSeq draws P through
+    # the module attribute `presentation_rng.rand` at call time (not through
+    # GetRandomNumber), so this patch is its real seam and is reached.
     monkeypatch.setattr(presentation_rng, "rand", lambda n: 0)
     ship = App.ShipClass_Create("F")
     seq = lib.CreateFlickerSeq(ship, 1.0, 0.2, "Off")
