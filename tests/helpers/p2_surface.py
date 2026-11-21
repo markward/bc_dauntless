@@ -11,8 +11,11 @@ one place a later task repoints).
 
 * :func:`enc` -- one canonical JSON value per answer: floats by
   ``float.hex()``, points ``["pt", x, y, z]``, colours ``["rgba", ...]``,
-  a labelled object by its label, TGObject's catch-all stub ``["stub"]``,
-  anything else ``["obj", <type name>]``; never ``id()``.
+  a labelled object by its label, else by its SDK name (``["named",
+  GetName()]``, a torpedo ammo type ``["ammo", GetAmmoName()]``), TGObject's
+  catch-all stub ``["stub"]``; never ``id()`` and never a type name (an
+  object with neither label nor name encodes as ``"<Type>"``, which every
+  completeness test rejects).
 * :data:`SURFACE` -- per BC class, its no-argument (or per-face / per-slot)
   getters, read off the SDK's App.py (``Appc.<Class>_<Name>``); :data:`BC_CHAIN`
   maps each of OUR leaf classes to the BC classes whose getters it answers
@@ -132,6 +135,21 @@ SURFACE = {
         "GetMaxAngularAccel", "GetMaxLifetime", "GetModuleName", "GetParentID",
         "GetTargetID", "GetTargetOffset", "GetVelocityTG", "GetWorldLocation",
         "GetName", "IsDead"),
+    # OURS (NOT BC surface): the weapon's own copies of its property's beam
+    # visuals, icons and placement that ShipSubsystem.SetProperty writes
+    # (engine/appc/subsystems.py, the SetProperty copy), read back through
+    # our public getters on the weapon (the renderer and HUD read them).
+    "OursWeaponCopies": (
+        "GetOuterShellColor", "GetInnerShellColor", "GetOuterCoreColor",
+        "GetInnerCoreColor", "GetTextureName", "GetNumSides",
+        "GetTaperRadius", "GetTaperRatio", "GetTaperMinLength",
+        "GetTaperMaxLength", "GetPerimeterTile", "GetTextureSpeed",
+        "GetIconNum", "GetIconPositionX", "GetIconPositionY",
+        "IsIconAboveShip", "GetIndicatorIconNum",
+        "GetIndicatorIconPositionX", "GetIndicatorIconPositionY",
+        "GetPosition2D", "GetMainRadius", "GetCoreScale",
+        "GetLengthTextureTilePerUnit", "GetPhaserWidth", "GetDirection",
+        "GetRight", "GetUp"),
     # A ship or rock's own answers (ObjectClass .. ShipClass; the rock
     # contract's flags and the damage contracts' bodies).
     "Ship": (
@@ -227,6 +245,8 @@ _SUB = ("ShipSubsystem",)
 _POW = _SUB + ("PoweredSubsystem",)
 _WS = _POW + ("WeaponSystem",)
 _EW = _SUB + ("Weapon", "EnergyWeapon")
+#: Ours, not BC surface (SURFACE["OursWeaponCopies"]).
+_OURS_W = ("OursWeaponCopies",)
 _PROP = ("TGModelProperty",)
 _SPROP = _PROP + ("SubsystemProperty",)
 _PSPROP = _SPROP + ("PoweredSubsystemProperty",)
@@ -249,10 +269,10 @@ BC_CHAIN = {
     "TorpedoSystem": _WS + ("TorpedoSystem",),
     "TractorBeamSystem": _WS + ("TractorBeamSystem",),
     "WeaponSystem": _WS,
-    "PhaserBank": _EW + ("PhaserBank",),
-    "PulseWeapon": _EW + ("PulseWeapon",),
-    "TractorBeam": _EW,
-    "TorpedoTube": _SUB + ("Weapon", "TorpedoTube"),
+    "PhaserBank": _EW + ("PhaserBank",) + _OURS_W,
+    "PulseWeapon": _EW + ("PulseWeapon",) + _OURS_W,
+    "TractorBeam": _EW + _OURS_W,
+    "TorpedoTube": _SUB + ("Weapon", "TorpedoTube") + _OURS_W,
     "TorpedoAmmoType": ("TorpedoAmmoType",),
     "Torpedo": ("Torpedo",),
     "TGModelProperty": _PROP,
@@ -343,9 +363,17 @@ def enc(v, labels=None, depth=0):
     from engine.core.ids import TGObject
     if type(v).__name__ == "TGMatrix3":
         return ["m3"] + [enc(v.GetCol(i)) for i in range(3)]
+    named = _named(v)
+    if named is not None:
+        return named
+    if public(type(v), "GetNumActions", None) is not None:
+        # A TGSequence (ScanAllObjects' answer): how many actions it holds
+        # (it is not played here; a script action has no public getter).
+        return ["sequence", int(v.GetNumActions())]
     if isinstance(v, TGObject):
-        # Its catch-all answers every public name: never a point.
-        return ["obj", type(v).__name__]
+        # Its catch-all answers every public name: never a point. An
+        # unlabelled, unnamed object: the completeness tests reject "<".
+        return "<%s>" % type(v).__name__
     if (hasattr(v, "r") and hasattr(v, "g") and hasattr(v, "b")
             and hasattr(v, "a")):
         try:
@@ -358,7 +386,25 @@ def enc(v, labels=None, depth=0):
             return ["pt", cv.hexf(v.x), cv.hexf(v.y), cv.hexf(v.z)]
         except (TypeError, ValueError):
             pass
-    return ["obj", type(v).__name__]
+    return "<%s>" % type(v).__name__
+
+
+def _named(v):
+    """An unlabelled object by the name the SDK knows it by, never by its
+    type: a torpedo ammo type by ``GetAmmoName()`` (``["ammo", name]``),
+    anything whose CLASS defines ``GetName`` (a property template, a set, a
+    ship, a subsystem) by ``GetName()`` (``["named", name]``). None: no
+    name."""
+    try:
+        if public(type(v), "GetAmmoName", None) is not None:
+            return ["ammo", str(v.GetAmmoName())]
+        if public(type(v), "GetName", None) is not None:
+            name = v.GetName()
+            if isinstance(name, str):
+                return ["named", str(name)]
+    except Exception:  # noqa: BLE001  no name to give
+        return None
+    return None
 
 
 def call(obj, name, args=(), labels=None):
@@ -436,32 +482,39 @@ def tree(ship) -> list:
     return out
 
 
-#: An event's own answers, asked on its CLASS (never a stub): the hit, the
-#: collision and the typed payload getters.
-EVENT_GETTERS = ("GetDamage", "GetHitPoint", "GetSubsystem", "GetNormal",
-                 "GetRadius", "GetWeaponType", "IsHullHit", "GetTarget",
-                 "GetFloat", "GetInt", "GetBool", "GetObjPtr",
-                 "GetCollisionForce")
+#: An event's payload getters, by event type (App ``ET_*`` name): a fixed
+#: list per type, so the record never depends on which methods an event
+#: class happens to define (Task 8 moves the event classes).
+EVENT_PAYLOAD = {
+    "ET_WEAPON_HIT": ("GetDamage", "GetHitPoint", "GetSubsystem",
+                      "GetNormal", "GetRadius", "GetWeaponType", "IsHullHit",
+                      "GetTarget"),
+    "ET_WEAPON_FIRED": ("GetObjPtr",),
+    "ET_ADD_TO_REPAIR_LIST": ("GetObjPtr",),
+    "ET_OBJECT_COLLISION": ("GetCollisionForce", "points"),
+    "ET_PLANET_COLLISION": ("GetCollisionForce", "points"),
+}
 
 
 def event_extra(evt, labels) -> list:
-    """`evt`'s payload: every :data:`EVENT_GETTERS` its class defines, and
-    its collision points."""
+    """`evt`'s payload: the :data:`EVENT_PAYLOAD` getters of its type
+    (``points``: every ``GetPoint(i)``), none for any other type."""
+    by_type = {public(App, n): g for n, g in EVENT_PAYLOAD.items()
+               if isinstance(public(App, n, None), int)}
     out = []
-    cls = type(evt)
-    for g in EVENT_GETTERS:
-        if public(cls, g, None) is not None:
+    for g in by_type.get(int(evt.GetEventType()), ()):
+        if g == "points":
+            out.append(["points", [enc(evt.GetPoint(i), labels)
+                                   for i in range(evt.GetNumPoints())]])
+        else:
             out.append([g, call_getter(evt, g, (), labels)])
-    if getattr(cls, "GetNumPoints", None) is not None:
-        out.append(["points", [enc(evt.GetPoint(i), labels)
-                               for i in range(evt.GetNumPoints())]])
     return out
 
 
 class Events:
     """Every ``App.g_kEventManager.AddEvent`` post while installed, as
     ``[type, source label, destination label, payload]`` (labels by
-    `labels`, an unlabelled object by its type; the payload
+    `labels`, an unlabelled object by its SDK name (:func:`enc`); the payload
     :func:`event_extra`'s, or `extra(evt)`'s), then posted through. :meth:`take`
     hands back what was posted since the last take."""
 
@@ -482,10 +535,8 @@ class Events:
         mp.setattr(App.g_kEventManager, "AddEvent", add_event)
 
     def _lab(self, obj):
-        if obj is None:
-            return None
-        return self.labels.get(obj, "<%s>" % type(obj).__name__).replace(
-            "<", "?").replace(">", "")
+        """By label, else by SDK name (enc), never by type."""
+        return enc(obj, self.labels)
 
     def take(self) -> list:
         out = self.rows

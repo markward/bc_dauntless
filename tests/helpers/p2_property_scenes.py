@@ -19,15 +19,22 @@ native-objects.md). Four fixtures, recorded by
 * ``p2_setup_properties_vectors.json.gz`` (P-b, :data:`SETUP_CASES`):
   every stock ship script built by ``loadspacehelper.CreateShip`` (the
   real hardpoint + ``SetupProperties``): every subsystem of the App tree
-  (p2_surface.tree) and every torpedo ammo type, each with every BC getter
-  of its chain; property identity by label (``GetProperty() is`` the
-  template the hardpoint registered).
-* ``p2_property_rows_vectors.json.gz`` (P-c, :data:`ROW_CASES`): the
-  native Property row (``combat_dump``) of each subsystem's property after
-  setup, then after scripted SDK writes (``SetMaxCondition``,
+  (p2_surface.tree) with every BC getter of its chain plus, on weapons,
+  OUR getters of the beam-visual / icon / placement copies SetProperty
+  writes (marked "ours, not BC surface" in p2_surface); every torpedo ammo
+  type by slot and ``GetAmmoName()``; each property answer by its template
+  name.
+* ``p2_property_rows_vectors.json.gz`` (P-c, :data:`ROW_CASES`): per ship,
+  the App readback of scripted SDK writes (``SetMaxCondition``,
   ``SetGroups``, ``SetFiringChainString``, the power and repair values,
-  and non-numeric / overflowing mod values, which set the row's ``*_ok``
-  flags 0), each with the App answers that read them.
+  non-numeric / overflowing mod values) and, under ``representation_only``,
+  the native Property row (``combat_dump``) those writes land in -- Task 7
+  deletes the PropertyRow and RETIRES that half; the ``behaviour`` case is
+  its named replacement: on a fight world, group membership and a fire
+  after ``SetGroups``, K1 refusing a system whose tubes hold an overflowing
+  Groups mask, the power plant's output over ticks after its write, repair
+  over ticks after its writes, and a hull whose MaxCondition the row could
+  not hold.
 * ``p2_property_bag_vectors.json.gz`` (P-d, :data:`BAG_CASES`): the data
   bag's edge cases on fresh templates: never-set ``Get*`` is None,
   last-write-wins for indexed setters, unhashable arguments, multi-value
@@ -37,6 +44,15 @@ native-objects.md). Four fixtures, recorded by
   ``SetName`` / ``SetPhysicalParent`` (a delta of
   ``state_probe.read(native_combat, "_part_gen")``), the manager's scope
   rules.
+
+SEAMS -- binding on Task 7: the surface case patches the manager CLASS's
+``RegisterLocalTemplate`` / ``RegisterGlobalTemplate`` (an SDK hardpoint
+calls them by attribute on ``App.g_kModelPropertyManager``); a native
+manager must keep them reachable that way for Python callers (programme
+spec §3.2: a patch changes Python callers only). ``read_indexed_setter_args``
+and ``subsystem_glow.baked_glow_regions`` are the readers' API the bag is
+read through; the Property row dump (``representation_only``) goes with
+the PropertyRow (Task 7 retires that half).
 
 RNG: none of these draw on the gameplay RNG (no GetRandomNumber, no module
 ``random``); every case is seeded all the same (p2_surface.seed), so a
@@ -120,10 +136,12 @@ def _run_module(_mp, name, pop):
             order.append((prop, _s))
             return _o(self, prop)
         mp.setattr(mgr_cls, meth, reg)
-    for p in pop:
-        sys.modules.pop(p, None)
-    mod = importlib.import_module(name)
-    mp.undo()
+    try:
+        for p in pop:
+            sys.modules.pop(p, None)
+        mod = importlib.import_module(name)
+    finally:
+        mp.undo()
     return mod, order
 
 
@@ -242,35 +260,33 @@ SURFACE_CASES = _surface_cases()
 # ── P-b: SetupProperties per stock ship ─────────────────────────────────────
 
 def observe_setup(ship) -> dict:
+    """Every subsystem of the App tree with every getter of its chain; a
+    property answer by its template name (``["named", GetName()]``, p2_
+    surface.enc), the template's class beside it (``props``); every torpedo
+    ammo type by slot, its answers, and its name (``["ammo",
+    GetAmmoName()]``)."""
     labels = cv.Labels()
     labels.name(ship, "SHIP")
     subs = ps.tree(ship)
     for sub in subs:
         labels.name(sub, "T")
-    props = {}
+    props = []
     for sub in subs:
         prop = sub.GetProperty()
-        if prop is not None and labels.get(prop, False) is False:
-            lab = labels.name(prop, "Q")
-            props[lab] = [type(prop).__name__, str(prop.GetName())]
-    ammo = []
-    for sub in subs:
-        if type(sub).__name__ == "TorpedoSystem":
-            for s in range(sub.GetNumAmmoTypes()):
-                a = sub.GetAmmoType(s)
-                if a is not None and labels.get(a, False) is False:
-                    ammo.append(labels.name(a, "A"))
+        if prop is not None:
+            props.append([labels.get(sub), ps.enc(prop),
+                          type(prop).__name__])
     rows = []
     for sub in subs:
         rows.append([labels.get(sub), type(sub).__name__,
                      ps.answers(sub, labels)])
+    ammo = []
     for sub in subs:
         if type(sub).__name__ == "TorpedoSystem":
-            for s in range(sub.GetNumAmmoTypes()):
-                a = sub.GetAmmoType(s)
-                if a is not None:
-                    rows.append([labels.get(a), type(a).__name__,
-                                 ps.answers(a, labels)])
+            for slot in range(sub.GetNumAmmoTypes()):
+                a = sub.GetAmmoType(slot)
+                ammo.append([labels.get(sub), slot, ps.enc(a),
+                             None if a is None else ps.answers(a, labels)])
     return {"props": props, "ammo": ammo, "subsystems": rows}
 
 
@@ -295,7 +311,16 @@ def _setup_cases():
 SETUP_CASES = _setup_cases()
 
 
-# ── P-c: the Property row view ──────────────────────────────────────────────
+# ── P-c: the Property row view, and what its values DO ──────────────────────
+#
+# Two halves per ship. ``representation_only`` is the native Property row
+# (``combat_dump``) after setup and after each write: Task 7 deletes the
+# PropertyRow, so it RETIRES this half (spec §10: a representation-only
+# vector retired with a named behaviour replacement). ``readback`` and the
+# ``behaviour`` case are that replacement: the App answers each write is
+# read back through, and on a fight world what the written values do over
+# ticks (group membership, K1 firing with an overflowing Groups mask, the
+# power plant's output, a repair tick, a value the row could not hold).
 
 def _row(prop):
     import _dauntless_host as _h
@@ -335,6 +360,8 @@ def _readback(ship, labels):
                     ps.call(prop, "GetNumRepairTeams")]
         if type(sub).__name__ in ("TorpedoSystem", "PhaserSystem"):
             row += [ps.call(sub, "GetNumFiringChains")]
+        if type(sub).__name__ in ("PhaserBank", "TorpedoTube"):
+            row += [ps.call(sub, "IsMemberOfGroup", (g,)) for g in range(6)]
         out.append(row)
     return out
 
@@ -374,12 +401,14 @@ def _rows_ship(mp, kind):
     labels.name(ship, "SHIP")
     for sub in ps.tree(ship):
         labels.name(sub, "T")
-    out = {"setup": _rows_of(ship, labels),
+    rep = {"setup": _rows_of(ship, labels), "writes": []}
+    out = {"representation_only": rep,
            "setup_readback": _readback(ship, labels), "writes": []}
     for cls_name, meth, args in WRITES:
         sub = _first(ship, cls_name)
         if sub is None:
             out["writes"].append([cls_name, meth, None])
+            rep["writes"].append([cls_name, meth, None])
             continue
         prop = sub.GetProperty()
         try:
@@ -387,15 +416,132 @@ def _rows_ship(mp, kind):
         except Exception as e:  # noqa: BLE001  the failure IS the answer
             res = ["raise", type(e).__name__]
         out["writes"].append([cls_name, meth, ps.enc(list(args)), res,
-                              labels.get(prop), _row(prop),
-                              _readback(ship, labels)])
+                              labels.get(prop), _readback(ship, labels)])
+        rep["writes"].append([cls_name, meth, _row(prop)])
     return out
+
+
+def _stage(w, ticks=1):
+    """`ticks` of the game's subsystem stage (engine.core.loop's
+    _update_ship_subsystems: native_subsystems.step_all over the native
+    roster), the world's game clock moved a tick first, each followed by
+    the tick boundary."""
+    from engine.appc import effect_queue, native_subsystems
+    from engine.core.loop import TICK_DELTA
+    for _ in range(ticks):
+        w.clock[0] += TICK_DELTA
+        native_subsystems.step_all(TICK_DELTA)
+        effect_queue.boundary()
+
+
+def _rows_behaviour(mp, _arg):
+    """What the written property values DO, on the K0 fight world (real
+    Galaxy and Vor'cha in one set, the host's weapon order, K1 natively)."""
+    import math
+    from engine.appc import native_combat
+    from tests.helpers import k0_fight
+    w = k0_fight.World(mp, True, "p2_rows", (
+        ("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
+        ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi)))
+    try:
+        g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+        labels = cv.Labels()
+        for name, ship in w.ships.items():
+            labels.name(ship, name)
+            for sub in ps.tree(ship):
+                labels.name(sub, "%s/%s" % (name, sub.GetName()))
+        rows = []
+        seen = [0]
+
+        def events():
+            got = [list(e[:3]) for e in w.events[seen[0]:]]
+            seen[0] = len(w.events)
+            return got
+
+        def k1_no_fire():
+            return ps.enc(native_combat.counts().get("k1_no_fire"))
+
+        phasers = g.GetPhaserSystem()
+        banks = [phasers.GetWeapon(i) for i in range(phasers.GetNumWeapons())]
+        # Groups: bank 0 written into groups 1-3; membership, then a fire.
+        banks[0].GetProperty().SetGroups(7)
+        rows.append(["groups 7", [[labels.get(b)] + [
+            b.IsMemberOfGroup(x) for x in range(6)] for b in banks[:2]],
+            ps.call(banks[0].GetProperty(), "GetGroups")])
+        phasers.StartFiring(v)
+        w.tick()
+        rows.append(["phasers fire", events(),
+                     [b.IsFiring() for b in banks]])
+        phasers.StopFiring()
+        w.tick()
+        events()
+        # An overflowing Groups mask on every tube (groups_ok 0): K1 does not
+        # fire the system.
+        torps = g.GetTorpedoSystem()
+        tubes = [torps.GetWeapon(i) for i in range(torps.GetNumWeapons())]
+        before = k1_no_fire()
+        for t in tubes:
+            t.GetProperty().SetGroups(2 ** 70)
+        torps.StartFiring(v)
+        for _ in range(3):
+            w.tick()
+        rows.append(["overflowing groups fire", events(),
+                     [t.GetNumReady() for t in tubes], before, k1_no_fire(),
+                     [t.IsMemberOfGroup(1) for t in tubes]])
+        torps.StopFiring()
+        # The power plant's output, written, then one stage.
+        plant = g.GetPowerSubsystem()
+
+        def plant_state():
+            return [ps.call(plant, n) for n in (
+                "GetPowerOutput", "GetAvailablePower", "GetMainBatteryPower",
+                "GetBackupBatteryPower", "GetPowerDispensed",
+                "GetPowerWanted")]
+        _stage(w)
+        rows.append(["plant before", plant_state()])
+        _stage(w, 90)
+        rows.append(["plant authored output, 90 ticks", plant_state()])
+        plant.GetProperty().SetPowerOutput(1234.5)
+        _stage(w, 90)
+        rows.append(["plant output 1234.5, 90 ticks", plant_state()])
+        plant.GetProperty().SetBackupConduitCapacity("lots")
+        _stage(w, 90)
+        rows.append(["plant conduit 'lots' (power_props_ok 0), 90 ticks",
+                     plant_state()])
+        # Repair: a damaged sensor array on the list, the points written,
+        # then teams overflowing (repair_props_ok 0).
+        bay = g.GetRepairSubsystem()
+        sensor = g.GetSensorSubsystem()
+        sensor.SetConditionPercentage(0.5)
+        bay.AddToRepairList(sensor)
+        bay.GetProperty().SetMaxRepairPoints(77.5)
+        _stage(w, 150)
+        rows.append(["repair 77.5 points, 150 ticks",
+                     ps.call(sensor, "GetCondition"),
+                     ps.call(bay, "IsBeingRepaired", (sensor,))])
+        bay.GetProperty().SetNumRepairTeams(2 ** 70)
+        _stage(w, 150)
+        rows.append(["repair teams 2**70 (repair_props_ok 0), 150 ticks",
+                     ps.call(sensor, "GetCondition"),
+                     ps.call(bay, "IsBeingRepaired", (sensor,))])
+        # A MaxCondition the row cannot hold (MaxCondition_ok 0).
+        hull = v.GetHull()
+        hull.GetProperty().SetMaxCondition("bad")
+        _stage(w)
+        rows.append(["hull max 'bad' (MaxCondition_ok 0)",
+                     ps.call(hull, "GetMaxCondition"),
+                     ps.call(hull, "GetConditionPercentage"),
+                     ps.call(hull, "IsDisabled"), ps.call(v, "IsDying")])
+        return rows
+    finally:
+        w.close()
 
 
 ROW_SHIPS = ("Galaxy", "Warbird", "BirdOfPrey", "Vorcha", "FedStarbase",
              "Shuttle", "Akira", "Sovereign")
 
 ROW_CASES = {k: (_rows_ship, k) for k in ROW_SHIPS}
+ROW_CASES["behaviour"] = (_rows_behaviour, None)
 
 
 # ── P-d: the data bag ───────────────────────────────────────────────────────
@@ -516,8 +662,12 @@ def _bag_names(_mp, _arg):
     p = App.PhaserProperty_Create("Name")
     g0 = _part_gen()
     log.do("name", lambda: str(p.GetName()))
-    log.do("name type", lambda: type(p.GetName()).__name__)
-    log.do("CompareC", lambda: p.GetName().CompareC("Name", 1))
+    log.do("CompareC same", lambda: p.GetName().CompareC("Name", 1))
+    log.do("CompareC case", lambda: p.GetName().CompareC("NAME", 1))
+    log.do("CompareC case-sensitive", lambda: p.GetName().CompareC("NAME", 0))
+    log.do("CompareC other", lambda: p.GetName().CompareC("Other", 1))
+    log.do("GetCString", lambda: p.GetName().GetCString())
+    log.do("== str", lambda: p.GetName() == "Name")
     log.do("SetName", lambda: p.SetName("Renamed"))
     log.do("bump", lambda: _part_gen() - g0)
     log.do("name", lambda: str(p.GetName()))
@@ -675,19 +825,30 @@ def check_p2_setup_properties(doc):
     kinds = {r[1] for s in ships for r in s["subsystems"]}
     assert {"PhaserBank", "PulseWeapon", "TorpedoTube", "TractorBeam",
             "ShieldSubsystem", "CloakingSubsystem", "PowerSubsystem",
-            "RepairSubsystem", "TorpedoAmmoType"} <= kinds, kinds
-    assert any(s["ammo"] for s in ships)
+            "RepairSubsystem"} <= kinds, kinds
+    assert any(a[3] for s in ships for a in s["ammo"]), "no ammo answered"
+    # Ours (not BC surface): the weapon copies of the beam visuals / icons.
+    names = {g[0] for s in ships for r in s["subsystems"] for g in r[2]
+             if r[1] == "PhaserBank"}
+    assert {"GetOuterShellColor", "GetIconNum", "GetPosition2D",
+            "GetTaperRatio"} <= names, names
 
 
 def check_p2_property_rows(doc):
-    for name, c in doc["cases"].items():
-        assert c["setup"], name
-        assert all(r[3] is not None for r in c["setup"]), name
-    oks = [w[5] for c in doc["cases"].values() for w in c["writes"]
-           if len(w) > 5 and w[5] is not None]
+    ships = {n: c for n, c in doc["cases"].items() if n != "behaviour"}
+    for name, c in ships.items():
+        rep = c["representation_only"]
+        assert rep["setup"], name
+        assert all(r[3] is not None for r in rep["setup"]), name
+    oks = [w[2] for c in ships.values()
+           for w in c["representation_only"]["writes"] if w[2] is not None]
     for flag in ("MaxCondition_ok", "power_props_ok", "repair_props_ok",
                  "groups_ok"):
         assert any(r[flag] == 0 for r in oks), flag
+    rows = {r[0]: r for r in doc["cases"]["behaviour"]}
+    assert rows["phasers fire"][1], "the written groups fired nothing"
+    assert rows["overflowing groups fire"][3] != \
+        rows["overflowing groups fire"][4], "K1 refused nothing"
 
 
 def check_p2_property_bag(doc):

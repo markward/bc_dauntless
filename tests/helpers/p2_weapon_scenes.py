@@ -33,6 +33,26 @@ phase2-native-objects.md). Three fixtures, recorded by
   answers after the launch (DRF override, velocity, target offset, pulse
   damage scale) and, through state_probe, its source and target ships.
 
+SEAMS -- a BINDING constraint on Task 11 (weapons and torpedoes): the
+launch trace patches and observes, and the native launch must keep calling
+through each, as an attribute LOOKED UP AT CALL TIME (never a callable
+captured at import, configure or fire time):
+
+* the projectile module's ``Create`` (``mod.Create(torp)``, looked up on
+  the module object at the spawn: the trace patches it);
+* ``engine.audio.tg_sound.TGSound.Play``, called through the class (an
+  instance method lookup: the trace patches the class attribute), after
+  ``TGSoundManager.instance().GetSound(name)``;
+* ``App.g_kEventManager.AddEvent`` for ET_TORPEDO_ENTERED_SET,
+  ET_TORPEDO_FIRED and ET_WEAPON_FIRED (looked up on the manager at each
+  post), and the SDK broadcast-handler dispatch by module-function name
+  (the ENTERED_SET handler runs mid-launch and reads the torpedo's App
+  answers there).
+
+K0 (``p2_k0_per_weapon``) observes through k0_fight.World's AddEvent spy
+and reads the depleted latch, countdowns and reload slots through
+tests/helpers/state_probe (Task 11 repoints those entries).
+
 RNG: K0 draws nothing; a launch's fire-time values do not draw on the
 gameplay RNG in these scenes (no AI, no random target offset); each case
 is seeded (p2_surface.seed), and all three are measured seed-independent

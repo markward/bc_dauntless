@@ -57,6 +57,36 @@ runtime-phase2-native-objects.md). Five fixtures, recorded by
   (per frame the emits, posts, damage entries, poses; the counts with
   ``asks``). RNG: seed-independent (fresh_world seeds its own).
 
+SEAMS -- a BINDING constraint on Tasks 11 and 12 (and on whichever task
+ports the collision walk): these recorders observe or fake the engine at
+the points below, so the native port must keep calling through each of
+them, as a MODULE OR CLASS ATTRIBUTE LOOKED UP AT CALL TIME (never a
+pointer captured at import or at configure), or the contract can no longer
+be replayed and moves:
+
+* hull_breakup: ``engine.host_io.hull_split_parts``,
+  ``engine.host_io.structure_part_at``, ``engine.host_io.breach_burst``
+  (faked), ``engine.renderer.destroy_instance`` (faked),
+  ``engine.appc.particles.active()`` (faked: a list of controllers) and
+  each controller's ``stop_emitting()``, with the controller's
+  ``_emit_from`` / ``_emit_pos`` read as attributes; ``debris_chunk.live()``
+  lists the spawned chunks.
+* splash, rocks, chunk impact: ``App.g_kEventManager.AddEvent`` (looked up
+  on the manager at each post), SDK broadcast handlers registered by
+  module-function name (``AddBroadcastPythonFuncHandler``), and the
+  presentation observer (tests/helpers/presentation_observer, via
+  hit_present_spy) for HIT_PRESENT; ``engine.dev_mode.log_swallowed`` (the
+  rock SetAI log).
+* collision behaviour: collision_diff's record (``collisions._emit_*`` by
+  name, ``native_collisions._damage_observer``, ``combat.apply_hit``,
+  ``AddEvent``), ``collision_diff._v_mesh_world`` (which reads the ship's
+  ``__dict__["_xform"]`` for the instance's sim source), and the host's
+  realisation helpers ``engine.host_loop._seed_ship_radius``,
+  ``_cache_shield_hull_box``, ``_model_extent_from_aabb``,
+  ``_model_sphere_radius_from_aabb`` and ``engine.renderer.model_aabb``. A
+  task that moves those must repoint this recorder in the same commit,
+  with the vectors unmoved.
+
 Labels by creation / first-seen order and ship name; floats by
 ``float.hex()``. A moved vector is BLOCKED (spec §10): diagnose, then Mark
 rules; never re-record it.
@@ -159,7 +189,16 @@ def _splash(mp, spec):
                 App.ET_OBJECT_EXPLODING, None,
                 __name__ + ".on_exploding_make_invincible")
     after = _conditions(ships, labels)
-    return {"splash": [ps.enc(src.GetSplashDamage()),
+    # An explosion bypasses shields: every face as it stands after.
+    shields = []
+    for ship in ships:
+        gen = ship.GetShields()
+        if gen is not None:
+            shields.append([labels.get(ship), [ps.call(gen, "GetCurShields",
+                                                       (f,))
+                                               for f in ps.FACES]])
+    return {"shields_after": shields,
+            "splash": [ps.enc(src.GetSplashDamage()),
                        ps.enc(src.GetSplashDamageRadius())],
             "dying": [ps.call(src, "IsDying"), ps.call(src, "IsDead")],
             "moved": _moved(before, after), "events": events.take()}
@@ -349,6 +388,41 @@ BREAKUP_CASES = {"after_wear": (_breakup, None)}
 
 # ── H: rocks ────────────────────────────────────────────────────────────────
 
+def rock_behaviour(obj, labels) -> dict:
+    """What makes an object a rock, by BEHAVIOUR, never by its class (Task 12
+    turns rock-ness into a flag on the ship): a ``SetAI`` of a PlainAI is
+    ignored and logged (``GetAI()`` after it), every shield face is zeroed
+    (``GetMaxShields`` per face), and ``ShipClass_Cast`` answers the object
+    itself. A non-rock ship takes the AI; it is cleared again after the
+    probe (``SetAI(None)``)."""
+    import pytest
+    import engine.dev_mode as dev_mode
+    logged = []
+    m = pytest.MonkeyPatch()
+    m.setattr(dev_mode, "log_swallowed",
+              lambda what, exc: logged.append(str(what)))
+    try:
+        try:
+            ai = App.PlainAI_Create(obj, "Probe")
+            took = ps.call(obj, "SetAI", (ai,), labels)
+            after = ps.call(obj, "GetAI", (), labels)
+        except Exception as e:  # noqa: BLE001  the failure IS the answer
+            took = after = ["raise", type(e).__name__]
+        finally:
+            ps.call(obj, "SetAI", (None,), labels)
+    finally:
+        m.undo()
+    shields = ps.call(obj, "GetShields", (), labels)
+    faces = None
+    if shields is not None and shields != ["stub"] and not (
+            isinstance(shields, list) and shields[:1] == ["raise"]):
+        gen = obj.GetShields()
+        faces = [ps.call(gen, "GetMaxShields", (f,)) for f in ps.FACES]
+    return {"SetAI": took, "GetAI after SetAI": after, "logged": logged,
+            "shield faces max": faces,
+            "ShipClass_Cast is it": App.ShipClass_Cast(obj) is obj}
+
+
 def _rock_answers(rock, labels):
     return [ps.answers(rock, labels),
             [[labels.get(sub, "?"), type(sub).__name__,
@@ -365,17 +439,17 @@ def _rocks_create(mp, _arg):
             labels.name(rock, "ROCK")
             for sub in ps.tree(rock):
                 labels.name(sub, "SUB")
-            out.append([ps.enc(r), exact, type(rock).__name__,
+            out.append([ps.enc(r), exact, rock_behaviour(rock, labels),
                         _rock_answers(rock, labels)])
     rock = RockClass_Create(1.5, name="Stats", hull=777.0, mass=12.5)
     labels.name(rock, "ROCK")
-    out.append(["hull+mass", type(rock).__name__,
+    out.append(["hull+mass", rock_behaviour(rock, labels),
                 _rock_answers(rock, labels)])
     for name in ("Asteroid", "NoSuchModel"):
         obj = DamageableObject_Create(name)
         labels.name(obj, "DO")
-        out.append(["DamageableObject_Create", name, type(obj).__name__,
-                    ps.answers(obj, labels)])
+        out.append(["DamageableObject_Create", name,
+                    rock_behaviour(obj, labels), ps.answers(obj, labels)])
     return out
 
 
@@ -389,7 +463,8 @@ def _rocks_stock(mp, _arg):
     for kind in ps.stock_ships(_ASTEROIDS):
         rock = ps.create_ship(kind)
         _label_world(labels, [rock])
-        out.append([kind, type(rock).__name__, _rock_answers(rock, labels)])
+        out.append([kind, rock_behaviour(rock, labels),
+                    _rock_answers(rock, labels)])
     return out
 
 
@@ -417,7 +492,7 @@ def _rocks_flags(mp, _arg):
                                                      labels)])
         del logged[:]
     ai = App.PlainAI_Create(rock, "Rocky")
-    do("PlainAI_Create", lambda: type(ai).__name__)
+    do("PlainAI_Create", lambda: ai)
     do("SetAI plain", lambda: rock.SetAI(ai))
     do("SetAI None", lambda: rock.SetAI(None))
     do("ClearAI", lambda: rock.ClearAI())
@@ -433,10 +508,11 @@ def _rocks_flags(mp, _arg):
                            for f in range(6)])
     do("cast", lambda: App.ShipClass_Cast(rock) is rock)
     do("SetGenus ship", lambda: rock.SetGenus(App.GENUS_SHIP))
-    do("class", lambda: type(rock).__name__)
+    do("rock behaviour after SetGenus ship",
+       lambda: sorted(rock_behaviour(rock, labels).items()))
     ship = ps.create_ship("Shuttle", "NotRock")
     do("ship SetAI", lambda: ship.SetAI(None))
-    do("ship class", lambda: type(ship).__name__)
+    do("ship behaviour", lambda: sorted(rock_behaviour(ship, labels).items()))
     return out
 
 
@@ -499,9 +575,10 @@ def _rock_death(mp, spec):
     for obj in s.GetClassObjectList(App.CT_SHIP):
         if any(obj is o for o in before):
             continue
-        labels.name(obj, "PIECE")
-        pieces.append([labels.get(obj), str(obj.GetName()),
-                       type(obj).__name__, ps.answers(obj, labels)])
+        # By the SDK name the breakup gave it ("Big Rock - Remnant",
+        # "Big Rock-1"), and what it does as a rock.
+        pieces.append([str(obj.GetName()), ps.answers(obj, labels),
+                       rock_behaviour(obj, labels)])
     out["pieces"] = pieces
     out["vfx"] = [[ps.enc(v.loc), ps.enc(v.radius_gu),
                    ps.enc(v.pSet, labels)] for v in death.drain_death_vfx()]
