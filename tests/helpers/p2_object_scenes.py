@@ -23,9 +23,10 @@ fixtures, recorded by ``python -m tests.helpers.p2_object_scenes
   one that raises, mid-delivery; ObjectGroupWithInfo.
 * ``p2_group_membership_multi_vectors.json.gz`` (:data:`MULTI_CASES`;
   Task 8 Step 1, recorded at its BASE): SEVERAL groups watching one name,
-  delivered in the groups' CREATION order (spec §10 ruling; at BASE the
+  delivered in the groups' CREATION order (spec §10 ruling). At BASE the
   recorder imposed that order on ObjectGroup._live, whose WeakSet iterated
-  in address order). Each watcher's instance handler logs its delivery.
+  in address order; since Task 8 THE GROUP REGISTRY (native/src/host/
+  objects_native.h) delivers in it, and the stand-in is gone. Each watcher's instance handler logs its delivery.
   Cases: the order (watchers made in an order their labels are not in, a
   silent holder, a later watcher, a cleared flag, a re-armed flag, a name
   dropped and taken back); handler edits mid-delivery (an earlier watcher
@@ -646,31 +647,9 @@ FIXTURES = {"p2_group_membership_vectors.json.gz": GROUP_CASES,
             "p2_set_doors_behaviour_vectors.json.gz": DOOR_CASES}
 
 
-class _CreationOrderLive(type(App.ObjectGroup._live)):
-    """THE CONTRACT'S ORDER, imposed at BASE (Task 8 Step 1, recorded
-    before the native group registry existed): ObjectGroup._live iterated in
-    CREATION order (each group's object id, which the id counter hands out
-    in construction order) instead of the WeakSet's address order, so the
-    multi-group fixture records the order the native registry delivers in
-    (spec §10 "Group membership delivery order"). Removed with `_live`."""
-
-    def __iter__(self):
-        return iter(sorted(super().__iter__(), key=lambda g: g.GetObjID()))
-
-
-def _creation_order(mp):
-    if hasattr(App.ObjectGroup, "_live"):
-        live = _CreationOrderLive()
-        for g in App.ObjectGroup._live:
-            live.add(g)
-        mp.setattr(App.ObjectGroup, "_live", live)
-
-
 def run(mp, case):
     ps.seed(SEED)
     try:
-        if case in MULTI_CASES.values():
-            _creation_order(mp)
         return case(mp)
     finally:
         del LOG[:]

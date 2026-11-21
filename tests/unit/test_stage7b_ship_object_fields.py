@@ -33,25 +33,22 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     WarpEngineSubsystem, _DewarpDrive)
 from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
 
 SLOTS = (
     "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
     "_pulse_weapon_system", "_tractor_beam_system", "_torpedo_system",
     "_impulse_engine_subsystem", "_warp_engine_subsystem",
     "_power_subsystem", "_repair_subsystem", "_shield_subsystem")
-#: B4: name -> (declaring class, scalar type).
-SCALARS = {
-    "_radius": (ObjectClass, float), "_scale": (ObjectClass, float),
-    "_hidden": (ObjectClass, bool), "_mass": (PhysicsObjectClass, float),
-    "_static": (PhysicsObjectClass, bool),
-    "_splash_damage": (DamageableObject, float),
-    "_splash_damage_radius": (DamageableObject, float)}
-#: name -> (declaring class, owned kind), all 21.
+#: B4's ObjectClass-family scalars: members of the NATIVE RECORD since C
+#: runtime phase 2 Task 8 (objects_native.h), no descriptor.
+RECORD_SCALARS = ("_radius", "_scale", "_hidden", "_mass", "_static",
+                  "_splash_damage", "_splash_damage_radius")
+#: name -> (declaring class, owned kind): the 14 ship fields left owned.
 KINDS = dict(
     {n: (ShipClass, nc.OwnedMountRef) for n in SLOTS},
     _powered_consumers=(ShipClass, nc.OwnedRefList),
-    _shield_hull_box=(ShipClass, nc.OwnedHullBox),
-    **{n: (owner, nc.OwnedScalar) for n, (owner, _t) in SCALARS.items()})
+    _shield_hull_box=(ShipClass, nc.OwnedHullBox))
 
 
 @pytest.fixture(autouse=True)
@@ -106,8 +103,8 @@ def side_effects(monkeypatch):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_21_fields_are_owned_kinds():
-    assert len(KINDS) == 21
+def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
+    assert len(KINDS) == 14
     for name, (owner, kind) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind, (name, type(d))
@@ -115,9 +112,9 @@ def test_the_21_fields_are_owned_kinds():
         assert vars(ShipClass)[name]._target == "Subsystem"
         assert vars(ShipClass)[name]._arriving is (
             name == "_warp_engine_subsystem"), name
-    for name, (owner, t) in SCALARS.items():
-        assert vars(owner)[name]._type is t, name
-    assert vars(ObjectClass)["_radius"]._key == "_radius"
+    for name in RECORD_SCALARS:
+        for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
+            assert name not in vars(cls), name
 
 
 def test_no_owned_name_in_the_dict_while_the_row_lives():
@@ -287,41 +284,45 @@ def test_deleting_the_hull_box_reads_none():
 def test_set_hidden_one_reads_true():
     o = ObjectClass()
     o.SetHidden(1)
-    assert o._hidden is True and o.IsHidden() is True
-    o._hidden = 0
-    assert o._hidden is False
+    assert obj_members.get(o, "_hidden") is True and o.IsHidden() is True
+    obj_members.put(o, _hidden=0)
+    assert obj_members.get(o, "_hidden") is False
 
 
 def test_an_int_radius_reads_a_float():
     o = ObjectClass()
     o.SetRadius(3)
-    assert type(o._radius) is float and o._radius == 3.0
-    o._radius = 4                           # through the descriptor
-    assert type(o._radius) is float and o.GetRadius() == 4.0
-    o._scale = 2
-    assert type(o._scale) is float and o.GetRadius() == 8.0
+    assert type(obj_members.get(o, "_radius")) is float and obj_members.get(o, "_radius") == 3.0
+    obj_members.put(o, _radius=4)  # through the descriptor
+    assert type(obj_members.get(o, "_radius")) is float and o.GetRadius() == 4.0
+    obj_members.put(o, _scale=2)
+    assert type(obj_members.get(o, "_scale")) is float and o.GetRadius() == 8.0
 
 
 def test_the_physics_and_splash_scalars_normalise():
     ship = App.ShipClass_Create()
-    ship._mass = 2
-    ship._static = 1
-    ship._splash_damage, ship._splash_damage_radius = 3, 4
+    obj_members.put(ship, _mass=2)
+    obj_members.put(ship, _static=1)
+    _v = 3, 4
+    obj_members.put(ship, _splash_damage=_v[0])
+    obj_members.put(ship, _splash_damage_radius=_v[1])
     assert (ship.GetMass(), ship.IsStatic()) == (2.0, True)
-    assert type(ship._mass) is float and ship._static is True
+    assert type(obj_members.get(ship, "_mass")) is float and obj_members.get(ship, "_static") is True
     assert (ship.GetSplashDamage(), ship.GetSplashDamageRadius()) == (3.0, 4.0)
 
 
-@pytest.mark.parametrize("name", ["_radius", "_scale", "_mass",
-                                  "_splash_damage", "_splash_damage_radius"])
-def test_a_numeric_string_is_refused_counted(name):
+@pytest.mark.parametrize("setter,getter", [
+    ("SetRadius", "GetBaseRadius"), ("SetScale", "GetScale"),
+    ("SetMass", "GetMass")])
+def test_a_numeric_string_converts_as_float_does(setter, getter):
+    """The setters convert with float() (C runtime phase 2 Task 8: the
+    native record holds a double, no descriptor refuses or counts)."""
     ship = App.ShipClass_Create()
-    before = getattr(ship, name)
-    n = nc.setter_refusals().get(name, 0)
-    with pytest.raises(TypeError):
-        setattr(ship, name, "3.5")
-    assert nc.setter_refusals().get(name, 0) == n + 1
-    assert getattr(ship, name) == before
+    getattr(ship, setter)("3.5")
+    assert getattr(ship, getter)() == 3.5
+    with pytest.raises(ValueError):
+        getattr(ship, setter)("x")
+    assert getattr(ship, getter)() == 3.5
 
 
 def test_a_rowless_object_keeps_its_values():
@@ -331,9 +332,9 @@ def test_a_rowless_object_keeps_its_values():
     o.SetHidden(1)
     forget_row(o)
     assert handle_of(o) is None
-    assert o._radius == 3.0 and o._scale == 2.0 and o._hidden is True
+    assert obj_members.get(o, "_radius") == 3.0 and obj_members.get(o, "_scale") == 2.0 and obj_members.get(o, "_hidden") is True
     assert o.GetRadius() == 6.0
-    o._radius = 5.0
+    obj_members.put(o, _radius=5.0)
     assert o.GetRadius() == 10.0
 
 
@@ -350,10 +351,9 @@ def test_get_radius_is_the_guarded_product(scale):
 # ── the Torpedo (trap §6.9) ───────────────────────────────────────────────
 
 def test_the_torpedo_stays_rowless_by_design():
-    refs, scalars = nc._hidden_fields(Torpedo)
-    assert "_radius" in scalars
     assert type(vars(Torpedo)["_radius"]) is property
     assert nc._is_torpedo_class(Torpedo)
+    assert handle_of(Torpedo()) is None
 
 
 # ── readers that went through the dict ────────────────────────────────────

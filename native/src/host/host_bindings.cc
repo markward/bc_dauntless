@@ -29,6 +29,7 @@
 #include "native_context.h"
 #include "timer_bindings.h"
 #include "properties_native.h"
+#include "objects_native.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
 #include "ai_row_init.h"
@@ -8004,12 +8005,9 @@ struct Host {
     PyObject *s_PhysicsObjectClass;
     PyObject *s_GetWorldLocation, *s_GetVelocityTG;
     PyObject *ai_native, *object_types, *objects;
-    // ObjectClass's own `_radius` / `_scale` descriptors (held), object's
-    // __getattribute__, and whether both descriptors are exactly the
-    // OwnedScalar the row read replicates (row_radius_dict; Stage 7b Task 3).
-    PyObject *s_getattribute;
-    PyObject *radius_field, *scale_field, *object_getattribute;
-    bool row_fields = false;
+    // ObjectClass (held): its instances' radius is their record's (C
+    // runtime phase 2 Task 8, objects_native.h; row_radius_dict).
+    PyObject* object_cls = nullptr;
 
     // The lDontAvoidTypes verdict per (type, tags), for one generation.
     struct Verdict {
@@ -8050,27 +8048,8 @@ Host& host() {
         if (p->object_types == nullptr) throw py::error_already_set();
         p->objects = PyImport_ImportModule("engine.appc.objects");
         if (p->objects == nullptr) throw py::error_already_set();
-        p->s_getattribute = intern("__getattribute__");
-        p->object_getattribute = _PyType_Lookup(&PyBaseObject_Type, p->s_getattribute);
-        if (p->object_getattribute == nullptr)
-            throw std::logic_error("avoid: object has no __getattribute__");
-        Py_INCREF(p->object_getattribute);
-        PyObject* oc = PyObject_GetAttrString(p->objects, "ObjectClass");
-        if (oc == nullptr) throw py::error_already_set();
-        p->radius_field = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(oc), p->s_radius);
-        p->scale_field = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(oc), p->s_scale);
-        Py_DECREF(oc);
-        if (p->radius_field == nullptr || p->scale_field == nullptr)
-            throw std::logic_error("avoid: ObjectClass has no _radius / _scale field");
-        Py_INCREF(p->radius_field);
-        Py_INCREF(p->scale_field);
-        PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
-        PyObject* owned = nc ? PyObject_GetAttrString(nc, "OwnedScalar") : nullptr;
-        Py_XDECREF(nc);
-        if (owned == nullptr) throw py::error_already_set();
-        p->row_fields = Py_TYPE(p->radius_field) == reinterpret_cast<PyTypeObject*>(owned) &&
-                        Py_TYPE(p->scale_field) == reinterpret_cast<PyTypeObject*>(owned);
-        Py_DECREF(owned);
+        p->object_cls = PyObject_GetAttrString(p->objects, "ObjectClass");
+        if (p->object_cls == nullptr) throw py::error_already_set();
         return p;
     }();
     return *h;
@@ -8168,68 +8147,30 @@ bool read_velocity(PyObject* o, double out[3]) {
 // row-less object's dict). TEST ONLY (_test_radius_row_reads).
 std::uint64_t g_row_radius_reads = 0;
 
-// ObjectClass.GetRadius's reads as ObjectClass's own `_radius` / `_scale`
-// descriptors make them, for instance `o` whose dict is `d` (nullptr: none
-// built) (OwnedScalar, owned by the Object row since native App layer Stage
-// 7b Task 3, spec 2026-11-18 §3.3; our design): with a row handle
-// (native_base.h), the row's two doubles; with none, the dict's two values
-// when both are exact floats (a row-less object's). Then its body:
-// `_radius * _scale` for a positive finite scale, else `_radius`. False (no
-// error set) wherever the descriptor's own read must decide: an off-main
-// read while owned writes wait for the drain (read-your-writes, spec §5.4),
-// a stale handle (the descriptor reads the dict copy), no dict or a value
-// that is no exact float on the row-less path. The caller has checked that
-// the instance's type reads both names with those descriptors under
-// object's __getattribute__. A dict with a non-str key answers false too
-// (str_keys_only: a lookup then runs no Python). No Python runs, nothing
-// allocates.
+// ObjectClass.GetRadius's body on `o`'s NATIVE RECORD (C runtime phase 2
+// Task 8, objects_native.h: its row, or the parked record): `_radius *
+// _scale` for a positive finite scale, else `_radius`. False (no error set)
+// for an object with no record (no ObjectClass). `d` is unused (kept for
+// the callers' shape). No Python runs, nothing allocates.
 bool row_radius_dict(PyObject* o, PyObject* d, double& out) {
-    auto& h = host();
-    if (!h.row_fields || dauntless::host::owned_descr::pending_off_main())
-        return false;
-    double r, s;
-    const std::int64_t hh = dauntless::host::native_base::handle_of(o);
-    if (hh >= 0) {
-        try {
-            r = dauntless::combat::mirror().get_f(hh, dauntless::combat::Field::o_radius);
-            s = dauntless::combat::mirror().get_f(hh, dauntless::combat::Field::_scale);
-        } catch (const std::exception&) {
-            return false;  // stale: the descriptor reads the dict copy
-        }
-    } else {
-        if (d == nullptr || !dauntless::host::owned_descr::dict_str_keys(d)) return false;
-        PyObject* rv = PyDict_GetItemWithError(d, h.s_radius);
-        PyObject* sv = rv ? PyDict_GetItemWithError(d, h.s_scale) : nullptr;
-        if (rv == nullptr || sv == nullptr || !PyFloat_CheckExact(rv) ||
-            !PyFloat_CheckExact(sv)) {
-            PyErr_Clear();
-            return false;
-        }
-        r = PyFloat_AS_DOUBLE(rv);
-        s = PyFloat_AS_DOUBLE(sv);
-    }
+    (void)d;
+    const dauntless::combat::ObjectRow* r = dauntless::host::objects::record_of(o);
+    if (r == nullptr) return false;
     ++g_row_radius_reads;
-    out = (s > 0.0 && std::isfinite(s)) ? r * s : r;
+    const double s = r->_scale;
+    out = (s > 0.0 && std::isfinite(s)) ? r->_radius * s : r->_radius;
     return true;
 }
 
 // THE type half of the row read, shared by read_radius' memo and prox_near's
-// TypeMemo (Stage 7b Task 4, the Task 3 review's L1; our design): `t`
-// (version tag `tag`) has a plain instance dict, object's __getattribute__,
-// and `_radius` / `_scale` resolving to the descriptors THIS host captured,
-// which row_fields found to be the OwnedScalar row_radius_dict replicates.
-// One captured pair decides both "the type is fast" and "the row is read",
-// so a class attribute replaced between the two hosts' first uses can never
-// pair one host's verdict with the other's descriptors. Class-layout facts,
-// never a check of a Python override of GetRadius (the Appc contract).
-// plain_dict's first use builds a probe class, which can run arbitrary
-// code: the caller holds what it reads across it.
-bool type_reads_row_radius(PyTypeObject* t, unsigned int tag) {
+// TypeMemo: `t` is an ObjectClass, so its instances' radius is their
+// record's (row_radius_dict). The record holds no class-layout fact, so the
+// verdict needs no version tag (C runtime phase 2 Task 8); the tag only keys
+// the memos. Never a check of a Python override of GetRadius (programme
+// spec §3.2).
+bool type_reads_row_radius(PyTypeObject* t) {
     auto& h = host();
-    return h.row_fields && tag != 0 && typefacts::plain_dict(t) &&
-           _PyType_Lookup(t, h.s_getattribute) == h.object_getattribute &&
-           _PyType_Lookup(t, h.s_radius) == h.radius_field &&
-           _PyType_Lookup(t, h.s_scale) == h.scale_field;
+    return PyType_IsSubtype(t, reinterpret_cast<PyTypeObject*>(h.object_cls)) != 0;
 }
 
 // The last type read_radius decided (per version tag): type_reads_row_radius.
@@ -8251,6 +8192,8 @@ bool row_radius(PyObject* o, double& out) {
 #else
     PyTypeObject* t = Py_TYPE(o);
     const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
+    if (tag == 0)  // no tag: decided per read, never memoised
+        return type_reads_row_radius(t) && row_radius_dict(o, k0_dict_of(o), out);
     RadiusMemo& m = g_radius_memo;
     if (t != m.type || tag != m.tag) {
         // plain_dict's first use builds a probe class, which can run
@@ -8258,7 +8201,7 @@ bool row_radius(PyObject* o, double& out) {
         Py_INCREF(o);
         bool fast;
         try {
-            fast = type_reads_row_radius(t, tag);
+            fast = type_reads_row_radius(t);
         } catch (...) {
             Py_DECREF(o);
             throw;
@@ -11035,7 +10978,7 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
     // type it last DECIDED, never this type with the previous verdict
     // (Stage 7b Task 4 review N2; RadiusMemo's order). The memo is per
     // call and a throw ends the call, so this is order only today.
-    const bool fast = avoid::type_reads_row_radius(t, tag);
+    const bool fast = avoid::type_reads_row_radius(t);
     m.type = t;
     m.tag = tag;
     m.fast = fast;
@@ -11047,6 +10990,7 @@ void decide(PyTypeObject* t, unsigned int tag, TypeMemo& m) {
 K0_INLINE bool fast_radius(PyObject* o, TypeMemo& m, double& out) {
     PyTypeObject* t = o->ob_type;
     const unsigned int tag = dauntless::host::type_tag(t);  // instance_dict.h
+    if (tag == 0) return false;  // no tag: the memo never applies (generic read)
     if (t != m.type || tag != m.tag) {
         // decide() may build typefacts' first-use probe class, which can run
         // arbitrary code: hold `o` (borrowed from the caller's list) across
@@ -14729,41 +14673,30 @@ PyObject* keep_name() {
     return n;
 }
 
-// 1: *out is what `obj._containing_set` reads, BORROWED (Py_None, the row's
-// live set, or at -2 the keep, which `obj`'s dict holds), and *row the row's
-// handle (-1 for None, kRefUnrepresentable at -2, else that live Set row).
-// 0: not answered here (above). Never leaves an error set.
+// 1: *out is what GetContainingSet answers, BORROWED (Py_None, or the set
+// the record names, kept in `obj`'s dict: objects_native.h), and *row the
+// record's handle (-1 for None, kRefUnrepresentable at -2, else a Set row).
+// 0: not answered here (an object with no Object row). Never leaves an error
+// set.
 int read(PyObject* obj, PyObject** out, std::int64_t* row) {
-    if (dauntless::host::owned_descr::pending_off_main()) return 0;
-    PyObject* d = dauntless::host::k1_built_dict(obj);
-    if (d == nullptr || !dauntless::host::method_getters::detail::str_keys_only(d)) return 0;
     const std::int64_t h = dauntless::host::native_base::handle_of(obj, cb::Kind::Object);
     if (h < 0) return 0;
-    std::int64_t t = -1;
-    try {
-        t = cb::mirror().get_ref(h, cb::Field::_containing_set);
-    } catch (const std::exception&) {
-        return 0;  // a stale handle: the descriptor reads the dict copy
-    }
-    if (t >= 0) {
-        PyObject* s = dauntless::host::rowobj::borrowed(t);
-        if (s == nullptr) return 0;  // the row outlived its object
-        *out = s;
-        *row = t;
-        return 1;
-    }
-    if (t == -1) {
+    const cb::ObjectRow* r = cb::mirror().object(h);
+    if (r == nullptr) return 0;
+    if (r->_containing_set == -1) {
         *out = Py_None;
         *row = -1;
         return 1;
     }
-    PyObject* keep = keep_name() ? PyDict_GetItemWithError(d, keep_name()) : nullptr;
+    PyObject* d = dauntless::host::k1_built_dict(obj);
+    PyObject* keep = d != nullptr && keep_name() ? PyDict_GetItemWithError(d, keep_name())
+                                                 : nullptr;
     if (keep == nullptr) {
         PyErr_Clear();
         return 0;
     }
     *out = keep;
-    *row = cb::kRefUnrepresentable;
+    *row = r->_containing_set;
     return 1;
 }
 
@@ -22772,6 +22705,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The property templates' native surface (properties_native.h; C runtime
     // phase 2 Task 7): property_install, the bag reader, PropertyMask.
     if (dauntless::host::properties::install(m.ptr()) < 0) throw py::error_already_set();
+    // The ObjectClass family's native surface (objects_native.h; C runtime
+    // phase 2 Task 8): the record's module functions and THE GROUP REGISTRY.
+    if (dauntless::host::objects::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
@@ -24499,7 +24435,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           // the OwnedRef descriptor (or a plain attribute)
                           // answers. AttributeError reads None, as the
                           // walk's dict .get did.
-                          PyObject* v = PyObject_GetAttr(ship.ptr(), s_cset);
+                          PyObject* v = dauntless::host::objects::containing_set_of(ship.ptr());
                           if (v == nullptr) {
                               if (!PyErr_ExceptionMatches(PyExc_AttributeError))
                                   throw py::error_already_set();

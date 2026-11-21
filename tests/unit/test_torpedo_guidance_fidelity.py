@@ -5,6 +5,7 @@ from tests.helpers.one_set import InSet, share_one_set
 
 from tests.helpers import oracle_k3
 from tests.helpers.native_push import setattr_pushed
+from tests.helpers import obj_members  # noqa: E402
 
 
 class FakeShip(InSet):
@@ -18,12 +19,12 @@ class FakeShip(InSet):
 
 def _torp(pos=(0, 0, 0), vel=(0, 10, 0), target=None):
     t = Torpedo()
-    t.SetTranslateXYZ(*pos); t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     t._target_ship = target
     if target is not None:           # homing is same-set only
         if target.GetContainingSet() is None:
             share_one_set(target)
-        t._containing_set = target.GetContainingSet()
+        obj_members.set_containing_set(t, target.GetContainingSet())
     t.SetGuidanceLifetime(4.0); t.SetMaxAngularAccel(0.125)
     return t
 

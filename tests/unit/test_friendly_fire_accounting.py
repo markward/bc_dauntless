@@ -24,6 +24,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.weapon_subsystems import TractorBeamSystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _NullHandlerObject:
@@ -55,7 +56,7 @@ def firing_range(monkeypatch):
 
     player = ShipClass()
     player.SetName("Player")
-    player._containing_set = object()          # FriendlyFireHandler bails on None
+    obj_members.set_containing_set(player, object())  # FriendlyFireHandler bails on None
     # MissionLib's tractor branch (AddTractorTime:3851) reads the player's
     # tractor system; a ship without one is not a shape BC ever hands it.
     player.SetTractorBeamSystem(TractorBeamSystem("Tractors"))

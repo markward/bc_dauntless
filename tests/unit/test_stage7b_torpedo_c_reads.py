@@ -32,6 +32,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo
 from tests.helpers import oracle_app_getters as oracle
+from tests.helpers import obj_members  # noqa: E402
 
 #: The torpedo kinds whose read is C, and the kind each arms.
 C_TORP = {"_age": nc._C_TORP_FLOAT, "_ttl": nc._C_TORP_FLOAT,
@@ -169,7 +170,7 @@ def test_the_c_read_is_the_python_body_with_a_row():
     _check_all(t)                               # the defaults
     t.SetLifetime(12.5)
     t.SetDamage(0.1)
-    t._velocity = TGPoint3(0.1, -0.2, 1.0 / 3.0)
+    obj_members.put(t, _velocity=TGPoint3(0.1, -0.2, 1.0 / 3.0))
     t._last_target_vel = TGPoint3(1.0, 0.0, 0.0)
     t._target_ship = App.ShipClass_Create("TorpCExact")
     t._target_offset = TGPoint3(0.5, 1.0, -0.25)

@@ -9,6 +9,7 @@
 #endif
 
 #include "damage_queues.h"
+#include "objects_native.h"
 
 #include <Python.h>
 
@@ -44,6 +45,7 @@ namespace cb = dauntless::combat;
 namespace dq = dauntless::host::damage_queues;
 namespace mg = dauntless::host::method_getters::detail;
 namespace mq = dauntless::host::mesh_queries;
+namespace objects = dauntless::host::objects;
 namespace ws = dauntless::host::walk_support;
 
 namespace dauntless::host::damage_queues {
@@ -235,13 +237,10 @@ V3 mount(py::handle sub, py::handle ship) {
     return {as_float(p.attr("x")), as_float(p.attr("y")), as_float(p.attr("z"))};
 }
 
-mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing_set",
-                              mg::FieldKind::kRef};
-
 // frames.containing_set(ship) (a row's ObjectClass implements
-// GetContainingSet): the owned reference.
+// GetContainingSet): its C function (objects_native.h).
 Obj containing_set(py::handle ship) {
-    PyObject* s = mg::owned_ref_object(g_containing_set, ship.ptr());
+    PyObject* s = objects::containing_set_of(ship.ptr());
     if (s == nullptr) throw py::error_already_set();
     return py::reinterpret_steal<Obj>(s);
 }
@@ -585,8 +584,13 @@ Resolved resolve(const dq::VdEntry<Obj>& e, bool world, py::handle ship,
     return r;
 }
 
-// _radius_mod(ship).
+// _radius_mod(ship): a DamageableObject's SetVisibleDamageRadiusModifier
+// (its record, objects_native.h), else the object's own attribute.
 double radius_mod(py::handle ship) {
+    bool row = false;
+    if (const dauntless::combat::ObjectRow* r = objects::damageable_record(ship.ptr(), &row))
+        return r->members.vis_dmg_radius_mod;
+    if (PyErr_Occurred()) throw py::error_already_set();
     PyObject* v = PyObject_GetAttrString(ship.ptr(), "_vis_dmg_radius_mod");
     double m = 1.0;
     if (v == nullptr) {

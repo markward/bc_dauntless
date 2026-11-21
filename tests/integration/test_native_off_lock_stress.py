@@ -16,7 +16,7 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ writes a live ship's `_radius` / `_scale`
+  cyclic "pushers" whose __del__ writes a live ship's `_stationary` / `_hurtable`
   back to itself: an idempotent write (owned by the Object row since
   Stage 7b) from whichever thread collects it. The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
@@ -135,10 +135,10 @@ class _Node:
 
 class _Pusher:
     """Cyclic garbage whose __del__ writes a live ship's field back to
-    itself: an idempotent write, from the collecting thread. `_radius` /
-    `_scale` are owned by the Object row since Stage 7b Task 3: the value
-    is read through the descriptor (off the main thread, read-your-writes),
-    and the write is an owned one, queued off the main thread."""
+    itself: an idempotent write, from the collecting thread. The fields are
+    ShipClass owned scalars (`_stationary`, `_hurtable`): the value is read
+    through the descriptor (off the main thread, read-your-writes), and the
+    write is an owned one, queued off the main thread."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -200,7 +200,10 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        fields = ("_radius", "_scale")
+        # Two ShipClass owned scalars nothing else writes in the fight (the
+        # ObjectClass family's `_radius` / `_scale`, used before C runtime
+        # phase 2 Task 8, are native record members written at once).
+        fields = ("_stationary", "_hurtable")
         if self.rate_tick:
             # K0 is held in compute, GIL released, until this thread steps.
             assert self.k0_entered.wait(WAIT_S), "K0 never started"
@@ -259,7 +262,7 @@ def _arm(monkeypatch, churn):
             s.SetRadius(RADIUS)
         target = scene.player
         # The drains' applications of a queued owned write on the pushers'
-        # ship, in order. `_radius` / `_scale` are owned since Stage 7b, so
+        # ship, in order. `_stationary` / `_hurtable` are owned, so
         # an off-main write is queued as native_combat._push_owned_queued
         # (looked up when queued: the spy is what the entry holds) and
         # applied by the drain on the main thread. The read-your-writes

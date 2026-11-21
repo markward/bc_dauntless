@@ -70,6 +70,7 @@ from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -225,7 +226,7 @@ class World:
         t = Torpedo()
         t._source_ship = src
         t.SetTranslateXYZ(*at)
-        t._velocity = TGPoint3(*vel)
+        obj_members.put(t, _velocity=TGPoint3(*vel))
         t._damage = damage
         if ttl is not None:
             t.SetLifetime(ttl)
@@ -601,7 +602,7 @@ def test_a_torpedo_subclass_overriding_translate_is_not_honoured(
             odd = OddTorpedo()
             odd._source_ship = g
             odd.SetTranslateXYZ(0.0, 4.0, 0.0)
-            odd._velocity = TGPoint3(0.0, 60.0, 0.0)
+            obj_members.put(odd, _velocity=TGPoint3(0.0, 60.0, 0.0))
             w.labels[id(odd)] = "T1"
             w.torps.append(odd)
             projectiles.register(odd)

@@ -38,12 +38,12 @@ def retire_previous_side():
       the old verdict). Clearing them BEFORE the collection would make the old
       conditions' finalisers raise KeyError on removing their own entry."""
     from engine.appc import projectiles
-    from engine.appc.objects import ObjectGroup
     from engine.core import ids
+    import _dauntless_host as _hg
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
-    ObjectGroup._live.clear()
-    ObjectGroup._by_name.clear()
+    _hg.object_groups_unlist()          # THE GROUP REGISTRY (objects_native.h)
+    _hg.object_groups_clear_index()
     projectiles._active.clear()
     projectiles._groups.clear()
     projectiles._scan_mark_dirty()

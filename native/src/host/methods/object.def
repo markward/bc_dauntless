@@ -2,9 +2,18 @@
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
 // c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
-// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
-// checks it against BC's surface.
+// why"), EXTENSION(Class, Name, "ours: why"). The registry (method_table.cc)
+// is generated from it; c_getters.install asks for a class's entries. Edit
+// here only; tests/unit/test_method_table.py checks it against BC's surface.
+//
+// C runtime phase 2 Task 8: every App method of ObjectClass,
+// PhysicsObjectClass, DamageableObject, ObjectGroup and ObjectGroupWithInfo
+// (engine/appc/objects.py) over the object's native record
+// (native/src/host/objects_native.h). An entry sits on the class the deleted
+// Python method sat on (the surface is unchanged): a name not on BC's
+// surface there is an EXTENSION (ours, pinned). DamageableObject's AddDamage,
+// DamageSystem and DestroySystem stay Python until Task 12 (death and
+// damage).
 
 // ── TGObject ────────────────────────────────────────────────────────────────
 METHOD(TGObject, GetObjID, SLOT(_obj_id), METH_NOARGS)
@@ -12,7 +21,7 @@ DOC(TGObject, GetObjID,
     "The object's engine-wide id (its key in the TGObject registry).")
 
 // ── ObjectClass ─────────────────────────────────────────────────────────────
-METHOD(ObjectClass, GetContainingSet, SLOT(_containing_set), METH_NOARGS)
+METHOD(ObjectClass, GetContainingSet, objects::get_containing_set, METH_NOARGS)
 DOC(ObjectClass, GetContainingSet, "The SetClass the object is in, or None.")
 METHOD(ObjectClass, GetWorldLocation, get_world_location, METH_NOARGS)
 DOC(ObjectClass, GetWorldLocation, "The object's world position, a fresh TGPoint3.")
@@ -50,6 +59,126 @@ DOC(ObjectClass, GetRadius,
     "counts as 1, the same guard as collisions.world_radius. Readers that\n"
     "apply the scale themselves read GetBaseRadius().")
 
+// ObjectClass's own bodies (Task 8).
+METHOD(ObjectClass, IsTypeOf, objects::is_type_of, METH_O)
+DOC(ObjectClass, IsTypeOf,
+    "pObject.IsTypeOf(CT_X): BC's int type tag (or a class) resolved by "
+    "engine.appc.object_types, then the isinstance test (Sun IsTypeOf CT_PLANET).")
+METHOD(ObjectClass, GetName, objects::get_name, METH_NOARGS)
+DOC(ObjectClass, GetName, "The name, as set (the identity key: sets, groups, GetName() checks).")
+METHOD(ObjectClass, SetName, objects::set_name, METH_O)
+DOC(ObjectClass, SetName,
+    "Set the name; a genuine RENAME (a non-empty old name, a different new one) "
+    "posts ET_NAME_CHANGE (source = destination = the object), synchronously.")
+METHOD(ObjectClass, GetScript, objects::get_script, METH_NOARGS)
+DOC(ObjectClass, GetScript, "The script name SetScript set (\"\" until then).")
+EXTENSION(ObjectClass, GetScript, "ours: BC has it on ShipClass; one body on the base, every object carries one")
+METHOD(ObjectClass, SetScript, objects::set_script, METH_O)
+DOC(ObjectClass, SetScript, "The script name, as given.")
+EXTENSION(ObjectClass, SetScript, "ours: BC has it on ShipClass; one body on the base, every object carries one")
+METHOD(ObjectClass, GetBaseRadius, objects::get_base_radius, METH_NOARGS)
+DOC(ObjectClass, GetBaseRadius,
+    "The unscaled radius SetRadius set (readers that apply GetScale() read "
+    "this, so they never double-scale).")
+EXTENSION(ObjectClass, GetBaseRadius, "ours: engine surface, the unscaled radius readers that apply GetScale() themselves read")
+METHOD(ObjectClass, SetRadius, objects::set_radius, METH_O)
+DOC(ObjectClass, SetRadius, "The UNSCALED base radius, float(r); GetRadius() is base x GetScale().")
+EXTENSION(ObjectClass, SetRadius, "ours: engine surface, the host sets it from the model and hardpoints may author it")
+METHOD(ObjectClass, GetScale, objects::get_scale, METH_NOARGS)
+DOC(ObjectClass, GetScale, "The scale, a float (1.0 by default).")
+METHOD(ObjectClass, SetScale, objects::set_scale, METH_O)
+DOC(ObjectClass, SetScale, "float(s).")
+METHOD(ObjectClass, IsHidden, objects::is_hidden, METH_NOARGS)
+DOC(ObjectClass, IsHidden, "Whether the object is hidden, a bool.")
+METHOD(ObjectClass, SetHidden, objects::set_hidden, METH_O)
+DOC(ObjectClass, SetHidden, "bool(hidden).")
+METHOD(ObjectClass, GetDisplayName, objects::get_display_name, METH_NOARGS)
+DOC(ObjectClass, GetDisplayName,
+    "The localized label (Hail menu, target list), else the name: never an alias of it.")
+METHOD(ObjectClass, SetDisplayName, objects::set_display_name, METH_O)
+DOC(ObjectClass, SetDisplayName, "str(name).")
+METHOD(ObjectClass, SetHailable, objects::set_hailable, METH_O)
+DOC(ObjectClass, SetHailable,
+    "bool(value); a change posts ET_HAILABLE_CHANGE (a TGBoolEvent, source = "
+    "the object): the Helm Hail menu's button. A failing post is logged and swallowed.")
+METHOD(ObjectClass, IsHailable, objects::is_hailable, METH_NOARGS)
+DOC(ObjectClass, IsHailable, "1 if the Hail menu offers the object, else 0.")
+METHOD(ObjectClass, SetScannable, objects::set_scannable, METH_O)
+DOC(ObjectClass, SetScannable,
+    "bool(value); a change posts ET_SCANNABLE_CHANGE (a TGBoolEvent, source = "
+    "the object), NOT guarded. Default scannable.")
+METHOD(ObjectClass, IsScannable, objects::is_scannable, METH_NOARGS)
+DOC(ObjectClass, IsScannable, "1 if Science's scan menus offer the object, else 0.")
+METHOD(ObjectClass, SetTargetable, objects::set_targetable, METH_O)
+DOC(ObjectClass, SetTargetable, "bool(value); no event (the target list re-reads it).")
+EXTENSION(ObjectClass, SetTargetable, "ours: BC has it on ShipClass; every object carries the flag IsTargetable reads")
+METHOD(ObjectClass, IsTargetable, objects::is_targetable, METH_NOARGS)
+DOC(ObjectClass, IsTargetable, "1 if the object may be targeted, else 0 (default targetable).")
+METHOD(ObjectClass, ReplaceTexture, objects::replace_texture, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, ReplaceTexture,
+    "ReplaceTexture(new_path, old_name): queued for the render instance's build "
+    "(engine.appc.registry_texture).")
+METHOD(ObjectClass, SetTranslateXYZ, objects::set_translate_xyz, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, SetTranslateXYZ, "The position, float(x), float(y), float(z).")
+METHOD(ObjectClass, SetTranslate, objects::set_translate, METH_O)
+DOC(ObjectClass, SetTranslate, "The position from a TGPoint3.")
+METHOD(ObjectClass, SetWorldLocation, objects::set_world_location, METH_O)
+DOC(ObjectClass, SetWorldLocation,
+    "Test/host-side helper: the position from an (x, y, z) sequence or a TGPoint3. "
+    "Not SDK surface.")
+EXTENSION(ObjectClass, SetWorldLocation, "ours: the host's and the tests' positioning helper (SDK scripts use SetTranslate)")
+METHOD(ObjectClass, GetRandomPointOnModel, objects::get_random_point_on_model, METH_NOARGS)
+DOC(ObjectClass, GetRandomPointOnModel,
+    "A random world-space point on the model: a render instance's baked hull "
+    "surface point (moved into the object's set), else a uniform point on the "
+    "bounding sphere, else the location. The C game stream, or the presentation "
+    "generator inside a presentation scope.")
+METHOD(ObjectClass, SetMatrixRotation, objects::set_matrix_rotation, METH_O)
+DOC(ObjectClass, SetMatrixRotation, "The rotation, COPIED into the transform store (matrix.as_tuple()).")
+METHOD(ObjectClass, RandomOrientation, objects::random_orientation, METH_NOARGS)
+DOC(ObjectClass, RandomOrientation,
+    "A uniform random rotation (Shoemake) from three GetRandomNumber(1 << 24) "
+    "draws of the C game stream (Multi1 places every asteroid with it).")
+METHOD(ObjectClass, SetAngleAxisRotation, objects::set_angle_axis_rotation, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, SetAngleAxisRotation, "SetAngleAxisRotation(angle, axis): Rodrigues' rotation.")
+METHOD(ObjectClass, AlignToVectors, objects::align_to_vectors, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, AlignToVectors,
+    "AlignToVectors(forward, up): col 0 right = forward x up (RIGHT-handed), "
+    "col 1 forward, col 2 up, up orthogonalised against forward.")
+METHOD(ObjectClass, Rotate, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, Rotate, "No-op (no scene graph).")
+METHOD(ObjectClass, PlaceObjectByName, objects::place_object_by_name, METH_O)
+DOC(ObjectClass, PlaceObjectByName,
+    "Copy the pose of a named waypoint: MY SET's (type-checked), else the "
+    "global registry's (a waypoint added to no set).")
+METHOD(ObjectClass, UpdateNodeOnly, objects::no_op, METH_NOARGS)
+DOC(ObjectClass, UpdateNodeOnly, "No-op (no scene graph).")
+METHOD(ObjectClass, Update, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, Update, "No-op (no scene graph).")
+METHOD(ObjectClass, AttachObject, objects::attach_object, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, AttachObject, "A ProximityCheck attached is anchored to this object; anything else is ignored.")
+METHOD(ObjectClass, DetachObject, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, DetachObject, "No-op (no scene graph).")
+METHOD(ObjectClass, SetDeleteMe, objects::set_delete_me, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectClass, SetDeleteMe,
+    "SetDeleteMe(flag=1): bool(flag); the host removes flagged objects from their "
+    "set each tick (the native DeleteMe roster's flag).")
+METHOD(ObjectClass, IsDeleteMe, objects::is_delete_me, METH_NOARGS)
+DOC(ObjectClass, IsDeleteMe, "1 if SetDeleteMe flagged the object, else 0.")
+EXTENSION(ObjectClass, IsDeleteMe, "ours: the deletion sweep's read of SetDeleteMe's flag")
+METHOD(ObjectClass, GetDeleteMe, objects::is_delete_me, METH_NOARGS)
+DOC(ObjectClass, GetDeleteMe, "IsDeleteMe.")
+EXTENSION(ObjectClass, GetDeleteMe, "ours: the deletion sweep's read of SetDeleteMe's flag")
+METHOD(ObjectClass, GetNode, objects::get_node, METH_NOARGS)
+DOC(ObjectClass, GetNode,
+    "A weak handle back to the object (no scene graph): pSound.SetNode(pObj.GetNode()) "
+    "positions by it.")
+METHOD(ObjectClass, GetAnimNode, objects::get_anim_node, METH_NOARGS)
+DOC(ObjectClass, GetAnimNode, "A chainable stub node.")
+METHOD(ObjectClass, GetContainingSetName, objects::get_containing_set_name, METH_NOARGS)
+DOC(ObjectClass, GetContainingSetName, "The containing set's name, or \"\".")
+EXTENSION(ObjectClass, GetContainingSetName, "ours: the host's and the stations' read of the set's name")
+
 // ── PhysicsObjectClass ──────────────────────────────────────────────────────
 METHOD(PhysicsObjectClass, GetVelocity, get_velocity, METH_FASTCALL | METH_KEYWORDS)
 DOC(PhysicsObjectClass, GetVelocity,
@@ -76,6 +205,75 @@ DOC(PhysicsObjectClass, GetAccelerationTG,
     "a constant zero made the AI fire 21-32% more torpedoes than BC's.\n"
     "Returns a fresh vec so callers can mutate without leaking state.")
 
+// PhysicsObjectClass's own bodies (Task 8).
+METHOD(PhysicsObjectClass, SetVelocity, objects::set_velocity, METH_O)
+DOC(PhysicsObjectClass, SetVelocity, "The velocity, a copy of the TGPoint3 (ShipClass also re-seeds its motion law).")
+METHOD(PhysicsObjectClass, _publish_velocity, objects::set_velocity, METH_O)
+DOC(PhysicsObjectClass, _publish_velocity,
+    "The ENGINE's own velocity publish: the velocity and nothing else (never "
+    "ShipClass.SetVelocity's motion-law re-seed). Every engine path that moves "
+    "a ship itself publishes through it.")
+EXTENSION(PhysicsObjectClass, _publish_velocity, "ours: the engine's velocity write that keeps the motion law's state (helm, warp flights, dashes, rock pieces)")
+METHOD(PhysicsObjectClass, SetAngularVelocity, objects::set_angular_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAngularVelocity,
+    "SetAngularVelocity(v, space=DIRECTION_WORLD_SPACE): the spin (a copy) and "
+    "int(space), the frame a drifter spins in.")
+METHOD(PhysicsObjectClass, GetAngularVelocity, objects::get_angular_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, GetAngularVelocity, "GetAngularVelocity(space=...): the spin, a fresh TGPoint3 (`space` is not read).")
+METHOD(PhysicsObjectClass, GetAngularVelocityTG, objects::get_angular_velocity_tg, METH_NOARGS)
+DOC(PhysicsObjectClass, GetAngularVelocityTG, "The spin, a fresh TGPoint3.")
+METHOD(PhysicsObjectClass, GetMass, objects::get_mass, METH_NOARGS)
+DOC(PhysicsObjectClass, GetMass, "The mass, a float (the native tractor force's input).")
+METHOD(PhysicsObjectClass, SetMass, objects::set_mass, METH_O)
+DOC(PhysicsObjectClass, SetMass, "float(m).")
+METHOD(PhysicsObjectClass, GetRotationalInertia, objects::get_rotational_inertia, METH_NOARGS)
+DOC(PhysicsObjectClass, GetRotationalInertia, "The rotational inertia, a float.")
+METHOD(PhysicsObjectClass, SetRotationalInertia, objects::set_rotational_inertia, METH_O)
+DOC(PhysicsObjectClass, SetRotationalInertia, "float(i).")
+METHOD(PhysicsObjectClass, ApplyForce, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, ApplyForce, "No-op.")
+METHOD(PhysicsObjectClass, SetAcceleration, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAcceleration, "No-op.")
+METHOD(PhysicsObjectClass, SetAngularAcceleration, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAngularAcceleration, "No-op.")
+METHOD(PhysicsObjectClass, SetAngularAccelerationLinear, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAngularAccelerationLinear, "No-op.")
+METHOD(PhysicsObjectClass, TurnTowardOrientation, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, TurnTowardOrientation, "No-op (ShipClass turns).")
+METHOD(PhysicsObjectClass, SetAngularDirectionType, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAngularDirectionType, "No-op.")
+METHOD(PhysicsObjectClass, GetAngularDirectionType, objects::zero, METH_NOARGS)
+DOC(PhysicsObjectClass, GetAngularDirectionType, "0.")
+METHOD(PhysicsObjectClass, SetStatic, objects::set_static, METH_O)
+DOC(PhysicsObjectClass, SetStatic, "bool(static) (the native motion kernel's input).")
+METHOD(PhysicsObjectClass, IsStatic, objects::is_static, METH_NOARGS)
+DOC(PhysicsObjectClass, IsStatic, "SetStatic's flag, a bool.")
+METHOD(PhysicsObjectClass, SetUsePhysics, objects::set_use_physics, METH_O)
+DOC(PhysicsObjectClass, SetUsePhysics, "bool(use).")
+METHOD(PhysicsObjectClass, IsUsingPhysics, objects::is_using_physics, METH_NOARGS)
+DOC(PhysicsObjectClass, IsUsingPhysics, "SetUsePhysics's flag, a bool.")
+METHOD(PhysicsObjectClass, SetNetType, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetNetType, "No-op (multiplayer).")
+METHOD(PhysicsObjectClass, GetNetType, objects::zero, METH_NOARGS)
+DOC(PhysicsObjectClass, GetNetType, "0.")
+METHOD(PhysicsObjectClass, SetDoNetUpdate, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetDoNetUpdate, "No-op (multiplayer).")
+METHOD(PhysicsObjectClass, IsDoingNetUpdate, objects::false_, METH_NOARGS)
+DOC(PhysicsObjectClass, IsDoingNetUpdate, "False.")
+METHOD(PhysicsObjectClass, SetAI, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetAI, "No-op (ShipClass runs an AI).")
+METHOD(PhysicsObjectClass, ClearAI, objects::no_op, METH_NOARGS)
+DOC(PhysicsObjectClass, ClearAI, "No-op (ShipClass runs an AI).")
+METHOD(PhysicsObjectClass, HasBuildingAIs, objects::false_, METH_NOARGS)
+DOC(PhysicsObjectClass, HasBuildingAIs, "False.")
+METHOD(PhysicsObjectClass, SetupModel, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, SetupModel, "No-op.")
+METHOD(PhysicsObjectClass, LineCollides, objects::line_collides, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, LineCollides,
+    "LineCollides(p1, p2): 1 if the segment meets the object as a SOLID ball "
+    "(GetRadius() round its location), else 0; an unknown extent (r <= 0) "
+    "collides. DockWithStarbase.IsInViewOfInsidePoints reads it.")
+
 // ── DamageableObject ────────────────────────────────────────────────────────
 METHOD(DamageableObject, IsDead, is_dead, METH_NOARGS)
 DOC(DamageableObject, IsDead, "1 if the object is dead (SetDead), else 0.")
@@ -91,3 +289,96 @@ METHOD(DamageableObject, GetLifeTime, get_life_time, METH_NOARGS)
 DOC(DamageableObject, GetLifeTime,
     "The life time countdown (BC m_lifeTime): LIFETIME_UNSET (1e30) until\n"
     "SetLifeTime; Effects.DeathExplosion reads it to size the explosion.")
+
+// DamageableObject's own bodies (Task 8).
+METHOD(DamageableObject, GetPropertySet, objects::get_property_set, METH_NOARGS)
+DOC(DamageableObject, GetPropertySet, "The TGModelPropertySet hardpoint scripts load (LoadPropertySet).")
+METHOD(DamageableObject, SetLifeTime, objects::set_life_time, METH_O)
+DOC(DamageableObject, SetLifeTime,
+    "The life time countdown, float(value) (a value float() refuses is ignored); "
+    "a finite one (< objects.DYING_THRESHOLD) registers the object for timed "
+    "removal (object_lifetime). An IsDying() flip marks the contact list dirty.")
+METHOD(DamageableObject, SetDying, objects::set_dying, METH_O)
+DOC(DamageableObject, SetDying, "bool(v); an IsDying() flip marks the contact list dirty.")
+EXTENSION(DamageableObject, SetDying, "ours: the combat death path's (ship_death, rocks.death) dying mark")
+METHOD(DamageableObject, SetDead, objects::set_dead, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, SetDead,
+    "SetDead(v=True): bool(v); the rising edge publishes the death "
+    "(ship_lifecycle.publish_destroyed).")
+METHOD(DamageableObject, SetSplashDamage, objects::set_splash_damage, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, SetSplashDamage,
+    "SetSplashDamage(amount, radius): the collateral damage this object deals "
+    "within `radius` when it explodes, float() each (a refusal is ignored).")
+METHOD(DamageableObject, GetSplashDamage, objects::get_splash_damage, METH_NOARGS)
+DOC(DamageableObject, GetSplashDamage, "The splash amount, a float.")
+METHOD(DamageableObject, GetSplashDamageRadius, objects::get_splash_damage_radius, METH_NOARGS)
+DOC(DamageableObject, GetSplashDamageRadius, "The splash radius, a float.")
+METHOD(DamageableObject, HasClonedModel, objects::zero, METH_NOARGS)
+DOC(DamageableObject, HasClonedModel, "0: no cloned-model warp radius override (ConditionInRange keeps GetRadius()).")
+METHOD(DamageableObject, GetClonedModelRadius, objects::get_cloned_model_radius, METH_NOARGS)
+DOC(DamageableObject, GetClonedModelRadius, "GetRadius() (the placeholder HasClonedModel never reaches).")
+METHOD(DamageableObject, SetCollisionsOn, objects::set_collisions_on, METH_O)
+DOC(DamageableObject, SetCollisionsOn, "Whether the object takes part in collisions (engine.appc.collision_state).")
+METHOD(DamageableObject, CanCollide, objects::can_collide, METH_NOARGS)
+DOC(DamageableObject, CanCollide, "1 if the object takes part in collisions, else 0 (default 1).")
+METHOD(DamageableObject, EnableCollisionsWith, objects::enable_collisions_with, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, EnableCollisionsWith,
+    "EnableCollisionsWith(other, on): collisions between this object and one other, "
+    "by its ObjID (symmetric skip).")
+METHOD(DamageableObject, AddObjectDamageVolume, objects::add_object_damage_volume, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, AddObjectDamageVolume,
+    "AddObjectDamageVolume(x, y, z, radius, strength): an authored body-frame damage "
+    "sphere (engine.appc.visible_damage).")
+METHOD(DamageableObject, DisableGlowAlphaMaps, objects::disable_glow_alpha_maps, METH_NOARGS)
+DOC(DamageableObject, DisableGlowAlphaMaps,
+    "Self-illumination and running lights dark until global glow maps are on again.")
+METHOD(DamageableObject, DamageRefresh, objects::no_op_args, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, DamageRefresh, "No-op: the plating renders its damage records every frame.")
+METHOD(DamageableObject, RemoveVisibleDamage, objects::remove_visible_damage, METH_NOARGS)
+DOC(DamageableObject, RemoveVisibleDamage, "Drop the pending visible damage volumes (engine.appc.visible_damage).")
+METHOD(DamageableObject, SetVisibleDamageRadiusModifier, objects::set_vis_radius_mod, METH_O)
+DOC(DamageableObject, SetVisibleDamageRadiusModifier,
+    "The visible-damage radius scale, float(value) (a refusal is ignored); the "
+    "native visible-damage advance applies it.")
+METHOD(DamageableObject, SetVisibleDamageStrengthModifier, objects::set_vis_strength_mod, METH_O)
+DOC(DamageableObject, SetVisibleDamageStrengthModifier,
+    "The visible-damage strength scale, float(value): stored only (the voxel carve "
+    "that read it is deleted).")
+
+// ── ObjectGroup ─────────────────────────────────────────────────────────────
+METHOD(ObjectGroup, AddName, objects::group_add_name, METH_O)
+DOC(ObjectGroup, AddName,
+    "Watch `name` (once); the group-level flags apply to it; a new name queues "
+    "ET_OBJECT_GROUP_CHANGED for the tick boundary when GROUP_CHANGED is set.")
+METHOD(ObjectGroup, RemoveName, objects::group_remove_name, METH_O)
+DOC(ObjectGroup, RemoveName,
+    "Stop watching `name`, its flags dropped; posts like AddName, even for an absent "
+    "name (measured on the original).")
+METHOD(ObjectGroup, RemoveAllNames, objects::group_remove_all_names, METH_NOARGS)
+DOC(ObjectGroup, RemoveAllNames, "Every name and per-name flag dropped (one change).")
+METHOD(ObjectGroup, IsNameInGroup, objects::group_is_name_in_group, METH_O)
+DOC(ObjectGroup, IsNameInGroup, "1 if the group watches `name`, else 0.")
+METHOD(ObjectGroup, GetNumActiveObjects, objects::group_num_active, METH_NOARGS)
+DOC(ObjectGroup, GetNumActiveObjects, "How many names the group watches.")
+METHOD(ObjectGroup, GetNameTuple, objects::group_name_tuple, METH_NOARGS)
+DOC(ObjectGroup, GetNameTuple, "The watched names, a tuple, in AddName order.")
+METHOD(ObjectGroup, GetActiveObjectTupleInSet, objects::group_active_in_set, METH_O)
+DOC(ObjectGroup, GetActiveObjectTupleInSet, "The set's objects whose names the group watches, in name order.")
+METHOD(ObjectGroup, GetActiveObjectTuple, objects::group_active, METH_NOARGS)
+DOC(ObjectGroup, GetActiveObjectTuple, "Every set's objects whose names the group watches, each once.")
+METHOD(ObjectGroup, SetEventFlag, objects::group_set_event_flag, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectGroup, SetEventFlag,
+    "SetEventFlag(name, flag) for one name, SetEventFlag(flag) for the whole group "
+    "(names added later too). Lists the group for membership delivery again.")
+METHOD(ObjectGroup, ClearEventFlag, objects::group_clear_event_flag, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectGroup, ClearEventFlag, "ClearEventFlag(name, flag).")
+METHOD(ObjectGroup, IsEventFlagSet, objects::group_is_event_flag_set, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectGroup, IsEventFlagSet, "IsEventFlagSet(name, flag): 1 or 0.")
+
+// ── ObjectGroupWithInfo ─────────────────────────────────────────────────────
+METHOD(ObjectGroupWithInfo, AddNameAndInfo, objects::info_add_name_and_info, METH_FASTCALL | METH_KEYWORDS)
+DOC(ObjectGroupWithInfo, AddNameAndInfo, "AddNameAndInfo(name, info): the info first (a GROUP_CHANGED handler may read it), then AddName.")
+METHOD(ObjectGroupWithInfo, GetInfo, objects::info_get_info, METH_O)
+DOC(ObjectGroupWithInfo, GetInfo, "The name's info, or None.")
+METHOD(ObjectGroupWithInfo, RemoveName, objects::info_remove_name, METH_O)
+DOC(ObjectGroupWithInfo, RemoveName, "ObjectGroup.RemoveName, then the name's info dropped.")

@@ -3879,91 +3879,6 @@ def _goal_point(p) -> bool:
             and type(p.y) is float and type(p.z) is float)
 
 
-class AngularSpaceField(OwnedScalar):
-    """PhysicsObjectClass._angular_space, the frame a drifter's spin was set
-    in: an owned int (native App layer Stage 4d Task 4; our design), so a
-    native writer (the warp-state step) writes the row with no write-back.
-    Its one reader, the drift step (kernel M; frozen Python copy
-    oracle_motion.drift_step), tests ``getattr(obj, "_angular_space",
-    DIRECTION_WORLD_SPACE) == DIRECTION_MODEL_SPACE``; the row holds the
-    exact int (OwnedScalar(int): an int, a bool or an integral float within
-    int64, stored as int(value); anything else raises TypeError at the
-    assignment), and kernel M reads 0 as MODEL, any other as WORLD.
-
-    It keeps the ABSENT state the old NativeOptionalField had: never written
-    (or ``del``-ed), a read raises AttributeError as a plain attribute's,
-    and the row holds 1 (WORLD, the reader's default) with its presence
-    flag ``_angular_space_set`` 0. Any write sets the flag (mirror.cc
-    set_i, so a native write is a write too); ``del`` writes 1 back, then
-    clears it. forget_rows hands back the exact int, or nothing for an
-    absent one. With no row it is a plain __dict__ attribute (a ``del``
-    reaches only the dict)."""
-
-    def __init__(self) -> None:
-        super().__init__(int)
-        self._absent = 1
-        self._set_fid = None
-
-    def _present(self, h) -> bool:
-        """Row `h`'s presence flag (ValueError: a stale handle)."""
-        f = self._set_fid
-        if f is None:
-            f = self._set_fid = (_fid("_angular_space_set"),
-                                 _push_code("PUSH_INT"))
-        return bool(_h.combat_get_scalar(h, f[0], f[1]))
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        if _owned_pending and _h.handle_of(obj) is not None \
-                and _get_ident() != _MAIN_IDENT:
-            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None:
-            try:
-                return self._read(h)
-            except ValueError:
-                pass            # a stale handle: the dict copy, if any
-        try:
-            return d[self._name]
-        except KeyError:
-            return self._off_row(obj)
-
-    def _read(self, h):
-        """The row's int, or AttributeError while absent (ValueError:
-        stale)."""
-        if not self._present(h):
-            raise AttributeError(self._name)
-        return super()._read(h)
-
-    def _hand_back(self, obj, h) -> None:
-        try:
-            super()._hand_back(obj, h)
-        except AttributeError:
-            pass                    # absent: it stays absent
-
-    def __delete__(self, obj) -> None:
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is None:
-            try:
-                del d[self._name]
-            except KeyError:
-                raise AttributeError(self._name) from None
-            return
-        if _get_ident() != _MAIN_IDENT:
-            _queue_owned(obj, _delete_owned_queued, self, self._name)
-            return
-        self._delete_row(obj, h)
-
-    def _delete_row(self, obj, h) -> None:
-        if not self._present(h):
-            raise AttributeError(self._name)
-        _h.combat_set_i(h, _fid(self._key), self._absent)
-        _h.combat_set_i(h, self._set_fid[0], 0)
-
-
 def _delete_owned_queued(obj, field) -> None:
     h = _h.handle_of(obj)
     if h is not None:
@@ -5826,10 +5741,10 @@ def register(obj, kind: str) -> None:
     if _h.handle_of(obj) is not None:
         return
     cls = type(obj)
+    if _is_torpedo_class(cls):
+        return      # row-less by design: the torpedo table mirrors it
     refs, scalars = _hidden_fields(cls)
     if refs or scalars:
-        if _is_torpedo_class(cls):
-            return      # row-less by design: the torpedo table mirrors it
         _refuse_hidden(cls, refs, scalars)
     if kind == "Subsystem" and not isinstance(obj, _ship_subsystem_class()):
         raise TypeError(
@@ -7757,6 +7672,12 @@ def _push_all(obj, h, owned: bool = True) -> None:
     if _h.handle_of(obj) is not None:
         for name, field in _owned_fields_of(type(obj)):
             field._release(obj, h)  # the row owns it now
+        if (h >> _KIND_SHIFT) == _kind("Object"):
+            # The native record's containing set (C runtime phase 2 Task 8,
+            # objects_native.h): its handle re-derived from the kept set now
+            # that every pending row exists (Sets first), as the deleted
+            # OwnedRef's push resolved it.
+            _h.object_refresh_containing_set(obj)
     # A pulse cannon's projectile module, read through its `_property`
     # (row-owned since Stage 7b Task 2: the row holds it only from its own
     # push above, so this runs after the fields, never in _push_extras).
@@ -11456,7 +11377,7 @@ def _k4_player_frame(st, player) -> bool:
     kernel's to refuse. Its set is read through the descriptor: the row's
     handle (C-owned since Stage 7d Task 5), a -2 from the keep, a row-less
     object's dict."""
-    h = _slot_of(getattr(player, "_containing_set", None))
+    h = _slot_of(player.GetContainingSet() if player is not None else None)
     if h is None or h in st.sets or (h >> _KIND_SHIFT) != _kind("Set"):
         return True
     try:

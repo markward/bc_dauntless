@@ -19,6 +19,7 @@ from engine.appc.native_combat import _color_tuple
 from engine.host_loop import (
     _TORPEDO_LIGHT_RADIUS_SCALE, _TORPEDO_LIGHT_INTENSITY,
 )
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
 
@@ -55,7 +56,7 @@ def _make_photon():
         "data/Textures/Tactical/TorpedoFlares.tga", glow_color, 8, 0.7, 0.4,
     )
     t.SetTranslateXYZ(5.0, 6.0, 7.0)
-    t._velocity = App.TGPoint3(3.0, 4.0, 0.0)
+    obj_members.put(t, _velocity=App.TGPoint3(3.0, 4.0, 0.0))
     place_in_viewed_set(t)   # the render feed carries only the viewed frame
     register(t)
     return t, core_color, glow_color

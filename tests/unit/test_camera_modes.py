@@ -1009,6 +1009,7 @@ from engine.appc.camera_modes import (
     TorpCameraMode, TORP_DEFAULT_START_DISTANCE, TORP_DEFAULT_LATER_DISTANCE,
 )
 from engine.appc import projectiles as _projectiles
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture
@@ -1026,7 +1027,7 @@ def _fire(source, pos=(0.0, 100.0, 0.0), vel=(0.0, 19.0, 0.0)):
     t = _projectiles.Torpedo()
     t._source_ship = source
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     _projectiles.register(t)
     return t
 
@@ -1235,7 +1236,7 @@ def test_torp_cam_follows_the_torpedos_heading(torp_registry):
     m = _authored_torp_cam(ship)
     _eye, fwd, _up = m._ideal()
     assert fwd == (1.0, 0.0, 0.0)
-    torp._velocity = TGPoint3(0.0, 0.0, 19.0)
+    obj_members.put(torp, _velocity=TGPoint3(0.0, 0.0, 19.0))
     eye, fwd, _up = m._ideal()
     assert fwd == (0.0, 0.0, 1.0)
     assert eye == (0.0, 100.0, -TORP_DEFAULT_START_DISTANCE)

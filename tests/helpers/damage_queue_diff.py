@@ -52,6 +52,8 @@ spies need no re-install. :func:`tick` is unchanged.
 """
 from __future__ import annotations
 
+from tests.helpers import obj_members  # noqa: E402
+
 from tests.helpers import contract_vectors as cv
 
 FORMAT = 1
@@ -306,7 +308,9 @@ def do(w, op):
         vd.queue_body_scuff(w.obj(label), *pt, radius, tuple(tangent),
                             intensity, dent)
     elif kind == "vd_radius_mod":
-        w.obj(op[1])._vis_dmg_radius_mod = op[2]
+        # SetVisibleDamageRadiusModifier's member, raw (the old attribute
+        # write; C runtime phase 2 Task 8: the native record's).
+        obj_members.put(w.obj(op[1]), vis_dmg_radius_mod=op[2])
     elif kind == "clear_for":
         vd.clear_for(w.obj(op[1]))
     elif kind == "ib":

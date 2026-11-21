@@ -14,6 +14,7 @@ delete notice: the swap posts no events, as before.
 The campaign change carries the player in the persistent "warp" set and the
 bridge set over: those are untouched.
 """
+import _dauntless_host as _h_obj  # the native record (C runtime phase 2 Task 8)
 import gc
 import weakref
 
@@ -177,7 +178,7 @@ def test_a_released_ship_stays_listed_in_its_dead_set():
     ship = _ship(away, "Gone")
     App.g_kSetManager.DeleteSet("Away")
     assert ids.get_object_by_id(ship.GetObjID()) is None
-    assert ship.__dict__.get("_deleted") is True
+    assert _h_obj.object_is_deleted(ship) is True
     assert away.GetObject("Gone") is ship
     assert ship.GetContainingSet() is away
 
@@ -347,7 +348,7 @@ def test_a_spared_ship_whose_warp_aborts_is_released(held_warps):
     assert ids.get_object_by_id(keldon.GetObjID()) is keldon
     seq.Abort()
     assert ids.get_object_by_id(keldon.GetObjID()) is None
-    assert keldon.__dict__.get("_deleted") is True
+    assert _h_obj.object_is_deleted(keldon) is True
     assert keldon not in ship_lifecycle._live
 
 

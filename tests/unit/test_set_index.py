@@ -335,8 +335,9 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         SHIP, NEB = rec(True, True, 7), rec(True)
         ship = ShipClass.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
-        ship.__dict__["_radius"] = 2.0  # combat_collidables reads GetRadius
-        ship.__dict__["_scale"] = 1.0
+        # combat_collidables reads GetRadius: the native record's (C
+        # runtime phase 2 Task 8), parked on a bare instance.
+        _h.object_set_members(ship, _radius=2.0, _scale=1.0)
         neb = Nebula.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
         _h.set_door_add(keep, "ship", ship, SHIP)
@@ -348,8 +349,8 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         native_set_handle(pkeep, 3 << _h.COMBAT_KIND_SHIFT)  # a Set handle
         planet = Planet.__new__(Planet)
         planet._xform = _h.transform_alloc()
-        planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
-                               _containing_set=pkeep)
+        _h.object_set_members(planet, _radius=3.0, _scale=1.0, _hidden=False)
+        _h.object_set_containing_set(planet, pkeep)
         _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
         # The step's ship: its containing set is read from its Object row,
         # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
@@ -1164,7 +1165,7 @@ def _admits(kind, obj):
     if kind == "collidables":
         return isinstance(obj, (ShipClass, Planet))
     if kind == "delete_me":
-        return bool(obj.__dict__.get("_delete_me", False))
+        return bool(_h.object_delete_me(obj))
     raise AssertionError(kind)
 
 
@@ -1185,7 +1186,7 @@ def _python_scan(kind):
             if not objs:
                 continue
             out.extend(obj for _name, obj in list(objs.items())
-                       if obj.__dict__.get("_delete_me", False))
+                       if _h.object_delete_me(obj))
         return out
     # iter_collidables / the K2 planet walk: every set in _sets order, each
     # set's _objects in slot order, the class filter.
@@ -1389,7 +1390,7 @@ def test_planet_sun_and_delete_me_flags_at_the_doors(_own_sets):
             == [ship, planet, sun])
     assert _h.combat_roster_objects("delete_me") == []
     sun.SetDeleteMe(1)
-    assert sun.__dict__["_delete_me"] is True
+    assert _h.object_delete_me(sun) is True
     ship.SetDeleteMe(1)
     assert [o for o, _ in _h.combat_roster_objects("delete_me")] == [ship, sun]
     ship.SetDeleteMe(0)

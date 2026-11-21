@@ -14,6 +14,7 @@ import App
 import pytest
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture
@@ -188,7 +189,9 @@ def _real_tractor_rig():
     # One set (direct attribute: no ET_ENTERED_SET into `posted`): the interim
     # cross-set weapon guard (system-frames Plan 2 Ruling 5) puts a setless
     # target out of tractor range.
-    ship._containing_set = target._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(target, _v)
     return ship, sys_, emitter, target
 
 

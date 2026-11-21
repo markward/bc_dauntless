@@ -28,12 +28,20 @@ _KEY = "FieldRef: the C getters' replica (getters_owned.cc) of the descriptor"
 
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
-    ("getters_rows.cc", "_velocity"): (1, _KEY),
+    ("getters_rows.cc", "_velocity"): (
+        2, "the ObjectClass family's velocity: the native record's (C "
+           "runtime phase 2 Task 8, objects_native.h); the two literals are "
+           "AttributeError names (an unset velocity) and the "
+           "read_velocity_field attribute read of an object that is no "
+           "ObjectClass (a torpedo's own `_velocity`, its descriptor runs)"),
+    ("objects_native.cc", "_radius"): (
+        2, "object_members' / object_set_members' key names for the native "
+           "record's base radius (TEST reads/writes; no instance dict)"),
+    ("objects_native.cc", "_velocity"): (
+        2, "object_members' / object_set_members' key names for the native "
+           "record's velocity (TEST reads/writes; no instance dict)"),
     ("getters_rows.cc", "_acceleration"): (1, _KEY),
     ("getters_rows.cc", "_cloak_state"): (1, _KEY),
-    ("getters_rows.cc", "_dead"): (1, _KEY),
-    ("getters_rows.cc", "_dying"): (1, _KEY),
-    ("getters_rows.cc", "_life_time"): (1, _KEY),
     ("getters_rows.cc", "_max_condition"): (1, _KEY),
     ("getters_rows.cc", "_condition"): (1, _KEY),
     ("getters_rows.cc", "_disabled_percentage"): (1, _KEY),
@@ -81,9 +89,6 @@ ALLOWED = {
            "identity checked); every other case calls the Python body"),
     ("getters_rows.cc", "_property"): (
         1, _KEY + " (kRef: GetMaxCondition's property read)"),
-    ("getters_rows.cc", "_radius"): (
-        1, _KEY + " (kScalar: ObjectClass's `_radius`, owned since 7b Task "
-           "3; the subsystem's is another descriptor)"),
     ("host_bindings.cc", "_radius"): (
         1, "ObjectClass's `_radius` (owned since 7b Task 3): avoid's one "
            "interned name; avoid::type_reads_row_radius (shared by "
@@ -101,21 +106,12 @@ ALLOWED = {
     ("host_bindings.cc", "_parent_ship"): (
         1, "startfire's climb_to_ship: attr() / lookup() (PyObject_GetAttr, "
            "lookup_attr), the OwnedRef's C get runs"),
-    # Stage 7d Task 5 (review I-1).
-    ("host_bindings.cc", "_containing_set"): (
-        1, "combat_k2_planets' fallback where cset::read (the row, the "
-           "keep) does not answer: PyObject_GetAttr, the OwnedRef's own "
-           "read runs; no instance-dict read"),
     ("host_bindings.cc", "_parent_subsystem"): (
         1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
            "OwnedRef's C get runs"),
     # Stage 7b Task 3 (B3 + B4).
-    ("getters_rosters.cc", "_hidden"): (1, _KEY + " (kScalar)"),
     ("getters_rows.cc", "_cloaking_subsystem"): (
         1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),
-    ("getters_rows.cc", "_scale"): (1, _KEY + " (kScalar)"),
-    ("host_bindings.cc", "_scale"): (
-        1, "ObjectClass's `_scale`: as `_radius` (row_radius_dict)"),
     **{("host_bindings.cc", slot): (
         1, "startfire's GetSubsystems slots: attr() (PyObject_GetAttr), "
            "the OwnedMountRef's C get runs")
@@ -274,30 +270,6 @@ ALLOWED = {
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
        for name in ("_ai", "_insystem_warp_transit", "_target")},
-    # Stage 9+10 Task C2 (the lifetime, cascade and rock death countdowns).
-    **{("countdown_walks.cc", name): (
-        1, _KEY + ": the lifetime step's read and the rock skip's "
-           "`GetContainingSet() is None or IsDead()` state reads (the row, "
-           "else the dict through owned_fast's stock-descriptor verdict, "
-           "else PyObject_GetAttr)")
-       for name in ("_containing_set", "_dead")},
-    ("countdown_walks.cc", "_life_time"): (
-        1, _KEY + " (the read), and the stock OwnedScalar(float)'s store "
-           "made in C behind the same verdict (the row by handle on the "
-           "main thread; the dict only when the handle is absent, as "
-           "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
-    # Stage 11+12 Task C3 (the rock ghost pairs).
-    **{("rock_ghosts.cc", name): (
-        1, _KEY + ": a ghost peer's `IsDead()` / `GetContainingSet()` "
-           "state reads for a peer with a live Object row (the row, else "
-           "the dict through owned_fast's stock-descriptor verdict, else "
-           "PyObject_GetAttr)")
-       for name in ("_containing_set", "_dead")},
-    # Stage 9+10 Task C3 (the damage-system queues).
-    ("damage_queues.cc", "_containing_set"): (
-        1, _KEY + ": frames.containing_set(ship), the state the "
-           "GetContainingSet C getter reads (the row, else the dict through "
-           "owned_fast's stock-descriptor verdict, else PyObject_GetAttr)"),
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),

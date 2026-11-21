@@ -538,31 +538,10 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
         assert ai_native.stats()["select"]["native"] == 1
         assert ("rating", "stand-in") in seen, seen
 
-        avoid = ai_optimized.optimized_version_of(pp.AvoidObstacles())
-
-        class _Code:
-            def GetShip(self):
-                return ours
-        avoid.pCodeAI = _Code()
-        odd = ShipClass()
-        odd.SetTranslateXYZ(3.0, 0.0, 0.0)
-        # Not a plain float: the SDK's NeedToAvoid. `_radius` is owned by
-        # the row since Stage 7b Task 3 (an int reads a float there), so
-        # only a row-less object's dict holds the int.
-        from tests.helpers.rowless import forget_row
-        forget_row(odd)
-        odd.__dict__["_radius"] = 1  # owned-guard: row-less, the dict is the truth
-
-        def prof(frame, event, arg):
-            if event == "call" and frame.f_code.co_name == "NeedToAvoid":
-                seen.append(("avoid", _h.native_context()))
-        sys.setprofile(prof)
-        try:
-            _h.combat_ai_avoid_scan(avoid, ours, 1.0,
-                                    _ProximityIteration([odd]))
-        finally:
-            sys.setprofile(None)
-        assert ("avoid", "stand-in") in seen, seen
+        # The avoid scan's SDK NeedToAvoid half is retired with the
+        # `_radius` descriptor (C runtime phase 2 Task 8): it took a
+        # row-less ship's int radius out of the dict, and an ObjectClass's
+        # radius is now its native record's double, read natively.
         assert _h.native_context() is None
     finally:
         App.g_kSetManager._sets.pop("StandIn", None)

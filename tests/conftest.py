@@ -2044,9 +2044,11 @@ def _reset_leakable_engine_globals_body():
         damage_geometry.reset()
     except Exception:
         pass
-    # ObjectGroup._live: a class-level WeakSet of every live group, used by
-    # ObjectGroup.broadcast_membership to find groups watching an object's
-    # name on every AddObjectToSet/RemoveObjectFromSet. A stale group left
+    # THE GROUP REGISTRY (objects_native.h): every live group, which
+    # ObjectGroup.broadcast_membership walks (the listed ones) to find groups
+    # watching an object's name on every AddObjectToSet/RemoveObjectFromSet.
+    # Every group is unlisted here (the deleted ObjectGroup._live.clear()).
+    # A stale group left
     # over from a prior test (something still holding a strong ref to it)
     # can carry an SDK instance handler that dereferences
     # App.Game_GetCurrentGame() -- None once that test's Game singleton is
@@ -2054,8 +2056,8 @@ def _reset_leakable_engine_globals_body():
     # handler. Clearing here ensures a prior test's groups can never receive
     # membership events again.
     try:
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup._live.clear()
+        import _dauntless_host as _host_groups
+        _host_groups.object_groups_unlist()
     except Exception:
         pass
     # Bird of Prey articulated-part snapshot: production populates

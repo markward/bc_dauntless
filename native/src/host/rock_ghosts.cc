@@ -7,6 +7,7 @@
 #endif
 
 #include "rock_ghosts.h"
+#include "objects_native.h"
 
 #include <Python.h>
 
@@ -57,10 +58,6 @@ struct Counts {
 };
 Counts g_counts;
 
-mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing_set",
-                              mg::FieldKind::kRef};
-mg::FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead",
-                    mg::FieldKind::kScalar};
 
 // `<module>.<name>`, looked up now (a test's patch of it is the one used);
 // the module from sys.modules (sys_module.h, Track C fix round 1 C-m4).
@@ -129,18 +126,11 @@ Peer classify(PyObject* obj) {
     throw py::error_already_set();
 }
 
-// The truth of `obj._dead` (the row, else the dict; countdown_walks.cc's
-// owned_truth).
+// The truth of a row peer's `_dead` (its record, objects_native.h).
 bool dead_of(PyObject* obj) {
-    mg::RowScalar row;
-    PyObject* v = nullptr;
-    const int r = mg::owned_scalar(g_dead, obj, &row, &v);
-    if (r < 0) throw py::error_already_set();
-    if (r == 1) return row.type == mg::ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
-    const int t = PyObject_IsTrue(v);
-    Py_DECREF(v);
-    if (t < 0) throw py::error_already_set();
-    return t == 1;
+    const cb::ObjectRow* r = dauntless::host::objects::record_of(obj);
+    if (r == nullptr) raise_stale();
+    return r->_dead != 0;
 }
 
 // GONE (the deleted collisions.ghost_peer_gone).
@@ -160,7 +150,7 @@ bool gone(PyObject* obj) {
                 run_or_swallow("ghost peer IsDead", [&] { dead = dead_of(obj); });
                 if (dead) return true;
             }
-            PyObject* s = mg::owned_ref_object(g_containing_set, obj);
+            PyObject* s = dauntless::host::objects::containing_set_of(obj);
             if (s == nullptr) throw py::error_already_set();
             const bool none = s == Py_None;
             Py_DECREF(s);
@@ -201,7 +191,7 @@ py::object containing_set(const Peer& p) {
             return py::reinterpret_steal<py::object>(s);
         }
         case Kind::kRow: {
-            PyObject* s = mg::owned_ref_object(g_containing_set, p.obj);
+            PyObject* s = dauntless::host::objects::containing_set_of(p.obj);
             if (s == nullptr) throw py::error_already_set();
             return py::reinterpret_steal<py::object>(s);
         }

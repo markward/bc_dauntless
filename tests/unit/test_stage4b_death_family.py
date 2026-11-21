@@ -1,5 +1,12 @@
 """Stage 4b Task 4: the death family is C++-owned; IsDead / IsDying /
-GetLifeTime are C method descriptors.
+GetLifeTime are C method descriptors. Since C runtime phase 2 Task 8 the
+three values are members of the object's NATIVE RECORD
+(native/src/host/objects_native.h: its row, or the parked record while it
+has none), not owned descriptors: the descriptor-era tests (the owned
+scalars, the dict copies a row-less object kept, the hand-back, the
+TypeError on a value the row cannot hold, a stale handle's dict fallback,
+the exotic stored values) are retired with the descriptors; the modes'
+differential, the C++ readers and the threshold rule stay.
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.4. ``DamageableObject._dead``, ``_dying`` and
@@ -36,6 +43,7 @@ from tests.unit.test_stage4a_getter_differential import (
 from tests.unit.test_stage4b_row_getters import (
     _MODES, _build, _outcome, _probe_classes, _python_calls, _same,
     _same_read, _stale_handle)
+from tests.helpers import obj_members  # noqa: E402
 
 _NAMES = tuple(oracle.DEATH_GETTERS)
 _FIELDS = ("_dead", "_dying", "_life_time")
@@ -104,14 +112,6 @@ def test_no_engine_class_overrides_them():
 
 # ── ownership ───────────────────────────────────────────────────────────────
 
-def test_the_three_fields_are_owned_scalars():
-    kinds = {"_dead": bool, "_dying": bool, "_life_time": float}
-    for f, t in kinds.items():
-        d = vars(DamageableObject)[f]
-        assert type(d) is nc.OwnedScalar, (f, d)
-        assert d._type is t, (f, d._type)
-
-
 def test_configured_the_row_holds_them_and_the_dict_does_not():
     assert nc._enabled
     s = _ship()
@@ -120,56 +120,24 @@ def test_configured_the_row_holds_them_and_the_dict_does_not():
     row = _h.combat_dump(_slot(s))
     assert (row["_dead"], row["_dying"]) == (0, 0)
     assert float(row["_life_time"]).hex() == LIFETIME_UNSET.hex()
-    assert s._dead is False and s._dying is False
-    assert s._life_time == LIFETIME_UNSET
+    assert obj_members.get(s, "_dead") is False and obj_members.get(s, "_dying") is False
+    assert obj_members.get(s, "_life_time") == LIFETIME_UNSET
     assert (s.IsDead(), s.IsDying(), s.GetLifeTime()) == (0, 0, LIFETIME_UNSET)
 
 
 def test_a_write_reaches_the_row_and_reads_back_from_it():
     s = _ship()
-    s._dead = 1
-    assert s._dead is True                       # the row's bool [ours]
+    obj_members.put(s, _dead=1)
+    assert obj_members.get(s, "_dead") is True                       # the row's bool [ours]
     assert _h.combat_dump(_slot(s))["_dead"] == 1
     s.SetDying(1)
     assert _h.combat_dump(_slot(s))["_dying"] == 1
     s.SetLifeTime(4)
-    assert type(s._life_time) is float and s._life_time == 4.0
+    assert type(obj_members.get(s, "_life_time")) is float and obj_members.get(s, "_life_time") == 4.0
     assert float(_h.combat_dump(_slot(s))["_life_time"]) == 4.0
     assert (s.IsDead(), s.IsDying(), s.GetLifeTime()) == (1, 1, 4.0)
     for f in _FIELDS:
         assert f not in vars(s), f
-
-
-def test_a_string_life_time_raises_as_an_owned_float_does():
-    s = _ship()
-    s.SetLifeTime(7.5)
-    with pytest.raises(TypeError, match="_life_time cannot hold"):
-        s._life_time = "x"
-    assert s.GetLifeTime() == 7.5
-    # SetLifeTime itself still drops what float() refuses (its own try,
-    # unchanged): no raise, no change.
-    s.SetLifeTime("x")
-    assert s.GetLifeTime() == 7.5
-    # Row-less, the same validation, before anything is stored.
-    forget_row(s)
-    with pytest.raises(TypeError, match="_life_time cannot hold"):
-        s._life_time = "x"
-    assert vars(s)["_life_time"] == 7.5  # owned-guard: handed back
-
-
-def test_forget_rows_hands_the_row_values_back_exactly():
-    a, b = _ship(), _ship()
-    a._dead, a._dying, a._life_time = 2, 0, _NAN
-    b._dead, b._dying, b._life_time = 0, [1], -0.0
-    forget_row(a, b)
-    da, db = vars(a), vars(b)
-    assert (da["_dead"], da["_dying"]) == (True, False)  # owned-guard: handed back
-    assert type(da["_dead"]) is bool and type(da["_dying"]) is bool  # owned-guard: handed back
-    assert math.isnan(da["_life_time"])  # owned-guard: handed back
-    assert (db["_dead"], db["_dying"]) == (False, True)  # owned-guard: handed back
-    assert db["_life_time"].hex() == (-0.0).hex()  # owned-guard: handed back
-    _assert_all(a, "rowless")
-    _assert_all(b, "rowless")
 
 
 # ── the C++ readers see a write the same tick ───────────────────────────────
@@ -199,7 +167,7 @@ def test_fire_gates_ship_dead_sees_each_write():
         assert tuple(_h.combat_test_can_fire(_slot(bank), now))[0] is True
         ship.SetDead(1)
         assert tuple(_h.combat_test_can_fire(_slot(bank), now))[0] is False
-        ship._dead = False
+        obj_members.put(ship, _dead=False)
         assert tuple(_h.combat_test_can_fire(_slot(bank), now))[0] is True
     finally:
         App.g_kModelPropertyManager.ClearLocalTemplates()
@@ -207,22 +175,22 @@ def test_fire_gates_ship_dead_sees_each_write():
 
 def test_configure_pushes_values_written_before_it():
     """Final review (Task 4 deferred): a value written before the first
-    configure() sits in the dict (no row yet, Stage 7a D1); configure()
-    gives the ship its row and pushes it there, which then owns it (the
-    dict loses it), and the C getters and the C++ readers return it.
+    configure() sits in the parked record (no row yet, Stage 7a D1; C
+    runtime phase 2 Task 8); configure() gives the ship its row and the
+    record moves into it, and the C getters and the C++ readers return it.
     `_dead` feeds fire_gates' ship_dead, `_dying` / `_life_time` the render
     feed."""
     nc._unconfigure()
     dead, dying, alive = _ship(), _ship(), _ship()
     for s in (dead, dying, alive):
         assert handle_of(s) is None
-    dead._dead = True
+    obj_members.put(dead, _dead=True)
     dying.SetDying(1)
     dying.SetLifeTime(4.25)
     alive.SetLifeTime(_NAN)
-    for s, f in ((dead, "_dead"), (dying, "_dying"), (dying, "_life_time"),
-                 (alive, "_life_time")):
-        assert f in vars(s), (s, f)  # owned-guard: no row yet, in the dict
+    for s in (dead, dying, alive):
+        # No row yet: the parked record holds them (objects_native.h).
+        assert _h.object_members(s)["row"] is False
     nc.configure({})
     assert nc._enabled is True
     for s in (dead, dying, alive):
@@ -263,9 +231,9 @@ def test_the_render_feed_sees_each_dying_write():
     assert level() == 1.0
     s.SetLifeTime(math.nextafter(_T, 0.0))  # just below: dying
     assert level() == 0.0
-    s._life_time = LIFETIME_UNSET
+    obj_members.put(s, _life_time=LIFETIME_UNSET)
     assert level() == 1.0
-    s._dead = True
+    obj_members.put(s, _dead=True)
     assert level() == 0.0
     del owner
 
@@ -285,69 +253,24 @@ def test_every_mode_and_life_time(mode, life, monkeypatch):
         for dying in (False, True):
             for dead in (False, True, 0, 1):
                 for o in _damageables():
-                    o._dead, o._dying, o._life_time = dead, dying, life
+                    _v = dead, dying, life
+                    obj_members.put(o, _dead=_v[0])
+                    obj_members.put(o, _dying=_v[1])
+                    obj_members.put(o, _life_time=_v[2])
                     out.append(o)
         return out
     for o in _build(mode, monkeypatch, make):
-        if mode == "configured":
-            for f in _FIELDS:
-                assert f not in vars(o)  # owned-guard: the row owns it
-        if mode in ("preconfigure", "rowless"):
-            for f in _FIELDS:
-                assert f in vars(o)  # owned-guard: the dict holds it
+        for f in _FIELDS:
+            assert f not in vars(o)  # owned-guard: the record holds it
+        assert _h.object_members(o)["row"] is (mode != "preconfigure"
+                                               and mode != "rowless")
         _assert_all(o, (mode, life, type(o).__name__))
-
-
-def test_every_inheriting_class_agrees_on_a_bare_instance():
-    """`cls.__new__(cls)`: no row, nothing in the dict: the descriptor's
-    AttributeError (TGObject has no __getattr__ since Stage 4d)."""
-    _import_engine()
-    n = 0
-    for cls in _engine_classes(DamageableObject):
-        o = cls.__new__(cls)
-        for name in _NAMES:
-            out = _assert_same(o, name, cls.__qualname__)
-            assert out[:2] == ("raise", AttributeError), out
-            n += 1
-    assert n >= 9, n
-
-
-def test_a_truthy_dying_never_reads_the_life_time():
-    """`self._dying or self._life_time < ...`: short-circuited, so a missing
-    _life_time raises nothing when _dying is truthy."""
-    o = DamageableObject.__new__(DamageableObject)
-    o.__dict__["_dying"] = True  # owned-guard: a row-less fixture
-    assert _assert_same(o, "IsDying", "short")[:3] == ("value", "object", 1)
-    o.__dict__["_dying"] = 0  # owned-guard: a row-less fixture
-    got = _assert_same(o, "IsDying", "long")
-    assert got[:3] == ("raise", AttributeError, "_life_time"), got
-
-
-def test_truth_and_comparison_are_pythons():
-    class Bad:
-        def __bool__(self):
-            raise ZeroDivisionError("bool")
-
-    class Odd(float):
-        def __lt__(self, other):
-            return Bad()
-
-    class Lt(float):
-        def __lt__(self, other):
-            return [1]
-    for dead, dying, life in ((Bad(), False, 1.0), (False, Bad(), 1.0),
-                              (False, 0, Odd(5.0)), (False, [], Lt(5e9)),
-                              (False, (), 10 ** 400), (False, 0, -10 ** 400),
-                              ([0], "", 3)):
-        o = DamageableObject.__new__(DamageableObject)
-        o.__dict__.update(_dead=dead, _dying=dying, _life_time=life)
-        _assert_all(o, (dead, dying, life))
 
 
 @pytest.mark.parametrize("threshold", [5.0, 5, _NAN, -math.inf, "x"])
 def test_the_threshold_is_objects_global_at_call_time(threshold, monkeypatch):
     s = _ship()
-    s._life_time = 7.0
+    obj_members.put(s, _life_time=7.0)
     monkeypatch.setattr(objects, "DYING_THRESHOLD", threshold)
     monkeypatch.setattr(oracle, "DYING_THRESHOLD", threshold)
     _assert_same(s, "IsDying", threshold)
@@ -359,20 +282,8 @@ def test_a_deleted_threshold_is_a_name_error(monkeypatch):
     monkeypatch.delattr(oracle, "DYING_THRESHOLD")
     got = _assert_same(s, "IsDying", "deleted")
     assert got[:2] == ("raise", NameError), got
-    s._dying = True
+    obj_members.put(s, _dying=True)
     assert s.IsDying() == 1
-
-
-@pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_handle_falls_back_to_the_dict(dict_value):
-    """A stale handle: the dict's value, else AttributeError (`_off_row`)."""
-    o = DamageableObject.__new__(DamageableObject)
-    native_set_handle(o, _stale_handle())
-    if dict_value:
-        o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
-    outs = _assert_all(o, dict_value)
-    for got in outs:
-        assert got[0] == ("value" if dict_value else "raise"), got
 
 
 def test_every_owned_kind_with_a_stale_handle():
@@ -399,17 +310,6 @@ def test_every_owned_kind_with_a_stale_handle():
         assert _same_read(b, e, "stale, dict")[0] == "value"
 
 
-# A malformed handle cannot exist since the handle is the native base's
-# int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
-@pytest.mark.parametrize("nslot", [-1])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # name kept: deep_pytest.txt (generated) lists it
-    o = DamageableObject.__new__(DamageableObject)
-    native_set_handle(o, nslot)
-    _assert_all(o, repr(nslot))
-    o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
-    _assert_all(o, repr(nslot))
-
-
 # ── patching still steers Python callers ────────────────────────────────────
 
 @pytest.mark.parametrize("name", _NAMES)
@@ -430,7 +330,9 @@ def test_an_assignment_on_the_class_steers_every_caller(name, monkeypatch):
 def test_the_getters_run_no_descriptor_code(mode, monkeypatch):
     def make():
         a, b = _ship(), DamageableObject()
-        b._dying, b._life_time = False, 2.0
+        _v = False, 2.0
+        obj_members.put(b, _dying=_v[0])
+        obj_members.put(b, _life_time=_v[1])
         return [a, b]
     objs = _build(mode, monkeypatch, make)
 

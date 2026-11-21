@@ -35,6 +35,7 @@ from engine.appc.properties import TractorBeamProperty, WeaponSystemProperty
 from engine.appc.weapon_subsystems import TRACTOR_MAX_RANGE_GU
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 # Tractors are native only (fire control native only, M4).
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -76,7 +77,7 @@ def _build():
     both with default forward orientation so an ahead target is in-arc.
     Returns (ship, parent_system)."""
     ship = ShipClass_Create("Test")
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
 
     parent = TractorBeamSystem("Tractors")
@@ -99,7 +100,7 @@ def _num_firing(parent):
 def _target_ahead(dist=50.0):
     """A live ship target in the shared set (the native walk names it)."""
     t = ShipClass_Create("Target")
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     t.SetWorldLocation(TGPoint3(0.0, dist, 0.0))
     return t
 
@@ -207,7 +208,7 @@ def _shielded_target(charged: bool):
     """Target ship with a powered shield generator, charged or depleted."""
     from engine.appc.subsystems import ShieldSubsystem
     t = ShipClass_Create("Shielded")
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     t.SetWorldLocation(TGPoint3(0.0, 50.0, 0.0))
     sh = ShieldSubsystem("Shields")
     sh.TurnOn()

@@ -17,6 +17,7 @@ Each is compared with its frozen oracle (tests/helpers/oracle_host_walks.py)
 on seeded scenes, with Python mutating the scene during the pass; counting
 ``_objects`` dicts prove no member is walked in Python.
 """
+import _dauntless_host as _h_obj  # the native record (C runtime phase 2 Task 8)
 import gc
 import random
 
@@ -549,7 +550,7 @@ def test_flagged_identifiers_are_slot_order_with_leaving_entries(scene):
     a.AddObjectToSet(repl, "n1")            # overwrite keeps the slot
     set_index.hide_contacts(a)
     want = [k for k, o in dict.items(a._objects)
-            if o.__dict__.get("_delete_me", False)]
+            if _h_obj.object_delete_me(o)]
     assert want == ["n1", "n2", "alias", "n0"]
     assert set_index.flagged_identifiers(a) == want
     assert set_index.flagged_identifiers(SetClass()) == []

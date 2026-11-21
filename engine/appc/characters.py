@@ -639,7 +639,9 @@ class CharacterClass(ObjectClass):
         self._random_animations: list = []
         self._phonemes: list = []
         self._flags: int = 0              # CS_* bitfield (m_flags @ +0x80)
-        self._hidden: bool = False        # CS_HIDDEN/CS_VISIBLE cull toggle
+        # CS_HIDDEN/CS_VISIBLE cull toggle: the native record's hidden flag
+        # (objects_native.h; C runtime phase 2 Task 8).
+        ObjectClass.SetHidden(self, False)
         self._status_map = StatusMap(self)   # SP4: keyed 0..5 status (tier-0 4.6)
         # ── Animation queue (SP2 — the CAT_* record queue; brain) ──────────
         self._anim_current = None        # AnimRec | None (BC +0x15C)
@@ -1035,10 +1037,10 @@ class CharacterClass(ObjectClass):
         if mask == 0:
             return
         if mask == self.CS_HIDDEN:        # 0x10 — not stored; hide (pull model)
-            self._hidden = True
+            ObjectClass.SetHidden(self, True)
             return
         if mask == self.CS_VISIBLE:       # 0x100 — not stored; show
-            self._hidden = False
+            ObjectClass.SetHidden(self, False)
             return
         self._flags |= mask
         # BC menu suppression: becoming busy (0x8) drops an open menu.
@@ -1050,10 +1052,10 @@ class CharacterClass(ObjectClass):
         if mask == 0:
             return
         if mask == self.CS_HIDDEN:        # ClearFlags(0x10) -> show
-            self._hidden = False
+            ObjectClass.SetHidden(self, False)
             return
         if mask == self.CS_VISIBLE:       # ClearFlags(0x100) -> hide
-            self._hidden = True
+            ObjectClass.SetHidden(self, True)
             return
         self._flags &= ~mask
 
@@ -1076,8 +1078,9 @@ class CharacterClass(ObjectClass):
 
     # ── Visibility (pull model): mutate _hidden; host loop culls per-frame ──
     def SetHidden(self, hidden=1) -> None:
-        self._hidden = bool(hidden)
-    def IsHidden(self) -> int:                    return 1 if self._hidden else 0
+        ObjectClass.SetHidden(self, hidden)
+    def IsHidden(self) -> int:
+        return 1 if ObjectClass.IsHidden(self) else 0
 
     def SetStanding(self, value=None) -> None:
         if value is None:

@@ -29,6 +29,7 @@ from engine.appc import collisions
 from engine.systems import frames
 from tests.helpers.mapped_regions import load_region
 from tests.helpers import oracle_k3
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +163,7 @@ def _torpedo_from(src, vx, vy, vz):
     t = Torpedo()
     p = src.GetWorldLocation()
     t.SetTranslateXYZ(p.x, p.y, p.z)
-    t._velocity = TGPoint3(vx, vy, vz)
+    obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
     t._ttl = 30.0
     t._source_ship = src
     t._damage = 100.0

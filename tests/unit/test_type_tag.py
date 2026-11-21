@@ -186,24 +186,13 @@ def test_proxnear_reads_the_helper():
     # query's Python calls are the same either way. The tag reader itself is
     # pinned by test_no_tag_reader_outside_the_helper.
     #
-    # Since Stage 7b (Task 3: `_radius` / `_scale` are OwnedScalars; Task 1:
-    # their read is OwnedDescr's C tp_descr_get), the generic read gets the
-    # two attributes through those descriptors, and a descriptor's FIRST
-    # instance read in the process arms it: one call of OwnedField._arm
-    # (_arm, _c_shape, _fid, _c_extra, _arm_checked: 5 Python calls per
-    # descriptor; spec 2026-11-18-native-app-stage7b §3.1 option A, the
-    # `_arm` docstring). That is a once-per-process setup, not a per-query
-    # consult, and whether an earlier test already paid it depends on test
-    # order, so arm both here, before measuring: every query below then
-    # makes only its own Python (the `warm` count: GetNearObjects and its
-    # profiler scope, _near_objects, _cached, _query_deps, the proximity
-    # generation, the store, the torpedo sizer, the weak-set walk, plus the
-    # helper's own _origin / TGPoint3).
+    # Since C runtime phase 2 Task 8 the radius and scale are the native
+    # record's (objects_native.h): no descriptor to arm, so the `warm` count
+    # is the query's own Python (GetNearObjects and its profiler scope,
+    # _near_objects, _cached, _query_deps, the proximity generation, the
+    # store, the torpedo sizer, the weak-set walk, plus the helper's own
+    # _origin / TGPoint3).
     pm, ships = _proximity_scene()
-    descrs = [ObjectClass.__dict__[n] for n in ("_radius", "_scale")]
-    for d in descrs:
-        getattr(ships[0], d._name)          # the first instance read arms it
-        assert d._c_kind == 1               # armed: a C scalar read
     got, warm = _python_calls(pm, 100.0)  # the query's own Python, no more
     assert got == ships
     _h._type_tag_force_fail(True)

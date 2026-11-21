@@ -6,6 +6,7 @@ import App
 from engine.appc.ships import ShipClass
 from engine.appc.math import TGPoint3
 from engine.appc.perception import Contact
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _listed(*ships):
@@ -79,7 +80,7 @@ def test_payload_lists_visible_contacts_with_affiliations():
         spatial.AddObjectToSet(ally, "Ally")
         spatial.AddObjectToSet(foe, "Foe")
         spatial.AddObjectToSet(far, "Far")
-        player._containing_set = spatial
+        obj_members.set_containing_set(player, spatial)
 
         menu.set_contacts(_listed(ally, foe, far))
         menu.ResetAffiliationColors()
@@ -110,7 +111,7 @@ def test_payload_lists_visible_contacts_with_affiliations():
 def test_radar_membership_comes_from_the_push_not_a_second_set_walk():
     """The pushed records ARE the frame's contact list.
 
-    The panel used to walk player._containing_set and look each ship back up
+    The panel used to walk player.GetContainingSet() and look each ship back up
     in the menu with GetObjectEntry — a second membership source, which is the
     exact failure the contact model exists to kill (a set pointer that outlives
     the ships it named, e.g. across a warp). Here the player's set pointer no
@@ -126,7 +127,7 @@ def test_radar_membership_comes_from_the_push_not_a_second_set_walk():
         ship = _make_ship("Galor", x=0.0, y=400.0, z=0.0)
         stale = SetClass()
         App.g_kSetManager.AddSet(stale, "test_set")
-        player._containing_set = stale      # does NOT contain "Galor"
+        obj_members.set_containing_set(player, stale)  # does NOT contain "Galor"
 
         menu.set_contacts(_listed(ship))
 
@@ -159,7 +160,7 @@ def test_radar_keeps_its_own_display_clip():
         App.g_kSetManager.AddSet(spatial, "test_set")
         spatial.AddObjectToSet(near, "Near")
         spatial.AddObjectToSet(far, "Far")
-        player._containing_set = spatial
+        obj_members.set_containing_set(player, spatial)
         menu.set_contacts(_listed(near, far))
 
         panel = SensorsPanel()
@@ -185,7 +186,7 @@ def test_payload_is_idempotent_until_state_changes():
         spatial = SetClass()
         App.g_kSetManager.AddSet(spatial, "test_set")
         spatial.AddObjectToSet(ship, "X")
-        player._containing_set = spatial
+        obj_members.set_containing_set(player, spatial)
         menu.set_contacts(_listed(ship))
         menu._children[0].SetVisible()
 
@@ -216,7 +217,7 @@ def test_payload_marks_targeted_contact():
         spatial = SetClass()
         App.g_kSetManager.AddSet(spatial, "test_set")
         spatial.AddObjectToSet(ship, "Galaxy")
-        player._containing_set = spatial
+        obj_members.set_containing_set(player, spatial)
         menu.set_contacts(_listed(ship))
         menu._children[0].SetVisible()
         # Add to bridge set so player.SetTarget("Galaxy") resolves.
@@ -252,7 +253,7 @@ def test_an_undetected_contact_is_never_drawn():
         spatial = SetClass()
         App.g_kSetManager.AddSet(spatial, "test_set")
         spatial.AddObjectToSet(ship, "Cloaked")
-        player._containing_set = spatial
+        obj_members.set_containing_set(player, spatial)
         # Not picked up by sensors. Expressed as the RECORD saying so because
         # the record is the only input, and with BOTH flags down — which is
         # what perceived_by actually produces, `targetable` being

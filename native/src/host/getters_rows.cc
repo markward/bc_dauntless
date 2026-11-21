@@ -3,6 +3,7 @@
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "getters_internal.h"
 #include "properties_native.h"
+#include "objects_native.h"
 
 #include "combat_write_apply.h"  // rowobj: the child getters resolve handles
 
@@ -25,10 +26,6 @@ namespace dauntless::host::method_getters::detail {
 // `_radius` / `_scale` / `_cloaking_subsystem` are owned since Stage 7b Task
 // 3 (spec 2026-11-18 §3.3: kScalar for a scalar, kRef for a ref, never
 // kGeneric): the replicas read the row, and a row-less dict, in C.
-FieldRef g_radius{"engine.appc.objects", "ObjectClass", "_radius", FieldKind::kScalar};
-FieldRef g_scale{"engine.appc.objects", "ObjectClass", "_scale", FieldKind::kScalar};
-FieldRef g_velocity{"engine.appc.objects", "PhysicsObjectClass", "_velocity",
-                    FieldKind::kPoint};
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
                         FieldKind::kOptTuple};
 FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
@@ -108,46 +105,28 @@ PyObject* radius_of(PyObject* r, PyObject* s) {
     return out;
 }
 
-// ObjectClass.GetRadius's two reads, then its body (radius_of): 1 with *d
-// when both values are floats (two row reads, or two exact floats: in
-// doubles, no allocation), else 0 with *v a new reference; -1 with the
-// error. The reads in the body's order, `_radius` first.
+// ObjectClass.GetRadius's body on the NATIVE RECORD (C runtime phase 2
+// Task 8, objects_native.h): `r = base radius; s = scale; return r * s if
+// s > 0.0 and isfinite(s) else r`, in doubles. 1 with *d; -1 with the error
+// (a stale handle). `*v` is never set (kept for the callers' shape).
 int radius_reads(PyObject* self, double* d, PyObject** v) {
     *v = nullptr;
-    RowScalar rr, rs;
-    PyObject* r = nullptr;
-    PyObject* s = nullptr;
-    const int a = owned_scalar(g_radius, self, &rr, &r);
-    if (a < 0) return -1;
-    const int b = owned_scalar(g_scale, self, &rs, &s);
-    if (b < 0) {
-        Py_XDECREF(r);
-        return -1;
+    const cb::ObjectRow* r = dauntless::host::objects::record_of(self);
+    if (r == nullptr) {
+        // No record yet (a subclass whose __init__ never reached
+        // ObjectClass's): the base radius method makes one.
+        PyObject* br = dauntless::host::objects::get_base_radius(self, nullptr);
+        if (br == nullptr) return -1;
+        Py_DECREF(br);
+        r = dauntless::host::objects::record_of(self);
+        if (r == nullptr) {
+            PyErr_SetString(PyExc_ValueError, "GetRadius: the object's record is gone");
+            return -1;
+        }
     }
-    double rv = 0.0, sv = 0.0;
-    bool doubles = true;
-    if (a == 1 && rr.type == ScalarType::kFloat) rv = rr.f;
-    else if (a == 0 && PyFloat_CheckExact(r)) rv = PyFloat_AS_DOUBLE(r);
-    else doubles = false;
-    if (b == 1 && rs.type == ScalarType::kFloat) sv = rs.f;
-    else if (b == 0 && PyFloat_CheckExact(s)) sv = PyFloat_AS_DOUBLE(s);
-    else doubles = false;
-    if (doubles) {
-        Py_XDECREF(r);
-        Py_XDECREF(s);
-        *d = (sv > 0.0 && std::isfinite(sv)) ? rv * sv : rv;
-        return 1;
-    }
-    if (a == 1 && (r = scalar_object(rr)) == nullptr) {
-        Py_XDECREF(s);
-        return -1;
-    }
-    if (b == 1 && (s = scalar_object(rs)) == nullptr) {
-        Py_DECREF(r);
-        return -1;
-    }
-    *v = radius_of(r, s);
-    return *v == nullptr ? -1 : 0;
+    const double sv = r->_scale;
+    *d = (sv > 0.0 && std::isfinite(sv)) ? r->_radius * sv : r->_radius;
+    return 1;
 }
 
 // ObjectClass.GetRadius: `r = self._radius; s = self._scale; ...` (radius_of).
@@ -161,19 +140,20 @@ PyObject* get_radius(PyObject* self, PyObject*) {
 
 namespace {
 
-// PhysicsObjectClass.GetVelocityTG / GetVelocity: `_point_copy(self._velocity)`.
-// The row's point is built once (the old body built the descriptor's point,
-// then copied it); any other value goes through point_copy itself.
+// PhysicsObjectClass.GetVelocityTG / GetVelocity: a fresh TGPoint3 of the
+// record's velocity (C runtime phase 2 Task 8). A record whose velocity was
+// never set (no PhysicsObjectClass __init__) raises AttributeError, as the
+// unset owned point did.
 PyObject* velocity(PyObject* self) {
-    double xyz[3];
-    PyObject* v = nullptr;
-    const int r = owned_point(g_velocity, self, xyz, &v);
-    if (r < 0) return nullptr;
-    if (r == 1) return make_point_nothrow(xyz[0], xyz[1], xyz[2]);
-    const RowCallees* c = row_callees();
-    PyObject* out = c ? PyObject_CallOneArg(c->point_copy, v) : nullptr;
-    Py_DECREF(v);
-    return out;
+    const cb::ObjectRow* r = dauntless::host::objects::record_of(self);
+    // A ROW always holds a point (zeros until written; its state 2 is not
+    // read), as the row read did; a parked record never set has none.
+    const bool row = native_base::handle_of(self, cb::Kind::Object) >= 0;
+    if (r == nullptr || (r->_velocity_state != 1 && !row)) {
+        PyErr_SetString(PyExc_AttributeError, "_velocity");
+        return nullptr;
+    }
+    return make_point_nothrow(r->_velocity[0], r->_velocity[1], r->_velocity[2]);
 }
 
 
@@ -363,98 +343,75 @@ PyObject* cloak_is_cloaked(PyObject* self, PyObject*) {
 
 namespace {
 
-FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead", FieldKind::kScalar};
-FieldRef g_dying{"engine.appc.objects", "DamageableObject", "_dying", FieldKind::kScalar};
-FieldRef g_life_time{"engine.appc.objects", "DamageableObject", "_life_time",
-                     FieldKind::kScalar};
-
-// The truth of an owned scalar read, once: 1 / 0, -1 with an error. A row
-// value is its Python object's truth without building it (a float is true
-// unless == 0.0, NaN included; a bool or int unless 0).
-int owned_truth(FieldRef& f, PyObject* self) {
-    RowScalar row;
-    PyObject* obj = nullptr;
-    const int r = owned_scalar(f, self, &row, &obj);
-    if (r < 0) return -1;
-    if (r == 1) return row.type == ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
-    const int t = PyObject_IsTrue(obj);
-    Py_DECREF(obj);
+// objects.DYING_THRESHOLD, read at call time (our design: not a C constant;
+// a test or a mod may rebind it): a NEW reference, or nullptr.
+PyObject* dying_threshold() {
+    PyObject* m = PyImport_ImportModule("engine.appc.objects");
+    if (m == nullptr) return nullptr;
+    PyObject* t = PyObject_GetAttrString(m, "DYING_THRESHOLD");
+    Py_DECREF(m);
+    if (t == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        // The body's LOAD_GLOBAL of a deleted name.
+        PyErr_Clear();
+        // NameError(..., name="DYING_THRESHOLD"), as LOAD_GLOBAL raises it.
+        PyObject* args = Py_BuildValue("(s)", "name 'DYING_THRESHOLD' is not defined");
+        PyObject* kw = args ? Py_BuildValue("{s:s}", "name", "DYING_THRESHOLD") : nullptr;
+        PyObject* e = kw ? PyObject_Call(PyExc_NameError, args, kw) : nullptr;
+        Py_XDECREF(args);
+        Py_XDECREF(kw);
+        if (e != nullptr) {
+            PyErr_SetObject(PyExc_NameError, e);
+            Py_DECREF(e);
+        }
+    }
     return t;
 }
 
-// objects' globals and the builtins its functions get, held for good, for
-// IsDying's LOAD_GLOBAL of DYING_THRESHOLD; nullptr with the import's error
-// (tried again next time). Our design: read at call time, as the body did,
-// not a C constant (a test or a mod may rebind it).
-struct ObjectsGlobals {
-    PyObject* globals = nullptr;
-    PyObject* builtins = nullptr;
-    PyObject* threshold = nullptr;  // "DYING_THRESHOLD", interned
-
-    bool ready() const { return threshold != nullptr; }
-    void drop() {
-        Py_CLEAR(globals);
-        Py_CLEAR(builtins);
-        Py_CLEAR(threshold);
-    }
-    int build() {
-        PyObject* m = PyImport_ImportModule("engine.appc.objects");
-        if (m == nullptr) return -1;
-        globals = Py_NewRef(PyModule_GetDict(m));
-        Py_DECREF(m);
-        builtins = builtins_for(globals);
-        threshold = PyUnicode_InternFromString("DYING_THRESHOLD");
-        return ready() ? 0 : -1;
-    }
-};
-
-const ObjectsGlobals* objects_globals() {
-    static LazyHolder<ObjectsGlobals> g;
-    return g.get();
+// The record (made first when it has none), or nullptr with the error.
+const cb::ObjectRow* death_record(PyObject* self) {
+    const cb::ObjectRow* r = dauntless::host::objects::record_of(self);
+    if (r != nullptr) return r;
+    PyObject* br = dauntless::host::objects::get_base_radius(self, nullptr);
+    if (br == nullptr) return nullptr;
+    Py_DECREF(br);
+    r = dauntless::host::objects::record_of(self);
+    if (r == nullptr) PyErr_SetString(PyExc_ValueError, "the object's record is gone");
+    return r;
 }
-
 
 }  // namespace
 
 PyObject* is_dead(PyObject* self, PyObject*) {
-    const int t = owned_truth(g_dead, self);
-    return t < 0 ? nullptr : PyLong_FromLong(t);
+    const cb::ObjectRow* r = death_record(self);
+    return r ? PyLong_FromLong(r->_dead != 0) : nullptr;
 }
 
-// `1 if (self._dying or self._life_time < DYING_THRESHOLD) else 0`.
+// `1 if (dying or life_time < DYING_THRESHOLD) else 0`, life_time not read
+// when dying.
 PyObject* is_dying(PyObject* self, PyObject*) {
-    const int dying = owned_truth(g_dying, self);
-    if (dying < 0) return nullptr;
-    if (dying) return PyLong_FromLong(1);
-    RowScalar row;
-    PyObject* life = nullptr;
-    const int r = owned_scalar(g_life_time, self, &row, &life);
-    if (r < 0) return nullptr;
-    const ObjectsGlobals* g = objects_globals();
-    PyObject* thr = g ? load_global(g->globals, g->builtins, g->threshold) : nullptr;
-    if (thr == nullptr) {
-        Py_XDECREF(life);
-        return nullptr;
-    }
+    const cb::ObjectRow* r = death_record(self);
+    if (r == nullptr) return nullptr;
+    if (r->_dying) return PyLong_FromLong(1);
+    const double life = r->_life_time;
+    PyObject* thr = dying_threshold();
+    if (thr == nullptr) return nullptr;
     int lt;
-    if (PyFloat_CheckExact(thr) && r == 1 && row.type == ScalarType::kFloat) {
-        // float.__lt__ of two floats, in C (NaN is never less).
-        lt = row.f < PyFloat_AS_DOUBLE(thr);
-    } else if (PyFloat_CheckExact(thr) && r == 0 && PyFloat_CheckExact(life)) {
-        lt = PyFloat_AS_DOUBLE(life) < PyFloat_AS_DOUBLE(thr);
+    if (PyFloat_CheckExact(thr)) {
+        lt = life < PyFloat_AS_DOUBLE(thr);  // NaN is never less
     } else {
-        if (r == 1) life = scalar_object(row);
-        PyObject* c = life ? PyObject_RichCompare(life, thr, Py_LT) : nullptr;
+        PyObject* lf = PyFloat_FromDouble(life);
+        PyObject* c = lf ? PyObject_RichCompare(lf, thr, Py_LT) : nullptr;
+        Py_XDECREF(lf);
         lt = c ? PyObject_IsTrue(c) : -1;
         Py_XDECREF(c);
     }
-    Py_XDECREF(life);
     Py_DECREF(thr);
     return lt < 0 ? nullptr : PyLong_FromLong(lt);
 }
 
 PyObject* get_life_time(PyObject* self, PyObject*) {
-    return owned_scalar_object(g_life_time, self);
+    const cb::ObjectRow* r = death_record(self);
+    return r ? PyFloat_FromDouble(r->_life_time) : nullptr;
 }
 
 // ── Torpedo.GetTargetID (Stage 7b Task 5 review M1) ─────────────────────────
@@ -506,6 +463,20 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
 // answer, else PyObject_GetAttr).
 
 namespace {
+
+// The truth of an owned scalar read, once: 1 / 0, -1 with an error. A row
+// value is its Python object's truth without building it (a float is true
+// unless == 0.0, NaN included; a bool or int unless 0).
+int owned_truth(FieldRef& f, PyObject* self) {
+    RowScalar row;
+    PyObject* obj = nullptr;
+    const int r = owned_scalar(f, self, &row, &obj);
+    if (r < 0) return -1;
+    if (r == 1) return row.type == ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
+    const int t = PyObject_IsTrue(obj);
+    Py_DECREF(obj);
+    return t;
+}
 
 PyObject* truth_of_attr(PyObject* self, PyObject*& name, const char* attr) {
     if (interned(name, attr) == nullptr) return nullptr;
@@ -1053,7 +1024,20 @@ namespace dauntless::host::method_getters {
 using namespace detail;
 
 int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj) {
-    return owned_point(g_velocity, self, xyz, obj);
+    // An ObjectClass's velocity is its record's (C runtime phase 2 Task 8,
+    // objects_native.h); any other object's (a torpedo's own) its attribute.
+    *obj = nullptr;
+    if (const cb::ObjectRow* r = dauntless::host::objects::record_of(self)) {
+        if (r->_velocity_state == 1 ||
+            native_base::handle_of(self, cb::Kind::Object) >= 0) {
+            xyz[0] = r->_velocity[0];
+            xyz[1] = r->_velocity[1];
+            xyz[2] = r->_velocity[2];
+            return 1;
+        }
+    }
+    *obj = PyObject_GetAttrString(self, "_velocity");
+    return *obj == nullptr ? -1 : 0;
 }
 
 int read_acceleration_field(PyObject* self, std::vector<double>* vals, PyObject** obj) {

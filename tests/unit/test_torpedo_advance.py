@@ -10,6 +10,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import _guide, update_all
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _RotShip(InSet):
@@ -34,7 +35,7 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     # Position chosen so the bearing to the hull centre (0,0,0) and the
     # bearing to the subsystem (0,50,0) diverge.
     t.SetTranslateXYZ(100.0, -50.0, 0.0)
-    t._velocity = TGPoint3(-10.0, 0.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(-10.0, 0.0, 0.0))
     t._max_angular_accel = 1000.0              # ample turn authority
     t._target_ship = ship
     share_one_set(t, ship)                     # homing is same-set only
@@ -57,7 +58,7 @@ def clear_registry():
 def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
-    t._velocity = TGPoint3(vx, vy, vz)
+    obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
     t._ttl = ttl
     t._age = age
     t._source_ship = src

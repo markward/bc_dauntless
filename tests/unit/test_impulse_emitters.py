@@ -1,5 +1,6 @@
 from engine.appc.subsystems import active_impulse_emitters, ShipSubsystem
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _Ship:
@@ -19,7 +20,7 @@ class _Ship:
 
 def _pod(name, x, y, z, radius, disabled=False, destroyed=False):
     s = ShipSubsystem(name)
-    s._radius = radius
+    obj_members.put(s, _radius=radius)
     s._position = TGPoint3(x, y, z)
     # IsDestroyed() checks _destroyed flag directly — works as-is.
     # IsDisabled() is condition-based: condition <= _disabled_percentage * max_condition.
@@ -37,7 +38,7 @@ def _make_ies(pods, disabled=False):
     if disabled:
         ies._condition = 0.1  # IsDisabled()=1
     ies._position = TGPoint3(0.0, -0.98, -0.45)
-    ies._radius = 0.25
+    obj_members.put(ies, _radius=0.25)
     for p in pods:
         ies.AddChildSubsystem(p)
     return ies

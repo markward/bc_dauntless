@@ -157,8 +157,12 @@ def test_owned_motion_names_match_the_code():
     points = {n for cls in (ShipClass, ShipSubsystem)
               for n, f in native_combat._owned_fields_of(cls)
               if isinstance(f, native_combat.OwnedPoint)}
-    assert points == OWNED_POINT_NAMES
-    assert OWNED_MOTION_NAMES - set(owned) == {
+    # `_velocity` / `_angular_velocity`: the ObjectClass family's points are
+    # native record members since C runtime phase 2 Task 8 (no OwnedPoint);
+    # the names stay scanned (a torpedo's `_velocity` is its table's).
+    assert points == OWNED_POINT_NAMES - {"_velocity", "_angular_velocity"}
+    assert OWNED_MOTION_NAMES - set(owned) - {"_velocity",
+                                              "_angular_velocity"} == {
         "_position", "_direction", "_up", "_right"}     # ShipSubsystem's
 
 

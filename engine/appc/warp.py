@@ -1168,10 +1168,10 @@ class WarpSequence(TGSequence):
         destination) or was never in a set is untouched."""
         import App
         ship = self._ship
-        d = getattr(ship, "__dict__", None)
-        if d is None or d.get("_deleted") is True:
+        import _dauntless_host
+        if _dauntless_host.object_is_deleted(ship):
             return
-        pSet = getattr(ship, "_containing_set", None)
+        pSet = ship.GetContainingSet()
         if pSet is None or any(
                 s is pSet for s in App.g_kSetManager._sets.values()):
             return

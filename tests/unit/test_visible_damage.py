@@ -16,6 +16,7 @@ import pytest
 from engine import host_io
 from engine.appc import internal_blast, plating_dials, visible_damage
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members
 from tests.helpers.damage_queue_rig import rig as _rig
 
 MIN_HOLE_RADIUS_GU = visible_damage.MIN_HOLE_RADIUS_GU
@@ -186,9 +187,10 @@ def test_damageable_object_methods_route_to_visible_damage():
     assert len(visible_damage.entries()) == 1
 
     obj.SetVisibleDamageRadiusModifier(2.0)
-    assert obj._vis_dmg_radius_mod == pytest.approx(2.0)
+    assert obj_members.get(obj, "vis_dmg_radius_mod") == pytest.approx(2.0)
     obj.SetVisibleDamageStrengthModifier(3.0)
-    assert obj._vis_dmg_strength_mod == pytest.approx(3.0)
+    assert obj_members.get(obj, "vis_dmg_strength_mod") == \
+        pytest.approx(3.0)
 
     obj.DamageRefresh()          # no-op, must not raise
     obj.AddDamage(TGPoint3(1.0, 2.0, 3.0), 0.4, 600.0)

@@ -43,6 +43,7 @@ from engine.core import ids, mission_change  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers.mission_change_fixtures import (  # noqa: E402
     _forget_world, _install, _world)
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +72,7 @@ def _fire(src, target):
     t._source_ship = src
     p = src.GetWorldLocation()
     t.SetTranslateXYZ(p.x, p.y + 1.0, p.z)
-    t._velocity = TGPoint3(0.0, 5.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 5.0, 0.0))
     t._target_ship = target
     projectiles.register(t)
     return t
@@ -118,7 +119,7 @@ def test_a_set_change_that_finds_the_table_replaced_adds_no_group():
     projectiles._scan_rebuild(projectiles._scan_table())    # table live
     other = SetClass_Create()
     torpedo_scan._SCAN_STORE = None     # as a replaced transform store
-    refs[3]()._containing_set = other
+    obj_members.set_containing_set(refs[3](), other)
     assert projectiles._scan_dirty
     assert projectiles._groups == {}
 

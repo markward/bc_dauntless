@@ -77,6 +77,7 @@ are the ones the native walks call and nothing is re-installed; only
 """
 from __future__ import annotations
 
+from tests.helpers import state_probe  # noqa: E402
 import gc
 import hashlib
 
@@ -126,7 +127,7 @@ def tables(w) -> list:
     # objects; the same {ship / rock, time_left} keys the deleted dicts held).
     timed = []
     for o in object_lifetime.entries():
-        life = getattr(o, "_life_time", None)
+        life = state_probe.read(o, "_life_time", None)
         timed.append([w.label(o), None if life is None else cv.hexf(life)])
     casc = [[w.label(e["ship"]), cv.hexf(e["time_left"])]
             for e in subsystem_cascade.entries()]

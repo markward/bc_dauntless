@@ -39,6 +39,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 SEED = 20261031
 CASES = 1000
@@ -165,7 +166,7 @@ def _rand_cond(rng, mx):
 def _randomize_common(rng, w, leaf):
     parent = leaf._parent_subsystem
     ship = _ship_of(w, leaf)
-    ship._dead = rng.random() < 0.08
+    obj_members.put(ship, _dead=rng.random() < 0.08)
     if rng.random() < 0.8:
         parent.TurnOn()
     else:
@@ -227,7 +228,7 @@ def test_depleted_latch_exact_boundaries(world):
     bank = w.phasers[0]
     parent = bank._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     bank._condition = bank._max_condition
     parent._condition = parent._max_condition
     bank.SetDisabledPercentage(0.0)
@@ -265,10 +266,10 @@ def test_latch_is_untouched_when_an_earlier_gate_refuses(world):
     assert tuple(_native(bank, 1.0)) == (False, False)
     _same(w, bank, 1.0, "off")
     parent.TurnOn()
-    w.galaxy._dead = True
+    obj_members.put(w.galaxy, _dead=True)
     assert tuple(_native(bank, 1.0)) == (False, False)
     _same(w, bank, 1.0, "dead")
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     _same(w, bank, 1.0, "alive")
 
 
@@ -279,7 +280,7 @@ def test_latch_clears_even_if_a_later_gate_refuses(world):
     bank = w.phasers[0]
     parent = bank._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
     bank._min_firing_charge = 1.0
     bank.SetChargeLevel(5.0)
@@ -299,7 +300,7 @@ def test_condition_product_nan_passes(world):
     bank = w.phasers[0]
     parent = bank._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
     bank.SetChargeLevel(5.0)
     bank._depleted = False
@@ -352,7 +353,7 @@ def test_condition_product_equal_threshold_blocks(world):
     bank = w.phasers[0]
     parent = bank._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     bank._max_charge = 10.0
     bank.SetChargeLevel(5.0)
     bank._depleted = False
@@ -373,7 +374,7 @@ def test_pulse_affordability_1e9_boundary(world):
     cannon = w.cannons[0]
     parent = cannon._parent_subsystem
     parent.TurnOn()
-    w.vorcha._dead = False
+    obj_members.put(w.vorcha, _dead=False)
     cannon._condition = cannon._max_condition
     parent._condition = parent._max_condition
     cannon.SetDisabledPercentage(0.0)
@@ -422,7 +423,7 @@ def test_tube_stagger_exclusive_boundary(world):
     tube = w.tubes[0]
     parent = tube._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     tube._condition = tube._max_condition
     tube.SetDisabledPercentage(0.0)
     tube._num_ready = 1
@@ -467,7 +468,7 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     tube = w.tubes[0]
     parent = tube._parent_subsystem
     parent.TurnOn()
-    w.galaxy._dead = False
+    obj_members.put(w.galaxy, _dead=False)
     tube._condition = tube._max_condition
     tube.SetDisabledPercentage(0.0)
     tube._num_ready = 1
@@ -510,7 +511,7 @@ def test_tube_with_no_ammo_types_is_not_gated(world):
     parent._ammo_by_slot = {}           # owned (Stage 7b): a whole write
     try:
         parent.TurnOn()
-        w.galaxy._dead = False
+        obj_members.put(w.galaxy, _dead=False)
         tube._condition = tube._max_condition
         tube._num_ready = 1
         tube._skew_fire = True
@@ -534,7 +535,7 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
     try:
         assert _h.combat_dump(_slot(parent))["_ammo_by_slot"] == [0, -1]
         parent.TurnOn()
-        w.galaxy._dead = False
+        obj_members.put(w.galaxy, _dead=False)
         tube._condition = tube._max_condition
         tube._num_ready = 1
         tube._skew_fire = True
@@ -605,9 +606,9 @@ def test_weapon_system_offline_matches(world):
     for i in range(CASES * 2):
         syst = rng.choice(w.systems)
         ship = w.galaxy if syst is not w.systems[3] else w.vorcha
-        ship._dead = rng.random() < 0.1
-        ship._dying = rng.random() < 0.1
-        ship._life_time = rng.choice((1e9, 1e9, 1e9, 0.5, 1e6 - 1.0, 1e6))
+        obj_members.put(ship, _dead=rng.random() < 0.1)
+        obj_members.put(ship, _dying=rng.random() < 0.1)
+        obj_members.put(ship, _life_time=rng.choice((1e9, 1e9, 1e9, 0.5, 1e6 - 1.0, 1e6)))
         for obj in [syst] + list(syst._children):
             obj._condition = rng.choice((obj._max_condition, 0.0, NAN,
                                          obj._max_condition * 0.1,
@@ -631,8 +632,10 @@ def test_weapon_system_offline_aggregate_rules(world):
     w = world
     syst = w.galaxy._phaser_system
     ship = w.galaxy
-    ship._dead = ship._dying = False
-    ship._life_time = 1e9
+    _v = False
+    obj_members.put(ship, _dead=_v)
+    obj_members.put(ship, _dying=_v)
+    obj_members.put(ship, _life_time=1e9)
     for obj in [syst] + list(syst._children):
         obj._condition = obj._max_condition
         obj._destroyed = False
@@ -650,10 +653,10 @@ def test_weapon_system_offline_aggregate_rules(world):
     # A destroyed ship is out of action whatever the children say.
     for c in syst._children:
         c._condition = c._max_condition
-    ship._dying = True
+    obj_members.put(ship, _dying=True)
     assert bool(ss._is_offline(syst)) is True
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
-    ship._dying = False
+    obj_members.put(ship, _dying=False)
     # `_radiation_out` counts only for the literal True.
     syst._radiation_out = 1
     assert _h.combat_test_weapon_system_offline(_slot(syst)) == bool(

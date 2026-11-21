@@ -25,14 +25,17 @@ import engine.dev_mode as dev_mode
 # countdowns"; native/src/host/countdown_walks.h): a C table of the objects
 # themselves (not id()), so identity/strong-ref semantics match ship_death /
 # warp_core_breach and CPython id-reuse cannot skip a recycled address. The
-# walk reads and writes the owned `_life_time` row in C and calls `_expire`
-# (looked up by name at every call) for each object that runs out.
+# walk reads and writes a DamageableObject's life time in its native record
+# (objects_native.h; C runtime phase 2 Task 8) and calls `_expire` (looked up
+# by name at every call) for each object that runs out.
 #
 #   register(obj)  `if obj is None: return`; idempotent by identity -- a
 #                  re-issued SetLifeTime just refreshes the object's own
 #                  _life_time, not the table
 #   advance(dt)    count every registered object's lifetime down by `dt`:
-#                  `life = getattr(obj, "_life_time", None)` (None: dropped),
+#                  `life` = a DamageableObject's record life time, any
+#                  other object's `getattr(obj, "_life_time", None)` (None:
+#                  dropped),
 #                  `life -= dt`, written back, `life > 0.0` keeps it, else
 #                  `_expire(obj)`; the table walked LIVE (an object registered
 #                  by an expiry is visited in the same walk), then only the

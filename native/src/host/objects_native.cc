@@ -1,0 +1,2758 @@
+// native/src/host/objects_native.cc -- see objects_native.h.
+//
+// The deleted Python (engine/appc/objects.py before C runtime phase 2 Task
+// 8) is this file's specification, body for body: each conversion is the
+// builtin the body called (PyNumber_Float for float(), PyObject_IsTrue for
+// bool(), PyNumber_Long for int(), PyObject_Str for str()), made in the
+// body's order; each value lands where the body's read would have found it.
+// The floats here (AlignToVectors, RandomOrientation, LineCollides,
+// GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
+// they round as Python's.
+#include "objects_native.h"
+
+#include "getters_internal.h"  // get_world_location, get_radius, read_xform, exact_handle
+#include "native_base.h"
+#include "store_offmain.h"
+
+#include "dauntless/transform_store.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <initializer_list>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <string>
+#include <string_view>
+#include <stdexcept>
+#include <unordered_map>
+#include <vector>
+
+namespace dauntless::host::objects {
+namespace {
+
+namespace cb = dauntless::combat;
+namespace mg = dauntless::host::method_getters::detail;
+namespace so = dauntless::host::store_offmain;
+
+// ── Held objects ────────────────────────────────────────────────────────────
+
+PyObject* g_module = nullptr;      // _dauntless_host (install)
+PyObject* g_object_cls = nullptr;  // ObjectClass (object_install)
+PyObject* g_group_cls = nullptr;   // ObjectGroup (object_install)
+PyObject* g_damageable_cls = nullptr;  // DamageableObject (object_install)
+
+// Interned names (install()).
+struct Names {
+    PyObject *name, *display_name, *script, *keep, *property_set, *names, *event_flags,
+        *default_flags, *info, *x, *y, *z, *as_tuple, *get_name, *get_object, *anchor,
+        *GROUP_CHANGED, *setdefault, *update, *discard, *add, *pop, *get, *values, *union_,
+        *GetObjID, *sets;
+} n{};
+
+PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
+
+// The module's own builtin `name` (held for good), BORROWED, or nullptr with
+// AttributeError: the other C bindings these bodies called by name
+// (is_type_of, rng_randrange, set_index_set_delete_me, tickq_post_group, ...).
+PyObject* builtin(const char* name) {
+    static std::unordered_map<const char*, PyObject*> held;
+    auto it = held.find(name);
+    if (it != held.end()) return it->second;
+    PyObject* f = PyObject_GetAttrString(g_module, name);
+    if (f == nullptr) return nullptr;
+    held.emplace(name, f);
+    return f;
+}
+
+// `module.attr`, a NEW reference (the import each time: a sys.modules hit).
+PyObject* mod_attr(const char* module, const char* attr) {
+    PyObject* m = PyImport_ImportModule(module);
+    if (m == nullptr) return nullptr;
+    PyObject* a = PyObject_GetAttrString(m, attr);
+    Py_DECREF(m);
+    return a;
+}
+
+// `module.fn(*args)`: a NEW reference, or nullptr.
+PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
+    PyObject* f = mod_attr(module, fn);
+    if (f == nullptr) return nullptr;
+    std::vector<PyObject*> v(args);
+    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
+    Py_DECREF(f);
+    return r;
+}
+
+// call_mod for a body that discards the result: None, or nullptr.
+PyObject* call_mod_none(const char* module, const char* fn,
+                        std::initializer_list<PyObject*> args) {
+    PyObject* r = call_mod(module, fn, args);
+    if (r == nullptr) return nullptr;
+    Py_DECREF(r);
+    Py_RETURN_NONE;
+}
+
+// `obj.meth(*args)`, a NEW reference.
+PyObject* call_meth(PyObject* obj, const char* meth, std::initializer_list<PyObject*> args) {
+    PyObject* f = PyObject_GetAttrString(obj, meth);
+    if (f == nullptr) return nullptr;
+    std::vector<PyObject*> v(args);
+    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
+    Py_DECREF(f);
+    return r;
+}
+
+int call_meth_void(PyObject* obj, const char* meth, std::initializer_list<PyObject*> args) {
+    PyObject* r = call_meth(obj, meth, args);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// No keyword is accepted (the deleted methods took none by keyword where the
+// SDK passes none): TypeError naming the first.
+bool no_kwargs(const char* qual, PyObject* kwnames) {
+    if (kwnames == nullptr || PyTuple_GET_SIZE(kwnames) == 0) return true;
+    PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", qual,
+                 PyTuple_GET_ITEM(kwnames, 0));
+    return false;
+}
+
+bool nargs_is(const char* qual, Py_ssize_t nargs, Py_ssize_t lo, Py_ssize_t hi) {
+    if (nargs >= lo && nargs <= hi) return true;
+    if (lo == hi)
+        PyErr_Format(PyExc_TypeError, "%s() takes %zd positional arguments but %zd were given",
+                     qual, lo + 1, nargs + 1);
+    else
+        PyErr_Format(PyExc_TypeError,
+                     "%s() takes from %zd to %zd positional arguments but %zd were given", qual,
+                     lo + 1, hi + 1, nargs + 1);
+    return false;
+}
+
+// float(v) as a double: 0, or -1 with float()'s error.
+int as_float(PyObject* v, double* out) {
+    PyObject* f = PyNumber_Float(v);
+    if (f == nullptr) return -1;
+    *out = PyFloat_AS_DOUBLE(f);
+    Py_DECREF(f);
+    return 0;
+}
+
+// float(getattr(o, a)): 0, or -1.
+int attr_float(PyObject* o, PyObject* a, double* out) {
+    PyObject* v = PyObject_GetAttr(o, a);
+    if (v == nullptr) return -1;
+    const int rc = as_float(v, out);
+    Py_DECREF(v);
+    return rc;
+}
+
+bool unheld() {
+    return PyErr_ExceptionMatches(PyExc_TypeError) || PyErr_ExceptionMatches(PyExc_ValueError);
+}
+
+PyObject* tgpoint3(double x, double y, double z) {
+    return ::make_point_nothrow(x, y, z);
+}
+
+// ── The record ──────────────────────────────────────────────────────────────
+
+cb::Mirror& mirror() { return cb::mirror(); }
+
+native_base::Object* base(PyObject* o) { return reinterpret_cast<native_base::Object*>(o); }
+
+bool has_row(PyObject* self) {
+    const std::int64_t h = base(self)->h;
+    return h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object));
+}
+
+// `self`'s record, made (parked, every family default) when it has none (a
+// subclass whose __init__ never reached ObjectClass's); nullptr with
+// ValueError for a stale handle (a row freed behind a live object: tests).
+cb::ObjectRow* rec(PyObject* self) {
+    native_base::Object* b = base(self);
+    if (has_row(self)) {
+        cb::ObjectRow* r = mirror().object_mut(b->h);
+        if (r == nullptr)
+            PyErr_Format(PyExc_ValueError, "%.200s's Object row %lld is gone (a stale handle)",
+                         Py_TYPE(self)->tp_name, static_cast<long long>(b->h));
+        return r;
+    }
+    if (b->parked == nullptr) {
+        try {
+            b->parked = new cb::ObjectRow();
+        } catch (const std::bad_alloc&) {
+            PyErr_NoMemory();
+            return nullptr;
+        }
+    }
+    return b->parked;
+}
+
+// A write of a value a kernel reads: the record, or nullptr (a stale handle,
+// or THE COMPUTE TRIPWIRE while a released compute runs). `done()` after.
+struct Write {
+    cb::ObjectRow* r = nullptr;
+    bool row = false;
+    void done() const {
+        if (row) mirror().bump_epoch();
+    }
+};
+
+bool wrec(PyObject* self, Write* w, const char* what) {
+    w->row = has_row(self);
+    if (w->row) {
+        try {
+            cb::refuse_during_compute(what);
+        } catch (const std::logic_error& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            return false;
+        }
+    }
+    w->r = rec(self);
+    return w->r != nullptr;
+}
+
+// Is `o` an ObjectClass? 1, 0, -1.
+int is_object(PyObject* o) {
+    if (g_object_cls == nullptr) return 0;
+    return PyObject_IsInstance(o, g_object_cls);
+}
+
+// The family's fields a kernel reads (the row's) and the members, copied.
+void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
+    t._hidden = f._hidden;
+    t._radius = f._radius;
+    t._scale = f._scale;
+    t._containing_set = f._containing_set;
+    t._velocity = f._velocity;
+    t._velocity_state = f._velocity_state;
+    t._mass = f._mass;
+    t._angular_velocity = f._angular_velocity;
+    t._angular_velocity_state = f._angular_velocity_state;
+    t._angular_space = f._angular_space;
+    t._angular_space_set = f._angular_space_set;
+    t._static = f._static;
+    t._dead = f._dead;
+    t._dying = f._dying;
+    t._life_time = f._life_time;
+    t._splash_damage = f._splash_damage;
+    t._splash_damage_radius = f._splash_damage_radius;
+    t.obj_deleted = f.obj_deleted;
+    t.members = f.members;
+}
+
+// The set handle `set` is named by in a row: its Set row's handle, -2 for a
+// set with no row (REF_UNREPRESENTABLE: the keep answers), -1 for None.
+std::int64_t set_ref(PyObject* set) {
+    if (set == Py_None || set == nullptr) return -1;
+    const std::int64_t h = native_base::handle_of(set, cb::Kind::Set);
+    return h >= 0 ? h : -2;
+}
+
+// ── Events (App.g_kEventManager.AddEvent, looked up at each post) ──────────
+
+// evt = App.<create>(); evt.SetEventType(App.<et>): a NEW reference (*app
+// too), or nullptr.
+PyObject* new_event(const char* create, const char* et, PyObject** app) {
+    *app = PyImport_ImportModule("App");
+    if (*app == nullptr) return nullptr;
+    PyObject* evt = call_meth(*app, create, {});
+    if (evt == nullptr) {
+        Py_CLEAR(*app);
+        return nullptr;
+    }
+    PyObject* t = PyObject_GetAttrString(*app, et);
+    const int rc = t == nullptr ? -1 : call_meth_void(evt, "SetEventType", {t});
+    Py_XDECREF(t);
+    if (rc < 0) {
+        Py_DECREF(evt);
+        Py_CLEAR(*app);
+        return nullptr;
+    }
+    return evt;
+}
+
+// App.g_kEventManager.AddEvent(evt): 0, or -1.
+int add_event(PyObject* app, PyObject* evt) {
+    PyObject* em = PyObject_GetAttrString(app, "g_kEventManager");
+    if (em == nullptr) return -1;
+    const int rc = call_meth_void(em, "AddEvent", {evt});
+    Py_DECREF(em);
+    return rc;
+}
+
+// The guarded posts' except branch: App.g_kEventManager.
+// _log_broadcast_failure(text, evt). Called with the post's exception
+// matched and cleared by the caller; 0, or -1.
+int log_broadcast_failure(PyObject* app, PyObject* text, PyObject* evt) {
+    PyObject* em = PyObject_GetAttrString(app, "g_kEventManager");
+    if (em == nullptr) return -1;
+    const int rc = call_meth_void(em, "_log_broadcast_failure", {text, evt});
+    Py_DECREF(em);
+    return rc;
+}
+
+// A raised Exception (not a BaseException): 1 matched (left set), 0 not.
+bool exception_raised() { return PyErr_ExceptionMatches(PyExc_Exception); }
+
+// ── The transform store's writes (the facade's set_position / set_rotation)
+
+// `self._xform`'s handle: 1 with *i, *g; 0 for a handle that is not an exact
+// (int, int) (*x the value, NEW: the facade call takes it); -1.
+int xform(PyObject* self, std::uint32_t* i, std::uint32_t* g, PyObject** x) {
+    *x = mg::read_xform(self);
+    if (*x == nullptr) return -1;
+    if (mg::exact_handle(*x, i, g)) {
+        Py_CLEAR(*x);
+        return 1;
+    }
+    return 0;
+}
+
+int main_thread() { return so::on_main_thread(); }
+
+// get_store().set_position(*self._xform, x, y, z).
+PyObject* store_position(PyObject* self, double x, double y, double z) {
+    std::uint32_t i, g;
+    PyObject* xf;
+    const int k = xform(self, &i, &g, &xf);
+    if (k < 0) return nullptr;
+    if (k == 0) {
+        // Not a plain handle: the facade's own call (its unpack, its errors).
+        PyObject* store = call_mod("engine.appc.transform_store", "get_store", {});
+        if (store == nullptr) {
+            Py_DECREF(xf);
+            return nullptr;
+        }
+        PyObject* t = PySequence_Tuple(xf);
+        Py_DECREF(xf);
+        PyObject* tail = t ? Py_BuildValue("(ddd)", x, y, z) : nullptr;
+        PyObject* all = tail ? PySequence_Concat(t, tail) : nullptr;
+        Py_XDECREF(t);
+        Py_XDECREF(tail);
+        PyObject* fn = all ? PyObject_GetAttrString(store, "set_position") : nullptr;
+        PyObject* r = fn ? PyObject_Call(fn, all, nullptr) : nullptr;
+        Py_XDECREF(fn);
+        Py_XDECREF(all);
+        Py_DECREF(store);
+        if (r == nullptr) return nullptr;
+        Py_DECREF(r);
+        Py_RETURN_NONE;
+    }
+    const int main = main_thread();
+    if (main < 0) return nullptr;
+    try {
+        if (main == 0) {
+            so::queue_position(i, g, x, y, z);
+        } else {
+            cb::refuse_during_compute("transform_set_position");
+            dauntless::transform_store().set_position(i, g, x, y, z);
+            so::note_main_position(i);
+        }
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        return mg::store_failed(e);
+    }
+    Py_RETURN_NONE;
+}
+
+// get_store().set_rotation(*self._xform, t9).
+PyObject* store_rotation(PyObject* self, const std::array<double, 9>& r9) {
+    std::uint32_t i, g;
+    PyObject* xf;
+    const int k = xform(self, &i, &g, &xf);
+    if (k < 0) return nullptr;
+    if (k == 0) {
+        PyObject* store = call_mod("engine.appc.transform_store", "get_store", {});
+        if (store == nullptr) {
+            Py_DECREF(xf);
+            return nullptr;
+        }
+        PyObject* t = PySequence_Tuple(xf);
+        Py_DECREF(xf);
+        PyObject* rot = t ? Py_BuildValue("(ddddddddd)", r9[0], r9[1], r9[2], r9[3], r9[4],
+                                          r9[5], r9[6], r9[7], r9[8])
+                          : nullptr;
+        PyObject* tail = rot ? PyTuple_Pack(1, rot) : nullptr;
+        Py_XDECREF(rot);
+        PyObject* all = tail ? PySequence_Concat(t, tail) : nullptr;
+        Py_XDECREF(t);
+        Py_XDECREF(tail);
+        PyObject* fn = all ? PyObject_GetAttrString(store, "set_rotation") : nullptr;
+        PyObject* r = fn ? PyObject_Call(fn, all, nullptr) : nullptr;
+        Py_XDECREF(fn);
+        Py_XDECREF(all);
+        Py_DECREF(store);
+        if (r == nullptr) return nullptr;
+        Py_DECREF(r);
+        Py_RETURN_NONE;
+    }
+    const int main = main_thread();
+    if (main < 0) return nullptr;
+    try {
+        if (main == 0) {
+            so::queue_rotation(i, g, r9);
+        } else {
+            cb::refuse_during_compute("transform_set_rotation");
+            dauntless::transform_store().set_rotation(i, g, r9);
+            so::note_main_rotation(i);
+        }
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    } catch (const std::exception& e) {
+        return mg::store_failed(e);
+    }
+    Py_RETURN_NONE;
+}
+
+// matrix.as_tuple(), then [float(v) for v in t9] (the facade's).
+int matrix_tuple(PyObject* matrix, std::array<double, 9>* out) {
+    PyObject* t = PyObject_CallMethodNoArgs(matrix, n.as_tuple);
+    if (t == nullptr) return -1;
+    PyObject* seq = PySequence_Fast(t, "the rotation is not a sequence");
+    Py_DECREF(t);
+    if (seq == nullptr) return -1;
+    if (PySequence_Fast_GET_SIZE(seq) != 9) {
+        Py_DECREF(seq);
+        PyErr_SetString(PyExc_TypeError, "a rotation is nine floats");
+        return -1;
+    }
+    for (int k = 0; k < 9; ++k) {
+        if (as_float(PySequence_Fast_GET_ITEM(seq, k), &(*out)[k]) < 0) {
+            Py_DECREF(seq);
+            return -1;
+        }
+    }
+    Py_DECREF(seq);
+    return 0;
+}
+
+// ── The dying edge (the deleted _note_dying_edge) ──────────────────────────
+
+// objects.DYING_THRESHOLD, read at call time (as IsDying reads it).
+int dying_threshold(double* out) {
+    PyObject* t = mod_attr("engine.appc.objects", "DYING_THRESHOLD");
+    if (t == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        PyErr_Clear();
+        // NameError(..., name="DYING_THRESHOLD"), as LOAD_GLOBAL raises it.
+        PyObject* args = Py_BuildValue("(s)", "name 'DYING_THRESHOLD' is not defined");
+        PyObject* kw = args ? Py_BuildValue("{s:s}", "name", "DYING_THRESHOLD") : nullptr;
+        PyObject* e = kw ? PyObject_Call(PyExc_NameError, args, kw) : nullptr;
+        Py_XDECREF(args);
+        Py_XDECREF(kw);
+        if (e != nullptr) {
+            PyErr_SetObject(PyExc_NameError, e);
+            Py_DECREF(e);
+        }
+    }
+    if (t == nullptr) return -1;
+    const int rc = as_float(t, out);
+    Py_DECREF(t);
+    return rc;
+}
+
+// IsDying() on the record: 1, 0, -1.
+int dying_of(PyObject* self) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return -1;
+    if (r->_dying) return 1;
+    double th;
+    if (dying_threshold(&th) < 0) return -1;
+    return r->_life_time < th ? 1 : 0;
+}
+
+// `if self.IsDying() != was_dying: contact_refresh.mark_dirty("dying")`.
+int dying_edge(PyObject* self, int was) {
+    const int now = dying_of(self);
+    if (now < 0) return -1;
+    if (now == was) return 0;
+    PyObject* why = PyUnicode_FromString("dying");
+    if (why == nullptr) return -1;
+    PyObject* r = call_mod("engine.appc.contact_refresh", "mark_dirty", {why});
+    Py_DECREF(why);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// ── THE GROUP REGISTRY ──────────────────────────────────────────────────────
+
+struct GroupEntry {
+    PyObject* ref = nullptr;  // owned, untracked, callback-less weakref
+    bool listed = true;
+};
+
+struct Groups {
+    std::vector<GroupEntry> live;    // creation order
+    std::size_t next_compact = 256;  // compact the dead entries at this size
+    std::uint64_t walks = 0;         // delivery walks run (object_groups_walks)
+    PyObject* by_name = nullptr;     // name -> list of group weakrefs
+};
+
+Groups& groups() {
+    static Groups* g = new Groups();
+    return *g;
+}
+
+PyObject* referent(PyObject* ref) {
+    PyObject* o = PyWeakref_GetObject(ref);
+    return o == nullptr || o == Py_None ? nullptr : o;
+}
+
+// The group's registry index, kept in its native base's `aux` (-1: none).
+std::int64_t& slot_of(PyObject* g) { return base(g)->aux; }
+
+// The dead groups' entries dropped, order kept, each live group's slot
+// renumbered. Runs no Python (callback-less weakrefs).
+void compact() {
+    Groups& G = groups();
+    std::vector<GroupEntry> kept;
+    kept.reserve(G.live.size());
+    for (GroupEntry& e : G.live) {
+        PyObject* o = e.ref ? referent(e.ref) : nullptr;
+        if (o == nullptr) {
+            Py_XDECREF(e.ref);  // callback-less: runs no Python
+            continue;
+        }
+        slot_of(o) = static_cast<std::int64_t>(kept.size());
+        kept.push_back(e);
+    }
+    G.live.swap(kept);
+    G.next_compact = std::max<std::size_t>(256, 2 * G.live.size());
+}
+
+GroupEntry* entry_of(PyObject* g) {
+    const std::int64_t s = slot_of(g);
+    Groups& G = groups();
+    if (s < 0 || static_cast<std::size_t>(s) >= G.live.size()) return nullptr;
+    GroupEntry& e = G.live[static_cast<std::size_t>(s)];
+    return e.ref != nullptr && referent(e.ref) == g ? &e : nullptr;
+}
+
+int register_group(PyObject* g) {
+    if (GroupEntry* e = entry_of(g)) {
+        e->listed = true;  // a second __init__: listed again, order kept
+        return 0;
+    }
+    PyObject* ref = PyWeakref_NewRef(g, nullptr);
+    if (ref == nullptr) return -1;
+    if (PyObject_GC_IsTracked(ref)) PyObject_GC_UnTrack(ref);
+    Groups& G = groups();
+    if (G.live.size() >= G.next_compact) compact();
+    slot_of(g) = static_cast<std::int64_t>(G.live.size());
+    G.live.push_back(GroupEntry{ref, true});
+    return 0;
+}
+
+// The listed live groups, in creation order, as a NEW list (the delivery
+// walk's snapshot, the deleted `list(cls._live)`).
+PyObject* listed_groups() {
+    Groups& G = groups();
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    for (GroupEntry& e : G.live) {
+        if (!e.listed || e.ref == nullptr) continue;
+        PyObject* o = referent(e.ref);
+        if (o == nullptr) continue;
+        if (PyList_Append(out, o) < 0) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+    }
+    return out;
+}
+
+bool is_listed(PyObject* g) {
+    GroupEntry* e = entry_of(g);
+    return e != nullptr && e->listed;
+}
+
+// by_name[name] gains `group` (the deleted `_by_name` WeakSet's add). 0, -1.
+int index_add(PyObject* name, PyObject* group) {
+    Groups& G = groups();
+    PyObject* lst = PyDict_GetItemWithError(G.by_name, name);
+    if (lst == nullptr) {
+        if (PyErr_Occurred()) return -1;
+        lst = PyList_New(0);
+        if (lst == nullptr || PyDict_SetItem(G.by_name, name, lst) < 0) {
+            Py_XDECREF(lst);
+            return -1;
+        }
+        Py_DECREF(lst);
+    }
+    const Py_ssize_t k = PyList_GET_SIZE(lst);
+    for (Py_ssize_t j = 0; j < k; ++j)
+        if (referent(PyList_GET_ITEM(lst, j)) == group) return 0;  // a set
+    PyObject* ref = PyWeakref_NewRef(group, nullptr);
+    if (ref == nullptr) return -1;
+    const int rc = PyList_Append(lst, ref);
+    Py_DECREF(ref);
+    return rc;
+}
+
+// The deleted _unindex_name(name, group).
+int index_drop(PyObject* name, PyObject* group) {
+    Groups& G = groups();
+    PyObject* lst = PyDict_GetItemWithError(G.by_name, name);
+    if (lst == nullptr) return PyErr_Occurred() ? -1 : 0;
+    Py_INCREF(lst);
+    Py_ssize_t k = PyList_GET_SIZE(lst);
+    for (Py_ssize_t j = k - 1; j >= 0; --j) {
+        PyObject* o = referent(PyList_GET_ITEM(lst, j));
+        if ((o == group || o == nullptr) && PySequence_DelItem(lst, j) < 0) {
+            Py_DECREF(lst);
+            return -1;
+        }
+    }
+    int rc = 0;
+    if (PyList_GET_SIZE(lst) == 0) rc = PyDict_DelItem(G.by_name, name);
+    Py_DECREF(lst);
+    return rc;
+}
+
+// The name index's live groups for `name`, a NEW list, or nullptr; an entry
+// whose groups all died is dropped (the deleted `del _by_name[name]`).
+PyObject* holders(PyObject* name) {
+    Groups& G = groups();
+    PyObject* lst = PyDict_GetItemWithError(G.by_name, name);
+    if (lst == nullptr) return PyErr_Occurred() ? nullptr : PyList_New(0);
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    const Py_ssize_t k = PyList_GET_SIZE(lst);
+    for (Py_ssize_t j = 0; j < k; ++j) {
+        PyObject* o = referent(PyList_GET_ITEM(lst, j));
+        if (o != nullptr && PyList_Append(out, o) < 0) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+    }
+    if (PyList_GET_SIZE(out) == 0 && PyDict_DelItem(G.by_name, name) < 0) {
+        Py_DECREF(out);
+        return nullptr;
+    }
+    return out;
+}
+
+// `name in group._names` and `flag in group._event_flags.get(name, ())`:
+// 1, 0, -1.
+int watches(PyObject* group, PyObject* name, PyObject* flag) {
+    PyObject* names = PyObject_GetAttr(group, n.names);
+    if (names == nullptr) return -1;
+    int in = PySequence_Contains(names, name);
+    Py_DECREF(names);
+    if (in <= 0) return in;
+    PyObject* flags = PyObject_GetAttr(group, n.event_flags);
+    if (flags == nullptr) return -1;
+    PyObject* empty = PyTuple_New(0);
+    PyObject* f = empty ? call_meth(flags, "get", {name, empty}) : nullptr;
+    Py_XDECREF(empty);
+    Py_DECREF(flags);
+    if (f == nullptr) return -1;
+    in = PySequence_Contains(f, flag);
+    Py_DECREF(f);
+    return in;
+}
+
+// The group's `_mark_changed(name, flags)` (flags nullptr: None).
+int mark_changed(PyObject* self, PyObject* name, PyObject* flags) {
+    PyObject* held = nullptr;
+    if (flags == nullptr || flags == Py_None) {
+        if (name != nullptr && name != Py_None) {
+            PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+            if (ef == nullptr) return -1;
+            PyObject* empty = PyTuple_New(0);
+            held = empty ? call_meth(ef, "get", {name, empty}) : nullptr;
+            Py_XDECREF(empty);
+            Py_DECREF(ef);
+        } else {
+            held = PyTuple_New(0);
+        }
+        if (held == nullptr) return -1;
+        flags = held;
+    }
+    PyObject* gc = PyObject_GetAttr(self, n.GROUP_CHANGED);
+    if (gc == nullptr) {
+        Py_XDECREF(held);
+        return -1;
+    }
+    int armed = PySequence_Contains(flags, gc);
+    Py_XDECREF(held);
+    if (armed == 0) {
+        PyObject* df = PyObject_GetAttr(self, n.default_flags);
+        armed = df ? PySequence_Contains(df, gc) : -1;
+        Py_XDECREF(df);
+    }
+    Py_DECREF(gc);
+    if (armed <= 0) return armed;
+    PyObject* post = builtin("tickq_post_group");
+    PyObject* r = post ? PyObject_CallOneArg(post, self) : nullptr;
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+}  // namespace
+
+// ── THE PARKED RECORD ───────────────────────────────────────────────────────
+
+void park(PyObject* o, std::int64_t h) noexcept {
+    if (!cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;
+    if (!native_base::check(o)) return;
+    const cb::ObjectRow* row = mirror().object(h);
+    native_base::Object* b = base(o);
+    if (row == nullptr) return;  // already freed: nothing to keep
+    try {
+        if (b->parked == nullptr) b->parked = new cb::ObjectRow();
+    } catch (...) {
+        return;  // out of memory: the members are lost, as the row
+    }
+    copy_family(*row, *b->parked);
+}
+
+void unpark(PyObject* o, std::int64_t h) noexcept {
+    if (!cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Object))) return;
+    if (!native_base::check(o)) return;
+    native_base::Object* b = base(o);
+    cb::ObjectRow* row = mirror().object_mut(h);
+    if (row == nullptr || b->parked == nullptr) return;
+    copy_family(*b->parked, *row);
+    delete b->parked;
+    b->parked = nullptr;
+    // The set's handle as a fresh registration would have pushed it: the
+    // kept referent's row, -2 for one with none (the parked handle may name
+    // a row a test reset freed).
+    if (row->_containing_set != -1 && n.keep != nullptr) {
+        PyObject** dp = _PyObject_GetDictPtr(o);
+        PyObject* d = dp != nullptr ? *dp : nullptr;
+        PyObject* keep = nullptr;
+        if (d != nullptr && PyDict_CheckExact(d)) {
+            keep = PyDict_GetItemWithError(d, n.keep);
+            if (keep == nullptr) PyErr_Clear();
+        }
+        row->_containing_set = keep != nullptr ? set_ref(keep) : -1;
+    }
+    mirror().bump_epoch();
+}
+
+const cb::ObjectRow* record_of(PyObject* o) {
+    if (!native_base::check(o)) return nullptr;
+    native_base::Object* b = base(o);
+    if (has_row(o)) return mirror().object(b->h);
+    return b->parked;
+}
+
+cb::ObjectRow* damageable_record(PyObject* o, bool* row) {
+    *row = false;
+    if (g_damageable_cls == nullptr || !native_base::check(o)) return nullptr;
+    const int is = PyObject_IsInstance(o, g_damageable_cls);
+    if (is <= 0) {
+        if (is < 0) PyErr_Clear();
+        return nullptr;
+    }
+    *row = has_row(o);
+    if (*row) {
+        cb::ObjectRow* r = mirror().object_mut(base(o)->h);
+        if (r == nullptr)  // a stale handle: rec()'s refusal, word for word
+            PyErr_Format(PyExc_ValueError, "%.200s's Object row %lld is gone (a stale handle)",
+                         Py_TYPE(o)->tp_name, static_cast<long long>(base(o)->h));
+        return r;
+    }
+    return base(o)->parked;
+}
+
+void wrote() { mirror().bump_epoch(); }
+
+int is_stock_method(PyObject* o, PyObject* name) {
+    if (g_object_cls == nullptr) return 0;
+    PyObject* mine = _PyType_Lookup(Py_TYPE(o), name);
+    PyObject* base = _PyType_Lookup(reinterpret_cast<PyTypeObject*>(g_object_cls), name);
+    if (mine == nullptr || mine != base) return 0;
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    if (dp == nullptr || *dp == nullptr) return 1;
+    PyObject* v = PyDict_GetItemWithError(*dp, name);
+    if (v != nullptr) return 0;
+    return PyErr_Occurred() ? -1 : 1;
+}
+
+PyObject* containing_set_of(PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) return PyObject_GetAttrString(o, "_containing_set");
+    return get_containing_set(o, nullptr);
+}
+
+// ── ObjectClass ─────────────────────────────────────────────────────────────
+
+PyObject* is_type_of(PyObject* self, PyObject* cls) {
+    static PyObject* cache = nullptr;
+    if (cache == nullptr) {
+        cache = mod_attr("engine.appc.objects", "_ISTYPEOF_CACHE");
+        if (cache == nullptr) return nullptr;
+    }
+    PyObject* fn = builtin("is_type_of");
+    if (fn == nullptr) return nullptr;
+    PyObject* argv[3] = {self, cls, cache};
+    return PyObject_Vectorcall(fn, argv, 3, nullptr);
+}
+
+PyObject* get_name(PyObject* self, PyObject*) { return PyObject_GetAttr(self, n.name); }
+
+PyObject* set_name(PyObject* self, PyObject* name) {
+    PyObject* old = PyObject_GetAttr(self, n.name);
+    if (old == nullptr) return nullptr;
+    if (PyObject_SetAttr(self, n.name, name) < 0) {
+        Py_DECREF(old);
+        return nullptr;
+    }
+    int post = PyObject_IsTrue(old);
+    if (post > 0) post = PyObject_RichCompareBool(name, old, Py_NE);
+    Py_DECREF(old);
+    if (post < 0) return nullptr;
+    if (post == 0) Py_RETURN_NONE;
+    PyObject* app;
+    PyObject* evt = new_event("TGEvent_Create", "ET_NAME_CHANGE", &app);
+    if (evt == nullptr) return nullptr;
+    int rc = call_meth_void(evt, "SetSource", {self});
+    if (rc == 0) rc = call_meth_void(evt, "SetDestination", {self});
+    if (rc == 0) rc = add_event(app, evt);
+    Py_DECREF(evt);
+    Py_DECREF(app);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* get_script(PyObject* self, PyObject*) { return PyObject_GetAttr(self, n.script); }
+
+PyObject* set_script(PyObject* self, PyObject* script) {
+    if (PyObject_SetAttr(self, n.script, script) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* get_base_radius(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->_radius) : nullptr;
+}
+
+PyObject* set_radius(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "ObjectClass.SetRadius")) return nullptr;
+    w.r->_radius = d;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* get_scale(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->_scale) : nullptr;
+}
+
+PyObject* set_scale(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "ObjectClass.SetScale")) return nullptr;
+    w.r->_scale = d;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* is_hidden(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    return PyBool_FromLong(r->_hidden != 0);
+}
+
+PyObject* set_hidden(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "ObjectClass.SetHidden")) return nullptr;
+    w.r->_hidden = t;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* get_display_name(PyObject* self, PyObject*) {
+    PyObject* d = PyObject_GetAttr(self, n.display_name);
+    if (d == nullptr) return nullptr;
+    const int t = PyObject_IsTrue(d);
+    if (t < 0) {
+        Py_DECREF(d);
+        return nullptr;
+    }
+    if (t) return d;
+    Py_DECREF(d);
+    return PyObject_GetAttr(self, n.name);
+}
+
+PyObject* set_display_name(PyObject* self, PyObject* name) {
+    PyObject* s = PyObject_Str(name);
+    if (s == nullptr) return nullptr;
+    const int rc = PyObject_SetAttr(self, n.display_name, s);
+    Py_DECREF(s);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_hailable(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (r->members.hailable == (t != 0)) Py_RETURN_NONE;
+    r->members.hailable = t != 0;
+    // `try: <the post> except Exception as _e: dev_mode.log_swallowed(...)`.
+    PyObject* app;
+    PyObject* evt = new_event("TGBoolEvent_Create", "ET_HAILABLE_CHANGE", &app);
+    int rc = evt == nullptr ? -1 : call_meth_void(evt, "SetSource", {self});
+    if (rc == 0) {
+        PyObject* b = PyLong_FromLong(t ? 1 : 0);
+        rc = b ? call_meth_void(evt, "SetBool", {b}) : -1;
+        Py_XDECREF(b);
+    }
+    if (rc == 0) rc = add_event(app, evt);
+    Py_XDECREF(evt);
+    Py_XDECREF(app);
+    if (rc == 0) Py_RETURN_NONE;
+    if (!exception_raised()) return nullptr;
+    PyObject *type, *value, *tb;
+    PyErr_Fetch(&type, &value, &tb);
+    PyErr_NormalizeException(&type, &value, &tb);
+    PyObject* what = PyUnicode_FromString("SetHailable broadcast");
+    PyObject* r2 = what && value ? call_mod("engine.dev_mode", "log_swallowed", {what, value})
+                                 : nullptr;
+    Py_XDECREF(what);
+    Py_XDECREF(type);
+    Py_XDECREF(value);
+    Py_XDECREF(tb);
+    if (r2 == nullptr) return nullptr;
+    Py_DECREF(r2);
+    Py_RETURN_NONE;
+}
+
+PyObject* is_hailable(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyLong_FromLong(r->members.hailable ? 1 : 0) : nullptr;
+}
+
+PyObject* set_scannable(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (r->members.scannable == (t != 0)) Py_RETURN_NONE;
+    r->members.scannable = t != 0;
+    // NOT guarded (the deleted body's ruling): a post that raises propagates.
+    PyObject* app;
+    PyObject* evt = new_event("TGBoolEvent_Create", "ET_SCANNABLE_CHANGE", &app);
+    if (evt == nullptr) return nullptr;
+    int rc = call_meth_void(evt, "SetSource", {self});
+    if (rc == 0) {
+        PyObject* b = PyLong_FromLong(t ? 1 : 0);
+        rc = b ? call_meth_void(evt, "SetBool", {b}) : -1;
+        Py_XDECREF(b);
+    }
+    if (rc == 0) rc = add_event(app, evt);
+    Py_DECREF(evt);
+    Py_DECREF(app);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* is_scannable(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyLong_FromLong(r->members.scannable ? 1 : 0) : nullptr;
+}
+
+PyObject* set_targetable(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.targetable = t != 0;
+    Py_RETURN_NONE;
+}
+
+PyObject* is_targetable(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyLong_FromLong(r->members.targetable ? 1 : 0) : nullptr;
+}
+
+PyObject* replace_texture(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.ReplaceTexture", kwnames) ||
+        !nargs_is("ObjectClass.ReplaceTexture", nargs, 2, 2))
+        return nullptr;
+    return call_mod_none("engine.appc.registry_texture", "queue_replace",
+                         {self, args[0], args[1]});
+}
+
+PyObject* set_translate_xyz(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.SetTranslateXYZ", kwnames) ||
+        !nargs_is("ObjectClass.SetTranslateXYZ", nargs, 3, 3))
+        return nullptr;
+    double x, y, z;
+    if (as_float(args[0], &x) < 0 || as_float(args[1], &y) < 0 || as_float(args[2], &z) < 0)
+        return nullptr;
+    return store_position(self, x, y, z);
+}
+
+PyObject* set_translate(PyObject* self, PyObject* p) {
+    double x, y, z;
+    if (attr_float(p, n.x, &x) < 0 || attr_float(p, n.y, &y) < 0 ||
+        attr_float(p, n.z, &z) < 0)
+        return nullptr;
+    return store_position(self, x, y, z);
+}
+
+PyObject* set_world_location(PyObject* self, PyObject* pos) {
+    double v[3];
+    const int has_x = PyObject_HasAttr(pos, n.x);
+    if (has_x) {
+        if (attr_float(pos, n.x, &v[0]) < 0 || attr_float(pos, n.y, &v[1]) < 0 ||
+            attr_float(pos, n.z, &v[2]) < 0)
+            return nullptr;
+    } else {
+        for (int k = 0; k < 3; ++k) {
+            PyObject* e = PySequence_GetItem(pos, k);
+            if (e == nullptr) return nullptr;
+            const int rc = as_float(e, &v[k]);
+            Py_DECREF(e);
+            if (rc < 0) return nullptr;
+        }
+    }
+    return store_position(self, v[0], v[1], v[2]);
+}
+
+PyObject* get_random_point_on_model(PyObject* self, PyObject*) {
+    // The draw: the presentation generator inside a presentation scope (a
+    // death script's debris), else the C game stream (game_rng.h).
+    PyObject* depth_fn = builtin("presrng_scope_depth");
+    PyObject* depth = depth_fn ? PyObject_CallNoArgs(depth_fn) : nullptr;
+    if (depth == nullptr) return nullptr;
+    const long d = PyLong_AsLong(depth);
+    Py_DECREF(depth);
+    if (d == -1 && PyErr_Occurred()) return nullptr;
+    PyObject* randrange = builtin(d > 0 ? "presrng_randrange" : "rng_randrange");
+    PyObject* gauss = builtin(d > 0 ? "presrng_gauss" : "rng_gauss");
+    if (randrange == nullptr || gauss == nullptr) return nullptr;
+    // The render instance's baked hull surface points, moved back into this
+    // object's set.
+    PyObject* iid = call_mod("engine.appc.render_instances", "instance_for", {self});
+    if (iid == nullptr) return nullptr;
+    if (iid != Py_None) {
+        PyObject* pts = call_mod("engine.renderer", "instance_surface_points", {iid});
+        if (pts == nullptr) {
+            if (!exception_raised()) {
+                Py_DECREF(iid);
+                return nullptr;
+            }
+            PyErr_Clear();  // `except Exception: pts = []`
+        }
+        const int any = pts ? PyObject_IsTrue(pts) : 0;
+        if (any < 0) {
+            Py_DECREF(pts);
+            Py_DECREF(iid);
+            return nullptr;
+        }
+        if (any) {
+            PyObject* len = PyLong_FromSsize_t(PyObject_Length(pts));
+            PyObject* k = len ? PyObject_CallOneArg(randrange, len) : nullptr;
+            Py_XDECREF(len);
+            PyObject* pt = k ? PyObject_GetItem(pts, k) : nullptr;
+            Py_XDECREF(k);
+            Py_DECREF(pts);
+            Py_DECREF(iid);
+            if (pt == nullptr) return nullptr;
+            PyObject* seq = PySequence_Fast(pt, "cannot unpack a surface point");
+            Py_DECREF(pt);
+            if (seq == nullptr) return nullptr;
+            if (PySequence_Fast_GET_SIZE(seq) != 3) {
+                Py_DECREF(seq);
+                PyErr_SetString(PyExc_ValueError, "a surface point is three values");
+                return nullptr;
+            }
+            double xyz[3];
+            for (int j = 0; j < 3; ++j) {
+                if (as_float(PySequence_Fast_GET_ITEM(seq, j), &xyz[j]) < 0) {
+                    Py_DECREF(seq);
+                    return nullptr;
+                }
+            }
+            Py_DECREF(seq);
+            PyObject* p = tgpoint3(xyz[0], xyz[1], xyz[2]);
+            PyObject* frames = p ? PyImport_ImportModule("engine.systems.frames") : nullptr;
+            PyObject* cs = frames ? call_meth(frames, "containing_set", {self}) : nullptr;
+            PyObject* off = cs ? call_meth(frames, "view_offset", {cs}) : nullptr;
+            PyObject* sign = off ? PyFloat_FromDouble(-1.0) : nullptr;
+            PyObject* out = sign ? call_meth(frames, "shifted", {p, off, sign}) : nullptr;
+            Py_XDECREF(sign);
+            Py_XDECREF(off);
+            Py_XDECREF(cs);
+            Py_XDECREF(frames);
+            Py_XDECREF(p);
+            return out;
+        }
+        Py_XDECREF(pts);
+    }
+    Py_DECREF(iid);
+    // A uniform random point on the bounding sphere (GetRadius() is already
+    // world-scale); a radius-less object is its world location.
+    PyObject* center = mg::get_world_location(self, nullptr);
+    if (center == nullptr) return nullptr;
+    PyObject* rad = mg::get_radius(self, nullptr);
+    double radius;
+    if (rad == nullptr || as_float(rad, &radius) < 0) {
+        Py_XDECREF(rad);
+        Py_DECREF(center);
+        return nullptr;
+    }
+    Py_DECREF(rad);
+    if (radius <= 0.0) return center;
+    double dv[3];
+    for (double& v : dv) {
+        PyObject* mu = PyFloat_FromDouble(0.0);
+        PyObject* sg = mu ? PyFloat_FromDouble(1.0) : nullptr;
+        PyObject* argv[2] = {mu, sg};
+        PyObject* g = sg ? PyObject_Vectorcall(gauss, argv, 2, nullptr) : nullptr;
+        Py_XDECREF(mu);
+        Py_XDECREF(sg);
+        if (g == nullptr || as_float(g, &v) < 0) {
+            Py_XDECREF(g);
+            Py_DECREF(center);
+            return nullptr;
+        }
+        Py_DECREF(g);
+    }
+    const double norm = std::sqrt(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]);
+    if (norm < 1e-12) return center;
+    const double k = radius / norm;
+    double c[3];
+    if (attr_float(center, n.x, &c[0]) < 0 || attr_float(center, n.y, &c[1]) < 0 ||
+        attr_float(center, n.z, &c[2]) < 0) {
+        Py_DECREF(center);
+        return nullptr;
+    }
+    Py_DECREF(center);
+    return tgpoint3(c[0] + dv[0] * k, c[1] + dv[1] * k, c[2] + dv[2] * k);
+}
+
+PyObject* set_matrix_rotation(PyObject* self, PyObject* matrix) {
+    std::array<double, 9> r9;
+    if (matrix_tuple(matrix, &r9) < 0) return nullptr;
+    return store_rotation(self, r9);
+}
+
+PyObject* random_orientation(PyObject* self, PyObject*) {
+    // Shoemake's quaternion method from three GetRandomNumber(1 << 24) draws
+    // (the C game stream), the deleted body's maths in its order.
+    PyObject* rnd = builtin("rng_get_random_number");
+    if (rnd == nullptr) return nullptr;
+    const long long nn = 1LL << 24;
+    double u[3];
+    for (double& v : u) {
+        PyObject* a = PyLong_FromLongLong(nn);
+        PyObject* r = a ? PyObject_CallOneArg(rnd, a) : nullptr;
+        Py_XDECREF(a);
+        if (r == nullptr) return nullptr;
+        // `rnd(n) / n`: int true division, exact for these magnitudes.
+        PyObject* den = PyLong_FromLongLong(nn);
+        PyObject* q = den ? PyNumber_TrueDivide(r, den) : nullptr;
+        Py_XDECREF(den);
+        Py_DECREF(r);
+        if (q == nullptr || as_float(q, &v) < 0) {
+            Py_XDECREF(q);
+            return nullptr;
+        }
+        Py_DECREF(q);
+    }
+    const double pi = 3.141592653589793;
+    const double a = std::sqrt(1.0 - u[0]), b = std::sqrt(u[0]);
+    const double t2 = 2 * pi * u[1], t3 = 2 * pi * u[2];
+    const double x = a * std::sin(t2), y = a * std::cos(t2);
+    const double z = b * std::sin(t3), w = b * std::cos(t3);
+    const std::array<double, 9> r9 = {
+        1 - 2 * (y * y + z * z), 2 * (x * y - z * w),     2 * (x * z + y * w),
+        2 * (x * y + z * w),     1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+        2 * (x * z - y * w),     2 * (y * z + x * w),     1 - 2 * (x * x + y * y)};
+    return store_rotation(self, r9);
+}
+
+PyObject* set_angle_axis_rotation(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.SetAngleAxisRotation", kwnames) ||
+        !nargs_is("ObjectClass.SetAngleAxisRotation", nargs, 2, 2))
+        return nullptr;
+    // TGMatrix3.MakeRotation(angle, axis) (Rodrigues), then the store.
+    double angle, x, y, z;
+    if (as_float(args[0], &angle) < 0) return nullptr;
+    const double c = std::cos(angle), s = std::sin(angle);
+    const double t = 1.0 - c;
+    if (attr_float(args[1], n.x, &x) < 0 || attr_float(args[1], n.y, &y) < 0 ||
+        attr_float(args[1], n.z, &z) < 0)
+        return nullptr;
+    const std::array<double, 9> r9 = {
+        t * x * x + c,     t * x * y - s * z, t * x * z + s * y,
+        t * x * y + s * z, t * y * y + c,     t * y * z - s * x,
+        t * x * z - s * y, t * y * z + s * x, t * z * z + c};
+    return store_rotation(self, r9);
+}
+
+namespace {
+
+// TGPoint3.Unitize in place (`n = self.Length(); if n > 1e-12: divide`).
+void unitize(double v[3]) {
+    const double len = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (len > 1e-12) {
+        v[0] /= len;
+        v[1] /= len;
+        v[2] /= len;
+    }
+}
+
+}  // namespace
+
+PyObject* align_to_vectors(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                           PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.AlignToVectors", kwnames) ||
+        !nargs_is("ObjectClass.AlignToVectors", nargs, 2, 2))
+        return nullptr;
+    double f[3], u[3];
+    PyObject* fwd = args[0];
+    PyObject* up = args[1];
+    if (attr_float(fwd, n.x, &f[0]) < 0 || attr_float(fwd, n.y, &f[1]) < 0 ||
+        attr_float(fwd, n.z, &f[2]) < 0)
+        return nullptr;
+    unitize(f);
+    if (attr_float(up, n.x, &u[0]) < 0 || attr_float(up, n.y, &u[1]) < 0 ||
+        attr_float(up, n.z, &u[2]) < 0)
+        return nullptr;
+    // Orthogonalise up against forward; right = forward x up (right-handed).
+    const double dot = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
+    double o[3] = {u[0] - dot * f[0], u[1] - dot * f[1], u[2] - dot * f[2]};
+    unitize(o);
+    double r[3] = {f[1] * o[2] - f[2] * o[1], f[2] * o[0] - f[0] * o[2],
+                   f[0] * o[1] - f[1] * o[0]};
+    unitize(r);
+    const std::array<double, 9> r9 = {r[0], f[0], o[0], r[1], f[1], o[1], r[2], f[2], o[2]};
+    return store_rotation(self, r9);
+}
+
+PyObject* no_op_args(PyObject*, PyObject* const*, Py_ssize_t, PyObject* kwnames) {
+    if (!no_kwargs("no-op", kwnames)) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* no_op(PyObject*, PyObject*) { Py_RETURN_NONE; }
+
+PyObject* place_object_by_name(PyObject* self, PyObject* name) {
+    // MY SET's waypoint (type-checked), else the global registry's.
+    PyObject* reg = mod_attr("engine.appc.placement", "_waypoint_registry");
+    PyObject* wpcls = reg ? mod_attr("engine.appc.placement", "Waypoint") : nullptr;
+    if (wpcls == nullptr) {
+        Py_XDECREF(reg);
+        return nullptr;
+    }
+    PyObject* wp = nullptr;
+    PyObject* pset = get_containing_set(self, nullptr);
+    bool ok = pset != nullptr;
+    if (ok && pset != Py_None) {
+        PyObject* cand = call_meth(pset, "GetObject", {name});
+        ok = cand != nullptr;
+        if (ok) {
+            const int is = PyObject_IsInstance(cand, wpcls);
+            if (is < 0) ok = false;
+            if (is > 0) wp = Py_NewRef(cand);
+            Py_DECREF(cand);
+        }
+    }
+    Py_XDECREF(pset);
+    if (ok && wp == nullptr) {
+        wp = call_meth(reg, "get", {name});
+        ok = wp != nullptr;
+    }
+    Py_DECREF(reg);
+    Py_DECREF(wpcls);
+    if (!ok) return nullptr;
+    PyObject* out = Py_NewRef(Py_None);
+    if (wp != Py_None) {
+        PyObject* loc = call_meth(wp, "GetWorldLocation", {});
+        PyObject* r1 = loc ? set_translate(self, loc) : nullptr;
+        Py_XDECREF(loc);
+        PyObject* rot = r1 ? call_meth(wp, "GetWorldRotation", {}) : nullptr;
+        PyObject* r2 = rot ? set_matrix_rotation(self, rot) : nullptr;
+        Py_XDECREF(rot);
+        Py_XDECREF(r1);
+        if (r2 == nullptr) Py_CLEAR(out);
+        Py_XDECREF(r2);
+    }
+    Py_DECREF(wp);
+    return out;
+}
+
+PyObject* attach_object(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.AttachObject", kwnames)) return nullptr;
+    if (nargs == 0) Py_RETURN_NONE;
+    // A ProximityCheck is anchored to this object's transform.
+    PyObject* pc = mod_attr("engine.appc.ai", "ProximityCheck");
+    if (pc == nullptr) return nullptr;
+    const int is = PyObject_IsInstance(args[0], pc);
+    Py_DECREF(pc);
+    if (is < 0) return nullptr;
+    if (is > 0 && PyObject_SetAttr(args[0], n.anchor, self) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_delete_me(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) {
+    if (!no_kwargs("ObjectClass.SetDeleteMe", kwnames) ||
+        !nargs_is("ObjectClass.SetDeleteMe", nargs, 0, 1))
+        return nullptr;
+    const int t = nargs == 0 ? 1 : PyObject_IsTrue(args[0]);
+    if (t < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.delete_me = t != 0;
+    // The native DeleteMe roster's flag (set_index.on_delete_me).
+    PyObject* fn = builtin("set_index_set_delete_me");
+    PyObject* argv[2] = {self, t ? Py_True : Py_False};
+    PyObject* out = fn ? PyObject_Vectorcall(fn, argv, 2, nullptr) : nullptr;
+    if (out == nullptr) return nullptr;
+    Py_DECREF(out);
+    Py_RETURN_NONE;
+}
+
+PyObject* is_delete_me(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyLong_FromLong(r->members.delete_me ? 1 : 0) : nullptr;
+}
+
+PyObject* get_node(PyObject* self, PyObject*) {
+    PyObject* cls = mod_attr("engine.appc.objects", "_ObjectNodeRef");
+    if (cls == nullptr) return nullptr;
+    PyObject* out = PyObject_CallOneArg(cls, self);
+    Py_DECREF(cls);
+    return out;
+}
+
+PyObject* get_anim_node(PyObject* self, PyObject*) {
+    PyObject* cls = mod_attr("engine.appc.objects", "_NodeStub");
+    if (cls == nullptr) return nullptr;
+    PyObject* out = PyObject_CallNoArgs(cls);
+    Py_DECREF(cls);
+    return out;
+}
+
+PyObject* get_containing_set(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (r->_containing_set == -1) Py_RETURN_NONE;
+    // The referent kept with the handle (set_containing_set): the set the
+    // row names, or the one it could not name (-2).
+    PyObject** dp = _PyObject_GetDictPtr(self);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    if (d != nullptr) {
+        PyObject* keep = PyDict_GetItemWithError(d, n.keep);
+        if (keep != nullptr) return Py_NewRef(keep);
+        if (PyErr_Occurred()) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* get_containing_set_name(PyObject* self, PyObject*) {
+    PyObject* s = get_containing_set(self, nullptr);
+    if (s == nullptr) return nullptr;
+    if (s == Py_None) {
+        Py_DECREF(s);
+        return PyUnicode_FromString("");
+    }
+    PyObject* out = call_meth(s, "GetName", {});
+    Py_DECREF(s);
+    return out;
+}
+
+// ── PhysicsObjectClass ──────────────────────────────────────────────────────
+
+namespace {
+
+// TGPoint3(v.x, v.y, v.z)'s three floats: 0, or -1.
+int point_of(PyObject* v, double xyz[3]) {
+    if (attr_float(v, n.x, &xyz[0]) < 0 || attr_float(v, n.y, &xyz[1]) < 0 ||
+        attr_float(v, n.z, &xyz[2]) < 0)
+        return -1;
+    return 0;
+}
+
+}  // namespace
+
+PyObject* set_velocity(PyObject* self, PyObject* v) {
+    double xyz[3];
+    if (point_of(v, xyz) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "PhysicsObjectClass.SetVelocity")) return nullptr;
+    w.r->_velocity = cb::Vec3{xyz[0], xyz[1], xyz[2]};
+    w.r->_velocity_state = 1;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* set_angular_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    static const char* const kQual = "PhysicsObjectClass.SetAngularVelocity";
+    PyObject* v = nargs >= 1 ? args[0] : nullptr;
+    PyObject* space = nargs >= 2 ? args[1] : nullptr;
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        PyObject** slot = PyUnicode_CompareWithASCIIString(kw, "v") == 0       ? &v
+                          : PyUnicode_CompareWithASCIIString(kw, "space") == 0 ? &space
+                                                                               : nullptr;
+        if (slot == nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", kQual,
+                         kw);
+            return nullptr;
+        }
+        if (*slot != nullptr) {
+            PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument '%U'", kQual, kw);
+            return nullptr;
+        }
+        *slot = args[nargs + k];
+    }
+    if (nargs > 2) return nargs_is(kQual, nargs, 1, 2), nullptr;
+    if (v == nullptr) {
+        PyErr_Format(PyExc_TypeError, "%s() missing 1 required positional argument: 'v'", kQual);
+        return nullptr;
+    }
+    double xyz[3];
+    if (point_of(v, xyz) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, kQual)) return nullptr;
+    w.r->_angular_velocity = cb::Vec3{xyz[0], xyz[1], xyz[2]};
+    w.r->_angular_velocity_state = 1;
+    w.done();
+    // The frame it was set in (E8M2's DIRECTION_MODEL_SPACE Matan), int().
+    long long sp = 1;
+    if (space != nullptr) {
+        PyObject* i = PyNumber_Long(space);
+        if (i == nullptr) return nullptr;
+        sp = PyLong_AsLongLong(i);
+        Py_DECREF(i);
+        if (sp == -1 && PyErr_Occurred()) return nullptr;
+    }
+    w.r->_angular_space = sp;
+    w.r->_angular_space_set = 1;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+namespace {
+
+// `w = self._angular_velocity; return TGPoint3(w.x, w.y, w.z)`.
+PyObject* angular_velocity(PyObject* self) {
+    const cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    if (r->_angular_velocity_state == 1)
+        return tgpoint3(r->_angular_velocity[0], r->_angular_velocity[1], r->_angular_velocity[2]);
+    // An unset spin reads None (the deleted optional point), whose `.x`
+    // raises.
+    PyErr_SetString(PyExc_AttributeError, "'NoneType' object has no attribute 'x'");
+    return nullptr;
+}
+
+}  // namespace
+
+PyObject* get_angular_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    static const char* const kQual = "PhysicsObjectClass.GetAngularVelocity";
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        if (PyUnicode_CompareWithASCIIString(kw, "space") != 0 || nargs >= 1) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", kQual,
+                         kw);
+            return nullptr;
+        }
+    }
+    if (!nargs_is(kQual, nargs, 0, 1)) return nullptr;
+    (void)args;
+    return angular_velocity(self);
+}
+
+PyObject* get_angular_velocity_tg(PyObject* self, PyObject*) { return angular_velocity(self); }
+
+PyObject* get_mass(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->_mass) : nullptr;
+}
+
+PyObject* set_mass(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "PhysicsObjectClass.SetMass")) return nullptr;
+    w.r->_mass = d;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* get_rotational_inertia(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->members.rotational_inertia) : nullptr;
+}
+
+PyObject* set_rotational_inertia(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.rotational_inertia = d;
+    Py_RETURN_NONE;
+}
+
+PyObject* zero(PyObject*, PyObject*) { return PyLong_FromLong(0); }
+
+PyObject* false_(PyObject*, PyObject*) { Py_RETURN_FALSE; }
+
+PyObject* set_static(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "PhysicsObjectClass.SetStatic")) return nullptr;
+    w.r->_static = t;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* is_static(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyBool_FromLong(r->_static != 0) : nullptr;
+}
+
+PyObject* set_use_physics(PyObject* self, PyObject* v) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.use_physics = t != 0;
+    Py_RETURN_NONE;
+}
+
+PyObject* is_using_physics(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyBool_FromLong(r->members.use_physics) : nullptr;
+}
+
+PyObject* line_collides(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) {
+    if (!no_kwargs("PhysicsObjectClass.LineCollides", kwnames) ||
+        !nargs_is("PhysicsObjectClass.LineCollides", nargs, 2, 2))
+        return nullptr;
+    // A SOLID ball: the closest point on p1->p2 within GetRadius() of the
+    // centre; an unknown extent (r <= 0) fails safe to "collides".
+    PyObject* c = mg::get_world_location(self, nullptr);
+    if (c == nullptr) return nullptr;
+    PyObject* rad = mg::get_radius(self, nullptr);
+    double r, cx, cy, cz;
+    const bool ok = rad != nullptr && as_float(rad, &r) == 0 && attr_float(c, n.x, &cx) == 0 &&
+                    attr_float(c, n.y, &cy) == 0 && attr_float(c, n.z, &cz) == 0;
+    Py_XDECREF(rad);
+    Py_DECREF(c);
+    if (!ok) return nullptr;
+    if (r <= 0.0) return PyLong_FromLong(1);
+    double p1[3], p2[3];
+    if (point_of(args[0], p1) < 0 || point_of(args[1], p2) < 0) return nullptr;
+    const double ax = p1[0] - cx, ay = p1[1] - cy, az = p1[2] - cz;
+    const double bx = p2[0] - cx, by = p2[1] - cy, bz = p2[2] - cz;
+    const double r2 = r * r;
+    const double dx = bx - ax, dy = by - ay, dz = bz - az;
+    const double seg2 = dx * dx + dy * dy + dz * dz;
+    if (seg2 <= 1e-12) return PyLong_FromLong((ax * ax + ay * ay + az * az) <= r2 ? 1 : 0);
+    double t = -(ax * dx + ay * dy + az * dz) / seg2;
+    if (t < 0.0) t = 0.0;
+    else if (t > 1.0) t = 1.0;
+    const double qx = ax + dx * t, qy = ay + dy * t, qz = az + dz * t;
+    const double closest2 = qx * qx + qy * qy + qz * qz;
+    return PyLong_FromLong(closest2 <= r2 ? 1 : 0);
+}
+
+// ── DamageableObject ────────────────────────────────────────────────────────
+
+PyObject* get_property_set(PyObject* self, PyObject*) {
+    return PyObject_GetAttr(self, n.property_set);
+}
+
+PyObject* set_life_time(PyObject* self, PyObject* value) {
+    double v;
+    if (as_float(value, &v) < 0) {
+        if (unheld()) {  // `except (TypeError, ValueError): return`
+            PyErr_Clear();
+            Py_RETURN_NONE;
+        }
+        return nullptr;
+    }
+    const int was = dying_of(self);
+    if (was < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "DamageableObject.SetLifeTime")) return nullptr;
+    w.r->_life_time = v;
+    w.done();
+    double th;
+    if (dying_threshold(&th) < 0) return nullptr;
+    if (v < th) {
+        PyObject* r = call_mod("engine.appc.object_lifetime", "register", {self});
+        if (r == nullptr) return nullptr;
+        Py_DECREF(r);
+    }
+    if (dying_edge(self, was) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_dying(PyObject* self, PyObject* v) {
+    const int was = dying_of(self);
+    if (was < 0) return nullptr;
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "DamageableObject.SetDying")) return nullptr;
+    w.r->_dying = t;
+    w.done();
+    if (dying_edge(self, was) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_dead(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (!no_kwargs("DamageableObject.SetDead", kwnames) ||
+        !nargs_is("DamageableObject.SetDead", nargs, 0, 1))
+        return nullptr;
+    // `bool(v) if v is not True else True`.
+    int dead = 1;
+    if (nargs == 1 && args[0] != Py_True) {
+        dead = PyObject_IsTrue(args[0]);
+        if (dead < 0) return nullptr;
+    }
+    Write w;
+    if (!wrec(self, &w, "DamageableObject.SetDead")) return nullptr;
+    const bool was = w.r->_dead != 0;
+    w.r->_dead = dead;
+    w.done();
+    if (dead && !was) {
+        PyObject* r = call_mod("engine.appc.ship_lifecycle", "publish_destroyed", {self});
+        if (r == nullptr) return nullptr;
+        Py_DECREF(r);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* set_splash_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames) {
+    if (!no_kwargs("DamageableObject.SetSplashDamage", kwnames) ||
+        !nargs_is("DamageableObject.SetSplashDamage", nargs, 2, 2))
+        return nullptr;
+    // `try: amount = float(..); radius = float(..) except (TypeError,
+    // ValueError): pass` -- the amount stays written if the radius refuses.
+    double a, r;
+    if (as_float(args[0], &a) < 0) {
+        if (!unheld()) return nullptr;
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+    Write w;
+    if (!wrec(self, &w, "DamageableObject.SetSplashDamage")) return nullptr;
+    w.r->_splash_damage = a;
+    w.done();
+    if (as_float(args[1], &r) < 0) {
+        if (!unheld()) return nullptr;
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+    w.r->_splash_damage_radius = r;
+    w.done();
+    Py_RETURN_NONE;
+}
+
+PyObject* get_splash_damage(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->_splash_damage) : nullptr;
+}
+
+PyObject* get_splash_damage_radius(PyObject* self, PyObject*) {
+    const cb::ObjectRow* r = rec(self);
+    return r ? PyFloat_FromDouble(r->_splash_damage_radius) : nullptr;
+}
+
+PyObject* get_cloned_model_radius(PyObject* self, PyObject*) {
+    return mg::get_radius(self, nullptr);
+}
+
+PyObject* set_collisions_on(PyObject* self, PyObject* v) {
+    return call_mod_none("engine.appc.collision_state", "set_collisions_on", {self, v});
+}
+
+PyObject* can_collide(PyObject* self, PyObject*) {
+    PyObject* r = call_mod("engine.appc.collision_state", "collisions_on", {self});
+    if (r == nullptr) return nullptr;
+    const int t = PyObject_IsTrue(r);
+    Py_DECREF(r);
+    if (t < 0) return nullptr;
+    return PyLong_FromLong(t ? 1 : 0);
+}
+
+PyObject* enable_collisions_with(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                 PyObject* kwnames) {
+    if (!no_kwargs("DamageableObject.EnableCollisionsWith", kwnames) ||
+        !nargs_is("DamageableObject.EnableCollisionsWith", nargs, 2, 2))
+        return nullptr;
+    PyObject* oid = call_meth(args[0], "GetObjID", {});
+    if (oid == nullptr) return nullptr;
+    PyObject* out =
+        call_mod_none("engine.appc.collision_state", "set_collision_with", {self, oid, args[1]});
+    Py_DECREF(oid);
+    return out;
+}
+
+PyObject* add_object_damage_volume(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                   PyObject* kwnames) {
+    if (!no_kwargs("DamageableObject.AddObjectDamageVolume", kwnames) ||
+        !nargs_is("DamageableObject.AddObjectDamageVolume", nargs, 5, 5))
+        return nullptr;
+    return call_mod_none("engine.appc.visible_damage", "queue_body_volume",
+                         {self, args[0], args[1], args[2], args[3], args[4]});
+}
+
+PyObject* disable_glow_alpha_maps(PyObject* self, PyObject*) {
+    return call_mod_none("engine.appc.glow_maps", "disable_object", {self});
+}
+
+PyObject* remove_visible_damage(PyObject* self, PyObject*) {
+    return call_mod_none("engine.appc.visible_damage", "clear_for", {self});
+}
+
+PyObject* set_vis_radius_mod(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) {
+        if (!unheld()) return nullptr;
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.vis_dmg_radius_mod = d;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_vis_strength_mod(PyObject* self, PyObject* v) {
+    double d;
+    if (as_float(v, &d) < 0) {
+        if (!unheld()) return nullptr;
+        PyErr_Clear();
+        Py_RETURN_NONE;
+    }
+    cb::ObjectRow* r = rec(self);
+    if (r == nullptr) return nullptr;
+    r->members.vis_dmg_strength_mod = d;
+    Py_RETURN_NONE;
+}
+
+// ── ObjectGroup ─────────────────────────────────────────────────────────────
+
+PyObject* group_add_name(PyObject* self, PyObject* name) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    const int in = PySequence_Contains(names, name);
+    int rc = in < 0 ? -1 : 0;
+    if (in == 0) {
+        PyObject* r = call_meth(names, "append", {name});
+        rc = r ? index_add(name, self) : -1;
+        Py_XDECREF(r);
+    }
+    Py_DECREF(names);
+    if (rc < 0) return nullptr;
+    // self._event_flags.setdefault(name, set()).update(self._default_flags)
+    PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+    PyObject* empty = ef ? PySet_New(nullptr) : nullptr;
+    PyObject* f = empty ? call_meth(ef, "setdefault", {name, empty}) : nullptr;
+    Py_XDECREF(empty);
+    Py_XDECREF(ef);
+    PyObject* df = f ? PyObject_GetAttr(self, n.default_flags) : nullptr;
+    PyObject* r = df ? call_meth(f, "update", {df}) : nullptr;
+    Py_XDECREF(df);
+    Py_XDECREF(f);
+    if (r == nullptr) return nullptr;
+    Py_DECREF(r);
+    if (in == 0 && mark_changed(self, name, nullptr) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* group_remove_name(PyObject* self, PyObject* name) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    const int in = PySequence_Contains(names, name);
+    int rc = in < 0 ? -1 : 0;
+    if (in > 0) {
+        PyObject* r = call_meth(names, "remove", {name});
+        rc = r ? index_drop(name, self) : -1;
+        Py_XDECREF(r);
+    }
+    Py_DECREF(names);
+    if (rc < 0) return nullptr;
+    PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+    PyObject* flags = ef ? call_meth(ef, "pop", {name, Py_None}) : nullptr;
+    Py_XDECREF(ef);
+    if (flags == nullptr) return nullptr;
+    // Measured on the original: a remove posts even for an absent name.
+    rc = mark_changed(self, name, flags);
+    Py_DECREF(flags);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* group_remove_all_names(PyObject* self, PyObject*) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    PyObject* seq = PySequence_Fast(names, "_names");
+    if (seq == nullptr) {
+        Py_DECREF(names);
+        return nullptr;
+    }
+    for (Py_ssize_t k = 0; k < PySequence_Fast_GET_SIZE(seq); ++k) {
+        if (index_drop(PySequence_Fast_GET_ITEM(seq, k), self) < 0) {
+            Py_DECREF(seq);
+            Py_DECREF(names);
+            return nullptr;
+        }
+    }
+    Py_DECREF(seq);
+    PyObject* old = PyObject_GetAttr(self, n.event_flags);
+    PyObject* cleared = old ? call_meth(names, "clear", {}) : nullptr;
+    Py_DECREF(names);
+    Py_XDECREF(cleared);
+    PyObject* fresh = cleared ? PyDict_New() : nullptr;
+    const int rc = fresh ? PyObject_SetAttr(self, n.event_flags, fresh) : -1;
+    Py_XDECREF(fresh);
+    if (rc < 0) {
+        Py_XDECREF(old);
+        return nullptr;
+    }
+    // set().union(*old.values()) if old else None
+    PyObject* flags = Py_NewRef(Py_None);
+    const int any = PyObject_IsTrue(old);
+    if (any < 0) {
+        Py_DECREF(old);
+        Py_DECREF(flags);
+        return nullptr;
+    }
+    if (any) {
+        Py_DECREF(flags);
+        flags = PySet_New(nullptr);
+        PyObject* vals = flags ? call_meth(old, "values", {}) : nullptr;
+        PyObject* it = vals ? PyObject_GetIter(vals) : nullptr;
+        Py_XDECREF(vals);
+        PyObject* item;
+        bool ok = it != nullptr;
+        while (ok && (item = PyIter_Next(it)) != nullptr) {
+            PyObject* r = call_meth(flags, "update", {item});
+            Py_DECREF(item);
+            ok = r != nullptr;
+            Py_XDECREF(r);
+        }
+        Py_XDECREF(it);
+        if (!ok || PyErr_Occurred()) {
+            Py_DECREF(old);
+            Py_XDECREF(flags);
+            return nullptr;
+        }
+    }
+    Py_DECREF(old);
+    const int mc = mark_changed(self, Py_None, flags);
+    Py_DECREF(flags);
+    if (mc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* group_is_name_in_group(PyObject* self, PyObject* name) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    const int in = PySequence_Contains(names, name);
+    Py_DECREF(names);
+    return in < 0 ? nullptr : PyLong_FromLong(in);
+}
+
+PyObject* group_num_active(PyObject* self, PyObject*) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    const Py_ssize_t k = PyObject_Length(names);
+    Py_DECREF(names);
+    return k < 0 ? nullptr : PyLong_FromSsize_t(k);
+}
+
+PyObject* group_name_tuple(PyObject* self, PyObject*) {
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return nullptr;
+    PyObject* t = PySequence_Tuple(names);
+    Py_DECREF(names);
+    return t;
+}
+
+namespace {
+
+// [pSet.GetObject(name) for each watched name, if not None] appended to
+// `out` (`unique`: `obj not in result` first). 0, -1.
+int collect_in_set(PyObject* self, PyObject* set, PyObject* out, bool unique) {
+    const int has = PyObject_HasAttr(set, n.get_object);
+    PyObject* names = PyObject_GetAttr(self, n.names);
+    if (names == nullptr) return -1;
+    PyObject* it = PyObject_GetIter(names);
+    Py_DECREF(names);
+    if (it == nullptr) return -1;
+    PyObject* name;
+    while ((name = PyIter_Next(it)) != nullptr) {
+        PyObject* obj = has ? call_meth(set, "GetObject", {name}) : Py_NewRef(Py_None);
+        Py_DECREF(name);
+        if (obj == nullptr) {
+            Py_DECREF(it);
+            return -1;
+        }
+        int add = obj != Py_None;
+        if (add && unique) {
+            const int in = PySequence_Contains(out, obj);
+            add = in < 0 ? -1 : !in;
+        }
+        const int rc = add < 0 ? -1 : (add ? PyList_Append(out, obj) : 0);
+        Py_DECREF(obj);
+        if (rc < 0) {
+            Py_DECREF(it);
+            return -1;
+        }
+    }
+    Py_DECREF(it);
+    return PyErr_Occurred() ? -1 : 0;
+}
+
+}  // namespace
+
+PyObject* group_active_in_set(PyObject* self, PyObject* set) {
+    if (set == Py_None) return PyTuple_New(0);
+    PyObject* out = PyList_New(0);
+    if (out == nullptr || collect_in_set(self, set, out, false) < 0) {
+        Py_XDECREF(out);
+        return nullptr;
+    }
+    PyObject* t = PyList_AsTuple(out);
+    Py_DECREF(out);
+    return t;
+}
+
+PyObject* group_active(PyObject* self, PyObject*) {
+    PyObject* app = PyImport_ImportModule("App");
+    if (app == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_ImportError)) return nullptr;
+        PyErr_Clear();
+        return PyTuple_New(0);
+    }
+    PyObject* sm = PyObject_GetAttrString(app, "g_kSetManager");
+    Py_DECREF(app);
+    PyObject* sets = sm ? PyObject_GetAttr(sm, n.sets) : nullptr;
+    Py_XDECREF(sm);
+    PyObject* vals = sets ? call_meth(sets, "values", {}) : nullptr;
+    Py_XDECREF(sets);
+    PyObject* it = vals ? PyObject_GetIter(vals) : nullptr;
+    Py_XDECREF(vals);
+    if (it == nullptr) return nullptr;
+    PyObject* out = PyList_New(0);
+    PyObject* s;
+    bool ok = out != nullptr;
+    while (ok && (s = PyIter_Next(it)) != nullptr) {
+        ok = collect_in_set(self, s, out, true) == 0;
+        Py_DECREF(s);
+    }
+    Py_DECREF(it);
+    if (!ok || PyErr_Occurred()) {
+        Py_XDECREF(out);
+        return nullptr;
+    }
+    PyObject* t = PyList_AsTuple(out);
+    Py_DECREF(out);
+    return t;
+}
+
+PyObject* group_set_event_flag(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                               PyObject* kwnames) {
+    if (!no_kwargs("ObjectGroup.SetEventFlag", kwnames)) return nullptr;
+    // Self-healing membership: (re-)arming flags lists the group again.
+    if (register_group(self) < 0) return nullptr;
+    if (nargs == 1) {
+        PyObject* flag = PyNumber_Long(args[0]);
+        if (flag == nullptr) return nullptr;
+        PyObject* df = PyObject_GetAttr(self, n.default_flags);
+        PyObject* r = df ? call_meth(df, "add", {flag}) : nullptr;
+        Py_XDECREF(df);
+        bool ok = r != nullptr;
+        Py_XDECREF(r);
+        PyObject* names = ok ? PyObject_GetAttr(self, n.names) : nullptr;
+        PyObject* ef = names ? PyObject_GetAttr(self, n.event_flags) : nullptr;
+        PyObject* it = ef ? PyObject_GetIter(names) : nullptr;
+        PyObject* name;
+        ok = it != nullptr;
+        while (ok && (name = PyIter_Next(it)) != nullptr) {
+            PyObject* empty = PySet_New(nullptr);
+            PyObject* s = empty ? call_meth(ef, "setdefault", {name, empty}) : nullptr;
+            Py_XDECREF(empty);
+            Py_DECREF(name);
+            PyObject* a = s ? call_meth(s, "add", {flag}) : nullptr;
+            Py_XDECREF(s);
+            ok = a != nullptr;
+            Py_XDECREF(a);
+        }
+        Py_XDECREF(it);
+        Py_XDECREF(ef);
+        Py_XDECREF(names);
+        Py_DECREF(flag);
+        if (!ok || PyErr_Occurred()) return nullptr;
+    } else if (nargs == 2) {
+        PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+        PyObject* empty = ef ? PySet_New(nullptr) : nullptr;
+        PyObject* s = empty ? call_meth(ef, "setdefault", {args[0], empty}) : nullptr;
+        Py_XDECREF(empty);
+        Py_XDECREF(ef);
+        PyObject* flag = s ? PyNumber_Long(args[1]) : nullptr;
+        PyObject* a = flag ? call_meth(s, "add", {flag}) : nullptr;
+        Py_XDECREF(flag);
+        Py_XDECREF(s);
+        if (a == nullptr) return nullptr;
+        Py_DECREF(a);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* group_clear_event_flag(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                 PyObject* kwnames) {
+    if (!no_kwargs("ObjectGroup.ClearEventFlag", kwnames) ||
+        !nargs_is("ObjectGroup.ClearEventFlag", nargs, 2, 2))
+        return nullptr;
+    PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+    PyObject* flags = ef ? call_meth(ef, "get", {args[0]}) : nullptr;
+    Py_XDECREF(ef);
+    if (flags == nullptr) return nullptr;
+    PyObject* out = Py_NewRef(Py_None);
+    if (flags != Py_None) {
+        PyObject* flag = PyNumber_Long(args[1]);
+        PyObject* r = flag ? call_meth(flags, "discard", {flag}) : nullptr;
+        Py_XDECREF(flag);
+        if (r == nullptr) Py_CLEAR(out);
+        Py_XDECREF(r);
+    }
+    Py_DECREF(flags);
+    return out;
+}
+
+PyObject* group_is_event_flag_set(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames) {
+    if (!no_kwargs("ObjectGroup.IsEventFlagSet", kwnames) ||
+        !nargs_is("ObjectGroup.IsEventFlagSet", nargs, 2, 2))
+        return nullptr;
+    PyObject* flag = PyNumber_Long(args[1]);
+    if (flag == nullptr) return nullptr;
+    PyObject* ef = PyObject_GetAttr(self, n.event_flags);
+    PyObject* empty = ef ? PySet_New(nullptr) : nullptr;
+    PyObject* f = empty ? call_meth(ef, "get", {args[0], empty}) : nullptr;
+    Py_XDECREF(empty);
+    Py_XDECREF(ef);
+    const int in = f ? PySequence_Contains(f, flag) : -1;
+    Py_XDECREF(f);
+    Py_DECREF(flag);
+    return in < 0 ? nullptr : PyLong_FromLong(in);
+}
+
+PyObject* info_add_name_and_info(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                 PyObject* kwnames) {
+    if (!no_kwargs("ObjectGroupWithInfo.AddNameAndInfo", kwnames) ||
+        !nargs_is("ObjectGroupWithInfo.AddNameAndInfo", nargs, 2, 2))
+        return nullptr;
+    // Info first: a GROUP_CHANGED handler may read it.
+    PyObject* info = PyObject_GetAttr(self, n.info);
+    const int rc = info ? PyObject_SetItem(info, args[0], args[1]) : -1;
+    Py_XDECREF(info);
+    if (rc < 0) return nullptr;
+    return group_add_name(self, args[0]);
+}
+
+PyObject* info_get_info(PyObject* self, PyObject* name) {
+    PyObject* info = PyObject_GetAttr(self, n.info);
+    if (info == nullptr) return nullptr;
+    PyObject* out = call_meth(info, "get", {name});
+    Py_DECREF(info);
+    return out;
+}
+
+PyObject* info_remove_name(PyObject* self, PyObject* name) {
+    PyObject* r = group_remove_name(self, name);
+    if (r == nullptr) return nullptr;
+    Py_DECREF(r);
+    PyObject* info = PyObject_GetAttr(self, n.info);
+    PyObject* p = info ? call_meth(info, "pop", {name, Py_None}) : nullptr;
+    Py_XDECREF(info);
+    if (p == nullptr) return nullptr;
+    Py_DECREF(p);
+    Py_RETURN_NONE;
+}
+
+// ── The module surface ──────────────────────────────────────────────────────
+
+namespace {
+
+PyObject* py_object_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 3 || !PyType_Check(args[0]) || !PyType_Check(args[1]) ||
+        !PyType_Check(args[2])) {
+        PyErr_SetString(PyExc_TypeError,
+                        "object_install(ObjectClass, DamageableObject, ObjectGroup)");
+        return nullptr;
+    }
+    Py_XSETREF(g_object_cls, Py_NewRef(args[0]));
+    Py_XSETREF(g_damageable_cls, Py_NewRef(args[1]));
+    Py_XSETREF(g_group_cls, Py_NewRef(args[2]));
+    Py_RETURN_NONE;
+}
+
+// object_init(obj, kind): `kind`'s __init__ defaults written into the
+// record (parked while the object has no row), as the deleted __init__
+// bodies assigned them; a second __init__ resets them the same way.
+PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !native_base::check(args[0]) || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "object_init(obj, kind)");
+        return nullptr;
+    }
+    PyObject* self = args[0];
+    const char* kind = PyUnicode_AsUTF8(args[1]);
+    if (kind == nullptr) return nullptr;
+    Write w;
+    if (!wrec(self, &w, "object_init")) return nullptr;
+    cb::ObjectRow& r = *w.r;
+    if (std::strcmp(kind, "object") == 0) {
+        PyObject* empty = PyUnicode_FromString("");
+        if (empty == nullptr) return nullptr;
+        const int rc = PyObject_SetAttr(self, n.name, empty) < 0 ||
+                               PyObject_SetAttr(self, n.display_name, empty) < 0 ||
+                               PyObject_SetAttr(self, n.script, empty) < 0
+                           ? -1
+                           : 0;
+        Py_DECREF(empty);
+        if (rc < 0) return nullptr;
+        r._radius = 0.0;
+        r._scale = 1.0;
+        r._hidden = 0;
+        r._containing_set = -1;
+        PyObject** dp = _PyObject_GetDictPtr(self);
+        if (dp != nullptr && *dp != nullptr && PyDict_DelItem(*dp, n.keep) < 0) {
+            if (!PyErr_ExceptionMatches(PyExc_KeyError)) return nullptr;
+            PyErr_Clear();
+        }
+        r.members.delete_me = false;
+        r.members.hailable = false;
+        r.members.scannable = true;
+        r.members.targetable = true;
+    } else if (std::strcmp(kind, "physics") == 0) {
+        r._velocity = cb::Vec3{0.0, 0.0, 0.0};
+        r._velocity_state = 1;
+        r._angular_velocity = cb::Vec3{0.0, 0.0, 0.0};
+        r._angular_velocity_state = 1;
+        r._mass = 0.0;
+        r.members.rotational_inertia = 0.0;
+        r._static = 0;
+        r.members.use_physics = false;
+    } else if (std::strcmp(kind, "damageable") == 0) {
+        r.members.vis_dmg_radius_mod = 1.0;
+        r.members.vis_dmg_strength_mod = 1.0;
+        r._splash_damage = 0.0;
+        r._splash_damage_radius = 0.0;
+        r._dying = 0;
+        r._dead = 0;
+        r._life_time = 1.0e30;  // objects.LIFETIME_UNSET
+    } else if (std::strcmp(kind, "ship") == 0) {
+        r.members.hailable = true;  // ShipClass: hailable by default
+    } else if (std::strcmp(kind, "placement") == 0) {
+        r.members.targetable = false;  // a placement is no target
+    } else if (std::strcmp(kind, "rock") == 0) {
+        // A rock spins in the frame it was given, DIRECTION_WORLD_SPACE until
+        // one is (rocks.rock._become_rock).
+        if (!r._angular_space_set) {
+            r._angular_space = 1;
+            r._angular_space_set = 1;
+        }
+    } else {
+        PyErr_Format(PyExc_ValueError, "object_init: no kind %R", args[1]);
+        return nullptr;
+    }
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// object_set_containing_set(obj, set): THE SET DOORS' write (engine/appc/
+// sets.py): the row's handle (-1 None, -2 a set with no row) and the kept
+// referent (liveness, and the answer). An object that is no ObjectClass (a
+// debris chunk) keeps its own attribute: `obj._containing_set = set`.
+PyObject* py_set_containing_set(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "object_set_containing_set(obj, set)");
+        return nullptr;
+    }
+    PyObject* o = args[0];
+    PyObject* s = args[1];
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) {
+        if (PyObject_SetAttrString(o, "_containing_set", s) < 0) return nullptr;
+        Py_RETURN_NONE;
+    }
+    Write w;
+    if (!wrec(o, &w, "ObjectClass._containing_set")) return nullptr;
+    PyObject* d = PyObject_GenericGetDict(o, nullptr);
+    if (d == nullptr) return nullptr;
+    int rc;
+    if (s == Py_None) {
+        rc = PyDict_DelItem(d, n.keep);
+        if (rc < 0 && PyErr_ExceptionMatches(PyExc_KeyError)) {
+            PyErr_Clear();
+            rc = 0;
+        }
+    } else {
+        rc = PyDict_SetItem(d, n.keep, s);
+    }
+    Py_DECREF(d);
+    if (rc < 0) return nullptr;
+    w.r->_containing_set = set_ref(s);
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// object_refresh_containing_set(obj): the record's set handle re-derived
+// from the kept set (its Set row's handle now, -2 for a set with none, -1
+// for none): native_combat._push_all, once every pending row exists.
+PyObject* py_refresh_containing_set(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) Py_RETURN_NONE;
+    cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    PyObject* keep = nullptr;
+    if (dp != nullptr && *dp != nullptr) {
+        keep = PyDict_GetItemWithError(*dp, n.keep);
+        if (keep == nullptr && PyErr_Occurred()) return nullptr;
+    }
+    r->_containing_set = keep != nullptr ? set_ref(keep) : -1;
+    if (has_row(o)) mirror().bump_epoch();
+    Py_RETURN_NONE;
+}
+
+// object_containing_set(obj): containing_set_of.
+PyObject* py_containing_set(PyObject*, PyObject* o) { return containing_set_of(o); }
+
+// object_delete_me(obj): the SetDeleteMe flag (False for an object that is
+// no ObjectClass), the set index's and the deletion sweep's read.
+PyObject* py_delete_me(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) Py_RETURN_FALSE;
+    const cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    return PyBool_FromLong(r->members.delete_me);
+}
+
+// object_mark_deleted(obj) / object_is_deleted(obj): THE GONE-OBJECT RULE's
+// mark (objects._mark_deleted): the record's obj_deleted.
+PyObject* py_mark_deleted(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) Py_RETURN_FALSE;
+    cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    r->obj_deleted = 1;
+    if (has_row(o)) mirror().bump_epoch();
+    Py_RETURN_TRUE;
+}
+
+PyObject* py_is_deleted(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) Py_RETURN_FALSE;
+    const cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    return PyBool_FromLong(r->obj_deleted != 0);
+}
+
+// object_angular_space(obj): the frame a spin was set in, or None while
+// unset (the deleted AngularSpaceField's absence).
+PyObject* py_angular_space(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj <= 0) {
+        if (obj == 0) PyErr_SetString(PyExc_TypeError, "object_angular_space: no ObjectClass");
+        return nullptr;
+    }
+    const cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    if (!r->_angular_space_set) Py_RETURN_NONE;
+    return PyLong_FromLongLong(r->_angular_space);
+}
+
+// object_vis_radius_mod(obj): SetVisibleDamageRadiusModifier's value (1.0
+// for an object that is no ObjectClass): the visible-damage advance's read.
+PyObject* py_vis_radius_mod(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj < 0) return nullptr;
+    if (obj == 0) return PyFloat_FromDouble(1.0);
+    const cb::ObjectRow* r = rec(o);
+    return r ? PyFloat_FromDouble(r->members.vis_dmg_radius_mod) : nullptr;
+}
+
+// object_members(obj): the record's family members as a dict, typed as the
+// deleted attributes read back (bools, floats, the set's handle as an int;
+// `row`: the record is a row). TEST ONLY: the state probe's and the tests'
+// read of a member no App getter answers alone (tests/helpers/state_probe.py).
+PyObject* py_members(PyObject*, PyObject* o) {
+    const int obj = is_object(o);
+    if (obj <= 0) {
+        if (obj == 0) PyErr_SetString(PyExc_TypeError, "object_members: no ObjectClass");
+        return nullptr;
+    }
+    const cb::ObjectRow* r = rec(o);
+    if (r == nullptr) return nullptr;
+    auto vec = [](const cb::Vec3& v, std::int64_t state) -> PyObject* {
+        if (state != 1) return Py_NewRef(Py_None);
+        return Py_BuildValue("(ddd)", v[0], v[1], v[2]);
+    };
+    // A row always holds a velocity (zeros until written; the row read never
+    // read its state), a parked record only once one was set.
+    PyObject* vel = vec(r->_velocity, has_row(o) ? 1 : r->_velocity_state);
+    PyObject* ang = vec(r->_angular_velocity, r->_angular_velocity_state);
+    PyObject* out = Py_BuildValue(
+        "{s:O,s:d,s:d,s:O,s:L,s:N,s:d,s:N,s:N,s:O,s:O,s:O,s:d,s:d,s:d,s:O,s:O,s:O,s:O,s:O,"
+        "s:d,s:O,s:d,s:d}",
+        "row", has_row(o) ? Py_True : Py_False, "_radius", r->_radius, "_scale", r->_scale,
+        "_hidden", r->_hidden ? Py_True : Py_False, "_containing_set",
+        static_cast<long long>(r->_containing_set), "_velocity", vel, "_mass", r->_mass,
+        "_angular_velocity", ang, "_angular_space",
+        r->_angular_space_set ? PyLong_FromLongLong(r->_angular_space) : Py_NewRef(Py_None),
+        "_static", r->_static ? Py_True : Py_False, "_dead", r->_dead ? Py_True : Py_False,
+        "_dying", r->_dying ? Py_True : Py_False, "_life_time", r->_life_time,
+        "_splash_damage", r->_splash_damage, "_splash_damage_radius", r->_splash_damage_radius,
+        "obj_deleted", r->obj_deleted ? Py_True : Py_False, "delete_me",
+        r->members.delete_me ? Py_True : Py_False, "hailable",
+        r->members.hailable ? Py_True : Py_False, "scannable",
+        r->members.scannable ? Py_True : Py_False, "targetable",
+        r->members.targetable ? Py_True : Py_False, "rotational_inertia",
+        r->members.rotational_inertia, "use_physics",
+        r->members.use_physics ? Py_True : Py_False, "vis_dmg_radius_mod",
+        r->members.vis_dmg_radius_mod, "vis_dmg_strength_mod", r->members.vis_dmg_strength_mod);
+    return out;
+}
+
+// object_set_members(obj, **members): raw writes of record members, by the
+// names object_members() answers, with none of the App setters' side
+// effects (no event, no registry, no contact mark): what a test's direct
+// attribute write did before the members were native. TEST ONLY.
+PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                         PyObject* kwnames) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "object_set_members(obj, **members)");
+        return nullptr;
+    }
+    PyObject* o = args[0];
+    const int obj = is_object(o);
+    if (obj <= 0) {
+        if (obj == 0) PyErr_SetString(PyExc_TypeError, "object_set_members: no ObjectClass");
+        return nullptr;
+    }
+    Write w;
+    if (!wrec(o, &w, "object_set_members")) return nullptr;
+    cb::ObjectRow& r = *w.r;
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        const char* key = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kwnames, k));
+        PyObject* v = args[nargs + k];
+        if (key == nullptr) return nullptr;
+        auto flt = [&](double* out) { return as_float(v, out) == 0; };
+        auto truth = [&](std::int64_t* out) {
+            const int t = PyObject_IsTrue(v);
+            if (t < 0) return false;
+            *out = t;
+            return true;
+        };
+        auto flag = [&](bool* out) {
+            const int t = PyObject_IsTrue(v);
+            if (t < 0) return false;
+            *out = t != 0;
+            return true;
+        };
+        auto point = [&](cb::Vec3* out, std::int64_t* state) {
+            if (v == Py_None) {
+                *out = cb::Vec3{0.0, 0.0, 0.0};
+                *state = 0;  // the deleted optional point's None write
+                return true;
+            }
+            double xyz[3];
+            if (attr_float(v, n.x, &xyz[0]) < 0 || attr_float(v, n.y, &xyz[1]) < 0 ||
+                attr_float(v, n.z, &xyz[2]) < 0)
+                return false;
+            *out = cb::Vec3{xyz[0], xyz[1], xyz[2]};
+            *state = 1;
+            return true;
+        };
+        bool ok;
+        const std::string_view kk(key);
+        if (kk == "_radius") ok = flt(&r._radius);
+        else if (kk == "_scale") ok = flt(&r._scale);
+        else if (kk == "_hidden") ok = truth(&r._hidden);
+        else if (kk == "_mass") ok = flt(&r._mass);
+        else if (kk == "_static") ok = truth(&r._static);
+        else if (kk == "_dead") ok = truth(&r._dead);
+        else if (kk == "_dying") ok = truth(&r._dying);
+        else if (kk == "_life_time") ok = flt(&r._life_time);
+        else if (kk == "_splash_damage") ok = flt(&r._splash_damage);
+        else if (kk == "_splash_damage_radius") ok = flt(&r._splash_damage_radius);
+        else if (kk == "_velocity") ok = point(&r._velocity, &r._velocity_state);
+        else if (kk == "_angular_velocity")
+            ok = point(&r._angular_velocity, &r._angular_velocity_state);
+        else if (kk == "_angular_space") {
+            if (v == Py_None) {
+                r._angular_space = 1;
+                r._angular_space_set = 0;
+                ok = true;
+            } else {
+                const long long i = PyLong_AsLongLong(v);
+                ok = !(i == -1 && PyErr_Occurred());
+                if (ok) {
+                    r._angular_space = i;
+                    r._angular_space_set = 1;
+                }
+            }
+        } else if (kk == "obj_deleted") ok = truth(&r.obj_deleted);
+        else if (kk == "delete_me") ok = flag(&r.members.delete_me);
+        else if (kk == "hailable") ok = flag(&r.members.hailable);
+        else if (kk == "scannable") ok = flag(&r.members.scannable);
+        else if (kk == "targetable") ok = flag(&r.members.targetable);
+        else if (kk == "use_physics") ok = flag(&r.members.use_physics);
+        else if (kk == "rotational_inertia") ok = flt(&r.members.rotational_inertia);
+        else if (kk == "vis_dmg_radius_mod") ok = flt(&r.members.vis_dmg_radius_mod);
+        else if (kk == "vis_dmg_strength_mod") ok = flt(&r.members.vis_dmg_strength_mod);
+        else {
+            PyErr_Format(PyExc_KeyError, "object_set_members: no member %s", key);
+            return nullptr;
+        }
+        if (!ok) return nullptr;
+    }
+    w.done();
+    Py_RETURN_NONE;
+}
+
+// object_group_register(group): a new ObjectGroup joins THE GROUP REGISTRY
+// (listed, last in creation order).
+PyObject* py_group_register(PyObject*, PyObject* g) {
+    if (!native_base::check(g)) {
+        PyErr_SetString(PyExc_TypeError, "object_group_register: no NativeBase");
+        return nullptr;
+    }
+    if (register_group(g) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// object_groups_unlist(): every group unlisted (a mission swap; the per-test
+// reset): delivered to again only once SetEventFlag lists it.
+PyObject* py_groups_unlist(PyObject*, PyObject*) {
+    for (GroupEntry& e : groups().live) e.listed = false;
+    Py_RETURN_NONE;
+}
+
+// object_groups_clear_index(): the name index emptied (tests: sdk_ai_world).
+PyObject* py_groups_clear_index(PyObject*, PyObject*) {
+    PyDict_Clear(groups().by_name);
+    Py_RETURN_NONE;
+}
+
+// object_groups_listed(): the listed live groups, creation order (tests).
+PyObject* py_groups_listed(PyObject*, PyObject*) { return listed_groups(); }
+
+// object_group_is_listed(group) (tests).
+PyObject* py_group_is_listed(PyObject*, PyObject* g) {
+    if (!native_base::check(g)) Py_RETURN_FALSE;
+    return PyBool_FromLong(is_listed(g));
+}
+
+// object_groups_holding(name): the name index's live groups (tests).
+PyObject* py_groups_holding(PyObject*, PyObject* name) {
+    PyObject* lst = PyDict_GetItemWithError(groups().by_name, name);
+    if (lst == nullptr) {
+        if (PyErr_Occurred()) return nullptr;
+        return PyList_New(0);
+    }
+    PyObject* out = PyList_New(0);
+    for (Py_ssize_t j = 0; out && j < PyList_GET_SIZE(lst); ++j) {
+        PyObject* o = referent(PyList_GET_ITEM(lst, j));
+        if (o != nullptr && PyList_Append(out, o) < 0) Py_CLEAR(out);
+    }
+    return out;
+}
+
+// object_groups_walks(): how many membership delivery walks ran (the name
+// index skips the walk for a name no listed group can watch). TEST ONLY.
+PyObject* py_groups_walks(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(groups().walks);
+}
+
+// object_group_post_changed(group): one changed group's
+// ET_OBJECT_GROUP_CHANGED (the tick queue's drain body; isolated failure).
+PyObject* py_group_post_changed(PyObject*, PyObject* group) {
+    PyObject* app;
+    PyObject* evt = new_event("TGEvent_Create", "ET_OBJECT_GROUP_CHANGED", &app);
+    if (evt == nullptr) return nullptr;
+    int rc = call_meth_void(evt, "SetDestination", {group});
+    if (rc == 0) {
+        rc = add_event(app, evt);
+        if (rc < 0 && exception_raised()) {
+            PyErr_Clear();
+            PyObject* text = PyUnicode_FromFormat("ObjectGroup changed -> %s",
+                                                  Py_TYPE(group)->tp_name);
+            rc = text ? log_broadcast_failure(app, text, evt) : -1;
+            Py_XDECREF(text);
+        }
+    }
+    Py_DECREF(evt);
+    Py_DECREF(app);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// object_group_broadcast_membership(obj, *, entered): ET_OBJECT_GROUP_
+// OBJECT_{ENTERED,EXITED}_SET to every listed group watching obj's name with
+// the matching flag, in CREATION order, each post isolated (the deleted
+// ObjectGroup.broadcast_membership; the set doors call it).
+PyObject* py_broadcast_membership(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                                  PyObject* kwnames) {
+    PyObject* obj = nargs >= 1 ? args[0] : nullptr;
+    PyObject* entered = nullptr;
+    const Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        if (PyUnicode_CompareWithASCIIString(kw, "entered") == 0) entered = args[nargs + k];
+        else if (PyUnicode_CompareWithASCIIString(kw, "obj") == 0 && obj == nullptr)
+            obj = args[nargs + k];
+        else {
+            PyErr_Format(PyExc_TypeError,
+                         "broadcast_membership() got an unexpected keyword argument '%U'", kw);
+            return nullptr;
+        }
+    }
+    if (obj == nullptr || entered == nullptr || nargs > 1) {
+        PyErr_SetString(PyExc_TypeError, "broadcast_membership(obj, *, entered)");
+        return nullptr;
+    }
+    const int ent = PyObject_IsTrue(entered);
+    if (ent < 0) return nullptr;
+    // A TGObject with no GetName of its own has no name a group could hold.
+    PyObject* name = nullptr;
+    PyObject* tgobject = mod_attr("engine.core.ids", "TGObject");
+    if (tgobject == nullptr) return nullptr;
+    const int tg = PyObject_IsInstance(obj, tgobject);
+    Py_DECREF(tgobject);
+    if (tg < 0) return nullptr;
+    int has;
+    if (tg) {
+        PyObject* gn = PyUnicode_FromString("GetName");
+        PyObject* imp = gn ? call_mod("engine.core.ids", "implements", {obj, gn}) : nullptr;
+        Py_XDECREF(gn);
+        if (imp == nullptr) return nullptr;
+        has = PyObject_IsTrue(imp);
+        Py_DECREF(imp);
+    } else {
+        has = PyObject_HasAttr(obj, n.get_name);
+    }
+    if (has < 0) return nullptr;
+    if (has) {
+        name = call_meth(obj, "GetName", {});
+        if (name == nullptr) return nullptr;
+    }
+    const int any = name ? PyObject_IsTrue(name) : 0;
+    if (any <= 0) {
+        Py_XDECREF(name);
+        return any < 0 ? nullptr : Py_NewRef(Py_None);
+    }
+    PyObject* flag = PyLong_FromLong(ent ? 2 : 4);  // ENTERED_SET / EXITED_SET
+    PyObject* hold = flag ? holders(name) : nullptr;
+    if (hold == nullptr) {
+        Py_XDECREF(flag);
+        Py_DECREF(name);
+        return nullptr;
+    }
+    // The name index: when no listed group holding the name has the flag,
+    // nothing could be posted (and no handler run): skip the walk.
+    int found = 0;
+    for (Py_ssize_t j = 0; found == 0 && j < PyList_GET_SIZE(hold); ++j) {
+        PyObject* g = PyList_GET_ITEM(hold, j);
+        if (!is_listed(g)) continue;
+        found = watches(g, name, flag);
+    }
+    Py_DECREF(hold);
+    if (found <= 0) {
+        Py_DECREF(flag);
+        Py_DECREF(name);
+        return found < 0 ? nullptr : Py_NewRef(Py_None);
+    }
+    PyObject* app = PyImport_ImportModule("App");
+    PyObject* et = app ? PyObject_GetAttrString(app, ent ? "ET_OBJECT_GROUP_OBJECT_ENTERED_SET"
+                                                         : "ET_OBJECT_GROUP_OBJECT_EXITED_SET")
+                       : nullptr;
+    PyObject* snap = et ? listed_groups() : nullptr;
+    ++groups().walks;
+    bool ok = snap != nullptr;
+    for (Py_ssize_t j = 0; ok && j < PyList_GET_SIZE(snap); ++j) {
+        PyObject* g = PyList_GET_ITEM(snap, j);
+        const int w = watches(g, name, flag);
+        if (w < 0) {
+            ok = false;
+            break;
+        }
+        if (w == 0) continue;
+        PyObject* evt = call_meth(app, "TGObjPtrEvent_Create", {});
+        int rc = evt ? call_meth_void(evt, "SetEventType", {et}) : -1;
+        if (rc == 0) rc = call_meth_void(evt, "SetObjPtr", {obj});
+        if (rc == 0) rc = call_meth_void(evt, "SetSource", {obj});
+        if (rc == 0) rc = call_meth_void(evt, "SetDestination", {g});
+        if (rc == 0) {
+            rc = add_event(app, evt);
+            if (rc < 0 && exception_raised()) {
+                PyErr_Clear();
+                PyObject* text =
+                    PyUnicode_FromFormat("ObjectGroup membership -> %s", Py_TYPE(g)->tp_name);
+                rc = text ? log_broadcast_failure(app, text, evt) : -1;
+                Py_XDECREF(text);
+            }
+        }
+        Py_XDECREF(evt);
+        if (rc < 0) ok = false;
+    }
+    Py_XDECREF(snap);
+    Py_XDECREF(et);
+    Py_XDECREF(app);
+    Py_DECREF(flag);
+    Py_DECREF(name);
+    if (!ok) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyMethodDef kDefs[] = {
+    {"object_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_object_install)),
+     METH_FASTCALL, "object_install(ObjectClass, DamageableObject, ObjectGroup): the classes (objects.py)."},
+    {"object_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_object_init)),
+     METH_FASTCALL,
+     "object_init(obj, kind): an __init__'s family defaults into the record "
+     "(kind: object / physics / damageable / ship / placement / rock)."},
+    {"object_set_containing_set",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_containing_set)),
+     METH_FASTCALL, "object_set_containing_set(obj, set): the set doors' write."},
+    {"object_refresh_containing_set", &py_refresh_containing_set, METH_O,
+     "object_refresh_containing_set(obj): the set handle re-derived (registration)."},
+    {"object_containing_set", &py_containing_set, METH_O,
+     "object_containing_set(obj): GetContainingSet's answer (a non-ObjectClass's "
+     "_containing_set attribute)."},
+    {"object_delete_me", &py_delete_me, METH_O,
+     "object_delete_me(obj): the SetDeleteMe flag (False: no ObjectClass)."},
+    {"object_mark_deleted", &py_mark_deleted, METH_O,
+     "object_mark_deleted(obj): THE GONE-OBJECT RULE's mark; True if marked."},
+    {"object_is_deleted", &py_is_deleted, METH_O, "object_is_deleted(obj): the mark."},
+    {"object_angular_space", &py_angular_space, METH_O,
+     "object_angular_space(obj): the spin's frame, or None while unset."},
+    {"object_vis_radius_mod", &py_vis_radius_mod, METH_O,
+     "object_vis_radius_mod(obj): SetVisibleDamageRadiusModifier's value."},
+    {"object_members", &py_members, METH_O,
+     "object_members(obj): the record's family members, a dict (TEST ONLY)."},
+    {"object_set_members",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_members)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "object_set_members(obj, **members): raw member writes (TEST ONLY)."},
+    {"object_group_register", &py_group_register, METH_O,
+     "object_group_register(group): THE GROUP REGISTRY gains it (creation order)."},
+    {"object_groups_unlist", &py_groups_unlist, METH_NOARGS,
+     "object_groups_unlist(): every group unlisted (a mission swap)."},
+    {"object_groups_clear_index", &py_groups_clear_index, METH_NOARGS,
+     "object_groups_clear_index(): the name index emptied (tests)."},
+    {"object_groups_listed", &py_groups_listed, METH_NOARGS,
+     "object_groups_listed(): the listed live groups, creation order."},
+    {"object_group_is_listed", &py_group_is_listed, METH_O,
+     "object_group_is_listed(group): listed in THE GROUP REGISTRY."},
+    {"object_groups_holding", &py_groups_holding, METH_O,
+     "object_groups_holding(name): the name index's live groups."},
+    {"object_groups_walks", &py_groups_walks, METH_NOARGS,
+     "object_groups_walks(): membership delivery walks run (TEST ONLY)."},
+    {"object_group_post_changed", &py_group_post_changed, METH_O,
+     "object_group_post_changed(group): its ET_OBJECT_GROUP_CHANGED (the drain)."},
+    {"object_group_broadcast_membership",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_broadcast_membership)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "object_group_broadcast_membership(obj, *, entered): the membership posts."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+int install(PyObject* module) {
+    g_module = module;
+    struct {
+        PyObject** slot;
+        const char* text;
+    } const names[] = {
+        {&n.name, "_name"},
+        {&n.display_name, "_display_name"},
+        {&n.script, "_script"},
+        {&n.keep, "_containing_set_keep"},
+        {&n.property_set, "_property_set"},
+        {&n.names, "_names"},
+        {&n.event_flags, "_event_flags"},
+        {&n.default_flags, "_default_flags"},
+        {&n.info, "_info"},
+        {&n.x, "x"},
+        {&n.y, "y"},
+        {&n.z, "z"},
+        {&n.as_tuple, "as_tuple"},
+        {&n.get_name, "GetName"},
+        {&n.get_object, "GetObject"},
+        {&n.anchor, "_anchor"},
+        {&n.GROUP_CHANGED, "GROUP_CHANGED"},
+        {&n.setdefault, "setdefault"},
+        {&n.update, "update"},
+        {&n.discard, "discard"},
+        {&n.add, "add"},
+        {&n.pop, "pop"},
+        {&n.get, "get"},
+        {&n.values, "values"},
+        {&n.union_, "union"},
+        {&n.GetObjID, "GetObjID"},
+        {&n.sets, "_sets"},
+    };
+    for (const auto& e : names)
+        if ((*e.slot = intern(e.text)) == nullptr) return -1;
+    if (groups().by_name == nullptr && (groups().by_name = PyDict_New()) == nullptr) return -1;
+    PyObject* mod_name = PyModule_GetNameObject(module);
+    if (mod_name == nullptr) return -1;
+    for (PyMethodDef* d = kDefs; d->ml_name != nullptr; ++d) {
+        PyObject* f = PyCFunction_NewEx(d, nullptr, mod_name);
+        if (f == nullptr || PyModule_AddObject(module, d->ml_name, f) < 0) {
+            Py_XDECREF(f);
+            Py_DECREF(mod_name);
+            return -1;
+        }
+    }
+    Py_DECREF(mod_name);
+    return 0;
+}
+
+}  // namespace dauntless::host::objects

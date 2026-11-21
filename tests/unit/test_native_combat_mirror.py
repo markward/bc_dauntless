@@ -90,7 +90,14 @@ def _assert_mirrored(obj, field):
     # __dict__ entry: its attribute read is the row's value (so the check is
     # that the write reached the row and reads back).
     d = obj.__dict__
-    value = d[field] if field in d else getattr(obj, field)
+    from tests.helpers import obj_members
+    from engine.appc.objects import ObjectClass
+    if field == "_containing_set" and isinstance(obj, ObjectClass):
+        value = obj.GetContainingSet()   # the native record's (Task 8)
+    elif field in d:
+        value = d[field]
+    else:
+        value = obj_members.get(obj, field)
     got = _dump(obj)[field]
     if isinstance(value, float):
         got = float(got).hex()
@@ -544,7 +551,10 @@ def test_every_hidden_mirrored_field_is_caught():
                 f" but the mirror catches {sorted(caught)}")
             if cls.__name__ == "Torpedo":
                 seen_torpedo = True
-                assert caught == {"_containing_set", "_radius"}
+                # Its `_containing_set` / `_radius` properties hide nothing
+                # since C runtime phase 2 Task 8 (the ObjectClass family's
+                # members are its native record's, no descriptor).
+                assert caught == set()
     assert seen_torpedo        # the walk reached the real projectile class
 
 
@@ -552,13 +562,14 @@ def _ref_hider():
     from engine.appc.ships import ShipClass
 
     class RefHider(ShipClass):
-        """Hides ONLY a ref field."""
+        """Hides ONLY a ref field (a ShipClass one: the ObjectClass family's
+        are native record members since Task 8)."""
         @property
-        def _containing_set(self):
+        def _target_subsystem(self):
             return self.__dict__.get("_cs")
 
-        @_containing_set.setter
-        def _containing_set(self, value):
+        @_target_subsystem.setter
+        def _target_subsystem(self, value):
             self.__dict__["_cs"] = value
     return RefHider
 

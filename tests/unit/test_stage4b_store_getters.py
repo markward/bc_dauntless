@@ -92,10 +92,12 @@ def _place(xform, rng):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_ten_store_getters():
-    # ObjectClass's C functions other than Task 3's row getter (GetRadius).
+    # ObjectClass's store getters among its C functions (C runtime phase 2
+    # Task 8 made every ObjectClass method a C function: the store getters
+    # are the ones that read the transform store).
     rows = [r for r in c_getters.table()
             if r[0] == "ObjectClass" and r[2].startswith("fixed:")
-            and r[1] != "GetRadius"]
+            and r[1] in _GETTERS]
     assert [(m, reads) for _q, m, reads, _doc in rows] == \
         [(m, "fixed:ObjectClass." + m) for m in _GETTERS]
     assert all(doc for *_rest, doc in rows)

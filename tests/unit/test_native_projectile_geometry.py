@@ -53,6 +53,7 @@ from engine.systems import frames, region_hooks, resolve  # noqa: E402
 from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.unresolved_frame import unresolve_frame  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 SEED = 20261101
 CASES = 2000
@@ -292,11 +293,11 @@ def test_bubble_bound_matches(world):
     for i in range(CASES):
         ship = rng.choice(ships)
         mode = i % 8
-        ship._radius = rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN)
-                                  ) if mode == 1 else rng.uniform(0.5, 40.0)
-        ship._scale = rng.choice((1.0, 0.0, -2.0, NAN, INF,
+        obj_members.put(ship, _radius=rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN)
+                                  ) if mode == 1 else rng.uniform(0.5, 40.0))
+        obj_members.put(ship, _scale=rng.choice((1.0, 0.0, -2.0, NAN, INF,
                                   rng.uniform(0.1, 9.0))
-                                 ) if mode in (2, 3) else 1.0
+                                 ) if mode in (2, 3) else 1.0)
         half = [rng.uniform(0.5, 40.0) for _ in range(3)]
         centre = [rng.uniform(-5.0, 5.0) for _ in range(3)]
         if mode == 4:
@@ -312,26 +313,9 @@ def test_bubble_bound_matches(world):
         assert got.hex() == float(want).hex(), mode
 
 
-def test_bubble_bound_unreadable_radius_is_python_inf(world):
-    """An unreadable radius makes Python's bound inf. Since Stage 3e the
-    setter refuses such a value (TypeError) and the row keeps its radius, so
-    the native bound is unchanged; only a value that bypassed the setter
-    reaches Python's bound (before 3e the write dropped the row and the
-    native bound refused). Owned since Stage 7b Task 3: only a row-less
-    object's dict can hold it."""
-    w = world
-    h = _slot(w.tgt_none)
-    want = _h.combat_test_bubble_bound_radius(h)
-    with pytest.raises(TypeError):
-        w.tgt_none._radius = "unreadable"
-    assert _slot(w.tgt_none) == h
-    assert _h.combat_test_bubble_bound_radius(h) == want
-    forget_row(w.tgt_none)
-    w.tgt_none.__dict__["_radius"] = "unreadable"   # owned-guard: row-less, the dict is the truth; bypasses the setter
-    assert combat.bubble_bound_radius(w.tgt_none) == INF
-
-
-# ── A8: sphere_hit ───────────────────────────────────────────────────────────
+# test_bubble_bound_unreadable_radius_is_python_inf is retired with the
+# `_radius` descriptor (C runtime phase 2 Task 8): the radius is a double in
+# the native record, so no object holds an unreadable one.
 
 def test_sphere_hit_matches(world):
     rng = random.Random(SEED + 1)
@@ -411,7 +395,7 @@ def test_advance_matches(world):
             projectiles.register(t)
         t._target_ship = None
         t.SetTranslateXYZ(prev.x, prev.y, prev.z)
-        t._velocity = vel
+        obj_members.put(t, _velocity=vel)
         t._age, t._ttl = age, ttl
         projectiles.update_all(dt, [])
         assert _hx(t.GetTranslate()) == _hx(got[0]), mode
@@ -434,7 +418,7 @@ def test_steer_point_matches(world):
         mode = i % 6
         target.SetMatrixRotation(_rand_rot(rng) if mode in (2, 3, 5)
                                  else TGMatrix3())
-        target._scale = (rng.choice((rng.uniform(0.1, 5.0), 0.0, -1.0, NAN))
+        obj_members.put(target, _scale=rng.choice((rng.uniform(0.1, 5.0), 0.0, -1.0, NAN))
                          if mode in (3, 4) else 1.0)
         off = rng.choice(((0.0, 0.0, 0.0), (-0.0, 0.0, -0.0),
                           (1000.5, -20.25, 3.0), (rng.uniform(-9, 9), 0.0,
@@ -485,14 +469,14 @@ def test_steer_point_posed_pick_matches(world):
         if mode == 9:                 # every signed zero kept end to end
             target.SetTranslateXYZ(-0.0, -0.0, -0.0)
             target.SetMatrixRotation(TGMatrix3())
-            target._scale = 1.0
+            obj_members.put(target, _scale=1.0)
             off = (-0.0, -0.0, -0.0)
         else:
             target.SetTranslateXYZ(
                 *(rng.uniform(-500.0, 500.0) for _ in range(3)))
             target.SetMatrixRotation(_rand_rot(rng) if mode in (1, 2, 5)
                                      else TGMatrix3())
-            target._scale = (rng.choice((rng.uniform(0.1, 5.0), 0.0, -1.0,
+            obj_members.put(target, _scale=rng.choice((rng.uniform(0.1, 5.0), 0.0, -1.0,
                                          NAN))
                              if mode in (2, 3) else 1.0)
             off = rng.choice(((0.0, 0.0, 0.0), (-0.0, 0.0, -0.0),
@@ -525,13 +509,13 @@ def _setup_guide_case(w, rng, i):
     w.cloak.InstantDecloak()
     for ship in w.ships:
         _place(rng, ship)
-        ship._velocity = _rand_vec(rng, 20.0)
-        ship._dead = False
-        ship._scale = 1.0
+        obj_members.put(ship, _velocity=_rand_vec(rng, 20.0))
+        obj_members.put(ship, _dead=False)
+        obj_members.put(ship, _scale=1.0)
     src, target, tset = w.src_a1, rng.choice((w.tgt_a1, w.wb_a1)), a1
     dt = rng.choice((1.0 / 60.0, 1.0 / 60.0, 1.0 / 60.0, 0.1, 0.0, 1e-10))
     t.SetTranslateXYZ(*(rng.uniform(-250.0, 250.0) for _ in range(3)))
-    t._velocity = _rand_vec(rng, 50.0)
+    obj_members.put(t, _velocity=_rand_vec(rng, 50.0))
     t._age = rng.uniform(0.0, 4.0)
     t.SetGuidanceLifetime(4.0)
     if rng.random() < 0.3:
@@ -548,7 +532,7 @@ def _setup_guide_case(w, rng, i):
         subs = _mounted(target)
         t.SetTargetOffset(rng.choice(subs).GetPositionTG()
                           if rng.random() < 0.5 else _rand_vec(rng, 3.0))
-        target._scale = rng.choice((1.0, rng.uniform(0.2, 4.0)))
+        obj_members.put(target, _scale=rng.choice((1.0, rng.uniform(0.2, 4.0))))
         if mode == 1:                     # already attributed
             oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))
     elif mode == 3 or mode == 4:          # cloaked: the last-seen point
@@ -561,24 +545,24 @@ def _setup_guide_case(w, rng, i):
         elif t._last_seen_target_pos is None:
             t._last_seen_target_pos = _rand_vec(rng, 250.0)
     elif mode == 5:
-        target._dead = True
+        obj_members.put(target, _dead=True)
     elif mode == 6:                       # another frame, or no set
         target = rng.choice((w.tgt_b, w.tgt_plain, w.tgt_none, w.tgt_a1))
         if target is w.tgt_a1:
             tset = rng.choice((None, w.sets["K3GeoB"]))
     elif mode == 7:                       # speed < 1e-6, and its edge
-        t._velocity = rng.choice((TGPoint3(0.0, 0.0, 0.0),
+        obj_members.put(t, _velocity=rng.choice((TGPoint3(0.0, 0.0, 0.0),
                                   TGPoint3(0.0, 1e-7, 0.0),
                                   TGPoint3(1e-6, 0.0, 0.0),
-                                  TGPoint3(-0.0, 0.0, 5e-7)))
+                                  TGPoint3(-0.0, 0.0, 5e-7))))
     elif mode == 8:                       # dist < 1e-6 after the writes
         target = w.tgt_a1
-        target._velocity = TGPoint3(0.0, 0.0, 0.0)
+        obj_members.put(target, _velocity=TGPoint3(0.0, 0.0, 0.0))
         t._last_target_vel = None
         p = target.GetWorldLocation()
         t.SetTranslateXYZ(p.x, p.y, p.z)
     elif mode == 9:                       # a NaN aim
-        target._velocity = TGPoint3(NAN, 0.0, 1.0)
+        obj_members.put(target, _velocity=TGPoint3(NAN, 0.0, 1.0))
     elif mode == 10:                      # the guidance window edge
         t._age = rng.choice((4.0, 4.0 + 1e-9, 4.5, 4.0 - 1e-12))
     elif mode == 11:                      # re-emerge: a stale target vel
@@ -604,7 +588,7 @@ def _setup_guide_case(w, rng, i):
         t.SetMaxAngularAccel(rng.choice((1e6, 0.0)))
     t._source_ship = src
     t._target_ship = target if (i % 37) else None
-    t._containing_set = tset
+    obj_members.set_containing_set(t, tset)
     return t, dt, mode
 
 
@@ -645,10 +629,10 @@ def test_guide_missing_frame_asks_first(world, monkeypatch):
     t = w.torp
     t._source_ship = w.src_a1
     t._target_ship = w.tgt_a2
-    t._containing_set = w.sets["K3GeoA1"]
+    obj_members.set_containing_set(t, w.sets["K3GeoA1"])
     w.tgt_a2.SetTranslateXYZ(-1000.0, 20.0, 0.0)
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     a2 = _slot(w.sets["K3GeoA2"])
     undo = unresolve_frame(monkeypatch, w.sets["K3GeoA2"])
     drift, occ = _clocks()
@@ -667,8 +651,8 @@ def test_guide_unvouched_inputs_need_guide(world):
     t = w.torp
     t._source_ship = w.src_a1
     t._target_ship = w.tgt_a1
-    t._containing_set = w.sets["K3GeoA1"]
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.set_containing_set(t, w.sets["K3GeoA1"])
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     drift, occ = _clocks()
 
     def ask():
@@ -702,7 +686,7 @@ def test_guide_memo_only_for_same_set(world):
     w = world
     t = w.torp
     t._source_ship = w.src_a1
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.src_a1.SetTranslateXYZ(0.0, 0.0, 0.0)
     a2 = ANCHORS["K3GeoA2"][1]
@@ -714,7 +698,7 @@ def test_guide_memo_only_for_same_set(world):
     results = []
     for target, tset, near, far in cases:
         t._target_ship = target
-        t._containing_set = tset
+        obj_members.set_containing_set(t, tset)
         arms = []
         for arm in ("native", "python"):
             with step_memo.combat_step():
@@ -750,8 +734,8 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
     target = w.tgt_a1
     t._source_ship = w.src_a1
     t._target_ship = target
-    t._containing_set = w.sets["K3GeoA1"]
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.set_containing_set(t, w.sets["K3GeoA1"])
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     pick = (0.5, 1.0, -0.25)
     t.SetTargetOffset(TGPoint3(*pick))
     oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))     # attributed

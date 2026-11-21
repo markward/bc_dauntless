@@ -15,6 +15,7 @@ from engine.appc.math import TGPoint3
 from engine.appc import projectiles
 from engine.appc.projectiles import Torpedo, register
 from engine.host_loop import _advance_combat
+from tests.helpers import obj_members  # noqa: E402
 
 
 SURFACE_POINT = (12.5, -3.0, 7.25)
@@ -40,7 +41,7 @@ def test_torpedo_hit_uses_mesh_trace_point(monkeypatch):
     share_one_set(src, target)   # the torpedo joins src's set on register
     t = Torpedo()
     t.SetTranslateXYZ(0, 0, 0)
-    t._velocity = TGPoint3(10, 0, 0)
+    obj_members.put(t, _velocity=TGPoint3(10, 0, 0))
     t._ttl = 30.0
     t._age = 0.0
     t._source_ship = src

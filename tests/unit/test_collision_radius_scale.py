@@ -19,6 +19,7 @@ from engine.appc import collisions
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from tests.helpers.one_set import share_one_set
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _rock(radius, scale, x=0.0, vx=0.0, name="R"):
@@ -128,7 +129,7 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
         pSet.AddObjectToSet(rock, "ScaledRock")
         t = Torpedo()
         t.SetTranslateXYZ(-1.0, 0.0, 0.0)
-        t._velocity = TGPoint3(10.0, 0.0, 0.0)
+        obj_members.put(t, _velocity=TGPoint3(10.0, 0.0, 0.0))
         t._ttl = 30.0
         t._source_ship = src
         t._damage = 1.0

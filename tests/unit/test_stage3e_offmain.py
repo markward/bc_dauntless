@@ -30,6 +30,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 _MAIN = threading.main_thread().ident
 
@@ -93,7 +94,7 @@ def test_stale_scalar_native_field_raises_and_keeps_the_handle():
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._radius = 2.0
+        obj_members.put(sub, _radius=2.0)
     _assert_kept(sub, h)
 
 
@@ -402,7 +403,7 @@ def _torpedo(projectiles, src):
     from engine.appc.projectiles import Torpedo
     t = Torpedo()
     t._source_ship = src
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     projectiles.register(t)
     return t
 
@@ -468,7 +469,7 @@ def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
     from engine.appc.projectiles import Torpedo
     b = Torpedo()
     b._source_ship = src
-    b._velocity = TGPoint3(0.0, 5.0, 0.0)
+    obj_members.put(b, _velocity=TGPoint3(0.0, 5.0, 0.0))
     if op == "remove":
         projectiles.register(b)
     nc._k3_table_current()

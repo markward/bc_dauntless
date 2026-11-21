@@ -88,6 +88,15 @@ struct Object {
     // handle set by native_set_handle (tests' stand-ins naming a row they
     // do not own): their death frees nothing and touches no table entry.
     bool owns_row;
+    // THE PARKED RECORD (C runtime phase 2 Task 8; objects_native.h): an
+    // ObjectClass's family members while it has no Object row (built before
+    // configure(), after a test's forget_rows / a taken-back row). Owned;
+    // nullptr while the row holds them (bind moves them in, drop_handle
+    // moves them out) and for every non-ObjectClass. Freed with the object.
+    dauntless::combat::ObjectRow* parked;
+    // A family's own native index (objects_native.h: an ObjectGroup's slot
+    // in THE GROUP REGISTRY), -1 for none. Frees nothing.
+    std::int64_t aux;
 };
 
 // The type (ready from module init: install()).

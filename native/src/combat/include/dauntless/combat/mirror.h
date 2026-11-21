@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dauntless/combat/defensive_cloak_state.h"
+#include "dauntless/combat/object_members.h"
 #include "dauntless/combat/nebula_density.h"
 #include "dauntless/combat/nebula_state.h"
 #include "dauntless/combat/radiation_state.h"
@@ -874,6 +875,11 @@ struct ObjectRow {
     int64_t warp_hold_stock = 0;  // Stage 4d Task 5 (Field comment above)
     double def_elapsed = 0.0, def_cooldown = 0.0;
     bool def_tracked = false;
+    // THE NATIVE OBJECT RECORD (C runtime phase 2 Task 8): the family
+    // members no kernel reads (object_members.h). Not Fields: the object
+    // family's C methods (native/src/host/objects_native.cc) read and
+    // write them.
+    ObjectMembers members;
 };
 
 struct SubsystemRow {
@@ -1446,6 +1452,10 @@ public:
     // (the PropertyRecord fields, not its members) is followed by
     // bump_epoch(), as every generic setter bumps it.
     PropertyRecord* property_mut(int64_t h);
+    // An ObjectClass's record for its C methods to write (objects_native.cc),
+    // or nullptr; a write of a field a kernel reads is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    ObjectRow* object_mut(int64_t h);
     void bump_epoch() { ++epoch_; }
     const SetRow* set(int64_t h) const;
     const ProfileRowSet* profile(int64_t h) const;

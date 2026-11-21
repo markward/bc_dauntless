@@ -11,6 +11,7 @@ from tests.helpers.one_set import InSet, one_set_for
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import update_all
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +24,7 @@ def clear_registry():
 def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
-    t._velocity = TGPoint3(vx, vy, vz)
+    obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
     t._ttl = ttl
     t._age = age
     t._source_ship = src

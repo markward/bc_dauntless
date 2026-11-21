@@ -32,6 +32,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import oracle_k2  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 SEED = 20261031
 CASES = 2000
@@ -524,9 +525,9 @@ def test_world_radius_matches(world):
     w, rng = world, random.Random(SEED + 9)
     for i in range(CASES):
         ship = rng.choice((w.galaxy, w.vorcha, w.warbird))
-        ship._radius = rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN))
-        ship._scale = rng.choice((1.0, 0.0, -2.0, NAN, INF, -INF,
-                                  rng.uniform(0.0, 9.0)))
+        obj_members.put(ship, _radius=rng.choice((rng.uniform(0.0, 40.0), 0.0, -3.0, NAN)))
+        obj_members.put(ship, _scale=rng.choice((1.0, 0.0, -2.0, NAN, INF, -INF,
+                                  rng.uniform(0.0, 9.0))))
         want = collisions.world_radius(ship)
         got = _h.combat_test_world_radius(_slot(ship))
         assert got.hex() == float(want).hex()
@@ -629,8 +630,8 @@ def _bubble_case(rng, w, i):
     if mode == 2:
         half[0] = NAN
     ship._shield_hull_box = (tuple(centre), tuple(half))
-    ship._scale = rng.choice((1.0, 3.0, 0.0, -1.0, NAN, rng.uniform(0.1, 5.0))
-                             ) if mode in (3, 4, 5) else 1.0
+    obj_members.put(ship, _scale=rng.choice((1.0, 3.0, 0.0, -1.0, NAN, rng.uniform(0.1, 5.0))
+                             ) if mode in (3, 4, 5) else 1.0)
     pos = ship.GetWorldLocation()
     d = _rand_vec(rng, 1.0)
     n = math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) or 1.0

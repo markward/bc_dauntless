@@ -22,6 +22,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,
                                     SensorSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +48,7 @@ def _ship(name="Keldon", hull_max=1000.0, face_max=1000.0):
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

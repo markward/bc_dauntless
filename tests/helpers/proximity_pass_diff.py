@@ -137,6 +137,16 @@ SDK_KINDS = frozenset(("op", "act", "tick", "passed", "raise", "fire",
                        "state", "teardown", "end"))
 
 
+
+import _dauntless_host as _h_obj  # noqa: E402
+
+
+def _deleted(o) -> bool:
+    """THE GONE-OBJECT RULE's mark: an ObjectClass's native record's (C
+    runtime phase 2 Task 8, objects_native.h), else `__dict__["_deleted"]`."""
+    return bool(_h_obj.object_is_deleted(o)) or bool(
+        getattr(o, "__dict__", {}).get("_deleted"))
+
 def _audit_key(levels):
     """The audit's key (the frozen pass's ``_key``, test-only since 8c.2:
     spec section 3.3). The table holds every set and list in it, so these
@@ -488,7 +498,7 @@ class _World:
         return App.g_kSetManager
 
     def live_bodies(self):
-        return [b for b in self.bodies if not b.__dict__.get("_deleted")]
+        return [b for b in self.bodies if not _deleted(b)]
 
     def set_names(self, m):
         return list(m._sets)
@@ -991,12 +1001,12 @@ class _World:
             for c in self.checks)
         bodies = []
         for b in self.bodies:
-            if b.__dict__.get("_deleted"):
+            if _deleted(b):
                 bodies.append((_label(b), "deleted"))
                 continue
             p = b.GetWorldLocation()
             bodies.append((_label(b), _label(b.GetContainingSet()),
-                           bool(b.__dict__.get("_delete_me")),
+                           bool(_h_obj.object_delete_me(b)),
                            (p.x, p.y, p.z)))
         self.row(("state", _label(self.current()), mgrs, checks,
                   tuple(bodies)))
@@ -1040,7 +1050,7 @@ class _World:
             if o is not None and lab.startswith("C"):
                 o.RemoveAndDelete()
             elif o is not None and lab.startswith("B") \
-                    and not o.__dict__.get("_deleted"):
+                    and not _deleted(o):
                 _objects.forget_deleted(o)
             del o
 

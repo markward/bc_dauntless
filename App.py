@@ -392,7 +392,7 @@ class GridClass(ObjectClass):
     # See docs/superpowers/deferred/2026-05-18-gridclass-debug-overlay.md.
     def __init__(self):
         ObjectClass.__init__(self)
-        self._hidden = True
+        ObjectClass.SetHidden(self, True)
         self._line_length = 0.0
         self._step = 0.0
 

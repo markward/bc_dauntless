@@ -13,6 +13,7 @@ from engine.systems import station_hostility as sh
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
 
 HANDLER = "engine.systems.station_hostility.on_weapon_hit"
 
@@ -256,7 +257,7 @@ def test_no_player_is_harmless(world):
 def test_destroyed_stations_are_pruned_on_read(world):
     hit(world, world.starbase, 0.0)
     hit(world, world.starbase, 5.0)
-    world.starbase._dying = True
+    obj_members.put(world.starbase, _dying=True)
     assert sh.hostile_stations() == []
     assert not sh.is_hostile(world.starbase)
 
@@ -346,14 +347,14 @@ def test_restoring_brings_back_a_quick_battle_ai(world):
 
 def test_a_destroyed_hostile_station_is_dropped(world):
     turn(world, world.starbase)
-    world.starbase._dead = True
+    obj_members.put(world.starbase, _dead=True)
     go_to(world, "Savoy1")
     assert sh.hostile_stations() == []
 
 
 def test_a_dead_station_is_pruned_on_read(world):
     turn(world, world.starbase)
-    world.starbase._dead = True
+    obj_members.put(world.starbase, _dead=True)
     assert sh.hostile_stations() == []
 
 
@@ -468,7 +469,7 @@ def test_a_hit_counts_only_on_the_players_target(world):
 def test_a_dead_hostile_station_leaves_the_enemy_group_on_end(world):
     world.mission.GetFriendlyGroup().AddName("Starbase 12")
     turn(world, world.starbase)
-    world.starbase._dead = True
+    obj_members.put(world.starbase, _dead=True)
     sh.end_all()
     assert not enemies(world).IsNameInGroup("Starbase 12")
     assert world.mission.GetFriendlyGroup().IsNameInGroup("Starbase 12")
@@ -477,7 +478,7 @@ def test_a_dead_hostile_station_leaves_the_enemy_group_on_end(world):
 def test_a_dying_hostile_station_leaves_the_enemy_group_on_end(world):
     world.mission.GetNeutralGroup().AddName("Starbase 12")
     turn(world, world.starbase)
-    world.starbase._dying = True
+    obj_members.put(world.starbase, _dying=True)
     sh.end_all()
     assert not enemies(world).IsNameInGroup("Starbase 12")
     assert world.mission.GetNeutralGroup().IsNameInGroup("Starbase 12")
@@ -486,7 +487,7 @@ def test_a_dying_hostile_station_leaves_the_enemy_group_on_end(world):
 def test_a_dead_hostile_station_leaves_the_enemy_group_on_prune(world):
     world.mission.GetFriendlyGroup().AddName("Starbase 12")
     turn(world, world.starbase)
-    world.starbase._dead = True
+    obj_members.put(world.starbase, _dead=True)
     assert sh.hostile_stations() == []
     assert not enemies(world).IsNameInGroup("Starbase 12")
     assert world.mission.GetFriendlyGroup().IsNameInGroup("Starbase 12")
@@ -506,6 +507,6 @@ def test_count_system_goes_with_counts(world):
     sh.end_in_system("tauceti")
     assert sh._count_system == {}
     turn(world, world.starbase, 100.0)
-    world.starbase._dead = True
+    obj_members.put(world.starbase, _dead=True)
     sh.hostile_stations()
     assert sh._counts == {} and sh._count_system == {}

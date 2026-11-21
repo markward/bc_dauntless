@@ -38,6 +38,7 @@ from tests.helpers import oracle_app_getters as oracle
 from tests.helpers.rowless import forget_row
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
+from tests.helpers import obj_members  # noqa: E402
 
 _GETTERS = tuple(oracle.ROW_GETTERS)
 _NAN = float("nan")
@@ -191,10 +192,11 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
             o.SetVelocity(TGPoint3(*vel))
         return [p, s]
     for o in _build(mode, monkeypatch, make):
-        if mode in ("configured", "deferred"):
-            assert "_velocity" not in o.__dict__  # owned-guard: the row owns it
-        if mode in ("preconfigure", "rowless"):
-            assert "_velocity" in o.__dict__  # owned-guard: the dict holds it
+        # The native record holds it (C runtime phase 2 Task 8): the row, or
+        # the parked record while the object has none.
+        assert "_velocity" not in o.__dict__  # owned-guard: the record owns it
+        assert _h.object_members(o)["row"] is (mode in ("configured",
+                                                         "deferred"))
         for name in ("GetVelocityTG", "GetVelocity"):
             out = _assert_same(o, ("PhysicsObjectClass", name), (mode, vel))
             assert out[1] == "point"
@@ -230,22 +232,6 @@ def test_a_bare_object_has_no_velocity():
 
 def _stale_handle():
     return (nc._kind("Object") << nc._KIND_SHIFT) | (1 << 40)
-
-
-@pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_handle_falls_back_to_the_dict(dict_value):
-    o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    native_set_handle(o, _stale_handle())
-    if dict_value:
-        o.__dict__["_velocity"] = TGPoint3(7.0, -0.0, _NAN)  # owned-guard: a stale-row fixture
-    for name in ("GetVelocityTG", "GetVelocity"):
-        out = _assert_same(o, ("PhysicsObjectClass", name), dict_value)
-        assert out[0] == ("value" if dict_value else "raise"), out
-    from engine.appc.ships import ShipClass
-    s = ShipClass.__new__(ShipClass)
-    native_set_handle(s, _stale_handle())
-    s.__dict__["_acceleration"] = (1.0, 2.0, 3.0)  # owned-guard: a stale-row fixture
-    _assert_same(s, ("PhysicsObjectClass", "GetAccelerationTG"), "stale")
 
 
 # A malformed handle cannot exist since the handle is the native base's
@@ -349,26 +335,20 @@ def test_radius_in_every_mode(mode, monkeypatch):
             for s in _SCALES:
                 for cls in (ObjectClass, PhysicsObjectClass):
                     o = cls()
-                    o._radius, o._scale = r, s
+                    _v = r, s
+                    obj_members.put(o, _radius=_v[0])
+                    obj_members.put(o, _scale=_v[1])
                     out.append(o)
         out += [_ship(), Planet(90.0), RockClass()]
         return out
-    ints = 0
     for o in _build(mode, monkeypatch, make):
-        r = getattr(o, "_radius", None)
+        r = _h.object_members(o)["_radius"]
         out = _assert_same(o, ("ObjectClass", "GetRadius"),
-                           (mode, r, getattr(o, "_scale", None)))
-        if out[1] == "object" and type(out[2]) is int and out[2] == r:
-            assert out[2] is r
-            ints += 1
-    # `_radius` / `_scale` are owned since Stage 7b Task 3: a row reads its
-    # float (spec §8.1), so an int radius comes back as the dict's own int
-    # only on an object that never had a row (a forgotten row hands its
-    # float back).
-    if mode == "preconfigure":
-        assert ints >= 6
-    else:
-        assert ints == 0
+                           (mode, r, _h.object_members(o)["_scale"]))
+        # The record holds a double (C runtime phase 2 Task 8): an int radius
+        # comes back as its float in every mode.
+        if out[1] == "object":
+            assert type(out[2]) is float, out
 
 
 def test_an_int_radius_with_no_scale_is_the_rows_float():
@@ -376,44 +356,17 @@ def test_an_int_radius_with_no_scale_is_the_rows_float():
     row-less object's dict keeps the int it was given."""
     o = ObjectClass()
     big = 10 ** 30
-    o._radius, o._scale = big, 0.0
+    _v = big, 0.0
+    obj_members.put(o, _radius=_v[0])
+    obj_members.put(o, _scale=_v[1])
     assert type(o.GetRadius()) is float and o.GetRadius() == float(big)
-    o._scale = 2.0
+    obj_members.put(o, _scale=2.0)
     assert o.GetRadius() == float(big) * 2.0
-    forget_row(o)
-    o._radius, o._scale = big, 0.0
-    assert o.GetRadius() is big
-
-
-@pytest.mark.parametrize("s", [10 ** 400, "2", None, [1], 2 ** 53 + 1])
-def test_a_scale_the_row_cannot_hold_is_the_bodys_arithmetic(s):
-    """Dict values no setter accepts: the body's comparison, isfinite and
-    product run as Python runs them (TypeError, OverflowError). Owned since
-    Stage 7b Task 3, so only a row-less object's dict can hold them."""
-    o = ObjectClass()
-    forget_row(o)
-    o.__dict__["_scale"] = s  # owned-guard: row-less, the dict is the truth
-    for r in (2.0, 3):
-        o.__dict__["_radius"] = r  # owned-guard: row-less, the dict is the truth
-        _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
-
-
-def test_a_numeric_subclass_runs_its_own_operators():
-    class F(float):
-        def __gt__(self, other):
-            return False
-
-        def __rmul__(self, other):
-            return "rmul"
-
-    class R(float):
-        def __mul__(self, other):
-            return "mul"
-    o = ObjectClass()
-    forget_row(o)       # owned (Stage 7b Task 3): only a dict keeps a subclass
-    for r, s in ((2.0, F(3.0)), (R(2.0), 3.0), (2.0, F(-1.0))):
-        o.__dict__["_radius"], o.__dict__["_scale"] = r, s  # owned-guard: row-less, the dict is the truth
-        _assert_same(o, ("ObjectClass", "GetRadius"), (r, s))
+    forget_row(o)       # parked: the record's double still (Task 8)
+    _v = big, 0.0
+    obj_members.put(o, _radius=_v[0])
+    obj_members.put(o, _scale=_v[1])
+    assert o.GetRadius() == float(big)
 
 
 def test_torpedo_radius_goes_through_its_property():
@@ -433,18 +386,6 @@ def test_a_proximity_check_still_returns_its_own_radius():
         ObjectClass.__dict__["GetRadius"]
     assert p.GetRadius() == 42.0
     assert ObjectClass.GetRadius(p) == oracle.ObjectClass_GetRadius(p)
-
-
-def test_a_class_shadowing_radius_takes_the_generic_read():
-    class Shadow(ObjectClass):
-        @property
-        def _radius(self):
-            return 9.0
-    s = Shadow.__new__(Shadow)
-    s.__dict__["_radius"] = 1.0  # owned-guard: shadowed by the property
-    s.__dict__["_scale"] = 2.0  # owned-guard: no __init__, no row: the dict is the truth
-    assert s.GetRadius() == 18.0
-    _assert_same(s, ("ObjectClass", "GetRadius"), "shadow")
 
 
 # ── IsDoingInSystemWarp ─────────────────────────────────────────────────────
@@ -553,7 +494,7 @@ def test_torpedo_keeps_its_own_velocity_getter():
     t = Torpedo()
     assert "GetVelocityTG" in Torpedo.__dict__
     assert type(Torpedo.__dict__["GetVelocityTG"]).__name__ == "function"
-    t._velocity = TGPoint3(1.0, 2.0, 3.0)
+    obj_members.put(t, _velocity=TGPoint3(1.0, 2.0, 3.0))
     v = t.GetVelocityTG()
     assert (v.x, v.y, v.z) == (1.0, 2.0, 3.0)
 

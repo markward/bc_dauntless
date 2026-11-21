@@ -4446,17 +4446,17 @@ def _reset_session_scratch() -> None:
     # rebuilds _SubtitleWindow).
     from engine.appc import crew_speech
     crew_speech.bus().reset()
-    # ObjectGroup._live: clear for parity with the per-test reset
+    # THE GROUP REGISTRY: every group unlisted, for parity with the per-test reset
     # (tests/conftest.py). Game.GetPlayerGroup() returns None in this engine
     # (engine/core/game.py:~446) -- there is no persistent Game-level player
     # group surviving a swap to justify leaving a prior mission's groups
     # registered -- so a stale group with an SDK instance handler must not go
-    # on hearing the next mission's set adds. Registration is self-healing:
-    # ObjectGroup.SetEventFlag re-adds `self` to `_live`, so any group that
+    # on hearing the next mission's set adds. Listing is self-healing:
+    # ObjectGroup.SetEventFlag lists the group again, so any group that
     # re-arms its flags after this reset (AddFleetCommandHandlers does, at
-    # registration) is live again.
-    from engine.appc.objects import ObjectGroup
-    ObjectGroup._live.clear()
+    # registration) is delivered to again (objects_native.h).
+    import _dauntless_host
+    _dauntless_host.object_groups_unlist()
     # Reset the UpdateToolTip throttle and clear the tooltip owner. Without
     # this, _tooltip_dispatch_state["last"] keeps the PRIOR mission's game
     # time (which can be minutes) while the new mission's clock restarts at
@@ -7367,8 +7367,8 @@ def _process_object_deletions() -> None:
     to clear the battle; without this they linger in the set and on screen.
     After removal the per-tick reconciliation tears down their render instances.
     The flag is the set index's (native App layer Stage 4c Task 6; our
-    design): the truth of ``__dict__["_delete_me"]`` (never getattr, the old
-    walk's read; no stub can masquerade as a truthy flag), read
+    design): SetDeleteMe's flag, a member of the native record
+    (objects_native.h; no stub can masquerade as a truthy flag), read
     at the set door and pushed by SetDeleteMe, its only writer. Nothing
     flagged is one native read. Otherwise each set's flagged identifiers are
     read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its

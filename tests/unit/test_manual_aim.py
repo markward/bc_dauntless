@@ -6,6 +6,7 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members  # noqa: E402
 
 
 # ── Task 1: ShipClass target-offset state ────────────────────────────────────
@@ -195,7 +196,9 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     # One set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a setless target out of range.
     import App
-    ship._containing_set = target._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(target, _v)
     ship.SetTarget(target)
     ship.set_manual_target_offset(TGPoint3(0.0, 0.0, 5.0))
     sys_.StartFiring(target=target, offset=ship.GetTargetOffsetTG())

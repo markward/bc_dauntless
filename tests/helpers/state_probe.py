@@ -136,11 +136,59 @@ WRITERS["_physical_parent"] = _native_method("TGModelProperty",
 _register(("_part_gen",))
 
 # ── Task 8: ObjectClass, PhysicsObjectClass, DamageableObject, sets, events ──
-# `_velocity` is a torpedo's too (Task 11 repoints that half).
-_register(("_obj_id", "_containing_set", "_xform", "_radius", "_scale",
-           "_velocity", "_angular_velocity", "_angular_space",
-           "_acceleration", "_dying", "_life_time", "_dead"))
-_register(("_delete_me",), _dict)
+# The family's members are its NATIVE RECORD's since Task 8
+# (native/src/host/objects_native.h): an ObjectClass's is read through the C
+# read of the record (`object_members`, `object_containing_set`), never an
+# attribute (none holds it). An object of another class keeps its own
+# attribute: a subsystem's `_radius`, a torpedo's `_velocity` (Task 11
+# repoints that half), a test double's.
+
+
+def _member(name, key=None, cls_name="ObjectClass"):
+    """`name` from an ObjectClass's record (object_members()[key]: None
+    there is an unset member, AttributeError as the deleted descriptor's),
+    else the attribute."""
+    key = key or name
+
+    def entry(obj):
+        from engine.appc import c_getters
+        if isinstance(obj, c_getters.class_of(cls_name)):
+            from _dauntless_host import object_members
+            members = object_members(obj)
+            v = members[key]
+            if v is None and key == "_angular_velocity":
+                return None     # the optional spin: None while unset
+            if v is None:
+                raise AttributeError(name)
+            if key in ("_velocity", "_angular_velocity"):
+                from engine.appc.math import TGPoint3
+                return TGPoint3(*v)
+            return v
+        return getattr(obj, name)
+    entry.__name__ = "member" + name
+    return entry
+
+
+def _delete_me(obj):
+    """SetDeleteMe's flag (the record's); another object's instance dict."""
+    from engine.appc import c_getters
+    if isinstance(obj, c_getters.class_of("ObjectClass")):
+        from _dauntless_host import object_delete_me
+        return object_delete_me(obj)
+    try:
+        return obj.__dict__["_delete_me"]
+    except KeyError:
+        raise AttributeError("_delete_me") from None
+
+
+_register(("_obj_id", "_xform", "_acceleration"))
+for _n in ("_radius", "_scale", "_angular_space"):
+    REGISTRY[_n] = _member(_n)
+for _n in ("_velocity", "_angular_velocity"):
+    REGISTRY[_n] = _member(_n, cls_name="PhysicsObjectClass")
+for _n in ("_dying", "_life_time", "_dead"):
+    REGISTRY[_n] = _member(_n, cls_name="DamageableObject")
+REGISTRY["_delete_me"] = _delete_me
 # The set manager's sets, a set's objects, lights and backdrops.
 _register(("_sets", "_objects", "_lights", "_backdrops"))
 # TGEvent / _TGTypedEvent (oracle_slot_getters' bodies).

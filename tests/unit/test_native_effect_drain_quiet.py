@@ -213,20 +213,24 @@ def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     assert eq.counts()["skipped_gone"] == 2
 
 
-def test_the_dict_mark_skips_when_the_row_says_live(monkeypatch):
-    """A row made after the mark (A+B review carry): `obj_deleted` 0, the
-    `__dict__` mark True -- gone."""
+def test_a_parked_mark_carries_into_the_next_row(monkeypatch):
+    """An ObjectClass marked while row-less keeps the mark in its parked
+    record (C runtime phase 2 Task 8, objects_native.h), and the row it is
+    given next holds it: gone (the old dict-key fallback's case)."""
+    from tests.helpers.rowless import forget_row
     log = []
     _stub_table(monkeypatch, log)
     ship = _ship()
-    ship.__dict__["_deleted"] = True
-    assert get_i(handle_of(ship), nc._fid("obj_deleted")) == 0
+    forget_row(ship)
+    _h.object_mark_deleted(ship)
+    nc.register(ship, "Object")
+    assert get_i(handle_of(ship), nc._fid("obj_deleted")) == 1
+    assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
-    eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())
     eq.post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped
     eq.boundary()
     assert [n for n, _, _ in log] == ["NEB_ENV"]
-    assert eq.counts()["skipped_gone"] == 2
+    assert eq.counts()["skipped_gone"] == 1
 
 
 def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
@@ -256,7 +260,7 @@ def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     log = []
     _stub_table(monkeypatch, log)
     ship, gone = _ship("S"), _ship("G")
-    gone.__dict__["_deleted"] = True
+    _h.object_mark_deleted(gone)
     _h.effect_drain_set_test_body(eq.SPLASH)
     try:
         eq.post(eq.FIRE_SOUND, ship)

@@ -28,6 +28,7 @@ from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.appc.windows import TacticalControlWindow
 from engine.appc import weapon_config
 from engine.appc import weapon_tactical_commands as wtc
+from tests.helpers import obj_members  # noqa: E402
 
 
 # ── Construction helpers (mirror tests/unit/test_weapon_config.py) ───────────
@@ -364,7 +365,9 @@ def test_click_tractor_command_engages_via_dispatcher():
     tgt.SetWorldLocation(TGPoint3(0, 40, 0))
     # One set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a setless target out of tractor range.
-    ship._containing_set = tgt._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(tgt, _v)
     ship._target = tgt
     _tcw, menu = _make_tactical_menu()
     _with_current_player(ship)

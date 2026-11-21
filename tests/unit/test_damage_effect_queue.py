@@ -35,6 +35,7 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
                                     RepairSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import obj_members  # noqa: E402
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -118,7 +119,7 @@ def _ship(name="Keldon", hull_max=1000.0):
         ss.SetMaxShields(f, 1000.0)
         ss.SetCurrentShields(f, 0.0)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

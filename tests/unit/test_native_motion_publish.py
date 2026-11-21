@@ -28,6 +28,7 @@ from tests.unit.test_native_motion_driver import (  # noqa: E402
     DT, _Flight, _drifting, _fly, _set, _ship)
 from engine.appc import warp_flight  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +60,7 @@ def _published():
 
 def _expect(ship):
     p = ship.GetTranslate()
-    v = ship._velocity
+    v = ship.GetVelocityTG()
     return ((p.x, p.y, p.z),
             tuple(ship.GetWorldRotation().as_tuple()),
             (v.x, v.y, v.z))
@@ -194,8 +195,6 @@ def test_a_non_tgpoint3_velocity_row_is_skipped():
     so the state is set in the row directly."""
     pSet, a, b = _scene()
     b._stationary = True        # immobile: motion passes it over untouched
-    with pytest.raises(TypeError):
-        b._velocity = (1.0, 2.0, 3.0)
     _h.combat_set_i(handle_of(b), nc._fid("_velocity_state"), 2)
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
