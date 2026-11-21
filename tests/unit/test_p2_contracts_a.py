@@ -98,6 +98,10 @@ def test_the_file_is_complete(fname, monkeypatch):
     assert sorted(doc["cases"]) == sorted(cases)
     text = cv.dumps(doc)
     assert '"<' not in text, "an object reached the file unlabelled"
+    # The last-resort "?<Type>" / "?" labels (p2_surface._by_id, the launch
+    # trace's _lab) must never reach a fixture either.
+    assert '"?' not in text, "a placeholder label reached the file: %s" % (
+        text[text.index('"?'):text.index('"?') + 80],)
     assert '["deep"]' not in text, "a value nested too deep to encode"
     check = getattr(mod, "check_" + fname.split("_vectors")[0], None)
     assert check is not None, "no completeness check for %s" % fname

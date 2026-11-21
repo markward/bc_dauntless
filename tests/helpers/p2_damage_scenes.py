@@ -424,9 +424,14 @@ def rock_behaviour(obj, labels) -> dict:
 
 
 def _rock_answers(rock, labels):
+    """The rock's answers, then each subsystem's by its SDK name. The rock
+    and its subsystems are labelled first (_label_world: the rock by its
+    name, a subsystem "<rock>/<subsystem>"), so an answer naming one of
+    them reads as its label."""
+    _label_world(labels, [rock])
     return [ps.answers(rock, labels),
-            [[labels.get(sub, "?"), type(sub).__name__,
-              ps.answers(sub, labels)] for sub in ps.tree(rock)]]
+            [[str(sub.GetName()), ps.answers(sub, labels)]
+             for sub in ps.tree(rock)]]
 
 
 def _rocks_create(mp, _arg):
@@ -436,13 +441,11 @@ def _rocks_create(mp, _arg):
     for r in (0.3, 1.0, 2.0, 4.0, 9.0):
         for exact in (False, True):
             rock = RockClass_Create(r, name="R%s" % r, exact_radius=exact)
-            labels.name(rock, "ROCK")
-            for sub in ps.tree(rock):
-                labels.name(sub, "SUB")
+            _label_world(labels, [rock])
             out.append([ps.enc(r), exact, rock_behaviour(rock, labels),
                         _rock_answers(rock, labels)])
     rock = RockClass_Create(1.5, name="Stats", hull=777.0, mass=12.5)
-    labels.name(rock, "ROCK")
+    _label_world(labels, [rock])
     out.append(["hull+mass", rock_behaviour(rock, labels),
                 _rock_answers(rock, labels)])
     for name in ("Asteroid", "NoSuchModel"):
