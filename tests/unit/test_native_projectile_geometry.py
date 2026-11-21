@@ -19,6 +19,7 @@ Frames are real: mapped sets get their system frame through
 `frames.frame_of` (region_hooks' flag + resolve's anchor/system lookups,
 patched here to a table, as test_native_k4_eligibility does).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -147,7 +148,7 @@ def world():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _row(t):

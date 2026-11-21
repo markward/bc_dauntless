@@ -16,6 +16,7 @@ oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
 by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
 both arms).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -360,7 +361,7 @@ def test_tractor_firing_is_mirrored(monkeypatch):
 
             def check():
                 for b in beams:
-                    row = _h.combat_dump(b.__dict__["_nslot"])
+                    row = _h.combat_dump(handle_of(b))
                     assert row["_firing"] == int(b._firing), (
                         b.GetName(), row["_firing"], b._firing)
             w.ships["Galaxy"].GetTractorBeamSystem().TurnOn()
@@ -497,7 +498,7 @@ def test_replacing_a_watcher_detaches_the_old_one():
     cannon.GetChargeWatcher().AddRangeCheck(
         0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
     assert cannon._watch_checks == 1
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] == 1
+    assert _h.combat_dump(handle_of(cannon))["_watch_checks"] == 1
     shared = ws.PulseWeapon("d")
     shared._charge_watcher = cannon.GetChargeWatcher()   # owned by `cannon`
     assert shared._watch_checks == -1                    # always Python
@@ -521,7 +522,7 @@ def test_unadopted_watcher_owned_by_the_weapon_is_released():
                              App.TGFloatEvent_Create())
     loud.RemoveRangeCheck(cid)
     assert cannon._watch_checks == nc.WATCH_ALWAYS
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_checks"] \
+    assert _h.combat_dump(handle_of(cannon))["_watch_checks"] \
         == nc.WATCH_ALWAYS
     # Owned by ANOTHER weapon: left alone (it pushes that weapon's count).
     other = ws.PulseWeapon("d")
@@ -670,11 +671,11 @@ def test_index_beyond_int64_raises_and_keeps_the_row():
     was dropped)."""
     nc.configure({})
     system = ws.PhaserSystem("p")
-    h = system.__dict__["_nslot"]
+    h = handle_of(system)
     level = system._power_level
     with pytest.raises(TypeError):
         system._power_level = 2 ** 64
-    assert system.__dict__["_nslot"] == h
+    assert handle_of(system) == h
     assert system._power_level == level
     assert _h.combat_dump(h)["_power_level"] == level
 
@@ -734,7 +735,7 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
             # tick's line, back at 1.0, crosses upward from it.
             cannon.GetChargeWatcher()._update(0.3)
             if w.native:
-                h = cannon.__dict__["_nslot"]
+                h = handle_of(cannon)
                 assert _h.combat_dump(h)["_watch_value"] == 0.3
 
     ref, nat, counts = run_both(monkeypatch.context, script, 30,
@@ -752,12 +753,12 @@ def test_watcher_adoption_pushes_its_value():
     cannon = ws.PulseWeapon("c")
     fresh = FloatRangeWatcher(0.625)
     cannon._charge_watcher = fresh
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_value"] == 0.625
+    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.625
     assert "_value" not in fresh.__dict__   # the row owns it (Stage 3b)
     nc.audit_mirror()
     assert nc.audit_failures() == []
     fresh._value = 0.125                    # a write lands in the row
-    assert _h.combat_dump(cannon.__dict__["_nslot"])["_watch_value"] == 0.125
+    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
     nc.audit_mirror()
     assert nc.audit_failures() == []
     fresh.__dict__["_value"] = 0.25         # a shadow copy, behind its back

@@ -132,9 +132,9 @@ def push_native_pieces(ship, table_names=None) -> None:
     still True)."""
     from engine.appc import native_combat as nc
     from engine.appc import part_severance
-    h = ship.__dict__.get("_nslot")
     h_mod = nc._h
-    if h is None or h_mod is None or not hasattr(h_mod, "combat_coll_set_pieces"):
+    h = h_mod.handle_of(ship)
+    if h is None or not hasattr(h_mod, "combat_coll_set_pieces"):
         return
     cached = ship.__dict__.get(_ATTR) or ()
     if table_names is None:

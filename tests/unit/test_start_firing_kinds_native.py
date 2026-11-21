@@ -15,6 +15,7 @@ With rows the gates are answered from the mirror (no Python gate is
 called); when the rows cannot answer, the prescan falls back to the old
 gate-calling body, counted by name (B13): ``nc.counts()["fire_fallbacks"]``.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
 import threading
@@ -172,7 +173,11 @@ def test_kind_of_is_isinstance_tractor_first():
         pass
     assert kind_of(Both) == "tractor"
 
-    class Plain:
+    # A plain NativeBase class (the App classes' layout: C runtime phase 2
+    # Task 5), so its __bases__ may be reassigned to an App class.
+    import _dauntless_host
+
+    class Plain(_dauntless_host.NativeBase):
         pass
 
     class Later(Plain):
@@ -262,7 +267,7 @@ def test_a_pending_row_free_takes_no_fallback(kind):
 
     def collected(w, mp):
         loose = ws.ShipSubsystem("FireDiffLoose")
-        assert "_nslot" in loose.__dict__
+        assert handle_of(loose) is not None
         del loose
         gc.collect()
 

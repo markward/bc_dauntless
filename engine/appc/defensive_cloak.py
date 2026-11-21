@@ -73,8 +73,7 @@ def reset_defensive_cloak_state() -> None:
 
 
 def _slot(ship):
-    d = getattr(ship, "__dict__", None)
-    return d.get("_nslot") if d is not None else None
+    return _host.handle_of(ship)
 
 
 def state_of(ship) -> tuple:

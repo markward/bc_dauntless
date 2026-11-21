@@ -24,14 +24,16 @@ repoint it. A name two families share (``_velocity``: physics objects and
 torpedoes) is ONE entry, listed with the first family to move it; the
 comment names the other.
 
-The native handle (the mirror slot, ``_nslot``) is read through ``_handle``
-alone, so the task that widens the handle (Task 5) repoints one function.
+The native handle (the mirror row handle the object's native base carries,
+``_dauntless_host.handle_of``; Task 5 moved it out of the instance dict) is
+read through ``_handle`` alone, under the probe name ``"handle"``.
 
 tests/unit/test_state_probe.py pins it: every entry does today's read, it
 equals the old read on a stepped stock world, and the repointed helpers
 read no private field directly.
 """
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 _MISSING = object()
 
 
@@ -55,12 +57,12 @@ def _dict(name):
 
 
 def _handle(obj):
-    """`obj`'s native handle: today the ``_nslot`` instance-dict entry
-    (Task 5 repoints this one function when the handle widens)."""
-    try:
-        return obj.__dict__["_nslot"]
-    except KeyError:
-        raise AttributeError("_nslot") from None
+    """`obj`'s native handle: the one its native base carries (C runtime
+    phase 2 Task 5); AttributeError for an object with none."""
+    h = handle_of(obj)
+    if h is None:
+        raise AttributeError("handle")
+    return h
 
 
 REGISTRY = {}
@@ -73,7 +75,7 @@ def _register(names, make=_attr):
 
 
 # ── Task 5: the native handle ────────────────────────────────────────────────
-REGISTRY["_nslot"] = _handle
+REGISTRY["handle"] = _handle
 
 # ── Task 7: properties ───────────────────────────────────────────────────────
 # A subsystem property's physical parent (physical_parents.property_of).

@@ -136,10 +136,10 @@
 // if `== PS_SKIP_DORMANT`, elif 0 if `not (!= PS_NORMAL)`, elif 3 if
 // `== PS_DONE`, else PS_INVALID -- counted; a comparison that raises raises
 // at the write). Every walk read and
-// write of them goes by the node's handle (`__dict__["_nslot"]`, then the
-// row; aitree.cc owned_get / owned_set), where that is provably the
-// descriptor's answer with no Python run (a str-keyed built dict, the owner class's own descriptor on the type, an exact-int
-// `_nslot`; for a write the descriptor's own main-thread test,
+// write of them goes by the node's handle (the one its native base carries,
+// native_base.h, then the row; aitree.cc owned_get / owned_set), where that
+// is provably the descriptor's answer with no Python run (a str-keyed built
+// dict, the owner class's own descriptor on the type, a row handle; for a write the descriptor's own main-thread test,
 // `get_ident() == native_combat._MAIN_IDENT`, and a value the row holds as
 // given); anything else (a row-less test double, a stale handle, a value
 // the row cannot hold exactly) is the descriptor

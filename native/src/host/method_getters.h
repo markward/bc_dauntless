@@ -98,8 +98,8 @@ int init_names();
 // `self._velocity` (PhysicsObjectClass's OwnedPoint) and `self._acceleration`
 // (ShipClass's OwnedOptTuple), read exactly as the field's descriptor reads
 // it: the owned-read helpers the C getters use (spec 4b §2.2): the row while
-// the object has one, else the dict (no mirror flag: an object has `_nslot`
-// only while its row is pushed, Stage 7a D1). For the native AI readers in
+// the object has one, else the dict (no mirror flag: an object carries a
+// row handle only while its row is pushed, Stage 7a D1; native_base.h). For the native AI readers in
 // host_bindings.cc (avoid::read_velocity, fire::read_acceleration). 1: the
 // row's value (three doubles in xyz; the
 // tuple's floats in *vals, non-empty); 0: the value the read gave, a new

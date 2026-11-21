@@ -10,6 +10,7 @@ not articulated, its AI tree is not walked, it does not collide, the render
 feed draws nothing new for it, and a hit or condition write on it does
 nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -138,8 +139,8 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     rock.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
     pSet.AddObjectToSet(rock, "Rock")
     forget_row(gone, rock)
-    assert "_nslot" not in gone.__dict__ and "_nslot" not in rock.__dict__
-    assert "_nslot" in kept.__dict__
+    assert handle_of(gone) is None and handle_of(rock) is None
+    assert handle_of(kept) is not None
     nm.reset()
     spy = _Spy(monkeypatch)
     p_gone, p_rock, p_kept = _pose(gone), _pose(rock), _pose(kept)
@@ -254,7 +255,7 @@ def test_a_property_max_condition_the_row_cannot_hold_holds_the_ship(
     prop.SetMaxCondition(2600.0)
     pod.SetProperty(prop)
     prop.SetMaxCondition("abc")
-    assert _h.combat_dump(prop.__dict__["_nslot"])["MaxCondition_ok"] == 0
+    assert _h.combat_dump(handle_of(prop))["MaxCondition_ok"] == 0
     spy = _Spy(monkeypatch)
     nm.reset()
     p0 = _pose(ship)
@@ -307,7 +308,7 @@ def test_a_hit_on_a_type_rowless_by_design_runs_its_python_body(monkeypatch):
     mod = ModTorpedo.__new__(ModTorpedo)
     chunk = DebrisChunk.__new__(DebrisChunk)
     for target in (torp, mod, chunk):
-        assert "_nslot" not in target.__dict__
+        assert handle_of(target) is None
         combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
                          bypass_shields=True)
     assert bodies == [torp, mod, chunk]

@@ -25,6 +25,7 @@ or stored elsewhere first, a local rebound between the read and the edit
 keys, an `in` test only on the first Compare operator; tests/ and tools/ are
 not scanned.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import ast
 from pathlib import Path
 
@@ -205,6 +206,6 @@ def test_the_scan_catches_each_shape():
                     '    w = TGPoint3(cav.x, cav.y, cav.z)\n    w.x = 1.0',
                     'cav.x = 1.0',
                     'ship._velocity.Length()',
-                    'o.__dict__["_nslot"]',
+                    'handle_of(o)',
                     'o.__dict__["_motion_vel"]  # owned-guard: test'):
         assert not violations(snippet), snippet

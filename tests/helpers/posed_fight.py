@@ -215,9 +215,9 @@ def SeverHandler(_dest, evt):
         for sub, ship_arg in scene.mount_subs(bop):
             want = ss._subsystem_world_position(sub, ship_arg)
             got = _h.combat_test_mount_position(
-                state_probe.read(sub, "_nslot"),
+                state_probe.read(sub, "handle"),
                 -1 if ship_arg is None else state_probe.read(ship_arg,
-                                                             "_nslot"))
+                                                             "handle"))
             assert tuple(c.hex() for c in got) == _hexes(want), \
                 (sub.GetName(), got, want)
             checked += 1
@@ -346,7 +346,7 @@ class PosedFight:
         # by its SetTarget above: it has a target (red). A read, in both
         # arms; no row records it.
         assert _h.combat_dump(
-            state_probe.read(swing, "_nslot"))["has_target"] == 1
+            state_probe.read(swing, "handle"))["has_target"] == 1
         if env is ORACLE:
             install_oracles(mp)
             # The articulation step's frozen oracle too (Stage 3c Task 12):
@@ -419,7 +419,7 @@ class PosedFight:
         `bop`: the hull, whose own climb finds no ship, gets `bop`."""
         hull = bop.GetHull()
         return [(s, bop if s is hull else None) for s in walk(bop)
-                if state_probe.read(s, "_nslot", None) is not None]
+                if state_probe.read(s, "handle", None) is not None]
 
     @staticmethod
     def unposed_mount(sub, ship=None):
@@ -712,7 +712,7 @@ class PosedFight:
                                  if a is None)
             try:
                 _h.combat_test_mount_position(
-                    state_probe.read(sub, "_nslot"), -1)
+                    state_probe.read(sub, "handle"), -1)
             except ValueError as e:
                 assert "part_stale" in str(e), e
                 self.stats["stale_seen"] += 1
@@ -756,9 +756,9 @@ class PosedFight:
                 self.unposed_mount(sub, ship_arg))
             if not self.native:
                 continue
-            args = (state_probe.read(sub, "_nslot"),
+            args = (state_probe.read(sub, "handle"),
                     -1 if ship_arg is None
-                    else state_probe.read(ship_arg, "_nslot"))
+                    else state_probe.read(ship_arg, "handle"))
             try:
                 got = _h.combat_test_mount_position(*args)
             except ValueError as e:
@@ -784,10 +784,10 @@ class PosedFight:
         if ship.IsDead():
             return out
         foes = [xyz(f.GetWorldLocation()) for f in self.foes(ship)][:3]
-        sh = state_probe.read(ship, "_nslot")
+        sh = state_probe.read(ship, "handle")
         for g in groups(ship):
             for w in ws_weapons(g):
-                h = state_probe.read(w, "_nslot")
+                h = state_probe.read(w, "handle")
                 fwd = tuple(v.hex() for v in
                             _h.combat_test_emitter_forward_world(h, sh))
                 c = xyz(ss._subsystem_world_position(w, None))

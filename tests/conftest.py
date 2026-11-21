@@ -2258,7 +2258,7 @@ def _reset_leakable_engine_globals_body():
     # C++ `dauntless::transform_store()` singleton and every slot it holds
     # survive the process regardless, so the reset bought nothing. On the
     # Python backend it was actively harmful: `ObjectClass.__init__`
-    # (engine/appc/objects.py) captured `_store` once for its finalizer (pre-Stage 7e; now a RowToken + drain) while
+    # (engine/appc/objects.py) captured `_store` once for its finalizer (pre-Stage 7e; now the native base + drain) while
     # every accessor calls `get_store()` fresh, so any object that outlived a
     # reset would raise StaleHandleError the next time it was read. The real
     # fix is the rule the conformance suite already states and follows:

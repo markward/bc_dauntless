@@ -11,6 +11,7 @@ A headless host with a real Galaxy instance (tests/host/test_mesh_ray_trace.py)
 and real mirrored ships (native combat on). Every float compared BY
 float.hex(); seeded random.Random, 3,000 rays per differential.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import hashlib
 import importlib
 import math
@@ -122,7 +123,7 @@ def scene(host):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hx(p):

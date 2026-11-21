@@ -7,6 +7,7 @@ reads must equal the Python on every write. Each test drives a field through
 its PUBLIC API and reads the row back with combat_dump; floats compare by
 float.hex(), never with a tolerance.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -76,7 +77,7 @@ def arena():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -102,7 +103,8 @@ def _py(value, none=-1):
         return out
     if isinstance(value, (list, tuple)):
         return [_py(v) for v in value]
-    return getattr(value, "__dict__", {}).get("_nslot", -2)
+    h = handle_of(value)
+    return -2 if h is None else h
 
 
 def _native(value):
@@ -306,7 +308,7 @@ def test_every_weapon_field_writes_through(arena):
     _check_all(galaxy)
     extra = TorpedoAmmoType("Quantum", launch_speed=1.0, power_cost=30.0,
                             max_torpedoes=5)
-    assert "_nslot" in extra.__dict__
+    assert handle_of(extra) is not None
     torps.AddAmmoType(extra)
     _check_all(galaxy)
     assert _dump(torps)["_ammo_by_slot"] == [0, _slot(ammo), 1, _slot(extra)]
@@ -590,7 +592,7 @@ def test_dropped_ammo_row_reads_unrepresentable_in_the_slot_table(arena):
     ammo = torps.GetAmmoType(0)
     assert _dump(torps)["_ammo_by_slot"] == [0, _slot(ammo)]
     forget_row(ammo)
-    assert "_nslot" not in ammo.__dict__
+    assert handle_of(ammo) is None
     assert _dump(torps)["_ammo_by_slot"] == [0, nc.REF_UNREPRESENTABLE]
     nc.audit_mirror()
     assert nc.audit_failures() == []

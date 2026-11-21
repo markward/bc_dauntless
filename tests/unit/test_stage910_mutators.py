@@ -21,6 +21,7 @@ capture"). Our design unless labelled.
   ``fn(ship, *dep_args, **kwargs)``, the error capture (messages included),
   ``gc_freeze.note_growth()`` by name, a BaseException propagating.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import builtins
 import itertools
 import re
@@ -221,7 +222,7 @@ _A2_ADDR = {"ain_script_inst_addr": "_script_instance",
 
 
 def _a2_row(obj):
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     if h is None:
         return None
     try:
@@ -393,10 +394,10 @@ def test_an_add_keeps_the_version():
     pl = ai.PriorityListAI_Create(None, "pl")
     s = ai.SequenceAI_Create(None, "seq")
     for node in (pl, s):
-        v0 = _h.combat_dump(node._nslot)["ain_ais_version"]
+        v0 = _h.combat_dump(handle_of(node))["ain_ais_version"]
         node.AddAI(_plain(), 0) if node is pl else node.AddAI(_plain())
         node.AddAI(_NoRow(), 0) if node is pl else node.AddAI(_NoRow())
-        assert _h.combat_dump(node._nslot)["ain_ais_version"] == v0
+        assert _h.combat_dump(handle_of(node))["ain_ais_version"] == v0
 
 
 def test_set_contained_equals_the_old_body():
@@ -570,7 +571,7 @@ def test_row_less_nodes_equal_the_old_bodies():
             try:
                 made = []
                 _all_mutations(made)
-                assert all("_nslot" not in o.__dict__ for o in made)
+                assert all(handle_of(o) is None for o in made)
                 return [sorted((k, type(v).__name__)
                                for k, v in o.__dict__.items()) for o in made]
             finally:
@@ -659,7 +660,7 @@ def test_a_stale_node_raises_as_before():
                  lambda n: n.AddCondition(TGCondition()),
                  lambda n: n.SetScriptModule("No_Such_B5_Script")]
         for node, call in zip(nodes, calls):
-            _h.combat_unregister(node._nslot)
+            _h.combat_unregister(handle_of(node))
             try:
                 call(node)
                 errors.append(None)
@@ -684,7 +685,7 @@ def test_a_stale_node_tests_the_methods_truth_once():
     def scenario(made):
         node = ai.PreprocessingAI_Create(None, "pre")
         made[:] = []
-        _h.combat_unregister(node._nslot)
+        _h.combat_unregister(handle_of(node))
         try:
             node.SetPreprocessingMethod(Method("Update"))
             return None
@@ -1060,7 +1061,7 @@ def test_the_activation_off_the_main_thread_queues_its_writes(monkeypatch):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
         ai_driver._activate_builder(b)
-        assert _h.combat_get_scalar(b._nslot, fid, code) == 0   # queued
+        assert _h.combat_get_scalar(handle_of(b), fid, code) == 0   # queued
     nc.drain()
-    assert _h.combat_get_scalar(b._nslot, fid, code) == 1
+    assert _h.combat_get_scalar(handle_of(b), fid, code) == 1
     assert b._contained_ai.GetName() == "x"

@@ -75,7 +75,6 @@ struct Names {
     PyObject* parent_ship;
     PyObject* parent_subsystem;
     PyObject* deleted;
-    PyObject* nslot;
     PyObject* log_format;
 };
 Names g_n{};
@@ -96,7 +95,6 @@ int intern_all() {
                  {&g_n.parent_ship, "_parent_ship"},
                  {&g_n.parent_subsystem, "_parent_subsystem"},
                  {&g_n.deleted, "_deleted"},
-                 {&g_n.nslot, "_nslot"},
                  {&g_n.log_format, "combat effect queue: %s delivery raised %r"}};
     for (auto& n : names) {
         if (*n.slot != nullptr) continue;
@@ -116,42 +114,12 @@ int need_module() {
 // ── TAKE ────────────────────────────────────────────────────────────────────
 
 // Row `h`'s object if it is still the object `h` names (the deleted
-// _resolve's `row_object(v)` and `o.__dict__.get("_nslot") != v`): a new
-// reference; nullptr with no error for a gone one, with an error on a
-// failure.
+// _resolve's `row_object(v)` and `handle_of(o) != v`): a new reference;
+// nullptr with no error for a gone one.
 PyObject* resolve(std::int64_t h) {
     PyObject* o = rowobj::get(h);
     if (o == nullptr) return nullptr;
-    PyObject* d = k2_dict_of(o);
-    if (d == nullptr) {
-        PyErr_Clear();
-        Py_DECREF(o);
-        return nullptr;
-    }
-    PyObject* s = PyDict_GetItemWithError(d, g_n.nslot);   // borrowed
-    if (s == nullptr) {
-        Py_DECREF(o);
-        return nullptr;   // an error stays set (PyErr_Occurred tells)
-    }
-    int same;
-    if (PyLong_CheckExact(s)) {
-        int overflow = 0;
-        const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-        same = overflow == 0 && v == h;
-    } else {
-        PyObject* want = PyLong_FromLongLong(h);
-        if (want == nullptr) {
-            Py_DECREF(o);
-            return nullptr;
-        }
-        same = PyObject_RichCompareBool(s, want, Py_EQ);
-        Py_DECREF(want);
-        if (same < 0) {
-            Py_DECREF(o);
-            return nullptr;
-        }
-    }
-    if (!same) {
+    if (native_base::handle_of(o) != h) {
         Py_DECREF(o);
         return nullptr;
     }

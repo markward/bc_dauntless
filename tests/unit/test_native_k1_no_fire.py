@@ -20,6 +20,7 @@ logged once per why per session on stderr ("[native-combat] fire control:
 
 Real ships throughout, as tests/unit/test_native_k1_dispatch.py builds them.
 """
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -217,7 +218,7 @@ def test_rowless_ship_is_counted_no_fire(monkeypatch):
             w.tick()
         assert nc.counts()["k1_logged"]["beam_edge"] > 0
         forget_row(galaxy)
-        assert "_nslot" not in galaxy.__dict__
+        assert handle_of(galaxy) is None
         before = nc.counts()["k1_logged"]["beam_edge"]
         lit = [b for b in k1._weapons(g) if b._firing]
         for b in lit:
@@ -373,7 +374,8 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
     """Stage 4d Task 8: the pump's handles are read in C (combat_k2_scan_rows,
     K2's read), each exactly what slot(ship) gave the old Python loop
     (REF_NONE for None) at the same moment, after the session's entry: a
-    ship's Object handle; -1 for a row-less ship, a None `_nslot` and a
+    ship's Object handle; -1 for a row-less ship, an object with no native
+    base and a
     handle of another kind (a Subsystem's). Each -1 is the pump's no-fire,
     unslotted_ship."""
     import types
@@ -381,10 +383,13 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
     try:
         galaxy, vorcha = w.ships["Galaxy"], w.ships["Vorcha"]
         forget_row(vorcha)
-        sub_h = galaxy.GetPhaserSystem().__dict__["_nslot"]
+        sub_h = handle_of(galaxy.GetPhaserSystem())
         assert (sub_h >> nc._KIND_SHIFT) != nc._kind("Object")
-        ships = [galaxy, vorcha, types.SimpleNamespace(_nslot=None),
-                 types.SimpleNamespace(_nslot=sub_h)]
+        class _StandIn(NativeBase):
+            pass
+        stand_in = _StandIn()
+        native_set_handle(stand_in, sub_h)
+        ships = [galaxy, vorcha, types.SimpleNamespace(), stand_in]
         seen = []
         real = nc._h.combat_k1_begin_pump
 
@@ -397,7 +402,7 @@ def test_the_pump_reads_each_ships_slot_in_c(monkeypatch):
         before = nc.counts()["k1_no_fire"]["unslotted_ship"]
         nc.k1_pump(ships, 1.0 / 60.0)
         got, want = seen[0]
-        assert got == want == [galaxy.__dict__["_nslot"], -1, -1, -1]
+        assert got == want == [handle_of(galaxy), -1, -1, -1]
         assert nc.counts()["k1_no_fire"]["unslotted_ship"] == before + 3
     finally:
         w.close()

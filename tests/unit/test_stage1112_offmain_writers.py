@@ -25,6 +25,7 @@ The held compute is the GIL probe's (``combat_gil_probe_arm(holds=1)``):
 the compute waits, GIL released, until the other thread steps. Nothing here
 boots a mission.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 import time
 
@@ -127,7 +128,7 @@ def test_offmain_set_order_never_writes_the_mirror_during_a_compute():
 
     try:
         got = _held(lambda: _h.combat_motion_step_rows(
-            [s.__dict__["_nslot"] for s in ships], -1, 1.0 / 60.0, 0, False),
+            [handle_of(s) for s in ships], -1, 1.0 / 60.0, 0, False),
             during, MOTION_TIMER)
         # The thread wrote no mirror state; its order is in place.
         assert got["epoch"][0] == got["epoch"][1], got
@@ -294,7 +295,7 @@ def test_step_scan_writers_raise_off_the_main_thread(name, call):
 def test_b1_state_writers_raise_off_the_main_thread(name, call):
     from tests.helpers.sdk_ai_world import world
     ships, _target = world(n_ships=1)
-    h = ships[0].__dict__["_nslot"]
+    h = handle_of(ships[0])
     before = _h.combat_defensive_cloak_state(h)
     out = _on_thread(lambda: call(h))
     err = out.get("error")

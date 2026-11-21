@@ -18,6 +18,7 @@ The engine side must also never enter the Python the C stands in for
 / ``session_ended``), while the oracle side does: so a scene proves both
 that a session ran and that it ran in C.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import contextlib
 import inspect
@@ -217,7 +218,7 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
             w.clock[0] += 0.2
             nc.k1_pump(w.ships, 0.2)
         cleared = (_h.combat_get_ids(
-            ph.__dict__["_nslot"],
+            handle_of(ph),
             ws.WeaponSystem.__dict__["_target_list"]._id()) == (),  # owned-guard: the class's descriptor, not an instance field
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
@@ -392,7 +393,7 @@ def test_no_row_system_is_a_logged_no_fire():
         mp.setattr(sys, "stderr", err)
         loose = ws.PhaserSystem("Loose")
         nc.hand_back_owned(loose)       # its owned values into its dict
-        mp.delitem(loose.__dict__, "_nslot")
+        native_set_handle(loose, -1)    # row-less (its row let go of)
         nc.k1_system(loose, 0.0)
         nc.k1_system(loose, 0.0)
         return err.getvalue(), nc.counts()["k1_no_fire"]["no_row"]
@@ -468,7 +469,7 @@ def test_tractor_start_writes_intent_before_the_session():
         # counted k1_no_fire tractor_row.
         loose = ws.TractorBeamSystem("Loose")
         nc.hand_back_owned(loose)       # its owned values into its dict
-        mp.delitem(loose.__dict__, "_nslot")
+        native_set_handle(loose, -1)    # row-less (its row let go of)
         no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
             lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))

@@ -21,6 +21,7 @@ checked bit-exact against the formula worked out here from the oracle's
 contact inputs. Unit tests have no renderer: the shield pass is absent, so
 the drain pushes nothing and only the capture shows it (Review Focus 5).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -239,7 +240,7 @@ def test_shielded_rest_presents_natively_bit_exact(monkeypatch, instance,
         ref, nat, instance, None if view is None else INST_SHIFT)
     assert all(h[2] is not None for h in nat.as_hits())  # a live instance
     assert [(b, t) for b, t, *_ in nat.captured] == [
-        (bank.__dict__["_nslot"], nc.slot(nat.w.ships["Vorcha"]))
+        (handle_of(bank), nc.slot(nat.w.ships["Vorcha"]))
         for bank in nat.w.lit]
     assert ref.hits == nat.hits == []           # no Python shield_hit
     c = nat.counts
@@ -310,7 +311,7 @@ def test_unknown_shields_rest_goes_to_python(monkeypatch, instance):
     assert nat.counts["k2_records"] > 0, nat.counts
     refused = {k: n for k, n in nat.counts["k2_refusals"].items() if n}
     assert refused == {"shields_block": len(nat.w.lit) - 1}, refused
-    bank = nat.w.point_blank.__dict__["_nslot"]
+    bank = handle_of(nat.w.point_blank)
     assert [e[0] for e in nat.drained] == [bank], nat.drained
     assert [e[12] for e in nat.drained] == [None]
     assert nat.hits == [] and nat.captured == [] and nat.contacts() == []

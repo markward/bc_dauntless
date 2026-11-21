@@ -4,6 +4,7 @@
 #include "getters_internal.h"
 
 #include "combat_write_apply.h"  // rowobj: kRef resolves a handle
+#include "native_base.h"
 #include "owned_descr.h"         // read-your-writes: pending_off_main
 
 #include <array>
@@ -26,7 +27,7 @@ namespace dauntless::host::method_getters::detail {
 // * kRef: OwnedRef, or OwnedMountRef which reads as it does (Stage 7b
 //   Task 1; built while the Q5 rule read B, kept under the A ruling as a
 //   kind available to the C getters: spec 2026-11-18 §3.2 Outcome), its
-//   `_get_slow` replicated: `_nslot` ->
+//   `_get_slow` replicated: the object's handle ->
 //   the row's ref -> a handle's object (THE ROW OBJECT TABLE, rowobj; None
 //   for a collected one) or None for -1; a -2 (the referent the row cannot
 //   name, held in `<name>_keep`) is the descriptor's own read
@@ -35,11 +36,11 @@ namespace dauntless::host::method_getters::detail {
 // * kScalar / kPoint / kOptTuple: OwnedScalar, OwnedPoint, OwnedOptTuple,
 //   whose __get__ (native_combat.OwnedField.__get__ / _off_row,
 //   _OwnedAggregate.__get__, OwnedPoint._off_row / _read,
-//   OwnedOptTuple._read) is replicated in order: `_nslot` in the dict -> the
+//   OwnedOptTuple._read) is replicated in order: a row handle -> the
 //   row (a stale handle, the mirror's ValueError, falls through) -> the dict
 //   -> `_off_row`: AttributeError(name), or None for an optional point never
-//   set. No mirror flag is read: an object has `_nslot` only while its row
-//   is pushed (Stage 7a D1, spec §2.2), so the descriptor tests none.
+//   set. No mirror flag is read: an object carries a handle only while its
+//   row is pushed (Stage 7a D1, spec §2.2), so the descriptor tests none.
 // * kGetSet: a getset descriptor (an object's `__dict__`); only the class
 //   fact is used.
 // * kRefList (Stage 7b): an OwnedRefList; owned_ref_list_row gives its
@@ -59,8 +60,8 @@ namespace dauntless::host::method_getters::detail {
 // descriptor resolved from its owner class (identity; decided per type
 // version, the 4a mechanism, never per call), the descriptor is of the kind
 // replicated (checked once, at resolve), the instance dict is built and
-// holds only exact-str keys, and `_nslot` is absent or an exact int within
-// int64. Anything else is
+// holds only exact-str keys (the handle is the native base's,
+// native_base.h). Anything else is
 // PyObject_GetAttr(self, name), which runs the descriptor itself. A type
 // whose MRO puts another object under the name (Torpedo's `_radius`
 // property, a test's shadowing class) therefore takes the generic read; an
@@ -270,30 +271,8 @@ PyObject* fast_dict(FieldRef& f, PyObject* self) {
 #endif
 }
 
-// `d.get("_nslot")` for the fast path: 1 with *h (an exact int within
-// int64), 0 absent; -1 anything else (None, an int subclass, a big int, a
-// str: the descriptor's own read decides what that does). No Python runs
-// (str keys only).
-int peek_nslot(PyObject* d, long long* h) {
-    PyObject* v = PyDict_GetItemWithError(d, nslot_name());
-    if (v == nullptr) {
-        if (PyErr_Occurred()) {
-            PyErr_Clear();
-            return -1;
-        }
-        return 0;
-    }
-    if (!PyLong_CheckExact(v)) return -1;
-    int overflow = 0;
-    *h = PyLong_AsLongLongAndOverflow(v, &overflow);
-    if (overflow != 0 || (*h == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    return 1;
-}
-
-// The instance's fast-path state for an owned read: the dict and `_nslot`.
+// The instance's fast-path state for an owned read: the dict, and the row
+// handle the object carries (native_base.h; *has 1 with *h, 0 none).
 // 1 fast (both set), 0 generic, -1 error. The instance dict is borrowed, so
 // it is taken only after the last point where Python can run (resolve_field's
 // imports; Stage 4b Task 4, a Task 3 review carry).
@@ -305,8 +284,8 @@ int owned_fast(FieldRef& f, PyObject* self, PyObject** d, int* has, long long* h
     if (owned_descr::pending_off_main()) return 0;
     *d = fast_dict(f, self);
     if (*d == nullptr) return 0;
-    *has = peek_nslot(*d, h);
-    if (*has < 0) return 0;
+    *h = native_base::handle_of(self);
+    *has = *h >= 0 ? 1 : 0;
     fast_hit(kFastOwnedFast);
     return 1;
 }

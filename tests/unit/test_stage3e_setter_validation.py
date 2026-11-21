@@ -4,6 +4,7 @@ hold raises TypeError before any write, with or without a row, and changes
 nothing: the object keeps its row (`_nslot`), the old value reads back and
 the row's dump is byte-identical. Before 3e the same write dropped the
 object's row (native_combat._drop, deleted in Stage 3e Task 5)."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
 
 import pytest
@@ -151,13 +152,13 @@ def test_bad_write_raises_and_changes_nothing(case, row):
     obj = factory()
     setattr(obj, name, good)
     _maybe_forget(row)
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     assert (h is not None) == row
     before = _snap(getattr(obj, name))
     dump = repr(_h.combat_dump(h)) if row else None
     with pytest.raises(TypeError):
         setattr(obj, name, bad)
-    assert obj.__dict__.get("_nslot") == h
+    assert handle_of(obj) == h
     assert _snap(getattr(obj, name)) == before
     if row:
         assert repr(_h.combat_dump(h)) == dump
@@ -171,12 +172,12 @@ def test_set_at_rejects_a_non_number(field, row):
     sub = ShieldSubsystem("V")
     setattr(sub, field, [0.5] * 6)
     _maybe_forget(row)
-    h = sub.__dict__.get("_nslot")
+    h = handle_of(sub)
     before = _snap(getattr(sub, field))
     desc = ShieldSubsystem.__dict__[field]
     with pytest.raises(TypeError):
         desc.set_at(sub, 0, "x")
-    assert sub.__dict__.get("_nslot") == h
+    assert handle_of(sub) == h
     assert _snap(getattr(sub, field)) == before
 
 
@@ -226,7 +227,7 @@ def test_a_total_encoding_validates_before_any_write(factory, name, good,
     with pytest.raises(TypeError):
         setattr(obj, name, bad)
     assert _snap(getattr(obj, name)) == before
-    assert ("_nslot" in obj.__dict__) is row
+    assert (handle_of(obj) is not None) is row
 
 
 def test_set_at_without_a_row_stores_what_the_row_would_hold():
@@ -241,13 +242,13 @@ def test_set_at_without_a_row_stores_what_the_row_would_hold():
     ShieldSubsystem._current_shields.set_at(sub, 0, "2.5")
     ShieldSubsystem._ramp_fraction.set_at(sub, 1, "0.25")
     # Row-less, the owned getter reads the stored list itself.
-    assert "_nslot" not in sub.__dict__
+    assert handle_of(sub) is None
     assert sub._current_shields[0] == 2.5
     assert type(sub._current_shields[0]) is float
     assert sub._ramp_fraction[1] == 0.25
     assert type(sub._ramp_fraction[1]) is float
     nc.register(sub, "Subsystem")
-    assert "_nslot" in sub.__dict__
+    assert handle_of(sub) is not None
     assert sub._current_shields[0] == 2.5
     assert sub._ramp_fraction[1] == 0.25
 
@@ -269,9 +270,9 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     refuse, CASES)."""
     obj = factory()
     _maybe_forget(row)
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     setattr(obj, name, value)
-    assert obj.__dict__.get("_nslot") == h
+    assert handle_of(obj) == h
 
 
 # The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar.
@@ -359,6 +360,6 @@ def test_sdk_setters_normalise_before_validation(row):
     assert phasers.GetPowerLevel() == 1
     assert type(phasers.GetPowerLevel()) is int
     for obj in (sub, ship, phasers):
-        assert ("_nslot" in obj.__dict__) == row
+        assert (handle_of(obj) is not None) == row
     if row:
-        assert _h.combat_dump(phasers.__dict__["_nslot"])["_power_level"] == 1
+        assert _h.combat_dump(handle_of(phasers))["_power_level"] == 1

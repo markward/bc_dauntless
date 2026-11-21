@@ -1,5 +1,6 @@
 """Mirror inputs the native collision step needs: the warp state and the
 set-frame table. Each C++ twin must agree with the Python it replaces."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import itertools
 
 import pytest
@@ -26,7 +27,7 @@ def teardown_function(_):
 
 
 def _handle(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def test_is_warping_matches_python():

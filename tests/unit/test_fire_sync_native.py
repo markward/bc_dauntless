@@ -24,6 +24,7 @@ A TEST of our design throughout; the frozen Python body is the reference.
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 import weakref
@@ -147,7 +148,7 @@ def _row_target_subsystem(ship):
     """The ship row's `_target_subsystem`: REF_NONE / REF_UNREPRESENTABLE as
     the int, a handle as the object it names (labels compare by what it
     is)."""
-    h = _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
+    h = _h.combat_dump(handle_of(ship))["_target_subsystem"]
     return h if h < 0 else nc.row_object(h)
 
 
@@ -468,7 +469,7 @@ def _scene(mp):
 
 
 def _ship_row_ref(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])["_target_subsystem"]
+    return _h.combat_dump(handle_of(ship))["_target_subsystem"]
 
 
 def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
@@ -489,7 +490,7 @@ def test_the_c_store_writes_the_row_pops_the_name_and_keeps(monkeypatch):
         finally:
             sys.setprofile(None)
         assert seen == []
-        assert _ship_row_ref(g) == shield.__dict__["_nslot"]
+        assert _ship_row_ref(g) == handle_of(shield)
         assert "_target_subsystem" not in g.__dict__  # owned-guard: the C store pops it
         assert g.__dict__["_target_subsystem_keep"] is shield
         assert g.GetTargetSubsystem() is shield
@@ -574,7 +575,7 @@ def test_an_off_main_sync_is_queued_by_the_descriptor(monkeypatch):
         assert not err, err
         assert _ship_row_ref(w.galaxy) == nc.REF_NONE      # queued
         nc.drain()
-        assert _ship_row_ref(w.galaxy) == shield.__dict__["_nslot"]
+        assert _ship_row_ref(w.galaxy) == handle_of(shield)
         assert w.galaxy.GetTargetSubsystem() is shield
     finally:
         w.close()

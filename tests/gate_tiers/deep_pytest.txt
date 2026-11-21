@@ -1748,7 +1748,6 @@ tests/unit/test_native_proximity_pass_quiet.py::test_the_held_table_is_released_
 tests/unit/test_native_row_cost_census.py
 tests/unit/test_native_row_free_events.py
 tests/unit/test_native_row_object_table.py
-tests/unit/test_native_row_tokens.py
 tests/unit/test_native_sdk_weapon_routes.py
 tests/unit/test_native_start_firing.py::test_a_patch_is_called
 tests/unit/test_native_start_firing.py::test_a_patch_of_its_own_surface_is_not_seen

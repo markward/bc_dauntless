@@ -26,7 +26,8 @@ A row and object dump (:func:`dump`):
   attribute: ``"<absent>"`` when it raises AttributeError (unset: absent
   and default are different contracts, spec §4.3);
 * ``dict``: the object's ``__dict__`` keys with their value's type name
-  (the row token and its handle number masked).
+  (the row token and its handle number masked; since C runtime phase 2
+  Task 5 both live in the native base and are shown as recorded).
 
 Labels: AI nodes ``n<k>`` by ``GetID`` offset, conditions ``c<k>`` by
 ``GetObjID`` offset, ships by name, anything else by type name. Floats by
@@ -34,6 +35,7 @@ hex. Our design (test plumbing).
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import itertools
 
 from tests.helpers import contract_vectors as cv
@@ -130,7 +132,7 @@ def dump(obj, ctx: Ctx) -> dict:
     import _dauntless_host as _h
     from engine.appc import native_combat as nc
     d = obj.__dict__
-    h = d.get("_nslot")
+    h = handle_of(obj)
     out = {"type": type(obj).__name__, "label": ctx.label(obj)}
     if h is None:
         out["row"] = None
@@ -167,7 +169,16 @@ def dump(obj, ctx: Ctx) -> dict:
         attrs[name] = ctx.value(_attr(obj, name)) if _attr(
             obj, name) is not ABSENT else ABSENT
     out["attrs"] = attrs
-    out["dict"] = {k: type(v).__name__ for k, v in sorted(d.items())}
+    dd = {k: type(v).__name__ for k, v in d.items()}
+    if h is not None:
+        # The row bookkeeping the instance dict held until C runtime phase 2
+        # Task 5 -- the row token and the handle, now the native base's
+        # (native/src/host/native_base.h) -- shown as this representation
+        # vector recorded it (it retires at Task 17, replaced by
+        # p2_ai_node_behaviour). A row-less object showed neither.
+        dd["_nrow"] = "RowToken"
+        dd["_nslot"] = "int"
+    out["dict"] = {k: dd[k] for k in sorted(dd)}
     return _pre_a2_shape(obj, out)
 
 

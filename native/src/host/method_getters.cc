@@ -1031,11 +1031,9 @@ PyMethodDef kDefs[] = {
 }  // namespace
 
 int init_names() {
-    // The names a type verdict reads (it cannot report an error), and the
-    // shared row key (app_rows.h's nslot_name, read where errors are
-    // cleared): interned here, once, so they are never nullptr after a
-    // successful import.
-    if (getattribute_name() == nullptr || nslot_name() == nullptr) return -1;
+    // The names a type verdict reads (it cannot report an error): interned
+    // here, once, so they are never nullptr after a successful import.
+    if (getattribute_name() == nullptr) return -1;
     if (g_object_getattribute == nullptr) {
         g_object_getattribute = _PyType_Lookup(&PyBaseObject_Type, g_getattribute_name);
         if (g_object_getattribute == nullptr) {

@@ -17,6 +17,7 @@ before the drain while the main thread reads the row (§5.4); MetaNebula's
 spheres are a whole write and `GetNebulaSpheres` a list equal to the
 spheres added; `_seed` is None until derived; one-argument `SetupDamage`
 reads (0.0, 0.0). Boots nothing."""
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -114,7 +115,7 @@ def test_the_b7_fields_are_row_owned_with_a_row():
         assert _hex(d[key]) == _hex(want[name]), name
         assert type(getattr(t, name)) is float
         assert _hex(getattr(t, name)) == _hex(want[name]), name
-    assert d["target"] == target.__dict__["_nslot"]
+    assert d["target"] == handle_of(target)
     assert t._target_ship is target
     assert t.GetTargetID() == target.GetObjID()
     off = t._target_offset
@@ -237,7 +238,9 @@ def test_an_attributed_key_whose_target_lost_its_row_hands_back_its_target():
     t._mount_key = (target, 1.0, 2.0, 3.0, sub)
     assert _row(t)["mount_attributed"] == 1
     nc.hand_back_owned(target)
-    _h.combat_unregister(target.__dict__.pop("_nslot"))
+    _popped = handle_of(target)
+    native_set_handle(target, -1)
+    _h.combat_unregister(_popped)
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
     assert _row(t)["mount_attributed"] == 1
     assert t._target_ship is target
@@ -346,7 +349,7 @@ def test_the_torpedo_ref_binding_reads_the_row():
     h = t.__dict__["_k3_row"]
     assert _h.combat_torp_get_ref(h, fid) == -1
     t._target_ship = target
-    assert _h.combat_torp_get_ref(h, fid) == target.__dict__["_nslot"]
+    assert _h.combat_torp_get_ref(h, fid) == handle_of(target)
     forget_row(target)                  # the wipe: a new torpedo row too
     h = t.__dict__["_k3_row"]
     assert _h.combat_torp_get_ref(h, fid) == nc.REF_UNREPRESENTABLE
@@ -369,7 +372,7 @@ def test_no_b8_name_is_in_the_dict_while_the_row_lives():
     neb.AddNebulaSphere(1, 2, 3, 4)
     neb.SetupDamage(5, 6)
     neb.GetSeed()
-    assert "_nslot" in neb.__dict__
+    assert handle_of(neb) is not None
     for name in B8:
         assert name not in neb.__dict__, name  # owned-guard: asserts the row owns it (absent from __dict__)
 
@@ -391,7 +394,7 @@ def test_get_nebula_spheres_is_a_list_equal_to_the_spheres_added(rowless):
     assert len(neb.GetNebulaSpheres()) == 2
     if not rowless:
         assert [_hex(*s) for s in
-                _h.combat_dump(neb.__dict__["_nslot"])["spheres"]] == \
+                _h.combat_dump(handle_of(neb))["spheres"]] == \
             [_hex(*s) for s in neb.GetNebulaSpheres()]
 
 
@@ -424,7 +427,7 @@ def test_the_seed_is_none_until_derived_from_the_first_centre(rowless):
     assert _hex(*neb._seed) == _hex(*seed_for(100.0, -50.0, 25.0))
     assert neb.GetSeed() == seed                # written once
     if not rowless:
-        assert _hex(*_h.combat_dump(neb.__dict__["_nslot"])["_seed"]) == \
+        assert _hex(*_h.combat_dump(handle_of(neb))["_seed"]) == \
             _hex(*seed)
 
 
@@ -444,7 +447,7 @@ def test_one_argument_setup_damage_reads_zero_zero():
     assert all(type(x) is float for x in neb.GetDamage())
     neb.SetupDamage(1.0)                        # Multi6's one-argument form
     assert neb.GetDamage() == (0.0, 0.0)
-    assert _h.combat_dump(neb.__dict__["_nslot"])["_damage"] == [0.0, 0.0]
+    assert _h.combat_dump(handle_of(neb))["_damage"] == [0.0, 0.0]
 
 
 @pytest.mark.parametrize("name, bad", [
@@ -482,7 +485,7 @@ def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
     t.SetDamage(140.0)
     t.SetLifetime(9.0)
     t._target_ship = target
-    _h.combat_unregister(target.__dict__["_nslot"])     # its handle: stale
+    _h.combat_unregister(handle_of(target))     # its handle: stale
     rows = _h.combat_torp_size()
     with pytest.raises(nc._StaleReferent):
         projectiles.register(t)
@@ -493,7 +496,7 @@ def test_a_put_that_meets_a_stale_referent_leaves_the_torpedo_rowless():
     for name in nc._TORP_OWNED:
         assert name in t.__dict__, name  # owned-guard: a row-less value
     projectiles._active.remove(t)
-    target.__dict__.pop("_nslot")
+    native_set_handle(target, -1)
 
 
 def test_a_stale_referent_put_raises_once_not_at_every_rebuild():
@@ -507,7 +510,7 @@ def test_a_stale_referent_put_raises_once_not_at_every_rebuild():
     t = Torpedo()
     t.SetDamage(140.0)
     t._target_ship = target
-    _h.combat_unregister(target.__dict__["_nslot"])     # its handle: stale
+    _h.combat_unregister(handle_of(target))     # its handle: stale
     with pytest.raises(nc._StaleReferent):
         projectiles.register(t)
     for _ in range(3):
@@ -515,7 +518,7 @@ def test_a_stale_referent_put_raises_once_not_at_every_rebuild():
         nc._k3_table_current()
     assert "_k3_row" not in t.__dict__
     assert t.GetDamage() == 140.0 and t._target_ship is target
-    target.__dict__.pop("_nslot")       # no row: the target is -2 now
+    native_set_handle(target, -1)       # no row: the target is -2 now
     nc.torpedo_table_clear()
     nc.torpedo_table_rebuild(projectiles._active)
     assert "_k3_row" in t.__dict__
@@ -532,7 +535,7 @@ def test_the_off_main_read_skips_a_queued_write_the_drain_refuses():
     target = App.ShipClass_Create("B7RowTargetN1")
     stale = App.ShipClass_Create("B7StaleTargetN1")
     t._target_ship = target
-    _h.combat_unregister(stale.__dict__["_nslot"])      # its handle: stale
+    _h.combat_unregister(handle_of(stale))      # its handle: stale
 
     def work():
         t._target_ship = stale
@@ -542,4 +545,4 @@ def test_the_off_main_read_skips_a_queued_write_the_drain_refuses():
     assert got["t"] is target
     nc.drain()                                  # refused there, logged
     assert t._target_ship is target
-    stale.__dict__.pop("_nslot")
+    native_set_handle(stale, -1)

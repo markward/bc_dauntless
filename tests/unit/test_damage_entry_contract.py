@@ -16,6 +16,7 @@ entries kind by kind, in order, so the entries must encode natively:
 * ONE gone-object rule: an entry whose subject (its ship, a subsystem's
   ship) is gone at delivery is skipped the same way in both arms.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import App
 import pytest
 
@@ -252,7 +253,7 @@ def _as_native(kind, ops):
     out = []
     for letter, v in zip(layout, ops):
         if letter == "R":
-            out.append(-1 if v is None else v.__dict__["_nslot"])
+            out.append(-1 if v is None else handle_of(v))
         elif letter == "H":
             out.append(-1 if v is None else v)
         else:
@@ -351,8 +352,10 @@ def test_a_kernel_entry_whose_subjects_row_was_freed_is_skipped(monkeypatch):
     monkeypatch.setattr(ship_death, "deliver_splash", splashed.append)
     ship = _ship()
     _h.combat_effect_post_typed(eq.SPLASH, eq.OPERANDS[eq.SPLASH],
-                                ship.__dict__["_nslot"])
-    nc.unregister_handle(ship.__dict__.pop("_nslot"))    # its row freed
+                                handle_of(ship))
+    _popped = handle_of(ship)
+    native_set_handle(ship, -1)
+    nc.unregister_handle(_popped)    # its row freed
     eq.boundary()
     assert splashed == []
     assert eq.counts()["skipped_gone"] == 1

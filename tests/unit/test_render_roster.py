@@ -16,6 +16,7 @@ is counted (``render_roster_unrowed``); the feed items refuse it
 ``render_roster_entries()`` is ``[(handle, value)]`` in order, the handle
 the entry's LIVE Object row (-1 for none or a freed one). Boots nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
 import pytest
@@ -58,7 +59,7 @@ def _iid():
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
@@ -157,14 +158,14 @@ def test_render_roster_recycled_row_is_a_new_entry():
     a = _ship("a")
     ia = _iid()
     m = fake_instances.make({a: ia})
-    ha = a.__dict__["_nslot"]
+    ha = handle_of(a)
     assert nrf.note_path(a, "ships", True) is False
     assert nrf.note_path(a, "ships", True) is False
     # (1) a's row freed while a stays in the map (forget_rows), then a new
     # object registered: a's entry is row-less, never the new row's.
     forget_row(a)
     b = _ship("b")
-    hb = b.__dict__["_nslot"]
+    hb = handle_of(b)
     assert hb != ha
     _check(m)
     assert _h.render_roster_entries() == [(-1, ia)]
@@ -189,7 +190,7 @@ def test_a_dropped_entry_forgets_its_paths_and_native_caches(monkeypatch):
     i = _iid()
     m = fake_instances.make({s: i})
     nrf.note_path(s, "cloak", True)
-    _h.render_feed_glow_register(s.__dict__["_nslot"], i, [], False)
+    _h.render_feed_glow_register(handle_of(s), i, [], False)
     assert _h.render_feed_glow_cached() == 1
     del m[s]
     assert _h.render_feed_glow_cached() == 0

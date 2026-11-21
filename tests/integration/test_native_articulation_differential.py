@@ -23,6 +23,7 @@ state in the native arm (whose Python dicts, the temporary read-back until
 Task 13, must equal it too), and the mirror's derived ``has_posed_parts``
 and pose table. Everything posed_fight records is compared as well.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -101,7 +102,7 @@ def _python_state(ship):
 def _native_state(ship):
     """The same, read from the C++ state."""
     poses_set, trs_set, _bad, poses, trs = _h.combat_art_state(
-        ship.__dict__["_nslot"])
+        handle_of(ship))
 
     def pose(r9, t3):
         return (tuple(c.hex() for c in r9), tuple(c.hex() for c in t3))
@@ -113,7 +114,7 @@ def _native_state(ship):
 
 
 def _table(ship):
-    row = _h.combat_dump(ship.__dict__["_nslot"])
+    row = _h.combat_dump(handle_of(ship))
     return (row["has_posed_parts"],
             [(tuple(c.hex() for c in r), tuple(c.hex() for c in t),
               bool(i), bool(dt)) for r, t, i, dt in row["part_poses"]])
@@ -154,7 +155,7 @@ class _Arm:
         row = []
         for ship in scene.ships:
             state = _python_state(ship)
-            if self.env is ON and "_nslot" in ship.__dict__:
+            if self.env is ON and handle_of(ship) is not None:
                 # Getter consistency only: the row owns the state (Stage 3c
                 # Task 13), so the Python reads ARE the row's values. What
                 # pins the native step is the arm-against-oracle compare

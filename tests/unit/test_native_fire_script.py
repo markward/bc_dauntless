@@ -26,6 +26,7 @@ systems' rows and owned fields, the fire events in delivery order, the
 mirror's counters moved), so what those calls did is compared, not that they
 were made. Plus Review Focus 4 (a callback that removes the target
 mid-Update) and 5 (a FireScript method patched after a native call)."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import re
@@ -1446,7 +1447,7 @@ def test_fire_script_reads_row_acceleration():
     nc.configure({})
     try:
         ship = App.ShipClass_Create("Accel")
-        assert "_nslot" in ship.__dict__
+        assert handle_of(ship) is not None
         ship._acceleration = (1.0, 2.0, 3.0)
         assert _h.combat_ai_fire_read_acceleration(ship) == (1.0, 2.0, 3.0)
         ship._acceleration = None
@@ -1470,7 +1471,7 @@ def _reader_modes_ships(mode, monkeypatch):
     if mode == "rowless":
         forget_row(ship)
     if mode == "preconfigure":
-        assert "_nslot" not in ship.__dict__
+        assert handle_of(ship) is None
     return ship
 
 

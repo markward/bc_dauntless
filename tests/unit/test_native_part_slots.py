@@ -17,6 +17,7 @@ Every input of the resolution bumps the generation, so a slot whose inputs
 changed reads stale (a fallback), never a wrong part. No kernel reads these
 yet; these tests pin the pushes, the triggers and the audit.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -103,7 +104,7 @@ def scene():
 
 
 def _row(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _hx(values):
@@ -241,7 +242,7 @@ def test_deferred_registration_pushes_tables_and_mount_order():
         assert nc._enabled
         _assert_table_matches(bop)
         assert _row(bop)["mount_order"] == [
-            s.__dict__["_nslot"] for s in combat._iter_subsystems(bop)]
+            handle_of(s) for s in combat._iter_subsystems(bop)]
         assert _h.combat_part_gen() == nc.part_gen()
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
@@ -459,7 +460,7 @@ def test_subsystem_moved_to_another_ship_reads_stale(scene):
 # ── Mount order ──────────────────────────────────────────────────────────────
 
 def _handles(subs):
-    return [s.__dict__["_nslot"] for s in subs]
+    return [handle_of(s) for s in subs]
 
 
 def test_mount_order_matches_iter_subsystems(scene):
@@ -473,7 +474,7 @@ def test_mount_order_matches_iter_subsystems(scene):
     system.AddChildSubsystem(extra)
     order = _row(galaxy)["mount_order"]
     assert order == _handles(combat._iter_subsystems(galaxy))
-    assert extra.__dict__["_nslot"] in order
+    assert handle_of(extra) in order
     # A new top-level subsystem (a cloak on the Galaxy).
     cloak = ss.ShipSubsystem("Cloak")
     galaxy.SetCloakingSubsystem(cloak)
@@ -542,9 +543,12 @@ def test_before_configure_pushes_nothing(monkeypatch):
         # The collision piece mirror has no switch (our design: the native
         # collision step is the only path since stage 1 closed), so its
         # pushes are expected here; every other push must stay silent.
+        # `handle_of` is a read of an object's native base (Task 5: it
+        # was an instance-dict read the recorder never saw).
         assert [n for n in rec.names
                 if not n.startswith("combat_coll_")
-                and n != "combat_part_stale_ships"] == []
+                and n != "combat_part_stale_ships"
+                and n != "handle_of"] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
 
@@ -554,7 +558,7 @@ def test_audit_mirror_compares_pose_table(scene):
     _cruise(bop)
     nc.resolve_stale_part_slots([bop, galaxy])
     _audit_clean()
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     table = _row(bop)["part_poses"]
     r, t, identity, det = table[0]
     bad = [(tuple(r[:8]) + (r[8] + 1e-12,), t, identity, det)] + table[1:]
@@ -568,9 +572,9 @@ def test_audit_mirror_compares_slots_and_mount_order(scene):
     _cruise(bop)
     nc.resolve_stale_part_slots([bop, galaxy])
     sub, _names = _wing_cannon(bop)
-    sh = sub.__dict__["_nslot"]
+    sh = handle_of(sub)
     _h.combat_set_part_slot(sh, -1, nc.part_gen())      # fresh, wrong
-    _h.combat_set_mount_order(galaxy.__dict__["_nslot"], [])
+    _h.combat_set_mount_order(handle_of(galaxy), [])
     nc.audit_mirror()
     failures = nc.audit_failures()
     assert (type(sub).__name__, "part_slot") in failures
@@ -678,7 +682,7 @@ def test_a_leaf_learned_after_register_is_resolved(scene, resolved):
     nc.resolve_stale_part_slots([bop, galaxy, late])
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert resolved == [late]
-    assert nc._resolved_gen[late.__dict__["_nslot"]] == nc.part_gen()
+    assert nc._resolved_gen[handle_of(late)] == nc.part_gen()
 
 
 def test_a_leaf_assigned_directly_is_resolved(scene, resolved):
@@ -723,7 +727,7 @@ def test_a_re_registered_ship_is_resolved(scene, resolved):
     forget_row(galaxy)
     nc.drain()
     nc.register(galaxy, "Object")
-    assert "_nslot" in galaxy.__dict__
+    assert handle_of(galaxy) is not None
     nc.resolve_stale_part_slots([bop, galaxy])
     assert galaxy in resolved
 
@@ -832,7 +836,7 @@ def _held_pending(bop, galaxy):
     _settle(bop, galaxy, held)
     nc.bump_part_gen()
     _settle(bop, galaxy)
-    assert held.__dict__["_nslot"] in nc._part_pending
+    assert handle_of(held) in nc._part_pending
     return held
 
 
@@ -847,10 +851,10 @@ def test_a_pending_ship_in_no_list_costs_no_python_per_listed_ship(
     assert many == few, (few, many)
     # Still pending (THE PENDING SET: a later sweep of a list holding it
     # resolves it).
-    assert held.__dict__["_nslot"] in nc._part_pending
+    assert handle_of(held) in nc._part_pending
     nc.resolve_stale_part_slots([bop, held])
     assert visits == [held]
-    assert nc._resolved_gen[held.__dict__["_nslot"]] == nc.part_gen()
+    assert nc._resolved_gen[handle_of(held)] == nc.part_gen()
 
 
 def test_the_sweep_visits_exactly_the_stale_ships_of_the_list(
@@ -893,7 +897,7 @@ def test_a_ship_made_pending_during_a_sweep_is_resolved_in_it(
     nc.resolve_stale_part_slots([bop, galaxy, late, later])
     assert nc.part_gen() == gen         # no bump: the pending set's path
     assert visits == [late, later]
-    assert nc._resolved_gen[later.__dict__["_nslot"]] == gen
+    assert nc._resolved_gen[handle_of(later)] == gen
 
 
 def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
@@ -905,7 +909,7 @@ def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
     _settle(bop, galaxy)
     gen = nc.part_gen()
     bop._articulation_leaf = LEAF
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     assert h in nc._part_pending and nc.part_gen() == gen
     visits.clear()
     nc.resolve_stale_part_slots([bop, galaxy])
@@ -944,7 +948,7 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
     names = articulation.posed_part_names(late)
     assert names == ("left wing", "left wing01", "aaa")
     _assert_table_matches(late)
-    assert nc._slot_names[late.__dict__["_nslot"]] == names
+    assert nc._slot_names[handle_of(late)] == names
     assert nc.part_gen() == gen
 
 
@@ -957,7 +961,7 @@ def test_a_new_order_before_any_resolution_bumps_the_generation(scene):
                  at=(0.0, -300.0, 0.0))
     assert articulation.leaf_for(late) == LEAF
     _cruise(late)
-    assert late.__dict__["_nslot"] not in nc._resolved_gen
+    assert handle_of(late) not in nc._resolved_gen
     gen = nc.part_gen()
     _forced_name(late, None, None)
     assert nc.part_gen() == gen + 1
@@ -973,7 +977,7 @@ def test_names_recorded_while_unposed_bump_when_posed_in_a_new_order(scene):
                  at=(0.0, -300.0, 0.0))
     assert articulation.leaf_for(late) == LEAF
     assert nc._posed_flag(late) == 0
-    h = late.__dict__["_nslot"]
+    h = handle_of(late)
     assert nc._slot_names[h] == articulation.posed_part_names(late)
     gen = nc.part_gen()
     _forced_name(late, None, None)

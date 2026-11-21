@@ -290,12 +290,25 @@ def clear_implements_cache() -> None:
     _IMPLEMENTS_CACHE.clear()
 
 
-class TGObject:
+class TGObject(_h.NativeBase):
+    """The root of every App class. Its C base, ``_dauntless_host.NativeBase``
+    (native/src/host/native_base.h; C runtime phase 2 Task 5), carries the
+    object's native records -- its combat-mirror row handle and, for an
+    ObjectClass, its transform slot -- and frees them, deferred to the next
+    drain point, when the object dies. Read the handle with
+    ``_dauntless_host.handle_of(obj)`` (None: no row). The instance
+    ``__dict__``, ``__weakref__``, ``isinstance`` and class-attribute
+    assignment are a plain class's."""
+
     def __init_subclass__(cls, **kwargs):
         # BC's surface for the class, as explicit marked stubs
         # (engine/core/app_surface.py; Stage 4d). TGAction's own hook calls
-        # this first, then wraps its Play/Start.
+        # this first, then wraps its Play/Start. Not for the property
+        # classes (`_app_surface_bag`: engine/appc/properties.py), whose
+        # data-bag catch-all is their surface.
         super().__init_subclass__(**kwargs)
+        if getattr(cls, "_app_surface_bag", False):
+            return
         _app_surface.install(cls)
 
     def __init__(self):

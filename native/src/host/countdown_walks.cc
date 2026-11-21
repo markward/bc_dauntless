@@ -19,6 +19,7 @@
 #include "dauntless/combat/mirror.h"
 #include "getters_internal.h"
 #include "instance_dict.h"
+#include "native_base.h"
 #include "owned_descr.h"
 #include "walk_support.h"
 
@@ -84,12 +85,6 @@ mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing
 mg::FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead",
                     mg::FieldKind::kScalar};
 
-PyObject* nslot_name() {
-    static PyObject* n = nullptr;
-    if (n == nullptr) n = PyUnicode_InternFromString("_nslot");
-    return n;
-}
-
 // The descriptor's own main-thread test (OwnedField._store: `_get_ident()
 // != _MAIN_IDENT` queues): `threading.get_ident` is
 // PyThread_get_thread_ident(), compared with native_combat's `_MAIN_IDENT`
@@ -125,9 +120,9 @@ int on_main_thread() {
 // `obj._life_time = value` (value an exact float), the stock
 // OwnedScalar(float)'s store in C when its conditions hold: the descriptor
 // is the stock one for obj's type (the read replica's verdict), the instance
-// dict has str keys only, and either `_nslot` is absent (the dict store) or
-// an exact int on the main thread (the row; a stale handle is left to the
-// descriptor). 1 stored, 0 the descriptor decides, -1 with an error.
+// dict has str keys only, and either the object carries no row handle
+// (native_base.h; the dict store) or one, on the main thread (the row; a
+// stale handle is left to the descriptor). 1 stored, 0 the descriptor decides, -1 with an error.
 // OwnedScalar.__set__ of a float validates nothing and stores it as given.
 int store_float_fast(PyObject* obj, PyObject* value) {
 #if defined(Py_GIL_DISABLED)
@@ -141,23 +136,15 @@ int store_float_fast(PyObject* obj, PyObject* value) {
     if (owned_descr::pending_off_main()) return 0;
     const int main = on_main_thread();  // may import: before the dict is borrowed
     if (main < 0) return -1;
-    if (nslot_name() == nullptr) return -1;
     PyObject* d = k1_built_dict(obj);
     if (d == nullptr || !mg::str_keys_only(d)) return 0;
     if (!mg::field_type_fast(g_life_time, Py_TYPE(obj))) return 0;
-    PyObject* h = PyDict_GetItemWithError(d, nslot_name());  // str keys: no Python runs
-    if (h == nullptr) {
-        if (PyErr_Occurred()) return -1;
-        // `d.get("_nslot")` is None: `d[self._name] = value`.
+    const long long row = native_base::handle_of(obj);
+    if (row < 0) {
+        // No row: `d[self._name] = value`.
         return PyDict_SetItem(d, g_life_time.name_str, value) < 0 ? -1 : 1;
     }
-    if (!PyLong_CheckExact(h) || !main) return 0;
-    int overflow = 0;
-    const long long row = PyLong_AsLongLongAndOverflow(h, &overflow);
-    if (overflow != 0 || (row == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return 0;
-    }
+    if (!main) return 0;
     try {
         cb::mirror().set_f(row, g_life_time.fid, PyFloat_AS_DOUBLE(value));
         return 1;

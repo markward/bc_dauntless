@@ -16,6 +16,7 @@ dies -- at refcount zero, or when the collector clears an unreachable
 cycle (before its finalisers run). Our design: the map holds no Python
 object and is emptied with the rows it names.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import itertools
 import pickle
@@ -163,8 +164,8 @@ def test_an_object_built_before_configure_is_found_once_it_has_its_row():
     try:
         node, cond = ai.PlainAI_Create(None, "N"), ai.TGCondition()
         script = _cond_script()
-        assert "_nslot" not in node.__dict__
-        assert "_nslot" not in cond.__dict__
+        assert handle_of(node) is None
+        assert handle_of(cond) is None
         nid, cid, sid = node.GetID(), cond.GetObjID(), script.GetObjID()
         next_ai = ai.ArtificialIntelligence._next_id
         assert App.ArtificialIntelligence_GetAIByID(nid) is None
@@ -172,7 +173,7 @@ def test_an_object_built_before_configure_is_found_once_it_has_its_row():
         assert ai.ConditionScript_GetByID(sid) is None
     finally:
         native_combat.configure({})
-    assert "_nslot" in node.__dict__ and "_nslot" in cond.__dict__
+    assert handle_of(node) is not None and handle_of(cond) is not None
     assert App.ArtificialIntelligence_GetAIByID(nid) is node
     assert App.TGObject_GetTGObjectPtr(cid) is cond
     assert App.TGObject_GetTGObjectPtr(sid) is script
@@ -233,12 +234,12 @@ def test_a_deferred_pickled_copy_is_still_not_registered():
     native_combat._unconfigure()
     try:
         node_copy, cond_copy = (pickle.loads(b) for b in blobs)
-        assert "_nslot" not in node_copy.__dict__
+        assert handle_of(node_copy) is None
     finally:
         native_combat.configure({})
     # forget_rows (in _unconfigure) dropped the originals' rows and entries:
     # nothing names them now, and the copies made none.
-    assert "_nslot" in node_copy.__dict__ and "_nslot" in cond_copy.__dict__
+    assert handle_of(node_copy) is not None and handle_of(cond_copy) is not None
     assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
     assert ai.ConditionScript_GetByID(cond.GetObjID()) is None
     assert App.TGObject_GetTGObjectPtr(cond.GetObjID()) is None
@@ -259,7 +260,7 @@ def test_a_failed_go_live_keeps_the_deferred_entries_for_the_next(
             mp.setattr(native_combat, "_push_mirror_state", boom)
             with pytest.raises(RuntimeError, match="push failed"):
                 native_combat.configure({})
-        assert "_nslot" not in node.__dict__
+        assert handle_of(node) is None
         assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
     finally:
         native_combat.configure({})

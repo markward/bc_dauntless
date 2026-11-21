@@ -12,6 +12,7 @@ writer) and reads the row back with combat_dump. Floats compare by
 float.hex(), never with a tolerance. The expected encodings are spelled out
 here, independently of native_combat's own encoders.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -47,7 +48,7 @@ def _switch():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -203,7 +204,7 @@ def test_point_or_none_states():
     ship._drift_velocity = None
     assert _dump(ship)["_drift_velocity"] is None
     assert _dump(ship)["_drift_velocity_state"] == 0
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     for name in POINTS:
         setattr(ship, name, TGPoint3(0.5, 0.0, 0.0))
         with pytest.raises(TypeError):
@@ -212,7 +213,7 @@ def test_point_or_none_states():
         assert _hex(_dump(ship)[name]) == _hex((0.5, 0.0, 0.0))
         setattr(ship, name, TGPoint3(0.0, 0.0, 0.0))
         assert _dump(ship)[name + "_state"] == 1
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -258,7 +259,7 @@ def test_speed_setpoint_none_tuple_and_garbage():
             ship._speed_setpoint = garbage
         assert _hex(_dump(ship)["_speed_setpoint"]) == _hex(
             (-1.25, 0.0, 1.0, 0.0, 0.0)), garbage
-        assert "_nslot" in ship.__dict__
+        assert handle_of(ship) is not None
     ship._speed_setpoint = None
     assert _dump(ship)["_speed_setpoint"] == []
     nc.audit_mirror()
@@ -414,7 +415,7 @@ def test_velocity_state_beside_the_vec3():
         with pytest.raises(TypeError):
             ship._velocity = bad
     row = _dump(ship)
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
     v = ship._velocity

@@ -7,6 +7,7 @@ write-back into a ship's `__dict__` exists any more (the C applier,
 motion_write_apply.cc, and its Python reference were deleted), and every
 Python read is the row's value through the descriptor.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -79,7 +80,7 @@ def _set():
 
 
 def _slot(ship):
-    return ship.__dict__["_nslot"]
+    return handle_of(ship)
 
 
 def test_motion_fields_never_in_dict():
@@ -151,7 +152,7 @@ def test_a_row_less_ship_keeps_its_fields_in_its_dict():
         ship_motion.tick_all_ship_motion(DT)
     speed = ship._current_speed
     forget_row(ship)
-    assert "_nslot" not in ship.__dict__
+    assert handle_of(ship) is None
     assert ship.__dict__["_current_speed"] == speed  # owned-guard: a row-less or handed-back value, or a test fixture
     assert ship._current_speed == speed
     assert ship._drift_velocity is None

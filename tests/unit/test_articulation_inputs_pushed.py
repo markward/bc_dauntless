@@ -22,6 +22,7 @@ tests pin only the pushes:
   known (SetScript), so a ship has it before its first subsystem stage;
 * the severed (detached) part names.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -82,7 +83,7 @@ def scene():
 
 
 def _row(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ship))
 
 
 def _globals():
@@ -221,7 +222,7 @@ def test_every_set_target_writes_has_target(scene):
     measured 0.02 writes/tick). So a sentinel poked into the row is
     overwritten by every call, the same target's included."""
     bop, galaxy = scene
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     fid = nc._fid("has_target")
     bop.SetTarget(galaxy)
     assert _row(bop)["has_target"] == 1
@@ -257,7 +258,7 @@ def test_set_player_pushes_the_handle(scene):
     game = Game()
     _set_current_game(game)
     game.SetPlayer(bop)
-    assert _globals()["player_handle"] == bop.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(bop)
     game.SetPlayer(None)
     assert _globals()["player_handle"] == -1
     # A game that is not the current one does not move it ...
@@ -266,13 +267,13 @@ def test_set_player_pushes_the_handle(scene):
     assert _globals()["player_handle"] == -1
     # ... until it becomes the current one (a mission swap).
     _set_current_game(other)
-    assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(galaxy)
     # The player's row dropped (row-less: -1), then re-registered under a
     # new handle.
     forget_row(galaxy)
     assert _globals()["player_handle"] == -1
     nc.register(galaxy, "Object")
-    assert _globals()["player_handle"] == galaxy.__dict__["_nslot"]
+    assert _globals()["player_handle"] == handle_of(galaxy)
     _set_current_game(None)
     assert _globals()["player_handle"] == -1
 
@@ -302,7 +303,7 @@ def test_a_bops_leaf_is_resolved_before_its_first_subsystem_stage(
     real = native_subsystems._step_set
 
     def spy(handles, dt, **kw):
-        if bop.__dict__["_nslot"] in handles:
+        if handle_of(bop) in handles:
             seen.append(_row(bop)["art_leaf"])
         return real(handles, dt, **kw)
 

@@ -23,6 +23,7 @@ cannot see:
   carry: a row made after the mark).
 * ``_PyQueue`` is gone (configure-first: the queue binding always exists).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import sys
 
 import pytest
@@ -186,7 +187,7 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     eq.post(eq.COND_WATCH, ship.GetSensorSubsystem(), 0, 1.0, 0.5)
     eq.post(eq.CLOAK_BEGIN, shields)
     eq.post(eq.RAD_ENV, ship, 0.5, 2.0)
-    _h.combat_effect_post_typed(eq.SPLASH, "R", ship.__dict__["_nslot"])
+    _h.combat_effect_post_typed(eq.SPLASH, "R", handle_of(ship))
     calls = _python_calls(eq.boundary)
     assert calls == ["stub"] * 6
     assert [n for n, _, _ in log] == [
@@ -201,7 +202,7 @@ def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     log = []
     _stub_table(monkeypatch, log)
     ship = _ship()
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     _h.combat_set_i(h, nc._fid("obj_deleted"), 1)
     assert "_deleted" not in ship.__dict__
     eq.post(eq.SPLASH, ship)
@@ -219,7 +220,7 @@ def test_the_dict_mark_skips_when_the_row_says_live(monkeypatch):
     _stub_table(monkeypatch, log)
     ship = _ship()
     ship.__dict__["_deleted"] = True
-    assert get_i(ship.__dict__["_nslot"], nc._fid("obj_deleted")) == 0
+    assert get_i(handle_of(ship), nc._fid("obj_deleted")) == 0
     eq.post(eq.SPLASH, ship)
     eq.post(eq.REPAIR_ADD, ship.GetSensorSubsystem())
     eq.post(eq.NEB_ENV, ship, ship)     # the nebula kinds are never skipped

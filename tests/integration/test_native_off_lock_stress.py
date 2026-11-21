@@ -47,6 +47,7 @@ compute charges that bank at the new rate a tick early: the per-tick record
 (every bank's charge level) differs. The mirror is also read before and
 after that drain: the old rate until it, the new one after.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import random
 import sys
@@ -236,7 +237,7 @@ def _rate_bank(scene):
     for w in banks[start:] + banks[:start]:
         d = AttrView(w)
         rate = d.get("_recharge_rate", 0.0)
-        if (d.get("_nslot") is not None and rate > 0.0
+        if (handle_of(w) is not None and rate > 0.0
                 and d["_max_charge"] - d["_charge_level"] > rate * TICK_DELTA):
             return w, rate * 0.5, rate
     return None
@@ -319,7 +320,7 @@ def _arm(monkeypatch, churn):
                     or nc._session_open()):
                 return _orig(*a, **kw)
             bank, rate, old = due
-            h = bank.__dict__["_nslot"]
+            h = handle_of(bank)
             mirror_before = _h.combat_dump(h)["_recharge_rate"]
             # Owned since Stage 7b: the main thread reads the row until the
             # drain; the writing thread reads its own write.

@@ -1,5 +1,6 @@
 """Hull piece spheres are mirrored into the C++ collision store (native App
 layer, Stage 1, Task 3): once at cache time, with a part slot per piece."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 from engine.appc import hull_bounds as hb
@@ -12,7 +13,7 @@ from tests.helpers.rowless import forget_row
 
 
 def _handle(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def test_pieces_pushed_at_cache():

@@ -19,6 +19,7 @@ as tests/unit/test_native_k1_dispatch.py builds them; where Python was the
 reference, the run is compared with its recording (that module's RECORDED
 EXPECTATIONS, tests/fixtures/k1_dispatch/).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -291,7 +292,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             torps.StartFiring(ahead)
             ws._reset_projectile_module_cache()     # between sessions
             assert script not in ws._tube_launch_cache
-            row = _h.combat_dump(ammo.__dict__["_nslot"])
+            row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED  # as it was
             w.clock[0] += 1.0
             for tube in k1._weapons(torps):
@@ -301,7 +302,7 @@ def test_cache_reset_mid_session_repushed(monkeypatch):
             fired = len(launches.torps)
             _pump([galaxy])
             assert script in ws._tube_launch_cache  # re-read at the entry
-            row = _h.combat_dump(ammo.__dict__["_nslot"])
+            row = _h.combat_dump(handle_of(ammo))
             assert row["ammo_launch_state"] == ws.LAUNCH_CACHED
             c = nc.counts()
             assert c["k1_logged"]["tube_launch"] == 1, c["k1_logged"]

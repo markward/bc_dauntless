@@ -9,6 +9,7 @@ appears or goes at runtime (a generation bump, as every ship spawn makes)
 is picked up or dropped with no Python step. Bit-exactness against the
 frozen oracle: tests/integration/test_native_articulation_differential.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -88,7 +89,7 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
             # state has neither dict, and no pose table.
             import _dauntless_host as _h
             poses_set, trs_set, bad, poses, trs = _h.combat_art_state(
-                ship.__dict__["_nslot"])
+                handle_of(ship))
             assert (poses_set, trs_set, bad, poses, trs) == (
                 False, False, False, [], []), ship.GetName()
             assert _h_row(ship)["has_posed_parts"] == 0
@@ -98,7 +99,7 @@ def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
 
 def _h_row(ship):
     import _dauntless_host as _h
-    return _h.combat_dump(ship.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ship))
 
 
 def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(

@@ -21,6 +21,7 @@ the apply stay outside it) is tests/unit/test_native_k1_holds_gil.py; the
 library's warp-state loop is native/tests/combat/warp_in_step_test.cc
 (WarpInStepAll).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import pytest
@@ -65,7 +66,7 @@ def _isolate():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _set(name):

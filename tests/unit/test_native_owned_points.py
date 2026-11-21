@@ -3,6 +3,7 @@ Stage 3c Task 4): the row owns a TGPoint3-or-None and an optional n-tuple of
 floats. Tested on a test-only Object-kind class holding the existing motion
 field ids (`_drift_velocity`, `_current_angular_velocity`, `_motion_vel`,
 `_acceleration`); Task 5 applies them to the ship."""
+from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -18,7 +19,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-class _Pts:
+class _Pts(NativeBase):
     drift = nc.OwnedPoint(key="_drift_velocity", optional=True)
     ang = nc.OwnedPoint(key="_current_angular_velocity")
     opt = nc.OwnedPoint(key="_target_angular_velocity_setpoint",
@@ -45,7 +46,7 @@ def _obj():
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _xyz(p):
@@ -82,7 +83,7 @@ def test_bad_point_write_raises_type_error_and_keeps_value():
     for bad in ((1.0, 2.0, 3.0), "x", 5, None, numeric_string):
         with pytest.raises(TypeError):
             o.ang = bad                     # non-optional: None is bad too
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     assert _xyz(o.ang) == (1.0, 2.0, 3.0)
     with pytest.raises(TypeError):
         o.opt = (1.0, 2.0, 3.0)
@@ -130,7 +131,7 @@ def test_bad_tuple_write_raises_type_error():
                 (1.0, 2.0, 3.0, "x"), 7, TGPoint3(1.0, 2.0, 3.0)):
         with pytest.raises(TypeError):
             o.mv = bad
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     assert o.mv == (1.0, 2.0, 3.0, 4.0)
 
 
@@ -143,7 +144,7 @@ def test_forget_rows_hands_values_back():
     o.acc = None
     nc.forget_rows()
     d = o.__dict__
-    assert "_nslot" not in d
+    assert handle_of(o) is None
     assert isinstance(d["ang"], TGPoint3) and _xyz(d["ang"]) == (1.0, 2.0, 3.0)
     assert d["opt"] is None
     assert _xyz(d["drift"]) == (7.0, 8.0, 9.0)
@@ -191,7 +192,7 @@ def test_before_configure_is_a_plain_attribute():
     (Stage 7a D1): the field is a plain attribute."""
     nc._unconfigure()
     o = _obj()
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     o.ang = TGPoint3(6.0, 6.0, 6.0)
     assert o.__dict__["ang"].x == 6.0
     assert o.ang.x == 6.0
@@ -236,7 +237,7 @@ def test_a_state_2_row_reads_a_clear_type_error():
     with pytest.raises(TypeError, match="unrepresentable"):
         o.ang
     nc.forget_rows()
-    assert "_nslot" not in o.__dict__ and "ang" not in o.__dict__
+    assert handle_of(o) is None and "ang" not in o.__dict__
 
 
 class _BadBool:
@@ -263,15 +264,15 @@ def test_owned_motion_scalar_bad_write_raises_and_keeps_the_row(
     never the 3a/3b OwnedField's row drop, which would stop the ship."""
     from engine.appc.ships import ShipClass
     ship = ShipClass()
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     setattr(ship, name, good)
     for bad in bads:
         with pytest.raises(TypeError):
             setattr(ship, name, bad)
-        assert "_nslot" in ship.__dict__, bad      # the row is kept
+        assert handle_of(ship) is not None, bad      # the row is kept
         assert getattr(ship, name) == good, bad    # and its value
     nc.forget_rows()                               # row-less: raises too
-    assert "_nslot" not in ship.__dict__
+    assert handle_of(ship) is None
     for bad in bads:
         with pytest.raises(TypeError):
             setattr(ship, name, bad)

@@ -26,6 +26,7 @@ SetManager.DeleteAllSets, which releases every object of every set; then
 release_previous_game), then a collection and the drain the tick boundary
 runs (pending row frees). Never nc.reset().
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import random
 import weakref
@@ -158,14 +159,14 @@ def test_a_ship_the_test_still_holds_stays_alive_and_readable(monkeypatch):
     ship the test keeps survives the drop with its row: still registered
     under its handle, and its values read the same through the row."""
     refs, vorcha = _k2_scene(monkeypatch, keep="Vorcha")
-    h = vorcha.__dict__["_nslot"]
+    h = handle_of(vorcha)
     before = (vorcha.GetWorldLocation(), vorcha.GetHull().GetCondition(),
               vorcha.GetVelocityTG(), vorcha.GetName())
     before = (_xyz(before[0]), before[1], _xyz(before[2]), before[3])
     _drop_scene()
     assert "Vorcha" in _alive(refs)
     assert nc.row_object(h) is vorcha
-    assert vorcha.__dict__["_nslot"] == h
+    assert handle_of(vorcha) == h
     after = (_xyz(vorcha.GetWorldLocation()), vorcha.GetHull().GetCondition(),
              _xyz(vorcha.GetVelocityTG()), vorcha.GetName())
     assert after == before

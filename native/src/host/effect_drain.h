@@ -10,7 +10,7 @@
 //          resolved through the row object table (rowobj, Stage 7e) before
 //          any delivery, by effect_kind_operands: an R (or, for a kind
 //          with no layout, any int) is a row's object -- -1 None; no live
-//          row, or an object whose `__dict__["_nslot"]` is not that handle,
+//          row, or an object whose carried handle is not that one,
 //          and the entry is skipped (skipped_gone) -- an H int is None, a D
 //          a float, an I an int, a B a bool; an owned object is itself.
 //          Python's entries are their objects. The operands become ONE

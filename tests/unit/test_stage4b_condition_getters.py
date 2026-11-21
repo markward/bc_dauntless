@@ -19,6 +19,7 @@ differently is asked through Python. GetConditionPercentage asks
 ``self.GetMaxCondition()`` through the method (a subclass may override it).
 WeaponSystem.IsDisabled stays a Python override and keeps winning.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
 
@@ -165,7 +166,7 @@ def test_a_row_flagged_unrepresentable_max_raises_as_float_does():
                     ([1], TypeError)):
         p = _prop(pm)
         s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
-        assert _h.combat_dump(p.__dict__["_nslot"])["MaxCondition_ok"] == 0
+        assert _h.combat_dump(handle_of(p))["MaxCondition_ok"] == 0
         for name in ("GetMaxCondition", "GetConditionPercentage"):
             got = _assert_same(s, name, pm)
             assert got[:2] == ("raise", exc), got
@@ -178,7 +179,7 @@ def test_a_max_the_row_does_not_hold_is_the_bags():
     bag is what the body read."""
     p = _prop(300.0)
     s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
-    h = p.__dict__["_nslot"]
+    h = handle_of(p)
     p.SetMaxCondition(40.0)
     _h.combat_set_f(h, nc._fid("MaxCondition"), 300.0)
     assert float(_h.combat_dump(h)["MaxCondition"]) == 300.0   # stale row
@@ -462,9 +463,9 @@ def test_every_inheriting_class_agrees_on_a_bare_instance():
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+def test_a_stale_handle_falls_back_to_the_dict(dict_value):
     o = ShipSubsystem.__new__(ShipSubsystem)
-    o.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(o, _stale_handle())
     o.__dict__["_property"] = None  # owned-guard: a stale-row fixture
     if dict_value:
         o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: a stale-row fixture
@@ -473,10 +474,13 @@ def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
         assert got[0] == ("value" if dict_value else "raise"), got
 
 
-@pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5, None])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):
+# A malformed handle cannot exist since the handle is the native base's
+# int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
+@pytest.mark.parametrize("nslot", [-1])
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # (name kept: the deep tier list names it)
     o = ShipSubsystem.__new__(ShipSubsystem)
-    o.__dict__.update(_nslot=nslot, _property=None)
+    native_set_handle(o, nslot)
+    o.__dict__.update(_property=None)
     _assert_all(o, repr(nslot))
     o.__dict__.update(_max_condition=10.0, _condition=2.0,  # owned-guard: fixture
                       _disabled_percentage=0.5)

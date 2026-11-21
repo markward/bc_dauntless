@@ -1535,8 +1535,11 @@ class WeaponSystem(PoweredSubsystem):
 _host_mod.install_start_firing(WeaponSystem, "base")
 
 
-class TorpedoAmmoType:
+class TorpedoAmmoType(_host_mod.NativeBase):
     """A loaded torpedo ammo type — exposes the SDK GetAmmoName surface.
+
+    It owns an Ammo mirror row, so it carries a native base
+    (_dauntless_host.NativeBase; C runtime phase 2 Task 5).
 
     Real BC Appc has a TorpedoAmmoType class with per-instance ammo properties
     (damage, blast radius, etc.); Phase 1 only needs the name for the

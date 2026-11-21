@@ -16,6 +16,8 @@ Review Focus (plan docs/superpowers/plans/2026-11-03-native-proximity-phase1.md)
 import random
 import sys
 
+import _dauntless_host as _dh
+
 import pytest
 
 import App
@@ -348,9 +350,9 @@ def test_cached_query_never_raises_stale_handle():
     old = pm._cand
     pSet.DeleteObjectFromSet("B")
     # Free B's transform slot now, as its collection would (engine.core.ids
-    # holds it, so gc.collect() never does): dropping its row token records
-    # the free (Stage 7e). Then recycle slots.
-    del b.__dict__[native_combat.ROW_TOKEN]
+    # holds it, so gc.collect() never does): releasing its native base's
+    # records records the free (C runtime phase 2 Task 5). Then recycle slots.
+    _dh.native_release(b)
     native_combat.drain(boundary=True)
     fresh = [ObjectClass() for _ in range(8)]
     # The old list is now stale: reusing it past its generation would raise.

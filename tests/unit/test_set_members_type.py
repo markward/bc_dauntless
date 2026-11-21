@@ -301,14 +301,14 @@ def test_a_door_inside_a_values_loop_raises():
 
 # ── Re-entrancy (spec §2.2, §4.1) ───────────────────────────────────────────
 
-class _Obj:
+class _Obj(_h.NativeBase):
     """A member with a unique mirror handle, so the index's handle list
     names each entry's object in slot order."""
     n = 0
 
     def __init__(self):
         _Obj.n += 1
-        self._nslot = 10_000 + _Obj.n
+        _h.native_set_handle(self, 10_000 + _Obj.n)
 
 
 def _make(torpedo=False):
@@ -385,13 +385,13 @@ def test_a_collection_inside_each_door_sees_dicts_and_index_agree():
     assert _agree(s)
 
 
-class _Reenters:
+class _Reenters(_h.NativeBase):
     """A member whose finaliser runs a door on the same set, and checks the
     dicts and the index agree when it starts."""
     ran = []
 
     def __init__(self, s, door):
-        self._nslot = 30_000 + len(_Reenters.ran) * 100 + id(self) % 97
+        _h.native_set_handle(self, 30_000 + len(_Reenters.ran) * 100 + id(self) % 97)
         self.s = s
         self.door = door
 

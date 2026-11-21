@@ -10,6 +10,7 @@ d["_x"]`), `vars(obj)[...]`, non-literal keys, an `in` test only on the
 first Compare operator, an adopted watcher's `_value` (not a listed name),
 and it does not scan tools/.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import ast
 import inspect
 from pathlib import Path
@@ -229,6 +230,6 @@ def test_the_scan_catches_each_shape():
                     't.__dict__.get("_mount_key")',
                     '"_articulation_poses" in s.__dict__'):
         assert violations(snippet), snippet
-    assert not violations('o.__dict__["_nslot"]')
+    assert not violations('handle_of(o)')
     assert not violations(
         'o.__dict__["_cloak_state"]  # owned-guard: test')

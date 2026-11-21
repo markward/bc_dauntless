@@ -324,7 +324,7 @@ SETUP_CASES = _setup_cases()
 
 def _row(prop):
     import _dauntless_host as _h
-    h = state_probe.read(prop, "_nslot", None)
+    h = state_probe.read(prop, "handle", None)
     if h is None:
         return None
     return cv.hexify(dict(_h.combat_dump(h)))

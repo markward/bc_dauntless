@@ -6,6 +6,7 @@ raises ValueError, Property rows refuse with ok flags), so nothing is
 handed back to Python one object at a time. `hand_back_owned` stays: a
 test's `forget_rows` uses it.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -71,11 +72,11 @@ def test_obj_id_findable_on_a_stale_handle_raises():
     one) raises, never passes silently (Task 4 review)."""
     from engine.core import ids
     ship = App.ShipClass_Create("Stale")
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     _h.combat_unregister(h)
     with pytest.raises(ValueError):
         ids.unregister(ship.GetObjID())
-    assert ship.__dict__["_nslot"] == h
+    assert handle_of(ship) == h
 
 
 def test_keyless_object_reads_defaults_and_refuses_writes(capsys):

@@ -17,6 +17,7 @@ tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
 compares them in the four modes of spec §2.2 (configured; pre-configure;
 row-less; deferred: built before configure(), then configured).
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
 
@@ -51,7 +52,7 @@ def _ship():
 
 
 def _slot(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _assert_same(obj, name, where):
@@ -214,7 +215,7 @@ def test_configure_pushes_values_written_before_it():
     nc._unconfigure()
     dead, dying, alive = _ship(), _ship(), _ship()
     for s in (dead, dying, alive):
-        assert "_nslot" not in vars(s)
+        assert handle_of(s) is None
     dead._dead = True
     dying.SetDying(1)
     dying.SetLifeTime(4.25)
@@ -363,10 +364,10 @@ def test_a_deleted_threshold_is_a_name_error(monkeypatch):
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+def test_a_stale_handle_falls_back_to_the_dict(dict_value):
     """A stale handle: the dict's value, else AttributeError (`_off_row`)."""
     o = DamageableObject.__new__(DamageableObject)
-    o.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(o, _stale_handle())
     if dict_value:
         o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
     outs = _assert_all(o, dict_value)
@@ -374,13 +375,13 @@ def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
         assert got[0] == ("value" if dict_value else "raise"), got
 
 
-def test_every_owned_kind_with_a_stale_nslot():
+def test_every_owned_kind_with_a_stale_handle():
     """The owned-read family (Task 3's test entries) with a stale handle:
     the dict's value, else what the descriptor raises (`_off_row`; or None,
     an optional point)."""
     ShipProbe, SubProbe, _cloak = _probe_classes()
     s = ShipProbe.__new__(ShipProbe)
-    s.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(s, _stale_handle())
     for e in ("drift", "ang", "acceleration"):
         _same_read(s, e, "stale, empty")
     s.__dict__["_drift_velocity"] = None  # owned-guard: fixture
@@ -388,7 +389,7 @@ def test_every_owned_kind_with_a_stale_nslot():
     for e in ("drift", "acceleration"):
         _same_read(s, e, "stale, dict")
     b = SubProbe.__new__(SubProbe)
-    b.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(b, _stale_handle())
     for e in ("condition", "destroyed"):
         assert _same_read(b, e, "stale, empty")[:2] == \
             ("raise", AttributeError)
@@ -398,10 +399,12 @@ def test_every_owned_kind_with_a_stale_nslot():
         assert _same_read(b, e, "stale, dict")[0] == "value"
 
 
-@pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5, None])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):
+# A malformed handle cannot exist since the handle is the native base's
+# int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
+@pytest.mark.parametrize("nslot", [-1])
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # (name kept: the deep tier list names it)
     o = DamageableObject.__new__(DamageableObject)
-    o.__dict__["_nslot"] = nslot
+    native_set_handle(o, nslot)
     _assert_all(o, repr(nslot))
     o.__dict__.update(_dead=1, _dying=0, _life_time=3.5)
     _assert_all(o, repr(nslot))

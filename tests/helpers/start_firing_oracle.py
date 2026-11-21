@@ -217,7 +217,7 @@ def k1_system(system, dt) -> None:
     session. A system with no Subsystem row does not fire (k1_no_fire
     no_row, logged once)."""
     _require_live()             # configured (Stage 7a), or a loud failure
-    h = system.__dict__.get("_nslot")
+    h = _h.handle_of(system)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("no_row", "a weapon system with no mirror row")
         return
@@ -244,7 +244,7 @@ def k1_tractor_start(system, target, offset) -> None:
     system._held_target = target
     system._held_offset = offset
     _require_live()             # configured (Stage 7a), or a loud failure
-    h = system.__dict__.get("_nslot")
+    h = _h.handle_of(system)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
         _k1_no_fire("tractor_row", "a tractor system with no mirror row "
                     "engages nothing")

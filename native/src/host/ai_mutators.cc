@@ -13,6 +13,7 @@
 #include "dauntless/combat/mirror.h"
 #include "host_bindings.h"       // owned::try_ref_store
 #include "instance_dict.h"       // k1_built_dict
+#include "native_base.h"
 
 namespace dauntless::host::ai_mutators {
 namespace {
@@ -75,7 +76,7 @@ struct Names {
     PyObject *ais, *ais_keep, *ais_unnamed, *contained, *conditions, *conditions_keep,
         *conditions_unnamed, *script_instance, *script_instance_keep, *pre_instance,
         *pre_instance_keep, *pre_method, *pre_method_keep, *activated, *activation_failed,
-        *activation_error, *status, *nslot, *edit, *store, *keys, *get, *sort, *key, *name_,
+        *activation_error, *status, *edit, *store, *keys, *get, *sort, *key, *name_,
         *ship, *blocks, *dependencies, *dep_objects, *module_name, *gc_freeze, *note_growth,
         *us_done, *import_, *builtins_, *modules, *sys, *main_ident, *method_flag,
         *damage_event_flag, *method_ids, *method_names, *got_focus, *lost_focus,
@@ -106,7 +107,6 @@ const Names* names() {
                  {&n->activation_failed, "_activation_failed"},
                  {&n->activation_error, "_activation_error"},
                  {&n->status, "_status"},
-                 {&n->nslot, "_nslot"},
                  {&n->edit, "edit"},
                  {&n->store, "_store"},
                  {&n->keys, "keys"},
@@ -204,16 +204,9 @@ bool type_proves(PyObject* node, PyObject* name, PyObject* stock, bool assign, b
 int node_row(PyObject* node, const Names* n, std::int64_t* h, PyObject** d) {
     PyObject* dict = k1_built_dict(node);
     if (dict == nullptr) return 0;
-    PyObject* slot = PyDict_GetItemWithError(dict, n->nslot);  // str key: no Python
-    if (slot == nullptr) return PyErr_Occurred() ? -1 : 0;
-    if (!PyLong_CheckExact(slot)) return 0;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(slot, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return 0;
-    }
-    if (v < 0 || ((v >> 60) & 7) != static_cast<long long>(cb::Kind::AiNode)) return 0;
+    // The handle the node carries (native_base.h).
+    const std::int64_t v = dauntless::host::native_base::handle_of(node, cb::Kind::AiNode);
+    if (v < 0) return 0;
     if (cb::mirror().ai_node(v) == nullptr) return 0;  // stale
     const int m = on_main(n);
     if (m <= 0) return m;
@@ -223,38 +216,12 @@ int node_row(PyObject* node, const Names* n, std::int64_t* h, PyObject** d) {
 }
 
 // native_combat._handle_of(value, <kind>): 1 answered into *out (the
-// handle, or -2), 0 not answerable here (a `__dict__` that is not a dict,
-// an `_nslot` that is not an exact int64), -1 an error.
-int handle_of(PyObject* value, cb::Kind kind, const Names* n, std::int64_t* out) {
-    *out = cb::kRefUnrepresentable;
-    if (value == Py_None) return 1;  // None has no __dict__
-    Ref owned;
-    PyObject* d = k1_built_dict(value);
-    if (d == nullptr) {
-        PyObject* r = nullptr;
-#if PY_VERSION_HEX >= 0x030D0000
-        const int found = PyObject_GetOptionalAttr(value, n->dict_, &r);
-#else
-        const int found = _PyObject_LookupAttr(value, n->dict_, &r);
-#endif
-        if (found < 0) return -1;
-        if (found == 0) return 1;  // `getattr(value, "__dict__", None)` is None
-        owned = Ref(r);
-        if (!PyDict_CheckExact(r)) return 0;
-        d = r;
-    }
-    PyObject* s = PyDict_GetItemWithError(d, n->nslot);
-    if (s == nullptr) return PyErr_Occurred() ? -1 : 1;
-    if (s == Py_None) return 1;
-    if (!PyLong_CheckExact(s)) return 0;
-    int overflow = 0;
-    const long long v = PyLong_AsLongLongAndOverflow(s, &overflow);
-    if (overflow != 0 || (v == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return 0;
-    }
-    // C++20: >> on a negative is arithmetic, as Python's.
-    *out = (v >> 60) == static_cast<long long>(kind) ? v : cb::kRefUnrepresentable;
+// handle `value` carries when it names a row of `kind`, native_base.h, or
+// -2). Always answered here since the handle lives in the native base; the
+// 0 / -1 returns stay in the signature for the callers.
+int handle_of(PyObject* value, cb::Kind kind, const Names*, std::int64_t* out) {
+    const std::int64_t v = dauntless::host::native_base::handle_of(value, kind);
+    *out = v >= 0 ? v : cb::kRefUnrepresentable;
     return 1;
 }
 
@@ -724,11 +691,11 @@ int kept_instance_impl(PyObject* node, bool pre, PyObject* value, const Names* n
 }
 
 // OwnedKeptMethod.__set__ past its truth test, for a node C did not prove
-// (B5 review L2): `d = obj.__dict__; h = d.get("_nslot")`; on the main
-// thread with an `_nslot` (stale, of another kind, not an exact int) the
+// (B5 review L2): `d = obj.__dict__; h = handle_of(obj)`; on the main
+// thread with a handle (stale, or of another kind) the
 // descriptor's `_row_write(h, value, truth)` with the truth already taken,
 // so the method's truth test runs once, then the name popped and the keep;
-// else (no `_nslot`, off the main thread) the descriptor's `_store`.
+// else (no handle, off the main thread) the descriptor's `_store`.
 PyObject* dict_get(PyObject* d, PyObject* key, const Names* n);
 
 int method_unproven(PyObject* node, PyObject* value, int truth, const Names* n) {
@@ -736,7 +703,9 @@ int method_unproven(PyObject* node, PyObject* value, int truth, const Names* n) 
     if (row_write == nullptr) return -1;
     Ref dict(PyObject_GetAttr(node, n->dict_));
     if (!dict) return -1;
-    Ref slot(dict_get(dict.get(), n->nslot, n));
+    // The handle the node carries (native_base.h), or None.
+    const std::int64_t hv = dauntless::host::native_base::handle_of(node);
+    Ref slot(hv >= 0 ? PyLong_FromLongLong(hv) : Py_NewRef(Py_None));
     if (!slot) return -1;
     if (slot.get() != Py_None) {
         const int m = on_main(n);

@@ -8,6 +8,7 @@ making a row the native chain cannot stand in for.
 The facts must reproduce, for every stock class, what the deleted
 `implements()` flags answered (recon §2's class scan): the scan below
 re-computes the old formulas independently and compares."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -42,7 +43,7 @@ def _switch():
 
 
 def _dump(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _mro_defines(cls, name):
@@ -229,7 +230,7 @@ def test_a_patched_has_shields_does_not_move_the_row(monkeypatch):
 def test_has_shields_is_not_writable_from_python():
     s = _shields()
     with pytest.raises(ValueError):
-        _h.combat_set_i(s.__dict__["_nslot"], nc._fid("has_shields"), 1)
+        _h.combat_set_i(handle_of(s), nc._fid("has_shields"), 1)
 
 
 def test_a_bad_max_shields_write_still_raises_and_changes_nothing():
@@ -357,7 +358,7 @@ def test_a_class_hiding_a_mirrored_ref_raises_at_register():
 def test_torpedo_still_registers_row_less():
     from engine.appc.projectiles import Torpedo
     torp = Torpedo()
-    assert "_nslot" not in torp.__dict__
+    assert handle_of(torp) is None
     assert nc.slot(torp) is None
 
 

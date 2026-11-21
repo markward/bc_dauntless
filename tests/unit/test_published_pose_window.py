@@ -12,6 +12,7 @@ the publish, a freed and reused slot) reads live inside the window too.
 combat_stress with 2 ships, GameLoop(owns_boundary=False), and the host's
 whole-tick body (host_loop._run_frame_sim's _whole_tick) called by hand.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -73,11 +74,11 @@ def _live(ship):
 
 
 def _read(ship):
-    return _hex(_h.combat_pose_read(ship.__dict__["_nslot"]))
+    return _hex(_h.combat_pose_read(handle_of(ship)))
 
 
 def _published(ship):
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     for row_h, pos, rot, _vel in _h.combat_motion_published()[1]:
         if row_h == h:
             return _hex((pos, rot))

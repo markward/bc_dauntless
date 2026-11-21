@@ -1,3 +1,4 @@
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import os
 import struct
 import pytest
@@ -346,7 +347,7 @@ def test_audio_record_owner_row_recycled_drops(audio, scene):
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
     old = _ship(s, "Old", (1.0, 2.0, 3.0))
-    old_slot = old.__dict__["_nslot"]
+    old_slot = handle_of(old)
     handle = audio.GetSound("Torp").Play(attach_node=old.GetNode())
     assert _dauntless_host.audio_attached() == [handle._pid]
     s.DeleteObjectFromSet("Old")
@@ -354,7 +355,7 @@ def test_audio_record_owner_row_recycled_drops(audio, scene):
     gc.collect()
     nc.drain()
     new = _ship(s, "New", (50.0, 60.0, 70.0))
-    new_slot = new.__dict__["_nslot"]
+    new_slot = handle_of(new)
     # The precondition: the new ship took the freed row's index.
     assert (new_slot & 0xFFFFFFFF) == (old_slot & 0xFFFFFFFF)
     assert new_slot != old_slot
@@ -517,7 +518,7 @@ def test_the_pump_refuses_inside_a_released_compute(audio, scene):
         return None
 
     got = ow._held(lambda: _dauntless_host.combat_motion_step_rows(
-        [s.__dict__["_nslot"] for s in ships], -1, 1.0 / 60.0, 0, False),
+        [handle_of(s) for s in ships], -1, 1.0 / 60.0, 0, False),
         during, ow.MOTION_TIMER)
     assert got is not None and "audio_pump" in str(got), got
     assert "released compute" in str(got), got

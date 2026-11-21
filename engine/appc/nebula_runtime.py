@@ -255,13 +255,13 @@ class NebulaTracker:
         out = set()
         for h in _native().combat_nebula_ships_in_armed():
             obj = native_combat.row_object(h)
-            if obj is not None and obj.__dict__.get("_nslot") == h:
+            if obj is not None and _h.handle_of(obj) == h:
                 out.add(id(obj))
         return out
 
     def inside_any(self, ship) -> bool:
         """Whether `ship` is inside any nebula the tracker tracks."""
-        h = ship.__dict__.get("_nslot") if ship is not None else None
+        h = _h.handle_of(ship) if ship is not None else None
         return h is not None and _native().combat_nebula_inside_any(h)
 
     def update(self, pSet, dt):

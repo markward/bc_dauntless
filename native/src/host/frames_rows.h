@@ -88,7 +88,7 @@ std::optional<dauntless::combat::Vec3> offset_between(std::int64_t a,
 // throws pybind11::error_already_set on a Python error.
 void sync_manager();
 
-// `set`'s row handle (`__dict__["_nslot"]`), or -1 (none, not an int).
+// The row handle `set` carries (native_base.h), or -1 (none).
 std::int64_t handle_of(pybind11::handle set);
 
 // set_in_manager = `v` on the live Set row of each object in `sets`.
@@ -135,7 +135,7 @@ std::int64_t view_handle();
 // none, and a viewed set outside the manager must still answer) -- one
 // set: zeros; two sets: the same system frame (an interned id >= 0, equal)
 // gives anchor_b - anchor_a, any other pair None (nullopt). A set with no
-// live Set row (no `_nslot`, another kind, a row freed since), or whose
+// live Set row (no row, another kind, a row freed since), or whose
 // frame is unresolved (frame_of raised at its door: Python would resolve
 // again), asks frames.offset_between itself, by attribute, counted in
 // `python_offsets` (the §12 rule). GIL held; a Python error throws

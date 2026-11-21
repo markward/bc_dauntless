@@ -34,10 +34,14 @@ _HELPERS = os.path.join(_ROOT, "tests", "helpers")
 
 #: The names whose read today is the INSTANCE DICT (a class-level stub or
 #: descriptor would answer a getattr): every other entry is an attribute
-#: read. `_nslot` is the handle, read through state_probe._handle.
+#: read. "handle" is the native handle (NATIVE_READS).
 DICT_READS = frozenset((
-    "_nslot", "_warp_consumed", "_doing_in_system_warp", "_delete_me",
+    "_warp_consumed", "_doing_in_system_warp", "_delete_me",
     "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
+
+#: The names read from the object's native base, not its attributes: the
+#: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`).
+NATIVE_READS = frozenset(("handle",))
 
 #: The registered names no object of a stepped k1_fight world holds (a warp
 #: flight, an articulated part, an event, a set's lists, ...): checked by
@@ -126,10 +130,25 @@ def _holder(name):
     return obj
 
 
-@pytest.mark.parametrize("name", sorted(state_probe.REGISTRY))
+@pytest.mark.parametrize("name", sorted(set(state_probe.REGISTRY) - NATIVE_READS))
 def test_each_entry_does_todays_read(name):
     want = "via-dict" if name in DICT_READS else "via-attribute"
     assert state_probe.read(_holder(name), name) == want
+
+
+def test_the_handle_entry_reads_the_native_base():
+    """"handle" is the row handle the object's native base carries; an
+    object with none (or no native base) raises AttributeError, or takes
+    the default."""
+    import _dauntless_host as _h
+    obj = _h.NativeBase()
+    with pytest.raises(AttributeError):
+        state_probe.read(obj, "handle")
+    assert state_probe.read(obj, "handle", None) is None
+    _h.native_set_handle(obj, 12345)
+    assert state_probe.read(obj, "handle") == 12345
+    with pytest.raises(AttributeError):
+        state_probe.read(_Prop(), "handle")
 
 
 @pytest.mark.parametrize("name", sorted(state_probe.REGISTRY))
@@ -157,6 +176,12 @@ def test_dict_reads_are_registered():
 # ── the stock world ──────────────────────────────────────────────────────────
 
 def _old_read(obj, name):
+    if name in NATIVE_READS:
+        import _dauntless_host as _h
+        h = _h.handle_of(obj)
+        if h is None:
+            raise AttributeError(name)
+        return h
     if name in DICT_READS:
         try:
             return obj.__dict__[name]
@@ -241,7 +266,8 @@ def test_probe_equals_the_old_read_on_a_stock_world():
         exercised = set()
         for name in sorted(state_probe.REGISTRY):
             for obj in pool:
-                if not name.startswith("_") and not _holds_public(obj, name):
+                if not name.startswith("_") and name not in NATIVE_READS \
+                        and not _holds_public(obj, name):
                     continue
                 old = _outcome(lambda: _old_read(obj, name))
                 if old == ("raise", AttributeError):

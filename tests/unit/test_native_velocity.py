@@ -4,6 +4,7 @@ object on every call. Since Stage 3c (Task 5) `_velocity` is owned by the
 C++ mirror row (native_combat.OwnedPoint): with a row it is the row's,
 built as a TGPoint3 in C++; only a row-less object holds an arbitrary
 value in its __dict__ for the copy to convert."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import struct
 
 import pytest
@@ -45,7 +46,7 @@ def test_velocity_copy_equals_the_old_body(name):
     nc.configure({})
     try:
         o = PhysicsObjectClass()
-        _h.combat_set_fv(o.__dict__["_nslot"], nc._fid("_velocity"),
+        _h.combat_set_fv(handle_of(o), nc._fid("_velocity"),
                          [4.0, 5.0, 6.0])
         assert "_velocity" not in o.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
         new = getattr(o, name)()

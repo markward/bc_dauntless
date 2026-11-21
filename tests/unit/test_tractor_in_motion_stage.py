@@ -13,6 +13,7 @@ grips in a tick's combat step first pulls in the NEXT tick's motion stage.
 
 Real Galaxy and Vor'cha ships (tests/helpers/k0_fight.World, native on).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -162,7 +163,7 @@ def test_published_buffer_holds_the_tractored_pose(world):
     _tick, rows = _h.combat_motion_published()
     buf = {h: p for h, p, _r, _v in rows}
     for s in (g, v):
-        got = buf[s.__dict__["_nslot"]]
+        got = buf[handle_of(s)]
         assert tuple(float(c).hex() for c in got) == \
             _hexes(s.GetWorldLocation())
 

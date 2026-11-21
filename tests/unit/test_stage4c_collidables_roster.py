@@ -14,6 +14,7 @@ gives. Pair order, and so ET_OBJECT_COLLISION / ET_PLANET_COLLISION order,
 follows from it (the collision vectors, tests/unit/
 test_collision_vectors.py (R2), check the events themselves).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 
@@ -139,7 +140,7 @@ def _expected(members):
         if ck is not None:
             out.append((1, ck))
             continue
-        slot = d.get("_nslot")
+        slot = handle_of(o)
         if slot is None:
             refused += 1
             continue
@@ -296,7 +297,7 @@ def test_review_focus_4_a_radius_dropping_to_zero_leaves_the_same_frame(
     other.SetRadius(2.0)
     s.AddObjectToSet(_place(other, (-500.0, 0.0, 0.0)), "Other")
     rec = _record(monkeypatch)
-    slot = {id(o): o.__dict__["_nslot"] for o in (ship, planet, other)}
+    slot = {id(o): handle_of(o) for o in (ship, planet, other)}
     native_collisions.tick(DT)
     ship.SetRadius(0.0)
     planet.SetScale(1e-200)
@@ -382,4 +383,4 @@ def test_a_nan_radius_is_filtered_as_python_filters_it(monkeypatch):
     assert list(collision_diff.iter_collidables()) == [b]
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
-    assert rec.begun == [[(0, b.__dict__["_nslot"])]]
+    assert rec.begun == [[(0, handle_of(b))]]

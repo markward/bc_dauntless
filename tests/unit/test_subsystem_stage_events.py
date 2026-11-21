@@ -6,6 +6,7 @@ layer Stage 3a, spec 2026-11-13-native-app-stage3a-power-shields-design.md
 with no Python call, the events it reports are queued in walk order, and
 ``step_all`` delivers them once, after every set and its articulation
 (the walk's last piece, and its after-walk Python)."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import sys
 
@@ -62,7 +63,7 @@ def events(monkeypatch):
 
 
 def _h_of(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _post(kind, *ops):
@@ -311,7 +312,7 @@ def _tick(n=1):
 
 
 def _handles(ships):
-    return [s.__dict__.get("_nslot", -1) for s in ships]
+    return [-1 if handle_of(s) is None else handle_of(s) for s in ships]
 
 
 def _run(ships):
@@ -582,7 +583,7 @@ def test_unfinishable_repair_item_is_skipped():
         a, b, c = subs[:3]
         for sub in (a, b, c):
             sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        nc._h.combat_set_ref(b.__dict__["_nslot"], nc._fid("_property"),
+        nc._h.combat_set_ref(handle_of(b), nc._fid("_property"),
                              nc.REF_UNREPRESENTABLE)
         effect_queue.boundary()
         bay._queue = (a, b, c)          # owned (Stage 7b): a whole write

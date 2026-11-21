@@ -27,6 +27,7 @@ Python at the end (audit_mirror). Scenarios whose arms legitimately differ
 since Stage 3b (a refusal's outcome: the torpedo flies on, or a repeat is
 stepped once) run native only (_native_only).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import math
@@ -762,7 +763,7 @@ def test_a_stale_native_scan_is_retaken(monkeypatch):
             assert c["k3_runs"] == 1 and _refusals(c) == {}, c
             assert nc._step is not st and nc._step.ships is st.ships
             assert _h.combat_step_dump()["ships"] == [
-                s.__dict__["_nslot"] for s in w.listed]
+                handle_of(s) for s in w.listed]
         finally:
             nc.clear_step()
             w.close()
@@ -1234,7 +1235,7 @@ def test_unattributed_steer_is_native(monkeypatch):
                 o = t1._target_offset
                 seen["row"] = (
                     row["mount_attributed"],
-                    row["mount_sub"] == v.GetShields().__dict__["_nslot"],
+                    row["mount_sub"] == handle_of(v.GetShields()),
                     _hx(tuple(row["mount_offset"])) == _hx(o))
                 seen["key"] = _hx(tuple(k1[1:4])) == _hx(o)
 

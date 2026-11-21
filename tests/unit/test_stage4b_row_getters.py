@@ -19,6 +19,7 @@ the dict's int) and by ``float.hex`` and bit pattern for a float or a point's
 slots; an error by type, message, cause, context type, suppression and the
 AttributeError ``name`` / ``obj`` that LOAD_ATTR attaches.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
 import struct
@@ -163,7 +164,7 @@ def _build(mode, monkeypatch, make):
         nc._unconfigure()           # the autouse reset configures again
         objs = make()
         for o in objs:
-            assert "_nslot" not in o.__dict__     # deferred (Stage 7a D1)
+            assert handle_of(o) is None     # deferred (Stage 7a D1)
         if mode == "deferred":
             nc.configure({})
         return objs
@@ -171,7 +172,7 @@ def _build(mode, monkeypatch, make):
     if mode == "rowless":
         forget_row(*objs)
         for o in objs:
-            assert "_nslot" not in o.__dict__
+            assert handle_of(o) is None
     return objs
 
 
@@ -210,7 +211,7 @@ def test_a_never_set_velocity_row_reads_the_rows_zeros():
         nc.register(o, "Object")        # a row, its _velocity never set
         p = PhysicsObjectClass()
         p.SetVelocity(TGPoint3(1.0, 2.0, 3.0))
-        _h.combat_set_i(p.__dict__["_nslot"], nc._fid("_velocity_state"), 2)
+        _h.combat_set_i(handle_of(p), nc._fid("_velocity_state"), 2)
         return [o, p]
     for o in make():
         for name in ("GetVelocityTG", "GetVelocity"):
@@ -232,9 +233,9 @@ def _stale_handle():
 
 
 @pytest.mark.parametrize("dict_value", [True, False])
-def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
+def test_a_stale_handle_falls_back_to_the_dict(dict_value):
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    o.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(o, _stale_handle())
     if dict_value:
         o.__dict__["_velocity"] = TGPoint3(7.0, -0.0, _NAN)  # owned-guard: a stale-row fixture
     for name in ("GetVelocityTG", "GetVelocity"):
@@ -242,20 +243,22 @@ def test_a_stale_nslot_falls_back_to_the_dict(dict_value):
         assert out[0] == ("value" if dict_value else "raise"), out
     from engine.appc.ships import ShipClass
     s = ShipClass.__new__(ShipClass)
-    s.__dict__["_nslot"] = _stale_handle()
+    native_set_handle(s, _stale_handle())
     s.__dict__["_acceleration"] = (1.0, 2.0, 3.0)  # owned-guard: a stale-row fixture
     _assert_same(s, ("PhysicsObjectClass", "GetAccelerationTG"), "stale")
 
 
-@pytest.mark.parametrize("nslot", ["7", 2 ** 70, -1, True, 1.5])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):
+# A malformed handle cannot exist since the handle is the native base's
+# int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
+@pytest.mark.parametrize("nslot", [-1])
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # (name kept: the deep tier list names it)
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
-    o.__dict__["_nslot"] = nslot
+    native_set_handle(o, nslot)
     o.__dict__["_velocity"] = TGPoint3(1.0, 2.0, 3.0)  # owned-guard: a malformed-row fixture
     _assert_same(o, ("PhysicsObjectClass", "GetVelocityTG"), repr(nslot))
     from engine.appc.subsystems import CloakingSubsystem
     cloak = CloakingSubsystem.__new__(CloakingSubsystem)
-    cloak.__dict__["_nslot"] = nslot
+    native_set_handle(cloak, nslot)
     cloak.__dict__["_cloak_state"] = 2  # owned-guard: a malformed-row fixture
     _assert_same(cloak, ("CloakingSubsystem", "IsCloaked"), repr(nslot))
 
@@ -653,11 +656,11 @@ def test_an_unset_and_a_state_2_row_point():
     def make():
         s = ShipProbe()
         s._drift_velocity = None
-        h = s.__dict__["_nslot"]
+        h = handle_of(s)
         _h.combat_set_fv(h, nc._fid("_current_angular_velocity"), [])
         t = ShipProbe()
         for f in ("_drift_velocity", "_current_angular_velocity"):
-            _h.combat_set_fv(t.__dict__["_nslot"], nc._fid(f),
+            _h.combat_set_fv(handle_of(t), nc._fid(f),
                              [0.0, 0.0, 0.0, 0.0])
         return [s, t]
     s, t = make()
@@ -669,11 +672,11 @@ def test_an_unset_and_a_state_2_row_point():
         assert got[:2] == ("raise", TypeError), got
 
 
-def test_owned_reads_with_a_stale_or_malformed_nslot():
+def test_owned_reads_with_a_stale_or_no_handle():
     ShipProbe, SubProbe, _cloak = _probe_classes()
-    for nslot in (_stale_handle(), "7", 2 ** 70, -1, True, None):
+    for nslot in (_stale_handle(), -1):
         s = ShipProbe.__new__(ShipProbe)
-        s.__dict__["_nslot"] = nslot
+        native_set_handle(s, nslot)
         _same_read(s, "drift", repr(nslot))
         _same_read(s, "ang", repr(nslot))
         s.__dict__["_drift_velocity"] = TGPoint3(1.0, 2.0, 3.0)  # owned-guard: fixture
@@ -681,7 +684,7 @@ def test_owned_reads_with_a_stale_or_malformed_nslot():
         for e in ("drift", "acceleration"):
             _same_read(s, e, repr(nslot))
         b = SubProbe.__new__(SubProbe)
-        b.__dict__["_nslot"] = nslot
+        native_set_handle(b, nslot)
         _same_read(b, "condition", repr(nslot))
         b.__dict__["_condition"] = 7  # owned-guard: fixture
         _same_read(b, "condition", repr(nslot))
@@ -694,7 +697,7 @@ class _RaisingFlag:
 
 @pytest.mark.parametrize("flag", ["False", "raising", "deleted"])
 def test_the_owned_reads_never_read_the_mirror_flag(flag, monkeypatch):
-    """Stage 7a (spec §2.4; our design): an object has `_nslot` only while
+    """Stage 7a (spec §2.4; our design): an object has a handle only while
     its row is pushed (D1), so neither the descriptor nor its C replica
     tests `native_combat._enabled`. Whatever it holds -- False, a value
     whose truth raises, none at all -- a row-owning object reads its row in

@@ -21,6 +21,7 @@ pybind11 binding: ≈ 1.1-1.3 µs a read on Debug. The ruling:
 
 Tested on test-only classes made without __init__ holding existing row
 field ids. Boots nothing."""
+from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import sys
 import threading
 
@@ -33,7 +34,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.subsystems import ShipSubsystem
 
 
-class _Ship:
+class _Ship(NativeBase):
     """A test-only Object referent: an Object row needs only GetObjID."""
 
     def GetObjID(self):
@@ -68,7 +69,7 @@ class _Obj(_Ship):
     fbm = nc.OwnedVecTuple(3, key="_fbm", optional=True)
 
 
-class _Ammo:
+class _Ammo(NativeBase):
     pass
 
 
@@ -109,7 +110,7 @@ def _obj(register=True):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _outcome(fn):
@@ -182,7 +183,7 @@ def _slow_calls(fn, names, cls):
 def _fill(o, s, kid):
     o.fl = [1.0, -0.0, 2.5]
     o.ramp = [0.5, None, 1.0]
-    o.ns = {kid.__dict__.get("_nslot", 7)}     # 7: row-less, any key
+    o.ns = {7 if handle_of(kid) is None else handle_of(kid)}  # 7: row-less, any key
     o.kids = [kid]
     o.tl = [s]
     o.off = TGPoint3(1.0, 2.0, 3.0)

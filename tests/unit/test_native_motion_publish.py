@@ -4,6 +4,7 @@ The motion stage's last act (``ship_motion.tick_all_ship_motion``, kernel
 M's or the frozen oracle's stage) copies every ship row's pose and ``_velocity`` into a native
 buffer tagged with the stage's tick number. Nothing reads it in play yet.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -70,7 +71,7 @@ def test_buffer_equals_the_store_after_a_tick():
     tick, buf = _published()
     assert tick == 1
     for s in (a, b):
-        got = buf[s.__dict__["_nslot"]]
+        got = buf[handle_of(s)]
         want = _expect(s)
         assert [x.hex() for x in got[0]] == [x.hex() for x in want[0]]
         assert [x.hex() for x in got[1]] == [x.hex() for x in want[1]]
@@ -87,7 +88,7 @@ def test_tick_tag_advances_once_per_tick():
 def test_a_later_teleport_does_not_change_the_buffer_until_the_next_stage():
     _, a, _b = _scene()
     ship_motion.tick_all_ship_motion(DT)
-    h = a.__dict__["_nslot"]
+    h = handle_of(a)
     before = _published()[1][h][0]
     a.SetTranslateXYZ(500.0, 600.0, 700.0)
     assert _published()[1][h][0] == before
@@ -102,7 +103,7 @@ def test_ship_with_no_row_is_absent():
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
     assert len(buf) == 1
-    assert b.__dict__["_nslot"] in buf
+    assert handle_of(b) in buf
 
 
 def test_ship_spawned_mid_tick_appears_after_the_next_motion_stage():
@@ -110,13 +111,13 @@ def test_ship_spawned_mid_tick_appears_after_the_next_motion_stage():
     ship_motion.tick_all_ship_motion(DT)
     c = _ship("C", pSet, (1.0, 2.0, 3.0))
     _fly(c)
-    assert c.__dict__["_nslot"] not in _published()[1]
+    assert handle_of(c) not in _published()[1]
     ship_motion.tick_all_ship_motion(DT)
-    assert c.__dict__["_nslot"] in _published()[1]
+    assert handle_of(c) in _published()[1]
 
 
 def _assert_all_fields(ship, buf):
-    got = buf[ship.__dict__["_nslot"]]
+    got = buf[handle_of(ship)]
     p = ship.GetWorldLocation()
     v = ship.GetVelocityTG()
     want = ((p.x, p.y, p.z), tuple(ship.GetWorldRotation().as_tuple()),
@@ -158,8 +159,8 @@ def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
     assert nm.counts()["motion_warp_rows"] == 1
     _, buf = _published()
     assert len(buf) == 3
-    assert buf[w.__dict__["_nslot"]][0] == (7.25, -3.5, 1.125)
-    assert buf[w.__dict__["_nslot"]][2] == (0.75, 0.5, -0.25)
+    assert buf[handle_of(w)][0] == (7.25, -3.5, 1.125)
+    assert buf[handle_of(w)][2] == (0.75, 0.5, -0.25)
     for s in (a, w, c):
         _assert_all_fields(s, buf)
 
@@ -195,11 +196,11 @@ def test_a_non_tgpoint3_velocity_row_is_skipped():
     b._stationary = True        # immobile: motion passes it over untouched
     with pytest.raises(TypeError):
         b._velocity = (1.0, 2.0, 3.0)
-    _h.combat_set_i(b.__dict__["_nslot"], nc._fid("_velocity_state"), 2)
+    _h.combat_set_i(handle_of(b), nc._fid("_velocity_state"), 2)
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
-    assert b.__dict__["_nslot"] not in buf
-    assert a.__dict__["_nslot"] in buf
+    assert handle_of(b) not in buf
+    assert handle_of(a) in buf
 
 
 def test_reset_clears_the_buffer():
@@ -221,5 +222,5 @@ def test_default_roster_leaves_rocks_out():
     pSet.AddObjectToSet(rock, "Rock")
     ship_motion.tick_all_ship_motion(DT)
     _, buf = _published()
-    assert sorted(buf) == sorted([a.__dict__["_nslot"], b.__dict__["_nslot"]])
-    assert rock.__dict__["_nslot"] not in buf
+    assert sorted(buf) == sorted([handle_of(a), handle_of(b)])
+    assert handle_of(rock) not in buf

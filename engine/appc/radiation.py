@@ -131,8 +131,7 @@ def _native():
 
 
 def _slot(obj):
-    d = getattr(obj, "__dict__", None)
-    return d.get("_nslot") if d is not None else None
+    return _h.handle_of(obj)
 
 
 def _log_once(why, name=None) -> None:

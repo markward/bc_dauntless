@@ -11,6 +11,7 @@ checked for a Python override or patch (spec 2026-11-15 §2.5).
 Pinned here: the native list against the real SDK loop on random scenes, a
 patched NeedToAvoid (SDK code) sending the whole call back to the SDK, and
 lDontAvoidTypes read from the instance on every call."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import sys
 
@@ -418,7 +419,7 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
         others.append(o)
     ship.SetVelocity(TGPoint3(1.5, -2.0, 0.25))
     for o in [ship] + others:
-        assert "_nslot" in o.__dict__           # every ship has its row
+        assert handle_of(o) is not None           # every ship has its row
     inst = _inst(ship)
     psr = ship.GetRadius() * inst.fPersonalSpace
     want = _sdk_loop(inst, ship, psr, _ProximityIteration([ship] + others))
@@ -519,7 +520,7 @@ def test_the_scan_reads_a_rowed_ships_radius_from_the_row():
     others = [_ship(0.5) for _ in range(3)]
     for i, o in enumerate(others):
         o.SetTranslateXYZ(4.0 * (i + 1), 0.0, 0.0)
-        assert "_nslot" in o.__dict__
+        assert handle_of(o) is not None
     psr = ship.GetRadius() * inst.fPersonalSpace
     before = _h._test_radius_row_reads()
     got = _h.combat_ai_avoid_scan(inst, ship, psr,

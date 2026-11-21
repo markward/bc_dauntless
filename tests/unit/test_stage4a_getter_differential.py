@@ -16,6 +16,7 @@ Then the review-focus cases: a subclass override wins (1), a missing
 attribute behaves as the body did (2), a property of that name goes through
 the property (3), and an assignment on the class steers every caller (4).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import operator
@@ -182,6 +183,11 @@ def test_every_engine_class_resolves_the_descriptor_or_its_own_override():
             definer = _definer(cls, meth)
             if definer is owner:
                 assert getattr(cls, meth) is installed, (cls, meth)
+            elif type(vars(definer)[meth]).__name__ == "_BagFallthrough":
+                # The property classes (TGObjects since C runtime phase 2
+                # Task 5) mask TGObject's names for their data-bag
+                # catch-all (engine/appc/properties.py), as before.
+                assert getattr(definer, "_app_surface_bag", False), definer
             else:
                 assert type(vars(definer)[meth]).__name__ == "function"
                 found.add((definer.__module__, definer.__qualname__, meth))
@@ -483,12 +489,12 @@ _WINDOW_PROBE = """
     import _dauntless_host as h
     from engine.appc import characters, native_combat
     menu = characters._NULL_MENU
-    assert ("_nslot" in menu.__dict__) == %r, sorted(menu.__dict__)
-    if "_nslot" not in menu.__dict__:
+    assert (h.handle_of(menu) is not None) == %r, sorted(menu.__dict__)
+    if h.handle_of(menu) is None:
         ent = native_combat._pending_rows.get(id(menu))
         assert ent is not None and ent[0]() is menu, ent
         native_combat.configure()
-    row = h.combat_dump(menu.__dict__["_nslot"])
+    row = h.combat_dump(h.handle_of(menu))
     assert row["obj_id"] == menu.__dict__["_obj_id"], (row["obj_id"], menu.__dict__)
     print("OK window")
 """

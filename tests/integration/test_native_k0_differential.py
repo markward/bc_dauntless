@@ -46,6 +46,7 @@ Review Focus 4: with three ticks a frame the host's three K0 sessions run
 back to back on one game clock; the tubes credit the whole frame in the
 first session and nothing in the next two, exactly as Python.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -213,7 +214,7 @@ class _K0Scene(k1d._Scene):
             # tick it must be the owned watcher's committed `_value`.
             for w in self.weapons:
                 watcher = w.__dict__.get("_charge_watcher")
-                h = w.__dict__.get("_nslot")
+                h = handle_of(w)
                 if h is None or not nc._owns_watcher(w, watcher):
                     continue
                 self.watch_checked += 1

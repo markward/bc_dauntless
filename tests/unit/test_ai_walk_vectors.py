@@ -14,6 +14,7 @@ behaviour change (spec §10.1). The two scenes over the k1 fight are
 ``test_ai_walk_vectors_launch.py`` (launch tier); the harness's own catch
 tests are ``test_ai_walk_vectors_catch.py``.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import contextlib
 import gc
 import sys
@@ -871,7 +872,7 @@ def _hide(ship, hiding):
     4d Task 3: the row's def_hiding, which the native roster and
     defensive_cloak.is_defensive both read)."""
     import _dauntless_host as h
-    h.combat_defensive_cloak_set(ship.__dict__["_nslot"], int(hiding), 0.0,
+    h.combat_defensive_cloak_set(handle_of(ship), int(hiding), 0.0,
                                  None)
 
 

@@ -13,6 +13,7 @@ it (the address cannot outlive its function). Our design.
 
 R4 (``test_evalfunc_verdict_vectors.py``) replays every recorded verdict.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -218,7 +219,7 @@ def _conditional(conds, fn):
 
 
 def _row(ai):
-    return _h.combat_dump(ai.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(ai))
 
 
 def _refresh(ai):

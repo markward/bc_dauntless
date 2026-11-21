@@ -8,6 +8,7 @@ Every structure is written through its PUBLIC API and read back with
 combat_dump / combat_dump_globals. Floats are compared by float.hex(): no
 tolerance.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -36,7 +37,7 @@ def _switch():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -107,7 +108,7 @@ def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
     pSet.AddObjectToSet(a, "DA")
     pSet.AddObjectToSet(b, "DB")
     forget_row(a)
-    assert "_nslot" not in a.__dict__
+    assert handle_of(a) is None
     assert _dump(pSet)["ships"] == [-2, _slot(b)]
 
 

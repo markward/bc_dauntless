@@ -129,7 +129,7 @@ def test_small_ships_and_rocks_never_sever(monkeypatch, spawns):
     class _Rock(RockClass):
         def GetRadius(self): return 3.5      # well above the size gate
 
-    rock = object.__new__(_Rock)
+    rock = _Rock.__new__(_Rock)
     assert hull_breakup.after_wear(_Ship(radius=0.141), 11, now=10.0) == []   # Shuttle
     assert hull_breakup.after_wear(rock, 12, now=10.0) == []
     assert hull_breakup.after_wear(_Ship(radius=3.5), None, now=10.0) == []

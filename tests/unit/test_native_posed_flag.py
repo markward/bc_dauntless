@@ -20,6 +20,7 @@ test `articulation.part_transform_point` uses to skip the transform
   pose writer: tick_ship's in-place writes, force_pose, force_part_pose,
   force_state_poses; the mirror audit clean after each.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import random
 import sys
@@ -94,7 +95,7 @@ def scene():
     # red. Red is the NIF pose, so there is no transition record to read
     # yet; every input the rule reads is checked instead, in its order: no
     # dev override, not warping, not the player, an NPC with a target.
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     g = _h.combat_dump_globals()
     assert g["art_dev_override"] == -1
     assert _h.combat_test_coll_is_warping(h) is False
@@ -107,7 +108,7 @@ def scene():
 
 
 def _flag(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])["has_posed_parts"]
+    return _h.combat_dump(handle_of(ship))["has_posed_parts"]
 
 
 def _off_identity(ship):
@@ -128,7 +129,7 @@ def _hx(p):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _rand_rot(rng):

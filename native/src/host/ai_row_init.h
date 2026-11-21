@@ -10,12 +10,12 @@
 //
 // Each, on the main thread (else native_combat.register's RuntimeError):
 //   - THE TEMPLATE PATH, when the mirror is configured (native_combat
-//     `_enabled is True`) and `obj.__dict__` is empty (a fresh object): the
+//     `_enabled is True`), `obj.__dict__` is empty and `obj` carries no
+//     row yet (a fresh object): the
 //     type's plan (THE C PLAN CACHE below, else native_combat.row_plan(type,
 //     kind), whose TypeError for a class hiding a mirrored field stores no
-//     plan); the row made (Mirror::register_row); its RowToken in
-//     `__dict__[ROW_TOKEN]` with its row object entry (rowobj::bind), as
-//     combat_row_token(h, -1, -1, obj); `__dict__["_nslot"]`; then the
+//     plan); the row made (Mirror::register_row); the object's handle and
+//     its row object entry (native_base::bind; native_base.h); then the
 //     template's ops in order -- int / float / ref / Ids field writes, a
 //     container's empty child-list rebind (Mirror::set_ai_children: a fresh
 //     version), the ship ref (native_combat._handle_of's rule: None -1, a

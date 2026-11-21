@@ -4,6 +4,7 @@ SetTargetSubsystem, so the aim sites that read ship.GetTargetSubsystem()
 (host_loop phaser tick, weapon_subsystems torpedo launch) actually honor
 the AI's choice. See docs/superpowers/specs/2026-07-07-npc-subsystem-targeting-design.md.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -174,14 +175,14 @@ def test_sync_only_writes_on_change():
     inst = _FireScriptLike(shield.GetObjID())
     _wire(inst, ours)
     inst.idTargetedSubsystem = shield.GetObjID()
-    h = ours.__dict__["_nslot"]
+    h = handle_of(ours)
 
     def row():
         return _h.combat_dump(h)["_target_subsystem"]
 
     assert row() == nc.REF_NONE
     _sync_fire_script_target_subsystem(inst)   # first: writes
-    assert row() == shield.__dict__["_nslot"]
+    assert row() == handle_of(shield)
     marker = object()
     ours.__dict__["_target_subsystem_keep"] = marker
     _sync_fire_script_target_subsystem(inst)   # second: no change

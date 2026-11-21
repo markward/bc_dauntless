@@ -95,7 +95,7 @@
 //      `_forget_hooks` callable called: the native memo's clear);
 //   3. the native hit: off native_combat._MAIN_IDENT's thread, or a ship /
 //      player / source handle the fast read cannot decide (no plain dict, a
-//      non-int _nslot), the whole entry is native_combat.apply_hit's Python
+//      no row), the whole entry is native_combat.apply_hit's Python
 //      (counted "python_entry"); a ship with no Object row ->
 //      native_combat._dmg_no_row("hit", ship) (a by-design row-less chunk:
 //      the Python body runs); r_hit = float(combat.

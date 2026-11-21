@@ -57,7 +57,17 @@ checks exactly those, and that the sequence WITHOUT the token and bind
 calls is the one recorded before Task 3 WITHOUT its ``aitree_bind_row``
 calls (that digest was computed from the Task 2 code, 2cf0533de, whose
 sequence still matched the original recorded digest f52e00...dbee).
+
+C runtime phase 2 Task 5 deleted the token: the object's native base
+carries the handle and frees the row (native/src/host/native_base.h). An
+ObjectClass's base takes its transform slot in its own constructor (no
+call of native_combat's), and EVERY registered row is bound with ONE
+``combat_row_bind(h, obj)`` right after its ``combat_register``. The
+handle reads (``handle_of``, formerly instance-dict reads the recorder
+never saw) are left out. The sequence WITHOUT the bind calls is the one
+recorded before (its digests unchanged).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import collections
 import gc
 import hashlib
@@ -126,12 +136,13 @@ def _normalise(calls):
 
     def obj(v):
         # An object argument: its row's handle, else its type name.
-        d = getattr(v, "__dict__", None)
-        h = d.get("_nslot") if isinstance(d, dict) else None
+        h = handle_of(v)
         return handle(h) if isinstance(h, int) else value(v)
 
     out = []
     for name, args, result in calls:
+        if name == "handle_of":
+            continue        # a handle read (an instance-dict read before Task 5)
         if name in _ID_CALLS:
             out.append((name, obj(args[0]), value(result)))
             continue
@@ -153,9 +164,6 @@ def _normalise(calls):
         if name == "condition_init":
             out.append((name, value(args[0]), handle(result)))
             continue
-        if name == "combat_row_token":
-            out.append((name, handle(args[0]), value(result)))
-            continue
         if name == "combat_row_bind":
             out.append((name, handle(args[0]), value(args[1]),
                         value(result)))
@@ -168,7 +176,7 @@ def _normalise(calls):
         if name == "condition_set_active":
             # Stage 9+10 Task B1: TGCondition / ConditionScript SetActive /
             # SetInactive (cond, on, body): the condition's row by handle.
-            out.append((name, handle(args[0].__dict__.get("_nslot")))
+            out.append((name, handle(handle_of(args[0])))
                        + tuple(value(a) for a in args[1:]) + (value(result),))
             continue
         if name == "aitree_set_children":
@@ -270,9 +278,8 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                                                     "ConditionScript"))
         assert scripts > 0
         assert counts == dict(EXPECTED_COUNTS,
-                              combat_row_token=EXPECTED_COUNTS[
+                              combat_row_bind=EXPECTED_COUNTS[
                                   "combat_register"],
-                              combat_row_bind=objects,
                               ai_id_init=EXPECTED_COUNTS["ai_node_init"],
                               condition_script_id_bind=scripts,
                               render_roster_rehandle=objects)
@@ -305,20 +312,15 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                 assert seq[i + 1][0] == "render_roster_rehandle", seq[i + 1]
         assert rehandles == objects
         seq = [c for c in seq if c[0] != "render_roster_rehandle"]
-        # Stage 7e: each row's token, made at once, naming its handle and
-        # making its row object entry (an Object's: just before, handle -1;
-        # its entry bound just after); no other call moved.
+        # Task 5: each row bound to its object at once (the handle on its
+        # native base and its row object entry); no other call moved.
+        assert objects == EXPECTED_COUNTS["combat_register"]
         for i, c in enumerate(seq):
             if c[0] != "combat_register":
                 continue
-            if c[1] == "Object":
-                assert seq[i - 1] == ("combat_row_token", -1, "RowToken")
-                assert seq[i + 1][:2] == ("combat_row_bind", c[-1])
-                assert seq[i + 1][3] is None
-            else:
-                assert seq[i + 1] == ("combat_row_token", c[-1], "RowToken")
-        seq = [c for c in seq
-               if c[0] not in ("combat_row_token", "combat_row_bind")]
+            assert seq[i + 1][:2] == ("combat_row_bind", c[-1])
+            assert seq[i + 1][3] is None
+        seq = [c for c in seq if c[0] != "combat_row_bind"]
         # Stage 9+10 Task A3: an AI row is made by ONE init call, the
         # first being the root BuilderAI's (after its plan's kind lookup).
         assert seq[0] == ("aitree_kind_of", "type:BuilderAI", 7)
@@ -504,11 +506,11 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
         return real(name)
     monkeypatch.setattr(nc, "_kind", spy)
     obj = cls()
-    assert "_nslot" in obj.__dict__
+    assert handle_of(obj) is not None
     assert seen == []               # the row init: the plan, no lookup
     bare = cls.__new__(cls)
     nc.register(bare, kind)
-    assert "_nslot" in bare.__dict__
+    assert handle_of(bare) is not None
     assert seen == [kind]           # register's own combat_register
 
 

@@ -9,6 +9,7 @@ TypeError / ValueError / OverflowError or yields an int beyond int64 (Stage
 3e: before it the row dropped), or propagate any other exception unchanged;
 a write that raises changes nothing (no dict write, the row kept).
 """
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import decimal
 import fractions
 import struct
@@ -45,7 +46,7 @@ def _switch():
 _ROWS: list = []
 
 
-class Probe:
+class Probe(NativeBase):
     """One scalar NativeField per push code, keyed onto real Subsystem
     mirror fields of the right storage type."""
 
@@ -58,7 +59,7 @@ class Probe:
     def __init__(self):
         h = _h.combat_register(nc._kind("Subsystem"))
         _ROWS.append(h)
-        self.__dict__["_nslot"] = h
+        native_set_handle(self, h)
         # A sentinel in every field, so a push that did not happen shows.
         _h.combat_set_f(h, nc._fid("_condition"), 0.125)
         for key in ("_cloak_state", "_destroyed", "_radiation_out",
@@ -150,7 +151,7 @@ def _bits(x):
 
 
 def _row_value(obj, field):
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     if h is None:
         return ("dropped",)
     v = _h.combat_dump(h)[field._dump_key]
@@ -186,7 +187,7 @@ def _reference_write(obj, attr, value):
     field = _field(type(obj), attr)
     obj.__dict__[attr] = value
     try:
-        field._push(obj, obj.__dict__["_nslot"], value)
+        field._push(obj, handle_of(obj), value)
     except BaseException as e:      # noqa: BLE001
         return ("raised", type(e))
     return _row_value(obj, field)
@@ -232,10 +233,10 @@ def test_int_beyond_int64_raises_and_keeps_the_row():
     for attr, key in (("_i", "_cloak_state"), ("_o", "_selected_slot")):
         for value in (1 << 63, -(1 << 63) - 1, 10 ** 400):
             p = Probe()
-            h = p.__dict__["_nslot"]
+            h = handle_of(p)
             with pytest.raises(TypeError):
                 setattr(p, attr, value)
-            assert p.__dict__["_nslot"] == h
+            assert handle_of(p) == h
             assert attr not in p.__dict__
             assert _h.combat_dump(h)[key] == 12345
 
@@ -243,10 +244,10 @@ def test_int_beyond_int64_raises_and_keeps_the_row():
 def test_unencodable_raises_and_keeps_row():
     nc.configure({})
     p = Probe()
-    h = p.__dict__["_nslot"]
+    h = handle_of(p)
     with pytest.raises(TypeError):
         p._f = "not a float"
-    assert p.__dict__["_nslot"] == h            # Stage 3e: no drop
+    assert handle_of(p) == h            # Stage 3e: no drop
     assert "_f" not in p.__dict__
     assert _h.combat_dump(h)["_condition"] == 0.125
     p._f = 0.5
@@ -254,24 +255,24 @@ def test_unencodable_raises_and_keeps_row():
     # A stale handle (the row freed behind the object's back) raises the
     # binding's ValueError and keeps the handle (Stage 3e Task 4: no drop).
     q = Probe()
-    hq = q.__dict__["_nslot"]
+    hq = handle_of(q)
     _h.combat_unregister(hq)
     with pytest.raises(ValueError):
         q._i = 3
-    assert q.__dict__["_nslot"] == hq
+    assert handle_of(q) == hq
     # An exception _encode does not swallow propagates and keeps the row.
     r = Probe()
     with pytest.raises(RuntimeError):
         r._b = _BoomBool()
-    assert "_nslot" in r.__dict__
-    assert _h.combat_dump(r.__dict__["_nslot"])["_destroyed"] == 12345
+    assert handle_of(r) is not None
+    assert _h.combat_dump(handle_of(r))["_destroyed"] == 12345
     # Encoding comes before the handle check, as in _push: a stale row
     # with a value whose encoding raises propagates, it does not drop.
     s = Probe()
-    _h.combat_unregister(s.__dict__["_nslot"])
+    _h.combat_unregister(handle_of(s))
     with pytest.raises(RuntimeError):
         s._f = _BoomFloat()
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
 
 
 def test_rowless_never_calls_binding(monkeypatch):
@@ -281,7 +282,8 @@ def test_rowless_never_calls_binding(monkeypatch):
     monkeypatch.setattr(_h, "combat_push_scalar",
                         lambda *a: calls.append(a))
     p = Probe()
-    h = p.__dict__.pop("_nslot")
+    h = handle_of(p)
+    native_set_handle(p, -1)
     for attr in _ATTRS:
         setattr(p, attr, 1)
     assert calls == []
@@ -295,7 +297,7 @@ def test_raw_entry_rejects_caller_bugs_with_system_error():
     _push_scalar (which drops the row on a stale handle's ValueError) lets
     it propagate instead of silently dropping a row."""
     p = Probe()
-    h = p.__dict__["_nslot"]
+    h = handle_of(p)
     fid = nc._fid("_condition")
     code = _h.combat_push_codes()["PUSH_FLOAT"]
     for args in ((), (h,), (h, fid, code), (h, fid, code, 1.0, 2.0)):
@@ -316,7 +318,7 @@ def test_raw_entry_rejects_caller_bugs_with_system_error():
     try:
         with pytest.raises(SystemError):
             p._f = 0.5
-        assert p.__dict__.get("_nslot") == h
+        assert handle_of(p) == h
     finally:
         field._fast = None
 

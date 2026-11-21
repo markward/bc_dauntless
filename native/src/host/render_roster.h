@@ -144,8 +144,9 @@ void find_by_value(PyObject* v, std::vector<Entry*>& out);
 // The entry's live Object row handle, -1 for none (never set, freed, or
 // a row of another kind).
 std::int64_t live_handle(const Entry& e);
-// `obj`'s Object row handle as native_combat.slot reads it (its `_nslot`,
-// kind Object), -1 for none. A stale handle is returned as is.
+// `obj`'s Object row handle as native_combat.slot reads it (the handle its
+// native base carries, native_base.h; kind Object), -1 for none. A stale
+// handle is returned as is.
 std::int64_t slot_of(PyObject* obj);
 
 // The frame's force-python set (render_roster_force_python) holds `e`'s

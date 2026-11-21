@@ -210,12 +210,12 @@ _SKIP_TEXT = {
 def _ship_of(handle):
     """The object under a roster handle, from the weak row object table
     (``native_combat.row_object``), only while that object's own row is
-    still `handle` (``_nslot``); None for -1 (no row) or a ship collected (or
+    still `handle` (``_h.handle_of``); None for -1 (no row) or a ship collected (or
     left row-less by a test's forget_rows) since its set was reached."""
     if handle < 0:
         return None
     ship = native_combat.row_object(handle)
-    if ship is None or ship.__dict__.get("_nslot") != handle:
+    if ship is None or _h.handle_of(ship) != handle:
         return None
     return ship
 
@@ -389,7 +389,7 @@ def _resync(handles) -> None:
         for sub in objs:
             if sub is None:
                 continue
-            h = getattr(sub, "__dict__", {}).get("_nslot")
+            h = _h.handle_of(sub)
             if h is None or nc.row_object(h) is not sub:
                 continue
             try:

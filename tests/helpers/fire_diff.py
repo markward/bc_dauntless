@@ -21,6 +21,7 @@ A TEST helper. Our design throughout.
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import contextlib
 import importlib
 import math
@@ -454,7 +455,7 @@ def _scalar(v):
 
 
 def _row(world, obj, handles):
-    h = obj.__dict__.get("_nslot")
+    h = handle_of(obj)
     if h is None:
         return None
     try:
@@ -494,7 +495,7 @@ def _assert_no_handle(key, v, handles):
 
 
 #: __dict__ entries that are identity, not state.
-_DICT_SKIP = frozenset({"_nslot", "_obj_id", "_xform"})
+_DICT_SKIP = frozenset({"_obj_id", "_xform"})
 
 
 def _dict(world, obj):
@@ -550,10 +551,10 @@ def state(world, objects, dicts=True) -> dict:
         if dicts is not None:
             dicts[name] = _dict(world, obj)
         owned[name] = _owned(world, obj)
-        if isinstance(obj, ShipClass) and "_nslot" in obj.__dict__:
+        if isinstance(obj, ShipClass) and handle_of(obj) is not None:
             # The observers latched against it: Object handles, sorted by
             # handle, so by label here.
-            snap = _h.combat_latch_snapshot(obj.__dict__["_nslot"])
+            snap = _h.combat_latch_snapshot(handle_of(obj))
             latch[name] = sorted((handles.get(x, ("ref", x)) for x in snap),
                                  key=repr)
     return {"rows": rows, "dicts": dicts, "owned": owned, "latch": latch}

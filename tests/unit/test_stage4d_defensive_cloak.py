@@ -29,6 +29,7 @@ multiplicity (3), types overriding a stock predicate and patched stock
 methods (R5, 4), row-less ships and the stage before configure (R4, 5), and
 R7 (`has_target` truthiness is `is not None` for every App target type).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import pytest
@@ -123,7 +124,7 @@ def _set(name):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _set_state(ship, hiding=False, elapsed=0.0, cooldown=None):

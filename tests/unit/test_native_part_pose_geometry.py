@@ -10,6 +10,7 @@ float.hex() against `subsystems._subsystem_world_position` and
 `subsystems.target_offset_world`, seeded random.Random(20261101), 2,000
 cases each: no tolerance anywhere.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -88,7 +89,7 @@ def scene():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _row(obj):
@@ -269,7 +270,7 @@ def test_identity_mount_keeps_negative_zero(scene):
 
 def _mounted(ship):
     return [(s, p) for s, p in part_severance._mounted_subsystems(ship)
-            if s.__dict__.get("_nslot") is not None]
+            if handle_of(s) is not None]
 
 
 def test_target_offset_matches_python(scene):

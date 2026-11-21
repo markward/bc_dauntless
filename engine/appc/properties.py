@@ -3,9 +3,47 @@
 See docs/superpowers/specs/2026-05-08-model-property-manager-design.md.
 """
 from engine.appc import c_getters as _c_getters
+from engine.core.ids import TGObject
 
 
-class TGModelProperty:
+class _BagFallthrough:
+    """On TGModelProperty, a name TGObject defines (``GetObjID``,
+    ``IsTypeOf``, its BC stubs): reads raise AttributeError, so the
+    property's data-bag catch-all (``__getattr__``) answers it exactly as it
+    did before TGModelProperty was a TGObject (C runtime phase 2 Task 5: the
+    native base came with TGObject; the property surface did not change). A
+    non-data descriptor, so an instance attribute of the name still wins."""
+    __slots__ = ("name",)
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __get__(self, obj, owner=None):
+        who = owner if obj is None else type(obj)
+        raise AttributeError("%r object has no attribute %r"
+                             % (who.__name__, self.name),
+                             name=self.name, obj=obj)
+
+    def __repr__(self) -> str:
+        return "<property bag fallthrough %s>" % self.name
+
+
+class TGModelProperty(TGObject):
+    """BC's TGModelProperty, a TGObject (as BC's is: app_surface_generated),
+    so it carries a native base (_dauntless_host.NativeBase; C runtime
+    phase 2 Task 5): a template's lazy Property row handle lives there.
+
+    The property surface is its own (unchanged by the base): no BC stub
+    surface is installed on the property classes (``_app_surface_bag``:
+    TGObject.__init_subclass__ skips them), every TGObject name is masked
+    (_BagFallthrough) so the data-bag catch-all serves it, and
+    ``__init__`` does not run TGObject's (no object id, no strong id
+    registry entry: a template lives exactly as long as Python holds it)."""
+
+    # TGObject.__init_subclass__: no app-surface stubs on the property
+    # classes; the data-bag catch-all is their surface (our design).
+    _app_surface_bag = True
+
     def __init__(self, name: str):
         self._name = name
         self._data: dict = {}
@@ -128,6 +166,12 @@ class TGModelProperty:
             return getter
         raise AttributeError(attr)
 
+
+# Every name TGObject defines, masked for the catch-all (_BagFallthrough).
+for _name in [n for n in vars(TGObject) if not n.startswith("_")]:
+    if _name not in vars(TGModelProperty):
+        type.__setattr__(TGModelProperty, _name, _BagFallthrough(_name))
+del _name
 
 # The condition getters' data-bag read holds these two methods as they are
 # defined here (engine/appc/c_getters.py, register_property_template).

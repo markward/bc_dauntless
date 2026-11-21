@@ -15,6 +15,7 @@ patched TGPoint3 / TGMatrix3 method, a rebound or deleted ``TGPoint3``
 global, numbers with their own operators (the order of every operation is
 compared, not only the result). On engine objects the call runs no Python.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import operator
 import random
@@ -150,7 +151,7 @@ def _build(mode, monkeypatch, make):
         nc._unconfigure()           # the autouse reset configures again
         objs = make()
         for o in objs:
-            assert "_nslot" not in o.__dict__     # deferred (Stage 7a D1)
+            assert handle_of(o) is None     # deferred (Stage 7a D1)
         if mode == "deferred":
             nc.configure({})
         return objs
@@ -158,7 +159,7 @@ def _build(mode, monkeypatch, make):
     if mode == "rowless":
         forget_row(*objs)
         for o in objs:
-            assert "_nslot" not in o.__dict__
+            assert handle_of(o) is None
     return objs
 
 

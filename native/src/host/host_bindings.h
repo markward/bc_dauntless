@@ -27,7 +27,7 @@ PyMODINIT_FUNC PyInit__dauntless_host();
 // part key). Stores only when every condition the descriptor's main-thread
 // store tests holds: the holder sets attributes generically and resolves
 // the name to `descr`, has a built str-keyed instance dict with an exact
-// int `_nslot` (a row), this is the main thread, and `value` is None or
+// row handle (native_base.h), this is the main thread, and `value` is None or
 // holds a row of kind `k` (a -2 referent is never stored here). Returns
 // true when it stored; false (nothing written) means the caller falls back
 // to `setattr`, so the descriptor runs: a -2 value, a stale handle (the
@@ -42,9 +42,3 @@ int try_ref_store(PyObject* obj, PyObject* descr, dauntless::combat::Field f,
                   dauntless::combat::Kind k, PyObject* value);
 }  // namespace dauntless::host::owned
 
-// A RowToken freeing row `h` (combat_row_token(h)'s, no transform slot), for
-// a unit other than host_bindings.cc (native App layer Stage 9+10 Task A3:
-// ai_row_init.cc). A new reference, or nullptr with a Python error set.
-namespace dauntless::host::rowtok_api {
-PyObject* make_token(std::int64_t h);
-}  // namespace dauntless::host::rowtok_api

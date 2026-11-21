@@ -17,6 +17,7 @@ calling Python only for a hook the rows say exists (or cannot rule out).
   ``dev_mode.log_swallowed``; a BaseException propagates;
 * an edge on nodes and conditions with no hook makes no Python call.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import _dauntless_host as _h
@@ -298,14 +299,14 @@ def test_a_patched_stock_hook_reaches_the_next_rows_plan(monkeypatch):
     node built after it carries the new verdict from its first row write."""
     from engine.appc import native_combat as nc
     gate = _gated([TGCondition()])
-    assert _h.combat_get_scalar(gate._nslot, nc._fid("ain_hook"),
+    assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 1
     monkeypatch.setattr(ConditionalAI, "_on_activated",
                         lambda self: None)
     assert nc._ai_hook(ConditionalAI) == 2
     ai_driver.tick_ai(gate, 0.0)      # the edge finds it, the plans go
     fresh = ConditionalAI_Create(None, "fresh")
-    assert _h.combat_get_scalar(fresh._nslot, nc._fid("ain_hook"),
+    assert _h.combat_get_scalar(handle_of(fresh), nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 2
 
 
@@ -415,10 +416,10 @@ def test_off_the_main_thread_the_active_write_takes_the_descriptor_queue(
     cond.SetActive()
     # the instance hook ran; the row write waits in the descriptor's queue
     assert log == [("Activate", 1)]
-    assert _h.combat_get_scalar(cond._nslot, fid, code) == 0
+    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 0
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(cond._nslot, fid, code) == 1
+    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 1
     assert cond.IsActive() == 1
 
 
@@ -895,10 +896,10 @@ def test_off_the_main_thread_the_detach_takes_the_descriptor_queue(
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
     ShipClass._deactivate_ai_tree(leaf)
     assert log == [("LostFocus", "leaf")]
-    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 1
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 0
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 0
     assert not leaf._is_active_in_tree
     assert leaf._active_nodes == []
 
@@ -1220,7 +1221,7 @@ def test_a_done_installed_root_is_cleared_and_its_flag_is_the_row(
     assert s.GetAI() is None
     assert root._done_event_fired is True
     assert "_done_event_fired" not in root.__dict__  # owned-guard: the row is the only copy
-    assert _h.combat_get_scalar(root._nslot, nc._fid("ain_done_fired"),
+    assert _h.combat_get_scalar(handle_of(root), nc._fid("ain_done_fired"),
                                 nc._push_code("PUSH_INT")) == 1
     assert log[-1] == ("LostFocus", "IL")     # ClearAI's detach
 

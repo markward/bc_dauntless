@@ -15,6 +15,7 @@ mirror tables while it computes. So:
   mission swap drain; `forget_rows()` (the test wipe, just before a
   combat_clear rebuilds the mirror) applies none of the pending row frees.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import sys
 import threading
@@ -99,7 +100,7 @@ def _in_thread(fn):
 
 def test_a_finalized_row_stays_valid_until_the_drain():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -112,24 +113,24 @@ def test_a_finalized_row_stays_valid_until_the_drain():
 
 def test_a_pending_handle_is_not_reused_before_the_drain():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
     early = _object()
-    assert early.__dict__["_nslot"] & _INDEX_MASK != h & _INDEX_MASK
+    assert handle_of(early) & _INDEX_MASK != h & _INDEX_MASK
     nc.drain()
     # The freed index is reused at once after the drain (the free list), so
     # the check above is not vacuous.
     late = _object()
-    assert late.__dict__["_nslot"] & _INDEX_MASK == h & _INDEX_MASK
-    assert late.__dict__["_nslot"] != h
+    assert handle_of(late) & _INDEX_MASK == h & _INDEX_MASK
+    assert handle_of(late) != h
 
 
 def test_no_drain_while_a_kernel_session_is_open():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     t, use_memo, drift = nc._k1_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:
@@ -149,7 +150,7 @@ def test_no_drain_while_a_kernel_session_is_open():
 
 def test_the_launch_module_is_released_with_its_row():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     mod = types.ModuleType("_t_launch")
     _h.combat_set_launch_module(h, mod)
     held = sys.getrefcount(mod)
@@ -163,7 +164,7 @@ def test_the_launch_module_is_released_with_its_row():
 
 def test_the_part_caches_are_forgotten_with_their_row():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     nc._slot_names[h] = "part"
     _forget(obj)
     del obj
@@ -195,7 +196,7 @@ def test_the_transform_slot_is_freed_with_its_row():
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
 
     def write():
         obj._radius = 3.5
@@ -235,7 +236,7 @@ def test_a_queued_push_applies_the_current_value():
     nc.configure({})
     prop = SensorProperty("Sensor Array")
     SensorSubsystem("A").SetProperty(prop)
-    h = prop.__dict__["_nslot"]
+    h = handle_of(prop)
     _in_thread(lambda: prop.SetMaxCondition(100.0))
     assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
         (True, "push_property")]
@@ -258,16 +259,16 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     import App
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     a, b = App.SetClass_Create(), App.SetClass_Create()
     _in_thread(lambda: setattr(obj, "_containing_set", a))
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
         (True, "_containing_set")]
     obj._containing_set = b                         # direct: the row now
-    assert _h.combat_dump(h)["_containing_set"] == b.__dict__["_nslot"]
+    assert _h.combat_dump(h)["_containing_set"] == handle_of(b)
     assert obj._containing_set is b
     nc.drain()                                      # the queued `a` lands
-    assert _h.combat_dump(h)["_containing_set"] == a.__dict__["_nslot"]
+    assert _h.combat_dump(h)["_containing_set"] == handle_of(a)
     assert obj._containing_set is a
     assert nc.pending_pushes() == []
 
@@ -276,7 +277,7 @@ def test_an_off_main_condition_watch_push_is_queued():
     nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Watched")
-    h = sub.__dict__["_nslot"]
+    h = handle_of(sub)
     w = sub.GetConditionWatcher()
     assert _h.combat_dump(h)["cond_watch_checks"] == 0
     _in_thread(lambda: w.AddRangeCheck(0.5, w.FRW_BOTH, None))
@@ -298,7 +299,7 @@ def test_a_queued_push_for_a_collected_object_is_skipped():
 
 def test_a_drain_off_the_main_thread_applies_nothing():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -311,7 +312,7 @@ def test_a_drain_off_the_main_thread_applies_nothing():
 def test_a_main_thread_push_is_direct():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     obj._radius = 4.0
     assert _h.combat_dump(h)["_radius"] == 4.0
     assert nc.pending_pushes() == []
@@ -322,7 +323,7 @@ def test_a_main_thread_del_push_is_direct():
     collected on the main thread pushes at once, as today."""
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
 
     class _Pusher:
         def __del__(self):
@@ -339,7 +340,7 @@ def test_frees_drain_before_pushes():
     nc.configure({})
     live = _object()
     gone = _object()
-    lh, gh = live.__dict__["_nslot"], gone.__dict__["_nslot"]
+    lh, gh = handle_of(live), handle_of(gone)
     _in_thread(lambda: setattr(live, "_radius", 1.5))   # recorded first
     _forget(gone)
     del gone
@@ -359,7 +360,7 @@ def test_frees_drain_before_pushes():
 def test_a_kernel_session_start_drains():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -370,7 +371,7 @@ def test_a_kernel_session_start_drains():
 def test_the_host_tick_boundary_drains():
     from engine import host_loop
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -382,7 +383,7 @@ def test_the_game_loop_end_of_tick_drains():
     from engine.core.loop import GameLoop
     loop = GameLoop()
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -395,7 +396,7 @@ def test_the_game_loop_end_of_tick_drains():
 def test_reset_drains_the_pending_lists():
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     keep = _object()
     _in_thread(lambda: setattr(keep, "_radius", 2.0))
     _forget(obj)
@@ -453,7 +454,7 @@ def _dev_swap():
 
 def test_the_dev_mission_swap_drains():
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     _forget(obj)
     del obj
     gc.collect()
@@ -470,7 +471,7 @@ def test_the_dev_mission_swap_drains_what_its_resets_free(monkeypatch):
     failed in suite order."""
     import engine.host_loop as hl
     held = [_object()]                 # mission state holding a mirror row
-    h = held[0].__dict__["_nslot"]
+    h = handle_of(held[0])
     _forget(held[0])
     real = hl.reset_mission_state
 
@@ -494,7 +495,7 @@ def test_a_mission_change_drains():
         _install("_t.Old", Terminate=lambda m: None)
         _install("_t.New", Initialize=lambda m: None)
         obj = _object()
-        h = obj.__dict__["_nslot"]
+        h = handle_of(obj)
         _forget(obj)
         del obj
         gc.collect()
@@ -514,7 +515,7 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     the push is logged (once per site), the rest is applied."""
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
@@ -556,7 +557,7 @@ def test_an_unregistered_object_id_is_not_found_by_the_mirror():
     from engine.core import ids
     nc.configure({})
     obj = _object()
-    h, oid = obj.__dict__["_nslot"], obj.GetObjID()
+    h, oid = handle_of(obj), obj.GetObjID()
     assert _h.combat_find_by_obj_id(oid) == h
     ids.unregister(oid)
     assert ids.get_object_by_id(oid) is None
@@ -599,7 +600,7 @@ def test_a_drain_skipped_at_the_tick_boundary_by_an_open_session_is_logged(
     from engine import host_loop
     nc.configure({})
     obj = _object()
-    h = obj.__dict__["_nslot"]
+    h = handle_of(obj)
     t, use_memo, drift = nc._k1_clocks()
     _h.combat_k1_begin_pump([], 1.0 / 60.0, t, use_memo, drift)
     try:

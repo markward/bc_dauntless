@@ -13,6 +13,7 @@ through the test entry `_test_owned_held_target` (WeaponSystem's
 referent, None, an unnameable one (-2), a C++ write, a collected referent,
 row-less (set, never set), a stale or malformed `_nslot`. And the replica is
 TAKEN on the row path (the `owned_fast` site). Boots nothing."""
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 
 import pytest
@@ -23,7 +24,7 @@ from engine.appc import native_combat as nc
 from engine.appc.weapon_subsystems import WeaponSystem
 
 
-class _Ship:
+class _Ship(NativeBase):
     def GetObjID(self):
         return 1
 
@@ -70,7 +71,7 @@ def _ship():
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def test_row_states_read_as_the_descriptor():
@@ -103,10 +104,12 @@ def test_rowless_and_stale_read_as_the_descriptor():
     plain = _Plain()
     w.__dict__["_held_target"] = plain  # owned-guard: a row-less fixture
     assert _same_read(w) == ("value", plain)
+    # A malformed handle cannot exist since the handle is the native base's
+    # int64 (C runtime phase 2 Task 5): a stale one and none (-1).
     for nslot in ((nc._kind("Subsystem") << nc._KIND_SHIFT) | (1 << 40),
-                  "7", 2 ** 70, None):
+                  -1):
         x = _Probe.__new__(_Probe)
-        x.__dict__["_nslot"] = nslot
+        native_set_handle(x, nslot)
         _same_read(x)
         x.__dict__["_held_target"] = plain  # owned-guard: a stale fixture
         _same_read(x)

@@ -16,6 +16,7 @@ engine's ``_warp_state``, ``_transition_remaining``, slide (16 doubles) and
 ``_placement`` identity. dt = 1/60 (the 120-tick landing epsilon) and
 random dt; ships listed twice; transitions with no placement.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 import struct
 
@@ -201,7 +202,7 @@ def _record(scene):
                _p(s._velocity), _p(s._angular_velocity),
                getattr(s, "_angular_space", "absent"),
                _d(s._current_speed), _p(s._current_angular_velocity),
-               _h.combat_dump(s.__dict__["_nslot"])["arriving"]]
+               _h.combat_dump(handle_of(s))["arriving"]]
         sub = s.GetWarpEngineSubsystem()
         if sub is not None:
             drive = sub._dewarp_drive
@@ -315,7 +316,7 @@ def _slide(x=100.0, name="slider"):
 
 
 def _dump(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _refusals():
@@ -366,7 +367,7 @@ def test_the_warp_fields_are_owned_by_the_row():
     assert len(row["_dewarp_drive"]) == 16
     assert row["_dewarp_drive"][3:6] == [100.0, 0.0, 0.0]
     assert row["_dewarp_drive"][15] == 0.0
-    assert row["_placement"] == p.__dict__["_nslot"]
+    assert row["_placement"] == handle_of(p)
 
 
 def test_the_slide_reads_as_a_fresh_read_only_view():
@@ -666,7 +667,7 @@ def test_before_configure_the_stage_holds_the_ship():
     from engine.appc import native_combat as nc
     s, sub, p = _slide()
     nc._unconfigure()
-    assert "_nslot" not in s.__dict__ and "_nslot" not in sub.__dict__
+    assert handle_of(s) is None and handle_of(sub) is None
     where = s.GetWorldLocation()
     warp_state.tick_warp_states(DT)
     sub.tick_transition(DT)

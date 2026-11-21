@@ -1088,7 +1088,7 @@ PyObject* is_disabled(PyObject* self, PyObject*) {
 // where that read is provably the live members in row order and changes
 // nothing: the type reads `_children` with the stock descriptor (owned_fast:
 // object's __getattribute__, the descriptor's identity, a built str-keyed
-// dict, an exact-int `_nslot`), the row read succeeds, no entry is -2, the
+// dict, a row handle), the row read succeeds, no entry is -2, the
 // dict holds no side list, and an empty row leaves no keep to tidy. Then
 // GetNumChildSubsystems is the count of live members and
 // GetChildSubsystem(i), for an exact int or a bool, the i-th live member

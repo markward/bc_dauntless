@@ -11,6 +11,7 @@ still listed with every value they own (native App layer Stage 3c §3.2).
 Each test drives a field through its public API and reads the row back with
 ``combat_torp_dump``; floats compare by ``float.hex()``, never a tolerance.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -100,7 +101,7 @@ def test_py_id_matches_id():
     nc.configure({})
     after = ShipClass()            # registered with it on
     for ship in (before, after):
-        assert _h.combat_dump(ship.__dict__["_nslot"])["py_id"] == id(ship)
+        assert _h.combat_dump(handle_of(ship))["py_id"] == id(ship)
     nc.audit_mirror()
     assert nc.audit_failures() == [], nc.audit_failures()
 
@@ -243,8 +244,8 @@ def test_sdk_setters_push(on, scene):
     assert d["last_seen"] is None and d["last_tvel"] is None
     assert d["mount_sub"] == -1 and d["mount_attributed"] == 0
     # register joined the source's set: _source_ship and _containing_set.
-    assert d["source"] == ship.__dict__["_nslot"]
-    assert d["cset"] == kset.__dict__["_nslot"]
+    assert d["source"] == handle_of(ship)
+    assert d["cset"] == handle_of(kset)
 
     t.SetLifetime(12.5)
     t.SetGuidanceLifetime(3.0)
@@ -259,7 +260,7 @@ def test_sdk_setters_push(on, scene):
     assert _row(t)["target_offset"] is None
 
     t._target_ship = target
-    assert _row(t)["target"] == target.__dict__["_nslot"]
+    assert _row(t)["target"] == handle_of(target)
     t._target_ship = object()
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
     t._target_ship = None
@@ -268,7 +269,7 @@ def test_sdk_setters_push(on, scene):
     t._source_ship = None
     assert _row(t)["source"] == -1
     t._source_ship = target
-    assert _row(t)["source"] == target.__dict__["_nslot"]
+    assert _row(t)["source"] == handle_of(target)
 
     kset.RemoveObjectFromSet(t.GetName())
     assert _row(t)["cset"] == -1
@@ -293,7 +294,7 @@ def test_sdk_setters_push(on, scene):
     t._mount_key = (target, 1.0, 2.0, 3.0, sub)
     d = _row(t)
     assert d["mount_attributed"] == 1
-    assert d["mount_sub"] == sub.__dict__["_nslot"]
+    assert d["mount_sub"] == handle_of(sub)
     assert _vec(d["mount_offset"]) == _hex(1.0, 2.0, 3.0)
     t._target_ship = ship
     assert _row(t)["mount_attributed"] == 0
@@ -360,7 +361,7 @@ def test_dropped_target_row_reads_unrepresentable(on, scene):
     the torpedo's target: the row reads -2, never None (which would fly the
     torpedo ballistic)."""
     t, target = _guided(scene)
-    assert _row(t)["target"] == target.__dict__["_nslot"]
+    assert _row(t)["target"] == handle_of(target)
     forget_row(target)
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
     nc.audit_mirror()

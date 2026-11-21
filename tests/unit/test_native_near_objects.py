@@ -17,6 +17,7 @@ GetRadius raises likewise.
 Review Focus 3: a radius or scale changed between queries with no generation
 bump is seen.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import sys
@@ -553,7 +554,7 @@ def test_the_row_read_radius_equals_get_radius(scale):
     a.SetTranslateXYZ(0.0, 0.0, 0.0)
     a.SetRadius(2.0)
     a.SetScale(scale)
-    assert "_nslot" in a.__dict__ and "_radius" not in a.__dict__  # owned-guard: the row owns it
+    assert handle_of(a) is not None and "_radius" not in a.__dict__  # owned-guard: the row owns it
     want = a.GetRadius()
     assert want == (2.0 * scale if scale > 0.0 and math.isfinite(scale)
                     else 2.0)

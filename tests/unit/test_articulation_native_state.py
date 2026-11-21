@@ -16,6 +16,7 @@
 * the mirror audit covers the rig, the leaf, the severed parts and the
   state's mark.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -81,7 +82,7 @@ def _stage(n=1):
 
 
 def _native(ship):
-    return _h.combat_art_state(ship.__dict__["_nslot"])
+    return _h.combat_art_state(handle_of(ship))
 
 
 def _hex_dicts(ship):
@@ -154,7 +155,7 @@ def test_an_unrepresentable_state_is_a_counted_refusal(bop):
     representable write."""
     _stage(2)
     held = _hex_native(bop)[0]
-    _h.combat_set_art_state_unrepresentable(bop.__dict__["_nslot"])
+    _h.combat_set_art_state_unrepresentable(handle_of(bop))
     assert _native(bop)[2] is True              # unrepresentable
     _stage(4)
     assert native_subsystems.articulation_refusals()["state"] == 4
@@ -187,7 +188,7 @@ def test_an_unencodable_rig_is_a_counted_refusal(bop):
 
 def test_the_audit_covers_rig_leaf_detached_and_state(bop):
     _stage(2)
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     nc._failures.clear()
     nc.audit_mirror()
     assert nc.audit_failures() == []
@@ -268,7 +269,7 @@ def test_flag_flip_resyncs_hull_pieces(bop, monkeypatch):
     other = _ship("Gal1", "galaxy", "ships.Galaxy", at=(50.0, 0.0, 0.0))
     pset.AddObjectToSet(other, other.GetName())
     _stage(150)                                  # settled in cruise
-    h = bop.__dict__["_nslot"]
+    h = handle_of(bop)
     assert _h.combat_dump(h)["has_posed_parts"] == 1
     calls = []
     real = hull_bounds.sync_native_pieces
@@ -325,7 +326,7 @@ def test_a_row_dropped_after_the_walk_loses_a_later_ships_push(
 
     def sink(ship):
         pushed.append(ship.GetName())
-        if ship is bop and "_nslot" in late.__dict__:
+        if ship is bop and handle_of(late) is not None:
             seen["stepped"] = _hex_native(late)
             forget_row(late)
         if ship is late:
@@ -334,7 +335,7 @@ def test_a_row_dropped_after_the_walk_loses_a_later_ships_push(
     from engine.appc import native_motion
     lost = native_motion.counts()["collected_skips"]
     _stage(1)
-    assert "_nslot" not in late.__dict__
+    assert handle_of(late) is None
     assert pushed == ["BoP1"], pushed
     # The lost push is counted with motion's collected-ship skips (the
     # Task 8 ruling; final fix wave).

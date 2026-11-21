@@ -17,6 +17,7 @@ A blanket every-N-ticks stride was tried first and rejected: it was faster but
 delayed nodes that WERE due, which measurably changed combat. The last test
 here is the shape of that regression.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 from engine.appc import ai_driver
@@ -158,7 +159,7 @@ def test_a_row_less_ship_is_refused_and_counted(scene):
     Before, it was walked every tick with no stamp kept."""
     node, ship = scene(interval=10.0, max_sleep=4)
     forget_row(ship)            # row-less via forget_rows (3e Task 6)
-    assert "_nslot" not in ship.__dict__
+    assert handle_of(ship) is None
     before = ai_driver.roster_refusals()["no_row"]
     _run(30)
     assert node.walks == 0, "a row-less ship was walked"
@@ -207,7 +208,7 @@ def test_a_due_stamp_from_a_previous_mission_cannot_freeze_a_ship(scene):
 
 def _has_ai(ship):
     import _dauntless_host as h
-    return h.combat_dump(ship.__dict__["_nslot"])["has_ai"]
+    return h.combat_dump(handle_of(ship))["has_ai"]
 
 
 def test_the_has_ai_row_flag_follows_every_ai_writer():
@@ -255,6 +256,6 @@ def test_has_ai_is_pushed_when_the_mirror_goes_live():
     lost.SetAI(PlainAI())
     got.SetAI(PlainAI())
     lost.ClearAI()
-    assert "_nslot" not in got.__dict__ and "_nslot" not in lost.__dict__
+    assert handle_of(got) is None and handle_of(lost) is None
     native_combat.configure({})
     assert (_has_ai(got), _has_ai(lost)) == (1, 0)

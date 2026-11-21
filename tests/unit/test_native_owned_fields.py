@@ -4,6 +4,7 @@ __dict__ copy while the row lives. Tested on a test-only ShipSubsystem
 subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
 existing Subsystem float field id, made without ShipSubsystem.__init__ so
 each test registers it itself."""
+from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -37,7 +38,7 @@ def _live():
 
 
 def _row(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _fc():
@@ -69,7 +70,7 @@ def test_forget_rows_hands_owned_values_back():
     nc.register(o, "Subsystem")
     o.x = 3.0
     nc.forget_rows()
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     assert o.__dict__["x"] == 3.0
     assert o.x == 3.0
 
@@ -101,7 +102,7 @@ def test_before_configure_is_a_plain_attribute():
     nc._unconfigure()
     o = _Owned()
     nc.register(o, "Subsystem")
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     o.x = 6.0
     assert o.__dict__["x"] == 6.0
     assert o.x == 6.0
@@ -251,7 +252,7 @@ def test_get_floats_and_push_float_at_bindings():
 def _shield():
     from engine.appc.subsystems import ShieldSubsystem
     s = ShieldSubsystem("Shields")
-    if "_nslot" not in s.__dict__:
+    if handle_of(s) is None:
         nc.register(s, "Subsystem")
     return s
 
@@ -321,7 +322,7 @@ def test_watcher_shared_by_two_owners_reads_the_first():
 def test_power_battery_watcher_reads_owner_row():
     from engine.appc.subsystems import PowerSubsystem
     p = PowerSubsystem("Warp Core")
-    if "_nslot" not in p.__dict__:
+    if handle_of(p) is None:
         nc.register(p, "Subsystem")
     w = p._backup_battery_watcher
     assert w._watch_owner is p and w._watch_index == 1
@@ -413,7 +414,7 @@ def test_registered_subsystem_dict_has_no_owned_keys():
         for ship in ships:
             for sub in iter_subsystems(ship):
                 d = sub.__dict__
-                assert "_nslot" in d
+                assert handle_of(sub) is not None
                 assert not (_OWNED_NAMES & set(d)), (
                     type(sub).__name__, sorted(_OWNED_NAMES & set(d)))
                 for n in _OWNED_NAMES:
@@ -456,7 +457,7 @@ def test_stage_writes_are_read_back():
 from engine.appc.math import TGPoint3  # noqa: E402
 
 
-class _Ship:
+class _Ship(NativeBase):
     """A test-only Object referent: an Object row needs only GetObjID."""
 
     def GetObjID(self):
@@ -774,7 +775,7 @@ def test_registered_weapon_dict_has_no_owned_keys():
         seen = set()
         for obj in _weapon_objects(scene):
             d = obj.__dict__
-            assert "_nslot" in d, type(obj).__name__
+            assert handle_of(obj) is not None, type(obj).__name__
             for name, _field in nc._owned_fields_of(type(obj)):
                 # No owned name is in __dict__ while the row lives, an
                 # unnameable referent's included: it sits in the keep
@@ -893,7 +894,7 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         bank.SetChargeLevel(bank.GetMaxCharge() * 0.25)
         # The scene's queued entries are skipped as gone: not pinned here.
         forget_row(bank, pending_ok=True)
-        assert "_nslot" not in bank.__dict__
+        assert handle_of(bank) is None
         level = bank.GetChargeLevel()
         assert level == bank.__dict__["_charge_level"]
         system.StartFiring(foe)
@@ -993,7 +994,7 @@ def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):
     from engine.appc import weapon_subsystems as ws
     from engine.appc.float_range_watcher import FloatRangeWatcher
     cannon = ws.PulseWeapon("c")
-    assert "_nslot" in cannon.__dict__
+    assert handle_of(cannon) is not None
     fresh = FloatRangeWatcher(0.625)
     monkeypatch.setattr(nc, "_off_main", lambda: True)
     cannon._charge_watcher = fresh

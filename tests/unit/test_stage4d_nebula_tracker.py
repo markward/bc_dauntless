@@ -17,6 +17,7 @@ Named cases: R1 (a handler's change reaches a later ship next call), the
 gone rule (Review Focus 2), multiplicity (3), an overriding nebula type
 (R5, 4) and row-less ships (R4, 5).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import sys
@@ -581,8 +582,8 @@ def test_the_native_entries_have_their_frozen_layouts():
         layout = effect_queue.OPERANDS[kind]
         assert [types_of[c] for c in layout] == [type(v) for v in ops]
     enter = taken[0][2]
-    assert enter[0] == n.__dict__["_nslot"]
-    assert enter[1] == a.__dict__["_nslot"]
+    assert enter[0] == handle_of(n)
+    assert enter[1] == handle_of(a)
     assert enter[2] is True and enter[3:] == (0.0, 1600.0)
 
 

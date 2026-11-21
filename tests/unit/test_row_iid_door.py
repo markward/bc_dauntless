@@ -20,6 +20,7 @@ owner is not the owner; the audit -- the owner equals the rows -- after a
 scripted realise (``realize_set_objects``), a set teardown
 (``teardown_set_objects``), a removal sweep (``_reconcile_runtime_instances``)
 and a clear (``MissionSession.teardown``). Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import copy
 
 import pytest
@@ -68,12 +69,12 @@ def _code(iid) -> int:
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
 def _get(obj, name):
-    return _get_i(obj.__dict__["_nslot"], nc._fid(name))
+    return _get_i(handle_of(obj), nc._fid(name))
 
 
 def _row_iid(obj) -> int:
@@ -90,12 +91,12 @@ def test_the_three_fields_are_object_int_fields_with_their_defaults():
     assert _get(s, "obj_iid") == -1
     assert _get(s, "obj_deleted") == 0
     assert _get(s, "obj_eligible") == 0
-    assert _h.combat_dump(s.__dict__["_nslot"])["obj_iid"] == -1
+    assert _h.combat_dump(handle_of(s))["obj_iid"] == -1
 
 
 def test_the_int_read_rejects_a_stale_handle_a_float_field_and_a_bad_id():
     s = _ship()
-    h = s.__dict__["_nslot"]
+    h = handle_of(s)
     assert _get_i(h, nc._fid("obj_iid")) == -1
     # A field of the other storage type.
     with pytest.raises(ValueError):
@@ -234,7 +235,7 @@ def test_a_new_owner_clears_the_previous_owners_iids_then_takes_over():
 def test_a_takeover_skips_a_row_freed_since_the_old_owner_wrote_it():
     s, t = _ship("S"), _ship("T")
     old = _owner({s: _iid(), t: _iid()})
-    h = s.__dict__["_nslot"]
+    h = handle_of(s)
     forget_row(s)                       # row-less via forget_rows
     assert h in ti._written
     new = _owner()                      # its stale handle: no raise
@@ -321,7 +322,7 @@ def _audit() -> int:
     object_kind = _h.combat_kinds()["Object"]
     held = 0
     for h, obj in _h.combat_row_objects():
-        if (h >> 60) & 7 != object_kind:
+        if h >> nc._KIND_SHIFT != object_kind:
             continue
         got = _get_i(h, nc._fid("obj_iid"))
         want = (ti._code(dict.get(owner, obj)) if obj in owner else -1)
@@ -422,7 +423,7 @@ def test_game_set_current_player_with_no_game_pushes(no_game):
     s = _ship()
     assert _player_global() == -1
     App.Game_SetCurrentPlayer(s)            # builds the Game lazily
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
     no_game.Game_GetCurrentGame().SetCurrentPlayer(None)
     assert _player_global() == -1
 
@@ -433,7 +434,7 @@ def test_release_previous_game_pushes_no_player(no_game):
     g = no_game.Game()
     no_game._set_current_game(g)
     g.SetPlayer(s)
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
     hl.release_previous_game()
     assert g.GetPlayer() is None and _player_global() == -1
 
@@ -446,7 +447,7 @@ def test_a_player_whose_row_registers_later_is_pushed(no_game):
     g.SetPlayer(s)
     assert _player_global() == -1
     nc.register(s, "Object")
-    assert _player_global() == s.__dict__["_nslot"]
+    assert _player_global() == handle_of(s)
 
 
 def _writes_in(tree, rel):

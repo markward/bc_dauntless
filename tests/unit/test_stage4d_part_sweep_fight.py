@@ -20,6 +20,7 @@ no per-ship Python runs in the sweep as the fleet doubles; the unit cases
 (a pending ship in no list, a ship made pending mid-sweep, a fresh ship
 marked pending, a ship listed twice) are in test_native_part_slots.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import types
 
 import pytest
@@ -71,7 +72,7 @@ def _listed_with_rows():
     """The tick's ship list, each ship with a row once, in list order."""
     out, seen = [], set()
     for s in host_loop._all_ships_for_tick():
-        if s.__dict__.get("_nslot") is not None and id(s) not in seen:
+        if handle_of(s) is not None and id(s) not in seen:
             seen.add(id(s))
             out.append(s)
     return out
@@ -123,7 +124,7 @@ def test_a_leaf_learned_late_visits_that_ship_alone(fight):
     assert nc._leaf_known(late) is not None and nc.part_gen() == gen
     hff.drive(ctx, (1,), 1)
     assert visits == [late]
-    assert nc._resolved_gen[late.__dict__["_nslot"]] == nc.part_gen()
+    assert nc._resolved_gen[handle_of(late)] == nc.part_gen()
     visits.clear()
     hff.drive(ctx, hff.FRAME_TICKS, 5)
     assert visits == []
@@ -137,7 +138,7 @@ def test_a_leaf_written_again_visits_nothing_and_leaves_no_pending(fight):
     leaf = nc._leaf_known(ship)
     assert leaf is not None
     ship._articulation_leaf = leaf      # PartLeafField: pending
-    assert ship.__dict__["_nslot"] in nc._part_pending
+    assert handle_of(ship) in nc._part_pending
     hff.drive(ctx, (1,), 1)
     assert visits == []
     assert not nc._part_pending

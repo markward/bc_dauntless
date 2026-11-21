@@ -16,6 +16,7 @@ set(HOST_BINDINGS_SOURCES
     time_slice_bindings.cc
     frame_dump.cc
     combat_write_apply.cc
+    native_base.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc

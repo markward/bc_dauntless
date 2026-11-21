@@ -15,6 +15,7 @@ docs/superpowers/specs/2026-11-17-native-app-stage7a-configure-first-design.md
 * `_unconfigure()` is the test-only way back to the unconfigured state: it
   forgets every row first.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import os
@@ -61,7 +62,7 @@ def _ship(name, hardpoint="warbird", script=None):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -85,11 +86,11 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
         from engine.appc import native_combat as nc
         menu, null_set = characters._NULL_MENU, sets._null_set
         assert not nc._enabled
-        assert "_nslot" not in menu.__dict__, "menu row before configure"
-        assert "_nslot" not in null_set.__dict__, "set row before configure"
+        assert h.handle_of(menu) is None, "menu row before configure"
+        assert h.handle_of(null_set) is None, "set row before configure"
         nc.configure({})
-        hm = menu.__dict__["_nslot"]
-        hs = null_set.__dict__["_nslot"]
+        hm = h.handle_of(menu)
+        hs = h.handle_of(null_set)
         assert nc.row_object(hm) is menu and nc.row_object(hs) is null_set
         assert h.combat_dump(hm)["obj_id"] == menu.GetObjID()
         assert h.combat_dump(hm)["py_id"] == id(menu)
@@ -107,11 +108,11 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
 def test_unconfigure_forgets_every_row():
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Before")
-    assert "_nslot" in sub.__dict__
+    assert handle_of(sub) is not None
     sub.SetBaseSensorRange(321.5)
     nc._unconfigure()
     assert not nc._enabled and not nc.audit_enabled()
-    assert "_nslot" not in sub.__dict__
+    assert handle_of(sub) is None
     assert nc.row_objects() == []
     assert sub._base_sensor_range == 321.5      # its value, handed back
 
@@ -123,7 +124,7 @@ def test_an_object_built_unconfigured_has_no_row_until_configure():
     nc._unconfigure()
     sub = SensorSubsystem("Deferred")
     sub.SetBaseSensorRange(777.25)
-    assert "_nslot" not in sub.__dict__         # no row, so nothing unpushed
+    assert handle_of(sub) is None         # no row, so nothing unpushed
     assert sub.GetBaseSensorRange() == 777.25   # the dict path
     with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
         sub.SetCondition(0.5)
@@ -152,7 +153,7 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
         pset.AddObjectToSet(ship, "Deferred Warbird")
         assert ship.GetSensorSubsystem() is sensors
         for o in (ship, pset, sensors):
-            assert "_nslot" not in o.__dict__
+            assert handle_of(o) is None
         nc.configure({})
         assert _dump(ship)["_containing_set"] == _slot(pset)
         assert _dump(pset)["ships"] == [_slot(ship)]
@@ -165,10 +166,10 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
 
 
 def test_a_deferred_object_row_is_freed_with_it():
-    """ObjectClass's row token was made before the object had a row
-    (handle -1, its transform slot): the deferred registration sets the
-    row's handle into that one token, so the object's death frees the row
-    (Stage 7e; tests/unit/test_native_row_tokens.py pins the token)."""
+    """ObjectClass's native base owns its transform slot before the object
+    has a row (handle -1): the deferred registration sets the row's handle
+    on that same base, so the object's death frees the row (C runtime
+    phase 2 Task 5; tests/unit/test_native_base_lifetime.py pins the base)."""
     from engine.appc.objects import ObjectClass
     from engine.core import ids
     nc._unconfigure()
@@ -242,7 +243,7 @@ def test_forget_row_round_trip():
         old = _slot(ship)
         forget_row(sensors)
         assert nc._enabled
-        assert "_nslot" not in sensors.__dict__
+        assert handle_of(sensors) is None
         assert _slot(ship) != old
         assert _dump(ship)["_containing_set"] == _slot(pset)
         assert _dump(pset)["ships"] == [_slot(ship)]
@@ -309,7 +310,7 @@ def _assert_no_unpushed_row(objs):
     """The invariant: an object holds `_nslot` only when its row is pushed
     (here: it reads back what the object holds, by the audit)."""
     for o in objs:
-        assert "_nslot" not in o.__dict__, o
+        assert handle_of(o) is None, o
 
 
 @pytest.mark.parametrize("fn_name,after", [("_register_row", 1),

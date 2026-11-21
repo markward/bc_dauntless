@@ -61,7 +61,7 @@ public:
     // the native rosters read it (flags) to leave rocks out (native App
     // layer Stage 3c, spec 2026-11-14 section 4.5).
     //
-    // `handle` is the object's mirror row handle (its `__dict__["_nslot"]`,
+    // `handle` is the object's mirror row handle (the handle its native base carries,
     // kNoHandle for none), read once by the facade at the door: ONE per
     // object, shared by every entry of it (native App layer Stage 3e Task 7,
     // spec 2026-11-14-native-app-stage3e-close section 5; our design). The
@@ -161,7 +161,7 @@ public:
     };
     std::optional<Record> record(IndexKey obj) const;
     // Every entry's object handle, in members() order (the audit compares
-    // them with `_nslot`). Empty for an unknown set.
+    // them with the handle). Empty for an unknown set.
     std::vector<int64_t> handles(IndexKey set) const;
     // Every entry of `set` in dict slot order, with multiplicity, LEAVING
     // entries included: `list(set._objects.values())`. Empty for an unknown

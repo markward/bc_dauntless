@@ -63,6 +63,7 @@ nothing about: plain/RunAction, plain/RunScript and plain/TriggerEvent
 finish (a finished tree is not a walk); parts/EvadeTorps and
 parts/WarpBeforeDeath have a step or an edge on every tick.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import collections
 import re
 import sys
@@ -127,7 +128,7 @@ def _game_and_sets():
 
 def _root_of(ship):
     """The ship's row's ai_root: -1 none, else the root's AiNode handle."""
-    return _h.combat_dump(ship.__dict__["_nslot"])["ai_root"]
+    return _h.combat_dump(handle_of(ship))["ai_root"]
 
 
 def _tree_rows(root):

@@ -27,6 +27,7 @@ calls GetShip; the bridge counts its ops. The gtest suite `AiWalk`
 (native/tests/combat/ai_walk_test.cc) pins the core itself with a fake
 bridge. Our design throughout: the SDK sees none of it.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import weakref
 
@@ -141,7 +142,7 @@ def test_a_tree_walked_after_forget_rows_raises():          # Review Focus 4
 def test_a_rowless_ship_reads_alive_and_is_counted():                 # P8
     n = _CountingNode()
     n._ship = object()
-    assert _h.combat_dump(n.__dict__["_nslot"])["ain_ship"] == -2
+    assert _h.combat_dump(handle_of(n))["ain_ship"] == -2
     d = _h.aitree_death_checks()
     tick_ai(n, 0.0)
     assert n.runs == 1 and _h.aitree_death_checks() - d == 1
@@ -545,7 +546,7 @@ def _runs(ship):
 
 
 def _row(node):
-    return _h.combat_dump(node.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(node))
 
 
 def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
@@ -562,7 +563,7 @@ def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
     assert a == b == [root] and a is not b and type(a) is list
     assert root._focused_preprocessors == [root]
     row = _row(root)
-    assert row["ain_active"] == [root.__dict__["_nslot"]]
+    assert row["ain_active"] == [handle_of(root)]
     assert row["ain_active_set"] == 1 and row["ain_focused_set"] == 1
     assert "_active_nodes" not in root.__dict__     # owned-guard: the row is the only copy
     ShipClass._deactivate_ai_tree(root)
@@ -903,7 +904,7 @@ def test_a_random_draw_enters_no_engine_python_frame():
     assert (r._current_child, a._status) == (a, US_ACTIVE)   # re-drawn
     assert r.__dict__["_current_child_keep"] is a
     assert "_current_child" not in r.__dict__  # owned-guard: the owned invariant
-    assert _row(r)["ain_current_child"] == a.__dict__["_nslot"]
+    assert _row(r)["ain_current_child"] == handle_of(a)
     assert frames == [("ai_driver.py", "tick_ai")], frames
 
 

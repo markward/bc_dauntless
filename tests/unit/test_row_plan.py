@@ -17,6 +17,7 @@ descriptor writes of those inits (``native_combat._init_by_assignment``,
 the fallback), for every stock class; and the R3 vectors
 (tests/unit/test_ai_row_init_vectors.py) replay unchanged.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import threading
 import weakref
@@ -38,7 +39,7 @@ COND_CLASSES = (TGCondition, ConditionScript)
 
 
 def _slot(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _kind_of(cls):
@@ -65,11 +66,11 @@ def _row(o, ship=None):
 
 
 def _row_keys(o):
-    """The row bookkeeping the object's __dict__ carries (the token, the
-    handle, the owned fields' keeps and side lists) with value types."""
+    """The row bookkeeping the object's __dict__ carries (the owned fields'
+    keeps and side lists; the handle lives in the native base) with value
+    types."""
     return {k: type(v).__name__ for k, v in o.__dict__.items()
-            if k in ("_nslot", nc.ROW_TOKEN) or k.endswith("_keep")
-            or k.endswith("_unnamed")}
+            if k.endswith("_keep") or k.endswith("_unnamed")}
 
 
 # ── The plan ──────────────────────────────────────────────────────────────────
@@ -383,7 +384,7 @@ def test_a_node_built_before_configure_has_the_init_values_after_it():
     ship = ShipClass()
     s = SequenceAI(ship, "Early")
     c = ConditionScript()
-    assert "_nslot" not in s.__dict__
+    assert handle_of(s) is None
     nc.configure({})
     assert s._loops_remaining == 1 and s._interruptable is True
     assert s._ship is ship

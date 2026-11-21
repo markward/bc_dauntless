@@ -23,6 +23,7 @@
 
 #include "aitree.h"
 #include "app_rows.h"
+#include "native_base.h"
 #include "dauntless/combat/frames_table.h"
 #include "dauntless/transform_store.h"
 #include "getters_internal.h"
@@ -87,7 +88,7 @@ namespace {
 
 namespace mg = dauntless::host::method_getters::detail;
 
-// `s`'s live Set row handle, -1 for none (no `_nslot`, another kind, or a
+// `s`'s live Set row handle, -1 for none (no row, another kind, or a
 // row freed since). Runs no Python.
 std::int64_t live_set_row(PyObject* s) {
     std::int64_t h = -1;
@@ -182,14 +183,8 @@ void sync_manager() {
 }
 
 std::int64_t handle_of(py::handle set) {
-    if (set.is_none()) return -1;
-    const py::object d = py::getattr(set, "__dict__", py::none());
-    if (!py::isinstance<py::dict>(d)) return -1;
-    const py::dict dd = py::reinterpret_borrow<py::dict>(d);
-    if (!dd.contains("_nslot")) return -1;
-    const py::handle slot = dd["_nslot"];
-    if (!py::isinstance<py::int_>(slot)) return -1;
-    return slot.cast<std::int64_t>();
+    // The handle the set carries (native_base.h), of any kind.
+    return dauntless::host::native_base::handle_of(set.ptr());
 }
 
 void mark_members(const std::vector<py::object>& sets, std::int64_t v) {

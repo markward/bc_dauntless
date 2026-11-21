@@ -21,6 +21,7 @@ flags, the object sits in ``<name>_keep``); the focus flags
 (``_script_instance`` when not None, else ``_preprocessing_instance``) on a
 write of either; ``TGCondition._active`` is an owned bool. Boots nothing.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import pickle
 import threading
@@ -49,7 +50,7 @@ def _live():
 
 
 def _get(obj, key):
-    return _get_i(obj.__dict__["_nslot"], nc._fid(key))
+    return _get_i(handle_of(obj), nc._fid(key))
 
 
 # ── the flag ──────────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@ diverged loop reads the old list from it, and its members live until the
 pin is released, while a rebind with no loop open stashes nothing; the
 RandomAI draw's `_current_child` store is the C ref_store only for the stock
 descriptor. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import pickle
 import weakref
@@ -78,7 +79,7 @@ def _live():
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _dump(o):
@@ -86,7 +87,7 @@ def _dump(o):
 
 
 def _no_owned_name_in_dict(o):
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     leaked = (NODE_NAMES | {"_status"}) & set(o.__dict__)
     assert not leaked, sorted(leaked)
 

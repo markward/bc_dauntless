@@ -16,6 +16,7 @@ unchanged; the engine writers never refuse; the speed and turn-goal views'
 shapes; a turn-goal write clears the owns bit; the kept transit; IsStationary
 returns an int; forget_rows' hand back and re-registration round trip; an
 off-main write is queued with its value. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -71,12 +72,12 @@ class _Flight:
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _dump(o):
@@ -88,7 +89,7 @@ def _hex(values):
 
 
 def _no_owned_name_in_dict(o):
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     leaked = set(KINDS) & set(o.__dict__)
     assert not leaked, sorted(leaked)
 
@@ -540,7 +541,7 @@ def test_hand_back_and_re_registration_round_trip():
     before = values()
     forget_row(ship)
     d = ship.__dict__
-    assert "_nslot" not in d
+    assert handle_of(ship) is None
     for name in KINDS:
         assert name in d, name                 # handed back into the dict
     for keep in ("_target_keep", "_target_subsystem_keep",

@@ -12,6 +12,7 @@ with its flag 0, and every native reader of it refuses, counted.
 
 Stock hardpoints are numeric, so every flag is 1 in stock.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -46,8 +47,8 @@ def _clean_effects():
 
 
 def _row(prop) -> dict:
-    assert "_nslot" in prop.__dict__, "the Property lost its row"
-    return _h.combat_dump(prop.__dict__["_nslot"])
+    assert handle_of(prop) is not None, "the Property lost its row"
+    return _h.combat_dump(handle_of(prop))
 
 
 def test_bad_max_condition_property_is_refused_not_dropped():
@@ -71,7 +72,7 @@ def test_bad_max_condition_property_is_refused_not_dropped():
     row = _row(prop)
     assert row["MaxCondition_ok"] == 0
     assert row["MaxCondition"] == 0.0 and row["MaxCondition_set"] == 0
-    assert "_nslot" in sensor.__dict__
+    assert handle_of(sensor) is not None
     with pytest.raises(ValueError):
         sensor.SetCondition(30.0)
     assert sensor.GetCondition() == 30.0
@@ -157,7 +158,7 @@ def test_stock_properties_set_every_ok_flag(monkeypatch):
     try:
         props = [o for h, o in nc.row_objects()
                  if (h >> nc._KIND_SHIFT) == nc._kind("Property")
-                 and o.__dict__.get("_nslot") == h]
+                 and handle_of(o) == h]
         assert props
         for prop in props:
             row = _row(prop)

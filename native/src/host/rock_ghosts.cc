@@ -113,9 +113,7 @@ Peer classify(PyObject* obj) {
     if (obj == Py_None) return {Kind::kNone, obj, nullptr};
     if (isinstance_of(obj, "engine.appc.debris_chunk", "DebrisChunk"))
         return {Kind::kChunk, obj, nullptr};
-    PyObject* d = k1_built_dict(obj);
-    const std::int64_t h =
-        d == nullptr ? -1 : k0_handle(d, static_cast<std::int64_t>(cb::Kind::Object));
+    const std::int64_t h = row_handle(obj, static_cast<std::int64_t>(cb::Kind::Object));
     if (h < 0) {
         ++g_counts.rowless;
         return {Kind::kRowless, obj, nullptr};
@@ -127,7 +125,7 @@ Peer classify(PyObject* obj) {
 
 [[noreturn]] void raise_stale() {
     PyErr_SetString(PyExc_RuntimeError,
-                    "rock ghost: a peer's Object row was freed (its _nslot is stale)");
+                    "rock ghost: a peer's Object row was freed (its handle is stale)");
     throw py::error_already_set();
 }
 

@@ -7,6 +7,7 @@ delivers every entry in emission order when the deferral scope closes (the
 tick boundary). Outside the scope every producer acts at once; host_loop
 opens the scope only with native combat on.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 import logging
 
@@ -96,9 +97,9 @@ def test_order_across_native_and_python_appends(calls):
     a, b, c = _bank("A"), _bank("B"), _bank("C")
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.post(eq.LOOP_STOP, a)
-        _post_native(eq.LOOP_STOP, b.__dict__["_nslot"])
+        _post_native(eq.LOOP_STOP, handle_of(b))
         eq.post(eq.FIRE_SOUND, c)
         assert calls == []
     assert calls == [("play", "A"), ("play", "B"), ("stop", "A"),
@@ -112,7 +113,7 @@ def test_native_minus_one_handle_is_none(events):
     """A kernel's -1 operand is None (a dumbfire's target)."""
     bank = _bank("A")
     with eq.scope():
-        _post_native(eq.WEAPON_FIRED, bank.__dict__["_nslot"], -1)
+        _post_native(eq.WEAPON_FIRED, handle_of(bank), -1)
     assert [(e[0], e[1], e[3]) for e in events] == [
         (App.ET_WEAPON_FIRED, bank, None)]
 
@@ -237,13 +238,15 @@ def test_freed_or_unregistered_handle_is_skipped_and_counted(calls):
     skipped and counted; the rest are delivered."""
     a, gone, stale = _bank("A"), _bank("Gone"), _bank("Stale")
     with eq.scope():
-        _post_native(eq.FIRE_SOUND, gone.__dict__["_nslot"])
-        _post_native(eq.FIRE_SOUND, stale.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(gone))
+        _post_native(eq.FIRE_SOUND, handle_of(stale))
         eq.post(eq.FIRE_SOUND, a)
         _free(gone)
         del gone
         gc.collect()
-        h = stale.__dict__.pop("_nslot")
+        _popped = handle_of(stale)
+        native_set_handle(stale, -1)
+        h = _popped
         nc.unregister_handle(h)
     assert calls == [("play", "A")]
     assert eq.counts() == {"delivered": 1, "skipped_gone": 2,
@@ -271,8 +274,8 @@ def test_a_row_forgotten_by_a_delivery_keeps_its_later_entries(monkeypatch):
     monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
-    assert "_nslot" not in b.__dict__
+        _post_native(eq.FIRE_SOUND, handle_of(b))
+    assert handle_of(b) is None
     assert log == [("play", "A"), ("play", "B")]
     assert eq.counts() == {"delivered": 2, "skipped_gone": 0,
                            "failed": 0, "damage": 0}
@@ -294,7 +297,7 @@ def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
     monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.post(eq.FIRE_SOUND, c)
     assert log == [("play", "A")]
     assert not eq.deferring() and _h.combat_effect_take() == []
@@ -384,7 +387,7 @@ def test_a_session_started_by_a_delivery_delivers_at_its_end(monkeypatch):
     outer batch."""
     log = []
     a, b, c = _bank("A"), _bank("B"), _bank("C")
-    _session([b.__dict__["_nslot"]], monkeypatch, log)
+    _session([handle_of(b)], monkeypatch, log)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         eq.post(eq.FIRE_SOUND, c)
@@ -398,7 +401,7 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
     of the nested session's does not stop C, and is raised after it."""
     log = []
     a, b, c = _bank("A"), _bank("B"), _bank("C")
-    _session([b.__dict__["_nslot"]], monkeypatch, log)
+    _session([handle_of(b)], monkeypatch, log)
     play = ws._EnergyWeaponFireMixin._play_fire_sfx
 
     def failing(self):
@@ -418,7 +421,7 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
 def test_session_ended_inside_the_scope_waits_for_the_boundary(calls):
     b = _bank("B")
     with eq.scope():
-        _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(b))
         eq.session_ended()
         assert calls == []
     assert calls == [("play", "B")]
@@ -426,7 +429,7 @@ def test_session_ended_inside_the_scope_waits_for_the_boundary(calls):
 
 def test_session_ended_outside_the_scope_delivers_now(calls):
     b = _bank("B")
-    _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+    _post_native(eq.FIRE_SOUND, handle_of(b))
     eq.session_ended()
     assert calls == [("play", "B")]
 
@@ -443,7 +446,7 @@ def test_a_session_defers_every_producer_until_it_ends(calls, events):
     assert not eq.deferring()
     with eq.session():
         assert eq.deferring()
-        _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(a))
         b._firing = True
         b.StopFiring()                      # a Python producer: queued
         ws._post_weapon_fired(b, t)
@@ -459,7 +462,7 @@ def test_a_session_inside_the_scope_leaves_delivery_to_the_boundary(calls):
     a = _bank("A")
     with eq.scope():
         with eq.session():
-            _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(a))
         assert calls == [] and eq.deferring()
     assert calls == [("play", "A")]
 
@@ -467,9 +470,9 @@ def test_a_session_inside_the_scope_leaves_delivery_to_the_boundary(calls):
 def test_a_session_inside_a_session_delivers_at_the_outer_end(calls):
     a, b = _bank("A"), _bank("B")
     with eq.session():
-        _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(a))
         with eq.session():
-            _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(b))
         assert calls == []
     assert calls == [("play", "A"), ("play", "B")]
 
@@ -488,7 +491,7 @@ def test_a_session_started_by_a_delivery_defers_then_delivers_nested(
         if self.GetName() == "A":
             with eq.session():
                 assert eq.deferring()
-                _post_native(eq.FIRE_SOUND, b.__dict__["_nslot"])
+                _post_native(eq.FIRE_SOUND, handle_of(b))
                 eq.post(eq.FIRE_SOUND, d)       # Python: queued too
                 assert len(log) == 1        # nothing delivered mid-session
     monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
@@ -504,7 +507,7 @@ def test_a_raising_session_still_delivers_and_keeps_its_error(calls):
     a = _bank("A")
     with pytest.raises(KeyError):
         with eq.session():
-            _post_native(eq.FIRE_SOUND, a.__dict__["_nslot"])
+            _post_native(eq.FIRE_SOUND, handle_of(a))
             raise KeyError("session")
     assert calls == [("play", "A")]
     assert not eq.deferring()
@@ -512,7 +515,7 @@ def test_a_raising_session_still_delivers_and_keeps_its_error(calls):
 
 def test_reset_closes_an_open_session(calls):
     with eq.session():
-        _post_native(eq.FIRE_SOUND, _bank("A").__dict__["_nslot"])
+        _post_native(eq.FIRE_SOUND, handle_of(_bank("A")))
         nc.reset()
         assert not eq.deferring()
     assert calls == []
@@ -829,7 +832,7 @@ def test_native_watch_names_the_weapon(monkeypatch):
     watcher._event_manager = Mgr()
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_ABOVE, Evt())
     with eq.scope():
-        _post_native(eq.WATCH, cannon.__dict__["_nslot"], 0.25, 0.75)
+        _post_native(eq.WATCH, handle_of(cannon), 0.25, 0.75)
     assert fired == [0.75]
 
 
@@ -853,7 +856,7 @@ def _spawn_scene():
 
 
 def _h_of(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _module(name):

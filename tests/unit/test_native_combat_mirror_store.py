@@ -32,8 +32,11 @@ def _clean():
 
 def test_kinds_name_every_row_kind():
     kinds = _h.combat_kinds()
-    assert sorted(kinds) == ["AiNode", "Ammo", "Condition", "Object",
-                             "Profile", "Property", "Set", "Subsystem"]
+    # Torpedo and Chunk are named with no table yet (C runtime phase 2
+    # Task 5; their tracks give them one).
+    assert sorted(kinds) == ["AiNode", "Ammo", "Chunk", "Condition", "Object",
+                             "Profile", "Property", "Set", "Subsystem",
+                             "Torpedo"]
     assert sorted(kinds.values()) == list(range(len(kinds)))
 
 

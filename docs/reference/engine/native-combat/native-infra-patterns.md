@@ -34,7 +34,7 @@ Python side:
 
 Registration:
 - `engine/appc/objects.py:100` in `ObjectClass.__init__`: `self._xform = _store.alloc()`.
-- Superseded by Stage 7e: the free path is now a native `RowToken` in the object's `__dict__`, freed at the next drain; the finalizer below is history.
+- Superseded by C runtime phase 2 Task 5: every App object derives the C base `_dauntless_host.NativeBase` (`native/src/host/native_base.h`), whose struct owns the row handle (read with `_dauntless_host.handle_of(obj)` / C++ `native_base::handle_of`) and the transform slot (`native_own_xform` at construction); its dealloc records both frees, applied at the next drain. The row object table holds a borrowed back-pointer the dealloc clears. Stage 7e's `RowToken` in `__dict__["_nrow"]` and the `__dict__["_nslot"]` handle are deleted; the finalizer below is history.
 - Free path (pre-7e), objects.py:104-110: `weakref.finalize(self, _release_transform_slot, _store, self._xform)`, with `.atexit = False`. `_release_transform_slot` (objects.py:68-77) swallows every exception.
 - Not `__del__`, because ObjectClass instances sit in reference cycles (event handlers).
 - Writes: `get_store().set_position(*self._xform, x, y, z)` (objects.py:321 etc.) and `set_rotation(*self._xform, m.as_tuple())` (:402). Reads are `get_position`, `get_rotation`, `get_rotation_col`.

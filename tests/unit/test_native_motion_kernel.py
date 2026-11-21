@@ -24,6 +24,7 @@ These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
 field, is pinned in C++ (native/tests/combat/motion_step_test.cc, traced).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -68,7 +69,7 @@ def _switch():
 # ── Building ships ───────────────────────────────────────────────────────────
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hexed(v):
@@ -536,7 +537,7 @@ def test_odd_acceleration_and_motion_vel_are_normalised_or_refused():
             ship._acceleration = bad
     with pytest.raises(TypeError):
         ship._motion_vel = (1.0, 2.0, 3.0)
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
 
 
 # ── Every pod out: inertial drift ────────────────────────────────────────────

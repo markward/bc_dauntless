@@ -15,6 +15,7 @@ The defensive-cloak walk this file also covered is native whole since Stage
 4d Task 3 (no Python runs between its members any more): its differential
 against the same oracle is tests/unit/test_stage4d_defensive_cloak.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import App
 import pytest
 
@@ -47,7 +48,7 @@ def _set(name):
 
 
 def _sub_row(sub):
-    return _h.combat_dump(sub.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(sub))
 
 
 # ── Warp states ─────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ that shadows an owned field raises at construction (PF2). The walk
 differential's snapshot reads the fields through their descriptors, so a
 row change is seen there (risk 1).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pickle
 
 import pytest
@@ -50,7 +51,7 @@ def test_the_row_is_the_only_copy(cls, attr, initial):
 
 def test_a_row_write_is_what_python_reads():
     n = PlainAI()
-    _h.combat_set_i(n.__dict__["_nslot"], fid("ain_status"), 2)
+    _h.combat_set_i(handle_of(n), fid("ain_status"), 2)
     assert n._status == 2 and n.IsActive() == 0
 
 
@@ -160,7 +161,7 @@ def test_a_node_built_before_configure_moves_its_values_into_the_row():
     native_combat.configure({})
     assert s._current_index == 2 and s._loops_remaining == 1
     assert "_current_index" not in s.__dict__  # owned-guard: the owned invariant
-    assert _h.combat_dump(s.__dict__["_nslot"])["ain_current_index"] == 2
+    assert _h.combat_dump(handle_of(s))["ain_current_index"] == 2
 
 
 # A value other than the constructor's for each owned field (h5).
@@ -180,13 +181,13 @@ def test_pickle_carries_owned_values(cls, attr, initial):
     got = getattr(n2, attr)
     assert got == value and type(got) is type(value)
     assert attr not in n2.__dict__
-    assert _h.combat_dump(n2.__dict__["_nslot"])[
+    assert _h.combat_dump(handle_of(n2))[
         getattr(cls, attr)._key] == value
 
 
 def test_has_focus_getter_reads_the_row():
     n = PlainAI()
-    _h.combat_set_i(n.__dict__["_nslot"], fid("ain_has_focus"), 1)
+    _h.combat_set_i(handle_of(n), fid("ain_has_focus"), 1)
     assert n.HasFocus() == 1
     # Read as is_dead reads `_dead` (owned_truth): the owned-field replica,
     # no Python attribute lookup.
@@ -227,7 +228,7 @@ def test_the_harness_snapshot_sees_a_row_change(monkeypatch):    # risk 1
     s.SetAI(plain)
     rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [s]))
     snap0 = rec.snapshot()
-    _h.combat_set_i(plain.__dict__["_nslot"], fid("ain_status"), 2)
+    _h.combat_set_i(handle_of(plain), fid("ain_status"), 2)
     assert rec.snapshot() != snap0
 
 

@@ -27,6 +27,7 @@ the value both walkers agreed on when it was recorded (native App layer
 Stage 7c, spec §10.3 step 3;
 ``tests/fixtures/ai_walk_vectors/test_ai_node_memos/``).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import inspect
 import sys
@@ -49,7 +50,7 @@ from tests.helpers import ai_walk_vectors as awv
 
 
 def slot(o) -> int:
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def read(o, key):

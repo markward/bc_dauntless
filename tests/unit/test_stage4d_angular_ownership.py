@@ -19,6 +19,7 @@ writes both with no write-back):
   ``set_i``, sets the flag. The row holds the exact int, so kernel M reads
   MODEL for 0 and WORLD for any other int (Python's ``== 0``).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -40,7 +41,7 @@ def _ship(name="Ang"):
 
 
 def _slot(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _dump(o):

@@ -21,6 +21,7 @@ that assigns the base's slot wrapper gets it back, and one with a Python
 Tested on a test-only ShipSubsystem subclass made without __init__ (only a
 ShipSubsystem gets a Subsystem row) holding existing Subsystem field ids.
 Boots nothing."""
+from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import sys
 
 import pytest
@@ -32,7 +33,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.subsystems import ShipSubsystem
 
 
-class _Ship:
+class _Ship(NativeBase):
     """A test-only Object referent: an Object row needs only GetObjID."""
 
     def GetObjID(self):
@@ -68,7 +69,7 @@ def _live():
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _registered():

@@ -33,7 +33,8 @@ def step_motion(ship, dt: float) -> None:
     from engine.appc import warp_flight
     assert native_combat._enabled, (
         "configure() has not run (native_combat.configure())")
-    handle = ship.__dict__.get("_nslot", -1)
+    handle = _h.handle_of(ship)
+    handle = -1 if handle is None else handle
     assert type(handle) is int and handle >= 0, (
         "%r has no mirror row" % (ship,))
     begin, resume = 0, False

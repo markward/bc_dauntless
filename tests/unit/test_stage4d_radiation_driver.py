@@ -23,6 +23,7 @@ read-after-drain order (a handler reads what the previous chunk drained),
 the gone rule (Review Focus 2), multiplicity (3), overriding types (R5, 4),
 row-less ships and unresolvable frames (R4, 5).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 import sys
@@ -808,7 +809,7 @@ def test_the_native_entries_have_their_frozen_layout(monkeypatch):
         assert native
         assert [type(v) for v in ops] == [int, float, float]
         assert effect_queue.OPERANDS[kind] == "RDD"
-    assert taken[0][2] == (a.__dict__["_nslot"], 0.5, 0.5)
+    assert taken[0][2] == (handle_of(a), 0.5, 0.5)
 
 
 def test_the_host_runs_radiation_after_the_nebula_stage_each_tick():

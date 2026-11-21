@@ -7,6 +7,7 @@ compares the `combat_test_*` binding with the Python function of the same name
 BY float.hex(): no tolerance anywhere. docs/reference/engine/native-combat/
 k2-beams-map.md sections 1.2-1.5 and F3-F18 are the specification.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -91,7 +92,7 @@ def world():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _hx(p):
@@ -452,8 +453,10 @@ def test_posed_lock_ship_throws(world):
 
 def test_aim_point_falls_back_for_a_non_ship_firer(world):
     w = world
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is None:
         pytest.skip("no ObjectClass_Create")
     nc.register(obj, "Object")
@@ -598,8 +601,10 @@ def test_shields_block_dev_cheat_player_exemption(world, monkeypatch):
 
 def test_shields_block_throws_for_unrepresentable_targets(world):
     w = world
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is not None:
         nc.register(obj, "Object")
         with pytest.raises(ValueError):

@@ -21,6 +21,7 @@ Kinds: Object (the row and its transform slot together), Subsystem,
 AiNode, Condition. The other kinds (Property, Set, Ammo) take the
 Subsystem path (``register`` makes their row token, Stage 7e).
 """
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import contextlib
 import gc
 import sys
@@ -90,7 +91,7 @@ def _forget_id(obj):
 
 def _row(obj):
     """(row handle, transform slot or None)."""
-    return obj.__dict__["_nslot"], obj.__dict__.get("_xform")
+    return handle_of(obj), obj.__dict__.get("_xform")
 
 
 def _store():
@@ -332,7 +333,7 @@ def test_after_forget_rows_a_death_frees_no_row_of_the_rebuilt_mirror(kind):
     _forget_id(old)
     nc.forget_rows()                        # the conftest order
     _h.combat_clear()
-    assert "_nslot" not in old.__dict__
+    assert handle_of(old) is None
     nc.configure({})
     later = [_make(kind) for _ in range(4)]     # reuse the cleared indices
     handles = [_row(o)[0] for o in later]
@@ -447,17 +448,17 @@ def test_a_row_init_raising_after_the_row_frees_it():
     from engine.appc.ai import PlainAI
     from engine.appc.objects import ObjectClass
     gone = ObjectClass()
-    dead = gone.__dict__["_nslot"]
+    dead = handle_of(gone)
     _forget_id(gone)
     del gone
     gc.collect()
     nc.drain()
     assert not nc._live(dead)
 
-    class Stale:
+    class Stale(NativeBase):
         pass
     ship = Stale()
-    ship.__dict__["_nslot"] = dead
+    native_set_handle(ship, dead)
     try:
         PlainAI(ship)
     except ValueError as e:
@@ -466,7 +467,7 @@ def test_a_row_init_raising_after_the_row_frees_it():
         tb = e.__traceback__.tb_next
         while tb is not None and "self" not in tb.tb_frame.f_locals:
             tb = tb.tb_next
-        h = tb.tb_frame.f_locals["self"].__dict__["_nslot"]
+        h = handle_of(tb.tb_frame.f_locals["self"])
         del e, tb
     else:
         pytest.fail("the row init did not raise")

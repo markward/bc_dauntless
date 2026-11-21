@@ -6,6 +6,7 @@ the headless harness's ``clear_in_flight``). One test per table (spec
 docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md, the
 Global Constraint); later tasks add theirs.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import threading
 
@@ -202,7 +203,7 @@ def test_render_roster_cleared_by_reset():
                       _in_flight_resets):
             s = ShipClass()
             fake_instances.make({s: iid})
-            assert _h.render_roster_entries() == [(s.__dict__["_nslot"], iid)]
+            assert _h.render_roster_entries() == [(handle_of(s), iid)]
             assert _h.render_roster_force_python([iid]) == [(s, iid)]
             nrf.note_path(s, "cloak", False)
             assert nrf.counts()["cloak"]["python_ships"] == 1

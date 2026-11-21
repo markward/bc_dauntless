@@ -66,6 +66,7 @@ is deterministic: today it writes the committed bytes
 
 Non-launch: no mission boots, the sets are built headlessly.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import gzip
 import json
@@ -134,8 +135,7 @@ def _row_entry(obj, object_kind):
     """The Set row's entry for `obj` (native_combat._list_entry's rule, as
     the retired oracle froze it): its Object handle, or -2 for an object
     the mirror cannot name. Used only to OBSERVE stale rows."""
-    d = getattr(obj, "__dict__", None)
-    t = None if d is None else d.get("_nslot")
+    t = handle_of(obj)
     if t is None or (t >> KIND_SHIFT) != object_kind:
         return REF_UNREPRESENTABLE
     return t
@@ -277,7 +277,7 @@ def _handle_labels(d):
     """Each pool object's mirror handle -> its label."""
     out = {}
     for o in d.pool:
-        h = getattr(o, "__dict__", {}).get("_nslot")
+        h = handle_of(o)
         if type(h) is int:
             out[h] = d.label[id(o)]
     return out
@@ -422,7 +422,7 @@ class _Diff:
         # re-registers every other object, so nothing else exists yet.
         rowless = ShipClass_Create(self.fresh("rowless"))
         forget_row(rowless)
-        assert "_nslot" not in rowless.__dict__
+        assert handle_of(rowless) is None
         self.rowless = rowless
         self.adopt(rowless, "rowless")
         for _ in range(4):
@@ -507,7 +507,7 @@ class _Diff:
         c = _real_containing(obj)
         rows = []
         for k, s in self.real.items():
-            row = _h.combat_dump(s._nslot)
+            row = _h.combat_dump(handle_of(s))
             rows.append((k, tuple(row["ships"]), tuple(row["nebulae"])))
         return (self.key_of[id(c)] if isinstance(c, SetClass) else c,
                 tuple(rows))
@@ -755,7 +755,7 @@ class _Diff:
         classes = {}
         for key, s in self.real.items():
             pm = s.__dict__.get("_proximity_manager")
-            row = _h.combat_dump(s._nslot)
+            row = _h.combat_dump(handle_of(s))
             sets[key] = {
                 "objects": list(s._objects.items()),
                 "non_torpedo": list(s._non_torpedo.items()),
@@ -849,7 +849,7 @@ class _Diff:
     def _stale_keys(self):
         out = set()
         for key, s in self.real.items():
-            row = _h.combat_dump(s._nslot)
+            row = _h.combat_dump(handle_of(s))
             fresh_ships = [self.row_entry(o) for o in set_index.ships_in(s)]
             fresh_neb = [self.row_entry(o) for o in set_index.nebulae_in(s)]
             if (list(row["ships"]) != fresh_ships
@@ -1059,7 +1059,7 @@ def _directed(spies, own_sets, name):
     d.finish(name)
     s = d.real["S0"]
     assert set_index.ships_in(s) == tuple(view)
-    row = list(_h.combat_dump(s._nslot)["ships"])
+    row = list(_h.combat_dump(handle_of(s))["ships"])
     assert row == [d.row_entry(o) for o in old_order]
     assert row != [d.row_entry(o) for o in view]
     assert d._stale_keys() == {"S0"}

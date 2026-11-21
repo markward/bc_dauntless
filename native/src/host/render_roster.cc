@@ -16,6 +16,7 @@
 #include "dauntless/combat/render_feed.h"
 #include "hide_mask.h"
 #include "instance_dict.h"
+#include "native_base.h"
 #include "instance_id_type.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -177,18 +178,7 @@ std::int64_t live_handle(const Entry& e) {
 }
 
 std::int64_t slot_of(PyObject* obj) {
-    PyObject* d = k2_dict_of(obj);
-    if (d == nullptr) return -1;
-    PyObject* v = PyDict_GetItemString(d, "_nslot");  // borrowed
-    if (v == nullptr || !PyLong_CheckExact(v)) return -1;
-    const long long h = PyLong_AsLongLong(v);
-    if (h == -1 && PyErr_Occurred()) {
-        PyErr_Clear();
-        return -1;
-    }
-    if (((h >> 60) & 7) != static_cast<long long>(cb::Kind::Object))
-        return -1;
-    return static_cast<std::int64_t>(h);
+    return dauntless::host::native_base::handle_of(obj, cb::Kind::Object);
 }
 
 bool forced(const Entry& e) {

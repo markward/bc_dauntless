@@ -6,6 +6,7 @@ write into the C++ mirror row of its object, so the mirror can never lag the
 Python. These tests write each field through its PUBLIC API and read the row
 back with combat_dump. Floats are compared by float.hex(): no tolerance.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import math
@@ -58,7 +59,7 @@ def _warbird(name="Warbird", reload=True):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -80,7 +81,8 @@ def _expected(value):
     if isinstance(value, (list, tuple)):        # an owned list: tuple
         return list(value)
     # A referenced object: its handle, or -2 when the mirror cannot name it.
-    return getattr(value, "__dict__", {}).get("_nslot", -2)
+    h = handle_of(value)
+    return -2 if h is None else h
 
 
 def _assert_mirrored(obj, field):
@@ -300,14 +302,14 @@ def test_stale_handle_after_clear_unregisters_silently():
     nc.forget_rows()
     _h.combat_clear()
     sub.SetCondition(0.5)                       # must not raise
-    assert "_nslot" not in sub.__dict__
+    assert handle_of(sub) is None
     sub.SetBaseSensorRange(10.0)                # no slot: no push at all
     other = SensorSubsystem("Stale 2")
-    h = other.__dict__["_nslot"]
+    h = handle_of(other)
     _h.combat_clear()
     with pytest.raises(ValueError):
         other.SetBaseSensorRange(10.0)
-    assert other.__dict__["_nslot"] == h        # no drop
+    assert handle_of(other) == h        # no drop
     ids.unregister(other.GetObjID())
     del other
     gc.collect()                                # finalizer records it
@@ -424,7 +426,7 @@ def test_unencodable_property_max_condition_keeps_the_row_not_ok():
     sub.SetProperty(prop)
     h = _slot(prop)
     prop.SetMaxCondition("not a float")
-    assert prop.__dict__["_nslot"] == h
+    assert handle_of(prop) == h
     row = _h.combat_dump(h)
     assert (row["MaxCondition_ok"], row["MaxCondition_set"],
             row["MaxCondition"]) == (0, 0, 0.0)
@@ -581,7 +583,7 @@ def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
     for env in ({}, {"DAUNTLESS_NATIVE_AUDIT": "1"}):
         nc.configure(env)
         torp = Torpedo()
-        assert "_nslot" not in torp.__dict__
+        assert handle_of(torp) is None
         assert nc.slot(torp) is None
         nc.reset()
 
@@ -593,10 +595,10 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     row (one stale push at a time was a quadratic drop/re-push cascade: the
     gate hung on it)."""
     ships = [_warbird("Stale %d" % i, reload=(i == 0)) for i in range(3)]
-    assert all("_nslot" in s.__dict__ for s in ships)
+    assert all(handle_of(s) is not None for s in ships)
     nc.forget_rows()
     _h.combat_clear()
-    assert not any("_nslot" in s.__dict__ for s in ships)
+    assert not any(handle_of(s) is not None for s in ships)
     assert nc.row_objects() == []
     nc.configure({})
     assert nc._enabled

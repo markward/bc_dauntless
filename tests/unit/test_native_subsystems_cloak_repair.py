@@ -5,6 +5,7 @@ events queued in walk order and delivered after the stage's walks (Stage
 3a, spec §2). The goldens pin them bit for bit; these pin the contract one
 piece at a time.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -137,7 +138,7 @@ def test_mission_set_max_repair_points_reaches_the_native_step():
         still = _repair_state(ships)
         prop.SetMaxRepairPoints(50.0)   # E2M0:2935
         _tick(60)
-        row = nc._h.combat_dump(prop.__dict__["_nslot"])
+        row = nc._h.combat_dump(handle_of(prop))
         after = _repair_state(ships)
         counts = native_subsystems.counts()
     assert moving != before, "nothing was repaired before the change"
@@ -281,15 +282,15 @@ def test_every_queue_reordering_pushes_the_mirrored_order():
     bay._queue = subs
 
     def mirrored():
-        return nc._h.combat_dump(bay.__dict__["_nslot"])["_queue"]
+        return nc._h.combat_dump(handle_of(bay))["_queue"]
 
     def handles():
-        return [s.__dict__["_nslot"] for s in bay._queue]
+        return [handle_of(s) for s in bay._queue]
     bay._queue = tuple(reversed(bay._queue))
-    assert mirrored() == handles() == [s.__dict__["_nslot"]
+    assert mirrored() == handles() == [handle_of(s)
                                        for s in reversed(subs)]
     bay._queue = sorted(bay._queue, key=lambda s: s.GetName())
-    assert mirrored() == handles() == [s.__dict__["_nslot"] for s in subs]
+    assert mirrored() == handles() == [handle_of(s) for s in subs]
     bay._queue = bay._queue * 2
     assert mirrored() == handles() and len(handles()) == 6
     assert all(s._in_repair_queue for s in subs)

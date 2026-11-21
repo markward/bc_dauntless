@@ -81,13 +81,7 @@ PyObject* class_attr(PyTypeObject* t, PyObject* name) { return _PyType_Lookup(t,
 PyObject* row_object(std::int64_t h) {
     const rowobj::Entry* e = rowobj::entry(h);
     if (e == nullptr) return nullptr;
-    // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
-    PyObject* o = PyWeakref_GetObject(e->ref);  // borrowed
-    if (o == nullptr) {
-        PyErr_Clear();
-        return nullptr;
-    }
-    return o == Py_None ? nullptr : o;
+    return rowobj::referent(e);  // borrowed
 }
 
 namespace {

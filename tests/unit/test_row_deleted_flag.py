@@ -9,6 +9,7 @@ Object row, the row's ``obj_deleted`` = 1. A row-less object (a torpedo, a
 test's forget_row) keeps only the ``__dict__`` key, which native code reads
 through the C-API. Its two writers are ``broadcast_object_deleted`` and
 ``forget_deleted_all``. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import _dauntless_host as _h
@@ -32,12 +33,12 @@ def _live():
 def _ship(name="Ship"):
     s = ShipClass()
     s.SetName(name)
-    assert "_nslot" in s.__dict__
+    assert handle_of(s) is not None
     return s
 
 
 def _deleted_bit(obj) -> int:
-    return _get_i(obj.__dict__["_nslot"], nc._fid("obj_deleted"))
+    return _get_i(handle_of(obj), nc._fid("obj_deleted"))
 
 
 def test_mark_deleted_writes_the_dict_key_and_the_row_bit():
@@ -73,7 +74,7 @@ def test_a_rowless_object_keeps_only_the_dict_key():
     assert p.__dict__ == {"_deleted": True}
     s = _ship()
     forget_row(s)                           # row-less via forget_rows
-    assert "_nslot" not in s.__dict__
+    assert handle_of(s) is None
     objects._mark_deleted(s)
     assert s.__dict__["_deleted"] is True
 

@@ -13,6 +13,7 @@ these parity tests are what ties the row to it (R8 observes the Python),
 over EVERY scene of ``tests/helpers/frames_table_scenes.CASES`` (Task 0
 review M2). The viewed set is a scalar pushed once a frame
 (``_h.frame_view_set``)."""
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import itertools
 
 import App
@@ -258,7 +259,9 @@ def test_view_handle_tracks_push():
     _h.frame_view_set(object())
     assert _h.frame_view_handle() == -1
     _h.frame_view_set(s)
-    _h.combat_unregister(s.__dict__.pop("_nslot"))     # ... and no row
+    _popped = handle_of(s)
+    native_set_handle(s, -1)
+    _h.combat_unregister(_popped)     # ... and no row
     assert _h.frame_view_handle() == -1
     _h.frame_view_set(None)
 

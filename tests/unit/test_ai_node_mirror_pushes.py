@@ -16,6 +16,7 @@ root's handle and ``has_ai`` together (P10); a tree built before configure
 is pushed at go-live; and the mirror audit stays clean over the 33 SDK
 trees (the AI fields are owned: it has nothing of theirs to compare).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import _dauntless_host as _h
@@ -31,7 +32,7 @@ from tests.helpers import sdk_ai_world
 
 
 def slot(o) -> int:
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def read(o, key):

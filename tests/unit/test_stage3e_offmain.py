@@ -11,6 +11,7 @@ can make an object lose its row.
   it writes nothing on the thread, and at the drain the main thread makes
   exactly the binding calls a main-thread call makes.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import threading
 
@@ -44,7 +45,7 @@ def _live():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _stale(obj) -> int:
@@ -77,13 +78,12 @@ def _lists():
 
 
 def _assert_kept(obj, h):
-    """Python dropped nothing: the object keeps its handle and its row
-    token still names it. The row object table follows the MIRROR (Stage
+    """Python dropped nothing: the object keeps its handle (its native
+    base). The row object table follows the MIRROR (Stage
     7e Task 3): a live row finds the object, a row freed behind the
     object's back names nothing (until then the Python `_registry` kept
     its entry either way)."""
-    assert obj.__dict__["_nslot"] == h      # no drop
-    assert obj.__dict__[nc.ROW_TOKEN].handle == h
+    assert handle_of(obj) == h      # no drop
     assert nc.row_object(h) is (obj if nc._live(h) else None)
 
 
@@ -216,10 +216,10 @@ def test_register_off_the_main_thread_raises_and_gives_no_row():
     out = _on_thread(lambda: nc.register(o, "Subsystem"))
     assert isinstance(out.get("error"), RuntimeError), out
     assert "main thread" in str(out["error"])
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     assert nc.row_objects() == before
     nc.register(o, "Subsystem")             # the main thread still can
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
 
 
 # ── Every listed push is queued off the main thread (spec §2.6) ─────────────

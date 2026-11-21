@@ -13,6 +13,7 @@ own name is a key of the object's `__dict__` while its row lives (OwnedRef
 -2 and the side lists included). Also: OwnedRef's `lazy=`, the `_children`
 generation hook, `_row_state` dropping `*_unnamed`, and the three read
 bindings. Boots nothing."""
+from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -27,7 +28,7 @@ from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.rowless import forget_row
 
 
-class _Ship:
+class _Ship(NativeBase):
     """A test-only Object referent: an Object row needs only GetObjID."""
 
     def GetObjID(self):
@@ -38,7 +39,7 @@ class _Plain:
     """A referent the mirror cannot name: it never has a row."""
 
 
-class _Ammo:
+class _Ammo(NativeBase):
     """A test-only Ammo row (no script: its launch reads unresolved)."""
 
 
@@ -62,7 +63,7 @@ class _SubLow(_Sub):
     MODE = nc.OwnedClassDefault(int, 7, key="POWER_MODE")
 
 
-class _Obj:
+class _Obj(NativeBase):
     box = nc.OwnedHullBox()
     spheres = nc.OwnedSpheres()
     fbm = nc.OwnedVecTuple(3, key="_fbm")
@@ -98,7 +99,7 @@ def side_effects(monkeypatch):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _sub(cls=_Sub):
@@ -130,7 +131,7 @@ def _owned_names(o):
 
 
 def _no_owned_name_in_dict(o):
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     assert not (_owned_names(o) & set(o.__dict__)), sorted(
         _owned_names(o) & set(o.__dict__))
 
@@ -284,7 +285,7 @@ def test_vec_tuple_hand_back_round_trip():
     o, other = _sub(), _sub()
     o.colour = (0.1, 0.2, 0.3, 0.4)
     forget_row(o)
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     assert o.__dict__["colour"] == (0.1, 0.2, 0.3, 0.4)  # owned-guard: test
     nc.register(o, "Subsystem")
     assert o.colour == (0.1, 0.2, 0.3, 0.4)
@@ -606,11 +607,11 @@ def test_owned_ref_lazy_registers_a_property_referent():
     from engine.appc.properties import TGModelProperty
     o = _sub()
     prop = TGModelProperty("a template: no row until a holder pushes it")
-    assert "_nslot" not in prop.__dict__
+    assert handle_of(prop) is None
     o.prop = prop
-    assert "_nslot" in prop.__dict__
+    assert handle_of(prop) is not None
     assert _h.combat_get_ref(_row(o), nc._fid("_property")) \
-        == prop.__dict__["_nslot"]
+        == handle_of(prop)
     assert o.prop is prop
 
 

@@ -51,6 +51,7 @@ change here is :func:`state`'s queue size, read from the binding (the
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 
 from tests.helpers import contract_vectors as cv
@@ -226,7 +227,7 @@ def do(w, op):
                 if v is None:
                     out.append(-1)
                 else:
-                    out.append(v.__dict__["_nslot"])
+                    out.append(handle_of(v))
             else:
                 out.append(v)
         if layout is None:

@@ -15,6 +15,7 @@ are AI/Compound/ChainFollow.py, whose EvalFuncs read a module-level global
 halves are covered here: that it memoises, and that the gate declines what it
 must decline.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import _dauntless_host as _h
@@ -37,7 +38,7 @@ def _refresh_conditional_status(ai):
 def _memo_set(ai):
     """The node row's ain_memo_set (Stage 5c Task 4: the memo lives in the
     row; `_evalfn_cache` is its view)."""
-    return _h.combat_dump(ai.__dict__["_nslot"])["ain_memo_set"]
+    return _h.combat_dump(handle_of(ai))["ain_memo_set"]
 
 
 def _native_counts():
@@ -453,7 +454,7 @@ def test_an_evalfunc_raising_a_base_exception_propagates():
         ai._evalfn_cache
     assert _memo_set(ai) == 0
     assert "_evalfn_memoisable" not in ai.__dict__
-    assert _h.combat_dump(ai.__dict__["_nslot"])["ain_memo_verdict_fn_addr"] == 0
+    assert _h.combat_dump(handle_of(ai))["ain_memo_verdict_fn_addr"] == 0
 
 
 def test_an_unparseable_status_escapes_int():
@@ -545,7 +546,7 @@ def test_the_memo_key_includes_the_function_args_and_answer():
     assert status == US_ACTIVE and type(status) is int
     # The verdict is the row's (Stage 9+10 Task B3): the function's address
     # and True, nothing in the instance dict.
-    row = _h.combat_dump(ai.__dict__["_nslot"])
+    row = _h.combat_dump(handle_of(ai))
     assert row["ain_memo_verdict_fn_addr"] == id(EvalFunc)
     assert row["ain_memo_verdict"] == 1
     assert "_evalfn_memoisable" not in ai.__dict__

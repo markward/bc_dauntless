@@ -3,6 +3,7 @@ design): a non-kernel damage call the native chain refuses keeps its Python
 body and is counted by reason in native_combat.damage_python_calls(); a
 call made before configure() raises (Stage 7a); SetMaxCondition gains a
 native one-call path."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 try:
@@ -69,7 +70,7 @@ def test_row_less_subsystem_condition_write_is_refused_and_counts():
     _ship_, sensor = _ship()
     nc.configure({})
     forget_row(sensor)          # row-less via forget_rows (3e Task 6)
-    assert "_nslot" not in sensor.__dict__
+    assert handle_of(sensor) is None
     before = sensor.GetCondition()
     sensor.SetCondition(3.0)
     assert sensor.GetCondition() == before
@@ -83,7 +84,7 @@ def test_a_hit_on_a_non_ship_object_counts_class(monkeypatch):
     count)."""
     rock = DamageableObject()
     nc.configure({})
-    assert "_nslot" in rock.__dict__
+    assert handle_of(rock) is not None
     bodies = []
     monkeypatch.setattr(combat, "_apply_hit",
                         lambda *a, **k: bodies.append(a[0]))
@@ -160,7 +161,7 @@ def test_damage_python_calls_reset_with_the_mission_counts():
 
 def _row(sub, name):
     field = ShipSubsystem.__dict__[name]
-    return _h.combat_get_scalar(sub.__dict__["_nslot"], nc._fid(field._key),
+    return _h.combat_get_scalar(handle_of(sub), nc._fid(field._key),
                                 nc._push_code("PUSH_FLOAT"))
 
 

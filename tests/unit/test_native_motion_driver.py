@@ -24,6 +24,7 @@ Review Focus:
      a row-less ship (Stage 3e Task 6) is refused and holds still; the
      audit stays clean.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pathlib
 
 import pytest
@@ -576,7 +577,7 @@ def test_odd_value_encodings():
     ship = _ship("Enc", pSet, (0.0, 0.0, 0.0))
 
     def dump():
-        return _h.combat_dump(ship.__dict__["_nslot"])
+        return _h.combat_dump(handle_of(ship))
 
     for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 5),
                         (-3, -3), (2 ** 62, 2 ** 62), (0.0, 0), (7.0, 7)):
@@ -771,8 +772,8 @@ def _roster_scene():
 
 
 def _nslot(obj):
-    h = obj.__dict__.get("_nslot", -1)
-    return h if type(h) is int else -1
+    h = handle_of(obj)
+    return -1 if h is None else h
 
 
 def test_roster_matches_python_order():
@@ -780,7 +781,7 @@ def test_roster_matches_python_order():
     iter_non_rock_ships' own: g_kSetManager._sets order, then each set's
     _objects slot order with multiplicity, rocks and non-ships left out by
     the set index's per-object flags (spec 2026-11-14 section 4.5), each
-    row's handle its _nslot."""
+    row's handle the one its native base carries."""
     from engine.appc.ship_iter import iter_ships
     a, b, c, d, rock, turned = _roster_scene()
     want = list(iter_non_rock_ships())
@@ -877,7 +878,7 @@ def test_row_less_ship_holds_still():
     other = _ship("Other", pSet, (0.0, 0.02, 0.0))
     _fly(other)
     forget_row(ship)
-    assert "_nslot" not in ship.__dict__
+    assert handle_of(ship) is None
     nm.reset()
     p0 = _pose(ship)
     r0 = ship.GetWorldRotation().as_tuple()
@@ -973,7 +974,7 @@ def test_dropped_impulse_ref_is_refused(what):
     _fly(ship)
     ies = ship.GetImpulseEngineSubsystem()
     forget_row(ies if what == "engine" else ies.GetChildSubsystem(1))
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     counts = _held_still(ship)
     assert _refusals(counts) == {"dropped_ref": 30}, counts
 
@@ -992,14 +993,14 @@ def test_dropped_pod_property_is_refused():
     prop = SubsystemProperty("pod1")
     prop.SetMaxCondition(2600.0)
     pod.SetProperty(prop)
-    assert "_nslot" in prop.__dict__
+    assert handle_of(prop) is not None
     # A referenced Property registers lazily at its holder's push, so the
     # resync would give it a row again: not this one (a test-only block).
     real = nc._is_property
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(nc, "_is_property", lambda v: v is not prop and real(v))
         forget_row(prop)
-    assert "_nslot" not in prop.__dict__
+    assert handle_of(prop) is None
     counts = _held_still(ship)
     assert _refusals(counts) == {"dropped_ref": 30}, counts
 

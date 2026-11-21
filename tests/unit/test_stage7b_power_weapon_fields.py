@@ -18,6 +18,7 @@ stores 2; the repair queue keeps `_in_repair_queue` on every write; the
 selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
 Boots nothing."""
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -107,7 +108,7 @@ def _off_main(fn):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _ids(o, key):
@@ -155,7 +156,7 @@ def test_the_38_fields_are_owned_kinds():
     lambda: TorpedoAmmoType("Photon", max_torpedoes=4)])
 def test_no_owned_name_in_the_dict_while_the_row_lives(make):
     o = make()
-    assert "_nslot" in o.__dict__
+    assert handle_of(o) is not None
     assert _owned_in_dict(o) == []
 
 
@@ -382,7 +383,9 @@ def test_a_queued_max_ready_whose_row_went_before_the_drain_resizes():
     t._max_ready = 2
     _off_main(lambda: setattr(t, "_max_ready", 5))
     nc.hand_back_owned(t)           # the row's values into __dict__ ...
-    _h.combat_unregister(t.__dict__.pop("_nslot"))    # ... and no row
+    _popped = handle_of(t)
+    native_set_handle(t, -1)
+    _h.combat_unregister(_popped)    # ... and no row
     assert len(t._reload_timers) == 2
     nc.drain()
     assert t._max_ready == 5
@@ -393,7 +396,7 @@ def test_a_rowless_tube_resizes_at_once():
     t = TorpedoTube()
     from tests.helpers.rowless import forget_row
     forget_row(t)
-    assert "_nslot" not in t.__dict__
+    assert handle_of(t) is None
     t._max_ready = 3
     assert t._max_ready == 3
     assert len(t._reload_timers) == 3 and len(t._reload_advanced_at) == 3

@@ -21,6 +21,7 @@
 #include "native_roster.h"
 
 #include "instance_dict.h"
+#include "native_base.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 #include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
@@ -212,7 +213,6 @@ struct Names {
     PyObject* exit;                  // "__exit__"
     PyObject* app;                   // "App"
     PyObject* ps_done;               // "PS_DONE"
-    PyObject* nslot;                 // "_nslot"
     PyObject* whole_slice;          // slice(None, None) (`x[:]`)
     PyObject* inf;                  // float("inf")
     PyObject* zero;                 // 0
@@ -332,7 +332,6 @@ const Names* names() {
         {&n->exit, "__exit__"},
         {&n->app, "App"},
         {&n->ps_done, "PS_DONE"},
-        {&n->nslot, "_nslot"},
     };
     for (const S& s : strs) {
         *s.slot = PyUnicode_InternFromString(s.text);
@@ -438,15 +437,14 @@ PyObject* load_global(PyObject* globals, PyObject* name) {
 // SequenceAI's `_current_index` / `_loops_remaining` are OWNED by the node's
 // AiNode row (native_combat.OwnedScalar / PreprocessStatusField declared on
 // the engine.appc.ai classes; spec §1 row 1, R2; our design). Every walk
-// read and write of them goes by the node's handle: `__dict__["_nslot"]`,
-// then the mirror's get_i / get_f / set_i / set_f (spec risk 6: one dict
-// read per access until the walk core holds handles, Task 5).
+// read and write of them goes by the node's handle (the one its native base
+// carries, native_base.h), then the mirror's get_i / get_f / set_i / set_f.
 //
 // The row access is taken only where it is provably what the descriptor
 // would do, with no Python run (the getters_owned owned-read precedent):
 // the node's instance dict is built and holds only exact-str keys; its
 // type resolves __getattribute__ to object's and the name to EXACTLY the descriptor its owner class
-// declares (per type version); `_nslot` is an exact int within int64; and,
+// declares (per type version); the node carries a row handle; and,
 // for a write, this is the thread the descriptor calls main and the value
 // is one the row holds as given (an exact float for the due time, True /
 // False for a bool, an exact int within int64 for an int, an exact int 0-4
@@ -646,14 +644,9 @@ int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
                _PyType_Lookup(t, name) == descr;
     });
     if (!ok) return 0;
-    PyObject* v = PyDict_GetItemWithError(d, n->nslot);  // str keys: no Python runs
-    if (v == nullptr) return PyErr_Occurred() ? -1 : 0;
-    if (!PyLong_CheckExact(v)) return 0;
-    int overflow = 0;
-    *h = PyLong_AsLongLongAndOverflow(v, &overflow);
-    if (overflow != 0) return 0;
-    if (*h == -1 && PyErr_Occurred()) return -1;
-    return 1;
+    // The row handle the node carries (native_base.h); none: the descriptor.
+    *h = native_base::handle_of(node);
+    return *h >= 0 ? 1 : 0;
 #endif
 }
 
@@ -1771,25 +1764,8 @@ constexpr std::int64_t kIsaPreprocessingNode = std::int64_t{1} << 5;
 // ... and for PlainAI (kind 1).
 constexpr std::int64_t kIsaPlainNode = std::int64_t{1} << 0;
 
-// `o`'s AiNode handle from its `_nslot` (no Python runs), or -1.
-std::int64_t nslot_of(PyObject* o) {
-    const Names* n = names();
-    if (n == nullptr) return -1;
-    PyObject* d = k1_built_dict(o);
-    if (d == nullptr) return -1;
-    PyObject* v = PyDict_GetItemWithError(d, n->nslot);
-    if (v == nullptr || !PyLong_CheckExact(v)) {
-        PyErr_Clear();
-        return -1;
-    }
-    int overflow = 0;
-    const long long x = PyLong_AsLongLongAndOverflow(v, &overflow);
-    if (overflow != 0 || (x == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return -1;
-    }
-    return x;
-}
+// The row handle `o` carries (native_base.h; no Python runs), or -1.
+std::int64_t carried_handle(PyObject* o) { return native_base::handle_of(o); }
 
 // The pin step's second half: a record for every live visit not captured
 // yet. 0 / -1 (this step's records undone: each object had a reference of
@@ -1882,25 +1858,19 @@ void trim_visits() {
     }
 }
 
-// The AiNode handle of `o` (spec R3, R4, plan P7): its `__dict__["_nslot"]`
-// naming a live AiNode row whose table entry is `o`. Anything else -- an
+// The AiNode handle of `o` (spec R3, R4, plan P7): the handle it carries
+// (native_base.h) naming a live AiNode row whose table entry is `o`. Anything else -- an
 // object that is no ArtificialIntelligence (a duck-typed double), a node
 // after forget_rows -- raises TypeError naming its type. 0 / -1. With
 // `condition`, a TGCondition's Condition row (Task 7).
 int handle_of(PyObject* o, std::int64_t* h, bool condition = false) {
     const Names* n = names();
     if (n == nullptr) return -1;
-    PyObject* d = k1_built_dict(o);
-    if (d == nullptr) d = k2_dict_of(o);
-    PyObject* v = d != nullptr ? PyDict_GetItemWithError(d, n->nslot) : nullptr;
-    if (v == nullptr && PyErr_Occurred()) return -1;
-    if (v != nullptr && PyLong_CheckExact(v)) {
-        int overflow = 0;
-        const long long x = PyLong_AsLongLongAndOverflow(v, &overflow);
-        if (x == -1 && PyErr_Occurred()) return -1;
+    const std::int64_t x = native_base::handle_of(o);
+    if (x >= 0) {
         const bool live = condition ? dauntless::combat::mirror().condition(x) != nullptr
                                     : dauntless::combat::mirror().ai_node(x) != nullptr;
-        if (overflow == 0 && live) {
+        if (live) {
             PyObject* got = live_object(x);
             if (got == nullptr) {
                 PyErr_Clear();
@@ -2197,7 +2167,7 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
         const cb::AiNodeRow* r = h >= 0 ? cb::mirror().ai_node(h) : nullptr;
         return r != nullptr ? r->ain_isa : 0;
     };
-    std::int64_t h = nslot_of(node);
+    std::int64_t h = carried_handle(node);
     // script_inst = node._script_instance   (Stage 9+10 Task A2: on a
     // PlainAI the field is an OwnedKeptInstance, read as its descriptor
     // reads it -- the row's ain_script_inst_set, then the keep. Any other
@@ -2225,7 +2195,7 @@ PyObject* focus_instance_of_impl(const Ctx& c, PyObject* node) {
     // keep. Any other node's class declares no such field, so the row has
     // nothing to say: the attribute lookup answers, as Python's getattr
     // does (a plain instance attribute of that name included; review M1).)
-    h = nslot_of(node);
+    h = carried_handle(node);
     if ((isa_of(h) & kIsaPreprocessingNode) != 0) {
         return kept_value(node, h, cb::Field::ain_pre_inst_set, n->preprocessing_instance,
                           n->preprocessing_instance_keep);
@@ -2406,7 +2376,7 @@ PyObject* plain_step_impl(const Ctx& c, PyObject* ai, PyObject* gt) {
     // descriptor reads it (kept_value: the row's ain_script_inst_set, then
     // the keep), no Python; any other node, the attribute lookup.
     {
-        const std::int64_t h = nslot_of(ai);
+        const std::int64_t h = carried_handle(ai);
         const dauntless::combat::AiNodeRow* r =
             h >= 0 ? dauntless::combat::mirror().ai_node(h) : nullptr;
         Ref v((r != nullptr && (r->ain_isa & kIsaPlainNode) != 0)
@@ -3328,10 +3298,8 @@ PyObject* live_object(std::int64_t h) {
                      static_cast<long long>(h));
         return nullptr;
     }
-    // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
-    PyObject* o = PyWeakref_GetObject(e->ref);  // borrowed
-    if (o == nullptr) return nullptr;
-    if (o == Py_None) {
+    PyObject* o = rowobj::referent(e);  // borrowed
+    if (o == nullptr) {
         PyErr_Format(PyExc_RuntimeError, "aitree: row %lld is live but its object is gone",
                      static_cast<long long>(h));
         return nullptr;
@@ -4403,7 +4371,7 @@ PyObject* tick_all_impl(PyObject* game_time, PyObject* g) {
                     return aw::tick(cb::mirror(), hb, root, t, st);
                 }) < 0)
                 return nullptr;
-            // if max_sleep and "_nslot" in ship.__dict__:
+            // if max_sleep and handle_of(ship) is not None:
             //     ship._ai_next_walk_due = min(_walk_min_due[0], <cap>)
             // (P12: doubles; min(a, b) is b only when b < a). The row as it
             // is now: re-read through the set index when the walk ran Python

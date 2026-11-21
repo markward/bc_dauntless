@@ -137,28 +137,27 @@ class ObjectClass(TGEventHandlerObject):
         # handle is (index, generation); the generation makes a stale handle
         # fail loudly instead of reading whatever object recycled the index.
         # The slot and the native combat mirror row (engine/appc/
-        # native_combat.py) are freed by ONE row token in this __dict__
-        # (native_combat.ROW_TOKEN; Stage 7e): made here with the slot,
-        # handle -1; the row's registration (now, or at configure() for an
-        # object built before it) sets its handle. When the __dict__ dies --
-        # by refcount or by a collection of the cycles these objects sit in
-        # (event handlers the event manager refers back to) -- the token's
-        # native dealloc records both, as one entry, for native_combat's
-        # next drain point (a kernel may be computing on them: spec
-        # 2026-11-03-kernels-off-the-lock, ruling R2). No Python runs there.
-        # At interpreter shutdown tokens still record, but nothing drains
-        # them: the process is ending.
+        # native_combat.py) are owned by the object's NATIVE BASE
+        # (_dauntless_host.NativeBase, native/src/host/native_base.h; C
+        # runtime phase 2 Task 5): the slot is given to it here, and the
+        # row's registration (now, or at configure() for an object built
+        # before it) sets its handle. When the object dies -- by refcount or
+        # by a collection of the cycles these objects sit in (event handlers
+        # the event manager refers back to) -- the base's dealloc records
+        # both, as one entry, for native_combat's next drain point (a kernel
+        # may be computing on them: spec 2026-11-03-kernels-off-the-lock,
+        # ruling R2). No Python runs there. At interpreter shutdown deallocs
+        # still record, but nothing drains them: the process is ending.
         #
         # A SECOND __init__ on the same object (a mod class whose bases both
-        # chain here) keeps the object's token, slot and row (our design):
-        # replacing the token would free the live row and leak or strand a
-        # slot the row still names. Its position is not reset either.
+        # chain here) keeps the object's slot and row (our design):
+        # replacing them would free the live row and leak or strand a slot
+        # the row still names. Its position is not reset either.
         d = self.__dict__
-        fresh = native_combat.ROW_TOKEN not in d or "_xform" not in d
+        fresh = "_xform" not in d or _host_mod.native_xform_of(self) is None
         if fresh:
             self._xform = get_store().alloc()
-            d[native_combat.ROW_TOKEN] = \
-                native_combat.new_row_token(self._xform)
+            _host_mod.native_own_xform(self, *self._xform)
         try:
             native_combat.register(self, "Object")
         except BaseException:
@@ -166,11 +165,11 @@ class ObjectClass(TGEventHandlerObject):
             # the main thread) frees the slot, and the row if one was made
             # before the raise, now: the half-built object may stay
             # reachable (the id registry holds it), so its death may never
-            # come. Dropping the token records the free. Only a token made
-            # by THIS call: a second __init__'s raise leaves the first
-            # one's row alone.
+            # come. native_release records the free and leaves the object
+            # with neither. Only for a slot made by THIS call: a second
+            # __init__'s raise leaves the first one's row alone.
             if fresh:
-                d.pop(native_combat.ROW_TOKEN, None)
+                _host_mod.native_release(self)
             raise
         self._containing_set = None
         # Set via SetDeleteMe(1); the host loop removes flagged objects from

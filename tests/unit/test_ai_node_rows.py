@@ -14,6 +14,7 @@ Helpers shared with Tasks 2-8: slot(o) is the row handle, read(o, key) a
 field of its row, ids(o, key) an Ids field of it, live(h) whether a handle
 names a live row, fid(key) a field id.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import pickle
 import threading
@@ -30,7 +31,7 @@ from engine.appc.ai import (BuilderAI, ConditionalAI, ConditionScript,
 
 
 def slot(o) -> int:
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def read(o, key):
@@ -116,7 +117,7 @@ def run_in_thread(fn):
 def test_every_node_has_an_ainode_row_with_its_kind(cls, kind):
     n = cls()
     h = slot(n)
-    assert h >> 60 == native_combat._kind("AiNode")
+    assert h >> native_combat._KIND_SHIFT == native_combat._kind("AiNode")
     assert read(n, "ain_kind") == kind
     assert _h.aitree_object_of(h) is n
 
@@ -150,7 +151,7 @@ def test_kind_of_answers_by_type_in_the_walk_order():
 def test_conditions_have_a_condition_row():
     for c, hook in ((TGCondition(), 0), (ConditionScript(), 1)):
         h = slot(c)
-        assert h >> 60 == native_combat._kind("Condition")
+        assert h >> native_combat._KIND_SHIFT == native_combat._kind("Condition")
         assert _h.aitree_object_of(h) is c
         # Its fields are a condition's own (Task 3: the status; Stage 7c
         # Task 3 deleted P14's exact flag: the row OWNS an int status;
@@ -166,7 +167,9 @@ def test_conditions_have_a_condition_row():
 def test_the_kinds_are_named_in_order():
     assert _h.combat_kinds() == {
         "Object": 0, "Subsystem": 1, "Property": 2, "Set": 3, "Profile": 4,
-        "Ammo": 5, "AiNode": 6, "Condition": 7}
+        "Ammo": 5, "AiNode": 6, "Condition": 7,
+        # C runtime phase 2 Task 5: named, no table yet (Tasks 11, 12).
+        "Torpedo": 8, "Chunk": 9}
 
 
 def test_a_row_is_freed_at_the_drain_after_its_object_dies():
@@ -231,7 +234,7 @@ def test_forget_rows_drops_every_ai_row_and_the_object_table():
     h, hc = slot(n), slot(c)
     native_combat.forget_rows()
     _h.combat_clear()
-    assert "_nslot" not in n.__dict__ and "_nslot" not in c.__dict__
+    assert handle_of(n) is None and handle_of(c) is None
     with pytest.raises(ValueError):
         _h.aitree_object_of(h)
     with pytest.raises(ValueError):
@@ -257,7 +260,7 @@ def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
     native_combat._unconfigure()
     n = SequenceAI()
     b = BuilderAI()
-    assert "_nslot" not in n.__dict__       # deferred (Stage 7a D1)
+    assert handle_of(n) is None       # deferred (Stage 7a D1)
     native_combat.configure({})
     assert _h.aitree_object_of(slot(n)) is n
     assert read(n, "ain_kind") == 3
@@ -340,7 +343,7 @@ def test_pickle_round_trip_of_a_condition():
     c._status = 1
     c2 = pickle.loads(pickle.dumps(c))
     assert slot(c2) != slot(c)
-    assert slot(c2) >> 60 == native_combat._kind("Condition")
+    assert slot(c2) >> native_combat._KIND_SHIFT == native_combat._kind("Condition")
     assert c2._status == 1
 
 
@@ -348,6 +351,6 @@ def test_reduce_state_drops_the_slot_and_the_keeps():
     n = PlainAI(None, "N")
     n.__dict__["_probe_keep"] = object()
     _fn, _args, state = n.__reduce_ex__(2)
-    assert "_nslot" not in state
+    assert "_nslot" not in state and "_nrow" not in state
     assert not any(k.endswith("_keep") for k in state)
     assert state["_name"] == "N"

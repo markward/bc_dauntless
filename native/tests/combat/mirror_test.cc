@@ -1442,16 +1442,31 @@ TEST(Mirror, AiNodeHoldsARootsLists) {
     EXPECT_THROW(f.m.set_ids(c, Field::ain_focused, {child}), std::invalid_argument);
 }
 
-// A handle's kind is 3 bits (bit 63 is the sign; plan P4): Condition, 7, is
-// the last kind that fits, and its handles are still positive.
-TEST(Mirror, ConditionIsTheLastKindThatFits) {
+// THE HANDLE LAYOUT (C runtime phase 2 Task 5; mirror.h): the kind is 7
+// bits at 56 (bit 63 the sign), the generation 24 bits at 32. Condition, 7,
+// keeps its handles positive and decodable; Torpedo and Chunk are named but
+// have no table, so they are refused.
+TEST(Mirror, HandleLayoutHasRoomForNewKinds) {
     Fixture f;
     static_assert(static_cast<int>(Kind::Condition) == 7);
-    static_assert(static_cast<int>(Kind::kCount) == 8);
+    static_assert(static_cast<int>(Kind::Torpedo) == 8);
+    static_assert(static_cast<int>(Kind::Chunk) == 9);
+    static_assert(kHandleKindShift == 56);
+    static_assert(static_cast<int>(Kind::kCount) <= kHandleKindLimit);
+    static_assert(kHandleKindLimit >= 16);
     const int64_t c = f.m.register_row(Kind::Condition);
     EXPECT_GT(c, 0);
-    EXPECT_EQ(c >> 60, 7);
+    EXPECT_EQ(c >> 56, 7);
+    EXPECT_EQ(handle_kind(c), 7);
+    EXPECT_TRUE(handle_is_kind(c, 7));
+    EXPECT_FALSE(handle_is_kind(-1, 0x7F));
     EXPECT_EQ(Mirror::kind_of(c), Kind::Condition);
+    EXPECT_THROW(f.m.register_row(Kind::Torpedo), std::invalid_argument);
+    EXPECT_THROW(f.m.register_row(Kind::Chunk), std::invalid_argument);
+    // A handle of a table-less kind is no row, and decodes as a bad kind.
+    const int64_t torp = static_cast<int64_t>(Kind::Torpedo) << kHandleKindShift;
+    EXPECT_FALSE(f.m.valid(torp));
+    EXPECT_THROW(Mirror::kind_of(torp), std::invalid_argument);
 }
 
 // Stage 9+10 Task A1 (spec 2026-11-19-native-app-stage9-10 §4.2 A1): the

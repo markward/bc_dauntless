@@ -54,19 +54,16 @@ import _dauntless_host as _h
 
 def _row_state(obj) -> dict:
     """What a pickle of a row-holding node or condition carries: its
-    __dict__ without the row handle (`_nslot`, a live handle would be
-    copied), the row token (native_combat.ROW_TOKEN, Stage 7e: the copy
-    gets its own row, and a carried token would free the original's) or
-    the liveness keeps (`*_keep`) or an owned ref list's side list of
+    __dict__ (the row handle is not in it: it lives in the native base,
+    and the copy gets its own row) without the liveness keeps (`*_keep`)
+    or an owned ref list's side list of
     unnameable members (`*_unnamed`, Stage 7b: set back as a plain
     attribute it would be mis-drawn by the next read), plus every value the
     row OWNS, read through its descriptor (our design; spec R13). The
     engine never pickles these (saves are JSON), but SDK script instances'
     __getstate__ copy a __dict__ holding `pCodeAI`."""
-    token = native_combat.ROW_TOKEN
     state = {k: v for k, v in obj.__dict__.items()
-             if k != "_nslot" and k != token and not k.endswith("_keep")
-             and not k.endswith("_unnamed")}
+             if not k.endswith("_keep") and not k.endswith("_unnamed")}
     for name, _field in native_combat._owned_fields_of(type(obj)):
         try:
             state[name] = getattr(obj, name)
@@ -108,8 +105,11 @@ def _handler_freed(cond_ref) -> None:
     cond._handlers = [e for e in cond._handlers if _deref(e) is not None]
 
 
-class TGCondition:
+class TGCondition(_h.NativeBase):
     """Status-bearing object that fires handlers when status changes.
+
+    It owns a Condition mirror row, so it carries a native base
+    (_dauntless_host.NativeBase; C runtime phase 2 Task 5).
 
     SDK callers (ConditionalAI, ConditionEventCreator, DynamicMusic) wire
     a TGCondition to one or more handlers via AddHandler; when SetStatus
@@ -455,7 +455,10 @@ class OptimizedFireScript:
 
 # ── ArtificialIntelligence ────────────────────────────────────────────────────
 
-class ArtificialIntelligence:
+class ArtificialIntelligence(_h.NativeBase):
+    # Every node owns an AiNode mirror row, so it carries a native base
+    # (_dauntless_host.NativeBase, native/src/host/native_base.h; C runtime
+    # phase 2 Task 5): the row handle lives there (_h.handle_of).
     # Values read from the binary's swig_const_info table (0x0090d9ac+), 2026-07-14.
     # ai-architecture.md sec.2 lists DORMANT/DONE swapped — the DOC is wrong, and
     # that error is what made its PreprocessingAI::Update switch look inverted.

@@ -5,6 +5,7 @@ queued and delivered after the stage's walks (Stage 3a, spec §2). The
 goldens pin it bit for bit; these pin the pieces of the contract one at a
 time.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -91,7 +92,7 @@ def test_sdk_set_main_battery_power_reaches_the_native_step():
         plant.SetMainBatteryPower(123.0)
         _tick(1)
         after_one = plant._main_battery_power
-        row = nc._h.combat_dump(plant.__dict__["_nslot"])
+        row = nc._h.combat_dump(handle_of(plant))
         _tick(79)           # past the next interval
         counts = native_subsystems.counts()
     # The pump drew from the 123 the SDK set (not from the old battery).
@@ -118,7 +119,7 @@ def test_template_set_power_output_pushes_to_every_ship_using_it():
         native_subsystems.reset_counts()
         prop.SetPowerOutput(7.0)        # the template, once
         _tick(61)                       # one interval (61 x 1/60 >= 1.0)
-        row = nc._h.combat_dump(prop.__dict__["_nslot"])
+        row = nc._h.combat_dump(handle_of(prop))
         elapsed = 0.0
         for _ in range(61):
             elapsed = elapsed + game_loop.TICK_DELTA
@@ -228,7 +229,7 @@ def test_an_instance_power_mode_reaches_the_native_step():
     sensors.TurnOn()
     ship.SetSensorSubsystem(sensors)
     sensors.POWER_MODE = PSM_BACKUP_ONLY
-    row = nc._h.combat_dump(sensors.__dict__["_nslot"])
+    row = nc._h.combat_dump(handle_of(sensors))
     assert row["POWER_MODE"] == PSM_BACKUP_ONLY
     tick_subsystems([ship], game_loop.TICK_DELTA, ticks=60)   # budgets seeded
     main0, main_conduit0 = (plant._main_battery_power,

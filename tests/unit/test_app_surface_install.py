@@ -172,6 +172,11 @@ def test_every_tgobject_subclass_is_mapped_or_engine_only():
 
 def test_every_bc_name_resolves_on_its_class():
     for cls in [TGObject] + _subclasses():
+        if getattr(cls, "_app_surface_bag", False):
+            # The property classes (TGObjects since C runtime phase 2 Task
+            # 5): no stubs are installed; an instance's data-bag catch-all
+            # answers their surface, as before they were TGObjects.
+            continue
         for bc in app_surface.bc_classes_of(cls):
             missing = [n for n in surface_of(bc) if not hasattr(cls, n)]
             assert not missing, (_key(cls), bc, missing[:5])

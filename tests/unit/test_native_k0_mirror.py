@@ -11,6 +11,7 @@ lists are mostly written IN PLACE (`list[i] = v`), which no descriptor sees:
 each such writer pushes after mutating (the `_add_target` + `push_field`
 precedent). Floats compare by float.hex(), -0.0 included.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -70,7 +71,7 @@ def _tube(max_ready: int = 2, reload_delay: float = 40.0) -> TorpedoTube:
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -213,7 +214,7 @@ def test_power_level_is_an_index(clock):
     assert system._power_level == 2 and type(system._power_level) is int
     with pytest.raises(TypeError):
         system._power_level = 1.5
-    assert "_nslot" in system.__dict__
+    assert handle_of(system) is not None
     assert system._power_level == 2
     assert _dump(system)["_power_level"] == 2
     assert nc.setter_refusals() == {"_power_level": 1}
@@ -303,13 +304,13 @@ def test_unrepresentable_slot_list_raises_and_keeps_the_row():
     timers = tube._reload_timers
     with pytest.raises(TypeError):
         tube._reload_timers = ("not", "a list")
-    assert "_nslot" in tube.__dict__
+    assert handle_of(tube) is not None
     assert tube._reload_timers == timers
     other = _tube()
     advanced = other._reload_advanced_at
     with pytest.raises(TypeError):
         other._reload_advanced_at = [0.0, "1.5"]    # Python would raise on it
-    assert "_nslot" in other.__dict__
+    assert handle_of(other) is not None
     assert other._reload_advanced_at == advanced
 
 

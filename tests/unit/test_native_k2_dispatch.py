@@ -31,6 +31,7 @@ one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
 cannot represent is a counted refusal, counts()["k2_refusals"]), and its
 mirror must still equal the Python at the end (audit_mirror).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import sys
@@ -1185,7 +1186,7 @@ def _scan_rows(ships):
 
 
 def _sub_dump(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _unregistered(mp, build):
@@ -1237,7 +1238,7 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             w.ships["SubSystem"].SetPhaserSystem(SubSystem("Phasers"))
             nb = w.ships["NoRowBank"].GetPhaserSystem()
             ghost = _unregistered(mp, lambda: ws.PhaserBank("Ghost"))
-            assert "_nslot" not in ghost.__dict__
+            assert handle_of(ghost) is None
             nb.AddChildSubsystem(ghost)
             kids = _sub_dump(nb)["_children"]
             assert len(kids) == nb.GetNumWeapons()
@@ -1281,7 +1282,7 @@ def test_a_rowless_bank_keeps_its_place(monkeypatch):
             assert len(after) == n
             assert after[1] == nc.REF_UNREPRESENTABLE
             assert list(after[:1]) + list(after[2:]) == [
-                system.GetWeapon(i).__dict__["_nslot"]
+                handle_of(system.GetWeapon(i))
                 for i in range(n) if i != 1]
             assert _verdict(w) == [nc.slot(s) for s in w.order]
         finally:
@@ -1358,7 +1359,7 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
     with mp.context() as m:
         m.setattr(nc, "register", lambda *a, **k: None)
         ghost = cls()
-    assert "_nslot" not in ghost.__dict__
+    assert handle_of(ghost) is None
     assert type(ghost) not in nc._k2_seen_set
     system = w.ships["Galaxy"].GetPhaserSystem()
     for i in range(system.GetNumWeapons()):
@@ -2288,7 +2289,7 @@ def test_reentrant_k2_call_during_delivery_fails_loudly(monkeypatch, entry):
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             v.GetShields().TurnOff()        # the pulses reach the hull
             hull = v.GetHull()
-            hull_h = hull.__dict__["_nslot"]
+            hull_h = handle_of(hull)
             g.GetPhaserSystem().SetSingleFire(0)
             g.GetPhaserSystem().StartFiring(v)
 

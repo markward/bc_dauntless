@@ -2826,14 +2826,14 @@ def _mark_queued(sub, queued: bool) -> None:
 
 def _notify_key(sub):
     """A queued subsystem's key in its bay's ``_cannot_complete_notified``:
-    its mirror handle (``_nslot``), which the native repair piece keys the
+    its mirror handle (``handle_of``), which the native repair piece keys the
     set by too (subsystem_step.h THE REPAIR PIECE), else -- an object the
     mirror has no row for -- its id(). A member whose row is dropped (or
     forgotten) changes key to its id(), so it can be told
     ET_REPAIR_CANNOT_BE_COMPLETED once more (accepted: rare, and both
     stages do the same)."""
-    h = sub.__dict__.get("_nslot") if hasattr(sub, "__dict__") else None
-    return h if type(h) is int else id(sub)
+    h = _host_mod.handle_of(sub)
+    return id(sub) if h is None else h
 
 
 class RepairSubsystem(PoweredSubsystem):

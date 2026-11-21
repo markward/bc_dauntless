@@ -342,7 +342,7 @@ PyObject* store_column(PyObject* self, PyObject*);
 namespace cb = dauntless::combat;
 
 // kRefList (Stage 7b Task 2): an OwnedRefList (owned_fast's dict and
-// `_nslot`; the child getters read its row). kPresence (Stage 7c Task 2): an
+// handle; the child getters read its row). kPresence (Stage 7c Task 2): an
 // OwnedKeptPresence (owned_presence: the row's presence int beside the
 // `<name>_keep` the object is kept in).
 enum class FieldKind { kDict, kScalar, kPoint, kOptTuple, kGetSet, kRef, kRefList, kPresence };

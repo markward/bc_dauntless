@@ -13,6 +13,7 @@ The ids are the old `_members` output: each distinct live ship (nebula), in
 first-entry order, as its Object handle, or -2 (REF_UNREPRESENTABLE) for an
 object with no row or a handle of another kind.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
 import pytest
@@ -45,7 +46,7 @@ def _live():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _row(pSet):
@@ -56,8 +57,7 @@ def _row(pSet):
 def _entry(obj) -> int:
     """The deleted native_combat._list_entry, frozen: the Object handle,
     or -2 for an object the mirror cannot name."""
-    d = getattr(obj, "__dict__", None)
-    t = None if d is None else d.get("_nslot")
+    t = handle_of(obj)
     if t is None or (t >> nc._KIND_SHIFT) != nc._kind("Object"):
         return nc.REF_UNREPRESENTABLE
     return t
@@ -150,9 +150,9 @@ def test_row_less_and_non_object_handles_read_unrepresentable():
     forget_row(a)                       # row-less via forget_rows (3e Task 6)
     assert _row(pSet) == ([-2, _slot(b)], [])
     # A contact whose recorded handle is of another kind (a Subsystem's).
-    fake = object.__new__(ShipClass)
+    fake = ShipClass.__new__(ShipClass)
     sub_handle = nc._kind("Subsystem") << nc._KIND_SHIFT
-    fake.__dict__["_nslot"] = sub_handle
+    native_set_handle(fake, sub_handle)
     rec = (True, True, -1, -1, False, sub_handle, False, False, False, False)
     flags = _h.set_door_add(pSet, "UF", fake, rec)
     assert flags & set_index.CONTACT

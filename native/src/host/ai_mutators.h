@@ -33,7 +33,7 @@
 // code run: the node's metatype is `type`, the attribute resolves (MRO) to
 // the STOCK descriptor taken at install (an identity check: a subclass's own
 // descriptor is its own), the node sets (and for `_ais`, gets) attributes
-// generically, its instance dict is built with an exact int `_nslot` naming
+// generically, its instance dict is built and it carries a handle (native_base.h) naming
 // a live AiNode row, this is native_combat's `_MAIN_IDENT` thread, and every
 // member's handle is answered by `_handle_of`'s rule (a member whose
 // `__dict__` is not a dict is not). Anything else -- no row, off the main
@@ -60,7 +60,7 @@
 //     OwnedKeptInstance._row_write, OwnedKeptMethod.__set__ /
 //     _row_write, OwnedRef._write, OwnedScalar.__set__): C does what each
 //     does on the main thread with a row; only the paths C hands back (no
-//     row, off main, a stale `_nslot`) call them;
+//     row, off main, a stale handle) call them;
 //   * native_combat's helpers `_handle_of`, `_method_flag`, `_method_id`,
 //     `_write_focus_flags` and `_get_ident`: C applies their rules itself,
 //     and compares the thread with `_MAIN_IDENT` (a `_get_ident` patch,
@@ -72,11 +72,11 @@
 //     Python) still reads the global at its call.
 // A future test that spies one of these for the AI fields must go through
 // a path C hands back, or patch the descriptor instance.
-// SetPreprocessingMethod on a node whose `_nslot` C cannot prove (stale, of
+// SetPreprocessingMethod on a node whose handle C cannot prove (stale, of
 // another kind, not an exact int) on the main thread is the descriptor's
 // `__set__` past its truth test: `_row_write(h, value, truth)` with the
 // truth C already took, so the method's truth test runs ONCE (B5 review
-// L2); with no `_nslot` or off the main thread, the descriptor's `_store`.
+// L2); with no handle or off the main thread, the descriptor's `_store`.
 //
 // THE BUILDER. `aitree_activate_builder(ai)` (the walk's `activate_builder`
 // op calls `activate_builder` directly; ai_driver._activate_builder is a

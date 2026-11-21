@@ -27,6 +27,7 @@ about the list the scan read (`_StepScan.ships`). A ship in no set, or in a
 set outside the manager, is never in the roster (as in the host), so a
 player "outside the list" is one in such a set.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import random
 
@@ -630,8 +631,8 @@ def test_step_scan_returns_the_sets_in_play(pool):
     st = nc.step_scan()
     assert st.ok
     assert [id(s) for s in st.ships] == [id(a), id(b)]
-    assert st.sets == [sets["K4SysA1"].__dict__["_nslot"],
-                       sets["K4SysB1"].__dict__["_nslot"]]
+    assert st.sets == [handle_of(sets["K4SysA1"]),
+                       handle_of(sets["K4SysB1"])]
 
 
 def test_update_dispatches_to_k4_and_host_step_scans(pool, monkeypatch):

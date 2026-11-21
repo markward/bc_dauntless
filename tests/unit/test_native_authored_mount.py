@@ -12,6 +12,7 @@ the pushed `mount_order` with the same test
 name reached before a match, or a target that is not a ShipClass: its
 mount order is never pushed). Seeded random.Random(20261101), 2,000 cases.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -89,7 +90,7 @@ def scene():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _row(obj):

@@ -18,6 +18,7 @@ arm, 5a plan ruling P2); a PlainAI step (aitree.cc's plain_step op) reads
 ``ai._script_instance`` and calls ``GetScriptInstance()`` only when that is
 None.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import operator
 
 import pytest
@@ -325,7 +326,7 @@ def test_deleting_interruptable_is_refused():
     with pytest.raises(AttributeError):
         del child_ai._interruptable
     assert child_ai._interruptable is False
-    row = _h.combat_dump(child_ai.__dict__["_nslot"])
+    row = _h.combat_dump(handle_of(child_ai))
     assert row["ain_interruptable"] == 0
     ai_driver.tick_ai(node, 0.0)
     assert (child.updates, pre.updates) == (1, 0)

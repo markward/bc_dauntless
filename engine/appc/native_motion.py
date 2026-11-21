@@ -248,9 +248,8 @@ def _player_handle() -> int:
     p = App.Game_GetCurrentPlayer()
     if p is None:
         return -1
-    d = getattr(p, "__dict__", None)
-    h = -1 if d is None else d.get("_nslot", -1)
-    return h if type(h) is int else -1
+    h = _h.handle_of(p)
+    return -1 if h is None else h
 
 
 def step_all(dt: float) -> None:
@@ -347,7 +346,7 @@ def warp_sub_step(sub, dt: float, part: int) -> None:
     """One warp engine's step_dewarp_drive (`part` 0) or tick_transition (1)
     natively (``combat_warp_sub_step``), as the Python methods are called;
     a row-less one is refused and counted ``no_row``."""
-    h = sub.__dict__.get("_nslot")
+    h = _h.handle_of(sub)
     if h is None:
         warp_refused(((-1, "no_row", -1),))
         return

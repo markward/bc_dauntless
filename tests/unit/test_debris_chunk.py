@@ -5,6 +5,7 @@ store (native/src/host/debris_chunks.h), ticked by ``_h.chunks_tick(dt)``,
 which pushes each chunk's transform to its REAL render instance itself.
 What it pushes is read back through the tick's render observer
 (``_h.chunks_set_render_observer``) and ``instance_translation``."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 from engine.appc import collision_state
 import pytest
@@ -458,7 +459,7 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
                      0.5, parent_mass=120.0, parent_occupied_cells=1000)
         assert c.GetContainingSet() is pSet
-        assert "_nslot" not in c.__dict__       # row-less by design
+        assert handle_of(c) is None       # row-less by design
         c._loc = TGPoint3(0.0, 0.0, 0.0)
         c._vel = TGPoint3(+2.0, 0.0, 0.0)
         refused0 = nc.damage_refusals()["no_row"]

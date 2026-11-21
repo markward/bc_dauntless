@@ -18,6 +18,7 @@ run must also show that K1 actually ran (its record count), that nothing
 failed to fire for want of the mirror (k1_no_fire all zero), and its mirror
 must still equal the Python at the end (audit_mirror).
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gzip
 import importlib
 import json
@@ -573,7 +574,7 @@ def test_unimportable_pulse_module_does_not_fire(monkeypatch):
         _h.combat_k1_reset_counts()
         vorcha.GetPulseWeaponSystem().StartFiring(w.ships["Galaxy"])
         cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
-        assert _h.combat_dump(cannon.__dict__["_nslot"])["module_ok"] == 0
+        assert _h.combat_dump(handle_of(cannon))["module_ok"] == 0
         counts = nc.counts()
         assert counts["k1_logged"]["pulse_launch"] == 0
         assert counts["k1_no_fire"]["pulse_module"] == 1, counts["k1_no_fire"]
@@ -954,7 +955,7 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         torps = galaxy.GetTorpedoSystem()
 
         def check(system, want):
-            nat = _h.combat_k1_walk_offset(system.__dict__["_nslot"])
+            nat = _h.combat_k1_walk_offset(handle_of(system))
             if want is None:
                 assert nat is None, nat
             else:
@@ -987,11 +988,11 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         # is_using_target_offset, so it read the held offset -- even when
         # the row's manual-aim fields say otherwise.
         hulk = DamageableObject()
-        assert "_nslot" in hulk.__dict__
+        assert handle_of(hulk) is not None
         system = ws.TorpedoSystem("hulk torps")
         system._parent_ship = hulk
         assert system.GetParentShip() is hulk
-        hh = hulk.__dict__["_nslot"]
+        hh = handle_of(hulk)
         _h.combat_set_i(hh, nc._fid("_use_target_offset"), 1)
         _h.combat_set_fv(hh, nc._fid("_manual_target_offset"),
                          [9.0, 9.0, 9.0])
@@ -1558,7 +1559,9 @@ def test_a_launcher_freed_before_the_boundary_still_spawns(monkeypatch):
                             # is row-owned, and the AMMO_CONSUMED delivery
                             # climbs to the ship through it.
                             nc.hand_back_owned(tube)
-                            nc.unregister_handle(tube.__dict__.pop("_nslot"))
+                            _popped = handle_of(tube)
+                            native_set_handle(tube, -1)
+                            nc.unregister_handle(_popped)
                 if freed:
                     break
             launched = nc.counts()["k1_logged"]["tube_launch"]
@@ -1809,7 +1812,7 @@ def test_launch_modules_are_released_when_their_rows_go(monkeypatch):
     for row, mod in ((ammo, ws._projectile_modules[script]),
                      (cannon, sys.modules[ws.pulse_module_script(cannon)])):
         held = sys.getrefcount(mod)
-        h = row.__dict__["_nslot"]
+        h = handle_of(row)
         forget_row(row)
         assert sys.getrefcount(mod) == held - 1, row
         # A handle no longer live takes no module: nothing would free it.
@@ -2036,7 +2039,7 @@ def test_warp_engine_slot_write_pushes_arriving(monkeypatch):
     from engine.appc.subsystems import WarpEngineSubsystem
     nc.configure({})
     ship = App.ShipClass_Create("Arriver")
-    h = ship.__dict__["_nslot"]
+    h = handle_of(ship)
     assert _h.combat_dump(h)["arriving"] == 0
     from engine.appc.math import TGMatrix3, TGPoint3
     from engine.appc.subsystems import _DewarpDrive

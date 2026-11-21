@@ -10,6 +10,7 @@ all (the lifetime walk reads AND writes the owned `_life_time` row in C);
 the callouts are looked up by name at every call, so a replaced module
 attribute is the one called; no native context is pushed around them; the
 readbacks answer the tables' state."""
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import functools
 import sys
 
@@ -58,7 +59,7 @@ def _clean():
 
 def test_lifetimes_with_nothing_due_walk_without_python_and_write_the_row():
     a, b = DamageableObject(), DamageableObject()
-    assert "_nslot" in a.__dict__ and "_nslot" in b.__dict__
+    assert handle_of(a) is not None and handle_of(b) is not None
     a.SetLifeTime(4.0)
     b.SetLifeTime(6.0)
     assert object_lifetime.entries() == [a, b]
@@ -186,8 +187,8 @@ def test_a_stale_handle_is_left_to_the_descriptor():
     written, the entry is kept."""
     a = DamageableObject()
     a.SetLifeTime(4.0)
-    h = a.__dict__["_nslot"]
-    a.__dict__["_nslot"] = h + 100000
+    h = handle_of(a)
+    native_set_handle(a, h + 100000)
     a.__dict__["_life_time"] = 1.0  # owned-guard: forged
     try:
         with pytest.raises(ValueError) as walk:
@@ -198,7 +199,7 @@ def test_a_stale_handle_is_left_to_the_descriptor():
         assert a.__dict__["_life_time"] == 1.0  # owned-guard: forged
         assert object_lifetime.entries() == [a]
     finally:
-        a.__dict__["_nslot"] = h
+        native_set_handle(a, h)
         del a.__dict__["_life_time"]  # owned-guard: undo
 
 

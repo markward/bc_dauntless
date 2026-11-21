@@ -37,6 +37,7 @@ more than their handles):
   holder's push, so it gets a row again even when listed in `objs`; block
   that in the test (e.g. a monkeypatch of `native_combat._is_property`).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h
 
 from engine.appc import native_combat as nc
@@ -57,7 +58,7 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
     names = {v: k for k, v in nc._kind_ids.items()}
     keep = [(names[h >> nc._KIND_SHIFT], o)
             for h, o in nc.row_objects()
-            if o.__dict__.get("_nslot") == h
+            if handle_of(o) == h
             and not any(o is x for x in objs)]
     audit = nc._audit
     nc._unconfigure()

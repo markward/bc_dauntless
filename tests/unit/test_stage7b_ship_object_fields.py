@@ -14,6 +14,7 @@ else (counted) and `del` reads None; `SetHidden(1)` reads True; an int
 radius reads a float; a numeric string is refused; the Torpedo stays
 row-less by design; and native_subsystems' resync finds the ship's
 subsystems through the descriptors, not the dict. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import threading
 
@@ -77,7 +78,7 @@ def _off_main(fn):
 
 
 def _row(o):
-    return o.__dict__["_nslot"]
+    return handle_of(o)
 
 
 def _arriving(ship):
@@ -128,7 +129,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship.SetStatic(1)
     ship.SetHidden(1)
     ship.SetSplashDamage(3.0, 4.0)
-    assert "_nslot" in ship.__dict__
+    assert handle_of(ship) is not None
     hit = set(KINDS) & set(ship.__dict__)
     assert not hit, sorted(hit)
     assert ship.GetHull() is ship._hull
@@ -329,7 +330,7 @@ def test_a_rowless_object_keeps_its_values():
     o.SetScale(2.0)
     o.SetHidden(1)
     forget_row(o)
-    assert "_nslot" not in o.__dict__
+    assert handle_of(o) is None
     assert o._radius == 3.0 and o._scale == 2.0 and o._hidden is True
     assert o.GetRadius() == 6.0
     o._radius = 5.0

@@ -14,6 +14,7 @@
 #include "dauntless/combat/mirror.h"
 #include "host_bindings.h"
 #include "instance_dict.h"
+#include "native_base.h"
 
 namespace dauntless::host::ai_row_init {
 namespace {
@@ -74,8 +75,6 @@ PyObject* s_main_ident = nullptr;
 PyObject* s_row_plan = nullptr;
 PyObject* s_by_assignment = nullptr;
 PyObject* s_template = nullptr;
-PyObject* s_nslot = nullptr;
-PyObject* s_row_token = nullptr;  // native_combat.ROW_TOKEN
 PyObject* s_kind_names[2] = {nullptr, nullptr};
 
 int intern_names() {
@@ -88,8 +87,6 @@ int intern_names() {
                  {&s_row_plan, "row_plan"},
                  {&s_by_assignment, "_init_by_assignment"},
                  {&s_template, "template"},
-                 {&s_nslot, "_nslot"},
-                 {&s_row_token, "_nrow"},
                  {&s_kind_names[0], "AiNode"},
                  {&s_kind_names[1], "Condition"}};
     for (auto& n : names) {
@@ -229,18 +226,11 @@ std::shared_ptr<const Plan> plan_of(PyObject* type, int kind) {
 }
 
 // native_combat._handle_of(ship, "Object"): -1 None, the handle of a row of
-// kind Object, else -2 (kRefUnrepresentable). -3 with an error set.
+// kind Object the ship carries (native_base.h), else -2 (kRefUnrepresentable).
 std::int64_t ship_handle(PyObject* ship) {
     if (ship == Py_None) return -1;
-    PyObject* d = k1_built_dict(ship);  // borrowed; none built: no row
-    if (d == nullptr) return -2;
-    PyObject* slot = PyDict_GetItemWithError(d, s_nslot);
-    if (slot == nullptr) return PyErr_Occurred() ? -3 : -2;
-    const long long t = PyLong_AsLongLong(slot);
-    if (t == -1 && PyErr_Occurred()) return -3;
-    if (t < 0 || ((t >> 60) & 7) != static_cast<long long>(cb::Kind::Object))
-        return -2;
-    return t;
+    const std::int64_t t = dauntless::host::native_base::handle_of(ship, cb::Kind::Object);
+    return t >= 0 ? t : -2;
 }
 
 // The template path (the header). 0, or -1 with an error set.
@@ -253,17 +243,12 @@ int apply(PyObject* obj, PyObject* d, PyObject* ship, const Plan& plan, int kind
         set_store_error(e);
         return -1;
     }
-    {
-        // The token first: a bind that fails releases it, which records the
-        // row's free (combat_row_token's order).
-        Ref tok(rowtok_api::make_token(h));
-        if (!tok) return -1;
-        if (rowobj::bind(h, obj) < 0) return -1;
-        if (PyDict_SetItem(d, s_row_token, tok.get()) < 0) return -1;
-    }
-    {
-        Ref hv(PyLong_FromLongLong(h));
-        if (!hv || PyDict_SetItem(d, s_nslot, hv.get()) < 0) return -1;
+    // The object's handle and its row object entry (native_base::bind). A
+    // bind that fails leaves the object row-less: the row is freed at the
+    // next drain (nothing leaks).
+    if (dauntless::host::native_base::bind(obj, h) < 0) {
+        dauntless::host::native_base::record_free(h, -1, -1);
+        return -1;
     }
     for (const Op& op : plan.ops) {
         try {
@@ -316,7 +301,11 @@ PyObject* init_row(PyObject* obj, PyObject* ship, int kind) {
     if (!d) return nullptr;
     PyObject* en = PyDict_GetItemWithError(g_nc, s_enabled);  // borrowed
     if (en == nullptr && PyErr_Occurred()) return nullptr;
-    if (en != Py_True || !PyDict_CheckExact(d.get()) || PyDict_GET_SIZE(d.get()) != 0) {
+    // A fresh object: an empty dict and no row yet (one with a row, a
+    // constructor run again, takes the assignment path, as when its dict
+    // held the handle).
+    if (en != Py_True || !PyDict_CheckExact(d.get()) || PyDict_GET_SIZE(d.get()) != 0 ||
+        dauntless::host::native_base::handle_of(obj) >= 0) {
         PyObject* fn = PyDict_GetItemWithError(g_nc, s_by_assignment);  // borrowed
         if (fn == nullptr) {
             if (!PyErr_Occurred())

@@ -8,6 +8,7 @@
 
 #include "combat_write_apply.h"
 #include "instance_dict.h"
+#include "native_base.h"
 
 namespace dauntless::host::ai_ids {
 namespace {
@@ -55,7 +56,6 @@ PyObject* s_next_id = nullptr;
 PyObject* s_id = nullptr;
 PyObject* s_obj_id = nullptr;
 PyObject* s_counter = nullptr;
-PyObject* s_nslot = nullptr;
 
 int intern_names() {
     if (s_next_id != nullptr) return 0;
@@ -65,8 +65,7 @@ int intern_names() {
     } names[] = {{&s_next_id, "_next_id"},
                  {&s_id, "_id"},
                  {&s_obj_id, "_obj_id"},
-                 {&s_counter, "_counter"},
-                 {&s_nslot, "_nslot"}};
+                 {&s_counter, "_counter"}};
     for (auto& n : names) {
         *n.slot = PyUnicode_InternFromString(n.text);
         if (*n.slot == nullptr) return -1;
@@ -100,17 +99,9 @@ int key_of(PyObject* o, std::int64_t* out) {
     return PyObject_Hash(o) == -1 ? -1 : 0;
 }
 
-// `obj`'s row handle (`__dict__["_nslot"]`), or -1 (no row). -2 with an
-// error set.
-std::int64_t handle_of(PyObject* obj) {
-    PyObject* d = k1_built_dict(obj);  // borrowed; none built: no row
-    if (d == nullptr) return -1;
-    PyObject* slot = PyDict_GetItemWithError(d, s_nslot);  // borrowed
-    if (slot == nullptr) return PyErr_Occurred() ? -2 : -1;
-    const long long h = PyLong_AsLongLong(slot);
-    if (h == -1 && PyErr_Occurred()) return -2;
-    return h < 0 ? -1 : h;
-}
+// `obj`'s row handle (the one its native base carries, native_base.h), or
+// -1 (no row). Never -2 (an error) since Task 5; callers keep the branch.
+std::int64_t handle_of(PyObject* obj) { return native_base::handle_of(obj); }
 
 // engine.appc.native_combat, imported once and held for good (borrowed),
 // or nullptr with the import's error.

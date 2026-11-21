@@ -5,6 +5,7 @@ float compares by ``.hex()``, never a tolerance. Real engine objects are
 built through their real setters so the mirror sees every change as it would
 in play.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import pytest
@@ -38,7 +39,7 @@ def _switch():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hexes(pair):

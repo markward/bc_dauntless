@@ -10,6 +10,7 @@ cone, the pulse lead, the emitter forward) were deleted with its Python copy
 (fire control native only, M3): they are compared with the frozen reference
 of them, tests/helpers/k1_reference.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -101,7 +102,7 @@ def world():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _hx(p):

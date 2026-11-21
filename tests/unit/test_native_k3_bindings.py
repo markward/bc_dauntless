@@ -9,6 +9,7 @@ and begin's protocol errors. The kernel's
 walk itself is pinned by native/tests/combat/k3_projectiles_test.cc; the
 native-vs-Python differential is Task 5's. Floats compare by .hex().
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -101,7 +102,7 @@ def _row(t):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _hx(xyz):

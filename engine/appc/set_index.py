@@ -41,7 +41,7 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   the host's deletion pass reads the delete-me flag (`delete_me_pending`,
   `flagged_identifiers`; Stage 4c Task 6). A write of ``_delete_me`` that
   bypasses SetDeleteMe on an object a set holds is not seen.
-- **Handles.** Each object's mirror handle (`_nslot`, -1 for none), passed
+- **Handles.** Each object's mirror handle (`_h.handle_of`, -1 for none), passed
   at the door, pushed by `native_combat.register` and cleared by
   `native_combat.forget_rows` (native App layer Stage 3e Task 7): the native
   rosters carry it instead of the object.
@@ -152,15 +152,14 @@ def _follow(pSet, flags: int) -> None:
 
 
 def _handle(obj) -> int:
-    """`obj`'s mirror handle for the native rosters: its
-    ``__dict__["_nslot"]`` when exactly an int, else -1 (native App layer
-    Stage 3e Task 7; our design). Read once, here at the door; one per
+    """`obj`'s mirror handle for the native rosters: the one its native
+    base carries (``_h.handle_of``), else -1 (native App layer Stage 3e
+    Task 7; our design). Read once, here at the door; one per
     object (an object under two identifiers is one handle). A row made later
     is pushed by native_combat.register (set_index_set_handle);
     native_combat.forget_rows clears them all."""
-    d = getattr(obj, "__dict__", None)
-    h = -1 if d is None else d.get("_nslot", -1)
-    return h if type(h) is int else -1
+    h = _h.handle_of(obj)
+    return -1 if h is None else h
 
 
 def handles(pSet) -> list:

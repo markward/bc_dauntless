@@ -17,6 +17,7 @@ The ship: a Bird of Prey (rigged: both wings) swung for cruise, its warp
 core and the blasting subsystem moved onto a wing (SetPhysicalParent), so
 the pose moves both mounts (not vacuous); a real headless Galaxy instance
 carries the records (tests/helpers/damage_queue_rig.py)."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -89,8 +90,8 @@ def _stale(ship, sub):
     nc.resolve_stale_part_slots([ship])
     nc.bump_part_gen()
     with pytest.raises(ValueError, match="part_stale"):
-        _h.combat_test_mount_position(sub.__dict__["_nslot"],
-                                      ship.__dict__["_nslot"])
+        _h.combat_test_mount_position(handle_of(sub),
+                                      handle_of(ship))
 
 
 def _current(ship):

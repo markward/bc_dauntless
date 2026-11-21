@@ -21,6 +21,7 @@ Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py); the field contract also with no mirror
 (before configure) and on a row-less ship.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -227,7 +228,7 @@ def _ship_in(mode):
         nc.reset()                    # before configure: plain attributes
     elif mode == "rowless":
         forget_row(ship)
-        assert "_nslot" not in ship.__dict__
+        assert handle_of(ship) is None
     return ship
 
 
@@ -246,7 +247,7 @@ def test_set_velocity_reseeds_the_vector_and_keeps_the_speed(mode):
     ship.SetVelocity(TGPoint3(3.0, -4.0, 0.0))
     assert ship._motion_vel == (3.0, -4.0, 0.0, 6.02)
     if mode == "row":
-        assert list(_h.combat_dump(ship.__dict__["_nslot"])[
+        assert list(_h.combat_dump(handle_of(ship))[
             "_motion_vel"]) == [3.0, -4.0, 0.0, 6.02]
 
 

@@ -22,15 +22,14 @@
 //     _get_slow -> combat_get_ref -> combat_row_object). The class's `_arm`
 //     (called from here at the first instance read) arms it, or arms
 //     "never" (every read slow);
-//   * the instance dict is BUILT and holds only exact-str keys
-//     (str_keys_only: a lookup runs no Python);
-//   * `_nslot` is in it and is an exact int within int64;
+//   * the object carries a row handle (native_base.h; C runtime phase 2
+//     Task 5: it was the instance dict's `_nslot`);
 //   * the mirror read succeeds and yields a value: a scalar; a point's 3
 //     doubles (or None for an optional point's unset row); a ref's handle
 //     (its row object, or None for a collected one) or -1 (None).
 // EVERY other case -- no row (the dict path), a stale handle, a never-set
-// non-optional point, a state-2 point, a -2 ref (the keep), an unbuilt or
-// non-str-keyed dict, a non-int `_nslot`, class access -- calls the class's
+// non-optional point, a state-2 point, a -2 ref (the keep), class access --
+// calls the class's
 // Python slow body, `self._get_slow(obj, owner)`, which is today's
 // `__get__`. The C attempt ran no Python, so that re-read is unobservable,
 // and exactness holds by construction: the C side makes the same mirror read
@@ -43,7 +42,7 @@
 // THE TORPEDO TABLE (Stage 7b Task 5 review M1, the controller's ruling;
 // our design): the torpedo kinds (native_combat._OwnedTorp) take this base
 // too, armed for a torpedo-table read shape. Their row handle is `_k3_row`
-// (not `_nslot`) and their row the K3 torpedo table's: a float
+// (not the object's handle) and their row the K3 torpedo table's: a float
 // (OwnedTorpFloat -> combat_torp_get_f), a point (OwnedTorpPoint /
 // OwnedTorpOffset -> combat_torp_get_v: 3 doubles, or for an unset row None
 // when the kind reads None, else the slow body: the offset's keep) or a ref
@@ -362,18 +361,27 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
 #else
     PyObject* dict = k1_built_dict(obj);
     if (dict == nullptr || !method_getters::detail::str_keys_only(dict)) return nullptr;
-    PyObject* key = is_torp(d->kind) ? g_k3_row : nslot_name();
-    PyObject* hs = PyDict_GetItemWithError(dict, key);  // borrowed
-    if (hs == nullptr) {
-        PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
-        return nullptr;
-    }
-    if (!PyLong_CheckExact(hs)) return nullptr;
-    int overflow = 0;
-    const long long h = PyLong_AsLongLongAndOverflow(hs, &overflow);
-    if (overflow != 0 || (h == -1 && PyErr_Occurred())) {
-        PyErr_Clear();
-        return nullptr;
+    long long h = -1;
+    if (is_torp(d->kind)) {
+        // A torpedo's table row: its `_k3_row` (the torpedo is row-less in
+        // the mirror until its track moves it, Task 11).
+        PyObject* hs = PyDict_GetItemWithError(dict, g_k3_row);  // borrowed
+        if (hs == nullptr) {
+            PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
+            return nullptr;
+        }
+        if (!PyLong_CheckExact(hs)) return nullptr;
+        int overflow = 0;
+        h = PyLong_AsLongLongAndOverflow(hs, &overflow);
+        if (overflow != 0 || (h == -1 && PyErr_Occurred())) {
+            PyErr_Clear();
+            return nullptr;
+        }
+    } else {
+        // The row handle the object carries (native_base.h); none: the
+        // slow body (the dict path).
+        h = native_base::handle_of(obj);
+        if (h < 0) return nullptr;
     }
     const auto field = static_cast<cb::Field>(d->fid);
     const auto tfield = static_cast<cb::TorpField>(d->fid);

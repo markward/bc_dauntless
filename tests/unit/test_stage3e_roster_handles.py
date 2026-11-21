@@ -2,7 +2,7 @@
 §5, our design): the native rosters carry C++ handles, not Python objects.
 
 The set index records each member's mirror handle (`si::ObjInfo.handle`):
-pushed at the door (`set_index.record_args` reads `_nslot`), by
+pushed at the door (`set_index.record_args` reads the handle), by
 `native_combat.register` (`set_index_set_handle`) and cleared by
 `forget_rows` (`set_index_clear_handles`). A roster member is plain data
 (key, handle, ship and rock flags) with NO reference held: the motion, rock
@@ -116,8 +116,9 @@ def _pose(ship):
 
 
 def _nslot(obj):
-    h = getattr(obj, "__dict__", {}).get("_nslot", -1)
-    return h if type(h) is int else -1
+    """The handle `obj`'s native base carries, -1 for none."""
+    h = _h.handle_of(obj)
+    return -1 if h is None else h
 
 
 def _refcounts(objs):
@@ -131,7 +132,7 @@ def _refusals():
 # ── Today's order, recorded on HEAD before the change ───────────────────────
 
 # sha256 of _trace's motion JSON, recorded on HEAD 39094f406 (the INCREF'd
-# rosters reading `_nslot`), by this very trace code. The AI ticks
+# rosters reading the handle), by this very trace code. The AI ticks
 # themselves are not digested: how often a ship's AI ticks
 # depends on what the process ran before (measured: the scene's first run in
 # a fresh process ticks two ships fewer times than a later run, on HEAD's
@@ -399,7 +400,7 @@ def test_set_handle_on_an_object_no_set_holds_is_a_no_op():
     _h.set_index_set_handle(loose, 12345)
     assert _h.set_index_tracked()["objects"] == held
     pSet = _set("S")
-    pSet.AddObjectToSet(loose, "Loose")         # the door reads _nslot
+    pSet.AddObjectToSet(loose, "Loose")         # the door reads the handle
     assert _h.set_index_handles(pSet) == [_nslot(loose)]
 
 

@@ -6,6 +6,7 @@ combat_dump; floats compare by float.hex(), never with a tolerance. The
 switch-off case needs no test body of its own: the existing phaser tests run
 with native off (Step 4 of the brief) are the proof.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -71,7 +72,7 @@ def arena():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -207,8 +208,10 @@ def test_k2_fields_write_through(arena):
 def test_class_flags_for_non_ship_objects(arena):
     galaxy, bop = arena
     # A bare ObjectClass is not a ShipClass and its GetShields is a stub.
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is None:
         pytest.skip("no ObjectClass_Create")
     nc.register(obj, "Object")

@@ -13,6 +13,7 @@ configure() every entry raises and nothing native runs (Stage 7a; there is
 no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -189,7 +190,7 @@ def test_apply_hit_hands_back_an_unrepresentable_target():
     nc.configure({})
     sensor = ship.GetSensorSubsystem()
     forget_row(sensor)
-    assert "_nslot" not in sensor.__dict__
+    assert handle_of(sensor) is None
     faces = _shield_faces(ship)
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 0
@@ -237,7 +238,7 @@ def test_a_fallback_changes_nothing_natively(monkeypatch):
     once, and the audit agrees."""
     ship = _ship()
     nc.configure({})
-    _h.combat_set_mount_order(ship.__dict__["_nslot"],
+    _h.combat_set_mount_order(handle_of(ship),
                               [nc.REF_UNREPRESENTABLE])
     _hit(ship, 30.0)
     # The reference's own DamageSystem calls (hull, sensors) run natively.

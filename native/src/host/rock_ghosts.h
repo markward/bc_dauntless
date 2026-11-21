@@ -36,7 +36,7 @@
 //                     live (debris_chunks::is_live: `any(c is chunk for c in
 //                     live())`); its set, location and radius are its
 //                     record's (the C getters' reads).
-//   a live Object row (`_nslot`, the row the mirror still names): STATE READS
+//   a live Object row (its handle, the row the mirror still names): STATE READS
 //                     (the 9+10 patch rule: an override of IsDead,
 //                     GetContainingSet, GetWorldLocation or GetRadius is not
 //                     seen). GONE: `_dead` when the row is_damageable (the
@@ -47,13 +47,13 @@
 //                     (`_radius` x the guarded `_scale`); the boundary shrink
 //                     1.0 for an is_rock row, else collisions.COLLISION_
 //                     RADIUS_SCALE.
-//   a stale row       (`_nslot` names a row the mirror freed, perhaps reused
+//   a stale row       (its handle names a row the mirror freed, perhaps reused
 //                     by another object since: handle generations; Review
 //                     Focus 4) GONE, counted "stale", nothing read. The
 //                     deleted Python raised there (its getters' AttributeError
 //                     from GetContainingSet, out of the walk): our design
 //                     for a state no production door makes (only a test's
-//                     row free leaves `_nslot` behind).
+//                     row free leaves the handle behind).
 //   anything else     (no row: a test double, a mod object) the deleted
 //                     Python's reads through the C-API, in its order,
 //                     counted "rowless": getattr(type(obj), "IsDead", None)

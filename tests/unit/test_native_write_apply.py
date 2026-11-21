@@ -8,11 +8,12 @@ docs/superpowers/specs/2026-11-14-native-app-stage3d-conditions-design.md
 writes, so the write half is deleted. What stays resolves the handles a
 damage call's (or a kernel's) queue entries name into the objects the
 entries hold: the context's pins first, then native_combat's registry,
-checked by the object's `_nslot`, pinning what it finds. These tests drive
+checked by the handle the object carries, pinning what it finds. These tests drive
 it through a native condition write (combat_set_condition) under a context
 of their own, and check the context install, its reset, and that the
 kernels' records carry no write.
 """
+from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import weakref
 
 import pytest
@@ -62,7 +63,7 @@ def _disable(sensor, ctx):
     queued, as (kind name, operands)."""
     prev = _h.combat_set_applier(ctx)
     try:
-        assert _h.combat_set_condition(sensor.__dict__["_nslot"], 10.0, -1,
+        assert _h.combat_set_condition(handle_of(sensor), 10.0, -1,
                                        -1, None) is True
     finally:
         _h.combat_set_applier(prev)
@@ -96,28 +97,28 @@ def test_an_entry_resolves_through_the_registry_and_pins_it():
     entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
     assert _subject(entries, "REPAIR_ADD") is sensor
-    assert pins == {sensor.__dict__["_nslot"]: sensor}
+    assert pins == {handle_of(sensor): sensor}
 
 
 def test_the_pins_win_over_the_registry():
     _ship, sensor = _sensor()
     stand_in = object()
-    pins = {sensor.__dict__["_nslot"]: stand_in}
+    pins = {handle_of(sensor): stand_in}
     entries = _disable(sensor, (pins, None))
     assert _subject(entries, "SUBSYS_EVENT") is stand_in
 
 
 def test_a_handle_naming_no_live_object_stays_a_handle():
-    """A registry entry whose `_nslot` is not the handle (a row freed and
+    """A registry entry whose handle is not the handle (a row freed and
     its handle reused, as the stale check reads it) names nothing: the
     entry keeps the handle (skipped at delivery if gone), nothing pinned."""
     _ship, sensor = _sensor()
-    h = sensor.__dict__["_nslot"]
+    h = handle_of(sensor)
 
-    class Other:
+    class Other(NativeBase):
         pass
     other = Other()
-    other._nslot = h + 1
+    native_set_handle(other, h + 1)
     pins = {}
     entries = _disable(sensor, (pins, {h: other}))
     assert _subject(entries, "SUBSYS_EVENT") == h
@@ -138,7 +139,7 @@ def test_a_registry_that_is_not_the_table_is_asked_through_get():
     registry = Asked(dict(nc.row_objects()))
     entries = _disable(sensor, ({}, registry))
     assert _subject(entries, "SUBSYS_EVENT") is sensor
-    assert asked == [sensor.__dict__["_nslot"]]
+    assert asked == [handle_of(sensor)]
 
 
 def test_the_damage_chain_writes_no_python_object():

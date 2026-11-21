@@ -9,6 +9,7 @@ native roster (Stage 3e Task 8): patching a Python roster changes nothing
 (tests/unit/test_subsystem_stage_events.py THE ROSTER), where it raised
 before (ruling R8-5, retired with the patch gate: the Appc contract).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -135,7 +136,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
     with pytest.MonkeyPatch.context() as mp:
         _world(mp)
         ships = list(iter_non_rock_ships())
-        assert all(isinstance(s.__dict__.get("_nslot"), int) for s in ships)
+        assert all(isinstance(handle_of(s), int) for s in ships)
         dropped = []
 
         def drop(ship):
@@ -144,7 +145,7 @@ def test_a_dropped_row_skips_its_pieces(capsys):
                     # After the walk: its queued entries are skipped as
                     # gone (not what this pins).
                     forget_row(s, pending_ok=True)
-                    dropped.append(s.__dict__.get("_nslot"))
+                    dropped.append(handle_of(s))
         _after_walk_hook(mp, drop)
         native_subsystems.reset_counts()
         for _ in range(2):

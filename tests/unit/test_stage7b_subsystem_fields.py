@@ -13,6 +13,7 @@ write that bumps `_children_gen`; and the C fixed getters
 GetNumChildSubsystems / GetChildSubsystem equal their Python bodies (in
 range, out of range, by name, row-less, a -2 member), taking the row path
 in C for an int argument. Boots nothing."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
 import threading
 
@@ -131,7 +132,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     system = WeaponSystem("Phasers")
     system.AddChildSubsystem(bank)
     for o in (bank, system):
-        assert "_nslot" in o.__dict__
+        assert handle_of(o) is not None
         assert not (set(KINDS) & set(o.__dict__)), sorted(
             set(KINDS) & set(o.__dict__))
     # The reads are the row's, normalised (spec §8.1).
@@ -150,7 +151,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
 def test_a_rowless_subsystem_keeps_its_values_in_the_dict():
     bank, prop = _bank()
     forget_row(bank)
-    assert "_nslot" not in bank.__dict__
+    assert handle_of(bank) is None
     assert bank._property is prop and bank._num_sides == 8
     assert bank.GetPositionTG().y == 2.0
 
@@ -239,10 +240,10 @@ def test_an_added_child_is_a_whole_write_and_bumps_children_gen():
     parent.AddChildSubsystem(b)
     assert nc._children_gen == g + 2
     assert parent._children == (a, b)
-    h = parent.__dict__["_nslot"]
+    h = handle_of(parent)
     fid = nc._fid("_children")
-    assert _h.combat_get_ids(h, fid) == (a.__dict__["_nslot"],
-                                         b.__dict__["_nslot"])
+    assert _h.combat_get_ids(h, fid) == (handle_of(a),
+                                         handle_of(b))
     assert a._parent_subsystem is parent and b.GetParentSubsystem() is parent
 
 
@@ -346,14 +347,14 @@ def test_a_kernel_written_list_reads_in_row_order():
     """A list a kernel writes (no keep, any order) reads as the row holds
     it, in C as in the body."""
     parent, kids = _family()
-    _h.combat_set_ids(parent.__dict__["_nslot"], nc._fid("_children"),
-                      [k.__dict__["_nslot"] for k in reversed(kids)])
+    _h.combat_set_ids(handle_of(parent), nc._fid("_children"),
+                      [handle_of(k) for k in reversed(kids)])
     assert parent.GetNumChildSubsystems() == \
         subsystems._num_child_subsystems_body(parent) == 3
     for arg in _ARGS:
         _same(parent, arg)
     assert parent.GetChildSubsystem(0) is kids[2]
-    _h.combat_set_ids(parent.__dict__["_nslot"], nc._fid("_children"), [])
+    _h.combat_set_ids(handle_of(parent), nc._fid("_children"), [])
     assert parent.GetNumChildSubsystems() == 0      # the body: tidies keep
     assert "_children_keep" not in parent.__dict__
     assert parent.GetChildSubsystem(0) is None
@@ -368,9 +369,9 @@ def test_a_collected_member_is_left_out_on_the_c_path():
     kid = ShipSubsystem("K")
     parent.AddChildSubsystem(kid)
     gone = ShipSubsystem("Gone")
-    gone_h = gone.__dict__["_nslot"]
-    _h.combat_set_ids(parent.__dict__["_nslot"], nc._fid("_children"),
-                      [gone_h, kid.__dict__["_nslot"]])
+    gone_h = handle_of(gone)
+    _h.combat_set_ids(handle_of(parent), nc._fid("_children"),
+                      [gone_h, handle_of(kid)])
     ids.unregister(gone.GetObjID())     # what release_ids does for a ship's
     del gone
     gc.collect()
@@ -461,7 +462,7 @@ def test_a_registered_pulse_cannon_pushes_its_module_from_its_property():
     pulse.SetProperty(Prop())
     forget_row(pulse)
     nc.register(pulse, "Subsystem")
-    h = pulse.__dict__["_nslot"]
+    h = handle_of(pulse)
     ok, speed, life = weapon_subsystems.resolve_pulse_module_params(
         "Tactical.Projectiles.Disruptor")
     row = _h.combat_dump(h)

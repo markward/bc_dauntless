@@ -5,6 +5,7 @@ did: same objects, same order, a new list each call.
 Spec: docs/superpowers/specs/2026-11-05-phase6-engine-stages-native-design.md
 §4.1; plan docs/superpowers/plans/2026-11-07-phase6-ai-p1-set-index.md.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import gc
 import os
@@ -315,11 +316,12 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         faulthandler.enable()
         import App
         import _dauntless_host as _h
+        from _dauntless_host import native_set_handle
         from App import Nebula
         from engine.appc import set_index  # configures the binding
         from engine.appc.ships import ShipClass
 
-        class FakeSet:
+        class FakeSet(_h.NativeBase):
             # The doors write a set's own read-only member dicts.
             def __init__(self):
                 self._objects = _h.SetMembers()
@@ -331,11 +333,11 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
                     False, False)
 
         SHIP, NEB = rec(True, True, 7), rec(True)
-        ship = object.__new__(ShipClass)
+        ship = ShipClass.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
         ship.__dict__["_radius"] = 2.0  # combat_collidables reads GetRadius
         ship.__dict__["_scale"] = 1.0
-        neb = object.__new__(Nebula)
+        neb = Nebula.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
         _h.set_door_add(keep, "ship", ship, SHIP)
         _h.set_door_add(keep, "neb", neb, NEB)
@@ -343,8 +345,8 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         # (a set apart, so the rosters above never see the planet).
         from engine.appc.planet import Planet
         pkeep = FakeSet()
-        pkeep.__dict__["_nslot"] = 3 << 60  # a Set handle
-        planet = object.__new__(Planet)
+        native_set_handle(pkeep, 3 << _h.COMBAT_KIND_SHIFT)  # a Set handle
+        planet = Planet.__new__(Planet)
         planet._xform = _h.transform_alloc()
         planet.__dict__.update(_radius=3.0, _scale=1.0, _hidden=False,
                                _containing_set=pkeep)
@@ -357,7 +359,8 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
         _h.combat_set_ref(ch, nc._fid("_containing_set"),
                           nc.REF_UNREPRESENTABLE)
-        carrier.__dict__.update(_nslot=ch, _containing_set_keep=pkeep)
+        native_set_handle(carrier, ch)
+        carrier.__dict__.update(_containing_set_keep=pkeep)
 
         def k2_planets():
             sets, rows = _h.combat_k2_planets([carrier], None)
@@ -867,15 +870,15 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     real = set_index._push
 
     def ids(objs):
-        return [o.__dict__.get("_nslot", -2) for o in objs]
+        return [-2 if handle_of(o) is None else handle_of(o) for o in objs]
 
     def spy(pSet):
         ships = contact_index.ships_in(pSet)
         nebulae = contact_index.nebulae_in(pSet)
         seen.append((pSet.GetName(), [o.GetName() for o in ships],
                      [o.GetName() for o in nebulae]))
-        if "_nslot" in pSet.__dict__:
-            row = _h.combat_dump(pSet.__dict__["_nslot"])
+        if handle_of(pSet) is not None:
+            row = _h.combat_dump(handle_of(pSet))
             assert (row["ships"], row["nebulae"]) == (ids(ships), ids(nebulae))
         return real(pSet)
 

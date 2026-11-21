@@ -2,7 +2,7 @@
 flag and the EnableCollisionsWith disabled-id set.
 
 These three values live in C++ (native/src/combat/collision_store.h), keyed
-by the object's mirror Object handle (``obj.__dict__["_nslot"]``) or, for a
+by the object's mirror Object handle (``_dauntless_host.handle_of(obj)``) or, for a
 debris chunk, by its ``_ckey`` (its record's key, set while it is live by
 ``_dauntless_host.chunk_spawn``; the record IS the chunk's pose row since
 native App layer Stage 11+12 Task C2, native/src/host/debris_chunks.h).
@@ -51,12 +51,11 @@ def key_of(obj):
     """(kind, key) of `obj` in the C++ store, or None when it has neither a
     mirror row nor a chunk key."""
     d = getattr(obj, "__dict__", None)
-    if d is None:
-        return None
-    ck = d.get("_ckey")
-    if ck is not None:
-        return (_CHUNK, ck)
-    h = d.get("_nslot")
+    if d is not None:
+        ck = d.get("_ckey")
+        if ck is not None:
+            return (_CHUNK, ck)
+    h = _h().handle_of(obj)
     if h is not None:
         return (_OBJECT, h)
     return None

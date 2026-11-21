@@ -18,6 +18,7 @@
 Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -131,7 +132,7 @@ def _nose(ship):
 
 def _mirrored_motion_vel(ship):
     """Kernel M's mirror of ``_motion_vel`` ([] for None)."""
-    return list(_h.combat_dump(ship.__dict__["_nslot"])["_motion_vel"])
+    return list(_h.combat_dump(handle_of(ship))["_motion_vel"])
 
 
 def _cruise(ship, seconds=8.0):

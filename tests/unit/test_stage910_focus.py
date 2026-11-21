@@ -21,6 +21,7 @@ decided: B1's rule, a method patched on afterwards is CALLED).
 * `_dispatch_lost_focus` forwards to the same body (and off the main
   thread writes through the descriptors' queue).
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import _dauntless_host as _h
@@ -390,10 +391,10 @@ def test_dispatch_lost_focus_off_the_main_thread_queues_the_writes(
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
     ai_driver._dispatch_lost_focus(leaf)
     assert log[-1] == ("LostFocus", "leaf")
-    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 1   # queued
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1   # queued
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(leaf._nslot, fid, code) == 0
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 0
     assert not leaf.HasFocus() and not leaf._got_focus_called
 
 

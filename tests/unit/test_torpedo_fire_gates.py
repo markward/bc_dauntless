@@ -9,6 +9,7 @@ backward at a forward target).  The stagger throttles same-tick multi-fire
 to one launch; the cone rejects tubes that can't physically point at the
 resolved aim point.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 from unittest.mock import patch
 
 import pytest
@@ -226,7 +227,7 @@ def _h():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def test_resolve_aim_point_none_for_dead_target():

@@ -4,6 +4,7 @@ Task 3): the one DONE record, the context dict and the queued rests
 tests/unit/test_presentation_observer_rows.py) of combat_k2_* on real ships (k2_beams.h documents every layout). The walk
 itself is pinned by the gtests (native/tests/combat/k2_beams_test.cc); the
 native-vs-Python differential is tests/unit/test_native_k2_dispatch.py."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -73,7 +74,7 @@ def _kinds():
 
 def _sub(obj):
     """A Subsystem's row handle (nc.slot names Object rows only)."""
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _bank_in_arc(sys_, ship, target):

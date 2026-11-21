@@ -1,6 +1,7 @@
 """Native App layer Stage 3d Task 1 (our design): the condition scalars
 Python alone writes are OWNED by the C++ mirror row, through 3c's validating
 OwnedScalar, plus the int kind OwnedScalar gained for it."""
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -51,7 +52,7 @@ def _make(cls):
 def _row_value(obj, cls, name, kind):
     field = cls.__dict__[name]
     code = nc._push_code("PUSH_FLOAT" if kind is float else "PUSH_BOOL")
-    return _h.combat_get_scalar(obj.__dict__["_nslot"], nc._fid(field._key),
+    return _h.combat_get_scalar(handle_of(obj), nc._fid(field._key),
                                 code)
 
 
@@ -80,7 +81,7 @@ def test_owned_int_rejects_what_the_int64_row_cannot_hold(bad):
     for registered in (True, False):
         if not registered:
             forget_row(sub)
-            assert "_nslot" not in sub.__dict__
+            assert handle_of(sub) is None
         sub._threshold_state = 2
         with pytest.raises(TypeError, match="_threshold_state"):
             sub._threshold_state = bad
@@ -103,7 +104,7 @@ def test_radiation_out_is_out_only_when_it_is_true(value, out):
 def test_condition_scalars_are_owned(cls, name, kind, value):
     assert isinstance(cls.__dict__[name], nc.OwnedScalar)
     obj = _make(cls)
-    assert "_nslot" in obj.__dict__
+    assert handle_of(obj) is not None
     setattr(obj, name, value)
     assert name not in obj.__dict__     # owned-guard: dynamic name
     assert _row_value(obj, cls, name, kind) == value
@@ -114,7 +115,7 @@ def test_condition_scalars_are_owned(cls, name, kind, value):
 def test_bad_write_raises_and_keeps_row(cls, name, kind, value):
     obj = _make(cls)
     setattr(obj, name, value)
-    slot = obj.__dict__["_nslot"]
+    slot = handle_of(obj)
     bad = "x" if kind is float else object()
     if kind is bool:
         class NoTruth:
@@ -123,7 +124,7 @@ def test_bad_write_raises_and_keeps_row(cls, name, kind, value):
         bad = NoTruth()
     with pytest.raises(TypeError):
         setattr(obj, name, bad)
-    assert obj.__dict__["_nslot"] == slot
+    assert handle_of(obj) == slot
     assert getattr(obj, name) == value
 
 
@@ -189,7 +190,7 @@ CHAIN_FIELDS = [
 
 def _chain_row(sub, name, code):
     field = ShipSubsystem.__dict__[name]
-    return _h.combat_get_scalar(sub.__dict__["_nslot"],
+    return _h.combat_get_scalar(handle_of(sub),
                                 nc._fid(field._key), nc._push_code(code))
 
 
@@ -199,7 +200,7 @@ def test_condition_and_threshold_are_owned(name, kind, value, code):
     assert isinstance(ShipSubsystem.__dict__[name], nc.OwnedScalar)
     assert ShipSubsystem.__dict__[name]._type is kind
     sub = ShipSubsystem("Own")
-    assert "_nslot" in sub.__dict__
+    assert handle_of(sub) is not None
     setattr(sub, name, value)
     assert name not in sub.__dict__     # owned-guard: dynamic name
     assert _chain_row(sub, name, code) == value
@@ -212,11 +213,11 @@ def test_condition_and_threshold_are_owned(name, kind, value, code):
 def test_bad_chain_write_raises_and_keeps_row(name, kind, value, code):
     sub = ShipSubsystem("Bad")
     setattr(sub, name, value)
-    slot = sub.__dict__["_nslot"]
+    slot = handle_of(sub)
     for bad in ("not a number", 2.5 if kind is int else object()):
         with pytest.raises(TypeError):
             setattr(sub, name, bad)
-    assert sub.__dict__["_nslot"] == slot
+    assert handle_of(sub) == slot
     assert getattr(sub, name) == value
 
 
@@ -252,7 +253,7 @@ def test_native_damage_writes_no_condition_into_dict():
 def _watch_row(sub, which):
     """The row's (checks, value) for `sub`'s condition watcher `which`."""
     _slot, cf, vf = nc._COND_WATCH_SLOTS[which]
-    h = sub.__dict__["_nslot"]
+    h = handle_of(sub)
     return (_h.combat_get_scalar(h, nc._fid(cf), nc._push_code("PUSH_INT")),
             _h.combat_get_scalar(h, nc._fid(vf), nc._push_code("PUSH_FLOAT")))
 

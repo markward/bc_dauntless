@@ -1009,13 +1009,14 @@ double* fptr(ProfileRowSet& r, Field f) {
                                 " (field " + info(f).name + ")");
 }
 
-constexpr int64_t kIndexMask = 0xFFFFFFFFLL;
-constexpr uint32_t kGenMask = 0x0FFFFFFFu;
+// THE HANDLE LAYOUT (mirror.h).
+constexpr int64_t kIndexMask = kHandleIndexMask;
+constexpr uint32_t kGenMask = kHandleGenMask;
 
 int64_t make_handle(uint32_t index, uint32_t gen, Kind kind) {
     return static_cast<int64_t>(index) |
            (static_cast<int64_t>(gen & kGenMask) << 32) |
-           (static_cast<int64_t>(kind) << 60);
+           (static_cast<int64_t>(kind) << kHandleKindShift);
 }
 
 }  // namespace
@@ -1033,15 +1034,16 @@ FieldType field_type(Field f) { return info(f).type; }
 
 Kind Mirror::kind_of(int64_t h) {
     if (h < 0) throw std::invalid_argument("combat mirror: bad handle");
-    auto k = static_cast<int32_t>((h >> 60) & 7);
-    if (k >= static_cast<int32_t>(Kind::kCount))
+    auto k = static_cast<int32_t>(handle_kind(h));
+    if (!kind_has_table(static_cast<Kind>(k)) ||
+        k >= static_cast<int32_t>(Kind::kCount))
         throw std::invalid_argument("combat mirror: bad handle kind");
     return static_cast<Kind>(k);
 }
 
 template <class T>
 const T* Mirror::find(const Table<T>& t, int64_t h, Kind want) const {
-    if (h < 0 || static_cast<Kind>((h >> 60) & 7) != want) return nullptr;
+    if (!handle_is_kind(h, static_cast<int64_t>(want))) return nullptr;
     auto index = static_cast<size_t>(h & kIndexMask);
     if (index >= t.rows.size() || !t.live[index]) return nullptr;
     if ((t.gen[index] & kGenMask) != static_cast<uint32_t>((h >> 32) & kGenMask))
@@ -1109,7 +1111,10 @@ decltype(auto) Mirror::visit(int64_t h, Kind want, Fn&& fn) {
         case Kind::Ammo: return fn(checked(ammo_, h, want));
         case Kind::AiNode: return fn(checked(ai_nodes_, h, want));
         case Kind::Condition: return fn(checked(conditions_, h, want));
-        default: return fn(checked(profiles_, h, want));
+        case Kind::Profile: return fn(checked(profiles_, h, want));
+        default:
+            // A kind with no table yet (Torpedo, Chunk: mirror.h).
+            throw std::invalid_argument("combat mirror: bad handle kind");
     }
 }
 template <class Fn>
@@ -1126,14 +1131,16 @@ bool Mirror::ref_live(int64_t h, Kind want) const {
         case Kind::Ammo: return find(ammo_, h, want) != nullptr;
         case Kind::AiNode: return find(ai_nodes_, h, want) != nullptr;
         case Kind::Condition: return find(conditions_, h, want) != nullptr;
-        default: return find(profiles_, h, want) != nullptr;
+        case Kind::Profile: return find(profiles_, h, want) != nullptr;
+        default: return false;  // a kind with no table yet (mirror.h)
     }
 }
 
 bool Mirror::valid(int64_t h) const {
     if (h < 0) return false;
-    auto k = static_cast<int32_t>((h >> 60) & 7);
-    if (k >= static_cast<int32_t>(Kind::kCount)) return false;
+    auto k = static_cast<int32_t>(handle_kind(h));
+    if (k >= static_cast<int32_t>(Kind::kCount) || !kind_has_table(static_cast<Kind>(k)))
+        return false;
     return ref_live(h, static_cast<Kind>(k));
 }
 
@@ -1196,7 +1203,7 @@ int64_t Mirror::set_ai_children(int64_t h, std::vector<int64_t> ids,
     refuse_during_compute("set_ai_children");
     for (int64_t x : ids)
         if (x != kRefUnrepresentable &&
-            (x < 0 || static_cast<Kind>((x >> 60) & 7) != Kind::AiNode))
+            !handle_is_kind(x, static_cast<int64_t>(Kind::AiNode)))
             throw std::invalid_argument(
                 "combat mirror: ain_ais: list entry is not an AiNode handle");
     if (!prios.empty() && prios.size() != ids.size())
@@ -1403,7 +1410,7 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
     auto entries_are = [&](Kind want) {
         for (int64_t x : v)
             if (x != kRefUnrepresentable &&
-                (x < 0 || static_cast<Kind>((x >> 60) & 7) != want))
+                !handle_is_kind(x, static_cast<int64_t>(want)))
                 bad("list entry is not a handle of the field's kind", f);
     };
     if (f == Field::ships || f == Field::nebulae || f == Field::_target_list) {
@@ -1417,7 +1424,7 @@ void Mirror::set_ids(int64_t h, Field f, const std::vector<int64_t>& ids) {
         if (v.size() % 2 != 0) bad("expected [slot, handle] pairs", f);
         for (size_t i = 1; i < v.size(); i += 2)
             if (v[i] != kRefUnrepresentable && v[i] != -1 &&
-                (v[i] < 0 || static_cast<Kind>((v[i] >> 60) & 7) != Kind::Ammo))
+                !handle_is_kind(v[i], static_cast<int64_t>(Kind::Ammo)))
                 bad("list entry is not an Ammo handle", f);
     } else if (f == Field::ain_ais || f == Field::ain_focused ||
                f == Field::ain_active) {
@@ -1637,7 +1644,7 @@ void Mirror::set_part_slot(int64_t h, int32_t slot, uint64_t gen) {
 void Mirror::set_mount_order(int64_t h, const std::vector<int64_t>& order) {
     for (int64_t x : order)
         if (x != kRefUnrepresentable &&
-            (x < 0 || static_cast<Kind>((x >> 60) & 7) != Kind::Subsystem))
+            !handle_is_kind(x, static_cast<int64_t>(Kind::Subsystem)))
             throw std::invalid_argument(
                 "combat mirror: mount order entry is not a Subsystem handle");
     checked(objects_, h, Kind::Object).mount_order = order;

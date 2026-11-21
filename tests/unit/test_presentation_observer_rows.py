@@ -23,6 +23,7 @@ Real headless hull instances (tests/helpers/headless_models.py) through the
 K2 rest scenes (tests/helpers/k2_rest_scenes.py), built from objects, no
 mission.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import sys
 
 import pytest
@@ -302,7 +303,7 @@ def test_an_unpresentable_rest_is_logged_once(monkeypatch, capsys):
     def before_drain(run):
         if run.w.n == 1:        # ticks 2 and 3 rest at level 5
             system = run.w.ships["Galaxy"].GetPhaserSystem()
-            _h.combat_set_i(system.__dict__["_nslot"], nc._fid("_power_level"),
+            _h.combat_set_i(handle_of(system), nc._fid("_power_level"),
                             5)
 
     capsys.readouterr()

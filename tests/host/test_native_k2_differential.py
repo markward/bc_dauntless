@@ -71,6 +71,7 @@ Task 4: no BANK_STOP / SYSTEM_STOP record), a lock on another ship, Manual Aim o
 target and a posed ship (walked natively, and a lock on it aimed natively:
 posed parts, Task 4) -- and end with a clean mirror audit.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import os
 import random
@@ -258,7 +259,7 @@ class _Tally:
         # Which banks fire before the call: a pulse whose bank no longer
         # fires was stopped in this call (the arc fail's stop, a logged
         # write).
-        self.firing = {b.__dict__.get("_nslot") for b in self.scene.banks
+        self.firing = {handle_of(b) for b in self.scene.banks
                        if getattr(b, "_firing", None)}
         rec = self.orig()
         if self.kinds is None:

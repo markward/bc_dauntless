@@ -16,6 +16,7 @@ the clock Python's tube CanFire reads twice; the tests pin the game clock
 itself (tests/helpers/game_clock.py, plan P2: the K1 session reads it in C)
 so both arms read the same value.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -101,7 +102,7 @@ def world(monkeypatch):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _ship_of(w, leaf):

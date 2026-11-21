@@ -5,6 +5,7 @@ ruling 20; native/src/host/rock_ghosts.h).
 The walk's behaviour is R3's (tests/unit/test_debris_ghost_vectors.py, the
 "ghosts" and "cap" cases); these pin what R3 does not reach.
 """
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import App
 import pytest
 
@@ -36,7 +37,7 @@ _INDEX = (1 << 32) - 1
 
 
 def test_ghost_peer_row_recycled_is_gone(rocks_set):
-    """Review Focus 4: a peer whose Object row was freed (its `_nslot` left
+    """Review Focus 4: a peer whose Object row was freed (its handle left
     naming it) and then reused by a NEW object reads as gone -- the pair is
     dropped and unmasked at the next advance -- never as the new object,
     which overlaps the other peer and would keep the pair masked."""
@@ -45,14 +46,13 @@ def test_ghost_peer_row_recycled_is_gone(rocks_set):
     b = _rock(rocks_set, "B", 0.5)          # overlapping: never clear
     death._ghost([a, b])
     assert len(_h.ghosts_entries()) == 1
-    h = a.__dict__["_nslot"]
-    _h.combat_row_forget(h)
-    nc.defer_free(h)
+    h = handle_of(a)
+    nc.defer_free(h)        # freed behind the live object's back: stale
     nc.drain()
     assert not nc._live(h)
-    assert a.__dict__["_nslot"] == h        # stale: names a freed row
+    assert handle_of(a) == h        # stale: names a freed row
     c = _rock(rocks_set, "C", 0.25)         # alive, in the set, overlapping
-    hc = c.__dict__["_nslot"]
+    hc = handle_of(c)
     assert hc != h and (hc & _INDEX) == (h & _INDEX), "the row was not reused"
     stale = _h.ghosts_counts()["stale"]
     death.advance(1.0 / 60.0)
@@ -61,7 +61,7 @@ def test_ghost_peer_row_recycled_is_gone(rocks_set):
     assert a.GetObjID() not in collision_state.disabled_ids(b)
     # Row-less from here (as _take_back_rows leaves one), so the set's
     # deletion does not write the freed row.
-    a.__dict__.pop("_nslot")
+    native_set_handle(a, -1)
 
 
 def test_entries_read_back_fresh_dicts_in_pair_order(rocks_set):

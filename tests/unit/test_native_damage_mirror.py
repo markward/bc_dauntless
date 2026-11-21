@@ -20,6 +20,7 @@ hold, pushed at every writer.
 Each writer is checked against the row itself (combat_dump), and the audit
 (audit_mirror) must agree.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -54,7 +55,7 @@ def _native():
 
 
 def _row(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _hexes(values):

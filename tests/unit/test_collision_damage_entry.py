@@ -31,6 +31,7 @@ Nothing here boots a mission.
 """
 from __future__ import annotations
 
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h
 import pytest
 
@@ -132,7 +133,7 @@ def _effects(objs):
                          (o.GetName() + ".shields",
                           o.GetShields() if hasattr(type(o), "GetShields")
                           else None)):
-            h = None if x is None else x.__dict__.get("_nslot")
+            h = None if x is None else handle_of(x)
             if h is not None:
                 names[h] = label
     layouts = _h.combat_effect_operands()

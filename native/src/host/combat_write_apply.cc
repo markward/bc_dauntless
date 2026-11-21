@@ -8,6 +8,7 @@
 #include "combat_write_apply.h"
 
 #include "ai_ids.h"
+#include "native_base.h"
 
 #include "dauntless/combat/mirror.h"
 
@@ -54,7 +55,6 @@ private:
 struct Names {
     PyObject* dict;
     PyObject* get;
-    PyObject* nslot;
     PyObject* minus_one;
 };
 
@@ -66,9 +66,8 @@ const Names* names() {
     auto* t = new Names;
     t->dict = PyUnicode_InternFromString("__dict__");
     t->get = PyUnicode_InternFromString("get");
-    t->nslot = PyUnicode_InternFromString("_nslot");
     t->minus_one = PyLong_FromLong(-1);
-    for (PyObject* o : {t->dict, t->get, t->nslot, t->minus_one}) {
+    for (PyObject* o : {t->dict, t->get, t->minus_one}) {
         if (o == nullptr) return nullptr;  // error set; retried next call
     }
     n = t;
@@ -107,7 +106,7 @@ PyObject* registry_get(PyObject* registry, PyObject* h) {
 }
 
 // _K1Walk.live(h) for any object `h`: None for -1; the pinned object; else
-// the registry's, checked by its `_nslot` (read, never written), then
+// the registry's, checked by the handle it carries (read, never written), then
 // pinned; else None (a row freed since). A new reference, or nullptr with
 // an error set.
 PyObject* walk_live(const Ctx& c, PyObject* h) {
@@ -123,22 +122,19 @@ PyObject* walk_live(const Ctx& c, PyObject* h) {
     if (!reg) return nullptr;
     bool live = reg.get() != Py_None;
     if (live) {
-        Ref d(PyObject_GetAttr(reg.get(), n->dict));
-        if (!d) return nullptr;
-        // Owned: the compare can run Python that mutates the dict.
-        Ref slot;
-        if (PyDict_Check(d.get())) {
-            PyObject* s = PyDict_GetItemWithError(d.get(), n->nslot);
-            if (s == nullptr && PyErr_Occurred()) return nullptr;
-            slot = Ref(Py_NewRef(s != nullptr ? s : Py_None));
+        // Checked by the handle it carries (native_base.h; was its
+        // `__dict__.get("_nslot")`): -1 / no NativeBase is None, which no
+        // int handle equals.
+        const std::int64_t carried = native_base::handle_of(reg.get());
+        if (carried < 0) {
+            live = false;
         } else {
-            slot = Ref(PyObject_CallMethodObjArgs(d.get(), n->get, n->nslot,
-                                                  nullptr));
-            if (!slot) return nullptr;
+            Ref cv(PyLong_FromLongLong(carried));
+            if (!cv) return nullptr;
+            const int ne = PyObject_RichCompareBool(cv.get(), h, Py_NE);
+            if (ne < 0) return nullptr;
+            live = !ne;
         }
-        const int ne = PyObject_RichCompareBool(slot.get(), h, Py_NE);
-        if (ne < 0) return nullptr;
-        live = !ne;
     }
     if (!live) return Py_NewRef(Py_None);
     if (PyDict_SetItem(c.pins, h, reg.get()) < 0) return nullptr;
@@ -203,6 +199,22 @@ int bind(std::int64_t h, PyObject* obj) {
                      static_cast<long long>(h));
         return -1;
     }
+    if (!native_base::check(obj)) {
+        PyErr_Format(PyExc_TypeError,
+                     "combat row table: a %.200s is no NativeBase: only an App "
+                     "object carries a row",
+                     Py_TYPE(obj)->tp_name);
+        return -1;
+    }
+    {
+        auto* b = reinterpret_cast<native_base::Object*>(obj);
+        if (b->h >= 0 && b->h != h && b->owns_row) {
+            PyErr_Format(PyExc_ValueError,
+                         "combat row table: the %.200s already carries row %lld",
+                         Py_TYPE(obj)->tp_name, static_cast<long long>(b->h));
+            return -1;
+        }
+    }
     // The weak reference FIRST: making it allocates, a collection may run
     // there, and a finaliser may empty the table (combat_rows_clear, i.e.
     // forget_rows). The vector is sized and indexed only after, with no
@@ -210,8 +222,13 @@ int bind(std::int64_t h, PyObject* obj) {
     // an emptied vector).
     PyObject* ref = PyWeakref_NewRef(obj, nullptr);
     if (ref == nullptr) return -1;
-    std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
-    const auto i = static_cast<std::size_t>(h & kIndexMask);
+    // Untracked (Task 5): a callback-less weakref references no Python
+    // object, so it can be in no cycle; the collector need not walk it.
+    // (CPython may hand back an existing basic weakref of `obj`: untracking
+    // that one is as safe.)
+    if (PyObject_GC_IsTracked(ref)) PyObject_GC_UnTrack(ref);
+    std::vector<Entry>& v = table().kinds[dauntless::combat::handle_kind(h)];
+    const auto i = dauntless::combat::handle_index(h);
     try {
         if (v.size() <= i) v.resize(i + 1);
     } catch (const std::bad_alloc&) {
@@ -221,25 +238,48 @@ int bind(std::int64_t h, PyObject* obj) {
     }
     Entry& e = v[i];
     PyObject* old = e.ref;
+    // The index's previous entry names a since-freed row (the mirror reuses
+    // an index only after its free): a shadow still pointed at is row-less.
+    if (old != nullptr) {
+        PyObject* was = referent(&e);
+        if (was != nullptr && was != obj) native_base::drop_handle(was, e.handle);
+    }
     e.handle = h;
     e.seq = table().next_seq++;
     e.ref = ref;
+    auto* b = reinterpret_cast<native_base::Object*>(obj);
+    b->h = h;
+    b->owns_row = true;
     // Released after the store. A callback-less weakref's release runs no
-    // Python; one shared with another holder (CPython hands out an
-    // existing basic weakref) only drops a count.
+    // Python; one shared with another holder only drops a count.
     Py_XDECREF(old);
     return 0;
 }
 
-void forget(std::int64_t h) {
+void release_shadow(std::int64_t h, PyObject* obj) noexcept {
+    if (h < 0) return;
+    std::vector<Entry>& v = table().kinds[dauntless::combat::handle_kind(h)];
+    const auto i = dauntless::combat::handle_index(h);
+    if (i >= v.size() || v[i].handle != h || v[i].ref == nullptr) return;
+    if (referent(&v[i]) != obj) return;
+    PyObject* old = v[i].ref;
+    v[i].ref = nullptr;
+    Py_DECREF(old);  // callback-less: runs no Python
+}
+
+void forget(std::int64_t h, bool drop) {
     if (h < 0) return;
     // The row's id entries go with it (ai_ids.h; Stage 9+10 B6), also when
     // its index already names a later row (a bind replaced it first).
     ai_ids::forget_row(h);
-    std::vector<Entry>& v = table().kinds[(h >> 60) & 7];
-    const auto i = static_cast<std::size_t>(h & kIndexMask);
+    std::vector<Entry>& v = table().kinds[dauntless::combat::handle_kind(h)];
+    const auto i = dauntless::combat::handle_index(h);
     if (i >= v.size() || v[i].handle != h) return;
     PyObject* old = v[i].ref;
+    if (drop && old != nullptr) {
+        PyObject* o = referent(&v[i]);
+        if (o != nullptr) native_base::drop_handle(o, h);
+    }
     v[i] = Entry{};
     Py_XDECREF(old);
 }
@@ -250,7 +290,12 @@ void clear() {
         if (v.empty()) continue;
         std::vector<Entry> old;
         old.swap(v);
-        for (Entry& e : old) Py_XDECREF(e.ref);
+        for (Entry& e : old) {
+            if (e.ref == nullptr) continue;
+            PyObject* o = referent(&e);
+            if (o != nullptr) native_base::drop_handle(o, e.handle);
+            Py_DECREF(e.ref);
+        }
     }
 }
 
@@ -268,9 +313,8 @@ PyObject* live_list() {
         for (const std::vector<Entry>& v : table().kinds) {
             for (const Entry& e : v) {
                 if (e.ref == nullptr) continue;
-                PyObject* o = PyWeakref_GetObject(e.ref);
-                if (o == nullptr) return nullptr;
-                if (o == Py_None) continue;
+                PyObject* o = referent(&e);
+                if (o == nullptr) continue;
                 rows.push_back(Row{e.seq, e.handle, o});
             }
         }

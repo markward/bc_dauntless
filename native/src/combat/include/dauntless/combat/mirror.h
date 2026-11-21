@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -25,32 +26,76 @@
 // them with no Python crossing. Every field is named after the Python
 // attribute it mirrors (field_name()).
 //
-// Handles are int64: index | generation << 32 | kind << 60. As in
-// TransformStore the generation bumps on free AND on reuse, so a stale handle
-// fails at once. A stale or wrong-kind handle throws std::invalid_argument
-// (Python ValueError). A reference STORED in a row (a ref field, a ship list)
-// is re-checked at read time: a ref to a since-freed row reads as none (-1),
-// never as the row that reused its index. kRefUnrepresentable (-2) is
-// stored and read back as is.
+// Handles are int64 (THE HANDLE LAYOUT, C runtime phase 2 Task 5; our
+// design):
+//
+//   bits  0-31  index       the row's slot in its kind's table
+//   bits 32-55  generation  24 bits, wrapping (kHandleGenMask)
+//   bits 56-62  kind        7 bits: up to 128 kinds (kHandleKindShift)
+//   bit  63     sign        0 for every handle; -1 is "none" and
+//                           kRefUnrepresentable (-2) a stored marker
+//
+// As in TransformStore the generation bumps on free AND on reuse, so a stale
+// handle fails at once (a slot must be reused 2^23 times before a handle of
+// it can come back). A stale or wrong-kind handle throws
+// std::invalid_argument (Python ValueError). A reference STORED in a row (a
+// ref field, a ship list) is re-checked at read time: a ref to a since-freed
+// row reads as none (-1), never as the row that reused its index.
+// kRefUnrepresentable (-2) is stored and read back as is.
+//
+// Until Task 5 the kind was 3 bits at 60 (all 8 used) and the generation 28.
+// Every decoder reads the layout through the constants and helpers below
+// (handle_kind, handle_is_kind, handle_index): mirror.cc, THE ROW OBJECT
+// TABLE (native/src/host/combat_write_apply.h, namespace rowobj) and the
+// host's readers; Python reads _dauntless_host.COMBAT_KIND_SHIFT
+// (native_combat._KIND_SHIFT). For a non-negative handle `h >> 56` IS its
+// kind (bit 63 is 0), so `(h >> kHandleKindShift) == kind` is exact and
+// false for every negative value.
 
 namespace dauntless::combat {
 
-// A handle's kind is 3 bits (`(h >> 60) & 7`; bit 63 is the sign), not 4
-// (native App layer Stage 5c plan P4; our design): AiNode = 6 and
-// Condition = 7 fill the space. A ninth kind needs a wider kind field (and
-// fewer generation bits): change make_handle, kind_of, find and every
-// `& 7` in mirror.cc together, and THE ROW OBJECT TABLE's decoding
-// (native/src/host/combat_write_apply.h, namespace rowobj: kKinds,
-// kIndexMask, the `(h >> 60) & 7` in entry() and bind()), which indexes
-// its per-kind vectors by the same fields (Stage 7e Task 3).
+constexpr int kHandleKindShift = 56;
+constexpr std::int64_t kHandleKindMask = 0x7F;
+constexpr std::uint32_t kHandleGenMask = 0x00FFFFFFu;
+constexpr std::int64_t kHandleIndexMask = 0xFFFFFFFFLL;
+constexpr int kHandleKindLimit = 128;
+
+// A handle's kind field (any value: a negative one gives a meaningless
+// field, so test `h >= 0` first or use handle_is_kind).
+constexpr std::int64_t handle_kind(std::int64_t h) {
+    return (h >> kHandleKindShift) & kHandleKindMask;
+}
+// `h` is a handle (non-negative) whose kind field is `kind`.
+constexpr bool handle_is_kind(std::int64_t h, std::int64_t kind) {
+    return h >= 0 && (h >> kHandleKindShift) == kind;
+}
+constexpr std::size_t handle_index(std::int64_t h) {
+    return static_cast<std::size_t>(h & kHandleIndexMask);
+}
+
+// The row kinds. Object..Condition have tables; Torpedo and Chunk (Task 5:
+// named now, their tables come with their tracks, Tasks 11 and 12) have
+// none yet, so register_row, valid() and every table visit refuse them.
+// Later tracks append per-kind subsystem and property kinds BEFORE kCount
+// (the layout has room for 128).
 enum class Kind : int32_t {
     Object = 0, Subsystem, Property, Set, Profile, Ammo,
     // Stage 5c (spec R1): one row per ArtificialIntelligence node and per
     // TGCondition (engine/appc/ai.py), registered as the first statement of
     // its constructor (native_combat.register).
     AiNode, Condition,
+    // C runtime phase 2 (Task 5): kinds with no table yet.
+    Torpedo, Chunk,
     kCount
 };
+static_assert(static_cast<int>(Kind::kCount) <= kHandleKindLimit,
+              "the handle's kind field is 7 bits");
+
+// The kinds that have a table (rows can be registered).
+constexpr bool kind_has_table(Kind k) {
+    return static_cast<int32_t>(k) >= 0 &&
+           static_cast<int32_t>(k) <= static_cast<int32_t>(Kind::Condition);
+}
 
 enum class FieldType : int32_t {
     F, I, Ref, Ids, Vec3, Spheres, Rows, IdLists,

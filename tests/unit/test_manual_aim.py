@@ -2,6 +2,7 @@
 
 Spec: docs/superpowers/specs/2026-09-15-manual-aim-pick-fire-design.md
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 from engine.appc.math import TGPoint3
@@ -92,7 +93,7 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     def walk_offset():
         # The walk's offset, as the native walk computes it (fire control
         # native only, M3; the deleted _live_held_offset's rule).
-        return _h.combat_k1_walk_offset(sys_.__dict__["_nslot"])
+        return _h.combat_k1_walk_offset(handle_of(sys_))
 
     sys_._held_offset = TGPoint3(0.0, 0.0, 0.0)          # captured at keydown
     assert walk_offset() == (0.0, 0.0, 0.0)               # off: held wins

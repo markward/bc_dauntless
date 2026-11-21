@@ -12,6 +12,7 @@ Every scene runs with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference); both must report
 the same.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -307,7 +308,7 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
     anchor.SetStatic(1)
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ships.append(anchor)
-    handles = [s.__dict__["_nslot"] for s in ships]
+    handles = [handle_of(s) for s in ships]
     assert [s._acceleration for s in ships] == [None] * 4
     for _ in range(2):
         stop, at, refused = _h.combat_motion_step_rows(
@@ -315,6 +316,6 @@ def test_zero_acceleration_rows_hold_zero_in_the_row():
         assert (stop, at, refused) == (nm.DONE, len(ships), [])
         for s in ships:
             assert s._acceleration == (0.0, 0.0, 0.0)
-            assert _h.combat_dump(s.__dict__["_nslot"])["_acceleration"] == \
+            assert _h.combat_dump(handle_of(s))["_acceleration"] == \
                 [0.0, 0.0, 0.0]
             assert "_acceleration" not in s.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)
