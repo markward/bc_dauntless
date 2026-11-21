@@ -215,3 +215,123 @@ def test_objects_module_keeps_no_python_copy_of_the_bodies():
         assert not hasattr(objects, gone), gone
     assert not hasattr(ObjectGroup, "_live")
     assert not hasattr(ObjectGroup, "_by_name")
+
+
+# ── Off the main thread: refused, deterministically (Task 8 fix round 1) ────
+# The deleted owned descriptors queued an off-main write (@_main_or_queue).
+# An object's record is read by the kernels (a released compute may run on
+# another thread), so a write to it -- and the record's making in
+# object_init -- is refused off the main thread with a RuntimeError naming
+# the class and method, the thread checked FIRST: nothing is written (the
+# A2-1 / AB-2 rule, as Task 7's templates). Not dependent on a compute.
+
+def _in_thread(fn):
+    import threading
+    out = []
+
+    def run():
+        try:
+            out.append(("ok", fn()))
+        except BaseException as e:  # noqa: BLE001  the failure IS the answer
+            out.append(("raise", e))
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return out[0]
+
+
+def _ship():
+    return App.ShipClass_Create("Threaded")
+
+
+def _m(name):
+    return lambda o: _h.object_members(o)[name]
+
+
+#: (method, args, readback): every family setter that writes the record.
+_WRITES = (
+    ("SetRadius", (3.5,), lambda o: o.GetRadius()),
+    ("SetScale", (2.0,), lambda o: o.GetScale()),
+    ("SetHidden", (1,), lambda o: o.IsHidden()),
+    ("SetHailable", (0,), _m("hailable")),
+    ("SetScannable", (0,), _m("scannable")),
+    ("SetTargetable", (0,), _m("targetable")),
+    ("SetDeleteMe", (1,), _m("delete_me")),
+    ("SetVelocity", (App.TGPoint3(1.0, 2.0, 3.0),), _m("_velocity")),
+    ("SetAngularVelocity", (App.TGPoint3(0.1, 0.2, 0.3), 1),
+     _m("_angular_velocity")),
+    ("SetMass", (42.0,), lambda o: o.GetMass()),
+    ("SetRotationalInertia", (7.0,), _m("rotational_inertia")),
+    ("SetStatic", (1,), lambda o: o.IsStatic()),
+    ("SetUsePhysics", (1,), _m("use_physics")),
+    ("SetLifeTime", (9.0,), lambda o: o.GetLifeTime()),
+    ("SetDying", (1,), lambda o: o.IsDying()),
+    ("SetDead", (), lambda o: o.IsDead()),
+    ("SetSplashDamage", (5.0, 6.0), lambda o: (o.GetSplashDamage(),
+                                               o.GetSplashDamageRadius())),
+    ("SetVisibleDamageRadiusModifier", (2.0,), _m("vis_dmg_radius_mod")),
+    ("SetVisibleDamageStrengthModifier", (3.0,),
+     _m("vis_dmg_strength_mod")),
+)
+
+
+@pytest.mark.parametrize("meth,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_an_off_main_record_write_is_refused_every_time(meth, args, read):
+    o = _ship()
+    before = read(o)
+    for _ in range(3):
+        how, err = _in_thread(lambda: getattr(o, meth)(*args))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert "ShipClass.%s" % meth in str(err), err
+        assert "main thread" in str(err), err
+        assert read(o) == before
+
+
+@pytest.mark.parametrize("meth,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_the_same_write_on_the_main_thread_lands(meth, args, read):
+    o = _ship()
+    before = read(o)
+    getattr(o, meth)(*args)
+    assert read(o) != before
+
+
+def test_the_raw_record_writers_are_refused_off_main():
+    """object_set_containing_set, object_set_members, object_mark_deleted
+    and object_refresh_containing_set write the record too."""
+    o = _ship()
+    s = App.SetClass_Create()
+    before = _h.object_members(o)
+    for fn in (lambda: _h.object_set_containing_set(o, s),
+               lambda: _h.object_set_members(o, _radius=9.0),
+               lambda: _h.object_mark_deleted(o),
+               lambda: _h.object_refresh_containing_set(o)):
+        for _ in range(3):
+            how, err = _in_thread(fn)
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "main thread" in str(err), err
+    assert _h.object_members(o) == before
+    assert _h.object_containing_set(o) is None
+    assert not _h.object_is_deleted(o)
+    _h.object_set_members(o, _radius=9.0)       # the main-thread control
+    assert _h.object_members(o)["_radius"] == 9.0
+
+
+def test_an_off_main_construction_is_refused_every_time():
+    """Construction allocates the transform slot first, refused off main
+    (transform_alloc); object_init, the record's making, is refused off main
+    too (a re-init writes nothing)."""
+    for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
+        for _ in range(3):
+            how, err = _in_thread(lambda: cls())
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "main thread" in str(err), err
+    o = _ship()
+    o.SetRadius(4.0)
+    for _ in range(3):
+        how, err = _in_thread(lambda: _h.object_init(o, "ship"))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert "ShipClass.object_init" in str(err), err
+    assert o.GetRadius() == 4.0                 # no re-init happened
+    assert isinstance(DamageableObject(), DamageableObject)  # main: fine

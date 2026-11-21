@@ -202,7 +202,40 @@ struct Write {
     }
 };
 
+// THE MAIN-THREAD RULE (Task 8 fix round 1; Stage 11+12 A2-1 / AB-2, as
+// Task 7's templates): an object's record is read by the kernels, which a
+// released compute runs on other threads, so a write to it -- and its
+// making in object_init -- happens on the main thread only. Checked FIRST,
+// before anything is written: off the main thread RuntimeError
+// "<Class>.<method>: ..." and nothing changed (the deleted owned
+// descriptors queued such a write; no engine caller makes one). `method`
+// may be qualified ("ObjectClass.SetRadius"): its last part is named. 0, or
+// -1 with the error.
+int refuse_off_main(PyObject* self, const char* method) {
+    const int main = so::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    if (const char* dot = std::strrchr(method, '.')) method = dot + 1;
+    PyObject* cls = PyType_GetName(Py_TYPE(self));
+    if (cls == nullptr) return -1;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%U.%s: an object's record is written on the main thread only "
+                 "(native_combat._MAIN_IDENT); nothing was written",
+                 cls, method);
+    Py_DECREF(cls);
+    return -1;
+}
+
+// A write of a member no kernel reads (the flags, the inertia, the
+// visible-damage modifiers, the deleted mark): THE MAIN-THREAD RULE, then
+// the record (no tripwire, no epoch bump). nullptr with the error.
+cb::ObjectRow* mrec(PyObject* self, const char* method) {
+    if (refuse_off_main(self, method) < 0) return nullptr;
+    return rec(self);
+}
+
 bool wrec(PyObject* self, Write* w, const char* what) {
+    if (refuse_off_main(self, what) < 0) return false;  // first: nothing written
     w->row = has_row(self);
     if (w->row) {
         try {
@@ -748,6 +781,8 @@ const cb::ObjectRow* record_of(PyObject* o) {
     return b->parked;
 }
 
+int main_only(PyObject* self, const char* method) { return refuse_off_main(self, method); }
+
 cb::ObjectRow* damageable_record(PyObject* o, bool* row) {
     *row = false;
     if (g_damageable_cls == nullptr || !native_base::check(o)) return nullptr;
@@ -906,7 +941,7 @@ PyObject* set_display_name(PyObject* self, PyObject* name) {
 PyObject* set_hailable(PyObject* self, PyObject* v) {
     const int t = PyObject_IsTrue(v);
     if (t < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetHailable");
     if (r == nullptr) return nullptr;
     if (r->members.hailable == (t != 0)) Py_RETURN_NONE;
     r->members.hailable = t != 0;
@@ -947,7 +982,7 @@ PyObject* is_hailable(PyObject* self, PyObject*) {
 PyObject* set_scannable(PyObject* self, PyObject* v) {
     const int t = PyObject_IsTrue(v);
     if (t < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetScannable");
     if (r == nullptr) return nullptr;
     if (r->members.scannable == (t != 0)) Py_RETURN_NONE;
     r->members.scannable = t != 0;
@@ -976,7 +1011,7 @@ PyObject* is_scannable(PyObject* self, PyObject*) {
 PyObject* set_targetable(PyObject* self, PyObject* v) {
     const int t = PyObject_IsTrue(v);
     if (t < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetTargetable");
     if (r == nullptr) return nullptr;
     r->members.targetable = t != 0;
     Py_RETURN_NONE;
@@ -1321,7 +1356,7 @@ PyObject* set_delete_me(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
         return nullptr;
     const int t = nargs == 0 ? 1 : PyObject_IsTrue(args[0]);
     if (t < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetDeleteMe");
     if (r == nullptr) return nullptr;
     r->members.delete_me = t != 0;
     // The native DeleteMe roster's flag (set_index.on_delete_me).
@@ -1514,7 +1549,7 @@ PyObject* get_rotational_inertia(PyObject* self, PyObject*) {
 PyObject* set_rotational_inertia(PyObject* self, PyObject* v) {
     double d;
     if (as_float(v, &d) < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetRotationalInertia");
     if (r == nullptr) return nullptr;
     r->members.rotational_inertia = d;
     Py_RETURN_NONE;
@@ -1542,7 +1577,7 @@ PyObject* is_static(PyObject* self, PyObject*) {
 PyObject* set_use_physics(PyObject* self, PyObject* v) {
     const int t = PyObject_IsTrue(v);
     if (t < 0) return nullptr;
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetUsePhysics");
     if (r == nullptr) return nullptr;
     r->members.use_physics = t != 0;
     Py_RETURN_NONE;
@@ -1745,7 +1780,7 @@ PyObject* set_vis_radius_mod(PyObject* self, PyObject* v) {
         PyErr_Clear();
         Py_RETURN_NONE;
     }
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetVisibleDamageRadiusModifier");
     if (r == nullptr) return nullptr;
     r->members.vis_dmg_radius_mod = d;
     Py_RETURN_NONE;
@@ -1758,7 +1793,7 @@ PyObject* set_vis_strength_mod(PyObject* self, PyObject* v) {
         PyErr_Clear();
         Py_RETURN_NONE;
     }
-    cb::ObjectRow* r = rec(self);
+    cb::ObjectRow* r = mrec(self, "SetVisibleDamageStrengthModifier");
     if (r == nullptr) return nullptr;
     r->members.vis_dmg_strength_mod = d;
     Py_RETURN_NONE;
@@ -2242,7 +2277,7 @@ PyObject* py_refresh_containing_set(PyObject*, PyObject* o) {
     const int obj = is_object(o);
     if (obj < 0) return nullptr;
     if (obj == 0) Py_RETURN_NONE;
-    cb::ObjectRow* r = rec(o);
+    cb::ObjectRow* r = mrec(o, "object_refresh_containing_set");
     if (r == nullptr) return nullptr;
     PyObject** dp = _PyObject_GetDictPtr(o);
     PyObject* keep = nullptr;
@@ -2271,11 +2306,28 @@ PyObject* py_delete_me(PyObject*, PyObject* o) {
 
 // object_mark_deleted(obj) / object_is_deleted(obj): THE GONE-OBJECT RULE's
 // mark (objects._mark_deleted): the record's obj_deleted.
+// object_main_only(obj, method): THE MAIN-THREAD RULE's check for a Python
+// door that will write `obj`'s record later in its body (the set doors:
+// their rename and broadcasts come first), so it refuses BEFORE its first
+// effect. None for any object that is no ObjectClass.
+PyObject* py_main_only(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "object_main_only(obj, method)");
+        return nullptr;
+    }
+    const int obj = is_object(args[0]);
+    if (obj < 0) return nullptr;
+    if (obj == 0) Py_RETURN_NONE;
+    const char* method = PyUnicode_AsUTF8(args[1]);
+    if (method == nullptr || refuse_off_main(args[0], method) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyObject* py_mark_deleted(PyObject*, PyObject* o) {
     const int obj = is_object(o);
     if (obj < 0) return nullptr;
     if (obj == 0) Py_RETURN_FALSE;
-    cb::ObjectRow* r = rec(o);
+    cb::ObjectRow* r = mrec(o, "object_mark_deleted");
     if (r == nullptr) return nullptr;
     r->obj_deleted = 1;
     if (has_row(o)) mirror().bump_epoch();
@@ -2666,6 +2718,9 @@ PyMethodDef kDefs[] = {
      "_containing_set attribute)."},
     {"object_delete_me", &py_delete_me, METH_O,
      "object_delete_me(obj): the SetDeleteMe flag (False: no ObjectClass)."},
+    {"object_main_only", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_main_only)),
+     METH_FASTCALL,
+     "object_main_only(obj, method): RuntimeError off the main thread for an ObjectClass."},
     {"object_mark_deleted", &py_mark_deleted, METH_O,
      "object_mark_deleted(obj): THE GONE-OBJECT RULE's mark; True if marked."},
     {"object_is_deleted", &py_is_deleted, METH_O, "object_is_deleted(obj): the mark."},

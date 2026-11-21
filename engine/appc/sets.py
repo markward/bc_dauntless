@@ -279,6 +279,10 @@ class SetClass(TGEventHandlerObject):
             raise TypeError(
                 f"AddObjectToSet: identifier must be a str, not "
                 f"{type(identifier).__name__}")
+        # The door writes the object's record (the containing set): THE
+        # MAIN-THREAD RULE refuses it off the main thread before any effect
+        # (objects_native.h; C runtime phase 2 Task 8 fix round 1).
+        _h.object_main_only(obj, "AddObjectToSet")
         # A TGObject with no SetName of its own is not renamed (TGObject's
         # catch-all used to answer a no-op stub: Stage 4d R1).
         if (implements(obj, "SetName") if isinstance(obj, TGObject)
@@ -357,6 +361,7 @@ class SetClass(TGEventHandlerObject):
         set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
+            _h.object_main_only(obj, "RemoveObjectFromSet")  # before any effect
             # The entry leaves the contact view before the handlers; it stays
             # in `_objects` (and the class lists) until the pop below.
             set_index._follow(self, _h.set_door_leaving(self, name))
@@ -392,6 +397,7 @@ class SetClass(TGEventHandlerObject):
         set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
+            _h.object_main_only(obj, "DeleteObjectFromSet")  # before any effect
             set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)

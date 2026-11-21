@@ -153,32 +153,36 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
     assert object_lifetime.entries() == [q]
 
 
-def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
-    """C2 review m2, since C runtime phase 2 Task 8: off the main thread the
-    walk writes the native record at once (no descriptor queues it)."""
+def test_off_the_main_thread_the_walk_is_refused_every_time():
+    """C2 review m2, since C runtime phase 2 Task 8 fix round 1: off the
+    main thread the walk's record write is refused (THE MAIN-THREAD RULE,
+    objects_native.h, as SetLifeTime), before the first write, every time;
+    the entry is kept. On the main thread the same advance lands."""
     import threading
 
-    from engine.appc import native_combat as nc
     a = DamageableObject()
     a.SetLifeTime(4.0)
-    err = []
 
-    def run():
-        try:
-            object_lifetime.advance(0.25)
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-    assert "_life_time" not in a.__dict__  # owned-guard: the record
-    # The native record's life time (C runtime phase 2 Task 8): written at
-    # once by the walk on any thread holding the GIL (no queued store).
+    def off_main():
+        err = []
+
+        def run():
+            try:
+                object_lifetime.advance(0.25)
+            except BaseException as e:  # noqa: BLE001 - reported below
+                err.append(e)
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        return err
+    for _ in range(3):
+        err = off_main()
+        assert len(err) == 1 and isinstance(err[0], RuntimeError), err
+        assert "SetLifeTime" in str(err[0]) and "main thread" in str(err[0])
+        assert a.GetLifeTime() == 4.0
+        assert object_lifetime.entries() == [a]
+    object_lifetime.advance(0.25)
     assert a.GetLifeTime() == 3.75
-    nc.drain()
-    assert a.GetLifeTime() == 3.75
-    assert object_lifetime.entries() == [a]
 
 
 def test_a_stale_handle_is_left_to_the_descriptor():

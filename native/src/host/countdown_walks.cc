@@ -106,6 +106,10 @@ struct LifetimeHooks {
         // A DamageableObject's life time is its record's (objects_native.h).
         bool row = false;
         if (dauntless::combat::ObjectRow* r = objects::damageable_record(obj, &row)) {
+            // THE MAIN-THREAD RULE (Task 8 fix round 1): the walk writes the
+            // record, so off the main thread it raises before the first
+            // write, as SetLifeTime does.
+            if (objects::main_only(obj, "SetLifeTime") < 0) return -1;
             r->_life_time -= dt;
             if (row) objects::wrote();
             return r->_life_time > 0.0 ? cw::kLifeKeep : cw::kLifeExpire;
