@@ -48,9 +48,11 @@ together). When the object dies its dealloc records the free in a native
 list, running no Python, and the next drain point frees it (``drain``: no
 row is freed while a kernel computes). A row's handle finds its object
 again through ONE native table for every kind (``row_object`` /
-``row_objects``), whose entry is a BORROWED back-pointer the dealloc
-clears: a row costs the collector nothing beyond its object
-(``tests/unit/test_native_row_cost_census.py``).
+``row_objects``), whose entry is a back-pointer that owns nothing: an
+untracked, callback-less weak reference CPython clears (at the object's
+death, and in a cyclic collection before any finaliser, so an SDK
+``__del__`` looks its peers up as None; ruling T5-1). One weakref object a
+row in memory, zero GC cost (``tests/unit/test_native_row_cost_census.py``).
 Copying: a pickle round trip of an AI node or condition makes its own row
 (their ``__reduce_ex__``, engine/appc/ai.py); ``copy.copy``, ``copy.deepcopy``
 and ``pickle`` of any other App object raise TypeError (the base's records
@@ -140,8 +142,9 @@ _k2_present_sent = [None]
 # THE ROW OBJECT TABLE (Stage 7e Task 3, spec 2026-11-18-native-app-stage7e-
 # row-tokens-design.md §2.2; C runtime phase 2 Task 5; our design): handle ->
 # object for every row kind is ONE native table (native/src/host/
-# combat_write_apply.h), a borrowed back-pointer a row that the object's
-# dealloc clears, made at registration with the object's handle
+# combat_write_apply.h), one untracked, callback-less weak reference a row
+# (owns nothing; CPython clears it, before any finaliser in a cyclic
+# collection: ruling T5-1), made at registration with the object's handle
 # (_register_row: combat_row_bind). It replaced `_registry` (a WeakValueDictionary: a
 # KeyedRef a row) and aitree's own row table (AI rows' second weakref). Read
 # through row_object(h) / row_objects() here, `_h.combat_row_object` on a

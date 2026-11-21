@@ -6,9 +6,12 @@ Every App object derives ``_dauntless_host.NativeBase`` (native/src/host/
 native_base.h): its instance struct carries the combat-mirror row handle
 (``_dauntless_host.handle_of(obj)``) and, for an ObjectClass, its transform
 slot. The SHADOW owns the records: its dealloc records their free, running
-no Python, and native_combat.drain() applies it. The row object table holds
-a BORROWED back-pointer to the one canonical shadow, cleared by that
-dealloc. It replaced the Stage 7e ``RowToken`` in ``__dict__["_nrow"]`` and
+no Python, and native_combat.drain() applies it. The row object table's
+entry for the one canonical shadow is a back-pointer that owns nothing: an
+untracked, callback-less weakref CPython clears at the shadow's death and,
+in a cyclic collection, before any finaliser (an SDK ``__del__`` sees
+None; ruling T5-1) -- one weakref object a row in memory, zero GC cost. It
+replaced the Stage 7e ``RowToken`` in ``__dict__["_nrow"]`` and
 the ``__dict__["_nslot"]`` handle, which no engine code names any more.
 
 The free events themselves (refcount, cycle, frozen, another thread,
@@ -71,6 +74,13 @@ def _make(kind):
     if kind == "Set":
         from engine.appc.sets import SetClass_Create
         return SetClass_Create()
+    if kind == "Property":
+        # A hardpoint template: its row is lazy (a subsystem naming it
+        # registers it), so register it here.
+        from engine.appc.properties import ShieldProperty
+        prop = ShieldProperty("Base Shields")
+        nc.register(prop, "Property")
+        return prop
     from engine.appc.ai import TGCondition
     return TGCondition()
 
@@ -163,11 +173,11 @@ def test_canonical_shadow_returned_by_c():
 
 # ── Lifetime: the shadow owns the records ───────────────────────────────────
 
-def test_stale_shadow_answers_after_free():
-    """A ship removed from its set and dropped by the engine (its id, its
-    lifecycle entry) keeps answering IsDead() / GetName() while the SDK
-    holds it: its native records live exactly as long as the shadow. Once
-    the last reference goes its row is freed at the drain, not before."""
+def test_a_held_ship_dropped_by_the_engine_keeps_answering():
+    """Review Focus #1, a ship: removed from its set, its id released and
+    collections run, a ship the SDK still holds keeps answering IsDead() /
+    GetName() from its live row (the shadow owns it). Once the last
+    reference goes its row is freed at the drain, not before."""
     from engine.appc.sets import SetClass_Create
     from engine.core import ids
     pSet = SetClass_Create()
@@ -200,10 +210,73 @@ def test_stale_shadow_answers_after_free():
         App.g_kSetManager._sets.pop("Base Stale", None)
 
 
+def test_a_held_node_of_a_retired_ai_tree_keeps_answering():
+    """Review Focus #1, a retired AI tree: the ship's tree released
+    (ai_teardown.tear_down, as on its death), a node the SDK still holds
+    keeps answering GetName() / GetID() / GetObject(), and the
+    walk's lookup still finds it. Freed at the drain once dropped."""
+    from engine.appc import ai_teardown
+    from engine.appc.ai import PlainAI, PriorityListAI
+    ship = App.ShipClass_Create("Retired")
+    root = PriorityListAI(ship, "Retired Root")
+    leaf = PlainAI(ship, "Retired Leaf")
+    root.AddAI(leaf, 1)
+    ship.SetAI(root)
+    nid = leaf.GetID()
+    h = _h.handle_of(leaf)
+    ai_teardown.tear_down(ship)
+    assert getattr(ship, "_ai", None) is None
+    del root
+    gc.collect()
+    nc.drain()
+    assert nc._live(h) and _h.handle_of(leaf) == h
+    assert leaf.GetName() == "Retired Leaf"
+    assert leaf.GetID() == nid and leaf.GetObject() is ship
+    assert _h.aitree_object_of(h) is leaf
+    ref = weakref.ref(leaf)
+    _forget_id(leaf)
+    del leaf
+    gc.collect()
+    assert ref() is None
+    nc.drain()
+    assert not nc._live(h)
+
+
+def test_a_held_template_after_clear_local_templates_keeps_answering():
+    """Review Focus #1, a property: after ClearLocalTemplates (each
+    CreateShip's first step, loadspacehelper) a template the SDK still holds
+    keeps answering GetName() and its data-bag reads, and its Property row
+    stays live while held; freed at the drain once dropped."""
+    from engine.appc.properties import ShieldProperty
+    mgr = App.g_kModelPropertyManager
+    prop = ShieldProperty("Base Held Shields")
+    prop.SetMaxCondition(4000.0)
+    mgr.RegisterLocalTemplate(prop)
+    nc.register(prop, "Property")
+    h = _h.handle_of(prop)
+    assert h is not None and nc._live(h)
+    mgr.ClearLocalTemplates()
+    assert mgr.FindByName("Base Held Shields",
+                          mgr.LOCAL_TEMPLATES) is None
+    gc.collect()
+    nc.drain()
+    assert nc._live(h) and _h.handle_of(prop) == h
+    assert prop.GetName() == "Base Held Shields"
+    assert prop.GetMaxCondition() == 4000.0
+    assert _h.combat_row_object(h) is prop
+    ref = weakref.ref(prop)
+    del prop
+    gc.collect()
+    assert ref() is None
+    nc.drain()
+    assert not nc._live(h)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_free_deferred_to_drain(kind, no_auto_gc):
-    """A shadow's death RECORDS its row's free (no Python runs) and clears
-    the back-pointer at once; the row itself lives until the drain."""
+    """A shadow's death RECORDS its row's free (no Python runs) and CPython
+    clears the table's weakref at once; the row itself lives until the
+    drain."""
     obj = _make(kind)
     h = _h.handle_of(obj)
     _forget_id(obj)
@@ -307,12 +380,16 @@ def test_cycle_through_python_slot_is_collected():
 
 # ── Copy and pickle (r0 A.2 traps) ──────────────────────────────────────────
 
-@pytest.mark.parametrize("kind", ("Object", "Subsystem", "Ammo", "Set"))
+@pytest.mark.parametrize("kind", ("Object", "Subsystem", "Ammo", "Set",
+                                  "Property"))
 def test_copy_and_pickle_of_a_row_owner_are_explicit_errors(kind):
     """An object owns its records: a copy cannot carry them. copy.copy,
-    copy.deepcopy and pickle raise TypeError (the Stage 7e token made
-    deepcopy and pickle raise; copy.copy, which shared the token and its
-    row, now raises too) and leave the original's row alone."""
+    copy.deepcopy and pickle of any App object but an AI node or condition
+    -- a TGModelProperty template included (a TGObject since Task 5; before
+    it a plain class, which copy.copy duplicated, row handle and all) --
+    raise TypeError (the Stage 7e token made deepcopy and pickle raise;
+    copy.copy, which shared the token and its row, now raises too) and
+    leave the original's row alone."""
     obj = _make(kind)
     h = _h.handle_of(obj)
     for fn in (copy.copy, copy.deepcopy, pickle.dumps):

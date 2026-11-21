@@ -402,7 +402,7 @@ def test_every_owned_kind_with_a_stale_handle():
 # A malformed handle cannot exist since the handle is the native base's
 # int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
 @pytest.mark.parametrize("nslot", [-1])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # (name kept: the deep tier list names it)
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # name kept: deep_pytest.txt (generated) lists it
     o = DamageableObject.__new__(DamageableObject)
     native_set_handle(o, nslot)
     _assert_all(o, repr(nslot))

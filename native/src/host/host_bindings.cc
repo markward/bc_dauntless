@@ -9458,7 +9458,7 @@ struct Host {
     PyObject *s_GetParentShip, *s_target_list, *s_dict, *s_get;
     PyObject *s_TGPoint3, *s_x, *s_y, *s_z, *s__App;
     PyObject *why_no_row, *msg_no_row, *why_tractor_row, *msg_tractor_row;
-    PyObject *zero, *one, *sixty, *k1_index, *float_zero;
+    PyObject *zero, *one, *kind_shift, *k1_index, *float_zero;
 };
 
 Host& host() {
@@ -9525,10 +9525,10 @@ Host& host() {
         p->msg_tractor_row = intern("a tractor system with no mirror row engages nothing");
         p->zero = PyLong_FromLong(0);
         p->one = PyLong_FromLong(1);
-        p->sixty = PyLong_FromLong(dauntless::combat::kHandleKindShift);  // native_combat._KIND_SHIFT
+        p->kind_shift = PyLong_FromLong(dauntless::combat::kHandleKindShift);  // native_combat._KIND_SHIFT
         p->k1_index = PyLong_FromLong(1);
         p->float_zero = PyFloat_FromDouble(0.0);
-        if (!p->zero || !p->one || !p->sixty || !p->k1_index || !p->float_zero)
+        if (!p->zero || !p->one || !p->kind_shift || !p->k1_index || !p->float_zero)
             throw py::error_already_set();
         return p;
     }();
@@ -9572,7 +9572,7 @@ bool other_kind(Host& h, PyObject* slot, cb::Kind kind) {
             return (v >> dauntless::combat::kHandleKindShift) != want;
         }
     }
-    Ref shifted = own(PyNumber_Rshift(slot, h.sixty));
+    Ref shifted = own(PyNumber_Rshift(slot, h.kind_shift));
     Ref k = own(PyLong_FromLongLong(want));
     const int ne = PyObject_RichCompareBool(shifted.p, k.p, Py_NE);
     if (ne < 0) throw py::error_already_set();
@@ -23160,7 +23160,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "live object's handle back to -1 (a row taken back before its "
               "free: native_combat._take_back_rows).");
         m.def("combat_rows_clear", [] { dauntless::host::rowobj::clear(); },
-              "Empty the row object table (native_combat.forget_rows).");
+              "Empty the row object table and set every live object's handle "
+              "back to -1, row-less from here (native_combat.forget_rows).");
         m.def("combat_unregister",
               [](std::int64_t h) {
                   // THE COMPUTE TRIPWIRE first (mirror.h): nothing below

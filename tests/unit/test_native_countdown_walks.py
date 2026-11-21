@@ -180,7 +180,7 @@ def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
 
 
 def test_a_stale_handle_is_left_to_the_descriptor():
-    """C2 review m2: a stale `_nslot` (forged here: a handle no row has)
+    """C2 review m2: a stale the handle (forged here: a handle no row has)
     whose value the dict answers. The walk's C store declines the stale
     handle and the descriptor's own store raises its own error, as the
     deleted body's `obj._life_time = life` did: the walk aborts, nothing is

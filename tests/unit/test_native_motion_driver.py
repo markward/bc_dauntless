@@ -771,7 +771,7 @@ def _roster_scene():
     return a, b, c, d, rock, turned
 
 
-def _nslot(obj):
+def _carried(obj):
     h = handle_of(obj)
     return -1 if h is None else h
 
@@ -788,12 +788,12 @@ def test_roster_matches_python_order():
     assert want == [b, d, b, a, c, a]   # S3, S2, S1: the scene is what it says
     got = _h.combat_roster("non_rock_ships")
     assert [o for o, _h_ in got] == want
-    assert [h for _o, h in got] == [_nslot(o) for o in want]
+    assert [h for _o, h in got] == [_carried(o) for o in want]
     every = list(iter_ships())
     assert rock in every and turned in every
     got = _h.combat_roster("ships")
     assert [o for o, _h_ in got] == every
-    assert [h for _o, h in got] == [_nslot(o) for o in every]
+    assert [h for _o, h in got] == [_carried(o) for o in every]
 
 
 def test_motion_walk_follows_the_native_roster(monkeypatch):

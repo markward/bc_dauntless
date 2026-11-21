@@ -672,7 +672,7 @@ def test_a_stale_node_raises_as_before():
 
 
 def test_a_stale_node_tests_the_methods_truth_once():
-    """B5 review L2: SetPreprocessingMethod on a node whose `_nslot` names
+    """B5 review L2: SetPreprocessingMethod on a node whose handle names
     no row runs the method's truth test ONCE (OwnedKeptMethod.__set__ hands
     its truth to `_row_write`), then raises the binding's error, as the old
     body did. (The two-argument form writes the instance first, which

@@ -153,7 +153,7 @@ def _python_roster():
 
 # sha256 of _stage_trace's JSON, recorded on HEAD 35e3ff2b8 (the stage's
 # roster built in Python by ship_iter.iter_non_rock_ship_sets, handles read
-# from `_nslot`), by this very trace code, before the roster went native.
+# from the handle), by this very trace code, before the roster went native.
 _HEAD_STAGE = {
     "native_subsystems_scene":
         "257ad5b1abac16eef6edac94b5a15a7e0f06221db65aa22995953be6404f1a87",

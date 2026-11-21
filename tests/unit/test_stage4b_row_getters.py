@@ -251,7 +251,7 @@ def test_a_stale_handle_falls_back_to_the_dict(dict_value):
 # A malformed handle cannot exist since the handle is the native base's
 # int64 (C runtime phase 2 Task 5): -1 (none) is the one other value.
 @pytest.mark.parametrize("nslot", [-1])
-def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # (name kept: the deep tier list names it)
+def test_a_malformed_nslot_does_what_the_descriptor_does(nslot):  # name kept: deep_pytest.txt (generated) lists it
     o = PhysicsObjectClass.__new__(PhysicsObjectClass)
     native_set_handle(o, nslot)
     o.__dict__["_velocity"] = TGPoint3(1.0, 2.0, 3.0)  # owned-guard: a malformed-row fixture

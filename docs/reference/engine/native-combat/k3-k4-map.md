@@ -1,3 +1,5 @@
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 > **Superseded in part (2026-11-02, native-damage phase):** K3 applies its hits natively after the step's expiries, in the same order; the host loop's per-hit `apply_hit` runs only with the switch off. See the native-damage spec §10.
 
 > **Implemented 2026-11-01** on branch `perf/native-combat-k3`, tip commit `0c5d58c81`. Outcome, measurements and rulings: `docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md` §10. The map below is the pre-build snapshot and is not updated.

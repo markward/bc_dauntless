@@ -9,7 +9,7 @@ first statement of the base constructor: it makes the row, copies the
 type's TEMPLATE (``native_combat.row_plan(cls, kind)``: the handler kind,
 the stock-class bits, the hook kind, then every owned field's ``init=``
 value as the old ``__init__`` chain assigned it), writes the ship ref and
-sets the token and ``_nslot``. The exactness argument is: the plan inits
+sets the token and the handle. The exactness argument is: the plan inits
 exactly the mirrored fields the old (pre-A3) constructors assigned, with
 their values and types (``OLD_CHAIN_INITS``, written out from the old
 source, independent of the plan); the C template's row and dict equal the
@@ -300,7 +300,7 @@ def test_a_constructor_run_again_overwrites_on_the_same_row(monkeypatch, cls):
     """A3 review M4: `__init__` run again on an object that has a row. Its
     dict is not empty, so the C init takes the fallback
     (`_init_by_assignment`), which does what the old chain's re-run did:
-    register() returns early for an object with `_nslot` (same handle, no
+    register() returns early for an object with the handle (same handle, no
     second row), and every init value is assigned again over the row."""
     ship = ShipClass()
     obj = _make(cls, ship)

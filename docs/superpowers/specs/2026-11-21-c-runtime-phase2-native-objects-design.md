@@ -126,8 +126,9 @@ checkpoints, one live check and merge at the end), like Stage 11+12.
   tests rely on it (like-for-like).
 - **Lifetime stays Python's reference count** (our design, like-for-like):
   the SHADOW owns the native object (as today's row token owns the row,
-  `objects.py:140-165`); the native object holds only a borrowed pointer back
-  to its shadow, cleared when the shadow is deallocated, so there is no
+  `objects.py:140-165`); the native object's back-pointer to its shadow
+  owns nothing -- an untracked, callback-less weak reference that CPython
+  clears (Task 5, ruling T5-1: see §10 "Native base type") -- so there is no
   cycle the collector cannot see and nothing leaks across a mission swap.
   An object lives exactly as long as Python holds it, as today; a stale SDK
   reference to a dead ship still answers `IsDead()` / `GetName()` from its
@@ -335,8 +336,15 @@ Recon: `docs/superpowers/plans/2026-11-21-c-runtime-phase2-recon/r{0..4}-*.md`.
   it is GC-tracked and its Python-object slots live in the instance
   `__dict__`, so the collector sees every cycle. `RowToken`, `_nrow` and
   `_nslot` go; native readers take the handle from the base struct. The
-  handle's kind field is widened in Track 0 for the new native kinds
-  (Torpedo, DebrisChunk, per-kind subsystems, property kinds).
+  row object table's back-pointer to the shadow is an untracked,
+  callback-less weak reference cleared by CPython, not a raw pointer
+  cleared at dealloc (Task 5, ruling T5-1): an SDK `__del__` running during
+  a cyclic collection must look its peers up as None, which CPython's
+  handle_weakrefs gives (it clears every weakref to the garbage before any
+  finaliser) and a dealloc-cleared raw pointer does not. One weakref object
+  a row in memory, zero GC cost. The handle's kind field is widened in
+  Track 0 for the new native kinds (Torpedo, DebrisChunk, per-kind
+  subsystems, property kinds).
 - **Method table source.** One C declaration (X-macro `.def` per family)
   generates the C registry; `install(cls)` asks C for the class's entries,
   so there is no hand-kept Python twin; a drift test checks the table

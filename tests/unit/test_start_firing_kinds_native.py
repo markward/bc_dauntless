@@ -286,7 +286,7 @@ def test_a_pending_row_free_takes_no_fallback(kind):
 
 
 def test_the_prescan_never_reads_the_mirror_flag():
-    """Stage 7a (D1; Task 5): an object has `_nslot` only while its row is
+    """Stage 7a (D1; Task 5): an object has the handle only while its row is
     pushed, so the prescan asks the rows, never `_enabled` (its
     prescan_disabled key is gone; a row-less system is rowless_system's
     prescan_system_row). A flag that is not True with the rows live -- a

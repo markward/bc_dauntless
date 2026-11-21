@@ -1,3 +1,5 @@
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 # Radius / scale audit: making `GetRadius()` the scaled world radius
 
 > **Historical (before Stage 11+12):** the sites `collisions.spheres_clear` and `debris_chunk._release_parent_mask_if_clear` (and `collision_oracle`) named here no longer exist as Python: the collision walk and the debris chunk tick are native, `debris_chunk.tick` is a C call, and `combat_step_frames` is deleted. Their radius reads now come from rows and C state.

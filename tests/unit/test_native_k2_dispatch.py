@@ -1121,7 +1121,7 @@ def test_a_patched_stood_in_method_is_not_honoured(monkeypatch, cls, name):
 # REFUSALS). (Stage 3b Task 4 deleted the scan's "unclean" list and the
 # k2_stock class flag, which nothing acted on.) The tests
 # drive state through the engine's own paths (registration, descriptor
-# pushes, reclassify, a test's forget_rows), never by editing `_nslot` or
+# pushes, reclassify, a test's forget_rows), never by editing the handle or
 # `__class__` behind the mirror.
 
 def _scan_world(mp, tag):
@@ -1198,7 +1198,7 @@ def _unregistered(mp, build):
 
 
 def test_scan_rows_reads_each_ships_handle(monkeypatch):
-    """combat_k2_scan_rows reads one `_nslot` per ship and gives each
+    """combat_k2_scan_rows reads one the handle per ship and gives each
     ship's Object handle (-1: no row), whatever the ship holds: a
     subclassed bank or system, a bank or a target that never got a row, a
     bank whose row a test forgot (forget_rows), a ship whose class was

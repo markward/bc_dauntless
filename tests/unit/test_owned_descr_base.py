@@ -7,7 +7,7 @@ design).
 is C (native/src/host/owned_descr.cc). `OwnedField` takes it as its second
 base; it serves only the ROW path of a scalar (OwnedScalar and its kin,
 OwnedClassDefault), a point (OwnedPoint) or a ref (OwnedRef, OwnedMountRef)
--- a built, str-keyed instance dict, an exact-int `_nslot`, a row read that
+-- a built, str-keyed instance dict, an exact-int the handle, a row read that
 succeeds -- and hands every other case to the class's Python body,
 `_get_slow`. These tests pin which kinds take it, that per kind and per
 state the C answer IS the slow body's and the row path runs no Python, and

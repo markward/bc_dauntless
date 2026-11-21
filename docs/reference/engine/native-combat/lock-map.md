@@ -1,3 +1,5 @@
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 > **Superseded in part (2026-11-03, kernels off the lock):** §0's "nothing in the bindings releases the GIL" and §1's per-kernel "GIL held" are no longer true. K0-K3's compute and K3's `apply_hits` run with the GIL released; frees are deferred to drain points, and off-main pushes are queued. A compute-only timer now exists (§7.1). See spec `docs/superpowers/specs/2026-11-03-kernels-off-the-lock-design.md` §10.
 
 # Native combat off the lock (roadmap I): lock map

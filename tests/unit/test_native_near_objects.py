@@ -545,7 +545,7 @@ def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):
                                    1.0, 3.0])
 def test_the_row_read_radius_equals_get_radius(scale):
     """`_radius` / `_scale` are owned by the Object row (Stage 7b Task 3):
-    fast_radius reads the row's two doubles through `_nslot` (counted by
+    fast_radius reads the row's two doubles through the handle (counted by
     the test hook), and the radius it sizes by is GetRadius's, for every
     scale its guard tells apart."""
     pSet = App.SetClass_Create()

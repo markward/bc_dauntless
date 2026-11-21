@@ -11,7 +11,7 @@ every case it does not replicate -> the descriptor's own read. Checked here
 through the test entry `_test_owned_held_target` (WeaponSystem's
 `_held_target`), against the descriptor, in every state: a nameable
 referent, None, an unnameable one (-2), a C++ write, a collected referent,
-row-less (set, never set), a stale or malformed `_nslot`. And the replica is
+row-less (set, never set), a stale or malformed the handle. And the replica is
 TAKEN on the row path (the `owned_fast` site). Boots nothing."""
 from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc

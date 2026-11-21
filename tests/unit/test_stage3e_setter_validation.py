@@ -1,7 +1,7 @@
 """Native App layer Stage 3e Task 1 (spec 2026-11-14 §2.1; our design):
 every mirrored descriptor validates at its setter. A value its row cannot
 hold raises TypeError before any write, with or without a row, and changes
-nothing: the object keeps its row (`_nslot`), the old value reads back and
+nothing: the object keeps its row (the handle), the old value reads back and
 the row's dump is byte-identical. Before 3e the same write dropped the
 object's row (native_combat._drop, deleted in Stage 3e Task 5)."""
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)

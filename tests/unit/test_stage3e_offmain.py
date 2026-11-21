@@ -4,7 +4,7 @@ can make an object lose its row.
 
 - A stale handle (a row freed behind the object's back: only a test's
   combat_clear without forget_rows makes one) RAISES the binding's
-  ValueError at the push; the object keeps its `_nslot`. Before 3e the
+  ValueError at the push; the object keeps its handle. Before 3e the
   push dropped the row.
 - `register` off the main thread raises RuntimeError and gives no row.
 - Every mirror push the spec lists, called off the main thread, is queued:

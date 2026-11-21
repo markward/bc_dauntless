@@ -1,3 +1,5 @@
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 # Proximity query table: membership map (spec §5.1 step 1c)
 
 Branch read: `project/combat_threading` at `2369cba41`, through `git show` / `git grep`. SDK = `sdk/Build/scripts/` of the configured BC SDK.

@@ -227,7 +227,7 @@ def test_a_gone_rest_is_skipped_and_counted(monkeypatch):
     presented -- and counted k2_present_gone; the ticks before it were
     presented. k2_present_python stays 0. The target's row is really freed
     from the row object table (E1 review N2: `_take_back_rows`, so
-    walk.live's lookup answers None), not faked through its `_nslot`; the
+    walk.live's lookup answers None), not faked through its handle; the
     last tick, since the target is row-less after."""
     gone_at = 3
     events = []

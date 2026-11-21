@@ -9,8 +9,9 @@ Before Stage 7e every row was freed by a Python ``weakref.finalize``
 native handle -> object table with one weakref a row (1 tracked object a
 row). Since C runtime phase 2 Task 5 the object's own native base
 (``_dauntless_host.NativeBase``, native/src/host/native_base.h) carries the
-handle and frees the row, and the table's entry is a BORROWED back-pointer
-the base's dealloc clears: no weakref, no token.
+handle and frees the row (no token), and the table's entry is a back-pointer
+that owns nothing: an untracked, callback-less weakref CPython clears
+(ruling T5-1). One weakref object a row in memory, zero GC cost.
 
 THE TARGET is ``ROW_COST_TARGET`` (0) tracked objects per row beyond the
 object, for every kind in ``KINDS``.
@@ -128,7 +129,7 @@ def _per_row(kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_row_bookkeeping_per_row_meets_the_target(kind):
     """At most ROW_COST_TARGET tracked objects per row beyond the object,
-    for every kind: none (the native base's back-pointer is not one)."""
+    for every kind: none (the table's weakref a row is untracked)."""
     per_row = _per_row(kind)
     assert sum(per_row.values()) <= ROW_COST_TARGET, per_row
 

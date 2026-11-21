@@ -89,7 +89,7 @@ ALLOWED = {
            "interned name; avoid::type_reads_row_radius (shared by "
            "read_radius and prox_near's fast_radius since Task 4) checks "
            "the type resolves to ObjectClass's own OwnedScalar, then "
-           "row_radius_dict reads the Object row through `_nslot` (a "
+           "row_radius_dict reads the Object row through the handle (a "
            "row-less dict's floats); read_radius's fallback float_attr is "
            "PyObject_GetAttr"),
     ("host_bindings.cc", "_position"): (
@@ -284,7 +284,7 @@ ALLOWED = {
     ("countdown_walks.cc", "_life_time"): (
         1, _KEY + " (the read), and the stock OwnedScalar(float)'s store "
            "made in C behind the same verdict (the row by handle on the "
-           "main thread; the dict only when `_nslot` is absent, as "
+           "main thread; the dict only when the handle is absent, as "
            "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
     # Stage 11+12 Task C3 (the rock ghost pairs).
     **{("rock_ghosts.cc", name): (

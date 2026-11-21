@@ -307,7 +307,7 @@ def _fail_once(monkeypatch, fn_name, after):
 
 
 def _assert_no_unpushed_row(objs):
-    """The invariant: an object holds `_nslot` only when its row is pushed
+    """The invariant: an object holds the handle only when its row is pushed
     (here: it reads back what the object holds, by the audit)."""
     for o in objs:
         assert handle_of(o) is None, o

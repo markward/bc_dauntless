@@ -133,12 +133,16 @@ PyObject* nb_new(PyTypeObject* t, PyObject*, PyObject*) {
     return o;
 }
 
-// The records' release: the row object table's back-pointer first (from
-// here shadow_of(h) is nullptr), then one pending free for the row and the
-// transform slot. No Python, no error set.
-void release(Object* b) {
+// The records' release: one pending free for the row and the transform
+// slot, after which the object has neither. A LIVE object (native_release)
+// first drops its row object table entry (from here shadow_of(h) is
+// nullptr). A DYING one (`dying`, the dealloc) does not touch the table:
+// CPython has already cleared the entry's weak reference (subtype_dealloc,
+// or a cyclic collection's handle_weakrefs), and the drain's
+// combat_unregister forgets the entry with the row. No Python, no error set.
+void release(Object* b, bool dying) {
     const std::int64_t row = b->owns_row ? b->h : -1;
-    if (row >= 0) rowobj::release_shadow(row, reinterpret_cast<PyObject*>(b));
+    if (row >= 0 && !dying) rowobj::release_shadow(row, reinterpret_cast<PyObject*>(b));
     if (row >= 0 || b->xi >= 0) record_free(row, b->xi, b->xi < 0 ? -1 : b->xg);
     b->h = -1;
     b->xi = -1;
@@ -151,7 +155,7 @@ void nb_dealloc(PyObject* o) {
     // weak references and the instance dict, and re-tracked the object for
     // this GC-aware base: untrack it, release, free.
     PyObject_GC_UnTrack(o);
-    release(as_base(o));
+    release(as_base(o), /*dying=*/true);
     Py_TYPE(o)->tp_free(o);
 }
 
@@ -262,7 +266,7 @@ void install(py::module_& m) {
           },
           py::arg("obj"), "The (index, generation) transform slot `obj` owns, or None.");
     m.def("native_release",
-          [](py::handle o) { release(require(o)); },
+          [](py::handle o) { release(require(o), /*dying=*/false); },
           py::arg("obj"),
           "Record the free of `obj`'s row and transform slot NOW, as its "
           "dealloc would, and leave it with neither (ObjectClass.__init__'s "

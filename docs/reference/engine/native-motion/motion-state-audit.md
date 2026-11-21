@@ -1,3 +1,5 @@
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 # Native motion (phase 2): motion-state reader/writer audit
 
 Read-only map, 2026-11-03, branch `project/combat_threading` at **`2369cba41`**. Every line number is at that commit (read with `git show`/`git grep`; the working tree is an older main). SDK lines are from the BC SDK scripts root (`paths.sdk_scripts()`). Input to `docs/superpowers/specs/2026-11-03-native-motion-and-proximity-design.md` §5.2 ("Python attributes become row-backed... Audit every reader and writer first"). Nothing was built, run or measured. Anything not read directly off the code is marked **inferred**.

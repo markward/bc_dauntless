@@ -528,7 +528,7 @@ def test_session_enters_no_python_frame_when_idle(monkeypatch):
 
 
 class _Polled:
-    """A polled-row stand-in whose `_nslot` names no handle: _part_poll pops
+    """A polled-row stand-in whose handle names no handle: _part_poll pops
     it (its row was freed)."""
 
 

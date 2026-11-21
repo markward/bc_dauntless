@@ -115,7 +115,7 @@ def _pose(ship):
     return (p.x, p.y, p.z)
 
 
-def _nslot(obj):
+def _carried(obj):
     """The handle `obj`'s native base carries, -1 for none."""
     h = _h.handle_of(obj)
     return -1 if h is None else h
@@ -153,7 +153,7 @@ def _trace(name, ai, monkeypatch):
     kernel calls, refusals). With `ai`, each AI roster walk's root ticks are
     matched against the non-rock roster read as the walk began. Returns
     (motion digest, root AI ticks seen, AI ticks out of the roster's order,
-    rows whose handle is not _nslot)."""
+    rows whose handle is not handle)."""
     from tests.helpers import golden_fight
     seen = {}
     ticks = []
@@ -164,8 +164,8 @@ def _trace(name, ai, monkeypatch):
 
     def check(got):
         for o, h in got:
-            if h != _nslot(o):
-                bad.append((o.GetName(), h, _nslot(o)))
+            if h != _carried(o):
+                bad.append((o.GetName(), h, _carried(o)))
 
     real = nm.step_all
 
@@ -242,7 +242,7 @@ def test_roster_order_equals_head_on_stock_scenes(name, ai, monkeypatch,
                                                   tmp_path):
     """The rosters' order (with multiplicity), the motion walk's segments
     and its mid-walk warp stops (each followed by a rescan) are exactly
-    HEAD's (the digest); every row's handle is its _nslot. The AI roster's
+    HEAD's (the digest); every row's handle is its handle. The AI roster's
     ticks are checked for ORDER and NO EXTRAS only: each tick's root AI
     ticks follow the motion roster's order, multiplicity kept, and tick no
     ship outside it. Not for completeness: how often a ship's AI ticks
@@ -356,15 +356,15 @@ def test_the_ai_roster_holds_only_the_ship_it_ticks(monkeypatch):
 
 def test_roster_admits_a_ship_added_mid_mission():
     """A ship built and added after the stage has run is a roster row with
-    its handle (>= 0, its _nslot, read from the index) and flies."""
+    its handle (>= 0, its handle, read from the index) and flies."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.0, 0.0))
     for _ in range(3):
         ship_motion.tick_all_ship_motion(DT)
     b = _ship("B", pSet, (0.0, 0.02, 0.0))
-    assert _h.set_index_handles(pSet) == [_nslot(a), _nslot(b)]
+    assert _h.set_index_handles(pSet) == [_carried(a), _carried(b)]
     rows = _h.combat_roster("non_rock_ships")
-    assert [(o, h) for o, h in rows] == [(a, _nslot(a)), (b, _nslot(b))]
+    assert [(o, h) for o, h in rows] == [(a, _carried(a)), (b, _carried(b))]
     assert all(h >= 0 for _o, h in rows)
     p0 = _pose(b)
     ship_motion.tick_all_ship_motion(DT)
@@ -383,12 +383,12 @@ def test_a_ship_registered_after_joining_a_set_gets_its_handle():
     a = _ship("A", pSet, (0.01, 0.0, 0.0))
     b = _ship("B", pSet, (0.0, 0.02, 0.0))
     forget_row(b)
-    assert _h.set_index_handles(pSet) == [_nslot(a), -1]
+    assert _h.set_index_handles(pSet) == [_carried(a), -1]
     nc.register(b, "Object")
-    assert _nslot(b) >= 0
-    assert _h.set_index_handles(pSet) == [_nslot(a), _nslot(b)]
-    assert [h for _o, h in _h.combat_roster("ships")] == [_nslot(a),
-                                                         _nslot(b)]
+    assert _carried(b) >= 0
+    assert _h.set_index_handles(pSet) == [_carried(a), _carried(b)]
+    assert [h for _o, h in _h.combat_roster("ships")] == [_carried(a),
+                                                         _carried(b)]
     nm.reset()
     ship_motion.tick_all_ship_motion(DT)
     assert "no_row" not in _refusals()
@@ -401,7 +401,7 @@ def test_set_handle_on_an_object_no_set_holds_is_a_no_op():
     assert _h.set_index_tracked()["objects"] == held
     pSet = _set("S")
     pSet.AddObjectToSet(loose, "Loose")         # the door reads the handle
-    assert _h.set_index_handles(pSet) == [_nslot(loose)]
+    assert _h.set_index_handles(pSet) == [_carried(loose)]
 
 
 def test_an_object_under_two_identifiers_has_one_handle():
@@ -411,7 +411,7 @@ def test_an_object_under_two_identifiers_has_one_handle():
     a = _ship("A", s1, (0.0, 0.0, 0.0))
     s1.AddObjectToSet(a, "A2")
     s2.AddObjectToSet(a, "A3")
-    h = _nslot(a)
+    h = _carried(a)
     assert _h.set_index_handles(s1) == [h, h]
     assert _h.set_index_handles(s2) == [h]
     _h.set_index_set_handle(a, h)               # same value: no change
@@ -429,21 +429,21 @@ def test_forget_rows_clears_every_handle():
     _h.combat_clear()
     assert _h.set_index_handles(pSet) == [-1, -1]
     assert [h for _o, h in _h.combat_roster("ships")] == [-1, -1]
-    assert (_nslot(a), _nslot(b)) == (-1, -1)
+    assert (_carried(a), _carried(b)) == (-1, -1)
 
 
 def test_clear_handles_binding_sets_every_handle_to_minus_one():
     pSet = _set("S")
     a = _ship("A", pSet, (0.0, 0.0, 0.0))
-    h = _nslot(a)
+    h = _carried(a)
     _h.set_index_clear_handles()
     assert _h.set_index_handles(pSet) == [-1]
     _h.set_index_set_handle(a, h)
     assert _h.set_index_handles(pSet) == [h]
 
 
-def test_each_index_handle_is_its_members_nslot():
-    """The index's handle of every member equals its _nslot, in `_objects`
+def test_each_index_handle_is_its_members_handle():
+    """The index's handle of every member equals its handle, in `_objects`
     order (the deleted set index audit's handle check, asserted
     directly: Stage 7d spec 2026-11-18 section 6.3)."""
     pSet = _set("S")
@@ -452,7 +452,7 @@ def test_each_index_handle_is_its_members_nslot():
     want = [set_index._handle(o) for o in pSet._objects.values()]
     assert set_index.handles(pSet) == want
     assert -1 not in want
-    h = _nslot(a)
+    h = _carried(a)
     _h.set_index_set_handle(a, h + 1)
     try:
         assert set_index.handles(pSet) != want
@@ -476,7 +476,7 @@ def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
     c = _ship("C", s1, (0.0, 0.0, 0.01))
     x = _ship("X", s2, (0.02, 0.0, 0.0))
     w._insystem_warp_transit = _Flight()
-    old = {s: _nslot(s) for s in (a, w, c)}
+    old = {s: _carried(s) for s in (a, w, c)}
     calls = []
 
     def spy(ship, dt):
@@ -490,8 +490,8 @@ def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
     nm.reset()
     ship_motion.tick_all_ship_motion(DT)
     assert calls == [w]
-    assert all(_nslot(s) != old[s] for s in (a, w, c))
-    assert _h.set_index_handles(s1) == [_nslot(a), _nslot(w), _nslot(c)]
+    assert all(_carried(s) != old[s] for s in (a, w, c))
+    assert _h.set_index_handles(s1) == [_carried(a), _carried(w), _carried(c)]
     for s in (a, w, c):
         assert _pose(s) != poses[s], s.GetName()
     assert _pose(x) == poses[x]
