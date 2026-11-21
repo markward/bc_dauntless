@@ -167,10 +167,7 @@ _broken: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
 _COUNTS = {"native": 0, "python_rowless": 0, "python_args": 0,
            "python_probe_walk": 0, "fallbacks_valueerror": 0}
-
-
-def _count(key: str) -> None:
-    _COUNTS[key] += 1
+_occ._COUNTS = _COUNTS      # one dict: blocked() counts into it
 
 
 def counts() -> dict:
@@ -314,12 +311,12 @@ def effective_sensor_range(ship) -> float:
             answer = _nc._h.combat_effective_sensor_range(a)
         except ValueError:
             _nc._counts["fallbacks"] += 1
-            _count("fallbacks_valueerror")
+            _COUNTS["fallbacks_valueerror"] += 1
         else:
             _nc._counts["native_calls"] += 1
-            _count("native")
+            _COUNTS["native"] += 1
             return answer
-    _count("python_rowless")
+    _COUNTS["python_rowless"] += 1
     return _py_effective_sensor_range(ship)
 
 
@@ -394,12 +391,12 @@ def concealment_at(ship) -> float:
             answer = _nc._h.combat_concealment_at(a, _nc.now())
         except ValueError:
             _nc._counts["fallbacks"] += 1
-            _count("fallbacks_valueerror")
+            _COUNTS["fallbacks_valueerror"] += 1
         else:
             _nc._counts["native_calls"] += 1
-            _count("native")
+            _COUNTS["native"] += 1
             return answer
-    _count("python_rowless")
+    _COUNTS["python_rowless"] += 1
     return _py_concealment_at(ship)
 
 
@@ -436,12 +433,12 @@ def is_hidden_by_cloak(target) -> bool:
             answer = _nc._h.combat_is_hidden_by_cloak(b)
         except ValueError:
             _nc._counts["fallbacks"] += 1
-            _count("fallbacks_valueerror")
+            _COUNTS["fallbacks_valueerror"] += 1
         else:
             _nc._counts["native_calls"] += 1
-            _count("native")
+            _COUNTS["native"] += 1
             return answer
-    _count("python_rowless")
+    _COUNTS["python_rowless"] += 1
     return _py_is_hidden_by_cloak(target)
 
 
@@ -493,12 +490,12 @@ def jammed(observer, target) -> bool:
             answer = _nc._h.combat_jammed(*pair)
         except ValueError:
             _nc._counts["fallbacks"] += 1
-            _count("fallbacks_valueerror")
+            _COUNTS["fallbacks_valueerror"] += 1
         else:
             _nc._counts["native_calls"] += 1
-            _count("native")
+            _COUNTS["native"] += 1
             return answer
-    _count("python_rowless")
+    _COUNTS["python_rowless"] += 1
     return _py_jammed(observer, target)
 
 
@@ -535,14 +532,14 @@ def can_detect(observer, target, *, dist_sq_gu=None,
     native_combat.now() (_game_time), the occlusion cache
     sensor_occlusion._now() -- not the same value today."""
     if _walking_probes:
-        _count("python_probe_walk")
+        _COUNTS["python_probe_walk"] += 1
     else:
         pair = _native_pair(observer, target)
         if pair is None:
-            _count("python_rowless")
+            _COUNTS["python_rowless"] += 1
         elif not ((dist_sq_gu is None or type(dist_sq_gu) is float)
                   and (concealment is None or type(concealment) is float)):
-            _count("python_args")
+            _COUNTS["python_args"] += 1
         else:
             use_memo = bool(step_memo.active() and dist_sq_gu is None
                             and apply_concealment and concealment is None)
@@ -552,10 +549,10 @@ def can_detect(observer, target, *, dist_sq_gu=None,
                 answer = _nc._h.combat_can_detect(*args)
             except ValueError:  # the mirror cannot answer: the Python
                 _nc._counts["fallbacks"] += 1
-                _count("fallbacks_valueerror")
+                _COUNTS["fallbacks_valueerror"] += 1
             else:
                 _nc._counts["native_calls"] += 1
-                _count("native")
+                _COUNTS["native"] += 1
                 return answer
     return _py_can_detect(observer, target, dist_sq_gu=dist_sq_gu,
                           apply_concealment=apply_concealment,
@@ -843,20 +840,20 @@ def in_reach(observer, target) -> bool:
     """See _py_in_reach; native for a registered pair outside a probe
     walk (the kernel's probe guard cannot see the Python's)."""
     if _walking_probes:
-        _count("python_probe_walk")
+        _COUNTS["python_probe_walk"] += 1
     else:
         pair = _native_pair(observer, target)
         if pair is None:
-            _count("python_rowless")
+            _COUNTS["python_rowless"] += 1
         else:
             try:
                 answer = _nc._h.combat_in_reach(*pair)
             except ValueError:
                 _nc._counts["fallbacks"] += 1
-                _count("fallbacks_valueerror")
+                _COUNTS["fallbacks_valueerror"] += 1
             else:
                 _nc._counts["native_calls"] += 1
-                _count("native")
+                _COUNTS["native"] += 1
                 return answer
     return _py_in_reach(observer, target)
 

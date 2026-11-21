@@ -131,7 +131,7 @@ def test_reset_mission_state_resets_counts():
 def test_profiler_line():
     from engine.core import frame_profiler
     sd.reset_counts()
-    sd._count("python_rowless")
+    sd._COUNTS["python_rowless"] += 1
     assert frame_profiler._sensor_queries_lines() == [
         "  sensor queries: native 0, python rowless 1, args 0, probe 0, "
         "valueerror 0"]

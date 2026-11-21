@@ -149,23 +149,27 @@ def _contains(x, y, z, cx, cy, cz, r) -> bool:
     return dx * dx + dy * dy + dz * dz < r * r
 
 
+# Bound to sensor_detection._COUNTS when that module loads (one dict).
+_COUNTS: dict = {"native": 0, "python_rowless": 0, "python_args": 0,
+                "python_probe_walk": 0, "fallbacks_valueerror": 0}
+
+
 def blocked(observer, target) -> bool:
     """Native for a registered pair; counted on sensor_detection's dict
     (the `sensor queries:` profiler line)."""
-    from engine.appc import sensor_detection as _sd
     a = native_combat.slot(observer)
     b = native_combat.slot(target) if a is not None else None
     if b is None:
-        _sd._count("python_rowless")
+        _COUNTS["python_rowless"] += 1
     else:
         try:
             answer = native_combat._h.combat_occ_blocked(a, b, _now())
         except ValueError:  # the mirror cannot answer: Python
             native_combat._counts["fallbacks"] += 1
-            _sd._count("fallbacks_valueerror")
+            _COUNTS["fallbacks_valueerror"] += 1
         else:
             native_combat._counts["native_calls"] += 1
-            _sd._count("native")
+            _COUNTS["native"] += 1
             return answer
     return _py_blocked(observer, target)
 
