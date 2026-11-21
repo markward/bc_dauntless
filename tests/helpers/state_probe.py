@@ -173,6 +173,9 @@ _register(("_nebula_sensor_saved", "_nebula_sensor_base"))
 _register(("_ship", "_has_focus", "_paused", "_interruptable"))
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
+# A node's external-function registry and a ConditionalAI's conditions (no
+# App getter; the phase 2 AI contract, tests/helpers/p2_ai_scenes.py).
+_register(("_external_functions", "_conditions"))
 
 
 def read(obj, name, default=_MISSING):

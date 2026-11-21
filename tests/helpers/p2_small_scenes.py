@@ -59,6 +59,22 @@ phase derives from object ids), as tests/unit/test_shuttle_service.py
 pins it. A task that moves these keeps them callable (or repoints this
 recorder in the same commit) with the vectors unmoved.
 
+SEAMS -- BINDING on other tasks:
+
+* Tasks 5, 8 and 19: ``engine.core.ids._counter`` is pinned for the
+  shuttle case (the object id counter: an AI's update phase derives from
+  object ids). Whichever task moves the id counter (Task 5's handle, Task
+  8's ids) keeps a settable test hook with the same next-id sequence, or
+  repoints this recorder in the same commit.
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
+
+
 RNG: ``shuttles`` (the dock choice from the service's own seeded RNG and
 the SDK AI's ``GetRandomNumber``, which this case seeds itself with
 ``SetRandomSeed(1701)``) and ``radiation`` (outage rolls from the driver's
@@ -368,11 +384,7 @@ def _irradiated(mp, radiation):
 
 
 def _radiation(mp):
-    import types
-    from engine.appc import effect_queue
-    from engine.appc.radiation import RadiationDriver
     from engine.core import game
-    from engine.systems import profile
     before = game.Game_GetDifficulty()
     game.Game_SetDifficulty(2)
     try:
@@ -382,7 +394,6 @@ def _radiation(mp):
 
 
 def _radiation_run(mp):
-    import types
     from engine.appc import effect_queue
     from engine.appc.radiation import RadiationDriver
     from engine.systems import profile
@@ -414,9 +425,6 @@ def _radiation_run(mp):
     run("shields up", 2)
     g.GetShields().TurnOff()
     run("shields down", 2)
-    mod = types.ModuleType("_p2_rad_ignore")
-    mod.h = lambda o, e: None
-    mp.setitem(sys.modules, "_p2_rad_ignore", mod)
     g.AddPythonFuncHandlerForInstance(App.ET_ENVIRONMENT_DAMAGE,
                                       "MissionLib.IgnoreEvent")
     run("IgnoreEvent", 1)

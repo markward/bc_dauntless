@@ -16,7 +16,11 @@ loop, with every event post recorded.
 
 The event payload is a FIXED getter list per event type (App ``ET_*``
 name), never "whatever the event's class defines": Task 8 moves the event
-classes. A TEST helper. Our design.
+classes. Every recorder built on it observes events through the
+``App.g_kEventManager.AddEvent`` spy: its SEAMS -- BINDING docstring binds
+every task whose code posts an observed event to post through that
+attribute (looked up at call time) or repoint the spy in the same commit.
+A TEST helper. Our design.
 """
 from __future__ import annotations
 

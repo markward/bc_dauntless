@@ -9,26 +9,29 @@ It REPLACES ``ai_row_init_vectors`` (a representation contract: rows and
 level:
 
 * ``fresh`` (A8): a fresh object of every stock AI / condition class
-  (ai_row_dump's twelve), each through its App getters (name, ship, focus,
-  active, paused, interruptable, contained AI, loop count, children, tree,
-  focus AIs, external functions; a condition's status, active, module /
-  class / arguments), and the ``GetID`` / ``GetObjID`` sequence as offsets
-  from the case's first.
+  (ai_row_dump's twelve), built through App (``App.*_Create`` where the
+  App binds a factory, else ``App.<Class>``), each through its App getters
+  (name, ship, focus, active, paused, interruptable, contained AI, loop
+  count, the tree, the nodes of it with focus; a condition's status and
+  active), and the ``GetID`` / ``GetObjID`` sequence as offsets from the
+  case's first.
 * ``build_fedattack`` / ``build_nonfedattack`` (A8): a stock compound's
   ``CreateAI`` on tests/helpers/sdk_ai_world's ship, installed by
   ``SetAI`` and walked by one game-loop tick (the BuilderAI builds its
   blocks at its first walk): every node in ``GetAllAIsInTree`` order with
-  its kind, name, ID offset from the root and getters; each ConditionalAI's
-  conditions with their kind, ObjID offset, module, class, status, active;
-  every node's registered external functions (a CodeID as the condition it
-  names).
-* Directed scenes on ships in one set, ticked by the game's loop
-  (``GameLoop.tick``: the AI walk), every script an SDK-shaped module
-  (``AI.PlainAI.P2Leaf`` through ``PlainAI.SetScriptModule``; the
-  ``P2Cond`` ConditionScript through ``ConditionScript_Create``; a
-  preprocessor through ``SetPreprocessingMethod(instance, name)``), every
-  hook logging, in call order, what it reads through the App surface
-  inside the hook (``HasFocus``, ``IsActive``, ``GetStatus``). Per tick:
+  its SDK class (``isinstance`` on App's classes), name, ID offset from the
+  root and getters; each ConditionalAI's conditions (state probe
+  ``_conditions``) with ObjID offset, status, active; every node's
+  external-function registry (state probe ``_external_functions``; a
+  CodeID as the condition it names).
+* Directed scenes on ships in one set (``App.ShipClass_Create``), ticked
+  by the game's loop (``GameLoop.tick``: the AI walk), every script an
+  SDK-shaped module (``AI.PlainAI.P2Leaf`` through
+  ``PlainAI.SetScriptModule``; the ``P2Cond`` ConditionScript through
+  ``ConditionScript_Create``; a preprocessor through
+  ``SetPreprocessingMethod(instance, name)``), every hook logging, in call
+  order, what it reads through the App surface inside the hook
+  (``HasFocus``, ``IsActive``, ``GetStatus``, its PS_* return). Per tick:
   the hooks that ran, the tree (every node's ``IsActive`` / ``HasFocus`` /
   ``IsPaused``, every condition's ``GetStatus`` / ``IsActive``), the
   ship's ``GetAI``, and the events posted (ET_AI_CONDITION_CHANGED with
@@ -38,13 +41,18 @@ level:
     bare TGCondition over a preprocessor over a leaf, a fallback leaf; the
     gate's conditions toggled; a condition added mid-walk; ClearAI.
   - ``external_functions`` (A1): RegisterExternalFunctions through
-    AddCondition (CodeID mappings), BaseAI's ``{"Name": ...}``, a
-    duplicate, ``CallExternalFunction`` over ``GetAllAIsInTree()[1:]`` (the
-    SelectTarget idiom), a missing method, Unregister by key and by None.
+    AddCondition (CodeID mappings), BaseAI's ``{"Name": ...}``,
+    duplicates, ``CallExternalFunction`` over ``GetAllAIsInTree()[1:]``
+    (the SelectTarget idiom), a missing function and a missing method,
+    Unregister by key and by None: pinned by the hook log alone (which
+    script methods each call reached, in order).
   - ``handlers`` (A2): a TGCondition's AddHandler (dedupe), SetStatus
-    inactive / active, a bool, the same status, RemoveHandler (first
-    match), a handler freed mid-list, a ConditionEventCreator's event at
-    the tick queue's drain.
+    inactive / active, a bool, a float, the same status, RemoveHandler
+    (first match), a handler freed mid-list, a ConditionEventCreator's
+    event at the tick queue's drain.
+  - ``preprocessor_statuses``: a preprocessor returning PS_NORMAL,
+    PS_SKIP_ACTIVE, PS_SKIP_DORMANT, PS_NORMAL, then PS_DONE (lethal) under
+    a priority list with a fallback, and one heading a ship's tree.
   - ``sequence_random_reset`` (A4, A10): a looping SequenceAI, a RandomAI
     (its pick from the RNG), AddAI mid-cycle, Pause / Unpause, Reset,
     ForceUpdate.
@@ -52,22 +60,36 @@ level:
     graft (``ClearAI(0, old)`` + an override holding the old tree), a root
     ending US_DONE, ClearAI.
 
-SEAMS -- BINDING on Task 17: the scripts are reached the SDK's way only
-(``SetScriptModule`` imports ``AI.PlainAI.<name>`` from ``sys.modules``;
-``ConditionScript_Create`` imports its module by name; the preprocessor is
-passed to ``SetPreprocessingMethod``); the walk is ``GameLoop.tick``; the
-build uses tests/helpers/sdk_ai_world. A native port must keep calling
-each hook by name as today (spec §3: SDK-forced Python stays and is
-called out to).
+SEAMS -- BINDING:
+
+* Task 17: the scripts are reached the SDK's way only (``SetScriptModule``
+  imports ``AI.PlainAI.<name>`` from ``sys.modules``;
+  ``ConditionScript_Create`` imports its module by name; the preprocessor
+  is passed to ``SetPreprocessingMethod``), and each hook is called by
+  name as today (spec §3); the walk is ``GameLoop.tick``; the builds use
+  tests/helpers/sdk_ai_world; ``App.ArtificialIntelligence``,
+  ``App.TGCondition`` and ``App.ConditionEventCreator`` stay constructible
+  from Python (no App factory binds them); the state probe entries
+  ``_conditions`` and ``_external_functions`` are repointed by Task 17.
+* Task 5 (and 8, 17): ID offsets. ``GetID`` / ``GetObjID`` are recorded as
+  offsets within a case, so the contract pins the ALLOCATION ORDER of
+  AI ids (one counter for nodes) and object ids (one counter shared by
+  TGObjects and conditions): a native factory must hand out the next id
+  in the same order (r1 §7 trap 7), or the fresh / build cases move.
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
 
 RNG: ``sequence_random_reset``'s RandomAI pick (``random.choice`` today,
-the C stream after Task 4) and the stock builds' SDK draws
-(``GetRandomNumber`` in the scripts' first walk) are RNG-dependent:
-measured, the replay seeded 7 instead of SEED moves
-``sequence_random_reset``, ``build_fedattack`` and ``build_nonfedattack``
-and nothing else. Task 4 re-records those three under Mark's consent (the
-RandomAI pick changes stream; the builds move only if a draw they reach
-re-sequences). Labels: nodes and conditions by
+the C stream after Task 4) is RNG-dependent: measured, the replay seeded 7
+instead of SEED moves ``sequence_random_reset`` and nothing else (the
+stock builds' records are seed-independent since fix round 1, which
+dropped the registry-table and focus-list reads). Task 4 re-records that
+case under Mark's consent. Labels: nodes and conditions by
 their SDK names (unique per scene), ships by name. A moved vector is
 BLOCKED (spec §10): diagnose, then Mark rules; never re-record it.
 """
@@ -97,8 +119,10 @@ DONE_AFTER = {}
 
 
 def _ai():
-    from engine.appc import ai
-    return ai
+    """The App namespace: every node, condition and ship is built through
+    App's factories and App's classes (App.*_Create, App.<Class>), never
+    engine.appc.ai directly."""
+    return App
 
 
 # ── SDK-shaped scripts ──────────────────────────────────────────────────────
@@ -170,16 +194,26 @@ class P2Cond:
         LOG.append([self.tag, "SetTarget", list(args)])
 
 
+#: Preprocessor tag -> the PS_* statuses its PreUpdate returns in turn
+#: (the last repeats); absent: PS_NORMAL.
+PRE_STATUSES = {}
+
+
 class P2Pre:
-    """A preprocessor instance: PreUpdate logs and returns PS_NORMAL."""
+    """A preprocessor instance: PreUpdate logs and returns its scripted
+    status (PRE_STATUSES), PS_NORMAL by default."""
 
     def __init__(self, tag):
         self.tag = tag
         self.pCodeAI = None
+        self.n = 0
 
     def PreUpdate(self, dEndTime):
-        LOG.append([self.tag, "PreUpdate"])
-        return 0
+        script = PRE_STATUSES.get(self.tag) or (0,)
+        status = script[min(self.n, len(script) - 1)]
+        self.n += 1
+        LOG.append([self.tag, "PreUpdate", status])
+        return status
 
     def GetNextUpdateTime(self):
         return 0.05
@@ -227,6 +261,7 @@ class Scene:
         mp.setattr(self.w.events, "extra", self._extra)
         del LOG[:]
         DONE_AFTER.clear()
+        PRE_STATUSES.clear()
 
     def _extra(self, evt):
         out = pw.payload(evt, self.labels)
@@ -236,9 +271,7 @@ class Scene:
         return out
 
     def ship(self, name):
-        from engine.appc.ships import ShipClass
-        s = ShipClass()
-        s.SetName(name)
+        s = App.ShipClass_Create(name)
         self.w.set.AddObjectToSet(s, name)
         self.labels.name(s, name)
         self.ships.append(s)
@@ -268,7 +301,7 @@ class Scene:
         return c
 
     def bare(self, tag, status=1):
-        c = _ai().TGCondition()
+        c = App.TGCondition()
         self.labels.name(c, tag)
         c.SetStatus(status)
         self.conds.append(c)
@@ -352,6 +385,8 @@ def _activation(mp):
 
 
 def _external(mp):
+    """External functions through the hook log only: what each
+    CallExternalFunction reached, in order (no registry read)."""
     sc = Scene(mp)
     s = sc.ship("Ext")
     c0, c1 = sc.cond("x0"), sc.cond("x1")
@@ -362,46 +397,29 @@ def _external(mp):
     sc.run(3)
     nodes = root.GetAllAIsInTree()
 
-    def table():
-        return [[ps.enc(n, sc.labels), _ext_table(n, sc)] for n in nodes]
-    sc.rows.append(["table", table()])
+    def call_all(tag):
+        for n in nodes[1:]:
+            n.CallExternalFunction("SetTarget", tag)
+        sc.note("CallExternalFunction SetTarget %s over [1:]" % tag)
+    call_all("Target")
     for n in nodes[1:]:
-        n.CallExternalFunction("SetTarget", "Target")
         n.CallExternalFunction("NoSuchFunction", 1)
-    sc.note("CallExternalFunction")
+    sc.note("CallExternalFunction NoSuchFunction")
     gate.RegisterExternalFunction("SetTarget", {
         "CodeID": c0.GetObjID(), "FunctionName": "SetTarget"})
     leaf.RegisterExternalFunction("SetTarget", {"Name": "SetTarget"})
+    sc.note("duplicate registrations")
+    call_all("after_duplicates")
     leaf.RegisterExternalFunction("Missing", {"Name": "NoSuchMethod"})
     leaf.CallExternalFunction("Missing")
-    sc.rows.append(["dedupe", table(), _take_log()])
+    sc.note("a mapping naming a missing method")
     gate.UnregisterExternalFunction("SetTarget", {
         "CodeID": c1.GetObjID(), "FunctionName": "SetTarget"})
-    gate.CallExternalFunction("SetTarget", "after_key")
-    sc.rows.append(["unregister_key", table(), _take_log()])
+    call_all("after_unregister_key")
     leaf.UnregisterExternalFunction("SetTarget", None)
-    leaf.CallExternalFunction("SetTarget", "after_none")
-    sc.rows.append(["unregister_none", table(), _take_log()])
+    call_all("after_unregister_none")
     sc.run(3)
     return sc.rows
-
-
-def _ext_table(node, sc):
-    try:
-        table = node.GetExternalFunctions()
-    except Exception as e:  # noqa: BLE001  the failure IS the answer
-        return ["raise", type(e).__name__]
-    out = []
-    for name in sorted(table):
-        maps = []
-        for m in table[name]:
-            code = m.get("CodeID")
-            cond = None if code is None else _ai().ConditionScript_GetByID(
-                code)
-            maps.append([ps.enc(cond, sc.labels) if code is not None
-                         else None, m.get("FunctionName"), m.get("Name")])
-        out.append([name, maps])
-    return out
 
 
 def _handlers(mp):
@@ -436,7 +454,7 @@ def _handlers(mp):
     gc.collect()
     c.SetStatus(0)
     sc.note("h1 freed, SetStatus 0")
-    creator = _ai().ConditionEventCreator()
+    creator = App.ConditionEventCreator()
     evt = App.TGIntEvent_Create()
     evt.SetEventType(App.ET_AI_CONDITION_CHANGED)
     evt.SetInt(77)
@@ -446,8 +464,7 @@ def _handlers(mp):
     c2 = sc.bare("ec")
     c2.SetStatus(0)
     creator.AddCondition(c2)
-    sc.note("ConditionEventCreator.AddCondition",
-            [creator.GetConditions(), c2.IsActive()])
+    sc.note("ConditionEventCreator.AddCondition", c2.IsActive())
     c2.SetStatus(1)
     sc.note("SetStatus 1 (queued)")
     sc.run(2)
@@ -484,6 +501,28 @@ def _sequence(mp):
     return sc.rows
 
 
+def _preprocessor_statuses(mp):
+    """A preprocessor cycling every PS_* status through the walk: NORMAL
+    (the contained AI runs), SKIP_ACTIVE, SKIP_DORMANT (the fallback takes
+    focus), NORMAL again, then DONE (lethal: the preprocessor ends, and
+    with it the tree it heads); a second ship whose preprocessor is the
+    ROOT ends DONE at once."""
+    PS = App.PreprocessingAI
+    sc = Scene(mp)
+    s = sc.ship("PreShip")
+    PRE_STATUSES["Pre"] = ((PS.PS_NORMAL,) * 4 + (PS.PS_SKIP_ACTIVE,) * 4
+                           + (PS.PS_SKIP_DORMANT,) * 4 + (PS.PS_NORMAL,) * 4
+                           + (PS.PS_DONE,))
+    pre = sc.pre(s, "Pre", sc.leaf(s, "PreLeaf"))
+    s.SetAI(sc.plist(s, "PreRoot", (1, pre), (2, sc.leaf(s, "PreFallback"))))
+    r = sc.ship("RootPreShip")
+    PRE_STATUSES["RootPre"] = (PS.PS_NORMAL, PS.PS_NORMAL, PS.PS_DONE)
+    r.SetAI(sc.pre(r, "RootPre", sc.leaf(r, "RootPreLeaf")))
+    sc.note("SetAI")
+    sc.run(60)
+    return sc.rows
+
+
 def _teardown(mp):
     sc = Scene(mp)
     s = sc.ship("Tear")
@@ -493,7 +532,7 @@ def _teardown(mp):
     s.SetAI(old)
     sc.note("SetAI old")
     sc.run(5)
-    ai = _ai()
+    ai = App
 
     def graft():
         p_old = s.GetAI()
@@ -545,12 +584,12 @@ _COND_GETTERS = ("GetStatus", "IsActive")
 
 
 def _kind(obj):
-    ai = _ai()
-    for cls in (ai.BuilderAI, ai.PreprocessingAI, ai.ConditionalAI,
-                ai.PriorityListAI, ai.SequenceAI, ai.RandomAI, ai.PlainAI,
-                ai.ConditionScript, ai.TGCondition, ai.ArtificialIntelligence):
-        if isinstance(obj, cls):
-            return cls.__name__
+    """The object's SDK class, by App's classes (most derived first)."""
+    for name in ("BuilderAI", "PreprocessingAI", "ConditionalAI",
+                 "PriorityListAI", "SequenceAI", "RandomAI", "PlainAI",
+                 "ConditionScript", "TGCondition", "ArtificialIntelligence"):
+        if isinstance(obj, ps.public(App, name)):
+            return name
     return None
 
 
@@ -560,63 +599,76 @@ def _node_answers(n, labels, base_id):
     out += [[g, ps.call(n, g, (), labels)] for g in _AI_GETTERS]
     out += [[g, ps.call(n, g, (), labels)] for g in _KIND_GETTERS.get(kind,
                                                                      ())]
-    out.append(["tree", [ps.enc(x, labels) for x in n.GetAllAIsInTree()]])
-    out.append(["focus", [ps.enc(x, labels) for x in n.GetFocusAIs()]])
+    tree = n.GetAllAIsInTree()
+    out.append(["tree", [ps.enc(x, labels) for x in tree]])
+    out.append(["focus", [ps.enc(x, labels) for x in tree
+                          if x.HasFocus()]])
     return out
 
 
 def _cond_answers(c, labels, base_obj):
     out = [_kind(c), c.GetObjID() - base_obj]
     out += [[g, ps.call(c, g, (), labels)] for g in _COND_GETTERS]
-    if _kind(c) == "ConditionScript":
-        out += [[g, ps.call(c, g, (), labels)]
-                for g in ("GetModuleName", "GetClassName", "GetArguments")]
     return out
 
 
 def _fresh(mp):
-    from engine.appc.ships import ShipClass
-    ai = _ai()
+    """A fresh object of every stock class, built through App (factories
+    where the App binds one, else App's class)."""
     labels = cv.Labels()
-    ship = ShipClass()
-    ship.SetName("Fresh")
+    ship = App.ShipClass_Create("Fresh")
     labels.name(ship, "Fresh")
     makers = {
-        "ArtificialIntelligence": lambda: ai.ArtificialIntelligence(
+        "ArtificialIntelligence": lambda: App.ArtificialIntelligence(
             ship, "Base"),
-        "ArtificialIntelligence(no ship)": lambda: ai.ArtificialIntelligence(),
-        "PlainAI": lambda: ai.PlainAI_Create(ship, "Plain"),
-        "PriorityListAI": lambda: ai.PriorityListAI_Create(ship, "PL"),
-        "SequenceAI": lambda: ai.SequenceAI_Create(ship, "Seq"),
-        "RandomAI": lambda: ai.RandomAI_Create(ship, "Rnd"),
-        "PreprocessingAI": lambda: ai.PreprocessingAI_Create(ship, "Pre"),
-        "ConditionalAI": lambda: ai.ConditionalAI_Create(ship, "Cnd"),
-        "BuilderAI": lambda: ai.BuilderAI_Create(ship, "Bld", "Mod"),
-        "TGCondition": ai.TGCondition,
-        "ConditionScript": ai.ConditionScript,
-        "ConditionScript(unimportable)": lambda: ai.ConditionScript(
+        "ArtificialIntelligence(no ship)": lambda: App.ArtificialIntelligence(),
+        "PlainAI": lambda: App.PlainAI_Create(ship, "Plain"),
+        "PriorityListAI": lambda: App.PriorityListAI_Create(ship, "PL"),
+        "SequenceAI": lambda: App.SequenceAI_Create(ship, "Seq"),
+        "RandomAI": lambda: App.RandomAI_Create(ship, "Rnd"),
+        "PreprocessingAI": lambda: App.PreprocessingAI_Create(ship, "Pre"),
+        "ConditionalAI": lambda: App.ConditionalAI_Create(ship, "Cnd"),
+        "BuilderAI": lambda: App.BuilderAI_Create(ship, "Bld", "Mod"),
+        "TGCondition": lambda: App.TGCondition(),
+        "ConditionScript": lambda: App.ConditionScript_Create("", ""),
+        "ConditionScript(unimportable)": lambda: App.ConditionScript_Create(
             "No.Such.Module", "Nothing", 1, 2.5),
     }
     made = [(name, makers[name]()) for name in _FRESH]
     nodes = [o for _n, o in made if _kind(o) not in ("ConditionScript",
                                                      "TGCondition")]
-    conds = [o for _n, o in made if o not in nodes]
+    conds = [o for _n, o in made if all(o is not x for x in nodes)]
     base_id = nodes[0].GetID()
     base_obj = conds[0].GetObjID()
     out = []
     for name, obj in made:
         labels.name(obj, name)
-        if obj in nodes:
+        if any(obj is x for x in nodes):
             out.append([name, _node_answers(obj, labels, base_id)])
         else:
             out.append([name, _cond_answers(obj, labels, base_obj)])
     return out
 
 
+def _ext_probe(node, labels, by_objid):
+    """A node's external-function registry, through the state probe (no
+    App getter; Task 17 repoints the probe entry): name -> mappings, a
+    CodeID as the condition it names."""
+    from tests.helpers import state_probe
+    table = state_probe.read(node, "_external_functions", None) or {}
+    out = []
+    for name in sorted(table):
+        out.append([name, [[by_objid.get(m.get("CodeID"), m.get("CodeID")
+                                         is not None and "unknown"),
+                            m.get("FunctionName"), m.get("Name")]
+                           for m in table[name]]])
+    return out
+
+
 def _build(module):
     def case(mp):
         import importlib
-        from tests.helpers import sdk_ai_world
+        from tests.helpers import sdk_ai_world, state_probe
         sdk_ai_world.retire_previous_side()
         (ours,), target = sdk_ai_world.world()
         labels = cv.Labels()
@@ -631,20 +683,23 @@ def _build(module):
             if labels.get(n, False) is False:
                 labels.name(n, "%s:%s" % (_kind(n), n.GetName()))
         base_id = tree.GetID()
-        conds, seen = [], set()
+        conds = []
         for n in nodes:
-            for c in (n.GetConditions() if _kind(n) == "ConditionalAI"
-                      else ()):
-                if id(c) not in seen:
-                    seen.add(id(c))
+            # A ConditionalAI's conditions: no App getter (Task 17
+            # repoints the probe entry).
+            for c in (state_probe.read(n, "_conditions", ())
+                      if _kind(n) == "ConditionalAI" else ()):
+                if all(c is not x for x in conds):
                     conds.append(c)
         base_obj = min(c.GetObjID() for c in conds) if conds else 0
+        by_objid = {}
         for c in conds:
-            labels.name(c, "cond%d" % (c.GetObjID() - base_obj))
-        sc = types.SimpleNamespace(labels=labels)
+            label = "cond%d" % (c.GetObjID() - base_obj)
+            labels.name(c, label)
+            by_objid[c.GetObjID()] = label
         out = {"nodes": [[ps.enc(n, labels), _node_answers(n, labels,
                                                            base_id),
-                          _ext_table(n, sc)] for n in nodes],
+                          _ext_probe(n, labels, by_objid)] for n in nodes],
                "conditions": [[ps.enc(c, labels),
                                _cond_answers(c, labels, base_obj)]
                               for c in conds]}
@@ -660,6 +715,7 @@ AI_CASES = {"fresh": _fresh,
             "activation": _activation,
             "external_functions": _external,
             "handlers": _handlers,
+            "preprocessor_statuses": _preprocessor_statuses,
             "sequence_random_reset": _sequence,
             "teardown": _teardown}
 
@@ -674,6 +730,7 @@ def run(mp, case):
     finally:
         del LOG[:]
         DONE_AFTER.clear()
+        PRE_STATUSES.clear()
         App.g_kSetManager.ClearRenderedSet()
         App.g_kSetManager.DeleteAllSets()
         from engine.core.game import _set_current_game
@@ -696,6 +753,11 @@ def check_p2_ai_node_behaviour(doc):
                  "Update", "PreUpdate", "SetTarget", "ConditionChanged",
                  "Reset"):
         assert hook in hooks, hook
+    PS = App.PreprocessingAI
+    pre = {e[2] for r in cases["preprocessor_statuses"] if r[0] == "tick"
+           for e in r[2] if e[1] == "PreUpdate"}
+    assert pre == {PS.PS_NORMAL, PS.PS_SKIP_ACTIVE, PS.PS_SKIP_DORMANT,
+                   PS.PS_DONE}, pre
     done = App.ET_AI_DONE
     assert any(e[0] == done for r in cases["teardown"]
                for e in r[-1]), "no ET_AI_DONE"

@@ -31,9 +31,11 @@ fixtures, recorded by ``python -m tests.helpers.p2_parts_scenes --record``:
   (state probe ``_nebula_sensor_saved`` / ``_nebula_sensor_base``), the
   hull and the shield faces.
 
-SEAMS -- BINDING on Task 16: the articulation recorder WRITES a ship's
-``_articulation_leaf`` (the leaf its rig is keyed by, as the articulation
-test rig does) and calls, as module attributes looked up at call time,
+SEAMS -- BINDING on Tasks 8 and 16: the articulation recorder WRITES a
+ship's ``_articulation_leaf`` (the leaf its rig is keyed by, as the
+articulation test rig does; an ObjectClass descriptor, objects.py, that
+Task 8 deletes: Task 8 keeps a writable leaf or repoints this recorder in
+the same commit) and calls, as module attributes looked up at call time,
 ``articulation.rig_for`` / ``detachable_for`` / ``posed_part_names`` /
 ``pose_for_part`` / ``transitions_of`` / ``time_to_reach`` /
 ``part_transform_point`` / ``part_transform_vector`` / ``force_pose`` /
@@ -43,6 +45,15 @@ test rig does) and calls, as module attributes looked up at call time,
 recorder calls ``nebula_runtime.NebulaTracker`` (``update``) and reads the
 two probe names above. A task that moves these keeps them callable (or
 repoints this recorder in the same commit) with the vectors unmoved.
+
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
+
 
 RNG: nothing here draws (measured: identical seeded 7 instead of SEED).
 Labels: ships by name, subsystems ``<ship>/<name>``, nebulae and sets by

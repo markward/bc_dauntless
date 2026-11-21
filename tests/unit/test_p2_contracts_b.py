@@ -25,6 +25,11 @@ the drift test while the recorder's Python exists), and a completeness
 test (no raw float, no unlabelled object, no placeholder label, every case
 present, a per-fixture ``check_*``). A moved vector is BLOCKED (spec §10):
 diagnose, then Mark rules; never re-record it.
+
+The cases need BC content (the install's lifted stock scripts, hardpoints
+and region modules: tools/dev_sdk / engine.paths): without it they ERROR
+(a missing module, a ship script that will not load); none of them skips,
+so a missing install can never pass as green.
 """
 import pytest
 

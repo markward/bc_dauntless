@@ -55,6 +55,9 @@ NOT_ON_A_K1_WORLD = frozenset((
     "_poses", "_angles", "_pivot", "_axis",
     # A preprocessor node's SDK script instance (the AI tree's leaves).
     "pCodeAI",
+    # A ConditionalAI's conditions (the trees' inner nodes; the phase 2 AI
+    # contract reads them).
+    "_conditions",
     # native_combat's part-slot generation (a module, not a world object:
     # the phase 2 property contracts read its bumps).
     "_part_gen"))

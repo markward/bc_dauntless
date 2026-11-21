@@ -50,6 +50,17 @@ module-function name (``AddBroadcastPythonFuncHandler`` /
 ``AddPythonFuncHandlerForInstance``). A task that moves these keeps them
 callable (or repoints this recorder in the same commit) with the vectors
 unmoved.
+The set doors' rock-ness is observed through the native readers of a
+member's rock flag: ``sensor_occlusion.blocked`` and
+``sensor_detection.can_detect`` (Task 12 / Task 19 keep them callable).
+
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
 
 RNG: no op draws (measured: identical seeded 7 instead of SEED). Labels:
 objects and sets by name (creation order on a clash), groups ``G<name>``.
@@ -356,8 +367,30 @@ def _doors_snap(sc, idents):
                    for fn in (ship_iter.iter_ships,
                               ship_iter.iter_non_rock_ships,
                               ship_iter.iter_rocks)]
-        return [sets, objs, rosters]
+        return [sets, objs, rosters, _sensing(sc)]
     return snap
+
+
+def _sensing(sc):
+    """Each watched (observer, target) pair: what the native readers of a
+    set member's rock flag answer about it. ``can_detect`` and the
+    observer's sensors (a major rock on the line of sight hides the target:
+    sensor_occlusion, answered by the native kernel from the set index's
+    rock bucket), only while both share a set."""
+    from engine.appc import sensor_detection, sensor_occlusion
+    out = []
+    for a, b in getattr(sc, "sense", ()):
+        sa = a.GetContainingSet()
+        if sa is None or sa is not b.GetContainingSet():
+            out.append([ps.enc(a, sc.labels), ps.enc(b, sc.labels), None])
+            continue
+        sen = a.GetSensorSubsystem()
+        out.append([ps.enc(a, sc.labels), ps.enc(b, sc.labels), [
+            bool(sensor_occlusion.blocked(a, b)),
+            bool(sensor_detection.can_detect(a, b)),
+            ps.call(sen, "IsObjectVisible", (b,)),
+            ps.call(sen, "IsObjectNear", (b,))]])
+    return out
 
 
 def _rock_in_set_ship(sc, s, name):
@@ -389,8 +422,25 @@ def _doors_rocks(mp):
           lambda: holder.setdefault("rock", _rock_in_set_ship(
               sc, a, "Rock")), snap)
     rock = holder["rock"]
+    # The line of sight: the Galaxy at the origin, a Vor'cha behind where
+    # the rock will sit (a major rock: scaled past the blocker radius).
+    far = sc.obj(ps.create_ship("Vorcha", "Behind"), "Behind")
+    far.SetTranslateXYZ(0.0, 600.0, 0.0)
+    far.UpdateNodeOnly()
+    sc.op("add Behind (seen past the ship-to-be)",
+          lambda: a.AddObjectToSet(far, "Behind"), snap)
+
+    def place():
+        rock.SetTranslateXYZ(0.0, 300.0, 0.0)
+        rock.SetScale(20.0)
+        rock.UpdateNodeOnly()
+    sc.sense = [(g, far)]
+    sc.tick("tick x90 (the sensors powered)", snap, 90)
+    sc.op("the ShipClass placed on the line of sight, scaled", place, snap)
+    sc.tick("tick", snap)
     sc.op("SetupProperties in the set (becomes a rock)",
           lambda: rock.SetupProperties(), snap)
+    sc.tick("tick (the rock now occludes)", snap)
     def drift():
         rock.SetAngularVelocity(pw.tg(0.0, 0.0, 0.5),
                                 App.PhysicsObjectClass.DIRECTION_WORLD_SPACE)

@@ -58,6 +58,14 @@ the recorders call, as module or class attributes looked up at call time,
 listed above. A task that moves these keeps them callable or repoints this
 recorder in the same commit, with the vectors unmoved.
 
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
+
 RNG: no call here draws (measured: the replay is identical seeded 7
 instead of SEED). Labels: ships by name, subsystems ``<ship>/<name>``.
 Floats by ``float.hex()``. A moved vector is BLOCKED (spec §10): diagnose,
@@ -362,32 +370,32 @@ def _helm_world(mp):
 
 
 def _helm_powered(h, w, p):
-    h.frames(40, pressed=(_Keys.KEY_9,), tag="full", every=5)
+    h.frames(40, pressed=(_Keys.KEY_9,), tag="full", every=3)
     h.frames(60, held=("yaw_right",), tag="yaw", every=6)
-    h.frames(40, held=("pitch_up", "yaw_left"), tag="diagonal", every=5)
+    h.frames(40, held=("pitch_up", "yaw_left"), tag="diagonal", every=3)
     h.frames(30, held=("pitch_up", "yaw_left", "roll_right"), tag="three",
-             every=5)
-    h.frames(30, tag="release", every=5)
+             every=3)
+    h.frames(30, tag="release", every=3)
     h.frames(30, pressed=(_Keys.KEY_3,), held=("roll_left",), tag="three_q",
-             every=5)
+             every=3)
     h.frames(60, pressed=("reverse",), tag="reverse", every=6)
-    h.frames(40, pressed=("full_stop",), tag="stop", every=5)
-    h.frames(20, nudge=4, tag="nudge+4", every=5)
-    h.frames(20, nudge=-6, tag="nudge-6", every=5)
-    h.frames(20, nudge=1, tag="nudge+1", every=5)
+    h.frames(40, pressed=("full_stop",), tag="stop", every=3)
+    h.frames(20, nudge=4, tag="nudge+4", every=3)
+    h.frames(20, nudge=-6, tag="nudge-6", every=3)
+    h.frames(20, nudge=1, tag="nudge+1", every=3)
 
 
 def _helm_drift(h, w, p):
     h.frames(30, pressed=(_Keys.KEY_6,), held=("yaw_right",), tag="cruise",
-             every=5)
+             every=3)
     ies = p.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
         ies.GetChildSubsystem(i).SetConditionPercentage(0.0)
-    h.frames(40, held=("pitch_down",), tag="pods_out", every=5)
-    h.frames(20, pressed=(_Keys.KEY_9,), tag="pods_out_throttle", every=5)
+    h.frames(40, held=("pitch_down",), tag="pods_out", every=3)
+    h.frames(20, pressed=(_Keys.KEY_9,), tag="pods_out_throttle", every=3)
     for i in range(ies.GetNumChildSubsystems()):
         ies.GetChildSubsystem(i).SetConditionPercentage(1.0)
-    h.frames(40, tag="repaired", every=5)
+    h.frames(40, tag="repaired", every=3)
 
 
 def _stay_ai(p):
@@ -401,9 +409,9 @@ def _stay_ai(p):
 
 def _helm_ai(h, w, p):
     h.frames(30, pressed=(_Keys.KEY_5,), held=("yaw_left",), tag="manual",
-             every=5)
+             every=3)
     p.SetAI(_stay_ai(p))
-    h.frames(40, tag="ai_owns", every=5)
+    h.frames(40, tag="ai_owns", every=3)
     h.frames(20, held=("pitch_up",), tag="key_takes_conn", every=4)
     h.frames(20, tag="manual_after", every=4)
     p.SetAI(_stay_ai(p))
@@ -411,14 +419,14 @@ def _helm_ai(h, w, p):
     p.ClearAI()
     h.frames(20, tag="ai_released", every=4)
     p.SetAI(_stay_ai(p))
-    h.frames(10, tag="ai_third", every=5)
-    h.frames(10, nudge=2, tag="nudge_takes_conn", every=5)
+    h.frames(10, tag="ai_third", every=3)
+    h.frames(10, nudge=2, tag="nudge_takes_conn", every=3)
 
 
 def _helm_warp_takeover(h, w, p):
     target = w.ship("Vorcha", "Target", (0.0, 9000.0, 0.0))
     p.SetAI(_stay_ai(p))
-    h.frames(10, tag="ai", every=5)
+    h.frames(10, tag="ai", every=3)
     accepted = p.InSystemWarp(target, 300.0)
     h.rows.append(["warp", accepted, w.take()])
     h.frames(20, tag="warping", every=4)
@@ -462,7 +470,7 @@ def _tunnel(h, w, p, heading, t_align, t_transit, t_hold, frames):
 
 
 def _tunnel_basic(h, w, p):
-    h.frames(20, pressed=(_Keys.KEY_4,), tag="cruise", every=5)
+    h.frames(20, pressed=(_Keys.KEY_4,), tag="cruise", every=3)
     _tunnel(h, w, p, (0.6, 0.0, 0.8), 2.0, 3.0, 0.0, 480)
 
 

@@ -54,6 +54,23 @@ flight recorder reads the ship's ``_insystem_warp_transit`` (state probe)
 for the flight object and its public fields; both drive
 ``engine.core.loop.GameLoop``. A task that moves these keeps them callable
 (or repoints this recorder in the same commit) with the vectors unmoved.
+The flight recorder captures ET_IN_SYSTEM_WARP AT POST TIME (inside the
+AddEvent spy, before handlers): the destination's IsDoingInSystemWarp,
+warp state, pose, ``_current_speed``, whether its transit is live, the
+flight's public fields (the flight object last seen on the ship, so at the
+END post its fields as the flight ended; Task 15 keeps the flight's
+``speed_policy`` / ``exit_policy`` / ``ended_reason`` / ``drop_point`` /
+``drop_distance`` readable on that object, or repoints this recorder), and
+every ship's pose: Task 15's stop-and-callout must post at the same point
+of the motion as today.
+
+* Tasks 8, 9, 10, 11, 12, 14, 15, 16, 17 and 19 (every task whose code
+  posts an event this fixture observes): every event is observed by the
+  ``App.g_kEventManager.AddEvent`` spy (tests/helpers/p2_surface.Events,
+  installed on the manager by attribute). Native code that posts (a
+  callout included) must post through ``App.g_kEventManager.AddEvent``,
+  looked up at call time, or the task repoints the spy in the same
+  commit, with the vectors unmoved.
 
 RNG: the planner and the flights draw nothing; the dash scenes reach the
 SDK's Helm handlers only (no draw). Measured: every case identical seeded 7
@@ -262,21 +279,54 @@ class Flight:
                           self.state(ship), w.take()])
         return res
 
-    def state(self, ship):
-        w = self.w
-        we = ship.GetWarpEngineSubsystem()
-        f = self.flights.get(ship.GetName())
-        flight = None
-        if f is not None:
-            flight = [ps.enc(ps.public(f, n), w.labels) for n in (
+    def flight_fields(self, f):
+        return None if f is None else [
+            ps.enc(ps.public(f, n), self.w.labels) for n in (
                 "speed_policy", "exit_policy", "ended_reason", "drop_point",
                 "drop_distance")]
+
+    def state(self, ship):
+        """The ship's answers; its flight's public fields only while the
+        flight is LIVE (the ended flight's fields are the ones the END post
+        captured, at post time: post_capture)."""
+        w = self.w
+        we = ship.GetWarpEngineSubsystem()
+        flight = self.flight_fields(state_probe.read(
+            ship, "_insystem_warp_transit", None))
         return [pw.pose(ship, w.labels),
                 ps.call(ship, "IsDoingInSystemWarp", (), w.labels),
                 None if we is None else ps.call(we, "GetWarpState"),
                 flight,
                 pw.probe(ship, ("_current_speed", "_warp_consumed"),
                          w.labels)]
+
+    def post_capture(self, evt):
+        """An event's payload, and for ET_IN_SYSTEM_WARP what the world is
+        AT POST TIME (inside AddEvent, before any handler runs): the
+        destination's IsDoingInSystemWarp, warp state, pose, current speed
+        and live-flight presence; its flight's public fields (the flight
+        object last seen on the ship: at the END post its fields as the
+        flight ended); and every ship's pose (the target's among them)."""
+        w = self.w
+        out = pw.payload(evt, w.labels)
+        if int(evt.GetEventType()) != App.ET_IN_SYSTEM_WARP:
+            return out
+        ship = App.ShipClass_Cast(evt.GetDestination())
+        we = ship.GetWarpEngineSubsystem()
+        live = state_probe.read(ship, "_insystem_warp_transit", None)
+        if live is not None:
+            self.flights[ship.GetName()] = live
+        out.append(["at_post", [
+            ps.call(ship, "IsDoingInSystemWarp"),
+            None if we is None else ps.call(we, "GetWarpState"),
+            pw.pose(ship, w.labels),
+            pw.probe(ship, ("_current_speed",), w.labels),
+            state_probe.read(ship, "_insystem_warp_transit", None)
+            is not None,
+            self.flight_fields(self.flights.get(ship.GetName())),
+            [[name, pw.pose(o, w.labels)] for name, o in
+             sorted(w.ships.items())]]])
+        return out
 
     def fly(self, ship, n, every=15, until=None, each=None):
         """`n` loop ticks (stopping early once `until()` holds); a row every
@@ -509,6 +559,7 @@ def _run_flight(mp, spec):
         w, s, t = _flight_world(mp, kind=kind)
     w.take()
     fl = Flight(w)
+    w.mp.setattr(w.events, "extra", fl.post_capture)
     fn(fl, w, s, t)
     return fl.rows
 
@@ -768,19 +819,22 @@ def check_p2_warp_flight(doc):
     def warp_posts(rows):
         return [e[3] for r in rows for e in (r[-1] if r[0] in (
             "call", "tick") else []) if e[0] == et]
+    ended = {}
     for name in ("straight", "curved", "moving_target", "replan", "stop",
                  "set_ai", "clear_ai", "complete_stop", "parts_hold",
                  "mapped", "target_deleted", "target_other_set"):
         posts = warp_posts(cases[name])
-        assert posts[:1] == [[["GetBool", 1]]], (name, posts)
-        assert [["GetBool", 0]] in posts, (name, posts)
-    ended = {name: [r[5][3][2] if r[0] == "call" else r[2][3][2]
-                    for r in rows if r[0] in ("call", "tick", "until")
-                    and (r[5] if r[0] == "call" else r[2])[3]]
-             for name, rows in cases.items()}
-    assert "arrived" in ended["straight"]
-    assert "aborted" in ended["target_deleted"] or \
-        "aborted" in ended["target_other_set"]
+        assert posts[0][0] == ["GetBool", 1], (name, posts[:1])
+        ends = [p for p in posts if p[0] == ["GetBool", 0]]
+        assert ends, name
+        # At the END post: no live flight, no in-system warp, its reason.
+        at = ends[0][1][1]
+        assert at[0] == 0 and at[4] is False, (name, at)
+        ended[name] = at[5][2]
+        # At the START post: the flight is live.
+        assert posts[0][1][1][4] is True, name
+    assert ended["straight"] == "arrived", ended
+    assert ended["target_other_set"] == "aborted", ended
     handler = [r for r in cases["handler_stops"] if r[0] == "handler"]
     assert handler and handler[0][1], "the handler never ran"
 
