@@ -101,8 +101,18 @@ def _run_tick(ships, dt, ship_instances, monkeypatch):
     from engine import host_loop
     from tests.helpers import fake_instances
     from tests.helpers.hit_present_spy import observe
+    import App
     monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
     calls = observe(monkeypatch)
+    # The step scan reads the Ships roster (native App layer Stage 11+12
+    # Task B2): the ships go in one REGISTERED set, the torpedoes with them
+    # (share_one_set's set is outside the manager, so out of the roster).
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "TorpShieldImpactVfx")
+    for s in ships:
+        pSet.AddObjectToSet(s, s.GetName())
+    for t in projectiles._active:
+        t._containing_set = pSet
     iid = _h.create_instance(0)
     try:
         fake_instances.make({s: iid for s in ship_instances})
@@ -110,6 +120,7 @@ def _run_tick(ships, dt, ship_instances, monkeypatch):
         host_loop._combat_tick_boundary()   # as the host does (native damage)
     finally:
         _h.destroy_instance(iid)
+        App.g_kSetManager._sets.pop("TorpShieldImpactVfx", None)
     return [c["point"] for c in calls.shield_hits]
 
 

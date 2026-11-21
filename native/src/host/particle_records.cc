@@ -11,7 +11,7 @@
 // (`obj_iid`, the session map's) with the row's velocity, and an
 // unattached one is anchored at its object's store position (the Appc
 // contract: no Python GetWorldLocation / GetVelocity is called) and placed
-// through the frames table (vfx_tables.h place()).
+// through the Set rows' frames (vfx_tables.h place()).
 //
 // On the exact-FP list (DAUNTLESS_HOST_EXACT_FP_SOURCES): the age's `+= dt`,
 // the stop rules and the keys' products are Python's (particle_core.h).
@@ -671,7 +671,7 @@ bool describe(const cb::Mirror& m, const ParticleState& s, Desc* d, Skips& skips
 
 // The registry's descriptors in order: `ctx` nullptr, each in its own set's
 // coordinates (snapshot_descriptors()); else the feed's (no view: none; a
-// world-anchored one placed in render space through the frames table, or
+// world-anchored one placed in render space through the Set rows' frames, or
 // dropped).
 std::vector<Desc> build(const vfx::FeedCtx* ctx, Skips& skips) {
     const cb::Mirror& m = cb::mirror();

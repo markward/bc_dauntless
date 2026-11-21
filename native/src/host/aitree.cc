@@ -15,10 +15,10 @@
 
 #include "aitree.h"
 #include "combat_write_apply.h"  // THE ROW OBJECT TABLE (rowobj)
+#include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 #include "getters_internal.h"  // the owned-read type verdicts (owned_fast)
 #include "host_bindings.h"  // owned::try_ref_store (the `_current_child` store)
 #include "native_roster.h"
-#include "owned_descr.h"  // read-your-writes: pending_off_main
 
 #include "instance_dict.h"
 #include "condition_edges.h"  // the edges' row-proven reads (Stage 9+10 B1)
@@ -46,7 +46,9 @@
 namespace dauntless::host::aitree {
 namespace {
 
-// An owned reference (steals on construction).
+// An owned reference (steals on construction). Each release of a held
+// reference is a DAUNTLESS_REQUIRE_GIL chokepoint (gil_guard.h; Stage
+// 11+12 Task A1): a raw Py_DECREF pybind's Debug assert cannot see.
 class Ref {
 public:
     Ref() = default;
@@ -58,10 +60,17 @@ public:
         PyObject* old = p_;
         p_ = o.p_;
         o.p_ = nullptr;
-        Py_XDECREF(old);
+        if (old != nullptr) {
+            DAUNTLESS_REQUIRE_GIL("aitree Ref (assign)");
+            Py_DECREF(old);
+        }
         return *this;
     }
-    ~Ref() { Py_XDECREF(p_); }
+    ~Ref() {
+        if (p_ == nullptr) return;
+        DAUNTLESS_REQUIRE_GIL("aitree Ref (release)");
+        Py_DECREF(p_);
+    }
     PyObject* get() const { return p_; }
     // Hands the reference to the caller.
     PyObject* steal() {
@@ -625,10 +634,12 @@ int owned_fast(OwnedSlot& s, const Names* n, PyObject* node, long long* h) {
 #else
     namespace mg = method_getters::detail;
     if (resolve_owned(s, n) < 0) return -1;
-    // Read-your-writes (Stage 7b, spec §5.4): off the main thread with an
-    // owned write queued, the descriptor's Python body reads (it overlays
-    // the queue). On the main thread: one false bool.
-    if (owned_descr::pending_off_main()) return 0;
+    // No off-main read-your-writes branch here (Stage 11+12 Task A2, spec
+    // ruling 8): owned_get runs only inside the walk, which refuses any
+    // thread but native_combat._MAIN_IDENT first (require_main_walk); the
+    // off-main bodies that reach owned_set (dispatch_lost_focus_impl) and
+    // memo_row (aitree_eval_conditional) take the descriptor there by their
+    // own main-thread test, which follows this.
     PyObject* d = k1_built_dict(node);
     if (d == nullptr || !mg::str_keys_only(d)) return 0;
     PyObject* const name = n->*s.name;
@@ -1502,6 +1513,16 @@ PyObject* g_walk_observer = nullptr;
 // (THE PINS below).
 long g_op_depth = 0;
 
+// THE OPS PER TICK (native App layer Stage 11+12 Task B4, spec §5.2 B4 and
+// §15; our design, a Stage T sizing input; no answer depends on it): every
+// bridge op since the process started (OpScope: one plain increment, Release
+// too), and the ops of the last `aitree_tick_all` and the most in one
+// (aitree_bridge_counts()["ops_last_tick"] / ["ops_max_tick"]). A tick's ops
+// include those of walks nested in its ops' Python.
+unsigned long long g_ops = 0;
+unsigned long long g_ops_last_tick = 0;
+unsigned long long g_ops_max_tick = 0;
+
 // R4's lookup: the live object of AiNode / Condition row `h`, owned;
 // nullptr with ValueError (stale or unknown) or RuntimeError (the row is
 // live, its object gone). Defined with THE ROW TABLE below.
@@ -1952,6 +1973,7 @@ public:
     int condition_activate(std::int64_t cond, bool on) override;
     int condition_hook(std::int64_t cond, bool on) override;
     aw::VerdictState verdict_state(std::int64_t h, aw::Verdict v, bool on) override {
+        AllowPythonScope allow;
         return static_cast<aw::VerdictState>(
             condition_edges::verdict_state(h, static_cast<int>(v), on));
     }
@@ -1960,10 +1982,17 @@ public:
     int focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t keep,
                    std::int64_t* captured) override;
     std::int64_t focus_capture(std::int64_t node) override;
+    // (verdict_state, focus_capture, capture_has_no_hook and
+    // release_capture_quiet are NOT ops, but read Python objects -- the row
+    // object table, an instance's dict and type, a capture's reference --
+    // with no Python code run: each declares it with an AllowPythonScope,
+    // THE CORE'S GUARD below.)
     bool capture_has_no_hook(std::int64_t keep, bool got) override {
+        AllowPythonScope allow;
         return focus_edges::capture_has_no_hook(keep, got);
     }
     bool release_capture_quiet(std::int64_t keep) override {
+        AllowPythonScope allow;
         return focus_edges::capture_release_quiet(keep);
     }
 
@@ -1973,12 +2002,25 @@ private:
     bool breakdown_ = false;
 };
 
-// One op's extent (g_op_depth) and its P3 pin step.
+// One op's extent (g_op_depth) and its P3 pin step. Every op's entry is a
+// DAUNTLESS_REQUIRE_GIL chokepoint (gil_guard.h; Stage 11+12 Task A1).
+// THE CORE'S GUARD (Stage 11+12 Task B4, spec §5.2 B4, ruling 2; our
+// design): enter_core runs the core under a NoPythonScope; an op may run
+// Python, so it runs under an AllowPythonScope (`allow_`, a member: it is
+// in place before the GIL check, and restores the core's scope as the op
+// returns). Each op is counted (THE OPS PER TICK).
 struct OpScope {
-    OpScope() { ++g_op_depth; }
+    OpScope() {
+        DAUNTLESS_REQUIRE_GIL("aitree HostBridge op");
+        ++g_op_depth;
+        ++g_ops;
+    }
     ~OpScope() { --g_op_depth; }
     OpScope(const OpScope&) = delete;
     OpScope& operator=(const OpScope&) = delete;
+
+private:
+    AllowPythonScope allow_;
 };
 
 template <auto F>
@@ -3319,6 +3361,7 @@ PyObject* tick_name_of(const Names* n, int kind) {
 // order, the node fetched by handle (R4). 0, or -1 with a Python error.
 
 int HostBridge::init(int known) {
+    DAUNTLESS_REQUIRE_GIL("aitree HostBridge::init");
     if (known >= 0) {
         breakdown_ = known != 0;
         return 0;
@@ -3597,6 +3640,8 @@ int HostBridge::focus_hook(std::int64_t node, aw::FocusHook which, std::int64_t 
 // PlainAI / PreprocessingAI row) captured. focus_instance_of reads the
 // owned fields' keeps there: no Python code runs.
 std::int64_t HostBridge::focus_capture(std::int64_t node) {
+    AllowPythonScope allow;  // THE CORE'S GUARD (Task B4): not an op
+    DAUNTLESS_REQUIRE_GIL("aitree HostBridge::focus_capture");
     Ref ai(live_object(node));
     if (!ai) return -1;
     Ref inst(focus_instance_of_impl(c_, ai.get()));
@@ -4153,11 +4198,17 @@ int HostBridge::tree_nodes(std::int64_t root, std::vector<std::int64_t>* nodes) 
 // RecursionError). A walk nested inside a bridge op returns to
 // Python-running code: what it left in the walk state is pinned (P3), on
 // the error path too (final review M3). 0, or -1 with an error.
+// THE CORE'S GUARD (Stage 11+12 Task B4, spec §5.2 B4, ruling 2): the core
+// segment runs under a NoPythonScope (gil_guard.h), each bridge op and
+// Python-touching bridge call under an AllowPythonScope (OpScope, the
+// HostBridge declarations), so in Debug a Python touch reached from the
+// core outside them aborts, naming the chokepoint. The walk stays GIL-held.
 template <typename F>
 int enter_core(HostBridge& b, double g, std::int64_t* status, F&& body) {
     if (Py_EnterRecursiveCall(" in the AI tree walk")) return -1;
     int r;
     try {
+        NoPythonScope core;
         r = body(b, g, status);
     } catch (const std::bad_alloc&) {
         trim_visits();
@@ -4799,14 +4850,26 @@ int release_walk_state() {
     if (n == nullptr) return -1;
     const Ctx c{nullptr, n};
     HostBridge b(c, nullptr);
+    NoPythonScope core;  // a core segment (THE CORE'S GUARD, Task B4)
     return aw::release_walk_state(b);
 }
+
+// THE OPS PER TICK: one aitree_tick_all's ops (the roster's and the walk
+// state's release after it), recorded as it returns (the error path too).
+struct TickOps {
+    unsigned long long start = g_ops;
+    ~TickOps() {
+        g_ops_last_tick = g_ops - start;
+        if (g_ops_last_tick > g_ops_max_tick) g_ops_max_tick = g_ops_last_tick;
+    }
+};
 
 PyObject* tick_all(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2 || !PyDict_Check(args[1])) {
         PyErr_SetString(PyExc_TypeError, "aitree_tick_all(game_time, globals: dict)");
         return nullptr;
     }
+    const TickOps tick_ops;
     // Before the roster, which has touched no walk state yet.
     if (require_configured() < 0) return nullptr;
     if (require_main_walk() < 0) return nullptr;
@@ -5120,7 +5183,9 @@ PyObject* list_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
 // which no bridge op ran, and how many times each op ran (Stage 5c Task 5),
 // the roster's held ships (Task 8) and every call into Python this file
 // made, `python_calls` (Task 9; THE PYTHON CALL COUNT). Process lifetime;
-// tests.
+// tests. And THE OPS PER TICK (Stage 11+12 Task B4): `ops_last_tick`, the
+// bridge ops of the last aitree_tick_all, and `ops_max_tick`, the most in
+// one (Stage T's sizing).
 PyObject* bridge_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (nargs != 0) {
         PyErr_SetString(PyExc_TypeError, "aitree_bridge_counts()");
@@ -5140,6 +5205,9 @@ PyObject* bridge_counts(PyObject*, PyObject* const*, Py_ssize_t nargs) {
     if (!put("held_ships", g_held_ships)) return nullptr;
     // Every call into Python this file made (THE PYTHON CALL COUNT, Task 9).
     if (!put("python_calls", g_python_calls)) return nullptr;
+    // THE OPS PER TICK (Stage 11+12 Task B4): gauges, not counts.
+    if (!put("ops_last_tick", g_ops_last_tick) || !put("ops_max_tick", g_ops_max_tick))
+        return nullptr;
     return d.steal();
 }
 
@@ -5193,8 +5261,9 @@ PyMethodDef kDefs[] = {
      "aitree_list_counts() -> {stashed, child_store_c, child_store_attr} (test-only)."},
     {"aitree_bridge_counts", fast<bridge_counts>(), METH_FASTCALL,
      "aitree_bridge_counts() -> {walks, bridge_free_walks, <op>: count, "
-     "held_ships, python_calls}: the AI walk core's bridge ops and the calls "
-     "into Python the walk's host made (Stage 5c)."},
+     "held_ships, python_calls, ops_last_tick, ops_max_tick}: the AI walk "
+     "core's bridge ops, the calls into Python the walk's host made (Stage 5c), "
+     "and the ops of the last aitree_tick_all and the most in one (Stage 11+12)."},
     {"aitree_set_walk_observer", fast<set_walk_observer>(), METH_FASTCALL,
      "aitree_set_walk_observer(fn_or_None): TEST-ONLY. With a callable, the "
      "walk calls fn(node) at each node dispatch, where _dispatch_ai calls "

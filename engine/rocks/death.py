@@ -33,7 +33,10 @@ kMaxQueuedSpecs = 256
 # docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 "C2
 # countdowns"; native/src/host/countdown_walks.h): a C table of {rock,
 # time_left}, appended by begin(), walked by advance() after the ghosts.
-_ghosts: list = []          # [{"a", "b", "time_left"}], one per masked pair
+# The ghost pairs are native too (Stage 11+12 Task C3; spec
+# docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §6.2 C3;
+# native/src/host/rock_ghosts.h): a C table of {a, b, time_left}, appended
+# by _ghost(), walked first by advance().
 _vfx_specs: list = []
 _warned_setless = False
 
@@ -49,6 +52,9 @@ class DeathVfxSpec:
 is_dying_rock = _h.rock_death_is_dying
 #: The dying table read back: fresh {"rock", "time_left"} dicts, in order.
 entries = _h.rock_death_entries
+#: The ghost pair table read back: fresh {"a", "b", "time_left"} dicts, in
+#: order.
+ghost_entries = _h.ghosts_entries
 
 
 def _life(rock) -> float:
@@ -319,46 +325,16 @@ def _set_pairs(objs, on) -> None:
 
 
 def _ghost(objs) -> None:
-    """Mask every pair in `objs`; each is unmasked by _advance_ghosts once its
-    contact spheres are clear, or after kGhostMaxTime."""
+    """Mask every pair in `objs`, then ghost each (the native table,
+    rock_ghosts.h): unmasked by the walk once its contact spheres are clear,
+    or after kGhostMaxTime."""
     _set_pairs(objs, False)
-    for i, a in enumerate(objs):
-        for b in objs[i + 1:]:
-            _ghosts.append({"a": a, "b": b, "time_left": breakup.kGhostMaxTime})
-
-
-def _advance_ghosts(dt: float) -> None:
-    from engine.appc.collisions import ghost_peer_gone, spheres_clear
-    done = []
-    for g in list(_ghosts):
-        g["time_left"] -= dt
-        a, b = g["a"], g["b"]
-        if ghost_peer_gone(a) or ghost_peer_gone(b):
-            done.append(g)               # dropped; _set_pairs is raise-safe
-        elif g["time_left"] <= 0.0:
-            done.append(g)
-        else:
-            try:
-                clear = spheres_clear(a, b, breakup.kGhostSeparationMarginGU)
-            except Exception as e:
-                dev_mode.log_swallowed("rock ghost separation", e)
-                clear = True             # deliberate fail-open, logged
-            if not clear:
-                continue
-            done.append(g)
-        _set_pairs([a, b], True)
-    _remove_entries(_ghosts, done)
-
-
-def _remove_entries(registry: list, done: list) -> None:
-    """Drop `done` from `registry` by identity. Anything appended while the
-    caller was iterating (a handler that killed another rock) survives."""
-    registry[:] = [e for e in registry if not any(e is d for d in done)]
+    _h.ghosts_add(objs)
 
 
 def advance(dt: float) -> None:
-    """The ghost pairs (Python), then the dying countdown (C,
-    countdown_walks.h). retire() dispatches ET_OBJECT_DESTROYED /
+    """The ghost pairs (C, rock_ghosts.h THE WALK), then the dying countdown
+    (C, countdown_walks.h). retire() dispatches ET_OBJECT_DESTROYED /
     EXITED_SET / ET_DELETE_OBJECT_PUBLIC synchronously, and a handler may
     kill another rock (begin() appends): the countdown walks a SNAPSHOT,
     `time_left -= dt`, each rock at `<= 0.0` dropped and, unless a mission
@@ -366,8 +342,7 @@ def advance(dt: float) -> None:
     it (dead: a death script's SetLifeTime also registers the rock there),
     `ship_death.retire(rock)` (looked up by name at every call); then only
     what it processed is removed, by identity."""
-    if _ghosts:
-        _advance_ghosts(dt)
+    _h.ghosts_advance(dt)
     _h.rock_death_advance(dt)
 
 
@@ -381,7 +356,7 @@ def reset() -> None:
     global _warned_setless
     _warned_setless = False
     _h.rock_death_reset()
-    _ghosts.clear()
+    _h.ghosts_clear()
     _vfx_specs.clear()
 
 

@@ -17,9 +17,9 @@
 //
 // Each function is a line-for-line port of the Python function named in its
 // comment in projectile_geometry.cc, reading the Mirror, its TransformStore
-// and the step's frame table. Floats are Python's: double, the same operand
-// order, py_min / py_max in Python's argument order, `** 0.5` as py_pow,
-// Length as std::sqrt, math.sin as py_sin, math.acos as libm acos after the
+// and the Set rows' frames (frames_table.h). Floats are Python's: double,
+// the same operand order, py_min / py_max in Python's argument order,
+// `** 0.5` as py_pow, Length as std::sqrt, math.sin as py_sin, math.acos as libm acos after the
 // clamp, every NaN branch as Python's. Handles are Object rows for ships and
 // targets, Set rows for sets; -1 is Python's None.
 //
@@ -134,9 +134,10 @@ struct GuideResult {
         // _guide's answer: `writes[0..n_writes)` in Python's write order
         // (possibly none: an early return).
         done,
-        // A set with no frame-table entry (`frame_set`). Nothing has been
-        // decided or written (no can_detect has run). A caller that gets
-        // the frame can install it and call guide_torpedo AGAIN.
+        // A set whose row frame is unresolved (`frame_set`; frame_of
+        // raised at its door). Nothing has been decided or written (no
+        // can_detect has run). A caller that gets the frame pushed can
+        // call guide_torpedo AGAIN.
         need_frame,
         // The steer point cannot be computed (a mount the shot has not
         // attributed and the mirror cannot tell, or a posed target whose

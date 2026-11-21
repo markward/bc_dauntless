@@ -80,8 +80,13 @@ def map_of(system: str):
 
 
 def reset_cache() -> None:
-    """Drop the cached index so the next call rebuilds it. For tests."""
+    """Drop the cached index so the next call rebuilds it (tests; a map
+    reload), and push every live set's frame again: the frame on each Set
+    row is resolved from this index (native App layer Stage 11+12 Task A3,
+    ruling 9: native_combat.push_set_frame is the frame's one writer)."""
     _index.cache_clear()
+    from engine.appc import native_combat  # hot-import: cycle via App
+    native_combat.repush_set_frames()
 
 
 def for_set(set_name: str) -> tuple | None:

@@ -14,6 +14,7 @@
 // (list_dealloc and list clear walk backwards).
 #include "tick_queues.h"
 #include "walk_support.h"  // while_handling
+#include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 
 #include <deque>
 #include <utility>
@@ -230,12 +231,14 @@ bool two_args(const char* fn, Py_ssize_t nargs) {
 }
 
 PyObject* post_alert(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_alert");
     if (!two_args("tickq_post_alert", nargs)) return nullptr;
     store().alerts.emplace_back(Py_NewRef(args[0]), Py_NewRef(args[1]));
     Py_RETURN_NONE;
 }
 
 PyObject* post_group(PyObject*, PyObject* group) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
     std::vector<PyObject*>& groups = store().groups;
     for (PyObject* g : groups)
         if (g == group) Py_RETURN_NONE;
@@ -244,22 +247,26 @@ PyObject* post_group(PyObject*, PyObject* group) {
 }
 
 PyObject* post_condition(PyObject*, PyObject* evt) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_condition");
     store().conditions.push_back(Py_NewRef(evt));
     Py_RETURN_NONE;
 }
 
 PyObject* drain(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues drain");
     if (drain_alerts() < 0 || drain_groups() < 0 || drain_conditions() < 0)
         return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* drain_conditions_fn(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues drain_conditions_fn");
     if (drain_conditions() < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
 PyObject* clear(PyObject*, PyObject* arg) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues clear");
     Kind kind;
     if (parse_kind(arg, &kind) < 0) return nullptr;
     Store& s = store();
@@ -302,6 +309,7 @@ PyObject* list_of(std::vector<PyObject*> copy) {
 }
 
 PyObject* snapshot(PyObject*, PyObject* arg) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues snapshot");
     Kind kind;
     if (parse_kind(arg, &kind) < 0) return nullptr;
     Store& s = store();
@@ -341,6 +349,7 @@ PyObject* snapshot(PyObject*, PyObject* arg) {
 }
 
 PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues install_fn");
     if (!two_args("tickq_install", nargs)) return nullptr;
     for (Py_ssize_t i = 0; i < 2; ++i) {
         if (!PyCallable_Check(args[i])) {

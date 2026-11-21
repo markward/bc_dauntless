@@ -1,5 +1,7 @@
 # Collisions into the sim tick — map (roadmap decision 10)
 
+> **Historical (before Stage 11+12):** `debris_chunk.tick` is now a native chunk tick (`chunks_tick`), `collisions.spheres_clear` and `collision_oracle.py` are gone (the walk and its impact/grind decisions are C; the oracle and its differential are retired), and `set_frames` / `combat_step_frames` are replaced by the frames table on the Set row. Line numbers below are the old code.
+
 Worktree read: `.claude/worktrees/native-combat-k3` (branch `ws/combat-launch-cache`, HEAD `5163932f4`).
 HL = `engine/host_loop.py`, COL = `engine/appc/collisions.py`, LP = `engine/core/loop.py`.
 Line numbers are this worktree's. The event inventory's `HL:12825-12828` is now HL:12843-12847.

@@ -2130,70 +2130,14 @@ class ShipClass(DamageableObject):
     #   pSub  = pShip.GetNextSubsystemMatch(kIter)
     #   while (pSub != None): ...
 
-    def StartGetSubsystemMatch(self, match_type=None):
-        """Return an iterator over subsystems matching `match_type`.
-
-        `match_type` is one of BC's CT_* int type tags from App.py
-        (`CT_WEAPON_SYSTEM == 32797`; the class it is registered against in
-        engine.appc.object_types is `WeaponSystemProperty`, a design-time
-        template, NOT a subsystem class). Match is by isinstance check
-        against the subsystem's class hierarchy — WeaponSystem and its
-        subclasses (PhaserSystem, TorpedoSystem, PulseWeaponSystem,
-        TractorBeamSystem) match CT_WEAPON_SYSTEM.
-
-        The CT_* tag -> subsystem-class table lives in
-        engine.appc.subsystem_types (shared with GetObjType/IsTypeOf — see
-        that module for why a shared table exists at all). A Property class
-        passed directly in the tag slot is still accepted; see
-        object_types.resolve_class for why that path cannot be deleted.
-
-        Returns an opaque iterator handle. `None` filter terminates
-        immediately (SDK pattern: callers expect either matches or a
-        clean exit; mid-walk None is undefined)."""
-        # Function-local import — App imports ships at module level, so a
-        # top-level import here would loop.
-        from engine.appc.subsystem_types import subsystem_class_for_ct
-        if match_type is None:
-            return iter(())
-        candidates = [
-            self._sensor_subsystem, self._impulse_engine_subsystem,
-            self._warp_engine_subsystem, self._torpedo_system,
-            self._phaser_system, self._pulse_weapon_system,
-            self._tractor_beam_system, self._shield_subsystem,
-            self._power_subsystem, self._repair_subsystem,
-            self._cloaking_subsystem, self._hull,
-        ]
-        # SDK CT_* int type tag → subsystem class. SDK callers commonly pass
-        # one of CT_WEAPON_SYSTEM (FireScript), CT_SENSOR_SUBSYSTEM
-        # (NoSensorsEvasive's ConditionSystemDisabled),
-        # CT_WARP_ENGINE_SUBSYSTEM (WarpBeforeDeath), CT_HULL_SUBSYSTEM /
-        # CT_SHIELD_SUBSYSTEM / CT_IMPULSE_ENGINE_SUBSYSTEM
-        # (SelectTarget.RateSubsystemForTargeting), CT_PHASER_SYSTEM /
-        # CT_TORPEDO_SYSTEM / etc. (Conditions/ConditionCriticalSystemBelow
-        # via pSubsystem.GetObjType()). CT_SHIP_SUBSYSTEM is the base class —
-        # every subsystem matches. Unknown/stub match_type -> subsystem_class_
-        # for_ct returns None -> empty iter, so SDK while-loops terminate
-        # cleanly.
-        target_class = subsystem_class_for_ct(match_type)
-        if target_class is None:
-            return iter(())
-        return iter([s for s in candidates if s is not None and isinstance(s, target_class)])
-
-    def GetNextSubsystemMatch(self, iterator=None):
-        """Pull the next subsystem from an iterator returned by
-        StartGetSubsystemMatch. Returns None when exhausted (SDK
-        while-loop termination contract)."""
-        if iterator is None:
-            return None
-        try:
-            return next(iterator)
-        except StopIteration:
-            return None
-
-    def EndGetSubsystemMatch(self, iterator=None):
-        """No-op cleanup hook. Python iterators are GC'd; SDK callers
-        invoke this for symmetry with the native Appc iterator API."""
-        pass
+    # StartGetSubsystemMatch / GetNextSubsystemMatch / EndGetSubsystemMatch
+    # are C methods (c_getters._match_getters; native/src/host/
+    # subsystem_match.h), installed right after this class body. The CT_*
+    # tag -> subsystem-class table is engine.appc.subsystem_types' (shared
+    # with GetObjType / IsTypeOf), pushed to C at that module's import; a
+    # Property class in the tag slot (a pre-flip save) and any other
+    # non-int filter go to its subsystem_class_for_ct, and a None or unknown
+    # filter is an empty iterator, so SDK while-loops terminate cleanly.
 
     # --- Death script (SDK App.py:5476-5478) --------------------------------
     # Missions attach a per-object death callback:

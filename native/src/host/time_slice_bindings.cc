@@ -8,6 +8,7 @@
 #include "instance_dict.h"
 #include "native_context.h"
 #include "time_slice_table.h"
+#include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 
 #include <cmath>
 #include <cstdint>
@@ -85,6 +86,7 @@ PyTypeObject* record_type() {
 }
 
 PyObject* new_record(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice new_record");
     PyTypeObject* type = record_type();
     if (type == nullptr) return nullptr;
     Record* r = PyObject_New(Record, type);
@@ -279,6 +281,7 @@ PyTypeObject* table_type() {
 }
 
 PyObject* new_table(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice new_table");
     PyTypeObject* type = table_type();
     if (type == nullptr) return nullptr;
     TableObj* o = PyObject_GC_New(TableObj, type);
@@ -361,6 +364,7 @@ bool as_int64(PyObject* v, std::int64_t* out) {
 // ── TimeSliceProcess ────────────────────────────────────────────────────────
 
 PyObject* set_priority(PyObject* self, PyObject* p) {
+    DAUNTLESS_REQUIRE_GIL("time_slice set_priority");
     std::int64_t v = 0;
     if (!as_int64(p, &v)) return nullptr;
     Record* r = need_record(self, "_priority");
@@ -370,11 +374,13 @@ PyObject* set_priority(PyObject* self, PyObject* p) {
 }
 
 PyObject* get_priority(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice get_priority");
     Record* r = need_record(self, "_priority");
     return r != nullptr ? PyLong_FromLongLong(r->st.priority) : nullptr;
 }
 
 PyObject* set_delay(PyObject* self, PyObject* d) {
+    DAUNTLESS_REQUIRE_GIL("time_slice set_delay");
     PyObject* f = PyNumber_Float(d);   // float(d)
     if (f == nullptr) return nullptr;
     const double v = PyFloat_AS_DOUBLE(f);
@@ -386,11 +392,13 @@ PyObject* set_delay(PyObject* self, PyObject* d) {
 }
 
 PyObject* get_delay(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice get_delay");
     Record* r = need_record(self, "_delay");
     return r != nullptr ? PyFloat_FromDouble(r->st.delay) : nullptr;
 }
 
 PyObject* set_delay_uses_game_time(PyObject* self, PyObject* v) {
+    DAUNTLESS_REQUIRE_GIL("time_slice set_delay_uses_game_time");
     PyObject* i = PyNumber_Long(v);   // `1 if int(v) else 0`
     if (i == nullptr) return nullptr;
     const int truth = PyObject_IsTrue(i);
@@ -403,12 +411,14 @@ PyObject* set_delay_uses_game_time(PyObject* self, PyObject* v) {
 }
 
 PyObject* get_delay_uses_game_time(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice get_delay_uses_game_time");
     Record* r = need_record(self, "_delay_uses_game_time");
     return r != nullptr ? PyLong_FromLong(r->st.game ? 1 : 0) : nullptr;
 }
 
 PyObject* process_update(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                          PyObject* kwnames) {
+    DAUNTLESS_REQUIRE_GIL("time_slice process_update");
     static const char* const names[] = {"dTimeAvailable"};
     PyObject* dt[1];
     if (!bind("Update", names, 1, 0, args, nargs, kwnames, dt)) return nullptr;
@@ -423,6 +433,7 @@ PyObject* process_update(PyObject*, PyObject* const* args, Py_ssize_t nargs,
 
 PyObject* pmp_update(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                      PyObject* kwnames) {
+    DAUNTLESS_REQUIRE_GIL("time_slice pmp_update");
     static const char* const names[] = {"dTimeAvailable"};
     PyObject* dt[1];
     if (!bind("Update", names, 1, 0, args, nargs, kwnames, dt)) return nullptr;
@@ -492,6 +503,7 @@ PyObject* pmp_update(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 // and append. A process with no record is a TypeError (our design: the
 // Python body would register any object and fail at the next tick).
 PyObject* manager_add(PyObject* self, PyObject* proc) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_add");
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
     Record* r = record_of(proc);
@@ -536,6 +548,7 @@ PyObject* manager_add(PyObject* self, PyObject* proc) {
 // mark whichever manager set it (S12/S13). An object with no record has no
 // mark to clear.
 PyObject* manager_remove(PyObject* self, PyObject* proc) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_remove");
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
     Record* r = record_of(proc);
@@ -558,6 +571,7 @@ PyObject* manager_remove(PyObject* self, PyObject* proc) {
 }
 
 PyObject* manager_clear(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_clear");
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
     bool ok = true;
@@ -573,6 +587,7 @@ PyObject* manager_clear(PyObject* self, PyObject*) {
 
 // _live(): compact, then a new list of the live processes in order.
 PyObject* manager_live(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_live");
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
     PyObject* list = PyList_New(0);   // before the walk: the walk allocates no GC object
@@ -596,6 +611,7 @@ PyObject* manager_live(PyObject* self, PyObject*) {
 }
 
 PyObject* manager_count(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_count");
     TableObj* t = table_of(self);
     if (t == nullptr) return nullptr;
     std::size_t n = 0;
@@ -614,6 +630,7 @@ PyObject* manager_count(PyObject* self, PyObject*) {
 // (the Python body's locals); the core picks one per process (S7).
 PyObject* manager_tick(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                        PyObject* kwnames) {
+    DAUNTLESS_REQUIRE_GIL("time_slice manager_tick");
     static const char* const names[] = {"game_time", "real_time"};
     PyObject* a[2];
     if (!bind("tick", names, 2, 2, args, nargs, kwnames, a)) return nullptr;

@@ -39,6 +39,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace dauntless::host::native_roster {
 
@@ -103,5 +104,28 @@ private:
 // The handle the set index holds for `obj` now (an owned, live object), or
 // `fallback` when no set holds it.
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback);
+
+// The scene reconcile's reads (Stage 11+12 Task D3, render_reconcile.h):
+//   set_order: the set order the rosters walk (g_kSetManager._sets' values,
+//   pushed at every write of that dict), after sets.current_manager_sync
+//   (as roster::Cursor::begin): NEW references in `out`; 0, or -1 with the
+//   sync's error set.
+//   set_ships: host_loop._iter_ships_in_set(set) -- list(set._objects.
+//   values()) filtered by isinstance(obj, ShipClass) -- from the index:
+//   every entry in dict slot order, WITH multiplicity and LEAVING entries
+//   included (as `_objects` still holds them), whose record says ship
+//   (roster::Kind::Ships, iter_ships' rule: the add door's isinstance
+//   ShipClass, re-pushed by native_combat.reclassify; rocks included).
+//   NEW references in `out`; an unknown set (never held a member) has none.
+int set_order(std::vector<PyObject*>& out);
+void set_ships(PyObject* set, std::vector<PyObject*>& out);
+
+// The contact view's ships (Stage 11+12 Task E2, contacts_refresh.h):
+// contact_index.ships_in(set) -- the DISTINCT live ShipClass members not
+// leaving, first-entry order -- from the index, NEW references in `out`
+// (nothing for an unknown set). A set's contact bucket is rebuilt when a
+// raising class test erased it, as the view's own read does (Python may
+// run there: isinstance); throws pybind11::error_already_set then.
+void contact_ships(PyObject* set, std::vector<PyObject*>& out);
 
 }  // namespace dauntless::host::native_roster

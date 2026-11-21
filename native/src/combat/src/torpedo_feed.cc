@@ -120,7 +120,7 @@ Item build_item(const Mirror& m, const TorpedoFeedCtx& ctx,
     // pos = in_view(...) -- both builders' first step (to_render is
     // view_to_render of it).
     const std::optional<Vec3> view_pos =
-        detail::in_view(m, ctx.frames, ctx.view, cset, p);
+        detail::in_view(m, ctx.view, cset, p);
     if (!view_pos) return it;
     if (!fits_c_int(v.num_flares) || !fits_c_int(v.id))
         skip(TorpedoSkip::CInt, "num_flares or id outside a C int");

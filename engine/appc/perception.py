@@ -62,7 +62,9 @@ See docs/superpowers/specs/2026-08-16-contact-index-and-perception-design.md.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+
+import _dauntless_host as _h
 
 from engine.appc import contact_index, sensor_contacts, sensor_media, sets, ship_death
 from engine.appc.subsystems import _get_xyz
@@ -287,27 +289,18 @@ def target_verdict(observer, target) -> tuple:
 
 def refresh_distances(contacts: tuple, observer) -> tuple:
     """*contacts* with every record's `surface_gu` re-measured from this
-    frame's positions; nothing else re-derived. One
-    `contact_index.ship_positions_in` read for the observer's set; a ship
-    absent from it keeps its record unchanged (the next re-derivation drops
-    it)."""
-    if observer is None or not contacts:
-        return contacts
-    pSet = observer.GetContainingSet()
-    if not isinstance(pSet, sets.SetClass):
-        return contacts
-    ox, oy, oz = _get_xyz(observer)
-    positions = dict(contact_index.ship_positions_in(pSet))
-    out = []
-    for c in contacts:
-        xyz = positions.get(c.ship)
-        if xyz is None:
-            out.append(c)
-            continue
-        dx, dy, dz = xyz[0] - ox, xyz[1] - oy, xyz[2] - oz
-        out.append(replace(
-            c, surface_gu=_surface_gu(dx * dx + dy * dy + dz * dz, c.ship)))
-    return tuple(out)
+    frame's positions; nothing else re-derived. A ship absent from the
+    observer's set keeps its record (the SAME object; the next
+    re-derivation drops it); so does a planet, whose position the ship
+    list never carries.
+
+    In C (`_h.contacts_refresh`, native/src/host/contacts_refresh.h; native
+    App layer Stage 11+12 Task E2): the observer's position, one read of
+    the set's ship positions from the transform store, `_surface_gu`'s
+    arithmetic and a record built as `dataclasses.replace` builds it.
+    `_surface_gu` below stays for `perceived_by` and `measure_surface_gu_to`.
+    """
+    return _h.contacts_refresh(contacts, observer)
 
 
 def _surface_gu(dist_sq: float, ship) -> float:

@@ -89,6 +89,11 @@ def test_player_ship_visible_while_cutscene_camera_active_in_bridge_state():
     assert cc is not None
 
     from engine import hull_visibility
+    from tests.helpers import fake_instances
+    # The player's instance is a session-map entry (the hide mask's bits
+    # live on the render roster's entries: native App layer Stage 11+12
+    # Task D2).
+    owner = fake_instances.make({ship: 7})
 
     # On the bridge in state (is_bridge True) BUT a cutscene camera owns the
     # frame → effective is_bridge False → no hide reason, ship visible.
@@ -103,6 +108,7 @@ def test_player_ship_visible_while_cutscene_camera_active_in_bridge_state():
                                     spv_open=False)
     assert hull_visibility.hidden_iids() == frozenset({7})
     hull_visibility.clear()
+    owner.clear()
     App.g_kSetManager.DeleteSet("DryDock")
 
 

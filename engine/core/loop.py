@@ -56,7 +56,6 @@ class GameLoop:
         from engine.appc.time_slice import g_kAIManager
         from engine.appc.ai_driver import tick_all_ai
         from engine.appc.ship_motion import tick_all_ship_motion
-        from engine.appc.planet import evaluate_proximity_checks
         from engine.appc.defensive_cloak import tick_defensive_cloak
         game_time = App.g_kTimerManager.get_time()
         real_time = App.g_kRealtimeTimerManager.get_time()
@@ -94,7 +93,7 @@ class GameLoop:
         # ConditionInRange register ProximityChecks; the per-tick sweep
         # fires events when objects cross the radius boundary.
         with _prof.scope("gl.proximity"):
-            evaluate_proximity_checks()
+            _proximity_pass()
         # NO avoidance phase here, deliberately. Avoidance is BC's
         # AvoidObstacles PREPROCESSOR, dispatched inside tick_all_ai above as
         # part of each ship's AI tree -- see docs/reference/engine/avoidance-duplication.md.
@@ -164,6 +163,19 @@ class GameLoop:
     @property
     def game_time(self) -> float:
         return App.g_kTimerManager.get_time()
+
+
+def _proximity_pass() -> None:
+    """GameLoop.tick's proximity stage: one C pass (planet.
+    evaluate_proximity_checks; native/src/host/proximity_pass.h), whose
+    store reports run with the GIL released (Stage 11+12 Task B3), then
+    their compute timer to the profiler as prox.compute under gl.proximity,
+    raise or not (native_combat.site_compute_taken, the B1 drivers' rule)."""
+    from engine.appc.planet import evaluate_proximity_checks
+    try:
+        evaluate_proximity_checks()
+    finally:
+        native_combat.site_compute_taken(native_combat.TIMER_PROX_REPORT)
 
 
 def _update_ship_subsystems() -> None:

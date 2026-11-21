@@ -1,0 +1,130 @@
+// native/src/host/debris_chunks.h
+//
+// DEBRIS CHUNKS, NATIVE (native App layer Stage 11+12 Task C2; spec
+// docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §6.2
+// C2, ruling 19). A detached hull chunk (engine/appc/debris_chunk.py) is a
+// RECORD in the collision store (collision_store.h ChunkRow: the pose the
+// native collision step reads IS the chunk), its place in the store's live
+// order (spawn order, oldest first), and its Python object in this file's
+// table (key -> the DebrisChunk, strong: the deleted module list `_live`).
+// DebrisChunk is a thin class: its getters are C method descriptors over
+// the record (method_getters.cc kFixed; the install table is
+// engine/appc/c_getters.py's _debris_chunks()), and its __dict__ holds only
+// what is a Python object: `_ckey` (the record's key, while live), `iid`,
+// `component_cells`, `_origin_ref` (a weakref to the parent: a chunk
+// outlives it by design), `_cset` (the containing set object, what
+// GetContainingSet returns).
+//
+// THE TICK (chunks_tick(dt), the deleted debris_chunk.tick, in its order):
+//   1. the cap eviction: while the live count > debris_chunk.kMaxLiveChunks
+//      (the module global, read at each tick: turnable live), the oldest is
+//      released and its render instance destroyed;
+//   2. every live chunk's integration: loc += vel * dt, then the rotation
+//      R . (R_pitch . R_yaw . R_roll) (TGMatrix3.MakeRotation and
+//      MultMatrix, bit for bit; X, then Z, then Y), a zero tumble skipped;
+//   3. per chunk, after EVERY chunk moved: the parent mask's release (the
+//      mask is dropped when the parent is gone, or once the chunk is clear
+//      of its CONTACT boundary: |loc - p|^2 >= (radius * COLLISION_RADIUS_
+//      SCALE + contact_radius(parent))^2, p = parent.GetWorldLocation(); the
+//      parent and both collisions names read through Python, as the deleted
+//      body read them), then the transform push: the set handle refreshed
+//      from `_cset` (the deleted push_chunk's read), the mesh origin
+//      loc - R . centroid shifted into the VIEWED set's coordinates
+//      (frames_rows::view_handle(), pushed by the caller just before:
+//      host_loop pushes frames.viewing_set()) and pushed as the row-major
+//      TRS matrix (rotation * render_scale); outside the viewed frame the
+//      instance is hidden (once), and shown again (once) when it returns.
+//   The frame is frames.py's for ANY set, from the Set row (step_scan.h
+//   offset_between, the K3/K4 reader: no set-manager filter), so a set
+//   never AddSet-ed, or DeleteSet-ed while its chunk lives (the chunk holds
+//   it, so its row lives on), is placed as frames.py places it.
+//   A swallow is the deleted body's `except Exception as _e:
+//   dev_mode.log_swallowed("debris chunk transform push", _e)`: a chunk
+//   with no centroid (AttributeError), and a frame frames.py raises on (an
+//   unresolved frame: a broken map, ruling A3-2; or a set handle with no
+//   live row, unreachable while the chunk holds its set): ValueError,
+//   counted "frames", nothing pushed. A raise in the integration or the
+//   mask release propagates, as it did.
+//
+// RELEASE (eviction, chunks_clear): the record, its collision state and its
+// place are forgotten, `_ckey` leaves the __dict__ (collision_state then
+// reads the defaults, as after the deleted release_chunk) and the record's
+// last values stay in it as `_crow` (a capsule): a released chunk keeps
+// answering its getters (a ghost pair's unmask reads its GetObjID after the
+// eviction), and a later chunk's key is never one of its. Then, when
+// destroying, its render instance is destroyed (instance_ops.h).
+//
+// An `iid` that is not an InstanceId (a test double) draws nothing: the
+// tick's renderer calls for it are skipped (a null renderer's outcome).
+//
+// RENDER OBSERVER (TEST ONLY; chunks_set_render_observer(fn), no argument:
+// off): fn(name, iid, value) for each renderer call, before it is applied,
+// name "set_visible" (value the flag), "set_world_transform" (the 16
+// doubles, a list), "destroy_instance" (None); iid the chunk's `iid`.
+//
+// Bindings (install):
+//   chunk_spawn(chunk, iid, origin_ship, cells, mass, radius, scale,
+//               centroid, loc, rot9, vel, angular, obj_id, set,
+//               render_scale) -> key
+//   chunks_tick(dt)
+//   chunks_live() -> [chunk, ...]            live order
+//   chunks_clear(destroy=False)              every chunk released; with
+//                                            `destroy`, its instance too
+//   chunk_row(chunk) -> (loc, rot9, vel, ang|None, frame_hidden, mass,
+//                        radius, scale, obj_id, set_handle,
+//                        centroid|None, cells, live)
+//   chunk_set(chunk, what, value)            what: "loc", "vel", "ang",
+//                                            "frame_hidden", "set"
+//   chunks_set_render_observer(fn=None)      TEST ONLY
+//   chunks_counts() -> {"frames": n}         unresolved-frame skips since
+//                                            the last chunks_clear
+// Main thread, the GIL held; a write refuses inside a released compute.
+#pragma once
+
+#include <Python.h>
+
+#include <pybind11/pybind11.h>
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace dauntless::combat {
+struct ChunkRow;
+}
+
+namespace dauntless::host::debris_chunks {
+
+void install(pybind11::module_& m);
+
+// ── For the rock ghost pairs (rock_ghosts.h, Stage 11+12 Task C3) ─────────
+// `any(c is chunk for c in live())` (the deleted collisions.ghost_peer_gone's
+// chunk rule): `chunk`'s `_ckey` names a live record whose object is
+// `chunk`. Never raises (an unreadable dict reads as not live).
+bool is_live(PyObject* chunk);
+// `chunk`'s record (the live row, else its released copy), what its C
+// getters read; nullptr with the error set (TypeError: neither).
+const dauntless::combat::ChunkRow* record_of(PyObject* chunk);
+
+// ── For the collision step's roster (Stage 11+12 Task C1) ─────────────────
+// The live chunks in their live order (oldest first): (key, chunk), the
+// chunk BORROWED from the table, exactly the entries chunks_live() lists
+// (a key with no object is skipped, as it skips it).
+std::vector<std::pair<std::int64_t, PyObject*>> live_entries();
+
+// ── The C method descriptors (kFixed; c_getters._debris_chunks()) ─────────
+// Each reads `self`'s record: the live row (`_ckey`), else its released
+// copy (`_crow`); TypeError for an object with neither.
+PyObject* get_world_location(PyObject* self, PyObject*);
+PyObject* get_translate(PyObject* self, PyObject*);
+PyObject* set_translate_xyz(PyObject* self, PyObject* const* args,
+                            Py_ssize_t nargs, PyObject* kwnames);
+PyObject* get_world_rotation(PyObject* self, PyObject*);
+PyObject* get_velocity(PyObject* self, PyObject*);
+PyObject* get_radius(PyObject* self, PyObject*);
+PyObject* get_mass(PyObject* self, PyObject*);
+PyObject* get_scale(PyObject* self, PyObject*);
+PyObject* get_obj_id(PyObject* self, PyObject*);
+PyObject* get_containing_set(PyObject* self, PyObject*);
+
+}  // namespace dauntless::host::debris_chunks

@@ -171,10 +171,13 @@ def tick_defensive_cloak(dt: float) -> None:
     its entries delivered at the end of this call's own effect-queue
     session (see the module docstring). Refusals are counted and logged
     once; the step never falls back to Python (R4, R5)."""
-    from engine.appc import effect_queue
+    from engine.appc import effect_queue, native_combat
     with effect_queue.session():
-        refused, not_stock = _host.combat_defensive_cloak_step(
-            float(dt), dev_mode.is_enabled())
+        try:
+            refused, not_stock = _host.combat_defensive_cloak_step(
+                float(dt), dev_mode.is_enabled())
+        finally:
+            native_combat.site_compute_taken(native_combat.TIMER_CLOAK)
         for why, n in refused.items():
             if n:
                 _counts[why] += n

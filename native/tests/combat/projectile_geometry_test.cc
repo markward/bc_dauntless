@@ -40,7 +40,15 @@ struct World {
         m.set_global_f(Global::SHIELD_ELLIPSOID_AXIS_SCALE, std::sqrt(3.0));
         m.set_global_f(Global::LEAD_ACCEL_K, 0.5);
     }
-    int64_t set() { return m.register_row(Kind::Set); }
+    // A set's frame starts UNRESOLVED (frame_of raised at its door: the
+    // kernel asks for it, as for a set the per-step table lacked) until
+    // frames() writes one (every framed set shares system 0 at the
+    // origin).
+    int64_t set() {
+        const int64_t h = m.register_row(Kind::Set);
+        m.set_system_frame(h, kFrameUnresolved, {0.0, 0.0, 0.0});
+        return h;
+    }
     int64_t ship(int64_t in_set, double x, double y, double z) {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, y, z);
@@ -74,7 +82,7 @@ struct World {
     GuideResult guide(int64_t h, double dt = 1.0 / 60.0) {
         return guide_torpedo(m, row(h), dt, scan, false, {});
     }
-    void frames(int64_t s) { scan.frames.push_back({s, 0, {0.0, 0.0, 0.0}}); }
+    void frames(int64_t s) { m.set_system_frame(s, 0, {0.0, 0.0, 0.0}); }
 };
 
 }  // namespace

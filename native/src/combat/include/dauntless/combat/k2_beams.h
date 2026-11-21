@@ -82,7 +82,9 @@
 // evaluated it, so the kernel does, natively, for the entry, and leaves it
 // unknown if the mirror cannot answer: the drain then counts the rest
 // unpresentable), the target's instance id (ctx.iids)
-// and its set's view offset (ctx.view_offsets). The driver drains the queue
+// (the view offset of the shift into VIEW coordinates is NOT taken here: the
+// drain reads the instance's own sim_view_offset at presentation, as
+// HIT_PRESENT does -- ruling 13, Mark 2026-11-20: unify). The driver drains the queue
 // once, after DONE and before end() (combat_k2_drain, take_rests()):
 // presentation has no order inside a tick (spec 2026-11-02 §5, Q1). The
 // drain presents every rest itself (native App layer Stage 9+10 Task E1,
@@ -353,8 +355,6 @@ struct K2Rest {
     int64_t level = 0;  // the system's `_power_level` (GetPowerLevel)
     std::optional<InstanceId> iid;  // ctx.iids[target]: nullopt when absent
                                     // or not an InstanceId
-    bool view_known = false;  // the target's set has a view_offsets entry
-    std::optional<Vec3> view_offset;  // that entry (nullopt: None, no shift)
 };
 
 // What a damage pulse reads that the mirror does not hold (THE DAMAGE

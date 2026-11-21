@@ -311,6 +311,22 @@ def open_scope() -> Optional[str]:
     return _scope_stack[-1] if _scope_stack else _open_name
 
 
+# The native compute timers' rows (host_bindings.cc THE COMPUTE TIMERS),
+# indexed by timer: combat_compute_take(k)'s span reports as COMPUTE_ROWS[k]
+# (a driver whose session ran under another scope than the row's home
+# appends "@<scope>"). 0-4 the combat kernels K0-K4, 5 kernel M, 6 the
+# subsystem stage's walk; 7-13 the stages native App layer Stage 11+12
+# releases (spec 2026-11-20-native-app-stage11-12-design.md §4.2 A1).
+# tests/unit/test_native_k1_holds_gil.py ties it to the ComputeSite enum.
+COMPUTE_ROWS = (
+    "k0.compute", "k1.compute", "k2.compute", "k3.compute", "k4.compute",
+    "motion.kernel", "subsystems.kernel",
+    "cloak.compute", "warp_states.compute", "nebula.compute",
+    "radiation.compute", "tractors.compute", "collisions.compute",
+    "prox.compute",
+)
+
+
 def record(name: str, ms: float, calls: int = 1) -> None:
     """Add `ms` measured ELSEWHERE -- and `calls` entries -- to `name`, as a
     child of the open scope (see open_scope).

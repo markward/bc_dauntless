@@ -170,8 +170,8 @@ struct World {
                               static_cast<uint32_t>(r.xform_gen));
     }
 
-    // The step scan for `ships` and its frame table, as the driver sends it
-    // (every entry a row, at its list index).
+    // The step scan for `ships` and its sets' frames, as the driver and the
+    // frame's door leave them (every entry a row, at its list index).
     void scan_step() {
         scan.begin();
         scan.ships = ships;
@@ -179,13 +179,18 @@ struct World {
         for (size_t i = 0; i < ships.size(); ++i)
             scan.index.push_back(static_cast<int64_t>(i));
         check_rows(m, scan);
+        // The sets' frames on their rows (frames_table.h), as the door
+        // writes them: a `no_frame` set's is unresolved (frame_of raised).
         for (int64_t s : scan.sets) {
-            if (no_frame.count(s)) continue;
+            if (no_frame.count(s)) {
+                m.set_system_frame(s, kFrameUnresolved, {0, 0, 0});
+                continue;
+            }
             auto it = frame_of.find(s);
             const auto f = it == frame_of.end()
                                ? std::pair<int64_t, Vec3>{0, {0, 0, 0}}
                                : it->second;
-            scan.frames.push_back({s, f.first, f.second});
+            m.set_system_frame(s, f.first, f.second);
         }
     }
     K2Context context() {

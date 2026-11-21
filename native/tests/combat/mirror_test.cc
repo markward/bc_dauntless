@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "dauntless/combat/collision_frames.h"
+#include "dauntless/combat/frames_table.h"
 #include "dauntless/combat/mirror.h"
 #include "dauntless/transform_store.h"
 
@@ -241,6 +243,100 @@ TEST(Mirror, SetFrameResolved) {
     f.m.unregister_row(pr);
     EXPECT_THROW(f.m.set_frame(st, pr, {0, 0, 0}, {0, 0, 0}),
                  std::invalid_argument);                  // stale profile
+}
+
+// The frames table on the Set row (Stage 11+12 Task A3, frames_table.h):
+// the two fields named and typed, a fresh row its own frame, the write
+// round-trips and bumps the epoch, a value below -2 or a non-Set refused,
+// and live_sets lists exactly the live Set rows.
+TEST(Mirror, SetSystemFrame) {
+    EXPECT_STREQ(field_name(Field::set_frame_sys), "set_frame_sys");
+    EXPECT_STREQ(field_name(Field::set_frame_anchor), "set_frame_anchor");
+    EXPECT_EQ(field_kind(Field::set_frame_sys), Kind::Set);
+    EXPECT_EQ(field_kind(Field::set_frame_anchor), Kind::Set);
+    EXPECT_EQ(field_type(Field::set_frame_sys), FieldType::I);
+    EXPECT_EQ(field_type(Field::set_frame_anchor), FieldType::Vec3);
+    Fixture f;
+    const int64_t a = f.m.register_row(Kind::Set);
+    const int64_t b = f.m.register_row(Kind::Set);
+    const int64_t pr = f.m.register_row(Kind::Profile);
+    EXPECT_EQ(f.m.get_i(a, Field::set_frame_sys), kFrameOwn);
+    EXPECT_EQ(f.m.get_fv(a, Field::set_frame_anchor),
+              (std::vector<double>{0, 0, 0}));
+    const uint64_t e = f.m.epoch();
+    f.m.set_system_frame(a, 3, {1.5, -2.25, 1e9});
+    EXPECT_GT(f.m.epoch(), e);
+    EXPECT_EQ(f.m.set(a)->set_frame_sys, 3);
+    EXPECT_EQ(f.m.get_fv(a, Field::set_frame_anchor),
+              (std::vector<double>{1.5, -2.25, 1e9}));
+    f.m.set_system_frame(a, kFrameUnresolved, {0, 0, 0});
+    EXPECT_EQ(f.m.get_i(a, Field::set_frame_sys), kFrameUnresolved);
+    EXPECT_THROW(f.m.set_system_frame(a, -3, {0, 0, 0}),
+                 std::invalid_argument);
+    EXPECT_THROW(f.m.set_system_frame(pr, 0, {0, 0, 0}),
+                 std::invalid_argument);                  // not a Set
+    EXPECT_EQ(f.m.live_sets(), (std::vector<int64_t>{a, b}));
+    f.m.unregister_row(a);
+    EXPECT_EQ(f.m.live_sets(), (std::vector<int64_t>{b}));
+    EXPECT_THROW(f.m.set_system_frame(a, 0, {0, 0, 0}),
+                 std::invalid_argument);                  // stale
+}
+
+// The set-manager membership on the Set row (Stage 11+12 Task A3 fix 1):
+// the field, default 0; frame_offset refuses a set outside the manager
+// (`outside`, after `unnamed`, before `unresolved`), the same set to itself
+// excepted; the collision table holds a mapped set only while it is in the
+// manager or one of the chunks' sets.
+TEST(Mirror, SetInManager) {
+    EXPECT_STREQ(field_name(Field::set_in_manager), "set_in_manager");
+    EXPECT_EQ(field_kind(Field::set_in_manager), Kind::Set);
+    EXPECT_EQ(field_type(Field::set_in_manager), FieldType::I);
+    Fixture f;
+    const int64_t a = f.m.register_row(Kind::Set);
+    const int64_t b = f.m.register_row(Kind::Set);
+    EXPECT_EQ(f.m.get_i(a, Field::set_in_manager), 0);
+    f.m.set_system_frame(a, 0, {1.0, 0.0, 0.0});
+    f.m.set_system_frame(b, 0, {3.0, 0.0, 0.0});
+    f.m.set_i(a, Field::set_in_manager, 1);
+    Vec3 out{};
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, b, a, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, -1, b, out), FrameStatus::outside);
+    EXPECT_EQ(frame_offset(f.m, b, b, out), FrameStatus::ok);
+    EXPECT_EQ(frame_offset(f.m, a, kRefUnrepresentable, out),
+              FrameStatus::unnamed);
+    f.m.set_system_frame(b, kFrameUnresolved, {0.0, 0.0, 0.0});
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::outside);
+    f.m.set_i(b, Field::set_in_manager, 1);
+    EXPECT_EQ(frame_offset(f.m, a, b, out), FrameStatus::unresolved);
+    f.m.set_system_frame(b, 0, {3.0, 0.0, 0.0});
+    ASSERT_EQ(frame_offset(f.m, a, b, out), FrameStatus::ok);
+    EXPECT_EQ(out, (Vec3{2.0, 0.0, 0.0}));
+    // The collision table.
+    f.m.set_i(b, Field::set_in_manager, 0);
+    auto t = coll_frames_from_rows(f.m);
+    EXPECT_EQ(t.size(), 1u);
+    EXPECT_EQ(t.count(a), 1u);
+    EXPECT_FALSE(coll_offset_between(a, b, t).has_value());
+    t = coll_frames_from_rows(f.m, {b});                 // a chunk's set
+    EXPECT_EQ(t.size(), 2u);
+    ASSERT_TRUE(coll_offset_between(a, b, t).has_value());
+    // The count of sets left out for an UNRESOLVED frame (Track A+B fix
+    // round 1, ruling AB-3): only those the table would otherwise hold.
+    std::size_t unresolved = 99;
+    t = coll_frames_from_rows(f.m, {}, &unresolved);
+    EXPECT_EQ(unresolved, 0u);
+    f.m.set_system_frame(a, kFrameUnresolved, {0.0, 0.0, 0.0});
+    f.m.set_system_frame(b, kFrameUnresolved, {0.0, 0.0, 0.0});
+    t = coll_frames_from_rows(f.m, {}, &unresolved);     // b outside
+    EXPECT_EQ(unresolved, 1u);
+    EXPECT_TRUE(t.empty());
+    t = coll_frames_from_rows(f.m, {b}, &unresolved);
+    EXPECT_EQ(unresolved, 2u);
+    const int64_t own = f.m.register_row(Kind::Set);       // own frame
+    f.m.set_i(own, Field::set_in_manager, 1);
+    t = coll_frames_from_rows(f.m, {b}, &unresolved);
+    EXPECT_EQ(unresolved, 2u);
 }
 
 TEST(Mirror, GlobalsByName) {

@@ -89,8 +89,21 @@ class _FakeRenderer:
 
 def _flush(r, sess):
     """The frame's one hull-visibility decision (the scope writer no longer
-    pushes set_visible itself; hull_visibility.flush does, once a frame)."""
-    hull_visibility.flush(r, sess.ship_instances.values(), sess.scope_hidden)
+    pushes set_visible itself; hull_visibility.flush does, once a frame).
+    Since native App layer Stage 11+12 Task D2 it pushes natively over the
+    session map's render roster: what it pushed is read back onto `r`."""
+    import _dauntless_host as h
+    hull_visibility.flush()
+    for iid, v in h.hide_last_flush():
+        r.visible[iid] = v
+
+
+def _scope_hide(iid, hidden=True):
+    """The render scope's persistent hide on `iid`'s session-map entry (the
+    hide mask's scope bit; the scene reconcile's write, natively since
+    Stage 11+12 Task D3: _h.render_reconcile)."""
+    import _dauntless_host as h
+    h.hide_set(iid, "scope", hidden)
 
 
 @pytest.fixture(autouse=True)
@@ -534,7 +547,7 @@ def test_the_warp_hide_restore_does_not_reshow_a_scope_hidden_ship(
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[player] = 1
     sess.ship_instances[npc] = 2
-    sess.scope_hidden.add(2)
+    _scope_hide(2)
     sess.player = player
     # The frame the warp tunnel ends: the hide path restores visibility.
     monkeypatch.setattr(host_loop, "_warp_hidden", True)
@@ -564,7 +577,7 @@ def test_the_cloak_pass_skips_a_scope_hidden_ship():
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[shown] = 1
     sess.ship_instances[hidden] = 2
-    sess.scope_hidden.add(2)
+    _scope_hide(2)
     host_loop._push_cloak_refraction(r, sess, None)
     # The cloak pass no longer writes visibility at all: a decloaked hull is
     # not re-shown, so a scope-hidden one cannot be either.
@@ -578,13 +591,13 @@ def test_the_bridge_view_toggle_does_not_reshow_a_scope_hidden_player():
     sess = host_loop.MissionSession(mission_name="t")
     player = object()
     sess.ship_instances[player] = 1
-    sess.scope_hidden.add(1)
+    _scope_hide(1)
     hull_visibility.begin_frame()
     host_loop._apply_bridge_player_visibility(
-        r, 1, is_bridge=False, spv_open=False, scope_hidden=True)
+        r, 1, is_bridge=False, spv_open=False)
     _flush(r, sess)
     assert r.visible[1] is False
-    sess.scope_hidden.discard(1)
+    _scope_hide(1, False)
     hull_visibility.begin_frame()
     host_loop._apply_bridge_player_visibility(
         r, 1, is_bridge=False, spv_open=False)

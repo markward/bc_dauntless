@@ -113,7 +113,8 @@ def test_done_record_layout(scene):
     # A resting contact: DONE carries the writes and the queue (after DONE,
     # before end; combat_k2_rests reads it, the drain presents it: Stage
     # 9+10 Task E1) holds the contact's fields plus the values taken at
-    # contact time (level, iid, view offset).
+    # contact time (level, iid; the view offset is the instance's, read at
+    # presentation: ruling 13, Mark 2026-11-20).
     bank._dwell = 0.125
     sys_.SetPowerLevel(sys_.PP_LOW)
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
@@ -123,11 +124,10 @@ def test_done_record_layout(scene):
     entries = _h.combat_k2_rests()
     assert len(entries) == 1
     (rbank, rtarget, rship, rsys, emitter, target_pos, dist, aim_unit,
-     impact, normal, tier, bubble, shields, flush, level, iid,
-     view_offset) = entries[0]
+     impact, normal, tier, bubble, shields, flush, level, iid) = entries[0]
     assert _h.combat_k2_rests() == entries      # a readback: not taken
     assert level == sys_.PP_LOW and type(level) is int
-    assert iid is None and view_offset is None  # no instance; no shift
+    assert iid is None                          # no instance
     assert (rbank, rtarget, rship, rsys) == (
         _sub(bank), nc.slot(b), nc.slot(a), _sub(sys_))
     assert bank._dwell == 0.125 + DT            # the row's (owned)
@@ -243,7 +243,8 @@ def test_context_and_view_offsets(scene):
     assert _h.combat_k2_rests()[0][10] in ("sphere", "fallback", "origin")
     _h.combat_k2_end()
 
-    # An InstanceId and a shifted set: both ride the entry, as they were.
+    # An InstanceId rides the entry; a shifted set shifts the TRACE only (the
+    # drain shifts by the instance's own sim_view_offset: ruling 13).
     iid = _h.InstanceId()
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0,
                        {"iids": {nc.slot(b): iid},
@@ -254,7 +255,7 @@ def test_context_and_view_offsets(scene):
     got = entry[15]
     assert isinstance(got, _h.InstanceId)
     assert (got.index, got.generation) == (iid.index, iid.generation)
-    assert entry[16] == (1.0, 2.0, 3.0)
+    assert len(entry) == 16                     # no view offset at contact
     _h.combat_k2_end()
     assert _h.combat_k2_counts()["k2_refusals"]["resolve_hit"] == 1
 

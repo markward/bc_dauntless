@@ -253,9 +253,14 @@ def _pre_over_plain(interval=0.05):
     return pre, leaf
 
 
+#: ``aitree_bridge_counts()``'s gauges (Stage 11+12 Task B4, THE OPS PER
+#: TICK): not counts, so out of every delta.
+_GAUGES = ("ops_last_tick", "ops_max_tick")
+
+
 def _delta(d0):
     d1 = _h.aitree_bridge_counts()
-    return {k: d1[k] - d0[k] for k in d1}
+    return {k: d1[k] - d0[k] for k in d1 if k not in _GAUGES}
 
 
 def test_a_settled_leaf_tree_walk_is_bridge_free():
@@ -701,6 +706,7 @@ def test_a_settled_roster_tick_holds_no_ship_reference(monkeypatch):
     assert d["walks"] == d["bridge_free_walks"] == 2
     assert d.get("held_ships", -1) == 0
     assert d["python_calls"] == 0
+    assert _h.aitree_bridge_counts()["ops_last_tick"] == 0   # Stage 11+12 B4
     n = [sys.getrefcount(s) for s in ships]
     ai_driver.tick_all_ai(2 / 60)
     assert [sys.getrefcount(s) for s in ships] == n

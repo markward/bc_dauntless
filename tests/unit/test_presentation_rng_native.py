@@ -197,6 +197,39 @@ def test_state_moves_with_a_draw_and_never_with_a_gameplay_draw():
     assert prng.state() != fresh
 
 
+def test_draw_off_main_raises():
+    """Native App layer Stage 11+12 Task A2 (spec ruling 7): P is main
+    thread only. Each draw binding called on a thread other than
+    native_combat._MAIN_IDENT raises before it draws or logs; P does not
+    move."""
+    import threading
+    seen = []
+    _h.presrng_set_log(lambda method, args: seen.append(method))
+    fresh = prng.state()
+    out = {}
+
+    def other():
+        for name, args in (("rand", (10,)), ("random", ()),
+                           ("uniform", (0.0, 1.0)), ("gauss", (0.0, 1.0)),
+                           ("randrange", (5,))):
+            try:
+                getattr(prng, name)(*args)
+                out[name] = None
+            except RuntimeError as e:
+                out[name] = str(e)
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join(5.0)
+    assert out == {name: "presentation_rng: main thread only"
+                   for name in ("rand", "random", "uniform", "gauss",
+                                "randrange")}
+    assert seen == []
+    assert prng.state() == fresh
+    prng.rand(10)                           # the main thread still draws
+    assert seen == ["rand"]
+
+
 # ── The test-only script ────────────────────────────────────────────────────
 
 def _calls():

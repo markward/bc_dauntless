@@ -26,21 +26,17 @@ still covers at least one pixel at the cull line:
 Hysteresis: a hidden ship is shown inside SHIP_DRAW_DISTANCE_GU and a shown
 one hidden only past SHIP_DRAW_DISTANCE_GU * (1 + SHIP_DRAW_HYSTERESIS), so a
 ship sitting on the line does not flicker.
+
+The test itself is native (native App layer Stage 11+12 Task D3: the scene
+reconcile's walk, native/src/host/render_reconcile.h, which ported
+`within_draw_distance` bit for bit): both numbers are pushed to it once, at
+this module's import.
 """
 from __future__ import annotations
+
+import _dauntless_host as _h
 
 SHIP_DRAW_DISTANCE_GU = 30000.0
 SHIP_DRAW_HYSTERESIS = 0.10
 
-
-def within_draw_distance(pos, centre, *, shown: bool = False) -> bool:
-    """True when `pos` is within the draw distance of `centre` (both in the
-    same set's coordinates). `shown` -- the ship is currently drawn -- widens
-    the limit by the hysteresis band."""
-    limit = SHIP_DRAW_DISTANCE_GU
-    if shown:
-        limit *= 1.0 + SHIP_DRAW_HYSTERESIS
-    dx = pos[0] - centre[0]
-    dy = pos[1] - centre[1]
-    dz = pos[2] - centre[2]
-    return dx * dx + dy * dy + dz * dz <= limit * limit
+_h.render_reconcile_configure(SHIP_DRAW_DISTANCE_GU, SHIP_DRAW_HYSTERESIS)

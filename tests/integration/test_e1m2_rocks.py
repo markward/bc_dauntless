@@ -209,17 +209,6 @@ def test_asteroid_killed_against_haven_does_not_cascade():
     assert len(strikes) == 1
 
 
-class _NullRenderer:
-    def __init__(self):
-        self._n = 0
-
-    def __getattr__(self, name):
-        def f(*a, **k):
-            self._n += 1
-            return self._n
-        return f
-
-
 def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
     """Scenario A of the 2026-10-01 cascade probe: E1M2's largest moving
     asteroid, alone in space, destroyed outright. Its pieces are born
@@ -231,9 +220,11 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
 
     kGrindMinDamageRate is pinned to 0 so this guards the ghosting ALONE:
     the grind-rate cutoff would otherwise hide those noise grinds too."""
-    from engine.appc import collisions, debris_chunk, hit_vfx
+    import _dauntless_host as _h
+    from engine.appc import collisions, hit_vfx
     from engine.appc.ship_iter import iter_ships
     from engine.rocks import death
+    from engine.systems import frames
     mod = _init_e1m2()
     pSet = App.g_kSetManager.GetSet("Vesuvi6")
     mod.CreateMovingAsteroids()
@@ -277,19 +268,31 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
             deaths.append(rock.GetName())
         return real_begin(rock, killer)
 
+    # The native step reads its constants from the table pushed at import
+    # (Stage 11+12 Task C1): a patched constant is pushed after the patch,
+    # and the module's value pushed back after the run.
+    from engine.appc import native_collisions
+    real_rate = collisions.kGrindMinDamageRate
     monkeypatch.setattr(collisions, "kGrindMinDamageRate", 0.0)
+    native_collisions.push_constants()
     monkeypatch.setattr(collisions, "_grind_contact", grind)
     monkeypatch.setattr(hit_vfx, "spawn", spawn)
     monkeypatch.setattr(death, "begin", begin)
     target.DamageSystem(target.GetHull(), 1e9)
-    renderer = _NullRenderer()
     loop = GameLoop()
     dt = 1.0 / 60.0
-    for _ in range(600):                # 10 s
-        loop.tick()
-        debris_chunk.tick(dt, renderer)
-        collisions.tick_collisions(dt)
-        death.drain_death_vfx()
+    try:
+        for _ in range(600):                # 10 s
+            loop.tick()
+            # The chunks' frame (native since Stage 11+12 Task C2): the
+            # viewed set pushed, then the tick.
+            _h.frame_view_set(frames.viewing_set())
+            _h.chunks_tick(dt)
+            collisions.tick_collisions(dt)
+            death.drain_death_vfx()
+    finally:
+        collisions.kGrindMinDamageRate = real_rate
+        native_collisions.push_constants()
     assert deaths == [target.GetName()]
     assert grind_vfx == []
 
@@ -357,10 +360,10 @@ def test_destroying_an_e1m2_debris_rock_leaves_a_free_cloud_and_zero_rock_chunks
             obj, home = pSet.GetObject(name), pSet
     assert obj is not None
     minors._pending_free.clear()
-    live_before = list(debris_chunk._live)
+    live_before = debris_chunk.live()
     obj.DamageSystem(obj.GetHull(), 1e9)
     GameLoop().advance(60)
-    assert debris_chunk._live == live_before
+    assert debris_chunk.live() == live_before
     clouds = [s for s in minors._pending_free if s.rock_name == name]
     assert len(clouds) == 1
     assert clouds[0].pSet is home

@@ -1689,12 +1689,19 @@ def _assert_tick_list_is_iter_ships(monkeypatch, where=""):
 
     def _no_python_walk(*_a, **_k):
         raise AssertionError("the tick list walked iter_ships")
+    from engine.appc import native_combat
     with monkeypatch.context() as mp:
         mp.setattr(ship_iter, "iter_ships", _no_python_walk)
         mp.setattr(host_loop, "_iter_ships", _no_python_walk, raising=False)
         got = host_loop._all_ships_for_tick()
+        # The tick's list in the host since Stage 11+12 Task B2: the same
+        # read, its handles held for the step scan (combat_step_roster).
+        held = native_combat.tick_ships()
+    native_combat.clear_step()
     assert type(got) is list, where
     assert [id(o) for o in got] == [id(o) for o in want], where
+    assert type(held) is list, where
+    assert [id(o) for o in held] == [id(o) for o in want], where
     return got
 
 

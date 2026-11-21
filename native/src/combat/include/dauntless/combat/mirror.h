@@ -611,6 +611,16 @@ enum class Field : int32_t {
     // (cond_inst_activate / cond_inst_deactivate).
     cond_hook, cond_active, cond_inst_set, cond_inst_addr,
     cond_inst_activate, cond_inst_deactivate,
+    // Set: frames.frame_of(set) on the row (native App layer Stage 11+12
+    // Task A3, frames_table.h): set_frame_sys, the frame key's system as a
+    // process-interned id (>= 0), kFrameOwn (-1) for the set's own one-set
+    // frame, kFrameUnresolved (-2) when frame_of raised at the door; and
+    // set_frame_anchor, its anchor_gu (zero unless a system's).
+    // set_in_manager: 1 while the set is in App.g_kSetManager (written at the
+    // manager's doors, the set order push), else 0: the render feeds and the
+    // collision step refuse a set outside the manager, as the deleted
+    // per-frame tables (built from the manager's sets) had no entry for it.
+    set_frame_sys, set_frame_anchor, set_in_manager,
     kCount
 };
 
@@ -628,6 +638,10 @@ using Vec4 = std::array<double, 4>;
 // each decides what it does instead (kernel M: motion_step.h). Stored and
 // read back as is.
 constexpr int64_t kRefUnrepresentable = -2;
+
+// SetRow::set_frame_sys's two non-system values (Stage 11+12 Task A3).
+constexpr int64_t kFrameOwn = -1;
+constexpr int64_t kFrameUnresolved = -2;
 
 // ── Articulation inputs (native App layer Stage 3c, Task 11; spec
 // 2026-11-14-native-app-stage3c-motion-design.md §6.2) ───────────────────
@@ -1031,6 +1045,14 @@ struct SetRow {
     int64_t mapped = 0;
     int64_t profile = -1;
     Vec3 anchor{0, 0, 0}, star{0, 0, 0};
+    // frames.frame_of(set) for EVERY set (Stage 11+12 Task A3; the Field
+    // comment above): written with the profile frame by the same door
+    // (native_combat.push_set_frame). A row before its first push is its
+    // own frame, which is what frame_of answers for a set never mapped.
+    int64_t set_frame_sys = -1;
+    Vec3 set_frame_anchor{0, 0, 0};
+    // In App.g_kSetManager (the Field comment above); 0 until a door says.
+    int64_t set_in_manager = 0;
 };
 
 // The scalar dials, flags and module constants can_detect reads, keyed by
@@ -1265,6 +1287,13 @@ public:
     // (unmapped) or kRefUnrepresentable; sets `mapped` = profile >= 0.
     void set_frame(int64_t set_handle, int64_t profile, const Vec3& anchor,
                    const Vec3& star);
+    // A set's frames.frame_of (Stage 11+12 Task A3): `sys` an interned
+    // system id (>= 0), kFrameOwn or kFrameUnresolved; `anchor` its
+    // anchor_gu. std::invalid_argument for a stale handle or a `sys` below
+    // kFrameUnresolved.
+    void set_system_frame(int64_t set_handle, int64_t sys, const Vec3& anchor);
+    // Every live Set row's handle, in table order.
+    std::vector<int64_t> live_sets() const;
 
     // Posed parts (spec 2026-11-01 §4.1). Each throws std::invalid_argument
     // for a stale or wrong-kind handle. A mount-order entry must be a

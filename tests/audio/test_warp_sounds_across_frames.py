@@ -147,8 +147,8 @@ def test_enter_warp_survives_the_burst_into_the_warp_set(audio, monkeypatch):
     assert enter[0].is_live(), \
         "the Enter Warp clip was cut when the player crossed into the warp set"
     # And it is still riding the ship, not left pinned at the source.
-    entry = attached_sources._attached.get(enter[0]._pid)
-    assert entry is not None and entry.node._owner() is player
+    node = attached_sources.attached_node(enter[0])
+    assert node is not None and node._owner() is player
 
 
 def test_exit_warp_plays_on_arrival(audio, monkeypatch):

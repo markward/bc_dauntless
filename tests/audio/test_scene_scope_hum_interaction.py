@@ -1,7 +1,7 @@
 """Cross-registry consistency: scene_scope stopping a source out from under
 hum_allocator's _humming registry.
 
-`_PlayingSound.Stop()` already keeps `attached_sources._attached` consistent
+`_PlayingSound.Stop()` already keeps the attached-source table consistent
 synchronously (it calls `attached_sources.detach(self)` before zeroing
 `_pid`). `hum_allocator._humming`, however, is a ship -> handle map that
 `scene_scope.set_active_frame` knows nothing about: when a scene switch stops

@@ -24,6 +24,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from tests.helpers import contract_vectors as cv
 from tests.helpers import fake_instances
+from tests.helpers.unresolved_frame import unresolve_frame
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
 
 
@@ -215,7 +216,7 @@ def _scene(iids):
 
 def test_a_frame_of_the_particles_runs_no_python(iids):
     _scene(iids)
-    ctx = native_combat._vfx_ctx({}, None)    # built outside the probe
+    ctx = native_combat._vfx_ctx({})    # built outside the probe
 
     def frame():
         for _ in range(3):
@@ -262,7 +263,7 @@ def test_the_wreck_site_reads_the_store_not_a_python_get_world_location():
     c = _controller()
     c.SetEmitFromObject(ship)
     P.register(c)
-    ctx = native_combat._vfx_ctx({}, None)
+    ctx = native_combat._vfx_ctx({})
     assert _python_frames(lambda: _h.particles_feed(ctx)) == []
     assert called == []
     (d,) = native_combat.particles_feed_debug()
@@ -280,9 +281,14 @@ def test_the_feed_pushes_the_renderer_list(iids):
     assert pushed[0]["size_keys"] == [(0.0, 1.5)]
 
 
-def test_an_emitter_the_frames_table_cannot_place_is_dropped_and_counted():
+def test_an_emitter_in_an_unresolved_frame_is_dropped_and_counted(
+        monkeypatch):
+    """A set whose row frame is unresolved (frames.frame_of raised at its
+    door; Stage 11+12 Task A3): its emitter is dropped and counted."""
     viewed = viewed_set()
-    stray = App.SetClass_Create()              # never added to the manager
+    stray = App.SetClass_Create()
+    App.g_kSetManager.AddSet(stray, "Stray")
+    unresolve_frame(monkeypatch, stray)
     for pSet in (viewed, stray):
         c = _controller()
         c.SetEmitFromObject(TGPoint3(1.0, 0.0, 0.0))
@@ -378,7 +384,7 @@ def test_a_subsystem_emit_from_emits_from_its_ship_at_its_mount(iids, which):
     action.Start()
     c = action.GetController()
     assert c._emit_from is ship
-    ctx = native_combat._vfx_ctx({}, None)
+    ctx = native_combat._vfx_ctx({})
     assert _python_frames(lambda: _h.particles_feed(ctx)) == []
     (d,) = native_combat.particles_feed_debug()
     iid = inst[ship]

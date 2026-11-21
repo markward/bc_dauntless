@@ -37,7 +37,27 @@ InstanceId"; a subclass of InstanceId IS one, as in K2). Ownership is
 identity: a copy or an unpickled clone of the owner (filled through
 ``__setitem__`` before its ``__dict__`` is restored) is not the owner and
 writes nothing.
+
+THE RENDER ROSTER (native App layer Stage 11+12 Task D1; spec
+docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7.2 D1,
+ruling 10; our design). The same doors keep the native render roster
+(native/src/host/render_roster.h) in the owner's order: a set appends a new
+key or overwrites a present one in place, a drop erases one, a clear
+empties it, a takeover rebuilds it from the new owner. Each set hands the
+roster the key, the value, the key's Object row handle (-1 for none: a
+row-less key stays an entry, counted ``render_roster_unrowed``) and the
+code above. A value leaving the owner (a drop, a clear, an overwrite with
+another value) is handed to the owner's DROP HOOK (``set_drop_hook``: the
+session prunes its per-instance dicts there). THREADS (ruling AB-2): the
+native render feeds read the roster; the session map has no real off-main
+writer, so the owner refuses a mutation off the main thread, before the
+map changes (RuntimeError). Non-owners are unchanged. The map changes BEFORE the roster (the door order above): a native door that
+raises (only a test, or a released compute, can make one) leaves the two
+desynced (P-3); no production path reaches it. An owner that dies
+without a clear leaves the roster as it leaves the rows' iids: the next
+owner's takeover (or a reset) empties it.
 """
+import threading
 import weakref
 
 _MISSING = object()
@@ -72,22 +92,75 @@ def _code(value) -> int:
     return -2
 
 
-def _write(key, code: int) -> None:
-    """`key`'s row iid := `code`, when `key` has an Object row."""
+def _write(key, value=_MISSING) -> None:
+    """`key`'s door: its row iid := the code of `value` (-1 when `key`
+    left the map: `value` missing), when `key` has an Object row; and the
+    render roster's set (or drop) of `key`."""
     nc = _nc()
     h = nc.slot(key)
-    if h is None:
-        return
-    nc._h.combat_set_i(h, nc._fid("obj_iid"), code)
-    if code == -1:
-        _written.discard(h)
+    code = -1 if value is _MISSING else _code(value)
+    if h is not None:
+        nc._h.combat_set_i(h, nc._fid("obj_iid"), code)
+        if code == -1:
+            _written.discard(h)
+        else:
+            _written.add(h)
+    if value is _MISSING:
+        nc._h.render_roster_drop(key)
     else:
-        _written.add(h)
+        nc._h.render_roster_set(key, value, -1 if h is None else h, code)
+
+
+#: The owner's drop hook: (a weak reference to the owner, a WeakMethod or a
+#: weak reference to the callable), or None (set_drop_hook).
+_drop_hook = None
+
+
+def set_drop_hook(owner_map, fn) -> None:
+    """`fn(key, value)` is called for every value leaving `owner_map` (the
+    live owner) -- a drop, a clear, an overwrite with another value -- after
+    the doors ran. Held weakly (a bound method through WeakMethod): the
+    session that owns the map and its hook die together. A takeover drops
+    it."""
+    global _drop_hook
+    if owner() is not owner_map:
+        raise ValueError("set_drop_hook: not the owning map")
+    ref = (weakref.WeakMethod(fn) if hasattr(fn, "__self__")
+           else weakref.ref(fn))
+    _drop_hook = (weakref.ref(owner_map), ref)
+
+
+def _dropped(owner_map, key, value) -> None:
+    hook = _drop_hook
+    if hook is None or hook[0]() is not owner_map:
+        return
+    fn = hook[1]()
+    if fn is not None:
+        fn(key, value)
+
+
+def _replaced(old, new) -> bool:
+    """An overwrite whose value is another instance (InstanceId compares
+    by value: an equal one is the same instance)."""
+    return not (old is new or old == new)
+
+
+def _require_main(door: str) -> None:
+    """THREADS (module docstring): the owner's doors on the main thread
+    only, checked before the map changes."""
+    nc = _nc()
+    if threading.get_ident() != nc._MAIN_IDENT:
+        raise RuntimeError(
+            "TrackedInstances.%s: off the main thread "
+            "(native_combat._MAIN_IDENT): the render roster is the native "
+            "render feeds' input" % door)
 
 
 def _take_over(new) -> None:
-    """`new` becomes the owner: the previous owner's iids cleared first."""
-    global _owner_ref
+    """`new` becomes the owner: the previous owner's iids cleared first,
+    and the render roster rebuilt from `new`."""
+    global _owner_ref, _drop_hook
+    _require_main("__init__")
     if _written:
         nc = _nc()
         fid = nc._fid("obj_iid")
@@ -98,8 +171,10 @@ def _take_over(new) -> None:
                 pass            # the row was freed since (a test's clear)
         _written.clear()
     _owner_ref = weakref.ref(new)
+    _drop_hook = None
+    _nc()._h.render_roster_clear()
     for key, value in dict.items(new):
-        _write(key, _code(value))
+        _write(key, value)
 
 
 class TrackedInstances(dict):
@@ -121,61 +196,106 @@ class TrackedInstances(dict):
         return ref is not None and ref() is self
 
     def __setitem__(self, key, value) -> None:
+        if not self._owns():
+            super().__setitem__(key, value)
+            self.version += 1
+            return
+        _require_main("__setitem__")
+        old = dict.get(self, key, _MISSING)
         super().__setitem__(key, value)
         self.version += 1
-        if self._owns():
-            _write(key, _code(value))
+        _write(key, value)
+        if old is not _MISSING and _replaced(old, value):
+            _dropped(self, key, old)
 
     def __delitem__(self, key) -> None:
+        if not self._owns():
+            super().__delitem__(key)
+            self.version += 1
+            return
+        _require_main("__delitem__")
+        old = dict.__getitem__(self, key)
         super().__delitem__(key)
         self.version += 1
-        if self._owns():
-            _write(key, -1)
+        _write(key)
+        _dropped(self, key, old)
 
     def pop(self, key, default=_MISSING):
         if key in self:
+            owns = self._owns()
+            if owns:
+                _require_main("pop")
             self.version += 1
             value = super().pop(key)
-            if self._owns():
-                _write(key, -1)
+            if owns:
+                _write(key)
+                _dropped(self, key, value)
             return value
         if default is _MISSING:
             raise KeyError(key)
         return default
 
     def popitem(self):
+        owns = self._owns()
+        if owns:
+            _require_main("popitem")
         item = super().popitem()
         self.version += 1
-        if self._owns():
-            _write(item[0], -1)
+        if owns:
+            _write(item[0])
+            _dropped(self, item[0], item[1])
         return item
 
     def clear(self) -> None:
-        if self:
+        if not self:
+            return
+        if not self._owns():
             self.version += 1
-            if self._owns():
-                for key in list(dict.keys(self)):
-                    _write(key, -1)
+            super().clear()
+            return
+        _require_main("clear")
+        self.version += 1
+        items = list(dict.items(self))
+        nc = _nc()
+        for key, _value in items:
+            h = nc.slot(key)
+            if h is not None:
+                nc._h.combat_set_i(h, nc._fid("obj_iid"), -1)
+                _written.discard(h)
         super().clear()
+        nc._h.render_roster_clear()
+        for key, value in items:
+            _dropped(self, key, value)
+
+    def _set_items(self, items) -> None:
+        """The owner's update / |=: each item through the set door."""
+        _require_main("update")
+        olds = [(k, dict.get(self, k, _MISSING)) for k in items]
+        super().update(items)
+        self.version += 1
+        for key, value in items.items():
+            _write(key, value)
+        for (key, old), value in zip(olds, items.values()):
+            if old is not _MISSING and _replaced(old, value):
+                _dropped(self, key, old)
 
     def update(self, *args, **kwargs) -> None:
         if not self._owns():
             super().update(*args, **kwargs)
             self.version += 1
             return
-        items = dict(*args, **kwargs)
-        super().update(items)
-        self.version += 1
-        for key, value in items.items():
-            _write(key, _code(value))
+        self._set_items(dict(*args, **kwargs))
 
     def setdefault(self, key, default=None):
         if key in self:
             return self[key]
+        owns = self._owns()
+        if owns:
+            _require_main("setdefault")
         super().__setitem__(key, default)
         self.version += 1
-        if self._owns():
-            _write(key, _code(default))
+        if owns:
+            _write(key, default)
         return default
 
     def __ior__(self, other):
@@ -183,9 +303,5 @@ class TrackedInstances(dict):
             super().update(other)
             self.version += 1
             return self
-        items = dict(other)
-        super().update(items)
-        self.version += 1
-        for key, value in items.items():
-            _write(key, _code(value))
+        self._set_items(dict(other))
         return self

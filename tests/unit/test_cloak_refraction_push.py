@@ -8,12 +8,20 @@ hull the moment cloaking begins (frac > 0) — the translucent cloak shell then
 owns the hull for the whole transition so its opacity fades gradually — and push
 a (instance_id, frac) shell entry for transitioning ships and the player's own
 cloaked ship, while a fully-cloaked enemy is hidden and NOT pushed (invisible).
+
+Since native App layer Stage 11+12 Task D2 the cloak item pushes its list to
+the renderer natively and the flush pushes the hull natively: both are read
+back here (`_h.cloak_last_push`, `_h.hide_last_flush`), the same values the
+fake renderer used to receive.
 """
+import _dauntless_host as _h
+
 import App  # noqa: F401  (loads the engine shim)
 
 from engine import hull_visibility
 from engine.host_loop import _push_cloak_refraction
 from engine.appc.subsystems import CloakingSubsystem
+from tests.helpers import fake_instances
 from tests.helpers.subsystem_stage import ship_for, tick_subsystem
 
 
@@ -28,15 +36,12 @@ def _fresh_hull_visibility():
 
 
 class _FakeRenderer:
+    """What the frame pushed for the hulls and the cloak pass (read back from
+    the native pushes)."""
+
     def __init__(self):
         self.visible = {}
         self.cloak_ships = None
-
-    def set_visible(self, iid, vis):
-        self.visible[iid] = bool(vis)
-
-    def set_cloak_ships(self, ships):
-        self.cloak_ships = list(ships)
 
 
 def _FakeShip(cloak=None):
@@ -49,15 +54,22 @@ def _FakeShip(cloak=None):
 
 class _FakeSession:
     def __init__(self, mapping):
-        self.ship_instances = mapping
+        # The session map's owner: the cloak item walks its render roster
+        # (native App layer Stage 11+12 Task D1).
+        self.ship_instances = fake_instances.make(mapping)
 
 
 def _push(r, session, player):
     """The cloak push records its hide reason; the frame's one flush pushes
     the combined visibility (engine/hull_visibility.py)."""
     hull_visibility.begin_frame()
+    serial = _h.cloak_last_push()[0]
     _push_cloak_refraction(r, session, player)
-    hull_visibility.flush(r, list((session.ship_instances or {}).values()), ())
+    got, ships = _h.cloak_last_push()
+    if got != serial:
+        r.cloak_ships = list(ships)
+    hull_visibility.flush()
+    r.visible.update((i, bool(v)) for i, v in _h.hide_last_flush())
 
 
 def _decloaked():
@@ -130,5 +142,26 @@ def test_ship_without_cloak_is_untouched():
 
 def test_none_session_is_safe():
     r = _FakeRenderer()
+    serial = _h.cloak_last_push()[0]
     _push_cloak_refraction(r, None, player=None)  # must not raise
-    assert r.cloak_ships is None                  # nothing pushed
+    assert _h.cloak_last_push()[0] == serial      # nothing pushed
+
+
+def test_the_list_reaches_the_renderer_natively():
+    """The cloak pass's own list (the renderer's state, read back) holds
+    the pushed shells, at float precision."""
+    iid = _h.create_instance(0)
+    try:
+        r = _FakeRenderer()
+        player = _FakeShip(_fully_cloaked())
+        session = _FakeSession({player: iid})
+        _push(r, session, player=player)
+        assert r.cloak_ships == [(iid, 1.0)]
+        assert _h.cloak_ships_current() == [(iid, 1.0)]
+        assert _h.instance_visible(iid) is False
+        player.GetCloakingSubsystem().InstantDecloak()
+        _push(r, session, player=player)
+        assert r.cloak_ships == [] and _h.cloak_ships_current() == []
+        assert _h.instance_visible(iid) is True
+    finally:
+        _h.destroy_instance(iid)

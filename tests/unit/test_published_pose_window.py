@@ -262,6 +262,10 @@ def test_tick_start_closes_a_window_left_open(fight, monkeypatch):
 def synthetic():
     from engine.appc import native_combat as nc
     from engine.core import step_memo
+    # K4's scan reads the Ships roster, every set in the manager (native
+    # App layer Stage 11+12 Task B2): only the test's sets while it runs.
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     nc.reset()
     nc.configure({})
     step_memo.forget()
@@ -269,6 +273,8 @@ def synthetic():
     yield nc
     App.g_kSetManager._sets.pop("WindowSet", None)
     nc.reset()
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager._sets.update(others)
 
 
 def _publish(nc, *ships):
@@ -294,8 +300,9 @@ def test_mid_combat_teleport_k4_reads_published(synthetic):
     player, near, _far = ships
 
     def eligible():
-        scan = nc.step_scan(ships)
+        scan = nc.step_scan()           # the roster: P, Near, Far
         assert scan.ok
+        assert [id(x) for x in scan.ships] == [id(x) for x in ships]
         # max_count 2: the player's slot and the nearest other ship's.
         idx, refused = _h.combat_k4_eligible(nc.slot(player), 2,
                                              de.PROX_WEIGHT, de.SIZE_WEIGHT)

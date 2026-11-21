@@ -950,10 +950,9 @@ class ShipSubsystem(TGEventHandlerObject):
             return _THRESHOLD_DISABLED
         return _THRESHOLD_OPERATIONAL
 
-    def GetCombinedConditionPercentage(self) -> float:
-        # SDK aggregates self + child subsystems; Phase 1 ships have no
-        # children so this collapses to the same value.
-        return self.GetConditionPercentage()
+    # GetCombinedConditionPercentage is a C method (c_getters._match_getters):
+    # `self.GetConditionPercentage()`; SDK aggregates self + child subsystems,
+    # ours report their own (children are separate subsystems).
 
     def GetDamage(self) -> float:
         return max(0.0, self.GetMaxCondition() - self._condition)

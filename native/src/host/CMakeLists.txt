@@ -36,6 +36,17 @@ set(HOST_BINDINGS_SOURCES
     effect_drain.cc
     hit_present.cc
     instance_id_type.cc
+    store_offmain.cc
+    frames_rows.cc
+    debris_chunks.cc
+    rock_ghosts.cc
+    collision_stops.cc
+    render_roster.cc
+    hide_mask.cc
+    render_reconcile.cc
+    audio_attach.cc
+    contacts_refresh.cc
+    subsystem_match.cc
 )
 
 # The host sources that replace Python arithmetic bit for bit: no
@@ -59,6 +70,28 @@ set(HOST_BINDINGS_SOURCES
 #   proximity_pass.cc    the proximity pass loop (Stage 8c; no float
 #                        arithmetic: listed for the Debug -O2, as it runs
 #                        every tick; spec 2026-11-18 section 9)
+#   render_roster.cc     the render roster (Stage 11+12 D1; no float
+#                        arithmetic: listed for the Debug -O2, as the
+#                        render feeds walk it every frame)
+#   hide_mask.cc         the hide mask (Stage 11+12 D2; no float
+#                        arithmetic: listed for the Debug -O2, as it walks
+#                        the roster every frame)
+#   frames_rows.cc       the host frame rule over Set objects (final
+#                        review W-6): the anchor difference and the SIM
+#                        pose read the reconcile and the audio pump share,
+#                        every frame (the deleted Python's `b - a`)
+#   render_reconcile.cc  the native reconcile diff (Stage 11+12 D3): the
+#                        view offset's additions and the draw-distance
+#                        compare (render_scope.within_draw_distance), the
+#                        deleted Python's arithmetic
+#   audio_attach.cc      the attached-source pump (Stage 11+12 E1): the
+#                        frame shift's additions, the velocity and the
+#                        discontinuity guard (attached_sources.pump), the
+#                        deleted Python's arithmetic
+#   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
+#                        squared distance, its pow(x, 0.5) and the radius
+#                        subtraction, perception.refresh_distances' deleted
+#                        arithmetic
 #   presentation_rng.cc  the presentation generator P (Stage 9+10 D1): its
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
@@ -88,6 +121,17 @@ set(HOST_BINDINGS_SOURCES
 #                        shield fraction, spark counts, decal radius and
 #                        intensity, the wear and its body-frame merge, the
 #                        throttles' compares, the VIEW shift: the deleted
+#                        Python's arithmetic
+#   debris_chunks.cc     the debris chunks' tick (Stage 11+12 C2): the
+#                        integration, MakeRotation / MultMatrix, the mesh
+#                        origin, the frame shift, the matrix and the mask
+#                        release's compare: the deleted Python's arithmetic
+#   rock_ghosts.cc       the rock ghost pairs (Stage 11+12 C3): the
+#                        countdown's -= dt, the frame shift and the
+#                        separation compare: the deleted Python's arithmetic
+#   collision_stops.cc   the collision walk's stops (Stage 11+12 C4): the
+#                        hull trace's origin, distance and frame shifts and
+#                        the hit point's translation back: the deleted
 #                        Python's arithmetic
 # They run on every AI tick, getter call or event dispatch, so on non-MSVC
 # builds they are also optimised in Debug (Mark runs Debug; our design), as
@@ -129,6 +173,16 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     k2_present.cc
     effect_drain.cc
     hit_present.cc
+    debris_chunks.cc
+    rock_ghosts.cc
+    collision_stops.cc
+    render_roster.cc
+    hide_mask.cc
+    frames_rows.cc
+    render_reconcile.cc
+    audio_attach.cc
+    contacts_refresh.cc
+    subsystem_match.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)
@@ -154,6 +208,12 @@ add_library(dauntless_host_core STATIC
 target_compile_features(dauntless_host_core PUBLIC cxx_std_20)
 target_include_directories(dauntless_host_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(dauntless_host_core PUBLIC renderer assets dauntless_combat)
+# gil_guard.h (the Debug GIL guard at the effect queue's entries) needs
+# <Python.h>: headers only, as dauntless_audio (never the embed libpython in
+# a static lib the _dauntless_host module pulls in). The consumers provide
+# Python: the `dauntless` executable and host_tests link Python3::Python,
+# the module resolves it at load.
+target_link_libraries(dauntless_host_core PRIVATE pybind11::headers Python3::Module)
 set_target_properties(dauntless_host_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Python extension module (.so / .pyd / .dylib) for pytest.

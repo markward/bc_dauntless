@@ -389,13 +389,22 @@ def test_gameloop_tick_drains_after_the_ai_window_before_the_crew():
     inside it) is a bare top-level statement of GameLoop.tick (so
     unconditional), called once in the whole body, after the statement
     that runs tick_all_ai and before the character pump and the proximity
-    pass."""
+    pass. Since Stage 11+12 Task B3 the tick runs the proximity pass
+    through its stage driver, ``loop._proximity_pass`` (the C pass, then
+    its released reports' compute timer), so the pass is found as that
+    call, and the driver is pinned to make the pass's call."""
+    from engine.core import loop
     from engine.core.loop import GameLoop
+    driver = ast.parse(textwrap.dedent(inspect.getsource(
+        loop._proximity_pass))).body[0]
+    assert [n for n in ast.walk(driver)
+            if _is_call_to("evaluate_proximity_checks")(n)], \
+        "loop._proximity_pass no longer runs the proximity pass"
     fn = ast.parse(textwrap.dedent(inspect.getsource(GameLoop.tick))).body[0]
     body = fn.body
     ai = _top_level_index(body, _is_call_to("tick_all_ai"))
     chars = _top_level_index(body, _is_call_to("_pump_bridge_character_queues"))
-    prox = _top_level_index(body, _is_call_to("evaluate_proximity_checks"))
+    prox = _top_level_index(body, _is_call_to("_proximity_pass"))
     assert len(ai) == 1 and len(chars) == 1 and len(prox) == 1, (ai, chars,
                                                                   prox)
     calls = [n for n in ast.walk(fn) if _is_call_to("tickq_drain")(n)]

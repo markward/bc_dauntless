@@ -1,23 +1,48 @@
-"""A detached hull chunk is a persistent, tumbling, colliding body."""
+"""A detached hull chunk is a persistent, tumbling, colliding body.
+
+Native since Stage 11+12 Task C2: the chunk is a record in the collision
+store (native/src/host/debris_chunks.h), ticked by ``_h.chunks_tick(dt)``,
+which pushes each chunk's transform to its REAL render instance itself.
+What it pushes is read back through the tick's render observer
+(``_h.chunks_set_render_observer``) and ``instance_translation``."""
 import math
 from engine.appc import collision_state
 import pytest
 
+import _dauntless_host as _h
 from engine.appc.math import TGPoint3, TGMatrix3
 from tests.helpers.one_set import share_one_set
 from tests.helpers.viewed_set import viewed_set, release_viewed_set
 
 
 class _FakeRenderer:
+    """What the native chunk tick pushed (its render observer): the last
+    matrix per instance, every destroyed instance, in order."""
+
     def __init__(self):
         self.transforms = {}
         self.destroyed = []
+        self.visible = {}
 
-    def set_world_transform(self, iid, mat):
-        self.transforms[iid] = mat
+    def __call__(self, name, iid, value):
+        if name == "set_world_transform":
+            self.transforms[iid] = list(value)
+        elif name == "set_visible":
+            self.visible[iid] = value
+        else:
+            self.destroyed.append(iid)
 
-    def destroy_instance(self, iid):
-        self.destroyed.append(iid)
+
+def _tick(dt, seen=None):
+    """One frame's chunk tick, as host_loop runs it: the viewed set pushed,
+    then the native tick (observed by `seen`)."""
+    from engine.systems import frames
+    _h.chunks_set_render_observer(seen)
+    try:
+        _h.frame_view_set(frames.viewing_set())
+        _h.chunks_tick(dt)
+    finally:
+        _h.chunks_set_render_observer(None)
 
 
 class _Parent:
@@ -39,15 +64,14 @@ class _Parent:
 
 @pytest.fixture(autouse=True)
 def _clean():
-    from engine.appc import debris_chunk as dc
-    dc.clear(_FakeRenderer())
+    _h.chunks_clear(True)
     yield
-    dc.clear(_FakeRenderer())
+    _h.chunks_clear(True)
     release_viewed_set()
 
 
-def _spawn(dc, iid=101, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5, rng=None):
-    return dc.spawn(iid, _Parent(), cells, centroid, radius,
+def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5, rng=None):
+    return dc.spawn(_h.create_instance(0), _Parent(), cells, centroid, radius,
                     parent_mass=120.0, parent_occupied_cells=1000, rng=rng)
 
 
@@ -78,19 +102,18 @@ def test_tick_integrates_position_and_pushes_a_transform():
     r = _FakeRenderer()
     c = _spawn(dc)
     x0 = c.GetWorldLocation().x
-    dc.tick(0.5, r)
+    _tick(0.5, r)
     assert c.GetWorldLocation().x == pytest.approx(x0 + 0.5 * (1.0 + dc.kChunkSeparationSpeed))
     assert c.iid in r.transforms
 
 
-def test_tick_pushes_the_chunk_pose_row_the_native_collision_step_reads():
-    """debris_chunk.tick pushes each live chunk's pose row (collision_state.
-    push_chunk) every frame, after it moved: the native collision step
-    (native App layer, Stage 1) reads the row, not the Python object."""
-    import _dauntless_host as _h
+def test_the_chunk_record_is_the_pose_row_the_native_collision_step_reads():
+    """The chunk IS its pose row (Stage 11+12 Task C2): after a tick moved
+    it, the row the native collision step (native App layer, Stage 1)
+    reads holds what the chunk's getters answer."""
     from engine.appc import debris_chunk as dc
     c = _spawn(dc)
-    dc.tick(0.5, _FakeRenderer())
+    _tick(0.5)
     row = _h.combat_test_coll_chunk(c.__dict__["_ckey"])
     assert row is not None
     loc, rot, vel = row[0], row[1], row[2]
@@ -99,21 +122,20 @@ def test_tick_pushes_the_chunk_pose_row_the_native_collision_step_reads():
     assert vel == (c._vel.x, c._vel.y, c._vel.z)
 
 
-def test_ask_repush_skips_a_chunk_released_mid_step():
-    """The native collision driver re-pushes a chunk party's row after an
-    ASK (Python may have moved it). A chunk released meanwhile (evicted,
-    cleared: its row forgotten) must not get an orphan row back."""
-    import _dauntless_host as _h
+def test_a_move_of_a_released_chunk_makes_no_orphan_row():
+    """A chunk released (evicted, cleared: its row forgotten) that is moved
+    afterwards (an ASK's SetTranslateXYZ) moves its own last record; it
+    never gets an orphan row back in the store."""
     from engine.appc import debris_chunk as dc
-    from engine.appc import native_collisions
-    live = _spawn(dc, iid=101)
-    gone = _spawn(dc, iid=102)
+    gone = _spawn(dc)
     gone_key = gone.__dict__["_ckey"]
-    dc._live.remove(gone)
-    collision_state.release_chunk(gone)
-    assert "_ckey" not in gone.__dict__     # released: the key goes too
-    native_collisions._repush_chunks((live, gone))
-    assert _h.combat_test_coll_chunk(live.__dict__["_ckey"]) is not None
+    live = [_spawn(dc) for _ in range(dc.kMaxLiveChunks)]
+    _tick(0.0)                                 # the cap evicts `gone`
+    assert "_ckey" not in gone.__dict__        # released: the key goes too
+    gone.SetTranslateXYZ(1.0, 2.0, 3.0)
+    p = gone.GetWorldLocation()
+    assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
+    assert _h.combat_test_coll_chunk(live[0].__dict__["_ckey"]) is not None
     assert _h.combat_test_coll_chunk(gone_key) is None
 
 
@@ -122,7 +144,7 @@ def test_tick_rotates_by_angular_velocity():
     c = _spawn(dc)
     c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)   # yaw 90deg/s
     before = c.GetWorldRotation().GetCol(1)
-    dc.tick(1.0, _FakeRenderer())
+    _tick(1.0)
     after = c.GetWorldRotation().GetCol(1)
     # forward has rotated ~90 degrees about the body Z axis
     dot = before.x * after.x + before.y * after.y + before.z * after.z
@@ -132,22 +154,28 @@ def test_tick_rotates_by_angular_velocity():
 def test_cap_evicts_the_oldest_and_destroys_its_instance():
     from engine.appc import debris_chunk as dc
     r = _FakeRenderer()
-    first = _spawn(dc, iid=1000)
+    first = _spawn(dc)
     for i in range(dc.kMaxLiveChunks):
-        _spawn(dc, iid=2000 + i)
-    dc.tick(0.0, r)   # eviction is applied on tick so the renderer is in hand
+        _spawn(dc)
+    _tick(0.0, r)     # eviction is applied on tick, which destroys natively
     assert first not in dc.live()
-    assert 1000 in r.destroyed
+    assert first.iid in r.destroyed
+    assert _h.instance_translation(first.iid, drawn=True) is None
     assert len(dc.live()) == dc.kMaxLiveChunks
 
 
 def test_clear_destroys_every_instance():
     from engine.appc import debris_chunk as dc
     r = _FakeRenderer()
-    _spawn(dc, iid=1); _spawn(dc, iid=2)
-    dc.clear(r)
+    a = _spawn(dc); b = _spawn(dc)
+    _h.chunks_set_render_observer(r)
+    try:
+        _h.chunks_clear(True)
+    finally:
+        _h.chunks_set_render_observer(None)
     assert dc.live() == []
-    assert sorted(r.destroyed) == [1, 2]
+    assert r.destroyed == [a.iid, b.iid]
+    assert _h.instance_translation(a.iid, drawn=True) is None
 
 
 def test_chunks_are_collidable_and_take_impulses():
@@ -231,12 +259,13 @@ def test_pure_yaw_tumbles_in_place_and_swings_the_mesh_origin():
     c = _spawn(dc)
     c._vel = TGPoint3(0.0, 0.0, 0.0)
     c._current_angular_velocity = TGPoint3(0.0, 0.0, math.pi / 2)
-    dc.tick(0.0, r)
+    _tick(0.0, r)
     m0 = list(r.transforms[c.iid])
     loc0 = c.GetWorldLocation()
     # mesh origin sits at _loc - centroid (identity R): 12 - 2 = 10
     assert (m0[3], m0[7], m0[11]) == pytest.approx((10.0, 0.0, 0.0))
-    dc.tick(1.0, r)
+    assert _h.instance_translation(c.iid, drawn=True) == (m0[3], m0[7], m0[11])
+    _tick(1.0, r)
     loc1 = c.GetWorldLocation()
     assert (loc1.x, loc1.y, loc1.z) == pytest.approx((loc0.x, loc0.y, loc0.z))
     m1 = list(r.transforms[c.iid])
@@ -275,15 +304,14 @@ def test_fresh_chunk_never_grinds_its_parent(monkeypatch):
 
 def test_mask_clears_once_the_chunk_is_clear_of_the_parent():
     from engine.appc import debris_chunk as dc, collisions
-    r = _FakeRenderer()
     parent = _real_parent()
-    c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
+    c = dc.spawn(_h.create_instance(0), parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
-    dc.tick(1.0 / 60.0, r)
+    _tick(1.0 / 60.0)
     assert parent.GetObjID() in collision_state.disabled_ids(c)   # still inside
     clear_dist = (c.GetRadius() + parent.GetRadius()) * collisions.COLLISION_RADIUS_SCALE
     c._loc = TGPoint3(clear_dist + 0.01, 0.0, 0.0)
-    dc.tick(0.0, r)
+    _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
 
@@ -294,16 +322,15 @@ def test_mask_clears_when_the_parent_is_gone():
     # collected inside a test.
     import gc
     from engine.appc import debris_chunk as dc, collisions
-    r = _FakeRenderer()
     parent = _Parent()
-    c = dc.spawn(5, parent, 200, (1.0, 0.0, 0.0), 0.5,
+    c = dc.spawn(_h.create_instance(0), parent, 200, (1.0, 0.0, 0.0), 0.5,
                  parent_mass=120.0, parent_occupied_cells=1000)
     assert c.origin_ship is parent            # weakref, dereferenced
     assert parent.GetObjID() in collision_state.disabled_ids(c)
     del parent
     gc.collect()
     assert c.origin_ship is None
-    dc.tick(0.0, r)
+    _tick(0.0)
     assert collision_state.disabled_ids(c) == frozenset()
 
 
@@ -362,11 +389,11 @@ def test_a_ship_ship_impact_still_posts_the_collision_event(monkeypatch):
     assert len(posted) == 1
 
 
-def test_mission_swap_destroys_every_chunk_through_the_controllers_renderer():
-    # host_loop._drain_pending_swap must clear chunks through
-    # self.renderer -- the one every other reset on that path uses -- so
-    # the instance destroy is observable here, not sent to a module-level
-    # alias that may be something else entirely.
+def test_mission_swap_destroys_every_chunk_instance():
+    # host_loop._drain_pending_swap clears chunks with the controller's
+    # renderer in hand (reset_mission_state(self.renderer)), so every live
+    # chunk's render instance is destroyed -- natively, by chunks_clear
+    # (Stage 11+12 Task C2), observable through its render observer.
     from engine.host_loop import HostController, MissionSession
     from engine.appc import debris_chunk as dc
 
@@ -374,16 +401,27 @@ def test_mission_swap_destroys_every_chunk_through_the_controllers_renderer():
         def load(self, name):
             return MissionSession(mission_name=name)
 
-    r = _FakeRenderer()
-    _spawn(dc, iid=31); _spawn(dc, iid=32)
+    class _SwapRenderer:     # what the swap's other resets may call
+        def set_world_transform(self, iid, mat):
+            pass
+
+        def destroy_instance(self, iid):
+            pass
+
+    seen = _FakeRenderer()
+    a = _spawn(dc); b = _spawn(dc)
     h = HostController()
-    h.renderer = r
+    h.renderer = _SwapRenderer()
     h.loader = _StubLoader()
     h.session = MissionSession(mission_name="prev")
     h.swap_mission("Next.Mission")
-    h._drain_pending_swap()
+    _h.chunks_set_render_observer(seen)
+    try:
+        h._drain_pending_swap()
+    finally:
+        _h.chunks_set_render_observer(None)
     assert dc.live() == []
-    assert sorted(r.destroyed) == [31, 32]
+    assert seen.destroyed == [a.iid, b.iid]
 
 
 def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
@@ -416,8 +454,8 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         ship.SetMass(120.0)
         ship.SetVelocity(TGPoint3(-2.0, 0.0, 0.0))
         pSet.AddObjectToSet(ship, "Ship")
-        c = dc.spawn(7, parent, 200, (0.0, 0.0, 0.0), 0.5,
-                     parent_mass=120.0, parent_occupied_cells=1000)
+        c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
+                     0.5, parent_mass=120.0, parent_occupied_cells=1000)
         assert c.GetContainingSet() is pSet
         assert "_nslot" not in c.__dict__       # row-less by design
         c._loc = TGPoint3(0.0, 0.0, 0.0)
@@ -431,7 +469,6 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         # HIT_PRESENT is delivered by its native body (Stage 9+10 Task D5),
         # not _DELIVER: each delivery's ship from the presentation
         # observer's "hit_present" (the body's inputs).
-        import _dauntless_host as _h
         _h.presentation_set_observer(
             lambda kind, *a: hit_on["HIT_PRESENT"].append(a[0]["ship"])
             if kind == "hit_present" else None)
@@ -460,3 +497,69 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         assert nc.damage_python_calls()["by_design"] == 1
     finally:
         App.g_kSetManager._sets.clear()
+
+
+@pytest.mark.parametrize("how", ["never_added", "deleted"])
+def test_a_chunk_in_a_set_outside_the_manager_is_placed_as_frames_py_places_it(how):
+    """The deleted Python tick placed a chunk through frames.in_view, which
+    answers for ANY set (frame_of reads the set's mapped flag and name): a
+    set never AddSet-ed, or DeleteSet-ed while its chunk lives (the chunk
+    holds the set, so its row lives on outside the manager). The native
+    tick gives that answer (Stage 11+12 Task C2 fix round; the K3/K4 rule,
+    not the feeds' refusal): the transform is pushed shifted into the
+    viewed set's coordinates, nothing is hidden, nothing skipped."""
+    import App
+    from engine.appc import debris_chunk as dc
+    from engine.appc.ships import ShipClass_Create
+    from engine.systems import frames
+    from tests.helpers.mapped_regions import load_region
+    from tests.unit.test_frames_outside_manager import _never_added
+    App.g_kSetManager._sets.clear()
+    try:
+        load_region("Ona", "Ona1")
+        App.g_kSetManager.MakeRenderedSet("Ona1")
+        outside = (_never_added() if how == "never_added"
+                   else load_region("Ona", "Ona2"))
+        parent = ShipClass_Create("Parent")
+        outside.AddObjectToSet(parent, "Parent")
+        parent.SetTranslateXYZ(3.0, -2.0, 7.0)
+        c = dc.spawn(_h.create_instance(0), parent, 200, (0.0, 0.0, 0.0),
+                     0.5, parent_mass=120.0, parent_occupied_cells=1000)
+        collision_state.set_disabled_ids(c, frozenset())   # no parent read
+        if how == "deleted":
+            App.g_kSetManager.DeleteSet("Ona2")
+            assert App.g_kSetManager.GetSet("Ona2") is None
+        assert c.GetContainingSet() is outside
+        loc = c.GetWorldLocation()
+        want = frames.in_view(frames.viewing_set(), outside,
+                              loc.x, loc.y, loc.z)
+        assert want is not None and want != (loc.x, loc.y, loc.z)  # premise
+        seen = _FakeRenderer()
+        _tick(0.0, seen)
+        m = seen.transforms[c.iid]
+        assert (m[3], m[7], m[11]) == want
+        assert c.iid not in seen.visible
+        assert c._frame_hidden is False
+        assert _h.chunks_counts()["frames"] == 0
+    finally:
+        App.g_kSetManager.ClearRenderedSet()
+        App.g_kSetManager._sets.clear()
+
+
+def test_the_frames_chunk_tick_runs_without_a_window_host():
+    """host_loop's dc.tick block calls the native module (`_native_host`),
+    never `_h`: in _run_frame_sim `_h` is the window host (ctx.h), None on a
+    headless frame (tests/helpers/host_frame_fight.py), where the deleted
+    Python tick needed no host at all. Checkpoint 2 caught
+    `_h.frame_view_set` raising AttributeError on None there. A source pin:
+    running the frame needs a loaded mission (launch tier)."""
+    import inspect
+    import re
+    from engine import host_loop
+    src = inspect.getsource(host_loop._run_frame_sim)
+    start = src.index('frame_profiler.scope("dc.tick")')
+    end = src.index('frame_profiler.scope("dc.breakup_drain")', start)
+    block = src[start:end]
+    assert "_native_host.chunks_tick(_player_dt)" in block
+    assert "_native_host.frame_view_set(" in block
+    assert not re.search(r"(?<![\w.])_h\.", block), block

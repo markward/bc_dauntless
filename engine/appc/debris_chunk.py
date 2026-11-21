@@ -4,123 +4,169 @@ When plating wear cuts a piece off a breakable hull (spec: docs/superpowers/
 specs/2026-09-11-breakable-hull-components-design.md and the layered hull
 damage specs), the native side has already made a renderer instance that
 draws only that piece (host_io.hull_split_parts). This module is the BODY:
-position, orientation, velocity, tumble, mass and radius, integrated in Python each
-frame and registered with the collision system so a chunk can be struck and
-can strike. Deliberately NOT a ShipClass -- it carries exactly the surface
-collisions._resolve_body reads, and GetHull() returns None so combat.apply_hit
-on a chunk is a no-op: it never takes damage and never dies.
+position, orientation, velocity, tumble, mass and radius, registered with the
+collision system so a chunk can be struck and can strike. Deliberately NOT a
+ShipClass -- it carries exactly the surface collisions._resolve_body reads,
+and GetHull() returns None so combat.apply_hit on a chunk is a no-op: it
+never takes damage and never dies.
+
+NATIVE (native App layer Stage 11+12 Task C2; spec docs/superpowers/specs/
+2026-11-20-native-app-stage11-12-design.md §6.2 C2, ruling 19). A chunk is a
+RECORD in the collision store (native/src/host/debris_chunks.h): the pose the
+native collision step reads IS the chunk. ``DebrisChunk`` is a thin class
+whose getters are C method descriptors over that record (c_getters'
+``_debris_chunks()``); ``_h.chunks_tick(dt)`` is the per-frame tick (cap
+eviction with the render instance's destroy, the integration, the parent
+mask's release, the transform push in the viewed set's coordinates with the
+hide outside the viewed frame), called by host_loop right after it pushes
+the viewed set. ``spawn`` stays Python: its parent reads and its tumble draw
+(S2, gameplay) are made here, then the record is registered.
 
 Chunks are persistent (no timer despawn -- that was the complaint against the
 old death sequence), bounded instead by kMaxLiveChunks with oldest-first
-eviction, and cleared on mission swap.
+eviction, and cleared on mission swap (``clear(destroy)``).
 """
 import math
 import random
-import weakref
 
-import engine.dev_mode as dev_mode
+import _dauntless_host as _h
+
+from engine.appc import c_getters as _c_getters
 from engine.appc import collision_state
 from engine.appc.math import TGPoint3, TGMatrix3
 
-# -- Tuning (Python: turnable live without a rebuild) ------------------------
+# -- Tuning (Python: turnable live without a rebuild; the tick reads
+# kMaxLiveChunks at each call) ----------------------------------------------
 kMaxLiveChunks = 32
 kChunkSeparationSpeed = 0.15  # GU/s, along parent-centre -> component-centroid
 kChunkTumbleRate = 0.4        # rad/s about a random body axis
 
-_live: list = []
 _next_obj_id = 0x7C000000     # far above any SDK ObjID band
-_X_AXIS = TGPoint3(1.0, 0.0, 0.0)
-_Y_AXIS = TGPoint3(0.0, 1.0, 0.0)
-_Z_AXIS = TGPoint3(0.0, 0.0, 1.0)
+
+# The live chunks, oldest first (the native table's order).
+live = _h.chunks_live
+# Release every chunk; with destroy=True destroy its render instance too.
+clear = _h.chunks_clear
+
+
+def _xyz(p):
+    return (p.x, p.y, p.z)
 
 
 class DebrisChunk:
-    """`_loc` is the PIECE's centre (the component centroid in world space),
-    not the parent's origin. The renderer instance shares the parent's model,
-    whose origin is the ship's origin, so the mesh is placed at
-    `_loc - R . centroid_body` each frame: the centroid then lands exactly on
-    `_loc`, and the tumble rotates the piece about itself. With `_loc` at the
-    model origin instead, a nacelle whose centroid sits 2 GU out swept a
-    2 GU circle at ~0.8 GU/s -- an orbit, not a tumble -- and its collision
-    sphere sat 2 GU away from the visible piece."""
+    """The record's GetWorldLocation is the PIECE's centre (the component
+    centroid in world space), not the parent's origin. The renderer instance
+    shares the parent's model, whose origin is the ship's origin, so the
+    native tick places the mesh at `loc - R . centroid` each frame: the
+    centroid then lands exactly on `loc`, and the tumble rotates the piece
+    about itself. With `loc` at the model origin instead, a nacelle whose
+    centroid sits 2 GU out swept a 2 GU circle at ~0.8 GU/s -- an orbit, not
+    a tumble -- and its collision sphere sat 2 GU away from the visible
+    piece.
+
+    Constructing one registers its record and makes it live (the newest).
+    The parent is held by weakref (a chunk outlives its parent by design,
+    spec §8 "parent death"; a strong ref would pin a dead ship and its
+    transform slot). The symmetric pair mask collisions read
+    (collision_state.disabled_ids) starts empty; spawn() sets the parent's
+    id in it, and the tick empties it once the chunk is clear of the parent
+    (it is born INSIDE its parent's sphere and recedes at
+    kChunkSeparationSpeed, so without it the grind channel abrades the
+    parent for the ~20 s it takes to clear)."""
 
     def __init__(self, iid, origin_ship, component_cells, mass, radius,
                  scale, centroid_body, loc, rot, vel, angular, obj_id):
+        from engine.host_loop import BC_MODEL_SCALE
         self.iid = iid
-        # weakref: a chunk outlives its parent by design (spec §8, "parent
-        # death"), and a strong ref here would pin a dead ship -- and its
-        # transform slot -- for as long as the chunk lives.
-        self._origin_ref = weakref.ref(origin_ship)
         self.component_cells = int(component_cells)
-        self.mass = float(mass)
-        self.radius = float(radius)
-        self.scale = float(scale)
-        self._centroid_body = centroid_body     # GU, parent body frame
-        self._loc = loc
-        self._rot = rot
-        self._vel = vel
-        # Same slot name ship_motion uses, body frame, so collisions.
-        # _resolve_body picks it up for the contact-point velocity.
-        self._current_angular_velocity = angular
-        self._obj_id = obj_id
-        # Symmetric pair mask collisions.resolve_collisions reads
-        # (engine.appc.collision_state.disabled_ids). The chunk is born INSIDE
-        # its parent's sphere and recedes at kChunkSeparationSpeed, so
-        # without this the grind channel abrades the parent for the ~20 s it
-        # takes to clear. Emptied by tick() once the pair is clear, so a
-        # later re-contact counts.
-        collision_state.register_chunk(self)
-        collision_state.set_disabled_ids(self, frozenset())
-        # The set the piece's coordinates are expressed in: its parent's, at
-        # the moment of severance. Collision pairing is gated on FRAME
-        # (engine.systems.frames), so a chunk with no set would strike
-        # nothing. Stamped by spawn(); None for a parent in no set.
-        self._containing_set = None
-        # True while tick() has hidden the instance because the chunk's set is
-        # outside the viewed frame; visibility is pushed only on a change.
-        self._frame_hidden = False
+        scale = float(scale)
+        _h.chunk_spawn(
+            self, iid, origin_ship, self.component_cells, float(mass),
+            float(radius), scale,
+            None if centroid_body is None else _xyz(centroid_body),
+            _xyz(loc), rot.as_tuple(), _xyz(vel),
+            None if angular is None else _xyz(angular), obj_id, None,
+            BC_MODEL_SCALE * scale)
 
     @property
     def origin_ship(self):
-        return self._origin_ref()
+        return self.__dict__["_origin_ref"]()
 
-    # -- the surface collisions._resolve_body reads --------------------------
-    def GetWorldLocation(self): return self._loc
-    def GetTranslate(self): return self._loc
-    def SetTranslateXYZ(self, x, y, z): self._loc = TGPoint3(float(x), float(y), float(z))
-    def GetWorldRotation(self): return self._rot
-    def GetRadius(self): return self.radius
-    def GetMass(self): return self.mass
-    def GetVelocity(self): return self._vel
-    def GetScale(self): return self.scale
+    # The record's numbers under the names the body had (read by tests,
+    # collisions._resolve_body's getattr of the tumble, the R2 recorder).
+    @property
+    def mass(self):
+        return self.GetMass()
+
+    @property
+    def radius(self):
+        return self.GetRadius()
+
+    @property
+    def scale(self):
+        return self.GetScale()
+
+    @property
+    def _loc(self):
+        return self.GetWorldLocation()
+
+    @_loc.setter
+    def _loc(self, p):
+        _h.chunk_set(self, "loc", _xyz(p))
+
+    @property
+    def _rot(self):
+        return self.GetWorldRotation()
+
+    @property
+    def _vel(self):
+        return self.GetVelocity()
+
+    @_vel.setter
+    def _vel(self, v):
+        _h.chunk_set(self, "vel", _xyz(v))
+
+    @property
+    def _current_angular_velocity(self):
+        """Body frame, the slot name ship_motion uses, so
+        collisions._resolve_body picks it up for the contact-point
+        velocity. None when the chunk has no tumble."""
+        ang = _h.chunk_row(self)[3]
+        return None if ang is None else TGPoint3(*ang)
+
+    @_current_angular_velocity.setter
+    def _current_angular_velocity(self, w):
+        _h.chunk_set(self, "ang", None if w is None else _xyz(w))
+
+    @property
+    def _containing_set(self):
+        """The set the piece's coordinates are expressed in: its parent's,
+        at the moment of severance. Collision pairing is gated on FRAME
+        (engine.systems.frames), so a chunk with no set strikes nothing.
+        Stamped by spawn(); None for a parent in no set."""
+        return self.GetContainingSet()
+
+    @_containing_set.setter
+    def _containing_set(self, pSet):
+        _h.chunk_set(self, "set", pSet)
+
+    @property
+    def _frame_hidden(self):
+        """True while the tick has hidden the instance because the chunk's
+        set is outside the viewed frame; visibility is pushed only on a
+        change."""
+        return _h.chunk_row(self)[4]
+
+    @_frame_hidden.setter
+    def _frame_hidden(self, hidden):
+        _h.chunk_set(self, "frame_hidden", bool(hidden))
+
+    # -- the rest of the surface collisions._resolve_body reads -------------
     def IsImmobile(self): return False
-    def GetObjID(self): return self._obj_id
     def GetHull(self): return None   # no hull: apply_hit is a no-op on us
-    def GetContainingSet(self): return self._containing_set
 
-    def _mesh_origin(self):
-        """Where the shared model's origin goes so the piece's centroid
-        sits at `_loc` under the CURRENT rotation: `_loc - R . centroid`."""
-        c = self._centroid_body
-        off = TGPoint3(c.x, c.y, c.z)
-        off.MultMatrixLeft(self._rot)                  # body -> world
-        return TGPoint3(self._loc.x - off.x, self._loc.y - off.y, self._loc.z - off.z)
 
-    def _release_parent_mask_if_clear(self):
-        if not collision_state.disabled_ids(self):
-            return
-        parent = self._origin_ref()
-        if parent is None:
-            collision_state.set_disabled_ids(self, frozenset())
-            return
-        from engine.appc.collisions import COLLISION_RADIUS_SCALE, contact_radius
-        p = parent.GetWorldLocation()
-        dx, dy, dz = self._loc.x - p.x, self._loc.y - p.y, self._loc.z - p.z
-        # Clear of the parent's CONTACT boundary, exactly as _respond_pair
-        # tests it: the parent's radius follows its GetScale().
-        reach = self.radius * COLLISION_RADIUS_SCALE + contact_radius(parent)
-        if dx * dx + dy * dy + dz * dz >= reach * reach:
-            collision_state.set_disabled_ids(self, frozenset())
+_c_getters.install(DebrisChunk)
 
 
 def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
@@ -128,7 +174,7 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
     """Create the body for a chunk the native side has already instanced.
     `centroid_gu` is BODY frame of the parent; the separation push is that
     direction rotated into world. Registered immediately; eviction past the
-    cap happens on the next tick, when a renderer is in hand."""
+    cap happens on the next tick, which destroys the evicted instance."""
     global _next_obj_id
     rng = rng or random
     ploc = origin_ship.GetWorldLocation()
@@ -172,12 +218,7 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
     from engine.core.ids import implements
     if implements(origin_ship, "GetContainingSet"):
         chunk._containing_set = origin_ship.GetContainingSet()
-    _live.append(chunk)
     return chunk
-
-
-def live():
-    return list(_live)
 
 
 def _copy_rot(rot):
@@ -186,98 +227,3 @@ def _copy_rot(rot):
         col = rot.GetCol(c)
         m.SetCol(c, TGPoint3(col.x, col.y, col.z))
     return m
-
-
-def _integrate_rotation(chunk, dt):
-    cav = chunk._current_angular_velocity
-    if not (cav.x or cav.y or cav.z):
-        return
-    # Body-frame delta POST-multiplies (R . D) -- CLAUDE.md rotation convention,
-    # same construction as kernel M's (motion_step.cc integrate_rotation).
-    R = chunk._rot
-    Rp = TGMatrix3(); Rp.MakeRotation(cav.x * dt, _X_AXIS)
-    Ry = TGMatrix3(); Ry.MakeRotation(cav.z * dt, _Z_AXIS)
-    Rr = TGMatrix3(); Rr.MakeRotation(cav.y * dt, _Y_AXIS)
-    delta = Rp.MultMatrix(Ry).MultMatrix(Rr)
-    chunk._rot = R.MultMatrix(delta)
-
-
-def tick(dt, renderer):
-    """Integrate every live chunk and push its transform. Applies cap
-    eviction first so the renderer instance is destroyed here, not left
-    dangling.
-
-    The pushed transform is in the VIEWED set's coordinates (frames.in_view
-    from the chunk's own set): a chunk outlives a warp, so after an in-system
-    region change it is drawn where it is, and a chunk in another frame -- or
-    with nothing viewed -- is hidden until its frame is viewed again. Same set:
-    the numbers are unchanged and no visibility call is made."""
-    while len(_live) > kMaxLiveChunks:
-        old = _live.pop(0)
-        _destroy(old, renderer)
-    from engine.systems import frames
-    view = frames.viewing_set()
-    for c in _live:
-        v = c._vel
-        c._loc = TGPoint3(c._loc.x + v.x * dt, c._loc.y + v.y * dt, c._loc.z + v.z * dt)
-        _integrate_rotation(c, dt)
-    # Masks are released after EVERY chunk has moved, so both sides of a
-    # chunk-chunk pair judge separation on the same positions.
-    for c in _live:
-        c._release_parent_mask_if_clear()
-        push_transform(c, renderer, view)
-        # The pose row the native collision step reads (collision_store.h
-        # ChunkRow). The step's driver pushes each chunk again as it builds
-        # the roster, for a chunk spawned after this tick (hull_breakup's
-        # drain runs between the two).
-        collision_state.push_chunk(c)
-
-
-def push_transform(c, renderer, view=None):
-    """Push `c`'s world transform (in the viewed set's coordinates), hiding
-    it outside the viewed frame. tick() calls it per chunk; a spawner calls
-    it once at birth so the instance never draws a frame at its default
-    transform. `view` defaults to the current viewing set."""
-    from engine.host_loop import _world_matrix_from, BC_MODEL_SCALE
-    from engine.systems import frames
-    if view is None:
-        view = frames.viewing_set()
-    try:
-        o = c._mesh_origin()
-        pos = frames.in_view(view, c._containing_set, o.x, o.y, o.z)
-        if pos is None:
-            if not c._frame_hidden:
-                # hull-visibility-guard: debris chunk, not a hull
-                renderer.set_visible(c.iid, False)
-                c._frame_hidden = True
-            return
-        if c._frame_hidden:
-            # hull-visibility-guard: debris chunk, not a hull
-            renderer.set_visible(c.iid, True)
-            c._frame_hidden = False
-        renderer.set_world_transform(
-            c.iid, _world_matrix_from(TGPoint3(*pos), c._rot,
-                                      BC_MODEL_SCALE * c.scale))
-    except Exception as _e:
-        dev_mode.log_swallowed("debris chunk transform push", _e)
-
-
-def _destroy(chunk, renderer):
-    collision_state.release_chunk(chunk)
-    try:
-        renderer.destroy_instance(chunk.iid)
-    except Exception as _e:
-        dev_mode.log_swallowed("debris chunk destroy_instance", _e)
-
-
-def clear(renderer):
-    """Mission swap / teardown: destroy every chunk's instance and empty the
-    registry. With no renderer (the per-test reset) only the registry is
-    emptied: there are no instances to destroy."""
-    if renderer is not None:
-        for c in _live:
-            _destroy(c, renderer)
-    else:
-        for c in _live:
-            collision_state.release_chunk(c)
-    _live.clear()

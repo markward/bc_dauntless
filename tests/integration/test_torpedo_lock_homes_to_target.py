@@ -10,9 +10,11 @@ from engine.appc import projectiles
 from engine.host_loop import _advance_combat
 
 
-def test_torpedo_homes_to_target_and_damages_hull(galaxy_red, target_ship_at):
+def test_torpedo_homes_to_target_and_damages_hull(galaxy_red, target_ship_at,
+                                                  rostered):
     ship = galaxy_red
     target = target_ship_at(0, 200, 0, hull_max=10000.0)
+    rostered(ship, target)   # in the Ships roster the scan reads
     ship._target = target
 
     initial_hull = target.GetHull().GetCondition()

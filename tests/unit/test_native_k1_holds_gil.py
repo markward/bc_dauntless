@@ -22,8 +22,10 @@ guards the source:
   and the C K1 session both call it, FUNCTIONS below);
 - the helper releases the GIL before it opens the compute timer (the span
   never counts the re-acquire) and runs only the compute under it;
-- no combat_* binding releases the GIL any other way, and K4 and can_detect
-  keep it (single short calls: spec §2 goal 3).
+- no combat_* binding releases the GIL any other way, and can_detect keeps
+  it (a single short call: spec §2 goal 3). K4 releases since native App
+  layer Stage 11+12 Task B2 (spec 2026-11-20 §5.2 B2: its input, the step
+  scan, is the native roster read).
 
 The behavioural half (the release really happens; a throw re-acquires) is
 tests/unit/test_native_gil_release.py.
@@ -38,7 +40,7 @@ BINDINGS = (Path(__file__).resolve().parents[2] / "native" / "src" / "host"
 
 # binding -> (its ComputeSite, the one compute call the release wraps)
 RELEASED = {
-    "combat_k0_next": ("K0", "k.next()"),
+    "combat_k0_next": ("K0", "cb::k0_session().next()"),
     "combat_k2_next": ("K2", "cb::k2_kernel().next()"),
     "combat_k3_next": ("K3", "cb::k3_kernel().next()"),
     "combat_k3_apply_hits": (
@@ -56,6 +58,33 @@ RELEASED = {
     "combat_subsys_run": (
         "Subsystems", "cb::subsystems::run(cb::mirror(), ships, dt, "
                       "articulate)"),
+    # The environment stages (native App layer Stage 11+12 Task B1, spec
+    # 2026-11-20 §5.2 B1): gather, ONE release around the library call,
+    # apply.
+    "combat_defensive_cloak_step": (
+        "Cloak", "cb::defensive_cloak::step(cb::mirror(), ships.rows, dt, "
+                 "dev)"),
+    "combat_warp_states_step": (
+        "WarpStates", "cb::warp_in::warp_in_step_all(cb::mirror(), "
+                      "dauntless::transform_store(), ships.rows, dt)"),
+    "combat_nebula_step": (
+        "Nebula", "cb::nebula::step(cb::mirror(), members, dt)"),
+    "combat_radiation_step": (
+        "Radiation", "cb::radiation::step(cb::mirror(), members, dt, mult)"),
+    "combat_tractor_force_step": (
+        "Tractors", "cb::tractor_force_step(cb::mirror(), "
+                    "dauntless::transform_store(), ships.rows, dt)"),
+    # K4 over the step scan (Stage 11+12 Task B2, spec 2026-11-20 §5.2 B2).
+    "combat_k4_eligible": (
+        "K4", "cb::k4_eligible(cb::mirror(), cb::step_scan(), player, "
+              "max_count, prox_w, size_w)"),
+    # The collision step (Stage 11+12 Task C1, spec 2026-11-20 §6.2 C1,
+    # ruling 5): begin's overlays and snapshot. Each segment of the pair
+    # walk between stops is coll_next_step's (FUNCTIONS; Task C4).
+    "combat_coll_begin": (
+        "Collisions", "cb::collision_step().begin(std::move(roster), "
+                      "std::move(frames), k, dt, resolve_pairs, "
+                      "npc_shields_off, player)"),
 }
 
 # free function -> (its ComputeSite, the one compute call the release
@@ -63,6 +92,9 @@ RELEASED = {
 # combat_k1_next and the C K1 session, host_bindings.cc k1session).
 FUNCTIONS = {
     "k1_step": ("K1", "cb::k1_kernel().next()"),
+    # One segment of the collision walk (Stage 11+12 Task C4): the C stop
+    # loop (collision_stops.cc collisions_run) and combat_coll_next.
+    "coll_next_step": ("Collisions", "cb::collision_step().next()"),
 }
 
 # Any of these inside a binding would release (or let pybind release) the
@@ -191,6 +223,23 @@ def test_k1_applies_after_the_release(source):
     assert code.index("k1_append_entries(") > at
 
 
+def test_the_collision_walks_two_callers_step_through_the_shared_function(
+        source):
+    """combat_coll_next and the C stop loop (collision_stops.cc, a unit of
+    its own) both run a segment of the walk through coll_next_step (Stage
+    11+12 Task C4): the Collisions site is released only there and in
+    begin's binding."""
+    _text, code = source
+    binding, _raw = _bindings(source)["combat_coll_next"]
+    assert "coll_next_step()" in binding
+    assert "released_compute" not in binding
+    assert len(re.findall(r"released_compute\(\s*ComputeSite::Collisions\b",
+                          code)) == 2
+    stops = (BINDINGS.parent / "collision_stops.cc").read_text()
+    assert "coll_next_step()" in stops
+    assert "released_compute" not in stops
+
+
 def test_k1s_two_callers_step_through_the_shared_function(source):
     """combat_k1_next and the C K1 session (k1session) both run the session
     through k1_step, and K1's compute site is released nowhere else."""
@@ -204,7 +253,9 @@ def test_k1s_two_callers_step_through_the_shared_function(source):
     session = code[m.end():text.index("}  // namespace k1session")]
     assert "k1_step()" in session
     assert "released_compute" not in session
-    assert len(re.findall(r"ComputeSite::K1\b", code)) == 1
+    # (compute_kernel's table also names the site: only releases count.)
+    assert len(re.findall(r"released_compute\(\s*ComputeSite::K1\b",
+                          code)) == 1
 
 
 def test_k2_and_k3_cpython_stays_outside_the_release(source):
@@ -223,6 +274,83 @@ def test_k2_and_k3_cpython_stays_outside_the_release(source):
     assert code.index("damage_append_held(") > at
     for name in ("combat_k2_next", "combat_k3_apply_hits"):
         assert ".apply(" not in b[name][0], name
+
+
+_ENV_STAGES = {
+    # binding -> (CPython that gathers before the release, CPython that
+    # applies after it)
+    "combat_defensive_cloak_step": (("roster::handles_of(",),
+                                    ("append_native(", "py::dict")),
+    "combat_warp_states_step": (("roster::handles_of(",),
+                                ("py::list", ".append(")),
+    "combat_nebula_step": (("si::key_of(", "ix.record("),
+                           ("append_native(", "py::dict")),
+    "combat_radiation_step": (("si::key_of(", "ix.record("),
+                              ("append_native(", "py::dict")),
+    "combat_tractor_force_step": (("roster::handles_of(",),
+                                  ("py::list", "py::make_tuple(")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_ENV_STAGES))
+def test_environment_stage_cpython_stays_outside_the_release(source, name):
+    """Stage 11+12 Task B1: each environment stage gathers under the GIL
+    (the roster or the set index), releases around its one library call,
+    and applies under the GIL (the queue appends, the result objects)."""
+    code, _raw = _bindings(source)[name]
+    at = code.index("released_compute(")
+    _s, e = _call_span(code, at)
+    before, after = _ENV_STAGES[name]
+    for token in before:
+        assert code.index(token) < at, (name, token)
+    for token in after:
+        assert code.index(token, e) > e, (name, token)
+
+
+def test_k4_cpython_stays_outside_the_release(source):
+    """Stage 11+12 Task B2: K4's binding releases around the kernel alone;
+    its counts and the result list (CPython) are made after, under the
+    GIL."""
+    code, _raw = _bindings(source)["combat_k4_eligible"]
+    at = code.index("released_compute(")
+    _s, e = _call_span(code, at)
+    for token in ("k4_counts()", "PyList_New(", "py::make_tuple("):
+        assert code.index(token, e) > e, token
+    head = code[:at].split("-> py::object {", 1)[1]
+    assert "py::" not in head and "Py" not in head, head
+
+
+def test_the_step_scan_takes_no_list(source):
+    """Stage 11+12 Task B2: combat_step_scan reads the tick's held Ships
+    roster read (combat_step_roster), never a Python sequence."""
+    text, code = source
+    b = _bindings(source)
+    scan, _raw = b["combat_step_scan"]
+    assert "py::handle" not in scan and not re.search(r"\bships\b", scan), \
+        scan
+    fn = code[code.index("PyObject* step_scan_ships("):]
+    fn = fn[:fn.index("\n}\n")]
+    for token in ("PySequence", "k2_dict_of", "PyDict_GetItem"):
+        assert token not in fn, token
+    assert "cb::gather_roster(s, obj_kind, kind_shift)" in fn
+    roster, _raw = b["combat_step_roster"]
+    assert "roster_rows(roster::Kind::Ships)" in roster
+    assert "hold_roster(" in roster
+
+
+def test_the_motion_publish_stays_held_by_ruling_5(source):
+    """The motion publish keeps the GIL (one short copy; spec 2026-11-20
+    ruling 5), and its comment says so."""
+    code, raw = _bindings(source)["combat_motion_publish"]
+    assert "released_compute" not in code
+    text, _code = source
+    at = text.index('m.def("combat_motion_publish"')
+    lines = text[:at].splitlines()[:-1]
+    comment = []
+    while lines and lines[-1].strip().startswith("//"):
+        comment.insert(0, lines.pop().strip())
+    head = " ".join(comment)
+    assert "ruling 5" in head, head
 
 
 def test_motion_step_writes_no_python_object(source):
@@ -253,7 +381,7 @@ def test_subsystem_stage_cpython_stays_outside_the_release(source):
 
 def test_no_other_combat_binding_releases_the_gil(source):
     """Only the compute sites (RELEASED) release, and only through the helper.
-    K4 and can_detect keep the GIL."""
+    can_detect keeps the GIL (K4 releases since Stage 11+12 Task B2)."""
     bindings = _bindings(source)
     for name in ("combat_k0_begin", "combat_k1_begin_pump", "combat_k2_begin",
                  "combat_k3_begin", "combat_k4_eligible",
@@ -298,3 +426,132 @@ def test_the_helper_releases_before_the_span_and_runs_only_compute(source):
     m = re.search(r'm\.def\("pick_folder"', text)
     s, e = _call_span(code, m.start())
     assert s < other[0] < e, "the other release is not pick_folder's"
+
+
+# ── Stage 11+12 Task A1 (spec 2026-11-20-native-app-stage11-12-design.md
+# §4.2 A1): every release is one library call; the sites and their timers ──
+
+# Tokens that name CPython inside a released lambda's body.
+_PYTHON_TOKENS = re.compile(r"\bpy::|\bPy|\bPyObject\b")
+
+
+def _released_lambdas(source):
+    """[(site name, lambda body)] for every released_compute call in the
+    file, the body stripped of comments and string literals (its `{` and
+    `}` excluded)."""
+    _text, code = source
+    out = []
+    for m in re.finditer(r"\breleased_compute\(\s*ComputeSite::(\w+)\s*,",
+                         code):
+        s, e = _call_span(code, m.start())
+        lam = code[m.end():e - 1]
+        lb = lam.index("{")
+        depth = 0
+        for j in range(lb, len(lam)):
+            if lam[j] == "{":
+                depth += 1
+            elif lam[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+        head = lam[:lb].strip()
+        assert re.fullmatch(r"\[[^\]]*\]\s*(\(\s*\))?", head), (m.group(1),
+                                                                 head)
+        assert lam[j + 1:].strip() == "", (m.group(1), lam[j + 1:])
+        out.append((m.group(1), lam[lb + 1:j]))
+    return out
+
+
+def _statements(body):
+    """`body` split at its top-level `;` (brackets balanced), blanks
+    dropped."""
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(body):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == ";" and depth == 0:
+            out.append(body[start:i].strip())
+            start = i + 1
+    tail = body[start:].strip()
+    if tail:
+        out.append(tail)
+    return [s for s in out if s]
+
+
+def test_every_released_lambda_is_one_library_call(source):
+    """Every released_compute(ComputeSite::X, [...] { ... }) in the file:
+    the lambda is ONE statement, `return <call>;`, whose callee is the
+    combat library (`cb::`) or the transform store
+    (`dauntless::transform_store()`), with no CPython token in it -- the
+    released region can reach no Python (spec §4.2 A1, the source guard).
+    """
+    lambdas = _released_lambdas(source)
+    assert lambdas, "no released_compute call found"
+    for site, body in lambdas:
+        stmts = _statements(body)
+        assert len(stmts) == 1, (site, stmts)
+        m = re.fullmatch(r"return\s+(.*)", stmts[0], re.S)
+        assert m, (site, stmts[0])
+        call = _norm(m.group(1))
+        assert (call.startswith("cb::")
+                or call.startswith("dauntless::transform_store()")), (
+            site, call)
+        assert call.endswith(")"), (site, call)
+        assert not _PYTHON_TOKENS.search(call), (site, call)
+
+
+# ComputeSite, in its enum order -> (the compute timer it accumulates into,
+# the frame profiler row that timer reports as). K3Hits is K3's (its
+# apply_hits is counted as K3's); K4 keeps index 4; the Stage 11+12 sites
+# take 7-13, one each (spec §4.2 A1).
+SITE_TIMERS = (
+    ("K0", 0, "k0.compute"),
+    ("K1", 1, "k1.compute"),
+    ("K2", 2, "k2.compute"),
+    ("K3", 3, "k3.compute"),
+    ("K3Hits", 3, "k3.compute"),
+    ("Motion", 5, "motion.kernel"),
+    ("Subsystems", 6, "subsystems.kernel"),
+    ("K4", 4, "k4.compute"),
+    ("Cloak", 7, "cloak.compute"),
+    ("WarpStates", 8, "warp_states.compute"),
+    ("Nebula", 9, "nebula.compute"),
+    ("Radiation", 10, "radiation.compute"),
+    ("Tractors", 11, "tractors.compute"),
+    ("Collisions", 12, "collisions.compute"),
+    ("ProxReport", 13, "prox.compute"),
+)
+
+
+def test_sites_enum_matches_timer_rows(source):
+    """The ComputeSite enum, compute_kernel's timer index per site,
+    kComputeKernels and the frame profiler's COMPUTE_ROWS (the row name
+    each timer reports as) agree with SITE_TIMERS, and every timer has a
+    site."""
+    from engine.core import frame_profiler as fp
+
+    _text, code = source
+    m = re.search(r"enum class ComputeSite\s*:\s*int\s*\{([^}]*)\}", code)
+    assert m, "no ComputeSite enum"
+    names = [n.strip() for n in m.group(1).split(",") if n.strip()]
+    assert names == [s for s, _k, _r in SITE_TIMERS] + ["kCount"], names
+
+    m = re.search(r"constexpr int kComputeKernels = (\d+);", code)
+    assert m, "no kComputeKernels"
+    kernels = int(m.group(1))
+    assert kernels == 14
+
+    m = re.search(r"constexpr int compute_kernel\(ComputeSite s\)\s*\{", code)
+    assert m, "no compute_kernel"
+    body = code[m.end():code.index("\n}", m.end())]
+    cases = dict((n, int(k)) for n, k in re.findall(
+        r"case ComputeSite::(\w+):\s*return (\d+);", body))
+    assert cases == {s: k for s, k, _r in SITE_TIMERS}, cases
+
+    rows = fp.COMPUTE_ROWS
+    assert len(rows) == kernels, rows
+    for site, k, row in SITE_TIMERS:
+        assert rows[k] == row, (site, k, rows[k], row)
+    assert sorted(set(cases.values())) == list(range(kernels))

@@ -300,7 +300,7 @@ void Walker::guide() {
 }
 
 // _broadphase(moving, ship_cache, offsets) (projectiles.py:746). A pair of
-// sets with no frame-table entry (or an unnameable one) takes that torpedo
+// sets with an unresolved row frame (or an unnameable one) takes that torpedo
 // set's members out of the hit test (frame / stale_ref): they fly on.
 void Walker::broadphase() {
     const std::vector<ShipEntry>& cache = *s_.cache;

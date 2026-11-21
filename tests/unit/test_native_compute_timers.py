@@ -37,7 +37,9 @@ pytestmark = pytest.mark.skipif(
 HOME = {0: "sim.weapons", 1: "cb.held_weapons", 2: "cb.phasers",
         3: "cb.projectiles", 4: "cb.eligibility"}
 # The accumulators: K0-K4, kernel M (5), the subsystem stage's walk (6).
-KERNELS = 7
+# 0-4 K0-K4, 5 kernel M, 6 the subsystem walk, 7-13 the Stage 11+12 sites
+# (host_bindings.cc compute_kernel; frame_profiler.COMPUTE_ROWS).
+KERNELS = 14
 SUBSYSTEMS = 6
 
 
@@ -73,8 +75,19 @@ def test_a_compute_call_is_timed_and_take_resets(k):
 
 def test_k4_eligible_is_timed_and_take_resets():
     _h.combat_compute_take(4)
-    _h.combat_step_scan([], nc._kind("Object"), nc._KIND_SHIFT)
-    assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) == ([], None)
+    # An empty scan: the step scan reads the Ships roster (native App layer
+    # Stage 11+12 Task B2), so no set in the manager while it is read.
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
+    try:
+        _h.combat_step_roster()
+        _h.combat_step_scan(nc._kind("Object"), nc._KIND_SHIFT)
+    finally:
+        App.g_kSetManager._sets.update(others)
+    try:
+        assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) == ([], None)
+    finally:
+        _h.combat_step_reset()
     ms, n = _h.combat_compute_take(4)
     assert n == 1 and ms >= 0.0
     assert _h.combat_compute_take(4) == (0.0, 0)
@@ -85,10 +98,11 @@ def test_each_kernel_has_its_own_accumulator():
         _h.combat_compute_take(k)
     with pytest.raises(Exception):
         _h.combat_k2_next()
-    # Kernel M (5, native motion phase 2) and the subsystem stage's walk (6,
-    # Stage 3d Task 5) have their own accumulators too.
+    # Kernel M (5, native motion phase 2), the subsystem stage's walk (6,
+    # Stage 3d Task 5) and the Stage 11+12 sites (7-13) have their own
+    # accumulators too.
     assert [_h.combat_compute_take(k)[1] for k in range(KERNELS)] == \
-        [0, 0, 1, 0, 0, 0, 0]
+        [0, 0, 1] + [0] * (KERNELS - 3)
 
 
 def test_take_rejects_an_unknown_kernel():

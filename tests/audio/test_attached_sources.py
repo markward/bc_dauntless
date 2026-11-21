@@ -144,7 +144,7 @@ def test_finished_one_shot_is_dropped_from_the_pump(audio):
 
     The C++ AudioSystem reaps a finished one-shot's source, but nothing tells
     Python -- without this, every one-shot ever played (e.g. every phaser
-    "Start" sound) would leave a permanent _attached entry.
+    "Start" sound) would leave a permanent record in the table.
     """
     snd = audio.GetSound("Torp")
     snd.AttachToNode(_FakeNode(_Loc(1.0, 1.0, 1.0)))
@@ -166,8 +166,8 @@ def test_finished_one_shot_is_dropped_from_the_pump(audio):
     assert not [c for c in _dauntless_host.audio.debug_command_log()
                 if c["op"] == "set_position"], \
         "a finished one-shot must be reaped from the pump"
-    assert not attached_sources._attached, \
-        "the finished handle's entry must be dropped, not just skipped"
+    assert _dauntless_host.audio_attached() == [], \
+        "the finished handle's record must be dropped, not just skipped"
 
 
 def test_node_world_position_stub_still_rejected(audio):
@@ -279,3 +279,282 @@ def test_pump_zeroes_velocity_on_discontinuity(audio):
     assert vels[-1]["f"][0] == pytest.approx(0.0)
     assert vels[-1]["f"][1] == pytest.approx(0.0)
     assert vels[-1]["f"][2] == pytest.approx(0.0)
+
+
+# ── The native table (native App layer Stage 11+12 Task E1) ──────────────────
+# native/src/host/audio_attach.h: the records live in C; a node whose owner
+# has an Object row is a ROW record (the owner by row handle + generation,
+# its position from the transform store), any other node is read through
+# its GetWorldLocation by the C pump, counted (python_nodes).
+
+import App  # noqa: E402
+from engine.appc.sets import SetClass_Create  # noqa: E402
+
+
+def _plain_set(name):
+    s = SetClass_Create()
+    App.g_kSetManager.AddSet(s, name)
+    return s
+
+
+def _ship(pSet, name, xyz):
+    s = App.ShipClass_Create()
+    s.SetName(name)
+    pSet.AddObjectToSet(s, name)
+    s.SetTranslateXYZ(*xyz)
+    return s
+
+
+@pytest.fixture
+def scene():
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager.ClearRenderedSet()
+    yield
+    App.g_kSetManager._sets.clear()
+    App.g_kSetManager.ClearRenderedSet()
+
+
+def _set_positions():
+    return [tuple(c["f"][:3]) for c in _dauntless_host.audio.debug_command_log()
+            if c["op"] == "set_position"]
+
+
+def test_a_ship_node_is_a_row_record_and_a_duck_is_counted(audio, scene):
+    """A ship's node is pumped from its row (no Python read, nothing
+    counted); a node with no Object row is read through its
+    GetWorldLocation each pump, counted."""
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(s, "Row", (1.0, 2.0, 3.0))
+    snd = audio.GetSound("Torp")
+    h_ship = snd.Play(attach_node=ship.GetNode())
+    h_duck = snd.Play(attach_node=_FakeNode(_Loc(4.0, 5.0, 6.0)))
+    assert _dauntless_host.audio_attached() == [h_ship._pid, h_duck._pid]
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)] * 2
+    assert _dauntless_host.audio_attach_counts()["python_nodes"] == 2
+
+
+def test_audio_record_owner_row_recycled_drops(audio, scene):
+    """Review Focus 4: a record whose owner's row is freed and reused by a
+    NEW object reads as gone (dropped), never follows the new object (the
+    handle's generation)."""
+    import gc
+    from engine.appc import native_combat as nc
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    old = _ship(s, "Old", (1.0, 2.0, 3.0))
+    old_slot = old.__dict__["_nslot"]
+    handle = audio.GetSound("Torp").Play(attach_node=old.GetNode())
+    assert _dauntless_host.audio_attached() == [handle._pid]
+    s.DeleteObjectFromSet("Old")
+    del old
+    gc.collect()
+    nc.drain()
+    new = _ship(s, "New", (50.0, 60.0, 70.0))
+    new_slot = new.__dict__["_nslot"]
+    # The precondition: the new ship took the freed row's index.
+    assert (new_slot & 0xFFFFFFFF) == (old_slot & 0xFFFFFFFF)
+    assert new_slot != old_slot
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [], "the record followed the row's new object"
+    assert _dauntless_host.audio_attached() == []
+    assert attached_sources.owner_frame(handle) is None
+
+
+def test_reattach_keeps_position(audio, scene):
+    """A re-attach replaces the record IN PLACE: its place in the order is
+    kept, its previous position forgotten (dict order, a new _Entry)."""
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    a = _ship(s, "A1", (1.0, 0.0, 0.0))
+    b = _ship(s, "B1", (2.0, 0.0, 0.0))
+    c = _ship(s, "C1", (3.0, 0.0, 0.0))
+    snd = audio.GetSound("Torp")
+    h1 = snd.Play(attach_node=a.GetNode())
+    h2 = snd.Play(attach_node=b.GetNode())
+    attached_sources.pump(dt=0.016)
+    assert _dauntless_host.audio_attached_prev(h1._pid) == (1.0, 0.0, 0.0)
+    attached_sources.attach(h1, c.GetNode())
+    assert _dauntless_host.audio_attached() == [h1._pid, h2._pid]
+    assert _dauntless_host.audio_attached_prev(h1._pid) is None
+    assert _dauntless_host.audio_attached_prev(h2._pid) == (2.0, 0.0, 0.0)
+    assert attached_sources.attached_node(h1)._owner() is c
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(3.0, 0.0, 0.0), (2.0, 0.0, 0.0)]
+
+
+def test_cross_frame_node_dropped(audio, scene):
+    """A ship whose set is a real, DIFFERENT frame from the viewed one is
+    dropped by the pump (frames.offset_between None); its owner frame is
+    then no longer asked."""
+    a = _plain_set("A")
+    b = _plain_set("B")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(a, "Mover", (1.0, 1.0, 1.0))
+    handle = audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    a.RemoveObjectFromSet("Mover")
+    b.AddObjectToSet(ship, "Mover")
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == []
+    assert _dauntless_host.audio_attached() == []
+    assert handle.is_live(), "dropped from the pump, not stopped"
+
+
+def test_attach_from_another_thread_lands_at_once(audio, scene):
+    """Ruling AB-2 applied: TGSound.Play / Stop reach attach / detach from
+    any thread a mod runs (a real off-main caller), and no released
+    compute reads the table (the pump runs on the main thread with the GIL
+    held), so a write from another thread lands at once, as the deleted
+    dict's did. The pump itself is host-only: off the main thread it
+    raises."""
+    import threading
+    snd = audio.GetSound("Torp")
+    got = []
+
+    def play():
+        got.append(snd.Play(attach_node=_FakeNode(_Loc(1.0, 1.0, 1.0))))
+        try:
+            _dauntless_host.audio_pump(0.016, None)
+        except RuntimeError as e:
+            got.append(str(e))
+
+    th = threading.Thread(target=play)
+    th.start()
+    th.join(10.0)
+    assert not th.is_alive()
+    assert got[0] is not None
+    assert _dauntless_host.audio_attached() == [got[0]._pid]
+    assert "off the main thread" in got[1]
+
+
+def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
+    """The table survives a mission swap's reset_mission_state, as the
+    deleted Python dict did: an owner the swap keeps (the in-transit player
+    carried in the "warp" set across a warp mission change) keeps its
+    attached sound following it; a record whose owner the swap freed drops
+    at the next pump by the owner-gone rule."""
+    import gc
+    from engine import host_loop
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    kept = _ship(s, "Kept", (1.0, 2.0, 3.0))
+    freed = _ship(s, "Freed", (4.0, 5.0, 6.0))
+    snd = audio.GetSound("Torp")
+    h_kept = snd.Play(attach_node=kept.GetNode())
+    h_freed = snd.Play(attach_node=freed.GetNode())
+    attached_sources.pump(dt=0.016)
+    host_loop.reset_mission_state(None)
+    assert _dauntless_host.audio_attached() == [h_kept._pid, h_freed._pid]
+    s.DeleteObjectFromSet("Freed")
+    del freed
+    gc.collect()
+    kept.SetTranslateXYZ(7.0, 8.0, 9.0)
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(7.0, 8.0, 9.0)]
+    assert _dauntless_host.audio_attached() == [h_kept._pid]
+    assert attached_sources.attached_node(h_kept)._owner() is kept
+
+
+# ── The counted fallbacks of a ROW record (Task P, P-24) ─────────────────────
+# audio_attach.h: a ROW record's owner with its own GetWorldLocation is
+# called by attribute (counted python_locations); the chainable stub answer
+# drops the record, as node_world_position did; the pump is a host-only door
+# that refuses inside a released compute.
+
+def test_an_owner_with_its_own_location_is_followed_and_counted(audio, scene):
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(s, "Own", (1.0, 2.0, 3.0))
+    ship.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)   # instance-level
+    handle2 = audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == [(9.0, 8.0, 7.0)]
+    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+    assert _dauntless_host.audio_attach_counts()["python_nodes"] == 0
+    assert _dauntless_host.audio_attached() == [handle2._pid]
+
+
+def test_an_owner_answering_the_chainable_stub_is_dropped(audio, scene):
+    s = _plain_set("A")
+    App.g_kSetManager.MakeRenderedSet("A")
+    ship = _ship(s, "Stub", (1.0, 2.0, 3.0))
+    ship.GetWorldLocation = lambda: _ChainableStub()
+    audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    assert len(_dauntless_host.audio_attached()) == 1
+    _dauntless_host.audio.clear_command_log()
+    attached_sources.pump(dt=0.016)
+    assert _set_positions() == []
+    assert _dauntless_host.audio_attached() == []
+    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+
+
+def test_the_pump_refuses_inside_a_released_compute(audio, scene):
+    """cb::refuse_during_compute("audio_pump"): called on the (patched) main
+    thread while a released compute holds row references, it raises."""
+    import threading
+    from engine.appc import native_combat as nc
+    from tests.helpers.sdk_ai_world import world
+    from tests.unit import test_stage1112_offmain_writers as ow
+    ships, _target = world(n_ships=2)
+    real = nc._MAIN_IDENT
+
+    def during():
+        nc._MAIN_IDENT = threading.get_ident()
+        try:
+            _dauntless_host.audio_pump(0.016, None)
+        except BaseException as e:      # noqa: BLE001 - asserted below
+            return e
+        finally:
+            nc._MAIN_IDENT = real
+        return None
+
+    got = ow._held(lambda: _dauntless_host.combat_motion_step_rows(
+        [s.__dict__["_nslot"] for s in ships], -1, 1.0 / 60.0, 0, False),
+        during, ow.MOTION_TIMER)
+    assert got is not None and "audio_pump" in str(got), got
+    assert "released compute" in str(got), got
+
+
+def test_a_record_a_callout_detaches_or_replaces_is_skipped_this_pump(audio):
+    """P-27 (the O(1) liveness flag keeps the scan's answer): the pump walks
+    a snapshot; a record a callout detaches, or replaces by re-attaching its
+    id, is skipped (a replacement waits for the next pump)."""
+    snd = audio.GetSound("Torp")
+    log = []
+
+    class _Hook:
+        def __init__(self, tag, act=None):
+            self.tag, self.act = tag, act
+
+        def GetWorldLocation(self):
+            log.append(self.tag)
+            if self.act:
+                self.act()
+            return _Loc(1.0, 2.0, 3.0)
+
+    first = _Hook("first")           # (Play reads each node once: no action yet)
+    h1 = snd.Play(attach_node=first)
+    h2 = snd.Play(attach_node=_Hook("second"))
+    h3 = snd.Play(attach_node=_Hook("third"))
+    first.act = lambda: attached_sources.detach(h2)
+    del log[:]
+    attached_sources.pump(dt=0.016)
+    assert log == ["first", "third"]
+    assert _dauntless_host.audio_attached() == [h1._pid, h3._pid]
+
+    del log[:]
+    replacement = _Hook("replacement")
+    first.act = lambda: attached_sources.attach(h3, replacement)
+    attached_sources.pump(dt=0.016)
+    assert log == ["first"], "the replaced record ran, or its new one did"
+    first.act = None
+    attached_sources.pump(dt=0.016)
+    assert log[1:] == ["first", "replacement"]

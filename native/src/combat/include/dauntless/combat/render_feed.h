@@ -18,9 +18,11 @@
 // docs/superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md
 // §3). Per-ship render decisions answered from the combat Mirror, with no
 // Python crossing. Each item is a line-for-line port of the Python body it
-// replaces in engine/host_loop.py, which stays as the per-ship fallback;
-// the frozen oracle is tests/helpers/render_feed_oracle.py, compared
-// bitwise by tests/integration/test_native_render_feed_differential.py.
+// replaces in engine/host_loop.py, which stays as the per-ship fallback.
+// Its frozen oracle and the bitwise differential were recorded into R1
+// (tests/unit/test_render_half_vectors.py) and retired at native App layer
+// Stage 11+12 Task D1 (ruling 24); since D1 the items iterate the render
+// roster (native/src/host/render_roster.h).
 //
 // Item C (cloak) and item D (running-light levels). A row the mirror cannot
 // answer is returned in `fallback` (its key) and the caller runs the Python
@@ -117,7 +119,6 @@ struct ShipFeedInputs {
     double hd_boost = 1.0;             // the player's emissive boost
     double model_scale = 1.0;          // BC_MODEL_SCALE
     int64_t view = -1;                 // frames.viewing_set(); -1 None
-    const FrameTable* frames = nullptr;
 };
 
 enum class ShipOpKind : uint8_t {
@@ -187,7 +188,8 @@ ShipFeedCache& ship_feed_cache();
 // Appends each row's ops to `ops` and the rows the mirror cannot answer to
 // `fallback` (their indices; no op and no cache change for them): a stale
 // handle, an object that is not a ShipClass row or lacks the real IsDead,
-// no transform slot, a containing set the frames table cannot place.
+// no transform slot, a containing set the Set rows' frames cannot place
+// (frames_table.h).
 void render_feed_ships(const Mirror& m, const DarkState& dark,
                        const std::vector<ShipRow>& rows,
                        const ShipFeedInputs& in, ShipFeedCache& cache,
@@ -447,7 +449,7 @@ struct EmitterRow {
     // A part one of the ship's lights sits on is detached where the pose
     // table cannot show it (the ship unposed, or the part not in the
     // table): the caller's read of `_parts_detached` against the
-    // registration (native_render_feed._emit_split).
+    // registration (the deleted native_render_feed._emit_split, native App layer Stage 11+12 Task D1).
     bool detached_unseen = false;
     // hull_breakup.severed_mask(iid) (Instance::severed_parts).
     uint32_t severed = 0;
@@ -459,7 +461,6 @@ struct EmitterInputs {
     // host_loop._warp_glow_envelope(player): (drive, burst), None.
     std::optional<std::pair<double, double>> player_warp;
     int64_t view = -1;         // frames.viewing_set() Set handle
-    const FrameTable* frames = nullptr;
     // host_loop._last_camera_eye and the DYN_LIGHT_* knobs.
     std::optional<Vec3> eye;
     double fade_start = 0.0, cull = 0.0;

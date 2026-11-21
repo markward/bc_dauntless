@@ -94,10 +94,10 @@ def test_posed_fight_counts():
 
 def test_host_frames_collide_natively():
     """Stage 3e Task 6's pin: real host frames run the collision stage
-    every frame (the scenes above never reach it), all natively. The
-    render feed's stock pin is the 64-ship lockstep in
-    tests/integration/test_native_render_feed_differential.py (every ship
-    native: expect_python=0)."""
+    every frame (the scenes above never reach it), all natively. (The
+    render feed's 64-ship lockstep pin was retired with its oracle at
+    native App layer Stage 11+12 Task D1; its contract is R1,
+    tests/unit/test_render_half_vectors.py.)"""
     from engine.appc import native_collisions
     golden_fight.run_scene("host_frames_tpf1", "native")
     assert native_collisions.counts()["native_frames"] > 0, \

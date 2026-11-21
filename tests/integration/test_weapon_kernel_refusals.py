@@ -118,12 +118,21 @@ def _ship(aset, name, at, shielded=False):
 
 
 def test_stock_blocker_scene_reaches_no_handback():
+    """Since Stage 11+12 Task B2 the step scan reads the Ships roster (every
+    ShipClass member of every managed set), not the list _advance_combat is
+    handed, so the scene is built so that the roster IS that list: the set
+    manager holds only this scene's set while it runs (an earlier test's
+    sets -- a golden scene's QuickBattleRegion, its ships row-less after
+    nc.reset() -- are set aside and put back), and the roster is checked to
+    be exactly the three ships."""
     random.seed(0)
     App.g_kSystemWrapper.SetRandomSeed(0)
     ship_death.reset()
     object_lifetime.reset()
     nc.configure({})
     assert nc._enabled
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
     aset = App.SetClass_Create()
     App.g_kSetManager.AddSet(aset, "refusals_blocker")
     try:
@@ -131,6 +140,8 @@ def test_stock_blocker_scene_reaches_no_handback():
         blocker = _ship(aset, "Blocker", (0.0, 50.0, 0.0), shielded=True)
         target = _ship(aset, "Target", (0.0, 100.0, 0.0))
         ships = [shooter, blocker, target]
+        assert [id(s) for s in host_loop._all_ships_for_tick()] \
+            == [id(s) for s in ships]
         sys_ = PhaserSystem("Phasers")
         sys_._max_condition = 100.0
         sys_._condition = 100.0
@@ -153,3 +164,4 @@ def test_stock_blocker_scene_reaches_no_handback():
         assert_no_handbacks(c)
     finally:
         App.g_kSetManager.DeleteSet("refusals_blocker")
+        App.g_kSetManager._sets.update(others)

@@ -1092,14 +1092,11 @@ TEST(K2, RestCarriesLevelIidAndViewOffset) {
             ASSERT_TRUE(e.iid.has_value());
             EXPECT_EQ(e.iid->index, 1u);
             EXPECT_EQ(e.iid->generation, 1u);
-            EXPECT_TRUE(e.view_known);
-            EXPECT_EQ(e.view_offset, std::optional<Vec3>(Vec3{0.0, 0.0, 0.0}));
         }
     }
     w.k.end();
 
-    // No instance (and a value that is not an InstanceId): no iid. The set
-    // known with no shift (None) is known; a set with no entry is not.
+    // No instance (and a value that is not an InstanceId): no iid.
     for (const bool bad : {false, true}) {
         K2Context c2;
         c2.hooks = w.host.hooks();
@@ -1111,8 +1108,6 @@ TEST(K2, RestCarriesLevelIidAndViewOffset) {
         ASSERT_EQ(w.k.rests().size(), 3u);   // b1 rests too (flushed)
         for (const K2Rest& e : w.k.rests()) {
             EXPECT_FALSE(e.iid.has_value());
-            EXPECT_TRUE(e.view_known);
-            EXPECT_FALSE(e.view_offset.has_value());
         }
         w.finish();
     }
@@ -1121,10 +1116,6 @@ TEST(K2, RestCarriesLevelIidAndViewOffset) {
     w.k.begin({s.ship}, kDt, 10.0, true, 0.0, c3);
     w.next();
     ASSERT_FALSE(w.k.rests().empty());
-    for (const K2Rest& e : w.k.rests()) {
-        EXPECT_FALSE(e.view_known);
-        EXPECT_FALSE(e.view_offset.has_value());
-    }
     w.finish();
 }
 

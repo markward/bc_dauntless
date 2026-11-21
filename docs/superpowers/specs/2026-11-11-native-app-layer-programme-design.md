@@ -10,6 +10,12 @@ its launch batch, interpreter runs and re-measure are owed (updated
 2026-11-17, item 5). Stage 8 (timers, TimeSlice, the proximity loop, the
 tick queues) is built and integrated with Stage 7 on `ws/native-app-stage78`,
 oracles retired, not merged, not live-checked (2026-11-18, item 8).
+Stages 11 and 12 are built as ONE combined stage on `ws/native-app-stage1112`
+(spec `2026-11-20-native-app-stage11-12-design.md`, outcome in its section
+19): the held sim stages released, the collision walk, debris and ghosts native,
+the render half (roster, hide mask, reconcile) native, and the audio pump and
+contact refresh native. Both are done in code and reviewed; Mark's live check
+and the merge are pending (2026-11-20).
 
 ## 1. Why
 
@@ -126,6 +132,7 @@ phases 0-5a took about three days).
 | 5 | AI glue | our share of `gl.ai` ≈ 7.5% (sampled) | 4; re-measure first | 2-4 sessions |
 | 6 | The long tail, only when a profile shows it | — | — | — |
 | 8 | Timers, TimeSlice, the proximity loop, the tick queues | Stage 4 exit exception (a) | 7 | ~1 session (built 2026-11-18) |
+| 11+12 | Released sim stages, collisions/debris/ghosts, render half, audio and contact feeds (one combined stage) | SIG-252..254 | 9+10 | built 2026-11-20; live check and merge pending |
 
 1. **Collisions.** Entirely our code; no SDK code runs inside the loop. Its
    output already has native destinations (the damage path, the ordered

@@ -24,13 +24,10 @@ as it cleared the Python list.
 
 IN_FLIGHT = (
     ("engine.appc.projectiles", "_active"),
-    ("engine.audio.attached_sources", "_attached"),
     ("engine.audio.hum_allocator", "_humming"),
-    # Detached hull chunks + the per-ship breakup throttle: a chunk left
-    # live by one test is yielded by collisions.iter_collidables() in
-    # every later test, and a stale _pending_wear entry re-runs a split
-    # on a ship that no longer exists.
-    ("engine.appc.debris_chunk", "_live"),
+    # The per-ship breakup throttle: a stale _pending_wear entry re-runs a
+    # split on a ship that no longer exists. (The detached hull chunks are
+    # a native table since Stage 11+12 Task C2: IN_FLIGHT_RESETS.)
     ("engine.appc.hull_breakup", "_pending_wear"),
     ("engine.appc.hull_breakup", "_last_wear_check"),
     ("engine.appc.hull_breakup", "_severed"),
@@ -68,4 +65,41 @@ IN_FLIGHT_RESETS = (
     # `effect_drain_set_test_body()`, no argument: detached): left attached,
     # it would deliver its kind in every later test instead of `_DELIVER`.
     ("_dauntless_host", "effect_drain_set_test_body"),
+    # The transform store's off-main queue (native App layer Stage 11+12
+    # Task A2, store_offmain.h): a write or free another thread queued and
+    # no drain applied would land on a later test's (recycled) slot.
+    ("_dauntless_host", "transform_offmain_clear"),
+    # The proximity pass's pair table (Stage 11+12 Task B3,
+    # proximity_pass.h): it holds the last build's sets, checks and watched
+    # objects; left held, a finished arm's (or test's) objects stay alive
+    # until the next door.
+    ("_dauntless_host", "proximity_table_clear"),
+    # The step scan's held Ships roster read (Stage 11+12 Task B2,
+    # step_scan.h; fix round 1 B-m2): Object row handles of the last tick;
+    # left held, a later step could read an old arm's (or test's) handles.
+    ("_dauntless_host", "combat_step_reset"),
+    # The debris chunk table (Stage 11+12 Task C2, debris_chunks.h): the
+    # chunk objects and their records. A chunk left live by one test is
+    # yielded by collisions.iter_collidables() in every later test.
+    # (`chunks_clear()`, no argument: nothing drawn, nothing destroyed.)
+    ("_dauntless_host", "chunks_clear"),
+    # Its TEST-ONLY render observer (`chunks_set_render_observer()`, no
+    # argument: off): left set, it would leak a callback into every later
+    # chunk tick.
+    ("_dauntless_host", "chunks_set_render_observer"),
+    # The rock ghost pair table (Stage 11+12 Task C3, rock_ghosts.h): each
+    # pair's two objects. Left held, a later test's advance would unmask an
+    # old test's pieces (and keep them alive).
+    ("_dauntless_host", "ghosts_clear"),
+    # The render roster (Stage 11+12 Task D1, render_roster.h): each entry
+    # holds its ship and render instance; left held, an old arm's (or
+    # test's) ships stay alive and a later frame's feeds would walk them.
+    # With it the frame's force-python set and the render-feed counts.
+    ("_dauntless_host", "render_roster_reset"),
+    # The attached-source table (Stage 11+12 Task E1, audio_attach.h): each
+    # record holds its node; left held, an old arm's (or test's) sounds
+    # would be pumped (and their nodes kept alive) in the next one. (Not in
+    # reset_mission_state: the table survives a mission swap, as the
+    # Python dict did.)
+    ("_dauntless_host", "audio_attach_clear"),
 )

@@ -2,7 +2,8 @@
 docs/superpowers/specs/2026-11-12-native-app-stage2-render-feed-design.md).
 
 This module holds the scaffolding every per-ship render item shares: the
-per-item path counts. The stage closed 2026-11-13 (SIG-236): there is no
+per-item path counts (the render roster's since Stage 11+12 Task D1,
+below). The stage closed 2026-11-13 (SIG-236): there is no
 switch, the native items are the only whole-frame path.
 
 NO GETTER GATE (Mark's ruling 2026-11-13, SIG-235). The contract is the
@@ -31,33 +32,25 @@ recorded path is left as it was.
 """
 from __future__ import annotations
 
-import os
-import sys
-
 from engine.appc import native_combat
 
 ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 
-_COUNT_KEYS = ("native_ships", "python_ships", "path_changes")
-_counts: dict = {i: {k: 0 for k in _COUNT_KEYS} for i in ITEMS}
-#: ROW-LESS SHIPS ARE REFUSED (module docstring), per item and reason.
-_REFUSAL_KEYS = ("no_row", "dropped_ref")
-_refusals: dict = {i: {k: 0 for k in _REFUSAL_KEYS} for i in ITEMS}
-_REFUSAL_TEXT = {
-    "no_row": "a ship with no mirror row",
-    "dropped_ref": "a subsystem or property the mirror cannot name or hold",
-}
-# (id(ship), item) -> True (last path native), False (Python) or AWAITING.
-_path: dict = {}
-# Our design: "reset, awaiting native" (item A). The ship was on the Python
-# path, its native attempt reset it (counted), and the binding then fell
-# back. It is still on the Python path, but its next native attempt needs
-# no reset, and neither path flip from here is another change: the reset
-# was this transition's one (spec §6 call 8). Never truthy-tested: compare
-# by identity.
-AWAITING = object()
-_logged: set = set()
+# THE RENDER ROSTER (native App layer Stage 11+12 Task D1; spec
+# docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md §7.2
+# D1). The items iterate native/src/host/render_roster.h, kept by the
+# session map's doors (engine/core/tracked_instances.py) in the map's
+# order: no (ship, iid) pair list is built here per frame. Each item's
+# per-ship split (_split_rowed / _glow_split / _emit_split before D1) is
+# host_bindings.cc's, and so are note_path's path byte and log-once mark per
+# entry and the counts and refusals below (the roster's). An object that
+# leaves the map leaves the roster: its paths go with it (forget() before
+# D1), and so does its instance's native state.
 
+# R1's observer (tests/helpers/render_half_scenes.observe_feeds): called
+# per kernel run as (name, rows, args, out), the deleted row-taking
+# bindings' inputs and outputs. None in production.
+_feed_record = None
 
 
 def note_path(ship, item: str, native: bool, quiet: bool = False,
@@ -74,172 +67,95 @@ def note_path(ship, item: str, native: bool, quiet: bool = False,
     as it was (so a later real native -> Python change still counts, and
     turning native again counts nothing). Real changes (a binding
     fallback, the forced preview) stay loud (spec §6 call 8); `reason`
-    is the short text logged with the first such frame."""
-    key = (id(ship), item)
-    prev = _path.get(key)
-    if quiet and not native:
-        _counts[item]["python_ships"] += 1
-        return False
-    # AWAITING stays until the ship is served natively (see AWAITING).
-    _path[key] = AWAITING if prev is AWAITING and not native else native
-    c = _counts[item]
-    c["native_ships" if native else "python_ships"] += 1
-    if not native and key not in _logged:
-        _logged.add(key)
-        sys.stderr.write("[native-render-feed] %s: Python path for %r%s\n"
-                         % (item, ship, " (%s)" % reason if reason else ""))
-    if prev is None or prev is AWAITING or prev == native:
-        return False
-    c["path_changes"] += 1
-    return True
+    is the short text logged with the first such frame.
 
-
-def forget(ship) -> None:
-    """`ship` left the render roster: drop its last paths, so an object
-    that later reuses its id() starts as a first sighting."""
-    k = id(ship)
-    for item in ITEMS:
-        _path.pop((k, item), None)
-        _logged.discard((k, item))
+    The path is the roster entry's (render_roster.h): a ship that is not a
+    key of the session map is counted and keeps no path (False)."""
+    return native_combat._h.render_roster_note_path(
+        ship, item, bool(native), bool(quiet), reason)
 
 
 def counts() -> dict:
-    return {i: dict(c) for i, c in _counts.items()}
+    return native_combat._h.render_roster_counts()
 
 
 def refusals() -> dict:
     """The ships refused since the last reset (ROW-LESS SHIPS ARE REFUSED),
     {item: {"no_row" | "dropped_ref": ships}}, every item and reason
     present. 0 in the stock scenes."""
-    return {i: dict(r) for i, r in _refusals.items()}
-
-
-def _refuse(ship, item: str, why: str) -> None:
-    """Count one refused ship for `item` and say so once per (item, why)."""
-    _refusals[item][why] += 1
-    native_combat._log_once(
-        ("render-feed-refusal", item, why),
-        "native render feed: %s refused %r (%s; refusals %s): nothing is "
-        "drawn for it" % (item, ship, _REFUSAL_TEXT[why], why))
+    return native_combat._h.render_roster_refusals()
 
 
 def reset_counts(keep_paths: bool = False) -> None:
     """Zero the counts and the refusals and (unless `keep_paths`) forget
     every ship's last path and log-once mark."""
-    for c in _counts.values():
-        for k in _COUNT_KEYS:
-            c[k] = 0
-    for r in _refusals.values():
-        for k in _REFUSAL_KEYS:
-            r[k] = 0
+    h = native_combat._h
+    if h is None:
+        return
+    h.render_roster_reset_counts(bool(keep_paths))
     if keep_paths:
         return
-    _path.clear()
-    _logged.clear()
     # The emitter registrations are mission-scoped too (reset_mission_state
     # calls this): every ship registers afresh on its next native frame.
     _emit_reg.clear()
-    h = native_combat._h
-    if h is not None and hasattr(h, "render_feed_emitters_clear"):
-        h.render_feed_emitters_clear()
+    h.render_feed_emitters_clear()
+
+
+def push_force_python(iids) -> list:
+    """The frame's force-python iids for items A and B (the SPV's
+    previewed player, spec §6 call 10), pushed once per frame before them;
+    returns the [(ship, iid)] entries they force."""
+    return native_combat._h.render_roster_force_python(iids)
+
+
+def forget_dropped(iid) -> None:
+    """`iid` left the session map (the session's drop hook): its emitter
+    registration goes (the native caches went at the roster's door)."""
+    _emit_reg.pop(iid, None)
 
 
 # ── Items C and D: cloak visibility and running-light levels (Task 4) ───────
 #
 # Neither item keeps per-ship state across frames (the cloak hide is a
-# per-frame hull_visibility reason; a level is a pure read), so a path
-# change needs no reset: note_path only counts it (spec §6 call 8).
+# per-frame bit of the hide mask; a level is a pure read), so a path change
+# needs no reset: note_path only counts it (spec §6 call 8). Since native App
+# layer Stage 11+12 Task D2 both read the hide mask (native/src/host/
+# hide_mask.h): item C skips the render scope's entries, sets the cloak bit,
+# keeps each engaged cloak's fraction on its entry and pushes the cloak
+# pass's list itself; item D darkens every reason but cloak and spv and
+# takes those fractions.
 
 
-def _split_rowed(pairs, item, force_python=()):
-    """`pairs` [(ship, iid)] -> (rowed [(ship, iid, handle)], python
-    [(ship, iid)], refused {iid}), each list in `pairs` order. Iids in
-    `force_python` are Python; a row-less ship is refused for `item`
-    (ROW-LESS SHIPS ARE REFUSED)."""
-    slot = native_combat.slot
-    python, rowed, refused = [], [], set()
-    for ship, iid in pairs:
-        if iid in force_python:
-            python.append((ship, iid))
-            continue
-        h = slot(ship)
-        if h is None:
-            _refuse(ship, item, "no_row")
-            refused.add(iid)
-        else:
-            rowed.append((ship, iid, h))
-    return rowed, python, refused
+def cloak(player, decide=None):
+    """Item C over the roster's entries the render scope does not hide: the
+    cloak bit and fraction on every engaged entry, and the cloak pass's list
+    pushed to the renderer (all natively). `decide(ship, player)` is the
+    per-ship Python body for the entries the kernel hands back
+    (host_loop._cloak_decision_python by default)."""
+    if decide is None:
+        from engine.host_loop import _cloak_decision_python as decide
+    native_combat._h.render_feed_cloak(player, decide, _feed_record)
 
 
-def cloak(pairs, player):
-    """Item C over `pairs` [(ship, iid)] (roster order, scope-hidden ships
-    already left out). Returns (decided, python): `decided`
-    {iid: (frac, pushed)} for every natively answered ship whose cloak is
-    engaged (frac > 0), and `python` the [(ship, iid)] the caller must run
-    the Python body for."""
-    rowed, python, _refused = _split_rowed(pairs, "cloak")
-    ph = native_combat.slot(player) if player is not None else None
-    # The binding is keyed by row position, never by iid (render_feed.h
-    # CloakRow): every answer maps back to the caller's own InstanceId
-    # object here.
-    push, hide, fallback = native_combat._h.render_feed_cloak(
-        [(h, k) for k, (_s, _i, h) in enumerate(rowed)],
-        -1 if ph is None else ph)
-    decided = {}
-    for k, frac in push:
-        decided[rowed[k][1]] = (frac, True)
-    for k in hide:
-        iid = rowed[k][1]
-        if iid not in decided:
-            # Hidden and not pushed: a fully cloaked non-player, whose
-            # GetTransitionFraction is exactly 1.0 (CLOAKED).
-            decided[iid] = (1.0, False)
-    back = set(fallback)
-    for k, (ship, iid, _h) in enumerate(rowed):
-        if k in back:
-            python.append((ship, iid))
-        note_path(ship, "cloak", k not in back)
-    return decided, python
-
-
-def running_levels(pending, cloak_fracs, now, force_python=()):
-    """Item D over `pending` [(ship, iid, phase)]. Returns (levels, python):
-    `levels` {iid: level} for
-    the natively answered ships, `python` the [(ship, iid, phase)] the
-    caller must run the Python body for. Every ship runs Python when
-    `cloak_fracs` is None (the native item needs this frame's cloak item
-    fractions) or the dev-only forced glow preview is on (OUR design: that
-    preview is subsystem_glow.glow_state's, read in Python)."""
+def running_levels(cloak_ran, now, lit=None, preview=(), resend=None):
+    """Item D over `lit` ({iid: phase}, session.ship_running_lights) in its
+    order. Returns (levels, python): `levels` [(iid, level)] (0.0 for an
+    iid with no roster entry or one the hide mask darkens), (iid, None)
+    holding the place of each entry in `python`, the [(slot, ship, iid,
+    phase)] the caller runs the Python body for and puts at levels[slot].
+    `resend(ship, iid, phase)` runs first for each lit, shown entry not in
+    `preview` (the SPV's previewed instances, which also run Python, as do
+    the spv-hidden ones). EVERY such ship runs Python when `cloak_ran` is
+    false (the native item needs this frame's cloak item fractions) or the
+    dev-only forced glow preview is on (OUR design: that preview is
+    subsystem_glow.glow_state's, read in Python); their paths are noted
+    there."""
     from engine import dev_light_preview
-    if (cloak_fracs is None
-            or dev_light_preview.forced_glow_state() is not None):
-        for ship, _iid, _ph in pending:
-            note_path(ship, "running_lights", False)
-        return {}, list(pending)
-    phase_of = {iid: ph for _ship, iid, ph in pending}
-    rowed, python, refused = _split_rowed(
-        [(ship, iid) for ship, iid, _ph in pending], "running_lights",
-        force_python)
-    # Keyed by row position, as cloak(): the iids (and cloak_fracs' keys)
-    # are the caller's InstanceId objects and never cross the binding.
-    fracs = {}
-    for k, (_s, iid, _h) in enumerate(rowed):
-        f = cloak_fracs.get(iid)
-        if f is not None:
-            fracs[k] = f
-    levels, fallback = native_combat._h.render_feed_running_levels(
-        [(h, k, phase_of[iid]) for k, (_s, iid, h) in enumerate(rowed)],
-        fracs, now)
-    out = {rowed[k][1]: lv for k, lv in levels}
-    py = [(ship, iid, phase_of[iid]) for ship, iid in python]
-    py.extend((rowed[k][0], rowed[k][1], phase_of[rowed[k][1]])
-              for k in fallback)
-    for ship, iid, _ph in pending:
-        if iid in refused:
-            out[iid] = 0.0              # refused: dark
-        else:
-            note_path(ship, "running_lights", iid in out)
-    return out, py
+    native = (bool(cloak_ran)
+              and dev_light_preview.forced_glow_state() is None)
+    return native_combat._h.render_feed_running_levels(
+        {} if lit is None else lit, preview, native, now, resend,
+        _feed_record)
 
 
 # ── Item A: the ship render feed (Task 5) ───────────────────────────────────
@@ -252,12 +168,12 @@ def running_levels(pending, cloak_fracs, now, force_python=()):
 # puts the instance's live flag back to the native default, so the new
 # path pushes everything once (spec §6 call 8).
 
-# The differential's record of what the binding applied (a list), None in
-# production (tests/helpers/render_feed_diff.py).
+# A record of what the binding applied (a list: R1's observer, tests/
+# helpers/render_half_scenes.py), None in production.
 _op_log = None
 # Nothing here lists what the native cache holds: each render_feed_ships
 # call keeps only the instances it served (render_feed.h ShipFeedCache), and
-# the removal sites and path changes forget the rest (forget_iid).
+# the roster's drop door and path changes forget the rest.
 
 
 def _view_handle():
@@ -274,52 +190,21 @@ def _view_handle():
     return True, h
 
 
-def ships(pairs, player_iid, player_interpolated, hd_boost, model_scale,
-          reset, force_python=()):
-    """Item A over `pairs` [(ship, iid)] (roster order). Returns (covered, python): `covered` the iids the binding served
-    (applied to the renderer already), `python` the [(ship, iid)] the
-    caller must run the Python body for. `reset(ship, iid)` is called for
-    every ship whose path changed, before its new path runs. Every ship runs
-    Python while the dev-only forced glow preview is on (OUR design, spec
-    §6 call 10), and `force_python` iids (the SPV's previewed player)."""
+def ships(player_iid, player_interpolated, hd_boost, model_scale, reset):
+    """Item A over the roster (roster order). Returns (covered, python):
+    `covered` the iids the binding served (applied to the renderer
+    already), `python` the [(ship, iid)] the caller must run the Python
+    body for. `reset(ship, iid)` is called for every ship whose path
+    changed, before its new path runs. Every ship runs Python while the
+    dev-only forced glow preview is on (OUR design, spec §6 call 10), and
+    the frame's force-python iids (push_force_python: the SPV's previewed
+    player)."""
     from engine import dev_light_preview
-    rowed = []
-    if dev_light_preview.forced_glow_state() is not None:
-        python = list(pairs)
-    else:
-        rowed, python, _refused = _split_rowed(pairs, "ships", force_python)
-        if rowed:
-            ok, view = _view_handle()
-            if not ok:
-                python.extend((s, i) for s, i, _h in rowed)
-                rowed = []
-    covered = []
-    if rowed:
-        # Python -> native: the reset runs before the binding pushes, once
-        # and counted. A row the binding then rejects stays AWAITING, so a
-        # row it rejects every frame is not reset every frame.
-        for ship, iid, _h in rowed:
-            key = (id(ship), "ships")
-            if _path.get(key) is False:
-                reset(ship, iid)
-                _path[key] = AWAITING
-                _counts["ships"]["path_changes"] += 1
-        fallback = native_combat._h.render_feed_ships(
-            [(h, iid) for _s, iid, h in rowed], native_combat._beam_frames(),
-            player_iid, bool(player_interpolated), hd_boost, model_scale,
-            view, _op_log)
-        fb = set(fallback)
-        for k, (ship, iid, _h) in enumerate(rowed):
-            if k in fb:
-                python.append((ship, iid))
-            else:
-                covered.append(iid)
-                note_path(ship, "ships", True)
-    # Native -> Python (a fallback included): reset before the Python body.
-    for ship, iid in python:
-        if note_path(ship, "ships", False):
-            reset(ship, iid)
-    return covered, python
+    forced = dev_light_preview.forced_glow_state() is not None
+    ok, view = (True, -1) if forced else _view_handle()
+    return native_combat._h.render_feed_ships(
+        player_iid, bool(player_interpolated), hd_boost, model_scale,
+        forced, ok, view, reset, _op_log, _feed_record)
 
 
 def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
@@ -338,11 +223,13 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
         return True
     if not isinstance(iid, native_combat._h.InstanceId):
         return False
-    path = _path.get((id(player), "ships"))
-    if path is None:
+    path = native_combat._h.render_roster_path(player, "ships")
+    if path == 0:                   # first sight
         from engine import dev_light_preview
-        path = dev_light_preview.forced_glow_state() is None
-    if path is not True:            # False or AWAITING: the Python cache
+        native = dev_light_preview.forced_glow_state() is None
+    else:
+        native = path == 1
+    if not native:                  # Python or AWAITING: the Python cache
         return False
     native_combat._h.render_feed_interp_mode(h, iid, bool(live), _op_log)
     xform_buf.note_tracked((iid,))
@@ -350,8 +237,8 @@ def player_interp_mode(player, iid, live, xform_buf, force_python=()) -> bool:
 
 
 def forget_iid(iid) -> None:
-    """The render instance left (or was realized afresh): every native item
-    forgets it (item A's "last pushed", item B's glow state, item E's
+    """The render instance was realized afresh (or left; the roster's drop
+    door forgets it natively): every native item forgets it (item A's "last pushed", item B's glow state, item E's
     emitter registration)."""
     forget_ships_iid(iid)
     _emit_reg.pop(iid, None)
@@ -456,115 +343,45 @@ def _glow_regions(ctrl):
     return regs
 
 
-def glow(pairs, controllers, player, now, player_throttle, player_warp,
-         force_python=()):
-    """Item B over `pairs` [(ship, iid)] (roster order) and `controllers`
+def _glow_check(ctrl, cgen) -> int:
+    """`ctrl`'s regions checked (registration, or native_combat.
+    _children_gen moved since its last check): 0 the mirror can step them
+    (`_native_regs`, `_native_cgen` set), 1 it cannot (`_native_reg`
+    False: the Python path until a new controller), 2 a region's subsystem
+    (or its parent system) has no row (`_native_reg` None: checked again
+    next frame; the ship is refused, dropped_ref)."""
+    got = _glow_regions(ctrl)
+    if got is ROWLESS:
+        ctrl._native_reg = None
+        return 2
+    if got is None:
+        ctrl._native_reg = False
+        return 1
+    ctrl._native_regs = got
+    ctrl._native_cgen = cgen
+    return 0
+
+
+def glow(controllers, player, now, player_throttle, player_warp):
+    """Item B over the roster (roster order) and `controllers`
     {iid: ShipGlowController}. Returns the [(ship, iid, ctrl)]
     whose ShipGlowController.update the caller must run; the rest the
     binding stepped and pushed already. `player_throttle` / `player_warp`
     are the player's notch fraction and warp envelope (spec §6 call 5).
     Every ship runs Python while the dev forced glow preview is on (OUR
-    design, spec §6 call 10: glow_state reads it), and `force_python` iids
-    (the SPV's previewed player). On a path change the new path starts
-    from a fresh state, once (spec §6 call 8)."""
-    todo = []
-    for ship, iid in pairs:
-        ctrl = controllers.get(iid)
-        if ctrl is not None:
-            todo.append((ship, iid, ctrl))
-    if not todo:
+    design, spec §6 call 10: glow_state reads it), and the frame's
+    force-python iids (push_force_python: the SPV's previewed player). A
+    controller whose regions the mirror cannot step, or an iid that is not
+    an InstanceId, runs Python; a row-less ship, or one with a region
+    subsystem that has no row, is refused. On a path change the new path
+    starts from a fresh state, once (spec §6 call 8)."""
+    if not controllers:
         return []
     from engine import dev_light_preview
-    rowed = []
-    if dev_light_preview.forced_glow_state() is not None:
-        python = todo
-    else:
-        rowed, python = _glow_split(todo, force_python)
-    if rowed:
-        rows = []
-        player_row = -1
-        for k, (ship, iid, ctrl, h, register) in enumerate(rowed):
-            if register:
-                # First sight, a new controller or Python -> native: a fresh
-                # native state (the renderer may hold a warp gain the
-                # Python path pushed: warp_unknown).
-                gkey = (id(ship), "glow")
-                from_python = _path.get(gkey) is False
-                native_combat._h.render_feed_glow_register(
-                    h, iid, ctrl._native_regs, from_python)
-                ctrl._native_reg = True
-                if from_python:
-                    # Our design (item A's shape): this was the transition's
-                    # reset, counted once. A row the binding then rejects
-                    # stays AWAITING, so it is not registered every frame.
-                    _path[gkey] = AWAITING
-                    _counts["glow"]["path_changes"] += 1
-            if ship is player:
-                player_row = k
-            rows.append((h, iid))
-        fallback, refused = native_combat._h.render_feed_glow_update(
-            rows, now, player_row, player_throttle, player_warp, _op_log)
-        fb, rf = set(fallback), set(refused)
-        for k, (ship, iid, ctrl, _h, _r) in enumerate(rowed):
-            if k in fb:
-                python.append((ship, iid, ctrl))
-            elif k in rf:
-                _refuse(ship, "glow", "dropped_ref")
-            else:
-                note_path(ship, "glow", True)
-    for ship, iid, ctrl in python:
-        if note_path(ship, "glow", False):
-            ctrl._reset_state()         # native -> Python: a fresh state
-    return python
-
-
-def _glow_split(todo, force_python):
-    """`todo` [(ship, iid, ctrl)] -> (rowed [(ship, iid, ctrl, handle,
-    register)], python [(ship, iid, ctrl)]). Python: a controller whose
-    regions the mirror cannot step, `force_python`, and an iid that is not
-    an InstanceId. Refused, in neither (ROW-LESS SHIPS ARE REFUSED): a
-    row-less ship, and one with a region subsystem that has no row (its
-    regions are checked again next frame)."""
-    slot = native_combat.slot
-    instance_id = native_combat._h.InstanceId
-    cgen = native_combat._children_gen
-    python, rowed = [], []
-    for ship, iid, ctrl in todo:
-        # The binding steps real render instances only (a test's int iid
-        # takes the Python path).
-        if iid in force_python or not isinstance(iid, instance_id):
-            python.append((ship, iid, ctrl))
-            continue
-        h = slot(ship)
-        if h is None:
-            _refuse(ship, "glow", "no_row")
-            ctrl._native_reg = None     # registers afresh with a row again
-            continue
-        if ctrl._native_reg is False:
-            python.append((ship, iid, ctrl))
-            continue
-        register = (ctrl._native_reg is None
-                    or _path.get((id(ship), "glow")) is False)
-        # A _children list moved since this controller's last check (our
-        # design: the cheapest trigger the mirror already has): a child
-        # added under a region's weapon aggregate is walked by
-        # render_feed.cc with the stock rule, so the regions are checked
-        # again (_glow_predicates_native).
-        if register or ctrl._native_cgen != cgen:
-            got = _glow_regions(ctrl)
-            if got is ROWLESS:
-                # Checked again next frame (a first sight again).
-                ctrl._native_reg = None
-                _refuse(ship, "glow", "dropped_ref")
-                continue
-            if got is None:
-                ctrl._native_reg = False
-                python.append((ship, iid, ctrl))
-                continue
-            ctrl._native_regs = got
-            ctrl._native_cgen = cgen
-        rowed.append((ship, iid, ctrl, h, register))
-    return rowed, python
+    forced = dev_light_preview.forced_glow_state() is not None
+    return native_combat._h.render_feed_glow_update(
+        controllers, player, now, player_throttle, player_warp, forced,
+        native_combat._children_gen, _glow_check, _op_log, _feed_record)
 
 
 # ── Item E: the subsystem emitter lights (Task 7) ───────────────────────────
@@ -751,139 +568,49 @@ def _detached_unseen(ship, rec) -> bool:
             and not native_combat._posed_flag(ship))
 
 
-def _emit_split(pairs, ship_emitters, transient=None, refused=None):
-    """`pairs` [(ship, iid)] -> rowed [(pairs index, ship, iid, handle,
-    detached_unseen, registration)]: the ships whose lights the binding
-    may build. `refused`, when given, collects the pairs indices refused
-    (ROW-LESS SHIPS ARE REFUSED: a row-less ship, a subsystem with no
-    row). The rest take the Python path: an iid that is not an InstanceId
-    and a list that could not register. `transient`, when given, collects
-    the ships sent to Python only because a rig's pose table is not in its
-    registration's order yet (routine, quiet)."""
-    slot = native_combat.slot
-    instance_id = native_combat._h.InstanceId
-    gen = native_combat._part_gen
-    rowed = []
-    for k, (ship, iid) in enumerate(pairs):
-        if not isinstance(iid, instance_id):
-            continue
-        h = slot(ship)
-        if h is None:
-            _refuse(ship, "emitters", "no_row")
-            if refused is not None:
-                refused.add(k)
-            continue
-        entries = ship_emitters[iid]
-        rec = _emit_reg.get(iid)
-        if (rec is None or rec.entries is not entries or rec.h != h
-                or rec.gen != gen):
-            rec = _emit_register(ship, iid, h, entries)
-            if rec is ROWLESS:
-                _emit_reg.pop(iid, None)
-                _refuse(ship, "emitters", "dropped_ref")
-                if refused is not None:
-                    refused.add(k)
-                continue
-            _emit_reg[iid] = rec
-        if not rec.ok:
-            continue
-        # A rig's slots index posed_part_names; the mirror's pose table is
-        # in the order native_combat._slot_names records. Learning the leaf
-        # re-pushes it in posed_part_names order at once, but a rig whose
-        # order changed (a snapshot, restore or reset) or a class that
-        # shadows the leaf descriptor keeps its old table until the next
-        # step boundary: the Python path, routine and quiet, until then.
-        if rec.rigged and native_combat._slot_names.get(h) != rec.names:
-            if transient is not None:
-                transient.add(ship)
-            continue
-        rowed.append((k, ship, iid, h, _detached_unseen(ship, rec), rec))
-    return rowed
+def _emit_refresh(ship, iid, h, entries):
+    """Register `entries` for `iid` again (the list, the row or the part
+    generation moved): its _EmitReg, kept in `_emit_reg`; None when a
+    subsystem has no row (the ship is refused, dropped_ref: nothing is
+    cached, so it is tried again next frame)."""
+    rec = _emit_register(ship, iid, h, entries)
+    if rec is ROWLESS:
+        _emit_reg.pop(iid, None)
+        return None
+    _emit_reg[iid] = rec
+    return rec
 
 
-def emitter_lights(ship_instances, ship_emitters, player, frames=None):
+def emitter_lights(ship_emitters, player):
     """Item E: this frame's emitter light dicts, every ship's, in roster
     order -- exactly what host_loop._build_emitter_light_render_data
     returns. The frame-level gates are the Python body's own (no ships, no
     lights, Cinematic Lighting off, nothing viewed). Every ship runs the
     Python body while the dev forced glow preview is on (OUR design, spec
-    §6 call 10: glow_state reads it). `frames` is the frame's
-    _beam_frames() table when the caller built it."""
+    §6 call 10: glow_state reads it). The frames are the Set rows'
+    (frames_table.h)."""
     from engine import host_loop as hl
-    out = []
-    if not ship_instances or not ship_emitters:
-        return out
+    if not ship_emitters:
+        return []
     from engine.appc import light_emitters
     if not light_emitters.enabled():
-        return out
+        return []
     from engine.systems import frames as _frames
     if _frames.viewing_set() is None:
-        return out
-    pairs = [(s, i) for s, i in ship_instances.items()
-             if ship_emitters.get(i)]
-    if not pairs:
-        return out
-
-    def python(prs):
-        return hl._build_emitter_light_render_data(dict(prs), ship_emitters,
-                                                   player=player)
+        return []
     from engine import dev_light_preview
-    rowed = []
-    view = -1
-    transient = set()
-    refused = set()
+    ok, view = False, -1
     if dev_light_preview.forced_glow_state() is None:
         ok, view = _view_handle()
-        if ok:
-            rowed = _emit_split(pairs, ship_emitters, transient, refused)
-    if not rowed:
-        served = [p for k, p in enumerate(pairs) if k not in refused]
-        for ship, _iid in served:
-            note_path(ship, "emitters", False, ship in transient)
-        return python(served) if served else out
     import App
-    player_row = -1
-    rows = []
-    for n, (_k, ship, iid, h, detached, _rec) in enumerate(rowed):
-        if ship is player:
-            player_row = n
-        rows.append((h, iid, detached))
-    # The player's warp envelope (spec §6 call 5): read as the Python body
-    # reads it; falsy is "not warping" there too.
-    warp = hl._warp_glow_envelope(player) if player_row != -1 else None
-    warp = (float(warp[0]), float(warp[1])) if warp else None
     eye = hl._last_camera_eye
-    lights, unregistered, reasons = native_combat._h.render_feed_emitter_lights(
-        rows, App.g_kUtopiaModule.GetGameTime(), player_row, warp, view,
-        native_combat._beam_frames() if frames is None else frames,
-        None if eye is None else tuple(eye),
-        hl.DYN_LIGHT_FADE_START_GU, hl.DYN_LIGHT_CULL_GU)
-    for n in unregistered:
-        # The native store dropped it (a row unregistered, a clear): it
-        # registers again next frame.
-        _emit_reg.pop(rowed[n][2], None)
-    native = {}
-    rowed_idx = {}
-    for n, r in enumerate(rowed):
-        native[r[0]] = lights[n]
-        rowed_idx[r[0]] = n
-    for k, (ship, iid) in enumerate(pairs):
-        if k in refused:
-            continue                    # nothing drawn for it
-        got = native.get(k)
-        if got is not None:
-            note_path(ship, "emitters", True)
-            out.extend(got)
-        else:
-            # Our design. Quiet: a rig whose table is not in its order yet,
-            # an unregistered row (re-registers next frame) and the
-            # binding's routine transients (severed or detached part, stale
-            # slots). Any other binding reason is loud, with its text.
-            n = rowed_idx.get(k)
-            why = reasons.get(n) if n is not None else None
-            note_path(ship, "emitters", False,
-                      ship in transient
-                      or (n is not None and why is None),
-                      why or "")
-            out.extend(python([(ship, iid)]))
-    return out
+
+    def python(prs):
+        return hl._build_emitter_light_render_data(prs, ship_emitters,
+                                                   player=player)
+    return native_combat._h.render_feed_emitter_lights(
+        ship_emitters, player, ok, view, App.g_kUtopiaModule.GetGameTime(),
+        None if eye is None else tuple(eye), hl.DYN_LIGHT_FADE_START_GU,
+        hl.DYN_LIGHT_CULL_GU, native_combat._part_gen, _emit_reg,
+        native_combat._slot_names, _emit_refresh, _detached_unseen, python,
+        hl._warp_glow_envelope, _feed_record)

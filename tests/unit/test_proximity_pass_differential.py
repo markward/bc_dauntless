@@ -3,7 +3,8 @@ and 8.end).
 
 `tests/helpers/proximity_pass_diff.py` drives seeded, re-entrant op
 sequences and named door cases through the live pass (engine/appc/
-proximity_table.py and the C loop, ``_h.proximity_pass``, since 8c.3) and
+proximity_table.py and the C pass, ``_h.proximity_pass``, since 8c.3; its
+build too since Stage 11+12 B3) and
 returns a comparable trace. The frozen Python pass it was compared with
 (the oracle, and ``touching``, the oracle whose set doors touched) retired
 at Stage 8.end: their traces are the recorded vectors, which
@@ -184,16 +185,16 @@ def test_a_run_leaves_nothing_behind():
     assert (gc.isenabled(), gc.get_threshold(), list(gc.callbacks),
             gc.get_freeze_count()) == was
     assert ("AddEvent" in App.g_kEventManager.__dict__) == em_had
-    assert proximity_table._table is None
+    import _dauntless_host as _h
+    assert _h.proximity_table_rows() is None
     assert proximity_table.touch.__module__ == "engine.appc.proximity_table"
     assert proximity_table.touch_sets.__module__ == "engine.appc.proximity_table"
     assert proximity_table._run.__module__ == "engine.appc.proximity_table"
     # 8c.3: the C pass calls the module's own callables again, and no
-    # report observer (live's run re-registers wrapped ones).
-    import _dauntless_host as _h
+    # report observer (live's run re-registers wrapped ones). Stage 11+12
+    # B3: the build is C's, so there is no build callable.
     assert _h.proximity_installed() == (
-        proximity_table._build_pass, proximity_table._run,
-        proximity_table._finish_old_way, None)
+        proximity_table._run, proximity_table._finish_old_way, None)
 
 
 # -- the key audit ----------------------------------------------------------------

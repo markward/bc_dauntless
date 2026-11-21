@@ -17,10 +17,12 @@
 // docs/superpowers/specs/2026-11-12-native-app-stage1-collisions-design.md
 // section 3). The C++ twin of engine/appc/collisions.py's LOOP --
 // tick_collisions, _apply_overlay_all, resolve_collisions -- as a resumable
-// session that STOPS at every contact so Python can run its events and
-// damage (engine/appc/native_collisions.py, the driver). Its frozen Python
-// reference is tests/helpers/collision_oracle.py: a change here changes the
-// oracle in the same commit.
+// session that STOPS at every contact so its events and damage run between
+// segments (native/src/host/collision_stops.h, the stop loop, since native
+// App layer Stage 11+12 Task C4; engine/appc/native_collisions.py the
+// setup). Its frozen Python oracle was retired with C4 (ruling 24): the
+// contract is the recorded vectors, tests/unit/test_collision_vectors.py
+// (R2); a change here that moves one is a behaviour change.
 //
 // THE SESSION.
 //   coll_begin: _apply_overlay_all over EVERY roster entry (position +=
@@ -54,8 +56,8 @@
 //   Everything the walk reads after a stop is read again, never cached
 //   across it: rows, the store, the disabled ids. What Python snapshots at
 //   the start (bodies, sets, rock flags, ObjIDs) is snapshotted at begin.
-//   coll_take_chunk_poses: the chunks whose pose row the step moved since
-//     the last take (the driver writes them to chunk._loc).
+//   A chunk's moves land in its record (ChunkRow, the chunk itself since
+//   native App layer Stage 11+12 Task C2): nothing is written back.
 //
 // A raise inside the step (not a stop) leaves the pairs before it applied and
 // none after: no pair is ever resolved twice (kernel M's rule). The next
@@ -71,11 +73,6 @@ struct RosterEntry {
     int kind = kCollObject;
     int64_t key = -1;
     int64_t set = -1;
-};
-
-struct ChunkPose {
-    int64_t key = -1;
-    double x = 0.0, y = 0.0, z = 0.0;
 };
 
 struct SnapshotFailure {
@@ -121,7 +118,6 @@ public:
         std::unordered_map<int64_t, SetFrame> frames, CollConstants k,
         double dt, bool resolve_pairs, bool npc_shields_off, int64_t player);
     std::optional<CollRecord> next();
-    std::vector<ChunkPose> take_chunk_poses();
     void end();
 
 private:
@@ -156,7 +152,6 @@ private:
     std::vector<Snap> snap_;
     size_t p_ = 0, q_ = 1;
     std::map<std::pair<int64_t, int64_t>, std::optional<Vec3>> offsets_;
-    std::vector<int64_t> dirty_chunks_;
 };
 
 // The process-wide step over mirror(), transform_store() and

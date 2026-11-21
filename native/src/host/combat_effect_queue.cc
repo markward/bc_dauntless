@@ -1,5 +1,6 @@
 // native/src/host/combat_effect_queue.cc -- see combat_effect_queue.h.
 #include "combat_effect_queue.h"
+#include "gil_guard.h"
 
 #include <cassert>
 #include <cstring>
@@ -179,7 +180,14 @@ void EffectQueue::append_native_entry(const EffectEntry& e) {
     entries_.back().native = true;
 }
 
+// THE DEBUG GIL GUARD (gil_guard.h) at the object entries, the take, the
+// clear and the release (host_bindings.cc's set_release). No compute
+// tripwire here (Track A+B fix round 1, ruling AB-1): no released compute
+// reads entries_, so another thread's post during one is GIL-serialised
+// and safe, as before Stage 11+12.
+// A future released compute that reads entries_ must add its own rule here.
 void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::append_objects");
     assert(objs.size() <= EffectEntry::kMaxOperands);
     assert(effect_kind_operands(kind) == nullptr ||
            std::strlen(effect_kind_operands(kind)) == objs.size());
@@ -194,6 +202,7 @@ void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
 }
 
 void EffectQueue::clear() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::clear");
     // Detach first: a release may run arbitrary code (a Python finaliser)
     // that must not see half-dropped entries.
     std::vector<EffectEntry> dropped;
@@ -206,6 +215,7 @@ void EffectQueue::clear() {
 }
 
 std::vector<EffectEntry> EffectQueue::take() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::take");
     std::vector<EffectEntry> out;
     out.swap(entries_);
     return out;

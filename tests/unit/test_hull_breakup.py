@@ -40,12 +40,9 @@ class _Ship:
 def _clean():
     from engine.appc import debris_chunk as dc, damage_geometry as dg
     from engine.appc import hull_breakup
-    class _R:
-        def set_world_transform(self, *a): pass
-        def destroy_instance(self, *a): pass
-    dc.clear(_R()); dg.reset(); hull_breakup.reset()
+    dc.clear(True); dg.reset(); hull_breakup.reset()
     yield
-    dc.clear(_R()); dg.reset(); hull_breakup.reset()
+    dc.clear(True); dg.reset(); hull_breakup.reset()
 
 
 def _piece(iid, voxels, centroid, lo, hi, total=1500):

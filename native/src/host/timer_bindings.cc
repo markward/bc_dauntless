@@ -14,6 +14,7 @@
 
 #include "native_context.h"
 #include "timer_table.h"
+#include "gil_guard.h"  // THE DEBUG GIL GUARD (Stage 11+12 Task A1)
 
 #include <cmath>
 #include <cstdint>
@@ -134,6 +135,7 @@ PyTypeObject* record_type() {
 }
 
 PyObject* make_record(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("timers make_record");
     PyTypeObject* type = record_type();
     if (type == nullptr) return nullptr;
     Record* r = PyObject_New(Record, type);
@@ -507,6 +509,7 @@ PyTypeObject* table_type() {
 }
 
 PyObject* make_table(PyObject*, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("timers make_table");
     PyTypeObject* type = table_type();
     if (type == nullptr) return nullptr;
     Table* t = PyObject_GC_New(Table, type);
@@ -536,6 +539,7 @@ using Field = double TimerState::*;
 
 template <Field F, bool kAlsoNextFire = false>
 PyObject* set_field(PyObject* self, PyObject* value) {
+    DAUNTLESS_REQUIRE_GIL("timers set_field");
     PyObject* rec = record_of(self);
     if (rec == nullptr) return nullptr;
     double d = 0.0;
@@ -553,6 +557,7 @@ PyObject* set_field(PyObject* self, PyObject* value) {
 
 template <Field F>
 PyObject* get_field(PyObject* self) {
+    DAUNTLESS_REQUIRE_GIL("timers get_field");
     PyObject* rec = record_of(self);
     if (rec == nullptr) return nullptr;
     PyObject* r = PyFloat_FromDouble(reinterpret_cast<Record*>(rec)->s.*F);
@@ -614,6 +619,7 @@ PyObject* get_duration(PyObject* self, PyObject*) {
 // ── TGTimerManager ──────────────────────────────────────────────────────────
 
 PyObject* add_timer(PyObject* self, PyObject* timer) {
+    DAUNTLESS_REQUIRE_GIL("timers add_timer");
     Table* t = table_of(self);
     if (t == nullptr) return nullptr;
     PyObject* rec = nullptr;
@@ -660,6 +666,7 @@ PyObject* add_timer(PyObject* self, PyObject* timer) {
 }
 
 PyObject* remove_timer(PyObject* self, PyObject* timer) {
+    DAUNTLESS_REQUIRE_GIL("timers remove_timer");
     Table* t = table_of(self);
     if (t == nullptr) return nullptr;
     // `timer if isinstance(timer, int) else timer.GetObjID()`.
@@ -673,6 +680,7 @@ PyObject* remove_timer(PyObject* self, PyObject* timer) {
 }
 
 PyObject* delete_timer(PyObject* self, PyObject* key) {
+    DAUNTLESS_REQUIRE_GIL("timers delete_timer");
     Table* t = table_of(self);
     if (t == nullptr) return nullptr;
     const int rc = pop_key(t, key);
@@ -682,6 +690,7 @@ PyObject* delete_timer(PyObject* self, PyObject* key) {
 }
 
 PyObject* get_time(PyObject* self, PyObject*) {
+    DAUNTLESS_REQUIRE_GIL("timers get_time");
     Table* t = table_of(self);
     if (t == nullptr) return nullptr;
     PyObject* r = PyFloat_FromDouble(t->time);
@@ -690,6 +699,7 @@ PyObject* get_time(PyObject* self, PyObject*) {
 }
 
 PyObject* tick(PyObject* self, PyObject* delta) {
+    DAUNTLESS_REQUIRE_GIL("timers tick");
     Table* t = table_of(self);  // held for the walk: its clock is read per turn
     if (t == nullptr) return nullptr;
     double d = 0.0;

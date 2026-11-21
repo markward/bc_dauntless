@@ -13,8 +13,10 @@
 #include "aitree.h"
 #include "native_roster.h"
 #include "combat_effect_queue.h"
+#include "collision_stops.h"
 #include "combat_write_apply.h"
 #include "event_bus.h"
+#include "gil_guard.h"
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
@@ -34,6 +36,8 @@
 #include "ai_mutators.h"
 #include "ai_ids.h"
 #include "presentation_rng.h"
+#include "store_offmain.h"
+#include "frames_rows.h"
 #include "vfx_bindings.h"
 #include "hit_present.h"
 #include "instance_id_type.h"
@@ -44,6 +48,15 @@
 #include "countdown_walks.h"
 #include "damage_queues.h"
 #include "mesh_queries.h"
+#include "instance_ops.h"
+#include "debris_chunks.h"
+#include "render_roster.h"
+#include "hide_mask.h"
+#include "render_reconcile.h"
+#include "audio_attach.h"
+#include "contacts_refresh.h"
+#include "subsystem_match.h"
+#include "rock_ghosts.h"
 
 #include <algorithm>
 #include <cstring>
@@ -3181,19 +3194,6 @@ static py::list beams_debug(const std::vector<renderer::PhaserBeamDescriptor>& v
     return out;
 }
 
-// The render feeds' frames table (frames_table.h) from native_combat.
-// _beam_frames' {Set handle: (frame id, ax, ay, az)}.
-static dauntless::combat::FrameTable frame_table_from_py(py::handle frames) {
-    dauntless::combat::FrameTable out;
-    for (auto kv : frames.cast<py::dict>()) {
-        const auto f = kv.second.cast<
-            std::tuple<std::int64_t, double, double, double>>();
-        out[kv.first.cast<std::int64_t>()] = dauntless::combat::BeamFrame{
-            std::get<0>(f), {std::get<1>(f), std::get<2>(f), std::get<3>(f)}};
-    }
-    return out;
-}
-
 // The bodies of the set_glow_region_dim / _gain / _impulse bindings, shared
 // with the native glow controller (render_feed_glow_update) so the two
 // cannot drift. A stale id, an out-of-range or inactive region: no-op.
@@ -3310,6 +3310,47 @@ static void apply_glow_ops(const std::vector<dauntless::combat::GlowOp>& ops,
 // set_emissive_scale / set_instance_sim_source / interp_snap / interp_track
 // / interp_set_live bindings. ids[op.row] is the instance, objs[op.row] its
 // Python iid; `log` (a list, or None in production) gets one tuple per op.
+namespace rr = dauntless::host::render_roster;
+namespace hm = dauntless::host::hide_mask;
+
+// The render feed's Python reads (render_roster.h feeds): truthiness,
+// `v in container`, and `mapping.get(key)` (null for absent or None; a dict
+// read directly), each raising what Python would.
+static bool feed_truthy(PyObject* o) {
+    const int r = PyObject_IsTrue(o);
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
+}
+
+static bool feed_contains(const py::handle& container, const py::handle& v) {
+    const int r = PySequence_Contains(container.ptr(), v.ptr());
+    if (r < 0) throw py::error_already_set();
+    return r == 1;
+}
+
+static py::object feed_get(const py::handle& mapping, const py::handle& key) {
+    if (PyDict_Check(mapping.ptr())) {
+        PyObject* v = PyDict_GetItemWithError(mapping.ptr(), key.ptr());
+        if (v == nullptr) {
+            if (PyErr_Occurred()) throw py::error_already_set();
+            return py::object();
+        }
+        if (v == Py_None) return py::object();
+        return py::reinterpret_borrow<py::object>(v);
+    }
+    py::object v = mapping.attr("get")(key);
+    return v.is_none() ? py::object() : v;
+}
+
+// native_render_feed._feed_record (None in production): one kernel run's
+// inputs and outputs, as the deleted row-taking bindings took and returned
+// them (R1's observer).
+static void feed_record(const py::object& record, const char* name,
+                        const py::object& rows, const py::tuple& args,
+                        const py::object& out) {
+    record(py::str(name), rows, args, out);
+}
+
 static void apply_ship_ops(const std::vector<dauntless::combat::ShipOp>& ops,
                            const std::vector<scenegraph::InstanceId>& ids,
                            const std::vector<py::handle>& objs,
@@ -4287,51 +4328,48 @@ PyObject* part_stale_ships(PyObject* ships, Py_ssize_t start,
     return out;
 }
 
+// The sets the collision step's frames table left out for an unresolved
+// row frame, summed over its begins (combat_coll_frame_skips; Track A+B fix
+// round 1, ruling AB-3). Main thread, GIL held.
+std::uint64_t g_coll_frame_skips = 0;
+
+// THE COLLISION STEP'S INPUTS (native App layer Stage 11+12 Task C1; spec
+// 2026-11-20 §6.2 C1; our design): what combat_coll_begin reads besides its
+// four scalars. Main thread, GIL held.
+//  - the constants: the module constants native_collisions.constants()
+//    names, pushed by coll_push_constants (native_collisions.push_constants
+//    at import and after every setter), never per frame; begin before any
+//    push raises;
+//  - the roster: the (kind, key) list combat_coll_roster read (the
+//    Collidables members with GetRadius() > 0.0, then the debris chunks in
+//    their live order), held for the next begin, which consumes it (a begin
+//    with no roster read raises: never a stale roster).
+dauntless::combat::CollConstants g_coll_consts;
+bool g_coll_consts_pushed = false;
+std::vector<dauntless::combat::RosterEntry> g_coll_roster;
+bool g_coll_roster_held = false;
+
 // ── combat_step_scan ─────────────────────────────────────────────────────────
-// The per-step ship scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
-// a C loop over the instance dicts like k2_scan_rows (raw CPython calls: a
-// pybind loop was slower than the Python it replaced).
-//
-// Fills cb::step_scan().ships / .index with each entry's
-// __dict__["_nslot"] and its ships_list index, in list order, when it is an
-// int Object handle (`(h >> kind_shift) == obj_kind`); any other entry is
-// left out (no_row, counted). cb::check_rows then checks the rows (and
-// leaves out what it cannot represent). Returns ([set handle, ...],
-// [ScanWhy name counted for the first time, ...]).
-PyObject* step_scan_ships(PyObject* ships, long long obj_kind,
-                          int kind_shift) {
+// The per-step scan K4 and K3 share (step_scan.h; spec 2026-11-01 §4.1),
+// over the tick's Ships roster read (native App layer Stage 11+12 Task B2):
+// no Python list. cb::gather_roster fills cb::step_scan().ships / .index
+// from the held roster's handles, in roster order, each member's roster
+// index (a member with no Object handle is left out: no_row, counted);
+// cb::check_rows then checks the rows (and leaves out what it cannot
+// represent). Returns ([set handle, ...], [ScanWhy name counted for the
+// first time, ...]). RuntimeError when no roster is held (the driver,
+// native_combat.step_scan, reads one first).
+PyObject* step_scan_ships(long long obj_kind, int kind_shift) {
     namespace cb = dauntless::combat;
     cb::StepScan& s = cb::step_scan();
-    s.begin();
-    PyObject* seq = PySequence_Fast(ships, "ships must be a sequence");
-    if (seq == nullptr) return nullptr;
-    PyObject* nslot = k2_scan_names().nslot;
-    const Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
-    PyObject* const* items = PySequence_Fast_ITEMS(seq);
-    s.ships.reserve(static_cast<size_t>(n));
-    s.index.reserve(static_cast<size_t>(n));
-    s.fresh = 0;
-    for (Py_ssize_t i = 0; i < n; ++i) {
-        PyObject* d = k2_dict_of(items[i]);
-        PyObject* h = d ? PyDict_GetItemWithError(d, nslot) : nullptr;
-        if (h == nullptr && PyErr_Occurred()) {
-            Py_DECREF(seq);
-            s.begin();
-            return nullptr;
-        }
-        int overflow = 0;
-        const long long hv = h != nullptr && PyLong_CheckExact(h)
-                                 ? PyLong_AsLongLongAndOverflow(h, &overflow)
-                                 : 0;
-        if (h == nullptr || !PyLong_CheckExact(h) || overflow != 0 ||
-            (hv >> kind_shift) != obj_kind) {
-            s.exclude(cb::ScanWhy::no_row);
-            continue;
-        }
-        s.ships.push_back(static_cast<std::int64_t>(hv));
-        s.index.push_back(static_cast<std::int64_t>(i));
+    if (!s.roster_held) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "combat_step_scan: no tick roster held "
+                        "(native_combat.tick_ships reads it)");
+        return nullptr;
     }
-    Py_DECREF(seq);
+    s.begin();
+    cb::gather_roster(s, obj_kind, kind_shift);
     cb::check_rows(cb::mirror(), s);
     PyObject* sets = PyList_New(static_cast<Py_ssize_t>(s.sets.size()));
     if (sets == nullptr) return nullptr;
@@ -4447,15 +4485,17 @@ struct K2Delivering {
 // around exactly each kernel's compute call -- K0-K3's next(), K3's
 // apply_hits (counted as K3's) and K4's k4_eligible -- accumulated per
 // kernel (index 0-4; 5 is kernel M, the motion step; 6 the subsystem
-// stage's walk, native App layer Stage 3d) and read-and-reset by
-// combat_compute_take. Pure C++
+// stage's walk, native App layer Stage 3d; 7-13 the sites native App layer
+// Stage 11+12 releases, one each: compute_kernel below) and read-and-reset
+// by combat_compute_take. Each index reports as one frame profiler row
+// (engine/core/frame_profiler.py COMPUTE_ROWS). Pure C++
 // inside the span (no CPython): the GIL release (THE GIL RELEASE, below)
 // encloses it. A throwing compute still closes its span (RAII) and counts.
 struct ComputeTimer {
     std::int64_t ns = 0;
     std::int64_t calls = 0;
 };
-constexpr int kComputeKernels = 7;
+constexpr int kComputeKernels = 14;
 
 std::array<ComputeTimer, kComputeKernels>& compute_timers() {
     static std::array<ComputeTimer, kComputeKernels> t;
@@ -4501,7 +4541,12 @@ private:
 // kernel M's motion step and, since native App layer Stage 3d (spec
 // 2026-11-14-native-app-stage3d-conditions-design.md §4.2), the subsystem
 // stage's walk (subsystems::run: its repair piece's condition writes are
-// the rows' own, nothing goes back into Python) -- runs with the GIL
+// the rows' own, nothing goes back into Python) and, since Stage 11+12
+// Task B1 (spec 2026-11-20 §5.2 B1), the environment stages (the defensive
+// cloak, the warp states through warp_in_step_all, the nebula tracker, the
+// radiation driver, the tractor force) and, since Task C1 (§6.2 C1), the
+// collision step (begin's snapshot and each segment of the pair walk
+// between stops) -- runs with the GIL
 // released, and only the compute: everything before and
 // after it in a binding is CPython (the scans, the
 // resolver, the queue appends, the record build) and keeps the lock. Each
@@ -4552,6 +4597,55 @@ private:
 //       counted by released_compute) makes register_row, unregister_row
 //       and combat_unregister throw std::logic_error while a compute is
 //       released, whoever calls them;
+//   [x] the frames table on the Set row (Stage 11+12 Task A3,
+//       frames_rows.h): combat_set_system_frame is push_set_frame's write
+//       (@_main_or_queue, above); the viewed-set scalar (frame_view_set)
+//       is pushed by host_loop on the main thread, between stages;
+//   [x] the Set rows' set-manager membership (set_in_manager; Track A+B
+//       fix round 1, ruling AB-2): set_index_set_order, every
+//       SetManager._sets write, has a real off-main caller (a mod thread's
+//       AddSet / RemoveSet): off the main thread it swaps the order (no
+//       compute reads it) and DEFERS the rows' write to the main thread's
+//       next settle (set_index_offmain_drain in native_combat.drain(), or
+//       the next main-thread push); set_index_member_push is
+//       push_set_frame's (@_main_or_queue);
+//   [x] the step scan (step_scan.h, read by released K3/K4):
+//       combat_step_roster, combat_step_scan and combat_step_reset are
+//       host-only bindings the engine calls on the main thread, so off it
+//       they RAISE RuntimeError (store_offmain::require_main; ruling AB-2);
+//   [x] the proximity pass's table (proximity_pass.h, read by the
+//       released report): proximity_retrigger's want-byte patch is made
+//       only on the main thread; off it (a mod thread's SetTriggerType)
+//       it is deferred, and native_combat.drain() drops the table for the
+//       next pass to rebuild (proximity_offmain_drain; ruling AB-2);
+//   [x] the collision step's inputs (Stage 11+12 Task C1, read by the
+//       released walk): coll_push_constants is a host-only door
+//       (native_collisions.push_constants, at its import and after a
+//       setter, main thread; no engine thread pushes), so off the main
+//       thread it RAISES (store_offmain::require_main; ruling AB-2); the
+//       held roster is written by combat_coll_roster and consumed by
+//       combat_coll_begin, main-thread steps of the driver; the collision
+//       store's writers (combat_coll_set_overlay, _add_overlay, _set_on,
+//       _set_disabled, _forget, _clear, _set_pieces; the chunk records'
+//       own doors already, debris_chunks.h) refuse inside a released
+//       compute (THE COMPUTE TRIPWIRE), and the SDK doors with a real
+//       off-main caller (a mod thread's SetCollisionsOn /
+//       EnableCollisionsWith) are @_main_or_queue in collision_state.py,
+//       so such a call is queued for the drain and never reaches them off
+//       the main thread;
+//   [x] B1's state writers (final review W-5): combat_defensive_cloak_set
+//       / _reset (the controller state released Cloak reads),
+//       combat_nebula_reset (the tracker released Nebula reads),
+//       combat_radiation_outage_start / combat_radiation_reset / _forget
+//       (the outages and accumulators released Radiation reads),
+//       combat_warp_sub_step (the slide / transition released WarpStates
+//       reads and writes) and chunks_clear (debris_chunks.h; the chunk
+//       records the released collision walk reads) are host-only doors
+//       every engine caller makes on the main thread, so off it they
+//       RAISE (store_offmain::require_main; ruling AB-2);
+//   [x] the effect queue's object append is NOT a mirror mutator and no
+//       released compute reads its entries: accepted during a compute,
+//       GIL-serialised (ruling AB-1; combat_effect_queue.cc);
 //   [ ] off-main READS of rows a released compute writes are unsupported,
 //       whole-vector re-assigns included (RepairSubsystem.
 //       _cannot_complete_notified, the part poses): a reader could see a
@@ -4564,19 +4658,44 @@ private:
 // re-acquires the GIL as it unwinds (the release's destructor), before
 // pybind translates it; the driver then abandons its session as for any
 // exception.
+//
+// The sites (native App layer Stage 11+12 Task A1, spec 2026-11-20 §4.2
+// A1; edited ONLY there): K4 onwards are the stages Stage 11+12 releases
+// (Tasks B1-B3, C1). A site with no released_compute call yet is a name
+// and a timer only. tests/unit/test_native_k1_holds_gil.py pins the enum,
+// compute_kernel and the profiler rows to one table.
 enum class ComputeSite : int {
-    K0, K1, K2, K3, K3Hits, Motion, Subsystems, kCount
+    K0, K1, K2, K3, K3Hits, Motion, Subsystems, K4, Cloak, WarpStates,
+    Nebula, Radiation, Tractors, Collisions, ProxReport, kCount
 };
 constexpr int kComputeSites = static_cast<int>(ComputeSite::kCount);
 
-// The timer index: K0-K3 0-3 (K3Hits is K3's), K4 4, kernel M 5, the
-// subsystem stage's walk 6.
+// The timer index (one per frame profiler row, COMPUTE_ROWS): K0-K3 0-3
+// (K3Hits is K3's), K4 4, kernel M 5, the subsystem stage's walk 6, then
+// one each for the Stage 11+12 sites.
 constexpr int compute_kernel(ComputeSite s) {
-    if (s == ComputeSite::K3Hits) return 3;
-    if (s == ComputeSite::Motion) return 5;
-    if (s == ComputeSite::Subsystems) return 6;
-    return static_cast<int>(s);
+    switch (s) {
+        case ComputeSite::K0: return 0;
+        case ComputeSite::K1: return 1;
+        case ComputeSite::K2: return 2;
+        case ComputeSite::K3: return 3;
+        case ComputeSite::K3Hits: return 3;
+        case ComputeSite::Motion: return 5;
+        case ComputeSite::Subsystems: return 6;
+        case ComputeSite::K4: return 4;
+        case ComputeSite::Cloak: return 7;
+        case ComputeSite::WarpStates: return 8;
+        case ComputeSite::Nebula: return 9;
+        case ComputeSite::Radiation: return 10;
+        case ComputeSite::Tractors: return 11;
+        case ComputeSite::Collisions: return 12;
+        case ComputeSite::ProxReport: return 13;
+        case ComputeSite::kCount: break;
+    }
+    return -1;
 }
+static_assert(compute_kernel(ComputeSite::ProxReport) == kComputeKernels - 1,
+              "a ComputeSite past the compute timers");
 
 // THE GIL PROBE (test only; tests/unit/test_native_gil_release.py,
 // tests/integration/test_native_off_lock_stress.py). Unarmed -- always, in
@@ -4651,15 +4770,64 @@ public:
     ComputeDepth& operator=(const ComputeDepth&) = delete;
 };
 
+// The region also opens a NoPythonScope (gil_guard.h; Stage 11+12 Task A1):
+// a DAUNTLESS_REQUIRE_GIL chokepoint reached inside it aborts in Debug.
 template <class F>
 auto released_compute(ComputeSite site, F&& compute) {
     const ComputeDepth depth;
     const py::gil_scoped_release release;
+    const dauntless::host::NoPythonScope no_python;
     const ComputeSpan span(compute_kernel(site));
     if (gil_probe().armed.load(std::memory_order_relaxed)) [[unlikely]]
         return gil_probe_compute(site, compute);
     return compute();
 }
+
+// THE PROXIMITY REPORT (Stage 11+12 Task B3, spec 2026-11-20 §5.2 B3;
+// proximity_pass.h "THE REPORT"): the pass's table is C++ arrays the pass
+// holds a reference to for its length, so the store's report over them is
+// one released compute at ProxReport (timer 13, prox.compute). The pass is
+// a plain C-API function (proximity_pass.cc), not a pybind binding, so a
+// throw is translated here, after the release re-acquired the GIL as it
+// unwound: false with a Python error set. (Declared in proximity_pass.h,
+// so defined outside this file's anonymous namespace, which is closed and
+// reopened around it.)
+}  // namespace
+
+namespace dauntless::host::proxpass {
+bool report_released(const std::uint32_t* anchors, const std::uint32_t* objects,
+                     const double* r2, const std::uint8_t* want, std::size_t n,
+                     std::size_t start, std::vector<std::uint32_t>& out) {
+    try {
+        released_compute(ComputeSite::ProxReport, [&] {
+            return dauntless::transform_store().proximity_report(
+                anchors, objects, r2, want, n, start, out);
+        });
+        return true;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+    }
+    return false;
+}
+}  // namespace dauntless::host::proxpass
+
+// THE COLLISION WALK'S SEGMENT (Stage 11+12 Task C4, collision_stops.h): one
+// segment of the pair walk up to the next stop, released (ComputeSite::
+// Collisions, timer 12; C1's one release per segment, ruling 5). Its two
+// callers: the C stop loop (collisions_run) and the combat_coll_next
+// binding. (Declared in collision_stops.h, so defined outside this file's
+// anonymous namespace, which is closed and reopened around it.)
+namespace dauntless::host::collision_stops {
+std::optional<dauntless::combat::CollRecord> coll_next_step() {
+    namespace cb = dauntless::combat;
+    return released_compute(ComputeSite::Collisions,
+                            [] { return cb::collision_step().next(); });
+}
+}  // namespace dauntless::host::collision_stops
+
+namespace {
 
 // The module each row's launch resolved to (launch deferral, M1): an OWNED
 // reference per row handle -- an Ammo row's (native_combat.push_ammo_launch,
@@ -4669,6 +4837,7 @@ auto released_compute(ComputeSite site, F&& compute) {
 // does. Released when its row is unregistered (combat_unregister), by
 // combat_clear and by a None set.
 std::unordered_map<std::int64_t, PyObject*>& k1_launch_modules() {
+    DAUNTLESS_REQUIRE_GIL("k1_launch_modules");
     static auto* m = new std::unordered_map<std::int64_t, PyObject*>();
     return *m;  // never destroyed: it may own references at exit
 }
@@ -4699,10 +4868,12 @@ void k1_launch_module_release(std::int64_t h) {
 // target and the shot's target always were (Review Focus 5).
 class K1Held {
 public:
-    K1Held() = default;
+    K1Held() { DAUNTLESS_REQUIRE_GIL("K1Held"); }
     K1Held(const K1Held&) = delete;
     K1Held& operator=(const K1Held&) = delete;
     ~K1Held() {
+        if (owned_.empty()) return;
+        DAUNTLESS_REQUIRE_GIL("~K1Held");
         for (PyObject* o : owned_) Py_DECREF(o);
     }
 
@@ -5775,6 +5946,25 @@ PyMethodDef g_dmg_set_max_condition_def = {
     "Python."};
 
 }  // namespace
+
+// The combat_apply_hit binding's body for a C caller (collision_stops.h:
+// the collision walk's damage entries, Stage 11+12 Task C4): the target's
+// representability, then damage.h apply_hit, under the applier context
+// `ctx` (dmg_fast_run: installed, the previous one restored and the pins
+// emptied after). True or the fallback's reason; nullptr with an error set.
+PyObject* dauntless::host::collision_stops::apply_hit_native(
+    const dauntless::combat::HitInput& in,
+    const dauntless::combat::DamageContext& dc, PyObject* source,
+    PyObject* ctx) {
+    namespace cb = dauntless::combat;
+    return dmg_fast_run(ctx, [&] {
+        if (!cb::dmg_target_representable(cb::mirror(), in.ship))
+            return DmgRun::Unrepresentable;
+        return damage_run_why(
+            [&](cb::DamageOut& out) { cb::apply_hit(cb::mirror(), in, dc, out); },
+            source);
+    });
+}
 
 // benchmark-only (phase 6 B0): the TGPoint3 class bench_new_point builds.
 // Intentionally leaked (never destroyed): a static py::object destructing at
@@ -6995,6 +7185,7 @@ struct Cursor {
     // natively: a Python call only when App.g_kSetManager was replaced;
     // review M-9), then the set order it pushed.
     void begin(Kind k) {
+        DAUNTLESS_REQUIRE_GIL("roster::Cursor::begin");
         clear();
         if (dauntless::host::aitree::sets_manager_sync() < 0)
             throw py::error_already_set();
@@ -7005,6 +7196,7 @@ struct Cursor {
     // A released set can run its finaliser: the set order is moved out
     // first, so a finaliser re-entering finds the cursor empty.
     void clear() {
+        DAUNTLESS_REQUIRE_GIL("roster::Cursor::clear");
         std::vector<py::object> s = std::move(sets);
         sets.clear();
         members.clear();
@@ -7149,6 +7341,7 @@ struct Lazy {
     // then owned copies of the set order: Py_INCREF only. 0, or -1 with
     // the error set (the walk then holds nothing).
     int begin(Kind k) {
+        DAUNTLESS_REQUIRE_GIL("roster::Lazy::begin");
         release_all();
         if (dauntless::host::aitree::sets_manager_sync() < 0) return -1;
         kind = k;
@@ -7159,6 +7352,7 @@ struct Lazy {
     // A released set can run its finaliser: the set order is moved out
     // before it is released, so a finaliser finds the cursor consistent.
     void release_all() {
+        DAUNTLESS_REQUIRE_GIL("roster::Lazy::release_all");
         members.clear();
         at = 0;
         last_valid = false;
@@ -7328,6 +7522,48 @@ PyObject* Ships::next(std::int64_t* handle) {
 std::int64_t current_handle(PyObject* obj, std::int64_t fallback) {
     const auto r = si::host().ix.record(si::key_of(obj));
     return r ? r->handle : fallback;
+}
+
+int set_order(std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::set_order");
+    out.clear();
+    if (dauntless::host::aitree::sets_manager_sync() < 0) return -1;
+    const std::vector<py::object>& order = si::host().order;
+    out.reserve(order.size());
+    for (const py::object& s : order) {  // no Python runs: INCREF only
+        Py_INCREF(s.ptr());
+        out.push_back(s.ptr());
+    }
+    return 0;
+}
+
+void set_ships(PyObject* set, std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::set_ships");
+    out.clear();
+    std::vector<roster::Member> members;
+    roster::snapshot(si::key_of(py::handle(set)), members);
+    out.reserve(members.size());
+    // Plain data until here; the members are live (the set holds them and
+    // no Python ran since the snapshot), INCREF'd before any can run.
+    for (const roster::Member& mb : members) {
+        if (!mb.ship) continue;
+        PyObject* o = si::member(mb.key);
+        Py_INCREF(o);
+        out.push_back(o);
+    }
+}
+
+void contact_ships(PyObject* set, std::vector<PyObject*>& out) {
+    DAUNTLESS_REQUIRE_GIL("native_roster::contact_ships");
+    out.clear();
+    const py::tuple view = si::contact_view(si::host(), py::handle(set),
+                                            si::host().ship_cls);
+    out.reserve(static_cast<std::size_t>(PyTuple_GET_SIZE(view.ptr())));
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(view.ptr()); ++i) {
+        PyObject* o = PyTuple_GET_ITEM(view.ptr(), i);
+        Py_INCREF(o);
+        out.push_back(o);
+    }
 }
 
 }  // namespace dauntless::host::native_roster
@@ -16420,6 +16656,60 @@ std::optional<std::pair<V3d, V3d>> world_to_body(scenegraph::InstanceId id,
 
 }  // namespace dauntless::host::mesh_queries
 
+// ── The render-instance bodies (instance_ops.h; Stage 11+12 Task C2) ───────
+// ONE body each for the binding of the same name and debris_chunks.cc's
+// native chunk tick. Moved here from the bindings' lambdas unchanged.
+namespace dauntless::host::instance_ops {
+
+void destroy(scenegraph::InstanceId id) {
+    // g_world.destroy_instance silently no-ops on a stale id (index
+    // reused by a later generation, or already-destroyed). Guard the
+    // purge below the same way: only fire it when this id was
+    // actually the CURRENT occupant of that index. Without this, a
+    // double-destroy on a stale id whose index has since been
+    // recycled by a live instance would wipe that live instance's
+    // bridge node-anim clips out from under it.
+    const bool was_valid = g_world.is_valid(id);
+    g_world.destroy_instance(id);
+    if (was_valid) {
+        g_running_lights.erase(id);
+        g_severance_jobs.forget(id);   // its result is never applied
+        interp_forget(interp_key(id));  // never inherited
+        // Purge any bridge node-anim state keyed on this index BEFORE
+        // it can be recycled by a new instance in the same Python step
+        // (the lazy per-frame sweep in update_bridge_node_anims runs
+        // too late if teardown+reload happen inside a single frame).
+        g_bridge_node_anims.stop(id.index);
+        g_bridge_node_ids.erase(id.index);
+        // Its set_instance_decals override (keyed on the full id,
+        // so unreachable anyway -- but not leaked).
+        renderer::clear_instance_decal_override(id);
+    }
+}
+
+void set_world_transform(scenegraph::InstanceId id, const double m[16]) {
+    // Row-major DOUBLES from Python (pybind converts Python floats
+    // losslessly); glm is column-major. Rotation*scale narrows to
+    // float here (bounded, precision is fine); the translation
+    // column stays double until the render origin is subtracted.
+    glm::mat3 linear;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            linear[c][r] = static_cast<float>(m[r * 4 + c]);
+    g_world.set_world_transform_d(id, linear, glm::dvec3(m[3], m[7], m[11]));
+}
+
+void set_visible(scenegraph::InstanceId id, bool v) { g_world.set_visible(id, v); }
+
+void set_cloak_ships(
+    const std::vector<std::pair<scenegraph::InstanceId, float>>& ships) {
+    g_cloak_ships.clear();
+    g_cloak_ships.reserve(ships.size());
+    for (const auto& s : ships) g_cloak_ships.push_back({s.first, s.second});
+}
+
+}  // namespace dauntless::host::instance_ops
+
 PYBIND11_MODULE(_dauntless_host, m) {
     m.doc() = "dauntless renderer + sim host bindings";
 
@@ -16599,29 +16889,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("model"));
     m.def("destroy_instance",
           [](scenegraph::InstanceId id) {
-              // g_world.destroy_instance silently no-ops on a stale id (index
-              // reused by a later generation, or already-destroyed). Guard the
-              // purge below the same way: only fire it when this id was
-              // actually the CURRENT occupant of that index. Without this, a
-              // double-destroy on a stale id whose index has since been
-              // recycled by a live instance would wipe that live instance's
-              // bridge node-anim clips out from under it.
-              const bool was_valid = g_world.is_valid(id);
-              g_world.destroy_instance(id);
-              if (was_valid) {
-                  g_running_lights.erase(id);
-                  g_severance_jobs.forget(id);   // its result is never applied
-                  interp_forget(interp_key(id));  // never inherited
-                  // Purge any bridge node-anim state keyed on this index BEFORE
-                  // it can be recycled by a new instance in the same Python step
-                  // (the lazy per-frame sweep in update_bridge_node_anims runs
-                  // too late if teardown+reload happen inside a single frame).
-                  g_bridge_node_anims.stop(id.index);
-                  g_bridge_node_ids.erase(id.index);
-                  // Its set_instance_decals override (keyed on the full id,
-                  // so unreachable anyway -- but not leaked).
-                  renderer::clear_instance_decal_override(id);
-              }
+              dauntless::host::instance_ops::destroy(id);
           },
           py::arg("id"));
     m.def("set_world_transform",
@@ -16629,16 +16897,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               if (m.size() != 16) {
                   throw std::runtime_error("set_world_transform: need 16 doubles");
               }
-              // Row-major DOUBLES from Python (pybind converts Python floats
-              // losslessly); glm is column-major. Rotation*scale narrows to
-              // float here (bounded, precision is fine); the translation
-              // column stays double until the render origin is subtracted.
-              glm::mat3 linear;
-              for (int r = 0; r < 3; ++r)
-                  for (int c = 0; c < 3; ++c)
-                      linear[c][r] = static_cast<float>(m[r * 4 + c]);
-              g_world.set_world_transform_d(id, linear,
-                                            glm::dvec3(m[3], m[7], m[11]));
+              dauntless::host::instance_ops::set_world_transform(id, m.data());
           },
           py::arg("id"), py::arg("mat4"),
           "Push an instance's VIEW-space pose as a row-major 4x4 of doubles. "
@@ -17507,8 +17766,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "[{name, duration, tracks:[{node, translation:[(t,x,y,z)], "
           "rotation:[(t,x,y,z,w)]}]}]. Quaternions are (x,y,z,w).");
     m.def("set_visible",
-          [](scenegraph::InstanceId id, bool v) { g_world.set_visible(id, v); },
+          [](scenegraph::InstanceId id, bool v) {
+              dauntless::host::instance_ops::set_visible(id, v);
+          },
           py::arg("id"), py::arg("visible"));
+    m.def("instance_visible",
+          [](scenegraph::InstanceId id) -> py::object {
+              const scenegraph::Instance* inst = g_world.get(id);
+              if (inst == nullptr) return py::none();
+              return py::bool_(inst->visible);
+          },
+          py::arg("id"),
+          "The renderer's visible flag for the instance (None for a stale "
+          "id): the state the hide mask's flush (hide_mask.h) and the other "
+          "set_visible writers left.");
     m.def("set_rim_eligible",
           [](scenegraph::InstanceId id, bool eligible) {
               g_world.set_rim_eligible(id, eligible);
@@ -19945,16 +20216,23 @@ PYBIND11_MODULE(_dauntless_host, m) {
           []() { return static_cast<int>(g_running_lights.size()); });
     m.def("set_cloak_ships",
           [](const std::vector<std::pair<scenegraph::InstanceId, float>>& ships) {
-              g_cloak_ships.clear();
-              g_cloak_ships.reserve(ships.size());
-              for (const auto& s : ships)
-                  g_cloak_ships.push_back({s.first, s.second});
+              dauntless::host::instance_ops::set_cloak_ships(ships);
           },
           py::arg("ships"),
           "Set the cloaking ships drawn as refractive shells this frame. Each "
           "entry is (instance_id, frac) where frac in [0,1] is cloak progress "
           "(0 = visible, 1 = fully cloaked). Replaces the prior list; pass an "
           "empty list to draw none. Takes effect next frame().");
+    m.def("cloak_ships_current",
+          []() {
+              py::list out;
+              for (const auto& c : g_cloak_ships)
+                  out.append(py::make_tuple(c.instance, c.frac));
+              return out;
+          },
+          "[(instance_id, frac)]: the cloak pass's list as it holds it now "
+          "(frac at float precision), whoever pushed it (the cloak item, "
+          "hide_mask.h, or set_cloak_ships).");
     m.def("set_cloak_dials",
           [](float strength, float dispersion, std::array<float, 3> tint,
              float opacity_floor, float opacity_ceiling, float shimmer_amp,
@@ -22095,17 +22373,43 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── Transform store ──────────────────────────────────────────────────────
     // Authoritative position/rotation for every ObjectClass. See
     // docs/superpowers/specs/2026-09-05-native-transform-ownership-design.md.
-    m.def("transform_alloc", []() {
+    // THE COMPUTE TRIPWIRE (mirror.h compute_depth; Stage 11+12 Task A1):
+    // the alloc, free and set doors throw std::logic_error (RuntimeError)
+    // while a compute is released, as register_row does: a released kernel
+    // (kernel M) reads and writes the store.
+    // THE OFF-MAIN RULE (store_offmain.h; Stage 11+12 Task A2, ruling 6):
+    // off native_combat._MAIN_IDENT's thread the set doors queue a record
+    // and the free is deferred, all applied in order by native_combat.drain()
+    // -- the store is never touched there, so a released compute never sees
+    // another thread's write -- and the alloc raises. The tripwire guards
+    // the main-thread halves (the alloc's first: a refusal names the
+    // compute, as before).
+    namespace so = dauntless::host::store_offmain;
+    const auto main_thread = []() {
+        const int main = so::on_main_thread();
+        if (main < 0) throw py::error_already_set();
+        return main == 1;
+    };
+    m.def("transform_alloc", [main_thread]() {
+              dauntless::combat::refuse_during_compute("transform_alloc");
+              if (!main_thread())
+                  throw std::runtime_error(
+                      "transform_alloc: off the main thread "
+                      "(native_combat._MAIN_IDENT)");
               return dauntless::transform_store().alloc();
           },
-          "Allocate a transform slot. Returns (index, generation).");
+          "Allocate a transform slot. Returns (index, generation). Main thread "
+          "only (RuntimeError off it).");
 
     m.def("transform_free",
-          [](std::uint32_t i, std::uint32_t g) {
+          [main_thread](std::uint32_t i, std::uint32_t g) {
+              if (!main_thread()) return so::queue_free(i, g);
+              dauntless::combat::refuse_during_compute("transform_free");
               dauntless::transform_store().free(i, g);
           },
           py::arg("index"), py::arg("generation"),
-          "Release a transform slot. Raises RuntimeError if the handle is stale.");
+          "Release a transform slot. Raises RuntimeError if the handle is stale. "
+          "Off the main thread: deferred to native_combat.drain().");
 
     m.def("transform_get_position",
           [](std::uint32_t i, std::uint32_t g) {
@@ -22114,11 +22418,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("index"), py::arg("generation"));
 
     m.def("transform_set_position",
-          [](std::uint32_t i, std::uint32_t g, double x, double y, double z) {
+          [main_thread](std::uint32_t i, std::uint32_t g, double x, double y, double z) {
+              if (!main_thread()) return so::queue_position(i, g, x, y, z);
+              dauntless::combat::refuse_during_compute(
+                  "transform_set_position");
               dauntless::transform_store().set_position(i, g, x, y, z);
+              so::note_main_position(i);   // supersedes a queued write (W-3)
           },
           py::arg("index"), py::arg("generation"),
-          py::arg("x"), py::arg("y"), py::arg("z"));
+          py::arg("x"), py::arg("y"), py::arg("z"),
+          "Off the main thread: queued for native_combat.drain().");
 
     m.def("transform_get_rotation",
           [](std::uint32_t i, std::uint32_t g) {
@@ -22128,10 +22437,26 @@ PYBIND11_MODULE(_dauntless_host, m) {
           "Row-major nine doubles.");
 
     m.def("transform_set_rotation",
-          [](std::uint32_t i, std::uint32_t g, const std::array<double, 9>& r) {
+          [main_thread](std::uint32_t i, std::uint32_t g, const std::array<double, 9>& r) {
+              if (!main_thread()) return so::queue_rotation(i, g, r);
+              dauntless::combat::refuse_during_compute(
+                  "transform_set_rotation");
               dauntless::transform_store().set_rotation(i, g, r);
+              so::note_main_rotation(i);   // supersedes a queued write (W-3)
           },
-          py::arg("index"), py::arg("generation"), py::arg("rot9"));
+          py::arg("index"), py::arg("generation"), py::arg("rot9"),
+          "Off the main thread: queued for native_combat.drain().");
+    so::install(m);
+    dauntless::host::frames_rows::install(m);
+    dauntless::host::debris_chunks::install(m);
+    dauntless::host::rock_ghosts::install(m);
+    dauntless::host::render_roster::install(m);
+    dauntless::host::hide_mask::install(m);
+    dauntless::host::render_reconcile::install(m);
+    dauntless::host::collision_stops::install(m);
+    dauntless::host::audio_attach::install(m);
+    dauntless::host::contacts_refresh::install(m);
+    dauntless::host::subsystem_match::install(m);
 
     m.def("transform_get_rotation_col",
           [](std::uint32_t i, std::uint32_t g, int col) {
@@ -22339,9 +22664,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
           py::arg("handles"), py::arg("radii"), py::arg("x"), py::arg("y"),
           py::arg("z"), py::arg("r"));
 
-    // Backs engine/appc/proximity_table.py: the per-tick ProximityCheck pass
-    // keeps its pairs packed between ticks and asks once which few need
-    // Python. Returns a list because it is nearly always empty.
+    // TransformStore::proximity_report over four Python buffers (engine/
+    // appc/transform_store.py's NativeTransformStore.proximity_report; its
+    // compare's tests, tests/unit/test_transform_proximity_report.py). The
+    // proximity pass itself calls the store from C over its own table
+    // (proximity_pass.cc, released: report_released below; Stage 11+12
+    // Task B3). Holds the GIL. Returns a list because it is nearly always
+    // empty.
     m.def("transform_proximity_report",
           [](py::buffer anchors, py::buffer objects, py::buffer r2,
              py::buffer want, std::size_t start) {
@@ -22659,11 +22988,57 @@ PYBIND11_MODULE(_dauntless_host, m) {
               order.reserve(sets.size());
               for (py::handle s : sets)
                   order.push_back(py::reinterpret_borrow<py::object>(s));
+              namespace fr = dauntless::host::frames_rows;
+              const int main = dauntless::host::store_offmain::on_main_thread();
+              if (main < 0) throw py::error_already_set();
               auto& h = si::host();
+              if (main == 0) {
+                  // Off the main thread (a mod thread's AddSet /
+                  // RemoveSet): the order now (no compute reads it), the
+                  // Set rows' membership at the main thread's next settle
+                  // (frames_rows.h THE MEMBERSHIP'S OFF-MAIN RULE; ruling
+                  // AB-2): a released compute may be writing the mirror.
+                  h.order.swap(order);
+                  fr::defer_members();
+                  return;
+              }
+              if (fr::members_deferred()) {
+                  // An off-main order is unsettled: settle against the new
+                  // order whole (the incremental marks below would miss a
+                  // set the off-main order dropped).
+                  h.order.swap(order);
+                  fr::settle_members(h.order);
+                  return;
+              }
+              // The manager's door for the Set rows' membership
+              // (frames_rows.h): the old order's sets out, the new one's in.
+              fr::mark_members(h.order, 0);
+              fr::mark_members(order, 1);
               h.order.swap(order);
           },
           py::arg("sets"),
-          "SetManager._sets changed: its values, in order.");
+          "SetManager._sets changed: its values, in order (and each Set "
+          "row's set_in_manager; off the main thread deferred to "
+          "set_index_offmain_drain).");
+    m.def("set_index_offmain_drain",
+          [] {
+              dauntless::host::store_offmain::require_main(
+                  "set_index_offmain_drain");
+              return dauntless::host::frames_rows::settle_members(
+                  si::host().order);
+          },
+          "Settle the Set rows' membership an off-main set order push "
+          "deferred (frames_rows.h; native_combat.drain()): true when one "
+          "was pending.");
+    m.def("set_index_member_push",
+          [](py::handle set) {
+              dauntless::host::frames_rows::refresh_member(set,
+                                                           si::host().order);
+          },
+          py::arg("set"),
+          "The set's row set_in_manager from the pushed set order (a row "
+          "made while its set is already in the manager: "
+          "native_combat.push_set_frame).");
     m.def("set_index_set_order_now",
           [] {
               py::list out;
@@ -23728,6 +24103,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::k2_kernel().clear();
                   cb::k3_kernel().clear();
                   cb::mirror().clear();
+                  // The tick's held roster names rows the clear frees.
+                  cb::step_scan().drop_roster();
                   cb::collision_store().clear();
                   cb::ship_feed_cache().clear();
                   cb::glow_cache().clear();
@@ -24364,9 +24741,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind"),
               "A native roster, whole, as combat_roster_objects reads it: "
               "[object] in set order (a new list; a snapshot).");
+        // The tick's ship list AND the step scan's roster (native App
+        // layer Stage 11+12 Task B2, spec 2026-11-20 §5.2 B2): the Ships
+        // roster read once, as combat_roster_object_list("ships") reads it
+        // (the same walk, so the tick's list is unchanged), its members'
+        // handles (-1 row-less) held in the step state for the step's scan
+        // (combat_step_scan), the objects returned for the tick's Python
+        // readers. Called where the host takes the tick's list
+        // (native_combat.tick_ships), so the scan sees the roster as the
+        // tick's list does: a ship leaving or joining a set later in the
+        // tick changes neither.
+        m.def("combat_step_roster",
+              [] {
+                  // Main thread only (ruling AB-2): released K3/K4 read
+                  // the step state this writes.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_roster");
+                  auto rows = roster_rows(roster::Kind::Ships);
+                  std::vector<std::int64_t> handles;
+                  handles.reserve(rows.size());
+                  py::list out;
+                  for (auto& [o, h] : rows) {
+                      out.append(std::move(o));
+                      handles.push_back(h);
+                  }
+                  cb::step_scan().hold_roster(std::move(handles));
+                  return out;
+              },
+              "The tick's Ships roster read: [object] in iter_ships' order "
+              "(as combat_roster_object_list(\"ships\")), its handles held "
+              "for the step scan.");
         // The collision stage's members (Stage 4c Task 3, spec 2026-11-15-
         // native-app-stage4c-rosters-design.md section 2.3; the frozen walk
-        // is tests/helpers/collision_oracle.iter_collidables): the
+        // is tests/helpers/collision_diff.iter_collidables): the
         // Collidables roster, read whole as combat_roster_objects reads it
         // (the walk ran no Python between members but the filter below),
         // then, in roster order, each member kept when `obj.GetRadius() >
@@ -24379,27 +24786,83 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // (our design): the call runs once per member per tick, as the old
         // walk's did, but a side effect would now be ordered before the
         // chunk tail and not between members' pair work.
+        // The members' read, shared with combat_coll_roster: each kept member
+        // with a handle to objects + handles, a row-less one to refused.
+        static const auto collidable_members =
+            [](py::list& objects, std::vector<std::int64_t>& handles,
+               py::list& refused) {
+                auto rows = roster_rows(roster::Kind::Collidables);
+                for (auto& [o, h] : rows) {
+                    const int keep =
+                        dauntless::host::method_getters::radius_positive(o.ptr());
+                    if (keep < 0) throw py::error_already_set();
+                    if (keep == 0) continue;
+                    if (h < 0) {
+                        refused.append(o);
+                    } else {
+                        objects.append(o);
+                        handles.push_back(h);
+                    }
+                }
+            };
         m.def("combat_collidables",
               []() {
-                  auto rows = roster_rows(roster::Kind::Collidables);
-                  py::list objects, handles, refused;
-                  for (auto& [o, h] : rows) {
-                      const int keep =
-                          dauntless::host::method_getters::radius_positive(o.ptr());
-                      if (keep < 0) throw py::error_already_set();
-                      if (keep == 0) continue;
-                      if (h < 0) {
-                          refused.append(o);
-                      } else {
-                          objects.append(o);
-                          handles.append(h);
-                      }
-                  }
-                  return py::make_tuple(objects, handles, refused);
+                  py::list objects, refused;
+                  std::vector<std::int64_t> handles;
+                  collidable_members(objects, handles, refused);
+                  return py::make_tuple(objects, py::cast(handles), refused);
               },
               "The collision stage's members: (objects, handles, refused) "
               "-- the Collidables roster with GetRadius() > 0.0, in "
               "iter_collidables' order; `refused` the row-less ones.");
+        // THE COLLISION STEP'S ROSTER (Stage 11+12 Task C1, spec 2026-11-20
+        // §6.2 C1): the members above, then the debris chunks in their live
+        // order (debris_chunks.h live_entries: the deleted Python tail,
+        // `for o in chunks_live(): ... o.__dict__["_ckey"]`), held as (kind,
+        // key) for the next combat_coll_begin, which reads no roster from
+        // Python. Returns (objects, refused): the driver holds `objects` for
+        // the whole step (a stop's record names its roster indices) and
+        // refuses and counts `refused`. A raise (a GetRadius that raises)
+        // holds nothing.
+        m.def("combat_coll_roster",
+              []() {
+                  py::list objects, refused;
+                  std::vector<std::int64_t> handles;
+                  collidable_members(objects, handles, refused);
+                  std::vector<cb::RosterEntry> held;
+                  held.reserve(handles.size());
+                  for (const std::int64_t h : handles) {
+                      cb::RosterEntry e;
+                      e.kind = cb::kCollObject;
+                      e.key = h;
+                      held.push_back(e);
+                  }
+                  for (const auto& [key, chunk] :
+                       dauntless::host::debris_chunks::live_entries()) {
+                      objects.append(py::handle(chunk));
+                      cb::RosterEntry e;
+                      e.kind = cb::kCollChunk;
+                      e.key = key;
+                      held.push_back(e);
+                  }
+                  g_coll_roster = std::move(held);
+                  g_coll_roster_held = true;
+                  return py::make_tuple(objects, refused);
+              },
+              "The collision step's roster: (objects, refused) -- the "
+              "Collidables members with GetRadius() > 0.0 then the live "
+              "debris chunks oldest first; their (kind, key) held for the "
+              "next combat_coll_begin.");
+        m.def("combat_coll_roster_held",
+              []() -> py::object {
+                  if (!g_coll_roster_held) return py::none();
+                  py::list out;
+                  for (const cb::RosterEntry& e : g_coll_roster)
+                      out.append(py::make_tuple(e.kind, e.key));
+                  return std::move(out);
+              },
+              "The roster combat_coll_roster holds for the next begin, as "
+              "[(kind, key)], or None when none is held (tests).");
         // THE BLOCKER's planets (Stage 4c Task 4, spec 2026-11-15-native-
         // app-stage4c-rosters-design.md section 2.4; the walk it replaced,
         // _k2_step_sets / _k2_planet_rows, is recorded as vectors in
@@ -24646,15 +25109,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // row), the whole step natively, then its entries appended to the
         // effect queue in emission order as CLOAK_BEGIN / DECLOAK_BEGIN /
         // DEF_LOG (their delivery is Python's: effect_queue). No Python
-        // runs in between.
+        // runs in between. The step runs with the GIL released (Stage
+        // 11+12 Task B1): the roster gathered before, the appends after.
         m.def("combat_defensive_cloak_step",
               [](double dt, bool dev) {
                   namespace dc = cb::defensive_cloak;
                   namespace hq = dauntless::host;
                   const roster::Handles ships =
                       roster::handles_of(roster::Kind::Ships, false);
-                  dc::DefensiveSession s =
-                      dc::step(cb::mirror(), ships.rows, dt, dev);
+                  const dc::DefensiveSession s =
+                      released_compute(ComputeSite::Cloak, [&] {
+                          return cb::defensive_cloak::step(
+                              cb::mirror(), ships.rows, dt, dev);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const dc::DefensiveEntry& e : s.entries) {
                       switch (e.kind) {
@@ -24707,6 +25174,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_defensive_cloak_set",
               [](std::int64_t ship, std::int64_t hiding, double elapsed,
                  std::optional<double> cooldown) {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_defensive_cloak_set");
                   cb::mirror().set_defensive(ship, hiding, elapsed,
                                              cooldown ? 1 : 0,
                                              cooldown ? *cooldown : 0.0);
@@ -24716,7 +25185,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Write Object handle `ship`'s controller state (tests; the "
               "step is the engine's only writer).");
         m.def("combat_defensive_cloak_reset",
-              [] { cb::mirror().clear_defensive(); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_defensive_cloak_reset");
+                  cb::mirror().clear_defensive();
+              },
               "reset_defensive_cloak_state: every row's controller state "
               "cleared.");
         m.def("combat_defensive_cloak_tracked",
@@ -24729,8 +25202,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // roster read whole at the call (every set in order, each set's
         // members in `_objects` order, multiplicity kept; a member is
         // admitted on the row's slide or transition, -1 for one with no
-        // row), then warp_in_step per handle in that order. No Python runs
-        // in between and no event is emitted. Admission read at the
+        // row), then warp_in_step per handle in that order
+        // (warp_in_step_all: the loop is the library's, so one release
+        // covers it; Stage 11+12 Task B1). No Python runs in between and
+        // no event is emitted. Admission read at the
         // snapshot is exact: a step only ever clears a slide or a
         // transition, so it never makes a later member admissible, and a
         // later member an earlier step cleared reads nothing to do.
@@ -24739,15 +25214,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   namespace wi = cb::warp_in;
                   const roster::Handles ships =
                       roster::handles_of(roster::Kind::WarpActive, false);
+                  const std::vector<wi::WarpStepRefused> r =
+                      released_compute(ComputeSite::WarpStates, [&] {
+                          return cb::warp_in::warp_in_step_all(
+                              cb::mirror(), dauntless::transform_store(),
+                              ships.rows, dt);
+                      });
                   py::list refused;
-                  for (const std::int64_t h : ships.rows) {
-                      const wi::WarpStepResult r = wi::warp_in_step(
-                          cb::mirror(), dauntless::transform_store(), h, dt);
-                      if (r.refusal != wi::WarpRefusal::None)
-                          refused.append(py::make_tuple(
-                              h, wi::warp_refusal_name(r.refusal),
-                              r.not_stock));
-                  }
+                  for (const wi::WarpStepRefused& x : r)
+                      refused.append(py::make_tuple(
+                          x.handle, wi::warp_refusal_name(x.why),
+                          x.not_stock));
                   return refused;
               },
               py::arg("dt"),
@@ -24758,6 +25235,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_warp_sub_step",
               [](std::int64_t sub, double dt, int part) {
                   namespace wi = cb::warp_in;
+                  dauntless::host::store_offmain::require_main(
+                      "combat_warp_sub_step");
                   wi::WarpStepResult r;
                   if (part == 0)
                       r = wi::dewarp_drive_step(
@@ -24799,6 +25278,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // with the tick. GIL held: one short copy, mirror unwritten. With
         // `handles` None the rows are the native non-rock roster's (the
         // stage's; roster::handles_of), -1 for a ship with no row.
+        // Held by policy, not released (spec 2026-11-20 ruling 5: few
+        // coarse release points; this is a µs copy).
         m.def("combat_motion_publish",
               [](const std::optional<std::vector<std::int64_t>>& handles,
                  std::int64_t tick) {
@@ -25558,9 +26039,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_k0_next", [] {
             // Compute with the GIL released (THE GIL RELEASE), as
             // combat_k1_next: no CPython call inside the walk.
-            cb::K0Session& k = cb::k0_session();
-            cb::K0Record r = released_compute(ComputeSite::K0, [&k] {
-                return k.next();
+            cb::K0Record r = released_compute(ComputeSite::K0, [] {
+                return cb::k0_session().next();
             });
             // No write goes to Python (native App layer Stage 3b: the rows
             // own every field K0 writes, k0_charging.h THE WRITES). Its
@@ -25813,7 +26293,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // entries appended to the effect queue in emission order as the
         // NEB_* kinds (their delivery is Python's: nebula_runtime). No
         // Python runs in between: the member keys are borrowed only until
-        // the snapshot is copied into handles.
+        // the snapshot is copied into handles. The step runs with the GIL
+        // released (Stage 11+12 Task B1).
         m.def("combat_nebula_step",
               [](py::handle pset, double dt) {
                   namespace nb = cb::nebula;
@@ -25828,7 +26309,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       members.push_back(mb);
                   }
-                  nb::NebulaSession s = nb::step(cb::mirror(), members, dt);
+                  const nb::NebulaSession s =
+                      released_compute(ComputeSite::Nebula, [&] {
+                          return cb::nebula::step(cb::mirror(), members, dt);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const nb::NebulaEntry& e : s.entries) {
                       switch (e.kind) {
@@ -25879,14 +26363,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("ship"),
               "Whether Object handle `ship` is inside any tracked nebula.");
         m.def("combat_nebula_reset",
-              [] { cb::nebula::reset(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_nebula_reset");
+                  cb::nebula::reset(cb::mirror());
+              },
               "NebulaTracker.reset: the tracker's state gone, every row's "
               "nebula_sensor_saved cleared.");
         // ── The radiation driver (radiation_step.h; Stage 4d Task 2) ─────
         // The set's members from the set index, as combat_nebula_step reads
         // them, the whole step natively, then its entries appended to the
         // effect queue in emission order as RAD_ENV (delivery: radiation.
-        // deliver_env).
+        // deliver_env). The step runs with the GIL released (Stage 11+12
+        // Task B1).
         m.def("combat_radiation_step",
               [](py::handle pset, double dt, double mult) {
                   namespace rd = cb::radiation;
@@ -25901,8 +26390,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       }
                       members.push_back(mb);
                   }
-                  rd::RadiationSession s =
-                      rd::step(cb::mirror(), members, dt, mult);
+                  const rd::RadiationSession s =
+                      released_compute(ComputeSite::Radiation, [&] {
+                          return cb::radiation::step(cb::mirror(), members,
+                                                     dt, mult);
+                      });
                   hq::EffectQueue& q = hq::effect_queue();
                   for (const rd::RadiationEntry& e : s.entries)
                       q.append_native(hq::EffectKind::RAD_ENV, e.ship, e.r,
@@ -25922,6 +26414,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "NOT_STOCK ship or warp engine]).");
         m.def("combat_radiation_outage_start",
               [](std::int64_t sub, std::int64_t ship, double seconds) {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_outage_start");
                   return cb::radiation::outage_start(cb::mirror(), sub, ship,
                                                      seconds);
               },
@@ -25940,11 +26434,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { return cb::radiation::accumulators(cb::mirror()); },
               "[(ship handle, seconds banked)] for every accumulator.");
         m.def("combat_radiation_reset",
-              [] { cb::radiation::reset(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_reset");
+                  cb::radiation::reset(cb::mirror());
+              },
               "RadiationDriver.reset: every outage ended (written 0), every "
               "accumulator dropped.");
         m.def("combat_radiation_forget",
-              [] { cb::radiation::forget(cb::mirror()); },
+              [] {
+                  dauntless::host::store_offmain::require_main(
+                      "combat_radiation_forget");
+                  cb::radiation::forget(cb::mirror());
+              },
               "A new RadiationDriver: the outage list and the accumulators "
               "forgotten, nothing written.");
         // ── The tractor force (tractor_force.h) ──────────────────────────
@@ -25957,7 +26459,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // kind 1 hold_point / 2 tow_offset, (x, y, z)), already in the
         // mirror -- the firing projectors applied, the tractors the mirror
         // could not name, and the roster's ships with no Object row (left
-        // out; 0 for explicit handles).
+        // out; 0 for explicit handles). The step runs with the GIL released
+        // (Stage 11+12 Task B1): the roster before, the result after.
         m.def("combat_tractor_force_step",
               [](const std::optional<std::vector<std::int64_t>>& handles,
                  double dt) {
@@ -25966,9 +26469,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       ships.rows = *handles;
                   else
                       ships = roster::handles_of(roster::Kind::Ships, true);
-                  const cb::TractorForceResult r = cb::tractor_force_step(
-                      cb::mirror(), dauntless::transform_store(), ships.rows,
-                      dt);
+                  const cb::TractorForceResult r =
+                      released_compute(ComputeSite::Tractors, [&] {
+                          return cb::tractor_force_step(
+                              cb::mirror(), dauntless::transform_store(),
+                              ships.rows, dt);
+                      });
                   py::list captures;
                   for (const cb::TractorEngageCapture& c : r.captures)
                       captures.append(py::make_tuple(
@@ -25989,23 +26495,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("handle"),
               "The native twin of warp_state.is_ship_warping.");
         m.def("combat_test_coll_offset",
-              [](std::int64_t a, std::int64_t b, const py::dict& table)
-                  -> py::object {
-                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
-                  for (auto kv : table) {
-                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
-                      cb::SetFrame f;
-                      f.system = t[0].cast<std::int64_t>();
-                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
-                                  t[3].cast<double>()};
-                      frames[kv.first.cast<std::int64_t>()] = f;
-                  }
-                  const auto off = cb::coll_offset_between(a, b, frames);
+              [](std::int64_t a, std::int64_t b) -> py::object {
+                  dauntless::host::frames_rows::sync_manager();
+                  const auto off = cb::coll_offset_between(
+                      a, b, cb::coll_frames_from_rows(cb::mirror()));
                   if (!off) return py::none();
                   return py::make_tuple((*off)[0], (*off)[1], (*off)[2]);
               },
-              py::arg("set_a"), py::arg("set_b"), py::arg("frames"),
-              "The native twin of frames.offset_between (None for none).");
+              py::arg("set_a"), py::arg("set_b"),
+              "The native twin of frames.offset_between over the table "
+              "combat_coll_begin hands the step (coll_frames_from_rows; None "
+              "for none).");
         // ── Collision-owned state (collision_store.h) ────────────────────
         m.def("combat_coll_get",
               [](int kind, std::int64_t key) {
@@ -26023,9 +26523,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("kind"), py::arg("key"),
               "(overlay_set, ox, oy, oz, on, disabled ids) -- the default "
               "when nothing is stored.");
+        // Every writer below refuses while a compute is released (THE
+        // COMPUTE TRIPWIRE, mirror.h; Stage 11+12 Task C1, ruling AB-2): the
+        // released collision walk reads the store. The engine writes it on
+        // the main thread, never inside a compute, so a hit is another
+        // thread's call; the SDK doors (SetCollisionsOn, EnableCollisionsWith)
+        // queue an off-main call for the drain (collision_state.py) instead.
         m.def("combat_coll_set_overlay",
               [](int kind, std::int64_t key, bool set, double x, double y,
                  double z) {
+                  cb::refuse_during_compute("combat_coll_set_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   s.overlay_set = set;
                   s.overlay = set ? std::array<double, 3>{x, y, z}
@@ -26033,6 +26540,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_add_overlay",
               [](int kind, std::int64_t key, double dx, double dy, double dz) {
+                  cb::refuse_during_compute("combat_coll_add_overlay");
                   cb::CollisionState& s = cb::collision_store().state(kind, key);
                   if (!s.overlay_set) {
                       s.overlay_set = true;
@@ -26044,25 +26552,38 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_coll_set_on",
               [](int kind, std::int64_t key, bool on) {
+                  cb::refuse_during_compute("combat_coll_set_on");
                   cb::collision_store().state(kind, key).on = on;
               });
         m.def("combat_coll_set_disabled",
               [](int kind, std::int64_t key, std::vector<std::int64_t> ids) {
+                  cb::refuse_during_compute("combat_coll_set_disabled");
                   std::sort(ids.begin(), ids.end());
                   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
                   cb::collision_store().state(kind, key).disabled =
                       std::move(ids);
               });
-        m.def("combat_coll_chunk_add",
-              [] { return cb::collision_store().add_chunk(); });
         m.def("combat_coll_forget",
               [](int kind, std::int64_t key) {
+                  cb::refuse_during_compute("combat_coll_forget");
                   cb::collision_store().forget(kind, key);
               });
-        m.def("combat_coll_clear", [] { cb::collision_store().clear(); });
+        m.def("combat_coll_clear", [] {
+            cb::refuse_during_compute("combat_coll_clear");
+            cb::collision_store().clear();
+        });
+        m.def("combat_coll_frame_skips", [] { return g_coll_frame_skips; },
+              "Sets the collision step's frames table left out for an "
+              "UNRESOLVED row frame (frames.frame_of raised at the set's "
+              "door), summed over every combat_coll_begin since the last "
+              "reset (Track A+B fix round 1, ruling AB-3).");
+        m.def("combat_coll_reset_frame_skips",
+              [] { g_coll_frame_skips = 0; },
+              "Zero combat_coll_frame_skips (native_collisions.reset_counts).");
         m.def("combat_coll_set_pieces",
               [](std::int64_t h, const std::vector<std::tuple<double, double,
                      double, double, std::int64_t>>& in, bool has_bounds) {
+                  cb::refuse_during_compute("combat_coll_set_pieces");
                   std::vector<cb::HullPiece> out;
                   out.reserve(in.size());
                   for (const auto& t : in) {
@@ -26092,30 +26613,16 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return std::move(out);
               },
               py::arg("handle"), "The stored pieces, or None; tests only.");
-        // ── Debris chunk pose rows (collision_store.h ChunkRow) ──────────
-        m.def("combat_coll_chunk_push",
-              [](std::int64_t key, const std::array<double, 3>& loc,
-                 const std::array<double, 9>& rot,
-                 const std::array<double, 3>& vel, const py::object& ang,
-                 double mass, double radius, double scale,
-                 std::int64_t obj_id, std::int64_t set) {
-                  cb::ChunkRow r;
-                  r.loc = loc;
-                  for (int i = 0; i < 9; ++i) r.rot[i] = rot[i];
-                  r.vel = vel;
-                  r.ang_set = !ang.is_none();
-                  if (r.ang_set) r.ang = ang.cast<std::array<double, 3>>();
-                  r.mass = mass;
-                  r.radius = radius;
-                  r.scale = scale;
-                  r.obj_id = obj_id;
-                  r.set = set;
-                  cb::collision_store().set_chunk(key, r);
+        m.def("combat_test_coll_state_counts",
+              [] {
+                  const auto& st = cb::collision_store();
+                  return py::make_tuple(st.state_count(cb::kCollObject),
+                                        st.state_count(cb::kCollChunk));
               },
-              py::arg("key"), py::arg("loc"), py::arg("rot"), py::arg("vel"),
-              py::arg("angular"), py::arg("mass"), py::arg("radius"),
-              py::arg("scale"), py::arg("obj_id"), py::arg("set_handle"),
-              "A debris chunk's pose row (collision_state.push_chunk).");
+              "(object states, chunk states) the collision store holds; "
+              "tests only (the released walk never inserts, W-1).");
+        // ── Debris chunk records (collision_store.h ChunkRow; the chunk table
+        // and its tick are debris_chunks.cc since Stage 11+12 Task C2) ──
         m.def("combat_test_coll_chunk",
               [](std::int64_t key) -> py::object {
                   const cb::ChunkRow* r = cb::collision_store().chunk(key);
@@ -26130,7 +26637,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       py::make_tuple(r->vel[0], r->vel[1], r->vel[2]), ang,
                       r->mass, r->radius, r->scale, r->obj_id, r->set);
               },
-              py::arg("key"), "A chunk's pose row, or None; tests only.");
+              py::arg("key"), "A chunk's record's pose, or None; tests only.");
         // ── The contact geometry twins (collision_geometry.h); tests only.
         // Roster entries are (kind, key); `consts` is
         // native_collisions.constants(). A pair binding snapshots both
@@ -26156,6 +26663,42 @@ PYBIND11_MODULE(_dauntless_host, m) {
         static const auto coll_v3 = [](const cb::Vec3& v) {
             return py::make_tuple(v[0], v[1], v[2]);
         };
+        // THE CONSTANTS TABLE (Stage 11+12 Task C1): pushed, not handed to
+        // each begin. Host-only (native_collisions.push_constants: at its
+        // import and after a setter, both on the main thread; no engine
+        // thread pushes it), and the released walk reads it, so off the
+        // main thread it RAISES (store_offmain::require_main; ruling AB-2).
+        m.def("coll_push_constants",
+              [](const py::dict& consts) {
+                  dauntless::host::store_offmain::require_main(
+                      "coll_push_constants");
+                  const cb::CollConstants k = coll_consts(consts);
+                  g_coll_consts = k;
+                  g_coll_consts_pushed = true;
+              },
+              py::arg("consts"),
+              "Push the collision constants (native_collisions.constants()'s "
+              "dict) the step reads; main thread only.");
+        m.def("coll_constants",
+              []() -> py::object {
+                  if (!g_coll_consts_pushed) return py::none();
+                  const cb::CollConstants& k = g_coll_consts;
+                  py::dict d;
+                  d["COLLISION_RESTITUTION"] = k.restitution;
+                  d["COLLISION_DAMAGE_COEFF"] = k.damage_coeff;
+                  d["COLLISION_DECAY_TAU"] = k.decay_tau;
+                  d["COLLISION_FALLBACK_MASS"] = k.fallback_mass;
+                  d["COLLISION_GRIND_COEFF"] = k.grind_coeff;
+                  d["kGrindMinDamageRate"] = k.grind_min_damage_rate;
+                  d["COLLISION_RADIUS_SCALE"] = k.radius_scale;
+                  d["SCUFF_RADIUS_MIN_GU"] = k.scuff_min;
+                  d["SCUFF_RADIUS_MAX_GU"] = k.scuff_max;
+                  d["SHIELD_ELLIPSOID_AXIS_SCALE"] = k.shield_axis_scale;
+                  d["SHIELD_SPLASH_REACH_PER_RADIUS"] = k.shield_splash_reach;
+                  return std::move(d);
+              },
+              "The pushed collision constants as native_collisions."
+              "constants() names them, or None before any push (tests).");
         static const auto coll_pair =
             [](const cb::CollCtx& c, int ka, std::int64_t kya, int kb,
                std::int64_t kyb, const cb::Vec3& off) {
@@ -26293,20 +26836,28 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // when the walk is done. A roster entry's set is read here from its
         // row: the object's _containing_set (an OwnedRef since Stage 7d, what
         // GetContainingSet returns), the chunk's pushed set.
+        // Since Stage 11+12 Task C1 begin takes no Python inputs but its
+        // four scalars (THE COLLISION STEP'S INPUTS: the held roster, the
+        // pushed constants, the rows' frames), and begin's library call and
+        // each next()'s run with the GIL released at ComputeSite::Collisions
+        // (timer 12, collisions.compute): one release per segment between
+        // stops, never across one (ruling 5), so a stop's synchronous SDK
+        // events run held and every later pair reads what they changed.
         m.def("combat_coll_begin",
-              [](const std::vector<int>& kinds,
-                 const std::vector<std::int64_t>& keys, const py::dict& table,
-                 const py::dict& consts, double dt, bool resolve_pairs,
-                 bool npc_shields_off, std::int64_t player) {
-                  if (kinds.size() != keys.size())
-                      throw py::value_error(
-                          "combat_coll_begin: kinds and keys differ in length");
-                  std::vector<cb::RosterEntry> roster;
-                  roster.reserve(keys.size());
-                  for (size_t i = 0; i < keys.size(); ++i) {
-                      cb::RosterEntry e;
-                      e.kind = kinds[i];
-                      e.key = keys[i];
+              [](double dt, bool resolve_pairs, bool npc_shields_off,
+                 std::int64_t player) {
+                  if (!g_coll_consts_pushed)
+                      throw std::runtime_error(
+                          "combat_coll_begin: no collision constants pushed "
+                          "(native_collisions.push_constants)");
+                  if (!g_coll_roster_held)
+                      throw std::runtime_error(
+                          "combat_coll_begin: no roster held "
+                          "(combat_coll_roster first)");
+                  std::vector<cb::RosterEntry> roster = std::move(g_coll_roster);
+                  g_coll_roster.clear();
+                  g_coll_roster_held = false;
+                  for (cb::RosterEntry& e : roster) {
                       if (e.kind == cb::kCollChunk) {
                           const cb::ChunkRow* r =
                               cb::collision_store().chunk(e.key);
@@ -26317,86 +26868,68 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                          : nullptr;
                           e.set = o ? o->_containing_set : -1;
                       }
-                      roster.push_back(e);
                   }
-                  std::unordered_map<std::int64_t, cb::SetFrame> frames;
-                  for (auto kv : table) {
-                      py::tuple t = py::reinterpret_borrow<py::tuple>(kv.second);
-                      cb::SetFrame f;
-                      f.system = t[0].cast<std::int64_t>();
-                      f.anchor = {t[1].cast<double>(), t[2].cast<double>(),
-                                  t[3].cast<double>()};
-                      frames[kv.first.cast<std::int64_t>()] = f;
-                  }
-                  const auto failed = cb::collision_step().begin(
-                      std::move(roster), std::move(frames),
-                      coll_consts(consts), dt, resolve_pairs,
-                      npc_shields_off, player);
+                  // The mapped sets' frames from their rows (frames_table.h;
+                  // Stage 11+12 Task A3): the manager's sets and the chunks'
+                  // sets, as the deleted set_frames had.
+                  dauntless::host::frames_rows::sync_manager();
+                  std::vector<std::int64_t> chunk_sets;
+                  for (const cb::RosterEntry& e : roster)
+                      if (e.kind == cb::kCollChunk && e.set >= 0)
+                          chunk_sets.push_back(e.set);
+                  // A set left out for an unresolved frame is counted
+                  // (ruling AB-3: combat_coll_frame_skips).
+                  std::size_t unresolved = 0;
+                  auto frames = cb::coll_frames_from_rows(
+                      cb::mirror(), chunk_sets, &unresolved);
+                  g_coll_frame_skips += unresolved;
+                  // Every roster entry's state exists before the release
+                  // (final review W-1; our design): the walk's knockback
+                  // (CollisionStep::add_overlay) then never inserts into
+                  // the store's hash maps while a find may run on another
+                  // thread (CanCollide -> combat_coll_get, ruling AB-2).
+                  // A default state reads exactly like an absent one
+                  // (combat_coll_get's kDefault; begin skips !overlay_set,
+                  // the walk's disabled() finds no ids), and an entry is
+                  // forgotten with its row or chunk, as any state is.
+                  // CollisionStore::state throws on an insert while a
+                  // compute is released.
+                  for (const cb::RosterEntry& e : roster)
+                      cb::collision_store().state(e.kind, e.key);
+                  // The overlays and the snapshot, released (Stage 11+12
+                  // Task C1; ComputeSite::Collisions, timer 12).
+                  const cb::CollConstants k = g_coll_consts;
+                  const auto failed =
+                      released_compute(ComputeSite::Collisions, [&] {
+                          return cb::collision_step().begin(
+                              std::move(roster), std::move(frames), k, dt,
+                              resolve_pairs, npc_shields_off, player);
+                      });
                   py::list out;
                   for (const cb::SnapshotFailure& f : failed)
                       out.append(py::make_tuple(f.index, f.why));
                   return out;
               },
-              py::arg("kinds"), py::arg("keys"), py::arg("frames"),
-              py::arg("consts"), py::arg("dt"), py::arg("resolve_pairs"),
+              py::arg("dt"), py::arg("resolve_pairs"),
               py::arg("npc_shields_off"), py::arg("player"),
-              "Begin a collision step: overlays applied, bodies snapshotted. "
+              "Begin a collision step over the roster combat_coll_roster "
+              "held, the frames from the Set rows and the pushed constants: "
+              "overlays applied, bodies snapshotted (GIL released). "
               "[(roster index, why)] for bodies the snapshot could not take.");
         m.def("combat_coll_next",
               []() -> py::object {
-                  const auto r = cb::collision_step().next();
+                  // One segment of the pair walk, up to the next stop (or the
+                  // end), released (Stage 11+12 Task C1, ruling 5) through
+                  // the shared step the C stop loop uses (Task C4,
+                  // collision_stops.h): a stop's events run between
+                  // segments, GIL held.
+                  namespace cs = dauntless::host::collision_stops;
+                  const auto r = cs::coll_next_step();
                   if (!r) return py::none();
-                  static const auto body = [](const cb::CollBody& b) {
-                      return py::make_tuple(coll_v3(b.center), b.radius,
-                                            b.inv_mass, b.movable,
-                                            coll_v3(b.velocity),
-                                            coll_v3(b.angular), b.shrink);
-                  };
-                  py::dict d;
-                  d["kind"] = r->kind;
-                  d["i"] = r->i;
-                  d["k"] = r->k;
-                  d["b_offset"] = coll_v3(r->b_offset);
-                  if (r->kind == cb::kCollAsk) {
-                      d["why"] = r->why;
-                      d["body_a"] = body(r->body_a);
-                      d["body_b"] = body(r->body_b);
-                      return std::move(d);
-                  }
-                  d["contact"] = coll_v3(r->contact);
-                  d["normal"] = coll_v3(r->normal);
-                  d["pen"] = r->pen;
-                  d["r_small"] = r->r_small;
-                  d["boundary_a"] = coll_v3(r->boundary_a);
-                  d["boundary_b"] = coll_v3(r->boundary_b);
-                  d["reach"] = r->reach;
-                  d["j"] = r->j;
-                  d["v_rel"] = r->v_rel;
-                  d["damage"] = r->damage;
-                  d["scuff_r"] = r->scuff_r;
-                  d["flash_r"] = r->flash_r;
-                  d["tan_a"] = r->has_tan ? py::object(coll_v3(r->tan_a))
-                                          : py::object(py::none());
-                  d["tan_b"] = r->has_tan ? py::object(coll_v3(r->tan_b))
-                                          : py::object(py::none());
-                  d["shielded_a"] = r->shielded_a;
-                  d["shielded_b"] = r->shielded_b;
-                  d["bubble"] = r->bubble;
-                  d["ship_is_a"] = r->ship_is_a;
-                  d["movable_a"] = r->movable_a;
-                  d["movable_b"] = r->movable_b;
-                  return std::move(d);
+                  return cs::record_dict(*r);
               },
-              "The next stop of the collision step (a dict), or None.");
-        m.def("combat_coll_take_chunk_poses",
-              [] {
-                  py::list out;
-                  for (const cb::ChunkPose& p :
-                       cb::collision_step().take_chunk_poses())
-                      out.append(py::make_tuple(p.key, p.x, p.y, p.z));
-                  return out;
-              },
-              "[(chunk key, x, y, z)] the step moved since the last take.");
+              "The next stop of the collision step (a dict), or None "
+              "(tests; the stage's loop is collisions_run).");
         m.def("combat_coll_end", [] { cb::collision_step().end(); },
               "Abandon the collision step's session.");
         m.def("combat_k0_reset_counts",
@@ -26537,7 +27070,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "use_memo step_memo.active(); ctx as above.");
         // The native per-frame beam feed (beam_feed.h; native_combat.
         // beam_feed). ctx: "view" (Set handle, -1 none), "origin" (x, y, z),
-        // "frames" {Set handle: (frame id, ax, ay, az)}, "use_memo", the
+        // "use_memo", the
         // four host_loop constants ("width_mutator", "phaser_brightness",
         // "tractor_brightness", "tractor_end_width_scale"), and K2's
         // "npc_shields_off" / "player" / "iids" / "trace" / "planets"
@@ -26556,6 +27089,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   std::vector<std::int64_t> handles;
                   if (!k0_ship_handles(ships.ptr(), handles))
                       throw py::error_already_set();
+                  dauntless::host::frames_rows::sync_manager();
                   cb::K2Context k2;
                   k2.hooks = cb::installed_trace_hooks();
                   k2_apply_ctx(k2, ctx);
@@ -26563,7 +27097,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::BeamFeedCtx c;
                   c.view = ctx["view"].cast<std::int64_t>();
                   c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.frames = frame_table_from_py(ctx["frames"]);
                   c.hooks = k2.hooks;
                   c.npc_shields_off = k2.npc_shields_off;
                   c.player = k2.player;
@@ -26655,7 +27188,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         // The native per-frame torpedo feed (torpedo_feed.h; native_combat.
         // torpedo_feed). ctx: "view" (Set handle, -1 none), "origin"
-        // (x, y, z), "frames" {Set handle: (frame id, ax, ay, az)}, the
+        // (x, y, z) (the frames are the Set rows', frames_table.h), the
         // host_loop knobs "brightness", "light_radius_scale",
         // "light_intensity", "fade_start", "cull", "eye" (None or x, y, z)
         // and "expected_rows" (len(projectiles._active)). Writes g_torpedoes
@@ -26666,10 +27199,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_torpedo_feed",
               [](const py::dict& ctx) {
                   g_torpedo_lights_ready = false;
+                  dauntless::host::frames_rows::sync_manager();
                   cb::TorpedoFeedCtx c;
                   c.view = ctx["view"].cast<std::int64_t>();
                   c.origin = ctx["origin"].cast<std::array<double, 3>>();
-                  c.frames = frame_table_from_py(ctx["frames"]);
                   c.brightness = ctx["brightness"].cast<double>();
                   c.light_radius_scale =
                       ctx["light_radius_scale"].cast<double>();
@@ -26740,7 +27273,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   // The explosion lights, from the native table in the
                   // same frame space (vfx_bindings.h), for the blend.
                   dauntless::host::vfx::explosion_light_descriptors(
-                      c.view, c.origin, c.frames, g_explosion_lights_pending);
+                      c.view, c.origin, g_explosion_lights_pending);
                   g_torpedoes = std::move(out);
                   g_torpedo_lights_pending = std::move(lout);
                   g_torpedo_lights_ready = true;
@@ -26773,109 +27306,387 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_clear_dark",
               [] { cb::dark_state().clear_objects(); },
               "Forget every per-object disable (glow_maps' epoch bump).");
-        // Item C: rows (ship handle, key) in roster order, the key the
-        // caller's row position (never an InstanceId: render_feed.h
-        // CloakRow); returns ([(key, frac)] for set_cloak_ships, [key] to
-        // hide for "cloak", [key] the mirror could not answer: run the
-        // Python body).
+        // The render feed items C, D, A, B and E iterate THE RENDER ROSTER
+        // (render_roster.h, native App layer Stage 11+12 Task D1), in its
+        // order, with no pair list from Python: native_render_feed's
+        // _split_rowed / _glow_split / _emit_split, ported. A row-less entry
+        // is refused (no_row, counted and logged once per item and reason);
+        // note_path and the per-item counts are the roster's. `record`
+        // (native_render_feed._feed_record; None in production) is called
+        // once per kernel run with the deleted row-taking bindings' inputs
+        // and outputs, (name, rows, args, out), exactly as they were (R1's
+        // observer, tests/helpers/render_half_scenes.observe_feeds).
+        //
+        // Item C: the entries the render scope does not hide (the hide
+        // mask's scope bit, hide_mask.h). The kernel's rows are keyed by row
+        // position, never by iid (render_feed.h CloakRow). `decide(ship,
+        // player)` (host_loop._cloak_decision_python) is called for each
+        // entry the kernel hands back, in roster order, after every path is
+        // noted: None, or (frac, pushed). Then, in roster order, every
+        // engaged entry (frac > 0) takes the cloak bit and keeps its
+        // fraction for item D, and the pushed ones go to the cloak pass
+        // (hide_mask::push_cloak, Stage 11+12 Task D2: the list, the hide
+        // and the fractions held natively, where Python built them).
         m.def("render_feed_cloak",
-              [](const std::vector<std::pair<std::int64_t, std::int64_t>>&
-                     rows,
-                 std::int64_t player_handle) {
+              [](const py::object& player, const py::object& decide,
+                 const py::object& record) {
+                  // A writer door of the hide mask (hide_mask.h THREADS).
+                  so::require_main("render_feed_cloak");
+                  cb::refuse_during_compute("render_feed_cloak");
+                  std::vector<rr::EntryRef> rowed;
                   std::vector<cb::CloakRow> in;
-                  in.reserve(rows.size());
-                  for (const auto& r : rows) in.push_back({r.first, r.second});
-                  cb::CloakOut out;
-                  cb::render_feed_cloak(cb::mirror(), in, player_handle, out);
-                  return py::make_tuple(out.push, out.hide, out.fallback);
-              },
-              py::arg("rows"), py::arg("player_handle"));
-        // Item D: rows (ship handle, key, phase); cloak_fracs {key: frac}
-        // from item C this frame. Returns ([(key, level)], [key] the mirror
-        // could not answer: run the Python body).
-        m.def("render_feed_running_levels",
-              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
-                                              double>>& rows,
-                 const std::unordered_map<std::int64_t, double>& cloak_fracs,
-                 double now) {
-                  std::vector<cb::RunningRow> in;
-                  in.reserve(rows.size());
-                  for (const auto& r : rows)
-                      in.push_back({std::get<0>(r), std::get<1>(r),
-                                    std::get<2>(r)});
-                  std::vector<std::pair<std::int64_t, double>> levels;
-                  std::vector<std::int64_t> fallback;
-                  levels.reserve(in.size());
-                  cb::render_feed_running_levels(cb::mirror(),
-                                                 cb::dark_state(), in,
-                                                 cloak_fracs, now, levels,
-                                                 fallback);
-                  return py::make_tuple(levels, fallback);
-              },
-              py::arg("rows"), py::arg("cloak_fracs"), py::arg("now"));
-        // Item A (render_feed.h render_feed_ships): rows [(ship handle,
-        // iid)], the iid an InstanceId (anything else falls back); applies
-        // each op to the renderer here, through the same bodies as
-        // set_emissive_scale / set_instance_sim_source / interp_snap /
-        // interp_track / interp_set_live. Returns the row indices the
-        // mirror could not answer (run the Python body for those). `log`,
-        // a list or None: each applied op is appended as a tuple (the
-        // differential's record; production passes None).
-        m.def("render_feed_ships",
-              [](const py::list& rows, const py::dict& frames,
-                 const py::object& player_iid, bool player_interpolated,
-                 double hd_boost, double model_scale, std::int64_t view,
-                 const py::object& log) {
-                  std::vector<cb::ShipRow> in;
-                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
-                  std::vector<std::size_t> fallback;
-                  in.reserve(rows.size());
-                  pos.reserve(rows.size());
-                  for (std::size_t i = 0; i < rows.size(); ++i) {
-                      const py::tuple t = rows[i].cast<py::tuple>();
-                      const py::handle iid = t[1];
-                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
-                          fallback.push_back(i);
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      if ((e->hide & hm::kScope) != 0) continue;
+                      const std::int64_t h = rr::live_handle(*e);
+                      if (h < 0) {
+                          rr::refuse(*e, rr::kCloak, rr::kNoRow);
                           continue;
                       }
-                      const auto id = iid.cast<scenegraph::InstanceId>();
-                      in.push_back({t[0].cast<std::int64_t>(),
-                                    cb::InstanceId{id.index, id.generation}});
-                      pos.push_back(i);
+                      in.push_back(
+                          {h, static_cast<std::int64_t>(rowed.size())});
+                      rowed.push_back(e);
                   }
-                  const cb::FrameTable table = frame_table_from_py(frames);
-                  cb::ShipFeedInputs args;
-                  if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
-                      const auto p = player_iid.cast<scenegraph::InstanceId>();
-                      args.player = cb::InstanceId{p.index, p.generation};
+                  const std::int64_t ph =
+                      player.is_none() ? -1 : rr::slot_of(player.ptr());
+                  cb::CloakOut out;
+                  cb::render_feed_cloak(cb::mirror(), in, ph, out);
+                  if (!record.is_none()) {
+                      py::list rows;
+                      for (const cb::CloakRow& r : in)
+                          rows.append(py::make_tuple(r.ship, r.key));
+                      feed_record(record, "render_feed_cloak", rows,
+                                  py::make_tuple(ph),
+                                  py::make_tuple(out.push, out.hide,
+                                                 out.fallback));
                   }
-                  args.player_interpolated = player_interpolated;
-                  args.hd_boost = hd_boost;
-                  args.model_scale = model_scale;
-                  args.view = view;
-                  args.frames = &table;
-                  std::vector<cb::ShipOp> ops;
-                  std::vector<std::size_t> fb;
-                  ops.reserve(in.size());
-                  cb::render_feed_ships(cb::mirror(), cb::dark_state(), in,
-                                        args, cb::ship_feed_cache(), ops, fb);
-                  for (std::size_t k : fb) fallback.push_back(pos[k]);
-                  std::vector<scenegraph::InstanceId> ids;
-                  std::vector<py::handle> objs;
-                  ids.reserve(in.size());
-                  objs.reserve(in.size());
-                  for (std::size_t k = 0; k < in.size(); ++k) {
-                      ids.push_back({in[k].iid.index, in[k].iid.generation});
-                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  // 0 undecided, 1 pushed, 2 hidden only, 3 the Python body.
+                  std::vector<int> state(rowed.size(), 0);
+                  std::vector<double> frac(rowed.size(), 0.0);
+                  for (const auto& [k, f] : out.push) {
+                      state[k] = 1;
+                      frac[k] = f;
                   }
-                  apply_ship_ops(ops, ids, objs, log);
-                  std::sort(fallback.begin(), fallback.end());
-                  return fallback;
+                  for (const std::int64_t k : out.hide) {
+                      if (state[k] == 0) {
+                          // Hidden and not pushed: a fully cloaked
+                          // non-player, GetTransitionFraction exactly 1.0.
+                          state[k] = 2;
+                          frac[k] = 1.0;
+                      }
+                  }
+                  for (const std::int64_t k : out.fallback) state[k] = 3;
+                  for (std::size_t k = 0; k < rowed.size(); ++k)
+                      rr::note_path(*rowed[k], rr::kCloak, state[k] != 3);
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      if (state[k] != 3) continue;
+                      const py::object d = decide(rowed[k]->key, player);
+                      if (d.is_none()) {
+                          state[k] = 0;    // no cloak, or fully decloaked
+                          continue;
+                      }
+                      const py::tuple t(d);  // `frac, pushed = d`
+                      if (t.size() != 2)
+                          throw py::value_error(
+                              "cloak decision: expected (frac, pushed)");
+                      frac[k] = py::float_(t[0]).cast<double>();
+                      state[k] = feed_truthy(t[1].ptr()) ? 1 : 2;
+                  }
+                  std::vector<std::pair<rr::EntryRef, double>> shells;
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      if (state[k] == 0) continue;
+                      // The hull leaves the opaque pass while the shell
+                      // owns it (the cloak bit; the flush decides).
+                      hm::engage_cloak(*rowed[k], frac[k]);
+                      if (state[k] == 1) shells.emplace_back(rowed[k], frac[k]);
+                  }
+                  hm::push_cloak(shells);
               },
-              py::arg("rows"), py::arg("frames"), py::arg("player_iid"),
-              py::arg("player_interpolated"), py::arg("hd_boost"),
-              py::arg("model_scale"), py::arg("view"),
-              py::arg("log") = py::none());
+              py::arg("player"), py::arg("decide"),
+              py::arg("record") = py::none());
+        // Item D: running-light levels, `lit` ({iid: phase},
+        // session.ship_running_lights) in ITS order: an iid no roster entry
+        // holds, or whose entry the hide mask darkens (hide_mask.h
+        // kDarkens: every reason but cloak and spv), reads 0.0; for each
+        // other one not in `preview` (the SPV's previewed instances)
+        // `resend(ship, iid, phase)` is called first (host_loop's articulated
+        // re-send), in that order. Then, with `native`, the kernel over those
+        // entries in ROSTER order (those with the spv bit or in `preview`
+        // run Python; a row-less one is refused: 0.0), the cloak item's
+        // fractions this frame from the entries; without it (the cloak item
+        // did not run, or the dev forced glow preview) every one runs
+        // Python. Returns (levels, python): `levels` [(iid, level)] in lit's
+        // order, (iid, None) holding the place of each entry in `python`,
+        // [(slot, ship, iid, phase)] the caller runs the Python body for
+        // and puts at levels[slot]. No entry to light: no kernel run.
+        m.def("render_feed_running_levels",
+              [](const py::object& lit, const py::object& preview,
+                 bool native, const py::object& now,
+                 const py::object& resend, const py::object& record) {
+                  // The entries stay alive across the re-send callouts.
+                  const std::vector<rr::EntryRef> snap = rr::snapshot();
+                  std::vector<std::pair<py::object, py::object>> items;
+                  {
+                      PyObject *k = nullptr, *v = nullptr;
+                      Py_ssize_t pos = 0;
+                      if (PyDict_Check(lit.ptr())) {
+                          while (PyDict_Next(lit.ptr(), &pos, &k, &v))
+                              items.emplace_back(
+                                  py::reinterpret_borrow<py::object>(k),
+                                  py::reinterpret_borrow<py::object>(v));
+                      } else {
+                          for (const py::handle kv : lit.attr("items")()) {
+                              const py::tuple t(
+                                  py::reinterpret_borrow<py::object>(kv));
+                              items.emplace_back(t[0], t[1]);
+                          }
+                      }
+                  }
+                  struct Pending {
+                      std::size_t slot;  // into `levels`
+                      rr::Entry* e;
+                      py::object iid, phase;
+                  };
+                  std::vector<Pending> pending;  // lit's order
+                  py::list levels;
+                  py::list python;
+                  const bool any_preview = feed_truthy(preview.ptr());
+                  std::vector<rr::Entry*> hit;
+                  for (const auto& [iid, phase] : items) {
+                      rr::find_by_value(iid.ptr(), hit);
+                      rr::Entry* e = hit.empty() ? nullptr : hit.front();
+                      if (e == nullptr || (e->hide & hm::kDarkens) != 0) {
+                          levels.append(py::make_tuple(iid, 0.0));
+                          continue;
+                      }
+                      if (!resend.is_none() &&
+                          !(any_preview && feed_contains(preview, iid)))
+                          resend(e->key, iid, phase);
+                      pending.push_back(
+                          {py::len(levels), e, iid, phase});
+                      levels.append(py::make_tuple(iid, py::none()));
+                  }
+                  if (pending.empty()) return py::make_tuple(levels, python);
+                  if (!native) {
+                      for (const Pending& p : pending) {
+                          rr::note_path(*p.e, rr::kRunning, false);
+                          python.append(py::make_tuple(p.slot, p.e->key,
+                                                       p.iid, p.phase));
+                      }
+                      return py::make_tuple(levels, python);
+                  }
+                  // The pending entries in roster order (the kernel's).
+                  std::unordered_map<const rr::Entry*, std::size_t> at;
+                  for (std::size_t i = 0; i < pending.size(); ++i)
+                      at.emplace(pending[i].e, i);
+                  std::vector<std::size_t> order;
+                  for (const rr::EntryRef& e : snap) {
+                      const auto it = at.find(e.get());
+                      if (it != at.end()) order.push_back(it->second);
+                  }
+                  std::vector<std::size_t> rowed;  // into `order`
+                  std::vector<char> refused(order.size(), 0);
+                  std::vector<cb::RunningRow> in;
+                  for (std::size_t j = 0; j < order.size(); ++j) {
+                      const Pending& p = pending[order[j]];
+                      const rr::Entry& e = *p.e;
+                      if ((e.hide & hm::kSpv) != 0 ||
+                          (any_preview && feed_contains(preview, e.value))) {
+                          python.append(py::make_tuple(p.slot, e.key, e.value,
+                                                       p.phase));
+                          continue;
+                      }
+                      const std::int64_t h = rr::live_handle(e);
+                      if (h < 0) {
+                          rr::refuse(e, rr::kRunning, rr::kNoRow);
+                          refused[j] = 1;
+                          continue;
+                      }
+                      in.push_back({h, static_cast<std::int64_t>(rowed.size()),
+                                    p.phase.cast<double>()});
+                      rowed.push_back(j);
+                  }
+                  std::unordered_map<std::int64_t, double> fracs;
+                  py::dict fracs_py;
+                  for (std::size_t k = 0; k < rowed.size(); ++k) {
+                      const rr::Entry& e = *pending[order[rowed[k]]].e;
+                      if (!e.cloak_engaged) continue;
+                      fracs[static_cast<std::int64_t>(k)] = e.cloak_frac;
+                      fracs_py[py::int_(k)] = py::float_(e.cloak_frac);
+                  }
+                  std::vector<std::pair<std::int64_t, double>> lv;
+                  std::vector<std::int64_t> fallback;
+                  lv.reserve(in.size());
+                  cb::render_feed_running_levels(cb::mirror(), cb::dark_state(),
+                                                 in, fracs, now.cast<double>(),
+                                                 lv, fallback);
+                  if (!record.is_none()) {
+                      py::list rows;
+                      for (std::size_t k = 0; k < in.size(); ++k)
+                          rows.append(py::make_tuple(
+                              in[k].ship, in[k].key,
+                              pending[order[rowed[k]]].phase));
+                      feed_record(record, "render_feed_running_levels", rows,
+                                  py::make_tuple(fracs_py, now),
+                                  py::make_tuple(lv, fallback));
+                  }
+                  std::vector<char> answered(order.size(), 0);
+                  for (const auto& [k, level] : lv) {
+                      const std::size_t j = rowed[k];
+                      const Pending& p = pending[order[j]];
+                      answered[j] = 1;
+                      levels[p.slot] = py::make_tuple(p.iid, level);
+                  }
+                  for (const std::int64_t k : fallback) {
+                      const Pending& p = pending[order[rowed[k]]];
+                      python.append(py::make_tuple(p.slot, p.e->key,
+                                                   p.e->value, p.phase));
+                  }
+                  for (std::size_t j = 0; j < order.size(); ++j) {
+                      const Pending& p = pending[order[j]];
+                      if (refused[j])
+                          levels[p.slot] = py::make_tuple(p.iid, 0.0);
+                      else
+                          rr::note_path(*p.e, rr::kRunning, answered[j] != 0);
+                  }
+                  return py::make_tuple(levels, python);
+              },
+              py::arg("lit"), py::arg("preview"), py::arg("native"),
+              py::arg("now"), py::arg("resend"),
+              py::arg("record") = py::none());
+        // Item A (render_feed.h render_feed_ships): every entry; the frame's
+        // force-python set (render_roster_force_python) and, with `forced`
+        // (the dev forced glow preview), every entry run Python; `view_ok`
+        // false (a viewed set with no Set row) sends the rowed ones to
+        // Python too. Each applied op goes to the renderer here, through the
+        // same bodies as set_emissive_scale / set_instance_sim_source /
+        // interp_snap / interp_track / interp_set_live, and to `log` (a list,
+        // or None: the ops' record). `reset(ship, iid)` is called for each
+        // entry whose path changed, before its new path runs. Returns
+        // (covered, python): the [iid] the mirror served, and [(ship, iid)]
+        // the caller runs the Python body for.
+        m.def("render_feed_ships",
+              [](const py::object& player_iid, bool player_interpolated,
+                 const py::object& hd_boost, const py::object& model_scale,
+                 bool forced, bool view_ok, std::int64_t view,
+                 const py::object& reset, const py::object& log,
+                 const py::object& record) {
+                  const std::vector<rr::EntryRef> snap = rr::snapshot();
+                  std::vector<rr::EntryRef> python, rowed;
+                  std::vector<std::int64_t> handles;
+                  if (forced) {
+                      python = snap;
+                  } else {
+                      for (const rr::EntryRef& e : snap) {
+                          if (rr::forced(*e)) {
+                              python.push_back(e);
+                              continue;
+                          }
+                          const std::int64_t h = rr::live_handle(*e);
+                          if (h < 0) {
+                              rr::refuse(*e, rr::kShips, rr::kNoRow);
+                              continue;
+                          }
+                          rowed.push_back(e);
+                          handles.push_back(h);
+                      }
+                      if (!rowed.empty() && !view_ok) {
+                          python.insert(python.end(), rowed.begin(),
+                                        rowed.end());
+                          rowed.clear();
+                          handles.clear();
+                      }
+                  }
+                  py::list covered;
+                  if (!rowed.empty()) {
+                      // Python -> native: the reset runs before the kernel
+                      // pushes, once and counted. A row the kernel then
+                      // rejects stays AWAITING, so a row it rejects every
+                      // frame is not reset every frame.
+                      for (const rr::EntryRef& e : rowed) {
+                          if (e->path[rr::kShips] == rr::kPython) {
+                              reset(e->key, e->value);
+                              rr::mark_awaiting(*e, rr::kShips);
+                          }
+                      }
+                      dauntless::host::frames_rows::sync_manager();
+                      std::vector<cb::ShipRow> in;
+                      std::vector<std::size_t> pos;  // in[k] is rowed[pos[k]]
+                      std::vector<std::size_t> fallback;
+                      in.reserve(rowed.size());
+                      pos.reserve(rowed.size());
+                      for (std::size_t i = 0; i < rowed.size(); ++i) {
+                          const py::handle iid = rowed[i]->value;
+                          if (!py::isinstance<scenegraph::InstanceId>(iid)) {
+                              fallback.push_back(i);
+                              continue;
+                          }
+                          const auto id = iid.cast<scenegraph::InstanceId>();
+                          in.push_back({handles[i],
+                                        cb::InstanceId{id.index, id.generation}});
+                          pos.push_back(i);
+                      }
+                      cb::ShipFeedInputs args;
+                      if (py::isinstance<scenegraph::InstanceId>(player_iid)) {
+                          const auto p = player_iid.cast<scenegraph::InstanceId>();
+                          args.player = cb::InstanceId{p.index, p.generation};
+                      }
+                      args.player_interpolated = player_interpolated;
+                      args.hd_boost = hd_boost.cast<double>();
+                      args.model_scale = model_scale.cast<double>();
+                      args.view = view;
+                      std::vector<cb::ShipOp> ops;
+                      std::vector<std::size_t> fb;
+                      ops.reserve(in.size());
+                      cb::render_feed_ships(cb::mirror(), cb::dark_state(), in,
+                                            args, cb::ship_feed_cache(), ops, fb);
+                      for (std::size_t k : fb) fallback.push_back(pos[k]);
+                      std::vector<scenegraph::InstanceId> ids;
+                      std::vector<py::handle> objs;
+                      ids.reserve(in.size());
+                      objs.reserve(in.size());
+                      for (std::size_t k = 0; k < in.size(); ++k) {
+                          ids.push_back({in[k].iid.index, in[k].iid.generation});
+                          objs.push_back(rowed[pos[k]]->value);
+                      }
+                      apply_ship_ops(ops, ids, objs, log);
+                      std::sort(fallback.begin(), fallback.end());
+                      if (!record.is_none()) {
+                          py::list rows;
+                          for (std::size_t i = 0; i < rowed.size(); ++i)
+                              rows.append(py::make_tuple(handles[i],
+                                                         rowed[i]->value));
+                          feed_record(record, "render_feed_ships", rows,
+                                      py::make_tuple(player_iid,
+                                                     player_interpolated,
+                                                     hd_boost, model_scale,
+                                                     view),
+                                      py::cast(fallback));
+                      }
+                      std::vector<char> back(rowed.size(), 0);
+                      for (const std::size_t k : fallback) back[k] = 1;
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          if (back[k]) {
+                              python.push_back(rowed[k]);
+                          } else {
+                              covered.append(rowed[k]->value);
+                              rr::note_path(*rowed[k], rr::kShips, true);
+                          }
+                      }
+                  }
+                  // Native -> Python (a fallback included): reset before the
+                  // Python body.
+                  py::list out;
+                  for (const rr::EntryRef& e : python) {
+                      if (rr::note_path(*e, rr::kShips, false))
+                          reset(e->key, e->value);
+                      out.append(py::make_tuple(e->key, e->value));
+                  }
+                  return py::make_tuple(covered, out);
+              },
+              py::arg("player_iid"), py::arg("player_interpolated"),
+              py::arg("hd_boost"), py::arg("model_scale"), py::arg("forced"),
+              py::arg("view_ok"), py::arg("view"), py::arg("reset"),
+              py::arg("log") = py::none(), py::arg("record") = py::none());
         // The frame's pre-sync player mode, while the player's item runs
         // natively (render_feed.h render_feed_interp_mode): the same cache
         // the sync reads. A non-InstanceId is a no-op.
@@ -26936,68 +27747,190 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"), py::arg("iid"), py::arg("regions"),
               py::arg("warp_unknown"));
-        // Item B (render_feed.h render_feed_glow_update): rows [(ship handle,
-        // iid)], the iid an InstanceId (anything else falls back);
-        // `player_row` the player's row index (-1 none, our design: by row,
-        // never by iid -- see CloakRow); `player_throttle` None or the
-        // notch fraction; `player_warp` None or (drive, burst). Applies each
-        // op to the renderer here. Returns the row indices the mirror could
-        // not answer (run ShipGlowController.update for those) and those it
-        // refused (an UnnamedRef read: no op, no Python; Stage 3e Task 6),
-        // as (fallback, refused). `log` as render_feed_ships'.
+        // Item B (render_feed.h render_feed_glow_update) over the roster:
+        // the entries with a controller in `controllers` ({iid:
+        // ShipGlowController}). Python: every one with `forced` (the dev
+        // forced glow preview), the frame's force-python set, an instance
+        // that is not an InstanceId, and a controller whose regions the
+        // mirror cannot step (`_native_reg` False). Refused (no_row): a
+        // row-less entry (its `_native_reg` back to None). A controller is
+        // registered (render_feed.h GlowCache) on first sight, a new
+        // controller, or Python -> native (a fresh state, counted once);
+        // its regions are checked again (`check(ctrl, cgen)`, native_
+        // render_feed._glow_check: 0 ok, 1 Python, 2 a region with no row:
+        // refused dropped_ref) then and whenever native_combat.
+        // _children_gen moved (`cgen`). `player_throttle` / `player_warp`
+        // as before (spec §6 call 5). Each op goes to the renderer here and
+        // to `log`. Returns [(ship, iid, ctrl)]: the controllers whose
+        // ShipGlowController.update the caller must run (after a
+        // native -> Python change, `_reset_state()` was called here).
         m.def("render_feed_glow_update",
-              [](const py::list& rows, double now, std::int64_t player_row,
-                 std::optional<double> player_throttle,
-                 std::optional<std::pair<double, double>> player_warp,
-                 const py::object& log) {
-                  std::vector<cb::GlowRow> in;
-                  std::vector<std::size_t> pos;     // in[k] is rows[pos[k]]
-                  std::vector<std::size_t> fallback;
-                  in.reserve(rows.size());
-                  pos.reserve(rows.size());
-                  cb::GlowInputs args;
-                  args.now = now;
-                  args.player_throttle = player_throttle;
-                  args.player_warp = player_warp;
-                  for (std::size_t i = 0; i < rows.size(); ++i) {
-                      const py::tuple t = rows[i].cast<py::tuple>();
-                      const py::handle iid = t[1];
-                      if (!py::isinstance<scenegraph::InstanceId>(iid)) {
-                          fallback.push_back(i);
-                          continue;
+              [](const py::object& controllers, const py::object& player,
+                 const py::object& now, const py::object& player_throttle,
+                 const py::object& player_warp, bool forced,
+                 const py::object& cgen, const py::object& check,
+                 const py::object& log, const py::object& record) {
+                  struct Todo {
+                      rr::EntryRef e;
+                      py::object ctrl;
+                  };
+                  struct Rowed {
+                      Todo t;
+                      std::int64_t h;
+                      bool reg;
+                  };
+                  std::vector<Todo> todo;
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      py::object c = feed_get(controllers, e->value);
+                      if (c) todo.push_back({e, std::move(c)});
+                  }
+                  py::list out;
+                  if (todo.empty()) return out;
+                  std::vector<Todo> python;
+                  std::vector<Rowed> rowed;
+                  if (forced) {
+                      python = todo;
+                  } else {
+                      for (const Todo& t : todo) {
+                          // The binding steps real render instances only (a
+                          // test's int iid takes the Python path).
+                          if (rr::forced(*t.e) ||
+                              !py::isinstance<scenegraph::InstanceId>(t.e->value)) {
+                              python.push_back(t);
+                              continue;
+                          }
+                          const std::int64_t h = rr::live_handle(*t.e);
+                          if (h < 0) {
+                              rr::refuse(*t.e, rr::kGlow, rr::kNoRow);
+                              // Registers afresh with a row again.
+                              py::setattr(t.ctrl, "_native_reg", py::none());
+                              continue;
+                          }
+                          const py::object reg = t.ctrl.attr("_native_reg");
+                          if (reg.ptr() == Py_False) {
+                              python.push_back(t);
+                              continue;
+                          }
+                          const bool registering =
+                              reg.is_none() || t.e->path[rr::kGlow] == rr::kPython;
+                          bool recheck = registering;
+                          if (!recheck) {
+                              const py::object have = t.ctrl.attr("_native_cgen");
+                              const int ne = PyObject_RichCompareBool(
+                                  have.ptr(), cgen.ptr(), Py_NE);
+                              if (ne < 0) throw py::error_already_set();
+                              recheck = ne == 1;
+                          }
+                          if (recheck) {
+                              const int v = check(t.ctrl, cgen).cast<int>();
+                              if (v == 2) {
+                                  rr::refuse(*t.e, rr::kGlow, rr::kDroppedRef);
+                                  continue;
+                              }
+                              if (v == 1) {
+                                  python.push_back(t);
+                                  continue;
+                              }
+                          }
+                          rowed.push_back({t, h, registering});
                       }
-                      const auto id = iid.cast<scenegraph::InstanceId>();
-                      if (static_cast<std::int64_t>(i) == player_row)
-                          args.player_row =
-                              static_cast<std::int64_t>(in.size());
-                      in.push_back({t[0].cast<std::int64_t>(),
-                                    cb::InstanceId{id.index, id.generation}});
-                      pos.push_back(i);
                   }
-                  std::vector<cb::GlowOp> ops;
-                  std::vector<std::size_t> fb, rf;
-                  cb::render_feed_glow_update(cb::mirror(), in, args,
-                                              cb::glow_cache(), ops, fb, &rf);
-                  for (std::size_t k : fb) fallback.push_back(pos[k]);
-                  std::vector<std::size_t> refused;
-                  refused.reserve(rf.size());
-                  for (std::size_t k : rf) refused.push_back(pos[k]);
-                  std::vector<scenegraph::InstanceId> ids;
-                  std::vector<py::handle> objs;
-                  ids.reserve(in.size());
-                  objs.reserve(in.size());
-                  for (std::size_t k = 0; k < in.size(); ++k) {
-                      ids.push_back({in[k].iid.index, in[k].iid.generation});
-                      objs.push_back(rows[pos[k]].cast<py::tuple>()[1]);
+                  if (!rowed.empty()) {
+                      std::vector<cb::GlowRow> in;
+                      in.reserve(rowed.size());
+                      cb::GlowInputs args;
+                      args.now = now.cast<double>();
+                      args.player_throttle =
+                          player_throttle.cast<std::optional<double>>();
+                      args.player_warp = player_warp.cast<
+                          std::optional<std::pair<double, double>>>();
+                      std::int64_t player_row = -1;
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          Rowed& r = rowed[k];
+                          rr::Entry& e = *r.t.e;
+                          const auto id = e.value.cast<scenegraph::InstanceId>();
+                          if (r.reg) {
+                              // First sight, a new controller or Python ->
+                              // native: a fresh native state (the renderer
+                              // may hold a warp gain the Python path pushed:
+                              // warp_unknown).
+                              const bool from_python =
+                                  e.path[rr::kGlow] == rr::kPython;
+                              std::vector<cb::GlowRegionSpec> specs;
+                              for (const py::handle& g :
+                                   r.t.ctrl.attr("_native_regs")) {
+                                  const auto t4 = g.cast<std::tuple<
+                                      int, std::int64_t, bool, bool>>();
+                                  specs.push_back({std::get<0>(t4),
+                                                   std::get<1>(t4),
+                                                   std::get<2>(t4),
+                                                   std::get<3>(t4)});
+                              }
+                              cb::glow_cache().register_ship(
+                                  cb::InstanceId{id.index, id.generation}, r.h,
+                                  specs, from_python);
+                              py::setattr(r.t.ctrl, "_native_reg", py::bool_(true));
+                              // This was the transition's reset, counted
+                              // once; a row the kernel then rejects stays
+                              // AWAITING, so it is not registered every frame.
+                              if (from_python) rr::mark_awaiting(e, rr::kGlow);
+                          }
+                          if (e.key.ptr() == player.ptr())
+                              player_row = static_cast<std::int64_t>(k);
+                          in.push_back({r.h, cb::InstanceId{id.index, id.generation}});
+                      }
+                      args.player_row = player_row;
+                      std::vector<cb::GlowOp> ops;
+                      std::vector<std::size_t> fb, rf;
+                      cb::render_feed_glow_update(cb::mirror(), in, args,
+                                                  cb::glow_cache(), ops, fb, &rf);
+                      std::vector<scenegraph::InstanceId> ids;
+                      std::vector<py::handle> objs;
+                      ids.reserve(in.size());
+                      objs.reserve(in.size());
+                      for (std::size_t k = 0; k < in.size(); ++k) {
+                          ids.push_back({in[k].iid.index, in[k].iid.generation});
+                          objs.push_back(rowed[k].t.e->value);
+                      }
+                      apply_glow_ops(ops, ids, objs, log);
+                      std::sort(fb.begin(), fb.end());
+                      std::sort(rf.begin(), rf.end());
+                      if (!record.is_none()) {
+                          py::list rows;
+                          for (std::size_t k = 0; k < rowed.size(); ++k)
+                              rows.append(py::make_tuple(rowed[k].h,
+                                                         rowed[k].t.e->value));
+                          feed_record(record, "render_feed_glow_update", rows,
+                                      py::make_tuple(now, player_row,
+                                                     player_throttle,
+                                                     player_warp),
+                                      py::make_tuple(fb, rf));
+                      }
+                      std::vector<char> state(rowed.size(), 0);
+                      for (const std::size_t k : rf) state[k] = 2;
+                      for (const std::size_t k : fb) state[k] = 1;  // first
+                      for (std::size_t k = 0; k < rowed.size(); ++k) {
+                          if (state[k] == 1)
+                              python.push_back(rowed[k].t);
+                          else if (state[k] == 2)
+                              rr::refuse(*rowed[k].t.e, rr::kGlow,
+                                         rr::kDroppedRef);
+                          else
+                              rr::note_path(*rowed[k].t.e, rr::kGlow, true);
+                      }
                   }
-                  apply_glow_ops(ops, ids, objs, log);
-                  std::sort(fallback.begin(), fallback.end());
-                  std::sort(refused.begin(), refused.end());
-                  return py::make_tuple(fallback, refused);
+                  for (const Todo& t : python) {
+                      // Native -> Python: a fresh state.
+                      if (rr::note_path(*t.e, rr::kGlow, false))
+                          t.ctrl.attr("_reset_state")();
+                      out.append(py::make_tuple(t.e->key, t.e->value, t.ctrl));
+                  }
+                  return out;
               },
-              py::arg("rows"), py::arg("now"), py::arg("player_row"),
+              py::arg("controllers"), py::arg("player"), py::arg("now"),
               py::arg("player_throttle"), py::arg("player_warp"),
-              py::arg("log") = py::none());
+              py::arg("forced"), py::arg("cgen"), py::arg("check"),
+              py::arg("log") = py::none(), py::arg("record") = py::none());
         m.def("render_feed_glow_cached",
               [] { return cb::glow_cache().size(); },
               "How many render instances the glow cache holds (tests).");
@@ -27096,56 +28029,178 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("render_feed_emitters_cached",
               [] { return cb::emitter_store().size(); },
               "How many render instances the emitter store holds (tests).");
-        // Item E (render_feed.h render_feed_emitter_lights): rows [(ship
-        // handle, iid, maybe_detached)], the iid an InstanceId; the
-        // severed structure-part mask is read here, per row, from the
-        // instance (instance_severed_parts' read). Returns (lights,
-        // unregistered): `lights` one entry per row, None where the row
-        // falls back (run the Python body for it) else the row's light
-        // dicts, each exactly _build_emitter_light_render_data's (keys in
-        // its order, `instance_id` the caller's own object); `unregistered`
-        // the fallback rows that had no registration; `reasons` {row: text}
-        // for the fallbacks that are not routine transients (severed or
-        // detached part, stale slots).
+        // Item E (render_feed.h render_feed_emitter_lights) over the roster:
+        // the entries whose `ship_emitters.get(iid)` is non-empty, in roster
+        // order. With `native_ok` (no forced glow preview, the viewed set
+        // has a Set row) each is split as native_render_feed._emit_split
+        // did: an instance that is not an InstanceId, or a list that could
+        // not register (its `_emit_reg` record not ok), runs Python; a
+        // row-less entry is refused (no_row); its registration (`emit_reg`
+        // {iid: _EmitReg}) is redone (`refresh(ship, iid, handle,
+        // entries)`, None: a subsystem with no row, refused dropped_ref)
+        // when the list, the row or `part_gen` moved; a rig whose pose table
+        // (`slot_names`, native_combat._slot_names) is not in its
+        // registration's order yet runs Python, quietly; `detached(ship,
+        // rec)` (native_render_feed._detached_unseen) is asked only for a
+        // ship with a part detached. The severed structure-part mask is read
+        // per row from the instance. `python_body({ship: iid})` builds the
+        // Python path's lights (host_loop._build_emitter_light_render_data);
+        // with no row served natively it is called ONCE for every entry not
+        // refused. Returns the frame's light dicts, every ship's, in roster
+        // order -- exactly the Python body's.
         m.def("render_feed_emitter_lights",
-              [](const py::list& rows, double now, std::int64_t player_row,
-                 std::optional<std::pair<double, double>> player_warp,
-                 std::int64_t view, const py::dict& frames,
-                 std::optional<std::tuple<double, double, double>> eye,
-                 double fade_start, double cull) {
-                  std::vector<cb::EmitterRow> in;
-                  in.reserve(rows.size());
-                  std::vector<py::handle> objs;
-                  objs.reserve(rows.size());
-                  for (const py::handle& h : rows) {
-                      const py::tuple t = h.cast<py::tuple>();
-                      const auto id = t[1].cast<scenegraph::InstanceId>();
-                      const auto* inst = g_world.get(id);
-                      in.push_back({t[0].cast<std::int64_t>(),
-                                    cb::InstanceId{id.index, id.generation},
-                                    t[2].cast<bool>(),
-                                    inst == nullptr ? 0u
-                                                    : inst->severed_parts});
-                      objs.push_back(t[1]);
+              [](const py::object& ship_emitters, const py::object& player,
+                 bool native_ok, std::int64_t view, const py::object& now,
+                 const py::object& eye, const py::object& fade_start,
+                 const py::object& cull, const py::object& part_gen,
+                 const py::object& emit_reg, const py::object& slot_names,
+                 const py::object& refresh, const py::object& detached,
+                 const py::object& python_body, const py::object& warp_of,
+                 const py::object& record) {
+                  std::vector<rr::EntryRef> pairs;
+                  for (const rr::EntryRef& e : rr::snapshot()) {
+                      const py::object got = feed_get(ship_emitters, e->value);
+                      if (got && feed_truthy(got.ptr())) pairs.push_back(e);
                   }
-                  const cb::FrameTable table = frame_table_from_py(frames);
+                  py::list out;
+                  if (pairs.empty()) return out;
+                  struct Rowed {
+                      std::size_t k;  // into `pairs`
+                      std::int64_t h;
+                      bool detached;
+                  };
+                  std::vector<Rowed> rowed;
+                  std::vector<char> refused(pairs.size(), 0);
+                  std::vector<char> transient(pairs.size(), 0);
+                  if (native_ok) {
+                      for (std::size_t k = 0; k < pairs.size(); ++k) {
+                          const rr::Entry& e = *pairs[k];
+                          if (!py::isinstance<scenegraph::InstanceId>(e.value))
+                              continue;
+                          const std::int64_t h = rr::live_handle(e);
+                          if (h < 0) {
+                              rr::refuse(e, rr::kEmitters, rr::kNoRow);
+                              refused[k] = 1;
+                              continue;
+                          }
+                          PyObject* raw =
+                              PyObject_GetItem(ship_emitters.ptr(), e.value.ptr());
+                          if (raw == nullptr) throw py::error_already_set();
+                          const py::object entries =
+                              py::reinterpret_steal<py::object>(raw);
+                          py::object rec = feed_get(emit_reg, e.value);
+                          bool stale = !rec;
+                          if (!stale) {
+                              stale = rec.attr("entries").ptr() != entries.ptr() ||
+                                      rec.attr("h").cast<std::int64_t>() != h;
+                              if (!stale) {
+                                  const int ne = PyObject_RichCompareBool(
+                                      rec.attr("gen").ptr(), part_gen.ptr(),
+                                      Py_NE);
+                                  if (ne < 0) throw py::error_already_set();
+                                  stale = ne == 1;
+                              }
+                          }
+                          if (stale) {
+                              rec = refresh(e.key, e.value, h, entries);
+                              if (rec.is_none()) {
+                                  rr::refuse(e, rr::kEmitters, rr::kDroppedRef);
+                                  refused[k] = 1;
+                                  continue;
+                              }
+                          }
+                          if (!feed_truthy(rec.attr("ok").ptr())) continue;
+                          // A rig's slots index posed_part_names; the
+                          // mirror's pose table is in the order
+                          // native_combat._slot_names records: the Python
+                          // path, routine and quiet, until they agree.
+                          if (feed_truthy(rec.attr("rigged").ptr())) {
+                              const py::object names =
+                                  feed_get(slot_names, py::int_(h));
+                              bool differ = !names;
+                              if (!differ) {
+                                  const int ne = PyObject_RichCompareBool(
+                                      names.ptr(), rec.attr("names").ptr(),
+                                      Py_NE);
+                                  if (ne < 0) throw py::error_already_set();
+                                  differ = ne == 1;
+                              }
+                              if (differ) {
+                                  transient[k] = 1;
+                                  continue;
+                              }
+                          }
+                          // _detached_unseen costs a dict read for a ship
+                          // with no part shot off.
+                          bool det = false;
+                          if (PyObject* d = k2_dict_of(e.key.ptr())) {
+                              PyObject* parts =
+                                  PyDict_GetItemString(d, "_parts_detached");
+                              if (parts != nullptr && feed_truthy(parts))
+                                  det = feed_truthy(
+                                      detached(e.key, rec).ptr());
+                          }
+                          rowed.push_back({k, h, det});
+                      }
+                  }
+                  if (rowed.empty()) {
+                      py::dict served;
+                      for (std::size_t k = 0; k < pairs.size(); ++k) {
+                          if (refused[k]) continue;
+                          rr::note_path(*pairs[k], rr::kEmitters, false,
+                                        transient[k] != 0);
+                          served[pairs[k]->key] = pairs[k]->value;
+                      }
+                      if (served.empty()) return out;
+                      return py::list(python_body(served));
+                  }
+                  dauntless::host::frames_rows::sync_manager();
+                  std::int64_t player_row = -1;
+                  std::vector<cb::EmitterRow> in;
+                  in.reserve(rowed.size());
+                  py::list rows_rec;
+                  for (std::size_t n = 0; n < rowed.size(); ++n) {
+                      const rr::Entry& e = *pairs[rowed[n].k];
+                      if (e.key.ptr() == player.ptr())
+                          player_row = static_cast<std::int64_t>(n);
+                      const auto id = e.value.cast<scenegraph::InstanceId>();
+                      const auto* inst = g_world.get(id);
+                      in.push_back({rowed[n].h,
+                                    cb::InstanceId{id.index, id.generation},
+                                    rowed[n].detached,
+                                    inst == nullptr ? 0u : inst->severed_parts});
+                      if (!record.is_none())
+                          rows_rec.append(py::make_tuple(rowed[n].h, e.value,
+                                                         rowed[n].detached));
+                  }
+                  // The player's warp envelope (spec §6 call 5): read as the
+                  // Python body reads it; falsy is "not warping" there too.
+                  py::object warp = py::none();
+                  if (player_row != -1) {
+                      const py::object w = warp_of(player);
+                      if (feed_truthy(w.ptr()))
+                          warp = py::make_tuple(py::float_(w[py::int_(0)]),
+                                                py::float_(w[py::int_(1)]));
+                  }
                   cb::EmitterInputs args;
-                  args.now = now;
+                  args.now = now.cast<double>();
                   args.player_row = player_row;
-                  args.player_warp = player_warp;
+                  args.player_warp =
+                      warp.cast<std::optional<std::pair<double, double>>>();
                   args.view = view;
-                  args.frames = &table;
-                  if (eye)
-                      args.eye = cb::Vec3{std::get<0>(*eye), std::get<1>(*eye),
-                                          std::get<2>(*eye)};
-                  args.fade_start = fade_start;
-                  args.cull = cull;
-                  std::vector<cb::EmitterLight> out;
+                  if (!eye.is_none()) {
+                      const auto t = eye.cast<std::tuple<double, double, double>>();
+                      args.eye = cb::Vec3{std::get<0>(t), std::get<1>(t),
+                                          std::get<2>(t)};
+                  }
+                  args.fade_start = fade_start.cast<double>();
+                  args.cull = cull.cast<double>();
+                  std::vector<cb::EmitterLight> lights;
                   std::vector<std::pair<std::size_t, cb::EmitterFallback>> fb;
                   std::vector<std::pair<std::size_t, std::string>> why_text;
                   cb::render_feed_emitter_lights(cb::mirror(), cb::dark_state(),
                                                  cb::emitter_store(), in, args,
-                                                 out, fb, &why_text);
+                                                 lights, fb, &why_text);
                   py::list per_row(in.size());
                   for (std::size_t i = 0; i < in.size(); ++i)
                       per_row[i] = py::list();
@@ -27158,7 +28213,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   auto tup = [](const cb::Vec3& v) {
                       return py::make_tuple(v[0], v[1], v[2]);
                   };
-                  for (const cb::EmitterLight& l : out) {
+                  for (const cb::EmitterLight& l : lights) {
                       // emitter_spec_to_struct's keys, in its order, then
                       // the producer's intensity and instance_id.
                       py::dict d;
@@ -27174,18 +28229,72 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           d["spot_tan_x"] = l.spot_tan_x;
                           d["spot_tan_y"] = l.spot_tan_y;
                       }
-                      d["instance_id"] = objs[l.row];
+                      d["instance_id"] = pairs[rowed[l.row].k]->value;
                       per_row[l.row].cast<py::list>().append(std::move(d));
                   }
                   // The non-routine fallbacks' reasons, {row: text}.
                   py::dict reasons;
                   for (const auto& [row, text] : why_text)
                       reasons[py::int_(row)] = text;
-                  return py::make_tuple(per_row, unregistered, reasons);
+                  if (!record.is_none())
+                      feed_record(record, "render_feed_emitter_lights", rows_rec,
+                                  py::make_tuple(now, player_row, warp, view,
+                                                 eye, fade_start, cull),
+                                  py::make_tuple(per_row, unregistered,
+                                                 reasons));
+                  for (const py::handle& n : unregistered) {
+                      // The native store dropped it (a row unregistered, a
+                      // clear): it registers again next frame.
+                      const py::object iid =
+                          pairs[rowed[n.cast<std::size_t>()].k]->value;
+                      if (PyDict_Check(emit_reg.ptr())) {
+                          if (PyDict_DelItem(emit_reg.ptr(), iid.ptr()) < 0)
+                              PyErr_Clear();
+                      } else {
+                          emit_reg.attr("pop")(iid, py::none());
+                      }
+                  }
+                  std::vector<std::int64_t> row_of(pairs.size(), -1);
+                  for (std::size_t n = 0; n < rowed.size(); ++n)
+                      row_of[rowed[n].k] = static_cast<std::int64_t>(n);
+                  for (std::size_t k = 0; k < pairs.size(); ++k) {
+                      if (refused[k]) continue;  // nothing drawn for it
+                      rr::Entry& e = *pairs[k];
+                      const std::int64_t n = row_of[k];
+                      if (n != -1 && !per_row[n].is_none()) {
+                          rr::note_path(e, rr::kEmitters, true);
+                          for (const py::handle& d : per_row[n]) out.append(d);
+                          continue;
+                      }
+                      // Our design. Quiet: a rig whose table is not in its
+                      // order yet, an unregistered row (re-registers next
+                      // frame) and the kernel's routine transients
+                      // (severed or detached part, stale slots). Any other
+                      // reason is loud, with its text.
+                      std::string why;
+                      bool has_why = false;
+                      if (n != -1) {
+                          const py::object w = feed_get(reasons, py::int_(n));
+                          if (w) {
+                              why = w.cast<std::string>();
+                              has_why = true;
+                          }
+                      }
+                      rr::note_path(e, rr::kEmitters, false,
+                                    transient[k] != 0 || (n != -1 && !has_why),
+                                    why);
+                      py::dict one;
+                      one[e.key] = e.value;
+                      for (const py::handle& d : python_body(one)) out.append(d);
+                  }
+                  return out;
               },
-              py::arg("rows"), py::arg("now"), py::arg("player_row"),
-              py::arg("player_warp"), py::arg("view"), py::arg("frames"),
-              py::arg("eye"), py::arg("fade_start"), py::arg("cull"));
+              py::arg("ship_emitters"), py::arg("player"), py::arg("native_ok"),
+              py::arg("view"), py::arg("now"), py::arg("eye"),
+              py::arg("fade_start"), py::arg("cull"), py::arg("part_gen"),
+              py::arg("emit_reg"), py::arg("slot_names"), py::arg("refresh"),
+              py::arg("detached"), py::arg("python_body"), py::arg("warp_of"),
+              py::arg("record") = py::none());
         // Test only: set an instance's severed structure-part mask, as the
         // renderer's part severance does (Instance::severed_parts).
         m.def("render_feed_test_set_severed",
@@ -27370,9 +28479,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                           e.iid ? py::cast(scenegraph::InstanceId{
                                       e.iid->index, e.iid->generation})
                                 : py::object(py::none()));
-                      items.append(e.view_offset
-                                       ? py::object(vec(*e.view_offset))
-                                       : py::object(py::none()));
                       out.append(py::tuple(items));
                   }
                   return out;
@@ -27380,8 +28486,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "TEST-ONLY: the resting contacts queued for the drain, in walk "
               "order, not taken: CONTACT's fields from `bank` to "
               "`flush_dwell`, then what the kernel took at contact time "
-              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None, "
-              "view offset or None.");
+              "(k2_beams.h, K2Rest): level, iid (an InstanceId) or None.");
         m.def("combat_k2_end",
               [] {
                   k2_not_delivering("end()");
@@ -27488,8 +28593,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // posted. engine/appc/effect_queue.py delivers them.
         {
             namespace hq = dauntless::host;
-            hq::effect_queue().set_release(
-                [](void* p) { Py_DECREF(static_cast<PyObject*>(p)); });
+            hq::effect_queue().set_release([](void* p) {
+                DAUNTLESS_REQUIRE_GIL("EffectQueue release");
+                Py_DECREF(static_cast<PyObject*>(p));
+            });
             auto kind_of = [](long k) {
                 if (k < 0 || k >= static_cast<long>(hq::EffectKind::kCount))
                     throw py::value_error("combat effect: unknown kind");
@@ -27931,35 +29038,39 @@ PYBIND11_MODULE(_dauntless_host, m) {
             cb::k3_kernel().reset_counts();
         });
 
-        // ── The per-step scan and frame table (K3/K4, step_scan.h) ──────
+        // ── The per-step scan (K3/K4, step_scan.h) ──────────────────────
         m.def("combat_step_scan",
-              [](py::handle ships, long long obj_kind, int kind_shift) {
-                  PyObject* r =
-                      step_scan_ships(ships.ptr(), obj_kind, kind_shift);
+              [](long long obj_kind, int kind_shift) {
+                  // Main thread only (ruling AB-2), as combat_step_roster.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_scan");
+                  PyObject* r = step_scan_ships(obj_kind, kind_shift);
                   if (r == nullptr) throw py::error_already_set();
                   return py::reinterpret_steal<py::tuple>(r);
               },
-              py::arg("ships"), py::arg("obj_kind"), py::arg("kind_shift"),
+              py::arg("obj_kind"), py::arg("kind_shift"),
               "([set handle, ...], [exclusion name counted for the first "
-              "time, ...]): scan the step's ships_list into the native step "
-              "state (step_scan.h); a ship it cannot represent is left out.");
-        m.def("combat_step_frames",
-              [](const std::vector<std::tuple<std::int64_t, std::int64_t,
-                                              double, double, double>>& t) {
-                  auto& f = cb::step_scan().frames;
-                  f.clear();
-                  f.reserve(t.size());
-                  for (const auto& [set, key, ax, ay, az] : t)
-                      f.push_back({set, key, {ax, ay, az}});
-              },
-              py::arg("table"),
-              "This step's frame table: [(set_handle, key_id, ax, ay, az), "
-              "...], frames.frame_of(set) per set (key_id -1: None).");
+              "time, ...]): scan the tick's held Ships roster read "
+              "(combat_step_roster) into the native step state "
+              "(step_scan.h); a ship it cannot represent is left out.");
+        m.def("combat_step_roster_held",
+              [] { return cb::step_scan().roster_held; },
+              "Whether the tick's Ships roster read is held (taken by "
+              "combat_step_roster; dropped by combat_step_reset and "
+              "combat_clear).");
         m.def("combat_step_serial", [] { return cb::step_scan().serial; },
               "The current step scan's serial (bumped by every scan and "
               "reset): K3's begin compares it with ctx[\"scan_serial\"].");
-        m.def("combat_step_reset", [] { cb::step_scan().begin(); },
-              "Empty the step state: no scan taken this step.");
+        m.def("combat_step_reset",
+              [] {
+                  // Main thread only (ruling AB-2), as combat_step_roster.
+                  dauntless::host::store_offmain::require_main(
+                      "combat_step_reset");
+                  cb::step_scan().begin();
+                  cb::step_scan().drop_roster();
+              },
+              "Empty the step state: no scan taken this step, no tick "
+              "roster held.");
         m.def("combat_step_counts", [] {
             const auto& s = cb::step_scan();
             py::dict why;
@@ -27974,10 +29085,22 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [] { cb::step_scan().reset_counts(); });
         m.def("combat_step_dump", [] {
             const auto& s = cb::step_scan();
+            // The scan's sets' frames, from their rows (frames_table.h;
+            // Stage 11+12 Task A3 deleted the per-step table): (set, key,
+            // ax, ay, az), key the interned system id, or for a set's own
+            // frame the set's own handle (unique, and never a system id:
+            // a Set handle carries its kind in bits 60-62). A set whose
+            // frame is unresolved has no entry, as the table had none.
             py::list frames;
-            for (const auto& f : s.frames)
-                frames.append(py::make_tuple(f.set, f.key, f.anchor[0],
-                                             f.anchor[1], f.anchor[2]));
+            for (const std::int64_t h : s.sets) {
+                const cb::SetRow* r = cb::mirror().set(h);
+                if (r == nullptr || r->set_frame_sys == cb::kFrameUnresolved)
+                    continue;
+                const std::int64_t key =
+                    r->set_frame_sys == cb::kFrameOwn ? h : r->set_frame_sys;
+                const cb::Vec3& a = r->set_frame_anchor;
+                frames.append(py::make_tuple(h, key, a[0], a[1], a[2]));
+            }
             py::dict d;
             d["serial"] = s.serial;
             d["taken"] = s.taken;
@@ -27988,15 +29111,20 @@ PYBIND11_MODULE(_dauntless_host, m) {
             d["frames"] = frames;
             return d;
         });
+        // K4 (damage eligibility) over the step's scan: the kernel reads
+        // only the mirror rows and the native step state, so it runs with
+        // the GIL released (native App layer Stage 11+12 Task B2, spec
+        // 2026-11-20 §5.2 B2); its counts and the result list are made
+        // after, under the GIL.
         m.def("combat_k4_eligible",
               [](std::int64_t player, std::int64_t max_count, double prox_w,
                  double size_w) -> py::object {
-                  auto r = [&] {
-                      const ComputeSpan span(4);
-                      return cb::k4_eligible(cb::mirror(), cb::step_scan(),
-                                             player, max_count, prox_w,
-                                             size_w);
-                  }();
+                  const cb::K4Result r =
+                      released_compute(ComputeSite::K4, [&] {
+                          return cb::k4_eligible(cb::mirror(),
+                                                 cb::step_scan(), player,
+                                                 max_count, prox_w, size_w);
+                      });
                   auto& c = cb::k4_counts();
                   ++c.runs;
                   if (!r.ok) {
@@ -28038,8 +29166,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](int kernel) {
                   if (kernel < 0 || kernel >= kComputeKernels)
                       throw py::value_error(
-                          "combat_compute_take: kernel 0-6 (K0-K4, M, "
-                          "the subsystem walk)");
+                          "combat_compute_take: kernel 0-13 (K0-K4, M, "
+                          "the subsystem walk, the Stage 11+12 sites: "
+                          "compute_kernel)");
                   const ComputeTaken taken = compute_take(kernel);
                   return py::make_tuple(taken.ms, taken.calls);
               },
@@ -28052,7 +29181,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               [](bool armed, int holds, double hold_ms, int throw_site) {
                   if (throw_site < -1 || throw_site >= kComputeSites)
                       throw py::value_error(
-                          "combat_gil_probe_arm: throw_site -1 or 0-6");
+                          "combat_gil_probe_arm: throw_site -1 or 0-14 "
+                          "(a ComputeSite)");
                   GilProbe& p = gil_probe();
                   p.holds = holds;
                   p.hold_ns = static_cast<std::int64_t>(hold_ms * 1e6);
@@ -28062,8 +29192,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
               py::arg("armed"), py::arg("holds") = 0,
               py::arg("hold_ms") = 0.0, py::arg("throw_site") = -1,
               "Test only. Arm (or disarm) the GIL probe: count each released "
-              "compute call per site (K0, K1, K2, K3 next(), K3 apply_hits, "
-              "the motion step, the subsystem walk) "
+              "compute call per site (a ComputeSite: K0, K1, K2, K3 next(), "
+              "K3 apply_hits, the motion step, the subsystem walk, then the "
+              "Stage 11+12 sites K4 to ProxReport) "
               "and whether the GIL was released in it; hold the next "
               "`holds` calls until another thread steps (up to hold_ms); "
               "throw from inside the next call at `throw_site`.");
@@ -28085,6 +29216,17 @@ PYBIND11_MODULE(_dauntless_host, m) {
               "Test only. How many released computes are running now (THE "
               "COMPUTE TRIPWIRE, mirror.h): register_row and unregister_row "
               "throw while it is > 0.");
+        m.def("gil_guard_compiled",
+              [] {
+#ifdef NDEBUG
+                  return false;
+#else
+                  return true;
+#endif
+              },
+              "Whether THE DEBUG GIL GUARD (gil_guard.h "
+              "DAUNTLESS_REQUIRE_GIL) is compiled in: false under NDEBUG, "
+              "where a walk 'under the guard' proves nothing (tests).");
         m.def("combat_gil_probe_check", [] { return PyGILState_Check(); },
               "Test only. PyGILState_Check() here: 1 (a binding holds the "
               "GIL), the probe's negative control.");

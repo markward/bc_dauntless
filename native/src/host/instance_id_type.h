@@ -22,6 +22,8 @@
 // NotImplemented. Pinned by tests/unit/test_instance_id_value.py.
 #pragma once
 
+#include <cstdint>
+
 #include <pybind11/pybind11.h>
 
 namespace dauntless::host::instance_id {
@@ -29,5 +31,10 @@ namespace dauntless::host::instance_id {
 // Registers InstanceId on the module. Called where host_bindings.cc defined
 // the class, before any binding whose signature names it.
 void install(pybind11::module_& m);
+
+// `o` is an InstanceId (or a subclass): its packed (index << 32) |
+// generation in `code` (engine/core/tracked_instances.py _code's value),
+// true. Any other object: false. No Python call, no error set.
+bool code_of(PyObject* o, std::int64_t& code);
 
 }  // namespace dauntless::host::instance_id

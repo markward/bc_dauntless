@@ -555,33 +555,61 @@ class _ChunkRenderer:
         pass
 
 
+def _chunk_mesh_origin(c):
+    """loc - R . centroid from the chunk's native record (the mesh origin
+    the native chunk tick pushes; Stage 11+12 Task C2)."""
+    import _dauntless_host as _h
+    from engine.appc.math import TGMatrix3
+    row = _h.chunk_row(c)
+    rot = TGMatrix3()
+    rot.set_from_tuple(row[1])
+    off = TGPoint3(*row[10])
+    off.MultMatrixLeft(rot)
+    loc = row[0]
+    return TGPoint3(loc[0] - off.x, loc[1] - off.y, loc[2] - off.z)
+
+
 def test_debris_chunks_by_frame(world, monkeypatch):
+    """The native chunk tick (Stage 11+12 Task C2) pushes each chunk in the
+    VIEWED set's coordinates: its pushes read back through its render
+    observer (the matrix's translation column)."""
+    import _dauntless_host as _h
     from engine.appc import debris_chunk as dc
+    from engine.systems import frames
     ona1, ona2, other, off = world
-    monkeypatch.setattr(host_loop, "_world_matrix_from",
-                        lambda o, rot, scale: (o.x, o.y, o.z))
-    r = _ChunkRenderer()
-    dc.clear(r)
+    seen = _ChunkRenderer()
+    dc.clear(True)
     try:
         chunks = []
-        for iid, (pSet, name, xyz) in enumerate(
-                ((ona1, "a", A), (ona2, "b", B), (other, "c", C)), start=1):
+        for pSet, name, xyz in ((ona1, "a", A), (ona2, "b", B),
+                                (other, "c", C)):
             s = App.ShipClass_Create()
             s.SetName(name)
             pSet.AddObjectToSet(s, name)
             s.SetTranslateXYZ(*xyz)
-            chunks.append(dc.spawn(iid, s, 100, (0.0, 0.0, 0.0), 0.5,
-                                   parent_mass=100.0, parent_occupied_cells=1000))
-        origins = {c.iid: c._mesh_origin() for c in chunks}
-        dc.tick(0.0, r)
+            chunks.append(dc.spawn(_h.create_instance(0), s, 100,
+                                   (0.0, 0.0, 0.0), 0.5, parent_mass=100.0,
+                                   parent_occupied_cells=1000))
+        origins = [_chunk_mesh_origin(c) for c in chunks]
+
+        def observed(name, iid, value):
+            if name == "set_world_transform":
+                seen.set_world_transform(iid, (value[3], value[7], value[11]))
+            elif name == "set_visible":
+                seen.set_visible(iid, value)
+        _h.chunks_set_render_observer(observed)
+        _h.frame_view_set(frames.viewing_set())
+        _h.chunks_tick(0.0)
     finally:
-        dc.clear(r)
-    oa, ob = origins[1], origins[2]
-    assert r.transforms[1] == (oa.x, oa.y, oa.z)
-    assert 1 not in r.visible, "a same-set chunk makes no visibility call"
-    assert r.transforms[2] == pytest.approx(_shifted((ob.x, ob.y, ob.z), off))
-    assert 3 not in r.transforms
-    assert r.visible[3] is False
+        _h.chunks_set_render_observer(None)
+        dc.clear(True)
+    a, b, c = (ch.iid for ch in chunks)
+    oa, ob = origins[0], origins[1]
+    assert seen.transforms[a] == (oa.x, oa.y, oa.z)
+    assert a not in seen.visible, "a same-set chunk makes no visibility call"
+    assert seen.transforms[b] == pytest.approx(_shifted((ob.x, ob.y, ob.z), off))
+    assert c not in seen.transforms
+    assert seen.visible[c] is False
 
 
 def _severing_ship(pSet, name, xyz):

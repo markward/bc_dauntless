@@ -177,6 +177,12 @@ def subsystem_class_for_ct(ct):
 # design). The host is mandatory: a stale build fails here, loudly.
 _h.subsystem_class_for_ct_register(subsystem_class_for_ct)
 
+# StartGetSubsystemMatch (a C method since Stage 11+12 Task E3) looks an
+# exact-int tag up in this table, held from here at import (the same
+# held-capture rule); any other filter goes to the held function. The
+# table is `_ct_table()`'s, in its order.
+_h.subsystem_match_register(_ct_table(), subsystem_class_for_ct)
+
 
 def ct_for_subsystem(subsystem):
     """The most-specific `CT_*` int tag for `subsystem`, or `None` if it

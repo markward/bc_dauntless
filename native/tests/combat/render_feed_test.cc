@@ -1,6 +1,7 @@
 // The native render feed's cloak and running-light items (render_feed.h) on
-// hand-built mirror rows. The bit-exact native-vs-Python differential runs
-// from tests/integration/test_native_render_feed_differential.py.
+// hand-built mirror rows. The render half's contract is R1
+// (tests/unit/test_render_half_vectors.py), which replaced the bit-exact
+// native-vs-Python differential at native App layer Stage 11+12 Task D1.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -21,6 +22,13 @@ using namespace dauntless::combat;
 using dauntless::TransformStore;
 
 namespace {
+
+// A Set row in the set manager with its frame (frames_table.h; Stage 11+12
+// Task A3): what the manager's door and the frame's door leave on it.
+void in_manager(Mirror& m, int64_t s, int64_t sys, const Vec3& anchor) {
+    m.set_system_frame(s, sys, anchor);
+    m.set_i(s, Field::set_in_manager, 1);
+}
 
 struct World {
     TransformStore store;
@@ -245,9 +253,8 @@ int64_t slotted_ship(World& w, int64_t index = 7, int64_t gen = 3) {
 
 InstanceId iid(uint32_t index, uint32_t gen = 1) { return {index, gen}; }
 
-ShipFeedInputs inputs(const FrameTable& frames) {
+ShipFeedInputs inputs() {
     ShipFeedInputs in;
-    in.frames = &frames;
     in.model_scale = 0.5;
     in.hd_boost = 1.75;
     return in;
@@ -267,11 +274,10 @@ TEST(render_feed, ShipFeedFirstFramePushesThenOnlyChanges) {
     World w;
     const int64_t s = slotted_ship(w);
     w.m.set_f(s, Field::_scale, 3.0);
-    FrameTable frames;
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
     std::vector<size_t> fallback;
-    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(), cache, ops,
                       fallback);
     EXPECT_TRUE(fallback.empty());
     ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{
@@ -283,12 +289,12 @@ TEST(render_feed, ShipFeedFirstFramePushesThenOnlyChanges) {
     EXPECT_EQ(ops[1].value, 0.5 * 3.0);
     EXPECT_EQ(ops[1].off, (Vec3{0.0, 0.0, 0.0}));
     ops.clear();
-    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(), cache, ops,
                       fallback);
     EXPECT_TRUE(ops.empty());
     // SetScale mid-mission: only the sim source moves.
     w.m.set_f(s, Field::_scale, 1.0);
-    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(frames), cache, ops,
+    render_feed_ships(w.m, w.dark, {{s, iid(1)}}, inputs(), cache, ops,
                       fallback);
     ASSERT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::SimSource}));
     EXPECT_EQ(ops[0].value, 0.5);
@@ -307,8 +313,7 @@ TEST(render_feed, ShipFeedEmissive) {
     w.m.set_i(dead, Field::_dead, 1);
     const int64_t dark = slotted_ship(w);
     w.dark.set(dark, true);
-    FrameTable frames;
-    ShipFeedInputs in = inputs(frames);
+    ShipFeedInputs in = inputs();
     in.player = iid(2);
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
@@ -329,8 +334,7 @@ TEST(render_feed, ShipFeedInterpModeAndSnap) {
     World w;
     const int64_t a = slotted_ship(w, 7, 3);
     const int64_t b = slotted_ship(w, 9, 4);
-    FrameTable frames;
-    ShipFeedInputs in = inputs(frames);
+    ShipFeedInputs in = inputs();
     in.player = iid(1);
     in.player_interpolated = false;
     ShipFeedCache cache;
@@ -354,8 +358,8 @@ TEST(render_feed, ShipFeedInterpModeAndSnap) {
     EXPECT_EQ(ops[0].index, 9);
 }
 
-// The view offset from the frames table: zero in the viewed set (None),
-// the anchor difference in a sibling of the same frame.
+// The view offset from the Set rows' frames: zero in the viewed set
+// (None), the anchor difference in a sibling of the same frame.
 TEST(render_feed, ShipFeedViewOffset) {
     World w;
     const int64_t view = w.m.register_row(Kind::Set);
@@ -364,9 +368,9 @@ TEST(render_feed, ShipFeedViewOffset) {
     w.m.set_ref(here, Field::_containing_set, view);
     const int64_t there = slotted_ship(w);
     w.m.set_ref(there, Field::_containing_set, sib);
-    FrameTable frames{{view, BeamFrame{0, {100.0, 0.0, 0.0}}},
-                      {sib, BeamFrame{0, {1100.0, -5.0, 2.5}}}};
-    ShipFeedInputs in = inputs(frames);
+    in_manager(w.m, view, 0, {100.0, 0.0, 0.0});
+    in_manager(w.m, sib, 0, {1100.0, -5.0, 2.5});
+    ShipFeedInputs in = inputs();
     in.view = view;
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
@@ -381,11 +385,40 @@ TEST(render_feed, ShipFeedViewOffset) {
                                        {1000.0, -5.0, 2.5}}));
 }
 
+// A ship in a set OUTSIDE the set manager (set_in_manager 0), in the
+// view's frame: it falls back (the Python body), as it did when the deleted
+// table (the manager's sets) had no entry for its set; its sibling in the
+// manager is answered natively (Stage 11+12 Task A3 fix 1).
+TEST(render_feed, ShipFeedSetOutsideTheManagerFallsBack) {
+    World w;
+    const int64_t view = w.m.register_row(Kind::Set);
+    const int64_t inside = w.m.register_row(Kind::Set);
+    const int64_t outside = w.m.register_row(Kind::Set);
+    in_manager(w.m, view, 0, {0.0, 0.0, 0.0});
+    in_manager(w.m, inside, 0, {10.0, 0.0, 0.0});
+    w.m.set_system_frame(outside, 0, {10.0, 0.0, 0.0});
+    const int64_t a = slotted_ship(w);
+    w.m.set_ref(a, Field::_containing_set, inside);
+    const int64_t b = slotted_ship(w);
+    w.m.set_ref(b, Field::_containing_set, outside);
+    ShipFeedInputs in = inputs();
+    in.view = view;
+    ShipFeedCache cache;
+    std::vector<ShipOp> ops;
+    std::vector<size_t> fallback;
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, in, cache, ops,
+                      fallback);
+    EXPECT_EQ(fallback, (std::vector<size_t>{1}));
+    for (const ShipOp& o : ops) EXPECT_EQ(o.row, 0u);
+}
+
 // What the mirror cannot answer falls back per ship, with no op for it.
 TEST(render_feed, ShipFeedFallsBack) {
     World w;
     const int64_t view = w.m.register_row(Kind::Set);
+    // A set whose frame_of raised at its door (its row frame unresolved).
     const int64_t unlisted = w.m.register_row(Kind::Set);
+    in_manager(w.m, unlisted, kFrameUnresolved, {0.0, 0.0, 0.0});
     const int64_t ok = slotted_ship(w);
     const int64_t not_ship = slotted_ship(w);
     w.m.set_i(not_ship, Field::is_ship_class, 0);
@@ -396,8 +429,8 @@ TEST(render_feed, ShipFeedFallsBack) {
     w.m.set_ref(odd_set, Field::_containing_set, kRefUnrepresentable);
     const int64_t lost = slotted_ship(w);
     w.m.set_ref(lost, Field::_containing_set, unlisted);
-    FrameTable frames{{view, BeamFrame{0, {0.0, 0.0, 0.0}}}};
-    ShipFeedInputs in = inputs(frames);
+    in_manager(w.m, view, 0, {0.0, 0.0, 0.0});
+    ShipFeedInputs in = inputs();
     in.view = view;
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
@@ -425,11 +458,10 @@ TEST(render_feed, ShipFeedCacheForgets) {
     World w;
     const int64_t a = slotted_ship(w);
     const int64_t b = slotted_ship(w);
-    FrameTable frames;
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
     std::vector<size_t> fallback;
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(),
                       cache, ops, fallback);
     EXPECT_EQ(cache.size(), 2u);
     cache.forget(iid(1));
@@ -437,14 +469,14 @@ TEST(render_feed, ShipFeedCacheForgets) {
     cache.forget_handle(b);
     EXPECT_EQ(cache.size(), 0u);
     ops.clear();
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}}, inputs(frames), cache, ops,
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}}, inputs(), cache, ops,
                       fallback);
     EXPECT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Emissive,
                                                    ShipOpKind::SimSource,
                                                    ShipOpKind::Track}));
     // A reused slot index with a new generation is another key.
     ops.clear();
-    render_feed_ships(w.m, w.dark, {{a, iid(1, 2)}}, inputs(frames), cache,
+    render_feed_ships(w.m, w.dark, {{a, iid(1, 2)}}, inputs(), cache,
                       ops, fallback);
     EXPECT_EQ(ops.size(), 3u);
 }
@@ -461,8 +493,7 @@ TEST(render_feed, DarkStateForgetsAnUnregisteredHandle) {
 TEST(render_feed, ShipFeedPlayerInterpModeSharesTheCache) {
     World w;
     const int64_t p = slotted_ship(w);
-    FrameTable frames;
-    ShipFeedInputs in = inputs(frames);
+    ShipFeedInputs in = inputs();
     in.player = iid(1);
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
@@ -492,21 +523,20 @@ TEST(render_feed, ShipFeedCallForgetsWhatItDidNotServe) {
     World w;
     const int64_t a = slotted_ship(w);
     const int64_t b = slotted_ship(w);
-    FrameTable frames;
     ShipFeedCache cache;
     std::vector<ShipOp> ops;
     std::vector<size_t> fallback;
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(),
                       cache, ops, fallback);
     EXPECT_EQ(cache.size(), 2u);
     // The pre-sync mode of a third instance survives the next call that
     // serves it.
     render_feed_interp_mode(cache, b, iid(3), true, ops);
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(3)}}, inputs(frames),
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(3)}}, inputs(),
                       cache, ops, fallback);
     EXPECT_EQ(cache.size(), 2u);
     ops.clear();
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(),
                       cache, ops, fallback);
     // iid(2) was dropped by the call before: it pushes afresh.
     EXPECT_EQ(kinds(ops), (std::vector<ShipOpKind>{ShipOpKind::Emissive,
@@ -514,7 +544,7 @@ TEST(render_feed, ShipFeedCallForgetsWhatItDidNotServe) {
                                                    ShipOpKind::Track}));
     // A fallback row is not served either.
     w.m.set_i(b, Field::is_ship_class, 0);
-    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(frames),
+    render_feed_ships(w.m, w.dark, {{a, iid(1)}, {b, iid(2)}}, inputs(),
                       cache, ops, fallback);
     EXPECT_EQ(cache.size(), 1u);
 }
@@ -969,7 +999,6 @@ namespace {
 struct EmitWorld {
     World w;
     int64_t ship = -1, ies = -1, set = -1;
-    FrameTable frames;
     InstanceId id{5, 1};
 
     explicit EmitWorld(Vec3 pos = {0.0, 0.0, 0.0}) {
@@ -984,7 +1013,7 @@ struct EmitWorld {
         w.m.set_ref(ship, Field::_impulse_engine_subsystem, ies);
         set = w.m.register_row(Kind::Set);
         w.m.set_ref(ship, Field::_containing_set, set);
-        frames = FrameTable{{set, BeamFrame{0, {0.0, 0.0, 0.0}}}};
+        in_manager(w.m, set, 0, {0.0, 0.0, 0.0});
     }
     EmitterSpec point(int64_t sub, double base = 2.0) {
         EmitterSpec e;
@@ -1011,7 +1040,6 @@ struct EmitWorld {
         EmitterInputs in;
         in.now = now;
         in.view = set;
-        in.frames = &frames;
         in.fade_start = 13.0 / 0.175;
         in.cull = 15.0 / 0.175;
         return in;
@@ -1204,6 +1232,28 @@ TEST(render_feed, EmitterArticulation) {
 }
 
 // What the mirror cannot answer falls back per ship, whole: no light of it.
+// The ship's set OUTSIDE the set manager, viewed from another set of its
+// frame: Unanswerable (the Python body), as when the deleted table had no
+// entry for it (Stage 11+12 Task A3 fix 1).
+TEST(render_feed, EmitterSetOutsideTheManagerFallsBack) {
+    EmitWorld g;
+    EmitterStore store;
+    EmitterShip reg;
+    reg.ship = g.ship;
+    reg.emitters = {g.point(g.w.sub(0))};
+    store.set(g.id, reg);
+    EmitterInputs in = g.inputs();
+    in.view = g.w.m.register_row(Kind::Set);
+    in_manager(g.w.m, in.view, 0, {0.0, 0.0, 0.0});
+    std::vector<std::pair<size_t, EmitterFallback>> fb;
+    EXPECT_EQ(g.frame(store, in, &fb).size(), 1u);  // in the manager: drawn
+    EXPECT_TRUE(fb.empty());
+    g.w.m.set_i(g.set, Field::set_in_manager, 0);
+    EXPECT_TRUE(g.frame(store, in, &fb).empty());
+    EXPECT_EQ(fb, (std::vector<std::pair<size_t, EmitterFallback>>{
+                      {0, EmitterFallback::Unanswerable}}));
+}
+
 TEST(render_feed, EmitterFallsBack) {
     EmitWorld g;
     const int64_t a = g.w.sub(0);
@@ -1223,7 +1273,7 @@ TEST(render_feed, EmitterFallsBack) {
     reg.ship = g.ship;
     store.set(g.id, reg);
     // A severed structure part (labelled by Python), a gone subsystem, an
-    // unanswerable impulse engine, a ship outside the frames table.
+    // unanswerable impulse engine, a view whose frame is unresolved.
     EXPECT_TRUE(g.frame(store, g.inputs(), &fb, false, 4u).empty());
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Routine}}));
     g.w.m.set_floats(g.ship, Field::_speed_setpoint,
@@ -1236,16 +1286,15 @@ TEST(render_feed, EmitterFallsBack) {
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
     reg.emitters = {g.point(g.w.sub(0))};
     store.set(g.id, reg);
-    // Viewed from a set the table does not hold (the ship's own set needs
-    // no table: `set_a is set_b`).
+    // Viewed from a set whose frame is unresolved (the ship's own set needs
+    // no frame: `set_a is set_b`).
     EmitterInputs in = g.inputs();
     in.view = g.w.m.register_row(Kind::Set);
+    in_manager(g.w.m, in.view, kFrameUnresolved, {0.0, 0.0, 0.0});
     EXPECT_TRUE(g.frame(store, in, &fb).empty());
     EXPECT_EQ(fb, (std::vector<P>{{0, F::Unanswerable}}));
     // Another frame: nothing, answered.
-    FrameTable apart = g.frames;
-    apart[in.view] = BeamFrame{1, {0.0, 0.0, 0.0}};
-    in.frames = &apart;
+    in_manager(g.w.m, in.view, 1, {0.0, 0.0, 0.0});
     EXPECT_TRUE(g.frame(store, in, &fb).empty());
     EXPECT_TRUE(fb.empty());
     EXPECT_EQ(g.frame(store, g.inputs(), &fb).size(), 1u);

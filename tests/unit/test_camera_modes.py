@@ -1287,10 +1287,15 @@ def test_target_radius_of_a_scaled_rock_uses_the_hull_radius_fallback():
 def test_target_radius_ignores_a_bad_scale():
     from engine.appc.camera_modes import _target_radius
     from engine.appc.debris_chunk import DebrisChunk
+    from engine.appc.math import TGMatrix3, TGPoint3
     assert _target_radius(_scaled_ship(5.0, 0.0)) == pytest.approx(5.0)
-    chunk = DebrisChunk.__new__(DebrisChunk)
-    chunk.radius = 0.3
-    chunk.scale = 57.0
+
+    class _Parent:
+        pass
+    # A chunk's numbers live in its native record (Stage 11+12 Task C2).
+    parent = _Parent()
+    chunk = DebrisChunk(0, parent, 1, 1.0, 0.3, 57.0, None, TGPoint3(),
+                        TGMatrix3(), TGPoint3(), None, 0x7C0FFFFF)
     assert _target_radius(chunk) == pytest.approx(0.3)
 
 

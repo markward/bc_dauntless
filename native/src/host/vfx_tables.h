@@ -17,8 +17,9 @@
 //
 // The feeds (build_*_feed) are host_loop's deleted _build_shockwave /
 // _warp_in_flash / _hit_vfx / _explosion_light render-data builders: each
-// entry placed in RENDER space through the frames table (frames.to_render,
-// frames_table.h frames_to_render) or dropped outside the viewed frame.
+// entry placed in RENDER space through the Set rows' frames
+// (frames.to_render, frames_table.h frames_to_render) or dropped outside the
+// viewed frame.
 // They run no Python. Main thread only, the GIL held (the bindings').
 #pragma once
 
@@ -195,15 +196,16 @@ bool perturb(const CameraShake& s, const V3& eye, const V3& target,
 struct FeedCtx {
     std::int64_t view = -1;           // the viewed set's handle; -1 none
     V3 origin{0, 0, 0};               // frames.render_origin()
-    dauntless::combat::FrameTable frames;
 };
 
 // Items a feed dropped, counted: `set_row` an entry whose set has no Set
-// row (-2), `frames` a live set the frames table does not hold (not in the
-// set manager). Neither is always a difference from Python: frames.py
-// dropped such an entry too (an unmapped set outside the view's frame),
-// and placed one only when both sets were mapped regions of one system
-// (D2 review Low-1).
+// row (-2), `frames` a live set the Set rows' frames cannot place
+// (frames_table.h; Stage 11+12 Task A3): one outside the set manager (the
+// deleted table, built from the manager's sets, had no entry for it) or
+// one whose frame is unresolved (frame_of raised at its door). Neither is
+// always a difference from Python: frames.py dropped such an entry too (an
+// unmapped set outside the view's frame), and placed one only when both
+// sets were mapped regions of one system (D2 review Low-1).
 struct FeedSkips {
     std::int64_t set_row = 0, frames = 0;
 };

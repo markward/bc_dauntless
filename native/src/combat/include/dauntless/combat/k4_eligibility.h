@@ -39,7 +39,7 @@ namespace dauntless::combat {
 enum class K4Refusal : int32_t {
     player,     // the player handle is stale or not an Object row
     nonfinite,  // a non-finite radius, position or score
-    frame,      // a set with no frame-table entry
+    frame,      // a set whose row frame is unresolved (frames_table.h)
     set,        // an unrepresentable or stale set handle
     kCount
 };

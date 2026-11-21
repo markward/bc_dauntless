@@ -201,12 +201,12 @@ bool same_iid(const InstanceId& a, const InstanceId& b) {
 // _sync_instance_transforms' _view_offset(obj): None with no viewed set or
 // no containing set (neither resolved); else offset_between(view, pSet),
 // None for None or an all-zero offset (any(off) is False, so -0.0 counts as
-// zero, as is_zero_offset has it). Throws FramesUnanswerable where the table
+// zero, as is_zero_offset has it). Throws FramesUnanswerable where the rows
 // cannot place the set.
-std::optional<Vec3> ship_view_offset(const Mirror& m, const FrameTable& f,
-                                     int64_t view, int64_t pset) {
+std::optional<Vec3> ship_view_offset(const Mirror& m, int64_t view,
+                                     int64_t pset) {
     if (view == -1 || pset == -1) return std::nullopt;
-    const std::optional<Vec3> off = detail::offset_between(m, f, view, pset);
+    const std::optional<Vec3> off = detail::offset_between(m, view, pset);
     if (!off || detail::is_zero_offset(*off)) return std::nullopt;
     return off;
 }
@@ -244,8 +244,6 @@ void render_feed_ships(const Mirror& m, const DarkState& dark,
                        const ShipFeedInputs& in, ShipFeedCache& cache,
                        std::vector<ShipOp>& ops,
                        std::vector<size_t>& fallback) {
-    static const FrameTable kNoFrames;
-    const FrameTable& frames = in.frames ? *in.frames : kNoFrames;
     for (size_t i = 0; i < rows.size(); ++i) {
         const ShipRow& r = rows[i];
         const ObjectRow* o = m.object(r.ship);
@@ -258,7 +256,7 @@ void render_feed_ships(const Mirror& m, const DarkState& dark,
         }
         std::optional<Vec3> view_off;
         try {
-            view_off = ship_view_offset(m, frames, in.view, o->_containing_set);
+            view_off = ship_view_offset(m, in.view, o->_containing_set);
         } catch (const detail::FramesUnanswerable&) {
             fallback.push_back(i);
             continue;
@@ -778,8 +776,6 @@ void render_feed_emitter_lights(
     std::vector<EmitterLight>& out,
     std::vector<std::pair<size_t, EmitterFallback>>& fallback,
     std::vector<std::pair<size_t, std::string>>* reasons) {
-    static const FrameTable kNoFrames;
-    const FrameTable& frames = in.frames ? *in.frames : kNoFrames;
     std::vector<EmitterLight> lights;  // one row's, appended once whole
     for (size_t i = 0; i < rows.size(); ++i) {
         const EmitterRow& r = rows[i];
@@ -816,7 +812,7 @@ void render_feed_emitter_lights(
             const double frac = commanded_impulse_frac(m, *o, std::nullopt);
             // hull = frames.in_view(view, containing_set(ship), loc)
             const std::optional<Vec3> hull =
-                detail::in_view(m, frames, in.view, o->_containing_set, loc);
+                detail::in_view(m, in.view, o->_containing_set, loc);
             if (!hull) continue;
             const std::optional<double> fade =
                 dyn_light_camera_fade(in.eye, in.fade_start, in.cull, *hull);

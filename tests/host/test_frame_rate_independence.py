@@ -88,9 +88,9 @@ def _run_at(monkeypatch, frame_dt, frames):
         record("audio frames", 1)
         return real_audio(dt=dt, **k)
 
-    def pump(dt):
+    def pump(dt, *a, **k):
         record("audio sources", dt)
-        return real_pump(dt)
+        return real_pump(dt, *a, **k)
     monkeypatch.setattr(hl, "_advance_weapons", weapons)
     monkeypatch.setattr(hl, "_advance_combat", combat)
     monkeypatch.setattr(hl, "tick_audio", audio)

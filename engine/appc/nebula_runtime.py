@@ -270,9 +270,12 @@ class NebulaTracker:
         global _active
         _active = self
         h = _native()
-        from engine.appc import effect_queue
+        from engine.appc import effect_queue, native_combat
         with effect_queue.session():
-            refused, not_stock = h.combat_nebula_step(pSet, dt)
+            try:
+                refused, not_stock = h.combat_nebula_step(pSet, dt)
+            finally:
+                native_combat.site_compute_taken(native_combat.TIMER_NEBULA)
             for why, n in refused.items():
                 if n:
                     _counts[why] += n

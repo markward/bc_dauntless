@@ -58,6 +58,15 @@ PyObject* richcompare_slot(PyObject* self, PyObject* other, int op) {
 
 }  // namespace
 
+bool code_of(PyObject* o, std::int64_t& code) {
+    const scenegraph::InstanceId* v = value_of(o);
+    if (v == nullptr) return false;
+    code = static_cast<std::int64_t>(
+        (static_cast<std::uint64_t>(v->index) << 32) |
+        static_cast<std::uint64_t>(v->generation));
+    return true;
+}
+
 void install(py::module_& m) {
     py::class_<scenegraph::InstanceId>(
         m, "InstanceId", py::custom_type_setup([](PyHeapTypeObject* heap) {

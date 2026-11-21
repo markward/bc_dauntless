@@ -8,9 +8,11 @@ it holds while the epoch is the build's and ``App.g_kSetManager``'s set dict
 is the one it was built from; it asks the transform store which pairs could
 fire, and only those reach Python, through the callables
 ``proximity_table.install_pass`` registers (``_run`` / ``_finish_old_way``,
-unchanged; the build is ``_build_pass``). The pass pushes NO native
-context around them (controller ruling, 8c.3): the old Python pass was not
-a Stage 4 exit DRIVER, so the frames a reported row enters stay "plain".
+unchanged in meaning). Since Stage 11+12 Task B3 the BUILD and the table are
+C's too (read back with ``_h.proximity_table_rows()``). The pass pushes NO
+native context around them (controller ruling, 8c.3): the old Python pass
+was not a Stage 4 exit DRIVER, so the frames a reported row enters stay
+"plain".
 
 THE PIN. 300 quiet (check, watched object) pairs, the table built: a pass
 makes no Python call of any kind -- ``sys.setprofile`` sees nothing between
@@ -111,8 +113,9 @@ def test_a_quiet_pass_makes_no_python_call(manager, fires):
     _quiet_scene(manager)
     planet.evaluate_proximity_checks()              # builds the table
     t = proximity_table.reusable_table()
-    assert t is not None and len(t.want) == N_CHECKS * N_WATCHED
-    assert set(t.want) == {proximity_table._WANT_INSIDE}
+    rows = _h.proximity_table_rows()
+    assert t is not None and len(rows) == N_CHECKS * N_WATCHED
+    assert {r[5] for r in rows} == {proximity_table._WANT_INSIDE}
     always = _h.proximity_always_rows()
     events = []
 
@@ -132,7 +135,7 @@ def test_a_quiet_pass_makes_no_python_call(manager, fires):
     assert inner[:-1] == []
     assert fires == []
     assert _h.proximity_always_rows() == always
-    assert proximity_table.reusable_table() is t      # never rebuilt
+    assert proximity_table.reusable_table() == t      # never rebuilt
 
 
 def test_reported_rows_run_through_the_installed_callables(manager, fires):
@@ -142,13 +145,12 @@ def test_reported_rows_run_through_the_installed_callables(manager, fires):
     c = _check(s, a, [b], 10.0)
     seen = []
 
-    def run(t, k):
-        seen.append(("run", t.checks[k] is c, t.objs[k] is b,
+    def run(check, obj, anchor):
+        seen.append(("run", check is c, obj is b, anchor,
                      _h.native_context()))
-        return proximity_table._run(t, k)
+        return proximity_table._run(check, obj, anchor)
     proximity_table.install_pass()
-    _h.proximity_install(proximity_table._build_pass, run,
-                         proximity_table._finish_old_way)
+    _h.proximity_install(run, proximity_table._finish_old_way)
     try:
         planet.evaluate_proximity_checks()
     finally:
@@ -156,7 +158,7 @@ def test_reported_rows_run_through_the_installed_callables(manager, fires):
     # No native context (controller ruling, 8c.3): the old Python pass was
     # not a Stage 4 exit DRIVER, so what a reported row runs stays "plain"
     # there; "delivery" is the timers' and TimeSlice's (8a / 8b).
-    assert seen == [("run", True, True, None)]
+    assert seen == [("run", True, True, None, None)]
     assert fires == [(c, b)]
 
 
@@ -178,46 +180,71 @@ def test_an_epoch_move_in_a_handler_finishes_through_the_installed_finish(
             c1.SetRadius(11.0)                  # a door: the epoch moves
     monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
 
-    def finish(t, k):
-        finished.append((t.checks[k] is c1, _h.native_context()))
-        return proximity_table._finish_old_way(t, k)
-    _h.proximity_install(proximity_table._build_pass, proximity_table._run,
-                         finish)
+    def finish(check, obj, anchor, rest, checks, ci, later_sets):
+        finished.append((check is c1, obj is b, anchor, list(rest),
+                         checks is s.GetProximityManager()._proximity_checks,
+                         ci, list(later_sets), _h.native_context()))
+        return proximity_table._finish_old_way(check, obj, anchor, rest,
+                                               checks, ci, later_sets)
+    _h.proximity_install(proximity_table._run, finish)
     try:
         planet.evaluate_proximity_checks()
     finally:
         proximity_table.install_pass()
-    assert finished == [(True, None)]
+    assert finished == [(True, True, None, [], True, 0, [], None)]
     assert got == [c1, c2]
 
 
-def test_the_build_is_called_with_the_managers_set_dict(manager):
-    _quiet_scene(manager)
-    built = []
+def test_the_build_reads_the_managers_set_dict(manager):
+    """Since B3 the build is C's: it walks App.g_kSetManager's sets in their
+    dict order (each with its manager's check list) and the next pass
+    reuses it."""
+    s, checks = _quiet_scene(manager)
+    other = SetClass_Create()
+    manager.AddSet(other, "Other")
+    builds = _h.proximity_builds()
+    planet.evaluate_proximity_checks()
+    planet.evaluate_proximity_checks()
+    assert _h.proximity_builds() == builds + 1
+    serial, levels = _h.proximity_table_levels()
+    assert serial == proximity_table.reusable_table()
+    assert [lv[0] for lv in levels] == [s, other]
+    assert levels[0][1] is s.GetProximityManager()._proximity_checks
+    assert [c for c, _a in levels[0][1]] == checks
 
-    def build(set_dict):
-        assert _h.native_context() is None
-        built.append(set_dict)
-        return proximity_table._build_pass(set_dict)
-    _h.proximity_install(build, proximity_table._run,
-                         proximity_table._finish_old_way)
-    try:
+
+def test_a_build_that_raises_holds_no_table(manager):
+    """A read the build makes raises (here a radius `*` refuses): the pass
+    raises it, no table is held, and the next pass after the fix builds."""
+    s = SetClass_Create()
+    manager.AddSet(s, "S")
+    a, b = _body(s, "A", 0.0), _body(s, "B", 5.0)
+    c = _check(s, a, [b], 10.0)
+    c.__dict__["_proximity_radius"] = "far"     # behind the door: no touch
+    proximity_table.reset()
+    with pytest.raises(TypeError):
         planet.evaluate_proximity_checks()
-        planet.evaluate_proximity_checks()
-    finally:
-        proximity_table.install_pass()
-    assert len(built) == 1 and built[0] is manager.__dict__["_set_dict"]
+    assert _h.proximity_table_rows() is None
+    c.SetRadius(10.0)
+    planet.evaluate_proximity_checks()
+    assert len(_h.proximity_table_rows()) == 1
 
 
-def test_a_build_that_sets_no_table_is_an_error(manager):
-    _quiet_scene(manager)
-    _h.proximity_install(lambda set_dict: None, proximity_table._run,
-                         proximity_table._finish_old_way)
+def test_a_malformed_transform_slot_is_refused(manager):
+    """An object whose `_xform` is not an (index, generation) pair: the
+    build refuses it (ValueError), as the deleted Python's buffer check did
+    at proximity_set_table."""
+    s = SetClass_Create()
+    manager.AddSet(s, "S")
+    a, b = _body(s, "A", 0.0), _body(s, "B", 5.0)
+    _check(s, a, [b], 10.0)
+    real = b.__dict__["_xform"]
+    b.__dict__["_xform"] = tuple(real) + (0,)
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(ValueError):
             planet.evaluate_proximity_checks()
     finally:
-        proximity_table.install_pass()
+        b.__dict__["_xform"] = real
 
 
 def test_a_manager_with_no_set_dict_is_a_type_error(monkeypatch):
@@ -259,27 +286,6 @@ def test_always_rows_are_counted(manager, fires):
     assert fires == []
 
 
-def test_the_buffers_are_not_held_between_reports(manager):
-    """The buffer protocol is taken per report: nothing the pass did keeps
-    an export, so the table's arrays can still resize."""
-    _quiet_scene(manager)
-    planet.evaluate_proximity_checks()
-    t = proximity_table.reusable_table()
-    t.want.append(0)
-    t.want.pop()
-    t.r2.append(0.0)
-    t.r2.pop()
-
-
-def test_mismatched_buffers_are_refused(manager):
-    from array import array
-    with pytest.raises(ValueError):
-        _h.proximity_set_table(object(), manager.__dict__["_set_dict"],
-                               _h.proximity_epoch(), array("I", [0, 0]),
-                               array("I", [0, 0]), array("d", [1.0]),
-                               bytearray(2), 1)
-
-
 def test_a_touch_releases_the_held_table(manager):
     """A door drops the table C holds at once (8c.2's lifetime): the sets
     it held die with the door, not at the next pass."""
@@ -299,10 +305,11 @@ def test_a_touch_releases_the_held_table(manager):
 
 def test_a_check_door_releases_both_holds_of_the_table(manager):
     """A check door (touch(): here RemoveObjectFromCheckList) drops the
-    table C holds AND proximity_table's own `_table` (retrigger's), so an
-    object only the old table still lists dies at the door. No trace row
-    shows this (the differential's worlds keep their bodies to the end), so
-    it is pinned here."""
+    table C holds, so an object only the old table still lists dies at the
+    door. (Until Stage 11+12 B3 proximity_table held the table too,
+    retrigger's `_table`; there is one hold now, C's.) No trace row shows
+    this (the differential's worlds keep their bodies to the end), so it is
+    pinned here."""
     s = SetClass_Create()
     manager.AddSet(s, "S")
     a = _body(s, "A", 0.0)
@@ -316,15 +323,16 @@ def test_a_check_door_releases_both_holds_of_the_table(manager):
     loose = _Loose()
     c = _check(s, a, [loose], 10.0)
     planet.evaluate_proximity_checks()
-    t = proximity_table.reusable_table()
-    assert t is not None and loose in t.objs
-    del t
+    rows = _h.proximity_table_rows()
+    assert proximity_table.reusable_table() is not None
+    assert any(r[1] is loose for r in rows)
+    del rows
     ref = weakref.ref(loose)
     c.RemoveObjectFromCheckList(loose)      # a door: touch()
     del loose
     gc.collect()
     assert proximity_table.reusable_table() is None
-    assert proximity_table._table is None
+    assert _h.proximity_table_rows() is None
     assert ref() is None
 
 
@@ -359,6 +367,7 @@ _EXIT_SCRIPT = r'''
 import gc
 import os
 
+import _dauntless_host as _h
 import App
 from engine.appc import planet, proximity_table
 from engine.appc.ai import ProximityCheck_Create
@@ -388,11 +397,12 @@ anchor.AttachObject(c)
 w = Watched()
 c.AddObjectToCheckList(w, 0)
 planet.evaluate_proximity_checks()
-t = proximity_table.reusable_table()
-assert t is not None and w in t.objs
+assert proximity_table.reusable_table() is not None
+rows = _h.proximity_table_rows()
+assert any(r[1] is w for r in rows)
 # Behind every door (no touch): the table is now the only holder of w.
 c.__dict__["_check_objects"][:] = []
-del w, t
+del w, rows
 gc.collect()
 os.write(1, b"BUILT\n")
 '''

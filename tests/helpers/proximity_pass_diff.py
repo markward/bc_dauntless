@@ -34,7 +34,7 @@ by creation order: ``M0`` / ``M1`` managers, ``S0`` sets, ``B0`` bodies,
   ProximityEvent the engine posts (``App.g_kEventManager.AddEvent``, the
   instance-patched form today's pass already honours);
 * table mechanics, from the table impls only: ``("build", levels, rows)``
-  for each ``_build`` (the sets with their check counts, and every row as
+  for each build (the sets with their check counts, and every row as
   (check, object or ``WHOLE``, explicit anchor, want byte)); ``("report",
   start, rows)`` for each report (live's C pass, through its observer); ``("run", check, object)`` then
   ``("ran", result)`` for each ``_run``; ``("finish", check, object)`` for
@@ -66,11 +66,11 @@ the run checks that table:
   levels the table was built from (recorded at the build). ``kind`` is
   ``"len"`` when only a check list's length changed (an append that
   skipped ``touch``), else ``"ids"`` (a set, a list or the order changed);
-* the content, when the key agrees: the table must equal the one
-  ``proximity_table._build`` (captured unwrapped at import) makes from the
-  same levels now (every row, slot, r2 and want byte); else ``kind`` is
-  ``"rows"`` (a check-list, radius or anchor change that skipped
-  ``touch``, or a ``retrigger`` that did not patch).
+* the content, when the key agrees: the table must equal the one the
+  build makes from the same levels now (``_h.proximity_build_rows``, the C
+  build's test seam since Stage 11+12 B3: every row, slot, r2 and want
+  byte); else ``kind`` is ``"rows"`` (a check-list, radius or anchor change
+  that skipped ``touch``, or a ``retrigger`` that did not patch).
 
 A flagged kind that the impl's ``covers`` names is a failure, a door that
 missed the epoch, and adds an ``("AUDIT", where, kind)`` row. Live covers
@@ -78,13 +78,17 @@ missed the epoch, and adds an ``("AUDIT", where, kind)`` row. Live covers
 nothing per tick). ``audit_covers`` overrides it.
 
 8c.3: LIVE'S PASS IS C. The table mechanics are logged by wrapping module
-attributes (``_build``, ``_run``, ``_finish_old_way``). Live's loop (``_h.proximity_pass``) calls the callables
+attributes (``_run``, ``_finish_old_way``). Live's loop (``_h.proximity_pass``) calls the callables
 registered once (``proximity_table.install_pass``), so live re-registers
 them after wrapping, and logs each report through the pass's test-only
 observer (``install_pass(observe=...)``); its uninstall registers the real
-ones again. Live's audit reads C's held table through
-``proximity_table.reusable_table()`` and the epoch through
-``proximity_table.epoch()`` (both C's), and the fuzz asserts that the audit
+ones again. Stage 11+12 B3: THE BUILD IS C too, so its ``("build", ...)``
+row is logged from C's readbacks (``_h.proximity_table_levels()`` /
+``_h.proximity_table_rows()``) at the first report after it, the next
+thing a pass does once it has built (nothing runs in between). Live's audit
+reads C's held table through ``proximity_table.reusable_table()`` (its
+build serial) and ``_h.proximity_table_rows()``, and the epoch through
+``proximity_table.epoch()`` (all C's), and the fuzz asserts that the audit
 really checked (``audit:checked`` > 0; 8c.1 review M1).
 
 DETERMINISM (our design, so a difference is never harness noise): by
@@ -107,6 +111,8 @@ import gc
 import random
 import weakref
 from collections import Counter
+
+import _dauntless_host as _h
 
 import App
 from engine.appc import objects as _objects
@@ -140,19 +146,14 @@ def _audit_key(levels):
                  for s, c in levels)
 
 
-#: The live _build, captured before any run wraps it: the audit's content
-#: reference (a table reused across a door that skipped touch differs from
-#: the one it makes now).
-_AUDIT_BUILD = proximity_table._build
-
-
-def _rows(t, whole):
-    """A table's content. ids are fine here: both tables are read at the
+def _rows(rows):
+    """A table's content, from C's row readback (``proximity_table_rows``
+    or the build seam ``proximity_build_rows``; a whole-check row is the one
+    with an explicit anchor). ids are fine here: both tables are read at the
     same moment, and none of this reaches the trace."""
-    return (tuple((id(t.checks[k]), "W" if t.objs[k] is whole
-                   else id(t.objs[k]), id(t.anchor_args[k]), t.where[k])
-                  for k in range(len(t.checks))),
-            tuple(t.anchors), tuple(t.objects), tuple(t.r2), bytes(t.want))
+    return tuple((id(c), "W" if a is not None else id(o), id(a), tuple(where),
+                  r2, want, tuple(sa), tuple(so))
+                 for c, o, a, where, r2, want, sa, so in rows)
 
 
 class _Boom(Exception):
@@ -212,18 +213,16 @@ class _Cond:
 
 class _TableImpl:
     """A table pass: its mechanics are logged by wrapping the module's
-    ``_build`` / ``_run`` / ``_finish_old_way`` and ``_Table.report``."""
+    ``_run`` / ``_finish_old_way``, and through the C pass's report
+    observer (the build, which is C's, from its readbacks)."""
 
     mod = None
     covers = ()
 
-    @property
-    def whole(self):
-        return self.mod._WHOLE_CHECK
-
     def __init__(self, world):
         self.w = world
         self._saved = []
+        self._logged_build = None
 
     def _patch(self, owner, name, value):
         self._saved.append((owner, name, owner.__dict__[name]))
@@ -231,56 +230,58 @@ class _TableImpl:
 
     def install(self):
         mod, w = self.mod, self.w
-        real_build, real_run = mod._build, mod._run
+        real_run = mod._run
         real_finish = mod._finish_old_way
-        whole = mod._WHOLE_CHECK
 
-        def obj_label(o):
-            return "WHOLE" if o is whole else _label(o)
+        def obj_label(o, anchor):
+            return "WHOLE" if anchor is not None else _label(o)
 
-        def build(levels, key):
-            t = real_build(levels, key)
-            # The audit key of what it was built from (by
-            # id: _Table has no weakref slot, and holding it would change
-            # its lifetime; a newer table with a reused id overwrites).
-            w.built_keys[id(t)] = _audit_key(levels)
+        def log_build():
+            """The C build's row, once per table, at the first report
+            after it: its levels and rows (C's readbacks)."""
+            info = _h.proximity_table_levels()
+            if info is None or info[0] == self._logged_build:
+                return
+            serial, levels = info
+            self._logged_build = serial
+            rows = _h.proximity_table_rows()
+            # The audit key of what it was built from, by build serial.
+            w.built_keys[serial] = _audit_key(levels)
             w.row(("build",
                    tuple((_label(s), None if c is None else len(c))
                          for s, c in levels),
-                   tuple((_label(t.checks[k]), obj_label(t.objs[k]),
-                          _label(t.anchor_args[k]), t.want[k])
-                         for k in range(len(t.checks)))))
+                   tuple((_label(c), obj_label(o, a), _label(a), want)
+                         for c, o, a, _where, _r2, want, _sa, _so in rows)))
             w.stats.hit("build")
-            return t
 
         def log_report(start, out):
+            log_build()
             w.row(("report", start, tuple(out)))
             if start:
                 w.stats.hit("report:rerun")
 
-        def run(t, k):
-            check, o = t.checks[k], t.objs[k]
-            w.row(("run", _label(check), obj_label(o)))
-            if o is whole:
+        def run(check, o, anchor):
+            w.row(("run", _label(check), obj_label(o, anchor)))
+            if anchor is not None:
                 w.stats.hit("run:whole")
             elif not mod.location_is_stored(o):
                 w.stats.hit("run:always_object")
             epoch = self.epoch()
-            r = real_run(t, k)
+            r = real_run(check, o, anchor)
             w.row(("ran", bool(r)))
             # A row that ran no handler changed nothing to audit.
             if r and self.epoch() == epoch:
                 w.audit("run")
             return r
 
-        def finish(t, k):
-            w.row(("finish", _label(t.checks[k]), obj_label(t.objs[k])))
+        def finish(check, o, anchor, rest, checks, ci, later_sets):
+            w.row(("finish", _label(check), obj_label(o, anchor)))
             w.stats.hit("finish")
-            if k + 1 < len(t.where) and t.where[k + 1] == t.where[k]:
+            if rest:
                 w.stats.hit("finish:mid_check")
-            return real_finish(t, k)
+            return real_finish(check, o, anchor, rest, checks, ci,
+                               later_sets)
 
-        self._patch(mod, "_build", build)
         self._patch(mod, "_run", run)
         self._patch(mod, "_finish_old_way", finish)
         self._hook_reports(log_report)
@@ -312,9 +313,9 @@ class _Live(_TableImpl):
     def _hook_reports(self, log):
         """8c.3: the pass loop is C (``_h.proximity_pass``) and calls the
         callables registered once, so re-register them now that ``_run``
-        and ``_finish_old_way`` are wrapped (``_build`` is reached through
-        ``_build_pass`` -> ``_rebuild`` by name), with the reports logged
-        through the C pass's test-only observer (8c.1 review M1)."""
+        and ``_finish_old_way`` are wrapped, with the reports (and, before
+        the first after a build, the build: B3) logged through the C pass's
+        test-only observer (8c.1 review M1)."""
         proximity_table.install_pass(observe=log)
 
     def uninstall(self):
@@ -325,8 +326,8 @@ class _Live(_TableImpl):
         planet.evaluate_proximity_checks()
 
     def fresh_table(self):
-        """The table the next pass reuses (8c.2: no door since its build,
-        and the same manager set dict)."""
+        """The build serial of the table the next pass reuses (8c.2: no
+        door since its build, and the same manager set dict)."""
         return proximity_table.reusable_table()
 
     def epoch(self):
@@ -335,7 +336,6 @@ class _Live(_TableImpl):
 
 class _Reference:
     covers = ()
-    whole = None
 
     def __init__(self, world):
         self.w = world
@@ -457,15 +457,15 @@ class _World:
 
     def audit(self, where):
         """The key audit, then (key unchanged) the content audit: the table
-        the pass reuses must be the table _build makes now."""
-        t = self.impl.fresh_table()
-        if t is None:
+        the pass reuses must be the table the build makes now."""
+        serial = self.impl.fresh_table()
+        if serial is None:
             return
         self.stats.hit("audit:checked")
         if self.in_pass:
             self.stats.hit("audit:checked_mid_pass")
         levels = self.peek_levels()
-        old = self.built_keys[id(t)]
+        old = self.built_keys[serial]
         new = None if levels is None else _audit_key(levels)
         if new != old:
             if new is not None and len(new) == len(old) and all(
@@ -475,9 +475,8 @@ class _World:
                 kind = "ids"
         else:
             self.stats.hit("audit:rows_checked")
-            fresh = _AUDIT_BUILD(levels, old)
-            if _rows(t, self.impl.whole) == _rows(fresh,
-                                                  proximity_table._WHOLE_CHECK):
+            fresh = _h.proximity_build_rows(levels)
+            if _rows(_h.proximity_table_rows()) == _rows(fresh):
                 return
             kind = "rows"
         if kind in self.covers:

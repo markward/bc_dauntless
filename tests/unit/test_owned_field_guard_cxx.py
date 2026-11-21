@@ -125,6 +125,17 @@ ALLOWED = {
                     "_repair_subsystem", "_sensor_subsystem",
                     "_shield_subsystem", "_torpedo_system",
                     "_tractor_beam_system", "_warp_engine_subsystem")},
+    # Stage 11+12 Task E3 (subsystem_match.cc): StartGetSubsystemMatch's
+    # twelve slots, read in the deleted body's order.
+    **{("subsystem_match.cc", slot): (
+        1, "StartGetSubsystemMatch's candidate slots: PyObject_GetAttr, "
+           "the OwnedMountRef's C get runs; never an instance-dict read")
+       for slot in ("_cloaking_subsystem", "_hull",
+                    "_impulse_engine_subsystem", "_phaser_system",
+                    "_power_subsystem", "_pulse_weapon_system",
+                    "_repair_subsystem", "_sensor_subsystem",
+                    "_shield_subsystem", "_torpedo_system",
+                    "_tractor_beam_system", "_warp_engine_subsystem")},
     # Stage 7b Task 4 (B5 + B6).
     ("host_bindings.cc", "_is_on"): (
         1, "startfire's attr(sys, s_is_on): a type's own attribute WITH a "
@@ -275,6 +286,13 @@ ALLOWED = {
            "made in C behind the same verdict (the row by handle on the "
            "main thread; the dict only when `_nslot` is absent, as "
            "OwnedField._store), else PyObject_SetAttr: the descriptor runs"),
+    # Stage 11+12 Task C3 (the rock ghost pairs).
+    **{("rock_ghosts.cc", name): (
+        1, _KEY + ": a ghost peer's `IsDead()` / `GetContainingSet()` "
+           "state reads for a peer with a live Object row (the row, else "
+           "the dict through owned_fast's stock-descriptor verdict, else "
+           "PyObject_GetAttr)")
+       for name in ("_containing_set", "_dead")},
     # Stage 9+10 Task C3 (the damage-system queues).
     ("damage_queues.cc", "_containing_set"): (
         1, _KEY + ": frames.containing_set(ship), the state the "

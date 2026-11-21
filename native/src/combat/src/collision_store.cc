@@ -5,6 +5,10 @@
 
 #include "dauntless/combat/collision_store.h"
 
+#include "dauntless/combat/mirror.h"
+
+#include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <utility>
 
@@ -21,7 +25,21 @@ std::unordered_map<int64_t, CollisionState>& table_of(
 }  // namespace
 
 CollisionState& CollisionStore::state(int kind, int64_t key) {
-    return table_of(objects_, chunks_, kind)[key];
+    auto& t = table_of(objects_, chunks_, kind);
+    // Never an insert while a compute is released (final review W-1; our
+    // design): find() may run on another thread then (CanCollide's
+    // combat_coll_get, ruling AB-2), and an unordered_map insert may rehash
+    // under it. The released collision walk only reaches entries
+    // combat_coll_begin pre-created with the GIL held.
+    if (compute_depth().load(std::memory_order_acquire) > 0) {
+        auto it = t.find(key);
+        if (it == t.end())
+            throw std::logic_error(
+                "collision store: state() would insert during a released "
+                "compute (combat_coll_begin pre-creates the roster's)");
+        return it->second;
+    }
+    return t[key];
 }
 
 const CollisionState* CollisionStore::find(int kind, int64_t key) const {
@@ -31,10 +49,17 @@ const CollisionState* CollisionStore::find(int kind, int64_t key) const {
     return it == t.end() ? nullptr : &it->second;
 }
 
+std::size_t CollisionStore::state_count(int kind) const {
+    auto& self = const_cast<CollisionStore&>(*this);
+    return table_of(self.objects_, self.chunks_, kind).size();
+}
+
 void CollisionStore::forget(int kind, int64_t key) {
     table_of(objects_, chunks_, kind).erase(key);
     if (kind == kCollObject) pieces_.erase(key);
-    if (kind == kCollChunk) chunk_rows_.erase(key);
+    if (kind == kCollChunk && chunk_rows_.erase(key) != 0)
+        chunk_order_.erase(
+            std::find(chunk_order_.begin(), chunk_order_.end(), key));
 }
 
 void CollisionStore::set_pieces(int64_t handle, std::vector<HullPiece> pieces,
@@ -52,7 +77,8 @@ const std::vector<HullPiece>* CollisionStore::pieces(int64_t handle) const {
 }
 
 void CollisionStore::set_chunk(int64_t key, const ChunkRow& row) {
-    chunk_rows_[key] = row;
+    if (chunk_rows_.insert_or_assign(key, row).second)
+        chunk_order_.push_back(key);
 }
 
 const ChunkRow* CollisionStore::chunk(int64_t key) const {
@@ -71,7 +97,12 @@ void CollisionStore::clear() {
     objects_.clear();
     chunks_.clear();
     pieces_.clear();
+}
+
+void CollisionStore::clear_chunks() {
+    chunks_.clear();
     chunk_rows_.clear();
+    chunk_order_.clear();
 }
 
 CollisionStore& collision_store() {

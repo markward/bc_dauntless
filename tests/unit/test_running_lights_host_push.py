@@ -1,5 +1,12 @@
-"""Host-loop running-light wiring (running-lights spec §4.3)."""
+"""Host-loop running-light wiring (running-lights spec §4.3).
+
+The hull hides the lights mirror are the native hide mask's bits on the
+render roster's entries (native App layer Stage 11+12 Task D2): the session
+map here is an owner (tests/helpers/fake_instances), and the flush's pushes
+are read back (`_h.hide_last_flush`)."""
 import pytest
+
+import _dauntless_host as _h
 
 import App
 from engine import host_loop, hull_visibility
@@ -7,7 +14,7 @@ from engine.appc import running_light_dials
 from engine.appc.math import TGPoint3
 from engine.appc.properties import TGModelPropertySet
 from engine.appc.subsystems import CloakingSubsystem
-from tests.helpers import host_frame_source
+from tests.helpers import fake_instances, host_frame_source
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
@@ -45,10 +52,24 @@ class _Ship:
 
 class _Session:
     def __init__(self, mapping):
-        self.ship_instances = dict(mapping)
+        # The session map's owner: item D and the hide mask walk its render
+        # roster (Stage 11+12 Tasks D1, D2).
+        self.ship_instances = fake_instances.make(mapping)
         self.ship_running_lights = {}
         self.ship_running_light_specs = {}
-        self.scope_hidden = set()
+
+
+def _flush(r):
+    """The frame's one flush; its pushes read back onto `r.visible`."""
+    hull_visibility.flush()
+    r.visible.update((i, bool(v)) for i, v in _h.hide_last_flush())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_mask():
+    hull_visibility.clear()
+    yield
+    hull_visibility.clear()
 
 
 def test_register_sends_lights_once_with_phase():
@@ -86,7 +107,7 @@ def test_push_scope_hidden_ship_is_dark():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    s.scope_hidden.add(3)
+    _h.hide_set(3, "scope", True)          # the render scope's persistent bit
     host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 0.0)]
 
@@ -168,7 +189,7 @@ def test_bridge_view_player_lights_are_dark():
     hull_visibility.begin_frame()
     host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=True, spv_open=False)
-    hull_visibility.flush(r, [3], s.scope_hidden)
+    _flush(r)
     assert r.visible == {3: False}, "premise: bridge view hides the hull"
     host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 0.0)]
@@ -233,7 +254,7 @@ def test_warp_hidden_ship_lights_are_dark_until_the_hide_ends(monkeypatch):
 
     hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=1.0)
-    hull_visibility.flush(r, [5], sess.scope_hidden)
+    _flush(r)
     assert r.visible == {5: False}, "premise: the warp transit hid the hull"
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 0.0)]
@@ -241,7 +262,7 @@ def test_warp_hidden_ship_lights_are_dark_until_the_hide_ends(monkeypatch):
     # Stop frame: the hide is lifted, so are the lights.
     hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=0.0)
-    hull_visibility.flush(r, [5], sess.scope_hidden)
+    _flush(r)
     assert r.visible == {5: True}
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 1.0)]
