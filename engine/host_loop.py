@@ -7525,6 +7525,8 @@ def reset_mission_state(renderer=None) -> None:
     hum_allocator.mark_dirty()
     from engine.appc import ai_native
     ai_native.reset_stats()
+    from engine.appc import sensor_detection as _sensor_detection
+    _sensor_detection.reset_counts()
     # Effects held for the tick boundary name the old mission's ships.
     _effect_queue.reset()
     # That reset drops any queued LOOP_STOP, and the old ships go without

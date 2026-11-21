@@ -24,6 +24,12 @@ OPEN_STBC_HOST_HEADLESS=1 DAUNTLESS_PROFILE_FRAMES=600 ./build/dauntless --devel
 `DAUNTLESS_PROFILE_FRAMES=N` enables both halves, sets swap interval 0, runs N
 frames, prints one report and exits.
 
+The report also carries counter lines below the passes: `ai native:`,
+`collisions native:` and `sensor queries: native N, python rowless N, args N,
+probe N, valueerror N` (which rule answered each sensor query; `python
+rowless` is the live Python path for row-less objects such as torpedoes, so
+"0 / not 0" is measurable).
+
 ### GPU timing is opt-in — `DAUNTLESS_PROFILE_GPU=1`
 
 By default the profiler is **CPU-only**: no GPU timer query is issued, the gpu

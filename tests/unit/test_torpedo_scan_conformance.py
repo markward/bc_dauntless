@@ -1,12 +1,11 @@
-"""The incoming-torpedo table: one contract, both backends, and the answer of
-the Python walk it replaced.
+"""The incoming-torpedo table: its contract, and the answer of the Python walk
+it replaced.
 
 App.AIScriptAssist_GetIncomingTorpIDsInSet used to walk projectiles._active
 in Python, calling _closing_time per torpedo -- over half of all AI time in a
-64-ship fight. It now asks a table (engine/appc/torpedo_scan.py; native in the
-host, pure Python headless). This file proves three things:
+64-ship fight. It now asks a table (engine/appc/torpedo_scan.py, native). This file proves three things:
 
-  * both backends obey the same contract (as the transform store's do);
+  * the table obeys its contract;
   * the table's answer is the reference walk's, id for id and in order, over
     randomised fights -- including borderline thresholds, which is where a
     fused multiply-add in the native kernel would show;
@@ -34,11 +33,6 @@ _HAS_NATIVE = _h is not None and hasattr(_h, "torpedo_scan_add")
 SET = 7
 
 
-def _python_scan():
-    store = NativeTransformStore(_h)
-    return torpedo_scan.PythonTorpedoScan(store), store
-
-
 def _native_scan():
     scan = torpedo_scan.NativeTorpedoScan(_h)
     scan.clear()
@@ -46,8 +40,6 @@ def _native_scan():
 
 
 BACKENDS = [
-    pytest.param(_python_scan, id="python", marks=pytest.mark.skipif(
-        not _HAS_NATIVE, reason="native transform store not built")),
     pytest.param(_native_scan, id="native", marks=pytest.mark.skipif(
         not _HAS_NATIVE, reason="native torpedo_scan bindings not built")),
 ]

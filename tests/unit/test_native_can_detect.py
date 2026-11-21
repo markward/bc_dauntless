@@ -41,10 +41,9 @@ from tests.helpers.rowless import forget_row  # noqa: E402
 
 #: The arms (configure() environments, told apart by identity). PY: the
 #: Python sensor rules for every object (the dispatchers see no rows);
-#: ON: native; AUDIT: native with the audit, the Python's answer returned.
+#: ON: native.
 PY = {}
 ON = {}
-AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
 #: The PY arm's patches (undone by the next _fresh and after each test).
 _ARM_PATCH = pytest.MonkeyPatch()
 _ARM = [None]
@@ -264,13 +263,6 @@ def test_nebula_latch_sequence(answered):
     assert answered["combat_can_detect"] == 40
     assert answered["combat_concealment_at"] == 40
     assert not sd._broken                     # R7: one latch owner (native)
-
-
-def test_nebula_latch_sequence_under_audit_matches_python_only():
-    """Under audit both paths run: the answers and the latch must end exactly
-    as the Python-only run's, and the two paths must agree."""
-    _both(_latch_walk, envs=(PY, AUDIT))
-    assert nc.audit_failures() == []
 
 
 def test_can_detect_feeds_the_kernel_both_python_clocks(monkeypatch):
@@ -608,84 +600,6 @@ def test_concealment_at_nan_profile_term(monkeypatch, answered):
     assert answered["combat_concealment_at"] == 2
 
 
-# ── Audit ────────────────────────────────────────────────────────────────────
-
-def test_audit_records_a_planted_difference(monkeypatch):
-    _fresh(AUDIT)
-    s = _set()
-    a, b = _ship(s, "A", 0.0), _bare(s, "B", 100.0)
-    real = _h.combat_can_detect
-    monkeypatch.setattr(_h, "combat_can_detect",
-                        lambda *args, **kw: not real(*args, **kw))
-    assert sd.can_detect(a, b) is True                  # Python's answer
-    names = [f[0] for f in nc.audit_failures()]
-    assert "can_detect" in names
-
-
-def test_audit_planted_latch_difference_leaves_the_python_latch(monkeypatch):
-    """A native call that writes the latch wrongly is recorded, and the
-    answer and latch end where the Python-only run leaves them. The target
-    sits in the hysteresis band, where the latch decides the answer: a fresh
-    pair detects, a latched one does not -- so the Python must run from the
-    latch as it was BEFORE the native call."""
-    _fresh(AUDIT)
-    s = _set()
-    _dense_nebula(s)
-    a = _ship(s, "A", 0.0, 0.0, 1000.0)
-    b = _bare(s, "B", 180.0)
-    conceal = sd._py_concealment_at(b)
-    assert sd.LOCK_BREAK_T - sd.HYSTERESIS <= conceal < sd.LOCK_BREAK_T
-    real = _h.combat_can_detect
-
-    def wrong(obs, tgt, *args, **kw):
-        out = real(obs, tgt, *args, **kw)
-        _h.combat_set_latched(obs, tgt, True)
-        return out
-    monkeypatch.setattr(_h, "combat_can_detect", wrong)
-    assert sd.can_detect(a, b) is True
-    assert _h.combat_latched(nc.slot(a), nc.slot(b)) is False
-    assert [f[0] for f in nc.audit_failures()] == ["can_detect"]
-
-
-# ── Fix round 1 ──────────────────────────────────────────────────────────────
-
-def test_audit_restores_probe_pair_latches(monkeypatch):
-    """A native run writes (probe, target) latches as well as the asked
-    pair's. When the native walk differs from the Python's -- planted here as
-    a probe-pair write the Python never makes -- every pair whose target is
-    the asked target goes back where it was, so a probe in the hysteresis
-    band answers later exactly as in a Python-only game."""
-    plant = [True]
-    real = _h.combat_can_detect
-
-    def wrong(obs, tgt, *args, **kw):
-        out = real(obs, tgt, *args, **kw)
-        if plant[0]:
-            plant[0] = False
-            _h.combat_set_latched(probe_slot[0], tgt, True)
-        return out
-    monkeypatch.setattr(_h, "combat_can_detect", wrong)
-    probe_slot = [None]
-
-    def scenario():
-        plant[0] = True
-        s = _set()
-        _dense_nebula(s)
-        obs = _ship(s, "obs", 0.0, 0.0, 1000.0)
-        probe = _probe(s, obs.GetSensorSubsystem(), "P", 0.0,
-                       base_range=2000.0)
-        probe.SetTranslateXYZ(0.0, 0.0, -1000.0)
-        probe_slot[0] = nc.slot(probe)
-        tgt = _bare(s, "tgt", 180.0)                  # the hysteresis band
-        conceal = sd._py_concealment_at(tgt)
-        assert sd.LOCK_BREAK_T - sd.HYSTERESIS <= conceal < sd.LOCK_BREAK_T
-        return [sd.can_detect(obs, tgt), _latch(probe, tgt),
-                sd.can_detect(probe, tgt), _latch(probe, tgt)]
-
-    assert _both(scenario, envs=(PY, AUDIT)) == [True, False, True, False]
-    assert [f[0] for f in nc.audit_failures()] == ["can_detect"]
-
-
 # ── Dispatch counters (Task 7: the scene audit proves native ran) ────────────
 
 def _sensor_counts():
@@ -719,10 +633,5 @@ def test_counts_native_answers_and_fallbacks():
     sd.effective_sensor_range(obs)               # the kernel cannot name it
     assert _sensor_counts() == {"native_calls": 7, "fallbacks": 1}
 
-    _fresh(AUDIT)
-    sd.is_hidden_by_cloak(tgt)
-    occ.blocked(obs, tgt)
-    sd.effective_sensor_range(obs)               # falls back under audit too
-    assert _sensor_counts() == {"native_calls": 2, "fallbacks": 1}
     nc.reset()
     assert _sensor_counts() == {"native_calls": 0, "fallbacks": 0}

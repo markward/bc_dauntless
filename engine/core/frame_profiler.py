@@ -705,6 +705,7 @@ def report_lines() -> list[str]:
     lines.extend(_torpedo_feed_lines())
     lines.extend(_ai_native_lines())
     lines.extend(_collisions_native_lines())
+    lines.extend(_sensor_queries_lines())
     lines.extend(_render_feed_native_lines())
     lines.extend(_gc_refreeze_lines())
     return lines
@@ -777,6 +778,23 @@ def _collisions_native_lines() -> list[str]:
         if counted:
             line += " (%s)" % ", ".join(counted)
         return [line]
+    except Exception:
+        return []
+
+
+def _sensor_queries_lines() -> list[str]:
+    """`  sensor queries: native N, python rowless N, args N, probe N,
+    valueerror N`: which rule answered each sensor query (can_detect,
+    in_reach, jammed, concealment, cloak, range, occlusion) since the last
+    reset (engine.appc.sensor_detection.counts). `python rowless` is the
+    live Python path (torpedoes are row-less by design)."""
+    try:
+        from engine.appc import sensor_detection
+        c = sensor_detection.counts()
+        return ["  sensor queries: native %d, python rowless %d, args %d, "
+                "probe %d, valueerror %d"
+                % (c["native"], c["python_rowless"], c["python_args"],
+                   c["python_probe_walk"], c["fallbacks_valueerror"])]
     except Exception:
         return []
 

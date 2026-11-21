@@ -150,34 +150,24 @@ def _contains(x, y, z, cx, cy, cz, r) -> bool:
 
 
 def blocked(observer, target) -> bool:
+    """Native for a registered pair; counted on sensor_detection's dict
+    (the `sensor queries:` profiler line)."""
+    from engine.appc import sensor_detection as _sd
     a = native_combat.slot(observer)
     b = native_combat.slot(target) if a is not None else None
-    if b is not None:
-        if native_combat.audit_enabled():
-            return _audit_blocked(observer, target, a, b)
+    if b is None:
+        _sd._count("python_rowless")
+    else:
         try:
             answer = native_combat._h.combat_occ_blocked(a, b, _now())
         except ValueError:  # the mirror cannot answer: Python
             native_combat._counts["fallbacks"] += 1
+            _sd._count("fallbacks_valueerror")
         else:
             native_combat._counts["native_calls"] += 1
+            _sd._count("native")
             return answer
     return _py_blocked(observer, target)
-
-
-def _audit_blocked(observer, target, a, b) -> bool:
-    """Both answers; a difference is recorded; the Python's is returned."""
-    try:
-        native = native_combat._h.combat_occ_blocked(a, b, _now())
-    except ValueError:
-        native_combat._counts["fallbacks"] += 1
-        return _py_blocked(observer, target)
-    native_combat._counts["native_calls"] += 1
-    python = _py_blocked(observer, target)
-    if native != python:
-        native_combat.record_call_failure("blocked", observer, target,
-                                          python, native)
-    return python
 
 
 def _py_blocked(observer, target) -> bool:

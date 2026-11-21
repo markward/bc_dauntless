@@ -33,10 +33,10 @@ every can_detect / in_reach inside a probe walk (`_walking_probes`: the
 kernel's own probe guard cannot see the Python's). The lock-break latch has
 one owner per pair: the native latch for a registered pair while the mirror
 is live -- as K1's native can_detect latches too (`_latched` /
-`_set_latched` read and write it) -- `_broken` otherwise. Under the audit
-(`native_combat.audit_enabled()`) both run, a difference is recorded, and the
-PYTHON answer is returned, with the latch exactly where the Python alone
-leaves it.
+`_set_latched` read and write it) -- `_broken` otherwise. Every query counts
+which rule answered (`counts()`: native, python_rowless, python_args,
+python_probe_walk, fallbacks_valueerror; the profiler's `sensor queries:`
+line), so a row-less call (a torpedo, by design) is measurable.
 
 See docs/superpowers/specs/2026-06-10-sensor-damage-detection-scaling-design.md
 """
@@ -165,6 +165,26 @@ CLOAK_DETECTION_BASE_GU = 5.0   # Flat bubble floor, added atop the percentage t
 # stops it from pinning dead ships itself the way a strong-keyed dict would.
 _broken: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
+_COUNTS = {"native": 0, "python_rowless": 0, "python_args": 0,
+           "python_probe_walk": 0, "fallbacks_valueerror": 0}
+
+
+def _count(key: str) -> None:
+    _COUNTS[key] += 1
+
+
+def counts() -> dict:
+    """Which rule answered each sensor query since the last reset (also
+    `sensor_occlusion.blocked`): native; the Python rule for a row-less
+    object, for int/bool optional arguments, inside a probe walk; and the
+    kernel's ValueError fallbacks."""
+    return dict(_COUNTS)
+
+
+def reset_counts() -> None:
+    for k in _COUNTS:
+        _COUNTS[k] = 0
+
 
 def _native_pair(observer, target):
     """(observer row, target row) when native answers for the pair, else
@@ -290,18 +310,16 @@ def effective_sensor_range(ship) -> float:
     """See _py_effective_sensor_range; native for a registered ship."""
     a = _nc.slot(ship)
     if a is not None:
-        if _nc.audit_enabled():
-            return _audited(
-                "effective_sensor_range", ship, None,
-                lambda: _nc._h.combat_effective_sensor_range(a),
-                lambda: _py_effective_sensor_range(ship))
         try:
             answer = _nc._h.combat_effective_sensor_range(a)
         except ValueError:
             _nc._counts["fallbacks"] += 1
+            _count("fallbacks_valueerror")
         else:
             _nc._counts["native_calls"] += 1
+            _count("native")
             return answer
+    _count("python_rowless")
     return _py_effective_sensor_range(ship)
 
 
@@ -372,18 +390,16 @@ def concealment_at(ship) -> float:
     """See _py_concealment_at; native for a registered ship."""
     a = _nc.slot(ship)
     if a is not None:
-        if _nc.audit_enabled():
-            return _audited(
-                "concealment_at", ship, None,
-                lambda: _nc._h.combat_concealment_at(a, _nc.now()),
-                lambda: _py_concealment_at(ship))
         try:
             answer = _nc._h.combat_concealment_at(a, _nc.now())
         except ValueError:
             _nc._counts["fallbacks"] += 1
+            _count("fallbacks_valueerror")
         else:
             _nc._counts["native_calls"] += 1
+            _count("native")
             return answer
+    _count("python_rowless")
     return _py_concealment_at(ship)
 
 
@@ -416,18 +432,16 @@ def is_hidden_by_cloak(target) -> bool:
     """See _py_is_hidden_by_cloak; native for a registered target."""
     b = _nc.slot(target)
     if b is not None:
-        if _nc.audit_enabled():
-            return _audited(
-                "is_hidden_by_cloak", None, target,
-                lambda: _nc._h.combat_is_hidden_by_cloak(b),
-                lambda: _py_is_hidden_by_cloak(target))
         try:
             answer = _nc._h.combat_is_hidden_by_cloak(b)
         except ValueError:
             _nc._counts["fallbacks"] += 1
+            _count("fallbacks_valueerror")
         else:
             _nc._counts["native_calls"] += 1
+            _count("native")
             return answer
+    _count("python_rowless")
     return _py_is_hidden_by_cloak(target)
 
 
@@ -475,17 +489,16 @@ def jammed(observer, target) -> bool:
     """See _py_jammed; native for a registered pair."""
     pair = _native_pair(observer, target)
     if pair is not None:
-        if _nc.audit_enabled():
-            return _audited("jammed", observer, target,
-                            lambda: _nc._h.combat_jammed(*pair),
-                            lambda: _py_jammed(observer, target))
         try:
             answer = _nc._h.combat_jammed(*pair)
         except ValueError:
             _nc._counts["fallbacks"] += 1
+            _count("fallbacks_valueerror")
         else:
             _nc._counts["native_calls"] += 1
+            _count("native")
             return answer
+    _count("python_rowless")
     return _py_jammed(observer, target)
 
 
@@ -521,87 +534,32 @@ def can_detect(observer, target, *, dist_sq_gu=None,
     argument given. Two clocks, as in the Python: the nebula drift reads
     native_combat.now() (_game_time), the occlusion cache
     sensor_occlusion._now() -- not the same value today."""
-    if not _walking_probes:
+    if _walking_probes:
+        _count("python_probe_walk")
+    else:
         pair = _native_pair(observer, target)
-        if (pair is not None
-                and (dist_sq_gu is None or type(dist_sq_gu) is float)
-                and (concealment is None or type(concealment) is float)):
+        if pair is None:
+            _count("python_rowless")
+        elif not ((dist_sq_gu is None or type(dist_sq_gu) is float)
+                  and (concealment is None or type(concealment) is float)):
+            _count("python_args")
+        else:
             use_memo = bool(step_memo.active() and dist_sq_gu is None
                             and apply_concealment and concealment is None)
             args = (pair[0], pair[1], _nc.now(), use_memo, dist_sq_gu,
                     bool(apply_concealment), concealment, _occ._now())
-            if _nc.audit_enabled():
-                return _audit_can_detect(observer, target, args,
-                                         dist_sq_gu, apply_concealment,
-                                         concealment)
             try:
                 answer = _nc._h.combat_can_detect(*args)
             except ValueError:  # the mirror cannot answer: the Python
                 _nc._counts["fallbacks"] += 1
+                _count("fallbacks_valueerror")
             else:
                 _nc._counts["native_calls"] += 1
+                _count("native")
                 return answer
     return _py_can_detect(observer, target, dist_sq_gu=dist_sq_gu,
                           apply_concealment=apply_concealment,
                           concealment=concealment)
-
-
-_FELL_BACK = object()
-
-
-def _audit_can_detect(observer, target, args, dist_sq_gu, apply_concealment,
-                      concealment) -> bool:
-    """Both paths, the Python's answer. The native run goes first. Every
-    latch pair whose TARGET is `target` -- the asked pair's and each probe
-    pair the native walk wrote; a native run writes no other -- is then put
-    back where it was, so the Python runs from exactly the state a
-    Python-only run would see and leaves the latch where it alone would, even
-    when the two walks differ. The target's whole latch row is compared."""
-    h = _nc._h
-    a, b = args[0], args[1]
-    python_args = dict(dist_sq_gu=dist_sq_gu,
-                       apply_concealment=apply_concealment,
-                       concealment=concealment)
-    before = h.combat_latch_snapshot(b)
-    try:
-        native = h.combat_can_detect(*args)
-    except ValueError:
-        native = _FELL_BACK
-        _nc._counts["fallbacks"] += 1
-    else:
-        _nc._counts["native_calls"] += 1
-    native_latch = h.combat_latch_snapshot(b)
-    h.combat_latch_restore(b, before)
-    python = _py_can_detect(observer, target, **python_args)
-    if native is not _FELL_BACK:
-        python_latch = h.combat_latch_snapshot(b)
-        if native != python or native_latch != python_latch:
-            _nc.record_call_failure("can_detect", observer, target,
-                                    (python, python_latch),
-                                    (native, native_latch))
-    return python
-
-
-def _same(python, native) -> bool:
-    if isinstance(python, float) or isinstance(native, float):
-        return float(python).hex() == float(native).hex()
-    return python == native
-
-
-def _audited(name, observer, target, native_call, python_call):
-    """Under the audit: both answers (floats by hex), a difference
-    recorded, the Python's returned. A native ValueError is the designed
-    fallback, not a difference."""
-    try:
-        native = native_call()
-    except ValueError:
-        _nc._counts["fallbacks"] += 1
-        return python_call()
-    _nc._counts["native_calls"] += 1
-    python = python_call()
-    if not _same(python, native):
-        _nc.record_call_failure(name, observer, target, python, native)
-    return python
 
 
 def _py_can_detect(observer, target, *, dist_sq_gu=None,
@@ -884,19 +842,21 @@ def _probe_in_reach(observer, target) -> bool:
 def in_reach(observer, target) -> bool:
     """See _py_in_reach; native for a registered pair outside a probe
     walk (the kernel's probe guard cannot see the Python's)."""
-    if not _walking_probes:
+    if _walking_probes:
+        _count("python_probe_walk")
+    else:
         pair = _native_pair(observer, target)
-        if pair is not None:
-            if _nc.audit_enabled():
-                return _audited("in_reach", observer, target,
-                                lambda: _nc._h.combat_in_reach(*pair),
-                                lambda: _py_in_reach(observer, target))
+        if pair is None:
+            _count("python_rowless")
+        else:
             try:
                 answer = _nc._h.combat_in_reach(*pair)
             except ValueError:
                 _nc._counts["fallbacks"] += 1
+                _count("fallbacks_valueerror")
             else:
                 _nc._counts["native_calls"] += 1
+                _count("native")
                 return answer
     return _py_in_reach(observer, target)
 
