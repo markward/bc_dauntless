@@ -256,7 +256,8 @@ def test_random_ai_ticks_a_child():
     SDK semantics (docs/.../ai-architecture.md RandomAI): picks one child
     at random and runs it. Proves the missing dispatch branch is wired.
     """
-    random.seed(0)
+    import App
+    App.g_kSystemWrapper.SetRandomSeed(0)   # the C game stream draws the pick
     leaves = [_FakeLeaf(next_update=0.0) for _ in range(4)]
     children = [_make_plain(ShipClass(), leaf) for leaf in leaves]
     rai = RandomAI(ShipClass(), "R")
@@ -273,7 +274,8 @@ def test_random_ai_repicks_after_child_done():
     """When the current child reaches US_DONE, the next tick re-picks a new
     random child (SDK: 'on completion, picks another'). The RandomAI itself
     does NOT terminate."""
-    random.seed(0)
+    import App
+    App.g_kSystemWrapper.SetRandomSeed(0)   # the C game stream draws the pick
     # All children report DONE immediately so we exercise the re-pick path.
     leaves = [
         _FakeLeaf(next_update=0.0, status=ArtificialIntelligence.US_DONE)
@@ -310,16 +312,16 @@ def test_random_ai_repick_rearms_a_previously_done_child():
 
 def test_random_ai_repick_is_seeded_deterministic():
     """With a seeded RNG the picks are reproducible — guards against the
-    branch silently no-op'ing."""
-    random.seed(1)
+    branch silently no-op'ing. The pick is CPython's choice drawn from the
+    C game stream (C runtime phase 2 Task 4)."""
+    import App
     leaves = [_FakeLeaf(next_update=0.0) for _ in range(3)]
     children = [_make_plain(ShipClass(), leaf) for leaf in leaves]
     rai = RandomAI(ShipClass(), "R")
     for child in children:
         rai.AddAI(child)
-    random.seed(1)
-    expected = random.choice(children)
-    random.seed(1)
+    expected = random.Random(1).choice(children)
+    App.g_kSystemWrapper.SetRandomSeed(1)
     tick_ai(rai, game_time=0.01)
     assert rai._current_child is expected
 

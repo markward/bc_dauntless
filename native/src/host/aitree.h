@@ -304,8 +304,9 @@
 // `eval_conditional` (an EvalFunc on a memo miss: eval_impl's miss body;
 // an answer the int64 row cannot hold is written through the descriptor,
 // which raises), `random_draw` (the untried refill -- `list(ai._ais)` built
-// from the row --, `random.choice` through ai_driver's `random` -- the
-// shared stream, one call per draw in the walk's order --, the remove, the
+// from the row --, CPython's `choice` index drawn from the one game stream
+// (game_rng.h, C runtime phase 2 Task 4; one draw per pick in the walk's
+// order, no Python call) --, the remove, the
 // re-arm, `_current_child`) and `child_entry` (R7: a loop's step after its
 // list was rebound, read from the pin's stash, or at a -2 entry, read
 // through the attribute, with Python's unpacking and errors; the

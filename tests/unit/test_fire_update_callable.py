@@ -584,26 +584,21 @@ def test_update_enters_no_python_frame_of_ours(one_fire):
 
 # ── B12: the native RNG draw counter ────────────────────────────────────────
 
-def _counting_rng(mp, draws, act_code):
-    """The wrapper's random.Random replaced by a counting one (same state):
-    a draw counts as native when GetRandomNumber's caller is `act_code`
-    (no Python frame between: the C body drew it)."""
-    import random as _random
+def _counting_rng(mp, draws):
+    """App.g_kSystemWrapper.GetRandomNumber wrapped on the instance (the C
+    game stream answers, same state): draws[0] counts the calls the SDK's
+    ChooseTargetSubsystem makes, draws[1] every other call. The native body
+    draws the C GetRandomNumber directly (game_rng.h; C runtime phase 2
+    Task 4), never this attribute: a patch reaches Python callers only."""
+    real = _h.rng_get_random_number
 
-    class CountingRandom(_random.Random):
-        def randrange(self, *a, **kw):
-            f = sys._getframe(1)                  # GetRandomNumber
-            caller = f.f_back.f_code if f.f_back else None
-            if caller is act_code:
-                draws[0] += 1
-            elif caller is not None and \
-                    caller.co_name == "ChooseTargetSubsystem":
-                draws[1] += 1
-            return super().randrange(*a, **kw)
-    old = App.g_kSystemWrapper._rng
-    counting = CountingRandom()
-    counting.setstate(old.getstate())
-    mp.setattr(App.g_kSystemWrapper, "_rng", counting)
+    def counting(n):
+        if sys._getframe(1).f_code.co_name == "ChooseTargetSubsystem":
+            draws[0] += 1
+        else:
+            draws[1] += 1
+        return real(n)
+    mp.setattr(App.g_kSystemWrapper, "GetRandomNumber", counting)
 
 
 def _choose_scene(mp):
@@ -625,30 +620,34 @@ def _run_choose(force_python):
     draws = [0, 0]
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(ai_native, "_force_python", force_python)
-        App.g_kSystemWrapper._rng.seed(5)
+        App.g_kSystemWrapper.SetRandomSeed(5)
         w, inst = _choose_scene(mp)
         try:
-            def act():
-                for _ in range(10):
-                    w.clock[0] += 0.2
-                    inst.Update(w.clock[0])
-            _counting_rng(mp, draws, act.__code__)
+            _counting_rng(mp, draws)
             before = _h.combat_ai_fire_rng_draws()
-            act()
+            s1 = _h.rng_state()
+            for _ in range(10):
+                w.clock[0] += 0.2
+                inst.Update(w.clock[0])
             delta = _h.combat_ai_fire_rng_draws() - before
+            moved = _h.rng_state() != s1
         finally:
             w.close()
-    return draws, delta
+    return draws, delta, moved
 
 
 def test_rng_draw_counter_counts_native_subsystem_draws():
-    (native_drawn, sdk_drawn), delta = _run_choose(False)
-    assert native_drawn > 0, "the subsystem-choice RNG never drew"
-    assert sdk_drawn == 0
-    assert delta == native_drawn
-    (native_drawn, sdk_drawn), delta = _run_choose(True)
-    assert sdk_drawn > 0 and native_drawn == 0
-    assert delta == 0
+    """The native body's subsystem-choice draws are counted by the host
+    and come from the C stream directly (the patched attribute never sees
+    them); the SDK's are its ChooseTargetSubsystem's GetRandomNumber calls.
+    Both sides draw the same number for the same scene."""
+    (sdk_drawn, other), delta, moved = _run_choose(False)
+    assert delta > 0, "the subsystem-choice RNG never drew"
+    assert sdk_drawn == 0 and other == 0
+    assert moved
+    (sdk_drawn, _other), py_delta, moved = _run_choose(True)
+    assert sdk_drawn > 0 and py_delta == 0
+    assert sdk_drawn == delta and moved
 
 
 def test_rng_draw_counter_is_monotonic():

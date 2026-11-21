@@ -15,9 +15,10 @@ native chunk tick since Stage 11+12 Task C2: it pushes to the chunks' REAL
 model-0 instances itself, its renderer calls observed through
 ``chunks_set_render_observer``).
 
-Spawns are scripted: ``debris_chunk.spawn`` gets a seeded
-``random.Random`` as ``rng`` (the tumble axis, S2), never the module
-``random``.
+Spawns are seeded: each scene seeds the one C game stream
+(``App.g_kSystemWrapper.SetRandomSeed``; native/src/host/game_rng.h), which
+``debris_chunk.spawn`` draws the tumble axis from (C runtime phase 2 Task 4:
+the ``rng=`` seam it had went with the module ``random`` draw).
 
 Per frame (:func:`_frame_row`), in call order: the renderer's calls
 (``set_visible``, ``set_world_transform``, ``destroy_instance``), every
@@ -35,12 +36,13 @@ Objects by label in creation order (ships and rocks ``O<n>``, chunks
 ``C<n>``, ducks ``D<n>``, render instances by the chunk that owns them),
 ObjIDs by their object's label (an ObjID is the run's number), floats by
 ``float.hex()``. Recorded by
-``python -m tests.helpers.debris_ghost_scenes --record``; a moved vector is
-BLOCKED after Task 0 (diagnose, then Mark rules), never re-recorded.
+``python -m tests.helpers.debris_ghost_scenes --record`` (the replay test
+writes each case under ``DAUNTLESS_CONTRACT_RECORD``); a moved vector is
+BLOCKED (diagnose, then Mark rules). The tumble joining the C stream (C
+runtime phase 2 Task 4) did not move it: each scene seeds the C stream with
+the seed its ``random.Random`` had, and the C generator is bit-identical.
 """
 from __future__ import annotations
-
-import random
 
 import App
 
@@ -353,13 +355,14 @@ def rock(w, pSet, name, pos, radius=1.0):
     return r
 
 
-def spawn(w, parent, rng, centroid, radius=0.3, cells=5, occupied=100):
-    """One chunk through the production spawn (S2: `rng` scripted)."""
+def spawn(w, parent, centroid, radius=0.3, cells=5, occupied=100):
+    """One chunk through the production spawn (its tumble from the seeded
+    C game stream)."""
     from engine.appc import debris_chunk
     import _dauntless_host as _h
     iid = _h.create_instance(0)          # a REAL instance (read back)
     c = debris_chunk.spawn(iid, parent, cells, centroid, radius,
-                           parent.GetMass(), occupied, rng=rng)
+                           parent.GetMass(), occupied)
     w.label(c, "C")
     return c
 
@@ -372,7 +375,7 @@ def move(obj, dx, dy, dz):
 # ── The scenes ───────────────────────────────────────────────────────────────
 
 def _chunks(w):
-    """Chunks spawned from a rotated, moving parent (S2 scripted), drifting
+    """Chunks spawned from a rotated, moving parent (seeded tumble), drifting
     off at the parent's velocity (the parent itself held still) so their
     parent masks release frame by frame; ticks across frame changes: the
     viewed set moves to the sibling region (shifted transforms), to an
@@ -384,9 +387,9 @@ def _chunks(w):
     App.g_kSetManager.MakeRenderedSet("Ona1")
     parent = ship(w, ona1, "Parent", (10.0, 0.0, 0.0), radius=1.0,
                   vel=(6.0, 0.0, 0.0), yaw=0.7)
-    rng = random.Random(11)
+    App.g_kSystemWrapper.SetRandomSeed(11)
     for centroid in ((0.5, 0.0, 0.0), (0.0, 0.6, 0.1), (-0.4, -0.2, 0.0)):
-        spawn(w, parent, rng, centroid)
+        spawn(w, parent, centroid)
 
     def beat(w, f):
         if f == 6:
@@ -406,17 +409,17 @@ def _cap(w):
     s = make_set("Cap")
     App.g_kSetManager.MakeRenderedSet("Cap")
     parent = ship(w, s, "Parent", (0.0, 0.0, 0.0), radius=3.0)
-    rng = random.Random(23)
+    App.g_kSystemWrapper.SetRandomSeed(23)
     first = None
     for k in range(34):
-        c = spawn(w, parent, rng, (0.05 * k - 0.8, 0.1, 0.0), cells=1 + k)
+        c = spawn(w, parent, (0.05 * k - 0.8, 0.1, 0.0), cells=1 + k)
         first = first or c
     r = rock(w, s, "Rock", (0.6, 0.0, 0.0))
     death._ghost([r, first])
 
     def beat(w, f):
         if f == 2:
-            spawn(w, parent, rng, (0.0, 0.0, 0.4))
+            spawn(w, parent, (0.0, 0.0, 0.4))
     return beat
 
 

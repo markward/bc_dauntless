@@ -7,10 +7,12 @@ Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.m
 (every callback in order with the S1 / S2 digests after it, P draws as
 events, the tables after every tick). Track C's native walks must replay
 it exactly. RECORDED FROM the deleted Python walks (Track C) at Task 0;
-that Python is gone, so the file cannot be re-recorded (its recorder and
-recording-run tests were removed at CLEANUP-C, as Task D6 did for R8-R11)
-and must never be hand-edited. A moved vector is BLOCKED (diagnose, then
-Mark rules).
+that Python is gone (its recorder went at CLEANUP-C). C runtime phase 2
+Task 4 rebuilt a recorder over today's native walks (``python -m
+tests.helpers.death_schedule_diff --record``) for its ONE consented
+re-record (Mark, spec 2026-11-21-c-runtime-phase2 §10): the game RNG became
+one C stream, digested by ``_h.rng_state()``. Never hand-edited; any other
+move is BLOCKED (diagnose, then Mark rules).
 """
 import pytest
 
@@ -50,8 +52,11 @@ def test_the_file_covers_every_case_and_callback():
 
 @pytest.mark.parametrize("name", sorted(diff.CASES))
 def test_case_replays(name, monkeypatch):
-    stored = _doc()["cases"][name]
     live = diff.run(monkeypatch, diff.CASES[name])
+    if cv.recording(FILE):
+        cv.record_case(FILE, name, live, diff.FORMAT)
+        return
+    stored = _doc()["cases"][name]
     where = cv.first_difference(stored, live)
     assert where is None, "%s moved at %s:\n  vector: %r\n  run:    %r" % (
         name, where[0], where[1], where[2])

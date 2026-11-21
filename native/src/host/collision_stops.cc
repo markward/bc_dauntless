@@ -26,6 +26,7 @@
 #include "frames_rows.h"
 #include "instance_dict.h"
 #include "mesh_queries.h"
+#include "presentation_rng.h"
 #include "scenegraph/instance.h"
 #include "store_offmain.h"
 #include "sys_module.h"
@@ -246,28 +247,13 @@ py::dict entry_kwargs(const Side& s, PyObject* si) {
 }
 
 // presentation_rng.check_gameplay("combat.apply_hit"): its in_scope() read
-// here (`getattr(_local, "depth", 0) > 0`); only in a scope is the Python
-// called (it raises under tests, logs under --developer).
+// here (the scope depth on this thread, in C since C runtime phase 2 Task
+// 4: presentation_rng.h); only in a scope is the Python called (it raises
+// under tests, logs under --developer).
 void check_gameplay() {
+    if (dauntless::host::presrng::scope_depth() <= 0) return;
     const py::object prng = module("engine.appc.presentation_rng");
-    const py::object local = prng.attr("_local");
-    PyObject* depth = PyObject_GetAttrString(local.ptr(), "depth");
-    if (depth == nullptr) {
-        if (!PyErr_ExceptionMatches(PyExc_AttributeError))
-            throw py::error_already_set();
-        PyErr_Clear();
-        return;
-    }
-    PyObject* zero = PyLong_FromLong(0);
-    if (zero == nullptr) {
-        Py_DECREF(depth);
-        throw py::error_already_set();
-    }
-    const int in_scope = PyObject_RichCompareBool(depth, zero, Py_GT);
-    Py_DECREF(zero);
-    Py_DECREF(depth);
-    if (in_scope < 0) throw py::error_already_set();
-    if (in_scope) prng.attr("check_gameplay")("combat.apply_hit");
+    prng.attr("check_gameplay")("combat.apply_hit");
 }
 
 // `for x in seq: f(x)`: a list by index (re-reading its length, as list

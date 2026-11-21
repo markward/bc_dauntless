@@ -568,7 +568,7 @@ def effects(world, objects) -> dict:
         "effect_queue": effect_queue.counts(),
         "nc": _nc_counts(),
         "ai_native": ai_native.stats(),
-        "rng": (App.g_kSystemWrapper._rng.getstate(), random.getstate()),
+        "rng": (_h.rng_state(), random.getstate()),
     }
 
 
@@ -634,7 +634,7 @@ def run(side, build, act, mutations=None, *, seed=0, entered=None) -> dict:
     assert side == "oracle" or not (sf or fg), "an engine run is unmutated"
     with pytest.MonkeyPatch.context() as mp, contextlib.ExitStack() as stack:
         random.seed(seed)
-        App.g_kSystemWrapper._rng.seed(seed)
+        App.g_kSystemWrapper.SetRandomSeed(seed)
         ai_native.reset_stats()
         codes = {}
         if side == "oracle":

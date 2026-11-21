@@ -660,14 +660,15 @@ def test_death_script_runs_in_the_presentation_scope():
     SDK draws come from the presentation generator, never from the gameplay
     stream (engine/appc/presentation_rng.py)."""
     import App
+    import _dauntless_host as _h_rng
     from engine.appc import presentation_rng
 
     class DeathScriptShip(FakeShip):
         def RunDeathScript(self):
             self.scoped = presentation_rng.in_scope()
-            self.state = App.g_kSystemWrapper._rng.getstate()
+            self.state = _h_rng.rng_state()
             App.g_kSystemWrapper.GetRandomNumber(8)
-            self.after = App.g_kSystemWrapper._rng.getstate()
+            self.after = _h_rng.rng_state()
 
     ship = DeathScriptShip(name="Freighter")
     ship_death.begin(ship)

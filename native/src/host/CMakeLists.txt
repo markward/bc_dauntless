@@ -27,6 +27,7 @@ set(HOST_BINDINGS_SOURCES
     ai_mutators.cc
     ai_ids.cc
     presentation_rng.cc
+    game_rng.cc
     vfx_bindings.cc
     particle_records.cc
     death_walk.cc
@@ -96,6 +97,10 @@ set(HOST_BINDINGS_SOURCES
 #                        test-only script maps a value with
 #                        hit_present_corpus.ScriptedP's arithmetic, which a
 #                        contracted uniform / gauss would not round alike
+#   game_rng.cc          the one game generator (C runtime phase 2 Task 4):
+#                        CPython's uniform / gauss formulas, which must
+#                        round as Python's (GetRandomNumber's own sequence
+#                        is bit-identical to random.Random's)
 #   vfx_tables.cc,       the VFX tables (Stage 9+10 D2): their ageing, the
 #   vfx_bindings.cc      camera shake and the explosion-light envelope
 #                        replace Python float arithmetic
@@ -164,6 +169,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     tick_queues.cc
     proximity_pass.cc
     presentation_rng.cc
+    game_rng.cc
     vfx_tables.cc
     vfx_bindings.cc
     particle_records.cc

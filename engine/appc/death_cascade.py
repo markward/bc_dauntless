@@ -43,8 +43,9 @@ See engine/appc/visible_damage.py (ADD_DAMAGE_*) for the hole size and wear.
 
 RANDOM STREAMS (presentation RNG, docs/reference/engine/native-combat/rng-map.md
 §7.4). The throes, the blast plan and each blast's damage roll are gameplay and
-draw BC's stream (GetRandomNumber). A damaging blast's point is gameplay too
-(the module random, through GetRandomPointOnModel), and so is its size: the
+draw BC's stream (GetRandomNumber: the one C game stream,
+native/src/host/game_rng.h). A damaging blast's point is gameplay too (the
+same stream, through GetRandomPointOnModel), and so is its size: the
 size scales the hole (visible_damage.hole_scale), and the hole feeds hull
 breakup (hull_breakup.after_wear: part severing, the subsystems inside it,
 collidable debris), so it draws BC's stream right after the damage roll.
@@ -152,9 +153,9 @@ MAX_BLASTS = 200
 
 
 def _rand(n: int) -> int:
-    """BC's RNG, so the cascade draws from the same stream the SDK does."""
-    import App
-    return App.g_kSystemWrapper.GetRandomNumber(n)
+    """BC's RNG, so the cascade draws from the same stream the SDK does: the
+    C GetRandomNumber (the game stream, native/src/host/game_rng.h)."""
+    return _h.rng_get_random_number(n)
 
 
 def roll_duration(ship, rand=None) -> float:
@@ -218,7 +219,7 @@ def _fire_blast(ship, sound_ok: bool, rand=None) -> None:
     sound throttle's verdict and the plan's stream (None: BC's, `_rand`).
 
     The damage roll comes before the point (BC samples the point first): a
-    damaging blast's point is gameplay and is drawn from the module random,
+    damaging blast's point is gameplay and is drawn from the game stream,
     a non-damaging one's only shows and is drawn from the presentation
     generator, so how many blasts merely show never shifts a gameplay roll.
     A damaging blast's fireball is at its hole: the one point serves both.

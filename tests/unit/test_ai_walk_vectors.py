@@ -217,6 +217,25 @@ def _count(rec, name):
     return rec.calls()[name]
 
 
+def _draws(rec):
+    """A lower bound on the RandomAI picks in the run: the ticks a RandomAI
+    node's ``_current_child`` changed. The pick is drawn natively from the C
+    game stream (C runtime phase 2 Task 4), so no Python call marks it."""
+    n, last = 0, {}
+    for _log, snap in rec.ticks:
+        for key, row in snap["ships"].items():
+            for nid, st in row["nodes"].items():
+                u = st.get("_untried")
+                if not (isinstance(u, tuple) and u[:1] == ("tuple",)):
+                    continue                        # not a RandomAI's list
+                cur = st["_current_child"]
+                if (key, nid) in last and last[(key, nid)] != cur \
+                        and cur is not None:
+                    n += 1
+                last[(key, nid)] = cur
+    return n
+
+
 def _states(rec, field, node_name=None):
     """Every value `field` took across the run, by tick, for ships' nodes."""
     out = []
@@ -285,7 +304,7 @@ def _condition_edges(rec, ship_name=None):
 def test_random_ai_tree_no_sensors_evasive_shape():
     with _probing_conditions() as states:
         rec = awv.walk_case(_random_evasive, 300)
-    assert _count(rec, "random.choice") >= 6, rec.calls()
+    assert _draws(rec) >= 6, _draws(rec)
     assert _count(rec, "eval") > 0
     edges = _condition_edges(rec)
     assert edges["on"] >= 2 and edges["off"] >= 1, edges  # re-gated by the toggle
@@ -1780,31 +1799,29 @@ def test_r7_a_rebind_drops_the_last_reference_to_a_member():
 
 
 def _random_add_scene(mp):
-    """A RandomAI's draw (``random.choice`` over ``_untried``) AddAIs a new
-    child while the draw is in progress: the draw sees it (AddAI appends to
-    the same ``_untried`` list the draw was handed)."""
-    import random as _random
+    """A RandomAI's picked child AddAIs a new child to it from its Update,
+    while the walk is on the RandomAI (after the draw, which is atomic in C
+    since C runtime phase 2 Task 4: no Python runs inside it any more): the
+    next draw sees it (AddAI appends to the same ``_untried`` list)."""
     s = _ship("RA")
     rand = _r7(_ai().RandomAI_Create(s, "Rand"))
-    for name in ("R1", "R2"):
-        rand.AddAI(_r7(_leaf(s, name, done_after=1)))
-    orig = _random.choice
     count = {"n": 0}
 
-    def choice(seq):
+    def on_update(_n):
         count["n"] += 1
         if count["n"] in (3, 6):
-            rand.AddAI(_r7(_leaf(s, "New%d" % count["n"], done_after=1)))
-        return orig(seq)
-    mp.setattr(_random, "choice", choice)
+            rand.AddAI(_r7(_leaf(s, "New%d" % count["n"], done_after=1,
+                                 on_update=on_update)))
+    for name in ("R1", "R2"):
+        rand.AddAI(_r7(_leaf(s, name, done_after=1, on_update=on_update)))
     _install(s, rand)
     return _scene_of(mp, [s])
 
 
-def test_r7_random_add_ai_mid_draw():
+def test_r7_random_add_ai_from_the_picked_child():
     _R7.clear()
     rec = awv.walk_case(_random_add_scene, 40)
-    assert _count(rec, "random.choice") >= 6, rec.calls()
+    assert _draws(rec) >= 6, _draws(rec)
     assert {2, 3, 4} <= set(_ais_sizes(rec)), set(_ais_sizes(rec))
     assert any(_who("New3") in _updated(rec, t) for t in range(40))
 
@@ -2697,7 +2714,7 @@ def test_every_stock_handler_runs_natively():
     rec = awv.walk_case(_sink_scene(), 90)
     kinds = rec.entries["native_handlers"]
     assert len(kinds) == 7 and all(k > 0 for k in kinds), kinds
-    assert _count(rec, "random.choice") >= 2 and _count(rec, "eval") > 0
+    assert _draws(rec) >= 2 and _count(rec, "eval") > 0
 
 
 #: The glue with a Python body of its own that the walk still calls by its

@@ -38,6 +38,11 @@
 //                                  install_p_log builds from it).
 //   presrng_test_hooks()           TEST-ONLY: (log fn or None, script tuple
 //                                  or None), for MonkeyPatch's undo
+//   presrng_scope_enter()          the presentation scope's depth on THIS
+//   presrng_scope_exit()           thread (C runtime phase 2 Task 4: moved
+//   presrng_scope_depth()          from a Python threading.local so the C
+//                                  GetRandomNumber, game_rng.h, reads it);
+//                                  presentation_rng.scope() enters / exits
 //
 // The C draws below are for native presentation code (D3's particle seed,
 // D5's smoke roll). They go through the same generator, script and log as
@@ -58,6 +63,14 @@ namespace dauntless::host::presrng {
 int install(PyObject* module);
 
 int draw_rand(std::int64_t n, std::int64_t* out);
+
+// The presentation scope's depth on the calling thread (0: no scope open).
+int scope_depth();
+
+// presrng_rand(n) itself (log, main-thread check and all): what
+// GetRandomNumber answers inside a scope. A new reference, or null with a
+// Python error.
+PyObject* rand_object(PyObject* n);
 int draw_random(double* out);
 int draw_uniform(double a, double b, double* out);
 int draw_gauss(double mu, double sigma, double* out);

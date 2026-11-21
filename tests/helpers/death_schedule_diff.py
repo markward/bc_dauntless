@@ -4,7 +4,12 @@ Task 0, R6; spec docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.m
 
 REPLAY ONLY since Stage 9+10 CLEANUP-C: the Python this recorded is
 deleted (Track C), so its ``--record`` entry point went with it (as Task
-D6 did for R8-R11); the vector file is the contract, never re-recorded.
+D6 did for R8-R11); the vector file is the contract. C runtime phase 2
+Task 4 rebuilt the recorder (``python -m tests.helpers.death_schedule_diff
+--record``: the replay test writes each case from today's native walks
+under ``DAUNTLESS_CONTRACT_RECORD``) for its ONE consented re-record (spec
+2026-11-21-c-runtime-phase2 §10): the game RNG became one C stream, so the
+digests and every gameplay-drawn value moved. Any other move is BLOCKED.
 
 Track C moves the per-tick walks of ``ship_death`` (throes, the cascade's
 blasts and final barrage, ``_mark_dead`` with the AI teardown and the lock
@@ -35,9 +40,10 @@ THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 * ``["op", op]`` before each op; ``["raised", type, message]`` when an op
   propagates (an exception that escaped every swallow);
 * one row per callback, ``[tick, kind, label, data..., digest]`` where
-  `digest` is the S1 (``App.g_kSystemWrapper``) and S2 (module ``random``)
-  state digests after it: ``add_damage`` (point, radius, strength: S1/S2
-  derived), ``explosion`` (its size only when the blast damaged: else it is
+  `digest` is the game stream's (the C generator behind
+  ``App.g_kSystemWrapper``, ``_h.rng_state()``) and the module ``random``'s
+  state digests after it: ``add_damage`` (point, radius, strength: game
+  stream derived), ``explosion`` (its size only when the blast damaged: else it is
   P), ``light``, ``sound``, ``final``, ``SetDead``, ``end_warp``,
   ``SetTarget`` (the lock scan), ``event`` (every ``AddEvent``: type name,
   source, destination), ``splash``, ``DestroySystem`` (the subsystem's
@@ -94,9 +100,8 @@ def _digest(state) -> str:
 
 def digests() -> str:
     import random
-    import App
-    return "%s/%s" % (_digest(App.g_kSystemWrapper._rng.getstate()),
-                      _digest(random.getstate()))
+    import _dauntless_host as _h
+    return "%s/%s" % (_digest(_h.rng_state()), _digest(random.getstate()))
 
 
 # ── the tables and the walks (the only two places a port changes) ──────────
@@ -710,3 +715,9 @@ CASES = {
            ("arm", "SetDead", "R0", [("rock", "R3")]),
            ("rock", "R4"), ("remove", "R4")] + _ticks(6),
 }
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(cv.run_recorder("tests/unit/test_death_schedule_vectors.py",
+                             "death_schedule_vectors.json.gz", sys.argv[1:]))

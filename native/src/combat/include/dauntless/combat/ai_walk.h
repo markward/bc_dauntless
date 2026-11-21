@@ -79,8 +79,8 @@
 //    rollback of focus, reached-all and pending GotFocus, and the all-done
 //    tail), `_tick_sequence` (with `_wrap_or_finish`), `_tick_random` and
 //    `_tick_conditional`, statement by statement on the rows. A Python arm
-//    is one op: the RandomAI draw (`random_draw`: `random.choice` stays a
-//    Python call, the shared stream, one per draw in the walk's order), an
+//    is one op: the RandomAI draw (`random_draw`: CPython's `choice` on the
+//    host's one game stream, one per draw in the walk's order), an
 //    EvalFunc call (`eval_conditional`, a memo miss), and a child-list read
 //    the row cannot make (`child_entry`, R7 below).
 //  - THE CONDITION EVALUATION (Task 7, R8; our design): a status is the

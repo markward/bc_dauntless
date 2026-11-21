@@ -9,11 +9,14 @@ from engine.dev_missions import damage_preview as dp
 
 @pytest.fixture(autouse=True)
 def _keep_the_module_random():
-    """_apply_seed seeds the process-global random: give later tests back
-    the state they would have had."""
+    """_apply_seed seeds the process-global random and the C game stream:
+    give later tests back the states they would have had."""
+    import _dauntless_host as _h
     saved = random.getstate()
+    saved_game = _h.rng_state()
     yield
     random.setstate(saved)
+    _h.rng_setstate(saved_game)
 
 
 class _Sub:
@@ -125,9 +128,9 @@ def test_seed_makes_the_death_cascade_rolls_repeat(monkeypatch):
 
 
 def test_seed_makes_every_stream_repeat(monkeypatch):
-    """The seed reaches the module random (a damaging blast's point) and the
-    presentation generator (every other blast's point, its size, its
-    fireball) too, so two captures with one seed are the same death."""
+    """The seed reaches the module random and the presentation generator
+    (every other blast's point, its size, its fireball) too, so two
+    captures with one seed are the same death."""
     import App
     from engine.appc import presentation_rng
     monkeypatch.setattr(App, "g_kSystemWrapper", type(App.g_kSystemWrapper)())
@@ -141,13 +144,10 @@ def test_seed_makes_every_stream_repeat(monkeypatch):
     assert again == first
 
 
-def test_seed_test_does_not_leak_the_seeded_wrapper():
-    """Runs after the seeding test: the global wrapper must be the original
-    object and not left on the seed-77 sequence."""
-    import App
+def test_seed_test_does_not_leak_the_seeded_stream():
+    """Runs after the seeding test: the one C game stream (every wrapper
+    draws it) is not left on the seed-77 sequence."""
     from engine.appc import death_cascade
-    wrapper = App.g_kSystemWrapper
-    fresh = type(wrapper)()
-    fresh.SetRandomSeed(77)
-    seeded = [fresh.GetRandomNumber(1000) for _ in range(8)]
+    seeded = random.Random(77)
+    seeded = [seeded.randrange(1000) for _ in range(8)]
     assert [death_cascade._rand(1000) for _ in range(8)] != seeded

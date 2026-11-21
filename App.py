@@ -992,10 +992,31 @@ g_kVarManager = TGVarManager(event_type_allocator=lambda: Game_GetNextEventType(
 # an int in [0, n-1].  Effects.py uses it heavily for particle-effect
 # randomisation; mission scripts use it for AI variation.
 #
-# Headless engine uses Python's random; SetRandomSeed lets tests pin determinism.
-import random as _random
+# ONE C stream answers it (native/src/host/game_rng.{h,cc}; C runtime phase 2
+# Task 4): CPython 3.11's random.Random, so a seed's sequence is
+# bit-identical to random.Random(seed).randrange(n), drawn by every engine
+# draw in code that moves to C as well. Entropy-seeded per process;
+# SetRandomSeed reseeds it.
+import hashlib as _hashlib
 
-from engine.appc import presentation_rng as _presentation_rng
+import _dauntless_host as _h
+
+
+def _random_seed_key(seed):
+    """random.Random.seed(seed)'s (Python 3.11, version 2) reduction of
+    `seed` to what its C seed takes: None, or an int (abs()'d in C); a
+    str / bytes / bytearray through sha512, a float by its hash (as
+    size_t), anything else TypeError."""
+    if seed is None or isinstance(seed, int):
+        return seed
+    if isinstance(seed, (str, bytes, bytearray)):
+        if isinstance(seed, str):
+            seed = seed.encode()
+        return int.from_bytes(seed + _hashlib.sha512(seed).digest(), "big")
+    if isinstance(seed, float):
+        return hash(seed) & 0xFFFFFFFFFFFFFFFF
+    raise TypeError("The only supported seed types are: None,\n"
+                    "int, float, str, bytes, and bytearray.")
 
 
 def _named_stub_method(name):
@@ -1022,21 +1043,14 @@ class _SystemWrapper:
     # BC's TGSystemWrapperClass surface we do not implement: _NamedStubs.
     _app_stub_factory = staticmethod(_named_stub_method)
 
-    def __init__(self):
-        self._rng = _random.Random()
-
-    def GetRandomNumber(self, upper_exclusive: int) -> int:
-        # Inside a presentation scope (an SDK script the engine runs only to
-        # present) the draw comes from the presentation generator, so it
-        # never shifts a gameplay roll (engine/appc/presentation_rng.py).
-        if _presentation_rng.in_scope():
-            return _presentation_rng.rand(upper_exclusive)
-        if upper_exclusive <= 0:
-            return 0
-        return self._rng.randrange(int(upper_exclusive))
+    #: The C GetRandomNumber (game_rng.h): inside a presentation scope (an
+    #: SDK script the engine runs only to present) P's draw, so it never
+    #: shifts a gameplay roll (engine/appc/presentation_rng.py); 0 for
+    #: n <= 0 (no draw); else randrange(int(n)) from the game stream.
+    GetRandomNumber = _h.rng_get_random_number
 
     def SetRandomSeed(self, seed) -> None:
-        self._rng.seed(seed)
+        _h.rng_seed(_random_seed_key(seed))
 
     def GetTimeSinceFrameStart(self) -> float:
         """Seconds since the current frame started. Phase 1 doesn't

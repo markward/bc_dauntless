@@ -30,6 +30,7 @@ Generator& gen() {
 }
 
 PyObject* g_log = nullptr;          // the test-only draw log (strong), or null
+thread_local int t_scope_depth = 0; // presentation_rng.scope() on this thread
 PyObject* g_one = nullptr;          // the int 1: randrange's `step is _ONE`
 PyObject* g_zero = nullptr;
 PyObject* g_name_rand = nullptr;
@@ -317,6 +318,22 @@ PyObject* test_hooks_fn(PyObject*, PyObject*) {
     return PyTuple_Pack(2, g_log ? g_log : Py_None, script ? script.get() : Py_None);
 }
 
+PyObject* scope_enter_fn(PyObject*, PyObject*) {
+    ++t_scope_depth;
+    Py_RETURN_NONE;
+}
+
+PyObject* scope_exit_fn(PyObject*, PyObject*) {
+    if (t_scope_depth <= 0) {
+        PyErr_SetString(PyExc_RuntimeError, "presrng_scope_exit: no presentation scope open");
+        return nullptr;
+    }
+    --t_scope_depth;
+    Py_RETURN_NONE;
+}
+
+PyObject* scope_depth_fn(PyObject*, PyObject*) { return PyLong_FromLong(t_scope_depth); }
+
 template <class F>
 PyCFunction fast(F f) {
     return reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(f));
@@ -342,9 +359,19 @@ PyMethodDef kDefs[] = {
      "presrng_set_log(fn | None): TEST-ONLY draw log, fn(method, args) per draw call."},
     {"presrng_test_hooks", &test_hooks_fn, METH_NOARGS,
      "presrng_test_hooks(): TEST-ONLY (log fn or None, script tuple or None)."},
+    {"presrng_scope_enter", &scope_enter_fn, METH_NOARGS,
+     "presrng_scope_enter(): open a presentation scope on this thread."},
+    {"presrng_scope_exit", &scope_exit_fn, METH_NOARGS,
+     "presrng_scope_exit(): close this thread's innermost presentation scope."},
+    {"presrng_scope_depth", &scope_depth_fn, METH_NOARGS,
+     "presrng_scope_depth(): the presentation scopes open on this thread."},
 };
 
 }  // namespace
+
+int scope_depth() { return t_scope_depth; }
+
+PyObject* rand_object(PyObject* n) { return rand_fn(nullptr, n); }
 
 int draw_rand(std::int64_t n, std::int64_t* out) {
     if (g_log != nullptr && log_call(g_name_rand, Py_BuildValue("(L)", static_cast<long long>(n))) < 0) {

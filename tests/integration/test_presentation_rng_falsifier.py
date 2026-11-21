@@ -34,6 +34,7 @@ import random
 import pytest
 
 import App
+import _dauntless_host
 
 from engine import host_loop
 from engine.appc import hit_feedback
@@ -149,7 +150,7 @@ def _arm_body(monkeypatch, ticks, noisy):
             scene.record()
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        scene.streams = (App.g_kSystemWrapper._rng.getstate(),
+        scene.streams = (_dauntless_host.rng_state(),
                          random.getstate())
         return scene
 

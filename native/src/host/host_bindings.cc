@@ -36,6 +36,7 @@
 #include "ai_mutators.h"
 #include "ai_ids.h"
 #include "presentation_rng.h"
+#include "game_rng.h"
 #include "store_offmain.h"
 #include "frames_rows.h"
 #include "vfx_bindings.h"
@@ -12087,8 +12088,8 @@ struct Host {
     PyObject *s_lTargetSubsystems, *s_bDisableFirst, *s_bChooseSubsystemTargets;
     PyObject *s_StartGetSubsystemMatch, *s_GetNextSubsystemMatch, *s_IsTargetable, *s_IsDisabled;
     PyObject *s_GetSubsystems, *s_dTargetSubsystemRating, *s_keys, *s_items, *s_remove;
-    PyObject *s_iTargetSubsystemUpdateNum, *s_iNumTargetSubsystemsToUpdate, *s_g_kSystemWrapper;
-    PyObject *s_GetRandomNumber, *s_GetTargetSubsystem, *s_IsCritical, *s_IsHittableFromLocation;
+    PyObject *s_iTargetSubsystemUpdateNum, *s_iNumTargetSubsystemsToUpdate;
+    PyObject *s_GetTargetSubsystem, *s_IsCritical, *s_IsHittableFromLocation;
     PyObject *s_ct_rows[6], *s_GetConditionPercentage, *s_float, *s_list;
     PyObject *s_GetNumAmmoTypes, *s_GetNumAvailableTorpsToType, *s_GetAmmoType;
     PyObject *s_GetAmmoTypeNumber, *s_SetAmmoType, *s_Length, *s_GetPowerCost;
@@ -12240,8 +12241,6 @@ Host& host() {
         p->s_remove = intern("remove");
         p->s_iTargetSubsystemUpdateNum = intern("iTargetSubsystemUpdateNum");
         p->s_iNumTargetSubsystemsToUpdate = intern("iNumTargetSubsystemsToUpdate");
-        p->s_g_kSystemWrapper = intern("g_kSystemWrapper");
-        p->s_GetRandomNumber = intern("GetRandomNumber");
         p->s_GetTargetSubsystem = intern("GetTargetSubsystem");
         p->s_IsCritical = intern("IsCritical");
         p->s_IsHittableFromLocation = intern("IsHittableFromLocation");
@@ -13575,15 +13574,15 @@ py::object choose_by_rating(const Ctx& c, PyObject* ours, PyObject* ship_target)
             chosen_list = own(PyList_New(0));
             py::object count = attr(c.self, h.s_iNumTargetSubsystemsToUpdate);
             for_range(c, count, [&](py::object&) {
-                // iIndex = App.g_kSystemWrapper.GetRandomNumber(len(lNeedUpdates))
-                py::object wrapper = attr(c.app.ptr(), h.s_g_kSystemWrapper);
-                py::object draw = attr(wrapper.ptr(), h.s_GetRandomNumber);
+                // iIndex = App.g_kSystemWrapper.GetRandomNumber(len(lNeedUpdates)):
+                // the C GetRandomNumber itself (game_rng.h; C runtime phase 2
+                // Task 4), never the attribute: a patched method changes
+                // Python callers only (programme spec §3.2).
                 py::object n = own(PyLong_FromSsize_t(PyList_GET_SIZE(need.ptr())));
-                py::object index = own(PyObject_CallOneArg(draw.ptr(), n.ptr()));
+                py::object index = own(dauntless::rng::get_random_number(n.ptr()));
                 // Counted whatever stream answered: inside a presentation
-                // scope GetRandomNumber returns early (App.py, the
-                // presentation generator), which the old frame count did
-                // not see; fire::update never runs in one.
+                // scope GetRandomNumber answers from P, which the old frame
+                // count did not see; fire::update never runs in one.
                 ++rng_draws();
                 // lTargetSubsystems.append( lNeedUpdates[iIndex] )
                 py::object pick = own(PyObject_GetItem(need.ptr(), index.ptr()));
@@ -23182,6 +23181,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::ai_ids::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The presentation generator P (presentation_rng.h; Stage 9+10 D1) ──
     if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The one game generator (game_rng.h; C runtime phase 2 Task 4) ─────
+    if (dauntless::rng::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The VFX tables and their feeds (vfx_bindings.h; Stage 9+10 D2) ─────
     dauntless::host::vfx::install(m);
     // ── The particle records, registry and feed (particle_records.h; D3) ───

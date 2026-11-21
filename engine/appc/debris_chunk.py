@@ -20,14 +20,14 @@ eviction with the render instance's destroy, the integration, the parent
 mask's release, the transform push in the viewed set's coordinates with the
 hide outside the viewed frame), called by host_loop right after it pushes
 the viewed set. ``spawn`` stays Python: its parent reads and its tumble draw
-(S2, gameplay) are made here, then the record is registered.
+(gameplay: the C game stream, game_rng.h) are made here, then the record is
+registered.
 
 Chunks are persistent (no timer despawn -- that was the complaint against the
 old death sequence), bounded instead by kMaxLiveChunks with oldest-first
 eviction, and cleared on mission swap (``clear(destroy)``).
 """
 import math
-import random
 
 import _dauntless_host as _h
 
@@ -170,13 +170,13 @@ _c_getters.install(DebrisChunk)
 
 
 def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
-          parent_mass, parent_occupied_cells, rng=None):
+          parent_mass, parent_occupied_cells):
     """Create the body for a chunk the native side has already instanced.
     `centroid_gu` is BODY frame of the parent; the separation push is that
     direction rotated into world. Registered immediately; eviction past the
-    cap happens on the next tick, which destroys the evicted instance."""
+    cap happens on the next tick, which destroys the evicted instance. The
+    tumble axis is three uniforms from the C game stream (game_rng.h)."""
     global _next_obj_id
-    rng = rng or random
     ploc = origin_ship.GetWorldLocation()
     rot = origin_ship.GetWorldRotation()
     pv = origin_ship.GetVelocity()
@@ -196,7 +196,8 @@ def spawn(iid, origin_ship, cells, centroid_gu, radius_gu,
                    pv.y + push.y * kChunkSeparationSpeed,
                    pv.z + push.z * kChunkSeparationSpeed)
 
-    ax = TGPoint3(rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))
+    ax = TGPoint3(_h.rng_uniform(-1, 1), _h.rng_uniform(-1, 1),
+                  _h.rng_uniform(-1, 1))
     an = math.sqrt(ax.x * ax.x + ax.y * ax.y + ax.z * ax.z) or 1.0
     angular = TGPoint3(ax.x / an * kChunkTumbleRate,
                        ax.y / an * kChunkTumbleRate,

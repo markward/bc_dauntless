@@ -110,11 +110,9 @@ def test_step_roster_dropped_by_reset():
 
 def _spawned_chunk(parent):
     """One chunk through the production spawn (a real render instance)."""
-    import random
     from engine.appc import debris_chunk
     return debris_chunk.spawn(_h.create_instance(0), parent, 5,
-                              (0.5, 0.0, 0.0), 0.3, 100.0, 100,
-                              rng=random.Random(1))
+                              (0.5, 0.0, 0.0), 0.3, 100.0, 100)
 
 
 def test_chunks_cleared_by_reset():

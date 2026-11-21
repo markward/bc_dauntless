@@ -8,7 +8,7 @@ ObjectGroup        — named membership list (friendly/enemy/neutral groups)
 """
 
 import math
-import random
+import types
 import weakref
 
 from engine.appc import c_getters as _c_getters
@@ -22,6 +22,11 @@ from engine.appc.transform_store import get_store
 # A plain import: c_getters (imported above) already requires the host
 # extension, so an ImportError fallback here could never run (Stage 4a).
 import _dauntless_host as _host_mod
+
+#: The C game stream (native/src/host/game_rng.h; C runtime phase 2 Task 4)
+#: with the two draws _random_point_on_model takes.
+_GAME_STREAM = types.SimpleNamespace(randrange=_host_mod.rng_randrange,
+                                     gauss=_host_mod.rng_gauss)
 
 
 def _point_copy_stale(p):
@@ -423,17 +428,17 @@ class ObjectClass(TGEventHandlerObject):
         on the bounding sphere (GetRadius() is already world-scale), and a
         radius-less object degrades to its world location.
 
-        The draw comes from the module random (gameplay: a death blast's
-        damage point), or from the presentation generator while a
-        presentation scope is open (a death script's debris, a blast that
-        only shows): engine/appc/presentation_rng.py."""
+        The draw comes from the C game stream (gameplay: a death blast's
+        damage point; native/src/host/game_rng.h), or from the presentation
+        generator while a presentation scope is open (a death script's
+        debris, a blast that only shows): engine/appc/presentation_rng.py."""
         from engine.appc import presentation_rng
-        rng = presentation_rng if presentation_rng.in_scope() else random
+        rng = presentation_rng if presentation_rng.in_scope() else _GAME_STREAM
         return self._random_point_on_model(rng)
 
     def _random_point_on_model(self, rng) -> TGPoint3:
         """GetRandomPointOnModel drawing from `rng` (anything with
-        ``randrange`` and ``gauss``: the module random or presentation_rng)."""
+        ``randrange`` and ``gauss``: the game stream or presentation_rng)."""
         from engine.appc import render_instances
         iid = render_instances.instance_for(self)
         if iid is not None:
@@ -478,13 +483,12 @@ class ObjectClass(TGEventHandlerObject):
     def RandomOrientation(self) -> None:
         """SDK ObjectClass_RandomOrientation (Multi1.py places every asteroid
         with it). A uniform random rotation (Shoemake's quaternion method)
-        drawn from App.g_kSystemWrapper.GetRandomNumber, so a mission that
-        seeds the wrapper (Multi1: SetRandomSeed(42)) gets the same field
-        every run. The draw sequence is ours, not BC's."""
+        drawn from the C GetRandomNumber (the game stream, game_rng.h), so a
+        mission that seeds the wrapper (Multi1: SetRandomSeed(42)) gets the
+        same field every run. The draw sequence is ours, not BC's."""
         import math
-        import App
         n = 1 << 24
-        rnd = App.g_kSystemWrapper.GetRandomNumber
+        rnd = _host_mod.rng_get_random_number
         u1, u2, u3 = rnd(n) / n, rnd(n) / n, rnd(n) / n
         a, b = math.sqrt(1.0 - u1), math.sqrt(u1)
         x, y = a * math.sin(2 * math.pi * u2), a * math.cos(2 * math.pi * u2)

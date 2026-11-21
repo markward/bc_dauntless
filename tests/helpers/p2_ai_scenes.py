@@ -84,12 +84,12 @@ SEAMS -- BINDING:
   looked up at call time, or the task repoints the spy in the same
   commit, with the vectors unmoved.
 
-RNG: ``sequence_random_reset``'s RandomAI pick (``random.choice`` today,
-the C stream after Task 4) is RNG-dependent: measured, the replay seeded 7
-instead of SEED moves ``sequence_random_reset`` and nothing else (the
-stock builds' records are seed-independent since fix round 1, which
-dropped the registry-table and focus-list reads). Task 4 re-records that
-case under Mark's consent. Labels: nodes and conditions by
+RNG: ``sequence_random_reset``'s RandomAI pick (the C game stream since
+Task 4; ``random.choice`` before) is RNG-dependent: measured, the replay
+seeded 7 instead of SEED moves ``sequence_random_reset`` and nothing else
+(the stock builds' records are seed-independent since fix round 1, which
+dropped the registry-table and focus-list reads). Task 4's switch did NOT
+move it: SEED seeds both, and the C pick is CPython's ``choice``. Labels: nodes and conditions by
 their SDK names (unique per scene), ships by name. A moved vector is
 BLOCKED (spec §10): diagnose, then Mark rules; never re-record it.
 """

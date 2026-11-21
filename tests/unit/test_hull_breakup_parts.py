@@ -59,7 +59,7 @@ def spawns(monkeypatch):
     from engine.appc import debris_chunk
     calls = []
 
-    def fake_spawn(iid, ship, cells, centroid, radius, parent_mass, total, rng=None):
+    def fake_spawn(iid, ship, cells, centroid, radius, parent_mass, total):
         calls.append({"iid": iid, "ship": ship, "cells": cells,
                       "centroid": centroid, "radius": radius,
                       "parent_mass": parent_mass, "total": total})

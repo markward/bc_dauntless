@@ -70,9 +70,9 @@ def _clean():
     release_viewed_set()
 
 
-def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5, rng=None):
+def _spawn(dc, cells=200, centroid=(2.0, 0.0, 0.0), radius=0.5):
     return dc.spawn(_h.create_instance(0), _Parent(), cells, centroid, radius,
-                    parent_mass=120.0, parent_occupied_cells=1000, rng=rng)
+                    parent_mass=120.0, parent_occupied_cells=1000)
 
 
 def test_spawn_places_the_chunk_on_the_parent_and_pushes_it_away():

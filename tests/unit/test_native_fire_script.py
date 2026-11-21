@@ -218,6 +218,12 @@ def _canon_id(obj_id):
     return ("id", _canon(App.TGObject_GetTGObjectPtr(obj_id)))
 
 
+#: C functions installed as App methods under another name: the SDK
+#: side's GetRandomNumber is the C game generator's builtin (C runtime phase
+#: 2 Task 4), seen as a c_call; the native side draws it with no call event.
+_C_NAMES = {"rng_get_random_number": "GetRandomNumber"}
+
+
 class _Recorder:
     def __init__(self):
         self.calls = []
@@ -229,6 +235,7 @@ class _Recorder:
     def __call__(self, frame, event, arg):
         if event == "c_call":
             name = getattr(arg, "__name__", None)
+            name = _C_NAMES.get(name, name)
             if name in _RECORDED:
                 self.c_calls.add(name)
             return
@@ -278,11 +285,11 @@ def _state(inst):
 
 
 def _rng_state():
-    return (App.g_kSystemWrapper._rng.getstate(), random.getstate())
+    return (_h.rng_state(), random.getstate())
 
 
 def _set_rng_state(s):
-    App.g_kSystemWrapper._rng.setstate(s[0])
+    _h.rng_setstate(s[0])
     random.setstate(s[1])
 
 
@@ -877,7 +884,7 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         ai_sensor_gate.install_ai_sensor_gate()
     seed = sum(map(ord, scene_name))
     random.seed(seed)
-    App.g_kSystemWrapper._rng.seed(seed)
+    App.g_kSystemWrapper.SetRandomSeed(seed)
     sdk = _Scene("A", opt)
     nat = _Scene("B", opt)
     seen_calls = set()

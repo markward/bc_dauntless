@@ -296,28 +296,25 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
             ai_sensor_gate.install_ai_sensor_gate()
         rng_draws = [0, 0]             # [SDK ChooseTargetSubsystem, native]
         if count_subsystem_rng:
-            # The SDK's draws: counted by replacing only the wrapper's
-            # random.Random (same state, same stream): no SDK or engine
-            # method is patched, so the stock gate sees an unchanged surface
-            # on both sides. A draw counts when GetRandomNumber was called by
-            # the SDK's ChooseTargetSubsystem. The native ones: the host's
-            # own count at the draw (combat_ai_fire_rng_draws, Stage 5b B12;
-            # the native ChooseTargetSubsystem has no Python frame to find).
-            import random as _random
+            # The SDK's draws: counted by wrapping GetRandomNumber on the
+            # wrapper INSTANCE (the C game stream answers, same state); no
+            # SDK preprocessor or engine method is patched, so the stock
+            # gate sees an unchanged surface on both sides. A draw counts
+            # when the SDK's ChooseTargetSubsystem called it. The native
+            # ones: the host's own count at the draw
+            # (combat_ai_fire_rng_draws, Stage 5b B12); the native body
+            # draws the C GetRandomNumber directly (game_rng.h; C runtime
+            # phase 2 Task 4), never the attribute.
             import sys as _sys
             import _dauntless_host as _host
+            real_draw = _host.rng_get_random_number
 
-            class CountingRandom(_random.Random):
-                def randrange(self, *a, **kw):
-                    f = _sys._getframe(1)             # GetRandomNumber
-                    caller = f.f_back.f_code.co_name if f.f_back else None
-                    if caller == "ChooseTargetSubsystem":
-                        rng_draws[0] += 1
-                    return super().randrange(*a, **kw)
-            old = App.g_kSystemWrapper._rng
-            counting = CountingRandom()
-            counting.setstate(old.getstate())
-            mp.setattr(App.g_kSystemWrapper, "_rng", counting)
+            def counting(n):
+                if _sys._getframe(1).f_code.co_name == \
+                        "ChooseTargetSubsystem":
+                    rng_draws[0] += 1
+                return real_draw(n)
+            mp.setattr(App.g_kSystemWrapper, "GetRandomNumber", counting)
             native_draws_before = _host.combat_ai_fire_rng_draws()
         packed = []
         while scene.tick < ticks:

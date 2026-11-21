@@ -25,6 +25,7 @@
 #include "focus_edges.h"      // the focus edges' captures (Stage 9+10 B2)
 #include "evalfunc_verdict.h"  // the EvalFunc memo verdict (Stage 9+10 B3)
 #include "ai_mutators.h"       // the BuilderAI activation (Stage 9+10 B5)
+#include "game_rng.h"          // RandomAI's pick (C runtime phase 2 Task 4)
 #include "walk_support.h"  // while_handling
 
 #include "dauntless/combat/ai_walk.h"
@@ -156,8 +157,6 @@ struct Names {
     PyObject* loops_remaining;       // "_loops_remaining"
     PyObject* current_child;         // "_current_child"
     PyObject* untried;               // "_untried"
-    PyObject* random;                // "random"
-    PyObject* choice;                // "choice"
     PyObject* preprocessing_method;  // "_preprocessing_method"
     PyObject* preprocessing_method_keep; // "_preprocessing_method_keep"
     PyObject* damage_event;          // "DamageEvent"
@@ -280,8 +279,6 @@ const Names* names() {
         {&n->loops_remaining, "_loops_remaining"},
         {&n->current_child, "_current_child"},
         {&n->untried, "_untried"},
-        {&n->random, "random"},
-        {&n->choice, "choice"},
         {&n->preprocessing_method, "_preprocessing_method"},
         {&n->preprocessing_method_keep, "_preprocessing_method_keep"},
         {&n->damage_event, "DamageEvent"},
@@ -3963,17 +3960,22 @@ int HostBridge::random_draw(std::int64_t node, std::int64_t* child) {
             if (PyObject_SetAttr(ai.get(), n->untried, l.get()) < 0) return -1;
         }
     }
-    // child = random.choice(ai._untried)   (the shared stream, looked up as
-    // the oracle does: ai_driver's `random`, then its `choice`)
+    // child = random.choice(ai._untried), drawn from the ONE game stream
+    // (game_rng.h; C runtime phase 2 Task 4): CPython's choice, an index
+    // randbelow(len) into the list, IndexError on an empty one.
     Ref c;
     {
-        Ref rnd(load_global(c_.g, n->random));
-        if (!rnd) return -1;
-        Ref choice(PyObject_GetAttr(rnd.get(), n->choice));
-        if (!choice) return -1;
         Ref u(PyObject_GetAttr(ai.get(), n->untried));
         if (!u) return -1;
-        c = Ref(py_call(PyObject_CallOneArg(choice.get(), u.get())));
+        const Py_ssize_t len = PyObject_Length(u.get());
+        if (len < 0) return -1;
+        if (len == 0) {
+            PyErr_SetString(PyExc_IndexError, "Cannot choose from an empty sequence");
+            return -1;
+        }
+        const auto k = static_cast<Py_ssize_t>(
+            dauntless::rng::game_stream().randbelow(static_cast<std::uint64_t>(len)));
+        c = Ref(PySequence_GetItem(u.get(), k));
         if (!c) return -1;
     }
     // ai._untried.remove(child)

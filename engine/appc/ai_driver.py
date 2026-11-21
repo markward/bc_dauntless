@@ -28,7 +28,6 @@ kinds and walk state are C++ (5a spec §2); dispatch is by stock node class
 """
 import inspect
 import os
-import random
 import time as _time
 
 from engine.appc.ai import (

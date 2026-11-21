@@ -28,8 +28,10 @@ runtime-phase2-native-objects.md). Five fixtures, recorded by
   (orphan destroyed, no second kill), a rock and a small hull (never asked).
   Each chunk's tumble is recorded (state probe ``_current_angular_velocity``).
   **Depends on the gameplay RNG**: ``debris_chunk.spawn`` draws the tumble
-  axis from module ``random`` (seeded here; measured: another seed moves
-  it). Task 4 re-records it under Mark's consent.
+  axis from the C game stream (seeded here; measured: another seed moves
+  it). Task 4 moved the draw off module ``random`` onto the C stream; the
+  vector did NOT move (both seeded SEED, the C generator is bit-identical
+  to ``random.Random`` and nothing else draws before the spawns).
 * ``p2_rocks_vectors.json.gz`` (H, :data:`ROCK_CASES`): ``RockClass_Create``
   and ``DamageableObject_Create`` outputs, the stock asteroid scripts as
   rocks (shields zeroed), the rock flags (``SetAI`` ignored and logged,
@@ -47,7 +49,8 @@ runtime-phase2-native-objects.md). Five fixtures, recorded by
   and for weapon hits on it; the chunk's App answers and tumble after.
   RNG: the collision case is seed-independent (collision_diff.fresh_world
   seeds its own); the weapon case's chunk comes from debris_chunk.spawn, so
-  its tumble **depends on the gameplay RNG** (module ``random``).
+  its tumble **depends on the gameplay RNG** (the C game stream since
+  Task 4; unmoved by it, as above).
 * ``p2_collision_behaviour_vectors.json.gz`` (``COLLISION_CASES``): what
   the retired ASK fake-shield cases (collision_diff ``_v_ask`` /
   ``_v_far_rock``, a planted ``_VDuckShields``) stood for, on REAL stock
@@ -291,7 +294,7 @@ def _piece(part, iid, voxels, lo, hi, total=4000):
 
 def _chunk_tumble(chunk):
     """The chunk's tumble (no App getter: through the state probe). Drawn
-    by debris_chunk.spawn from module ``random`` -- the gameplay RNG."""
+    by debris_chunk.spawn from the C game stream -- the gameplay RNG."""
     from tests.helpers import state_probe
     return ps.enc(state_probe.read(chunk, "_current_angular_velocity", None))
 

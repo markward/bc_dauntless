@@ -1,8 +1,10 @@
 """Presentation code never draws from a gameplay stream (presentation RNG;
 map docs/reference/engine/native-combat/rng-map.md §7.5 test 6).
 
-The gameplay streams are the SDK's ``App.g_kSystemWrapper.GetRandomNumber``
-(S1) and Python's process-global ``random`` (S2). A presentation module, or a
+The gameplay stream is the one C game generator (native/src/host/game_rng.h,
+C runtime phase 2 Task 4): the SDK's ``App.g_kSystemWrapper.GetRandomNumber``
+and the engine's ``_h.rng_*`` draws. Python's process-global ``random`` is
+forbidden too (no moved draw uses it, a new one must not). A presentation module, or a
 presentation function of a mixed module, draws the presentation generator
 (``engine.appc.presentation_rng``) instead, or runs SDK code inside its
 ``scope()``. Parsed, not grepped: a docstring naming GetRandomNumber is fine,
@@ -63,6 +65,8 @@ def _gameplay_draws(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "GetRandomNumber":
             found.append((node.lineno, "GetRandomNumber"))
+        elif isinstance(node, ast.Attribute) and node.attr.startswith("rng_"):
+            found.append((node.lineno, node.attr))
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "random":
@@ -113,9 +117,11 @@ def test_the_guard_sees_a_gameplay_draw():
            "from random import choice\n"
            "def f():\n"
            "    App.g_kSystemWrapper.GetRandomNumber(3)\n"
+           "    _h.rng_uniform(0, 1)\n"
            "    return _rand(4)\n")
-    assert [w for _l, w in _gameplay_draws(ast.parse(src))] == [
-        "import random", "from random import", "GetRandomNumber", "_rand"]
+    assert sorted(w for _l, w in _gameplay_draws(ast.parse(src))) == sorted([
+        "import random", "from random import", "GetRandomNumber",
+        "rng_uniform", "_rand"])
 
 
 # ── The native presentation bodies (Stage 9+10 Tasks D2, D3, D5, E1) ──────
@@ -124,9 +130,10 @@ def test_the_guard_sees_a_gameplay_draw():
 # delivery and the hull-wear table (native/src/host/hit_present.cc), the
 # particle records' seed (particle_records.cc), K2's resting contacts
 # (k2_present.cc) and the VFX tables and feeds (vfx_tables.cc,
-# vfx_bindings.cc). They must never reach a gameplay stream: the SDK's
-# GetRandomNumber (S1, a Python call) or Python's `random` module (S2,
-# imported by name). The first two draw P natively (presentation_rng.h
+# vfx_bindings.cc). They must never reach a gameplay stream: the game
+# generator (game_rng.h: `rng::`, `game_stream`, `get_random_number`), the
+# SDK's GetRandomNumber by name, or Python's `random` module (imported by
+# name). The first two draw P natively (presentation_rng.h
 # presrng::draw_*); the other three draw nothing at all. C++ is not parsed:
 # its comments are stripped and the code text read.
 
@@ -155,6 +162,8 @@ def _native_gameplay_draws(code):
         found.append("GetRandomNumber")
     if re.search(r'"random"', code):
         found.append('"random" (the S2 module)')
+    for m in re.finditer(r"\b(rng::|game_stream|get_random_number)", code):
+        found.append(m.group(1))
     for m in re.finditer(r"\b(std::rand|rand_r|std::mt19937|random_device)\b",
                          code):
         found.append(m.group(1))
@@ -174,6 +183,8 @@ def test_native_presentation_body_draws_only_p(rel):
 def test_the_native_guard_sees_a_gameplay_draw():
     code = ('PyObject_CallMethod(w, "GetRandomNumber", "i", 3);\n'
             'PyImport_ImportModule("random");\n'
+            'auto k = dauntless::rng::game_stream().randbelow(4);\n'
             'int x = std::rand();\n')
     assert _native_gameplay_draws(code) == [
-        "GetRandomNumber", '"random" (the S2 module)', "std::rand"]
+        "GetRandomNumber", '"random" (the S2 module)', "rng::",
+        "game_stream", "std::rand"]

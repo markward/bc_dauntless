@@ -51,8 +51,10 @@ reaches:
 
 Module-level glue is wrapped for the run with a ``MonkeyPatch``:
 ``ai_driver._ensure_select_target_initialized``,
-``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``,
-``ai_driver._report_script_error`` and ``random.choice``. ``ClearAI`` /
+``ai_driver._sync_fire_script_target_subsystem``, ``ai_driver.fire_ai_done``
+and ``ai_driver._report_script_error`` (RandomAI's pick is no longer
+``random.choice``: C runtime phase 2 Task 4 draws it natively from the C
+game stream, so it has no Python call to log). ``ClearAI`` /
 ``SetAI`` are wrapped on each ship. The "this ship's tree was walked" marker
 (:func:`walked_ticks`) is ``("mark", "root.walk", <ship>)``: ``GetShip`` on
 each ship's current root is wrapped to carry it, and the TEST-ONLY walk
@@ -85,7 +87,6 @@ recording run (``tools/record_ai_walk_vectors.py``), recorded as it.
 import functools
 import itertools
 import pickle
-import random
 import weakref
 import zlib
 from collections import Counter
@@ -568,7 +569,6 @@ class _Recorder:
              "_sync_fire_script_target_subsystem", lambda a: None, gated=True)
         glue(ai_driver, "fire_ai_done", "fire_ai_done",
              lambda a: a[1] if len(a) > 1 else None)
-        glue(random, "choice", "random.choice", lambda a: None)
 
         # Stage 5a Task 4: the walk reports a script step's Exception
         # through this module global. Logged as (type name, message), never
