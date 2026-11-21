@@ -177,12 +177,13 @@ def _mid(cls_name, method):
     return dict(_h.method_table(cls_name))[method]
 
 
-def _table_class(monkeypatch, name, entries):
+def _table_class(monkeypatch, name, entries, bases=()):
     """A test-local class the table names, `entries` [(registry class,
     method)] being real registry entries (C runtime phase 2 Task 6: the
     table is C's, so a probe borrows its entries; the class they are
-    installed on is the probe), and no other class in the table."""
-    C = type(name, (), {})
+    installed on is the probe, derived from `bases`), and no other class in
+    the table."""
+    C = type(name, bases, {})
     C.__module__ = __name__
     ids = tuple((m, _mid(c, m)) for c, m in entries)
     monkeypatch.setattr(c_getters, "_method_table",
@@ -785,12 +786,20 @@ _SET_DELAY = ("TGTimer", "SetDelay")    # a METH_O C function
 
 
 def test_install_all_checks_a_fixed_getter_and_records_it(monkeypatch):
-    C = _table_class(monkeypatch, "_ProbeFixed", [_DELAY, _SET_DELAY])
+    from engine.appc.timers import TGTimer
+    C = _table_class(monkeypatch, "_ProbeFixed", [_DELAY, _SET_DELAY],
+                     bases=(TGTimer,))
     c_getters.install(C)
     c_getters.install_all()
     assert c_getters.INSTALLED == (
         (C, "GetDelay", "fixed:TGTimer.GetDelay"),
         (C, "SetDelay", "fixed:TGTimer.SetDelay"))
+    # The probe's OWN descriptors are called (they shadow TGTimer's): the
+    # METH_O one receives its argument, the METH_NOARGS one reads it back.
+    assert "SetDelay" in vars(C) and "GetDelay" in vars(C)
+    o = C()
+    assert o.SetDelay(5.0) is None
+    assert o.GetDelay() == 5.0
 
 
 def test_two_ids_sharing_one_c_function_are_told_apart(monkeypatch):

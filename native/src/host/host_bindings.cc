@@ -22797,6 +22797,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
     }
     // ── The generated method tables (method_table.h; C runtime phase 2 T6) ─
+    // An inconsistent declaration fails the import (method_table_link.h).
+    if (dauntless::host::method_table::check() < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_table::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();

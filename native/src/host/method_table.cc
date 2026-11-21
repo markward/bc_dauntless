@@ -8,6 +8,7 @@
 // (method_getters, with its detail names), so a .def spells a function as
 // kFixed did.
 #include "method_table.h"
+#include "method_table_link.h"
 
 #include "getters_internal.h"  // the store/row/condition/relpos getters, install cores
 
@@ -64,16 +65,13 @@ const mt::Entry kEntries[] = {
 #undef DOC
 
 // ── The docstrings and ENGINE marks ────────────────────────────────────────
-struct Note {
-    const char* id;  // "Class.Name"
-    const char* text;
-};
+using mt::Note;
 
 #define METHOD(Class, Name, c_function, flags)
 #define ENGINE(Class, Name, track)
 #define DOC(Class, Name, text) Note{#Class "." #Name, text},
 const Note kDocs[] = {
-    Note{nullptr, nullptr},  // never empty
+    Note{nullptr, nullptr},  // never empty (skipped)
 #include "methods/families.inc"
 };
 #undef DOC
@@ -81,7 +79,7 @@ const Note kDocs[] = {
 #undef ENGINE
 #define ENGINE(Class, Name, track) Note{#Class "." #Name, track},
 const Note kEngine[] = {
-    Note{nullptr, nullptr},  // never empty
+    Note{nullptr, nullptr},  // never empty (skipped)
 #include "methods/families.inc"
 };
 #undef FAMILY
@@ -91,41 +89,28 @@ const Note kEngine[] = {
 #undef SLOT
 #undef GLOBAL_CALL
 
-// The entries with their notes linked, built once. `problem` names a
-// declaration error (a note naming no entry, a repeated entry or note), or
-// is empty.
+// The entries with their notes linked (method_table_link.h), built once.
+// `problem` names a declaration error, or is empty; a table with one is
+// refused everywhere (entries() empty, the Python surface and check()
+// raise SystemError).
 struct Linked {
     std::vector<mt::Entry> entries;
     std::string problem;
 };
 
-int index_of(const std::vector<mt::Entry>& v, const char* id) {
-    for (std::size_t i = 0; i < v.size(); ++i)
-        if (std::strcmp(v[i].id, id) == 0) return static_cast<int>(i);
-    return -1;
-}
-
 Linked link() {
     Linked l;
-    for (const mt::Entry& e : kEntries) {
-        if (index_of(l.entries, e.id) >= 0) l.problem += std::string(" repeated METHOD ") + e.id;
+    std::vector<const char*> ids;
+    for (const mt::Entry& e : kEntries) ids.push_back(e.id);
+    const mt::Links links = mt::link_notes(ids, std::span<const Note>(kDocs).subspan(1),
+                                           std::span<const Note>(kEngine).subspan(1));
+    l.problem = links.problem;
+    for (std::size_t i = 0; i < std::size(kEntries); ++i) {
+        mt::Entry e = kEntries[i];
+        e.doc = links.doc[i];
+        e.engine = links.engine[i];
         l.entries.push_back(e);
     }
-    auto attach = [&l](const Note* notes, std::size_t n, const char* mt::Entry::*field,
-                       const char* what) {
-        for (std::size_t k = 1; k < n; ++k) {
-            const int i = index_of(l.entries, notes[k].id);
-            if (i < 0) {
-                l.problem += std::string(" ") + what + " for no METHOD " + notes[k].id;
-                continue;
-            }
-            if (l.entries[i].*field != nullptr) l.problem += std::string(" repeated ") + what +
-                                                             " " + notes[k].id;
-            l.entries[i].*field = notes[k].text;
-        }
-    };
-    attach(kDocs, std::size(kDocs), &mt::Entry::doc, "DOC");
-    attach(kEngine, std::size(kEngine), &mt::Entry::engine, "ENGINE");
     return l;
 }
 
@@ -402,8 +387,11 @@ namespace dauntless::host::method_table {
 
 std::span<const Entry> entries() {
     const auto& l = method_getters::linked();
+    if (!l.problem.empty()) return {};  // refused: check() names the problem
     return {l.entries.data(), l.entries.size()};
 }
+
+int check() { return method_getters::checked() == nullptr ? -1 : 0; }
 
 const Entry* find_fixed(const char* id) {
     for (const Entry& e : entries())

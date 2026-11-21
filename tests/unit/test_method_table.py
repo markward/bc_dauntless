@@ -526,7 +526,68 @@ def test_the_table_classes_are_unique_engine_classes():
 
 # ── patches and subclasses ──────────────────────────────────────────────────
 
+def _timer_fires(monkeypatch, patch):
+    """How often the NATIVE timer walk (TGTimerManager.tick, C over the
+    timer's native record) fires a repeating timer set to start 1.0, delay
+    1.0 through the C setters, over six 0.5 s ticks -- with `patch(timer)`
+    applied after the C setters ran. Returns (fires, the timer)."""
+    import sys
+    import types
+    from engine.appc.events import (TGEvent_Create, TGEventHandlerObject,
+                                    TGEventManager)
+    from engine.appc.timers import TGTimer, TGTimerManager
+    fired = []
+    mod = types.ModuleType("_mt_timer_probe")
+    mod.cb = lambda obj, ev: fired.append(1)
+    monkeypatch.setitem(sys.modules, "_mt_timer_probe", mod)
+    em = TGEventManager()
+    tm = TGTimerManager(em)
+    dest = TGEventHandlerObject()
+    ev = TGEvent_Create()
+    ev.SetEventType(8061)
+    ev.SetDestination(dest)
+    dest.AddPythonFuncHandlerForInstance(8061, "_mt_timer_probe.cb")
+    t = TGTimer()
+    t.SetTimerStart(1.0)
+    t.SetDelay(1.0)
+    t.SetDuration(-1.0)
+    t.SetEvent(ev)
+    patch(t)
+    tm.AddTimer(t)
+    for _ in range(6):
+        tm.tick(0.5)
+    return len(fired), t
+
+
 def test_patched_method_reaches_python_callers_only(monkeypatch):
+    """The native timer walk reads the timer's record (what the C
+    SetDelay wrote), never GetDelay / SetDelay as the class or the instance
+    has them now: a class-level and an instance-level patch change what a
+    Python caller sees and nothing the walk does."""
+    from engine.appc.timers import TGTimer
+    baseline, _ = _timer_fires(monkeypatch, lambda t: None)
+    assert baseline == 3          # at 1.0, 2.0 and 3.0
+
+    def patch(t):
+        monkeypatch.setattr(TGTimer, "GetDelay", lambda self: 0.25)
+        monkeypatch.setattr(TGTimer, "SetDelay", lambda self, v: None)
+        monkeypatch.setattr(TGTimer, "GetTimerStart", lambda self: 0.0)
+        monkeypatch.setattr(t, "GetDuration", lambda: 0.5, raising=False)
+        t.SetDelay(0.1)           # the patch: the record keeps 1.0
+    fires, t = _timer_fires(monkeypatch, patch)
+    assert fires == baseline      # the walk followed the record
+    assert t.GetDelay() == 0.25   # Python callers: the class patch
+    assert t.GetTimerStart() == 0.0
+    assert t.GetDuration() == 0.5  # ... and the instance patch
+    monkeypatch.undo()
+    assert (t.GetTimerStart(), t.GetDelay(), t.GetDuration()) == \
+        (1.0, 1.0, -1.0)          # the C getters read the record
+
+
+def test_the_c_function_ignores_a_patch_through_the_table(monkeypatch):
+    """The registry's own handle on the C function (what a native caller
+    added by T7+ calls: method_table::entries()), exercised through the
+    test-only method_table_call."""
     from engine.appc.timers import TGTimer
     t = TGTimer()
     t.SetDelay(2.5)
@@ -543,6 +604,15 @@ def test_patched_method_reaches_python_callers_only(monkeypatch):
     assert t.GetDelay() == 2.5
     assert _h.method_table_call(set_id, t, 4.0) is None
     assert t.GetDelay() == 4.0
+
+
+def test_a_second_class_with_a_table_name_from_another_module_is_refused():
+    from engine.appc.timers import TGTimer
+    other = type("TGTimer", (), {"__module__": "tests.unit._mt_other"})
+    with pytest.raises(TypeError, match="engine.appc.timers.TGTimer"):
+        c_getters.install(other)
+    assert "GetDelay" not in vars(other)
+    assert c_getters.class_of("TGTimer") is TGTimer
 
 
 def test_method_table_call_checks_its_receiver():

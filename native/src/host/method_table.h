@@ -32,9 +32,42 @@
 //
 // The Python side (engine/appc/c_getters.py) asks this registry for a
 // class's entries and installs each as an ordinary class attribute; there
-// is no Python twin of the table. A patch or subclass override changes
-// Python callers only: native code calls the C function (`entries()[i]
-// .impl.fn`), never the class attribute (programme spec §3.2).
+// is no Python twin of the table.
+//
+// THE RULE (the phase 2 TARGET; programme spec §3.2, spec §10 "Native
+// callers of a patched or subclass-overridden App method"): a patch or
+// subclass override changes Python callers only; native code calls the C
+// function (`entries()[i].impl.fn`, or the body it names directly), never
+// the class attribute. Task 6 introduces the registry and the rule; it does
+// NOT yet hold everywhere. These existing native readers still honour a
+// patch, an override or an instance attribute, each by a per-type
+// `reaches_fixed` check (getters_internal.h) that falls back to
+// `PyObject_CallMethod*` on the name, or by calling the name outright;
+// each is removed by the task that owns its family (behaviour unchanged
+// until then):
+//   getters_rows.cc  GetConditionPercentage's `self.GetMaxCondition()`
+//                    (:1013-1025; reaches_fixed, else the call)        T9
+//   getters_rows.cc  GetMaxCondition's `prop.GetMaxCondition()` (:940)
+//                    for a non-stock property                          T7
+//   getters_rows.cc  ShipClass.IsCloaked's `cloak.IsCloaked()` (:315)   T9
+//   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
+//   getters_rosters.cc  radius_positive's GetRadius (:46),
+//                    k2 planet GetWorldLocation (:136) and the other
+//                    roster calls (:120, :163, :261)                   T8
+//   frames_rows.cc   the frames table's GetWorldLocation (:150, :174)   T8
+//   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
+//                    GetWorldRotation (:348, :382)                     T13
+//   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
+//                    (:96, :127)                                       T19
+//   subsystem_match.cc  GetCombinedConditionPercentage's
+//                    `self.GetConditionPercentage()` (:189)            T9
+//   host_bindings.cc  the native target rating calls
+//                    StartGetSubsystemMatch / GetNextSubsystemMatch /
+//                    GetCombinedConditionPercentage by attribute       T18
+//   event_bus.cc     GetEventType / GetDestination off the slot getter,
+//                    ProcessEvent and GetPyWrapper on an override
+//                    (:383, :729, :776, :1181, :1446)                  T20
+// A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):
 //   method_table(class_name) -> ((name, id), ...)   in .def order; () when
@@ -95,9 +128,15 @@ struct Entry {
     const char* engine;  // ENGINE's removal track, or nullptr
 };
 
-// Every entry, in registry order (families in kFamilies order, each in
-// .def order).
+// Every entry, in registry order (families in families.inc order, each in
+// .def order). EMPTY when the declaration is inconsistent
+// (method_table_link.h): an inconsistent table is refused, never half-used.
 std::span<const Entry> entries();
+
+// 0 when the declaration is consistent, else -1 with SystemError naming
+// every problem. host_bindings.cc calls it at module init, so an
+// inconsistent table fails the import.
+int check();
 
 // The fixed entry whose id is `id`, or nullptr.
 const Entry* find_fixed(const char* id);

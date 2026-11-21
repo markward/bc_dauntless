@@ -144,11 +144,21 @@ def register_event_bus(events_globals: dict, wrapper_cls) -> None:
 def install(cls) -> None:
     """Install `cls`'s method table entries on it: called by its defining
     module right after the class body. Raises KeyError for a class the
-    table does not name."""
+    table does not name, TypeError for a class named as one already
+    installed from another module."""
     entries = _method_table(cls.__qualname__)
     if not entries:
         raise KeyError("c_getters.install: %s.%s has no method table entry"
                        % (cls.__module__, cls.__qualname__))
+    # The table is keyed by class name: ONE module per name. A class of the
+    # same name from another module is refused (never installed over the
+    # first); the same module's class again (a reload) replaces it.
+    prev = _CLASSES.get(cls.__qualname__)
+    if prev is not None and prev.__module__ != cls.__module__:
+        raise TypeError(
+            "c_getters.install: %s.%s: the method table's %s is %s.%s's"
+            % (cls.__module__, cls.__qualname__, cls.__qualname__,
+               prev.__module__, prev.__qualname__))
     # The module is mid-import, but already in sys.modules: its namespace
     # dict is the one a global call's body would have had as globals.
     module_globals = vars(sys.modules[cls.__module__])
