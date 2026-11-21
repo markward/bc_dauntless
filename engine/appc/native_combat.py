@@ -702,6 +702,17 @@ def reset() -> None:
         _dmg_refusals[k] = 0
     _dmg_ctx[0] = None
     global _pulse_stale
+    if _pulse_stale and _enabled is True:
+        # The stale window is closed with no refresh (a test's reset): every
+        # property template, which outlives the reset (C runtime phase 2
+        # Task 7), reads the launch cache as it stands, resolving nothing
+        # (a script the cache has not learned again reads uncached until
+        # _cache_tube_launch learns it: _push_slot0_rows_of).
+        for h, obj in row_objects():
+            if ((h >> _KIND_SHIFT) == _kind("Property")
+                    and _h.handle_of(obj) == h
+                    and _is_weapon_system_property(obj)):
+                _push_slot0_row(obj)
     _pulse_stale = False
     _counts["native_calls"] = 0
     _counts["fallbacks"] = 0
@@ -2035,10 +2046,9 @@ class OwnedRef(_OwnedRefKind):
     lives). forget_rows hands back the object. A stale handle reads the
     dict copy, if any (never the keep).
 
-    `lazy=True` (`ShipSubsystem._property`, the old PartKeyRefField's
-    rule): a TGModelProperty referent with no row is registered at the
-    push (subsystem properties are shared templates with no `__init__`
-    hook).
+    A property template referent (`ShipSubsystem._property`) has its
+    record from its construction (C runtime phase 2 Task 7: a native
+    object), so it is named like any other referent.
 
     `part_key=True` (`ShipSubsystem._property`: physical_parents.property_of
     reads it): every assignment bumps the part-map generation
@@ -2049,10 +2059,9 @@ class OwnedRef(_OwnedRefKind):
     the row does not. The startfire glue's `_held_target` store
     (host_bindings.cc owned::set_held_target) replicates `_write`."""
 
-    def __init__(self, target: str, key=None, lazy: bool = False,
+    def __init__(self, target: str, key=None,
                  part_key: bool = False, init=NO_INIT) -> None:
         super().__init__(target, None, key)
-        self._lazy = lazy
         self._part_key = part_key
         if init is not NO_INIT and init is not None:
             raise TypeError("an OwnedRef's init is None (a row plan cannot "
@@ -2121,8 +2130,6 @@ class OwnedRef(_OwnedRefKind):
     def _handle(self, value) -> int:
         if value is None:
             return REF_NONE
-        if self._lazy and _slot_of(value) is None and _is_property(value):
-            register(value, "Property")
         return _handle_of(value, self._target)
 
     def _write(self, obj, h, value) -> None:
@@ -3822,24 +3829,18 @@ class NativeRefField(NativeField):
     """A reference to another mirrored object: pushes the referent's handle,
     -1 for None, or -2 (REF_UNREPRESENTABLE) for a referent the mirror cannot
     name: unregistered, or of another kind.
-    ``lazy``: register an unregistered TGModelProperty referent on first push
-    (subsystem properties are shared templates with no ``__init__`` hook).
     Every value is representable (-2), so a write is never checked."""
 
     _total = True
 
-    def __init__(self, target: str, lazy: bool = False, key=None) -> None:
+    def __init__(self, target: str, key=None) -> None:
         super().__init__(None, key)
         self._target = target
-        self._lazy = lazy
 
     def _ref(self, value) -> int:
         if value is None:
             return REF_NONE
         t = _slot_of(value)
-        if t is None and self._lazy and _is_property(value):
-            register(value, "Property")
-            t = _slot_of(value)
         if t is None or (t >> _KIND_SHIFT) != _kind(self._target):
             return REF_UNREPRESENTABLE
         return t
@@ -5465,11 +5466,6 @@ def _audit_shield_watch(sub, row, name) -> None:
             _failures.append((name, "shield_watch_checks"))
 
 
-def _is_property(value) -> bool:
-    from engine.appc.properties import TGModelProperty
-    return isinstance(value, TGModelProperty)
-
-
 def _fields_of(cls) -> tuple:
     """(attribute name, NativeField) for every mirrored attribute of cls."""
     fields = _class_fields.get(cls)
@@ -5995,7 +5991,9 @@ def forget_rows() -> None:
     # (`_target_ship`, `_mount_key`'s) are read back through the row object
     # table, which combat_rows_clear empties below.
     torpedo_table_clear()   # owned torpedo values handed back first
-    for _handle, obj in row_objects():
+    for handle, obj in row_objects():
+        if (handle >> _KIND_SHIFT) == _kind("Property"):
+            continue    # a template's record is no row: it stays (Task 7)
         hand_back_owned(obj)        # the rows are still readable here
         obj.__dict__.pop("_native_pieces_state", None)
     # THE ROW OBJECT TABLE (every kind, the AI walk's included): no row is
@@ -7538,6 +7536,21 @@ def _cache_tube_launch(script) -> None:
         launch = ws.tube_launch_params(ws._resolve_projectile_module(script))
         if launch[0] != ws.LAUNCH_UNCACHED:
             ws._tube_launch_cache[script] = launch
+            _push_slot0_rows_of(script)
+
+
+def _push_slot0_rows_of(script) -> None:
+    """The cache learned `script`'s launch: every live weapon system
+    template whose slot 0 names it reads it now (C runtime phase 2 Task 7:
+    a template outlives a cache reset, so one left uncached by it --
+    forget_rows, a session's earlier cache -- follows the cache, as each
+    fresh row of it was pushed from the cache before)."""
+    for h, obj in row_objects():
+        if ((h >> _KIND_SHIFT) == _kind("Property")
+                and _h.handle_of(obj) == h
+                and _is_weapon_system_property(obj)
+                and _h.property_torpedo_script(obj, 0) == script):
+            _push_slot0_row(obj)
 
 
 @_main_or_queue("_push_ammo_row")
@@ -7556,17 +7569,21 @@ def _push_ammo_row(ammo) -> None:
               float(speed))
 
 
+def _is_weapon_system_property(prop) -> bool:
+    from engine.appc.properties import WeaponSystemProperty
+    return isinstance(prop, WeaponSystemProperty)
+
+
 def _slot0_launch(prop) -> tuple:
-    """(slot0_launch_state, slot0_launch_speed, module) of a torpedo system
-    property: its slot-0 script's cached launch -- the script
-    the kernel launches for a tube with no ammo type
+    """(slot0_launch_state, slot0_launch_speed, module) of a weapon system
+    property: its slot-0 script's cached launch -- the script the kernel
+    launches for a tube with no ammo type
     (`parent.GetProperty().GetTorpedoScript(0)`; fire control native only,
-    M8.2) -- unresolved when it has none (the launch does not fire).
-    Read from the instance dict, so it is safe while the property is still
-    being built."""
+    M8.2) -- unresolved when it has none (the launch does not fire). The
+    script is read from the template's record (property_torpedo_script: no
+    patch of GetTorpedoScript is consulted)."""
     from engine.appc import weapon_subsystems as ws
-    scripts = prop.__dict__.get("_torpedo_scripts")
-    script = scripts.get(0) if isinstance(scripts, dict) else None
+    script = _h.property_torpedo_script(prop, 0)
     if not script:
         return (ws.LAUNCH_UNRESOLVED, 0.0, None)
     state, speed = ws._tube_launch_cache.get(script,
@@ -7578,20 +7595,23 @@ def _slot0_launch(prop) -> tuple:
 
 @_main_or_queue("push_slot0_launch")
 def push_slot0_launch(prop) -> None:
-    """Push a torpedo system property's slot-0 launch (_slot0_launch), its
-    script's launch cached first (_cache_tube_launch, as an ammo type's):
-    at its row's creation, its SetTorpedoScript, a cache re-read."""
-    scripts = prop.__dict__.get("_torpedo_scripts")
-    if isinstance(scripts, dict):
-        _cache_tube_launch(scripts.get(0))
+    """Resolve a weapon system property's slot-0 launch (_slot0_launch) and
+    write it into the template's record, its script's launch cached first
+    (_cache_tube_launch, as an ammo type's): SDK-forced Python -- the
+    resolve imports the SDK projectile module. Called by the template's C
+    SetTorpedoScript(0, ...) (properties_native.h) and by a cache re-read
+    (refresh_pulse_params)."""
+    if not _is_weapon_system_property(prop):
+        return
+    _cache_tube_launch(_h.property_torpedo_script(prop, 0))
     _push_slot0_row(prop)
 
 
 @_main_or_queue("_push_slot0_row")
 def _push_slot0_row(prop) -> None:
-    """Push the property's slot-0 launch as cached now, resolving nothing."""
+    """Write the property's slot-0 launch as cached now, resolving nothing."""
     h = _h.handle_of(prop)
-    if h is None or "_torpedo_scripts" not in prop.__dict__:
+    if h is None:
         return
     state, speed, mod = _slot0_launch(prop)
     # The module a kernel SPAWN of this launch carries, set before the
@@ -7686,125 +7706,6 @@ def refresh_pulse_params() -> None:
             push_slot0_launch(obj)
 
 
-#: The PowerProperty values PowerSubsystem._prop_f reads every tick (its
-#: getter names less "Get"), mirrored on every Property row (mirror.h).
-POWER_PROPERTY_FIELDS = ("PowerOutput", "MainBatteryLimit",
-                         "BackupBatteryLimit", "MainConduitCapacity",
-                         "BackupConduitCapacity")
-#: The RepairSubsystemProperty values RepairSubsystem reads every tick
-#: (GetMaxRepairPoints, GetNumRepairTeams), mirrored on every Property row.
-REPAIR_PROPERTY_FIELDS = ("MaxRepairPoints", "NumRepairTeams")
-#: Every data-bag field a Property row mirrors: their setters push
-#: (properties.TGModelProperty.__getattr__).
-MIRRORED_PROPERTY_FIELDS = frozenset(("MaxCondition",)
-                                     + POWER_PROPERTY_FIELDS
-                                     + REPAIR_PROPERTY_FIELDS)
-
-_INT64_MAX = (1 << 63) - 1
-
-
-def _repair_property_values(prop) -> dict:
-    """The two values as RepairSubsystem's getters read them --
-    ``float(v)`` / ``int(v)`` of the data-bag value, 0.0 / 0 for None --
-    and repair_props_ok: 1 only when both are read that way (no class
-    getter of the name) and convert without raising (an int that fits the
-    row)."""
-    cls = type(prop)
-    ok = 1
-    for name in REPAIR_PROPERTY_FIELDS:
-        if getattr(cls, "Get" + name, None) is not None:
-            ok = 0
-    points, teams = 0.0, 0
-    try:
-        v = prop._data.get(("MaxRepairPoints", ()), None)
-        if v is not None:
-            points = float(v)
-        v = prop._data.get(("NumRepairTeams", ()), None)
-        if v is not None:
-            teams = int(v)
-        if not -_INT64_MAX <= teams <= _INT64_MAX:
-            raise OverflowError(teams)
-    except (TypeError, ValueError, OverflowError):
-        ok, points, teams = 0, 0.0, 0
-    return {"MaxRepairPoints": points, "NumRepairTeams": teams,
-            "repair_props_ok": ok}
-
-
-def _power_property_values(prop) -> dict:
-    """The five values as _prop_f reads them, `float(value or 0.0)` from the
-    data bag, and power_props_ok: 1 only when every one is read that way
-    (no class getter of its name: _prop_f's own probe) and is a float."""
-    vals = {}
-    cls = type(prop)
-    ok = 1
-    for name in POWER_PROPERTY_FIELDS:
-        v = 0.0
-        if getattr(cls, "Get" + name, None) is not None:
-            ok = 0
-        else:
-            try:
-                v = float(prop._data.get((name, ()), None) or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                ok = 0
-                v = 0.0
-        vals[name] = v
-    vals["power_props_ok"] = ok
-    return vals
-
-
-_UNHELD = (TypeError, ValueError, OverflowError)
-
-
-def _chain_values(d) -> tuple:
-    """(chains, chains_ok): each chain's group ids, int() of each and in
-    int64 range; ([], 0) when any does not convert (Stage 3e, our design:
-    the row keeps no partial chain)."""
-    try:
-        chains = []
-        for _label, groups in d.get("_firing_chains") or ():
-            ids = [int(g) for g in groups]
-            for g in ids:
-                _int64(g)
-            chains.append(ids)
-        return chains, 1
-    except _UNHELD:
-        return [], 0
-
-
-def _property_values(prop) -> dict:
-    """Every value a Property row mirrors, read from the object, and the
-    rows' ok flags. Never raises (Stage 3e spec §2.4; our design): a
-    hardpoint value the row cannot hold -- a mod script may set any -- is
-    stored neutral with its flag 0 (MaxCondition_ok, groups_ok, chains_ok,
-    power_props_ok, repair_props_ok), and every native reader of it
-    refuses, counted. Stock hardpoints are numeric: every flag is 1."""
-    pm = prop._data.get(("MaxCondition", ()))
-    d = prop.__dict__
-    # Only a WeaponSystemProperty carries chains (WeaponSystem.GetFiringChains
-    # reads [] from any other); every WeaponProperty may carry Groups.
-    chains, chains_ok = _chain_values(d)
-    try:
-        groups = int(d.get("_groups", 0))
-        _int64(groups)
-        groups_ok = 1
-    except _UNHELD:
-        groups, groups_ok = 0, 0
-    vals = {"_firing_chains": chains, "chains_ok": chains_ok,
-            "_groups": groups, "groups_ok": groups_ok}
-    if pm is None:
-        vals.update(MaxCondition_set=0, MaxCondition=0.0, MaxCondition_ok=1)
-    else:
-        try:
-            vals.update(MaxCondition_set=1, MaxCondition=float(pm),
-                        MaxCondition_ok=1)
-        except _UNHELD:
-            vals.update(MaxCondition_set=0, MaxCondition=0.0,
-                        MaxCondition_ok=0)
-    vals.update(_power_property_values(prop))
-    vals.update(_repair_property_values(prop))
-    return vals
-
-
 def _push_extras(obj, h) -> None:
     flags = _flags(obj, h)
     for name, v in flags.items():
@@ -7824,10 +7725,6 @@ def _push_extras(obj, h) -> None:
         # set before the row into it with the other owned fields.
         if obj is _current_player() and _h.handle_of(obj) is not None:
             push_player()
-    elif k == _kind("Property"):
-        push_property(obj)
-        if _h.handle_of(obj) is not None:
-            push_slot0_launch(obj)
     elif k == _kind("Subsystem"):
         # A pulse cannon's module params are pushed by _push_all AFTER the
         # fields (Stage 7b Task 2): the module is named by `_property`,
@@ -7894,40 +7791,6 @@ def push_field(obj, name: str) -> None:
     through its descriptor. An owned field is no mirrored attribute (its
     row is the only copy): it is skipped."""
     _repush_field(obj, name)
-
-
-@_main_or_queue("push_property")
-def push_property(prop) -> None:
-    """A property value the mirror holds was written: a data-bag entry of
-    MIRRORED_PROPERTY_FIELDS (MaxCondition, the five power values, the two
-    repair values), SetGroups or SetFiringChainString. A value the row
-    cannot hold is stored neutral with its ok flag 0 (_property_values), and
-    the row is kept (Stage 3e): a stale handle raises ValueError (_call)."""
-    h = _h.handle_of(prop)
-    if h is None:
-        return
-    vals = _property_values(prop)
-    # Each value, then its flag (main thread: no reader in between).
-    for name, setter in (("MaxCondition_set", _h.combat_set_i),
-                         ("MaxCondition", _h.combat_set_f),
-                         ("MaxCondition_ok", _h.combat_set_i),
-                         ("_groups", _h.combat_set_i),
-                         ("groups_ok", _h.combat_set_i),
-                         ("_firing_chains", _h.combat_set_id_lists),
-                         ("chains_ok", _h.combat_set_i)):
-        if _h.handle_of(prop) is not None:
-            _call(prop, setter, h, _fid(name), vals[name])
-    for name in POWER_PROPERTY_FIELDS:
-        if _h.handle_of(prop) is not None:
-            _call(prop, _h.combat_set_f, h, _fid(name), vals[name])
-    if _h.handle_of(prop) is not None:
-        _call(prop, _h.combat_set_i, h, _fid("power_props_ok"),
-              vals["power_props_ok"])
-    for name, setter in (("MaxRepairPoints", _h.combat_set_f),
-                         ("NumRepairTeams", _h.combat_set_i),
-                         ("repair_props_ok", _h.combat_set_i)):
-        if _h.handle_of(prop) is not None:
-            _call(prop, setter, h, _fid(name), vals[name])
 
 
 # ── Sets, profiles and globals ───────────────────────────────────────────────
@@ -9633,8 +9496,9 @@ def audit_mirror() -> None:
             continue
         name = type(obj).__name__
         expected = dict(_flags(obj, h))
-        if (h >> _KIND_SHIFT) == _kind("Property"):
-            expected.update(_property_values(obj))
+        # A property template's record has no Python copy (C runtime phase 2
+        # Task 7: its C setters write it): only its slot-0 launch, a cache
+        # of Python's projectile resolve, is checked (below).
         if ((h >> _KIND_SHIFT) == _kind("Subsystem")
                 and expected["weapon_kind"] == 6):
             # Resolved afresh, NOT from the cache the push used: a stale cache
@@ -9644,12 +9508,11 @@ def audit_mirror() -> None:
                 ws.pulse_module_script(obj))
             expected.update(module_ok=ok, launch_speed=speed, lifetime=life)
         if (h >> _KIND_SHIFT) == _kind("Property") and not _pulse_stale \
-                and "_torpedo_scripts" in d:
+                and _is_weapon_system_property(obj):
             # As an ammo type's (below); not inside THE P6 WINDOW, where the
             # row keeps the launch it had until the next K1 entry (M8.3).
             from engine.appc import weapon_subsystems as ws
-            scripts = d.get("_torpedo_scripts")
-            script = scripts.get(0) if isinstance(scripts, dict) else None
+            script = _h.property_torpedo_script(obj, 0)
             if not script:
                 state, speed = ws.LAUNCH_UNRESOLVED, 0.0
             elif script in ws._tube_launch_cache:

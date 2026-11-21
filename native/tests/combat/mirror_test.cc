@@ -141,6 +141,27 @@ TEST(Mirror, ClearInvalidatesAll) {
     EXPECT_FALSE(f.m.valid(o));
 }
 
+// C runtime phase 2 Task 7: a property template's record is a native object
+// its shadow owns, not a mirror row (mirror.h THE NATIVE PROPERTY OBJECT):
+// clear() (a test's combat_clear) keeps it, values and handle; only its
+// shadow's death (unregister_row at the drain) frees it.
+TEST(Mirror, ClearKeepsPropertyRecords) {
+    Fixture f;
+    const int64_t p = f.m.register_row(Kind::Property);
+    f.m.property_mut(p)->MaxCondition = 250.0;
+    f.m.property_mut(p)->members.phaser_width = 0.5;
+    const int64_t o = f.m.register_row(Kind::Object, -1, -1, 5);
+    f.m.clear();
+    EXPECT_FALSE(f.m.valid(o));
+    ASSERT_TRUE(f.m.valid(p));
+    EXPECT_EQ(f.m.property(p)->MaxCondition, 250.0);
+    EXPECT_EQ(f.m.property(p)->members.phaser_width, 0.5);
+    EXPECT_EQ(f.m.get_f(p, Field::MaxCondition), 250.0);
+    f.m.unregister_row(p);
+    EXPECT_FALSE(f.m.valid(p));
+    EXPECT_EQ(f.m.property_mut(p), nullptr);
+}
+
 // ids.unregister(obj_id) / ids.register(obj) (final review M5): an Object
 // row whose Python id stops resolving is not found by its obj_id either,
 // while the row itself (pending a deferred free) stays valid.

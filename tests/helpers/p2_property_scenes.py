@@ -29,8 +29,10 @@ native-objects.md). Four fixtures, recorded by
   ``SetGroups``, ``SetFiringChainString``, the power and repair values,
   non-numeric / overflowing mod values) and, under ``representation_only``,
   the native Property row (``combat_dump``) those writes land in -- Task 7
-  deletes the PropertyRow and RETIRES that half; the ``behaviour`` case is
-  its named replacement: on a fight world, group membership and a fire
+  made that row the template's own native record (mirror.h THE NATIVE
+  PROPERTY OBJECT: the C setters write it, no push), and the half replays
+  unchanged, so it was NOT retired; the ``behaviour`` case is what the
+  values do: on a fight world, group membership and a fire
   after ``SetGroups``, K1 refusing a system whose tubes hold an overflowing
   Groups mask, the power plant's output over ticks after its write, repair
   over ticks after its writes, and a hull whose MaxCondition the row could
@@ -51,8 +53,9 @@ calls them by attribute on ``App.g_kModelPropertyManager``); a native
 manager must keep them reachable that way for Python callers (programme
 spec §3.2: a patch changes Python callers only). ``read_indexed_setter_args``
 and ``subsystem_glow.baked_glow_regions`` are the readers' API the bag is
-read through; the Property row dump (``representation_only``) goes with
-the PropertyRow (Task 7 retires that half).
+read through; the Property row dump (``representation_only``) is the
+template's native record's generic surface since Task 7 (kept: it replays
+unchanged).
 
 RNG: none of these draw on the gameplay RNG (no GetRandomNumber, no module
 ``random``); every case is seeded all the same (p2_surface.seed), so a
@@ -314,10 +317,10 @@ SETUP_CASES = _setup_cases()
 # ── P-c: the Property row view, and what its values DO ──────────────────────
 #
 # Two halves per ship. ``representation_only`` is the native Property row
-# (``combat_dump``) after setup and after each write: Task 7 deletes the
-# PropertyRow, so it RETIRES this half (spec §10: a representation-only
-# vector retired with a named behaviour replacement). ``readback`` and the
-# ``behaviour`` case are that replacement: the App answers each write is
+# (``combat_dump``) after setup and after each write: since Task 7 the
+# template's own native record (its C setters write it; the half replays
+# unchanged, so it was not retired). ``readback`` and the ``behaviour`` case
+# are what the values do: the App answers each write is
 # read back through, and on a fight world what the written values do over
 # ticks (group membership, K1 firing with an overflowing Groups mask, the
 # power plant's output, a repair tick, a value the row could not hold).

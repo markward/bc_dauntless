@@ -1,7 +1,8 @@
 """TGModelProperty.SetPhysicalParent / GetPhysicalParent (physical-parents spec).
 
-A real method on the base class, so the value never lands in the ``_data``
-bag that ``__getattr__`` fills for unknown Set*/Get* names.
+A real method on the base class (a C method of the property method table,
+C runtime phase 2 Task 7), so the value never lands in the data bag that
+``__getattr__`` fills for unknown Set*/Get* names.
 """
 from engine.appc.properties import TGModelProperty, BlinkingLightProperty
 
@@ -30,8 +31,11 @@ def test_none_unsets():
 def test_is_a_real_method_not_the_data_bag():
     p = TGModelProperty("x")
     p.SetPhysicalParent("hull")
-    assert "PhysicalParent" not in {k[0] for k in p._data}
-    assert "SetPhysicalParent" in TGModelProperty.__dict__
+    assert type(TGModelProperty.__dict__["SetPhysicalParent"]).__name__ \
+        == "method_descriptor"
+    assert type(TGModelProperty.__dict__["GetPhysicalParent"]).__name__ \
+        == "method_descriptor"
+    assert p.GetPhysicalParent() == "hull"
 
 
 def test_running_light_inherits_it():

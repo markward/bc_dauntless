@@ -25,7 +25,7 @@ ENGINE with the task that removes it).
 WHEN (our design; Stage 4a Task 3 ruling A): each defining module calls
 `install(<Class>)` right after the class body (engine/core/ids.py,
 engine/appc/{events,objects,ships,subsystems,ai,timers,time_slice,
-particles,sets,projectiles,debris_chunk}.py, App.py), so a method exists
+particles,sets,projectiles,debris_chunk,properties}.py, App.py), so a method exists
 from the moment its class does. Engine modules build objects at import
 (characters.py's `_NULL_MENU` registers a mirror row, calling GetObjID)
 long before App.py finishes; a method installed later would leave them an
@@ -102,7 +102,7 @@ def table() -> tuple:
 def register_child_bodies(num_body, child_body) -> None:
     """Hold engine/appc/subsystems.py's GetNumChildSubsystems /
     GetChildSubsystem bodies for the C getters' non-row calls (Stage 7b
-    Task 2; our design, as register_property_template): taken right after
+    Task 2; our design, as register_vector_templates): taken right after
     the class body, so a later rebinding of the module names is not seen."""
     _h.children_register(num_body, child_body)
 
@@ -111,7 +111,7 @@ def register_vector_templates(point_cls, matrix_cls) -> None:
     """Hold TGPoint3's ``__init__`` / ``Length`` / ``x`` / ``y`` / ``z`` and
     TGMatrix3's ``GetCol`` / ``m01`` / ``m11`` / ``m21`` for
     GetRelativePositionInfo's C fast path (Stage 4b Task 6; our design, as
-    ``register_property_template``): engine/appc/math.py calls this right
+    the other register_* hooks): engine/appc/math.py calls this right
     after both class bodies, before anything could patch them. While a
     class still resolves them to exactly these (decided per type version)
     the getter reads points' slots as doubles; a later patch makes it take
@@ -119,20 +119,10 @@ def register_vector_templates(point_cls, matrix_cls) -> None:
     _h.relpos_register_vectors(point_cls, matrix_cls)
 
 
-def register_property_template(cls) -> None:
-    """Hold TGModelProperty's own `__getattr__` and `_field_value` for the
-    condition getters (Stage 4b Task 5 review fix; our design): GetMaxCondition
-    reads a stock property's data bag in C only while the property's type
-    resolves both to exactly these, so they are taken here, right after the
-    class body (engine/appc/properties.py), before anything could patch
-    them. A later patch is then a per-type mismatch: the Python call."""
-    _h.condition_register_property(cls)
-
-
 def register_event_bus(events_globals: dict, wrapper_cls) -> None:
     """Hold engine/appc/events.py's namespace and `wrapper_cls`'s own
     ``GetPyWrapper`` / ``_owner_gone`` for the C AddEvent (Stage 4d Task 3;
-    our design, as ``register_property_template``): the dispatch reads the
+    our design, as ``register_vector_templates``): the dispatch reads the
     bus's globals (``_freed_types``, ``_SWEEP_SMALL``, ``_release_id`` ...)
     from that namespace at each use, and runs those two methods' bodies
     inline only while a wrapper's type resolves them to exactly these

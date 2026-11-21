@@ -102,7 +102,7 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
     // `float(data-bag value or 0.0)` (power_props_ok: read exactly so).
     double limit = 0.0;
     if (p->_property != -1) {
-        const PropertyRow* prop = p->_property == kRefUnrepresentable
+        const PropertyRecord* prop = p->_property == kRefUnrepresentable
                                       ? nullptr
                                       : m.property(p->_property);
         if (prop == nullptr || prop->power_props_ok != 1) {

@@ -226,25 +226,29 @@ def test_a_queued_push_applies_the_current_value():
     """The MIRRORED rule: a main-thread write after a queued off-main one
     must not be undone by the drain, because a mirrored push re-reads what
     the object holds at the drain (`_main_or_queue`). Every mirrored
-    descriptor field is owned by now (`_radius` since 7b Task 3,
-    `_containing_set` since 7d), so this pins it on a value that is still
-    mirrored: a shared property's MaxCondition, which Python's data bag
-    holds and `push_property` copies to the Property row. The owned rule is
-    the next test's."""
-    from engine.appc.properties import SensorProperty
-    from engine.appc.subsystems import SensorSubsystem
+    descriptor field is owned by now, and a property template's typed
+    values are written by its C setters at the call (C runtime phase 2 Task
+    7: no push to queue), so this pins it on the one mirrored push left on
+    a template: its slot-0 launch (push_slot0_launch, the SDK projectile
+    resolve SetTorpedoScript(0, ...) calls out to). The owned rule is the
+    next test's."""
+    from engine.appc.properties import TorpedoSystemProperty
     nc.configure({})
-    prop = SensorProperty("Sensor Array")
-    SensorSubsystem("A").SetProperty(prop)
+    prop = TorpedoSystemProperty("Torpedoes")
     h = handle_of(prop)
-    _in_thread(lambda: prop.SetMaxCondition(100.0))
+    _in_thread(lambda: prop.SetTorpedoScript(
+        0, "Tactical.Projectiles.PhotonTorpedo"))
     assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
-        (True, "push_property")]
-    prop.SetMaxCondition(300.0)                     # direct
-    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+        (True, "push_slot0_launch")]
+    prop.SetTorpedoScript(0, "Tactical.Projectiles.KlingonTorpedo")  # direct
+    direct = _h.combat_dump(h)["slot0_launch_speed"]
     nc.drain()
-    assert _h.combat_dump(h)["MaxCondition"] == 300.0
+    assert _h.combat_dump(h)["slot0_launch_speed"] == direct
     assert nc.pending_pushes() == []
+    # A typed value is the template's at once, on any thread: nothing queues.
+    _in_thread(lambda: prop.SetMaxCondition(100.0))
+    assert nc.pending_pushes() == []
+    assert _h.combat_dump(h)["MaxCondition"] == 100.0
 
 
 def test_an_off_main_owned_write_beats_a_later_main_write():

@@ -847,7 +847,7 @@ Vec3* vptr(SubsystemRow& r, Field f) {
     }
 }
 
-double* fptr(PropertyRow& r, Field f) {
+double* fptr(PropertyRecord& r, Field f) {
     switch (f) {
         case Field::MaxCondition: return &r.MaxCondition;
         case Field::slot0_launch_speed: return &r.slot0_launch_speed;
@@ -860,7 +860,7 @@ double* fptr(PropertyRow& r, Field f) {
         default: return nullptr;
     }
 }
-int64_t* iptr(PropertyRow& r, Field f) {
+int64_t* iptr(PropertyRecord& r, Field f) {
     switch (f) {
         case Field::MaxCondition_set: return &r.MaxCondition_set;
         case Field::_groups: return &r._groups;
@@ -1257,9 +1257,13 @@ void Mirror::unregister_row(int64_t h) {
 }
 
 void Mirror::clear() {
+    // The property table is NOT cleared: a property template's record is a
+    // native object its shadow owns, not a mirror row (mirror.h THE NATIVE
+    // PROPERTY OBJECT). A template outlives this (a test's combat_clear),
+    // as a global template lives for the whole session; its record goes
+    // with its shadow (unregister_row at the drain).
     clear_table(objects_);
     clear_table(subsystems_);
-    clear_table(properties_);
     clear_table(sets_);
     clear_table(profiles_);
     clear_table(ammo_);
@@ -1534,7 +1538,7 @@ void Mirror::forget_offset_sources() {
 void Mirror::set_id_lists(int64_t h, Field f,
                           const std::vector<std::vector<int64_t>>& lists) {
     if (info(f).type != FieldType::IdLists) bad("not an id-lists field", f);
-    PropertyRow& row = checked(properties_, h, Kind::Property);
+    PropertyRecord& row = checked(properties_, h, Kind::Property);
     if (f != Field::_firing_chains) bad("field not on this row", f);
     row._firing_chains = lists;
     ++epoch_;
@@ -1543,7 +1547,7 @@ void Mirror::set_id_lists(int64_t h, Field f,
 std::vector<std::vector<int64_t>> Mirror::get_id_lists(int64_t h,
                                                        Field f) const {
     if (info(f).type != FieldType::IdLists) bad("not an id-lists field", f);
-    const PropertyRow* row = find(properties_, h, Kind::Property);
+    const PropertyRecord* row = find(properties_, h, Kind::Property);
     if (!row)
         throw std::invalid_argument(
             "combat mirror: stale, freed or wrong-kind handle " +
@@ -1919,7 +1923,10 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
 
 const ObjectRow* Mirror::object(int64_t h) const { return find(objects_, h, Kind::Object); }
 const SubsystemRow* Mirror::subsystem(int64_t h) const { return find(subsystems_, h, Kind::Subsystem); }
-const PropertyRow* Mirror::property(int64_t h) const { return find(properties_, h, Kind::Property); }
+const PropertyRecord* Mirror::property(int64_t h) const { return find(properties_, h, Kind::Property); }
+PropertyRecord* Mirror::property_mut(int64_t h) {
+    return const_cast<PropertyRecord*>(find(properties_, h, Kind::Property));
+}
 const SetRow* Mirror::set(int64_t h) const { return find(sets_, h, Kind::Set); }
 const ProfileRowSet* Mirror::profile(int64_t h) const { return find(profiles_, h, Kind::Profile); }
 const AmmoRow* Mirror::ammo(int64_t h) const { return find(ammo_, h, Kind::Ammo); }

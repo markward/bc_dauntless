@@ -9,14 +9,16 @@ differential compares them in the four modes of
 test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
 built before configure(), then configured).
 
-GetMaxCondition asks the property ``prop.GetMaxCondition()`` exactly as the
-body did: any Exception from that call reads as no property max, and
-``float(pm)`` is outside the try (a non-numeric max raises). The C getter
-answers the stock property's data-bag read itself only where that is the
-same answer (the type reads GetMaxCondition through TGModelProperty's
-__getattr__, unchanged); a property class, instance or bag that could answer
-differently is asked through Python. GetConditionPercentage asks
-``self.GetMaxCondition()`` through the method (a subclass may override it).
+GetMaxCondition asks the property ``prop.GetMaxCondition()`` as the body
+did: any Exception from that call reads as no property max, and
+``float(pm)`` is outside the try (a non-numeric max raises). Since C runtime
+phase 2 Task 7 a property template is a native object, and the C getter --
+native code -- reads its value through the template's own C function (the
+data bag's exact value), never by attribute: a patch or subclass override of
+the PROPERTY's GetMaxCondition changes Python callers only (programme spec
+§3.2). A `_property` that is no template (a test double) is asked by
+attribute. GetConditionPercentage asks ``self.GetMaxCondition()`` through
+the method (a subsystem subclass may override it; Task 9 moves that).
 WeaponSystem.IsDisabled stays a Python override and keeps winning.
 """
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
@@ -253,11 +255,13 @@ def test_the_exception_is_cleared_after_it_is_caught():
     assert sys.exc_info() == (None, None, None)
 
 
-def test_property_classes_and_instances_that_answer_differently():
-    """Each is asked through Python: a class that defines GetMaxCondition,
-    `__getattr__` or `_field_value`; an instance attribute of those names;
-    a bag that is a dict subclass, or missing; a property whose dict was
-    never materialised."""
+def test_a_property_override_or_patch_reaches_python_callers_only(
+        monkeypatch):
+    """The template's value is read by its C function (C runtime phase 2
+    Task 7): a class that overrides GetMaxCondition, a catch-all of its own,
+    an instance attribute of the name, a patch of the class's method or of
+    the bag's __getattr__ -- each changes what a Python caller gets, never
+    what the C getter (native code) reads."""
     class OwnMax(SubsystemProperty):
         def GetMaxCondition(self):
             return 77.0
@@ -268,69 +272,42 @@ def test_property_classes_and_instances_that_answer_differently():
                 return lambda: 66.0
             return SubsystemProperty.__getattr__(self, attr)
 
-    class OwnField(SubsystemProperty):
-        def _field_value(self, field, args=()):
-            return 55.0 if field == "MaxCondition" else None
-
-    class ClassData(SubsystemProperty):
-        _data = {("MaxCondition", ()): 44.0}
-
-    class Bag(dict):
-        def get(self, key, default=None):
-            return 33.0
-
     def plain(p):
         pass
 
-    def class_data(p):
-        del p.__dict__["_data"]
-
     def own_attr(p):
         p.GetMaxCondition = lambda: 22.0
-
-    def own_field_value(p):
-        p._field_value = lambda field, args=(): 11.0
-
-    def bag(p):
-        p._data = Bag(p._data)
-
-    def no_bag(p):
-        del p._data
-    cases = ((OwnMax, plain, 77.0), (OwnGetattr, plain, 66.0),
-             (OwnField, plain, 55.0), (ClassData, class_data, 44.0),
-             (SubsystemProperty, own_attr, 22.0),
-             (SubsystemProperty, own_field_value, 11.0),
-             (SubsystemProperty, bag, 33.0),
-             (SubsystemProperty, no_bag, 100.0))
-    for cls, mutate, want in cases:
+    for cls, mutate, python in ((OwnMax, plain, 77.0),
+                                (OwnGetattr, plain, 300.0),
+                                (SubsystemProperty, own_attr, 22.0)):
         p = cls("P")
-        if cls is not ClassData:
-            p.SetMaxCondition(300.0)
+        p.SetMaxCondition(300.0)
         s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
-        mutate(p)       # after SetProperty: the mirror's push reads the bag
-        assert s.GetMaxCondition() == want, (cls, mutate, want)
+        mutate(p)
+        assert p.GetMaxCondition() == python, (cls, mutate)
+        assert s.GetMaxCondition() == 300.0, (cls, mutate)
         _assert_all(s, (cls.__name__, mutate.__name__))
-
-
-def test_a_patched_property_getattr_is_followed_after_the_first_call(
-        monkeypatch):
-    """The data-bag read is used only while TGModelProperty.__getattr__ is
-    the one it replicates (decided per type version): a class assignment
-    after the first call changes the version, so the patch is called."""
     p = _prop(300.0)
     s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
-    assert s.GetMaxCondition() == 300.0
+    monkeypatch.setattr(SubsystemProperty, "GetMaxCondition",
+                        lambda self, *a: 123.0)
     real = TGModelProperty.__getattr__
-
-    def patched(self, attr):
-        if attr == "GetMaxCondition":
-            return lambda: 123.0
-        return real(self, attr)
-    monkeypatch.setattr(TGModelProperty, "__getattr__", patched)
-    assert s.GetMaxCondition() == 123.0
-    _assert_all(s, "patched")
-    monkeypatch.undo()
+    monkeypatch.setattr(TGModelProperty, "__getattr__",
+                        lambda self, attr: (lambda *a: 456.0)
+                        if attr.startswith("Get") else real(self, attr))
+    assert p.GetMaxCondition() == 123.0
     assert s.GetMaxCondition() == 300.0
+    _assert_all(s, "patched")
+
+
+def test_a_property_without_a_bag_reads_none():
+    """A template whose instance-dict mapping was never made (nothing set
+    through the bag) reads None: the subsystem's own max."""
+    p = SubsystemProperty("P")
+    assert "_bag" not in vars(p)
+    s = _subsystem(ShipSubsystem, p, (100.0, 50.0, 0.5))
+    assert s.GetMaxCondition() == 100.0
+    _assert_all(s, "no bag")
 
 
 def test_float_runs_python_where_the_body_ran_it():
@@ -529,13 +506,10 @@ def test_an_assignment_on_the_class_steers_every_caller(name, monkeypatch):
 
 @pytest.mark.parametrize("mode", _MODES)
 def test_the_getters_run_no_python(mode, monkeypatch):
-    """A stock property's bag, the owned scalars and GetConditionPercentage's
-    own GetMaxCondition are all answered in C: no property __getattr__, no
-    descriptor __get__ runs. Pre-configure the property never registered
-    (its holder's push is what registers it), so its instance dict was never
-    built: the bag is not read in C (the 4a rule: an unbuilt dict takes the
-    generic path, exact and slower), and the property is asked through
-    Python. Touching the dict (`vars`) makes it C there too."""
+    """A property template's value (its C function), the owned scalars and
+    GetConditionPercentage's own GetMaxCondition are all answered in C: no
+    property __getattr__, no descriptor __get__ runs, in every mode (C
+    runtime phase 2 Task 7: a template is native from its construction)."""
     props = []
 
     def make():
@@ -551,79 +525,16 @@ def test_the_getters_run_no_python(mode, monkeypatch):
     calls()
     seen = [n for n in _python_calls(calls)
             if not n.endswith("<locals>.calls")]
-    if mode == "preconfigure":
-        assert set(seen) == {"TGModelProperty.__getattr__",
-                             "TGModelProperty.__getattr__.<locals>.getter",
-                             "TGModelProperty._field_value",
-                             "_hashable_key"}, seen
-        for p in props:
-            vars(p)
-        seen = [n for n in _python_calls(calls)
-                if not n.endswith("<locals>.calls")]
     assert seen == [], seen
 
 
-# ── a property __getattr__ patched before the first call (review fix 1) ─────
-# The bag read's facts (TGModelProperty's own __getattr__ / _field_value) are
-# static in the host module, so each case runs in a fresh process. A patch in
-# place before the first condition-getter call must be CALLED (the body
-# called it), never an error; undoing it returns to the C bag read.
+# ── nothing of the property's Python is held (C runtime phase 2 Task 7) ─────
+# Stage 4b's review fix 1 held TGModelProperty's own __getattr__ /
+# _field_value (condition_register_property) to decide, per type, whether
+# the bag could be read in C. The template's value is its C function's now:
+# there is nothing to register, so nothing a patch made before the first
+# call could poison.
 
-_PATCH_FIRST_PROBE = """
-    import sys
-    import _dauntless_host as h
-    if {skip_registration}:
-        # No eager registration: the facts are resolved lazily, at the
-        # first call, while the patch stands (and so are not the engine's).
-        h.condition_register_property = lambda cls: None
-    from engine.appc.properties import SubsystemProperty, TGModelProperty
-    from engine.appc.subsystems import ShipSubsystem
-    from tests.helpers import oracle_app_getters as oracle
-
-    real = TGModelProperty.__getattr__
-    seen = []
-
-    def wrapped(self, attr):
-        seen.append(attr)
-        return real(self, attr)
-    TGModelProperty.__getattr__ = wrapped
-    p = SubsystemProperty("P")
-    p.SetMaxCondition(300.0)
-    s = ShipSubsystem("S")
-    s._max_condition, s._condition, s._disabled_percentage = 100.0, 30.0, 0.5
-    s.SetProperty(p)
-    vars(p)
-    for name, body in sorted(oracle.CONDITION_GETTERS.items()):
-        want = body(s)
-        del seen[:]
-        got = getattr(s, name)()
-        assert type(got) is type(want) and repr(got) == repr(want), \\
-            (name, got, want)
-        if name != "IsDisabled":
-            assert seen == ["GetMaxCondition"], (name, seen)   # the patch ran
-    TGModelProperty.__getattr__ = real
-    calls = []
-
-    def prof(frame, event, arg):
-        if event == "call":
-            calls.append(frame.f_code.co_qualname)
-    s.GetMaxCondition()
-    sys.setprofile(prof)
-    try:
-        got = (s.GetMaxCondition(), s.GetConditionPercentage())
-    finally:
-        sys.setprofile(None)
-    assert got == (300.0, 0.1), got
-    assert calls == [], calls        # back on the C bag read
-    print("OK")
-"""
-
-
-@pytest.mark.parametrize("skip_registration", [False, True],
-                         ids=["registered", "lazy"])
-def test_a_property_getattr_patched_before_the_first_call(skip_registration):
-    from tests.unit.test_c_getters import _run_isolated
-    r = _run_isolated(_PATCH_FIRST_PROBE.format(
-        skip_registration=skip_registration))
-    assert r.returncode == 0 and r.stdout.strip().endswith("OK"), \
-        (r.stdout[-2000:], r.stderr[-4000:])
+def test_no_property_facts_are_registered():
+    assert not hasattr(_h, "condition_register_property")
+    assert not hasattr(c_getters, "register_property_template")

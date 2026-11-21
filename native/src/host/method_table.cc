@@ -16,6 +16,7 @@
 #include "debris_chunks.h"        // the debris chunks
 #include "event_bus.h"            // the event bus
 #include "particle_records.h"     // the particle controllers
+#include "properties_native.h"    // the property templates
 #include "set_iteration.h"        // SetClass iteration and lookup
 #include "subsystem_match.h"      // the rating's match callbacks
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
@@ -42,6 +43,7 @@ using namespace detail;
 #define METHOD(Class, Name, c_function, flags)
 #define DOC(Class, Name, text)
 #define ENGINE(Class, Name, track)
+#define EXTENSION(Class, Name, why)
 const char* const kFamilies[] = {
 #include "methods/families.inc"
 };
@@ -49,26 +51,30 @@ const char* const kFamilies[] = {
 #undef METHOD
 #undef DOC
 #undef ENGINE
+#undef EXTENSION
 
 // ── The entries ────────────────────────────────────────────────────────────
 #define FAMILY(name)
 #define DOC(Class, Name, text)
 #define ENGINE(Class, Name, track)
+#define EXTENSION(Class, Name, why)
 #define METHOD(Class, Name, c_function, flags)                                         \
     mt::Entry{kFam, #Class, #Name, #Class "." #Name, mt::impl(c_function), flags, nullptr, \
-              nullptr},
+              nullptr, nullptr},
 const mt::Entry kEntries[] = {
 #include "methods/families.inc"
 };
 #undef METHOD
 #undef ENGINE
 #undef DOC
+#undef EXTENSION
 
 // ── The docstrings and ENGINE marks ────────────────────────────────────────
 using mt::Note;
 
 #define METHOD(Class, Name, c_function, flags)
 #define ENGINE(Class, Name, track)
+#define EXTENSION(Class, Name, why)
 #define DOC(Class, Name, text) Note{#Class "." #Name, text},
 const Note kDocs[] = {
     Note{nullptr, nullptr},  // never empty (skipped)
@@ -82,6 +88,15 @@ const Note kEngine[] = {
     Note{nullptr, nullptr},  // never empty (skipped)
 #include "methods/families.inc"
 };
+#undef ENGINE
+#define ENGINE(Class, Name, track)
+#undef EXTENSION
+#define EXTENSION(Class, Name, why) Note{#Class "." #Name, why},
+const Note kExtension[] = {
+    Note{nullptr, nullptr},  // never empty (skipped)
+#include "methods/families.inc"
+};
+#undef EXTENSION
 #undef FAMILY
 #undef METHOD
 #undef ENGINE
@@ -103,12 +118,14 @@ Linked link() {
     std::vector<const char*> ids;
     for (const mt::Entry& e : kEntries) ids.push_back(e.id);
     const mt::Links links = mt::link_notes(ids, std::span<const Note>(kDocs).subspan(1),
-                                           std::span<const Note>(kEngine).subspan(1));
+                                           std::span<const Note>(kEngine).subspan(1),
+                                           std::span<const Note>(kExtension).subspan(1));
     l.problem = links.problem;
     for (std::size_t i = 0; i < std::size(kEntries); ++i) {
         mt::Entry e = kEntries[i];
         e.doc = links.doc[i];
         e.engine = links.engine[i];
+        e.extension = links.extension[i];
         l.entries.push_back(e);
     }
     return l;
@@ -247,10 +264,11 @@ PyObject* method_table_info(PyObject*, PyObject* const* args, Py_ssize_t nargs) 
     if (e == nullptr) return nullptr;
     PyObject* fn = PyLong_FromVoidPtr(reinterpret_cast<void*>(e->impl.fn));
     if (fn == nullptr) return nullptr;
-    return Py_BuildValue("{s:s,s:s,s:s,s:s,s:s,s:N,s:i,s:N,s:N,s:N}", "class", e->cls, "name",
-                         e->name, "id", e->id, "family", e->family, "kind",
+    return Py_BuildValue("{s:s,s:s,s:s,s:s,s:s,s:N,s:i,s:N,s:N,s:N,s:N}", "class", e->cls,
+                         "name", e->name, "id", e->id, "family", e->family, "kind",
                          kind_name(e->impl.kind), "reads", reads_of(*e), "flags", e->flags,
-                         "engine", str_or_none(e->engine), "doc", str_or_none(e->doc), "fn", fn);
+                         "engine", str_or_none(e->engine), "extension",
+                         str_or_none(e->extension), "doc", str_or_none(e->doc), "fn", fn);
 }
 
 // install_method(cls, id, globals) -> None: the entry, as an ordinary

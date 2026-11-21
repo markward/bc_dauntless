@@ -85,8 +85,9 @@ int radius_positive_of(PyObject* self) {
 // a getter not installed -- is the method call itself, so the answer is the
 // call's (our design: the Task 3 radius_positive / call_max_condition
 // rule). IsHidden has no C getter: its body is ObjectClass's own Python
-// function `return self._hidden`, which is read here (the bag_max_condition
-// rule: the type resolves IsHidden to the engine's function under object's
+// function `return self._hidden`, which is read here (the rule Stage 4b's
+// property bag read used, deleted in C runtime phase 2 Task 7: the type
+// resolves IsHidden to the engine's function under object's
 // __getattribute__, per type version, and the instance names no IsHidden),
 // else called. Float maths here, under this file's -ffp-contract=off.
 
@@ -222,7 +223,7 @@ LazyHolder<HiddenFacts> g_hidden_facts;
 FieldRef g_hidden{"engine.appc.objects", "ObjectClass", "_hidden", FieldKind::kScalar};
 
 // The facts, or nullptr when they cannot be had (the caller makes the call;
-// the resolve's own error is cleared, never the body's: as property_facts).
+// the resolve's own error is cleared, never the body's).
 HiddenFacts* hidden_facts() {
     // The import may run Python that resolves them meanwhile: then those
     // are kept (LazyHolder).

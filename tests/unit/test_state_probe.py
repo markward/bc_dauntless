@@ -40,8 +40,10 @@ DICT_READS = frozenset((
     "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
 
 #: The names read from the object's native base, not its attributes: the
-#: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`).
-NATIVE_READS = frozenset(("handle",))
+#: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`), and a
+#: property template's physical parent (Task 7: a typed member of its
+#: record, read by its C function).
+NATIVE_READS = frozenset(("handle", "_physical_parent"))
 
 #: The registered names no object of a stepped k1_fight world holds (a warp
 #: flight, an articulated part, an event, a set's lists, ...): checked by
@@ -176,6 +178,13 @@ def test_dict_reads_are_registered():
 # ── the stock world ──────────────────────────────────────────────────────────
 
 def _old_read(obj, name):
+    if name == "_physical_parent":
+        # The member's App read (the old code's `prop._physical_parent`,
+        # which the C getter returns): unpatched on the stock world.
+        from engine.appc.properties import TGModelProperty
+        if not isinstance(obj, TGModelProperty):
+            raise AttributeError(name)
+        return obj.GetPhysicalParent()
     if name in NATIVE_READS:
         import _dauntless_host as _h
         h = _h.handle_of(obj)
@@ -360,3 +369,17 @@ def test_every_entry_is_read_somewhere_and_every_read_is_registered():
                     fname, n.lineno, n.args[1].value)
     dead = set(state_probe.REGISTRY) - constants
     assert not dead, sorted(dead)
+
+
+def test_keep_puts_a_native_member_back_on_undo():
+    """state_probe.keep (Task 7): a native member has no instance attribute
+    to monkeypatch, so the undo writes it back through its C setter."""
+    from engine.appc.properties import PhaserProperty
+    p = PhaserProperty("Bank")
+    p.SetPhysicalParent("hull")
+    with pytest.MonkeyPatch.context() as mp:
+        state_probe.keep(mp, p, "_physical_parent")
+        assert p.GetPhysicalParent() == "hull"     # arming wrote nothing
+        p.SetPhysicalParent("nacelle")
+        assert state_probe.read(p, "_physical_parent") == "nacelle"
+    assert p.GetPhysicalParent() == "hull"

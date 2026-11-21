@@ -889,10 +889,6 @@ PyMethodDef kDefs[] = {
      "path the installed getter takes on `obj` (tests)."},
     {"slot_getter_pool", fast<slot_getter_pool>(), METH_FASTCALL,
      "slot_getter_pool() -> (trampolines used, capacity) (tests)."},
-    {"condition_register_property", &condition_register_property, METH_O,
-     "condition_register_property(cls): hold TGModelProperty's __getattr__ / "
-     "_field_value for the condition getters' data-bag read "
-     "(properties.py, after the class body)."},
     {"children_register", fast<children_register>(), METH_FASTCALL,
      "children_register(num_body, child_body): hold subsystems.py's "
      "GetNumChildSubsystems / GetChildSubsystem bodies for the child "

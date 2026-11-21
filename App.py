@@ -2032,6 +2032,7 @@ _stub_tracker = _StubTracker()
 
 
 # ── Color consumer tracker ────────────────────────────────────────────────────
+import _dauntless_host as _dauntless_host_for_tracker
 # Records (setter_name, mission, caller_file:line, rgba) for every stub call
 # whose arg list contains a TGColorA.  Off by default — enable only when
 # running the gameloop harness with --color-consumers so frame inspection
@@ -2042,8 +2043,16 @@ class _ColorConsumerTracker:
         # key = (name, mission, caller, rgba) → count
         self._data: dict = {}
 
-    def enable(self): self._enabled = True
-    def disable(self): self._enabled = False
+    # The property templates' C setters test a C bool (properties_native.h):
+    # every change of the state is told to it.
+    def enable(self):
+        self._enabled = True
+        _dauntless_host_for_tracker.property_color_tracking(True)
+
+    def disable(self):
+        self._enabled = False
+        _dauntless_host_for_tracker.property_color_tracking(False)
+
     def is_enabled(self): return self._enabled
 
     def record(self, name, color, caller_file, caller_line):

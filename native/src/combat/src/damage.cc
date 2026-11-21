@@ -136,7 +136,7 @@ void run(Mirror& m, DamageOut& out, Body&& body) {
 double max_condition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
         if (s._property == kRefUnrepresentable) fall_back("_property");
-        const PropertyRow* p = m.property(s._property);
+        const PropertyRecord* p = m.property(s._property);
         if (!p) fall_back("_property");
         if (p->MaxCondition_ok != 1) fall_back("_property MaxCondition");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;

@@ -67,6 +67,52 @@ def _handle(obj):
 
 REGISTRY = {}
 
+#: The fields `keep` can put back (a native member, through its C setter).
+WRITERS = {}
+
+
+def _native_method(cls_name, meth):
+    """A native object's member as its C method answers it: the method
+    table's C function called directly (`_dauntless_host.method_table_call`,
+    as native code calls it), so a patch or subclass override of the method
+    is not what is read. AttributeError for an object of another class."""
+    def entry(obj, *args):
+        from _dauntless_host import method_table, method_table_call
+        from engine.appc import c_getters
+        if not isinstance(obj, c_getters.class_of(cls_name)):
+            raise AttributeError(meth)
+        return method_table_call(dict(method_table(cls_name))[meth], obj,
+                                 *args)
+    entry.__name__ = "native" + meth
+    return entry
+
+
+class _Restore:
+    """A monkeypatch target whose undo writes `old` back through `write`
+    (keep): the first set only arms it."""
+
+    def __init__(self, old, write):
+        self._old, self._write, self._armed = old, write, False
+
+    @property
+    def value(self):
+        return self._old
+
+    @value.setter
+    def value(self, v):
+        if self._armed:
+            self._write(v)
+        self._armed = True
+
+
+def keep(mp, obj, name):
+    """Put `obj`'s field `name` back as it is now when monkeypatch `mp` is
+    undone (a native member has no instance attribute to patch: its C
+    setter writes it back, WRITERS)."""
+    write = WRITERS[name]
+    r = _Restore(read(obj, name), lambda v: write(obj, v))
+    mp.setattr(r, "value", None)
+
 
 def _register(names, make=_attr):
     for name in names:
@@ -78,8 +124,13 @@ def _register(names, make=_attr):
 REGISTRY["handle"] = _handle
 
 # ── Task 7: properties ───────────────────────────────────────────────────────
-# A subsystem property's physical parent (physical_parents.property_of).
-_register(("_physical_parent",))
+# A subsystem property's physical parent (physical_parents.property_of): a
+# typed member of the template's native record since Task 7, read through
+# its C function (never a patch of GetPhysicalParent).
+REGISTRY["_physical_parent"] = _native_method("TGModelProperty",
+                                              "GetPhysicalParent")
+WRITERS["_physical_parent"] = _native_method("TGModelProperty",
+                                             "SetPhysicalParent")
 # The part-slot generation (engine.appc.native_combat's module global; a
 # template's SetName / SetPhysicalParent bump it): p2_property_scenes.
 _register(("_part_gen",))

@@ -108,7 +108,9 @@ def test_the_field_kinds_keep_their_shapes():
     assert d["_arc_set"]._type is bool
     assert d["_radius"]._key == "Subsystem._radius"
     assert d["_position"]._part_key and not d["_direction"]._part_key
-    assert d["_property"]._part_key and d["_property"]._lazy
+    # No lazy registration since C runtime phase 2 Task 7 (a template has
+    # its record from construction).
+    assert d["_property"]._part_key and not hasattr(d["_property"], "_lazy")
     assert not d["_parent_ship"]._part_key
     assert d["_parent_ship"]._target == "Object"
     assert d["_parent_subsystem"]._target == "Subsystem"

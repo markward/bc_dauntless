@@ -735,10 +735,11 @@ int owned_set(PyObject* node, PyObject* name, PyObject* value) {
 // that check to its caller (Task 2 review m3), so the WHOLE exact-type
 // check is here: `type(d) is native_combat.OwnedRef` exactly, `_name`
 // "_current_child", `_key` "ain_current_child", `_target` "AiNode", `_keep`
-// "_current_child_keep", `_lazy` and `_part_key` False (as firesync's
-// stock_descr), decided per RandomAI version tag. Anything else -- another
-// descriptor, a -2 referent, an off-main write, a stale handle, a row-less
-// node -- is PyObject_SetAttr, so the descriptor runs.
+// "_current_child_keep", `_part_key` False (as firesync's stock_descr;
+// `_lazy` went with the lazy property registration, phase 2 Task 7),
+// decided per RandomAI version tag. Anything else -- another descriptor, a
+// -2 referent, an off-main write, a stale handle, a row-less node -- is
+// PyObject_SetAttr, so the descriptor runs.
 struct StockChild {
     PyObject* cls = nullptr;        // engine.appc.ai.RandomAI (strong)
     PyObject* owned_ref = nullptr;  // engine.appc.native_combat.OwnedRef (strong)
@@ -801,7 +802,7 @@ int stock_child_descr(const Names* n, PyObject** out) {
             descr_str_is(d, "_key", "ain_current_child") &&
             descr_str_is(d, "_target", "AiNode") &&
             descr_str_is(d, "_keep", "_current_child_keep") &&
-            descr_attr(d, "_lazy") == Py_False && descr_attr(d, "_part_key") == Py_False)
+            descr_attr(d, "_part_key") == Py_False)
             s.descr = Py_NewRef(d);
         if (PyErr_Occurred()) return -1;
     }

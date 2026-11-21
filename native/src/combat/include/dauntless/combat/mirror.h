@@ -15,6 +15,7 @@
 #include "dauntless/combat/nebula_state.h"
 #include "dauntless/combat/radiation_state.h"
 #include "dauntless/combat/profile_eval.h"
+#include "dauntless/combat/property_members.h"
 #include "dauntless/combat/sensor_state.h"
 #include "dauntless/combat/torpedo_table.h"
 #include "dauntless/transform_store.h"
@@ -332,11 +333,11 @@ enum class Field : int32_t {
     // (native_combat._power_kind: 0 PoweredSubsystem's, 1 TractorBeamSystem's
     // _wants_power, 2 CloakingSubsystem's, 3 a plant, -1 none of these).
     // Property: the five PowerProperty values PowerSubsystem._prop_f reads
-    // every tick, each `float(data-bag value or 0.0)`, and power_props_ok
-    // (1: all five read through the data bag, every value a float; 0: the
-    // plant's piece is Python's). Pushed on every setter of the five
-    // (properties.py), so a shared template's write reaches every plant
-    // whose _property names it.
+    // every tick, each `float(value or 0.0)`, and power_props_ok (1: every
+    // value converts; 0: the plant's piece refuses, counted). Written by the
+    // template's own C setters (C runtime phase 2 Task 7,
+    // properties_native.h), so a shared template's write reaches every
+    // plant whose _property names it.
     _power_subsystem, _powered_consumers,
     _available_power, _main_battery_power, _backup_battery_power,
     _main_conduit_current, _backup_conduit_current, _interval_elapsed,
@@ -360,9 +361,9 @@ enum class Field : int32_t {
     // flag (1: a RepairSubsystem). Property: the RepairSubsystemProperty
     // values RepairSubsystem reads every tick, as GetMaxRepairPoints
     // (`float(v)`) and GetNumRepairTeams (`int(v)`) answer them (0.0 / 0 for
-    // None), and repair_props_ok (1: both read through the data bag, each
-    // converted; 0: the bay's piece is Python's). Pushed on every setter of
-    // the two (properties.py), so a shared template's write reaches every
+    // None), and repair_props_ok (1: both convert and fit; 0: the bay's
+    // piece refuses, counted). Written by the template's own C setters (C
+    // runtime phase 2 Task 7), so a shared template's write reaches every
     // bay whose _property names it.
     _repair_subsystem, _transition_elapsed, _transition_duration,
     _repair_complexity, _queue, _cannot_complete_notified, is_repair_bay,
@@ -425,8 +426,9 @@ enum class Field : int32_t {
     // flag per hardpoint value a mod script may set to something the row
     // cannot hold, as power_props_ok / repair_props_ok: MaxCondition_ok
     // (float(MaxCondition) converts, or it is unset), groups_ok
-    // (int(_groups) converts and fits int64), chains_ok (every chain an
-    // (label, groups) pair whose ids convert and fit). A value that does
+    // (int(_groups) fits int64), chains_ok (every chain's ids fit: since C
+    // runtime phase 2 Task 7 the C parser keeps single digits, so a
+    // template's chains always do; a gtest writes it 0). A value that does
     // not is stored neutral (0.0 / 0 / no chains) with its flag 0, and the
     // row is kept: every native reader of it refuses, counted (the damage
     // chain's `unrepresentable`; the max-condition readers' UnnamedRef;
@@ -1002,25 +1004,47 @@ struct SubsystemRow {
     int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
 };
 
-struct PropertyRow {
+// THE NATIVE PROPERTY OBJECT (C runtime phase 2 Task 7; property_members.h).
+// A property template's record: made when the template is (its __init__,
+// native/src/host/properties_native.cc), carried on its native base and
+// freed with its shadow. It is NOT a mirror of Python state: every field is
+// written by the template's own C setters at the call (no push), and
+// Mirror::clear() (a test's combat_clear) leaves the property table alone
+// -- a template outlives the per-test mirror reset, as a global template
+// lives for the whole session. The fields below are the ones a kernel reads
+// (each named after its Field, the generic surface combat_dump and the
+// gtests use); `members` holds every other typed member.
+struct PropertyRecord {
+    // GetMaxCondition's value converted: MaxCondition_set 0 for None (or
+    // unset), MaxCondition_ok 0 for a value float() refuses (stored 0.0).
     double MaxCondition = 0.0;
     int64_t MaxCondition_set = 0;
-    // One group list per chain, in chain (mode) order; the labels are not
-    // mirrored. Empty for a property with no chains.
+    // One group list per chain, in chain (mode) order (the labels are
+    // members.chain_labels). Empty for a property with no chains.
     std::vector<std::vector<int64_t>> _firing_chains;
+    // GetGroups, int64; a wide value reads 0 with groups_ok 0.
     int64_t _groups = 0;
+    // The slot-0 script's launch (0 not cached, 1 cached, 2 no script / no
+    // module): native_combat.push_slot0_launch writes it, the callout of
+    // SetTorpedoScript(0) (it imports the SDK projectile module).
     int64_t slot0_launch_state = 0;
     double slot0_launch_speed = 0.0;
-    // Power native (Field comment above).
+    // The five PowerProperty values as `float(value or 0.0)`, power_props_ok
+    // 0 when one does not convert (each then 0.0).
     double PowerOutput = 0.0, MainBatteryLimit = 0.0, BackupBatteryLimit = 0.0,
            MainConduitCapacity = 0.0, BackupConduitCapacity = 0.0;
     int64_t power_props_ok = 0;
-    // Cloak and repair native (Field comment above).
+    // The two RepairSubsystemProperty values as float(v) / int(v) (0.0 / 0
+    // for None), repair_props_ok 0 when one does not convert or fit.
     double MaxRepairPoints = 0.0;
     int64_t NumRepairTeams = 0, repair_props_ok = 0;
-    // Stage 3e Task 3 (Field comment above): 0 until pushed, so a row no
-    // push has filled refuses rather than reading a neutral value.
+    // Stage 3e Task 3 (Field comment above). 0 in a record default-built
+    // (a gtest's register_row: it refuses until written); a template's
+    // record starts with all three 1 (properties_native.cc: nothing set
+    // reads neutral).
     int64_t MaxCondition_ok = 0, groups_ok = 0, chains_ok = 0;
+    // Every other typed member (no kernel reads them).
+    PropertyMembers members;
 };
 
 struct AmmoRow {
@@ -1416,7 +1440,13 @@ public:
     // freed or of another kind.
     const ObjectRow* object(int64_t h) const;
     const SubsystemRow* subsystem(int64_t h) const;
-    const PropertyRow* property(int64_t h) const;
+    const PropertyRecord* property(int64_t h) const;
+    // A property template's record for its C methods to write
+    // (properties_native.cc), or nullptr. A write of a field a kernel reads
+    // (the PropertyRecord fields, not its members) is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    PropertyRecord* property_mut(int64_t h);
+    void bump_epoch() { ++epoch_; }
     const SetRow* set(int64_t h) const;
     const ProfileRowSet* profile(int64_t h) const;
     const AmmoRow* ammo(int64_t h) const;
@@ -1482,7 +1512,7 @@ private:
     const TransformStore& store_;
     Table<ObjectRow> objects_;
     Table<SubsystemRow> subsystems_;
-    Table<PropertyRow> properties_;
+    Table<PropertyRecord> properties_;
     Table<SetRow> sets_;
     Table<ProfileRowSet> profiles_;
     Table<AmmoRow> ammo_;

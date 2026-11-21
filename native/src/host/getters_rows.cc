@@ -2,6 +2,7 @@
 // Task 3), the death family (Task 4) and the condition getters (Task 5); see
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "getters_internal.h"
+#include "properties_native.h"
 
 #include "combat_write_apply.h"  // rowobj: the child getters resolve handles
 
@@ -548,22 +549,16 @@ PyObject* ai_is_paused(PyObject* self, PyObject*) {
 // above); `_property` is an OwnedRef (Stage 7b Task 2), read by the kRef
 // replica (owned_ref_object).
 //
-// The property's max. The body calls `prop.GetMaxCondition()`; for a stock
-// property that is TGModelProperty.__getattr__'s generated getter, whose
-// whole effect is `prop._data.get(("MaxCondition", ()), None)`. The C getter
-// does that dict read itself only where it is the same answer (our design,
-// the brief's ruling, decided per type version and never per call): the
-// property's type resolves GetMaxCondition through TGModelProperty's own
-// __getattr__ and _field_value (no class defines GetMaxCondition or `_data`;
-// object's __getattribute__), and the instance names neither method and
-// holds `_data` as an exact dict. Anything else is the Python call. The
-// mirror's Property row (MaxCondition / _set / _ok) is NOT read: the body
-// read the bag, and the row is only a copy pushed by push_property (a
-// property no holder has pushed has none; test_stage4b_condition_getters.py
-// pins that a row that disagrees with the bag is not what the getter reads).
-// `_hashable_key(())` is `()` (`hash(())` succeeds): the helper is the held
-// module global's behaviour, not looked up per call (the Appc contract, as
-// Task 3's held callees).
+// The property's max. The body calls `prop.GetMaxCondition()`; for a property
+// template that is its C method (properties_native.h), whose whole effect is
+// the data bag's `(("MaxCondition", ()),)` entry -- the exact value set, or
+// None: read here by that C function itself (max_condition_value), never by
+// the attribute (C runtime phase 2 Task 7, programme spec §3.2: a patch or
+// subclass override of the property's GetMaxCondition changes Python
+// callers only). A `_property` that is no property template (a test double)
+// is asked by attribute: there is no C function to call. The record's
+// converted MaxCondition (the kernels' read) is not used: the body read the
+// value, and float() of it is the body's own step below.
 
 namespace {
 
@@ -579,24 +574,6 @@ FieldRef g_condition{"engine.appc.subsystems", "ShipSubsystem", "_condition",
 FieldRef g_disabled_percentage{"engine.appc.subsystems", "ShipSubsystem",
                                "_disabled_percentage", FieldKind::kScalar};
 
-// What the stock property read needs, resolved once (held for good), or
-// nullptr with the import's error (tried again next time).
-struct PropertyFacts {
-    PyObject* getattr_fn = nullptr;      // TGModelProperty.__dict__["__getattr__"]
-    PyObject* field_value_fn = nullptr;  // TGModelProperty.__dict__["_field_value"]
-    getattrofunc getattro = nullptr;     // TGModelProperty's tp_getattro
-    PyObject* key = nullptr;             // ("MaxCondition", ())
-    PyObject* get_max = nullptr;         // "GetMaxCondition", interned
-    PyObject* getattr_name = nullptr;    // "__getattr__"
-    PyObject* field_value = nullptr;     // "_field_value"
-    PyObject* data = nullptr;            // "_data"
-    TypeVerdicts verdicts{};
-
-    bool ready() const { return key != nullptr; }
-    void drop();
-    int build();
-};
-
 // "GetMaxCondition", interned, or nullptr with MemoryError (tried again
 // next time).
 PyObject* get_max_name() {
@@ -606,6 +583,7 @@ PyObject* get_max_name() {
 
 
 }  // namespace
+
 
 // The class's own function `name`, checked to be the engine's (defined in
 // its module's namespace `module_dict` under that qualname), or nullptr (a
@@ -625,159 +603,6 @@ PyObject* own_function(PyObject* cls, PyObject* module_dict, const char* name,
 }
 
 namespace {
-
-void PropertyFacts::drop() {
-    Py_CLEAR(getattr_fn);
-    Py_CLEAR(field_value_fn);
-    Py_CLEAR(key);
-    Py_CLEAR(get_max);
-    Py_CLEAR(getattr_name);
-    Py_CLEAR(field_value);
-    Py_CLEAR(data);
-}
-
-// The facts of TGModelProperty `cls` (its module's namespace `md`) into
-// *out: 0, or -1 with an error (*out left empty).
-int resolve_property_facts(PyObject* cls, PyObject* md, PropertyFacts* out) {
-    PropertyFacts n;
-    bool ok = PyType_Check(cls);
-    if (!ok) PyErr_SetString(PyExc_TypeError, "condition getters: TGModelProperty is not a class");
-    if (ok) ok = (n.getattr_fn = own_function(cls, md, "__getattr__",
-                                              "TGModelProperty.__getattr__",
-                                              "condition getters")) != nullptr;
-    if (ok) ok = (n.field_value_fn = own_function(cls, md, "_field_value",
-                                                  "TGModelProperty._field_value",
-                                                  "condition getters")) != nullptr;
-    if (ok) n.getattro = reinterpret_cast<PyTypeObject*>(cls)->tp_getattro;
-    if (ok) ok = (n.get_max = Py_XNewRef(get_max_name())) != nullptr;
-    if (ok) ok = (n.getattr_name = PyUnicode_InternFromString("__getattr__")) != nullptr;
-    if (ok) ok = (n.field_value = PyUnicode_InternFromString("_field_value")) != nullptr;
-    if (ok) ok = (n.data = PyUnicode_InternFromString("_data")) != nullptr;
-    if (ok) {
-        PyObject* empty = PyTuple_New(0);
-        PyObject* field = empty ? PyUnicode_FromString("MaxCondition") : nullptr;
-        n.key = field ? PyTuple_Pack(2, field, empty) : nullptr;
-        Py_XDECREF(field);
-        Py_XDECREF(empty);
-        ok = n.key != nullptr;
-    }
-    if (!ok) {
-        n.drop();
-        return -1;
-    }
-    *out = n;
-    return 0;
-}
-
-// The lazy resolve: TGModelProperty from its module.
-int PropertyFacts::build() {
-    PyObject* m = PyImport_ImportModule("engine.appc.properties");
-    PyObject* cls = m ? attr_of(m, "TGModelProperty") : nullptr;
-    const int rc = cls ? resolve_property_facts(cls, PyModule_GetDict(m), this) : -1;
-    Py_XDECREF(cls);
-    Py_XDECREF(m);
-    return rc;
-}
-
-// The facts, held for good. Taken EAGERLY (our design): properties.py
-// registers TGModelProperty right after its class body
-// (c_getters.register_property_template -> condition_register_property),
-// so the held __getattr__ / _field_value are the pristine ones, and a later
-// patch is only ever seen as a per-type mismatch (the Python call).
-LazyHolder<PropertyFacts> g_property_facts;
-
-// The facts, or nullptr when they cannot be had: then the bag is never
-// read in C and every property is asked through Python. NEVER raises: the
-// resolve is not part of the body, so a failure of it (no registration
-// and a lazy resolve that finds the functions already replaced, an import
-// failure) clears the error it made itself and the caller makes the
-// body's own call (Task 5 review fix 1). No error is pending on entry.
-PropertyFacts* property_facts() {
-    // The import may run Python that registers the facts meanwhile: then
-    // those are kept (LazyHolder).
-    PropertyFacts* f = g_property_facts.get();
-    if (f == nullptr) PyErr_Clear();  // this resolve's own error, never the body's
-    return f;
-}
-
-
-}  // namespace
-
-// condition_register_property(cls) -> None: hold TGModelProperty's facts
-// (properties.py, right after the class body). A second registration (a
-// reload) replaces them and forgets every per-type verdict. Raises
-// TypeError / SystemError when `cls` is not the engine's class.
-PyObject* condition_register_property(PyObject*, PyObject* cls) {
-    if (!PyType_Check(cls)) {
-        PyErr_Format(PyExc_TypeError,
-                     "condition_register_property: cls must be a class, not %.100s",
-                     Py_TYPE(cls)->tp_name);
-        return nullptr;
-    }
-    PyObject* modname = PyObject_GetAttrString(cls, "__module__");
-    PyObject* m = modname ? PyImport_GetModule(modname) : nullptr;
-    Py_XDECREF(modname);
-    if (m == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "condition_register_property: the class's module is not loaded");
-        return nullptr;
-    }
-    PropertyFacts n;
-    const int rc = resolve_property_facts(cls, PyModule_GetDict(m), &n);
-    Py_DECREF(m);
-    if (rc < 0) return nullptr;
-    g_property_facts.held.drop();
-    g_property_facts.held = n;
-    Py_RETURN_NONE;
-}
-
-namespace {
-
-// `prop.GetMaxCondition()` answered by the bag read: 1 with *pm (a new
-// reference; nullptr with the dict lookup's error, which the body's try
-// sees), 0 when the read is not provably the same, or the facts cannot be
-// had (the caller makes the Python call; nothing observable ran).
-int bag_max_condition(PyObject* prop, PyObject** pm) {
-#if defined(Py_GIL_DISABLED)
-    // Platform: the verdict cache is unlocked (as from_dict).
-    (void)prop;
-    (void)pm;
-    return 0;
-#else
-    PropertyFacts* f = property_facts();
-    if (f == nullptr) return 0;
-    PyTypeObject* t = Py_TYPE(prop);
-    const bool stock = f->verdicts.get(t, [f](PyTypeObject* x) {
-        return x->tp_getattro == f->getattro &&
-               _PyType_Lookup(x, getattribute_name()) == object_getattribute() &&
-               _PyType_Lookup(x, f->get_max) == nullptr &&
-               _PyType_Lookup(x, f->getattr_name) == f->getattr_fn &&
-               _PyType_Lookup(x, f->field_value) == f->field_value_fn &&
-               _PyType_Lookup(x, f->data) == nullptr;
-    });
-    if (!stock) return 0;
-    // The instance dict, after the last point Python could run (the
-    // resolve's import): str keys only, so these lookups run none.
-    PyObject* d = k1_built_dict(prop);
-    if (d == nullptr || !str_keys_only(d)) return 0;
-    if (PyDict_GetItemWithError(d, f->get_max) != nullptr ||
-        PyDict_GetItemWithError(d, f->field_value) != nullptr)
-        return 0;
-    PyObject* data = PyDict_GetItemWithError(d, f->data);
-    if (data == nullptr || !PyDict_CheckExact(data)) return 0;
-    // dict.get(key, None): the lookup a key's __eq__ may run is the body's
-    // own (an exact dict's get cannot be replaced). Held across it.
-    fast_hit(kFastBagRead);
-    Py_INCREF(data);
-    PyObject* v = PyDict_GetItemWithError(data, f->key);
-    Py_XINCREF(v);
-    const bool err = v == nullptr && PyErr_Occurred();
-    Py_DECREF(data);
-    *pm = err ? nullptr : (v ? v : Py_NewRef(Py_None));
-    return 1;
-#endif
-}
 
 // A value read for the body's arithmetic: a double where it is a float (a
 // float row, or an exact float object), else the object (a new reference).
@@ -931,14 +756,17 @@ int max_condition(PyObject* self, Num* out) {
     if (prop != Py_None) {
         // try: pm = prop.GetMaxCondition() / except Exception: pm = None
         PyObject* pm = nullptr;
-        if (bag_max_condition(prop, &pm) == 0) {
+        const int got = properties::max_condition_value(prop, &pm);
+        if (got == 1) {
+            fast_hit(kFastBagRead);  // the template's C function, not the attribute
+        } else if (got == 0) {
             PyObject* name = get_max_name();
             if (name == nullptr) {
                 Py_DECREF(prop);
                 return -1;
             }
             pm = PyObject_CallMethodNoArgs(prop, name);
-        }
+        }  // got < 0: pm nullptr with the error, which the body's try sees
         Py_DECREF(prop);
         if (pm == nullptr) {
             if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;

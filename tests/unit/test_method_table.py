@@ -15,7 +15,10 @@ What is pinned here:
   global call or C function, spelled as BASE's kFixed spelled it), same
   calling convention, same docstring;
 - the table matches BC's measured surface (`surface_of`), or the `.def`
-  marks the entry ENGINE with the task that removes it (none at the END);
+  marks the entry ENGINE with the task that removes it (none at the END),
+  or EXTENSION: a permanent Dauntless extension of the class's surface the
+  engine relies on (C runtime phase 2 Task 7: the property family's hoisted
+  accessors), pinned below so adding one is deliberate;
 - a Python-level patch or subclass override changes Python callers only:
   native code calls the C function (programme spec §3.2);
 - the property data bag masks every public TGObject name, however late it
@@ -362,6 +365,41 @@ ENGINE = {
 }
 
 
+#: The entries the tasks after Task 6 added, per family (C runtime phase 2
+#: Task 7: every App method of the 29 property classes).
+ADDED = {"property": 233}
+
+#: The EXTENSION entries: ours, permanent (not removed by any task), each
+#: where the deleted Python method sat (C runtime phase 2 Task 7: the
+#: property surface is unchanged). Adding one is deliberate.
+EXTENSIONS = {
+    *{("TGModelProperty", n) for n in (
+        "SetPosition", "GetPosition", "GetPositionTG", "SetPhysicalParent",
+        "GetPhysicalParent")},
+    *{("SubsystemProperty", n) for n in (
+        "GetTargetable", "SetIconNum", "GetIconNum", "SetIconPositionX",
+        "GetIconPositionX", "SetIconPositionY", "GetIconPositionY",
+        "SetIconAboveShip", "IsIconAboveShip", "SetIndicatorIconNum",
+        "GetIndicatorIconNum", "SetIndicatorIconPositionX",
+        "GetIndicatorIconPositionX", "SetIndicatorIconPositionY",
+        "GetIndicatorIconPositionY")},
+    *{("WeaponProperty", n) for n in (
+        "GetDirection", "SetDirection", "GetRight", "SetRight", "GetUp",
+        "SetUp", "GetOrientationForward", "GetOrientationUp",
+        "GetOrientationRight", "SetOrientation")},
+    *{("EnergyWeaponProperty", n) for n in (
+        "SetLength", "GetLength", "SetWidth", "GetWidth",
+        "SetLengthTextureTilePerUnit", "GetLengthTextureTilePerUnit",
+        "GetArcWidthAngles", "SetArcWidthAngles", "GetArcHeightAngles",
+        "SetArcHeightAngles")},
+    ("ShieldProperty", "SetSkinShielding"),
+    ("ShieldProperty", "GetSkinShielding"),
+    *{("WeaponSystemProperty", n) for n in (
+        "GetAimedWeapon", "SetTorpedoScript", "GetTorpedoScript",
+        "GetFiringChains")},
+}
+
+
 def _cls(module, qualname):
     obj = importlib.import_module(module)
     for part in qualname.split("."):
@@ -479,9 +517,19 @@ def test_the_136_base_entries_resolve_identically():
         src_cls, src_name = old.split(".")
         assert _h.method_table_info(_id(cls_name, name))["fn"] == \
             _h.method_table_info(_id(src_cls, src_name))["fn"] != 0
-    # ... and nothing else is in the registry yet.
-    assert len(_entries()) == 136
-    assert len(c_getters.INSTALLED) == 136
+    # ... and nothing else is in the registry but the families later tasks
+    # added (ADDED).
+    by_family = {}
+    for _cls_name, info in _entries():
+        by_family[info["family"]] = by_family.get(info["family"], 0) + 1
+    base_families = {}
+    for module, qualname, meth, *_rest in BASE:
+        fam = _h.method_table_info(_id(qualname, meth))["family"]
+        base_families[fam] = base_families.get(fam, 0) + 1
+    assert {f: n - base_families.get(f, 0) for f, n in by_family.items()
+            if n != base_families.get(f, 0)} == ADDED
+    assert len(_entries()) == 136 + sum(ADDED.values())
+    assert len(c_getters.INSTALLED) == len(_entries())
 
 
 # ── the table matches BC's surface ──────────────────────────────────────────
@@ -500,19 +548,29 @@ def _bc_surface(cls_name):
 
 def test_method_table_matches_surface():
     """Every entry's name is on its class's BC surface, or its `.def` marks
-    it ENGINE with the task that removes it (ruling: none at the END)."""
+    it ENGINE with the task that removes it (ruling: none at the END), or
+    EXTENSION (ours, permanent, pinned: EXTENSIONS)."""
     marked = {}
+    extended = set()
     for cls_name, info in _entries():
         key = (cls_name, info["name"])
         on_surface = info["name"] in _bc_surface(cls_name)
+        if info["extension"] is not None:
+            assert info["engine"] is None, key
+            assert not on_surface, "%s.%s is BC surface but marked EXTENSION" % key
+            assert info["extension"].startswith("ours: "), (key, info["extension"])
+            extended.add(key)
+            continue
         if info["engine"] is None:
-            assert on_surface, "%s.%s is not BC surface and not ENGINE" % key
+            assert on_surface, \
+                "%s.%s is not BC surface and not ENGINE / EXTENSION" % key
             continue
         assert not on_surface, "%s.%s is BC surface but marked ENGINE" % key
         m = re.match(r"T(\d+): \S", info["engine"])
         assert m and 7 <= int(m.group(1)) <= 20, (key, info["engine"])
         marked[key] = "T" + m.group(1)
     assert marked == ENGINE
+    assert extended == EXTENSIONS
 
 
 def test_the_table_classes_are_unique_engine_classes():

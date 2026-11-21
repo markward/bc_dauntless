@@ -29,6 +29,15 @@
 //       (engine/appc/app_surface_generated.py) with the task that removes
 //       it. Ruling: allowed only with a removal track, and the END state of
 //       the programme has none (tests/unit/test_method_table.py).
+//   EXTENSION(Class, Name, "why")
+//       Marks an entry whose name is NOT on its class's BC surface but is a
+//       permanent Dauntless extension of it the engine relies on (C runtime
+//       phase 2 Task 7: the property family's hoisted accessors -- an icon
+//       setter on SubsystemProperty where BC has it on WeaponProperty, the
+//       physical-parents spec's SetPhysicalParent, ...). Not removed: the
+//       set is pinned by tests/unit/test_method_table.py (EXTENSIONS), so
+//       adding one is deliberate. An entry is never both ENGINE and
+//       EXTENSION.
 //
 // The Python side (engine/appc/c_getters.py) asks this registry for a
 // class's entries and installs each as an ordinary class attribute; there
@@ -47,8 +56,6 @@
 // until then):
 //   getters_rows.cc  GetConditionPercentage's `self.GetMaxCondition()`
 //                    (:1013-1025; reaches_fixed, else the call)        T9
-//   getters_rows.cc  GetMaxCondition's `prop.GetMaxCondition()` (:940)
-//                    for a non-stock property                          T7
 //   getters_rows.cc  ShipClass.IsCloaked's `cloak.IsCloaked()` (:315)   T9
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   getters_rosters.cc  radius_positive's GetRadius (:46),
@@ -67,6 +74,10 @@
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
+// (Task 7 removed GetMaxCondition's `prop.GetMaxCondition()`: a property
+// template's value is read by its C function, properties_native.h
+// max_condition_value; only a `_property` that is no property template --
+// a test double -- is still asked by attribute.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):
@@ -75,7 +86,8 @@
 //   method_table_classes() -> (class_name, ...)      registry order
 //   method_table_families() -> (family, ...)         registry order
 //   method_table_info(id) -> {class, name, id, family, kind, reads, flags,
-//                             engine, doc, fn}       (tests, install_all)
+//                             engine, extension, doc, fn}
+//                                                    (tests, install_all)
 //   install_method(cls, id, globals) -> None         c_getters.install
 //   method_table_call(id, obj, *args)                TEST ONLY: the entry's
 //                                                    C function called as
@@ -126,6 +138,7 @@ struct Entry {
     int flags;
     const char* doc;     // DOC's text, or nullptr
     const char* engine;  // ENGINE's removal track, or nullptr
+    const char* extension;  // EXTENSION's reason, or nullptr
 };
 
 // Every entry, in registry order (families in families.inc order, each in

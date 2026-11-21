@@ -980,27 +980,24 @@ def test_dropped_impulse_ref_is_refused(what):
 
 
 def test_dropped_pod_property_is_refused():
-    """Final fix wave (M-5), Stage 3e Task 6: a pod whose Property has no
-    row (row-less via forget_rows (3e Task 6): its `_property` pushes as
-    -2) is met inside impulse_fractions, past ies_of's engine and pod
-    checks. It is the same case as a row-less engine or pod ref: a
-    dropped_ref refusal, the ship held still."""
-    from engine.appc.properties import SubsystemProperty
+    """Final fix wave (M-5), Stage 3e Task 6: a pod whose `_property` the
+    mirror cannot name (it pushes as -2) is met inside impulse_fractions,
+    past ies_of's engine and pod checks. It is the same case as a row-less
+    engine or pod ref: a dropped_ref refusal, the ship held still. Since C
+    runtime phase 2 Task 7 a property template always has its record (a
+    native object: forget_rows keeps it), so the -2 is a `_property` that is
+    no template at all."""
     pSet = _set("S")
     ship = _ship("PodProp", pSet, (0.01, 0.0, 0.0))
     _fly(ship)
     pod = ship.GetImpulseEngineSubsystem().GetChildSubsystem(1)
-    prop = SubsystemProperty("pod1")
-    prop.SetMaxCondition(2600.0)
-    pod.SetProperty(prop)
-    assert handle_of(prop) is not None
-    # A referenced Property registers lazily at its holder's push, so the
-    # resync would give it a row again: not this one (a test-only block).
-    real = nc._is_property
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(nc, "_is_property", lambda v: v is not prop and real(v))
-        forget_row(prop)
-    assert handle_of(prop) is None
+
+    class _NoTemplate:
+        """A `_property` that is no property template (a mod's object)."""
+
+    pod.SetProperty(_NoTemplate())
+    assert _h.combat_get_ref(handle_of(pod), nc._fid("_property")) \
+        == nc.REF_UNREPRESENTABLE
     counts = _held_still(ship)
     assert _refusals(counts) == {"dropped_ref": 30}, counts
 

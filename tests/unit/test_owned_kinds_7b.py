@@ -53,7 +53,7 @@ class _Sub(ShipSubsystem):
     ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
     kids = nc.OwnedRefList("Subsystem", key="_children")
     t = nc.OwnedRef("Object", key="_target")
-    prop = nc.OwnedRef("Property", key="_property", lazy=True)
+    prop = nc.OwnedRef("Property", key="_property")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
         pass
@@ -603,11 +603,13 @@ def test_owned_ref_keeps_an_unnameable_referent_in_the_keep():
     _no_owned_name_in_dict(o)
 
 
-def test_owned_ref_lazy_registers_a_property_referent():
+def test_owned_ref_names_a_property_referent_by_its_record():
+    """A template is a native object with its record from construction (C
+    runtime phase 2 Task 7): no lazy registration at the holder's push."""
     from engine.appc.properties import TGModelProperty
     o = _sub()
-    prop = TGModelProperty("a template: no row until a holder pushes it")
-    assert handle_of(prop) is None
+    prop = TGModelProperty("a template: its record from construction")
+    assert handle_of(prop) is not None
     o.prop = prop
     assert handle_of(prop) is not None
     assert _h.combat_get_ref(_row(o), nc._fid("_property")) \
@@ -619,7 +621,7 @@ def test_owned_ref_lazy_registers_a_property_referent():
 
 class _SubPart(ShipSubsystem):
     pos = nc.OwnedPoint(key="_position", part_key=True)
-    pprop = nc.OwnedRef("Property", key="_property", lazy=True, part_key=True)
+    pprop = nc.OwnedRef("Property", key="_property", part_key=True)
     plain_pos = nc.OwnedPoint(key="_direction")
     plain_ref = nc.OwnedRef("Object", key="_target")
 

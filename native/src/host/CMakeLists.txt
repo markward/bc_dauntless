@@ -18,6 +18,7 @@ set(HOST_BINDINGS_SOURCES
     frame_dump.cc
     combat_write_apply.cc
     native_base.cc
+    properties_native.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc
@@ -91,6 +92,9 @@ set(HOST_BINDINGS_SOURCES
 #                        frame shift's additions, the velocity and the
 #                        discontinuity guard (attached_sources.pump), the
 #                        deleted Python's arithmetic
+#   properties_native.cc the property templates (C runtime phase 2 Task 7):
+#                        WeaponProperty.SetOrientation's Right = Forward x
+#                        Up, the deleted Python's products and differences
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -191,6 +195,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     audio_attach.cc
     contacts_refresh.cc
     subsystem_match.cc
+    properties_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

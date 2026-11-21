@@ -563,12 +563,13 @@ def test_the_draw_store_is_c_for_the_stock_descriptor():
 
 
 @pytest.mark.parametrize("attr,value", [
-    ("_lazy", True), ("_part_key", True), ("_target", "Object"),
+    ("_part_key", True), ("_target", "Object"),
     ("_key", "ain_contained"), ("_keep", "_other_keep"),
 ])
 def test_a_descriptor_that_is_not_stock_is_called(monkeypatch, attr, value):
     """Every part of the stock check is the caller's (ref_store leaves
-    `_key`, `_target`, `_lazy` and `_part_key` to it): a descriptor
+    `_key`, `_target` and `_part_key` to it; `_lazy` went with the lazy
+    property registration, C runtime phase 2 Task 7): a descriptor
     differing in any one runs through setattr. RandomAI's version tag is
     bumped (a class attribute set) so the cached verdict is re-decided."""
     d = vars(RandomAI)["_current_child"]

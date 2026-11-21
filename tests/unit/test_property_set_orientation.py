@@ -68,8 +68,9 @@ def test_set_orientation_available_on_pulse_and_tractor():
 def test_orientation_does_not_leak_to_data_bag():
     p = PhaserProperty("DorsalPhaser1")
     p.SetOrientation(TGPoint3(-1.0, 0.0, 0.0), TGPoint3(0.0, 0.0, 1.0))
-    leaks = [k for k in p._data.keys() if k[0] == "Orientation"]
-    assert leaks == [], f"SetOrientation fell through to data-bag: {leaks}"
+    assert _typed(PhaserProperty, "SetOrientation"), \
+        "SetOrientation falls through to the data bag"
+    assert p.GetDirection().x == -1.0
 
 
 def test_set_orientation_returns_fresh_copies():
@@ -118,8 +119,8 @@ def test_position_orientation_property_three_arg_round_trip():
 def test_position_orientation_property_does_not_leak_to_data_bag():
     p = PositionOrientationProperty("ViewscreenForward")
     p.SetOrientation(TGPoint3(0, 1, 0), TGPoint3(0, 0, 1), TGPoint3(1, 0, 0))
-    leaks = [k for k in p._data.keys() if k[0] == "Orientation"]
-    assert leaks == []
+    assert _typed(PositionOrientationProperty, "SetOrientation")
+    assert p.GetForward().y == 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -163,3 +164,10 @@ def test_dorsal_phaser1_arc_accepts_target_to_port():
     emitter = _FakeEmitter(p.GetDirection(), p.GetRight(), arc_w, arc_h)
     assert _emitter_in_arc(emitter, ship=None,
                            aim_world=TGPoint3(-1.0, 0.0, 0.0)) is True
+
+
+def _typed(cls, name):
+    """`name` resolves on the class to a C method of the property method
+    table (C runtime phase 2 Task 7), so a call never reaches the data bag
+    (TGModelProperty's catch-all answers only names the class lacks)."""
+    return type(getattr(cls, name, None)).__name__ == "method_descriptor"

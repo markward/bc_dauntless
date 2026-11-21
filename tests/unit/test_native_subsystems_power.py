@@ -258,7 +258,13 @@ def test_the_mirror_agrees_after_native_pumps():
         assert nc._failures == []
 
 
-def test_the_mirrored_property_fields_are_twins():
-    """properties.py spells the pushing setters' fields so a setter needs no
-    import: the same set native_combat mirrors."""
-    assert properties._MIRRORED_FIELDS == nc.MIRRORED_PROPERTY_FIELDS
+def test_the_power_setters_write_the_record_themselves():
+    """C runtime phase 2 Task 7 retired the twin field lists (properties.
+    _MIRRORED_FIELDS, native_combat.MIRRORED_PROPERTY_FIELDS) with the push:
+    the template's C setter writes the record its plant reads."""
+    assert not hasattr(properties, "_MIRRORED_FIELDS")
+    assert not hasattr(nc, "MIRRORED_PROPERTY_FIELDS")
+    prop = properties.PowerProperty("Plant")
+    prop.SetPowerOutput(321.0)
+    row = nc._h.combat_dump(handle_of(prop))
+    assert (row["PowerOutput"], row["power_props_ok"]) == (321.0, 1)

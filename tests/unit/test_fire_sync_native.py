@@ -544,7 +544,6 @@ def test_an_unnameable_lock_is_the_descriptors_keep(monkeypatch):
     which writes -2 and keeps the lock (it reads back as itself)."""
     w, shield = _scene(monkeypatch)
     try:
-        monkeypatch.setattr(nc, "_is_property", lambda v: False)
         rowless.forget_row(shield)
         ai_driver._sync_fire_script_target_subsystem(w.sync_inst)
         g = w.galaxy

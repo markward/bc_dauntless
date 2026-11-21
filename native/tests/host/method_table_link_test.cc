@@ -69,3 +69,31 @@ TEST(MethodTableLink, EveryProblemIsNamed) {
     EXPECT_TRUE(has(l.problem, "DOC for no METHOD Z.z"));
     EXPECT_TRUE(has(l.problem, "ENGINE for no METHOD Y.y"));
 }
+
+// C runtime phase 2 Task 7: the EXTENSION mark (ours, permanent, pinned).
+TEST(MethodTableLink, AnExtensionLinksToItsEntry) {
+    const auto l = mt::link_notes(std::vector<const char*>{"A.x", "A.y"},
+                                  std::vector<mt::Note>{},
+                                  std::vector<mt::Note>{},
+                                  std::vector<mt::Note>{{"A.y", "ours: why"}});
+    EXPECT_TRUE(l.problem.empty()) << l.problem;
+    ASSERT_EQ(l.extension.size(), 2u);
+    EXPECT_EQ(l.extension[0], nullptr);
+    EXPECT_STREQ(l.extension[1], "ours: why");
+}
+
+TEST(MethodTableLink, AnOrphanOrRepeatedExtensionIsAProblem) {
+    const auto l = mt::link_notes(
+        std::vector<const char*>{"A.x"}, std::vector<mt::Note>{},
+        std::vector<mt::Note>{},
+        std::vector<mt::Note>{{"A.y", "ours: a"}, {"A.x", "ours: b"}, {"A.x", "ours: c"}});
+    EXPECT_TRUE(has(l.problem, "EXTENSION for no METHOD A.y")) << l.problem;
+    EXPECT_TRUE(has(l.problem, "repeated EXTENSION A.x")) << l.problem;
+}
+
+TEST(MethodTableLink, AnEntryBothEngineAndExtensionIsAProblem) {
+    const auto l = mt::link_notes(std::vector<const char*>{"A.x"}, std::vector<mt::Note>{},
+                                  std::vector<mt::Note>{{"A.x", "T20: a"}},
+                                  std::vector<mt::Note>{{"A.x", "ours: b"}});
+    EXPECT_TRUE(has(l.problem, "ENGINE and EXTENSION for A.x")) << l.problem;
+}

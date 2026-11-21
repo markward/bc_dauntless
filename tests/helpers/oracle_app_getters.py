@@ -303,12 +303,35 @@ def ShipSubsystem_GetMaxCondition(self) -> float:
     prop = state_probe.read(self, "_property")
     if prop is not None:
         try:
-            pm = prop.GetMaxCondition()
+            pm = _property_max(prop)
         except Exception:
             pm = None
         if pm is not None and float(pm) > 0.0:
             return float(pm)
     return state_probe.read(self, "_max_condition")
+
+
+def _property_max(prop):
+    """`prop.GetMaxCondition()` as native code asks it (C runtime phase 2
+    Task 7; re-anchored here, the rest of the body stays the frozen Python):
+    a property template's value is its own C function's -- the data bag's
+    exact value, never a patch or override (programme spec §3.2) -- read
+    through the bag's C getter held at import; any other object (a test
+    double) by attribute."""
+    from engine.appc.properties import TGModelProperty
+    if isinstance(prop, TGModelProperty):
+        return _BAG_GETATTR(prop, "GetMaxCondition")()
+    return prop.GetMaxCondition()
+
+
+def _bag_getattr():
+    from engine.appc.properties import TGModelProperty
+    return vars(TGModelProperty)["__getattr__"]
+
+
+#: The property data bag's C __getattr__, as installed (held before any
+#: test patches the class).
+_BAG_GETATTR = _bag_getattr()
 
 
 def ShipSubsystem_GetConditionPercentage(self) -> float:

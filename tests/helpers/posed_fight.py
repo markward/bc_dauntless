@@ -300,8 +300,7 @@ class PosedFight:
         phasers = self.galaxy.GetPhaserSystem()
         for w in ws_weapons(phasers):
             prop = physical_parents.property_of(w)
-            mp.setattr(prop, "_physical_parent",
-                       state_probe.read(prop, "_physical_parent"))
+            state_probe.keep(mp, prop, "_physical_parent")
             prop.SetPhysicalParent(PROBE_FLAT if w.GetName() in FLAT_BANKS
                                    else PROBE_PART)
             if w.GetName() == SHARED_BANK:
@@ -328,8 +327,7 @@ class PosedFight:
         self.cannon_props = {}
         for w in ws_weapons(cruise.GetPulseWeaponSystem()):
             prop = physical_parents.property_of(w)
-            mp.setattr(prop, "_physical_parent",
-                       state_probe.read(prop, "_physical_parent"))
+            state_probe.keep(mp, prop, "_physical_parent")
             self.cannon_props[w.GetName()] = prop
         self.native = env is ON
         self.stats = {"stale_seen": 0, "record_resolves": 0,

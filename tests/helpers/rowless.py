@@ -33,9 +33,10 @@ more than their handles):
   its later entries are still delivered as their objects.
 * The mirror must be live (asserted): the call ends by configuring it
   (`_go_live()`, the audit kept as it was).
-* A Property referenced by a kept subsystem registers lazily at its
-  holder's push, so it gets a row again even when listed in `objs`; block
-  that in the test (e.g. a monkeypatch of `native_combat._is_property`).
+* A property template is no mirror row (C runtime phase 2 Task 7: its
+  record is a native object the wipe keeps): it keeps its handle, listed in
+  `objs` or not. A `_property` the mirror cannot name (-2) is a
+  `_property` that is no template.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import _dauntless_host as _h

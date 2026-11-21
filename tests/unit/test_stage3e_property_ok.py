@@ -132,17 +132,20 @@ def test_bad_groups_property_is_refused_not_dropped(monkeypatch):
 
 
 def test_bad_firing_chain_property_is_refused_not_dropped(monkeypatch):
-    """A system's firing chain holding a group id that is no int: the row
-    stays (chains_ok 0, chains stored empty), and the system does not fire,
-    counted."""
+    """A system's firing chains the record could not hold (chains_ok 0,
+    stored empty): the system does not fire, counted."""
     w = k1.World(monkeypatch, True, _TUBES, "prop_ok_chains",
                  player="Galaxy")
     try:
         torps, tubes = _armed(w)
         prop = torps.GetProperty()
         assert _row(prop)["chains_ok"] == 1
-        prop._firing_chains = [("Single", ["x"])]
-        nc.push_property(prop)
+        # Through the surface a chain is always representable (the C parser
+        # keeps single digits; C runtime phase 2 Task 7): the record's flag
+        # is written as a mod's unholdable chain would leave it.
+        h = handle_of(prop)
+        _h.combat_set_id_lists(h, nc._fid("_firing_chains"), [])
+        _h.combat_set_i(h, nc._fid("chains_ok"), 0)
         row = _row(prop)
         assert row["chains_ok"] == 0 and list(row["_firing_chains"]) == []
         _refused_once(torps)
@@ -156,9 +159,16 @@ def test_stock_properties_set_every_ok_flag(monkeypatch):
     w = k1.World(monkeypatch, True, _TUBES, "prop_ok_stock",
                  player="Galaxy")
     try:
-        props = [o for h, o in nc.row_objects()
-                 if (h >> nc._KIND_SHIFT) == nc._kind("Property")
-                 and handle_of(o) == h]
+        # The two ships' own templates (C runtime phase 2 Task 7: a template
+        # is a native object that outlives the per-test mirror reset, so the
+        # row object table also names templates earlier tests left alive).
+        from engine.appc.subsystems import iter_subsystems
+        props = []
+        for ship in w.ships.values():
+            for sub in iter_subsystems(ship):
+                prop = sub.GetProperty()
+                if prop is not None and prop not in props:
+                    props.append(prop)
         assert props
         for prop in props:
             row = _row(prop)

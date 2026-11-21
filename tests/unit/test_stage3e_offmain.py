@@ -295,7 +295,8 @@ _PUSHES = [
     ("push_arriving", lambda s: (s[0],)),
     ("push_set_members", lambda s: (s[3],)),
     ("push_set_frame", lambda s: (s[3],)),
-    ("push_property", lambda s: (s[2],)),
+    # push_property is gone (C runtime phase 2 Task 7): a property
+    # template's C setters write its record at the call (properties_native.h).
     # push_ids is gone (7b Task 6): its two containers (`_known_objects`,
     # `_probe_ids`) are owned since Stage 7b Task 4 (whole writes, no push).
     # push_field is not listed since Stage 7 (7c + 7d integrated): no

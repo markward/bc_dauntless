@@ -279,7 +279,7 @@ SubsystemSkip power_unready(const Mirror& m, const SubsystemRow& p,
     constexpr SubsystemSkip kReady = SubsystemSkip::kCount;
     if (p._property == -1) return kReady;     // the flow is `return`
     if (p._property == kRefUnrepresentable) return SubsystemSkip::PROPERTY;
-    const PropertyRow* prop = m.property(p._property);
+    const PropertyRecord* prop = m.property(p._property);
     if (prop == nullptr || prop->power_props_ok != 1)
         return SubsystemSkip::PROPERTY;
     size_t at[kBatteryWatchers];
@@ -474,7 +474,7 @@ void battery_watcher(SubsystemSession& s, Mirror& m, int64_t ph, size_t w,
 void power_flow(SubsystemSession& s, Mirror& m, size_t i, int64_t ph) {
     const SubsystemRow& row = *m.subsystem(ph);
     if (row._property == -1) return;  // `if prop is None: return`
-    const PropertyRow& prop = *m.property(row._property);
+    const PropertyRecord& prop = *m.property(row._property);
     const double dt = s.dt;
     Plant p{row._main_battery_power,    row._backup_battery_power,
             row._main_conduit_current,  row._backup_conduit_current,
@@ -717,7 +717,7 @@ void repair_piece(SubsystemSession& s, Mirror& m, size_t i) {
     if (bay->_condition <= 0.0) return;
     // GetNumRepairTeams() / GetMaxRepairPoints(): 0 / 0.0 with no property.
     if (bay->_property == -1) return;
-    const PropertyRow* prop = bay->_property == kRefUnrepresentable
+    const PropertyRecord* prop = bay->_property == kRefUnrepresentable
                                   ? nullptr
                                   : m.property(bay->_property);
     if (prop == nullptr || prop->repair_props_ok != 1)

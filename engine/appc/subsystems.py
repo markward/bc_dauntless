@@ -374,7 +374,7 @@ class ShipSubsystem(TGEventHandlerObject):
     # property gets its row the first time a subsystem references it
     # (lazy). A write bumps the part-map generation too:
     # physical_parents.property_of reads it (part_key).
-    _property = native_combat.OwnedRef("Property", lazy=True, part_key=True)
+    _property = native_combat.OwnedRef("Property", part_key=True)
     # Weapon-fire inputs (phase 1b): the ordered children (a weapon system's
     # banks / tubes), the mount geometry and the firing arc. `_children`
     # reads a tuple: AddChildSubsystem writes a whole list.
@@ -2600,14 +2600,12 @@ class PowerSubsystem(ShipSubsystem):
 
     def _prop_f(self, getter_name: str) -> float:
         """Read a float from the PowerProperty; returns 0.0 when no property
-        is bound or the getter returns None (unset data-bag key)."""
+        is bound or the getter returns None (unset). The getter is the
+        property template's C method (properties_native.h; the native power
+        piece reads the same value from the template's record)."""
         prop = self.GetProperty()
         if prop is None:
             return 0.0
-        if getattr(type(prop), getter_name, None) is None:
-            fv = getattr(prop, "_field_value", None)
-            if fv is not None:
-                return float(fv(getter_name[3:]) or 0.0)
         return float(getattr(prop, getter_name)() or 0.0)
 
     def GetMainBatteryLimit(self) -> float:

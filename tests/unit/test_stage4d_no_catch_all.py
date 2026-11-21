@@ -160,11 +160,54 @@ def test_bc_stubs_record_when_called(telemetry):
     assert hits[("_SystemWrapper", "GetIniInt")] == 1
 
 
+# -- the one catch-all left: the property data bag, in C -----------------------
+# C runtime phase 2 Task 7 (spec docs/superpowers/specs/2026-11-21-c-runtime-
+# phase2-native-objects-design.md §10 "Property catch-all"; our design): the
+# property templates' surface is NOT BC stubs but the data bag, served by the
+# property type in C (TGModelProperty.__getattr__, a C method;
+# native/src/host/properties_native.h THE CATCH-ALL). Its `Set*` / `Get*`
+# answer every name on an instance (a mod's setter, our GlowRegion /
+# LightEmitter extension); every other missing name raises AttributeError, as
+# in BC. Ruling T2-1 keeps today's gaps: a BC name of a property class that
+# is neither a C method nor a Set* / Get* name raises (the P-a..P-d contracts
+# pin it), and they are listed here, so a new one is deliberate.
+PROPERTY_GAPS = frozenset((
+    "DecRefCount", "Destroy", "Duplicate", "Edit", "IncRefCount", "IsTypeOf",
+    "Print", "WriteInit", "IsCritical", "IsPrimary", "IsDumbfire",
+    "IsMemberOfGroup", "IsSingleFire", "IsStationary"))
+
+
+def _is_property_class(cls):
+    from engine.appc.properties import TGModelProperty
+    return isinstance(cls, type) and issubclass(cls, TGModelProperty)
+
+
+def _is_the_c_property_bag(k):
+    """`k` is TGModelProperty and its __getattr__ is the C data bag."""
+    from engine.appc.properties import TGModelProperty
+    fn = k.__dict__.get("__getattr__")
+    return (k is TGModelProperty
+            and type(fn).__name__ == "method_descriptor"
+            and fn.__objclass__ is TGModelProperty)
+
+
 def test_every_bc_name_resolves_on_its_class():
+    gaps = set()
     for cls in _converted():
         for bc in app_surface.bc_classes_of(cls):
             missing = [n for n in surface_of(bc) if not hasattr(cls, n)]
+            if _is_property_class(cls):
+                # The C bag (test_the_property_bag_is_the_only_catch_all_and_
+                # it_is_c) answers a Set* / Get* name on an instance.
+                probe = cls.__new__(cls)
+                missing = [n for n in missing if not hasattr(probe, n)]
+                gaps.update(missing)
+                assert set(missing) <= PROPERTY_GAPS, (
+                    app_surface.class_key(cls), bc,
+                    sorted(set(missing) - PROPERTY_GAPS))
+                continue
             assert not missing, (app_surface.class_key(cls), bc, missing[:5])
+    assert gaps == PROPERTY_GAPS
 
 
 # -- masking: an inherited stub BC's class never had raises ------------------
@@ -225,9 +268,28 @@ def test_no_converted_class_has_a_catch_all():
         if cls.__getattribute__ is not object.__getattribute__:
             bad.append((app_surface.class_key(cls), "__getattribute__"))
         for k in cls.__mro__:
-            if "__getattr__" in k.__dict__:
+            if "__getattr__" in k.__dict__ and not _is_the_c_property_bag(k):
                 bad.append((app_surface.class_key(cls), k.__qualname__))
     assert bad == []
+
+
+def test_the_property_bag_is_the_only_catch_all_and_it_is_c():
+    """The exception above is exactly the property family (spec §10): the
+    bag is TGModelProperty's C method, no property class defines another,
+    and a name outside Set* / Get* raises as in BC."""
+    from engine.appc import properties as P
+    holders = {k for cls in filter(_engine, _converted()) for k in cls.__mro__
+               if "__getattr__" in k.__dict__}
+    assert holders == {P.TGModelProperty}
+    assert _is_the_c_property_bag(P.TGModelProperty)
+    p = P.HullProperty("probe")
+    assert p.GetWarpCoreOfDoom() is None        # the bag's Get
+    assert p.SetWarpCoreOfDoom(3) is None
+    assert p.GetWarpCoreOfDoom() == 3
+    with pytest.raises(AttributeError):
+        p.WarpCoreOfDoom
+    with pytest.raises(AttributeError):
+        p.IsCritical
 
 
 def _load_op(fn, name):

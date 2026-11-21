@@ -119,8 +119,9 @@ def test_tgobject_and_the_property_classes_derive_the_base():
     assert issubclass(TGObject, _h.NativeBase)
     assert issubclass(TGModelProperty, TGObject)
     prop = ShieldProperty("Shields")
-    # A template's row is lazy (registered when a subsystem names it).
-    assert _h.handle_of(prop) is None
+    # A template is a native object with its record from construction (C
+    # runtime phase 2 Task 7; tests/unit/test_properties_native.py).
+    assert _h.handle_of(prop) is not None
     # The property surface did not change: TGObject's names fall through to
     # the data-bag catch-all, as when TGModelProperty was a plain class.
     assert prop.GetObjID() is None

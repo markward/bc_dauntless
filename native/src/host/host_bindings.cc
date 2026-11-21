@@ -28,6 +28,7 @@
 #include "getters_internal.h"  // str_keys_only (cset::read)
 #include "native_context.h"
 #include "timer_bindings.h"
+#include "properties_native.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
 #include "ai_row_init.h"
@@ -4540,7 +4541,7 @@ private:
 //       push_art_leaf, push_art_detached): made off the main thread they
 //       are queued for the drain ("Deferred frees and off-main pushes");
 //   [x] the module-level pushes (push_mount_order, push_arriving,
-//       push_set_members, push_set_frame, push_property,
+//       push_set_members, push_set_frame,
 //       push_field, reclassify, push_posed_parts, push_pulse_params,
 //       resolve_part_slots, push_globals, push_ammo_launch,
 //       _push_ammo_row, push_slot0_launch, _push_slot0_row,
@@ -4810,10 +4811,20 @@ std::unordered_map<std::int64_t, PyObject*>& k1_launch_modules() {
     return *m;  // never destroyed: it may own references at exit
 }
 
-void k1_launch_modules_clear() {
+void k1_launch_modules_clear(bool keep_properties = false) {
     std::unordered_map<std::int64_t, PyObject*> old;
     old.swap(k1_launch_modules());
-    for (auto& [h, o] : old) Py_DECREF(o);
+    std::vector<PyObject*> drop;
+    for (auto& [h, o] : old) {
+        if (keep_properties &&
+            dauntless::combat::handle_is_kind(
+                h, static_cast<std::int64_t>(dauntless::combat::Kind::Property))) {
+            k1_launch_modules()[h] = o;  // the template's, kept with its record
+            continue;
+        }
+        drop.push_back(o);
+    }
+    for (PyObject* o : drop) Py_DECREF(o);  // the map consistent first
 }
 
 // Drop row `h`'s module, if it has one (the map is consistent before the
@@ -15750,7 +15761,7 @@ struct Host {
     PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget, *s_target;
     PyObject *s_target_subsystem, *s_registry, *s_weak_registry, *s_get, *s_pop;
     PyObject *s_parent_ship, *s_parent_subsystem, *s_GetParentSubsystem, *s_climb_to_ship;
-    PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s__lazy, *s_Subsystem;
+    PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s_Subsystem;
     PyObject *s__keep, *s__part_key, *s_keep_value;
     PyObject* slots[12];
     // ShipClass's `_target_subsystem` descriptor, checked to be the stock
@@ -15799,7 +15810,6 @@ Host& host() {
         p->s__name = intern("_name");
         p->s__key = intern("_key");
         p->s__target = intern("_target");
-        p->s__lazy = intern("_lazy");
         p->s_Subsystem = intern("Subsystem");
         p->s__keep = intern("_keep");
         p->s__part_key = intern("_part_key");
@@ -15976,18 +15986,16 @@ PyObject* stock_descr(Host& h, PyTypeObject* t) {
         if (d == nullptr && PyErr_Occurred()) throw py::error_already_set();
         if (d != nullptr && reinterpret_cast<PyObject*>(Py_TYPE(d)) == h.OwnedRef) {
             Ref held = borrow(d);
-            Ref name, key, target, lazy, keep, part_key;
+            Ref name, key, target, keep, part_key;
             if (owned::plain_attr(d, h.s__name, name) && owned::plain_attr(d, h.s__key, key) &&
-                owned::plain_attr(d, h.s__target, target) &&
-                owned::plain_attr(d, h.s__lazy, lazy) && owned::plain_attr(d, h.s__keep, keep) &&
+                owned::plain_attr(d, h.s__target, target) && owned::plain_attr(d, h.s__keep, keep) &&
                 owned::plain_attr(d, h.s__part_key, part_key) && PyUnicode_CheckExact(name.p) &&
                 PyUnicode_CheckExact(key.p) && PyUnicode_CheckExact(target.p) &&
                 PyUnicode_CheckExact(keep.p) &&
                 PyUnicode_Compare(name.p, h.s_target_subsystem) == 0 &&
                 PyUnicode_Compare(key.p, h.s_target_subsystem) == 0 &&
                 PyUnicode_Compare(target.p, h.s_Subsystem) == 0 &&
-                PyUnicode_Compare(keep.p, h.s_keep_value) == 0 && lazy.p == Py_False &&
-                part_key.p == Py_False)
+                PyUnicode_Compare(keep.p, h.s_keep_value) == 0 && part_key.p == Py_False)
                 h.descr = held.release();
         }
     }
@@ -22761,6 +22769,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::event_bus::init_names() < 0) throw py::error_already_set();
     // The timers (Stage 8a, timer_bindings.h): timer_record / timer_table.
     if (dauntless::host::timers::install(m.ptr()) < 0) throw py::error_already_set();
+    // The property templates' native surface (properties_native.h; C runtime
+    // phase 2 Task 7): property_install, the bag reader, PropertyMask.
+    if (dauntless::host::properties::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
@@ -23658,10 +23669,13 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::glow_cache().clear();
                   cb::emitter_store().clear();
                   cb::dark_state().clear_objects();
-                  k1_launch_modules_clear();
+                  // A property template's record outlives the clear
+                  // (Mirror::clear): its slot-0 launch module stays with it.
+                  k1_launch_modules_clear(/*keep_properties=*/true);
               },
               "Drop every row (tests only; rows normally live as long as their "
-              "Python object).");
+              "Python object). A property template's record is not a row: it "
+              "stays (mirror.h THE NATIVE PROPERTY OBJECT).");
         m.def("combat_epoch", [] { return cb::mirror().epoch(); });
         m.def("combat_find_by_obj_id",
               [](std::int64_t id) { return cb::mirror().find_by_obj_id(id); },

@@ -217,7 +217,7 @@ bool _is_offline(const Mirror& m, const SubsystemRow* sub) {
 double GetMaxCondition(const Mirror& m, const SubsystemRow& s) {
     if (s._property != -1) {
         if (s._property == kRefUnrepresentable) unnamed_ref("_property");
-        const PropertyRow* p = m.property(s._property);
+        const PropertyRecord* p = m.property(s._property);
         if (!p) unnamed_ref("_property");
         if (p->MaxCondition_ok != 1) unnamed_ref("_property MaxCondition");
         if (p->MaxCondition_set && p->MaxCondition > 0.0) return p->MaxCondition;

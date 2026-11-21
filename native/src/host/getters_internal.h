@@ -53,7 +53,7 @@ enum FastSite : int {
     kFastOwnedFast,      // an owned field's replica applied (owned_fast)
     kFastDictField,      // a NativeField read from the instance dict
     kFastShipDict,       // `self.__dict__` is the instance dict
-    kFastBagRead,        // the property's max read from its data bag
+    kFastBagRead,        // the property template's max read by its C function
     kFastOwnBody,        // `self.GetMaxCondition()` ran this getter's body
     kFastReachesFixed,   // `self.<name>()` reached a fixed getter's body
     kFastPointDoubles,   // a stock TGPoint3's coordinates read as doubles
@@ -246,8 +246,8 @@ inline PyObject* dict_shortcut(Verdicts& verdicts, PyObject* attr, PyObject* sel
 // Python, imports included) and drop() (releases a partial or unwanted
 // build). The build's Python may reach the same holder and fill it first:
 // that one is kept and this build let go (no leak, no swap). One shape for
-// StoreCallees, RowCallees, ObjectsGlobals, CondConsts, RelposConsts,
-// PropertyFacts and HiddenFacts.
+// StoreCallees, RowCallees, ObjectsGlobals, CondConsts, RelposConsts and
+// HiddenFacts.
 template <class T>
 struct LazyHolder {
     T held{};
@@ -455,7 +455,6 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*);
 PyObject* ai_is_interruptable(PyObject* self, PyObject*);
 PyObject* ai_has_focus(PyObject* self, PyObject*);
 PyObject* ai_is_paused(PyObject* self, PyObject*);
-PyObject* condition_register_property(PyObject*, PyObject* cls);
 PyObject* get_max_condition(PyObject* self, PyObject*);
 PyObject* get_condition_percentage(PyObject* self, PyObject*);
 PyObject* is_disabled(PyObject* self, PyObject*);

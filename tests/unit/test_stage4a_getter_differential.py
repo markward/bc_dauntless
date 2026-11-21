@@ -193,10 +193,11 @@ def test_every_engine_class_resolves_the_descriptor_or_its_own_override():
             definer = _definer(cls, meth)
             if definer is owner:
                 assert getattr(cls, meth) is installed, (cls, meth)
-            elif type(vars(definer)[meth]).__name__ == "_BagFallthrough":
+            elif isinstance(vars(definer)[meth], _h.PropertyMask):
                 # The property classes (TGObjects since C runtime phase 2
                 # Task 5) mask TGObject's names for their data-bag
-                # catch-all (engine/appc/properties.py), as before.
+                # catch-all (engine/appc/properties.py, the C PropertyMask
+                # since Task 7), as before.
                 assert getattr(definer, "_app_surface_bag", False), definer
             else:
                 assert type(vars(definer)[meth]).__name__ == "function"

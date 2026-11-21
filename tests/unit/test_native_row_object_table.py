@@ -135,9 +135,25 @@ def test_forget_rows_empties_the_table(kind):
     handles = [_h_of(o) for o in objs]
     nc.forget_rows()
     assert [_h.combat_row_object(h) for h in handles] == [None] * 3
-    assert nc.row_objects() == []
+    # Only property templates stay: their records are native objects, not
+    # mirror rows (C runtime phase 2 Task 7).
+    assert [o for h, o in nc.row_objects()
+            if (h >> nc._KIND_SHIFT) != nc._kind("Property")] == []
     _h.combat_clear()
     nc.configure({})
+
+
+def test_forget_rows_keeps_a_property_templates_record():
+    """C runtime phase 2 Task 7: a template's record outlives the per-test
+    wipe, in the table under the same handle."""
+    from engine.appc.properties import HullProperty
+    prop = HullProperty("kept")
+    h = _h.handle_of(prop)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.handle_of(prop) == h
+    assert _h.combat_row_object(h) is prop
 
 
 @pytest.mark.parametrize("kind", KINDS)

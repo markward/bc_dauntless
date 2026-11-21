@@ -599,7 +599,11 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     nc.forget_rows()
     _h.combat_clear()
     assert not any(handle_of(s) is not None for s in ships)
-    assert nc.row_objects() == []
+    # A property template's record is no mirror row (C runtime phase 2
+    # Task 7): the templates alone are left, their handles live.
+    left = nc.row_objects()
+    assert all((h >> nc._KIND_SHIFT) == nc._kind("Property")
+               and handle_of(o) == h for h, o in left)
     nc.configure({})
     assert nc._enabled
 

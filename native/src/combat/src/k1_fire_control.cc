@@ -801,7 +801,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
     // Checked here only: no Python runs inside a session, so neither flag
     // can change before active_chain_groups / the group mask read them.
     if (s->_property != -1) {
-        const PropertyRow* p = m_.property(s->_property);
+        const PropertyRecord* p = m_.property(s->_property);
         if (!p) return K1NoFire::StaleRow;
         if (p->chains_ok != 1) return K1NoFire::PropertyValue;
         for (const auto& chain : p->_firing_chains)
@@ -821,7 +821,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
             return K1NoFire::StaleRow;
         }
         if (w->_property != -1) {
-            const PropertyRow* wp = m_.property(w->_property);
+            const PropertyRecord* wp = m_.property(w->_property);
             if (!wp) return K1NoFire::StaleRow;
             // A Groups mask the row could not hold (groups_ok 0, stored 0;
             // Stage 3e): no fire.
@@ -881,7 +881,7 @@ bool Walker::pump_stops(int64_t sys, int64_t pump_ship) {
 // WeaponSystem._active_chain_groups (WS:1386) via GetFiringChains (WS:1368).
 std::vector<int64_t> Walker::active_chain_groups() const {
     const SubsystemRow& s = sysrow();
-    const PropertyRow* p = s._property == -1 ? nullptr : m_.property(s._property);
+    const PropertyRecord* p = s._property == -1 ? nullptr : m_.property(s._property);
     if (!p || p->_firing_chains.empty()) return {0};
     const auto& chains = p->_firing_chains;
     const auto& groups = chains[static_cast<size_t>(
@@ -1270,7 +1270,7 @@ std::optional<Walker::LaunchPlan> Walker::plan_launch(int64_t tube,
             // parent_prop is None: _spawn_torpedo returns (state 2: no
             // module), as does a property with no slot-0 script.
             module_row = sys._property;
-            const PropertyRow* prop =
+            const PropertyRecord* prop =
                 module_row < 0 ? nullptr : m_.property(module_row);
             if (module_row == kRefUnrepresentable ||
                 (module_row >= 0 && prop == nullptr))
@@ -1810,7 +1810,7 @@ K1Record Walker::run() {
                 const int64_t p = subrow(s_.weapon)->_property;
                 int64_t mask = 0;  // a None property: mask 0
                 if (p != -1) {
-                    const PropertyRow* pr = m_.property(p);
+                    const PropertyRecord* pr = m_.property(p);
                     if (!pr) {
                         walk_no_fire(K1NoFire::Walk);
                         break;
