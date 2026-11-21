@@ -223,3 +223,83 @@ def test_a_templates_slot0_launch_follows_the_launch_cache():
         d = _dump(p)
         assert d["slot0_launch_state"] == ws.LAUNCH_CACHED
         assert d["slot0_launch_speed"] > 0.0
+
+
+# ── Off the main thread: refused, deterministically (Task 7 fix round 1) ────
+# The deleted push_property was @_main_or_queue. A template's record is read
+# by the kernels (a released compute may run on another thread), so a write
+# to it -- and the record's allocation -- is refused off the main thread
+# with a RuntimeError naming the method, the thread checked FIRST: nothing
+# is written (the A2-1 / AB-2 rule). Not dependent on a compute running.
+
+def _in_thread(fn):
+    import threading
+    out = []
+
+    def run():
+        try:
+            out.append(("ok", fn()))
+        except BaseException as e:  # noqa: BLE001  the failure IS the answer
+            out.append(("raise", e))
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return out[0]
+
+
+#: (method, class, args, the readback of what it writes: record and surface)
+_WRITES = (
+    ("SetMaxCondition", P.HullProperty, (5.0,),
+     lambda p: (_dump(p)["MaxCondition"], _dump(p)["MaxCondition_set"],
+                p.GetMaxCondition())),
+    ("SetPowerOutput", P.PowerProperty, (12.5,),
+     lambda p: (_dump(p)["PowerOutput"], p.GetPowerOutput())),
+    ("SetNumRepairTeams", P.RepairSubsystemProperty, (3,),
+     lambda p: (_dump(p)["NumRepairTeams"], p.GetNumRepairTeams())),
+    ("SetGroups", P.TorpedoTubeProperty, (5,),
+     lambda p: (_dump(p)["_groups"], p.GetGroups())),
+    ("SetFiringChainString", P.WeaponSystemProperty, ("12;Pair",),
+     lambda p: (_dump(p)["_firing_chains"], str(p.GetFiringChainString()))),
+    ("SetTorpedoScript", P.TorpedoSystemProperty,
+     (0, "Tactical.Projectiles.PhotonTorpedo"),
+     lambda p: (_dump(p)["slot0_launch_state"], p.GetTorpedoScript(0))),
+    ("SetPhaserWidth", P.PhaserProperty, (0.5,), lambda p: p.GetPhaserWidth()),
+    ("SetPosition", P.HullProperty, (1.0, 2.0, 3.0), lambda p: p.GetPosition()),
+    ("SetName", P.HullProperty, ("Renamed",), lambda p: str(p.GetName())),
+)
+
+
+@pytest.mark.parametrize("meth,cls,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_an_off_main_record_write_is_refused_every_time(meth, cls, args, read):
+    p = cls("T")
+    before = read(p)
+    for _ in range(3):
+        how, err = _in_thread(lambda: getattr(p, meth)(*args))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert "main thread" in str(err), err
+        assert read(p) == before
+    assert set(vars(p)) <= {"_bag"} and not vars(p).get("_bag"), vars(p)
+
+
+@pytest.mark.parametrize("meth,cls,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_the_same_write_on_the_main_thread_lands(meth, cls, args, read):
+    p = cls("T")
+    before = read(p)
+    getattr(p, meth)(*args)
+    assert read(p) != before
+
+
+def test_an_off_main_construction_is_refused_every_time():
+    for cls in (P.HullProperty, P.WeaponSystemProperty, P.TGModelProperty):
+        for _ in range(3):
+            how, err = _in_thread(lambda: cls("Off"))
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "__init__" in str(err) and "main thread" in str(err), err
+    p = P.PhaserProperty("Kept")
+    p.SetPhaserWidth(0.5)
+    how, err = _in_thread(lambda: p.__init__("Reset"))
+    assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+    assert (str(p.GetName()), p.GetPhaserWidth()) == ("Kept", 0.5)
+    assert _h.handle_of(P.HullProperty("On main")) is not None

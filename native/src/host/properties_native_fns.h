@@ -116,7 +116,11 @@ PyObject* set_i(PyObject* self, PyObject* v) {
     PyObject* big = nullptr;
     if (to_int(v, &x, &big) < 0) return nullptr;
     Members* m = members_w(self);
-    if (m == nullptr || wide_hold(self, W, big) < 0) return nullptr;
+    if (m == nullptr) {
+        Py_XDECREF(big);
+        return nullptr;
+    }
+    if (wide_hold(self, W, big) < 0) return nullptr;  // took `big`
     m = members_w(self);  // the mapping write ran no Python, but re-read
     if (m == nullptr) return nullptr;
     if (big != nullptr) {
