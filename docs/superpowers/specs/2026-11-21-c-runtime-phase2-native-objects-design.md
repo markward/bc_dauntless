@@ -302,3 +302,76 @@ pulled-in travel, articulation and helm code. New C++: the object
 classes, generated tables, and the moved logic, building on `mirror.h` /
 `mirror.cc`, `owned_descr.cc`, `method_getters.cc` and the 30k-line combat
 library. Larger than Stage 11+12.
+
+## 10. Plan-time decisions (2026-11-21, after the plan recon)
+
+Recon: `docs/superpowers/plans/2026-11-21-c-runtime-phase2-recon/r{0..4}-*.md`.
+
+**Mark's answers**
+- Fixtures: re-record everything the ONE C-RNG commit moves (golden A/B base,
+  `death_schedule_vectors`, the `ai_walk_vectors` files that log
+  `random.choice`, SDK AI-script vectors, `debris_ghost_vectors`, launch
+  digests) and retire vectors that record the Python representation
+  (`ai_row_init_vectors`' `__dict__` keys, `set_doors_vectors`' `__class__`
+  swaps, the collision ASK fake-shield cases), each replaced by a behaviour
+  vector recorded at stage start and named in the ledger ("Yes, both").
+- Six small non-goal writers are pulled in too: the sensor contact manager
+  (`sensor_contacts.py`), the shuttle service, Quick Battle's
+  `sim_restore`, rock promotion, radiation; ProximityManager writes only
+  its own `ProximityCheck` (not moving) and needs nothing ("Pull them in
+  too").
+- Found gaps implemented in the AI track: `ConditionScript.GetConditionScript`
+  (SDK `AI/Compound/Defend.py:18` raises today) and
+  `PlainAI.SetScriptInstance` ("Implement both").
+- "Things can be left broken between tasks, so long as everything is working
+  at the end": no temporary Python paths to keep a task green; the track
+  order follows dependency, and checkpoints sit where the tree is whole.
+
+**Our design (rulings)**
+- **Native base type.** A C base type in `_dauntless_host` carries each App
+  object's native handle; `TGObject` and `TGModelProperty` (made a TGObject,
+  as BC's is) derive it, so every App class does. Its dealloc frees the
+  native record (deferred to the drain points, as `RowToken`'s does today);
+  it is GC-tracked and its Python-object slots live in the instance
+  `__dict__`, so the collector sees every cycle. `RowToken`, `_nrow` and
+  `_nslot` go; native readers take the handle from the base struct. The
+  handle's kind field is widened in Track 0 for the new native kinds
+  (Torpedo, DebrisChunk, per-kind subsystems, property kinds).
+- **Method table source.** One C declaration (X-macro `.def` per family)
+  generates the C registry; `install(cls)` asks C for the class's entries,
+  so there is no hand-kept Python twin; a drift test checks the table
+  against `app_surface_generated.py`.
+- **C RNG algorithm.** CPython's MT19937 with Python's seeding and
+  `randrange`, so `GetRandomNumber`'s own sequence is bit-identical and only
+  draws that change stream (S2's engine draws joining S1) re-sequence. Every
+  moving draw (death rolls, the damaging blast's hull point, debris spin,
+  RandomAI's pick, `RandomOrientation`, the native FireScript pick) joins in
+  the same commit as the generator; the presentation scope depth moves to C.
+- **Synchronous SDK posts inside native walks** (a flight's end posting
+  `ET_IN_SYSTEM_WARP`, the torpedo launch's `Create` / set join / sound /
+  `ET_TORPEDO_FIRED`) keep today's order by stopping the walk and calling
+  out, as Stage 11+12's collision stops do.
+- **Group membership delivery order** becomes creation order (today WeakSet
+  address order, not stable across runs), recorded as a single-group
+  contract.
+- **Native callers of a patched or subclass-overridden App method** call the
+  C function (programme §3.2, Mark 2026-11-01: "Engine stages never check
+  for patches"); the Stage 6/7 rulings that called Python overrides from
+  native AI edges are retired with it.
+- **Property catch-all.** The 46 BC-surface bag names become typed members;
+  the indexed / unknown `Set*` / `Get*` bag (our `GlowRegion*` /
+  `LightEmitter*` extension and mod setters) is served by the property base
+  type in C, storing Python values in an instance-dict mapping.
+- **Rock-field scenery contact** (`engine/rocks/scenery_contact.py`, a
+  non-goal) keeps the collision helpers it uses; only the collision
+  fallback, ASK and `_apply_hit` paths are deleted.
+- **Golden harness and oracles** read state through a test-only native dump
+  added in the first task, before any field moves; frozen oracles take
+  frozen copies of the Python bodies they call (`oracle_motion`'s
+  `_steer_turn_goal`, `oracle_k0`'s `UpdateCharge`).
+- **Track order** (replaces §5.3's numbering): 0 recording + RNG + machinery
+  + properties; 1 ObjectClass family; 2 subsystems; 3 weapons, projectiles,
+  debris, rocks, damage, `SetupProperties` and ShipClass's non-motion
+  surface; 4 ShipClass motion with travel, articulation, the helm and
+  nebula sensor fields; 5 AI nodes; 6 the six small pulled-in systems;
+  7 bridge deletion and the §5.5 deletions; END.

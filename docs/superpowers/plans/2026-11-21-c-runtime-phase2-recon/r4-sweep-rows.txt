@@ -1,0 +1,396 @@
+real rows 568 modules 80 native_combat rows 145
+## engine/host_loop.py (47)
+   impulse_online_fraction I modhelper :127
+   GetTransitionFraction C pub :973,1033
+   update_all C modhelper :1201
+   _motion_vel R getattr :2314,2587
+   _motion_vel W priv :2315
+   GetAuthoredMaxSpeed C pub :2449,4901
+   _current_angular_velocity R getattr :2502,2568,2594
+   _current_angular_velocity W priv :2503,2569
+   _current_speed W priv :2566,2779,2859
+   _speed_setpoint W priv :2599
+   _target_angular_velocity_setpoint W priv :2600
+   _insystem_warp_transit R getattr :2604,2697
+   _end_in_system_warp R priv :2605
+   _publish_velocity R priv :2658,2715,2778,2853
+   _reset_projectile_module_cache I modhelper :4213
+   _live R priv :4459
+   rock_model_override I modhelper :5847
+   _shield_hull_box W priv :6094
+   GetBaseRadius C pub :6132,6809,6814,8104,8274,8279
+   is_rock I modhelper :6134,6754,8208
+   GetSpecularKs C pub :6179
+   _xform R getattr :6234,6514
+   broadcast_object_deleted I modhelper :7406
+   reset C modhelper :7543
+   GetContainingSetName C pub :8284
+   subsystem_world_position I modhelper :11297
+   active_impulse_emitters I modhelper :11318
+## engine/ui/ai_inspector_model.py (30)
+   _status R getattr :43,45,117,122
+   _has_focus R getattr :53
+   _class_name R __dict__.get :101
+   _args R __dict__.get :104
+   _next_update_time R getattr :154,232
+   _interruptable R getattr :164
+   _conditions R getattr :172
+   _contained_ai R getattr :176,185
+   _preprocessing_method R hasattr :181
+   _preprocessing_method R getattr :182
+   _preprocessing_instance R getattr :184
+   _current_child R hasattr :190
+   _current_child R getattr :191
+   GetAIs C pub :193
+   _ais R getattr :204
+   _current_index R getattr :223
+   _script_module R hasattr :230
+   _script_module R getattr :231
+   _SLOT_LOADED I modhelper :360
+   _reload_timers R getattr :361
+   _EnergyWeaponFireMixin I modhelper :404
+   GetCurrentAmmoSlot C pub :426
+   GetAvailable C pub :435
+   _speed_setpoint R getattr :495
+   _ai_next_walk_due R getattr :613
+## engine/appc/dash.py (26)
+   _dash W __dict__[] :277,333,481,564
+   _speed_setpoint W priv :287,338
+   _target_angular_velocity_setpoint W priv :288,339
+   _publish_velocity R priv :289,462,472,513,562,575,709
+   _insystem_warp_transit R priv :450,493,568
+   _end_in_system_warp R priv :494,569
+   _current_speed W priv :512,561,574
+   begin_warp_flight C pub :533
+   _arrival_turn W __dict__[] :650
+   _arrival_turn R __dict__.get :687
+## engine/appc/effect_queue.py (25)
+   _play_fire_sfx R priv :593
+   _stop_loop_sound R priv :597
+   _post_weapon_fired I modhelper :601
+   _broadcast_weapon_fire_failed R priv :606
+   _broadcast_torpedo_fired R priv :610
+   _broadcast_ammo_consumed_if_player R priv :614
+   _broadcast_reload R priv :618
+   _charge_watcher R priv :625
+   spawn_launch I modhelper :630
+   _condition_watcher R priv :660
+   _combined_watcher R priv :661
+   _shield_watchers R priv :669
+   _main_battery_watcher R priv :673
+   _backup_battery_watcher R priv :674
+   _trigger_breach R priv :679
+   _cloak_dev_log R priv :686
+   _fire R priv :689,693
+   _fire_repair_event R priv :697,702
+   _discard R priv :701
+   _cloak_begin_effects R priv :731
+   _decloak_begin_effects R priv :735
+   _deliver_threshold_event R priv :744
+   _auto_enqueue_for_repair R priv :748
+## tools/bench/owned_read_bench.py (18)
+   _active R priv :185
+   _active C modhelper :185
+   register C modhelper :187
+   _target_ship W priv :190
+   expire C modhelper :221
+   _radius W priv :303
+   _hull W priv :304
+   _shield_hull_box W priv :305
+   _position W priv :306
+   _children W priv :307
+   _outer_shell_color W priv :308
+   _parent_subsystem W priv :309
+   _max_shields W priv :310
+   _ramp_fraction W priv :311
+   _known_objects W priv :312
+   _probe_ids W priv :313
+   _queue W priv :314
+   _target_offset W priv :315
+## engine/appc/warp_flight.py (16)
+   _current_speed W priv :307,310
+   _current_speed R priv :312
+   _end_in_system_warp R priv :314,362,482
+   _publish_velocity R priv :315,422,511,533,541,572
+   _warp_consumed W priv :319,363,483
+   _insystem_warp_transit R priv :333
+## engine/appc/nebula_runtime.py (12)
+   GetCurrentShields C pub :83,109
+   IsImmuneToDamage C pub :98
+   SetCurrentShields C pub :110
+   _nebula_sensor_saved R priv :178,194
+   _nebula_sensor_base W priv :181
+   _nebula_sensor_saved W priv :182,199
+   _nebula_sensor_base R priv :198
+   _nslot R __dict__.get :258,264
+## engine/appc/ship_motion.py (12)
+   impulse_output_fraction I modhelper :71
+   GetAuthoredMaxSpeed C pub :126,143
+   GetAuthoredMaxAngularVelocity C pub :127,146
+   GetAuthoredMaxAccel C pub :144
+   GetAuthoredMaxAngularAccel C pub :147
+   _motion_vel R priv :222
+   _motion_vel W priv :241
+   _acceleration W priv :243,245,255
+## engine/appc/sets.py (10)
+   _containing_set R hasattr :260,409
+   _containing_set W priv :263,410
+   broadcast_membership C pub :295,347,380
+   broadcast_object_deleted I modhelper :379
+   _containing_set R priv :409
+   forget_deleted_with_sets I modhelper :910
+## engine/appc/camera_modes.py (9)
+   is_rock I modhelper :284
+   effective_radius I modhelper :284
+   _active R priv :892,900
+   _active C modhelper :892,900
+   _source_ship R priv :901
+   _id R priv :903,903
+## engine/appc/ai_teardown.py (8)
+   _ai R getattr :31
+   _ai W priv :35
+   _script_instance R getattr :63
+   _preprocessing_instance R getattr :64
+   _conditions R getattr :120,210
+   _live_handlers R getattr :158
+   _live R priv :262
+## engine/appc/combat.py (8)
+   subsystem_world_position I modhelper :185
+   IsDamaged C pub :239
+   IsDestroyed C pub :241
+   _children R getattr :294
+   _shield_hull_box R getattr :331
+   IsImmuneToDamage C pub :780
+   ApplyDamage C pub :819
+   GetCurrentShields C pub :823
+## engine/appc/warp.py (8)
+   _publish_velocity R hasattr :857
+   _publish_velocity R priv :858
+   _motion_vel R getattr :864
+   _motion_vel W priv :865
+   SetWarpSequence C pub :1135,1200
+   _containing_set R getattr :1174
+   forget_deleted_all I modhelper :1178
+## engine/appc/weapon_config.py (8)
+   GetFiringChains C pub :117,281
+   IsEngaged C pub :144,327
+   GetSelectableAmmoSlots C pub :189
+   _unlimited R getattr :222
+   GetCurrentAmmoSlot C pub :224
+   CycleAmmoType C pub :261
+## engine/quickbattle/sim_restore.py (8)
+   iter_subsystems I modhelper :98,116
+   GetAvailable C pub :105
+   SetAvailable C pub :128
+   _delete_me R __dict__.get :216,450,458
+   broadcast_object_deleted I modhelper :306
+## engine/appc/characters.py (7)
+   _hidden W priv :642,1038,1041,1053,1056,1079
+   _hidden R priv :1080
+## engine/appc/collisions.py (7)
+   is_rock I modhelper :155,376,385,1108
+   IsImmobile C pub :252
+   _current_angular_velocity R getattr :269
+   _xform R priv :1092
+## engine/appc/native_subsystems.py (7)
+   _nslot R __dict__.get :218
+   _shield_subsystem R getattr :380
+   _power_subsystem R getattr :381
+   _cloaking_subsystem R getattr :382
+   _repair_subsystem R getattr :383
+   _powered_consumers R getattr :384
+   _queue R getattr :388
+## engine/appc/planet.py (7)
+   _manager_set W priv :413
+   sized_torpedo_in C modhelper :483,512
+   _xform R priv :552,652
+   _check_objects R priv :814
+   _check_objects W priv :816
+## App.py (6)
+   CSP_LOW I modhelper :257
+   CSP_HIGH I modhelper :257
+   _hidden W priv :395
+   incoming_ids I modhelper :888
+   is_incoming I modhelper :897
+   get_by_id I modhelper :916
+## engine/appc/death_check.py (6)
+   _is_critical I modhelper :53,70
+   _begin_death I modhelper :70
+   _route_zero_crossing I modhelper :70
+   _is_targetable I modhelper :89
+   IsDestroyed C pub :95
+## engine/appc/native_render_feed.py (6)
+   _parent_subsystem R getattr :287,318
+   IsDestroyed C pub :302,306
+   _children R getattr :305
+   _parts_detached R __dict__.get :560
+## engine/appc/subsystem_glow.py (6)
+   GetSpeedSetpoint C pub :132
+   GetAuthoredMaxSpeed C pub :138
+   _radiation_out R getattr :209
+   _parent_subsystem R getattr :221
+   IsDestroyed C pub :239,260
+## engine/rocks/death.py (6)
+   SetDying C pub :74
+   RockClass_Create I modhelper :219
+   effective_radius I modhelper :219
+   _rock_family R __dict__.get :231
+   _rock_generation R __dict__.get :232
+   _publish_velocity R priv :286
+## engine/systems/shuttle_service.py (6)
+   is_dewarp_driving C pub :519
+   _end_dewarp_drive R priv :520
+   iter_subsystems I modhelper :723
+   broadcast_object_deleted I modhelper :743
+   GetScriptModule C pub :1578
+   _script_instance R priv :1580
+## engine/appc/proximity_table.py (5)
+   Evaluate C pub :112,129,136
+   _evaluate_one R priv :114,124
+## engine/appc/radiation.py (5)
+   _is_offline I modhelper :78
+   GetCurrentShields C pub :85,277
+   IsImmuneToDamage C pub :270
+   SetCurrentShields C pub :278
+## engine/ui/subsystem_tree.py (5)
+   IsDestroyed C pub :45,81,107
+   IsDamaged C pub :49,85
+## engine/appc/articulation.py (4)
+   _articulation_poses W priv :342
+   _articulation_transitions W priv :343
+   _articulation_leaf R getattr :370
+   _articulation_leaf W priv :380
+## engine/appc/part_detach_render.py (4)
+   spawn C modhelper :103
+   _frame_hidden W priv :109
+   is_rock I modhelper :177
+   GetSpecularKs C pub :192
+## engine/appc/save_load.py (4)
+   _names R priv :269,270,271,272
+## engine/ui/weapons_display_panel.py (4)
+   _EnergyWeaponFireMixin I modhelper :255
+   _emitter_in_arc I modhelper :310
+   _resolve_bank_aim_world I modhelper :310
+   IsDestroyed C pub :340
+## engine/appc/hull_breakup.py (3)
+   is_rock C modhelper :67
+   spawn C modhelper :177
+   IsDestroyed C pub :230
+## engine/appc/lights.py (3)
+   _containing_set R priv :91,92,93
+## engine/appc/sensor_contacts.py (3)
+   RemoveKnownObject C pub :243,509
+   _known_objects W priv :506
+## engine/appc/sensor_detection.py (3)
+   _is_offline I modhelper :47
+   _get_xyz I modhelper :47
+   probes C pub :787
+## engine/appc/sensor_occlusion.py (3)
+   _get_xyz I modhelper :117,198
+   effective_radius I modhelper :118
+## engine/manual_aim.py (3)
+   is_using_target_offset C pub :128
+   target_reads_dead I modhelper :150
+   set_manual_target_offset C pub :204
+## engine/rocks/minors.py (3)
+   effective_radius I modhelper :99
+   _rock_family R __dict__.get :170
+   is_rock I modhelper :492
+## engine/ui/eng_repair_pane.py (3)
+   _queue R hasattr :57
+   _queue R priv :60
+   IsDestroyed C pub :61
+## engine/ui/ship_property_viewer.py (3)
+   subsystem_world_position I modhelper :16
+   GetObjectEmitters C pub :281,323
+## engine/ui/target_list_view.py (3)
+   HasShields C pub :163
+   IsDestroyed C pub :186,506
+## engine/appc/ai_driver.py (2)
+   _preprocessing_instance R getattr :99
+   _last_script_error W priv :135
+## engine/appc/float_range_watcher.py (2)
+   _watch_checks W priv :202,213
+## engine/appc/internal_blast.py (2)
+   _climb_to_ship R hasattr :63
+   _climb_to_ship R priv :63
+## engine/appc/particles.py (2)
+   _ObjectNodeRef I modhelper :239
+   _owner R priv :244
+## engine/appc/placement.py (2)
+   _targetable W priv :38
+   _containing_set R priv :84
+## engine/appc/sensor_identification.py (2)
+   AddKnownObject C pub :59
+   _owner_ship R priv :78
+## engine/appc/ship_death.py (2)
+   SetDying C pub :97
+   broadcast_object_deleted I modhelper :214
+## engine/appc/warp_state.py (2)
+   IsWarping C pub :95
+   is_dewarp_driving C pub :105
+## engine/appc/weapon_tactical_commands.py (2)
+   GetSelectableAmmoSlots C pub :101
+   GetCurrentAmmoSlot C pub :107
+## engine/audio/attached_sources.py (2)
+   _ObjectNodeRef I modhelper :22
+   _owner R priv :134
+## engine/compat/fx_api/NanoFX_ScriptActions.py (2)
+   _ObjectNodeRef I modhelper :152
+   _owner R priv :161
+## engine/dev_missions/combat_stress.py (2)
+   GetBaseRadius C pub :238,298
+## engine/rocks/promotion.py (2)
+   RockClass_Create I modhelper :147
+   _publish_velocity R priv :164
+## engine/ui/engineering_power_panel.py (2)
+   GetNumWeapons C pub :175
+   _wants_power R priv :176
+## engine/ui/phaser_overlay.py (2)
+   subsystem_world_position I modhelper :14
+   GetBaseRadius C pub :186
+## engine/ui/ship_display_panel.py (2)
+   _is_offline I modhelper :457
+   GetShieldSubsystem C pub :569
+## engine/appc/contact_index.py (1)
+   _xform R priv :98
+## engine/appc/glow_maps.py (1)
+   _nslot R __dict__.get :41
+## engine/appc/hull_bounds.py (1)
+   _nslot R __dict__.get :135
+## engine/appc/native_motion.py (1)
+   _nslot R __dict__.get :350
+## engine/appc/perception.py (1)
+   _get_xyz I modhelper :70
+## engine/appc/set_index.py (1)
+   _target R priv :228
+## engine/appc/splash_damage.py (1)
+   is_rock I modhelper :39
+## engine/appc/torpedo_scan.py (1)
+   _scan_reset C modhelper :86
+## engine/bridge_lighting.py (1)
+   IsDestroyed C pub :73
+## engine/core/frame_profiler.py (1)
+   _active R priv :1045
+## engine/dev_keybindings.py (1)
+   SetCurrentShields C pub :94
+## engine/dev_missions/felix_destroy.py (1)
+   GetBaseRadius C pub :88
+## engine/rocks/far_tier.py (1)
+   is_rock I modhelper :46
+## engine/systems/apply_map.py (1)
+   GetBaseRadius C pub :195
+## engine/systems/handoff.py (1)
+   _insystem_warp_transit R getattr :101
+## engine/systems/station_hostility.py (1)
+   GetContainingSetName C pub :127
+## engine/ui/developer_options_panel.py (1)
+   repair_ship_fully I modhelper :478
+## engine/ui/sensors_panel.py (1)
+   _containing_set R getattr :106
+## engine/ui/ship_property_viewer_panel.py (1)
+   GetObjectEmitters C pub :1296
+## engine/ui/spv_decals_pane.py (1)
+   GetBaseRadius C pub :321
+## engine/ui/target_reticle.py (1)
+   subsystem_world_position I modhelper :11
