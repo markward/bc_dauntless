@@ -9,7 +9,7 @@ blends from it to the true pose, so the transition is continuous.
 import math
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.core.handover_smoother import HandoverSmoother, SMOOTH_DURATION_S
+from tests.helpers.handover_smoother import HandoverSmoother, SMOOTH_DURATION_S
 
 
 def _pt(x, y, z):

@@ -18,7 +18,7 @@ import _dauntless_host as _h  # noqa: E402
 from engine import host_io, host_loop  # noqa: E402
 from engine.appc import render_instances  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
-from engine.core.transform_buffer import TransformBuffer  # noqa: E402
+from tests.helpers.transform_buffer_oracle import TransformBuffer  # noqa: E402
 from tests.helpers import bc_assets  # noqa: E402
 
 GALAXY_NIF = bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy" / "Galaxy.nif"

@@ -17129,7 +17129,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     // TEST-ONLY: the render interpolation twins (dauntless/interp_buffer.h),
     // so tests/host/test_native_interp_twin.py can pin them against
-    // engine/core/interpolate.py and handover_smoother.py element for element.
+    // tests/helpers/transform_buffer_oracle.py and handover_smoother.py element for element.
     m.def("_test_only_interp_lerp",
           [](const std::array<double, 3>& prev_pos,
              const std::array<double, 9>& prev_rot,
@@ -17149,7 +17149,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
           },
           py::arg("prev_pos"), py::arg("prev_rot9"), py::arg("cur_pos"),
           py::arg("cur_rot9"), py::arg("alpha"),
-          "TEST ONLY: dauntless::lerp_pose, interpolate.lerp_transform's twin. "
+          "TEST ONLY: dauntless::lerp_pose, transform_buffer_oracle.lerp_transform's twin. "
           "Rotations are row-major nine doubles. Returns (pos3, rot9).");
     m.def("_test_only_handover_blend",
           [](const std::array<double, 3>& frozen_pos,

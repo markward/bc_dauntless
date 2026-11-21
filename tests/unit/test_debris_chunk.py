@@ -203,7 +203,7 @@ def test_chunks_are_collidable_and_take_impulses():
 
 def test_iter_collidables_yields_live_chunks():
     from engine.appc import debris_chunk as dc
-    from engine.appc.collisions import iter_collidables
+    from tests.helpers.collision_diff import iter_collidables
     c = _spawn(dc)
     assert c in list(iter_collidables())
 
@@ -229,7 +229,8 @@ def test_tick_collisions_runs_end_to_end_with_a_live_chunk():
         ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
         pSet.AddObjectToSet(ship, "Ship")
         chunk = _spawn(dc)
-        assert chunk in list(collisions.iter_collidables())
+        from tests.helpers import collision_diff
+        assert chunk in list(collision_diff.iter_collidables())
         hits = collisions.tick_collisions(1.0 / 60.0, {})
         assert hits == []                     # far apart: ran, nothing hit
     finally:

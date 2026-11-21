@@ -1,3 +1,4 @@
+# FROZEN test oracle (moved from engine/ in C runtime phase 1, spec 2026-11-21 R1): the reference the native K2 beam blocker (beam_block.cc) is compared against; never imported by engine/.
 """The first object in a beam's path (Python reference).
 
 Spec: docs/superpowers/specs/2026-11-11-beam-blocking-design.md section 4.

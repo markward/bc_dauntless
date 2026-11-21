@@ -295,7 +295,7 @@ Order inside `run()` (`:10734`), from `frame_profiler.mark("sim")` (`:12373`) to
    - `_frame_clock()` (`:238`, patchable);
    - `step_accumulator(_accumulator, _frame_dt, TICK_DT, MAX_FRAME_DT)` (`:12397`; `timestep.py:11-34`; `TICK_DT = 1/60`, `MAX_FRAME_DT = 0.25` at `:11778-11779`);
    - `_player_dt`, `_frame_game_dt`, `_interp_alpha`;
-   - `advance_ticks(_xform_buf, n, _tick_gameloop, _interp_live_poses)` (`:12425`; `transform_buffer.py:65-87`: `roll()` once, `n` GameLoop ticks, re-seat prev before the last).
+   - `advance_ticks(_xform_buf, n, _tick_gameloop, _interp_live_poses)` (`:12425`; `transform_buffer.py`: `roll()` once, `n` GameLoop ticks, re-seat prev before the last).
 2. **Between the ticks and combat**
    - `warp.preload` (`:12429`);
    - on a frame with ticks, the mission-swap drain and its resets (`:12434-12464`);

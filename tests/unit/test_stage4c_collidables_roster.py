@@ -222,9 +222,9 @@ def test_the_stage_never_walks_iter_collidables(monkeypatch):
         _place(ship, (100.0 * i, 0.0, 0.0))
         s.AddObjectToSet(ship, "Ship%d" % i)
 
-    def walked():
-        raise AssertionError("native_collisions.tick walked iter_collidables")
-    monkeypatch.setattr(collisions, "iter_collidables", walked)
+    # The engine no longer carries the walk at all (it moved to
+    # tests/helpers/collision_diff, R1): nothing there to call.
+    assert not hasattr(collisions, "iter_collidables")
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
     assert len(rec.begun) == 1 and len(rec.begun[0]) == 3

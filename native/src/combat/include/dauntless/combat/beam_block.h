@@ -11,7 +11,7 @@
 #include "dauntless/combat/mirror.h"
 
 // The first object in a beam's path: the C++ port of
-// engine/appc/beam_blockers.first_blocker (spec docs/superpowers/specs/
+// tests/helpers/beam_blockers_oracle.first_blocker (spec docs/superpowers/specs/
 // 2026-11-11-beam-blocking-design.md section 4), statement by statement --
 // the same candidate order, the same broadphase expression order, double
 // arithmetic, `d < best` strict (a tie goes to the earlier candidate, and
@@ -19,7 +19,7 @@
 // step: a change to either changes both.
 //
 // Candidates are the ships list (Object handles, Python's `ships` in list
-// order), then the planets (beam_blockers.planet_rows: the shooter set's
+// order), then the planets (beam_blockers_oracle.planet_rows: the shooter set's
 // Planets in the set's object order). A ship blocks at its shield bubble
 // (shields_block, then shield_bubble_entry nearer than the best so far) or
 // at a mesh trace hit; the sphere tier never counts. A planet with an
@@ -45,7 +45,7 @@
 
 namespace dauntless::combat {
 
-// beam_blockers.PLANET_BOUND_SLACK
+// beam_blockers_oracle.PLANET_BOUND_SLACK
 constexpr double kPlanetBoundSlack = 1.02;
 
 // One Planet (a Sun included) of the step, as beam_blockers reads it.
@@ -90,7 +90,7 @@ struct BeamBlockInputs {
     const std::vector<BeamPlanet>& planets;
 };
 
-// beam_blockers.Blocker. `handle` is the ship's Object handle, -1 for a
+// beam_blockers_oracle.Blocker. `handle` is the ship's Object handle, -1 for a
 // planet; `planet` is the planet's index in BeamBlockInputs::planets (-1 for
 // a ship). `bubble` is set only for Tier::Bubble.
 struct BeamBlocker {
@@ -110,7 +110,7 @@ struct NeedPython : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// beam_blockers.first_blocker(shooter, target, emitter, aim_unit,
+// beam_blockers_oracle.first_blocker(shooter, target, emitter, aim_unit,
 // contact_dist, ships, planet_instances, ship_instances). nullopt: nothing
 // blocks. Throws NeedPython.
 std::optional<BeamBlocker> first_blocker(const BeamBlockInputs& in,

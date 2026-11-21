@@ -26,7 +26,7 @@ from engine.appc.planet import Planet_Create, Sun
 from engine.appc.projectiles import Torpedo, register
 from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
-from tests.helpers import oracle_k4
+from tests.helpers import collision_diff, oracle_k4
 from engine.systems import frames, map as system_map
 import engine.host_loop as host_loop
 from tests.helpers import bc_assets, native_render_feeds
@@ -114,7 +114,7 @@ def world():
 
 def test_collisions_never_pair_across_frames(world):
     sets, sentinels, bodies = world
-    hits = collisions.resolve_collisions(list(collisions.iter_collidables()))
+    hits = collisions.resolve_collisions(list(collision_diff.iter_collidables()))
     for a_obj, b_obj, _c, _v in hits:
         assert frames.same_frame(a_obj, b_obj), (
             "a collision paired two objects in different frames")
@@ -464,7 +464,7 @@ def test_a_setless_object_does_not_interact_in_collisions_or_eligibility(world):
     loose.SetVelocity(TGPoint3(-1.0, 0.7, 0.0))
     assert loose.GetContainingSet() is None
 
-    collidables = list(collisions.iter_collidables()) + [loose]
+    collidables = list(collision_diff.iter_collidables()) + [loose]
     hits = collisions.resolve_collisions(collidables)
     for a_obj, b_obj, _c, _v in hits:
         assert a_obj is not loose and b_obj is not loose

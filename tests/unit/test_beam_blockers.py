@@ -9,7 +9,7 @@ import pytest
 
 import App
 from engine import host_io
-from engine.appc import beam_blockers as bb
+from tests.helpers import beam_blockers_oracle as bb
 from engine.appc import combat
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet

@@ -33,7 +33,7 @@ pytestmark = pytest.mark.skipif(
     reason="native K2 bindings not built")
 
 from engine import host_loop  # noqa: E402
-from engine.appc import beam_blockers  # noqa: E402
+from tests.helpers import beam_blockers_oracle as beam_blockers  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import object_lifetime, ship_death  # noqa: E402

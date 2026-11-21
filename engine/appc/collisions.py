@@ -915,8 +915,8 @@ def _emit_object_collision(obj_a, obj_b, contact, force,
 
 def _emit_planet_collision(obj_a, obj_b) -> None:
     """Broadcast ET_PLANET_COLLISION when exactly one party is a Planet (moons
-    and suns included: Sun subclasses Planet, and iter_collidables already
-    treats both as the same immovable anchor). Source = the planet,
+    and suns included: Sun subclasses Planet, and the collidable roster
+    already treats both as the same immovable anchor). Source = the planet,
     destination = the object that struck it; ONE event per contact, on the
     same impact-only path as ET_OBJECT_COLLISION, so a resting grind is
     silent. Two planets never reach here (two immovables return early).
@@ -1135,26 +1135,6 @@ def resolve_collisions(objects, ship_instances=None, dt: float = 0.0):
         if hit is not None:
             hits.append(hit)
     return hits
-
-
-def iter_collidables():
-    """Yield every collidable across all active sets: ships and asteroids
-    (ShipClass) plus planets/moons/suns (Planet). isinstance filtering (not
-    hasattr) is required — set membership includes _NamedStub objects whose
-    __getattr__ answers True to any hasattr probe (see ship_iter.py)."""
-    import App
-    from engine.appc.ship_iter import iter_set_objects
-    from engine.appc.ships import ShipClass
-    from engine.appc.planet import Planet
-    for pSet in App.g_kSetManager._sets.values():
-        for obj in iter_set_objects(pSet):
-            if isinstance(obj, (ShipClass, Planet)) and obj.GetRadius() > 0.0:
-                yield obj
-    # Detached hull chunks are bodies too: they can be struck and can
-    # strike. Not ShipClass on purpose -- see debris_chunk.py.
-    from engine.appc import debris_chunk
-    for chunk in debris_chunk.live():
-        yield chunk
 
 
 def tick_collisions(dt: float, ship_instances=None):

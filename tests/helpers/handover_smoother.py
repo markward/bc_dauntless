@@ -1,3 +1,4 @@
+# FROZEN test oracle (moved from engine/ in C runtime phase 1, spec 2026-11-21 R1): the reference the native handover blend (interp_handover_*) is compared against; never imported by engine/.
 """Ease the player's drawn pose across a helm handover.
 
 The player is rendered from two pose pipelines that sit a tick apart:
@@ -26,7 +27,7 @@ indistinguishable from slerp.
 """
 
 from engine.appc.math import TGMatrix3
-from engine.core.interpolate import lerp_transform
+from tests.helpers.transform_buffer_oracle import lerp_transform
 
 # Fixed window. Long enough to hide a tick of motion, short enough that the
 # ship is back on its true pose before the player can act on the discrepancy.

@@ -510,7 +510,8 @@ def _python_drawn_ends(ships, ship_instances):
     something nearer -- then its bubble entry, else its point. In the
     feed's order (ship, firing bank), RENDER space; and how many were
     blocked, by tier. Every ship in one set (the scene's premise)."""
-    from engine.appc import beam_blockers, combat
+    from engine.appc import combat
+    from tests.helpers import beam_blockers_oracle as beam_blockers
     from tests.helpers import oracle_k2
     from engine.appc.math import TGPoint3
     from engine.systems import frames

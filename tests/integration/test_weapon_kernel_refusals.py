@@ -22,7 +22,7 @@ except ImportError:
     _h = None
 
 from engine import host_loop
-from engine.appc import beam_blockers
+from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc import object_lifetime, ship_death
 from engine.appc.ships import ShipClass_Create

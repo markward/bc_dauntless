@@ -127,11 +127,11 @@
 // THE BLOCKER (beam blocking, spec 2026-11-11-beam-blocking-design.md §5; the
 // frozen oracle's _phaser_step_bank, after `bubble_entry`). With an aim unit,
 // once the target's contact (impact point, bubble entry) is known, the walk
-// asks beam_block.h's first_blocker -- the C++ port of beam_blockers.
+// asks beam_block.h's first_blocker -- the C++ port of beam_blockers_oracle.
 // first_blocker -- over the session's ships (Python's `ships_list`, which
-// beam_blockers.step_ships() holds, in list order) and the context's
+// beam_blockers_oracle.step_ships() holds, in list order) and the context's
 // planets, with the contact distance |bubble - emitter| when the bubble is
-// set, else |impact - emitter| (beam_blockers.contact_distance). Its
+// set, else |impact - emitter| (beam_blockers_oracle.contact_distance). Its
 // NeedPython is the refusal `blocker`: the beam is unblocked (today's drawn
 // feed rule). Then:
 //   - nothing in the way: the target's contact, as before;

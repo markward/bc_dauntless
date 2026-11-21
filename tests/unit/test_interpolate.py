@@ -3,7 +3,8 @@
 import math
 
 from engine.appc.math import TGMatrix3, TGPoint3
-from engine.core.interpolate import lerp_point, nlerp_rotation, lerp_transform
+from engine.core.interpolate import nlerp_rotation
+from tests.helpers.transform_buffer_oracle import lerp_point, lerp_transform
 
 
 def _det(m: TGMatrix3) -> float:

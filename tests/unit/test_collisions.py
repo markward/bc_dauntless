@@ -248,7 +248,7 @@ def test_overlap_persistence_applies_damage_once(monkeypatch):
 
 
 def test_iter_collidables_yields_ships_and_planets_only():
-    from engine.appc.collisions import iter_collidables
+    from tests.helpers.collision_diff import iter_collidables
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "test")
     ship = _ship(0.0, 1000.0, 0.0)
@@ -262,7 +262,7 @@ def test_iter_collidables_yields_ships_and_planets_only():
 
 
 def test_iter_collidables_skips_zero_radius():
-    from engine.appc.collisions import iter_collidables
+    from tests.helpers.collision_diff import iter_collidables
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "test")
     ship = ShipClass()  # radius defaults to 0.0

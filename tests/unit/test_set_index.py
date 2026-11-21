@@ -1437,7 +1437,8 @@ def test_collidables_then_the_radius_filter_is_iter_collidables(_own_sets):
     zeroed = _h.combat_roster_objects("collidables")[0][0]
     zeroed.SetRadius(0.0)               # the radius filter has work to do
     chunks = list(debris_chunk.live())
-    members = list(collisions.iter_collidables())
+    from tests.helpers import collision_diff
+    members = list(collision_diff.iter_collidables())
     members = members[:len(members) - len(chunks)]
     got = [o for o, _hd in _h.combat_roster_objects("collidables")
            if o.GetRadius() > 0.0]

@@ -12,7 +12,8 @@ import pytest
 
 import App
 from engine import host_io, host_loop
-from engine.appc import beam_blockers, combat
+from engine.appc import combat
+from tests.helpers import beam_blockers_oracle as beam_blockers
 from engine.appc import native_combat as nc
 from engine.appc.planet import Planet
 from engine.appc.ships import ShipClass_Create

@@ -22,7 +22,7 @@ File abbreviations:
 | **SHIPS** | `engine/appc/ships.py` |
 | **MATH** | `engine/appc/math.py` |
 | **LOOP** | `engine/core/loop.py` |
-| **TB** | `engine/core/transform_buffer.py` |
+| **TB** | `engine/core/transform_buffer.py` (`advance_ticks` only; the `TransformBuffer` class moved to `tests/helpers/transform_buffer_oracle.py`, C runtime phase 1) |
 | **FP** | `engine/core/frame_profiler.py` |
 | **WG** | `native/src/combat/src/weapon_geometry.cc` |
 | **BG** | `native/src/combat/src/beam_geometry.cc` |

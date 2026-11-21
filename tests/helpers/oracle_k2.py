@@ -25,7 +25,8 @@ the reference the K2 differentials compare the native kernel against.
 ⚠️ A change to K2's behaviour changes this oracle IN THE SAME COMMIT, or the
 differential no longer proves anything.
 """
-from engine.appc import beam_blockers, combat
+from engine.appc import combat
+from tests.helpers import beam_blockers_oracle as beam_blockers
 from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.appc.math import TGPoint3
 from engine.appc.sensor_detection import can_detect

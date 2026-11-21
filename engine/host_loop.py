@@ -1273,7 +1273,7 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
     world position in RENDER space (frames.to_render) -- so it runs after
     the render origin is set for the frame (_apply_render_origin).
     `planet_instances` (session.planet_instances) lets a drawn phaser beam
-    end on a planet's mesh, as the damage step's beam_blockers does."""
+    end on a planet's mesh, as the damage step's native blocker does."""
     # Per-frame VFX descriptor lists route through the host_io façade, which
     # no-ops when the native module is absent (headless). The hit/damage
     # bindings (ray_trace_mesh, shield_hit, world_to_body, …) inside the
@@ -9741,7 +9741,7 @@ def _drive_handover_smoother(player_iid, prev_interp, cur_interp,
 
     The player is drawn live while manually flown and interpolated while an AI
     or script drives it, and those two pipelines sit a tick apart (see
-    engine/core/handover_smoother, the Python twin of the native blend).
+    tests/helpers/handover_smoother, the frozen Python oracle of the native blend).
     Crossing between them without easing jumps the drawn pose by that offset.
     The native window starts from the pose the compose last drew for the
     player (`interp_handover_begin`), which is what was on screen last frame.
@@ -12672,8 +12672,8 @@ def run(mission_name: Optional[str] = None,
         _bridge_left_pick_active = False
         from engine.core.native_transform_buffer import NativeTransformBuffer
         # Render interpolation is native (phase 3c): snapshots, the compose
-        # and the player's helm-handover blend (engine/core/handover_smoother
-        # is its Python twin) all live behind host_io's interp_* bindings.
+        # and the player's helm-handover blend (tests/helpers/handover_smoother
+        # is its frozen Python oracle) all live behind host_io's interp_* bindings.
         _xform_buf = NativeTransformBuffer()
 
         def _tick_gameloop():

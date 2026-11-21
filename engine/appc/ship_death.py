@@ -38,7 +38,7 @@ WRECK_LINGER_DURATION = 0.0   # kept as a name for callers that drive a death
 # STAYS as a hulk — scenery, not a target.
 #
 # Persisting costs nothing to wire — both the renderer's instance reaper and
-# collisions.iter_collidables walk set membership with no dead filter, so a
+# the collision roster walk set membership with no dead filter, so a
 # hull left in its set keeps drawing and colliding by construction. It does
 # cost per frame, though: every hulk is a full hull draw plus collision pairs.
 # Hence a cap rather than true permanence; a long fight cannot grow the scene

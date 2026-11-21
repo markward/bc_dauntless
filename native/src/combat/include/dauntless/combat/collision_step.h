@@ -65,7 +65,7 @@
 
 namespace dauntless::combat {
 
-// One iter_collidables() entry: kCollObject + a mirror Object handle, or
+// One collision-roster entry (tests/helpers/collision_diff.iter_collidables): kCollObject + a mirror Object handle, or
 // kCollChunk + a chunk key. `set`: its containing set's mirror handle (-1
 // none) -- the binding fills it from the row (ObjectRow::_containing_set, a
 // NativeRefField, what GetContainingSet returns; ChunkRow::set).
