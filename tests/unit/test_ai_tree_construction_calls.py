@@ -168,6 +168,11 @@ def _normalise(calls):
             out.append((name, handle(args[0]), value(args[1]),
                         value(result)))
             continue
+        if name.startswith("object_"):
+            # C runtime phase 2 Task 8: the ObjectClass family's native
+            # record calls (objects_native.h): the object's row, the result.
+            out.append((name, obj(args[0]), value(result)))
+            continue
         if name == "combat_row_object":
             # Stage 7c Task 3: an owned child list's Python read resolves
             # its members' handles (a read, as combat_get_*).
@@ -295,6 +300,15 @@ def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
                 assert seq[i - 1][-1] == c[1]
                 assert c[2] is None
         seq = [c for c in seq if c[0] not in _ID_CALLS]
+        # C runtime phase 2 Task 8: no family member is pushed generically;
+        # each Object row's push ends with its containing-set refresh.
+        assert not [c for c in seq if c[0].startswith("combat_set_")
+                    and len(c) > 2 and c[2] in FAMILY_FIELDS]
+        for i, c in enumerate(seq):
+            if c[0] == "object_refresh_containing_set":
+                assert seq[i - 1][:2] == ("combat_set_art_detached", c[1]), \
+                    seq[i - 1]
+                assert c[-1] is None
         # Stage 11+12 Task D1 (render_roster.h ROWS): each Object row's
         # registration tells the render roster its handle, ONE
         # `render_roster_rehandle(obj, h)` right after its
@@ -592,16 +606,26 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
 #   builder's root write by nothing) gives, normalised by the rule below,
 #   the new sequence call for call (1198 calls with the token and bind
 #   calls); the probe is in the B5 report.
+# Re-pinned by C runtime phase 2 Task 8 (fix round 1): the ObjectClass
+# family's members are the native record's (objects_native.h), so an Object
+# row's push writes none of them through combat_set_*: combat_set_f 12 -> 2
+# (`_radius`, `_scale` for each of the 5 Object rows), combat_set_i 408 ->
+# 403 (one family flag each), combat_set_ref 5 -> 0 (the containing set);
+# its push re-derives the record's containing
+# set (object_refresh_containing_set 0 -> 5, last in its push) and the set
+# index reads the deleted flag (object_delete_me 0 -> 5). No other count
+# moved. The test pins structurally that no combat_set_* of a family field
+# is left; the call-for-call proof against the Task 7 tip is OWED (it needs
+# a build of a3be60bfd; Task 8 fix round 1 report).
 EXPECTED_COUNTS = {
     'combat_register': 5,
     'set_index_set_handle': 5,
     'aitree_kind_of': 7,
     'ai_node_init': 97,
     'condition_init': 67,
-    'combat_set_i': 408,
-    'combat_set_ref': 5,
+    'combat_set_i': 403,
     'combat_push_scalar': 179,
-    'combat_set_f': 12,
+    'combat_set_f': 2,
     'combat_get_scalar': 101,
     'condition_set_active': 1,
     'ai_add_child': 52,
@@ -613,7 +637,18 @@ EXPECTED_COUNTS = {
     'combat_set_floats': 18,
     'combat_set_art_leaf': 5,
     'combat_set_art_detached': 5,
+    'object_refresh_containing_set': 5,
+    'object_delete_me': 5,
 }
+
+#: The family's members (C runtime phase 2 Task 8): no combat_set_* names
+#: one in an Object row's push.
+FAMILY_FIELDS = {
+    "_dead", "_dying", "_hidden", "_life_time", "_containing_set", "_radius",
+    "_scale", "_velocity", "_velocity_state", "_splash_damage",
+    "_splash_damage_radius", "_mass", "_angular_velocity",
+    "_angular_velocity_state", "_angular_space", "_angular_space_set",
+    "_static", "obj_deleted"}
 
 # The root BuilderAI's row, in call order: its init (Stage 9+10 Task A3:
 # the 25 registration and constructor calls the A2 pin listed are its row
@@ -695,8 +730,10 @@ EXPECTED_CONDITION_CALLS = [
 # counts above, and the proof).
 # Re-pinned by Stage 9+10 Task B5 (1188 calls; before, 1478, a0e37e...
 # 8fd9): the single-call mutators (the counts above, and the proof).
+# Re-pinned by C runtime phase 2 Task 8 fix round 1 (before, bb5503...a006e):
+# the family's pushes left, the two record calls came (the counts above).
 EXPECTED_SEQUENCE_SHA256 = (
-    "bb55033e2e7cd703a670fafa13972e7f0139ba438523002e13fd424ec79a006e")
+    "17402689e6914a07b52b73bd47660884d5ca51774359c8acbe2dcc50a5fe38f5")
 
 # The same sequence with every combat_get_* read dropped and handles
 # renumbered (_read_free): the writes, registrations and pushes alone,
@@ -712,6 +749,9 @@ EXPECTED_SEQUENCE_SHA256 = (
 # push became the condition_set_active call, in its place.
 # Re-pinned by Stage 9+10 Task B5 (1015 calls; before, 1167, 53af91...
 # c0c6): the mutators' writes became their single calls, in place.
-EXPECTED_READ_FREE_CALLS = 1015
+# Re-pinned by C runtime phase 2 Task 8 fix round 1 (1005 calls; before,
+# 1015, 2b5b0a...4b6e): 20 family writes left (combat_set_f 10, _i 5,
+# _ref 5), the 10 record calls came.
+EXPECTED_READ_FREE_CALLS = 1005
 EXPECTED_READ_FREE_SHA256 = (
-    "2b5b0a9a56954635f29e46339f05ab47732a9dc9418de16503f97738ec274b6e")
+    "513cc9f5a7d802c03bd5c4575f980751ce53b2c664b69b023de621ad485b259f")

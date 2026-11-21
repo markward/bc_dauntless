@@ -5408,6 +5408,9 @@ PyObject* combat_push_scalar(PyObject*, PyObject* const* args,
         return nullptr;
     }
     const auto field = static_cast<cb::Field>(f);
+    // THE GENERIC WRITERS' GUARD (objects_native.h): a family member's id.
+    if (dauntless::host::objects::guard_generic_write(field, "combat_push_scalar") < 0)
+        return nullptr;
     try {
         if (is_float) cb::mirror().set_f(h, field, d);
         else cb::mirror().set_i(h, field, i);
@@ -23141,9 +23144,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::mirror().unregister_row(h);
               });
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_f") < 0) throw py::error_already_set();
             cb::mirror().set_f(h, fld(f), v);
         });
         m.def("combat_set_i", [fld](std::int64_t h, int f, std::int64_t v) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_i") < 0) throw py::error_already_set();
             cb::mirror().set_i(h, fld(f), v);
         });
         m.def("combat_push_codes", [] {
@@ -23179,6 +23184,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_push_reset_counts", [] { fast_pushes() = 0; });
         m.def("combat_set_ref", [fld](std::int64_t h, int f, std::int64_t t) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_ref") < 0) throw py::error_already_set();
             cb::mirror().set_ref(h, fld(f), t);
         });
         m.def("combat_set_ids",
@@ -23187,6 +23193,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_set_fv",
               [fld](std::int64_t h, int f, const std::vector<double>& v) {
+                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_fv") < 0)
+                      throw py::error_already_set();
                   cb::mirror().set_fv(h, fld(f), v);
               });
         m.def("combat_set_floats",

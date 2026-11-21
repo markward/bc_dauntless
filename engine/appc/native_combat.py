@@ -7672,7 +7672,10 @@ def _push_all(obj, h, owned: bool = True) -> None:
     if _h.handle_of(obj) is not None:
         for name, field in _owned_fields_of(type(obj)):
             field._release(obj, h)  # the row owns it now
-        if (h >> _KIND_SHIFT) == _kind("Object"):
+        k = h >> _KIND_SHIFT
+        # The AI kinds first (resolved once): an AI row looks up no other
+        # kind (spec 2026-11-05 §3.2 item 3, as _push_extras).
+        if k not in _ai_kinds() and k == _kind("Object"):
             # The native record's containing set (C runtime phase 2 Task 8,
             # objects_native.h): its handle re-derived from the kept set now
             # that every pending row exists (Sets first), as the deleted

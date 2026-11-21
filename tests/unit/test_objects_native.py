@@ -335,3 +335,59 @@ def test_an_off_main_construction_is_refused_every_time():
         assert "ShipClass.object_init" in str(err), err
     assert o.GetRadius() == 4.0                 # no re-init happened
     assert isinstance(DamageableObject(), DamageableObject)  # main: fine
+
+
+# ── The generic mirror writers cannot bypass the C setters (fix round 1 I3) ─
+# The Object mirror field ids of the family's members stay until Task 20
+# deletes the generic combat_get_* / combat_set_* bindings: the kernels
+# (motion_step, warp_in_step, tractor_force) write `_velocity`,
+# `_angular_velocity` and `_angular_space` by Field id in C, and the test
+# dump names every field by id. A generic Python write of one of those ids
+# takes the family setters' checks: THE MAIN-THREAD RULE first, THE COMPUTE
+# TRIPWIRE, and the epoch bump (Mirror::set_*).
+
+_GENERIC = (
+    ("combat_set_f", "_radius", 9.0, lambda o: o.GetRadius()),
+    ("combat_set_i", "_hidden", 1, lambda o: o.IsHidden()),
+    ("combat_set_fv", "_velocity", [1.0, 2.0, 3.0], _m("_velocity")),
+    ("combat_set_ref", "_containing_set", -1,
+     lambda o: _h.combat_dump(_h.handle_of(o))["_containing_set"]),
+    ("combat_push_scalar", "_life_time", 2.5, lambda o: o.GetLifeTime()),
+)
+
+
+def _generic(fn, h, field, value):
+    if fn == "combat_push_scalar":
+        return _h.combat_push_scalar(h, native_combat._fid(field),
+                                     _h.combat_push_codes()["PUSH_FLOAT"],
+                                     value)
+    return getattr(_h, fn)(h, native_combat._fid(field), value)
+
+
+@pytest.mark.parametrize("fn,field,value,read", _GENERIC,
+                         ids=[g[0] for g in _GENERIC])
+def test_a_generic_family_write_off_main_is_refused(fn, field, value, read):
+    o = _ship()
+    s = App.SetClass_Create()
+    s.AddObjectToSet(o, "G")
+    h = _h.handle_of(o)
+    before, epoch = read(o), _h.combat_epoch()
+    for _ in range(3):
+        how, err = _in_thread(lambda: _generic(fn, h, field, value))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert field in str(err) and "main thread" in str(err), err
+        assert read(o) == before
+    assert _h.combat_epoch() == epoch
+    _generic(fn, h, field, value)               # the main-thread control
+    assert read(o) != before
+    assert _h.combat_epoch() > epoch
+
+
+def test_a_generic_write_of_another_field_is_unchanged():
+    """Only the family's member ids are guarded: a ship's own field (here
+    `_hurtable`) keeps the generic path's behaviour on any thread."""
+    o = _ship()
+    h = _h.handle_of(o)
+    how, err = _in_thread(
+        lambda: _h.combat_set_i(h, native_combat._fid("_hurtable"), 0))
+    assert how == "ok", (how, err)

@@ -105,6 +105,18 @@ void wrote();
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.
 int main_only(PyObject* self, const char* method);
 
+// THE GENERIC WRITERS' GUARD (Task 8 fix round 1, I3). The family's
+// members keep their Object mirror field ids until Task 20 deletes the
+// generic combat_get_* / combat_set_* bindings (the kernels write
+// _velocity / _angular_velocity / _angular_space by id; the test dump names
+// fields by id). A generic Python write of one of those ids (combat_set_f,
+// _i, _ref, _fv, combat_push_scalar) calls this first: off the main thread
+// RuntimeError "<binding>: <field> is an object's record member, written on
+// the main thread only", then THE COMPUTE TRIPWIRE; Mirror::set_* bumps the
+// epoch. 0, or -1 with the error. Any other field: 0.
+bool is_family_field(dauntless::combat::Field f);
+int guard_generic_write(dauntless::combat::Field f, const char* binding);
+
 // 1 when `o`'s `name` is ObjectClass's own C method (its type resolves it to
 // the descriptor installed on ObjectClass and its instance dict holds no
 // such name), 0 when a class of its own or the instance overrides it, -1
