@@ -68,7 +68,11 @@ _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 # surface, so they read no private field but through here.
                 "p2_surface.py", "p2_property_scenes.py",
                 "p2_subsystem_scenes.py", "p2_weapon_scenes.py",
-                "p2_damage_scenes.py")
+                "p2_damage_scenes.py",
+                # The phase 2 contract recorders for Tracks 4-6 (Task 3).
+                "p2_world.py", "p2_motion_scenes.py", "p2_travel_scenes.py",
+                "p2_parts_scenes.py", "p2_ai_scenes.py",
+                "p2_object_scenes.py", "p2_small_scenes.py")
 #: tests/helpers/start_firing_oracle.py is left out on purpose: its bodies
 #: are TEXT that oracle_bodies recompiles with the live engine module's
 #: globals (and compares with the live text), so they cannot name the probe;

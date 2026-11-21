@@ -149,6 +149,9 @@ _register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
            "_speed_setpoint", "_target_angular_velocity_setpoint",
            "_target_angular_velocity_fraction", "_turn_goal",
            "_turn_goal_owns_setpoint"))
+# The motion law's velocity vector (Task 14; the phase 2 motion contracts,
+# tests/helpers/p2_motion_scenes.py).
+_register(("_motion_vel",))
 
 # ── Tasks 15-16: travel and articulation ─────────────────────────────────────
 # A ship's in-system warp (Task 15).
@@ -162,6 +165,9 @@ _register(("_dewarp_drive", "_transition_remaining"))
 # poses, angles and hinge.
 _register(("_articulation_poses", "_articulation_transitions", "_poses",
            "_angles", "_pivot", "_axis"))
+# A ship's saved sensor range inside a nebula (Task 16; the phase 2
+# nebula contract, tests/helpers/p2_parts_scenes.py).
+_register(("_nebula_sensor_saved", "_nebula_sensor_base"))
 
 # ── Task 17: AI nodes ────────────────────────────────────────────────────────
 _register(("_ship", "_has_focus", "_paused", "_interruptable"))
