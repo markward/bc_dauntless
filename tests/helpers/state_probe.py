@@ -78,6 +78,9 @@ REGISTRY["_nslot"] = _handle
 # ── Task 7: properties ───────────────────────────────────────────────────────
 # A subsystem property's physical parent (physical_parents.property_of).
 _register(("_physical_parent",))
+# The part-slot generation (engine.appc.native_combat's module global; a
+# template's SetName / SetPhysicalParent bump it): p2_property_scenes.
+_register(("_part_gen",))
 
 # ── Task 8: ObjectClass, PhysicsObjectClass, DamageableObject, sets, events ──
 # `_velocity` is a torpedo's too (Task 11 repoints that half).

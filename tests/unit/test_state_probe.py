@@ -54,13 +54,21 @@ NOT_ON_A_K1_WORLD = frozenset((
     # An articulated part's authored poses (posed_fight's Bird of Prey).
     "_poses", "_angles", "_pivot", "_axis",
     # A preprocessor node's SDK script instance (the AI tree's leaves).
-    "pCodeAI"))
+    "pCodeAI",
+    # native_combat's part-slot generation (a module, not a world object:
+    # the phase 2 property contracts read its bumps).
+    "_part_gen"))
 
 #: Scene helpers: their own `self` is the helper's object, never engine
 #: state. Oracles: `self` is the engine object a frozen body was a method of.
 _SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
                 "k3_fight.py", "posed_fight.py", "subsystems_scene.py",
-                "effect_split.py", "host_frame_fight.py")
+                "effect_split.py", "host_frame_fight.py",
+                # The phase 2 contract recorders (Task 2): they pin the App
+                # surface, so they read no private field but through here.
+                "p2_surface.py", "p2_property_scenes.py",
+                "p2_subsystem_scenes.py", "p2_weapon_scenes.py",
+                "p2_damage_scenes.py")
 #: tests/helpers/start_firing_oracle.py is left out on purpose: its bodies
 #: are TEXT that oracle_bodies recompiles with the live engine module's
 #: globals (and compares with the live text), so they cannot name the probe;
@@ -91,6 +99,8 @@ _ALLOWED = {
     # The class's method objects, wrapped by the sound spies.
     ("effect_split.py", "ws._EnergyWeaponFireMixin._play_fire_sfx"),
     ("effect_split.py", "ws._EnergyWeaponFireMixin._stop_loop_sound"),
+    # The phase 2 recorders' one dynamic read: a PUBLIC App name (asserted).
+    ("p2_surface.py", "getattr(obj, name, *default)"),
 }
 
 

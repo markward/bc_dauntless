@@ -1,0 +1,264 @@
+"""The C runtime phase 2 subsystem App surface contract's recorder (phase
+2, Task 2: r2 §6 "B"; plan docs/superpowers/plans/2026-11-21-c-runtime-
+phase2-native-objects.md). One fixture,
+``tests/fixtures/p2_subsystem_surface_vectors.json.gz``, recorded by
+``python -m tests.helpers.p2_subsystem_scenes --record``.
+
+The world (:func:`world`): stock ships built by ``loadspacehelper.
+CreateShip`` (real hardpoints) in one set "P2S": a Galaxy at the origin,
+a Vor'cha 60 GU ahead, a Warbird and a Bird of Prey abeam. Each case
+(:data:`CASES`) is a scripted SDK-call sequence on one family's
+subsystems; per call (:func:`Script.do`): the target's label, the method,
+its arguments, its return (or the exception's type), every event posted
+by the call and by the tick boundary after it (type, source,
+destination: p2_surface.Events), then every BC getter of the target's
+chain (p2_surface.answers). Families: condition (SetCondition /
+SetConditionPercentage / Repair / SetInvincible, threshold events),
+power (SetPowerPercentageWanted, Turn / TurnOn / TurnOff, StealPower /
+StealPowerFromReserve / DeductPower / AddPower, battery setters),
+shields (Set / Get Cur / Max shields, single and total percentages),
+cloak (Start / StopCloaking, InstantCloak / InstantDecloak), sensors
+(IdentifyObject / ForceObjectIdentified / IsObjectKnown / ScanAllObjects
+/ Visible / Near / Far / probes), repair (AddToRepairList /
+HandleIncreasePriority / IsBeingRepaired), warp (SetWarpState /
+TransitionToState / speed / effect time / exit location).
+
+RNG: no call here draws on the gameplay RNG today (none reaches
+GetRandomNumber or module ``random``); each case is seeded all the same
+(p2_surface.seed). Measured seed-independent (the replay is identical
+seeded 7 instead of SEED). Labels: ships by name, subsystems ``<ship>/<name>``.
+A moved vector is BLOCKED (spec §10): diagnose, then Mark rules; never
+re-record it.
+"""
+from __future__ import annotations
+
+import sys
+
+import App
+
+from tests.helpers import contract_vectors as cv
+from tests.helpers import p2_surface as ps
+
+FORMAT = 1
+SEED = 20261121
+
+SHIPS = (("Galaxy", "Galaxy", (0.0, 0.0, 0.0)),
+         ("Vorcha", "Target", (0.0, 60.0, 0.0)),
+         ("Warbird", "Warbird", (40.0, 0.0, 0.0)),
+         ("BirdOfPrey", "Bop", (-40.0, 0.0, 0.0)))
+
+
+class World:
+    def __init__(self, mp):
+        self.set = App.SetClass_Create()
+        App.g_kSetManager.AddSet(self.set, "P2S")
+        self.labels = cv.Labels()
+        self.ships = {}
+        for kind, name, at in SHIPS:
+            ship = ps.create_ship(kind, name)
+            ship.SetTranslateXYZ(*at)
+            self.set.AddObjectToSet(ship, name)
+            self.ships[name] = ship
+            self.labels.name(ship, name)
+        for name, ship in self.ships.items():
+            for sub in ps.tree(ship):
+                self.labels.name(sub, "%s/%s" % (name, sub.GetName()))
+        self.events = ps.Events(mp, self.labels)
+
+    def sub(self, ship, getter):
+        return ps.public(self.ships[ship], getter)()
+
+
+class Script:
+    """The call log of one case."""
+
+    def __init__(self, world):
+        self.w = world
+        self.rows = []
+
+    def do(self, obj, method, *args, snap=True):
+        from engine.appc import effect_queue
+        w = self.w
+        try:
+            res = ps.enc(ps.public(obj, method)(*args), w.labels)
+        except Exception as e:  # noqa: BLE001  the failure IS the answer
+            res = ["raise", type(e).__name__]
+        effect_queue.boundary()
+        self.rows.append([w.labels.get(obj, "?"), method,
+                          ps.enc(list(args), w.labels), res,
+                          w.events.take(),
+                          ps.answers(obj, w.labels) if snap else None])
+        return res
+
+
+def _condition(s, w):
+    g = w.ships["Galaxy"]
+    sensor = g.GetSensorSubsystem()
+    bank = g.GetPhaserSystem().GetChildSubsystem(0)
+    hull = g.GetHull()
+    mx = sensor.GetMaxCondition()
+    s.do(sensor, "SetCondition", mx * 0.5)
+    s.do(sensor, "SetConditionPercentage", 0.2)
+    s.do(sensor, "Repair", 100.0)
+    s.do(sensor, "SetConditionPercentage", 0.0)
+    s.do(sensor, "SetConditionPercentage", 1.0)
+    s.do(sensor, "SetInvincible", 1)
+    s.do(sensor, "SetCondition", 0.0)
+    s.do(sensor, "SetInvincible", 0)
+    s.do(bank, "SetCondition", bank.GetMaxCondition() * 0.1)
+    s.do(bank, "SetMaxCondition", 500.0)
+    s.do(bank, "SetConditionPercentage", 0.0)
+    s.do(g.GetPhaserSystem(), "IsDisabled")
+    s.do(hull, "SetConditionPercentage", 0.5)
+    s.do(hull, "Repair", 1.0e9)
+
+
+def _power(s, w):
+    g = w.ships["Galaxy"]
+    phasers = g.GetPhaserSystem()
+    plant = g.GetPowerSubsystem()
+    s.do(phasers, "SetPowerPercentageWanted", 0.5)
+    s.do(phasers, "TurnOff")
+    s.do(phasers, "TurnOn")
+    s.do(phasers, "Turn", 0)
+    s.do(phasers, "Turn", 1)
+    s.do(phasers, "SetPowerPercentageWanted", 1.25)
+    s.do(phasers, "SetPowerPercentageWanted", -1.0)
+    s.do(g.GetShields(), "TurnOff")
+    s.do(g.GetShields(), "TurnOn")
+    s.do(plant, "StealPower", 100.0)
+    s.do(plant, "StealPowerFromReserve", 50.0)
+    s.do(plant, "DeductPower", 25.0)
+    s.do(plant, "AddPower", 10.0)
+    s.do(plant, "SetMainBatteryPower", 1000.0)
+    s.do(plant, "SetBackupBatteryPower", 0.0)
+    s.do(plant, "SetAvailablePower", 5.0)
+    s.do(plant, "StealPower", 1.0e9)
+    s.do(plant, "SetMainBatteryPower", 1.0e12)
+
+
+def _shields(s, w):
+    g = w.ships["Galaxy"]
+    sh = g.GetShields()
+    s.do(sh, "SetCurShields", 0, 100.0)
+    s.do(sh, "SetCurShields", 1, 1.0e9)
+    s.do(sh, "SetCurShields", 2, -5.0)
+    s.do(sh, "SetMaxShields", 3, 500.0)
+    s.do(sh, "SetCurShields", 3, 400.0)
+    s.do(sh, "GetSingleShieldPercentage", 3)
+    s.do(sh, "GetShieldPercentage")
+    s.do(sh, "SetConditionPercentage", 0.1)
+    s.do(sh, "SetConditionPercentage", 1.0)
+    s.do(g, "SetAlertLevel", App.ShipClass.RED_ALERT, snap=False)
+    s.do(sh, "IsOn")
+    s.do(g, "SetAlertLevel", App.ShipClass.GREEN_ALERT, snap=False)
+    s.do(sh, "IsOn")
+
+
+def _cloak(s, w):
+    for name in ("Warbird", "Bop"):
+        c = w.ships[name].GetCloakingSubsystem()
+        s.do(c, "StartCloaking")
+        s.do(c, "StopCloaking")
+        s.do(c, "InstantCloak")
+        s.do(c, "StartCloaking")
+        s.do(c, "InstantDecloak")
+        s.do(c, "SetConditionPercentage", 0.0)
+        s.do(c, "StartCloaking")
+        s.do(c, "InstantCloak")
+
+
+def _sensors(s, w):
+    g = w.ships["Galaxy"]
+    sen = g.GetSensorSubsystem()
+    tgt = w.ships["Target"]
+    far = w.ships["Warbird"]
+    for t in (tgt, far):
+        s.do(sen, "IsObjectKnown", t)
+        s.do(sen, "IsObjectVisible", t)
+        s.do(sen, "IsObjectNear", t)
+        s.do(sen, "IsObjectFar", t)
+    s.do(sen, "IdentifyObject", tgt)
+    s.do(sen, "IsObjectKnown", tgt)
+    s.do(sen, "ForceObjectIdentified", far)
+    s.do(sen, "IsObjectKnown", far)
+    s.do(sen, "ScanAllObjects")
+    s.do(sen, "SetNumProbes", 3)
+    s.do(sen, "SetBaseSensorRange", 250.0)
+    s.do(sen, "IsObjectNear", tgt)
+    s.do(sen, "SetConditionPercentage", 0.0)
+    s.do(sen, "IsObjectVisible", tgt)
+    s.do(sen, "IdentifyObject", w.ships["Bop"])
+
+
+def _repair(s, w):
+    g = w.ships["Galaxy"]
+    bay = g.GetRepairSubsystem()
+    sensor = g.GetSensorSubsystem()
+    bank = g.GetPhaserSystem().GetChildSubsystem(1)
+    sensor.SetConditionPercentage(0.5)
+    bank.SetConditionPercentage(0.25)
+    w.events.take()
+    s.do(bay, "IsBeingRepaired", sensor)
+    s.do(bay, "AddToRepairList", sensor)
+    s.do(bay, "IsBeingRepaired", sensor)
+    s.do(bay, "AddToRepairList", bank)
+    s.do(bay, "AddToRepairList", sensor)
+    s.do(bay, "HandleIncreasePriority", bank)
+    s.do(bay, "IsBeingRepaired", bank)
+    s.do(bay, "AddToRepairList", g.GetHull())
+    s.do(bay, "SetConditionPercentage", 0.0)
+    s.do(bay, "IsBeingRepaired", sensor)
+
+
+def _warp(s, w):
+    g = w.ships["Galaxy"]
+    warp = g.GetWarpEngineSubsystem()
+    s.do(warp, "SetWarpSpeed", 5.0)
+    s.do(warp, "SetWarpEffectTime", 2.5)
+    s.do(warp, "GetWarpExitLocation")
+    s.do(warp, "GetWarpExitRotation")
+    s.do(warp, "GetPlacement")
+    s.do(warp, "SetWarpState", App.WarpEngineSubsystem.WES_NOT_WARPING)
+    s.do(warp, "TransitionToState", App.WarpEngineSubsystem.WES_NOT_WARPING)
+    s.do(warp, "SetConditionPercentage", 0.0)
+    s.do(warp, "IsDisabled")
+
+
+#: name -> (script(script, world), None).
+CASES = {"condition": (_condition, None), "power": (_power, None),
+         "shields": (_shields, None), "cloak": (_cloak, None),
+         "sensors": (_sensors, None), "repair": (_repair, None),
+         "warp": (_warp, None)}
+
+FIXTURES = {"p2_subsystem_surface_vectors.json.gz": CASES}
+
+
+def run(mp, case):
+    fn, _arg = case
+    ps.seed(SEED)
+    try:
+        w = World(mp)
+        s = Script(w)
+        fn(s, w)
+        return s.rows
+    finally:
+        App.g_kSetManager.ClearRenderedSet()
+        App.g_kSetManager.DeleteAllSets()
+
+
+def check_p2_subsystem_surface(doc):
+    cases = doc["cases"]
+    assert sorted(cases) == sorted(CASES)
+    for name, rows in cases.items():
+        assert rows, name
+        assert any(r[4] for r in rows) or name in ("warp",), \
+            "%s posted nothing" % name
+        raised = [r for r in rows if isinstance(r[3], list)
+                  and r[3][:1] == ["raise"]]
+        assert len(raised) < len(rows), name
+
+
+if __name__ == "__main__":
+    sys.exit(cv.run_recorder("tests/unit/test_p2_contracts_a.py",
+                             ",".join(FIXTURES), sys.argv[1:]))
