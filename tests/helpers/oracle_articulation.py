@@ -51,6 +51,7 @@ COMMIT, or the differential no longer proves anything.
 import math
 
 from engine.appc import native_combat, pose_sink
+from tests.helpers import state_probe
 
 IDENTITY = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
             (0.0, 0.0, 0.0))
@@ -182,10 +183,13 @@ def interpolate(pose0, pose1, anchor, u):
 def pose_for(part, state):
     """ArticulatedPartProperty.pose_for: the part's pose in `state`; the NIF
     pose (identity) when unset; a legacy angle through the hinge."""
-    if state in part._poses:
-        return pose_from6(part._poses[state])
-    if state in part._angles:
-        return hinge_pose(part._pivot, part._axis, part._angles[state])
+    poses = state_probe.read(part, "_poses")
+    if state in poses:
+        return pose_from6(poses[state])
+    angles = state_probe.read(part, "_angles")
+    if state in angles:
+        return hinge_pose(state_probe.read(part, "_pivot"),
+                          state_probe.read(part, "_axis"), angles[state])
     return IDENTITY
 
 
@@ -262,7 +266,8 @@ def _anchor_of(part):
 def _authored_states(part):
     from engine.appc.articulated_part import STATES
     return tuple(s for s in STATES
-                 if s in part._poses or s in part._angles)
+                 if s in state_probe.read(part, "_poses")
+                 or s in state_probe.read(part, "_angles"))
 
 
 def _swing_spreads(part):
@@ -307,8 +312,8 @@ def tick_ship(ship, dt: float) -> None:
             state = state_for(ship)
         except Exception:  # noqa: BLE001
             return
-    poses = getattr(ship, "_articulation_poses", None)
-    transitions = getattr(ship, "_articulation_transitions", None)
+    poses = state_probe.read(ship, "_articulation_poses", None)
+    transitions = state_probe.read(ship, "_articulation_transitions", None)
     if poses is None or transitions is None:
         poses = {} if poses is None else poses
         transitions = {} if transitions is None else transitions

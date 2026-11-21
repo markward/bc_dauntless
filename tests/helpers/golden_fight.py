@@ -90,7 +90,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers import k3_fight, oracle_motion, posed_fight
 from tests.helpers import subsystems_scene
 from tests.helpers import k1_fight as k1d
-from tests.helpers.attr_view import AttrView
+from tests.helpers import state_probe
 from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     COMPONENTS, EVENT_FIELDS, FIELDS, describe, differences,
     first_difference, norm)
@@ -156,10 +156,11 @@ def _tractor_rows(ships, label):
         t = s.GetTractorBeamSystem()
         if t is None:
             continue
-        d = AttrView(t)
-        rows.append(["tractor", label(t), d.get("_mode"),
-                     _engage_state(d.get("_engage_state")),
-                     d.get("_was_firing"), d.get("_next_emitter_index"),
+        def d(name, t=t):
+            return state_probe.read(t, name, None)
+        rows.append(["tractor", label(t), d("_mode"),
+                     _engage_state(d("_engage_state")),
+                     d("_was_firing"), d("_next_emitter_index"),
                      t.IsEngaged()])
     return rows
 
@@ -181,11 +182,12 @@ def _tube_rows(ships, label):
             w = torps.GetWeapon(i)
             if not isinstance(w, ws.TorpedoTube):
                 continue
-            timers = getattr(w, "_reload_timers", None)
+            timers = state_probe.read(w, "_reload_timers", None)
             rows.append(["tube", label(w),
                          None if timers is None else [_hex_or(float(t))
                                                       for t in timers],
-                         _hex_or(getattr(w, "_last_fire_time", None))])
+                         _hex_or(state_probe.read(w, "_last_fire_time",
+                                                  None))])
     return rows
 
 
@@ -212,11 +214,13 @@ def _stage_rows(ships):
     power, every subsystem's condition (subsystems.iter_subsystems' order:
     the hull, then each top-level subsystem followed by its children), the
     repair queue by name in order, the cloak's state and transition elapsed,
-    and the shield generator's charge accumulator. Read as attributes, not
-    through a getter (a field the C++ row owns, Stage 3a, has no __dict__
-    entry: its read is the row's value; a missing `_` name raises rather
-    than stubs), so recording changes nothing it records. Appended after every other row of a tick, so the rows before
-    it keep their indices."""
+    and the shield generator's charge accumulator. Read through
+    tests/helpers/state_probe, not a getter (today an attribute read: a
+    field the C++ row owns, Stage 3a, has no __dict__ entry, its read is the
+    row's value; a missing `_` name raises rather than stubs), so recording
+    changes nothing it records, and a field moved into C keeps its row (the
+    task that moves it repoints the probe). Appended after every other row
+    of a tick, so the rows before it keep their indices."""
     from engine.appc import subsystems as subs
     rows = []
     for s in ships:
@@ -224,7 +228,7 @@ def _stage_rows(ships):
 
         def field(sub, attr):
             return None if sub is None else _stage_value(
-                getattr(sub, attr, None))
+                state_probe.read(sub, attr, None))
 
         power = s.GetPowerSubsystem()
         repair = s.GetRepairSubsystem()
@@ -232,11 +236,13 @@ def _stage_rows(ships):
         shields = s.GetShieldSubsystem()
         # Through the descriptor: the row owns `_condition` (Stage 3d).
         conditions = [["%s/%s" % (name, sub.GetName()),
-                       _stage_value(getattr(sub, "_condition", None))]
+                       _stage_value(state_probe.read(sub, "_condition",
+                                                     None))]
                       for sub in subs.iter_subsystems(s)]
         queue = None if repair is None else [
             # Through the descriptor: the row owns `_queue` (Stage 7b).
-            _queued_label(name, q) for q in getattr(repair, "_queue", ())]
+            _queued_label(name, q)
+            for q in state_probe.read(repair, "_queue", ())]
         rows.append(["stage", name,
                      field(power, "_main_battery_power"),
                      field(power, "_backup_battery_power"),
@@ -537,7 +543,8 @@ def _tractor_modes(mp, env, spec):
     target.SetVelocity(TGPoint3(0.5, 0.0, 0.0))   # HOLD damps it
     tractors = ship.GetTractorBeamSystem()
     tractors.TurnOn()
-    assert tractors.GetNumWeapons() == 4 and tractors._single_fire
+    assert (tractors.GetNumWeapons() == 4
+            and state_probe.read(tractors, "_single_fire"))
     notes = []
     tick = lambda: scene.tick                     # noqa: E731
     _TRACTOR.clear()

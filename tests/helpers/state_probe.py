@@ -1,0 +1,179 @@
+"""THE STATE PROBE: the one place the golden harness, the motion recorder,
+the scenes they run and the frozen oracles read an engine object's PRIVATE
+state through (C runtime phase 2, Task 1; plan
+docs/superpowers/plans/2026-11-21-c-runtime-phase2-native-objects.md).
+
+Why: phase 2 moves these fields into C++ members, and tools/golden_ab.py
+runs EACH tree's own tests/helpers/golden_fight.py, so a tree whose field
+has moved must still produce the rows the base tree produces. The task that
+moves a field repoints its entry here, in the same commit, and no recorder,
+scene or oracle changes.
+
+``read(obj, name)`` dispatches through ``REGISTRY[name]``, a callable taking
+the object. Today every entry does the read its call site did: an
+attribute read, or an instance-dict read where the old code read the
+instance dict (a class-level stub or descriptor would otherwise answer).
+A missing field raises AttributeError, or returns ``default`` when one is
+given (``getattr(obj, name, default)`` / ``obj.__dict__.get(name,
+default)``, as the call site had). A name the registry does not hold raises
+KeyError: there is no silent fallback, so a typo or an unregistered field
+fails loudly.
+
+Entries are grouped by family, each group naming the plan task that will
+repoint it. A name two families share (``_velocity``: physics objects and
+torpedoes) is ONE entry, listed with the first family to move it; the
+comment names the other.
+
+The native handle (the mirror slot, ``_nslot``) is read through ``_handle``
+alone, so the task that widens the handle (Task 5) repoints one function.
+
+tests/unit/test_state_probe.py pins it: every entry does today's read, it
+equals the old read on a stepped stock world, and the repointed helpers
+read no private field directly.
+"""
+
+_MISSING = object()
+
+
+def _attr(name):
+    """An attribute read of `name` (the call site's getattr / dot read)."""
+    def entry(obj):
+        return getattr(obj, name)
+    entry.__name__ = "attr" + name
+    return entry
+
+
+def _dict(name):
+    """An instance-dict read of `name` (the call site's ``__dict__``)."""
+    def entry(obj):
+        try:
+            return obj.__dict__[name]
+        except KeyError:
+            raise AttributeError(name) from None
+    entry.__name__ = "dict" + name
+    return entry
+
+
+def _handle(obj):
+    """`obj`'s native handle: today the ``_nslot`` instance-dict entry
+    (Task 5 repoints this one function when the handle widens)."""
+    try:
+        return obj.__dict__["_nslot"]
+    except KeyError:
+        raise AttributeError("_nslot") from None
+
+
+REGISTRY = {}
+
+
+def _register(names, make=_attr):
+    for name in names:
+        assert name not in REGISTRY, name
+        REGISTRY[name] = make(name)
+
+
+# ── Task 5: the native handle ────────────────────────────────────────────────
+REGISTRY["_nslot"] = _handle
+
+# ── Task 7: properties ───────────────────────────────────────────────────────
+# A subsystem property's physical parent (physical_parents.property_of).
+_register(("_physical_parent",))
+
+# ── Task 8: ObjectClass, PhysicsObjectClass, DamageableObject, sets, events ──
+# `_velocity` is a torpedo's too (Task 11 repoints that half).
+_register(("_obj_id", "_containing_set", "_xform", "_radius", "_scale",
+           "_velocity", "_angular_velocity", "_angular_space",
+           "_acceleration", "_dying", "_life_time", "_dead"))
+_register(("_delete_me",), _dict)
+# The set manager's sets, a set's objects, lights and backdrops.
+_register(("_sets", "_objects", "_lights", "_backdrops"))
+# TGEvent / _TGTypedEvent (oracle_slot_getters' bodies).
+_register(("_event_type", "_destination", "_source"))
+
+# ── Tasks 9-10: subsystems (state, power, shields, cloak, repair, tractor) ──
+_register(("_condition", "_max_condition", "_disabled_percentage",
+           "_property", "_children", "_threshold_state", "_in_repair_queue"))
+# Watchers: a subsystem's (instance dict), and any watcher's value and owner.
+_register(("_condition_watcher", "_combined_watcher"), _dict)
+_register(("_value", "_owner"))
+# Every powered consumer.
+_register(("_is_on", "_power_wanted", "_power_received", "_efficiency",
+           "_power_factor", "_normal_power", "_power_percentage_wanted"))
+# The shield generator.
+_register(("_charge_accum", "_ramp_fraction", "_current_shields",
+           "_shield_watchers"))
+# The power plant.
+_register(("_available_power", "_main_battery_power",
+           "_backup_battery_power", "_main_conduit_current",
+           "_backup_conduit_current", "_interval_elapsed", "_power_dispensed",
+           "_power_wanted_total", "_breach_fired", "_main_battery_watcher",
+           "_backup_battery_watcher"))
+# The cloak.
+_register(("_cloak_state", "_transition_elapsed", "_transition_duration",
+           "_backup_reserve"))
+# The repair bay.
+_register(("_queue", "_cannot_complete_notified"))
+# The tractor beam system (Task 10's tractor.py).
+_register(("_mode", "_engage_state", "_was_firing", "_next_emitter_index"))
+
+# ── Task 11: weapons and torpedoes ───────────────────────────────────────────
+# Weapon systems.
+_register(("_target_list", "_fire_held", "_force_update", "_last_weapon_idx",
+           "_last_group_fired", "_group_fire_mode", "_held_target",
+           "_held_offset", "_single_fire"))
+# Weapons. `_target` is ShipClass's too (Task 13); `_target_offset` a
+# torpedo's too.
+_register(("_target", "_target_offset", "_fire_timer", "_depleted",
+           "_cooldown_remaining", "_beam_on_countdown", "_dwell", "_firing"))
+_register(("_loop_handle",), _dict)
+# Torpedo tubes.
+_register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
+           "_reload_advanced_at", "_reload_delay"))
+# Torpedoes.
+_register(("_source_ship", "_target_ship", "_damage", "_damage_radius_factor",
+           "_ttl", "_age", "_guidance_lifetime", "_guidance_initial",
+           "_max_angular_accel", "_is_disruptor", "_mount_key",
+           "_last_seen_target_pos", "_last_target_vel"))
+
+# ── Task 12: debris, damage and death, rocks ─────────────────────────────────
+# (no entry: nothing the harness or an oracle reads)
+
+# ── Tasks 13-14: ships ───────────────────────────────────────────────────────
+_register(("_ai", "_shield_subsystem", "_hull", "_cloaking_subsystem",
+           "_powered_consumers"))
+# Ship motion (Task 14).
+_register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
+           "_speed_setpoint", "_target_angular_velocity_setpoint",
+           "_target_angular_velocity_fraction", "_turn_goal",
+           "_turn_goal_owns_setpoint"))
+
+# ── Tasks 15-16: travel and articulation ─────────────────────────────────────
+# A ship's in-system warp (Task 15).
+_register(("_insystem_warp_transit",))
+_register(("_warp_consumed", "_doing_in_system_warp"), _dict)
+# The flight itself (warp_flight.WarpFlight).
+_register(("target", "speed_policy", "_parts_hold", "_held"))
+# A warp engine's dewarp drive and transition.
+_register(("_dewarp_drive", "_transition_remaining"))
+# Articulation (Task 16): a ship's poses and transitions, a part's authored
+# poses, angles and hinge.
+_register(("_articulation_poses", "_articulation_transitions", "_poses",
+           "_angles", "_pivot", "_axis"))
+
+# ── Task 17: AI nodes ────────────────────────────────────────────────────────
+_register(("_ship", "_has_focus", "_paused", "_interruptable"))
+# A preprocessor node's SDK script instance (instance dict).
+_register(("pCodeAI",), _dict)
+
+
+def read(obj, name, default=_MISSING):
+    """`obj`'s field `name` through its registry entry (module doc). A name
+    not registered raises KeyError; a missing field raises AttributeError,
+    or returns `default` when one is given."""
+    entry = REGISTRY[name]
+    if default is _MISSING:
+        return entry(obj)
+    try:
+        return entry(obj)
+    except AttributeError:
+        return default

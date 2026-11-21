@@ -34,6 +34,7 @@ from engine.appc.subsystems import (
     _emitter_in_arc, _is_offline, _resolve_bank_aim_world,
 )
 from engine.appc.weapon_subsystems import _same_set
+from tests.helpers import state_probe
 
 
 def step_phasers(ships, dt: float, ship_instances) -> None:
@@ -132,7 +133,7 @@ def _phaser_step_bank(ship, sys_, i: int, dt: float, ship_instances) -> None:
     bank = sys_.GetWeapon(i)
     if bank is None:
         return
-    target = bank._target
+    target = state_probe.read(bank, "_target")
     if not bank.IsFiring():
         # A bank that stopped (charge out) with dwell still
         # banked delivers it as a final partial pulse — the rows

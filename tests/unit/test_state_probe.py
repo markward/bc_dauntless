@@ -1,0 +1,319 @@
+"""The state probe (tests/helpers/state_probe.py): the ONE place the golden
+harness, the motion recorder, the scenes they run and the frozen oracles
+read an engine object's private state through (C runtime phase 2, Task 1).
+
+Later tasks move these fields into C++ members, and tools/golden_ab.py runs
+EACH tree's own golden_fight.py, so a tree whose field has moved must still
+record the same rows: the task that moves a field repoints its probe entry
+and nothing else.
+
+* Every entry does today's read: an attribute, or the instance dict where
+  the old code read the instance dict; a name the registry does not hold
+  raises KeyError (no silent fallback).
+* On a stock k1_fight world (combat_stress, stepped so the fields hold
+  something), `read(obj, name)` equals the old private read for every
+  registered name on every object that has it.
+* The repointed helpers read no private field directly any more, and the
+  registry holds no entry they never read.
+"""
+import ast
+import glob
+import math
+import os
+
+import pytest
+
+import App
+
+from engine.appc.math import TGPoint3
+from tests.helpers import state_probe
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
+_HELPERS = os.path.join(_ROOT, "tests", "helpers")
+
+#: The names whose read today is the INSTANCE DICT (a class-level stub or
+#: descriptor would answer a getattr): every other entry is an attribute
+#: read. `_nslot` is the handle, read through state_probe._handle.
+DICT_READS = frozenset((
+    "_nslot", "_warp_consumed", "_doing_in_system_warp", "_delete_me",
+    "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
+
+#: The registered names no object of a stepped k1_fight world holds (a warp
+#: flight, an articulated part, an event, a set's lists, ...): checked by
+#: the synthetic test only. Pinned, so an entry that stops being exercised
+#: on the stock world shows.
+NOT_ON_A_K1_WORLD = frozenset((
+    # Events (oracle_slot_getters' TGEvent bodies).
+    "_event_type", "_source", "_destination",
+    # A ship's in-system warp and its flight (motion_fight's Warper).
+    "_doing_in_system_warp", "_warp_consumed", "target", "speed_policy",
+    "_parts_hold", "_held",
+    # A spin set in a frame (motion_fight's Drifter / DrifterW).
+    "_angular_space",
+    # An articulated part's authored poses (posed_fight's Bird of Prey).
+    "_poses", "_angles", "_pivot", "_axis",
+    # A preprocessor node's SDK script instance (the AI tree's leaves).
+    "pCodeAI"))
+
+#: Scene helpers: their own `self` is the helper's object, never engine
+#: state. Oracles: `self` is the engine object a frozen body was a method of.
+_SCENE_FILES = ("golden_fight.py", "motion_fight.py", "k1_fight.py",
+                "k3_fight.py", "posed_fight.py", "subsystems_scene.py",
+                "effect_split.py", "host_frame_fight.py")
+#: tests/helpers/start_firing_oracle.py is left out on purpose: its bodies
+#: are TEXT that oracle_bodies recompiles with the live engine module's
+#: globals (and compares with the live text), so they cannot name the probe;
+#: its evolution rule says a port that deletes a field they read replaces
+#: the body in the port's commit.
+_ORACLE_FILES = tuple(sorted(
+    os.path.basename(p) for p in glob.glob(os.path.join(_HELPERS,
+                                                        "oracle_*.py")))
+) + ("cloak_warp_oracle.py", "nebula_radiation_oracle.py")
+
+#: Files whose `self` is the file's own object (a scene, or an oracle's
+#: own copy of an engine class it instantiates itself: NebulaTracker,
+#: RadiationDriver).
+_OWN_SELF = _SCENE_FILES + ("nebula_radiation_oracle.py",)
+
+#: Private names the guard lets through, by (file, source): none is an
+#: engine object's state.
+_ALLOWED = {
+    # The scene recorder's own object (golden_extra rides on it).
+    ("golden_fight.py", "scene_like.__dict__"),
+    # A module's private (the native bindings), not an object's field.
+    ("host_frame_fight.py", "gf.nc._h"),
+    # Modules' and the compile namespace's dicts, a module's class.
+    ("oracle_bodies.py", "getattr(mod, self.cls)"),
+    ("oracle_bodies.py", "self.owner_module().__dict__"),
+    ("oracle_bodies.py", "ns['__oracle_holder__'].__dict__"),
+    ("oracle_slot_getters.py", "app_module.__dict__"),
+    # The class's method objects, wrapped by the sound spies.
+    ("effect_split.py", "ws._EnergyWeaponFireMixin._play_fire_sfx"),
+    ("effect_split.py", "ws._EnergyWeaponFireMixin._stop_loop_sound"),
+}
+
+
+# ── the registry itself ──────────────────────────────────────────────────────
+
+class _Prop:
+    """A class answering every registered name through a data descriptor,
+    so an attribute read and an instance-dict read see different values."""
+
+
+def _holder(name):
+    cls = type("Holder", (_Prop,), {
+        name: property(lambda self: "via-attribute")})
+    obj = cls()
+    obj.__dict__[name] = "via-dict"
+    return obj
+
+
+@pytest.mark.parametrize("name", sorted(state_probe.REGISTRY))
+def test_each_entry_does_todays_read(name):
+    want = "via-dict" if name in DICT_READS else "via-attribute"
+    assert state_probe.read(_holder(name), name) == want
+
+
+@pytest.mark.parametrize("name", sorted(state_probe.REGISTRY))
+def test_a_missing_field_raises_or_takes_the_default(name):
+    bare = _Prop()
+    with pytest.raises(AttributeError):
+        state_probe.read(bare, name)
+    sentinel = object()
+    assert state_probe.read(bare, name, sentinel) is sentinel
+    assert state_probe.read(bare, name, None) is None
+
+
+def test_an_unknown_name_raises_key_error():
+    with pytest.raises(KeyError):
+        state_probe.read(_Prop(), "_never_registered")
+    with pytest.raises(KeyError):
+        state_probe.read(_Prop(), "_never_registered", None)
+
+
+def test_dict_reads_are_registered():
+    assert DICT_READS <= set(state_probe.REGISTRY), sorted(
+        DICT_READS - set(state_probe.REGISTRY))
+
+
+# ── the stock world ──────────────────────────────────────────────────────────
+
+def _old_read(obj, name):
+    if name in DICT_READS:
+        try:
+            return obj.__dict__[name]
+        except KeyError:
+            raise AttributeError(name) from None
+    return getattr(obj, name)
+
+
+def _outcome(fn):
+    try:
+        return ("value", fn())
+    except Exception as e:  # noqa: BLE001  the same failure counts as equal
+        return ("raise", type(e))
+
+
+def _same(a, b):
+    if a is b:
+        return True
+    if isinstance(a, float) and isinstance(b, float):
+        return a == b or (math.isnan(a) and math.isnan(b))
+    if isinstance(a, TGPoint3) and isinstance(b, TGPoint3):
+        return (a.x, a.y, a.z) == (b.x, b.y, b.z)
+    if isinstance(a, (tuple, list)) and type(a) is type(b):
+        return len(a) == len(b) and all(map(_same, a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return (list(a) == list(b)
+                and all(_same(a[k], b[k]) for k in a))
+    return type(a) is type(b) and a == b
+
+
+def _pool(scene):
+    """Every engine object of the stepped world a recorder or oracle reads."""
+    from engine.appc import projectiles
+    from engine.appc.subsystems import iter_subsystems
+    out = [App.g_kSetManager]
+    out += list(App.g_kSetManager._sets.values())
+    for ship in scene.ships:
+        out.append(ship)
+        ai = ship.GetAI()
+        if ai is not None:
+            out.append(ai)
+        for sub in iter_subsystems(ship):
+            out.append(sub)
+            prop = sub.GetProperty()
+            if prop is not None:
+                out.append(prop)
+            for w in ("_condition_watcher", "_combined_watcher",
+                      "_main_battery_watcher", "_backup_battery_watcher"):
+                v = sub.__dict__.get(w) or getattr(sub, w, None)
+                if v is not None:
+                    out.append(v)
+            for v in getattr(sub, "_shield_watchers", None) or ():
+                out.append(v)
+    for g in scene.torpedo_systems:
+        for slot in range(g.GetNumAmmoTypes()):
+            ammo = g.GetAmmoType(slot)
+            if ammo is not None:
+                out.append(ammo)
+    out += list(projectiles._active)
+    seen, unique = set(), []
+    for o in out:
+        if id(o) not in seen:
+            seen.add(id(o))
+            unique.append(o)
+    return unique
+
+
+#: Public names: read only on the class that defines them (a getattr on a
+#: TGObject would hand back a stub for any other).
+def _holds_public(obj, name):
+    return any(name in vars(k) for k in type(obj).__mro__) \
+        or name in getattr(obj, "__dict__", {})
+
+
+def test_probe_equals_the_old_read_on_a_stock_world():
+    from tests.helpers import bc_assets, k1_fight
+    bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
+    with pytest.MonkeyPatch.context() as mp:
+        scene = k1_fight._Scene(mp, k1_fight.ON, ships="8")
+        scene.run(1, k1_fight.OPS, ticks=90)
+        pool = _pool(scene)
+        exercised = set()
+        for name in sorted(state_probe.REGISTRY):
+            for obj in pool:
+                if not name.startswith("_") and not _holds_public(obj, name):
+                    continue
+                old = _outcome(lambda: _old_read(obj, name))
+                if old == ("raise", AttributeError):
+                    continue
+                new = _outcome(lambda: state_probe.read(obj, name))
+                assert old[0] == new[0] and _same(old[1], new[1]), (
+                    name, type(obj).__name__, old, new)
+                exercised.add(name)
+    assert set(state_probe.REGISTRY) - exercised == NOT_ON_A_K1_WORLD, \
+        sorted(set(state_probe.REGISTRY) - exercised)
+
+
+# ── the helpers read through the probe ───────────────────────────────────────
+
+def _private(name):
+    return name.startswith("_") and not (name.startswith("__")
+                                         and name.endswith("__"))
+
+
+def _module_names(tree):
+    names = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names.update((a.asname or a.name).split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            names.update(a.asname or a.name for a in n.names)
+    return names
+
+
+def _direct_reads(fname):
+    """(line, source) of every direct private-field read in `fname`."""
+    path = os.path.join(_HELPERS, fname)
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    imported = _module_names(tree)
+    if fname in _OWN_SELF:
+        imported |= {"self", "cls"}
+    funcs = {id(n.func) for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute):
+            if n.attr == "__dict__":
+                out.append((n.lineno, ast.unparse(n)))
+            elif (_private(n.attr) and isinstance(n.ctx, ast.Load)
+                  and id(n) not in funcs
+                  and not (isinstance(n.value, ast.Name)
+                           and n.value.id in imported)):
+                out.append((n.lineno, ast.unparse(n)))
+        elif isinstance(n, ast.Call):
+            fn = ast.unparse(n.func)
+            if fn in ("getattr", "hasattr") and len(n.args) >= 2:
+                a = n.args[1]
+                if not isinstance(a, ast.Constant) or _private(a.value):
+                    out.append((n.lineno, ast.unparse(n)))
+            elif fn.endswith(".get") and n.args:
+                a = n.args[0]
+                if isinstance(a, ast.Constant) and isinstance(a.value, str) \
+                        and _private(a.value):
+                    out.append((n.lineno, ast.unparse(n)))
+    return [(line, src) for line, src in sorted(set(out))
+            if (fname, src) not in _ALLOWED]
+
+
+@pytest.mark.parametrize("fname", _SCENE_FILES + _ORACLE_FILES)
+def test_helper_reads_no_private_field_directly(fname):
+    assert _direct_reads(fname) == []
+
+
+def _read_names(fname):
+    """Every string constant in `fname` (the names it hands the probe,
+    directly or through a field tuple)."""
+    path = os.path.join(_HELPERS, fname)
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    return {n.value for n in ast.walk(tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+def test_every_entry_is_read_somewhere_and_every_read_is_registered():
+    constants = set()
+    for fname in _SCENE_FILES + _ORACLE_FILES:
+        constants |= _read_names(fname)
+        tree = ast.parse(open(os.path.join(_HELPERS, fname),
+                              encoding="utf-8").read())
+        for n in ast.walk(tree):
+            if (isinstance(n, ast.Call)
+                    and ast.unparse(n.func).endswith("state_probe.read")
+                    and len(n.args) >= 2
+                    and isinstance(n.args[1], ast.Constant)):
+                assert n.args[1].value in state_probe.REGISTRY, (
+                    fname, n.lineno, n.args[1].value)
+    dead = set(state_probe.REGISTRY) - constants
+    assert not dead, sorted(dead)

@@ -65,7 +65,7 @@ from engine.appc.sets import SetClass
 from engine.appc.subsystems import ShipSubsystem
 from engine.systems import frames
 from tests.helpers import effect_split, oracle_k4
-from tests.helpers.attr_view import AttrView
+from tests.helpers import state_probe
 
 _ZERO = (0.0, 0.0, 0.0)
 
@@ -790,17 +790,18 @@ class Recorder:
             return "ask"
 
     def _torp_row(self, t):
-        key = t._mount_key
+        key = state_probe.read(t, "_mount_key")
         if key is not None:
             key = (self.label(key[0]), hx(key[1]), hx(key[2]), hx(key[3]),
                    self.label(key[4]))
         return (self.label(t), t in projectiles._active,
-                hx(t.GetTranslate()), hx(t._velocity), hx(t._age),
-                hx(t._last_seen_target_pos),
-                hx(t._last_target_vel), key,
+                hx(t.GetTranslate()), hx(state_probe.read(t, "_velocity")),
+                hx(state_probe.read(t, "_age")),
+                hx(state_probe.read(t, "_last_seen_target_pos")),
+                hx(state_probe.read(t, "_last_target_vel")), key,
                 # Owned by the torpedo row since Stage 7b Task 5: an
                 # attribute read (the dict holds it only row-less).
-                self.label(getattr(t, "_target_ship", None)))
+                self.label(state_probe.read(t, "_target_ship", None)))
 
     def _scan_rows(self):
         """Each in-flight torpedo's incoming-torpedo scan velocity, while
@@ -890,7 +891,8 @@ class K3Tally:
     def __call__(self, trace=False):
         # The ages before the walk: the row owns `_age` (Stage 3c), and the
         # walk's DONE has already advanced it when the record comes back.
-        self.ages = {h: t._age for h, t in nc._k3_rows.items()}
+        self.ages = {h: state_probe.read(t, "_age")
+                     for h, t in nc._k3_rows.items()}
         # Traced: the write log is built only for a caller that asks (the
         # production walk reads none of it).
         rec = self.orig(trace=True)
@@ -942,11 +944,11 @@ class K3Tally:
     def classify(self, t, h, seen, vel):
         # `_target_ship` / `_guidance_lifetime`: owned by the torpedo row
         # since Stage 7b Task 5, so attribute reads.
-        target = getattr(t, "_target_ship", None)
+        target = state_probe.read(t, "_target_ship", None)
         if target is None:
             self.bump("unguided")
             return
-        if not self.ages[h] < t._guidance_lifetime:
+        if not self.ages[h] < state_probe.read(t, "_guidance_lifetime"):
             self.bump("window_end")
             return
         tset = frames.containing_set(t)
@@ -958,7 +960,7 @@ class K3Tally:
         if target.IsDead():
             self.bump("ballistic_dead")
             return
-        src = t._source_ship
+        src = state_probe.read(t, "_source_ship")
         if src is not None and frames.offset_between(
                 frames.containing_set(src), gset) is None:
             # _target_visible's `off is None`: can_detect still asks.
@@ -1016,27 +1018,29 @@ def weapon_rows(label, systems, weapons):
     from engine.appc import weapon_subsystems as ws
     rows = []
     for g in systems:
-        d = AttrView(g)
-        rows.append((label(g), hx(g.IsFiring()), hx(d.get("_fire_held")),
-                     hx(d.get("_force_update")),
-                     hx(d.get("_last_weapon_idx")),
-                     hx(d.get("_last_group_fired")),
-                     label(d.get("_held_target")),
-                     [label(t) for t in d.get("_target_list", ())]))
+        def d(name, default=None, g=g):
+            return state_probe.read(g, name, default)
+        rows.append((label(g), hx(g.IsFiring()), hx(d("_fire_held")),
+                     hx(d("_force_update")),
+                     hx(d("_last_weapon_idx")),
+                     hx(d("_last_group_fired")),
+                     label(d("_held_target")),
+                     [label(t) for t in d("_target_list", ())]))
     first = {}
     for i, w in enumerate(weapons):
-        d = AttrView(w)
+        def d(name, default=None, w=w):
+            return state_probe.read(w, name, default)
         energy = isinstance(w, ws._EnergyWeaponFireMixin)
         tube = isinstance(w, ws.TorpedoTube)
-        off = d.get("_target_offset")
+        off = d("_target_offset")
         if off is not None:
             first.setdefault(id(off), i)
         rows.append((
-            label(w), hx(w.IsFiring()), label(d.get("_target")),
-            hx(d.get("_fire_timer", 0.0)), hx(d.get("_depleted")),
-            hx(d.get("_dwell")), hx(d.get("_beam_on_countdown")),
+            label(w), hx(w.IsFiring()), label(d("_target")),
+            hx(d("_fire_timer", 0.0)), hx(d("_depleted")),
+            hx(d("_dwell")), hx(d("_beam_on_countdown")),
             w.GetChargeLevel().hex() if energy else None,
-            hx(d.get("_cooldown_remaining")),
+            hx(d("_cooldown_remaining")),
             hx(w.GetNumReady()) if tube else None,
             hx(off) if isinstance(off, TGPoint3) else repr(off),
             None if off is None else first[id(off)],

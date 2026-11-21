@@ -26,7 +26,7 @@ from engine.appc.subsystems import (ShipSubsystem, _notify_key,
 from engine.core import loop as game_loop
 from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
-from tests.helpers import golden_rows, headless_mission
+from tests.helpers import golden_rows, headless_mission, state_probe
 
 SHIPS = "16"
 TICKS = 600
@@ -250,7 +250,7 @@ class _World:
     def op(self, rng):
         kind = rng.choice(KINDS)
         ship = self.ships[rng.randrange(len(self.ships))]
-        consumers = ship._powered_consumers
+        consumers = state_probe.read(ship, "_powered_consumers")
         consumer = consumers[rng.randrange(len(consumers))]
         if kind == "shield_dip":
             ship = self.registered[rng.randrange(len(self.registered))]
@@ -265,8 +265,8 @@ class _World:
         elif kind in ("damage", "destroy", "repair_full", "nick"):
             subs = self._damageable(ship)
             bay = ship.GetRepairSubsystem()
-            queued = [] if bay is None else [s for s in bay._queue
-                                             if s in subs]
+            queued = [] if bay is None else [
+                s for s in state_probe.read(bay, "_queue") if s in subs]
             if kind == "destroy" and queued:
                 # A queued item destroyed: the bay's CANNOT_BE_COMPLETED.
                 subs = queued
@@ -309,12 +309,13 @@ class _World:
     # ── The snapshot ─────────────────────────────────────────────────────────
 
     def _fields(self, obj, names):
-        # Attribute reads, not __dict__: a field the C++ row owns (Stage 3a,
-        # native_combat.OwnedField) has no __dict__ entry; its read is the
-        # row's value. (No stub: TGObject raises for a missing `_` name.)
+        # Through tests/helpers/state_probe (today attribute reads, not
+        # __dict__: a field the C++ row owns, Stage 3a, native_combat.
+        # OwnedField, has no __dict__ entry; its read is the row's value. No
+        # stub: TGObject raises for a missing `_` name.)
         out = []
         for n in names:
-            v = getattr(obj, n, None)
+            v = state_probe.read(obj, n, None)
             if v is not None:
                 self.seen.add(n)
             out.append(_ser(v, self.label))
@@ -323,10 +324,11 @@ class _World:
     def _watchers(self, sub):
         out = []
         for attr in _WATCHERS:
-            w = sub.__dict__.get(attr)
+            w = state_probe.read(sub, attr, None)
             if w is not None:
                 self.seen.add(attr)
-            out.append(None if w is None else _hex(w._value))
+            out.append(None if w is None
+                       else _hex(state_probe.read(w, "_value")))
         return out
 
     def snapshot(self):
@@ -344,14 +346,18 @@ class _World:
             if shields is not None:
                 rows.append(["shield", name]
                             + self._fields(shields, _SHIELD)
-                            + [_hex(w._value)
-                               for w in shields._shield_watchers])
+                            + [_hex(state_probe.read(w, "_value"))
+                               for w in state_probe.read(
+                                   shields, "_shield_watchers")])
             plant = ship.GetPowerSubsystem()
             if plant is not None:
                 rows.append(["plant", name] + self._fields(plant, _PLANT)
-                            + [_hex(plant._main_battery_watcher._value),
-                               _hex(plant._backup_battery_watcher._value)])
-            for c in ship._powered_consumers:
+                            + [_hex(state_probe.read(state_probe.read(
+                                   plant, "_main_battery_watcher"), "_value")),
+                               _hex(state_probe.read(state_probe.read(
+                                   plant, "_backup_battery_watcher"),
+                                   "_value"))])
+            for c in state_probe.read(ship, "_powered_consumers"):
                 rows.append(["consumer", self.label(c)]
                             + self._fields(c, _CONSUMER))
             cloak = ship.GetCloakingSubsystem()
@@ -360,9 +366,11 @@ class _World:
             bay = ship.GetRepairSubsystem()
             if bay is not None:
                 rows.append(["repair", name,
-                             [self.label(s) for s in bay._queue],
+                             [self.label(s)
+                              for s in state_probe.read(bay, "_queue")],
                              sorted(labels.get(i, "?") for i in
-                                    bay._cannot_complete_notified)])
+                                    state_probe.read(
+                                        bay, "_cannot_complete_notified"))])
         return rows
 
     # ── Run ──────────────────────────────────────────────────────────────────

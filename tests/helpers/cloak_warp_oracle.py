@@ -44,6 +44,7 @@ from engine.appc import native_combat
 from engine.appc.math import TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.appc.subsystems import WarpEngineSubsystem
+from tests.helpers import state_probe
 
 # ── The defensive-cloak controller (engine/appc/defensive_cloak.py, frozen) ──
 
@@ -114,7 +115,8 @@ _CLOAK_DECLOAKED, _CLOAK_CLOAKING, _CLOAK_CLOAKED, _CLOAK_DECLOAKING = 0, 1, 2, 
 
 
 def _start_cloaking(cloak) -> None:
-    if cloak._cloak_state in (_CLOAK_CLOAKED, _CLOAK_CLOAKING):
+    if state_probe.read(cloak, "_cloak_state") in (_CLOAK_CLOAKED,
+                                                  _CLOAK_CLOAKING):
         return
     cloak._cloak_state = _CLOAK_CLOAKING
     cloak._transition_elapsed = 0.0
@@ -125,7 +127,8 @@ def _start_cloaking(cloak) -> None:
 
 
 def _stop_cloaking(cloak) -> None:
-    if cloak._cloak_state in (_CLOAK_DECLOAKED, _CLOAK_DECLOAKING):
+    if state_probe.read(cloak, "_cloak_state") in (_CLOAK_DECLOAKED,
+                                                  _CLOAK_DECLOAKING):
         return
     cloak._cloak_state = _CLOAK_DECLOAKING
     cloak._transition_elapsed = 0.0
@@ -237,7 +240,7 @@ class _Drive:
 
 def _drive_of(sub):
     """`sub`'s slide seeded from its row, or None."""
-    v = sub._dewarp_drive
+    v = state_probe.read(sub, "_dewarp_drive")
     if v is None:
         return None
     return _Drive(v.start, v.end, v.rotation, v.elapsed)
@@ -305,7 +308,7 @@ def step_dewarp_drive(sub, dt: float) -> None:
 def tick_transition(sub, dt: float) -> None:
     """Advance a pending dewarp transition; land on WES_NOT_WARPING when it
     expires."""
-    remaining = sub._transition_remaining
+    remaining = state_probe.read(sub, "_transition_remaining")
     if remaining is None:
         return
     remaining -= float(dt)

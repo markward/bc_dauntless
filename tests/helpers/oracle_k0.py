@@ -27,6 +27,7 @@ from engine.appc import weapon_subsystems as _ws
 from engine.appc.weapon_subsystems import (
     _SLOT_LOADED, TorpedoTube, _EnergyWeaponFireMixin,
 )
+from tests.helpers import state_probe
 
 
 def _groups(ship):
@@ -69,7 +70,8 @@ def update_reload(tube, dt: float = 0.0) -> None:
     change. An unpowered (factor <= 0) system makes no progress, but the
     advance-clock still moves forward."""
     tube._ensure_slots()
-    if tube._num_ready >= tube._max_ready:
+    if (state_probe.read(tube, "_num_ready")
+            >= state_probe.read(tube, "_max_ready")):
         return
     parent = tube.GetParentSubsystem()
     factor = (parent.GetNormalPowerPercentage()
@@ -85,15 +87,16 @@ def update_reload(tube, dt: float = 0.0) -> None:
     # each element is written through TorpedoTube._set_slot (one pushed
     # element each), where the frozen body wrote the list in place and then
     # pushed both lists -- the same values.
-    for i, prog in enumerate(tube._reload_timers):
+    for i, prog in enumerate(state_probe.read(tube, "_reload_timers")):
         if prog == _SLOT_LOADED:
             continue
-        game_dt = now - tube._reload_advanced_at[i]
+        game_dt = now - state_probe.read(tube, "_reload_advanced_at")[i]
         if game_dt < 0.0:          # clock reset (e.g. mission swap)
             game_dt = 0.0
         tube._set_slot(i, prog + factor * game_dt, now)
-    for prog in tube._reload_timers:
-        if prog != _SLOT_LOADED and prog >= tube._reload_delay:
+    for prog in state_probe.read(tube, "_reload_timers"):
+        if (prog != _SLOT_LOADED
+                and prog >= state_probe.read(tube, "_reload_delay")):
             tube.ReloadTorpedo()      # loads the MOST-PROGRESSED cooling slot
             return                    # one round per tick, as BC does
 

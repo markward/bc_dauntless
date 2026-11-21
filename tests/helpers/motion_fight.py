@@ -48,7 +48,7 @@ from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from tests.helpers import effect_split, headless_mission
-from tests.helpers.attr_view import AttrView
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import _seed_every_rng
 
@@ -96,35 +96,38 @@ def _setpoint(sp):
 
 
 def _flight(ship):
-    flight = getattr(ship, "_insystem_warp_transit", None)
+    flight = state_probe.read(ship, "_insystem_warp_transit", None)
     if flight is None:
         return None
-    target = flight.target
+    target = state_probe.read(flight, "target")
     label = target.GetName() if hasattr(target, "GetName") else repr(target)
-    return [label, flight.speed_policy, _f(flight._parts_hold),
-            _f(flight._held)]
+    return [label, state_probe.read(flight, "speed_policy"),
+            _f(state_probe.read(flight, "_parts_hold")),
+            _f(state_probe.read(flight, "_held"))]
 
 
 def _motion_row(ship):
-    d = ship.__dict__
-    # The fields kernel M writes are owned by the row since Stage 3c: read
-    # through their descriptors (AttrView), never the instance dict.
-    a = AttrView(ship)
+    # Through tests/helpers/state_probe: the fields kernel M writes are
+    # owned by the row since Stage 3c (an attribute read, never the instance
+    # dict); `_warp_consumed` is still an instance-dict read. None while
+    # absent.
+    def a(name):
+        return state_probe.read(ship, name, None)
     ies = ship.GetImpulseEngineSubsystem()
     online, output = subsystems.impulse_fractions(ies)
     em = _effective_motion(ship)
-    consumed = d.get("_warp_consumed")
+    consumed = a("_warp_consumed")
     # Owned since Stage 4d Task 4: through the descriptor, None while absent
     # (as the dict read was).
-    space = a.get("_angular_space")
-    speed = a.get("_current_speed")
+    space = a("_angular_space")
+    speed = a("_current_speed")
     return ["motion", ship.GetName(),
             None if speed is None else _f(speed),
-            _vec(a.get("_current_angular_velocity")),
-            _vec(a.get("_drift_velocity")),
-            _setpoint(a.get("_speed_setpoint")),     # owned since 7c
-            _vec(a.get("_target_angular_velocity_setpoint")),
-            _vec(a.get("_angular_velocity")),
+            _vec(a("_current_angular_velocity")),
+            _vec(a("_drift_velocity")),
+            _setpoint(a("_speed_setpoint")),     # owned since 7c
+            _vec(a("_target_angular_velocity_setpoint")),
+            _vec(a("_angular_velocity")),
             None if space is None else int(space),
             _flight(ship),
             None if consumed is None else bool(consumed),
@@ -391,11 +394,11 @@ def run(mp, env, ticks):
                      + motion_rows(ships) + golden_fight._stage_rows(ships))
         # ── the scene's own evidence
         seen["anchor"].add(_pos(cast["Anchor"]))
-        w = getattr(cast["Warper"], "_insystem_warp_transit", None)
+        w = state_probe.read(cast["Warper"], "_insystem_warp_transit", None)
         seen["warper_flight"].append(w is not None)
         b = cast["WarperBoP"]
-        bf = getattr(b, "_insystem_warp_transit", None)
-        if bf is not None and bf._parts_hold > 0.0:
+        bf = state_probe.read(b, "_insystem_warp_transit", None)
+        if bf is not None and state_probe.read(bf, "_parts_hold") > 0.0:
             seen["bop_hold"] += 1
             if _pos(b) != last.get("bop"):
                 seen["bop_moved"] += 1
@@ -403,22 +406,23 @@ def run(mp, env, ticks):
         if warp_state.is_arriving(cast["Arriver"]):
             seen["arriving"] += 1
         seen["drift_set"].append(
-            cast["Cripple"]._drift_velocity is not None)
+            state_probe.read(cast["Cripple"], "_drift_velocity") is not None)
         (player_before if t < TICK_PLAYER else player_after).add(
             _pos(player))
         ramp = cast["Ramp"]
         cap = _effective_motion(ramp).max_speed
-        if abs(ramp._current_speed - cap) < 0.1 and "cap" not in seen:
+        ramp_speed = state_probe.read(ramp, "_current_speed")
+        if abs(ramp_speed - cap) < 0.1 and "cap" not in seen:
             seen["cap"] = t
-        if ramp._current_speed < 0.0 and "neg" not in seen:
+        if ramp_speed < 0.0 and "neg" not in seen:
             seen["neg"] = t
         if t == RAD_IES[0] + 1 or t == RAD_IES[1] - 1:
             seen.setdefault("rad", []).append(subsystems.impulse_fractions(
                 cast["ZeroLimits"].GetImpulseEngineSubsystem()))
         if t == TICK_BARE:      # written at the start of this very tick
             bare = cast["Bare"]
-            seen["bare"] = (bare._current_speed,
-                            bare._speed_setpoint[0])
+            seen["bare"] = (state_probe.read(bare, "_current_speed"),
+                            state_probe.read(bare, "_speed_setpoint")[0])
 
     # ── the scene is what it claims
     assert seen["anchor"] == {pre["Anchor"]}, "Anchor moved"

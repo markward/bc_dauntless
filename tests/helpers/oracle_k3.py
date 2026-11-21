@@ -27,6 +27,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from tests.helpers.oracle_target_dead import target_reads_dead
 from engine.systems.frames import shifted as _shifted
+from tests.helpers import state_probe
 
 _ZERO_OFFSET = (0.0, 0.0, 0.0)
 
@@ -81,7 +82,8 @@ def _broadphase(moving, ship_cache, offsets) -> list:
                 t, prev_pos = moving[i][0], moving[i][1]
                 starts.extend((prev_pos.x, prev_pos.y, prev_pos.z))
                 lens.append(moving[i][3])
-                skips.append(at.get(id(t._source_ship), -1))
+                skips.append(at.get(id(state_probe.read(t, "_source_ship")),
+                                    -1))
             centres, bounds = array("d"), array("d")
             for j in same:
                 entry = ship_cache[j]
@@ -95,7 +97,7 @@ def _broadphase(moving, ship_cache, offsets) -> list:
             ship, sx, sy, sz, bound, _ship_set = ship_cache[j]
             for i in members:
                 t, prev_pos, _cur, seg_len = moving[i][:4]
-                if ship is t._source_ship:
+                if ship is state_probe.read(t, "_source_ship"):
                     continue
                 seg_prev = _shifted(prev_pos, off)
                 ddx = sx - seg_prev.x
@@ -179,7 +181,9 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
     moving = []
     for t in list(projectiles._active):
         # Steer if homing within guidance window.
-        if t._target_ship is not None and t._age < t._guidance_lifetime:
+        if (state_probe.read(t, "_target_ship") is not None
+                and state_probe.read(t, "_age")
+                < state_probe.read(t, "_guidance_lifetime")):
             _guide(t, dt)
         # Advance position + age.
         #
@@ -192,9 +196,9 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
         # Nothing else observes a torpedo's position mid-call (single-threaded,
         # and no step reads another torpedo), so deferring the write is safe.
         prev_pos = t.GetTranslate()
-        cur_pos = prev_pos + t._velocity * dt
+        cur_pos = prev_pos + state_probe.read(t, "_velocity") * dt
         t._age += dt
-        if t._age >= t._ttl:
+        if state_probe.read(t, "_age") >= state_probe.read(t, "_ttl"):
             t.SetTranslateXYZ(cur_pos.x, cur_pos.y, cur_pos.z)
             expired.append(t)
             continue
@@ -222,7 +226,7 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
     # 3. Collide: the narrow tests on those ships only, first hit wins.
     for (t, prev_pos, cur_pos, seg_len, aim_unit, torp_set), near in zip(
             moving, candidates):
-        source = t._source_ship
+        source = state_probe.read(t, "_source_ship")
         for j in near:
             ship, sx, sy, sz, bound, ship_set = ship_cache[j]
             if ship is source:
@@ -333,7 +337,7 @@ def _target_visible(torpedo, target) -> bool:
     regions of one star system those numbers are in different coordinates, so
     the distance is handed in, measured in the SOURCE's frame. Same set,
     different frames, or no set: the call is exactly today's."""
-    src = torpedo._source_ship
+    src = state_probe.read(torpedo, "_source_ship")
     if src is None:
         return True
     try:
@@ -378,12 +382,12 @@ def _steer_point(torpedo, target, off=None):
     and kept on the torpedo: re-scanning it per guided tick per torpedo was
     the largest single cost of torpedo flight at 64 ships.
     """
-    offset = getattr(torpedo, "_target_offset", None)
+    offset = state_probe.read(torpedo, "_target_offset", None)
     if not isinstance(offset, TGPoint3):
         pos = target.GetWorldLocation()
         return _shifted(TGPoint3(pos.x, pos.y, pos.z), off)
     from engine.appc.subsystems import target_offset_world
-    key = getattr(torpedo, "_mount_key", None)
+    key = state_probe.read(torpedo, "_mount_key", None)
     if (key is None or key[0] is not target or key[1] != offset.x
             or key[2] != offset.y or key[3] != offset.z):
         from engine.appc.part_severance import authored_mount_subsystem
@@ -397,7 +401,7 @@ def _guide(torpedo, dt: float) -> None:
     """Torpedo::Guide (0x00578CB0), audited §5.5.
     Order: dead-target ballistic → cloak cache → second-order lead →
     linearly-decaying turn budget → clamped rotation, speed preserved."""
-    target = torpedo._target_ship
+    target = state_probe.read(torpedo, "_target_ship")
     if target is None:
         return
     # A target in another FRAME (or either side in no set) cannot be steered
@@ -411,7 +415,7 @@ def _guide(torpedo, dt: float) -> None:
         return
     if target_reads_dead(target):
         return                       # ballistic; NOT the cloak cache
-    speed = torpedo._velocity.Length()
+    speed = state_probe.read(torpedo, "_velocity").Length()
     if speed < 1e-6:
         return
     # Read the store once and reuse it for both branches below (it is used
@@ -427,7 +431,7 @@ def _guide(torpedo, dt: float) -> None:
             vel = TGPoint3(0.0, 0.0, 0.0)
         to_t = pos - torp_pos
         t_go = to_t.Length() / speed
-        prev_vel = torpedo._last_target_vel
+        prev_vel = state_probe.read(torpedo, "_last_target_vel")
         if isinstance(prev_vel, TGPoint3) and dt > 1e-9:
             acc = TGPoint3((vel.x - prev_vel.x) / dt,
                            (vel.y - prev_vel.y) / dt,
@@ -441,7 +445,7 @@ def _guide(torpedo, dt: float) -> None:
             pos.z + vel.z * t_go + _LEAD_ACCEL_K * acc.z * t_go * t_go,
         )
     else:
-        aim = torpedo._last_seen_target_pos
+        aim = state_probe.read(torpedo, "_last_seen_target_pos")
         if aim is None:
             return
     to_aim = aim - torp_pos
@@ -449,12 +453,17 @@ def _guide(torpedo, dt: float) -> None:
     if dist < 1e-6:
         return
     desired = TGPoint3(to_aim.x / dist, to_aim.y / dist, to_aim.z / dist)
-    current = TGPoint3(torpedo._velocity.x / speed,
-                       torpedo._velocity.y / speed,
-                       torpedo._velocity.z / speed)
-    remaining = max(0.0, torpedo._guidance_lifetime - torpedo._age)
-    initial = torpedo._guidance_initial if torpedo._guidance_initial > 1e-9 else 1.0
-    max_step = (remaining / initial) * torpedo._max_angular_accel * dt
+    velocity = state_probe.read(torpedo, "_velocity")
+    current = TGPoint3(velocity.x / speed,
+                       velocity.y / speed,
+                       velocity.z / speed)
+    remaining = max(0.0, state_probe.read(torpedo, "_guidance_lifetime")
+                    - state_probe.read(torpedo, "_age"))
+    initial = state_probe.read(torpedo, "_guidance_initial")
+    if not initial > 1e-9:
+        initial = 1.0
+    max_step = ((remaining / initial)
+                * state_probe.read(torpedo, "_max_angular_accel") * dt)
     cos_theta = max(-1.0, min(1.0, current.Dot(desired)))
     theta = math.acos(cos_theta)
     if theta <= max_step or theta < 1e-6:
@@ -474,8 +483,9 @@ def apply_hits(hits, ship_instances) -> None:
     hits, copied as it stood: each through combat.apply_hit, in order."""
     from engine.appc import combat
     for torpedo, ship, hit_point, hit_normal in hits:
-        combat.apply_hit(ship, torpedo._damage, hit_point,
-                         source=torpedo._source_ship,
+        combat.apply_hit(ship, state_probe.read(torpedo, "_damage"),
+                         hit_point,
+                         source=state_probe.read(torpedo, "_source_ship"),
                          normal=hit_normal, ship_instances=ship_instances,
                          weapon_type="torpedo",
                          hardpoint_weapon=torpedo,

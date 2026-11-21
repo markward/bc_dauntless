@@ -32,6 +32,7 @@ class StandInLoop:
     def Stop(self):
         pass
 from engine.appc.float_range_watcher import FloatRangeWatcher
+from tests.helpers import state_probe
 
 
 def _queued_types():
@@ -61,18 +62,18 @@ class Queued:
         def play_spy(bank, _orig=play):
             self.rows.append(("sound", "play", self.label(bank), self.tick()))
             result = _orig(bank)
-            if bank.__dict__.get("_loop_handle") is None:
+            if state_probe.read(bank, "_loop_handle", None) is None:
                 bank._loop_handle = StandInLoop()
             return result
 
         def stop_spy(bank, _orig=stop):
-            if bank.__dict__.get("_loop_handle") is not None:
+            if state_probe.read(bank, "_loop_handle", None) is not None:
                 self.rows.append(("sound", "stop", self.label(bank),
                                   self.tick()))
             return _orig(bank)
 
         def fire_spy(watcher, pEvent, value, _orig=fire):
-            owned = watcher._owner is not None
+            owned = state_probe.read(watcher, "_owner") is not None
             self._watching[0] += owned
             try:
                 return _orig(watcher, pEvent, value)

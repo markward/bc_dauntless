@@ -42,6 +42,7 @@ from engine.appc.ship_motion import (
 )
 from engine.appc.subsystems import impulse_fractions
 from engine.core.ids import implements
+from tests.helpers import state_probe
 
 
 def _step_ship_motion(ship, dt: float) -> None:
@@ -77,7 +78,7 @@ def _step_ship_motion(ship, dt: float) -> None:
     # engine/appc/warp_flight.py flies it (routed, facing its path) -- except
     # while an AI flight holds for its articulated parts, when the ship flies
     # its impulse orders below (warp_flight.step returns False).
-    if getattr(ship, "_insystem_warp_transit", None) is not None:
+    if state_probe.read(ship, "_insystem_warp_transit", None) is not None:
         if warp_flight.step(ship, dt):
             _no_thrust(ship)
             return
@@ -95,8 +96,8 @@ def _step_after_warp(ship, dt: float) -> None:
         _no_thrust(ship)
         return
 
-    sp = getattr(ship, "_speed_setpoint", None)
-    av = getattr(ship, "_target_angular_velocity_setpoint", None)
+    sp = state_probe.read(ship, "_speed_setpoint", None)
+    av = state_probe.read(ship, "_target_angular_velocity_setpoint", None)
     if sp is None and av is None:
         # No helm/AI setpoint has ever been written. The manually-flown
         # player is excluded -- it has no setpoints either under manual
@@ -138,12 +139,13 @@ def _step_after_warp(ship, dt: float) -> None:
     # anywhere in the function makes Python treat every `drift` in it as
     # local, shadowing that import (UnboundLocalError on the earlier use).
     if f <= 0.0:
-        drift_vec = getattr(ship, "_drift_velocity", None)
+        drift_vec = state_probe.read(ship, "_drift_velocity", None)
         if drift_vec is None:
+            speed = state_probe.read(ship, "_current_speed")
             drift_vec = TGPoint3(
-                world_dir.x * ship._current_speed,
-                world_dir.y * ship._current_speed,
-                world_dir.z * ship._current_speed,
+                world_dir.x * speed,
+                world_dir.y * speed,
+                world_dir.z * speed,
             )
             ship._drift_velocity = drift_vec
         p = ship.GetTranslate()
@@ -156,7 +158,7 @@ def _step_after_warp(ship, dt: float) -> None:
         return
 
     # -- Powered flight: clear any drift snapshot, re-seed speed --
-    drift_vec = getattr(ship, "_drift_velocity", None)
+    drift_vec = state_probe.read(ship, "_drift_velocity", None)
     if drift_vec is not None:
         ship._current_speed = drift_vec.Length()
         ship._drift_velocity = None
@@ -165,13 +167,16 @@ def _step_after_warp(ship, dt: float) -> None:
 
     # -- Linear: BC's law on the velocity vector (course lags the nose) --
     if em.has_linear:
-        target_speed = _cap_keep(commanded_speed, ship._current_speed, em.max_speed)
+        target_speed = _cap_keep(commanded_speed,
+                                 state_probe.read(ship, "_current_speed"),
+                                 em.max_speed)
         accel = em.max_accel if em.max_accel > 0.0 else FALLBACK_MAX_ACCEL
     else:
         target_speed = commanded_speed
         accel = FALLBACK_MAX_ACCEL
     vx, vy, vz, ship._current_speed = step_vector_velocity(
-        ship, world_dir, ship._current_speed, target_speed, accel, dt,
+        ship, world_dir, state_probe.read(ship, "_current_speed"),
+        target_speed, accel, dt,
         snap=not em.has_linear)
 
     if vx or vy or vz:
@@ -185,20 +190,20 @@ def _step_after_warp(ship, dt: float) -> None:
     # rate is not capped at MaxAngularVelocity (ShipClass._steer_turn_goal).
     # The goal owns the setpoint while _turn_goal_owns_setpoint holds (the
     # row bit that replaced `goal[1] is av`: owned points are fresh copies).
-    goal = ship._turn_goal
+    goal = state_probe.read(ship, "_turn_goal")
     steering = (goal is not None and av is not None
-                and ship._turn_goal_owns_setpoint)
+                and state_probe.read(ship, "_turn_goal_owns_setpoint"))
     if steering:
         ship._steer_turn_goal(dt, em.max_ang_accel if em.has_angular else 0.0)
-        av = ship._target_angular_velocity_setpoint
-    frac = ship._target_angular_velocity_fraction
+        av = state_probe.read(ship, "_target_angular_velocity_setpoint")
+    frac = state_probe.read(ship, "_target_angular_velocity_fraction")
     if frac is not None and em.has_angular:
         tx, ty, tz = (frac.x * em.max_ang_vel, frac.y * em.max_ang_vel, frac.z * em.max_ang_vel)
     elif av is None:
         tx = ty = tz = 0.0
     else:
         tx, ty, tz = av.x, av.y, av.z
-    cav = ship._current_angular_velocity
+    cav = state_probe.read(ship, "_current_angular_velocity")
     if em.has_angular:
         if not steering:
             tx = _cap_keep(tx, cav.x, em.max_ang_vel)
@@ -228,7 +233,7 @@ def _integrate_rotation(ship, dt: float) -> None:
     tick. Column-vector matrices, body-frame delta POST-multiplies (R . D);
     pitch (X) -> yaw (Z) -> roll (Y) Euler order. See CLAUDE.md -> 'Rotation
     matrix convention'."""
-    cav = ship._current_angular_velocity
+    cav = state_probe.read(ship, "_current_angular_velocity")
     if cav.x or cav.y or cav.z:
         R = ship.GetWorldRotation()
         R_pitch = TGMatrix3(); R_pitch.MakeRotation(cav.x * dt, _X_AXIS)
@@ -254,18 +259,19 @@ def drift_step(obj, dt: float) -> None:
     # guards against for its own immobility check.
     if implements(obj, "IsImmobile") and obj.IsImmobile():
         return
-    v = obj._velocity
+    v = state_probe.read(obj, "_velocity")
     if v.x or v.y or v.z:
         p = obj.GetTranslate()
         obj.SetTranslateXYZ(p.x + v.x * dt, p.y + v.y * dt, p.z + v.z * dt)
-    w = obj._angular_velocity
+    w = state_probe.read(obj, "_angular_velocity")
     if w.x or w.y or w.z:
         rate = (w.x * w.x + w.y * w.y + w.z * w.z) ** 0.5
         axis = TGPoint3(w.x / rate, w.y / rate, w.z / rate)
         D = TGMatrix3()
         D.MakeRotation(rate * dt, axis)
         R = obj.GetWorldRotation()
-        if getattr(obj, "_angular_space", PhysicsObjectClass.DIRECTION_WORLD_SPACE) \
+        if state_probe.read(obj, "_angular_space",
+                            PhysicsObjectClass.DIRECTION_WORLD_SPACE) \
                 == PhysicsObjectClass.DIRECTION_MODEL_SPACE:
             R = R.MultMatrix(D)
         else:

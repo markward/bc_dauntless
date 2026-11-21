@@ -58,6 +58,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k3_fight import (compare_calls, presented,
                                    spy_hits, spy_presentation)
@@ -285,12 +286,14 @@ class _Scene:
         return name
 
     def torp_row(self, t):
-        g = lambda name: getattr(t, name, None)  # noqa: E731
-        return (self.label(t), _vec(t.GetTranslate()), _vec(t._velocity),
+        g = lambda name: state_probe.read(t, name, None)  # noqa: E731
+        return (self.label(t), _vec(t.GetTranslate()),
+                _vec(state_probe.read(t, "_velocity")),
                 self.label(g("_target_ship")), _vec(g("_target_offset")),
                 _t(g("_damage")), _t(g("_damage_radius_factor")),
                 _t(g("_ttl")), _t(g("_age")), _t(g("_guidance_lifetime")),
-                _t(g("_max_angular_accel")), self.label(t._source_ship),
+                _t(g("_max_angular_accel")),
+                self.label(state_probe.read(t, "_source_ship")),
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def payload(self, evt):
@@ -383,7 +386,8 @@ class _Scene:
             for i in range(torps.GetNumWeapons()):
                 torps.GetWeapon(i).SetNumReady(1)
         elif kind == "retarget":
-            held = [g for g in self.firing if g._fire_held]
+            held = [g for g in self.firing
+                    if state_probe.read(g, "_fire_held")]
             if held:
                 group = rng.choice(held)
                 group.StartFiring(self._enemy_of(rng, group.GetParentShip()),
@@ -411,7 +415,8 @@ class _Scene:
             # the time a lit bank is picked: an idle phaser bank this low no
             # longer starts (it lights only at MinFiringCharge), so only a
             # held beam can run dry.
-            lit = [w for w in self.emitters if w._firing]
+            lit = [w for w in self.emitters
+                   if state_probe.read(w, "_firing")]
             w = (rng.choice(lit) if lit and rng.random() < 0.5
                  else rng.choice(self.emitters))
             w.SetChargeLevel(w.GetMaxCharge()
@@ -455,9 +460,10 @@ class _Scene:
     # ── Record ───────────────────────────────────────────────────────────────
 
     def record(self):
-        """The rows. Fields are read as attributes: the weapon fields are
-        owned by the C++ row since Stage 3b (spec 2026-11-13 §3), so
-        __dict__ no longer holds them. Three columns were object
+        """The rows. Fields are read through tests/helpers/state_probe
+        (today attribute reads: the weapon fields are owned by the C++ row
+        since Stage 3b, spec 2026-11-13 §3, so __dict__ no longer holds
+        them). Three columns were object
         IDENTITIES of the Python write-back, which Stage 3b deletes:
         `_target_list_is_new` (a fresh list each walk), the offset's first
         holder and `offset_is_held_offset` (one offset object per walk).
@@ -466,7 +472,7 @@ class _Scene:
         golden A/B shows them change by design (Task 10)."""
         row = []
         for g in self.systems:
-            f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
+            f = lambda name, g=g: state_probe.read(g, name, None)  # noqa: E731
             lst = f("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
@@ -479,10 +485,10 @@ class _Scene:
                         [self.label(t) for t in (lst or ())],
                         new))
         first = {}      # id(offset object) -> the first bank holding it
-        held = [g._held_offset for g in self.systems]
+        held = [state_probe.read(g, "_held_offset") for g in self.systems]
         offsets = []    # held: each read is a new object, ids never reused
         for i, w in enumerate(self.weapons):
-            f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
+            f = lambda name, w=w: state_probe.read(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
             off = f("_target_offset")
@@ -492,7 +498,8 @@ class _Scene:
             row.append((
                 self.label(w), _t(w.IsFiring()),
                 self.label(f("_target")),
-                _t(getattr(w, "_fire_timer", 0.0)), _t(f("_depleted")),
+                _t(state_probe.read(w, "_fire_timer", 0.0)),
+                _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
                 _t(f("_cooldown_remaining")),
                 _t(w.GetNumReady()) if tube else None,
@@ -814,7 +821,7 @@ def _deterministic_loop(mp):
     from engine.appc import ai_optimized
 
     def phase_key(node):
-        ai = node.__dict__.get("pCodeAI")
+        ai = state_probe.read(node, "pCodeAI", None)
         ship = ai.GetShip() if ai is not None else None
         return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
