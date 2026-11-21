@@ -32,6 +32,7 @@ def forget_ship(ship) -> None:
         row = menu._row_cache.pop(ship, None)
         if row is None:
             continue
+        menu._row_gen += 1
         stack = [row]
         while stack:
             widget = stack.pop()
@@ -173,6 +174,10 @@ class STTargetMenu(STTopLevelMenu):
         # is a property here whose getter reads these.
         self._row_cache: dict = {}
         self._contacts: tuple = ()
+        # The projection memo (see `_memo`): bumped wherever `_row_cache`
+        # gains or loses a row, so the memo never outlives the rows it holds.
+        self._row_gen: int = 0
+        self._projection_memo = None
         # Ships that were TARGETABLE on the previous push -- the membership
         # this list actually shows (_rows() filters on Contact.targetable).
         # The diff against it is what makes ET_TARGET_LIST_OBJECT_ADDED /
@@ -341,10 +346,7 @@ class STTargetMenu(STTopLevelMenu):
         re-deriving distance from world positions; that duplication is what
         let five call sites drift onto two different conventions.
         """
-        for c in self._contacts:
-            if c.ship is ship:
-                return c
-        return None
+        return self._memo()[4].get(ship)
 
     def surface_gu_to(self, ship, observer) -> float:
         """Surface distance from *observer* to *ship*, in GU. ALWAYS answers.
@@ -418,19 +420,52 @@ class STTargetMenu(STTopLevelMenu):
         __init__ finishes. A missing _private name raises AttributeError, so
         getattr-with-default is the guard that works.
         """
-        cache = getattr(self, "_row_cache", None)
+        return self._memo()[2]
+
+    def _memo(self) -> tuple:
+        """`(contacts_obj, row_gen, rows, index_of, contact_of)`, rebuilt only
+        when `_contacts` is a different object or `_row_cache` changed.
+
+        `index_of` is `{id(row): first index}` and `contact_of` is
+        `{ship: first record}`: first match, as `list.index` and the old
+        `contact_for` loop answered for a duplicated ship. The returned `rows`
+        list is shared with internal readers, which never mutate it; the
+        `_children` property hands out a copy.
+
+        Defensive on both attributes, for the reason `_rows` always was:
+        `_children` is a property, so a read during base-class construction
+        lands here before __init__ finishes.
+        """
         contacts = getattr(self, "_contacts", None)
-        if not cache or not contacts:
-            return []
-        return [cache[c.ship] for c in contacts
-                if c.targetable and c.ship in cache]
+        gen = getattr(self, "_row_gen", 0)
+        memo = getattr(self, "_projection_memo", None)
+        if memo is not None and memo[0] is contacts and memo[1] == gen:
+            return memo
+        cache = getattr(self, "_row_cache", None)
+        rows: list = []
+        index_of: dict = {}
+        contact_of: dict = {}
+        if contacts:
+            for c in contacts:
+                ship = c.ship
+                contact_of.setdefault(ship, c)
+                if cache and c.targetable and ship in cache:
+                    row = cache[ship]
+                    index_of.setdefault(id(row), len(rows))
+                    rows.append(row)
+        memo = (contacts, gen, rows, index_of, contact_of)
+        if hasattr(self, "_row_gen"):
+            self._projection_memo = memo
+        return memo
 
     @property
     def _children(self) -> list:
         # STMenu.__init__ assigns self._children = []; the setter below absorbs
         # that. Everything that reads children — base class, SDK, our CEF views
-        # — goes through this, so nothing can bypass the projection.
-        return self._rows()
+        # — goes through this, so nothing can bypass the projection. A COPY:
+        # STMenu.AddChild/RemoveChild/KillChildren mutate it in place, which
+        # must stay a no-op rather than corrupt the memo.
+        return list(self._rows())
 
     @_children.setter
     def _children(self, value) -> None:
@@ -448,18 +483,16 @@ class STTargetMenu(STTopLevelMenu):
         return rows[-1] if rows else None
 
     def GetNextChild(self, child):
-        rows = self._rows()
-        try:
-            i = rows.index(child)
-        except ValueError:
+        _, _, rows, index_of, _ = self._memo()
+        i = index_of.get(id(child))
+        if i is None:
             return None
         return rows[i + 1] if i + 1 < len(rows) else None
 
     def GetPrevChild(self, child):
-        rows = self._rows()
-        try:
-            i = rows.index(child)
-        except ValueError:
+        _, _, rows, index_of, _ = self._memo()
+        i = index_of.get(id(child))
+        if i is None:
             return None
         return rows[i - 1] if i > 0 else None
 
@@ -526,6 +559,7 @@ class STTargetMenu(STTopLevelMenu):
         empties the list, and everything that comes back has re-entered it.
         """
         self._row_cache.clear()
+        self._row_gen += 1
         self._contacts = ()
         self._listed = frozenset()
         # The push is no longer every frame: ask for the next one.
@@ -579,6 +613,7 @@ class STTargetMenu(STTopLevelMenu):
             # populating it. Affiliation/group lookups still key off GetName().
             row = STSubsystemMenu(ship, ship.GetDisplayName())
             self._row_cache[ship] = row
+            self._row_gen += 1
         row.KillChildren()
         kIter = ship.StartGetSubsystemMatch(_App.CT_SHIP_SUBSYSTEM)
         sub = ship.GetNextSubsystemMatch(kIter)
