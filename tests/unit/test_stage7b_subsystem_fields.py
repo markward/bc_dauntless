@@ -185,12 +185,17 @@ def test_a_malformed_property_colour_keeps_the_default_and_counts_one(
 
 # ── the part-map generation (spec trap §6.2) ──────────────────────────────
 
-def _write(sub, name):
+def _value(name):
     if name == "_position":
-        sub._position = TGPoint3(4.0, 5.0, 6.0)
-    else:
-        from engine.appc.properties import SubsystemProperty
-        sub._property = SubsystemProperty("P")
+        return TGPoint3(4.0, 5.0, 6.0)
+    # A template is made on the main thread (C runtime phase 2 Task 7 fix
+    # round 1: its record's allocation refuses off it).
+    from engine.appc.properties import SubsystemProperty
+    return SubsystemProperty("P")
+
+
+def _write(sub, name, value=None):
+    setattr(sub, name, _value(name) if value is None else value)
 
 
 @pytest.mark.parametrize("name", ["_position", "_property"])
@@ -207,7 +212,9 @@ def test_a_part_key_write_bumps_the_part_generation(name):
 def test_a_part_key_write_off_main_bumps_at_the_drain(name):
     sub = ShipSubsystem("S")
     g = nc.part_gen()
-    _off_main(lambda: _write(sub, name))
+    value = _value(name)
+    g = nc.part_gen()
+    _off_main(lambda: _write(sub, name, value))
     assert nc.part_gen() == g               # the bump rides the queued write
     nc.drain()
     assert nc.part_gen() == g + 1

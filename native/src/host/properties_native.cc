@@ -12,6 +12,7 @@
 
 #include "gil_guard.h"
 #include "native_base.h"
+#include "store_offmain.h"
 
 #include <cstdint>
 #include <cstring>
@@ -167,6 +168,27 @@ int tripwire(const char* what) {
     return 0;
 }
 
+// THE MAIN-THREAD RULE (Task 7 fix round 1; Stage 11+12 A2-1 / AB-2): a
+// template's record is read by the kernels, which a released compute runs
+// on other threads, so a write to it -- and its allocation -- happens on
+// the main thread only. Checked FIRST, before anything is written: off the
+// main thread RuntimeError "<Class>.<method>: ..." and nothing changed (the
+// deleted push_property queued such a write; no caller makes one). 0, or
+// -1 with the error.
+int main_only(PyObject* self, const char* method) {
+    const int main = store_offmain::on_main_thread();
+    if (main < 0) return -1;
+    if (main) return 0;
+    PyObject* cls = PyType_GetName(Py_TYPE(self));
+    if (cls == nullptr) return -1;
+    PyErr_Format(PyExc_RuntimeError,
+                 "%U.%s: a property template's record is written on the main "
+                 "thread only (native_combat._MAIN_IDENT); nothing was written",
+                 cls, method);
+    Py_DECREF(cls);
+    return -1;
+}
+
 // A template's record as its __init__ leaves it: every member at its
 // class's default, the mapping empty, every ok flag 1 (nothing set reads
 // neutral, as the deleted push of an empty template made them) and the
@@ -189,6 +211,7 @@ int alloc_record(PyObject* self) {
                      Py_TYPE(self)->tp_name);
         return -1;
     }
+    if (main_only(self, "__init__") < 0) return -1;  // first: nothing made yet
     const int ws = is_weapon_system(self);
     if (ws < 0 || tripwire("a property template's record") < 0) return -1;
     std::int64_t h;
@@ -525,8 +548,16 @@ PyObject* store(PyObject* self, PyObject* field, Group group, bool by_name,
         return nullptr;
     }
     if (by_name) group = group_of(field);
-    if (group != kNone && nargs == 1 && tripwire("a property template's write") < 0)
-        return nullptr;
+    if (group != kNone && nargs == 1) {
+        // A kernel-read value: the record is written too. First, before the
+        // bag: off the main thread nothing is written.
+        const char* name = PyUnicode_AsUTF8(field);
+        if (name == nullptr) return nullptr;
+        const std::string method = std::string("Set") + name;
+        if (main_only(self, method.c_str()) < 0 ||
+            tripwire("a property template's write") < 0)
+            return nullptr;
+    }
     PyObject* key = bag_key(field, args, nargs - 1);
     if (key == nullptr) return nullptr;
     const int rc = bag_set(self, key, args[nargs - 1]);
@@ -602,6 +633,7 @@ PyObject* p_init(PyObject* self, PyObject* args, PyObject* kwargs) {
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|O:__init__", const_cast<char**>(kw),
                                      &name))
         return nullptr;
+    if (main_only(self, "__init__") < 0) return nullptr;  // first (a re-init too)
     std::string s;
     if (name != nullptr && to_utf8(name, &s) < 0) return nullptr;
     if (native_base::handle_of(self, cb::Kind::Property) >= 0) {
@@ -885,6 +917,9 @@ const Members* members_r(PyObject* self) {
 }
 
 Members* members_w(PyObject* self) {
+    // Every typed member's write (THE MAIN-THREAD RULE): checked before the
+    // first store of every C setter, which reaches its record through here.
+    if (main_only(self, "(a typed setter)") < 0) return nullptr;
     cb::PropertyRecord* r = record(self);
     return r == nullptr ? nullptr : &r->members;
 }
@@ -1230,9 +1265,12 @@ PyObject* w_set_groups(PyObject* self, PyObject* v) {
     std::int64_t x = 0;
     PyObject* big = nullptr;
     if (to_int(v, &x, &big) < 0) return nullptr;
-    if (tripwire("a property template's write") < 0 || record(self) == nullptr ||
-        wide_hold(self, kWideGroups, big) < 0)
+    if (main_only(self, "SetGroups") < 0 || tripwire("a property template's write") < 0 ||
+        record(self) == nullptr) {
+        Py_XDECREF(big);
         return nullptr;
+    }
+    if (wide_hold(self, kWideGroups, big) < 0) return nullptr;  // took `big`
     cb::PropertyRecord* r = record(self);
     if (r == nullptr) return nullptr;
     if (big != nullptr) {
@@ -1341,6 +1379,7 @@ PyObject* ws_get_torpedo_script(PyObject* self, PyObject* slot) {
 }
 
 PyObject* ws_set_firing_chain_string(PyObject* self, PyObject* v) {
+    if (main_only(self, "SetFiringChainString") < 0) return nullptr;  // first
     // A TGString handle (SDK) or a plain str (engine call sites).
     int has = has_attr(v, n_get_cstring);
     if (has < 0) return nullptr;

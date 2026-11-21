@@ -230,14 +230,17 @@ def test_a_queued_push_applies_the_current_value():
     values are written by its C setters at the call (C runtime phase 2 Task
     7: no push to queue), so this pins it on the one mirrored push left on
     a template: its slot-0 launch (push_slot0_launch, the SDK projectile
-    resolve SetTorpedoScript(0, ...) calls out to). The owned rule is the
-    next test's."""
+    resolve SetTorpedoScript(0, ...) calls out to; called off the main
+    thread here, as a cache re-read made there would). The owned rule is
+    the next test's. A template's own setters refuse off the main thread
+    (Task 7 fix round 1: tests/unit/test_properties_native.py), so nothing
+    of theirs queues."""
     from engine.appc.properties import TorpedoSystemProperty
     nc.configure({})
     prop = TorpedoSystemProperty("Torpedoes")
     h = handle_of(prop)
-    _in_thread(lambda: prop.SetTorpedoScript(
-        0, "Tactical.Projectiles.PhotonTorpedo"))
+    prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
+    _in_thread(lambda: nc.push_slot0_launch(prop))
     assert [(o is prop, n) for o, n in nc.pending_pushes()] == [
         (True, "push_slot0_launch")]
     prop.SetTorpedoScript(0, "Tactical.Projectiles.KlingonTorpedo")  # direct
@@ -245,10 +248,17 @@ def test_a_queued_push_applies_the_current_value():
     nc.drain()
     assert _h.combat_dump(h)["slot0_launch_speed"] == direct
     assert nc.pending_pushes() == []
-    # A typed value is the template's at once, on any thread: nothing queues.
-    _in_thread(lambda: prop.SetMaxCondition(100.0))
-    assert nc.pending_pushes() == []
-    assert _h.combat_dump(h)["MaxCondition"] == 100.0
+    # A typed value off the main thread is refused, nothing written or queued.
+    errs = []
+
+    def off_main():
+        try:
+            prop.SetMaxCondition(100.0)
+        except RuntimeError as e:
+            errs.append(e)
+    _in_thread(off_main)
+    assert len(errs) == 1 and nc.pending_pushes() == []
+    assert _h.combat_dump(h)["MaxCondition_set"] == 0
 
 
 def test_an_off_main_owned_write_beats_a_later_main_write():
