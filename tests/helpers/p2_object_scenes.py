@@ -21,6 +21,17 @@ fixtures, recorded by ``python -m tests.helpers.p2_object_scenes
   (AddName / RemoveName / RemoveAllNames, an absent name) and their
   ET_OBJECT_GROUP_CHANGED at the drain; a handler that edits the group and
   one that raises, mid-delivery; ObjectGroupWithInfo.
+* ``p2_group_membership_multi_vectors.json.gz`` (:data:`MULTI_CASES`;
+  Task 8 Step 1, recorded at its BASE): SEVERAL groups watching one name,
+  delivered in the groups' CREATION order (spec §10 ruling; at BASE the
+  recorder imposed that order on ObjectGroup._live, whose WeakSet iterated
+  in address order). Each watcher's instance handler logs its delivery.
+  Cases: the order (watchers made in an order their labels are not in, a
+  silent holder, a later watcher, a cleared flag, a re-armed flag, a name
+  dropped and taken back); handler edits mid-delivery (an earlier watcher
+  drops the name from a later one, which is then not delivered; one adds
+  the name to a later group, which is; a group made mid-delivery is not;
+  a watcher's handler raises).
 * ``p2_set_doors_behaviour_vectors.json.gz`` (:data:`DOOR_CASES`): what
   the set doors do, REPLACING ``set_doors_vectors``' ``__class__``-swap
   ops (spec §10, Mark "Yes, both") with the SDK's own ways a ship becomes
@@ -325,6 +336,125 @@ GROUP_CASES = {"enter_exit": _enter_exit, "edits": _edits,
                "handler_edits": _handler_edits, "non_ships": _non_ships}
 
 
+# ── group membership: several groups watching one name ─────────────────────
+
+def _multi_handler_module(mp, sc, edits):
+    """`_p2_multi_handlers.on(group, evt)`: logs the delivery (which group,
+    which event, the object) and runs the group's edit, if any, from
+    `edits` (group label -> callable)."""
+    mod = types.ModuleType("_p2_multi_handlers")
+
+    def on(group, evt):
+        label = ps.enc(group, sc.labels)
+        LOG.append(["delivered", label, evt.GetEventType(),
+                    ps.enc(evt.GetObjPtr(), sc.labels)])
+        fn = edits.get(label)
+        if fn is not None:
+            fn()
+    mod.on = on
+    mp.setitem(sys.modules, "_p2_multi_handlers", mod)
+
+
+def _multi_order(mp):
+    sc = Scene(mp)
+    a, b = sc.new_set("SetA"), sc.new_set("SetB")
+    bart = sc.ship("Bart")
+    # Created in this order; the labels are NOT in that order.
+    gs = [sc.group(lab) for lab in ("GZulu", "GAlpha", "GMike", "GQuiet")]
+    zulu, alpha, mike, quiet = gs
+    ENTER, EXIT, CHANGED = _flags()
+    _multi_handler_module(mp, sc, {})
+    for g in (zulu, alpha, mike):
+        g.AddName("Bart")
+        g.SetEventFlag("Bart", ENTER)
+        g.SetEventFlag("Bart", EXIT)
+    quiet.AddName("Bart")       # holds the name, no flag: silent
+    for g in gs:
+        for et in (App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET,
+                   App.ET_OBJECT_GROUP_OBJECT_EXITED_SET):
+            g.AddPythonFuncHandlerForInstance(et, "_p2_multi_handlers.on")
+    snap = _groups_snap(sc, ("Bart",))
+    sc.op("add Bart to A (three watchers)",
+          lambda: a.AddObjectToSet(bart, "Bart"), snap)
+    late = sc.group("GBravo")
+    late.AddPythonFuncHandlerForInstance(
+        App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, "_p2_multi_handlers.on")
+    late.AddPythonFuncHandlerForInstance(
+        App.ET_OBJECT_GROUP_OBJECT_EXITED_SET, "_p2_multi_handlers.on")
+    sc.op("a later group watches Bart (group-wide flags)",
+          lambda: (late.SetEventFlag(ENTER), late.SetEventFlag(EXIT),
+                   late.AddName("Bart")), snap)
+    sc.op("remove Bart from A (four watchers)",
+          lambda: a.RemoveObjectFromSet("Bart"), snap)
+    sc.op("GAlpha clears EXIT", lambda: alpha.ClearEventFlag("Bart", EXIT),
+          snap)
+    sc.op("first group re-arms ENTER (no reordering)",
+          lambda: zulu.SetEventFlag("Bart", ENTER), snap)
+    sc.op("add Bart to B", lambda: b.AddObjectToSet(bart, "Bart"), snap)
+    sc.op("move Bart B->A", lambda: (b.RemoveObjectFromSet("Bart"),
+                                     a.AddObjectToSet(bart, "Bart")), snap)
+    sc.op("GMike drops Bart", lambda: mike.RemoveName("Bart"), snap)
+    sc.op("GMike takes Bart back (stays third)",
+          lambda: mike.AddName("Bart"), snap)
+    sc.op("delete Bart from A", lambda: a.DeleteObjectFromSet("Bart"),
+          snap)
+    sc.tick("tick", snap)
+    return sc.rows
+
+
+def _multi_handler_edits(mp):
+    sc = Scene(mp)
+    a = sc.new_set("SetA")
+    bart = sc.ship("Bart")
+    first, second, third, fourth = [
+        sc.group(lab) for lab in ("GFirst", "GSecond", "GThird", "GFourth")]
+    ENTER, EXIT, CHANGED = _flags()
+    made = []
+
+    def first_edit():
+        if not made:                    # the first delivery only
+            third.RemoveName("Bart")    # a later watcher drops the name
+
+    def second_edit():
+        if made:
+            return
+        fourth.AddName("Bart")          # a later group takes the name
+        g = App.ObjectGroup()           # a group made mid-delivery
+        sc.labels.name(g, "GNew")
+        made.append(g)
+        g.SetEventFlag(ENTER)
+        g.AddName("Bart")
+        g.AddPythonFuncHandlerForInstance(
+            App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, "_p2_multi_handlers.on")
+
+    def third_edit():
+        raise RuntimeError("a watcher's handler raises")
+    _multi_handler_module(mp, sc, {"GFirst0": first_edit,
+                                   "GSecond0": second_edit,
+                                   "GThird0": third_edit})
+    for g in (first, second, third):
+        g.AddName("Bart")
+    for g in (first, second, third, fourth):
+        g.SetEventFlag(ENTER)
+        g.SetEventFlag(EXIT)
+        for et in (App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET,
+                   App.ET_OBJECT_GROUP_OBJECT_EXITED_SET):
+            g.AddPythonFuncHandlerForInstance(et, "_p2_multi_handlers.on")
+    snap = _groups_snap(sc, ("Bart",))
+    sc.op("add Bart (GFirst drops GThird, GSecond adds GFourth + a new "
+          "group)", lambda: a.AddObjectToSet(bart, "Bart"), snap)
+    sc.op("remove Bart (GThird gone)", lambda: a.RemoveObjectFromSet("Bart"),
+          snap)
+    sc.op("GThird takes Bart back", lambda: third.AddName("Bart"), snap)
+    sc.op("add Bart again (the new group is now a watcher; GThird raises)",
+          lambda: a.AddObjectToSet(bart, "Bart"), snap)
+    sc.tick("tick", snap)
+    return sc.rows
+
+
+MULTI_CASES = {"order": _multi_order, "handler_edits": _multi_handler_edits}
+
+
 # ── set doors ───────────────────────────────────────────────────────────────
 
 _CT = ("CT_SHIP", "CT_PLANET", "CT_SUN", "CT_DAMAGEABLE_OBJECT",
@@ -512,12 +642,35 @@ def _doors_handler(mp):
 DOOR_CASES = {"rocks": _doors_rocks, "handler": _doors_handler}
 
 FIXTURES = {"p2_group_membership_vectors.json.gz": GROUP_CASES,
+            "p2_group_membership_multi_vectors.json.gz": MULTI_CASES,
             "p2_set_doors_behaviour_vectors.json.gz": DOOR_CASES}
+
+
+class _CreationOrderLive(type(App.ObjectGroup._live)):
+    """THE CONTRACT'S ORDER, imposed at BASE (Task 8 Step 1, recorded
+    before the native group registry existed): ObjectGroup._live iterated in
+    CREATION order (each group's object id, which the id counter hands out
+    in construction order) instead of the WeakSet's address order, so the
+    multi-group fixture records the order the native registry delivers in
+    (spec §10 "Group membership delivery order"). Removed with `_live`."""
+
+    def __iter__(self):
+        return iter(sorted(super().__iter__(), key=lambda g: g.GetObjID()))
+
+
+def _creation_order(mp):
+    if hasattr(App.ObjectGroup, "_live"):
+        live = _CreationOrderLive()
+        for g in App.ObjectGroup._live:
+            live.add(g)
+        mp.setattr(App.ObjectGroup, "_live", live)
 
 
 def run(mp, case):
     ps.seed(SEED)
     try:
+        if case in MULTI_CASES.values():
+            _creation_order(mp)
         return case(mp)
     finally:
         del LOG[:]
@@ -542,6 +695,20 @@ def check_p2_group_membership(doc):
             assert len(got) == len(set(got)), (r[0], got)
     logs = [r[2] for r in cases["handler_edits"] if r[2]]
     assert logs, "the handlers never ran"
+
+
+def check_p2_group_membership_multi(doc):
+    et = {App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET,
+          App.ET_OBJECT_GROUP_OBJECT_EXITED_SET}
+    first = doc["cases"]["order"][0]
+    dests = [str(e[2]) for e in first[3] if e[0] in et]
+    # Creation order, not the labels' order (GZulu was made first).
+    assert dests == ["GZulu0", "GAlpha0", "GMike0"], dests
+    assert [r[1] for r in first[2]] == dests, first[2]
+    edits = doc["cases"]["handler_edits"][0]
+    got = [str(e[2]) for e in edits[3] if e[0] in et]
+    assert "GThird0" not in got and "GFourth0" in got, got
+    assert not any(d.startswith("GNew") for d in got), got
 
 
 def check_p2_set_doors_behaviour(doc):
