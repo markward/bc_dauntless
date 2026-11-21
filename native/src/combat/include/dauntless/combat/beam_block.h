@@ -48,7 +48,7 @@ namespace dauntless::combat {
 // beam_blockers_oracle.PLANET_BOUND_SLACK
 constexpr double kPlanetBoundSlack = 1.02;
 
-// One Planet (a Sun included) of the step, as beam_blockers reads it.
+// One Planet (a Sun included) of the step, as tests/helpers/beam_blockers_oracle.py reads it.
 //   set    -- the set whose `_objects` holds it (planet_rows), which is also
 //             its frames.containing_set: the feeder must hand only planets
 //             for which the two agree (the Python checks both);

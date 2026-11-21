@@ -174,7 +174,13 @@ def counts() -> dict:
     """Which rule answered each sensor query since the last reset (also
     `sensor_occlusion.blocked`): native; the Python rule for a row-less
     object, for int/bool optional arguments, inside a probe walk; and the
-    kernel's ValueError fallbacks."""
+    kernel's ValueError fallbacks (a ValueError is counted ONLY there, never
+    also as python_rowless).
+
+    These count calls to the PUBLIC query functions, nested ones included:
+    `_py_can_detect` calls effective_sensor_range, concealment_at, jammed and
+    blocked, so one row-less can_detect adds several counts, and "native"
+    includes sub-queries made from inside the Python path."""
     return dict(_COUNTS)
 
 
@@ -312,6 +318,7 @@ def effective_sensor_range(ship) -> float:
         except ValueError:
             _nc._counts["fallbacks"] += 1
             _COUNTS["fallbacks_valueerror"] += 1
+            return _py_effective_sensor_range(ship)
         else:
             _nc._counts["native_calls"] += 1
             _COUNTS["native"] += 1
@@ -392,6 +399,7 @@ def concealment_at(ship) -> float:
         except ValueError:
             _nc._counts["fallbacks"] += 1
             _COUNTS["fallbacks_valueerror"] += 1
+            return _py_concealment_at(ship)
         else:
             _nc._counts["native_calls"] += 1
             _COUNTS["native"] += 1
@@ -434,6 +442,7 @@ def is_hidden_by_cloak(target) -> bool:
         except ValueError:
             _nc._counts["fallbacks"] += 1
             _COUNTS["fallbacks_valueerror"] += 1
+            return _py_is_hidden_by_cloak(target)
         else:
             _nc._counts["native_calls"] += 1
             _COUNTS["native"] += 1
@@ -491,6 +500,7 @@ def jammed(observer, target) -> bool:
         except ValueError:
             _nc._counts["fallbacks"] += 1
             _COUNTS["fallbacks_valueerror"] += 1
+            return _py_jammed(observer, target)
         else:
             _nc._counts["native_calls"] += 1
             _COUNTS["native"] += 1

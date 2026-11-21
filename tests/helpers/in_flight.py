@@ -80,7 +80,7 @@ IN_FLIGHT_RESETS = (
     ("_dauntless_host", "combat_step_reset"),
     # The debris chunk table (Stage 11+12 Task C2, debris_chunks.h): the
     # chunk objects and their records. A chunk left live by one test is
-    # yielded by collisions.iter_collidables() in every later test.
+    # yielded by tests/helpers/collision_diff.iter_collidables() in every later test.
     # (`chunks_clear()`, no argument: nothing drawn, nothing destroyed.)
     ("_dauntless_host", "chunks_clear"),
     # Its TEST-ONLY render observer (`chunks_set_render_observer()`, no

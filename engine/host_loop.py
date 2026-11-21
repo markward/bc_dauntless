@@ -6428,7 +6428,7 @@ def _iter_planets_in_set(pSet) -> Iterable:
 
 def _cache_ship_hull_pieces(ship, handle, r_, iid=None) -> None:
     """Cache the hull's individual pieces on `ship` for shape-aware collision
-    and avoidance (engine.appc.hull_bounds). GetRadius() is one sphere round
+    (engine.appc.hull_bounds). GetRadius() is one sphere round
     the whole model and so cannot express a CONCAVE hull: a ship in a
     starbase's docking bay sits well inside it while touching no structure,
     and a ship with no pieces is shoved off another hull long before the

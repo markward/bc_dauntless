@@ -24,13 +24,25 @@ def _offending(tree):
                 yield node.lineno, node.module
 
 
-def test_engine_never_imports_tests():
+ROOT = ENGINE.parent
+
+
+def _production_files():
+    """engine/ plus the project-root shims (App.py, Foundation.py, ...)."""
+    return sorted(ENGINE.rglob("*.py")) + sorted(ROOT.glob("*.py"))
+
+
+def test_engine_and_root_shims_never_import_tests():
     bad = []
-    for path in sorted(ENGINE.rglob("*.py")):
+    files = _production_files()
+    assert any(p.name == "App.py" for p in files)
+    for path in files:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
-        except (SyntaxError, UnicodeDecodeError):
+        except (SyntaxError, UnicodeDecodeError) as e:
+            bad.append("%s does not parse (%s): the guard cannot vouch for it"
+                       % (path.relative_to(ROOT), e))
             continue
         for line, mod in _offending(tree):
-            bad.append("%s:%d imports %s" % (path.relative_to(ENGINE.parent), line, mod))
-    assert not bad, "engine/ must not import test oracles:\n" + "\n".join(bad)
+            bad.append("%s:%d imports %s" % (path.relative_to(ROOT), line, mod))
+    assert not bad, "production code must not import test oracles:\n" + "\n".join(bad)

@@ -28,7 +28,12 @@ The report also carries counter lines below the passes: `ai native:`,
 `collisions native:` and `sensor queries: native N, python rowless N, args N,
 probe N, valueerror N` (which rule answered each sensor query; `python
 rowless` is the live Python path for row-less objects such as torpedoes, so
-"0 / not 0" is measurable).
+"0 / not 0" is measurable). The counters count calls to the PUBLIC query
+functions, nested ones included: `_py_can_detect` itself calls
+`effective_sensor_range`, `concealment_at`, `jammed` and `blocked`, so one
+row-less `can_detect` adds several counts, and `native` includes sub-queries
+made from inside the Python path. A kernel `ValueError` counts as `valueerror`
+only (not also as `python rowless`).
 
 ### GPU timing is opt-in — `DAUNTLESS_PROFILE_GPU=1`
 
@@ -412,7 +417,7 @@ because the AI's fire scripts depend on host-loop state. Use it for *shape*
 ### What is still quadratic
 
 `gl.ai` → `pp:EngineAvoidObstacles` — avoidance no longer has its own GameLoop
-phase. the standalone avoidance pass was removed from `GameLoop.tick` (and its
+phase. The standalone avoidance pass was removed from `GameLoop.tick` (and its
 Python port deleted 2026-11-21) and the work now runs as an `AvoidObstacles` preprocessor INSIDE `gl.ai`, so there is no
 `gl.avoidance` row to look for. The scan is still all-pairs: it walks
 `iter_set_objects(pSet)` per

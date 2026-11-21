@@ -139,7 +139,7 @@ Classes that define their own `GetWorldLocation`:
 
 | Class | Line | Set member / AddObject'd? |
 |---|---|---|
-| `DebrisChunk` (not `ObjectClass`; `_loc`) | `debris_chunk.py:86` | **no**: no `AddObjectToSet` or `AddObject` call anywhere. It is a collision body (`collisions.iter_collidables`) only. |
+| `DebrisChunk` (not `ObjectClass`; `_loc`) | `debris_chunk.py:86` | **no**: no `AddObjectToSet` or `AddObject` call anywhere. It is a collision body (`tests/helpers/collision_diff.iter_collidables`) only. |
 | `ShipSubsystem` (not `ObjectClass`) | `subsystems.py:1028` | no |
 | `CameraObjectClass` (`_LoudStub`) | `bridge_set.py:485` | cameras go to `_cameras`, not `_objects` |
 | `_ObjectNodeRef` | OBJ:50 | no (a node handle) |

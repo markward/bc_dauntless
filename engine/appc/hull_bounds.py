@@ -24,11 +24,9 @@ Why it matters: **concavity**. A starbase's docking bay is a void BETWEEN hull
 pieces. Measured against the real geometry, `FinishedUndocking` leaves the ship
 ~125 GU from the starbase centre while the model-wide bound is ~150 GU — so with
 one sphere the ship reads as *inside the station* for the whole flight out, and
-the AvoidObstacles scan flags it every tick (anything already within
-personal_space + radius is flagged). You cannot
-steer out of something you are inside, so the evasive scorer picks an arbitrary
-heading and commands full impulse. Against the pieces the bay is simply empty
-space and none of that happens — no special case required.
+the collision test reads it as touching the station. Against the pieces the
+bay is simply empty space — no special case required. (Collision is the only
+consumer: avoidance uses the single model-wide radius, not these pieces.)
 
 Spheres are cached in world units at ``GetScale() == 1`` (raw NIF units times
 BC_MODEL_SCALE, the same flat factor `_ship_world_matrix` applies), matching how
@@ -386,7 +384,7 @@ def bound_radius(ship) -> float:
     being used to justify a rest-pose-only maximum. The asymmetry is still
     true — but a rest-only maximum UNDER-states a deflected wing, which is
     the unsafe direction: a Bird of Prey with its wings down pokes outside
-    its own gate, and an avoidance scan can drop a pair whose wings
+    its own gate, and a collision gate can drop a pair whose wings
     really do reach.
 
     STILL ONE MEMO, computed once. Deliberately NOT a function of the ship's

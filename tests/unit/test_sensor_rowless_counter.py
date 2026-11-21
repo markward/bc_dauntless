@@ -135,3 +135,32 @@ def test_profiler_line():
     assert frame_profiler._sensor_queries_lines() == [
         "  sensor queries: native 0, python rowless 1, args 0, probe 0, "
         "valueerror 0"]
+
+
+def _raising(monkeypatch, name):
+    def boom(*args):
+        raise ValueError("stale")
+    monkeypatch.setattr(nc._h, name, boom)
+
+
+def test_valueerror_fallback_on_jammed_is_not_also_rowless(monkeypatch):
+    _s, a, b = _pair()
+    want = sd._py_jammed(a, b)
+    _raising(monkeypatch, "combat_jammed")
+    sd.reset_counts()
+    assert sd.jammed(a, b) == want
+    c = sd.counts()
+    assert c["fallbacks_valueerror"] == 1
+    assert c["python_rowless"] == 0
+
+
+def test_valueerror_fallback_on_effective_range_is_not_also_rowless(
+        monkeypatch):
+    _s, a, _b = _pair()
+    want = sd._py_effective_sensor_range(a)
+    _raising(monkeypatch, "combat_effective_sensor_range")
+    sd.reset_counts()
+    assert sd.effective_sensor_range(a) == want
+    c = sd.counts()
+    assert c["fallbacks_valueerror"] == 1
+    assert c["python_rowless"] == 0

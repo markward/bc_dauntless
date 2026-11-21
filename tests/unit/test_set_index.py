@@ -1125,7 +1125,7 @@ def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
 # multiplicity; R2: a lazy roster skips a collected ship). Each kind is
 # compared with the Python scan it stands for:
 #   ships / non_rock_ships / rocks  ship_iter.iter_ships / _non_rock / _rocks
-#   collidables     collisions.iter_collidables' class filter, BEFORE its
+#   collidables     tests/helpers/collision_diff.iter_collidables' class filter, BEFORE its
 #                   GetRadius() > 0 filter (the radius is read per row by
 #                   the consumer, Task 3) and without the debris-chunk tail
 #   planets         the K2 planet walk's class filter (isinstance Planet,

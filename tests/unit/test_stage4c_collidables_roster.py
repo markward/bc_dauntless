@@ -1,7 +1,7 @@
 """Native App layer Stage 4c Task 3 (spec 2026-11-15-native-app-stage4c-
 rosters-design.md section 2.3, R1, R3, R6): the native collision stage takes
 its members from the SetIndex ``collidables`` roster, not the Python
-``collisions.iter_collidables`` walk.
+``iter_collidables`` walk (now tests/helpers/collision_diff).
 
 The contract is ORDER EQUALITY with the frozen walk
 (tests/helpers/collision_diff.iter_collidables, kept from the oracle Stage
@@ -212,9 +212,9 @@ def _scene(seed):
     return made
 
 
-def test_the_stage_never_walks_iter_collidables(monkeypatch):
-    """The per-frame Python walk is gone from the stage: the roster serves
-    the members (the walk itself stays as the frozen oracle)."""
+def test_the_tick_begins_from_the_roster_members(monkeypatch):
+    """The tick's begin record is the roster's members (the Python walk is
+    gone from the engine; it lives on as the frozen test oracle)."""
     s = _set("S")
     for i in range(3):
         ship = ShipClass_Create("Ship%d" % i)
@@ -222,9 +222,6 @@ def test_the_stage_never_walks_iter_collidables(monkeypatch):
         _place(ship, (100.0 * i, 0.0, 0.0))
         s.AddObjectToSet(ship, "Ship%d" % i)
 
-    # The engine no longer carries the walk at all (it moved to
-    # tests/helpers/collision_diff, R1): nothing there to call.
-    assert not hasattr(collisions, "iter_collidables")
     rec = _record(monkeypatch)
     native_collisions.tick(DT)
     assert len(rec.begun) == 1 and len(rec.begun[0]) == 3

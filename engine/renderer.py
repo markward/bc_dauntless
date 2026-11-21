@@ -1274,7 +1274,7 @@ def model_bounds(model: int) -> List[Tuple[float, float, float, float]]:
     The pieces a hull is actually made of. A single model-wide bound cannot
     express a CONCAVE hull, which is why a ship sitting in a starbase's docking
     bay reads as inside the station; engine.appc.hull_bounds caches these per
-    ship so collision and avoidance can descend them instead.
+    ship so collision can descend them instead.
 
     MUST be listed in the name table at the top of this module as well as
     defined here. This façade only re-exports what it names, so a binding that
