@@ -1,0 +1,648 @@
+"""C runtime phase 2 Task 6: the generated per-family method tables.
+
+Spec docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md
+§5.2 "The method table" and §10 "Method table source": ONE C declaration,
+an X-macro `.def` per family (native/src/host/methods/<family>.def,
+`METHOD(Class, Name, c_function, flags)`), generates the C registry;
+`c_getters.install(cls)` asks C for the class's entries
+(`_dauntless_host.method_table(class_name)` -> ((name, id), ...)), so there
+is no hand-kept Python twin. Every later task (T7-T19) adds its methods
+only through its family's `.def`.
+
+What is pinned here:
+- the 136 entries the Python tables held at BASE (f73d329f9) resolve
+  identically: same class, same method, same kind and read (attribute,
+  global call or C function, spelled as BASE's kFixed spelled it), same
+  calling convention, same docstring;
+- the table matches BC's measured surface (`surface_of`), or the `.def`
+  marks the entry ENGINE with the task that removes it (none at the END);
+- a Python-level patch or subclass override changes Python callers only:
+  native code calls the C function (programme spec §3.2);
+- the property data bag masks every public TGObject name, however late it
+  was installed (the Task 5 review carry: the mask was a one-time snapshot).
+"""
+import glob
+import hashlib
+import importlib
+import os
+import re
+
+import pytest
+
+import _dauntless_host as _h
+
+import App  # noqa: F401  (the whole App surface, installed and checked)
+from engine.appc import c_getters
+from engine.appc.app_surface_generated import surface_of
+from engine.core import app_surface
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_METHODS = os.path.join(_ROOT, "native", "src", "host", "methods")
+
+#: The families, in registry order (spec §5.3's tracks).
+FAMILIES = ("object", "property", "subsystem", "weapon", "projectile", "ship",
+            "ai", "set", "event", "timer", "time_slice", "particle", "debris")
+
+#: Every entry of c_getters' Python tables at BASE f73d329f9 (_table(),
+#: _global_calls(), _fixed()), in their order: (module, class, method, kind,
+#: what it reads (a fixed getter: its id), the C function kFixed bound
+#: (None: not a fixed getter),
+#: its PyMethodDef flags, sha1(docstring)[:12]). Frozen; never edited.
+BASE = (
+    ('engine.core.ids', 'TGObject', 'GetObjID', 'slot', '_obj_id',
+     None, 'METH_NOARGS', 'c6ec393c50f7'),
+    ('engine.appc.events', 'TGEvent', 'GetEventType', 'slot', '_event_type',
+     None, 'METH_NOARGS', 'daffc78be810'),
+    ('engine.appc.events', 'TGEvent', 'GetDestination', 'slot', '_destination',
+     None, 'METH_NOARGS', 'd58d2954648c'),
+    ('engine.appc.events', 'TGEvent', 'GetSource', 'slot', '_source',
+     None, 'METH_NOARGS', '2953beaa1ed9'),
+    ('App', '_TGTypedEvent', 'GetEventType', 'slot', '_event_type',
+     None, 'METH_NOARGS', 'daffc78be810'),
+    ('App', '_TGTypedEvent', 'GetDestination', 'slot', '_destination',
+     None, 'METH_NOARGS', '2393e397d2f9'),
+    ('App', '_TGTypedEvent', 'GetSource', 'slot', '_source',
+     None, 'METH_NOARGS', '07e9f546f905'),
+    ('engine.appc.objects', 'ObjectClass', 'GetContainingSet', 'slot', '_containing_set',
+     None, 'METH_NOARGS', 'c69d52556c44'),
+    ('engine.appc.ships', 'ShipClass', 'GetAI', 'slot', '_ai',
+     None, 'METH_NOARGS', '68f29222de76'),
+    ('engine.appc.ships', 'ShipClass', 'GetShields', 'slot', '_shield_subsystem',
+     None, 'METH_NOARGS', 'ed88fd8c16c9'),
+    ('engine.appc.ships', 'ShipClass', 'GetHull', 'slot', '_hull',
+     None, 'METH_NOARGS', '0af440f6cecc'),
+    ('engine.appc.ships', 'ShipClass', 'GetCloakingSubsystem', 'slot', '_cloaking_subsystem',
+     None, 'METH_NOARGS', '082069814ec8'),
+    ('engine.appc.ships', 'ShipClass', 'GetTarget', 'slot', '_target',
+     None, 'METH_NOARGS', 'ee678b322f6d'),
+    ('engine.appc.ai', 'ArtificialIntelligence', 'GetShip', 'slot', '_ship',
+     None, 'METH_NOARGS', '9abd27ae2579'),
+    ('engine.appc.projectiles', 'Torpedo', 'GetDamage', 'slot', '_damage',
+     None, 'METH_NOARGS', 'aa29dd2ea7ce'),
+    ('App', '_UtopiaModule', 'GetGameTime', 'global', 'g_kTimerManager.get_time()',
+     None, 'METH_NOARGS', '05b0a32f325c'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldLocation', 'fixed', 'ObjectClass.GetWorldLocation',
+     'get_world_location', 'METH_NOARGS', '9be0ef4c5f84'),
+    ('engine.appc.objects', 'ObjectClass', 'GetTranslate', 'fixed', 'ObjectClass.GetTranslate',
+     'get_translate', 'METH_NOARGS', '2acc563306e8'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldForwardTG', 'fixed', 'ObjectClass.GetWorldForwardTG',
+     'store_column<1, false>', 'METH_NOARGS', '77a60fbc2e7f'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldBackwardTG', 'fixed', 'ObjectClass.GetWorldBackwardTG',
+     'store_column<1, true>', 'METH_NOARGS', '8eb693c1f597'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldUpTG', 'fixed', 'ObjectClass.GetWorldUpTG',
+     'store_column<2, false>', 'METH_NOARGS', '97616a2c0fa7'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldDownTG', 'fixed', 'ObjectClass.GetWorldDownTG',
+     'store_column<2, true>', 'METH_NOARGS', 'e03c19b46886'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldRightTG', 'fixed', 'ObjectClass.GetWorldRightTG',
+     'store_column<0, false>', 'METH_NOARGS', '944026db4bb3'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldLeftTG', 'fixed', 'ObjectClass.GetWorldLeftTG',
+     'store_column<0, true>', 'METH_NOARGS', '256738273e28'),
+    ('engine.appc.objects', 'ObjectClass', 'GetWorldRotation', 'fixed', 'ObjectClass.GetWorldRotation',
+     'get_world_rotation', 'METH_NOARGS', 'd7919f244235'),
+    ('engine.appc.objects', 'ObjectClass', 'GetRotation', 'fixed', 'ObjectClass.GetRotation',
+     'get_rotation', 'METH_NOARGS', 'aaddca4dc655'),
+    ('engine.appc.objects', 'ObjectClass', 'GetRadius', 'fixed', 'ObjectClass.GetRadius',
+     'get_radius', 'METH_NOARGS', '391182e24ab7'),
+    ('engine.appc.objects', 'PhysicsObjectClass', 'GetVelocity', 'fixed', 'PhysicsObjectClass.GetVelocity',
+     'get_velocity', 'METH_FASTCALL | METH_KEYWORDS', '095ca26f5b30'),
+    ('engine.appc.objects', 'PhysicsObjectClass', 'GetVelocityTG', 'fixed', 'PhysicsObjectClass.GetVelocityTG',
+     'get_velocity_tg', 'METH_NOARGS', '65538d453152'),
+    ('engine.appc.objects', 'PhysicsObjectClass', 'GetAccelerationTG', 'fixed', 'PhysicsObjectClass.GetAccelerationTG',
+     'get_acceleration_tg', 'METH_NOARGS', '58b009365c36'),
+    ('engine.appc.ships', 'ShipClass', 'IsDoingInSystemWarp', 'fixed', 'ShipClass.IsDoingInSystemWarp',
+     'is_doing_in_system_warp', 'METH_NOARGS', '7a137f94f991'),
+    ('engine.appc.ships', 'ShipClass', 'IsCloaked', 'fixed', 'ShipClass.IsCloaked',
+     'ship_is_cloaked', 'METH_NOARGS', '6748c9df08c9'),
+    ('engine.appc.subsystems', 'CloakingSubsystem', 'IsCloaked', 'fixed', 'CloakingSubsystem.IsCloaked',
+     'cloak_is_cloaked', 'METH_NOARGS', 'd469ba52484c'),
+    ('engine.appc.objects', 'DamageableObject', 'IsDead', 'fixed', 'DamageableObject.IsDead',
+     'is_dead', 'METH_NOARGS', '26cbf9089b07'),
+    ('engine.appc.objects', 'DamageableObject', 'IsDying', 'fixed', 'DamageableObject.IsDying',
+     'is_dying', 'METH_NOARGS', 'f5a484f641e4'),
+    ('engine.appc.objects', 'DamageableObject', 'GetLifeTime', 'fixed', 'DamageableObject.GetLifeTime',
+     'get_life_time', 'METH_NOARGS', 'adac5b3bfb83'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'GetMaxCondition', 'fixed', 'ShipSubsystem.GetMaxCondition',
+     'get_max_condition', 'METH_NOARGS', '66f0b54b4f01'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'GetConditionPercentage', 'fixed', 'ShipSubsystem.GetConditionPercentage',
+     'get_condition_percentage', 'METH_NOARGS', 'caf36ec111a3'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'IsDisabled', 'fixed', 'ShipSubsystem.IsDisabled',
+     'is_disabled', 'METH_NOARGS', 'd6224e72f81d'),
+    ('engine.appc.ships', 'ShipClass', 'GetRelativePositionInfo', 'fixed', 'ShipClass.GetRelativePositionInfo',
+     'get_relative_position_info', 'METH_O', '96c73f884c79'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'ProcessEvent', 'fixed', 'TGEventHandlerObject.ProcessEvent',
+     'event_bus::process_event', 'METH_O', 'bcbc8b29276d'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'CallNextHandler', 'fixed', 'TGEventHandlerObject.CallNextHandler',
+     'event_bus::call_next_handler', 'METH_FASTCALL | METH_KEYWORDS', '510a9007c0c3'),
+    ('engine.appc.events', 'TGPythonInstanceWrapper', 'ProcessEvent', 'fixed', 'TGPythonInstanceWrapper.ProcessEvent',
+     'event_bus::wrapper_process_event', 'METH_O', 'c3958b62229f'),
+    ('engine.appc.events', 'TGPythonInstanceWrapper', 'CallNextHandler', 'fixed', 'TGEventHandlerObject.CallNextHandler',
+     'event_bus::call_next_handler', 'METH_FASTCALL | METH_KEYWORDS', '510a9007c0c3'),
+    ('engine.appc.events', 'TGEventManager', 'AddEvent', 'fixed', 'TGEventManager.AddEvent',
+     'event_bus::add_event', 'METH_O', '063af98df3b5'),
+    ('engine.appc.events', 'TGEventManager', 'AddBroadcastPythonFuncHandler', 'fixed', 'TGEventManager.AddBroadcastPythonFuncHandler',
+     'event_bus::add_func_handler', 'METH_FASTCALL | METH_KEYWORDS', '9c7ee2de2a47'),
+    ('engine.appc.events', 'TGEventManager', 'AddBroadcastPythonMethodHandler', 'fixed', 'TGEventManager.AddBroadcastPythonMethodHandler',
+     'event_bus::add_method_handler', 'METH_FASTCALL | METH_KEYWORDS', '297609bb7183'),
+    ('engine.appc.events', 'TGEventManager', 'RemoveBroadcastHandler', 'fixed', 'TGEventManager.RemoveBroadcastHandler',
+     'event_bus::remove_handler', 'METH_FASTCALL | METH_KEYWORDS', '7d09f033d736'),
+    ('engine.appc.events', 'TGEventManager', 'RemoveBroadcastHandlerForInstance', 'fixed', 'TGEventManager.RemoveBroadcastHandler',
+     'event_bus::remove_handler', 'METH_FASTCALL | METH_KEYWORDS', '7d09f033d736'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'AddPythonFuncHandlerForInstance', 'fixed', 'TGEventHandlerObject.AddPythonFuncHandlerForInstance',
+     'event_bus::add_instance_handler', 'METH_FASTCALL | METH_KEYWORDS', 'a2d2b30a4020'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'RemoveHandlerForInstance', 'fixed', 'TGEventHandlerObject.RemoveHandlerForInstance',
+     'event_bus::remove_instance_handler', 'METH_FASTCALL | METH_KEYWORDS', 'b7f3b5881954'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'RemoveAllInstanceHandlers', 'fixed', 'TGEventHandlerObject.RemoveAllInstanceHandlers',
+     'event_bus::remove_all_instance_handlers', 'METH_NOARGS', '6c9185bcfa20'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'AddOldestPythonFuncHandlerForInstance', 'fixed', 'TGEventHandlerObject.AddOldestPythonFuncHandlerForInstance',
+     'event_bus::add_oldest_instance_handler', 'METH_FASTCALL | METH_KEYWORDS', '48c3022f252b'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'GetInstanceHandlers', 'fixed', 'TGEventHandlerObject.GetInstanceHandlers',
+     'event_bus::get_instance_handlers', 'METH_O', 'fa1325146009'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'GetAllInstanceHandlers', 'fixed', 'TGEventHandlerObject.GetAllInstanceHandlers',
+     'event_bus::get_all_instance_handlers', 'METH_NOARGS', '6b68a11ab25b'),
+    ('engine.appc.events', 'TGEventHandlerObject', 'GetDispatchDepth', 'fixed', 'TGEventHandlerObject.GetDispatchDepth',
+     'event_bus::get_dispatch_depth', 'METH_NOARGS', 'eb62047059a1'),
+    ('engine.appc.events', 'TGPythonInstanceWrapper', 'AddPythonMethodHandlerForInstance', 'fixed', 'TGPythonInstanceWrapper.AddPythonMethodHandlerForInstance',
+     'event_bus::add_wrapper_method_handler', 'METH_FASTCALL | METH_KEYWORDS', '96da371d1965'),
+    ('engine.appc.events', 'TGPythonInstanceWrapper', 'GetAllInstanceMethodHandlers', 'fixed', 'TGPythonInstanceWrapper.GetAllInstanceMethodHandlers',
+     'event_bus::get_all_wrapper_method_handlers', 'METH_NOARGS', '4932e7f1320e'),
+    ('engine.appc.events', 'TGEventManager', 'GetBroadcastHandlers', 'fixed', 'TGEventManager.GetBroadcastHandlers',
+     'event_bus::get_broadcast_handlers', 'METH_NOARGS', '58fc70690cf5'),
+    ('engine.appc.events', 'TGEventManager', 'GetBroadcastMethodHandlers', 'fixed', 'TGEventManager.GetBroadcastMethodHandlers',
+     'event_bus::get_broadcast_method_handlers', 'METH_NOARGS', 'd4751dde0150'),
+    ('engine.appc.events', 'TGEventManager', 'GetBroadcastMethodIndex', 'fixed', 'TGEventManager.GetBroadcastMethodIndex',
+     'event_bus::get_broadcast_method_index', 'METH_O', 'd5812c322ef2'),
+    ('engine.appc.events', 'TGEventManager', 'RemoveAllBroadcastHandlers', 'fixed', 'TGEventManager.RemoveAllBroadcastHandlers',
+     'event_bus::remove_all_broadcast_handlers', 'METH_FASTCALL | METH_KEYWORDS', '25409df27729'),
+    ('engine.appc.events', 'TGEventManager', 'RemoveBroadcastHandlersIf', 'fixed', 'TGEventManager.RemoveBroadcastHandlersIf',
+     'event_bus::remove_broadcast_handlers_if', 'METH_FASTCALL | METH_KEYWORDS', 'd04129db9894'),
+    ('engine.appc.ai', 'ArtificialIntelligence', 'IsInterruptable', 'fixed', 'ArtificialIntelligence.IsInterruptable',
+     'ai_is_interruptable', 'METH_NOARGS', '0bbac7292c90'),
+    ('engine.appc.ai', 'ArtificialIntelligence', 'HasFocus', 'fixed', 'ArtificialIntelligence.HasFocus',
+     'ai_has_focus', 'METH_NOARGS', 'c339c56a818a'),
+    ('engine.appc.ai', 'ArtificialIntelligence', 'IsPaused', 'fixed', 'ArtificialIntelligence.IsPaused',
+     'ai_is_paused', 'METH_NOARGS', 'e57d03851e7d'),
+    ('engine.appc.ai', 'TGCondition', 'IsActive', 'fixed', 'TGCondition.IsActive',
+     'cond_is_active', 'METH_NOARGS', 'dc9a590eb81d'),
+    ('engine.appc.sets', 'SetClass', 'GetObject', 'fixed', 'SetClass.GetObject',
+     'set_iteration::get_object', 'METH_O', 'ff638d328a61'),
+    ('engine.appc.sets', 'SetClass', 'GetFirstObject', 'fixed', 'SetClass.GetFirstObject',
+     'set_iteration::get_first_object', 'METH_NOARGS', 'fc621b7943cd'),
+    ('engine.appc.sets', 'SetClass', 'GetNextObject', 'fixed', 'SetClass.GetNextObject',
+     'set_iteration::get_next_object', 'METH_O', '3cffa576b305'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'GetNumChildSubsystems', 'fixed', 'ShipSubsystem.GetNumChildSubsystems',
+     'get_num_child_subsystems', 'METH_NOARGS', 'c9de2c4eaa75'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'GetChildSubsystem', 'fixed', 'ShipSubsystem.GetChildSubsystem',
+     'get_child_subsystem', 'METH_FASTCALL | METH_KEYWORDS', 'ddffd95a0ef7'),
+    ('engine.appc.subsystems', 'ShipSubsystem', 'GetCombinedConditionPercentage', 'fixed', 'ShipSubsystem.GetCombinedConditionPercentage',
+     'subsystem_match::get_combined_condition_percentage', 'METH_NOARGS', '495c7060f0d4'),
+    ('engine.appc.ships', 'ShipClass', 'StartGetSubsystemMatch', 'fixed', 'ShipClass.StartGetSubsystemMatch',
+     'subsystem_match::start', 'METH_FASTCALL | METH_KEYWORDS', '0736d5ecbc91'),
+    ('engine.appc.ships', 'ShipClass', 'GetNextSubsystemMatch', 'fixed', 'ShipClass.GetNextSubsystemMatch',
+     'subsystem_match::next_match', 'METH_FASTCALL | METH_KEYWORDS', '9c52279d4b85'),
+    ('engine.appc.ships', 'ShipClass', 'EndGetSubsystemMatch', 'fixed', 'ShipClass.EndGetSubsystemMatch',
+     'subsystem_match::end', 'METH_FASTCALL | METH_KEYWORDS', '862cfb53479c'),
+    ('engine.appc.projectiles', 'Torpedo', 'GetTargetID', 'fixed', 'Torpedo.GetTargetID',
+     'torpedo_get_target_id', 'METH_NOARGS', 'b8a2a6abbe7d'),
+    ('engine.appc.timers', 'TGTimer', 'SetTimerStart', 'fixed', 'TGTimer.SetTimerStart',
+     'timers::set_timer_start', 'METH_O', '1f4a7b2b5477'),
+    ('engine.appc.timers', 'TGTimer', 'GetTimerStart', 'fixed', 'TGTimer.GetTimerStart',
+     'timers::get_timer_start', 'METH_NOARGS', 'e24a37ff8781'),
+    ('engine.appc.timers', 'TGTimer', 'SetDelay', 'fixed', 'TGTimer.SetDelay',
+     'timers::set_delay', 'METH_O', '4def73a4b581'),
+    ('engine.appc.timers', 'TGTimer', 'GetDelay', 'fixed', 'TGTimer.GetDelay',
+     'timers::get_delay', 'METH_NOARGS', '4283bbbb6cc2'),
+    ('engine.appc.timers', 'TGTimer', 'SetDuration', 'fixed', 'TGTimer.SetDuration',
+     'timers::set_duration', 'METH_O', 'd71fc5fbfe89'),
+    ('engine.appc.timers', 'TGTimer', 'GetDuration', 'fixed', 'TGTimer.GetDuration',
+     'timers::get_duration', 'METH_NOARGS', 'f367cfdc5418'),
+    ('engine.appc.timers', 'TGTimerManager', 'AddTimer', 'fixed', 'TGTimerManager.AddTimer',
+     'timers::add_timer', 'METH_O', 'c3a27328523d'),
+    ('engine.appc.timers', 'TGTimerManager', 'RemoveTimer', 'fixed', 'TGTimerManager.RemoveTimer',
+     'timers::remove_timer', 'METH_O', '3c81e2740f71'),
+    ('engine.appc.timers', 'TGTimerManager', 'DeleteTimer', 'fixed', 'TGTimerManager.DeleteTimer',
+     'timers::delete_timer', 'METH_O', '8da1543f49e2'),
+    ('engine.appc.timers', 'TGTimerManager', 'tick', 'fixed', 'TGTimerManager.tick',
+     'timers::tick', 'METH_O', 'b24068e3364c'),
+    ('engine.appc.timers', 'TGTimerManager', 'get_time', 'fixed', 'TGTimerManager.get_time',
+     'timers::get_time', 'METH_NOARGS', 'ebdf96d70fa3'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'SetPriority', 'fixed', 'TimeSliceProcess.SetPriority',
+     'timeslice::set_priority', 'METH_O', 'e194654b070e'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'GetPriority', 'fixed', 'TimeSliceProcess.GetPriority',
+     'timeslice::get_priority', 'METH_NOARGS', '63ef29f79069'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'SetDelay', 'fixed', 'TimeSliceProcess.SetDelay',
+     'timeslice::set_delay', 'METH_O', '56121c6ce20f'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'GetDelay', 'fixed', 'TimeSliceProcess.GetDelay',
+     'timeslice::get_delay', 'METH_NOARGS', '783df108dba4'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'SetDelayUsesGameTime', 'fixed', 'TimeSliceProcess.SetDelayUsesGameTime',
+     'timeslice::set_delay_uses_game_time', 'METH_O', 'f9a50b16d4fe'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'GetDelayUsesGameTime', 'fixed', 'TimeSliceProcess.GetDelayUsesGameTime',
+     'timeslice::get_delay_uses_game_time', 'METH_NOARGS', 'a259718a19ed'),
+    ('engine.appc.time_slice', 'TimeSliceProcess', 'Update', 'fixed', 'TimeSliceProcess.Update',
+     'timeslice::process_update', 'METH_FASTCALL | METH_KEYWORDS', '2722a1e58e86'),
+    ('engine.appc.time_slice', 'PythonMethodProcess', 'Update', 'fixed', 'PythonMethodProcess.Update',
+     'timeslice::pmp_update', 'METH_FASTCALL | METH_KEYWORDS', '43fa9d224950'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', 'Add', 'fixed', 'TimeSliceProcessManager.Add',
+     'timeslice::manager_add', 'METH_O', '95ec1243491e'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', 'Remove', 'fixed', 'TimeSliceProcessManager.Remove',
+     'timeslice::manager_remove', 'METH_O', '9edced945650'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', 'clear', 'fixed', 'TimeSliceProcessManager.clear',
+     'timeslice::manager_clear', 'METH_NOARGS', 'cc23578c74c9'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', '_live', 'fixed', 'TimeSliceProcessManager._live',
+     'timeslice::manager_live', 'METH_NOARGS', '16e8aac00a7f'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', 'count', 'fixed', 'TimeSliceProcessManager.count',
+     'timeslice::manager_count', 'METH_NOARGS', '323bbce43662'),
+    ('engine.appc.time_slice', 'TimeSliceProcessManager', 'tick', 'fixed', 'TimeSliceProcessManager.tick',
+     'timeslice::manager_tick', 'METH_FASTCALL | METH_KEYWORDS', 'dee128153449'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'AddColorKey', 'fixed', 'AnimTSParticleController.AddColorKey',
+     'particles::add_color_key', 'METH_FASTCALL | METH_KEYWORDS', '25755c27abf8'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'AddAlphaKey', 'fixed', 'AnimTSParticleController.AddAlphaKey',
+     'particles::add_alpha_key', 'METH_FASTCALL | METH_KEYWORDS', 'bdf7a7d247c9'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'AddSizeKey', 'fixed', 'AnimTSParticleController.AddSizeKey',
+     'particles::add_size_key', 'METH_FASTCALL | METH_KEYWORDS', '334912d74d19'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitVelocity', 'fixed', 'AnimTSParticleController.SetEmitVelocity',
+     'particles::set_emit_velocity', 'METH_O', '12fa80d1b62f'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetAngleVariance', 'fixed', 'AnimTSParticleController.SetAngleVariance',
+     'particles::set_angle_variance', 'METH_O', 'dc8de313cc1d'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitLife', 'fixed', 'AnimTSParticleController.SetEmitLife',
+     'particles::set_emit_life', 'METH_O', '3b2d6b3e0961'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitLifeVariance', 'fixed', 'AnimTSParticleController.SetEmitLifeVariance',
+     'particles::set_emit_life_variance', 'METH_O', 'c21d2af23d0d'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitFrequency', 'fixed', 'AnimTSParticleController.SetEmitFrequency',
+     'particles::set_emit_frequency', 'METH_O', 'dcae98cbe4c2'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEffectLifeTime', 'fixed', 'AnimTSParticleController.SetEffectLifeTime',
+     'particles::set_effect_life_time', 'METH_O', '0b9d63b309a9'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetInheritsVelocity', 'fixed', 'AnimTSParticleController.SetInheritsVelocity',
+     'particles::set_inherits_velocity', 'METH_O', '61baca7885f1'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetDrawOldToNew', 'fixed', 'AnimTSParticleController.SetDrawOldToNew',
+     'particles::set_draw_old_to_new', 'METH_O', 'c20e53c6b7f8'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetTextureCells', 'fixed', 'AnimTSParticleController.SetTextureCells',
+     'particles::set_texture_cells', 'METH_FASTCALL | METH_KEYWORDS', 'f27944b3d18a'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitFromObject', 'fixed', 'AnimTSParticleController.SetEmitFromObject',
+     'particles::set_emit_from_object', 'METH_O', 'b7829e4ed07d'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'AttachEffect', 'fixed', 'AnimTSParticleController.AttachEffect',
+     'particles::attach_effect', 'METH_O', 'a93c8afa8148'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitPositionAndDirection', 'fixed', 'AnimTSParticleController.SetEmitPositionAndDirection',
+     'particles::set_emit_position_and_direction', 'METH_FASTCALL | METH_KEYWORDS', '3e429dace92b'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetEmitRadius', 'fixed', 'AnimTSParticleController.SetEmitRadius',
+     'particles::set_emit_radius', 'METH_O', '3805b8ef16da'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetUpRandomVelocity', 'fixed', 'AnimTSParticleController.SetUpRandomVelocity',
+     'particles::set_up_random_velocity', 'METH_FASTCALL | METH_KEYWORDS', '4315994a4940'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'SetTargetAlphaBlendModes', 'fixed', 'AnimTSParticleController.SetTargetAlphaBlendModes',
+     'particles::set_target_alpha_blend_modes', 'METH_FASTCALL | METH_KEYWORDS', '0cd3f8bdb864'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'stop_emitting', 'fixed', 'AnimTSParticleController.stop_emitting',
+     'particles::stop_emitting', 'METH_NOARGS', 'b9aeadbf7531'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'is_emitting', 'fixed', 'AnimTSParticleController.is_emitting',
+     'particles::is_emitting', 'METH_NOARGS', '0efb61d83e35'),
+    ('engine.appc.particles', 'AnimTSParticleController', 'has_live_particles', 'fixed', 'AnimTSParticleController.has_live_particles',
+     'particles::has_live_particles', 'METH_NOARGS', 'cffb71cbd795'),
+    ('engine.appc.particles', 'AnimTSParticleController', '_effective_stop_age', 'fixed', 'AnimTSParticleController._effective_stop_age',
+     'particles::effective_stop_age', 'METH_NOARGS', '06935e858a55'),
+    ('engine.appc.particles', 'SparkParticleController', 'SetDamping', 'fixed', 'SparkParticleController.SetDamping',
+     'particles::set_damping', 'METH_O', 'b4cb4dfb9bbc'),
+    ('engine.appc.particles', 'SparkParticleController', 'SetTailLength', 'fixed', 'SparkParticleController.SetTailLength',
+     'particles::set_tail_length', 'METH_O', '609bea96c377'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetWorldLocation', 'fixed', 'DebrisChunk.GetWorldLocation',
+     'debris_chunks::get_world_location', 'METH_NOARGS', '1a437953dc63'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetTranslate', 'fixed', 'DebrisChunk.GetTranslate',
+     'debris_chunks::get_translate', 'METH_NOARGS', 'ddbbaf4292ae'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'SetTranslateXYZ', 'fixed', 'DebrisChunk.SetTranslateXYZ',
+     'debris_chunks::set_translate_xyz', 'METH_FASTCALL | METH_KEYWORDS', 'd580bccc2f97'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetWorldRotation', 'fixed', 'DebrisChunk.GetWorldRotation',
+     'debris_chunks::get_world_rotation', 'METH_NOARGS', '7c6996199ab5'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetVelocity', 'fixed', 'DebrisChunk.GetVelocity',
+     'debris_chunks::get_velocity', 'METH_NOARGS', '5a3341db4308'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetRadius', 'fixed', 'DebrisChunk.GetRadius',
+     'debris_chunks::get_radius', 'METH_NOARGS', '957d73717b71'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetMass', 'fixed', 'DebrisChunk.GetMass',
+     'debris_chunks::get_mass', 'METH_NOARGS', '6934f5729c98'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetScale', 'fixed', 'DebrisChunk.GetScale',
+     'debris_chunks::get_scale', 'METH_NOARGS', 'e3ac809c4b3b'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetObjID', 'fixed', 'DebrisChunk.GetObjID',
+     'debris_chunks::get_obj_id', 'METH_NOARGS', '13f9dcad6b67'),
+    ('engine.appc.debris_chunk', 'DebrisChunk', 'GetContainingSet', 'fixed', 'DebrisChunk.GetContainingSet',
+     'debris_chunks::get_containing_set', 'METH_NOARGS', 'e3ca51edc875'),
+)
+
+#: The two BASE fixed rows whose id named ANOTHER class's entry (the same C
+#: function): the id is generated from its own (Class, Name) now. The C
+#: function is unchanged (test below).
+RENAMED = {
+    ("TGPythonInstanceWrapper", "CallNextHandler"):
+        "TGEventHandlerObject.CallNextHandler",
+    ("TGEventManager", "RemoveBroadcastHandlerForInstance"):
+        "TGEventManager.RemoveBroadcastHandler",
+}
+
+_FLAGS = {"METH_NOARGS": 0x0004, "METH_O": 0x0008,
+          "METH_FASTCALL | METH_KEYWORDS": 0x0080 | 0x0002}
+
+#: The ENGINE entries today: names not on BC's surface, each with the task
+#: that removes it (the END state has none). A new one is added here and in
+#: its `.def` deliberately.
+ENGINE = {
+    **{("DebrisChunk", n): "T12" for n in (
+        "GetWorldLocation", "GetTranslate", "SetTranslateXYZ",
+        "GetWorldRotation", "GetVelocity", "GetRadius", "GetMass", "GetScale",
+        "GetObjID", "GetContainingSet")},
+    **{("TGEventHandlerObject", n): "T20" for n in (
+        "AddOldestPythonFuncHandlerForInstance", "GetInstanceHandlers",
+        "GetAllInstanceHandlers", "GetDispatchDepth")},
+    ("TGPythonInstanceWrapper", "GetAllInstanceMethodHandlers"): "T20",
+    **{("TGEventManager", n): "T20" for n in (
+        "RemoveBroadcastHandlerForInstance", "GetBroadcastHandlers",
+        "GetBroadcastMethodHandlers", "GetBroadcastMethodIndex",
+        "RemoveAllBroadcastHandlers", "RemoveBroadcastHandlersIf")},
+    ("TGTimerManager", "tick"): "T20",
+    ("TGTimerManager", "get_time"): "T20",
+    **{("TimeSliceProcessManager", n): "T20" for n in (
+        "Add", "Remove", "clear", "_live", "count", "tick")},
+    **{("AnimTSParticleController", n): "T20" for n in (
+        "SetTextureCells", "SetUpRandomVelocity", "stop_emitting",
+        "is_emitting", "has_live_particles", "_effective_stop_age")},
+}
+
+
+def _cls(module, qualname):
+    obj = importlib.import_module(module)
+    for part in qualname.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
+def _entries():
+    """[(class name, info)] for every registry entry, in registry order."""
+    out = []
+    for cls_name in _h.method_table_classes():
+        for name, mid in _h.method_table(cls_name):
+            info = _h.method_table_info(mid)
+            assert (info["class"], info["name"]) == (cls_name, name), info
+            out.append((cls_name, info))
+    return out
+
+
+def _id(cls_name, name):
+    for n, mid in _h.method_table(cls_name):
+        if n == name:
+            return mid
+    raise KeyError((cls_name, name))
+
+
+_METHOD_RE = re.compile(
+    r"^\s*METHOD\(\s*(\w+)\s*,\s*(\w+)\s*,\s*(.+?)\s*,\s*(METH_[A-Z_]+(?:\s*\|\s*METH_[A-Z_]+)*)\s*\)\s*$",
+    re.M)
+
+
+def _def_lines():
+    """{(class, name): (family, c_function as spelled, flags)} from the .def
+    files, the declaration itself."""
+    out = {}
+    for fam in FAMILIES:
+        with open(os.path.join(_METHODS, fam + ".def"), encoding="utf-8") as f:
+            text = f.read()
+        for cls_name, name, fn, flags in _METHOD_RE.findall(text):
+            fn = fn.strip()
+            while fn.startswith("(") and fn.endswith(")"):
+                fn = fn[1:-1].strip()
+            assert (cls_name, name) not in out, (cls_name, name)
+            out[(cls_name, name)] = (fam, fn, " ".join(flags.split()))
+    return out
+
+
+# ── the tables are C's ──────────────────────────────────────────────────────
+
+def test_one_def_file_per_family():
+    assert sorted(os.path.basename(p)[:-4]
+                  for p in glob.glob(os.path.join(_METHODS, "*.def"))) == \
+        sorted(FAMILIES)
+    assert _h.method_table_families() == FAMILIES
+
+
+def test_the_python_tables_are_gone():
+    for name in ("_table", "_global_calls", "_fixed", "_row_getters",
+                 "_death_getters", "_node_getters", "_ai_condition_getters",
+                 "_child_getters", "_match_getters", "_condition_getters",
+                 "_computed_getters", "_event_bus", "_time_slice",
+                 "_event_tables", "_timers", "_debris_chunks", "_particles",
+                 "_set_getters", "_torpedo_getters"):
+        assert not hasattr(c_getters, name), name
+
+
+def test_the_registry_is_the_def_files():
+    lines = _def_lines()
+    got = {}
+    for cls_name, info in _entries():
+        got[(cls_name, info["name"])] = info
+    assert set(got) == set(lines)
+    for key, (fam, _fn, flags) in lines.items():
+        assert got[key]["family"] == fam, key
+        assert got[key]["flags"] == _FLAGS[flags], key
+
+
+def test_method_table_of_an_unknown_class_is_empty():
+    assert _h.method_table("NoSuchClass") == ()
+    with pytest.raises(TypeError):
+        _h.method_table(1)
+    with pytest.raises((IndexError, ValueError)):
+        _h.method_table_info(len(_entries()) + 5)
+
+
+# ── the 136 BASE entries resolve identically ────────────────────────────────
+
+def test_the_136_base_entries_resolve_identically():
+    assert len(BASE) == 136
+    lines = _def_lines()
+    for module, qualname, meth, kind, reads, fn, flags, doc_hash in BASE:
+        cls = _cls(module, qualname)
+        want = "fixed:" + reads if kind == "fixed" else reads
+        if (qualname, meth) in RENAMED:
+            assert reads == RENAMED[(qualname, meth)]
+            want = "fixed:%s.%s" % (qualname, meth)
+        d = vars(cls)[meth]
+        assert type(d).__name__ == "method_descriptor", (qualname, meth)
+        assert _h.method_getter_target(d) == (cls, meth, want), (qualname, meth)
+        assert (cls, meth, want) in c_getters.INSTALLED
+        assert hashlib.sha1((d.__doc__ or "").encode()).hexdigest()[:12] == \
+            doc_hash, (qualname, meth)
+        info = _h.method_table_info(_id(qualname, meth))
+        assert info["kind"] == kind and info["reads"] == want, info
+        assert info["flags"] == _FLAGS[flags], (qualname, meth)
+        _fam, spelled, _fl = lines[(qualname, meth)]
+        if kind == "fixed":
+            assert spelled == fn, (qualname, meth, spelled, fn)
+        elif kind == "slot":
+            assert spelled == "SLOT(%s)" % reads, spelled
+        else:
+            g, c = reads[:-2].split(".")
+            assert re.sub(r"\s", "", spelled) == "GLOBAL_CALL(%s,%s)" % (g, c)
+    # The renamed ids still bind their BASE id's C function.
+    for (cls_name, name), old in RENAMED.items():
+        src_cls, src_name = old.split(".")
+        assert _h.method_table_info(_id(cls_name, name))["fn"] == \
+            _h.method_table_info(_id(src_cls, src_name))["fn"] != 0
+    # ... and nothing else is in the registry yet.
+    assert len(_entries()) == 136
+    assert len(c_getters.INSTALLED) == 136
+
+
+# ── the table matches BC's surface ──────────────────────────────────────────
+
+def _bc_surface(cls_name):
+    cls = c_getters.class_of(cls_name)
+    try:
+        bcs = app_surface.bc_classes_of(cls)
+    except TypeError:
+        bcs = ()
+    names = set()
+    for b in bcs:
+        names |= surface_of(b)
+    return names
+
+
+def test_method_table_matches_surface():
+    """Every entry's name is on its class's BC surface, or its `.def` marks
+    it ENGINE with the task that removes it (ruling: none at the END)."""
+    marked = {}
+    for cls_name, info in _entries():
+        key = (cls_name, info["name"])
+        on_surface = info["name"] in _bc_surface(cls_name)
+        if info["engine"] is None:
+            assert on_surface, "%s.%s is not BC surface and not ENGINE" % key
+            continue
+        assert not on_surface, "%s.%s is BC surface but marked ENGINE" % key
+        m = re.match(r"T(\d+): \S", info["engine"])
+        assert m and 7 <= int(m.group(1)) <= 20, (key, info["engine"])
+        marked[key] = "T" + m.group(1)
+    assert marked == ENGINE
+
+
+def test_the_table_classes_are_unique_engine_classes():
+    """The registry is keyed by class name: each names exactly one installed
+    App class (install() resolves it by __qualname__)."""
+    for cls_name in _h.method_table_classes():
+        cls = c_getters.class_of(cls_name)
+        assert cls.__qualname__ == cls_name
+        assert cls.__module__ == "App" or cls.__module__.startswith("engine.")
+
+
+# ── patches and subclasses ──────────────────────────────────────────────────
+
+def test_patched_method_reaches_python_callers_only(monkeypatch):
+    from engine.appc.timers import TGTimer
+    t = TGTimer()
+    t.SetDelay(2.5)
+    mid = _id("TGTimer", "GetDelay")
+    monkeypatch.setattr(TGTimer, "GetDelay", lambda self: "patched")
+    assert t.GetDelay() == "patched"            # a Python caller: the patch
+    assert _h.method_table_call(mid, t) == 2.5  # native code: the C function
+    monkeypatch.undo()
+    assert t.GetDelay() == 2.5
+    # A METH_O entry too, its argument passed.
+    set_id = _id("TGTimer", "SetDelay")
+    monkeypatch.setattr(TGTimer, "SetDelay", lambda self, v: None)
+    t.SetDelay(9.0)
+    assert t.GetDelay() == 2.5
+    assert _h.method_table_call(set_id, t, 4.0) is None
+    assert t.GetDelay() == 4.0
+
+
+def test_method_table_call_checks_its_receiver():
+    with pytest.raises(TypeError):
+        _h.method_table_call(_id("TGTimer", "GetDelay"), object())
+
+
+@pytest.mark.mutates_engine_classes
+def test_subclass_method_wins():
+    from engine.appc.timers import TGTimer
+
+    class Sub(TGTimer):
+        def GetDelay(self):
+            return "sub"
+    s = Sub()
+    s.SetDelay(3.0)
+    assert s.GetDelay() == "sub"
+    # Installing the table again (what each defining module does once) never
+    # touches a subclass's own method.
+    c_getters.install(TGTimer)
+    assert s.GetDelay() == "sub"
+    assert vars(Sub)["GetDelay"].__qualname__.endswith("Sub.GetDelay")
+    assert _h.method_table_call(_id("TGTimer", "GetDelay"), s) == 3.0
+    # A subclass without its own inherits the C method.
+
+    class Plain(TGTimer):
+        pass
+    p = Plain()
+    p.SetDelay(1.5)
+    assert p.GetDelay() == 1.5
+    assert "GetDelay" not in vars(Plain)
+
+
+# ── app_surface: a C method counts as real ──────────────────────────────────
+
+def test_a_c_method_counts_as_real_for_the_surface_install():
+    """An engine class named as a table class gets no throwaway stub for a
+    name its method table provides (c_getters.install puts the C method
+    there right after the class body); other surface names still get
+    theirs."""
+    from engine.core.ids import TGObject
+    table = {n for n, _ in _h.method_table("TGTimer")}
+    other = sorted(surface_of("TGTimer") - table - set(dir(TGObject)))
+    assert other
+    C = type("TGTimer", (TGObject,), {"__module__": "engine.appc._mt_probe"})
+    assert not table & set(vars(C)), sorted(table & set(vars(C)))
+    assert app_surface.is_stub(vars(C)[other[0]])
+    # A class outside the engine (a double) keeps BC's stubs: nothing
+    # installs C methods on it.
+    D = type("TGTimer", (TGObject,), {"__module__": "tests.unit._mt_probe"})
+    assert all(app_surface.is_stub(vars(D)[n]) for n in table)
+    # The real class's C methods are real (ids.implements, verify).
+    from engine.appc.timers import TGTimer
+    from engine.core.ids import implements
+    assert implements(TGTimer(), "GetDelay")
+    assert not app_surface.is_stub(vars(TGTimer)["GetDelay"])
+
+
+# ── the property data bag (Task 5 review carry) ─────────────────────────────
+
+def _public_tgobject_names():
+    from engine.core.ids import TGObject
+    return {n for n in vars(TGObject) if not n.startswith("_")}
+
+
+def test_the_property_bag_masks_every_public_tgobject_name():
+    from engine.appc import properties
+    from engine.appc.properties import TGModelProperty
+    own = vars(TGModelProperty)
+    masked = {n for n, v in own.items()
+              if isinstance(v, properties._BagFallthrough)}
+    real = {n for n, v in own.items()
+            if not isinstance(v, properties._BagFallthrough)}
+    assert masked == _public_tgobject_names() - real
+    assert "GetObjID" in masked
+
+
+@pytest.mark.mutates_engine_classes
+def test_a_name_installed_on_tgobject_later_is_masked_too(monkeypatch):
+    from engine.appc import properties
+    from engine.appc.properties import ShieldProperty, TGModelProperty
+    from engine.core.ids import TGObject
+    assert "GetDelay" not in vars(TGObject)
+    extra = (("GetDelay", _id("TGTimer", "GetDelay")),)
+    real = c_getters._method_table
+    monkeypatch.setattr(c_getters, "_method_table",
+                        lambda n: real(n) + (extra if n == "TGObject" else ()))
+    try:
+        c_getters.install(TGObject)
+        assert type(vars(TGObject)["GetDelay"]).__name__ == "method_descriptor"
+        assert isinstance(vars(TGModelProperty)["GetDelay"],
+                          properties._BagFallthrough)
+        p = ShieldProperty("probe")
+        p.SetDelay(7)               # the bag's setter, as before
+        assert p.GetDelay() == 7    # the bag's getter, not the timer's C one
+        test_the_property_bag_masks_every_public_tgobject_name()
+    finally:
+        type.__delattr__(TGObject, "GetDelay")
+        if "GetDelay" in vars(TGModelProperty):
+            type.__delattr__(TGModelProperty, "GetDelay")
+        monkeypatch.undo()
+        c_getters.install(TGObject)
+    test_the_property_bag_masks_every_public_tgobject_name()

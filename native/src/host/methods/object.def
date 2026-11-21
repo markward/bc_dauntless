@@ -1,0 +1,93 @@
+// native/src/host/methods/object.def -- the object family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── TGObject ────────────────────────────────────────────────────────────────
+METHOD(TGObject, GetObjID, SLOT(_obj_id), METH_NOARGS)
+DOC(TGObject, GetObjID,
+    "The object's engine-wide id (its key in the TGObject registry).")
+
+// ── ObjectClass ─────────────────────────────────────────────────────────────
+METHOD(ObjectClass, GetContainingSet, SLOT(_containing_set), METH_NOARGS)
+DOC(ObjectClass, GetContainingSet, "The SetClass the object is in, or None.")
+METHOD(ObjectClass, GetWorldLocation, get_world_location, METH_NOARGS)
+DOC(ObjectClass, GetWorldLocation, "The object's world position, a fresh TGPoint3.")
+METHOD(ObjectClass, GetTranslate, get_translate, METH_NOARGS)
+DOC(ObjectClass, GetTranslate,
+    "The object's position, a fresh TGPoint3 (the same store read as GetWorldLocation).")
+METHOD(ObjectClass, GetWorldForwardTG, (store_column<1, false>), METH_NOARGS)
+DOC(ObjectClass, GetWorldForwardTG,
+    "World-forward = R · model_forward = column 1 of R.\n"
+    "\n"
+    "See CLAUDE.md ↦ \"Rotation matrix convention\" — column-vector is\n"
+    "the project-wide convention. Prefer this helper over reading\n"
+    "`GetWorldRotation().GetCol(1)` at the call site.")
+METHOD(ObjectClass, GetWorldBackwardTG, (store_column<1, true>), METH_NOARGS)
+DOC(ObjectClass, GetWorldBackwardTG,
+    "World-backward: column 1 of R, negated. QuickBattle.GenerateShips aligns new ships with it.")
+METHOD(ObjectClass, GetWorldUpTG, (store_column<2, false>), METH_NOARGS)
+DOC(ObjectClass, GetWorldUpTG, "World-up: column 2 of R.")
+METHOD(ObjectClass, GetWorldDownTG, (store_column<2, true>), METH_NOARGS)
+DOC(ObjectClass, GetWorldDownTG, "World-down: column 2 of R, negated.")
+METHOD(ObjectClass, GetWorldRightTG, (store_column<0, false>), METH_NOARGS)
+DOC(ObjectClass, GetWorldRightTG, "World-right (starboard): column 0 of R.")
+METHOD(ObjectClass, GetWorldLeftTG, (store_column<0, true>), METH_NOARGS)
+DOC(ObjectClass, GetWorldLeftTG, "World-left (port): column 0 of R, negated.")
+METHOD(ObjectClass, GetWorldRotation, get_world_rotation, METH_NOARGS)
+DOC(ObjectClass, GetWorldRotation,
+    "The object's world rotation R, a fresh TGMatrix3 (row-major, column-vector convention: col 0 right, 1 forward, 2 up).")
+METHOD(ObjectClass, GetRotation, get_rotation, METH_NOARGS)
+DOC(ObjectClass, GetRotation,
+    "The object's rotation, a fresh TGMatrix3 (the same store read as GetWorldRotation).")
+METHOD(ObjectClass, GetRadius, get_radius, METH_NOARGS)
+DOC(ObjectClass, GetRadius,
+    "The radius as DRAWN: base x GetScale(), as BC's (CameraModes.md\n"
+    "s3.1; the scaled-GetRadius audit). A non-positive or non-finite scale\n"
+    "counts as 1, the same guard as collisions.world_radius. Readers that\n"
+    "apply the scale themselves read GetBaseRadius().")
+
+// ── PhysicsObjectClass ──────────────────────────────────────────────────────
+METHOD(PhysicsObjectClass, GetVelocity, get_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(PhysicsObjectClass, GetVelocity,
+    "GetVelocity(space=DIRECTION_WORLD_SPACE): the velocity, a fresh TGPoint3 (`space` is accepted and not read).")
+METHOD(PhysicsObjectClass, GetVelocityTG, get_velocity_tg, METH_NOARGS)
+DOC(PhysicsObjectClass, GetVelocityTG, "The velocity, a fresh TGPoint3.")
+METHOD(PhysicsObjectClass, GetAccelerationTG, get_acceleration_tg, METH_NOARGS)
+DOC(PhysicsObjectClass, GetAccelerationTG,
+    "World-space acceleration the ship's controller commanded on its last\n"
+    "motion tick: the motion law's own step / dt (Mark 2026-11-06), recorded\n"
+    "by ship_motion.step_vector_velocity -- the AI integrator and the\n"
+    "player's helm both run it -- and zero (ship_motion._no_thrust) for a\n"
+    "tick the law did not fly (immobile, warp flight, arriving, drifting).\n"
+    "Not dv/dt: a direct velocity write (a warp drop-out, a dash stop, a\n"
+    "scripted SetVelocity) gives no one-tick spike. Zero for an object\n"
+    "never stepped.\n"
+    "\n"
+    "BC returns the real acceleration, sideways components included while\n"
+    "turning (stbc-oracle results_mac/probe_accel_gk.json: measured as dv/dt,\n"
+    "up to ~1.9 GU/s^2; while the law alone moves the ship its step IS that\n"
+    "dv/dt). FireScript.PredictTargetLocation feeds it to\n"
+    "GetPredictedPosition, so a turning target's predicted point swings off\n"
+    "its current one and the AI's 10-degree torpedo window opens less often;\n"
+    "a constant zero made the AI fire 21-32% more torpedoes than BC's.\n"
+    "Returns a fresh vec so callers can mutate without leaking state.")
+
+// ── DamageableObject ────────────────────────────────────────────────────────
+METHOD(DamageableObject, IsDead, is_dead, METH_NOARGS)
+DOC(DamageableObject, IsDead, "1 if the object is dead (SetDead), else 0.")
+METHOD(DamageableObject, IsDying, is_dying, METH_NOARGS)
+DOC(DamageableObject, IsDying,
+    "1 if the object is dying, else 0: `_dying` (the combat death path,\n"
+    "ship_death, sets it) or a life time below objects.DYING_THRESHOLD\n"
+    "(BC derives IsDying from m_lifeTime < g_dyingThreshold; a finite\n"
+    "SetLifeTime counts down to removal). The threshold is objects'\n"
+    "global, read at call time; `_life_time` is not read when `_dying`\n"
+    "is true.")
+METHOD(DamageableObject, GetLifeTime, get_life_time, METH_NOARGS)
+DOC(DamageableObject, GetLifeTime,
+    "The life time countdown (BC m_lifeTime): LIFETIME_UNSET (1e30) until\n"
+    "SetLifeTime; Effects.DeathExplosion reads it to size the explosion.")

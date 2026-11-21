@@ -85,8 +85,10 @@ _IN_C = {
         "fixed:TGEventHandlerObject.CallNextHandler",
     "TGPythonInstanceWrapper.ProcessEvent":
         "fixed:TGPythonInstanceWrapper.ProcessEvent",
+    # The wrapper's own entry binds the same C function (C runtime phase 2
+    # Task 6: an id names its own class's entry).
     "TGPythonInstanceWrapper.CallNextHandler":
-        "fixed:TGEventHandlerObject.CallNextHandler",
+        "fixed:TGPythonInstanceWrapper.CallNextHandler",
     # Task 3: AddEvent and the dispatch it runs (the freed-owner sweep and
     # the drop are C helpers of it, no longer methods).
     "TGEventManager.AddEvent": "fixed:TGEventManager.AddEvent",
@@ -102,7 +104,7 @@ _IN_C = {
     "TGEventManager.RemoveBroadcastHandler":
         "fixed:TGEventManager.RemoveBroadcastHandler",
     "TGEventManager.RemoveBroadcastHandlerForInstance":
-        "fixed:TGEventManager.RemoveBroadcastHandler",
+        "fixed:TGEventManager.RemoveBroadcastHandlerForInstance",
     "events._owner_gone": None,
     "events._weak_filter": None,
     "events._filter_dead": None,

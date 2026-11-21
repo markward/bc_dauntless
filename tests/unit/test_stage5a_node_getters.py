@@ -3,7 +3,7 @@ native AI walk reads ``_interruptable`` and ``_script_instance`` itself.
 
 Spec docs/superpowers/specs/2026-11-16-native-app-stage5a-walk-glue-design.md
 §2.2 and R4. ``ArtificialIntelligence.IsInterruptable`` / ``HasFocus`` /
-``IsPaused`` are fixed-function C getters (``c_getters._fixed()``,
+``IsPaused`` are fixed-function C getters (native/src/host/methods/ai.def,
 ``_dauntless_host.install_fixed_getter``), each exactly its deleted body
 ``1 if self.<attr> else 0`` (frozen in tests/helpers/oracle_app_getters.py,
 ``NODE_GETTERS``); no override check (the Appc contract). ``IsActive`` stays
@@ -87,9 +87,9 @@ def _assert_same(obj, method):
 
 @pytest.mark.parametrize("method,attr", _PAIRS)
 def test_each_is_a_fixed_c_descriptor_and_its_body_is_gone(method, attr):
-    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    rows = {(q, m): reads for q, m, reads, _doc in c_getters.table()}
     gid = "ArtificialIntelligence." + method
-    assert rows.get(("ArtificialIntelligence", method)) == gid
+    assert rows.get(("ArtificialIntelligence", method)) == "fixed:" + gid
     d = ArtificialIntelligence.__dict__[method]
     assert type(d).__name__ == "method_descriptor", d
     assert _h.method_getter_target(d) == (ArtificialIntelligence, method,

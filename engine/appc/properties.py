@@ -167,11 +167,28 @@ class TGModelProperty(TGObject):
         raise AttributeError(attr)
 
 
-# Every name TGObject defines, masked for the catch-all (_BagFallthrough).
-for _name in [n for n in vars(TGObject) if not n.startswith("_")]:
-    if _name not in vars(TGModelProperty):
-        type.__setattr__(TGModelProperty, _name, _BagFallthrough(_name))
-del _name
+def _mask_inherited_names(installed=None) -> None:
+    """Mask, on TGModelProperty, every public name a base defines (TGObject's
+    C methods and BC stubs), so the data-bag catch-all answers it
+    (_BagFallthrough), and drop a mask whose name no base defines any more.
+    Run at import and after every c_getters.install of a base (`installed`):
+    a name installed on TGObject later is masked then, never shadowing the
+    bag (C runtime phase 2 Task 6; the mask was a one-time snapshot)."""
+    if installed is not None and installed not in TGModelProperty.__mro__[1:]:
+        return
+    want = {n for base in TGModelProperty.__mro__[1:] if base is not object
+            for n in vars(base) if not n.startswith("_")}
+    own = vars(TGModelProperty)
+    for name in [n for n, v in own.items()
+                 if isinstance(v, _BagFallthrough) and n not in want]:
+        type.__delattr__(TGModelProperty, name)
+    for name in sorted(want):
+        if name not in own:
+            type.__setattr__(TGModelProperty, name, _BagFallthrough(name))
+
+
+_mask_inherited_names()
+_c_getters.after_install(_mask_inherited_names)
 
 # The condition getters' data-bag read holds these two methods as they are
 # defined here (engine/appc/c_getters.py, register_property_template).

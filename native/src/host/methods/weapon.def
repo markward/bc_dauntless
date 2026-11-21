@@ -1,0 +1,9 @@
+// native/src/host/methods/weapon.def -- the weapon family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// No entries yet: the family's task adds them here.

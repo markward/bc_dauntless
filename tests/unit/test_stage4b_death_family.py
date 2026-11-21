@@ -12,7 +12,7 @@ value the row cannot hold (a string life time) raises TypeError at the
 assignment.
 
 ``DamageableObject.IsDead`` / ``IsDying`` / ``GetLifeTime`` are fixed-function
-C getters (``c_getters._fixed()``); their bodies are frozen in
+C getters (native/src/host/methods/object.def); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``DEATH_GETTERS``) and the differential
 compares them in the four modes of spec §2.2 (configured; pre-configure;
 row-less; deferred: built before configure(), then configured).
@@ -75,10 +75,10 @@ def _assert_all(obj, where):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_three_death_getters():
-    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    rows = {(q, m): reads for q, m, reads, _doc in c_getters.table()}
     for name in _NAMES:
         assert rows.get(("DamageableObject", name)) == \
-            "DamageableObject.%s" % name
+            "fixed:DamageableObject.%s" % name
 
 
 @pytest.mark.parametrize("name", _NAMES)

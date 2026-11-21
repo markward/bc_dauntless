@@ -344,7 +344,7 @@ PyObject* store_column(PyObject* self, PyObject*) {
     return make_point_nothrow(v[0], v[1], v[2]);
 }
 
-// kFixed's six GetWorld*TG rows (method_getters.cc).
+// methods/object.def's six GetWorld*TG entries (method_table.cc).
 template PyObject* store_column<1, false>(PyObject*, PyObject*);
 template PyObject* store_column<1, true>(PyObject*, PyObject*);
 template PyObject* store_column<2, false>(PyObject*, PyObject*);

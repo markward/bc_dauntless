@@ -10,8 +10,8 @@
 // (tests/helpers/event_bus_diff.py) proves these against them.
 //
 // Each function below is a method body installed on its class as a C method
-// descriptor through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _event_bus()). An ordinary class
+// descriptor through the generated method table (its entry in
+// methods/event.def; method_table.h). An ordinary class
 // attribute (the Appc contract, our design): a subclass's own ProcessEvent
 // wins and is called, as any Python override is.
 //

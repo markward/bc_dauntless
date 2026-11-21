@@ -70,8 +70,10 @@ inline void fast_hit(FastSite s) { ++g_fast_hits[s]; }
 struct Def {
     std::string name;
     std::string doc;
+    bool has_doc = true;  // false: the descriptor's __doc__ is None
     PyMethodDef def{};
-    // A fixed getter's id (kFixed's static string), else nullptr. The
+    // A fixed getter's id (a static string: the method table entry's
+    // "Class.Name" or a test entry's), else nullptr. The
     // descriptor's d_method is &def, so a fixed getter is identified by its
     // own PyMethodDef, never by its function address: an identical-code-
     // folding linker (MSVC Release /OPT:ICF) may give two getters with alike
@@ -266,6 +268,18 @@ struct LazyHolder {
     }
 };
 
+// The install cores (method_getters.cc): put on `cls` a C method
+// descriptor named `method` (a str) -- a slot getter reading `attr`, a
+// global call of `<global>.<call>()` in `globals`, or the fixed C function
+// `fn` (its `flags`, its fixed id) -- with `doc` as __doc__ (nullptr: none).
+// The method table's install_method and the install_* test surface share
+// them. 0, or -1 with a Python error.
+int install_slot(PyObject* cls, PyObject* method, PyObject* attr, const char* doc);
+int install_global(PyObject* cls, PyObject* method, PyObject* globals, PyObject* global,
+                   PyObject* call, const char* doc);
+int install_fixed(PyObject* cls, PyObject* method, PyCFunction fn, int flags, const char* id,
+                  const char* doc);
+
 // The global-call helpers others reuse (method_getters.cc).
 PyObject* raise_name_error(PyObject* name);
 PyObject* load_global(PyObject* globals, PyObject* builtins, PyObject* global);
@@ -333,7 +347,8 @@ PyObject* get_world_location(PyObject* self, PyObject*);
 PyObject* get_translate(PyObject* self, PyObject*);
 PyObject* get_world_rotation(PyObject* self, PyObject*);
 PyObject* get_rotation(PyObject* self, PyObject*);
-// Instantiated in getters_store.cc for kFixed's six GetWorld*TG rows.
+// Instantiated in getters_store.cc for methods/object.def's six GetWorld*TG
+// entries.
 template <int Col, bool Neg>
 PyObject* store_column(PyObject* self, PyObject*);
 

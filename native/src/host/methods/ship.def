@@ -1,0 +1,64 @@
+// native/src/host/methods/ship.def -- the ship family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── ShipClass ───────────────────────────────────────────────────────────────
+METHOD(ShipClass, GetAI, SLOT(_ai), METH_NOARGS)
+DOC(ShipClass, GetAI, "The ship's AI tree root, or None (the player, an AI-less ship).")
+METHOD(ShipClass, GetShields, SLOT(_shield_subsystem), METH_NOARGS)
+DOC(ShipClass, GetShields,
+    "SDK-facing alias of GetShieldSubsystem: pShip.GetShields() in mission scripts and SDK helpers.")
+METHOD(ShipClass, GetHull, SLOT(_hull), METH_NOARGS)
+DOC(ShipClass, GetHull, "The ship's hull subsystem, or None.")
+METHOD(ShipClass, GetCloakingSubsystem, SLOT(_cloaking_subsystem), METH_NOARGS)
+DOC(ShipClass, GetCloakingSubsystem,
+    "Return the ship's cloaking device, or None if it has none.\n"
+    "SDK CloakShip.CheckCloak (Preprocessors.py:2111) and the\n"
+    "FedAttack/NonFedAttack doctrines gate cloak usage on this being\n"
+    "truthy; None keeps the non-cloak path active for ships with no\n"
+    "CloakingSubsystemProperty in their hardpoint.")
+METHOD(ShipClass, GetTarget, SLOT(_target), METH_NOARGS)
+DOC(ShipClass, GetTarget, "The ship's current target object, or None.")
+METHOD(ShipClass, IsDoingInSystemWarp, is_doing_in_system_warp, METH_NOARGS)
+DOC(ShipClass, IsDoingInSystemWarp,
+    "Whether the ship is mid in-system-warp (the SDK\n"
+    "ShipClass.IsDoingInSystemWarp query). AvoidObstacles uses this to\n"
+    "skip collision steering during a warp, because the warp check does\n"
+    "its own clearance (Preprocessors.py:1692-1693).\n"
+    "\n"
+    "True while a transit recorded by InSystemWarp is still being\n"
+    "advanced by the integrator. The explicit ``_doing_in_system_warp``\n"
+    "flag remains honoured for tests / future warp-VFX passes.")
+METHOD(ShipClass, IsCloaked, ship_is_cloaked, METH_NOARGS)
+DOC(ShipClass, IsCloaked,
+    "1 if the ship's cloak has fully engaged, else 0. Ships with no\n"
+    "cloaking subsystem are never cloaked. SDK ShipClass.IsCloaked.\n"
+    "\n"
+    "Must be a real 0/1, not a truthy _Stub: HelmMenuHandlers.\n"
+    "ShipIdentified gates hail-button creation on `not pShip.IsCloaked()`, so\n"
+    "a stub suppressed the Hail button for every non-cloaking ship/station —\n"
+    "e.g. E1M2's \"Haven Facility\" never appeared. The cloak is asked\n"
+    "through its own IsCloaked.")
+METHOD(ShipClass, GetRelativePositionInfo, get_relative_position_info, METH_O)
+DOC(ShipClass, GetRelativePositionInfo,
+    "Geometry of a world-space point relative to this ship.\n"
+    "\n"
+    "Returns (diff_vec, distance, unit_dir, angle_off_forward_rad)\n"
+    "where diff_vec = target - ship_world_location,\n"
+    "distance = |diff_vec|, unit_dir = diff_vec / distance\n"
+    "(zero vec if distance ≈ 0), and angle_off_forward is the angle\n"
+    "between unit_dir and the ship's world-forward (model-Y mapped\n"
+    "through GetWorldRotation()).")
+METHOD(ShipClass, StartGetSubsystemMatch, subsystem_match::start, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, StartGetSubsystemMatch,
+    "StartGetSubsystemMatch(match_type=None): an iterator over the ship's subsystems matching `match_type`, a CT_* tag (a snapshot of the twelve top-level slots, in slot order, that are instances of the class the tag selects: engine.appc.subsystem_types). A `None` or unknown filter gives an empty iterator, so SDK while-loops end cleanly. Pair with GetNextSubsystemMatch / EndGetSubsystemMatch.")
+METHOD(ShipClass, GetNextSubsystemMatch, subsystem_match::next_match, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, GetNextSubsystemMatch,
+    "GetNextSubsystemMatch(iterator=None): the next subsystem of an iterator from StartGetSubsystemMatch, or None when it is spent (the SDK while-loop's end).")
+METHOD(ShipClass, EndGetSubsystemMatch, subsystem_match::end, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, EndGetSubsystemMatch,
+    "EndGetSubsystemMatch(iterator=None): a no-op, for symmetry with the SDK's native iterator API; returns None.")

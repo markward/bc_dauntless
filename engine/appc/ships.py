@@ -2131,7 +2131,7 @@ class ShipClass(DamageableObject):
     #   while (pSub != None): ...
 
     # StartGetSubsystemMatch / GetNextSubsystemMatch / EndGetSubsystemMatch
-    # are C methods (c_getters._match_getters; native/src/host/
+    # are C methods (native/src/host/methods/ship.def; native/src/host/
     # subsystem_match.h), installed right after this class body. The CT_*
     # tag -> subsystem-class table is engine.appc.subsystem_types' (shared
     # with GetObjType / IsTypeOf), pushed to C at that module's import; a

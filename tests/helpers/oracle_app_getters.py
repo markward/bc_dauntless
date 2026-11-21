@@ -3,8 +3,8 @@ spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 and §3).
 
 Copies, as they stood when Stage 4b deleted them, of the Python bodies that
-are now C method descriptors (engine/appc/c_getters.py's ``_fixed()``
-table), with the module-level imports and helpers they read. For the 4b
+are now C method descriptors (the generated method tables,
+native/src/host/methods/<family>.def), with the module-level imports and helpers they read. For the 4b
 differentials only: nothing in the engine reads this file. Each Stage 4b
 task appends its own section below; a section is never edited afterwards,
 except C runtime phase 2 Task 1: every field read goes through

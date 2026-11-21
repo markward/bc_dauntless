@@ -5,7 +5,7 @@ design.md §2.2-§2.3 and §3. ``ObjectClass.GetRadius``,
 ``PhysicsObjectClass.GetVelocity`` / ``GetVelocityTG`` /
 ``GetAccelerationTG``, ``ShipClass.IsDoingInSystemWarp`` / ``IsCloaked`` and
 ``CloakingSubsystem.IsCloaked`` are fixed-function C getters
-(``c_getters._fixed()``, ``_dauntless_host.install_fixed_getter``). Their
+(native/src/host/methods/*.def, ``c_getters.install``). Their
 Python bodies are deleted; the frozen copies live in
 tests/helpers/oracle_app_getters.py (``ROW_GETTERS``).
 
@@ -103,9 +103,9 @@ def _assert_same(obj, key, where):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_seven_row_getters():
-    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    rows = {(q, m): reads for q, m, reads, _doc in c_getters.table()}
     for cls_name, name in _GETTERS:
-        assert rows.get((cls_name, name)) == "%s.%s" % (cls_name, name)
+        assert rows.get((cls_name, name)) == "fixed:%s.%s" % (cls_name, name)
 
 
 @pytest.mark.parametrize("key", _GETTERS)

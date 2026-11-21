@@ -19,8 +19,9 @@ import types
 
 from tests.helpers import state_probe
 
-#: (module, class name, method name, attribute it returns), in the install
-#: table's order.
+#: (module, class name, method name, attribute it returns), in the order
+#: the Python install table held them (the table is C's since C runtime
+#: phase 2 Task 6: native/src/host/methods/<family>.def).
 GETTERS = (
     ("engine.core.ids", "TGObject", "GetObjID", "_obj_id"),
     ("engine.appc.events", "TGEvent", "GetEventType", "_event_type"),
@@ -39,11 +40,11 @@ GETTERS = (
     ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
     ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
     # Torpedo.GetDamage became a slot getter in Stage 7b Task 5 (review M1):
-    # engine/appc/c_getters.py appends it to _table() after GetShip.
+    # its entry is in native/src/host/methods/projectile.def.
     ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage"),
     # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
     # it is a fixed C getter over the manager's native timer table now
-    # (engine/appc/c_getters.py _timers(); pinned by the recorded timer
+    # (native/src/host/methods/timer.def; pinned by the recorded timer
     # vectors since the timer oracle retired at Stage 8.end).
 )
 

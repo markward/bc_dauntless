@@ -1,0 +1,53 @@
+// native/src/host/methods/subsystem.def -- the subsystem family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── CloakingSubsystem ───────────────────────────────────────────────────────
+METHOD(CloakingSubsystem, IsCloaked, cloak_is_cloaked, METH_NOARGS)
+DOC(CloakingSubsystem, IsCloaked, "1 when the cloak state is CLOAK_CLOAKED, else 0.")
+
+// ── ShipSubsystem ───────────────────────────────────────────────────────────
+METHOD(ShipSubsystem, GetMaxCondition, get_max_condition, METH_NOARGS)
+DOC(ShipSubsystem, GetMaxCondition,
+    "The max condition: the property template's MaxCondition when it is set\n"
+    "and float() of it is > 0, else _max_condition. The property template\n"
+    "is the authoritative max-condition, mirroring BC's C++ subsystems\n"
+    "which delegate max to their property. This matters when a mission\n"
+    "mutates the max AFTER load via the property -- e.g. E1M2 CreateDebris\n"
+    "does pHull.GetProperty().SetMaxCondition(300) then SetCondition(300) to\n"
+    "peg an asteroid at full health. Properties are SHARED templates (one\n"
+    "per ship class), so per-ship current condition stays in _condition\n"
+    "while the (per-class) max comes from here. Any Exception from the\n"
+    "property's GetMaxCondition reads as no property max; a max float()\n"
+    "refuses raises.")
+METHOD(ShipSubsystem, GetConditionPercentage, get_condition_percentage, METH_NOARGS)
+DOC(ShipSubsystem, GetConditionPercentage,
+    "The condition as a fraction of GetMaxCondition() (asked through the\n"
+    "method: a subclass may override it), clamped to [0, 1]: a mission may\n"
+    "set condition above the (possibly lowered) max; 100% is the ship's\n"
+    "intended full health, never an overflowing bar. 0.0 when the max is\n"
+    "<= 0.")
+METHOD(ShipSubsystem, IsDisabled, is_disabled, METH_NOARGS)
+DOC(ShipSubsystem, IsDisabled,
+    "SDK Preprocessors.py:823, 974 -- condition has fallen at or below\n"
+    "DisabledPercentage x MaxCondition. Mirrors the same heuristic the\n"
+    "rating loop applies via GetDisabledPercentage() / GetMaxCondition()\n"
+    "/ GetCondition(); kept consistent so callers and raters agree.\n"
+    "Reads _max_condition, not the property max. 0 when _max_condition <= 0.")
+METHOD(ShipSubsystem, GetNumChildSubsystems, get_num_child_subsystems, METH_NOARGS)
+DOC(ShipSubsystem, GetNumChildSubsystems,
+    "The number of child subsystems (a weapon system's banks or tubes, an\n"
+    "engine's pods). SDK consumers iterate them via GetNumChildSubsystems +\n"
+    "GetChildSubsystem(i) (E2M2 PrepMarauder, E5M2 CreateGeronimo).")
+METHOD(ShipSubsystem, GetChildSubsystem, get_child_subsystem, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipSubsystem, GetChildSubsystem,
+    "GetChildSubsystem(arg=None): the child at index `arg` (an int; None out\n"
+    "of range), the first child named `arg` (a str; None if none), else\n"
+    "None.")
+METHOD(ShipSubsystem, GetCombinedConditionPercentage, subsystem_match::get_combined_condition_percentage, METH_NOARGS)
+DOC(ShipSubsystem, GetCombinedConditionPercentage,
+    "The condition percentage of this subsystem and its children: `self.GetConditionPercentage()` (asked by attribute; our ships' subsystems report their own, a weapon system's children being separate subsystems).")

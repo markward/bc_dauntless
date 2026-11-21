@@ -2,7 +2,7 @@
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Computed row) and §3. The getter is a fixed METH_O
-C function (``c_getters._fixed()``, ``_dauntless_host.install_fixed_getter``);
+C function (native/src/host/methods/ship.def, ``c_getters.install``);
 its Python body is deleted and frozen in tests/helpers/oracle_app_getters.py.
 
 The differential compares every element of the returned tuple by type, and
@@ -181,11 +181,10 @@ def _python_calls(fn):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_it():
-    rows = [r for r in c_getters._fixed() if r[2] == _NAME]
+    rows = [r for r in c_getters.table() if r[1] == _NAME]
     assert len(rows) == 1
-    mod, qual, meth, gid, doc = rows[0]
-    assert (mod, qual, meth, gid) == ("engine.appc.ships", "ShipClass",
-                                      _NAME, _ID)
+    qual, meth, reads, doc = rows[0]
+    assert (qual, meth, reads) == ("ShipClass", _NAME, "fixed:" + _ID)
     assert "diff_vec" in doc and "angle_off_forward" in doc
 
 

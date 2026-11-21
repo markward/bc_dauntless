@@ -650,7 +650,7 @@ class ArtificialIntelligence(_h.NativeBase):
 
     # ── Status ───────────────────────────────────────────────────────────────
     # HasFocus / IsPaused / IsInterruptable are C method descriptors:
-    # engine/appc/c_getters.py (_node_getters). IsActive stays Python.
+    # native/src/host/methods/ai.def. IsActive stays Python.
     def IsActive(self) -> int:            return 1 if self._status == self.US_ACTIVE else 0
     def Pause(self) -> None:              self._paused = True
     def Unpause(self) -> None:            self._paused = False

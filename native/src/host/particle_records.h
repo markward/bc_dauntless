@@ -23,8 +23,8 @@
 //
 // The SDK setters, the key adders and the analytic lifecycle are C method
 // descriptors on AnimTSParticleController / SparkParticleController,
-// installed through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _particles()). Ordinary class
+// installed through the generated method table (methods/particle.def;
+// method_table.h). Ordinary class
 // attributes (the Appc contract, our design): no switch, no gate. The
 // tolerant __getattr__ (any other Set* / Add* a no-op) stays Python, on the
 // class.
@@ -71,7 +71,7 @@ namespace dauntless::host::particles {
 // (pybind) on failure.
 void install(pybind11::module_& m);
 
-// ── The C method descriptors (kFixed) ──────────────────────────────────────
+// ── The C method descriptors (methods/particle.def) ────────────────────────
 // Each reads `self._prec` (TypeError: not a ParticleRecord). The numbers
 // take float() (int() for the counts), at the call: our design, the copy at
 // spawn (particle_core.h).

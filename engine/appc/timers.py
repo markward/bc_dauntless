@@ -9,7 +9,7 @@ from engine.appc.events import TGEvent, TGEventManager
 # app-stage8-timers-timeslice-proximity-design.md §3.1): a timer's numbers
 # are a native record and a manager's timers a native table, stepped by a C
 # walk (native/src/host/timer_bindings.h). The SDK methods are C method
-# descriptors (engine/appc/c_getters.py, _timers()); the frozen Python
+# descriptors (native/src/host/methods/timer.def); the frozen Python
 # bodies they replaced (the oracle, retired at Stage 8.end) live on as
 # recorded vectors (tests/fixtures/timer_vectors.json.gz), which
 # tests/unit/test_timer_differential.py replays.

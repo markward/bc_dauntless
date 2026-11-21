@@ -6,6 +6,7 @@ set(HOST_BINDINGS_SOURCES
     host_bindings.cc
     aitree.cc
     method_getters.cc
+    method_table.cc
     getters_store.cc
     getters_owned.cc
     getters_rows.cc

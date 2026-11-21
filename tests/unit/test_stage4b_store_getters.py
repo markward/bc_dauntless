@@ -3,7 +3,7 @@
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 and §3. ``ObjectClass.GetWorldLocation``,
 ``GetTranslate``, the six ``GetWorld*TG``, ``GetWorldRotation`` and
-``GetRotation`` are fixed-function C getters (``c_getters._fixed()``,
+``GetRotation`` are fixed-function C getters (native/src/host/methods/object.def,
 ``_dauntless_host.install_fixed_getter``) reading the native transform store
 by ``_xform``. Their Python bodies are deleted; the frozen copies live in
 tests/helpers/oracle_app_getters.py.
@@ -92,12 +92,12 @@ def _place(xform, rng):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_ten_store_getters():
-    # ObjectClass's rows other than Task 3's row getters (GetRadius).
-    rows = [r for r in c_getters._fixed()
-            if r[:2] == ("engine.appc.objects", "ObjectClass")
-            and r not in c_getters._row_getters()]
-    assert [(m, gid) for _mod, _q, m, gid, _doc in rows] == \
-        [(m, "ObjectClass." + m) for m in _GETTERS]
+    # ObjectClass's C functions other than Task 3's row getter (GetRadius).
+    rows = [r for r in c_getters.table()
+            if r[0] == "ObjectClass" and r[2].startswith("fixed:")
+            and r[1] != "GetRadius"]
+    assert [(m, reads) for _q, m, reads, _doc in rows] == \
+        [(m, "fixed:ObjectClass." + m) for m in _GETTERS]
     assert all(doc for *_rest, doc in rows)
 
 

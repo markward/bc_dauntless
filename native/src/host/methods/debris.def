@@ -1,0 +1,47 @@
+// native/src/host/methods/debris.def -- the debris family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── DebrisChunk ─────────────────────────────────────────────────────────────
+METHOD(DebrisChunk, GetWorldLocation, debris_chunks::get_world_location, METH_NOARGS)
+DOC(DebrisChunk, GetWorldLocation,
+    "The PIECE's centre (world, its set's coordinates), a fresh TGPoint3.")
+ENGINE(DebrisChunk, GetWorldLocation, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetTranslate, debris_chunks::get_translate, METH_NOARGS)
+DOC(DebrisChunk, GetTranslate,
+    "The PIECE's centre, a fresh TGPoint3 (the same record read as GetWorldLocation).")
+ENGINE(DebrisChunk, GetTranslate, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, SetTranslateXYZ, debris_chunks::set_translate_xyz, METH_FASTCALL | METH_KEYWORDS)
+DOC(DebrisChunk, SetTranslateXYZ,
+    "SetTranslateXYZ(x, y, z): move the piece's centre (the record).")
+ENGINE(DebrisChunk, SetTranslateXYZ, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetWorldRotation, debris_chunks::get_world_rotation, METH_NOARGS)
+DOC(DebrisChunk, GetWorldRotation,
+    "The chunk's world rotation, a fresh TGMatrix3 (row-major, column-vector convention).")
+ENGINE(DebrisChunk, GetWorldRotation, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetVelocity, debris_chunks::get_velocity, METH_NOARGS)
+DOC(DebrisChunk, GetVelocity, "The chunk's velocity (GU/s), a fresh TGPoint3.")
+ENGINE(DebrisChunk, GetVelocity, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetRadius, debris_chunks::get_radius, METH_NOARGS)
+DOC(DebrisChunk, GetRadius,
+    "The chunk's collision radius, already its world size in GU (collisions.world_radius does not scale it).")
+ENGINE(DebrisChunk, GetRadius, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetMass, debris_chunks::get_mass, METH_NOARGS)
+DOC(DebrisChunk, GetMass,
+    "The chunk's mass: the parent's, by its share of the parent's cells.")
+ENGINE(DebrisChunk, GetMass, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetScale, debris_chunks::get_scale, METH_NOARGS)
+DOC(DebrisChunk, GetScale,
+    "The RENDER scale of the parent's shared model (not a size factor).")
+ENGINE(DebrisChunk, GetScale, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetObjID, debris_chunks::get_obj_id, METH_NOARGS)
+DOC(DebrisChunk, GetObjID, "The chunk's own id (far above any SDK ObjID band).")
+ENGINE(DebrisChunk, GetObjID, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")
+METHOD(DebrisChunk, GetContainingSet, debris_chunks::get_containing_set, METH_NOARGS)
+DOC(DebrisChunk, GetContainingSet,
+    "The set the piece's coordinates are expressed in: its parent's at severance, or None.")
+ENGINE(DebrisChunk, GetContainingSet, "T12: DebrisChunk is engine-only (no BC class); the chunk becomes a native object with members")

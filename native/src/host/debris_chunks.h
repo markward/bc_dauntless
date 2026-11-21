@@ -8,8 +8,8 @@
 // order (spawn order, oldest first), and its Python object in this file's
 // table (key -> the DebrisChunk, strong: the deleted module list `_live`).
 // DebrisChunk is a thin class: its getters are C method descriptors over
-// the record (method_getters.cc kFixed; the install table is
-// engine/appc/c_getters.py's _debris_chunks()), and its __dict__ holds only
+// the record (their entries in methods/debris.def; method_table.h), and
+// its __dict__ holds only
 // what is a Python object: `_ckey` (the record's key, while live), `iid`,
 // `component_cells`, `_origin_ref` (a weakref to the parent: a chunk
 // outlives it by design), `_cset` (the containing set object, what
@@ -112,7 +112,7 @@ const dauntless::combat::ChunkRow* record_of(PyObject* chunk);
 // (a key with no object is skipped, as it skips it).
 std::vector<std::pair<std::int64_t, PyObject*>> live_entries();
 
-// ── The C method descriptors (kFixed; c_getters._debris_chunks()) ─────────
+// ── The C method descriptors (methods/debris.def) ──────────────────────────
 // Each reads `self`'s record: the live row (`_ckey`), else its released
 // copy (`_crow`); TypeError for an object with neither.
 PyObject* get_world_location(PyObject* self, PyObject*);

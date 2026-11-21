@@ -1,0 +1,82 @@
+// native/src/host/methods/time_slice.def -- the time_slice family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── TimeSliceProcess ────────────────────────────────────────────────────────
+METHOD(TimeSliceProcess, SetPriority, timeslice::set_priority, METH_O)
+DOC(TimeSliceProcess, SetPriority,
+    "Set the priority band: int(p) (lower runs first; NORMAL 2, LOW 3). Past int64 raises OverflowError.")
+METHOD(TimeSliceProcess, GetPriority, timeslice::get_priority, METH_NOARGS)
+DOC(TimeSliceProcess, GetPriority, "The priority band, an int.")
+METHOD(TimeSliceProcess, SetDelay, timeslice::set_delay, METH_O)
+DOC(TimeSliceProcess, SetDelay,
+    "Set the delay: float(d) seconds. A spent one-shot is not re-armed\n"
+    "(the next fire time is not touched).")
+METHOD(TimeSliceProcess, GetDelay, timeslice::get_delay, METH_NOARGS)
+DOC(TimeSliceProcess, GetDelay, "The delay, a float in seconds.")
+METHOD(TimeSliceProcess, SetDelayUsesGameTime, timeslice::set_delay_uses_game_time, METH_O)
+DOC(TimeSliceProcess, SetDelayUsesGameTime,
+    "1 if int(v) else 0: run on the game clock (1) or the real clock (0).")
+METHOD(TimeSliceProcess, GetDelayUsesGameTime, timeslice::get_delay_uses_game_time, METH_NOARGS)
+DOC(TimeSliceProcess, GetDelayUsesGameTime, "1: the game clock; 0: the real clock.")
+METHOD(TimeSliceProcess, Update, timeslice::process_update, METH_FASTCALL | METH_KEYWORDS)
+DOC(TimeSliceProcess, Update,
+    "Update(dTimeAvailable=0.0): the default, a no-op. PythonMethodProcess and\n"
+    "SDK subclasses override it; the manager dispatches every due\n"
+    "process as proc.Update(proc._delay).")
+
+// ── PythonMethodProcess ─────────────────────────────────────────────────────
+METHOD(PythonMethodProcess, Update, timeslice::pmp_update, METH_FASTCALL | METH_KEYWORDS)
+DOC(PythonMethodProcess, Update,
+    "Update(dTimeAvailable=0.0): getattr(instance, method_name)(dTimeAvailable).\n"
+    "\n"
+    "The instance is `self._instance` (a weakref.ref is called; anything\n"
+    "else is used as is); nothing happens when it is None or `self._method_name`\n"
+    "is empty. BC passes the process delay as the time-available budget\n"
+    "(HelmMenuHandlers.ProcessWrapper.ProcessFunc(self, dTimeAvailable)).")
+
+// ── TimeSliceProcessManager ─────────────────────────────────────────────────
+METHOD(TimeSliceProcessManager, Add, timeslice::manager_add, METH_O)
+DOC(TimeSliceProcessManager, Add,
+    "Register `proc` once. Constant time: the process's record carries its\n"
+    "manager's mark (serial, epoch), so nothing walks the table (SDK\n"
+    "ConditionIncomingTorps starts a process per instance per torpedo\n"
+    "launch). Dead entries go at the next walk. A process with no record\n"
+    "is a TypeError.")
+ENGINE(TimeSliceProcessManager, Add, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TimeSliceProcessManager, Remove, timeslice::manager_remove, METH_O)
+DOC(TimeSliceProcessManager, Remove,
+    "Drop every entry for `proc` and every dead entry; clear `proc`'s mark,\n"
+    "whichever manager set it. A process in the running tick's due list\n"
+    "still runs.")
+ENGINE(TimeSliceProcessManager, Remove, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TimeSliceProcessManager, clear, timeslice::manager_clear, METH_NOARGS)
+DOC(TimeSliceProcessManager, clear,
+    "Forget every process. One that outlives this can be added again\n"
+    "(its mark is from an older epoch); its next fire time is kept.")
+ENGINE(TimeSliceProcessManager, clear, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TimeSliceProcessManager, _live, timeslice::manager_live, METH_NOARGS)
+DOC(TimeSliceProcessManager, _live,
+    "Drop the dead entries; a new list of the live processes, in order.\n"
+    "The only way to read the queue.")
+ENGINE(TimeSliceProcessManager, _live, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TimeSliceProcessManager, count, timeslice::manager_count, METH_NOARGS)
+DOC(TimeSliceProcessManager, count,
+    "How many live entries the table holds (dead ones dropped).")
+ENGINE(TimeSliceProcessManager, count, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TimeSliceProcessManager, tick, timeslice::manager_tick, METH_FASTCALL | METH_KEYWORDS)
+DOC(TimeSliceProcessManager, tick,
+    "tick(game_time, real_time): fire every due process in priority order.\n"
+    "\n"
+    "BC's rule, measured on the original (stbc-oracle sched probe): a\n"
+    "process runs on the first frame whose time since its last run EXCEEDS\n"
+    "its delay (by more than 1e-6), and its clock restarts at that run.\n"
+    "The first tick that sees a process only schedules it. Due processes\n"
+    "run stable-sorted by priority; an Update that raises stops the tick\n"
+    "(it is not restamped). Each Update runs under the \"delivery\" native\n"
+    "context (native/src/host/time_slice_bindings.h).")
+ENGINE(TimeSliceProcessManager, tick, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")

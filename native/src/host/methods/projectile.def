@@ -1,0 +1,30 @@
+// native/src/host/methods/projectile.def -- the projectile family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── Torpedo ─────────────────────────────────────────────────────────────────
+METHOD(Torpedo, GetDamage, SLOT(_damage), METH_NOARGS)
+DOC(Torpedo, GetDamage,
+    "Payload damage. Read by `AI/Preprocessors.py:709` to total the\n"
+    "damage already inbound on a target before deciding to add to it.\n"
+    "\n"
+    "Only reachable since torpedoes became set members (gaps #6/#7): that\n"
+    "loop starts from `GetClassObjectList(App.CT_TORPEDO)`, which was\n"
+    "permanently empty. Without this accessor the SDK would read a truthy\n"
+    "`_Stub` and `fIncomingDamage + _Stub` would raise inside a preprocessor.")
+METHOD(Torpedo, GetTargetID, torpedo_get_target_id, METH_NOARGS)
+DOC(Torpedo, GetTargetID,
+    "Object id of the ship this torpedo is homing on, or `NULL_ID`.\n"
+    "\n"
+    "`AI/Preprocessors.py:707` compares this against its candidate target's\n"
+    "id to decide which in-flight torpedoes already threaten it. A\n"
+    "dumbfire torpedo has no target and answers NULL_ID (0), which matches\n"
+    "no real object -- so it correctly contributes nothing to the estimate.\n"
+    "\n"
+    "Without this, the comparison read a truthy `_Stub`, `_Stub == id` was\n"
+    "always False, and the estimate silently stayed 0.0 -- the failure being\n"
+    "invisible rather than loud is exactly why it survived.")

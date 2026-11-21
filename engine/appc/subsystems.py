@@ -876,7 +876,7 @@ class ShipSubsystem(TGEventHandlerObject):
             dev_mode.log_swallowed("repair auto-enqueue", _e)
 
     # GetMaxCondition, GetConditionPercentage and IsDisabled are C method
-    # descriptors (native App layer Stage 4b Task 5; c_getters._fixed(),
+    # descriptors (native App layer Stage 4b Task 5; methods/subsystem.def,
     # installed after the class body), their docstrings there.
 
     def SetMaxCondition(self, value: float) -> None:
@@ -950,7 +950,7 @@ class ShipSubsystem(TGEventHandlerObject):
             return _THRESHOLD_DISABLED
         return _THRESHOLD_OPERATIONAL
 
-    # GetCombinedConditionPercentage is a C method (c_getters._match_getters):
+    # GetCombinedConditionPercentage is a C method (methods/subsystem.def):
     # `self.GetConditionPercentage()`; SDK aggregates self + child subsystems,
     # ours report their own (children are separate subsystems).
 
@@ -1273,7 +1273,7 @@ class ShipSubsystem(TGEventHandlerObject):
     # from those property templates.
 
     # GetNumChildSubsystems / GetChildSubsystem are C fixed getters
-    # (c_getters._fixed(); Stage 7b Task 2, spec 2026-11-18 §3.3): an int
+    # (methods/subsystem.def; Stage 7b Task 2, spec 2026-11-18 §3.3): an int
     # argument is answered in C from the row's ids; every other call runs
     # the module bodies `_num_child_subsystems_body` /
     # `_child_subsystem_body` below the class, which are their reference.

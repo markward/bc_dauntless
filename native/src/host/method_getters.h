@@ -4,7 +4,11 @@
 // spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
 // §2.2-2.3). BC's SWIG layer bound each App method straight onto an Appc C
 // function, so an SDK call ran no Python frame; this is that binding for our
-// App classes. The install table is engine/appc/c_getters.py.
+// App classes. The install table is C's: the generated per-family method
+// tables (method_table.h, methods/<family>.def; C runtime phase 2 Task 6),
+// installed by engine/appc/c_getters.py through install_method, whose three
+// kinds are the install cores below (a SLOT, a GLOBAL_CALL, a C function).
+// The install_* functions here are those cores' test surface.
 //
 // install_slot_getter(cls, method_name, attr_name, doc) puts on `cls` a real
 // method_descriptor (PyDescr_NewMethod, METH_NOARGS) named `method_name`.
@@ -54,14 +58,15 @@
 //
 // install_fixed_getter(cls, method_name, getter_id, doc) (Stage 4b; spec
 // docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
-// §2.1) puts on `cls` a method_descriptor bound to one C function from
-// method_getters.cc's fixed table (kFixed), METH_NOARGS or METH_O (or
+// §2.1) puts on `cls` a method_descriptor bound to one C function, a
+// method table entry's (its id "Class.Name") or a test entry's
+// (method_getters.cc kTestFixed), METH_NOARGS or METH_O (or
 // METH_FASTCALL | METH_KEYWORDS for a body with optional arguments,
 // PhysicsObjectClass.GetVelocity's `space`): a getter
 // whose body is its own C code (a store or row read, a computation). The
 // function carries no per-install state, so it is the same for every class
-// it is installed on; an unknown getter_id raises KeyError. The table is
-// engine/appc/c_getters.py's _fixed(). method_getters.cc builds with
+// it is installed on; an unknown getter_id raises KeyError. method_getters.cc
+// builds with
 // -ffp-contract=off, so its float arithmetic rounds as Python's does.
 //
 // Python surface (raw METH_FASTCALL):

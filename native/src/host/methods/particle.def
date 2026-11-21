@@ -1,0 +1,88 @@
+// native/src/host/methods/particle.def -- the particle family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── AnimTSParticleController ────────────────────────────────────────────────
+METHOD(AnimTSParticleController, AddColorKey, particles::add_color_key, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, AddColorKey,
+    "AddColorKey(t, r, g, b): a colour key at normalised life t.")
+METHOD(AnimTSParticleController, AddAlphaKey, particles::add_alpha_key, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, AddAlphaKey, "AddAlphaKey(t, a): an alpha key.")
+METHOD(AnimTSParticleController, AddSizeKey, particles::add_size_key, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, AddSizeKey, "AddSizeKey(t, s): a size key (GU).")
+METHOD(AnimTSParticleController, SetEmitVelocity, particles::set_emit_velocity, METH_O)
+DOC(AnimTSParticleController, SetEmitVelocity, "The particles' launch speed.")
+METHOD(AnimTSParticleController, SetAngleVariance, particles::set_angle_variance, METH_O)
+DOC(AnimTSParticleController, SetAngleVariance, "The launch cone's spread, degrees.")
+METHOD(AnimTSParticleController, SetEmitLife, particles::set_emit_life, METH_O)
+DOC(AnimTSParticleController, SetEmitLife, "Each particle's life, seconds.")
+METHOD(AnimTSParticleController, SetEmitLifeVariance, particles::set_emit_life_variance, METH_O)
+DOC(AnimTSParticleController, SetEmitLifeVariance, "The spread of the particle life.")
+METHOD(AnimTSParticleController, SetEmitFrequency, particles::set_emit_frequency, METH_O)
+DOC(AnimTSParticleController, SetEmitFrequency, "Seconds between emitted particles.")
+METHOD(AnimTSParticleController, SetEffectLifeTime, particles::set_effect_life_time, METH_O)
+DOC(AnimTSParticleController, SetEffectLifeTime,
+    "How long the effect emits (it is kept until its last particle\n"
+    "has died).")
+METHOD(AnimTSParticleController, SetInheritsVelocity, particles::set_inherits_velocity, METH_O)
+DOC(AnimTSParticleController, SetInheritsVelocity,
+    "Truthy: particles inherit the emitter's velocity (1.0), else 0.0.")
+METHOD(AnimTSParticleController, SetDrawOldToNew, particles::set_draw_old_to_new, METH_O)
+DOC(AnimTSParticleController, SetDrawOldToNew, "Truthy: draw oldest first (1), else 0.")
+METHOD(AnimTSParticleController, SetTextureCells, particles::set_texture_cells, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, SetTextureCells,
+    "SetTextureCells(cols, rows): the target texture as a sprite sheet\n"
+    "of `cols` frames by `rows` variants (each at least 1).")
+ENGINE(AnimTSParticleController, SetTextureCells, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(AnimTSParticleController, SetEmitFromObject, particles::set_emit_from_object, METH_O)
+DOC(AnimTSParticleController, SetEmitFromObject,
+    "The object (or bare point) to emit from. An object with a render\n"
+    "instance carries the emitter; one without leaves it at its last\n"
+    "world location (the wreck site); a point is the world anchor.")
+METHOD(AnimTSParticleController, AttachEffect, particles::attach_effect, METH_O)
+DOC(AnimTSParticleController, AttachEffect,
+    "The node the effect hangs off: a set's effect root or an object's\n"
+    "GetNode(), naming the set a world-space emitter is drawn in.")
+METHOD(AnimTSParticleController, SetEmitPositionAndDirection, particles::set_emit_position_and_direction, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, SetEmitPositionAndDirection,
+    "SetEmitPositionAndDirection(pos, dir): the emit point and\n"
+    "direction (body frame on an attached emitter), copied; None: unset.")
+METHOD(AnimTSParticleController, SetEmitRadius, particles::set_emit_radius, METH_O)
+DOC(AnimTSParticleController, SetEmitRadius, "Particles are born within this sphere.")
+METHOD(AnimTSParticleController, SetUpRandomVelocity, particles::set_up_random_velocity, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, SetUpRandomVelocity,
+    "SetUpRandomVelocity(cone, speed): a random launch velocity.")
+ENGINE(AnimTSParticleController, SetUpRandomVelocity, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(AnimTSParticleController, SetTargetAlphaBlendModes, particles::set_target_alpha_blend_modes, METH_FASTCALL | METH_KEYWORDS)
+DOC(AnimTSParticleController, SetTargetAlphaBlendModes,
+    "Any call selects the additive blend (the SDK only ever asks\n"
+    "for (0, 7)).")
+METHOD(AnimTSParticleController, stop_emitting, particles::stop_emitting, METH_NOARGS)
+DOC(AnimTSParticleController, stop_emitting,
+    "Stop emitting now (the effect lives on until its last particle).")
+ENGINE(AnimTSParticleController, stop_emitting, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(AnimTSParticleController, is_emitting, particles::is_emitting, METH_NOARGS)
+DOC(AnimTSParticleController, is_emitting,
+    "Whether stop_emitting has not been called since the last start.")
+ENGINE(AnimTSParticleController, is_emitting, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(AnimTSParticleController, has_live_particles, particles::has_live_particles, METH_NOARGS)
+DOC(AnimTSParticleController, has_live_particles,
+    "Whether any particle may still be alive: the emission's end\n"
+    "(stop, effect life or a spark's duration) plus the longest particle\n"
+    "life is past the age.")
+ENGINE(AnimTSParticleController, has_live_particles, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(AnimTSParticleController, _effective_stop_age, particles::effective_stop_age, METH_NOARGS)
+DOC(AnimTSParticleController, _effective_stop_age,
+    "When emission ends: the explicit stop, the effect life or a\n"
+    "spark's duration, whichever is first.")
+ENGINE(AnimTSParticleController, _effective_stop_age, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+
+// ── SparkParticleController ─────────────────────────────────────────────────
+METHOD(SparkParticleController, SetDamping, particles::set_damping, METH_O)
+DOC(SparkParticleController, SetDamping, "The sparks' velocity decay rate.")
+METHOD(SparkParticleController, SetTailLength, particles::set_tail_length, METH_O)
+DOC(SparkParticleController, SetTailLength, "The sparks' streak length multiplier.")

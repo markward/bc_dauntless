@@ -1014,7 +1014,7 @@ class DamageableObject(PhysicsObjectClass):
 
     # ── Lifecycle state (App.py:5363-5365) ───────────────────────────────────
     # IsDying, GetLifeTime and IsDead are C method descriptors (Stage 4b):
-    # engine/appc/c_getters.py's _fixed() table.
+    # native/src/host/methods/object.def.
 
     def SetLifeTime(self, value) -> None:
         """SDK ``DamageableObject_SetLifeTime`` (App.py). Sets the lifetime

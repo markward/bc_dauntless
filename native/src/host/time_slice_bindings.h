@@ -56,8 +56,8 @@
 // `_resolve_instance`; Remove of an object with no record only prunes.
 //
 // Each method below is installed on its class as a C method descriptor
-// through method_getters.cc's fixed table (kFixed); the install table is
-// engine/appc/c_getters.py's _time_slice(). An ordinary class attribute (the
+// through the generated method table (methods/time_slice.def;
+// method_table.h). An ordinary class attribute (the
 // Appc contract): a subclass's own Update is called, as any override is.
 #pragma once
 

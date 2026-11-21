@@ -3,7 +3,7 @@ IsDisabled are C method descriptors.
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-
 design.md §2.2-§2.3 (the Condition row). The three are fixed-function C
-getters (``c_getters._fixed()``); their bodies are frozen in
+getters (native/src/host/methods/subsystem.def); their bodies are frozen in
 tests/helpers/oracle_app_getters.py (``CONDITION_GETTERS``) and the
 differential compares them in the four modes of
 test_stage4b_row_getters (configured; pre-configure; row-less; deferred:
@@ -64,9 +64,10 @@ def _assert_all(obj, where):
 # ── the table ───────────────────────────────────────────────────────────────
 
 def test_the_fixed_table_lists_the_three_condition_getters():
-    rows = {(q, m): gid for _mod, q, m, gid, _doc in c_getters._fixed()}
+    rows = {(q, m): reads for q, m, reads, _doc in c_getters.table()}
     for name in _NAMES:
-        assert rows.get(("ShipSubsystem", name)) == "ShipSubsystem.%s" % name
+        assert rows.get(("ShipSubsystem", name)) == \
+            "fixed:ShipSubsystem.%s" % name
 
 
 @pytest.mark.parametrize("name", _NAMES)

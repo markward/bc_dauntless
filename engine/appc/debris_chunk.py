@@ -14,8 +14,8 @@ NATIVE (native App layer Stage 11+12 Task C2; spec docs/superpowers/specs/
 2026-11-20-native-app-stage11-12-design.md §6.2 C2, ruling 19). A chunk is a
 RECORD in the collision store (native/src/host/debris_chunks.h): the pose the
 native collision step reads IS the chunk. ``DebrisChunk`` is a thin class
-whose getters are C method descriptors over that record (c_getters'
-``_debris_chunks()``); ``_h.chunks_tick(dt)`` is the per-frame tick (cap
+whose getters are C method descriptors over that record
+(native/src/host/methods/debris.def); ``_h.chunks_tick(dt)`` is the per-frame tick (cap
 eviction with the render instance's destroy, the integration, the parent
 mask's release, the transform push in the viewed set's coordinates with the
 hide outside the viewed frame), called by host_loop right after it pushes

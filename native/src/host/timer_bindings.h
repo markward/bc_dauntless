@@ -23,8 +23,8 @@
 //                clears the table; every other mutation raises TypeError.
 //
 // The methods below are installed on TGTimer / TGTimerManager as C method
-// descriptors through method_getters.cc's fixed table (kFixed; the install
-// table is engine/appc/c_getters.py's _timers()). Ordinary class
+// descriptors through the generated method table (methods/timer.def;
+// method_table.h). Ordinary class
 // attributes (the Appc contract, our design): no switch, no gate.
 //
 // Keys (RemoveTimer's int and DeleteTimer's argument) follow dict-key

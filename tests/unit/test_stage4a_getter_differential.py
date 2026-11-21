@@ -1,7 +1,8 @@
 """Stage 4a Task 3: the simple App getters are C method descriptors.
 
 Spec docs/superpowers/specs/2026-11-15-native-app-stage4a-getters-design.md
-§2.4-§2.5, §3 and §4. Each getter in engine/appc/c_getters.py's table is,
+§2.4-§2.5, §3 and §4. Each slot getter in the method table (C's, one .def
+per family: native/src/host/methods/; engine/appc/c_getters.py installs it) is,
 on its class, a method_descriptor whose call is exactly
 ``PyObject_GetAttr(self, attr)`` (Task 2's mechanism); its Python body
 ``return self.<attr>`` is deleted, and ``UtopiaModule.GetGameTime`` is a C
@@ -129,26 +130,35 @@ def _assert_same(c, py, where):
 
 # ── the table ───────────────────────────────────────────────────────────────
 
+def _slot_rows():
+    """The table's slot getters, (module, class, method, attr), in registry
+    order (C runtime phase 2 Task 6: the table is C's, one .def per
+    family; native/src/host/methods/)."""
+    return [(c_getters.class_of(q).__module__, q, m, reads)
+            for q, m, reads, _doc in c_getters.table()
+            if _h.method_table_info(dict(_h.method_table(q))[m])["kind"] == "slot"]
+
+
 def test_the_table_is_the_spec_list():
-    table = c_getters._table()
-    assert [(mod, q, m, a) for mod, q, m, a, _doc in table] == \
-        list(oracle.GETTERS)
-    assert all(doc for *_rest, doc in table)
-    assert [e[:5] for e in c_getters._global_calls()] == \
-        [("App", "_UtopiaModule", "GetGameTime", "g_kTimerManager",
-          "get_time")]
+    assert sorted(_slot_rows()) == sorted(oracle.GETTERS)
+    assert all(doc for _q, _m, _r, doc in c_getters.table())
+    globals_ = [(q, m, reads) for q, m, reads, _doc in c_getters.table()
+                if reads.endswith("()")]
+    assert globals_ == [("_UtopiaModule", "GetGameTime",
+                         "g_kTimerManager.get_time()")]
 
 
 def test_installed_records_every_getter_and_game_time():
-    want = tuple((c, m, a) for c, m, a, _body in _getters()) + (_GAME_TIME,)
-    # Stage 4b's fixed-function getters follow (test_stage4b_*).
-    assert c_getters.INSTALLED[:len(want)] == want
-    assert all(reads.startswith("fixed:")
-               for _c, _m, reads in c_getters.INSTALLED[len(want):])
+    want = {(c, m, a) for c, m, a, _body in _getters()} | {_GAME_TIME}
+    slots = {(c, m, r) for c, m, r in c_getters.INSTALLED
+             if not r.startswith("fixed:")}
+    assert slots == want
+    # Every other entry is a C function (test_method_table pins them).
+    assert len(c_getters.INSTALLED) == len(set(c_getters.INSTALLED))
 
 
 def test_each_getter_is_a_c_method_descriptor_and_its_body_is_gone():
-    docs = {(q, m): d for _mod, q, m, _a, d in c_getters._table()}
+    docs = {(q, m): d for q, m, _r, d in c_getters.table()}
     for owner, meth, _attr, _body in _getters():
         d = owner.__dict__[meth]
         assert type(d).__name__ == "method_descriptor", (owner, meth, d)

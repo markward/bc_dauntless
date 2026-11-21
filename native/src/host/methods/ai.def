@@ -1,0 +1,34 @@
+// native/src/host/methods/ai.def -- the ai family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── ArtificialIntelligence ──────────────────────────────────────────────────
+METHOD(ArtificialIntelligence, GetShip, SLOT(_ship), METH_NOARGS)
+DOC(ArtificialIntelligence, GetShip,
+    "The ship this AI node drives (the native AI tree calls it).")
+METHOD(ArtificialIntelligence, IsInterruptable, ai_is_interruptable, METH_NOARGS)
+DOC(ArtificialIntelligence, IsInterruptable,
+    "1 if the node is interruptable (SetInterruptable; default 1), else 0.\n"
+    "A PreprocessingAI over an ACTIVE contained node that is not\n"
+    "interruptable skips its preprocessor (AI/Compound/Defend.py,\n"
+    "CallDamageAI.py set it); the native walk reads `_interruptable`\n"
+    "for that itself.")
+METHOD(ArtificialIntelligence, HasFocus, ai_has_focus, METH_NOARGS)
+DOC(ArtificialIntelligence, HasFocus,
+    "1 if the node is on the active dispatch path (the walk sets the\n"
+    "focus latch on every node it reaches), else 0.")
+METHOD(ArtificialIntelligence, IsPaused, ai_is_paused, METH_NOARGS)
+DOC(ArtificialIntelligence, IsPaused,
+    "1 if the node is paused (Pause / Unpause), else 0.")
+
+// ── TGCondition ─────────────────────────────────────────────────────────────
+METHOD(TGCondition, IsActive, cond_is_active, METH_NOARGS)
+DOC(TGCondition, IsActive,
+    "1 if the condition is active (SetActive; an AI tree activates its\n"
+    "ConditionalAI's conditions when the node becomes active in the tree;\n"
+    "a ConditionEventCreator when it observes one), else 0.\n"
+    "SDK callers guard on it: `if pCondition.IsActive():`.")

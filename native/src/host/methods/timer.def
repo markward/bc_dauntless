@@ -1,0 +1,80 @@
+// native/src/host/methods/timer.def -- the timer family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── _UtopiaModule ───────────────────────────────────────────────────────────
+METHOD(_UtopiaModule, GetGameTime, GLOBAL_CALL(g_kTimerManager, get_time), METH_NOARGS)
+DOC(_UtopiaModule, GetGameTime,
+    "Game time: App.g_kTimerManager.get_time(), the manager looked up at call time (239 SDK call sites).")
+
+// ── TGTimer ─────────────────────────────────────────────────────────────────
+METHOD(TGTimer, SetTimerStart, timers::set_timer_start, METH_O)
+DOC(TGTimer, SetTimerStart,
+    "When the timer first fires, in the manager's clock (it also resets\n"
+    "the next fire to it; a finished timer stays finished).\n"
+    "\n"
+    "The value must be a real number (a float, int, Decimal, Fraction:\n"
+    "__float__ or __index__); anything else, a str or bytes included,\n"
+    "raises TypeError here (nothing is parsed).")
+METHOD(TGTimer, GetTimerStart, timers::get_timer_start, METH_NOARGS)
+DOC(TGTimer, GetTimerStart, "SetTimerStart's value, a float.")
+METHOD(TGTimer, SetDelay, timers::set_delay, METH_O)
+DOC(TGTimer, SetDelay,
+    "The period between fires; <= 0 makes it a one-shot. Several periods\n"
+    "missed in one tick give ONE fire.\n"
+    "\n"
+    "The value must be a real number (a float, int, Decimal, Fraction:\n"
+    "__float__ or __index__); anything else, a str or bytes included,\n"
+    "raises TypeError here (nothing is parsed).")
+METHOD(TGTimer, GetDelay, timers::get_delay, METH_NOARGS)
+DOC(TGTimer, GetDelay, "SetDelay's value, a float.")
+METHOD(TGTimer, SetDuration, timers::set_duration, METH_O)
+DOC(TGTimer, SetDuration,
+    "The manager's ABSOLUTE time at which a repeating timer stops (not a\n"
+    "length from its start); <= 0: never.\n"
+    "\n"
+    "The value must be a real number (a float, int, Decimal, Fraction:\n"
+    "__float__ or __index__); anything else, a str or bytes included,\n"
+    "raises TypeError here (nothing is parsed).")
+METHOD(TGTimer, GetDuration, timers::get_duration, METH_NOARGS)
+DOC(TGTimer, GetDuration, "SetDuration's value, a float.")
+
+// ── TGTimerManager ──────────────────────────────────────────────────────────
+METHOD(TGTimerManager, AddTimer, timers::add_timer, METH_O)
+DOC(TGTimerManager, AddTimer,
+    "Add `timer` (a TGTimer: TypeError otherwise) and return its object id.\n"
+    "Conditions/ConditionAttacked.py:105 keys its forgiveness timers on this\n"
+    "return value and deletes them through DeleteTimer(id); a None return\n"
+    "silently disabled cancel. Re-adding a timer keeps its place in the\n"
+    "walk order.")
+METHOD(TGTimerManager, RemoveTimer, timers::remove_timer, METH_O)
+DOC(TGTimerManager, RemoveTimer,
+    "Remove a timer, given as the TGTimer or its GetObjID() int (as real\n"
+    "Appc's: Conditions/ConditionTimer.py:73, the only SDK call site, passes\n"
+    "the int; engine callers pass the object). Absent: nothing happens.")
+METHOD(TGTimerManager, DeleteTimer, timers::delete_timer, METH_O)
+DOC(TGTimerManager, DeleteTimer,
+    "Remove the timer with object id `obj_id` (absent: nothing happens).\n"
+    "An int, or a float equal to one, names an id; None or any other\n"
+    "hashable names none; an unhashable key raises TypeError.")
+METHOD(TGTimerManager, tick, timers::tick, METH_O)
+DOC(TGTimerManager, tick,
+    "Advance the clock by `delta`, then step every timer the manager held\n"
+    "when the tick began, in insertion order: a due timer posts its event\n"
+    "(self._event_manager.AddEvent, looked up per fire) and a finished one\n"
+    "is removed. A timer removed by an earlier handler this tick is still\n"
+    "stepped; one added waits for the next tick. A handler's exception\n"
+    "stops the walk and propagates (native/src/host/timer_bindings.h).\n"
+    "\n"
+    "`delta` must be a real number (a float, int, Decimal, Fraction:\n"
+    "__float__ or __index__); anything else, a str or bytes included,\n"
+    "raises TypeError here (nothing is parsed).")
+ENGINE(TGTimerManager, tick, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")
+METHOD(TGTimerManager, get_time, timers::get_time, METH_NOARGS)
+DOC(TGTimerManager, get_time,
+    "The manager's clock, in seconds (game time for g_kTimerManager).")
+ENGINE(TGTimerManager, get_time, "T20: an engine entry point, not BC surface; becomes a module function or goes with the Python it serves")

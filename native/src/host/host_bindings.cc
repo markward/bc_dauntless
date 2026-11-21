@@ -20,6 +20,7 @@
 #include "app_rows.h"
 #include "instance_dict.h"
 #include "method_getters.h"
+#include "method_table.h"
 #include "proximity_pass.h"
 #include "set_members.h"
 #include "set_iteration.h"
@@ -22791,6 +22792,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // ── The combat effect drain (effect_drain.h; Stage 9+10 D4) ───────────
     if (dauntless::host::effect_drain::install(m.ptr()) < 0) throw py::error_already_set();
     for (PyMethodDef& def : dauntless::host::method_getters::method_defs()) {
+        PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
+        if (fn == nullptr) throw py::error_already_set();
+        m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
+    }
+    // ── The generated method tables (method_table.h; C runtime phase 2 T6) ─
+    for (PyMethodDef& def : dauntless::host::method_table::method_defs()) {
         PyObject* fn = PyCFunction_NewEx(&def, nullptr, nullptr);
         if (fn == nullptr) throw py::error_already_set();
         m.add_object(def.ml_name, py::reinterpret_steal<py::object>(fn));
