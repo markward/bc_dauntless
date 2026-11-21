@@ -406,8 +406,8 @@ because the AI's fire scripts depend on host-loop state. Use it for *shape*
 ### What is still quadratic
 
 `gl.ai` → `pp:EngineAvoidObstacles` — avoidance no longer has its own GameLoop
-phase. `tick_collision_avoidance` was removed from `GameLoop.tick` and the work
-now runs as an `AvoidObstacles` preprocessor INSIDE `gl.ai`, so there is no
+phase. the standalone avoidance pass was removed from `GameLoop.tick` (and its
+Python port deleted 2026-11-21) and the work now runs as an `AvoidObstacles` preprocessor INSIDE `gl.ai`, so there is no
 `gl.avoidance` row to look for. The scan is still all-pairs: it walks
 `iter_set_objects(pSet)` per
 ship, i.e. all-pairs, with per-pair collision-mask and hull-piece work. Per

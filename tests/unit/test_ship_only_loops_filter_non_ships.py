@@ -7,8 +7,6 @@ objects — it just calls no-ops (and, worse, reads stub *values* into real
 arithmetic). See docs/superpowers/deferred/2026-07-13-vacuous-hasattr-sweep.md.
 
 Covered here:
-  * collision_avoidance._world_velocity — a Planet has no GetVelocity, so the
-    stub's components poisoned the relative-velocity solve.
   * warp._silence_ship_weapons — walks `_objects.values()` of the source set.
   * ship_motion's immobility gate — vacuously true on any non-ship.
   * DamageableObject.IsDying/IsDead — BC defines them there, we defined them
@@ -55,57 +53,6 @@ def _ship(name="Ship", loc=(0.0, 0.0, 0.0), radius=20.0):
     s.SetWorldLocation(TGPoint3(*loc))
     s.SetRadius(radius)
     return s
-
-
-# ── collision avoidance ──────────────────────────────────────────────────────
-
-
-def test_world_velocity_does_not_stub_probe_an_object_without_velocity(_watch_stubs):
-    """A Planet is an ObjectClass — GetVelocity lives on PhysicsObjectClass, so
-    it doesn't have one. _world_velocity called it anyway on every obstacle,
-    every avoidance evaluation: 4,924 recorded stub hits (heatmap ranks 7-10).
-    Ask whether the object implements the call instead."""
-    from engine.appc.collision_avoidance import _world_velocity
-
-    _world_velocity(Planet(200.0, "planet.nif"))
-
-    assert _watch_stubs() == {}
-
-
-def test_world_velocity_of_an_object_without_velocity_is_zero():
-    """The value read out must stay the zero vector — which is what the stub
-    already produced (TGPoint3.__init__ floats its args and _Stub.__float__ is
-    0.0), and what collisions._resolve_body forces for planets. Pinned so the
-    churn fix provably changes no behaviour."""
-    from engine.appc.collision_avoidance import _world_velocity
-
-    v = _world_velocity(Planet(200.0, "planet.nif"))
-
-    assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
-
-
-def test_ai_ship_avoids_a_planet_dead_ahead():
-    """Characterization: planet avoidance works today (the stub velocity
-    already floats to zero) and must keep working after the fix."""
-    from engine.appc import collision_avoidance
-    collision_avoidance.reset_avoidance_state()
-
-    pSet = App.SetClass_Create()
-    pSet.SetName("S")
-    App.g_kSetManager._sets["S"] = pSet
-
-    ship = _ship("Ship", loc=(0.0, 0.0, 0.0), radius=20.0)
-    ship.SetAI(object())
-    ship.SetVelocity(TGPoint3(0.0, 30.0, 0.0))   # 30 GU/s straight at it
-    pSet.AddObjectToSet(ship, "Ship")
-
-    planet = Planet(150.0, "planet.nif")
-    planet.SetWorldLocation(TGPoint3(0.0, 400.0, 0.0))
-    pSet.AddObjectToSet(planet, "Planet")
-
-    heading, speed = collision_avoidance._test_course_override(ship)
-
-    assert heading is not None, "no evasion against a planet dead ahead"
 
 
 # ── warp: silence weapons on the ships of a set, not every object ────────────

@@ -7,9 +7,7 @@ tick reproduces the last PS_SKIP_ACTIVE (ai_driver._tick_preprocessing's
 else-branch), leaving the contained AI suppressed and the ship steering on the
 TurnTowardDirection / SetImpulse setpoints already issued.
 
-Nothing in the existing avoidance suite covered this. Those 110 tests all call
-`tick_collision_avoidance()` -- the standalone driver -- which has no cadence
-and no preprocessor at all. This file drives the REAL path: tick_all_ai over a
+This file drives the REAL path: tick_all_ai over a
 ship carrying an SDK AvoidObstacles node, swapped at bind time by
 GetOptimizedVersion exactly as a mission's CreateAI builds it.
 """
@@ -24,7 +22,6 @@ from engine.appc.subsystems import HullSubsystem
 from engine.appc.ship_motion import tick_all_ship_motion
 from engine.appc.ai_driver import tick_all_ai
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc import collision_avoidance as ca
 
 
 # [scans, scans that returned an override], counted at the shipped scan's
@@ -66,7 +63,6 @@ def _load_galaxy(ship):
 @pytest.fixture(autouse=True)
 def _isolate():
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     yield
     App.g_kSetManager._sets.clear()
     App.g_kModelPropertyManager.ClearLocalTemplates()
@@ -119,7 +115,6 @@ def _run(attacker, charger, ticks=2400):
     closest = 1e18
     t = 0.0
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         tick_all_ai(game_time=t)
         tick_all_ship_motion(dt)
@@ -168,7 +163,6 @@ def _head_on_closest(delay, base, monkeypatch, pin):
     from engine.appc.math import reset_random_unit_vector_rng
     monkeypatch.setattr(ai_optimized, "AVOID_EVADING_UPDATE_DELAY_S", delay)
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     reset_random_unit_vector_rng()
     pin(base)
     _pSet, attacker, charger = _scene()
@@ -261,7 +255,6 @@ def _run_crowd(ships, ticks=900):
     t = 0.0
     closest = 1e18
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         tick_all_ai(game_time=t)
         tick_all_ship_motion(dt)
@@ -280,7 +273,6 @@ def _run_crowd_scan_profile(ships, ticks=300):
     t = 0.0
     per_tick = []
     for _ in range(ticks):
-        ca.invalidate_obstacle_snapshot()
         t += dt
         before = _SCAN_COUNT[0]
         tick_all_ai(game_time=t)
@@ -312,7 +304,6 @@ def test_scans_do_not_all_land_on_the_same_tick():
     objects — the structural claim is what matters here.
     """
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     pSet, ships = _crowd(n=8)
     per_tick = _run_crowd_scan_profile(ships, ticks=300)[1:]
     assert sum(per_tick) > 0, "nothing re-scanned; the scene is not exercising the cadence"
@@ -327,7 +318,6 @@ def _measure(delay, ticks=900):
     saved = ai_optimized.AVOID_EVADING_UPDATE_DELAY_S
     ai_optimized.AVOID_EVADING_UPDATE_DELAY_S = delay
     App.g_kSetManager._sets.clear()
-    ca.reset_avoidance_state()
     try:
         pSet, ships = _crowd()
         before = list(_SCAN_COUNT)

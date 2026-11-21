@@ -142,7 +142,6 @@ def tick_defensive_cloak(dt: float) -> None:
         _update_ship(ship, dt)
 
     # Drop state for ships that left play so the dicts can't grow unbounded
-    # (mirrors collision_avoidance.tick_collision_avoidance).
     live = {id(s) for s in ships}
     _defensive.intersection_update(live)
     for d in (_elapsed, _cooldown):

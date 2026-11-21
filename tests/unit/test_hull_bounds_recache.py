@@ -4,8 +4,7 @@
 attribute. Nothing changes a ship's pieces today (realize is idempotent), but
 the memo and the pieces it is derived from live in different slots, so a
 re-cache that writes one and not the other hands back a radius for geometry the
-ship no longer has — and `collision_avoidance`'s convergence gate is only sound
-while that radius encloses every piece.
+ship no longer has.
 """
 from engine.appc import hull_bounds as hb
 

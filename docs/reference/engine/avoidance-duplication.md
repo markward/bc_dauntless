@@ -1,5 +1,7 @@
 # Collision avoidance runs twice
 
+> **Historical (2026-11-21):** `engine/appc/collision_avoidance.py` (controller B below) and its test driver were deleted in the C runtime phase 1 clean-up. Every mention of that module or `tick_collision_avoidance` in this document describes a thing that no longer exists.
+
 > **Superseded 2026-11-17 (Stage 7a):** the engine-side replacement scan described below (`_replace_avoid_obstacles`, `course_override_for`) was removed. The registry's `AvoidObstacles` entry is the non-lethal wrapper with the SDK scan (native for a stock node). Read the rest as history.
 
 ## The finding
@@ -196,9 +198,8 @@ heading. None of those produce an early re-scan. Against the 15 s
 which is why this is tolerable rather than urgent — but the fix is an
 event-driven `ForceUpdate` on those edges, not a smaller cadence.
 
-`tick_collision_avoidance` still exists but is **no longer called by the engine**.
-It is retained as the driver for `tests/integration/test_collision_avoidance.py`,
-which exercises the same `_test_course_override` the preprocessor path uses.
+`tick_collision_avoidance` was left in place but **no longer called by the engine**,
+retained as the test driver; it was deleted 2026-11-21 (see the note at the top).
 
 ---
 

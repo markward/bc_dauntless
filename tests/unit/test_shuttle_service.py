@@ -1767,9 +1767,7 @@ def test_a_departing_shuttle_avoids_a_ship_on_its_line(world):
     its lane point (past where the in-system warp drops it, so flown at
     impulse), is flown round: no contact, never deeper than
     OBSTACLE_CLEARANCE into its bound, and the shuttle reaches its lane."""
-    from engine.appc import collision_avoidance
     App.g_kSystemWrapper.SetRandomSeed(1)       # AI update jitter
-    collision_avoidance.reset_avoidance_state()  # its flee-direction draws
     s = _only_the_first()
     assert _sim(120.0, until=lambda: s.phase is ss.Phase.DEPARTING) \
         is not None

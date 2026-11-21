@@ -2,7 +2,7 @@
 
 A crippled cloak-capable AI ship breaks off, cloaks, and repairs in hiding, then
 re-engages once healed or is flushed out by reserve exhaustion (Part B). This is
-an engine behavior overlaid on the SDK AI (same pattern as collision_avoidance):
+an engine behavior overlaid on the SDK AI:
 while a ship is DEFENSIVE its SDK AI will be suppressed (tick_all_ai skips it,
 Task 3), so the SDK CloakShip/focus lifecycle never fights this controller for
 the cloak.
@@ -65,7 +65,7 @@ LOG_FORCED_OUT, LOG_REPAIRED, LOG_TIMEOUT, LOG_HIDE = 0, 1, 2, 3
 
 def reset_defensive_cloak_state() -> None:
     """Clear all per-ship state (every row's). For test isolation / mission
-    swap (mirrors collision_avoidance.reset_avoidance_state). Takes no
+    swap. Takes no
     native entry: callable on an unconfigured mirror (the test-only
     `_unconfigure()`)."""
     if _host is not None:

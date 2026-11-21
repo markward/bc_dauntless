@@ -278,12 +278,11 @@ gain stays per-frame Python (only the player warps).
 
 ## ⚠️ Cadences 3 and 4 COMPOUND — and the combination is unmeasured
 
-Avoidance now lives *inside* the sleeping AI tree: `tick_collision_avoidance`
-was removed from `GameLoop.tick` (see `engine/core/loop.py:63-71`, and
+Avoidance now lives *inside* the sleeping AI tree: the standalone
+`tick_collision_avoidance` pass was removed from `GameLoop.tick` (and its module,
+`engine/appc/collision_avoidance.py`, deleted 2026-11-21; see
 [`avoidance-duplication.md`](avoidance-duplication.md) for why running it there
-made missions pay for avoidance twice and discard the first answer). The
-standalone `tick_collision_avoidance` function still exists in
-`engine/appc/collision_avoidance.py` but is now **called only from tests**.
+made missions pay for avoidance twice and discard the first answer).
 
 So worst-case re-decision latency is **0.25 s of cadence + up to 66 ms of sleep
 skew**.

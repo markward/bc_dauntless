@@ -65,7 +65,6 @@ Legend: **PRES** = no effect on game state. **GAME** = affects damage, AI choice
 | A3 | SDK `AI/Preprocessors.py:2291` FelixReportStatus line pick | S1 | PRES inside gameplay code (MIXED by location) |
 | A4 | SDK PlainAI: `Defensive.py:59`, `FollowThroughWarp.py:52,192,218`, `IntelligentCircleObject.py:296`, `Intercept.py:84`, `PhaserSweep.py:127`, `Ram.py:55`, `StationaryAttack.py:46`, `Warp.py:239`; Compound `FedAttack.py:13`, `NonFedAttack.py:13` | S1 | GAME |
 | A5 | `TGPoint3_GetRandomUnitVector` `engine/appc/math.py:462-474` (Flee, EvadeTorps, Warp, Preprocessors AvoidObstacles) | private `_unit_vector_rng` | GAME |
-| A6 | `collision_avoidance._rng` `engine/appc/collision_avoidance.py:114, 219-221` | private | GAME |
 | M1 | Missions in combat: `SDK/Maelstrom/Episode7/Episode7.py:111` (TorpedoFired), E8M2 `:759,854,887,949,983,5164`, E3M2 `DamageShip :3111-3184`, E7M1 waves `:1479-1656`, `CollisionAftermath :1894`; `SDK/MissionLib.py:5286` `GetRandomDamage`; `SDK/QuickBattle/QuickBattle.py:2850-2862`; `SDK/WarpSequence.py:173-692` | S1 | GAME |
 | M2 | Gameplay handlers with a line-pick draw: `SDK/MissionLib.py:3970,3975,4014,4097,4100` (friendly fire), `SDK/Bridge/HelmMenuHandlers.py:869,1314,1379,1395,2250,2285,2542`, `TacticalMenuHandlers.py:1248,1258,1315,1379`, `ScienceCharacterHandlers.py:454,477`, `EngineerMenuHandlers.py:333,341`, others in `Bridge/*` | S1 | PRES draws inside GAME handlers (MIXED) |
 | R1 | Radiation `engine/appc/radiation.py:67,92,102,105` | private, **unseeded** `random.Random()` | GAME (outages) |
@@ -111,7 +110,6 @@ Not reached by the engine: `Effects.ObjectExploding/CreateObjectExplosion/Torped
 
 | Generator | Seed | Use | Keep or join P |
 |---|---|---|---|
-| `collision_avoidance._rng` (`:114`) | fixed `0xC0111DE`, reseeded in `reset_avoidance_state` (`:140`) | AI flee candidates | **Keep** (gameplay) |
 | `math._unit_vector_rng` (`:450`) | fixed `0xF1EEC0DE`, reset per test (`tests/conftest.py:1646-1655`) | AI | **Keep**. If `Effects.CollisionEffect` is ever run, put it in the scope so its `GetRandomUnitVector` uses P. |
 | `hull_discharge` (`:40`) | fixed 2027, reset per mission (`host_loop.py:5042`) | nebula sparks VFX | Could join P. Already isolated: **leave** (no benefit). |
 | `nebula_thunder` (`:42`) | fixed 1337, reset per mission (`host_loop.py:5040`) | flash and sound | **Leave** |

@@ -22,8 +22,7 @@ is the frozen walk
 pair order -- and with it ET_OBJECT_COLLISION / ET_PLANET_COLLISION order --
 is unchanged (tests/unit/test_stage4c_collidables_roster.py). No Python walk
 of set membership runs here. ``collisions.iter_collidables`` stays ONLY
-for collision_avoidance's test-only driver (tick_collision_avoidance has no
-engine caller, pinned by test_avoid_obstacles_engine_node.py).
+as a frozen oracle (tests/helpers/collision_oracle.py).
 
 THE DRIVER (``tick``). The roster (above) less its refused entries
 (below) is held in a list for the whole step so no object it names is

@@ -155,7 +155,7 @@ highest-signal checklist because each is a discrete engine capability a doctrine
 | **Fire Preprocess** | weapon firing (`FireScript`) | ✅ wired — `CodeAISet` is dispatched at bind, `engine/appc/ai.py:~921` (the `_ensure_fire_script_initialized` this row used to cite was deleted; see `docs/reference/engine/npc-ai-contract-review-2026-09-19.md` §5) |
 | **Select Target** | target selection + damage tracking (`SelectTarget`) | ✅ wired — `ai_driver.py:_ensure_select_target_initialized` (line 312) |
 | **Alert Level** | alert-state escalation | ✅ works — handled via the generic `GotFocus` path (`ai_driver.py:242`); `ShipClass.SetAlertLevel` implemented (`ships.py:474`, collapses the XO-menu layer) |
-| **Avoid Obstacles** | collision avoidance | ⚠️ partial — [`collision_avoidance.py`](../../../engine/appc/collision_avoidance.py) (188 ln) referenced from `core/loop.py`; minimal vs. SDK |
+| **Avoid Obstacles** | collision avoidance | ✅ the SDK `AvoidObstacles` preprocessor runs (native scan for a stock node, `engine/appc/ai_optimized.py`); the old standalone Python port `collision_avoidance.py` was deleted 2026-11-21 |
 | **Tractor Beam Docking** | docking-stage tractor | ⚠️ tractor weapon + VFX shipped (`TractorBeamSystem`, modes); the *docking-sequence* AI (`AI/Compound/DockWithStarbase.py`) is unverified end-to-end |
 | **Cloaking** | stealth attack behaviour | ✅ **implemented** — `ShipClass.GetCloakingSubsystem` returns the real subsystem (`ships.py:992`); returns `None` only for hulls with no `CloakingSubsystemProperty`, which is the faithful behaviour. Corrected 2026-08-09 — see note below |
 | **Starbase Attack** | stationary-target doctrine | depends on Compound + the conditions below |
@@ -407,9 +407,8 @@ Ordered by leverage.
    See the residual note in §4.
 2. ~~**`RandomAI` dispatch (Gap A1).**~~ ✅ **DONE 2026-06-29 (`f631cf31`)**, end-to-end test
    added 2026-08-06. See Gap A1 above.
-3. **`Avoid Obstacles` / collision-avoidance.** Currently partial; the Compound doctrines assume
-   ships don't fly through each other / terrain. Compare `collision_avoidance.py` against the
-   SDK preprocessor.
+3. **`Avoid Obstacles` / collision-avoidance.** The SDK preprocessor runs (see the table row above); the
+   standalone `collision_avoidance.py` port is deleted. Re-check any remaining gap against `ai_optimized.py`.
 
    **Queried 2026-08-11 — the reference cannot close this one yet, and it says why.**
    "obstacle avoidance preprocessor" returns `below-relevance-floor` (best 0.26), and the
@@ -506,7 +505,6 @@ actually *hit at runtime*, which is what separates a live bug (Gaps C1/C2) from 
   [`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py),
   [`engine/appc/ship_motion.py`](../../../engine/appc/ship_motion.py),
   [`engine/appc/ships.py`](../../../engine/appc/ships.py),
-  [`engine/appc/collision_avoidance.py`](../../../engine/appc/collision_avoidance.py),
   [`engine/appc/sensor_detection.py`](../../../engine/appc/sensor_detection.py),
   [`engine/core/loop.py`](../../../engine/core/loop.py).
 - **SDK runtime authored by the editor:** `sdk/Build/scripts/AI/` (`PlainAI/`, `Compound/`,

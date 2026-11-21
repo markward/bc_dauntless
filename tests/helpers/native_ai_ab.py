@@ -373,12 +373,10 @@ def _rng_tail():
     in the NUMBER of draws shows here even if no row did."""
     import random
     import App
-    from engine.appc import collision_avoidance
     from engine.appc.math import TGPoint3_GetRandomUnitVector
     vec = TGPoint3_GetRandomUnitVector()
     return ["rng", random.random().hex(),
             App.g_kSystemWrapper.GetRandomNumber(1 << 30),
-            collision_avoidance._rng.random().hex(),
             [float(c).hex() for c in (vec.x, vec.y, vec.z)]]
 
 

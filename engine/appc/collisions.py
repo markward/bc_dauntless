@@ -244,7 +244,7 @@ def _resolve_body(obj, position: TGPoint3 = None) -> "_Body":
     `position`, when given, is a pre-fetched world location (from a bulk
     get_positions() call in resolve_collisions) — avoids one boundary
     crossing per object. Defaults to obj.GetWorldLocation() so direct callers
-    (unit tests, collision_avoidance.py) are unaffected."""
+    (unit tests) are unaffected."""
     from engine.appc.ships import ShipClass
     from engine.appc.debris_chunk import DebrisChunk
     center = position if position is not None else obj.GetWorldLocation()

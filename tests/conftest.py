@@ -1937,8 +1937,7 @@ def _reset_leakable_engine_globals_body():
         _presrng_h.presrng_set_log(None)
     except Exception:
         pass
-    # Defensive-cloak controller: per-ship DEFENSIVE mode set (mirrors
-    # collision_avoidance's per-tick reconciliation) leaks between tests
+    # Defensive-cloak controller: per-ship DEFENSIVE mode set leaks between tests
     # since nothing else clears it. A ship id surviving from a prior test
     # would suppress tick_all_ai for an unrelated test's ship.
     try:

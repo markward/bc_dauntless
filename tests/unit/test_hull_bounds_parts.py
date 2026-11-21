@@ -155,8 +155,8 @@ def test_a_severed_parts_pieces_leave_hull_spheres_world(monkeypatch):
 
 
 def test_a_severed_parts_pieces_leave_hull_spheres_near(monkeypatch):
-    """hull_spheres_near is the one collisions.py and collision_avoidance.py
-    actually call, and it has its own body-frame fast path — so it needs its
+    """hull_spheres_near is the one the collisions.py fallback
+    actually calls, and it has its own body-frame fast path — so it needs its
     own assertion, not the world variant's."""
     from engine.appc.math import TGPoint3
     ship = _Ship()

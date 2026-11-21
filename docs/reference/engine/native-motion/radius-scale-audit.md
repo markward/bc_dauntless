@@ -300,7 +300,6 @@ Only objects with scale ≠ 1 change (§5.3). Headless, an SDK hardpoint rock ha
   - `tests/unit/test_rock_death.py:515-540`;
   - `tests/unit/test_rock_create.py`;
   - `tests/unit/test_hull_bounds.py:94-100` (the DockWithStarbase shrink);
-  - `tests/integration/test_collision_avoidance.py:680-702`;
   - `tests/unit/test_native_combat_mirror.py`;
   - `tests/unit/test_physics_object.py:119-123`.
 - **Need new cases:** K4 with `SetScale` (Python + C++); `GetRadius` = base × scale with the guard; `GetBaseRadius`; the ProximityCheck override.
@@ -426,9 +425,6 @@ already), engine/cameras/director.py:46, projectiles.py:309 Torpedo (`_rad` prop
 | engine/appc/collisions.py:156 | `contact_radius` | world_radius | collidable | DOUBLE via helper | same |
 | engine/appc/collisions.py:293 | `_resolve_body` | world_radius | collidable | DOUBLE via helper | same (`_Body.radius`) |
 | engine/appc/collisions.py:377, :381 | `_deepest_piece_overlap` | world_radius | pair objects | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:388 | `_avoid_objects` | world_radius | own ship | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:487 | `_test_course_override` | world_radius | own ship | DOUBLE via helper | same |
-| engine/appc/collision_avoidance.py:846 | `_build_obstacle_snapshot` | world_radius | obstacles | DOUBLE via helper | same |
 | engine/appc/splash_damage.py:71 | `apply` | world_radius | target | DOUBLE via helper | same |
 | engine/appc/splash_damage.py:99 | `_impact_point` | world_radius | target | DOUBLE via helper | same |
 | engine/appc/projectiles.py:1019 | `update_all` (hull-sphere hit) | world_radius | ship | DOUBLE via helper | same. Native twin k3_projectiles.cc:764. |
@@ -713,9 +709,6 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 | engine/appc/combat.py:135 | `_resolve_hit_point` (sphere fallback) |
 | engine/appc/combat.py:972 | `bubble_bound_radius` |
 | engine/appc/camera_modes.py:288 | `_target_radius` |
-| engine/appc/collision_avoidance.py:388 | `_avoid_objects` |
-| engine/appc/collision_avoidance.py:487 | `_test_course_override` |
-| engine/appc/collision_avoidance.py:846 | `_build_obstacle_snapshot` |
 | engine/appc/projectiles.py:1019, :1041 | `update_all` (hull sphere hit, ray backoff) |
 | engine/appc/splash_damage.py:71 | `apply` |
 | engine/appc/splash_damage.py:99 | `_impact_point` |
@@ -733,8 +726,8 @@ Snapshot: `project/combat_threading` @ `2369cba41`. Read-only.
 |---|---|---|---|
 | engine/appc/combat.py:313-341 | `_hull_box_for(ship)` (**HELPER**) | cached `_shield_hull_box` (centre, half) x `GetScale()` | unchanged (hull box, not radius). Callers (7 Python): combat.`shield_bubble_entry:428`, `_shield_face_from_hit_point:565`, `bubble_bound_radius:982`; collisions.`_bubble_contact:470`, `resolve_collisions:1178`; cameras/zoom_fit.`target_extent:37`; native guard lists native_combat.py:4715/5799/6251. |
 | engine/appc/hull_bounds.py:150 | `hull_spheres_world` | piece centre and piece radius x scale | unchanged (hull-piece cache, not `_radius`). Caller: `point_is_inside_hull:241`. |
-| engine/appc/hull_bounds.py:201 | `hull_spheres_near` | same, body-frame cull | unchanged. Callers: collisions.py:376/380, collision_avoidance.py:602. |
-| engine/appc/hull_bounds.py:343-369 | `bound_radius` | memoised piece reach x scale | unchanged (piece-derived, not GetRadius). Caller: collision_avoidance.`_build_obstacle_snapshot:853`. |
+| engine/appc/hull_bounds.py:201 | `hull_spheres_near` | same, body-frame cull | unchanged. Caller: collisions.py:376/380 (collision_avoidance.py, deleted 2026-11-21, was the other). |
+| engine/appc/hull_bounds.py:343-369 | `bound_radius` | memoised piece reach x scale | unchanged (piece-derived, not GetRadius). |
 | engine/host_loop.py:6616-6645 | `_ship_world_matrix(ship, natural_scale)` | render matrix scale `natural_scale * GetScale()` | unchanged. Callers host_loop.py:7098, :8403 (`BC_MODEL_SCALE`). |
 | engine/host_loop.py:6689-6706 | `_apply_live_world_transform` | render matrix `natural_scale * GetScale()` | unchanged; but the planet `natural_scale` fed in at 7175/8491 must be computed from the BASE radius (A.1). Callers 7175, 8491, 10233, 10276. |
 | engine/host_loop.py:10205-10213 | `_sync_instance_transforms` (player, interpolated) | render matrix `model_scale * GetScale()` | unchanged |

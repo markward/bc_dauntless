@@ -187,7 +187,7 @@ Classes: **REPORT** (handlers observe, show UI or score; a one-tick-later delive
 
 - **S1 `App.g_kSystemWrapper.GetRandomNumber`**: one `random.Random` (`App.py:998-1003`, project root shim), also drawn by AI scripts, missions (`Maelstrom/Episode7/Episode7.py:88-152`, E8M2 `KessoksAttacked`), `Effects` (`Effects.CreateDebrisSparks` draws 2) and the death cascade's gameplay rolls (DC:131-176 and DC:227-257: throes length DC:137-151, blast spacing DC:166-176 (planned at `death_cascade.begin`, i.e. before E13), blast scale DC:`roll_blast_scale`, `rand(10) < 3` → `AddDamage` → `apply_hit`, DC:243-246).
 - **S2 module-level `random`** (the process-global stream): drawn by `ObjectClass.GetRandomPointOnModel` (OBJ:362-405; also chooses among renderer surface points, OBJ:389), `particles` controller seeds (`engine/appc/particles.py:9, 65`), `debris_chunk` default (`engine/appc/debris_chunk.py:18, 131`), and by **AI** (`engine/appc/ai_driver.py:1008`, `random.choice(ai._untried)`).
-- Private streams (safe): radiation `self._rng` (RAD:67), rock gravel `random.Random(crc)` (RD:167), avoidance (`engine/appc/collision_avoidance.py:114`), unit vectors (`engine/appc/math.py:450`).
+- Private streams (safe): radiation `self._rng` (RAD:67), rock gravel `random.Random(crc)` (RD:167), unit vectors (`engine/appc/math.py:450`).
 
 ### 4.2 Table (current tree, after Task 2)
 

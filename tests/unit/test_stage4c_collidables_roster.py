@@ -214,7 +214,7 @@ def _scene(seed):
 
 def test_the_stage_never_walks_iter_collidables(monkeypatch):
     """The per-frame Python walk is gone from the stage: the roster serves
-    the members (the walk itself stays for collision_avoidance)."""
+    the members (the walk itself stays as the frozen oracle)."""
     s = _set("S")
     for i in range(3):
         ship = ShipClass_Create("Ship%d" % i)

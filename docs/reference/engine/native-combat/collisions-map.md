@@ -45,7 +45,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 
 ### 1.3 What one call does (`tick_collisions`, COL:1225-1241)
 
-1. `iter_collidables()` (COL:1205-1222; **since Stage 4c Task 3 the live walk is the native `Collidables` roster via `combat_collidables`; this function survives as a frozen oracle (tests/helpers/collision_oracle.py) plus collision_avoidance's test-only driver**): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
+1. `iter_collidables()` (COL:1205-1222; **since Stage 4c Task 3 the live walk is the native `Collidables` roster via `combat_collidables`; this function survives as a frozen oracle (tests/helpers/collision_oracle.py) only**): every `ShipClass` (rocks included) and `Planet` (moons, suns) with `GetRadius() > 0` in **every** set in `g_kSetManager._sets`, plus live `DebrisChunk`s.
 2. `_apply_overlay_all(objects, dt)` (COL:1037-1054): each object's `_collision_velocity` overlay displaces it by `overlay × dt` (`SetTranslateXYZ`) and decays by `exp(-dt / 0.5)` (`COLLISION_DECAY_TAU`, COL:26). Runs even when the dev "Disable Collisions" toggle is on.
 3. Dev toggle `disable_collisions_active()` → return (COL:1237-1239).
 4. Filter `_collisions_enabled` (COL:238-259): the SDK `SetCollisionsOn` flag **and** `not is_ship_warping(obj)` (warp suppression).
@@ -65,7 +65,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 ### 1.4 Contacts that are NOT in `tick_collisions`
 
 - **Minor rocks** (`engine/rocks/minor_contact.py:100-128`) and **large field rocks** (`engine/rocks/scenery_contact.py:63-163`) are swept **natively inside `frame()`** (`native/src/host/host_bindings.cc:1519-1564`: `step_minor_field`, `step_near_field`) against the player's **drawn instance** (`player_box_of`, `inst->world`), and drained by Python the next frame (HL:12856-12857). They are player-only, render-side, and use game time only for throttles. Scenery contact writes the player's overlay + translate and calls `apply_hit` (scenery_contact.py:110-143); no collision events (scenery_contact.py:16-18).
-- **Collision avoidance** (AI preprocessor inside `gl.ai`, LP:57-58 and LP:77-86) reads the overlay through `collision_avoidance.py:195-198` and its obstacle snapshot is invalidated each tick (LP:31-35).
+- **Collision avoidance** (AI preprocessor inside `gl.ai`, LP:57-58 and LP:77-86) (the SDK `AvoidObstacles` scan, native for a stock node) no longer reads the overlay: the Python port `collision_avoidance.py` that did was deleted 2026-11-21.
 
 ---
 
@@ -73,7 +73,7 @@ The comment above the call states the intent: "Runs once per render frame after 
 
 | Mover | Cadence / dt | What it writes | Interaction with collisions |
 |---|---|---|---|
-| `tick_all_ship_motion` (LP:105-106; `ship_motion.py:154-300`) | per tick, `TICK_DELTA` | translate (`GetTranslate`+v·dt) and `SetVelocity` (ship_motion.py:265-298) | Collision response **never writes `GetVelocity`**, only the overlay and translates. Motion integrates from the current translate, so de-penetration and overlay displacement carry into the next tick's position; the impulse does **not** feed back into motion's velocity (grep: only COL and collision_avoidance read `_collision_velocity`). |
+| `tick_all_ship_motion` (LP:105-106; `ship_motion.py:154-300`) | per tick, `TICK_DELTA` | translate (`GetTranslate`+v·dt) and `SetVelocity` (ship_motion.py:265-298) | Collision response **never writes `GetVelocity`**, only the overlay and translates. Motion integrates from the current translate, so de-penetration and overlay displacement carry into the next tick's position; the impulse does **not** feed back into motion's velocity (grep: only COL reads `_collision_velocity`). |
 | `rocks.motion.tick_all` (LP:108-110; `engine/rocks/motion.py:18-21` → `drift.step`) | per tick | translate | same as above |
 | `rock_death.advance` (LP:112-114) | per tick | rock retirement | a collision kill's rock begins death inside `apply_hit`; retirement follows in a later GameLoop tick (inventory R4) |
 | `_PlayerControl.apply` (manual player) | **per frame, `_player_dt`**, after all GameLoop ticks, before combat (HL:12572) | rotation, `SetVelocity`, translate (HL:3484-3496); publishes body-frame angular velocity for the collision model (HL:3168-3179) | today collisions run after it, so the drawn player is always de-penetrated |

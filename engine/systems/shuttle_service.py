@@ -959,8 +959,8 @@ def _release_dock(shuttle: Shuttle) -> None:
 
 def _avoiding(ship, ai):
     """`ai` inside BC's AvoidObstacles preprocessor, built as the SDK's own
-    compound AIs build it (E1M1_AI_Shuttle1.py; the engine binds its port,
-    engine/appc/collision_avoidance.py, in place of the Python class).
+    compound AIs build it (E1M1_AI_Shuttle1.py; the engine swaps in its optimised
+    node, engine/appc/ai_optimized.py, in place of the Python class).
     Controller ruling R10: every open-space leg and hold avoids obstacles;
     the bay and circling legs do not (the target station's collision mask
     keeps it out of the scan where a wrapped leg flies at it). Finishes

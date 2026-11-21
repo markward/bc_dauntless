@@ -136,8 +136,8 @@ out.
   (`Torpedo_Cast().GetObjID`) are resolved but unmarked. Rows 22–26/32–33
   (`PhaserSystem.CanFire`, `GetAmmo`, `GetNumShields`, 2 runs) come from
   `engine/ui/ai_inspector_model.py`, not the SDK.
-- `collision_avoidance.py` docstring (:19–30) describes a caller that no longer
-  exists; `tick_collision_avoidance` is reached only by tests.
+- (Resolved 2026-11-21: `collision_avoidance.py`, whose docstring described a
+  caller that no longer existed, was deleted.)
 - Memory note `project_optimizedfirescript_stub_breaks_orders`: the
   `isinstance` crash is fixed; the residual is #11 above.
 - `event-emitter-gaps.md` #12 (`ET_SET_WARP_SEQUENCE`): emitter is real, state
