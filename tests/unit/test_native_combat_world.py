@@ -370,7 +370,9 @@ def _build_world(tag):
     mapped = _set("Belaruz1")
     region_hooks.mark_mapped(mapped)
     plain = _set("world_plain_" + tag)
-    a, b, c = (App.ShipClass_Create(tag + n) for n in ("a", "b", "c"))
+    from tests.helpers.rowless import ship_before_configure
+    make = App.ShipClass_Create if nc._enabled else ship_before_configure
+    a, b, c = (make(tag + n) for n in ("a", "b", "c"))
     for ship in (a, b, c):
         mapped.AddObjectToSet(ship, ship.GetName())
     mapped.RemoveObjectFromSet(tag + "a")

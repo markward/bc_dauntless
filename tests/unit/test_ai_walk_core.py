@@ -571,7 +571,7 @@ def test_root_lists_read_back_as_fresh_lists_and_deactivate_resets_them():
     assert row["ain_active"] == [handle_of(root)]
     assert row["ain_active_set"] == 1 and row["ain_focused_set"] == 1
     assert "_active_nodes" not in root.__dict__     # owned-guard: the row is the only copy
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     assert ai_fields.attr(root, "_active_nodes") == [] and ai_fields.attr(root, "_focused_preprocessors") == []
 
 

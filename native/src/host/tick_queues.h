@@ -55,4 +55,9 @@ int drain_condition_events();
 // ConditionChanged, ai_native_objects.cc): the event queued. 0.
 int post_condition_event(PyObject* evt);
 
+// `tickq_post_alert(ship, level)` for a C caller (ShipClass.ProcessEvent's
+// alert step, ships_native.cc): `ship.SetAlertLevel(level)` queued for the
+// next drain. 0.
+int post_alert_level(PyObject* ship, PyObject* level);
+
 }  // namespace dauntless::host::tickq

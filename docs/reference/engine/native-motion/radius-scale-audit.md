@@ -4,6 +4,8 @@
 
 # Radius / scale audit: making `GetRadius()` the scaled world radius
 
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
 > **Historical (before Stage 11+12):** the sites `collisions.spheres_clear` and `debris_chunk._release_parent_mask_if_clear` (and `collision_oracle`) named here no longer exist as Python: the collision walk and the debris chunk tick are native, `debris_chunk.tick` is a C call, and `combat_step_frames` is deleted. Their radius reads now come from rows and C state.
 
 > **2026-11-10:** the committed golden-fight recordings are retired (`tests/fixtures/golden_fights/`, `golden_fight.record/check` and the `UPDATE_COMBAT_GOLDEN` re-record switch are gone). The scenes remain as invariant tests plus a live Python-vs-native motion check, and are compared across commits by `tools/golden_ab.py` (spec `docs/superpowers/specs/2026-11-10-golden-ab-and-github-ci-design.md`, Part B). References below to recordings and `UPDATE_COMBAT_GOLDEN` are historical.

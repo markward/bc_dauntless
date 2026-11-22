@@ -278,8 +278,10 @@ class World:
     def record(self):
         row = [self._torp_row(t) for t in self.torps]
         for s in self.order:
+            # The slot itself: a ship with no row refuses its C getter
+            # (C runtime phase 2 Task 13); the recorder reads either way.
             row.append((self.label(s),
-                        _hx(float(s.GetHull().GetCondition()))))
+                        _hx(float(s._hull.GetCondition()))))
         row.append(("scan", self._scan_row()))
         observer = self.ships.get("Vorcha")
         if observer is not None and type(projectiles._active) is \

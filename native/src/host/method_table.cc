@@ -22,6 +22,7 @@
 #include "set_iteration.h"        // SetClass iteration and lookup
 #include "ship_motion_native.h"   // the ship motion API
 #include "travel_native.h"        // the in-system warp
+#include "ships_native.h"         // the ship family's non-motion surface
 #include "subsystem_match.h"      // the rating's match callbacks
 #include "subsystems_native.h"    // the subsystem family
 #include "subsystems_native_fns.h"  // its member accessors

@@ -254,9 +254,12 @@ def test_has_ai_is_pushed_when_the_mirror_goes_live():
     from engine.appc.ships import ShipClass
     native_combat._unconfigure()
     got, lost = ShipClass(), ShipClass()
-    lost.SetAI(PlainAI())
-    got.SetAI(PlainAI())
-    lost.ClearAI()
+    # SetAI / ClearAI refuse a ship with no native record (C runtime phase 2
+    # Task 13, ruling T14-1): the root is written through the bridge's owned
+    # descriptor, whose deferred push this pins (Task 20 deletes both).
+    lost._ai = PlainAI()
+    got._ai = PlainAI()
+    lost._ai = None
     assert handle_of(got) is None and handle_of(lost) is None
     native_combat.configure({})
     assert (_has_ai(got), _has_ai(lost)) == (1, 0)

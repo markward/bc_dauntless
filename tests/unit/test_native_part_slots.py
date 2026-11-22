@@ -527,6 +527,10 @@ def test_before_configure_pushes_nothing(monkeypatch):
     The stale-ship sweep may still ask which ships are stale (a read:
     none, with no row)."""
     bop, galaxy = _make_scene()
+    # Found while the ship has its record: a ship with none refuses
+    # GetSubsystems (C runtime phase 2 Task 13, ruling T14-1).
+    sub, _names = _wing_cannon(bop)
+    phasers = galaxy.GetPhaserSystem()
     nc._unconfigure()
     try:
         extra = ss.ShipSubsystem("Extra")
@@ -540,15 +544,16 @@ def test_before_configure_pushes_nothing(monkeypatch):
         nc.resolve_stale_part_slots([bop, galaxy])
         nc.resolve_part_slots(bop)
         nc.push_mount_order(bop)
-        sub, _names = _wing_cannon(bop)
         _set_physical_parent(bop, sub)
         _set_preview(bop, sub)
         _clear_preview(bop, sub)
         _subsystem_position(bop, sub, monkeypatch)
         _subsystem_property(bop, sub, monkeypatch)
         _rig_restore(bop, sub, monkeypatch)
-        galaxy.GetPhaserSystem().AddChildSubsystem(extra)
-        galaxy.SetCloakingSubsystem(cloak)
+        phasers.AddChildSubsystem(extra)
+        # A slot write on a ship with no record refuses, nothing pushed.
+        with pytest.raises(RuntimeError, match="no native record"):
+            galaxy.SetCloakingSubsystem(cloak)
         part_severance.sever(bop, None, "left wing01")
         part_severance.reset_ship(bop)
         # The collision piece mirror has no switch (our design: the native

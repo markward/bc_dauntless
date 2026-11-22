@@ -1,5 +1,7 @@
 # Launch-script cache (workstream F): code map
 
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
 > *Built 2026-11-02 as the launch deferral (spec `2026-11-02-combat-launch-deferral-design.md` §10): launches go through `SPAWN` at the boundary; this map is the pre-build snapshot.*
 
 > **Superseded in part (2026-11-03, fire control native only):** the Python launch path (`_spawn_torpedo`, `_spawn_projectile`, `_launch_reads`, `_defer_spawn`), the launch-patch check and the launch-time bake (`_baked_offset`) are deleted. A launch the kernel cannot make is a counted no-fire, not a hand-back. A tube with no ammo type launches slot 0's script from the cache, and a stale cache is re-pushed at the next K1 entry. See `docs/superpowers/specs/2026-11-03-fire-control-native-only-design.md` §6.

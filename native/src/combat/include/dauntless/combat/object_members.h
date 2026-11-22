@@ -20,6 +20,7 @@
 #pragma once
 
 #include <string>
+#include <cstdint>
 
 namespace dauntless::combat {
 
@@ -51,6 +52,18 @@ struct ObjectMembers {
     // native/src/host/travel_native.h): one AI warp per StopInSystemWarp
     // cycle (the deleted `__dict__["_warp_consumed"]`).
     bool warp_consumed = false;
+    // ── ShipClass (C runtime phase 2 Task 13; native/src/host/
+    // ships_native.h): the identity a hardpoint's ShipProperty copies in
+    // (SetupProperties) and the plain flags. The strings (ship name, AI
+    // string, model file, death explosion sound, death script) and the raw
+    // net type are Python objects, held in the instance dict.
+    std::int64_t genus = 0, species = 0, affiliation = 0;
+    double damage_resolution = 0.0;
+    double specular_ks = 0.0;
+    bool specular_ks_set = false;  // None until SetSpecularKs
+    std::int64_t net_player_id = -1;
+    bool docked = false;
+    bool destroy_broken_systems = true;
 };
 
 }  // namespace dauntless::combat

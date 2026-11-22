@@ -177,7 +177,6 @@ _OVERRIDES = (
     ("engine.appc.actions", "TGAction"),
     ("engine.appc.actions", "TGSequence"),
     ("engine.appc.actions", "TGActionManager"),
-    ("engine.appc.ships", "ShipClass"),
     ("engine.appc.characters", "CharacterClass"),
     ("engine.appc.windows", "_STStylizedWindow"),
     ("engine.appc.tg_ui.st_widgets", "STWarpButton"),
@@ -192,6 +191,19 @@ def test_process_event_overrides_still_win(module, qualname):
     fn = cls.ProcessEvent
     assert isinstance(fn, types.FunctionType), fn
     assert fn.__qualname__ == qualname + ".ProcessEvent"
+
+
+def test_ship_class_overrides_with_its_own_c_method():
+    """C runtime phase 2 Task 13: ShipClass.ProcessEvent (the alert step) is
+    a C method of the ship family's table, still its own override of the
+    TGEventHandlerObject chain's."""
+    import _dauntless_host as _h
+    from engine.appc.events import TGEventHandlerObject
+    from engine.appc.ships import ShipClass
+    mine = vars(ShipClass)["ProcessEvent"]
+    assert type(mine).__name__ == "method_descriptor"
+    assert mine is not vars(TGEventHandlerObject)["ProcessEvent"]
+    assert "ProcessEvent" in dict(_h.method_table("ShipClass"))
 
 
 def test_an_override_is_called_and_reaches_the_c_chain_through_super():

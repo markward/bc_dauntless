@@ -31,7 +31,15 @@ from tests.helpers import state_probe
 
 
 def _groups(ship):
-    """The weapon systems, in the walk's order."""
+    """The weapon systems, in the walk's order, through the getters (the
+    frozen reference honours a patch of them). A ship with no row, whose C
+    getters refuse since C runtime phase 2 Task 13 (ruling T14-1), is read
+    from its slots, as the deleted getters' ``return self._phaser_system``
+    read them."""
+    import _dauntless_host as _h
+    if _h.handle_of(ship) is None:
+        return (ship._phaser_system, ship._pulse_weapon_system,
+                ship._tractor_beam_system, ship._torpedo_system)
     return (ship.GetPhaserSystem(), ship.GetPulseWeaponSystem(),
             ship.GetTractorBeamSystem(), ship.GetTorpedoSystem())
 

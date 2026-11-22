@@ -38,11 +38,10 @@ namespace dauntless::host::method_getters::detail {
 // Where C can prove a step's answer it computes it in doubles instead, with
 // the same IEEE operations in the same order (file-local, -ffp-contract=off):
 //
-// * `self.GetWorldLocation()` / `self.GetWorldRotation()` reach the Task 2
-//   store getters (the type resolves the name to that fixed descriptor,
-//   found by its PyMethodDef, under object's __getattribute__, per type
-//   version; the instance dict does not shadow it): the store is read
-//   directly, no TGPoint3 / TGMatrix3 built. Else the method call.
+// * `self.GetWorldLocation()` / `self.GetWorldRotation()` are the Task 2
+//   store getters' C functions, always (C runtime phase 2 Task 13: native
+//   code never calls a patch or a subclass override, method_table.h THE
+//   RULE): the store is read directly, no TGPoint3 / TGMatrix3 built.
 // * A point's coordinates are its slots' doubles where it is an exact
 //   TGPoint3 whose class is stock (below) and whose three slots hold exact
 //   floats: `p.x` is then the slot's float. Same for TGMatrix3's m01 / m11
@@ -324,7 +323,6 @@ const RelposConsts* relpos_consts() {
 TypeVerdicts g_loc_verdicts{};
 namespace {
 
-TypeVerdicts g_rot_verdicts{};
 
 // A point the body reads: its doubles where provable, else (or also) the
 // object.
@@ -345,8 +343,7 @@ struct Pt {
 // read (no object any Python can reach) leaves doubles; an object's
 // coordinates are read by the caller where the body reads them.
 int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
-    if (reaches_fixed(g_loc_verdicts, self, k.get_world_location,
-                      "ObjectClass.GetWorldLocation")) {
+    {  // the store getter's C function, never a patch (Task 13; THE RULE)
         PyObject* x = read_xform(self);
         if (x == nullptr) return -1;
         std::uint32_t i, g;
@@ -370,8 +367,6 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
             out->have = true;
             return 0;
         }
-    } else {
-        out->obj.reset(PyObject_CallMethodNoArgs(self, k.get_world_location));
     }
     return out->obj ? 0 : -1;
 }
@@ -379,8 +374,7 @@ int relpos_location(PyObject* self, const RelposConsts& k, Pt* out) {
 // `forward = self.GetWorldRotation().GetCol(1)`. 0, or -1 with the error.
 int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
     Own rot;
-    if (reaches_fixed(g_rot_verdicts, self, k.get_world_rotation,
-                      "ObjectClass.GetWorldRotation")) {
+    {  // the store getter's C function, never a patch (Task 13; THE RULE)
         PyObject* x = read_xform(self);
         if (x == nullptr) return -1;
         std::uint32_t i, g;
@@ -406,8 +400,6 @@ int relpos_forward(PyObject* self, const RelposConsts& k, Pt* out) {
             }
             rot.reset(make_matrix(m));
         }
-    } else {
-        rot.reset(PyObject_CallMethodNoArgs(self, k.get_world_rotation));
     }
     if (!rot) return -1;
     if (col1_doubles(rot.p, out->v)) {

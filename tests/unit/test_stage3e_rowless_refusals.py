@@ -139,6 +139,9 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     rock.SetTranslateXYZ(0.0, 1.0, 0.0)        # touching Gone
     rock.SetVelocity(TGPoint3(0.5, -0.25, 0.125))
     pSet.AddObjectToSet(rock, "Rock")
+    # Read while it has its record: a ship with none refuses its slot
+    # getters (C runtime phase 2 Task 13, ruling T14-1).
+    hull = gone.GetHull()
     forget_row(gone, rock)
     assert handle_of(gone) is None and handle_of(rock) is None
     assert handle_of(kept) is not None
@@ -181,7 +184,6 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
 
     # Damage: a hit on the row-less ship and a DamageSystem through it do
     # nothing (its hull keeps its own row: a SetCondition on it is native).
-    hull = gone.GetHull()
     before = hull.GetCondition()
     combat.apply_hit(gone, 50.0, TGPoint3(0.0, 1.0, 0.0), None,
                      bypass_shields=True)

@@ -808,6 +808,8 @@ const cb::ObjectRow* record_of(PyObject* o) {
 }
 
 int main_only(PyObject* self, const char* method) { return refuse_off_main(self, method); }
+cb::ObjectRow* member_record(PyObject* self, const char* method) { return mrec(self, method); }
+cb::ObjectRow* member_record_read(PyObject* self) { return rec(self); }
 
 PyObject* write_position(PyObject* self, double x, double y, double z) {
     return store_position(self, x, y, z);
@@ -2315,6 +2317,29 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r.art_leaf = -1;
         r.nebula_sensor_saved = 0;
         r.nebula_sensor_base = 0.0;
+        // The ship's identity and flags (C runtime phase 2 Task 13,
+        // ships_native.h), as the deleted ShipClass.__init__ assigned them;
+        // its Python-object slots in the instance dict.
+        r.members.genus = r.members.species = r.members.affiliation = 0;
+        r.members.damage_resolution = 0.0;
+        r.members.specular_ks = 0.0;
+        r.members.specular_ks_set = false;
+        r.members.net_player_id = -1;
+        r.members.docked = false;
+        r.members.destroy_broken_systems = true;
+        PyObject* empty = PyUnicode_FromString("");
+        PyObject* zero = empty ? PyLong_FromLong(0) : nullptr;
+        PyObject* emitters = zero ? PyList_New(0) : nullptr;
+        int rc = emitters == nullptr ? -1 : 0;
+        for (const char* a : {"_ship_name", "_ai_string", "_model_filename",
+                              "_death_explosion_sound"})
+            if (rc == 0) rc = PyObject_SetAttrString(self, a, empty);
+        if (rc == 0) rc = PyObject_SetAttrString(self, "_net_type", zero);
+        if (rc == 0) rc = PyObject_SetAttrString(self, "_object_emitters", emitters);
+        Py_XDECREF(emitters);
+        Py_XDECREF(zero);
+        Py_XDECREF(empty);
+        if (rc < 0) return nullptr;
     } else if (std::strcmp(kind, "placement") == 0) {
         r.members.targetable = false;  // a placement is no target
     } else if (std::strcmp(kind, "rock") == 0) {

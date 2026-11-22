@@ -933,7 +933,8 @@ def test_native_fire_update_matches_the_sdk_call_by_call(scene_name,
         if rated - keys and "ChooseTargetSubsystem" in names:
             facts.add("pruned")
         rated = keys
-        if "GetTargetSubsystem" in names:
+        # A C method since C runtime phase 2 Task 13: seen as a c_call.
+        if "GetTargetSubsystem" in names or "GetTargetSubsystem" in a[5]:
             facts.add("player target kept" if a[2].get("idTargetedSubsystem")
                       else "player target dropped"
                       if sdk.ours.GetTargetSubsystem() is not None
@@ -1485,7 +1486,10 @@ def _reader_modes_ships(mode, monkeypatch):
     from tests.helpers.rowless import forget_row
     if mode == "preconfigure":
         nc._unconfigure()
-    ship = App.ShipClass_Create("Reader")
+    # Before configure() a bare ship: ShipClass_Create's slot setters refuse
+    # a ship with no native record (C runtime phase 2 Task 13).
+    ship = App.ShipClass() if mode == "preconfigure" \
+        else App.ShipClass_Create("Reader")
     ship._acceleration = (1.0, 2.0, 3.0)
     # The record's write (PhysicsObjectClass's): ShipClass.SetVelocity
     # refuses a ship with no native record (ruling T14-1).

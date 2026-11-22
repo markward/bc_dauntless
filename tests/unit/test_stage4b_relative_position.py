@@ -10,10 +10,13 @@ floats (a point's slots included) by ``float.hex`` AND bit pattern, against
 the frozen body: random poses and targets (fixed seed), the edge values, the
 ``distance < 1e-9`` branch, the acos clamp at both ends, non-point targets
 (the body's exception), and every Python-level thing the body would follow:
-a subclass or instance override of GetWorldLocation / GetWorldRotation, a
-patched TGPoint3 / TGMatrix3 method, a rebound or deleted ``TGPoint3``
+a patched TGPoint3 / TGMatrix3 method, a rebound or deleted ``TGPoint3``
 global, numbers with their own operators (the order of every operation is
 compared, not only the result). On engine objects the call runs no Python.
+Since C runtime phase 2 Task 13 a subclass or instance override, or a class
+patch, of GetWorldLocation / GetWorldRotation is never called (native code
+calls the store getters' C functions): those cases compare with the body run
+on the stock getters (_assert_same_stock).
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
@@ -29,6 +32,7 @@ import _dauntless_host as _h
 from engine.appc import c_getters, ships
 from engine.appc import native_combat as nc
 from engine.appc.math import TGMatrix3, TGPoint3
+from engine.appc.objects import ObjectClass
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import StaleHandleError
 from tests.helpers import oracle_app_getters as oracle
@@ -128,6 +132,43 @@ def _assert_same(ship, target, where, reset=lambda: None):
     before each call (for state a call itself changes)."""
     reset()
     py = _outcome(_BODY, ship, target)
+    for how, call in (("method", lambda s, t: s.GetRelativePositionInfo(t)),
+                      ("bound", lambda s, t: getattr(s, _NAME)(t)),
+                      ("unbound", lambda s, t: getattr(type(s), _NAME)(s, t)),
+                      ("caller", operator.methodcaller(_NAME, target))):
+        args = (ship,) if how == "caller" else (ship, target)
+        reset()
+        c = _outcome(call, *args)
+        assert c == py, (where, how, c, py)
+    return py[0]
+
+
+# C runtime phase 2 Task 13: the getter reads the store getters' C functions,
+# never an override, an instance attribute or a patch of GetWorldLocation /
+# GetWorldRotation (method_table.h THE RULE). The body it is compared with
+# then runs on the stock getters, held here at import (before any patch).
+_STOCK_LOC = vars(ObjectClass)["GetWorldLocation"]
+_STOCK_ROT = vars(ObjectClass)["GetWorldRotation"]
+
+
+class _Stock:
+    """`ship` as the body sees it when native code reads it: the stock
+    getters, whatever the ship's class or instance says."""
+
+    def __init__(self, ship):
+        self._ship = ship
+
+    def GetWorldLocation(self):
+        return _STOCK_LOC(self._ship)
+
+    def GetWorldRotation(self):
+        return _STOCK_ROT(self._ship)
+
+
+def _assert_same_stock(ship, target, where, reset=lambda: None):
+    """As _assert_same, the body run on the stock getters (_Stock)."""
+    reset()
+    py = _outcome(_BODY, _Stock(ship), target)
     for how, call in (("method", lambda s, t: s.GetRelativePositionInfo(t)),
                       ("bound", lambda s, t: getattr(s, _NAME)(t)),
                       ("unbound", lambda s, t: getattr(type(s), _NAME)(s, t)),
@@ -429,34 +470,34 @@ class _RaisingRotShip(ShipClass):
                                  _RaisingRotShip])
 @pytest.mark.parametrize("target", [(4.0, 5.0, 6.0), (1.0, 2.0, -3.0),
                                     (_NAN, 0.0, 0.0)])
-def test_subclass_overrides_are_called(cls, target):
+def test_subclass_overrides_are_ignored(cls, target):
     s = cls()
-    _assert_same(s, TGPoint3(*target), cls.__name__)
-    _assert_same(s, _XYZ(*target), cls.__name__)
+    _assert_same_stock(s, TGPoint3(*target), cls.__name__)
+    _assert_same_stock(s, _XYZ(*target), cls.__name__)
 
 
-def test_an_instance_attribute_shadows_the_getters():
+def test_an_instance_attribute_is_ignored():
     s = ShipClass()
     _pose(s, (1.0, 1.0, 1.0), _IDENTITY)
     s.GetWorldLocation = lambda: TGPoint3(10.0, 0.0, 0.0)
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "loc")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "loc")
     s.GetWorldRotation = lambda: _Rot((0.0, Spy(-1.0), 0.0))
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "rot")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "rot")
     del s.GetWorldLocation, s.GetWorldRotation
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "undone")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "undone")
 
 
-def test_a_class_patch_of_the_getters_is_followed(monkeypatch):
+def test_a_class_patch_of_the_getters_is_ignored(monkeypatch):
     s = ShipClass()
     _pose(s, (1.0, 1.0, 1.0), _IDENTITY)
     monkeypatch.setattr(ShipClass, "GetWorldLocation",
                         lambda self: _XYZ(Spy(2.0), 0.0, 0.0))
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "loc")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "loc")
     monkeypatch.setattr(ShipClass, "GetWorldRotation",
                         lambda self: _Rot((Spy(0.0), 1.0, 0.0)))
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "rot")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "rot")
     monkeypatch.undo()
-    _assert_same(s, TGPoint3(0.0, 3.0, 4.0), "undone")
+    _assert_same_stock(s, TGPoint3(0.0, 3.0, 4.0), "undone")
 
 
 def _wrap(orig, f):
@@ -537,13 +578,14 @@ def test_a_rebound_tgpoint3_global_is_followed(monkeypatch):
         monkeypatch.delattr(mod, "TGPoint3")
     out = _assert_same(s, TGPoint3(4.0, 3.0, -1.0), "deleted")
     assert out[:2] == ("raise", NameError), out
-    # The global is looked up AFTER GetWorldLocation, as the body does.
+    # An instance GetWorldLocation is never called (Task 13): the deleted
+    # global is what raises.
     s2.GetWorldLocation = lambda: 1 / 0
-    out = _assert_same(s2, TGPoint3(), "loc first")
-    assert out[:2] == ("raise", ZeroDivisionError), out
+    out = _assert_same_stock(s2, TGPoint3(), "loc first")
+    assert out[:2] == ("raise", NameError), out
 
 
-def test_unit_is_read_after_get_world_rotation(monkeypatch):
+def test_an_override_moving_the_unit_is_never_called(monkeypatch):
     """Review fix (Task 6 round 1): a factory `TGPoint3` that keeps the
     stock points it returns, and a GetWorldRotation that moves the last one
     (the unit): the body reads unit.x / .y / .z AFTER the call, so the
@@ -563,8 +605,8 @@ def test_unit_is_read_after_get_world_rotation(monkeypatch):
     _pose(s, (0.0, 0.0, 0.0), _IDENTITY)
     for mod in (ships, oracle):
         monkeypatch.setattr(mod, "TGPoint3", factory)
-    out = _assert_same(s, TGPoint3(3.0, 4.0, 0.0), "probe", saved.clear)
-    assert out[1][4][1] == "0x1.51700e0c14b25p+0", out
+    out = _assert_same_stock(s, TGPoint3(3.0, 4.0, 0.0), "probe", saved.clear)
+    assert out[1][4][1] == float.hex(math.acos(0.8)), out
 
 
 class _CollidingName(str):
@@ -581,7 +623,7 @@ class _CollidingName(str):
         return str.__eq__("TGPoint3", other)
 
 
-def test_loc_is_read_after_the_global_lookup(monkeypatch):
+def test_an_overriding_loc_is_never_read(monkeypatch):
     """The body reads loc.x / .y / .z after LOAD_GLOBAL TGPoint3, which can
     run Python (a colliding key's __eq__): a loc moved there is read moved."""
     loc = TGPoint3(1.0, 2.0, 3.0)
@@ -601,8 +643,8 @@ def test_loc_is_read_after_the_global_lookup(monkeypatch):
         for mod in (ships, oracle):
             monkeypatch.delattr(mod, "TGPoint3")
             vars(mod)[_CollidingName("TGPoint3 (colliding)")] = TGPoint3
-        out = _assert_same(s, TGPoint3(4.0, 3.0, -1.0), "probe", reset)
-        assert out[1][1][2][1] == float.hex(4.0 - -7.5), out
+        out = _assert_same_stock(s, TGPoint3(4.0, 3.0, -1.0), "probe", reset)
+        assert out[1][1][2][1] == float.hex(4.0), out
     finally:
         for mod in (ships, oracle):
             for k in [k for k in vars(mod) if type(k) is _CollidingName]:
@@ -672,7 +714,7 @@ class _LogRot:
                                     (Spy(7.0), -1.0, 0.5)])
 def test_every_read_and_call_is_in_the_bodys_order(target):
     s = _LogShip()
-    out = _assert_same(s, _LogXYZ("tgt", *target), "logged")
+    out = _assert_same_stock(s, _LogXYZ("tgt", *target), "logged")
     assert out[0] == "value"
 
 

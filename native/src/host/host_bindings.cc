@@ -36,6 +36,7 @@
 #include "articulation_native.h"
 #include "subsystem_deliveries.h"
 #include "subsystems_native.h"
+#include "ships_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
@@ -22709,6 +22710,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
         throw py::error_already_set();
+    // The ship family's non-motion surface (ships_native.h; C runtime phase 2
+    // Task 13).
+    if (dauntless::host::ships::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The native AI nodes and conditions (ai_native_objects.h; C runtime
