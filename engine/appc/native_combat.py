@@ -6469,7 +6469,7 @@ def _push_obj_id_findable(obj, _arg) -> None:
         h, _ids.get_object_by_id(obj.GetObjID()) is obj)
 
 
-_ids._findable_hook = _obj_id_findable
+_h.ids_set_findable_hook(_obj_id_findable)   # object_ids.h THE FINDABLE HOOK
 
 
 #: Subsystem.weapon_kind by class, in isinstance order (a bank is not a

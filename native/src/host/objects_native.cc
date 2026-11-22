@@ -9,6 +9,7 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+#include "object_ids.h"
 
 #include "getters_internal.h"  // get_world_location, get_radius, read_xform, exact_handle
 #include "native_base.h"
@@ -2380,6 +2381,524 @@ PyObject* py_is_deleted(PyObject*, PyObject* o) {
     return PyBool_FromLong(r->obj_deleted != 0);
 }
 
+// ── The casts and lookups (C runtime phase 2 Task 8 fix round 1, I2) ──────
+// The deleted objects.py bodies, one for one: a cast returns the SAME object
+// (`obj if isinstance(obj, Cls) else None`), so `is` holds.
+
+// The class a deleted body named as a global of engine.appc.objects, read
+// at the call as the body read it (a rebinding is seen: the avoid scan's
+// test_physics_class_is_read_at_use). BORROWED, or nullptr with NameError.
+PyObject* objects_global(const char* name) {
+    static PyObject* globals = nullptr;  // the module is held for good
+    if (globals == nullptr) {
+        PyObject* m = PyImport_ImportModule("engine.appc.objects");
+        if (m == nullptr) return nullptr;
+        globals = PyModule_GetDict(m);  // borrowed from the held module
+    }
+    PyObject* cls = PyDict_GetItemString(globals, name);
+    if (cls == nullptr) PyErr_Format(PyExc_NameError, "name '%s' is not defined", name);
+    return cls;
+}
+
+PyObject* cast_to(const char* cls_name, PyObject* obj) {
+    PyObject* cls = objects_global(cls_name);
+    if (cls == nullptr) return nullptr;
+    const int t = PyObject_IsInstance(obj, cls);
+    if (t < 0) return nullptr;
+    return Py_NewRef(t ? obj : Py_None);
+}
+
+PyObject* py_object_cast(PyObject*, PyObject* o) { return cast_to("ObjectClass", o); }
+PyObject* py_physics_cast(PyObject*, PyObject* o) { return cast_to("PhysicsObjectClass", o); }
+PyObject* py_damageable_cast(PyObject*, PyObject* o) { return cast_to("DamageableObject", o); }
+PyObject* py_with_info_cast(PyObject*, PyObject* o) { return cast_to("ObjectGroupWithInfo", o); }
+
+// `getattr(o, name)` where the body asked `hasattr(o, name)` first: a NEW
+// reference, nullptr with *absent for an AttributeError (cleared), or
+// nullptr with any other error.
+PyObject* attr_if_any(PyObject* o, const char* name, bool* absent) {
+    *absent = false;
+    PyObject* a = PyObject_GetAttrString(o, name);
+    if (a == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        PyErr_Clear();
+        *absent = true;
+    }
+    return a;
+}
+
+// pSet.GetObject(str(name)), cast to `cls`.
+PyObject* set_get_object(PyObject* get_object, PyObject* name, const char* cls) {
+    PyObject* s = PyObject_Str(name);
+    if (s == nullptr) return nullptr;
+    PyObject* obj = PyObject_CallOneArg(get_object, s);
+    Py_DECREF(s);
+    if (obj == nullptr) return nullptr;
+    PyObject* out = cast_to(cls, obj);
+    Py_DECREF(obj);
+    return out;
+}
+
+// ObjectClass_GetObject(pSet, name): the null set for a None pSet; None for
+// a set with no GetObject.
+PyObject* py_object_get_object(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!nargs_is("ObjectClass_GetObject", nargs + 1, 3, 3)) return nullptr;
+    PyObject* pset = args[0];
+    PyObject* held = nullptr;
+    if (pset == Py_None) {
+        held = call_mod("engine.appc.sets", "SetClass_GetNull", {});
+        if (held == nullptr) return nullptr;
+        pset = held;
+    }
+    bool absent;
+    PyObject* get = attr_if_any(pset, "GetObject", &absent);
+    Py_XDECREF(held);
+    if (get == nullptr) {
+        if (absent) Py_RETURN_NONE;
+        return nullptr;
+    }
+    PyObject* out = set_get_object(get, args[1], "ObjectClass");
+    Py_DECREF(get);
+    return out;
+}
+
+// PhysicsObjectClass_GetObject(pSet, name): None for a None pSet or one
+// with no GetObject.
+PyObject* py_physics_get_object(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!nargs_is("PhysicsObjectClass_GetObject", nargs + 1, 3, 3)) return nullptr;
+    if (args[0] == Py_None) Py_RETURN_NONE;
+    bool absent;
+    PyObject* get = attr_if_any(args[0], "GetObject", &absent);
+    if (get == nullptr) {
+        if (absent) Py_RETURN_NONE;
+        return nullptr;
+    }
+    PyObject* out = set_get_object(get, args[1], "PhysicsObjectClass");
+    Py_DECREF(get);
+    return out;
+}
+
+// <Cls>_GetObjectByID(pSet, obj_id): None for a None id; else the id
+// registry's object for int(obj_id), cast (pSet is not read: the null set
+// is the global table).
+PyObject* by_id_cast(const char* qual, PyObject* const* args, Py_ssize_t nargs, const char* cls) {
+    if (!nargs_is(qual, nargs + 1, 3, 3)) return nullptr;
+    if (args[1] == Py_None) Py_RETURN_NONE;
+    PyObject* id = PyNumber_Long(args[1]);
+    if (id == nullptr) return nullptr;
+    PyObject* obj = object_ids::get_object_by_id(id);
+    Py_DECREF(id);
+    if (obj == nullptr) return nullptr;
+    PyObject* out = cast_to(cls, obj);
+    Py_DECREF(obj);
+    return out;
+}
+
+PyObject* py_object_by_id(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    return by_id_cast("ObjectClass_GetObjectByID", args, nargs, "ObjectClass");
+}
+
+PyObject* py_damageable_by_id(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    return by_id_cast("DamageableObject_GetObjectByID", args, nargs, "DamageableObject");
+}
+
+// ── Deletion bookkeeping (C runtime phase 2 Task 8 fix round 1, I2) ───────
+// The deleted objects.py bodies, one for one, in their order; every engine
+// module they reached is called at the call, by module attribute (a patch
+// of a callee is seen).
+
+// _mark_deleted(obj): THE GONE-OBJECT RULE's one marker -- an ObjectClass's
+// record bit, any other object's `__dict__["_deleted"] = True` (one with no
+// `__dict__` is left alone). 0, or -1.
+int mark_gone(PyObject* obj) {
+    PyObject* r = py_mark_deleted(nullptr, obj);
+    if (r == nullptr) return -1;
+    const bool marked = r == Py_True;
+    Py_DECREF(r);
+    if (marked) return 0;
+    PyObject* d = PyObject_GetAttrString(obj, "__dict__");
+    if (d == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    int rc = 0;
+    if (d != Py_None) {
+        PyObject* key = PyUnicode_InternFromString("_deleted");
+        rc = key == nullptr ? -1 : PyObject_SetItem(d, key, Py_True);
+        Py_XDECREF(key);
+    }
+    Py_DECREF(d);
+    return rc;
+}
+
+// getattr(o, "_obj_id", None): a NEW reference, or nullptr.
+PyObject* obj_id_or_none(PyObject* o) {
+    PyObject* v = PyObject_GetAttrString(o, "_obj_id");
+    if (v == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+        PyErr_Clear();
+        v = Py_NewRef(Py_None);
+    }
+    return v;
+}
+
+// isinstance(o, <module>.<name>): 1, 0, -1.
+int is_mod_instance(PyObject* o, const char* module, const char* name) {
+    PyObject* cls = mod_attr(module, name);
+    if (cls == nullptr) return -1;
+    const int t = PyObject_IsInstance(o, cls);
+    Py_DECREF(cls);
+    return t;
+}
+
+// _release_own_ids(obj): the object's own id, and a ship's subsystems'.
+int release_own_ids(PyObject* obj) {
+    PyObject* ids_mod = PyImport_ImportModule("engine.core.ids");  // the import
+    if (ids_mod == nullptr) return -1;
+    Py_DECREF(ids_mod);
+    PyObject* oid = obj_id_or_none(obj);
+    if (oid == nullptr) return -1;
+    if (oid == Py_None) {
+        Py_DECREF(oid);
+        return 0;
+    }
+    int rc = object_ids::unregister(oid);
+    Py_DECREF(oid);
+    if (rc < 0) return -1;
+    const int ship = is_mod_instance(obj, "engine.appc.ships", "ShipClass");
+    if (ship <= 0) return ship;
+    PyObject* it = call_mod("engine.appc.subsystems", "iter_subsystems", {obj});
+    if (it == nullptr) return -1;
+    PyObject* iter = PyObject_GetIter(it);
+    Py_DECREF(it);
+    if (iter == nullptr) return -1;
+    while (PyObject* sub = PyIter_Next(iter)) {
+        PyObject* sid = obj_id_or_none(sub);
+        Py_DECREF(sub);
+        if (sid == nullptr) {
+            rc = -1;
+            break;
+        }
+        if (sid != Py_None) rc = object_ids::unregister(sid);
+        Py_DECREF(sid);
+        if (rc < 0) break;
+    }
+    Py_DECREF(iter);
+    if (rc == 0 && PyErr_Occurred()) rc = -1;
+    return rc;
+}
+
+// _release_attached_ids(objs): what is part of one of `objs` and registered
+// on its own -- subsystems a re-run setup replaced (still naming the ship
+// through `_parent_ship`) and proximity checks anchored to it
+// (`_anchor_obj`) -- in ONE scan of the strong table's copy.
+int release_attached_ids(PyObject* objs) {
+    PyObject* gone = PySet_New(nullptr);
+    if (gone == nullptr) return -1;
+    int rc = 0;
+    PyObject* it = PyObject_GetIter(objs);
+    if (it == nullptr) rc = -1;
+    while (rc == 0) {
+        PyObject* o = PyIter_Next(it);
+        if (o == nullptr) {
+            if (PyErr_Occurred()) rc = -1;
+            break;
+        }
+        PyObject* oid = obj_id_or_none(o);
+        if (oid == nullptr) rc = -1;
+        else if (oid != Py_None) {
+            PyObject* a = PyLong_FromVoidPtr(o);
+            if (a == nullptr || PySet_Add(gone, a) < 0) rc = -1;
+            Py_XDECREF(a);
+        }
+        Py_XDECREF(oid);
+        Py_DECREF(o);
+    }
+    Py_XDECREF(it);
+    if (rc < 0 || PySet_GET_SIZE(gone) == 0) {
+        Py_DECREF(gone);
+        return rc;
+    }
+    PyObject* ids_mod = PyImport_ImportModule("engine.core.ids");
+    PyObject* sub_cls = ids_mod ? mod_attr("engine.appc.subsystems", "ShipSubsystem") : nullptr;
+    Py_XDECREF(ids_mod);
+    PyObject* items = sub_cls ? object_ids::strong_items() : nullptr;
+    if (items == nullptr) rc = -1;
+    for (Py_ssize_t i = 0; rc == 0 && i < PyList_GET_SIZE(items); ++i) {
+        PyObject* pair = PyList_GET_ITEM(items, i);
+        PyObject* oid = PyTuple_GET_ITEM(pair, 0);
+        PyObject* o = PyTuple_GET_ITEM(pair, 1);
+        PyObject* d = PyObject_GetAttrString(o, "__dict__");
+        if (d == nullptr) {
+            if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                rc = -1;
+                break;
+            }
+            PyErr_Clear();
+            continue;
+        }
+        if (d == Py_None) {
+            Py_DECREF(d);
+            continue;
+        }
+        PyObject* owner = nullptr;
+        const int is_sub = PyObject_IsInstance(o, sub_cls);
+        if (is_sub < 0) rc = -1;
+        else if (is_sub) {
+            owner = PyObject_GetAttrString(o, "_parent_ship");
+            if (owner == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                PyErr_Clear();
+                owner = Py_NewRef(Py_None);
+            }
+        } else {
+            owner = PyObject_CallMethod(d, "get", "s", "_parent_ship");
+        }
+        PyObject* anchor = (rc == 0 && owner != nullptr)
+                               ? PyObject_CallMethod(d, "get", "s", "_anchor_obj")
+                               : nullptr;
+        if (owner == nullptr || anchor == nullptr) rc = -1;
+        if (rc == 0) {
+            PyObject* a1 = PyLong_FromVoidPtr(owner);
+            PyObject* a2 = PyLong_FromVoidPtr(anchor);
+            int hit = (a1 && a2) ? PySet_Contains(gone, a1) : -1;
+            if (hit == 0) hit = PySet_Contains(gone, a2);
+            if (hit < 0) rc = -1;
+            else if (hit) rc = object_ids::unregister(oid);
+            Py_XDECREF(a1);
+            Py_XDECREF(a2);
+        }
+        Py_XDECREF(owner);
+        Py_XDECREF(anchor);
+        Py_DECREF(d);
+    }
+    Py_XDECREF(items);
+    Py_XDECREF(sub_cls);
+    Py_DECREF(gone);
+    return rc;
+}
+
+// forget_deleted_all(objs): each marked gone, its engine-side references
+// dropped (a torpedo's table entry; else a ship's AI tree, then planet,
+// ship_lifecycle, registry_texture and target_menu), its own ids released;
+// then ONE scan for what was attached to the non-torpedoes.
+int forget_deleted_all(PyObject* objs) {
+    PyObject* torp = mod_attr("engine.appc.projectiles", "Torpedo");
+    if (torp == nullptr) return -1;
+    PyObject* attached = PyList_New(0);
+    PyObject* it = attached ? PyObject_GetIter(objs) : nullptr;
+    int rc = it == nullptr ? -1 : 0;
+    while (rc == 0) {
+        PyObject* obj = PyIter_Next(it);
+        if (obj == nullptr) {
+            if (PyErr_Occurred()) rc = -1;
+            break;
+        }
+        rc = mark_gone(obj);
+        const int t = rc == 0 ? PyObject_IsInstance(obj, torp) : -1;
+        if (t < 0) rc = -1;
+        else if (t) {
+            PyObject* r = call_mod_none("engine.appc.projectiles", "forget", {obj});
+            if (r == nullptr) rc = -1;
+            Py_XDECREF(r);
+        } else {
+            // The deleted body's imports, in its order (a first import runs
+            // the module).
+            for (const char* m : {"engine.appc.ai_teardown", "engine.appc.planet",
+                                  "engine.appc.registry_texture", "engine.appc.ship_lifecycle",
+                                  "engine.appc.target_menu", "engine.appc.ships"}) {
+                PyObject* mod = PyImport_ImportModule(m);
+                if (mod == nullptr) {
+                    rc = -1;
+                    break;
+                }
+                Py_DECREF(mod);
+            }
+            const int ship =
+                rc == 0 ? is_mod_instance(obj, "engine.appc.ships", "ShipClass") : -1;
+            if (ship < 0) rc = -1;
+            struct Call {
+                const char* module;
+                const char* fn;
+                bool when;
+            };
+            for (Call c : {Call{"engine.appc.ai_teardown", "tear_down", ship == 1},
+                           Call{"engine.appc.planet", "forget_deleted", true},
+                           Call{"engine.appc.ship_lifecycle", "forget", true},
+                           Call{"engine.appc.registry_texture", "forget", true},
+                           Call{"engine.appc.target_menu", "forget_ship", true}}) {
+                if (rc < 0 || !c.when) continue;
+                PyObject* r = call_mod_none(c.module, c.fn, {obj});
+                if (r == nullptr) rc = -1;
+                Py_XDECREF(r);
+            }
+            if (rc == 0 && PyList_Append(attached, obj) < 0) rc = -1;
+        }
+        if (rc == 0) rc = release_own_ids(obj);
+        Py_DECREF(obj);
+    }
+    Py_XDECREF(it);
+    if (rc == 0) rc = release_attached_ids(attached);
+    Py_XDECREF(attached);
+    Py_DECREF(torp);
+    return rc;
+}
+
+PyObject* py_forget_deleted_all(PyObject*, PyObject* objs) {
+    if (forget_deleted_all(objs) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// forget_deleted(obj): forget_deleted_all((obj,)).
+PyObject* py_forget_deleted(PyObject*, PyObject* obj) {
+    PyObject* one = PyTuple_Pack(1, obj);
+    if (one == nullptr) return nullptr;
+    const int rc = forget_deleted_all(one);
+    Py_DECREF(one);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_mark_gone(PyObject*, PyObject* obj) {
+    if (mark_gone(obj) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// broadcast_object_deleted(obj): marked gone, ET_DELETE_OBJECT_PUBLIC
+// posted (source == destination == obj; a handler's Exception logged by
+// _log_broadcast_failure, as BC reports and continues), then forgotten.
+PyObject* py_broadcast_deleted(PyObject*, PyObject* obj) {
+    if (mark_gone(obj) < 0) return nullptr;
+    PyObject* app;
+    PyObject* evt = new_event("TGEvent_Create", "ET_DELETE_OBJECT_PUBLIC", &app);
+    if (evt == nullptr) return nullptr;
+    int rc = call_meth_void(evt, "SetSource", {obj});
+    if (rc == 0) rc = call_meth_void(evt, "SetDestination", {obj});
+    if (rc == 0 && add_event(app, evt) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) {
+            rc = -1;
+        } else {
+            PyErr_Clear();
+            // "ET_DELETE_OBJECT_PUBLIC -> %s" % (obj.GetName() if
+            // hasattr(obj, "GetName") else obj)
+            bool absent;
+            PyObject* get = attr_if_any(obj, "GetName", &absent);
+            PyObject* label = nullptr;
+            if (get != nullptr) {
+                label = PyObject_CallNoArgs(get);
+                Py_DECREF(get);
+            } else if (absent) {
+                label = Py_NewRef(obj);
+            }
+            PyObject* text =
+                label ? PyUnicode_FromFormat("ET_DELETE_OBJECT_PUBLIC -> %S", label) : nullptr;
+            rc = text == nullptr ? -1 : log_broadcast_failure(app, text, evt);
+            Py_XDECREF(text);
+            Py_XDECREF(label);
+        }
+    }
+    Py_DECREF(evt);
+    Py_DECREF(app);
+    if (rc < 0) return nullptr;
+    return py_forget_deleted(nullptr, obj);
+}
+
+// release_ids(obj): its own ids, then (never for a torpedo) what was
+// attached to it.
+PyObject* py_release_ids(PyObject*, PyObject* obj) {
+    const int t = is_mod_instance(obj, "engine.appc.projectiles", "Torpedo");
+    if (t < 0 || release_own_ids(obj) < 0) return nullptr;
+    if (!t) {
+        PyObject* one = PyTuple_Pack(1, obj);
+        if (one == nullptr) return nullptr;
+        const int rc = release_attached_ids(one);
+        Py_DECREF(one);
+        if (rc < 0) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* py_release_own_ids(PyObject*, PyObject* obj) {
+    if (release_own_ids(obj) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_release_attached_ids(PyObject*, PyObject* objs) {
+    if (release_attached_ids(objs) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// forget_deleted_with_sets(sets, spare_in_transit): every object a deleted
+// set still names as its containing set released as forget_deleted does
+// (no notice), sparing a ship a playing WarpSequence holds when asked; then
+// each set's own id.
+PyObject* py_forget_with_sets(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (!nargs_is("forget_deleted_with_sets", nargs + 1, 3, 3)) return nullptr;
+    PyObject* sets = args[0];
+    const int spare = PyObject_IsTrue(args[1]);
+    if (spare < 0) return nullptr;
+    PyObject* transit = spare ? call_mod("engine.appc.warp", "ships_in_transit", {})
+                              : PyTuple_New(0);
+    if (transit == nullptr) return nullptr;
+    PyObject* objs = PyList_New(0);
+    PyObject* it = objs ? PyObject_GetIter(sets) : nullptr;
+    int rc = it == nullptr ? -1 : 0;
+    while (rc == 0) {
+        PyObject* pset = PyIter_Next(it);
+        if (pset == nullptr) {
+            if (PyErr_Occurred()) rc = -1;
+            break;
+        }
+        // list(pSet._objects.values())
+        PyObject* members = PyObject_GetAttrString(pset, "_objects");
+        PyObject* vals = members ? PyObject_CallMethod(members, "values", nullptr) : nullptr;
+        PyObject* list = vals ? PySequence_List(vals) : nullptr;
+        Py_XDECREF(vals);
+        Py_XDECREF(members);
+        if (list == nullptr) rc = -1;
+        for (Py_ssize_t i = 0; rc == 0 && i < PyList_GET_SIZE(list); ++i) {
+            PyObject* obj = PyList_GET_ITEM(list, i);
+            PyObject* cset = containing_set_of(obj);
+            if (cset == nullptr) {
+                if (!PyErr_ExceptionMatches(PyExc_AttributeError)) {
+                    rc = -1;
+                    break;
+                }
+                PyErr_Clear();
+                cset = Py_NewRef(pset);
+            }
+            const bool here = cset == pset;
+            Py_DECREF(cset);
+            if (!here) continue;
+            PyObject* a = PyLong_FromVoidPtr(obj);
+            const int in = a ? PySequence_Contains(transit, a) : -1;
+            Py_XDECREF(a);
+            if (in < 0) rc = -1;
+            else if (!in && PyList_Append(objs, obj) < 0) rc = -1;
+        }
+        Py_XDECREF(list);
+        Py_DECREF(pset);
+    }
+    Py_XDECREF(it);
+    if (rc == 0 && PyList_GET_SIZE(objs) > 0) rc = forget_deleted_all(objs);
+    if (rc == 0) {
+        it = PyObject_GetIter(sets);
+        if (it == nullptr) rc = -1;
+        while (rc == 0) {
+            PyObject* pset = PyIter_Next(it);
+            if (pset == nullptr) {
+                if (PyErr_Occurred()) rc = -1;
+                break;
+            }
+            rc = release_own_ids(pset);
+            Py_DECREF(pset);
+        }
+        Py_XDECREF(it);
+    }
+    Py_XDECREF(objs);
+    Py_DECREF(transit);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 // object_angular_space(obj): the frame a spin was set in, or None while
 // unset (the deleted AngularSpaceField's absence).
 PyObject* py_angular_space(PyObject*, PyObject* o) {
@@ -2738,7 +3257,46 @@ PyObject* py_broadcast_membership(PyObject*, PyObject* const* args, Py_ssize_t n
     Py_RETURN_NONE;
 }
 
+#define OBJ_FASTCALL(fn) reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&fn))
+
 PyMethodDef kDefs[] = {
+    {"ObjectClass_Cast", &py_object_cast, METH_O,
+     "ObjectClass_Cast(obj): obj if it is an ObjectClass, else None."},
+    {"PhysicsObjectClass_Cast", &py_physics_cast, METH_O,
+     "PhysicsObjectClass_Cast(obj): obj if it is a PhysicsObjectClass, else None."},
+    {"DamageableObject_Cast", &py_damageable_cast, METH_O,
+     "DamageableObject_Cast(obj): obj if it is a DamageableObject, else None."},
+    {"ObjectGroupWithInfo_Cast", &py_with_info_cast, METH_O,
+     "ObjectGroupWithInfo_Cast(obj): obj if it is an ObjectGroupWithInfo, else None."},
+    {"ObjectClass_GetObject", OBJ_FASTCALL(py_object_get_object), METH_FASTCALL,
+     "ObjectClass_GetObject(pSet, name): the set's object by name (the null set "
+     "for None), if an ObjectClass."},
+    {"PhysicsObjectClass_GetObject", OBJ_FASTCALL(py_physics_get_object), METH_FASTCALL,
+     "PhysicsObjectClass_GetObject(pSet, name): the set's object by name, if a "
+     "PhysicsObjectClass."},
+    {"ObjectClass_GetObjectByID", OBJ_FASTCALL(py_object_by_id), METH_FASTCALL,
+     "ObjectClass_GetObjectByID(pSet, id): the registry's object, if an ObjectClass."},
+    {"DamageableObject_GetObjectByID", OBJ_FASTCALL(py_damageable_by_id), METH_FASTCALL,
+     "DamageableObject_GetObjectByID(pSet, id): the registry's object, if a "
+     "DamageableObject."},
+    {"object_mark_gone", &py_mark_gone, METH_O,
+     "object_mark_gone(obj): THE GONE-OBJECT RULE's marker (objects._mark_deleted)."},
+    {"object_broadcast_deleted", &py_broadcast_deleted, METH_O,
+     "object_broadcast_deleted(obj): ET_DELETE_OBJECT_PUBLIC, then forgotten "
+     "(objects.broadcast_object_deleted)."},
+    {"object_forget_deleted", &py_forget_deleted, METH_O,
+     "object_forget_deleted(obj): its engine-side references and ids dropped."},
+    {"object_forget_deleted_all", &py_forget_deleted_all, METH_O,
+     "object_forget_deleted_all(objs): forget_deleted for each, one scan."},
+    {"object_forget_deleted_with_sets", OBJ_FASTCALL(py_forget_with_sets), METH_FASTCALL,
+     "object_forget_deleted_with_sets(sets, spare_in_transit): a deleted set's "
+     "objects released, then each set's id."},
+    {"object_release_ids", &py_release_ids, METH_O,
+     "object_release_ids(obj): its own ids and (no torpedo) what was attached."},
+    {"object_release_own_ids", &py_release_own_ids, METH_O,
+     "object_release_own_ids(obj): the object's id and a ship's subsystems'."},
+    {"object_release_attached_ids", &py_release_attached_ids, METH_O,
+     "object_release_attached_ids(objs): one scan for what was attached to them."},
     {"object_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_object_install)),
      METH_FASTCALL, "object_install(ObjectClass, DamageableObject, ObjectGroup): the classes (objects.py)."},
     {"object_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_object_init)),

@@ -6,6 +6,7 @@ object has been both ids.unregister()'d and garbage collected -- see each
 one's docstring. They do not demonstrate that a slot is released in
 production merely by dropping application-level references, because
 engine/core/ids._registry keeps every TGObject alive regardless."""
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 
 import pytest
@@ -101,7 +102,7 @@ def test_slot_is_released_after_unregister_and_collection():
     engine/core/ids._registry holds every TGObject strongly for the whole
     process (nothing calls unregister() for most objects in production —
     see ids.py's own comments and tests/conftest.py's per-test
-    _ids._registry.clear()), so its row token cannot die, and the slot
+    strong-table clear), so its row token cannot die, and the slot
     cannot be released, until that strong reference is gone. This test
     manually calls ids.unregister() first to drop it — mirroring the
     established convention in

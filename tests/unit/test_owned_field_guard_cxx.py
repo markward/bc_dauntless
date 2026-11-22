@@ -109,6 +109,15 @@ ALLOWED = {
     ("host_bindings.cc", "_parent_subsystem"): (
         1, "startfire's parent_subsystem: attr() (PyObject_GetAttr), the "
            "OwnedRef's C get runs"),
+    # C runtime phase 2 Task 8 fix round 1 (ids and deletion bookkeeping).
+    ("object_ids.cc", "_children"): (
+        1, "hold_tree_weakly's `d.get(\"_children\")`: a UI widget's own "
+           "instance-dict list (TGPane), never a subsystem's owned children"),
+    ("objects_native.cc", "_parent_ship"): (
+        2, "release_attached_ids, as the deleted body: a ShipSubsystem's "
+           "through PyObject_GetAttr (the OwnedRef's C get runs); any other "
+           "object's `d.get(\"_parent_ship\")` (ObjectEmitterProperty's "
+           "plain attribute)"),
     # Stage 7b Task 3 (B3 + B4).
     ("getters_rows.cc", "_cloaking_subsystem"): (
         1, _KEY + " (kRef: an OwnedMountRef reads as OwnedRef)"),

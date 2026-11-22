@@ -35,8 +35,8 @@ hex. Our design (test plumbing).
 """
 from __future__ import annotations
 
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
-import itertools
 
 from tests.helpers import contract_vectors as cv
 
@@ -252,17 +252,17 @@ def fresh_rows(base_ai=7000, base_obj=900000) -> dict:
             "No.Such.Module", "Nothing", 1, 2.5)
     out = {}
     saved_ai = ai.ArtificialIntelligence._next_id
-    saved_ctr = ids._counter
+    saved_ctr = obj_ids.COUNTER.next
     try:
         for name, make in builders():
             ai.ArtificialIntelligence._next_id = base_ai
-            ids._counter = itertools.count(base_obj)
+            obj_ids.COUNTER.next = base_obj
             obj = make()
             out[name] = dump(obj, Ctx(base_ai, base_obj))
             del obj
     finally:
         ai.ArtificialIntelligence._next_id = saved_ai
-        ids._counter = saved_ctr
+        obj_ids.COUNTER.next = saved_ctr
     return out
 
 
@@ -281,7 +281,7 @@ def build_rows(module, args, base_ai=8000, base_obj=950000) -> dict:
     mod = importlib.import_module(module)
     made = []
     saved_ai = ai.ArtificialIntelligence._next_id
-    saved_ctr = ids._counter
+    saved_ctr = obj_ids.COUNTER.next
     with pytest.MonkeyPatch.context() as mp:
         for cls in (ai.ArtificialIntelligence, ai.TGCondition):
             orig = cls.__dict__["__init__"]
@@ -292,7 +292,7 @@ def build_rows(module, args, base_ai=8000, base_obj=950000) -> dict:
                 return _orig(self, *a, **k)
             mp.setattr(cls, "__init__", wrapped)
         ai.ArtificialIntelligence._next_id = base_ai
-        ids._counter = itertools.count(base_obj)
+        obj_ids.COUNTER.next = base_obj
         try:
             tree = mod.CreateAI(ours, *args)
             # A stock compound's CreateAI returns a BuilderAI whose blocks
@@ -304,7 +304,7 @@ def build_rows(module, args, base_ai=8000, base_obj=950000) -> dict:
         finally:
             top_ai = ai.ArtificialIntelligence._next_id
             ai.ArtificialIntelligence._next_id = saved_ai
-            ids._counter = saved_ctr
+            obj_ids.COUNTER.next = saved_ctr
     ctx = Ctx(base_ai, base_obj)
     rows = [dump(o, ctx) for o in made]
     out = {

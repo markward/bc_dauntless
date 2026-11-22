@@ -61,6 +61,7 @@ memo is live (CPython 3.11, ``ai_memo_status()["enabled"]``): with the memos
 off the C Update asks it on every call by design (Review Focus 2), so there
 it is left out of the asserted set, with that reason (PF8).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import collections
 import importlib
 import math
@@ -178,6 +179,13 @@ _NOW_C_STAGE910 = frozenset({
     (_EQ, "deferring"),
     (_EQ, "session_ended"),
     (_EQ, "flush"),
+})
+#: Python defs C runtime phase 2 Task 8 (fix round 1) replaced with C: THE
+#: OBJECT ID REGISTRY is native (native/src/host/object_ids.h), and
+#: ``ids.get_object_by_id`` IS the host function. Pinned as C like
+#: :data:`_NOW_C_STAGE910` (no Python frame of it can be entered).
+_NOW_C_T8 = frozenset({
+    ("engine.core.ids", "get_object_by_id"),
 })
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
@@ -365,7 +373,7 @@ def _retire():
     _h.aitree_release_walk_state()    # the walk's last ship, held in C
     App.g_kSetManager._sets.clear()
     App.g_kEventManager.RemoveAllBroadcastHandlers()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     ids.clear_weak()        # the conditions' native id entries too (B6)
     for _ in range(3):
         gc.collect()
@@ -447,6 +455,13 @@ def test_every_name_is_spelled_as_the_code_spells_it():
         if key in _NOW_C_STAGE910:
             assert getattr(obj, "__code__", None) is None, (
                 "Stage 9+10 Task D4 replaced this Python def with C", key)
+            assert getattr(_h, obj.__name__, None) is obj, (
+                "a host function", key, obj)
+            continue
+        if key in _NOW_C_T8:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 8 replaced this Python def with C",
+                key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)
             continue

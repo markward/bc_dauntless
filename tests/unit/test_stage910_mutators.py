@@ -21,6 +21,7 @@ capture"). Our design unless labelled.
   ``fn(ship, *dep_args, **kwargs)``, the error capture (messages included),
   ``gc_freeze.note_growth()`` by name, a BaseException propagating.
 """
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import builtins
 import itertools
@@ -196,12 +197,12 @@ def _run(scenario, oracle):
     when `oracle`: a dump of every object it put in `made`, plus what it
     returned."""
     saved_ai = ai.ArtificialIntelligence._next_id
-    saved_ctr = ids._counter
+    saved_ctr = obj_ids.COUNTER.next
     with pytest.MonkeyPatch.context() as mp:
         if oracle:
             _install_oracle(mp)
         ai.ArtificialIntelligence._next_id = 5000
-        ids._counter = itertools.count(700000)
+        obj_ids.COUNTER.next = 700000
         try:
             made = []
             extra = scenario(made)
@@ -211,7 +212,7 @@ def _run(scenario, oracle):
             out.append(ctx.value(extra) if extra is not None else None)
         finally:
             ai.ArtificialIntelligence._next_id = saved_ai
-            ids._counter = saved_ctr
+            obj_ids.COUNTER.next = saved_ctr
     return out, extra
 
 

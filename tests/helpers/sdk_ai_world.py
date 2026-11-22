@@ -15,8 +15,8 @@ Our design: a test scene, not SDK behaviour.
   (moved here from the SDK differential for the Stage 5c exit pin,
   ``tests/unit/test_ai_walk_nothing_due_no_python.py``).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
-import itertools
 import math
 import sys
 
@@ -55,15 +55,15 @@ def retire_previous_side():
     # The id registry holds every TGObject strongly (the condition scripts'
     # event wrappers among them, and through them the conditions); the
     # per-test reset clears it too.
-    ids._registry.clear()
+    obj_ids.strong_clear()
     ids.clear_weak()        # the conditions' native id entries too (B6)
-    side_counter = ids._counter
-    ids._counter = itertools.count(10 ** 9)
+    side_counter = obj_ids.COUNTER.next
+    obj_ids.COUNTER.next = 10 ** 9
     try:
         for _ in range(3):
             gc.collect()
     finally:
-        ids._counter = side_counter
+        obj_ids.COUNTER.next = side_counter
     # Conditions that outlive the collection (the harness's instance-level
     # wrappers keep a few reachable) give their reference back NOW, while the
     # shared entry exists, and are told their finaliser has nothing to do.

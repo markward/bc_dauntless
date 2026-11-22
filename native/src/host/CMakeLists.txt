@@ -20,6 +20,7 @@ set(HOST_BINDINGS_SOURCES
     native_base.cc
     properties_native.cc
     objects_native.cc
+    object_ids.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc

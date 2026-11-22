@@ -5,6 +5,7 @@ into a permanent one. These pin each release that the Quick Battle leak
 needed; tests/integration/test_quickbattle_end_frees_battle.py checks the
 whole of it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import weakref
 
@@ -21,8 +22,8 @@ def test_a_weak_entry_leaves_the_registry_with_its_object():
     assert ids.get_object_by_id(obj_id) is evt
     del evt
     gc.collect()
-    assert obj_id not in ids._weak_registry
-    assert obj_id not in ids._registry
+    assert not obj_ids.is_weak(obj_id)
+    assert not obj_ids.is_strong(obj_id)
 
 
 def test_an_event_is_released_once_dispatched_but_survives_its_holder():

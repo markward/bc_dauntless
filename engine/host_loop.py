@@ -4391,7 +4391,7 @@ def _stop_orphaned_actions(keep=None) -> None:
     from engine.appc.actions import TGAction, TGSequence
     from engine.appc.warp import WarpSequence
     from engine.core import ids
-    stack = [o for o in ids._registry.copy().values()
+    stack = [o for o in ids.registered_objects()
              if isinstance(o, TGAction) and o.__dict__.get("_playing") is True
              and (keep is None or id(o) not in keep)]
     seen = set()
@@ -4403,7 +4403,7 @@ def _stop_orphaned_actions(keep=None) -> None:
         seen.add(id(action))
         action._playing = False
         obj_id = getattr(action, "_obj_id", None)
-        if obj_id is not None and ids._registry.get(obj_id) is action:
+        if obj_id is not None and ids.registered(obj_id) is action:
             ids.unregister(obj_id)
         if isinstance(action, WarpSequence):
             # Its ship is no longer flying the flythrough: drop it from the
@@ -4712,7 +4712,7 @@ def release_previous_game() -> None:
     mission = episode.GetCurrentMission() if episode is not None else None
     for o in (mission, episode, game):
         obj_id = getattr(o, "_obj_id", None) if o is not None else None
-        if obj_id is not None and ids._registry.get(obj_id) is o:
+        if obj_id is not None and ids.registered(obj_id) is o:
             ids.unregister(obj_id)
     game.__dict__["_player"] = None
     _set_current_game(None)

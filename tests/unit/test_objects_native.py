@@ -391,3 +391,101 @@ def test_a_generic_write_of_another_field_is_unchanged():
     how, err = _in_thread(
         lambda: _h.combat_set_i(h, native_combat._fid("_hurtable"), 0))
     assert how == "ok", (how, err)
+
+
+# ── ids, casts and deletion bookkeeping are C (fix round 1 I2) ──────────────
+
+def test_the_casts_and_lookups_are_c_and_answer_the_same_object():
+    from engine.core import ids
+    for name in ("ObjectClass_Cast", "PhysicsObjectClass_Cast",
+                 "DamageableObject_Cast", "ObjectGroupWithInfo_Cast",
+                 "ObjectClass_GetObject", "PhysicsObjectClass_GetObject",
+                 "ObjectClass_GetObjectByID",
+                 "DamageableObject_GetObjectByID"):
+        assert type(getattr(objects, name)).__name__ == \
+            "builtin_function_or_method", name
+    ship = App.ShipClass_Create("Cast")
+    plain = ObjectClass()
+    group = ObjectGroupWithInfo()
+    assert objects.ObjectClass_Cast(ship) is ship
+    assert objects.PhysicsObjectClass_Cast(ship) is ship
+    assert objects.DamageableObject_Cast(ship) is ship
+    assert objects.PhysicsObjectClass_Cast(plain) is None
+    assert objects.DamageableObject_Cast(plain) is None
+    assert objects.ObjectClass_Cast(3) is None
+    assert objects.ObjectGroupWithInfo_Cast(group) is group
+    assert objects.ObjectGroupWithInfo_Cast(ObjectGroup()) is None
+    s = App.SetClass_Create()
+    s.AddObjectToSet(ship, "Cast")
+    assert objects.ObjectClass_GetObject(s, "Cast") is ship
+    assert objects.PhysicsObjectClass_GetObject(s, "Cast") is ship
+    assert objects.PhysicsObjectClass_GetObject(None, "Cast") is None
+    assert objects.ObjectClass_GetObject(object(), "Cast") is None
+    assert objects.ObjectClass_GetObjectByID(None, ship.GetObjID()) is ship
+    assert objects.ObjectClass_GetObjectByID(None, float(ship.GetObjID())) \
+        is ship                                   # int(obj_id)
+    assert objects.DamageableObject_GetObjectByID(None, ship.GetObjID()) \
+        is ship
+    assert objects.ObjectClass_GetObjectByID(None, None) is None
+    assert objects.DamageableObject_GetObjectByID(
+        None, plain.GetObjID()) is None
+    assert ids.get_object_by_id(plain.GetObjID()) is plain
+
+
+def test_the_id_registry_is_c():
+    from engine.core import ids
+    from engine.core.ids import TGObject
+    from tests.helpers import obj_ids
+    assert type(vars(TGObject)["__init__"]).__name__ == "method_descriptor"
+    for name in ("get_object_by_id", "unregister", "register", "clear_weak",
+                 "hold_weakly", "hold_tree_weakly", "allocate_id"):
+        assert type(getattr(ids, name)).__name__ == \
+            "builtin_function_or_method", name
+    assert not hasattr(ids, "_registry") and not hasattr(ids, "_counter")
+    first = obj_ids.COUNTER.next
+    a, b = TGObject(), TGObject()
+    assert (a.GetObjID(), b.GetObjID()) == (first, first + 1)
+    assert obj_ids.strong(a.GetObjID()) is a
+    # Held weakly: found while alive, its entry gone with it.
+    ids.hold_weakly(b)
+    bid = b.GetObjID()
+    assert not obj_ids.is_strong(bid) and obj_ids.is_weak(bid)
+    assert ids.get_object_by_id(bid) is b
+    del b
+    gc.collect()
+    assert not obj_ids.is_weak(bid)
+    assert ids.get_object_by_id(bid) is None
+    # unregister, then register again.
+    ids.unregister(a.GetObjID())
+    assert ids.get_object_by_id(a.GetObjID()) is None
+    ids.register(a)
+    assert ids.get_object_by_id(a.GetObjID()) is a
+
+
+def test_deletion_is_marked_noticed_then_forgotten_in_order():
+    """broadcast_object_deleted: the object is marked gone BEFORE its
+    ET_DELETE_OBJECT_PUBLIC handlers run, still registered DURING them, and
+    released after; a handler's Exception is logged and the forget runs."""
+    from engine.core import ids
+    for name in ("broadcast_object_deleted", "forget_deleted",
+                 "forget_deleted_all", "forget_deleted_with_sets",
+                 "release_ids", "_mark_deleted"):
+        assert type(getattr(objects, name)).__name__ == \
+            "builtin_function_or_method", name
+    ship = App.ShipClass_Create("Gone")
+    seen = []
+
+    def handler(obj, evt):
+        seen.append((_h.object_is_deleted(ship),
+                     ids.get_object_by_id(ship.GetObjID()) is ship))
+        raise ValueError("an SDK handler raises")
+
+    ship.AddPythonFuncHandlerForInstance(App.ET_DELETE_OBJECT_PUBLIC,
+                                         __name__ + "._deleted_handler")
+    globals()["_deleted_handler"] = handler
+    try:
+        objects.broadcast_object_deleted(ship)
+    finally:
+        globals().pop("_deleted_handler", None)
+    assert seen == [(True, True)]
+    assert ids.get_object_by_id(ship.GetObjID()) is None

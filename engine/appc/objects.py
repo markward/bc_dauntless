@@ -483,321 +483,103 @@ def ObjectGroup_FromModule(module_name: str, attr_name: str) -> ObjectGroup:
     return ObjectGroup_ForceToGroup(arg) if arg is not None else ObjectGroup()
 
 
-def ObjectGroupWithInfo_Cast(obj):
-    return obj if isinstance(obj, ObjectGroupWithInfo) else None
+#: ``obj if isinstance(obj, ObjectGroupWithInfo) else None`` (C).
+ObjectGroupWithInfo_Cast = _host_mod.ObjectGroupWithInfo_Cast
 
 
 # ── ObjectClass module-level helpers ──────────────────────────────────────────
+# The deletion bookkeeping, the casts and the lookups are C (C runtime phase 2
+# Task 8 fix round 1, objects_native.cc; spec §5.3 Track 1): the same names,
+# signatures, answers (a cast returns the SAME object) and call order. Each
+# engine module they reach is called by module attribute at the call.
 
-def _mark_deleted(obj) -> None:
-    """Mark `obj` gone from the world (THE GONE-OBJECT RULE: an effect-queue
-    entry naming it is skipped at delivery). An ObjectClass's mark is its
-    native record's `obj_deleted` (C runtime phase 2 Task 8,
-    objects_native.h: the row, or the parked record), which the effect
-    drain (native/src/host/effect_drain.cc) and warp read; any other object
-    keeps `__dict__["_deleted"] = True` (one with no `__dict__` is left
-    alone)."""
-    if _host_mod.object_mark_deleted(obj):
-        return
-    d = getattr(obj, "__dict__", None)
-    if d is not None:
-        d["_deleted"] = True
+#: _mark_deleted(obj): THE GONE-OBJECT RULE's one marker (an effect-queue
+#: entry naming `obj` is skipped at delivery): an ObjectClass's native record
+#: bit `obj_deleted` (objects_native.h), which the effect drain
+#: (native/src/host/effect_drain.cc) and warp read; any other object's
+#: ``__dict__["_deleted"] = True`` (one with no ``__dict__`` is left alone).
+_mark_deleted = _host_mod.object_mark_gone
 
+#: broadcast_object_deleted(obj): BC's "this object is leaving the world"
+#: notice. Marks it gone, posts ET_DELETE_OBJECT_PUBLIC (source ==
+#: destination == obj; 14 SDK files subscribe with the object as target,
+#: ConditionExists.py:39, MissionLib.py:2488) and forgets it. Call ONLY where
+#: an object is destroyed (DeleteObjectFromSet, the end of ship_death's
+#: linger, the SetDeleteMe sweep): RemoveObjectFromSet is also how warp MOVES
+#: a ship between sets. The post goes to the object itself, a
+#: TGEventHandlerObject, through the unguarded destination dispatch, so an
+#: SDK instance handler (ConditionExists.Deleted) can raise: an Exception is
+#: logged (_log_broadcast_failure) and the forget still runs, BC's report-and
+#: -continue policy (as ObjectGroup.broadcast_membership).
+broadcast_object_deleted = _host_mod.object_broadcast_deleted
 
-def broadcast_object_deleted(obj) -> None:
-    """Post ET_DELETE_OBJECT_PUBLIC (source == destination == obj) — BC's
-    "this object is leaving the world" notice. 14 SDK files subscribe with
-    target = the object (ConditionExists.py:39, MissionLib.py:2488).
-    Call ONLY where an object is actually destroyed: an explicit
-    DeleteObjectFromSet, the end of ship_death's linger, and the SetDeleteMe
-    sweep. RemoveObjectFromSet is also how warp MOVES a ship between sets,
-    so it must not post this.
+#: forget_deleted(obj): every engine-side reference that would outlive a
+#: destroyed object dropped, as BC's delete does (without it Quick Battle's
+#: End freed nothing: ships, AI trees, conditions, handlers, proximity
+#: checks, rows and transform slots carried into every later battle).
+forget_deleted = _host_mod.object_forget_deleted
 
-    The destination (obj itself) is a TGEventHandlerObject, so
-    TGEventManager.AddEvent reaches it through the deliberately UNguarded
-    destination-dispatch path (dest.ProcessEvent(event)) — an SDK instance
-    handler (ConditionExists.Deleted) can raise. Guarded here, once, so
-    every caller is a single plain call: matching BC's own policy of
-    reporting a Python handler exception and continuing, the same ruling as
-    ObjectGroup.broadcast_membership above."""
-    # Gone from the world: an effect-queue entry naming it is skipped at
-    # delivery (native damage, THE GONE-OBJECT RULE in
-    # engine/appc/effect_queue.py).
-    _mark_deleted(obj)
-    import App
-    evt = App.TGEvent_Create()
-    evt.SetEventType(App.ET_DELETE_OBJECT_PUBLIC)
-    evt.SetSource(obj)
-    evt.SetDestination(obj)
-    try:
-        App.g_kEventManager.AddEvent(evt)
-    except Exception:
-        App.g_kEventManager._log_broadcast_failure(
-            "ET_DELETE_OBJECT_PUBLIC -> %s" % (
-                obj.GetName() if hasattr(obj, "GetName") else obj), evt)
-    forget_deleted(obj)
+#: forget_deleted_all(objs): forget_deleted for each, with ONE scan of the id
+#: registry for what is attached to them. Each is marked gone first; a
+#: torpedo's table entry goes (projectiles.forget); any other object's AI
+#: tree (a ship's), planet, ship_lifecycle, registry_texture and target_menu
+#: entries go, in that order; then its own ids.
+forget_deleted_all = _host_mod.object_forget_deleted_all
 
+#: forget_deleted_with_sets(sets, spare_in_transit): `sets` were deleted
+#: (SetManager.DeleteSet / DeleteAllSets / delete_sets: a mission swap's
+#: sets, a system's Terminate, E8M2's "we won't be returning"), and every
+#: object still naming one of them as its containing set is released as
+#: forget_deleted releases it, with no delete notice or set-exit broadcast (a
+#: swap runs this while the old mission's handlers are registered; what BC
+#: posts here is unknown). It stays listed in the dead set (ruling:
+#: tests/unit/test_set_index.py, test_a_set_deleted_by_a_mission_change_still
+#: _answers_like_its_dict). Not released: an object moved out under a stale
+#: name, and with `spare_in_transit` a ship a playing WarpSequence holds
+#: (warp.ships_in_transit). Each set's own id goes too.
+forget_deleted_with_sets = _host_mod.object_forget_deleted_with_sets
 
-def forget_deleted(obj) -> None:
-    """Drop every engine-side reference that would outlive a destroyed
-    object, as BC's delete does. Called once the delete notice has been
-    dispatched. Without it, Quick Battle's End freed nothing: every later
-    battle carried each earlier one's ships, AI trees, conditions, event
-    handlers, proximity checks, native combat rows and transform slots."""
-    forget_deleted_all((obj,))
+#: release_ids(obj): a destroyed object, and its subsystems, out of the id
+#: registry, so SDK scripts that kept its id get None from
+#: TGObject_GetTGObjectPtr (Actions/ShipScriptActions.py,
+#: EffectScriptActions.py guard for it). Then -- never for a torpedo, which
+#: has nothing attached and is released on every hit -- what was attached to
+#: it. Called AFTER the delete notice, whose handlers receive the object.
+release_ids = _host_mod.object_release_ids
 
+#: _release_own_ids(obj): the object's own id and a ship's subsystems'.
+_release_own_ids = _host_mod.object_release_own_ids
 
-def forget_deleted_all(objs) -> None:
-    """forget_deleted for each of `objs`, with ONE id-registry scan for what
-    is attached to them (release_ids' scan, per object, copies the whole
-    registry: a mission swap deleting a set of a hundred objects would copy
-    it a hundred times). Each is marked gone first (THE GONE-OBJECT RULE:
-    an effect-queue entry naming it is skipped at delivery, the C drain's
-    gone rule, effect_drain.h) -- broadcast_object_deleted marks it before
-    its notice too; a set deletion posts none."""
-    from engine.appc.projectiles import Torpedo, forget as _forget_torpedo
-    attached = []
-    for obj in objs:
-        _mark_deleted(obj)
-        if isinstance(obj, Torpedo):
-            _forget_torpedo(obj)
-        else:
-            from engine.appc import ai_teardown, planet, registry_texture
-            from engine.appc import ship_lifecycle, target_menu
-            from engine.appc.ships import ShipClass
-            if isinstance(obj, ShipClass):
-                ai_teardown.tear_down(obj)
-            planet.forget_deleted(obj)
-            ship_lifecycle.forget(obj)
-            registry_texture.forget(obj)
-            target_menu.forget_ship(obj)
-            attached.append(obj)
-        _release_own_ids(obj)
-    _release_attached_ids(attached)
+#: _release_attached_ids(objs): what is part of one of `objs` and goes with
+#: it in BC but is registered on its own -- subsystems a re-run setup
+#: replaced (still pointing at the ship through `_parent_ship`) and
+#: proximity checks anchored to it (`_anchor_obj`) -- in ONE scan of the
+#: strong table's copy (made in C: no Python runs during it).
+_release_attached_ids = _host_mod.object_release_attached_ids
 
+#: The SDK's casts: the SAME object when it is one (``obj if isinstance(obj,
+#: Cls) else None``), so `is` holds and the SDK's ``if pObject:`` guards stay
+#: right (Effects.py:555, MissionLib.py:1516, AI/PlainAI/Intercept.py,
+#: AI/Preprocessors.py:1438).
+ObjectClass_Cast = _host_mod.ObjectClass_Cast
+PhysicsObjectClass_Cast = _host_mod.PhysicsObjectClass_Cast
+DamageableObject_Cast = _host_mod.DamageableObject_Cast
 
-def forget_deleted_with_sets(sets, spare_in_transit) -> None:
-    """`sets` were deleted, and every object in them with them (SetManager.
-    DeleteSet / DeleteAllSets / delete_sets: a mission swap's sets, a
-    system's Terminate, E8M2's "we won't be returning"). Each is released as
-    DeleteObjectFromSet releases it (forget_deleted), without its delete
-    notice or set-exit broadcasts: no event was ever posted for these, and
-    a swap runs this while the old mission's handlers are still registered
-    (our design; what BC posts here is unknown). Unlike DeleteObjectFromSet
-    it stays listed in the dead set, with that set as its containing set: a
-    deleted set keeps answering like its dict (ruling: tests/unit/
-    test_set_index.py, test_a_set_deleted_by_a_mission_change_still_answers
-    _like_its_dict) and `_objects` has one writer, the three doors
-    (test_objects_dict_has_one_writer). Not released:
-      - an object whose containing set is another set (moved out under a
-        stale name): not these sets' to delete;
-      - with `spare_in_transit`, a ship a playing WarpSequence holds
-        (warp.ships_in_transit): its sequence owns it and carries it on to
-        its destination, AI and id intact, as before (ruling, Stage 4c
-        fixes Task 4). A swap passes False: it stops every warp but the
-        player's, whose ship is in the kept "warp" set.
-    Each set's own id goes too. One id-registry scan for all of them."""
-    transit = ()
-    if spare_in_transit:
-        from engine.appc import warp
-        transit = warp.ships_in_transit()
-    objs = []
-    for pSet in sets:
-        for obj in list(pSet._objects.values()):
-            try:
-                cset = _host_mod.object_containing_set(obj)
-            except AttributeError:
-                cset = pSet
-            if cset is not pSet:
-                continue
-            if id(obj) in transit:
-                continue
-            objs.append(obj)
-    if objs:
-        forget_deleted_all(objs)
-    for pSet in sets:
-        _release_own_ids(pSet)
+#: ObjectClass_GetObject(pSet, name): the set's object by name (the null set
+#: for a None pSet; None for a set with no GetObject), if an ObjectClass
+#: (Camera.py:374). PhysicsObjectClass_GetObject(pSet, name): the same with
+#: no null-set fallback, if a PhysicsObjectClass (FollowWaypoints.py:132:
+#: else the SDK's placement fallback runs).
+ObjectClass_GetObject = _host_mod.ObjectClass_GetObject
+PhysicsObjectClass_GetObject = _host_mod.PhysicsObjectClass_GetObject
 
-
-def release_ids(obj) -> None:
-    """Take a destroyed object, and its subsystems, out of the id registry.
-
-    BC deletes the object here, so its id stops resolving: SDK scripts that
-    kept an id (Actions/ShipScriptActions.py, EffectScriptActions.py) get
-    None from TGObject_GetTGObjectPtr and guard for it. Held in the strong
-    registry instead, a destroyed ship lived for the rest of the session
-    with its AI tree, conditions, handlers, native combat row and transform
-    slot: a Quick Battle's End freed nothing, and every battle after the
-    first ran with all earlier ones still attached. Called AFTER the
-    delete notice, whose handlers receive the object."""
-    from engine.appc.projectiles import Torpedo
-    _release_own_ids(obj)
-    # One registry scan per deletion -- never for a torpedo, which has
-    # nothing attached and is released on every hit.
-    if not isinstance(obj, Torpedo):
-        _release_attached_ids((obj,))
-
-
-def _release_own_ids(obj) -> None:
-    """The object's own id and its subsystems'."""
-    from engine.core.ids import unregister
-    obj_id = getattr(obj, "_obj_id", None)
-    if obj_id is None:
-        return
-    unregister(obj_id)
-    from engine.appc.ships import ShipClass
-    if isinstance(obj, ShipClass):
-        from engine.appc.subsystems import iter_subsystems
-        for sub in iter_subsystems(obj):
-            sub_id = getattr(sub, "_obj_id", None)
-            if sub_id is not None:
-                unregister(sub_id)
-
-
-def _release_attached_ids(objs) -> None:
-    """What is part of one of `objs` and goes with it in BC, but is
-    registered on its own: subsystems a re-run of the ship's setup replaced
-    (no longer reachable from the ship, still pointing at it through
-    _parent_ship), and proximity checks attached to it (ProximityCheck.
-    _anchor, stored as _anchor_obj). One registry scan for all of them."""
-    gone = {id(o) for o in objs if getattr(o, "_obj_id", None) is not None}
-    if not gone:
-        return
-    from engine.core import ids
-    from engine.core.ids import unregister
-    # dict.copy(), not list(items()): that allocated a tuple per entry, any
-    # of which could start a collection whose finalizers (SDK conditions
-    # tear down in __del__) register or unregister ids mid-copy, and the
-    # snapshot raised "dictionary changed size during iteration". The copy
-    # runs in C with no per-entry allocation, so no Python code runs in it.
-    from engine.appc.subsystems import ShipSubsystem
-    for oid, o in ids._registry.copy().items():
-        d = getattr(o, "__dict__", None)
-        if d is None:
-            continue
-        # A subsystem's `_parent_ship` is row-owned (Stage 7b Task 2): not
-        # in the dict while the row lives, so read through the descriptor
-        # (None when never set). Anything else that names a ship there
-        # (ObjectEmitterProperty) keeps a plain attribute.
-        owner = (getattr(o, "_parent_ship", None)
-                 if isinstance(o, ShipSubsystem) else d.get("_parent_ship"))
-        if id(owner) in gone or id(d.get("_anchor_obj")) in gone:
-            unregister(oid)
-
-
-def ObjectClass_Cast(obj) -> "ObjectClass | None":
-    """Return obj if it is an ObjectClass, else None.
-
-    SDK callers (Effects.py:555, MissionLib.py:1516/3919) chain
-    ``App.ObjectClass_Cast(pUnknown).GetName()`` after a downcast — in
-    Phase 1 the cast is a runtime isinstance check.  Returns None for
-    non-ObjectClass inputs so SDK guards (`if pObject:`) short-circuit
-    correctly.
-    """
-    return obj if isinstance(obj, ObjectClass) else None
-
-
-def PhysicsObjectClass_Cast(obj) -> "PhysicsObjectClass | None":
-    """Return obj if it is a PhysicsObjectClass, else None.
-
-    SDK pattern (AI/PlainAI/Intercept.py): cast a generic target to its
-    physics-object form before reading velocity/acceleration. Targets
-    that are bare ObjectClass / PlacementObject have no velocity, so
-    callers fall back to current position when this returns None.
-    """
-    return obj if isinstance(obj, PhysicsObjectClass) else None
-
-
-def DamageableObject_Cast(obj) -> "DamageableObject | None":
-    """Return obj if it is a DamageableObject, else None.
-
-    SDK pattern (AI/Preprocessors.py:1438 — SelectTarget.FindGoodTarget):
-    ``pDam = App.DamageableObject_Cast(pOldTarget)`` then guard with
-    ``if pDam:`` before checking ``pDam.IsDead()`` / ``pDam.IsDying()``.
-    None for non-damageable targets keeps the SDK's truthiness guards
-    correct (the dead/dying skip only applies when the cast succeeds).
-    """
-    return obj if isinstance(obj, DamageableObject) else None
-
-
-def ObjectClass_GetObject(pSet, name) -> "ObjectClass | None":
-    """Look up an object by name within a SetClass.
-
-    SDK pattern: ``App.ObjectClass_GetObject(pSet, sObjectName)`` (Camera.py:374).
-    Mirrors the per-class GetObject helpers (ShipClass_GetObject, CharacterClass_GetObject)
-    but without the type filter — returns whatever is registered under the name.
-    """
-    if pSet is None:
-        from engine.appc.sets import SetClass_GetNull
-        pSet = SetClass_GetNull()
-    if not hasattr(pSet, "GetObject"):
-        return None
-    obj = pSet.GetObject(str(name))
-    return obj if isinstance(obj, ObjectClass) else None
-
-
-def PhysicsObjectClass_GetObject(pSet, name) -> "PhysicsObjectClass | None":
-    """Look up a PHYSICS object by name within a SetClass.
-
-    SDK signature: ``App.PhysicsObjectClass_GetObject(pSet, sName)`` — used by
-    AI.PlainAI.FollowWaypoints.Update (sdk/.../FollowWaypoints.py:132) to resolve
-    its destination before falling back to PlacementObject_GetObject. Mirrors
-    ShipClass_GetObject's type-filtered lookup: returns the object only when it is
-    a PhysicsObjectClass (ships, debris, physics props), else None so the SDK's
-    placement fallback runs for pure Waypoint/PlacementObject targets. Without
-    this the name fell through App.__getattr__ to a truthy _NamedStub, the SDK's
-    `pObject == None` guard never matched, and the destination collapsed."""
-    if pSet is None or not hasattr(pSet, "GetObject"):
-        return None
-    obj = pSet.GetObject(str(name))
-    if isinstance(obj, PhysicsObjectClass):
-        return obj
-    return None
-
-
-def ObjectClass_GetObjectByID(pSet, obj_id) -> "ObjectClass | None":
-    """Look up an object by integer ID, scoped to pSet (or globally if None).
-
-    SDK pattern (MissionLib.py:3219): ``App.ObjectClass_GetObjectByID(
-    App.SetClass_GetNull(), idTarget)`` — a None pSet means "search the
-    null set", which in Appc semantics scans the global object table.
-    Phase 1 routes through ``engine.core.ids.get_object_by_id``.
-
-    A None obj_id yields None (no object), matching real Appc's null-id
-    semantics. SDK callers pass None for an unset target — e.g.
-    Conditions/ConditionIncomingTorps.CheckTorpedo queries an as-yet-unset
-    iTargetID and relies on a falsy return — so this must not raise.
-    """
-    if obj_id is None:
-        return None
-    from engine.core.ids import get_object_by_id
-    obj = get_object_by_id(int(obj_id))
-    return obj if isinstance(obj, ObjectClass) else None
-
-
-def DamageableObject_GetObjectByID(pSet, obj_id) -> "DamageableObject | None":
-    """Look up a DamageableObject by integer ID, scoped to pSet (globally if None).
-
-    The damageable sibling of ObjectClass_GetObjectByID. SDK caller:
-    ``Effects.DeathExplosionDamage`` (Effects.py:689), the action BC's death
-    cascade schedules for ~30% of its explosions::
-
-        pObject = App.DamageableObject_GetObjectByID(None, iObjectID)
-        if (pObject):
-            pObject.AddDamage(pEmitPos, fRadius, fDamage)
-
-    Undefined, this resolved to a truthy App._NamedStub: the `if (pObject)`
-    guard passed and every death-cascade hull carve was swallowed by the stub.
-
-    Narrows to DamageableObject deliberately — the caller goes straight to
-    AddDamage, which a non-damageable ObjectClass (Waypoint, LightPlacement)
-    cannot service. A None obj_id yields None, matching the ObjectClass form.
-    """
-    if obj_id is None:
-        return None
-    from engine.core.ids import get_object_by_id
-    obj = get_object_by_id(int(obj_id))
-    return obj if isinstance(obj, DamageableObject) else None
+#: <Cls>_GetObjectByID(pSet, obj_id): None for a None id (an unset target,
+#: ConditionIncomingTorps.CheckTorpedo); else the id registry's object for
+#: int(obj_id), if a <Cls> (MissionLib.py:3219; Effects.py:689
+#: DeathExplosionDamage goes straight to AddDamage). pSet is not read: the
+#: null set's lookup is the global table.
+ObjectClass_GetObjectByID = _host_mod.ObjectClass_GetObjectByID
+DamageableObject_GetObjectByID = _host_mod.DamageableObject_GetObjectByID
 
 
 # ── IsNull ────────────────────────────────────────────────────────────────────

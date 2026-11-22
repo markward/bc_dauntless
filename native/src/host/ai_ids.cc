@@ -1,5 +1,6 @@
 // native/src/host/ai_ids.cc -- see ai_ids.h.
 #include "ai_ids.h"
+#include "object_ids.h"
 
 #include <cmath>
 #include <cstdint>
@@ -199,25 +200,11 @@ int condition_id_init(PyObject* cond) {
                         "ai_ids_install has not run (engine.appc.ai does it)");
         return -1;
     }
-    // cond._obj_id = next(ids._counter), the counter read at call time
-    // (retire_previous_side swaps it).
-    PyObject* counter = PyDict_GetItemWithError(g_ids, s_counter);  // borrowed
-    if (counter == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_NameError, "name '_counter' is not defined");
-        return -1;
-    }
-    if (!PyIter_Check(counter)) {
-        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
-                     Py_TYPE(counter)->tp_name);
-        return -1;
-    }
-    Ref keep(Py_NewRef(counter));
-    Ref v(PyIter_Next(keep.get()));
-    if (!v) {
-        if (!PyErr_Occurred()) PyErr_SetNone(PyExc_StopIteration);
-        return -1;
-    }
+    // cond._obj_id = the next id from THE COUNTER (object_ids.h; C runtime
+    // phase 2 Task 8 fix round 1: it was next(ids._counter), read at call
+    // time).
+    Ref v(object_ids::next_id());
+    if (!v) return -1;
     if (PyObject_SetAttr(cond, s_obj_id, v.get()) < 0) return -1;
     return bind(kObjId, cond, v.get());
 }

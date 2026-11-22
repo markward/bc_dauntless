@@ -16,9 +16,9 @@ dies -- at refcount zero, or when the collector clears an unreachable
 cycle (before its finalisers run). Our design: the map holds no Python
 object and is emptied with the rows it names.
 """
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
-import itertools
 import pickle
 
 import pytest
@@ -299,10 +299,10 @@ def test_the_c_twin_of_get_object_by_id_answers_as_python_does(monkeypatch):
     answers = []
     for lookup in (ids.get_object_by_id, _h._test_object_by_id):
         tmp = _Tmp()
-        ids._weak_registry[dead_weak] = weakref.ref(tmp)  # no callback
+        obj_ids.weak_put(dead_weak, weakref.ref(tmp))  # no callback
         del tmp
         answers.append([lookup(i) for i in cases])
-        assert dead_weak not in ids._weak_registry      # popped
+        assert not obj_ids.is_weak(dead_weak)      # popped
     py, c = answers
     assert c == py
     assert py[:4] == [strong, weak, cond, script]
@@ -321,10 +321,10 @@ def test_the_ai_counter_is_read_and_advanced_on_the_class(monkeypatch):
 
 
 def test_the_condition_counter_is_ids_counter_read_at_call_time(monkeypatch):
-    monkeypatch.setattr(ids, "_counter", itertools.count(52000))
+    monkeypatch.setattr(obj_ids.COUNTER, "next", 52000)
     c = _cond_script()
     assert c.GetObjID() == 52000
-    assert next(ids._counter) == 52001
+    assert obj_ids.take() == 52001
     assert ai.ConditionScript_GetByID(52000) is c
 
 
