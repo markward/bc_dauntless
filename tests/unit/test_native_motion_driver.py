@@ -1,7 +1,7 @@
 """Kernel M drives the motion stage (native motion phase 2, Task 5; native
 App layer Stage 3c, Task 6).
 
-``ship_motion.tick_all_ship_motion`` runs ``native_motion.step_all`` every
+``native_motion.tick_all_ship_motion`` runs ``native_motion.step_all`` every
 tick (there is no switch since Stage 3c): kernel M flies each set's ships in
 segments, a warp row runs ``warp_flight.step`` in Python (the one Python
 stop left, spec 2026-11-14 section 4.4), and the kernel resumes at the next
@@ -42,7 +42,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion, warp_flight  # noqa: E402
+from engine.appc import native_motion, warp_flight  # noqa: E402
 from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
@@ -190,7 +190,7 @@ def _run(build, ticks, oracle, beat=None, dt=DT):
         for t in range(ticks):
             if beat is not None:
                 beat(t, ships)
-            ship_motion.tick_all_ship_motion(dt)
+            native_motion.tick_all_ship_motion(dt)
             rows.append([_state(s) for s in ships])
         return rows, nm.counts()
 
@@ -347,8 +347,6 @@ _OVERRIDES = {
     "instance_engine_IsOn": (
         {}, lambda s, mp: _wrap(_odd(s).GetImpulseEngineSubsystem(), "IsOn",
                                 mp)),
-    "module_ship_motion_cap_keep": (
-        {}, lambda s, mp: _wrap(ship_motion, "_cap_keep", mp)),
 }
 
 
@@ -370,7 +368,7 @@ def test_overrides_and_patches_are_not_called(monkeypatch, case):
         rows, calls = [], []
         for _ in range(4):
             del _calls[:]
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
             calls.extend(_calls)        # the stage's calls, not the reads
             rows.append([_state(s) for s in ships])
         counts = nm.counts()
@@ -663,7 +661,7 @@ def test_a_compute_raise_propagates_and_runs_nothing_more(monkeypatch):
     monkeypatch.setattr(warp_flight, "step", spy)
     ships = _warp_scene()
     nm.reset()
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     before = [_state(s) for s in ships]
     # The second kernel call of the tick (after W's warp row) throws.
     real = _h.combat_motion_step
@@ -678,7 +676,7 @@ def test_a_compute_raise_propagates_and_runs_nothing_more(monkeypatch):
     monkeypatch.setattr(_h, "combat_motion_step", arm_second)
     try:
         with pytest.raises(RuntimeError, match="thrown in compute"):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
     finally:
         _h.combat_gil_probe_arm(False)
         _h.combat_gil_probe_take()
@@ -689,7 +687,7 @@ def test_a_compute_raise_propagates_and_runs_nothing_more(monkeypatch):
     nc.audit_mirror()
     assert nc.audit_failures() == []
     monkeypatch.setattr(_h, "combat_motion_step", real)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert [_state(s) for s in ships][2] != before[2]
     nc.audit_mirror()
     assert nc.audit_failures() == []
@@ -709,7 +707,7 @@ def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
             fp.begin_frame()
             fp.mark("sim")
             with fp.scope("gl.motion"):
-                ship_motion.tick_all_ship_motion(DT)
+                native_motion.tick_all_ship_motion(DT)
             fp.end_frame()
             assert fp.calls().get("motion.kernel") == 1, fp.calls()
             assert fp.parents()["motion.kernel"] == "gl.motion"
@@ -800,7 +798,7 @@ def test_stage_rows_split_the_driver_cost():
         fp.begin_frame()
         fp.mark("sim")
         with fp.scope("gl.motion"):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
         fp.end_frame()
         parents = fp.parents()
     finally:
@@ -825,7 +823,7 @@ def test_a_refusal_says_so_once(capsys):
     nc._logged_once.discard(("motion-refusal", "dropped_ref"))
     capsys.readouterr()
     for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     err = capsys.readouterr().err
     assert err.count("kernel M: refused 'Odd' (DroppedRef)") == 1, err
     assert _refusals(nm.counts()) == {"dropped_ref": 3}
@@ -861,7 +859,7 @@ def test_row_less_ship_holds_still():
     r0 = ship.GetWorldRotation().as_tuple()
     o0 = _pose(other)
     for _ in range(30):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     assert ship.GetWorldRotation().as_tuple() == r0
     assert _pose(other) != o0
@@ -887,7 +885,7 @@ def test_fallback_refused():
     _fly(after)
     nm.reset()
     before = [_state(s) for s in (drifter, spinner, after)]
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     got = [_state(s) for s in (drifter, spinner, after)]
     assert got[0] == before[0]
     assert got[1] == before[1]
@@ -915,7 +913,7 @@ def test_patched_motion_method_ignored(monkeypatch):
                 mp.setattr(ShipClass, "GetWorldRotation",
                            lambda self: TGMatrix3())
             for _ in range(5):
-                ship_motion.tick_all_ship_motion(DT)
+                native_motion.tick_all_ship_motion(DT)
         return [_state(s) for s in ships], nm.counts()
 
     stock, _c = run(False)
@@ -934,7 +932,7 @@ def _held_still(ship, ticks=30):
     p0 = _pose(ship)
     r0 = ship.GetWorldRotation().as_tuple()
     for _ in range(ticks):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     assert ship.GetWorldRotation().as_tuple() == r0
     return nm.counts()
@@ -994,7 +992,7 @@ def test_row_less_ship_mid_set():
     gone = _state(ships[1])
     native = []
     for _ in range(5):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
         native.append([_state(s) for k, s in enumerate(ships) if k != 1])
     counts = nm.counts()
     assert _refusals(counts) == {"no_row": 5}, counts
@@ -1026,7 +1024,7 @@ def test_row_less_ship_mid_set():
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_h, "combat_motion_step", spy)
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert seen == [(nm._START, nm.DONE, None, 1)], seen
 
 
@@ -1051,7 +1049,7 @@ def test_the_stages_check_the_set_manager_natively(monkeypatch):
     ship = _ship("Here", pSet, (0.01, 0.0, 0.0))
     _fly(ship)
     real()                                  # the current manager registered
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     rock_motion.tick_all(DT)
     assert calls == []
     old = App.g_kSetManager
@@ -1060,7 +1058,7 @@ def test_the_stages_check_the_set_manager_natively(monkeypatch):
         other = _ship("There", _set("N"), (0.02, 0.0, 0.0))
         _fly(other)
         p0 = _pose(other)
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
         assert calls, "a replaced manager was not synced"
         assert sets_mod._current_manager is App.g_kSetManager
         assert _pose(other) != p0           # the new manager's ship flew

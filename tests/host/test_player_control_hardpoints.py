@@ -363,7 +363,7 @@ def test_speed_ramp_matches_bc_shuttle_curve():
 def test_rotation_integrates_ramped_angular_rate():
     """Hold D from rest with MaxAngularVelocity=0.28, MaxAngularAccel=0.12.
     Over 1.0 s, ship's heading rotates by ∫(yaw_rate dt) = 0.06 rad. D produces
-    +yaw_rate, which _apply_body_rotation NEGATES (right-handed un-mirror), so
+    +yaw_rate, which the helm (helm_fly) NEGATES (right-handed un-mirror), so
     MakeZRotation(-0.06).GetCol(1) gives forward = (+sin 0.06, cos 0.06, 0) —
     nose swings toward starboard (+X)."""
     import math

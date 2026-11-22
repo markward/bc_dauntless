@@ -503,7 +503,8 @@ actually *hit at runtime*, which is what separates a live bug (Gaps C1/C2) from 
   `AIActiveLogView.py` + `socket.py` (live monitor).
 - **Dauntless runtime:** [`engine/appc/ai.py`](../../../engine/appc/ai.py),
   [`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py),
-  [`engine/appc/ship_motion.py`](../../../engine/appc/ship_motion.py),
+  [`engine/appc/native_motion.py`](../../../engine/appc/native_motion.py) (the motion stage; the
+  law is kernel M's, `native/src/combat` `motion_step.h`),
   [`engine/appc/ships.py`](../../../engine/appc/ships.py),
   [`engine/appc/sensor_detection.py`](../../../engine/appc/sensor_detection.py),
   [`engine/core/loop.py`](../../../engine/core/loop.py).

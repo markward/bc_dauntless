@@ -1,4 +1,4 @@
-"""Unit tests for engine.appc.ship_motion.tick_all_ship_motion.
+"""Unit tests for engine.appc.native_motion.tick_all_ship_motion.
 
 Each test constructs a ship in its own SetClass so iter_ships() picks
 it up, then calls tick_all_ship_motion(dt) directly. Conftest's
@@ -13,7 +13,7 @@ from engine.appc.math import (
     TGPoint3, TGMatrix3,
     TGPoint3_GetModelForward, TGPoint3_GetModelUp,
 )
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ships import ShipClass
 
 

@@ -32,7 +32,7 @@ from engine.appc import native_collisions  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_render_feed as nrf  # noqa: E402
-from engine.appc import native_subsystems, ship_motion  # noqa: E402
+from engine.appc import native_motion, native_subsystems  # noqa: E402
 from engine.appc.ai import PlainAI  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
@@ -146,7 +146,7 @@ def test_forgotten_ship_is_refused_everywhere(monkeypatch):
     p_gone, p_rock, p_kept = _pose(gone), _pose(rock), _pose(kept)
 
     # Motion and rock drift: the ship and the rock hold still.
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     rock_motion.tick_all(DT)
     refusals = nm.counts()["motion_refusals"]
     assert refusals["no_row"] == 2, refusals        # the ship, the rock
@@ -234,7 +234,7 @@ def test_a_rowless_subsystem_is_refused(monkeypatch):
     assert nc.damage_refusals() == {"no_row": 2}
     nm.reset()
     p0 = _pose(ship)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     refusals = nm.counts()["motion_refusals"]
     assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}
@@ -259,7 +259,7 @@ def test_a_property_max_condition_the_row_cannot_hold_holds_the_ship(
     spy = _Spy(monkeypatch)
     nm.reset()
     p0 = _pose(ship)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _pose(ship) == p0
     refusals = nm.counts()["motion_refusals"]
     assert {k: n for k, n in refusals.items() if n} == {"dropped_ref": 1}

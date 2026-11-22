@@ -7,15 +7,17 @@ So a reactor that cannot feed the engines does not lower the ship's cap; only
 turning the slider down does. See subsystems.impulse_output_fraction.
 """
 
-from engine.appc.ship_motion import _effective_motion
+from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 
 
-class _Ship:
-    def __init__(self, ies):
-        self._ies = ies
-    def GetImpulseEngineSubsystem(self):
-        return self._ies
+def _Ship(ies):
+    """A ship flying `ies` (the motion law reads the engine's native
+    record)."""
+    ship = ShipClass()
+    ship.SetImpulseEngineSubsystem(ies)
+    return ship
 
 
 def _engines(max_speed=6.3, ang=0.4):

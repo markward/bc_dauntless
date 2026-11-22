@@ -1,7 +1,7 @@
 from engine.appc import c_getters as _c_getters
 from engine.appc.objects import DamageableObject
 from engine.appc.math import TGPoint3
-from engine.appc.subsystems import PoweredSubsystem, impulse_output_fraction
+from engine.appc.subsystems import PoweredSubsystem
 from engine.appc import native_combat
 import engine.dev_mode as dev_mode
 
@@ -9,49 +9,6 @@ import engine.dev_mode as dev_mode
 # extension. The tick queues (Stage 8d) hold the queued alert levels.
 import _dauntless_host as _h
 
-
-def _frame_rotation(f0, u0, f1, u1):
-    """World rotation vector (axis * angle) taking the orthonormal frame
-    (f0, u0) onto (f1, u1); both pairs unit and perpendicular."""
-    import math as _math
-    r0, r1 = f0.Cross(u0), f1.Cross(u1)
-    a0, a1 = (r0, f0, u0), (r1, f1, u1)
-    # M = T C^T, with C, T the matrices whose columns are the frame axes.
-    # Bit-exactness with kernel M (motion_step.cc) relies on Python 3.11's
-    # sum() adding floats plainly left to right; 3.12+ sums floats with
-    # compensated (Neumaier) summation, which can differ in the last bit --
-    # the native motion differential (test_native_motion_differential.py)
-    # would catch it.
-    m = [[sum((a1[k].x, a1[k].y, a1[k].z)[i] * (a0[k].x, a0[k].y, a0[k].z)[j] for k in range(3))
-          for j in range(3)] for i in range(3)]
-    c = (m[0][0] + m[1][1] + m[2][2] - 1.0) * 0.5
-    c = 1.0 if c > 1.0 else (-1.0 if c < -1.0 else c)
-    angle = _math.acos(c)
-    if angle < 1e-9:
-        return 0.0, 0.0, 0.0
-    x, y, z = m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]
-    n = _math.sqrt(x * x + y * y + z * z)
-    if n < 1e-6:
-        # angle ~ pi: the axis from the symmetric part, signs from the largest.
-        d = [max(0.0, (m[i][i] + 1.0) * 0.5) for i in range(3)]
-        i = d.index(max(d))
-        ax = [0.0, 0.0, 0.0]
-        ax[i] = _math.sqrt(d[i])
-        for j in range(3):
-            if j != i:
-                ax[j] = (m[i][j] + m[j][i]) * 0.25 / ax[i]
-        x, y, z = ax
-        n = _math.sqrt(x * x + y * y + z * z)
-    k = angle / n
-    return x * k, y * k, z * k
-
-
-def _to_body(R, v):
-    """Rᵀ·v: a world vector in the body frame (R's columns are the body axes)."""
-    c0, c1, c2 = R.GetCol(0), R.GetCol(1), R.GetCol(2)
-    return TGPoint3(c0.x * v.x + c0.y * v.y + c0.z * v.z,
-                    c1.x * v.x + c1.y * v.y + c1.z * v.z,
-                    c2.x * v.x + c2.y * v.y + c2.z * v.z)
 
 class ShipClass(DamageableObject):
     WG_INVALID = 0
@@ -309,7 +266,7 @@ class ShipClass(DamageableObject):
         # no-setpoint early-out depends on this.
         self._speed_setpoint = None
         self._target_angular_velocity_setpoint = None
-        # The motion law's state (ship_motion): the velocity vector and the
+        # The motion law's state (kernel M's): the velocity vector and the
         # speed it was last stepped to, the acceleration it last commanded,
         # the keyboard turn fraction, and a stored turn goal (TurnToward* /
         # TurnDirectionsToDirections).
@@ -421,84 +378,19 @@ class ShipClass(DamageableObject):
 
     # GetAI is a C method descriptor: engine/appc/c_getters.py.
 
-    # ── Motion setpoints (AI-driven, no physics yet) ─────────────────────────
-    # Stay, GoForward, Intercept, et al. call SetSpeed/SetTargetAngularVelocityDirect
-    # each AI tick. The Phase-1 slice records the most-recent setpoint so tests
-    # can assert "Stay drove speed to 0 and angular velocity to zero." The full
-    # PD-solver + Bullet integration lives in the deferred Step 4 of the AI
-    # runtime plan.
-
-    def SetSpeed(self, speed, direction, frame) -> None:
-        # Defensively copy the direction vec — many SDK call sites pass
-        # App.TGPoint3_GetModelForward() (a fresh constant per call,
-        # safe) but others reuse a stack-local TGPoint3 and mutate it
-        # after the call. Copying here makes SetSpeed's contract
-        # independent of caller hygiene. Mirrors the existing copy in
-        # SetTargetAngularVelocityDirect.
-        self._speed_setpoint = (
-            float(speed),
-            TGPoint3(direction.x, direction.y, direction.z),
-            int(frame),
-        )
-
-    def SetImpulse(self, speed, direction, frame) -> None:
-        """SDK semantic: ``speed`` is a *fraction* of the ship's
-        ImpulseEngine max speed (0.0..1.0, or negative for reverse).
-
-        Evidence in sdk/.../AI/PlainAI/: Flee.py:38 names the argument
-        ``fSpeedFraction``; PhaserSweep.py:92 is ``SetSpeedFraction``;
-        FollowObject.py:67 defaults ``fGoFastSpeed = 1.0`` and
-        multiplies by fuzzy weights in [0, 1] before passing through
-        SetImpulse. By contrast SetSpeed takes an absolute GU/s value
-        (Intercept.py:243 passes ``fSpeed = fMaxSpeed``). BC's internal
-        unit is "game units per second"; the helm tooltip displays via
-        ConvertGameUnitsToKilometers (see engine.units).
-
-        We multiply by MaxSpeed here so the integrator can keep
-        treating ``_speed_setpoint`` as absolute GU/s — that keeps the
-        single integration path simple and matches the way the
-        player-control code on the live path already produces
-        absolute GU/s.
-
-        Fallback for ships without an IES (or with MaxSpeed == 0):
-        store as-is. Many headless tests construct bare ShipClass
-        instances and rely on the literal-pass-through behaviour;
-        this guard avoids breaking them and matches the
-        MaxSpeed-populated guard in ship_motion._effective_motion /
-        _PlayerControl.GetTargetSpeed.
-
-        The fraction is of the LIVE max speed (GetMaxSpeed: damaged pods x
-        the Engines power slider), as on the player's throttle
-        (_PlayerControl.GetTargetSpeed): measured on stbc.exe, an AI/scripted
-        Galaxy at Engines 125% reaches 7.875 = 1.25 x 6.3 (stbc-oracle
-        `impulse_matrix`). With the engines out (live max 0) the authored max
-        is used, so a one-shot order still holds once they are repaired; the
-        motion cap keeps the ship at the live limit meanwhile.
-        """
-        ies = self.GetImpulseEngineSubsystem()
-        max_speed = ies.GetAuthoredMaxSpeed() if ies is not None else 0.0
-        if max_speed > 0.0:
-            # The live rated output: damaged pods x the Engines slider
-            # (impulse_output_fraction, the GetMaxSpeed derating).
-            rated = max_speed * impulse_output_fraction(ies)
-            speed = float(speed) * (rated if rated > 0.0 else max_speed)
-        self.SetSpeed(speed, direction, frame)
-
-    def GetSpeedSetpoint(self):
-        return getattr(self, "_speed_setpoint", None)
-
-    def SetTargetAngularVelocityDirect(self, vec) -> None:
-        # Defensive copy — vec is a TGPoint3 the caller may mutate.
-        from engine.appc.math import TGPoint3
-        self._target_angular_velocity_setpoint = TGPoint3(vec.x, vec.y, vec.z)
-        self._target_angular_velocity_fraction = None
-        # Any other angular command ends a stored turn goal (it steered only
-        # while it owned the setpoint).
-        self._turn_goal = None
+    # ── The motion API (C runtime phase 2 Task 14) ─────────────────────────
+    # SetSpeed, SetImpulse, GetSpeedSetpoint, SetTargetAngularVelocityDirect
+    # / Fraction, GetTargetAngularVelocitySetpoint, GetImpulse, IsReverse,
+    # SetVelocity, CompleteStop, TurnDirectionsToDirections and
+    # TurnTowardOrientation / Direction / Location / Difference are C method
+    # descriptors (methods/ship.def; native/src/host/ship_motion_native.h):
+    # the turns steer on kernel M's own law. Their Python is frozen in the
+    # p2_ship_motion_api contract and, for the steer, in
+    # tests/helpers/oracle_motion.py.
 
     def GetAngularVelocityTG(self) -> TGPoint3:
         """The ship's actual angular velocity, world space (rad/s). Ships turn
-        through _current_angular_velocity (body frame, ship_motion); the base
+        through _current_angular_velocity (body frame, the motion law); the base
         ObjectClass field this used to return is never written for a ship, so
         it read (0, 0, 0) mid-turn. The original reports the live rate
         (stbc-oracle telemetry xm `w`); the drop-and-watch camera predicts the
@@ -521,103 +413,6 @@ class ShipClass(DamageableObject):
             return TGPoint3(cav.x, cav.y, cav.z)
         return self.GetAngularVelocityTG()
 
-    def SetTargetAngularVelocityFraction(self, vec) -> None:
-        """BC's player keyboard turn (TacticalInterfaceHandlers.TurnShip): a
-        model-space axis whose length is the fraction of the ship's LIVE max
-        turn rate (damage x Engines power). TurnShip unitizes the sum of the
-        held keys, so a diagonal (yaw + pitch) turns at 0.707 of the rate on
-        each axis, not the full rate on both. Resolved against the live max
-        every tick in ship_motion, as the max changes with power and damage."""
-        from engine.appc.math import TGPoint3
-        frac = TGPoint3(vec.x, vec.y, vec.z)
-        self._target_angular_velocity_fraction = frac
-        self._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.0)
-        self._turn_goal = None
-
-    def GetTargetAngularVelocitySetpoint(self):
-        return getattr(self, "_target_angular_velocity_setpoint", None)
-
-    def GetImpulse(self):
-        """Current impulse as a FRACTION of authored max speed (0.0..1.0),
-        magnitude only — SDK callers negate via IsReverse() (FlyForward.py:9-10)
-        and compare against 1.0 for full impulse (E3M1.py:3076). Was a truthy
-        _Stub; BridgeHandlers.py:1390 (`GetImpulse() * 9 + 0.1`) and the helm/
-        tactical readouts silently degraded. 0.0 when there is no IES or its
-        max speed is 0 (no divide-by-zero)."""
-        ies = self.GetImpulseEngineSubsystem()
-        max_speed = ies.GetAuthoredMaxSpeed() if ies is not None else 0.0
-        if not max_speed or max_speed <= 0.0:
-            return 0.0
-        frac = abs(self._current_speed) / max_speed
-        return 1.0 if frac > 1.0 else frac
-
-    def IsReverse(self) -> int:
-        """1 iff the ship is moving in reverse (SDK ShipClass.IsReverse). Pairs
-        with GetImpulse (which is magnitude-only) to recover signed throttle."""
-        return 1 if self._current_speed < 0.0 else 0
-
-    def SetVelocity(self, v: TGPoint3) -> None:
-        """Set the velocity (SDK PhysicsObjectClass.SetVelocity): a hard set
-        of the vector the motion law flies.
-
-        SDK-forced: BC's impulse law acts on the velocity vector itself, so
-        the SDK's hard stops (``StopShip`` "so the ship doesn't drift",
-        ``DockWithStarbase.SetupDockPositions``'s ``SetVelocity(0)`` before
-        it places the ship facing the bay) are what the law's next step
-        starts from. Ours keeps that vector in ``_motion_vel`` and trusts it
-        while ``_current_speed == _motion_vel[3]`` (the re-seed contract,
-        ship_motion.step_vector_velocity); writing only ``_velocity`` left
-        the law flying its old vector, and a ship docked at speed slid
-        sideways along its old course (E1M1's first dock).
-
-        So the written vector becomes the law's: ``_motion_vel = (vx, vy,
-        vz, _current_speed)``, through its owned-field descriptor (kernel
-        M's row sees it). Our design: ``_current_speed`` is left as it is,
-        and ``[3]`` copies it so the vector is trusted; the speed stays what
-        the law last returned until its next step, which re-derives it from
-        the written vector (a setpoint-less drifter, which the law never
-        flies, keeps its speed record as before). Nothing is written when
-        the write already is the law's own start: the trusted
-        ``_motion_vel[:3]``, or zero for a ship with no trusted vector and
-        speed 0 (the law would re-seed it at rest anyway), so the no-op is
-        bit exact. The engine's own publishes never come here
-        (PhysicsObjectClass._publish_velocity)."""
-        super().SetVelocity(v)
-        x, y, z = float(v.x), float(v.y), float(v.z)
-        # Every impulse pod out: the ship flies its frozen drift snapshot,
-        # not the law (kernel M and the oracle's engines-out branch), so a
-        # standing snapshot takes the written vector (SDK-forced: E2M1's
-        # tractor push on the disabled-engines Karoon). None stays None: a
-        # powered ship's next step reads a snapshot as "engines back" and
-        # re-seeds its speed from it.
-        if self._drift_velocity is not None:
-            self._drift_velocity = TGPoint3(x, y, z)
-        mv = self._motion_vel
-        cs = self._current_speed
-        if mv is not None and cs == mv[3]:
-            if (x, y, z) == (mv[0], mv[1], mv[2]):
-                return
-        elif cs == 0.0 and x == 0.0 and y == 0.0 and z == 0.0:
-            return
-        self._motion_vel = (x, y, z, float(cs))
-
-    def CompleteStop(self) -> None:
-        """Halt the ship immediately (SDK ShipClass.CompleteStop): zero the
-        current linear + angular velocity AND their setpoints so the integrator
-        holds at rest instead of ramping back toward a stale command. Also
-        cancels any in-flight in-system warp. Was a silent _Stub no-op — an
-        AI-ordered all-stop never actually stopped the ship."""
-        self._current_speed = 0.0
-        self._current_angular_velocity = TGPoint3(0.0, 0.0, 0.0)
-        # Zero-speed setpoint (model-forward dir) so the integrator holds at 0.
-        self._speed_setpoint = (0.0, TGPoint3(0.0, 1.0, 0.0), 0)
-        self._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.0)
-        # The fresh setpoint is no goal's (its write cleared
-        # _turn_goal_owns_setpoint): the stored goal ends here, as every other
-        # angular command ends it.
-        self._turn_goal = None
-        self._end_in_system_warp("stopped")     # see SetAI
-
     # ── Pure-math kinematic helpers ──────────────────────────────────────────
     # No state read/written beyond the explicit arg list (GetPredictedPosition)
     # or the ship's world transform (GetRelativePositionInfo).  SDK signatures
@@ -635,359 +430,6 @@ class ShipClass(DamageableObject):
     # GetRelativePositionInfo is a C method descriptor (Stage 4b):
     # engine/appc/c_getters.py; its old body is frozen in
     # tests/helpers/oracle_app_getters.py.
-
-    def TurnDirectionsToDirections(self, primary_from, primary_to,
-                                   secondary_from=None, secondary_to=None) -> float:
-        """Turn so primary_from lands on primary_to (and, given both, secondary_from
-        on secondary_to about it); return an ETA in seconds.
-
-        Called by AI.PlainAI.TurnToOrientation, Defensive and TorpedoRun, and by
-        the TurnToward* family below. The 'from' vectors are body axes as they
-        point now, so they are stored in the BODY frame, the 'to' vectors in the
-        world frame: the ship keeps steering to that goal every physics tick
-        (ship_motion -> _steer_turn_goal) until another angular command replaces
-        it, as the original does -- one TurnTowardLocation call turns the ship
-        exactly as one per frame does (stbc-oracle turnto, *_turnloc*o runs).
-        """
-        R = self.GetWorldRotation()
-        pf = TGPoint3(primary_from.x, primary_from.y, primary_from.z); pf.Unitize()
-        pt = TGPoint3(primary_to.x, primary_to.y, primary_to.z); pt.Unitize()
-        body_pf = _to_body(R, pf)
-        body_sf = st = None
-        if secondary_from is not None and secondary_to is not None:
-            body_sf = _to_body(R, secondary_from)
-            st = TGPoint3(secondary_to.x, secondary_to.y, secondary_to.z)
-        return self._begin_turn_goal(("dirs", body_pf, pt, body_sf, st))
-
-    def _begin_turn_goal(self, spec) -> float:
-        self._turn_goal = [spec, None]
-        # Both live limits from ONE derating walk: impulse_output_fraction walks
-        # every engine pod (IsDisabled / GetConditionPercentage), and this runs
-        # for every turning ship on every AI update.
-        ies = self.GetImpulseEngineSubsystem()
-        if ies is not None:
-            imp_f = impulse_output_fraction(ies)
-            max_aa = ies.GetAuthoredMaxAngularAccel() * imp_f
-            max_av = ies.GetAuthoredMaxAngularVelocity() * imp_f
-        else:
-            max_aa = max_av = 0.0
-        primary_angle, roll_angle = self._steer_turn_goal(1.0 / 60.0, max_aa)
-        if max_av and max_av > 1e-9:
-            return float((abs(primary_angle) + abs(roll_angle)) / max_av)
-        return 0.0
-
-    def _turn_goal_vectors(self, spec):
-        """(primary_from, primary_to, secondary_from, secondary_to) in world
-        space for a stored goal, as the ship stands now (None: no goal left)."""
-        R = self.GetWorldRotation()
-        if spec[0] == "loc":
-            p, loc = spec[1], self.GetWorldLocation()
-            d = TGPoint3(p.x - loc.x, p.y - loc.y, p.z - loc.z)
-            if d.Length() < 1e-9:
-                return None
-            d.Unitize()
-            return R.GetCol(1), d, None, None
-        _, body_pf, pt, body_sf, st = spec
-        pf = TGPoint3(body_pf.x, body_pf.y, body_pf.z); pf.MultMatrixLeft(R)
-        sf = None
-        if body_sf is not None:
-            sf = TGPoint3(body_sf.x, body_sf.y, body_sf.z); sf.MultMatrixLeft(R)
-        return pf, pt, sf, st
-
-    def _turn_rotation(self, primary_from, primary_to, secondary_from, secondary_to):
-        """World axis-angle vector from the 'from' frame to the 'to' frame:
-        (av_x, av_y, av_z, primary_angle, roll_angle).
-
-          1. Primary alignment: axis = pf x pt, angle = acos(pf . pt); collinear
-             and opposite turns about the ship's own up.
-          2. Secondary constraint (skipped when either secondary vector is
-             missing or zero): the signed roll between sf and st projected off
-             primary_to, added as roll * primary_to.
-        """
-        import math as _math
-
-        # Normalised copies — avoid mutating caller vecs.
-        pf = TGPoint3(primary_from.x, primary_from.y, primary_from.z); pf.Unitize()
-        pt = TGPoint3(primary_to.x, primary_to.y, primary_to.z); pt.Unitize()
-
-        # 1. Primary alignment.
-        cos_a = pf.Dot(pt)
-        if cos_a > 1.0: cos_a = 1.0
-        elif cos_a < -1.0: cos_a = -1.0
-        primary_angle = _math.acos(cos_a)
-
-        axis = pf.Cross(pt)
-        axis_len = axis.Length()
-        if axis_len < 1e-9:
-            # Collinear: either aligned (angle 0, return zero AV) or
-            # opposite (angle π, need a perpendicular axis).
-            if primary_angle < 1e-6:
-                axis = TGPoint3(0.0, 0.0, 0.0)
-            else:
-                # Turn about the ship's own up axis: the original yaws an about-face
-                # (stbc-oracle turnto, Galaxy turnloc180_0: w = (0, 0, +0.37) world,
-                # up stays up). Up projected off pf, so any 'from' axis works; the
-                # world axes only if that degenerates too.
-                cu = self.GetWorldRotation().GetCol(2)
-                k = cu.Dot(pf)
-                candidate = TGPoint3(cu.x - pf.x * k, cu.y - pf.y * k, cu.z - pf.z * k)
-                if candidate.Length() < 1e-6:
-                    candidate = pf.Cross(TGPoint3(0.0, 0.0, 1.0))
-                if candidate.Length() < 1e-6:
-                    candidate = pf.Cross(TGPoint3(1.0, 0.0, 0.0))
-                candidate.Unitize()
-                axis = candidate
-        else:
-            axis.Scale(1.0 / axis_len)  # unit primary rotation axis
-
-        # Angular velocity contribution from primary: magnitude = angle.
-        av_x = axis.x * primary_angle
-        av_y = axis.y * primary_angle
-        av_z = axis.z * primary_angle
-
-        # 2. Secondary constraint.
-        # SDK callers (AI/PlainAI/Defensive.py:125, AI/PlainAI/TorpedoRun.py:207)
-        # invoke the 2-arg form — no secondary alignment.  Treat that as the
-        # zero-magnitude case the algorithm already handles.
-        if secondary_from is None or secondary_to is None:
-            sf_len = 0.0
-            st_len = 0.0
-        else:
-            sf_len = (secondary_from.x ** 2 + secondary_from.y ** 2 + secondary_from.z ** 2) ** 0.5
-            st_len = (secondary_to.x ** 2 + secondary_to.y ** 2 + secondary_to.z ** 2) ** 0.5
-        roll_angle = 0.0
-        if sf_len > 1e-9 and st_len > 1e-9:
-            # Project sf and st onto the plane perpendicular to pt.
-            sf = TGPoint3(secondary_from.x, secondary_from.y, secondary_from.z)
-            st = TGPoint3(secondary_to.x, secondary_to.y, secondary_to.z)
-            sf_proj = TGPoint3(
-                sf.x - pt.x * sf.Dot(pt),
-                sf.y - pt.y * sf.Dot(pt),
-                sf.z - pt.z * sf.Dot(pt),
-            )
-            st_proj = TGPoint3(
-                st.x - pt.x * st.Dot(pt),
-                st.y - pt.y * st.Dot(pt),
-                st.z - pt.z * st.Dot(pt),
-            )
-            # Either projection collapses to the zero vector when its source is
-            # collinear with primary_to — a secondary vector parallel to the
-            # target primary direction carries no roll information at all. That
-            # is not an exotic case: any commanded turn of ~90° puts the ship's
-            # current up (anti)parallel to the commanded forward, so
-            # TurnTowardOrientation and TurnTowardDifference both reach it, and
-            # ManeuverLoop hits it on every single loop maneuver.
-            #
-            # Unitize() leaves a zero vector unchanged (math.py:98-108), so the
-            # dot product below would be 0.0 and acos(0) would inject a spurious
-            # π/2 roll about primary_to. The sign check cannot catch it either
-            # (a zero cross product dots to 0.0, which is not < 0). Live symptom:
-            # a loop maneuver commanded as pure pitch got a first setpoint of
-            # (-0.280, 0.000, -0.280) — pitch AND yaw — and swung out of its own
-            # turn plane; the phantom roll also doubled the returned ETA, which
-            # halved the caller's update cadence on top of that.
-            #
-            # The lengths are Unitize()'s return value (pre-normalisation), so
-            # this costs no extra maths. Degenerate ⇒ leave roll_angle at 0.0.
-            sf_proj_len = sf_proj.Unitize()
-            st_proj_len = st_proj.Unitize()
-            if sf_proj_len > 1e-9 and st_proj_len > 1e-9:
-                cos_roll = sf_proj.Dot(st_proj)
-                if cos_roll > 1.0: cos_roll = 1.0
-                elif cos_roll < -1.0: cos_roll = -1.0
-                roll_angle = _math.acos(cos_roll)
-                # Sign: positive if (sf_proj × st_proj) is along +pt.
-                sign_axis = sf_proj.Cross(st_proj)
-                if sign_axis.Dot(pt) < 0.0:
-                    roll_angle = -roll_angle
-                # The turn still to go is the single rotation taking the current
-                # (forward, up) frame onto the goal frame: never more than pi.
-                # Adding the nose turn and the roll as two vectors (the old
-                # form) overstates it up to 2x, and with a planned turn that
-                # means a slower, wandering path.
-                k0 = sf.Dot(pf)
-                u0 = TGPoint3(sf.x - pf.x * k0, sf.y - pf.y * k0, sf.z - pf.z * k0)
-                if u0.Unitize() > 1e-9:
-                    av_x, av_y, av_z = _frame_rotation(pf, u0, pt, st_proj)
-                else:
-                    av_x += pt.x * roll_angle
-                    av_y += pt.y * roll_angle
-                    av_z += pt.z * roll_angle
-
-        return av_x, av_y, av_z, primary_angle, roll_angle
-
-    def _steer_turn_goal(self, dt: float, max_aa: float):
-        """Write the angular setpoint for one tick of the stored turn goal.
-
-        The original plans a cubic: from the angle theta still to turn and the
-        rate w already along it, the time to go tau solves
-        A tau^2 + 2 w tau = 6 theta (A = live MaxAngularAccel), and the ship
-        accelerates at 6 theta / tau^2 - 4 w / tau. From rest that is +A falling
-        linearly to -A over tau = sqrt(6 theta / A): a Galaxy (A = 0.12) turns
-        45 / 90 / 180 deg in 6.3 / 8.9 / 12.5 s, peaking at A tau / 4 =
-        0.19 / 0.27 / 0.37 rad/s -- past its 0.28 MaxAngularVelocity, which this
-        does not cap (stbc-oracle turnto, Galaxy turnloc*: within 1% on every
-        run; the jerk 2A/tau scales as 1/sqrt(theta)).
-
-        The setpoint is w + a * BC_IMPULSE_TAU, from which ship_motion's law
-        steps exactly a * dt. max_aa is the live MaxAngularAccel, passed in by
-        the caller that already has it (ship_motion's _effective_motion).
-        Returns (primary_angle, roll_angle).
-        """
-        import math as _math
-        goal = self._turn_goal
-        vecs = self._turn_goal_vectors(goal[0]) if goal is not None else None
-        if vecs is None:
-            return 0.0, 0.0
-        av_x, av_y, av_z, primary_angle, roll_angle = self._turn_rotation(*vecs)
-        R = self.GetWorldRotation()
-        # A copy: a row-less ship's read is its own stored point.
-        cav = self._current_angular_velocity
-        w = TGPoint3(cav.x, cav.y, cav.z)
-        w.MultMatrixLeft(R)                                  # world
-        theta = (av_x * av_x + av_y * av_y + av_z * av_z) ** 0.5
-        if not max_aa or max_aa <= 0.0:
-            # No authored accel (props, test rigs): turn at the remaining angle per second.
-            ax, ay, az = av_x - w.x, av_y - w.y, av_z - w.z
-        else:
-            ux, uy, uz = (av_x / theta, av_y / theta, av_z / theta) if theta > 1e-9 else (0.0, 0.0, 0.0)
-            w_along = w.x * ux + w.y * uy + w.z * uz
-            tau = (_math.sqrt(max(0.0, w_along * w_along + 6.0 * max_aa * theta)) - w_along) / max_aa
-            if theta < 1e-6 or tau <= dt:
-                ax, ay, az = -w.x / dt, -w.y / dt, -w.z / dt          # land: shed what is left
-            else:
-                k = 6.0 * theta / (tau * tau)
-                ax = k * ux - 4.0 * w.x / tau
-                ay = k * uy - 4.0 * w.y / tau
-                az = k * uz - 4.0 * w.z / tau
-            a = (ax * ax + ay * ay + az * az) ** 0.5
-            if a > max_aa:
-                ax, ay, az = ax * max_aa / a, ay * max_aa / a, az * max_aa / a
-        from engine.appc.ship_motion import BC_IMPULSE_TAU
-        target = _to_body(R, TGPoint3(w.x + ax * BC_IMPULSE_TAU, w.y + ay * BC_IMPULSE_TAU,
-                                      w.z + az * BC_IMPULSE_TAU))
-        # Written directly, not through SetTargetAngularVelocityDirect: the goal
-        # owns this setpoint, and any other angular command replaces it (the
-        # step re-steers only while _turn_goal_owns_setpoint holds: the
-        # setpoint write clears it, so it is set after).
-        self._target_angular_velocity_setpoint = target
-        self._target_angular_velocity_fraction = None
-        self._turn_goal_owns_setpoint = True
-        return primary_angle, roll_angle
-
-    def TurnTowardOrientation(self, vForward, vUp):
-        """Steer world-forward onto vForward and world-up onto vUp.
-
-        The 2-arg orientation form AI.PlainAI.FollowWaypoints.TurnToward
-        (sdk/.../FollowWaypoints.py:276) commands. BC's PhysicsObjectClass
-        exposes this; we service it on ShipClass by supplying the ship's
-        CURRENT forward/up as the 'from' vectors and delegating to the shared
-        turn-rate-limited controller (TurnDirectionsToDirections), which writes
-        the body-frame angular-velocity setpoint that ship_motion integrates.
-        Non-ship physics props keep the PhysicsObjectClass no-op (no IES / no
-        turn controller; they never follow waypoints)."""
-        R = self.GetWorldRotation()
-        primary_from = R.GetCol(1)    # current world forward (model-Y)
-        secondary_from = R.GetCol(2)  # current world up
-        self.TurnDirectionsToDirections(primary_from, vForward,
-                                        secondary_from, vUp)
-
-    def TurnTowardDirection(self, direction_vec) -> float:
-        """Set the angular-velocity setpoint to rotate world-forward
-        onto a world-space direction vector.
-
-        Distinct from TurnTowardLocation: this entry point takes a
-        direction (the caller has already done the
-        target − ship_location subtraction, or is passing an
-        arbitrary world-space heading). SDK callers:
-        AI/PlainAI/FollowObject.py:148, EvadeTorps.py:137,
-        Flee.py:142, MoveToObjectSide.py, Warp.py:388,
-        AI/Preprocessors.py:1705 (Defensive override direction).
-
-        Returns the ETA estimate from TurnDirectionsToDirections (a
-        non-negative float in seconds); Flee/Warp capture it to
-        schedule their next AI update. Zero-length direction is a
-        no-op — any prior setpoint is preserved.
-        """
-        d = TGPoint3(direction_vec.x, direction_vec.y, direction_vec.z)
-        if d.Length() < 1e-9:
-            return 0.0
-        d.Unitize()
-        forward = self.GetWorldRotation().GetCol(1)
-        zero = TGPoint3(0.0, 0.0, 0.0)
-        return self.TurnDirectionsToDirections(forward, d, zero, zero)
-
-    def TurnTowardLocation(self, target_vec) -> None:
-        """Set the angular velocity setpoint to rotate this ship to face
-        a world-space point.
-
-        Thin wrapper on TurnDirectionsToDirections: compute the unit
-        direction from ship to target, read current world-forward from
-        column 1 of the world rotation (see CLAUDE.md ↦ "Rotation matrix
-        convention"), call the solver with (forward, target_dir,
-        zero, zero) so primary alignment runs but no secondary roll
-        constraint applies. If the ship is already at the target (zero
-        distance) this is a no-op so any prior setpoint is preserved
-        and the solver doesn't see a NaN direction.
-
-        Called by AI.PlainAI.Intercept.Update each tick to face the
-        predicted intercept point.
-        """
-        loc = self.GetWorldLocation()
-        diff = TGPoint3(
-            target_vec.x - loc.x,
-            target_vec.y - loc.y,
-            target_vec.z - loc.z,
-        )
-        if diff.Length() < 1e-9:
-            return
-        # The POINT is the goal: the direction to it is re-taken every tick as
-        # the ship moves (the original tracks it at full impulse too --
-        # stbc-oracle turnto, Galaxy turnloc90_0s / turnloc180_0s).
-        self._begin_turn_goal(("loc", TGPoint3(target_vec.x, target_vec.y, target_vec.z)))
-
-    def TurnTowardDifference(self, difference_vec) -> float:
-        """Steer through a world-space rotation *delta* and return its ETA.
-
-        The odd one out of the TurnToward* family: the argument is neither a
-        point nor a heading but an axis·angle (rotation) vector — the turn axis
-        scaled by the radians still to turn. Sole SDK caller
-        AI/PlainAI/ManeuverLoop.py:121-126 builds it as
-        ``vTurnAxis`` (model space) → ``MultMatrixLeft(GetWorldRotation())``
-        → ``Scale(fTurnLeft)``, so it arrives already in WORLD frame: do not
-        re-apply the ship rotation to it.
-
-        Both the nose and the roll reference are rotated by the delta and handed
-        to TurnDirectionsToDirections, because the delta is a whole-frame
-        rotation. Steering only the nose would silently ignore any component
-        about the ship's own forward axis — a pure roll leaves forward
-        unchanged, and ManeuverLoop reaches exactly that case whenever its turn
-        axis is model-forward.
-
-        Returns the ETA in seconds from the shared controller. ManeuverLoop
-        halves it to schedule its next update, so a zero return means it
-        re-polls every tick; a zero-length delta is a no-op that preserves any
-        prior setpoint (TurnTowardDirection's convention).
-        """
-        from engine.appc.math import TGMatrix3
-
-        angle = (difference_vec.x ** 2 + difference_vec.y ** 2
-                 + difference_vec.z ** 2) ** 0.5
-        if angle < 1e-9:
-            return 0.0
-        axis = TGPoint3(difference_vec.x / angle,
-                        difference_vec.y / angle,
-                        difference_vec.z / angle)
-        delta = TGMatrix3().MakeRotation(angle, axis)
-
-        R = self.GetWorldRotation()
-        forward, up = R.GetCol(1), R.GetCol(2)
-        target_forward = TGPoint3(forward.x, forward.y, forward.z)
-        target_forward.MultMatrixLeft(delta)
-        target_up = TGPoint3(up.x, up.y, up.z)
-        target_up.MultMatrixLeft(delta)
-        return self.TurnDirectionsToDirections(forward, target_forward,
-                                              up, target_up)
 
     # AI in-system warp speed (warp_flight._ai_speed): ONE fixed speed for
     # every ship, as BC -- measured 74.95 GU/s on a Galaxy (MaxSpeed 6.3) and
@@ -1087,7 +529,7 @@ class ShipClass(DamageableObject):
 
     def begin_warp_flight(self, flight) -> None:
         """Engine-only: start ``flight`` (a warp_flight.WarpFlight) and
-        announce it. ship_motion advances it every tick."""
+        announce it. The motion stage advances it every tick."""
         self._insystem_warp_transit = flight
         self._post_in_system_warp(True)
 
@@ -1135,7 +577,7 @@ class ShipClass(DamageableObject):
         its descriptor so kernel M's mirror drops it too): the flight owned
         the motion, so the vector still holds the PRE-warp course at an
         unchanged speed, and the re-seed contract
-        (ship_motion.step_vector_velocity) would otherwise resume it while
+        (the motion law's step_vector_velocity) would otherwise resume it while
         the nose points along the drop-out path. With it gone the law
         re-seeds along the nose.
         """

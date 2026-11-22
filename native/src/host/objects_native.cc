@@ -792,6 +792,23 @@ const cb::ObjectRow* record_of(PyObject* o) {
 
 int main_only(PyObject* self, const char* method) { return refuse_off_main(self, method); }
 
+PyObject* write_position(PyObject* self, double x, double y, double z) {
+    return store_position(self, x, y, z);
+}
+
+PyObject* write_rotation(PyObject* self, const std::array<double, 9>& r9) {
+    return store_rotation(self, r9);
+}
+
+PyObject* write_velocity(PyObject* self, double x, double y, double z, const char* what) {
+    Write w;
+    if (!wrec(self, &w, what)) return nullptr;
+    w.r->_velocity = cb::Vec3{x, y, z};
+    w.r->_velocity_state = 1;
+    w.done();
+    Py_RETURN_NONE;
+}
+
 cb::ObjectRow* record_for_write(PyObject* o, const char* method, bool* row) {
     *row = false;
     if (!native_base::check(o)) return nullptr;

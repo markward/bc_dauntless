@@ -83,4 +83,17 @@ ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies_ref) {
     return {online, cur * ies._power_percentage_wanted};
 }
 
+double impulse_online_fraction(const Mirror& m, int64_t ies_ref) {
+    if (ies_ref == -1) return 1.0;
+    const SubsystemRow& ies = sub_row(m, ies_ref, "impulse engine ref");
+    if (is_offline(m, ies)) return 0.0;
+    const size_t n = ies._children.size();
+    if (n == 0) return 1.0;
+    // `online += 1` per pod not _is_offline; `online / float(n)`.
+    int64_t online = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (!is_offline(m, sub_row(m, ies._children[i], "pod ref"))) ++online;
+    return static_cast<double>(online) / static_cast<double>(n);
+}
+
 }  // namespace dauntless::combat

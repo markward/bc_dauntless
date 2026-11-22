@@ -25,4 +25,11 @@ struct ImpulseFractions {
 
 ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies);
 
+// subsystems.impulse_online_fraction (the player's helm reads it: C runtime
+// phase 2 Task 14): the fraction of the pods online, each asked the WHOLE
+// _is_offline -- its own radiation outage included, which the fused walk
+// above skips. 1.0 for no engine (-1) or no pods, 0.0 for an offline
+// master. Throws as impulse_fractions does.
+double impulse_online_fraction(const Mirror& m, int64_t ies);
+
 }  // namespace dauntless::combat

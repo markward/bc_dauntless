@@ -40,7 +40,8 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
+from tests.helpers import ship_motion_oracle  # noqa: E402
 from engine.appc import warp_flight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
@@ -469,9 +470,11 @@ def test_a_half_turn_frame_is_steered_natively():
 
 
 def test_patched_steering_is_ignored(monkeypatch):
-    """A patch of the steering the kernel stands in for was never seen by
-    BC's engine (the Appc contract, Stage 3c): kernel M steers the goal
-    itself, the patch is never called, and no row goes to Python."""
+    """A patch of the turn API was never seen by BC's engine (the Appc
+    contract, Stage 3c): kernel M steers the stored goal itself, the patch
+    is never called, and no row goes to Python. (The steer is C since C
+    runtime phase 2 Task 14, so the API is the Python surface left to
+    patch.)"""
     saved = dict(App.g_kSetManager._sets)
     App.g_kSetManager._sets.clear()
     pSet = App.SetClass_Create()
@@ -486,16 +489,13 @@ def test_patched_steering_is_ignored(monkeypatch):
         other.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
         ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
         nm.reset()
-        real = ShipClass._steer_turn_goal
         calls = []
-
-        def wrapper(self, dt, max_aa):
-            calls.append(self.GetName())
-            return real(self, dt, max_aa)
-
-        monkeypatch.setattr(ShipClass, "_steer_turn_goal", wrapper)
+        for name in ("TurnDirectionsToDirections", "TurnTowardLocation"):
+            monkeypatch.setattr(
+                ShipClass, name,
+                lambda self, *a, _n=name: calls.append((_n, self.GetName())))
         for _ in range(3):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
         assert calls == []
         counts = nm.counts()
         assert counts["native_calls"] == 3, counts
@@ -1022,7 +1022,7 @@ def test_setpointless_drift_with_angular_space_absent():
 
 def test_twin_constants_equal_pythons():
     """motion_step.h's kFallbackMaxAccel / kBcImpulseTau are twins of
-    ship_motion's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
+    the frozen law's FALLBACK_MAX_ACCEL / BC_IMPULSE_TAU: pinned by value."""
     fallback, tau = _h.combat_motion_constants()
-    assert _hx(fallback) == _hx(ship_motion.FALLBACK_MAX_ACCEL)
-    assert _hx(tau) == _hx(ship_motion.BC_IMPULSE_TAU)
+    assert _hx(fallback) == _hx(ship_motion_oracle.FALLBACK_MAX_ACCEL)
+    assert _hx(tau) == _hx(ship_motion_oracle.BC_IMPULSE_TAU)

@@ -207,7 +207,7 @@ def test_aborted_in_system_warp_leaves_no_drift_velocity():
     v = ship.GetVelocityTG()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
 
-    from engine.appc.ship_motion import tick_all_ship_motion
+    from engine.appc.native_motion import tick_all_ship_motion
     import App
     pSet = App.SetClass_Create(); pSet.SetName("S2")
     App.g_kSetManager._sets["S2"] = pSet

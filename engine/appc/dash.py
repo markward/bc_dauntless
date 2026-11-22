@@ -654,10 +654,12 @@ def _turn_rate(player) -> float:
     """The max angular rate _PlayerControl.apply turns the player at: the
     impulse engines' live max angular velocity, else (no authored angular
     limits) its fallback TURN_RATE_RAD_PER_S."""
-    from engine.appc.ship_motion import _effective_motion
-    em = _effective_motion(player)
-    if em.has_angular:
-        return em.max_ang_vel
+    import _dauntless_host as _h
+    # The live limits (has_linear, max_speed, max_accel, has_angular,
+    # max_ang_vel, max_ang_accel): the helm law's (C runtime phase 2 Task 14).
+    limits = _h.motion_limits(player)
+    if limits[3]:
+        return limits[4]
     from engine.host_loop import _PlayerControl
     return _PlayerControl.TURN_RATE_RAD_PER_S
 

@@ -48,7 +48,7 @@ from engine import host_loop  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.unit import test_native_k2_dispatch as k2  # noqa: E402
 from tests.unit import test_native_motion_differential as md  # noqa: E402
@@ -92,7 +92,7 @@ def _motion_scene(seed=20261104, ticks=30):
     for _ in range(ticks):
         for _ in range(rng.randrange(4)):
             md._beat(rng, ships, nan_left)
-        ship_motion.tick_all_ship_motion(rng.choice(md.DTS))
+        native_motion.tick_all_ship_motion(rng.choice(md.DTS))
     return [weakref.ref(s) for s in ships]
 
 

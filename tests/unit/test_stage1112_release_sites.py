@@ -266,8 +266,8 @@ def _tractor_scene(mp):
 
     def drive():
         # The motion stage's tractor step: it opens motion.tractors itself.
-        from engine.appc import ship_motion
-        ship_motion.tick_tractors(DT)
+        from engine.appc import native_motion
+        native_motion.tick_tractors(DT)
     return call, state, drive
 
 

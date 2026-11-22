@@ -294,34 +294,15 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
     from engine.appc.math import TGPoint3, TGMatrix3
     top_window.reset_for_tests()
 
-    class _FakeShip:
-        # The impulse law's vector and acceleration (ship_motion.
-        # step_vector_velocity): owned fields on ShipClass since Stage 3c,
-        # which read None on a row-less ship, as these defaults do.
-        _motion_vel = None
-        _acceleration = None
-
-        def __init__(self):
-            self._loc = TGPoint3(0.0, 0.0, 0.0)
-            self._rot = TGMatrix3()
-            self._vel = TGPoint3(0.0, 0.0, 0.0)
-        def GetWorldRotation(self): return self._rot
-        def GetTranslate(self):     return self._loc
-        def SetMatrixRotation(self, R): self._rot = R
-        def SetTranslateXYZ(self, x, y, z):
-            self._loc = TGPoint3(x, y, z)
-        def SetVelocity(self, v): self._vel = TGPoint3(v.x, v.y, v.z)
-        # The helm's publish (PhysicsObjectClass._publish_velocity).
-        _publish_velocity = SetVelocity
-        def GetVelocity(self):    return self._vel
-        # No ImpulseEngineSubsystem → _PlayerControl falls back to legacy
-        # IMPULSE_UNIT * level for target speed.
-        GetImpulseEngineSubsystem = None
+    # A real ship (the helm's flight is the C motion law over its native
+    # record, C runtime phase 2 Task 14): a bare ShipClass, no impulse
+    # engine, so the legacy IMPULSE_UNIT * level is the target speed.
+    from engine.appc.ships import ShipClass
 
     pc = _PlayerControl()
     pc.impulse_level = 5
     pc._current_speed = 5 * _PlayerControl.IMPULSE_UNIT  # already at target
-    ship = _FakeShip()
+    ship = ShipClass()
 
     vm = _ViewModeController()
 
@@ -338,7 +319,7 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
 
     # Ship-Y is forward in body frame. Identity rotation → world +Y.
     # 10 ticks × (1/60 s) × 250 units/s ≈ 41.67 units along Y.
-    assert ship._loc.y > 40.0
+    assert ship.GetTranslate().y > 40.0
     # Throttle setting is preserved across bridge toggle.
     assert pc.impulse_level == 5
 

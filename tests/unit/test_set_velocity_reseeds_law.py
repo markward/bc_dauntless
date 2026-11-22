@@ -6,7 +6,7 @@ SetupDockPositions``: ``SetVelocity(0)``, ``SetAngularVelocity(0)``,
 In BC the impulse law acts on the velocity vector itself, so that write IS
 the law's vector (SDK-forced). Ours keeps the vector in ``_motion_vel`` and
 trusts it while ``_current_speed == _motion_vel[3]`` (the re-seed contract,
-ship_motion.step_vector_velocity): a ``SetVelocity`` that wrote only
+the motion law's step_vector_velocity): a ``SetVelocity`` that wrote only
 ``_velocity`` left the law flying its old vector, and a ship docked at
 speed slid sideways out of the bay (E1M1's first dock at Starbase 12).
 
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
@@ -117,7 +117,7 @@ def _dot(a, b):
 
 def _ticks(n):
     for _ in range(n):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
 
 
 def _cruise_turning(*ships):

@@ -13,7 +13,7 @@ motion stage (``native_motion.step_all``) runs that ship's row:
   (``native_motion._player_handle``);
 * a WARP_ROW stop (an in-system warp flight) runs ``warp_flight.step`` in
   Python, the one Python stop the stage keeps: True, the flight owned the
-  tick (``ship_motion._no_thrust``); False (an "ai" flight holding for its
+  tick (no thrust: ``_dauntless_host.motion_no_thrust``); False (an "ai" flight holding for its
   parts), the kernel resumes AT the row, past its warp check.
 
 No set membership is needed (the row is named by its handle), and no other
@@ -29,7 +29,7 @@ def step_motion(ship, dt: float) -> None:
     docstring). Raises AssertionError when the kernel refused the row."""
     import _dauntless_host as _h
 
-    from engine.appc import native_combat, native_motion, ship_motion
+    from engine.appc import native_combat, native_motion
     from engine.appc import warp_flight
     assert native_combat._enabled, (
         "configure() has not run (native_combat.configure())")
@@ -49,6 +49,6 @@ def step_motion(ship, dt: float) -> None:
             return
         assert stop == native_motion.WARP_ROW, stop
         if warp_flight.step(ship, dt):
-            ship_motion._no_thrust(ship)
+            _h.motion_no_thrust(ship, False)
             return
         begin, resume = at, True

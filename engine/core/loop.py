@@ -50,7 +50,7 @@ class GameLoop:
 
         from engine.appc.time_slice import g_kAIManager
         from engine.appc.ai_driver import tick_all_ai
-        from engine.appc.ship_motion import tick_all_ship_motion
+        from engine.appc.native_motion import tick_all_ship_motion
         from engine.appc.defensive_cloak import tick_defensive_cloak
         game_time = App.g_kTimerManager.get_time()
         real_time = App.g_kRealtimeTimerManager.get_time()

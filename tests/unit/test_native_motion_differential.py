@@ -46,7 +46,7 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
@@ -258,7 +258,7 @@ def _run(seed, oracle):
         for _t in range(TICKS):
             for _ in range(rng.randrange(4)):
                 _beat(rng, ships, nan_left)
-            ship_motion.tick_all_ship_motion(rng.choice(DTS))
+            native_motion.tick_all_ship_motion(rng.choice(DTS))
             rows.append(golden_fight._pose_rows(ships)
                         + motion_fight.motion_rows(ships) + _law_rows(ships))
         counts = nm.counts()
@@ -397,7 +397,7 @@ def _run_warp(oracle):
         for _t in range(WARP_TICKS):
             for _ in range(rng.randrange(3)):
                 _beat(rng, [ships[0], ships[2], ships[3]], nan_left)
-            ship_motion.tick_all_ship_motion(rng.choice(DTS))
+            native_motion.tick_all_ship_motion(rng.choice(DTS))
             rows.append(golden_fight._pose_rows(ships)
                         + motion_fight.motion_rows(ships) + _law_rows(ships))
         counts = nm.counts()

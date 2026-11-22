@@ -1,7 +1,7 @@
 """The tractor force runs in the motion stage (native motion phase 2,
 Task 7; Mark, 2026-11-04).
 
-``ship_motion.tick_all_ship_motion`` is: every motion row, then
+``native_motion.tick_all_ship_motion`` is: every motion row, then
 ``tick_tractors`` (the native tractor force step,
 ``tractor.advance_tractors`` over the native roster of every ship, in
 ``iter_ships()`` order; Stage 3c Task 7), then
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc import tractor  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
@@ -145,7 +145,7 @@ def test_tractor_runs_after_every_motion_row_and_before_publish(
         return orig_publish()
     monkeypatch.setattr(nm, "publish_stage", publish)
 
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     rows = ["rows"] if native else ["row", "row"]
     # The native roster (None: read in C++, Stage 3c Task 7): the whole
     # iter_ships() roster (rocks included), as cb.tractors had.
@@ -158,7 +158,7 @@ def test_published_buffer_holds_the_tractored_pose(world):
     g, v = world.ships["Galaxy"], world.ships["Vorcha"]
     g.GetTractorBeamSystem().StartFiring(v)
     before = _hexes(v.GetWorldLocation())
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _hexes(v.GetWorldLocation()) != before
     _tick, rows = _h.combat_motion_published()
     buf = {h: p for h, p, _r, _v in rows}
@@ -219,7 +219,7 @@ def test_tractor_hold_zeroes_velocity_natively(world, monkeypatch):
             calls.append(self.GetName())
             return _orig(self, vel)
         monkeypatch.setattr(cls, "SetVelocity", spy)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert calls == []
     vel = v.GetVelocityTG()
     assert (vel.x, vel.y, vel.z) == (0.0, 0.0, 0.0)

@@ -608,7 +608,9 @@ def test_an_off_main_read_sees_its_own_queued_write():
     def write_then_read():
         ship._insystem_warp_transit = flight
         seen.append(ship._insystem_warp_transit)
-        ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), 0)
+        # The owned descriptor's write (SetSpeed itself is C since C
+        # runtime phase 2 Task 14 and refuses off the main thread).
+        ship._speed_setpoint = (1.0, TGPoint3(0.0, 1.0, 0.0), 0)
         seen.append(ship._speed_setpoint[0])
     _off_main(write_then_read)
     assert seen == [flight, 1.0]

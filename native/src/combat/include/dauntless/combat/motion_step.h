@@ -142,4 +142,102 @@ MotionResult drift_rows(Mirror& m, dauntless::TransformStore& store,
                         const std::vector<int64_t>& rows, double dt,
                         int64_t begin, bool trace = false);
 
+// ── THE MOTION LAW, shared (C runtime phase 2 Task 14) ─────────────────────
+// What kernel M steps every ship with, exposed for the two other callers of
+// the same law: the SDK's ShipClass motion API (TurnToward* /
+// TurnDirectionsToDirections steer the goal once and return an ETA made of
+// the steer's primary and roll angles; SetImpulse / GetImpulse read the
+// engine's limits: native/src/host/ship_motion_native.h) and the player's
+// helm (host_loop._PlayerControl through _dauntless_host.helm_fly). The
+// Python they replace is frozen in tests/helpers/ship_motion_oracle.py (the
+// law: ship_motion.py) and tests/helpers/oracle_motion.py (the steer:
+// ShipClass._steer_turn_goal and its helpers). Same operations, same order,
+// -ffp-contract=off: kernel M calls these very functions.
+//
+// Where CPython raises (a float division by zero, `x ** 2` overflowing,
+// math.cos of an infinity) the law throws PyError naming the exception:
+// kernel M refuses the row (FallBack), an SDK call raises it in Python.
+namespace motion_law {
+
+using Mat3 = std::array<double, 9>;  // row-major, TGMatrix3's m00..m22
+
+enum class Raise : int32_t { ZeroDivision = 1, Overflow, Domain };
+struct PyError {
+    Raise raised;
+};
+
+// ship_motion._cap_keep: |commanded| limited to max(cap, |current|).
+double cap_keep(double commanded, double current, double cap);
+// ship_motion._ramp_toward.
+double ramp_toward(double current, double target, double step);
+// ship_motion.law_step_vector.
+Vec3 law_step_vector(const Vec3& cur, const Vec3& target, double accel,
+                     double dt);
+
+// ship_motion.step_vector_velocity over the ship's `_motion_vel` (`mv`: []
+// None, else (vx, vy, vz, speed); any other size throws
+// std::invalid_argument): the new vector and speed, and the acceleration it
+// records ((v - v0) / dt; zeros when dt <= 0).
+struct VectorStep {
+    Vec3 vel;
+    double speed;
+    Vec3 accel;
+};
+VectorStep step_vector_velocity(const std::vector<double>& mv,
+                                const Vec3& forward, double current_speed,
+                                double target_speed, double accel, double dt,
+                                bool snap);
+
+// ship_motion._effective_motion: the impulse engine `ies` (nullptr: none)
+// and the output fraction its derating walk gave (impulse_fractions'
+// output).
+struct Limits {
+    bool has_linear = false;
+    double max_speed = 0.0, max_accel = 0.0;
+    bool has_angular = false;
+    double max_ang_vel = 0.0, max_ang_accel = 0.0;
+};
+Limits effective_motion(const SubsystemRow* ies, double output_fraction);
+
+// TGMatrix3.MakeRotation / MultMatrix (math.py).
+Mat3 make_rotation(double angle, const Vec3& axis);
+Mat3 mult(const Mat3& a, const Mat3& b);
+// The body-frame rotation step (_integrate_rotation; the helm's
+// _apply_body_rotation with cav = (pitch, -roll, -yaw)): R . (R_pitch .
+// R_yaw . R_roll) for the body rate `cav`. False (R unchanged) when every
+// component is 0.0.
+bool integrate_rotation(const Vec3& cav, double dt, const Mat3& R, Mat3& out);
+
+// TGPoint3.Unitize (in place, the length before), Cross; ships._to_body
+// (R^T . v).
+double unitize(Vec3& v);
+Vec3 cross(const Vec3& a, const Vec3& b);
+Vec3 to_body(const Mat3& R, const Vec3& v);
+
+// ShipClass._steer_turn_goal(dt, max_aa) for the goal row `goal` (the
+// row's `_turn_goal` encoding: [1, p(3)], [2, pf(3), pt(3), 0] or [2,
+// pf(3), pt(3), 1, sf(3), st(3)]; the pf / sf body frame). `here` is
+// GetWorldLocation, `R` GetWorldRotation and `cav` the body rate, as the
+// step reads them. `wrote` false: the goal has no vectors left (a loc
+// point the ship sits on), nothing to write, both angles 0.0.
+struct TurnSteer {
+    bool wrote = false;
+    Vec3 setpoint{0.0, 0.0, 0.0};  // body frame
+    double primary_angle = 0.0, roll_angle = 0.0;
+};
+TurnSteer steer_turn_goal(const std::vector<double>& goal, const Vec3& here,
+                          const Mat3& R, const Vec3& cav, double dt,
+                          double max_aa);
+
+// ShipClass.TurnTowardDifference's frame: the rotation delta d (axis *
+// angle, world) applied to R's forward and up. `zero`: |d| < 1e-9 (the
+// call is a no-op).
+struct TurnDifference {
+    bool zero = false;
+    Vec3 target_forward{0.0, 0.0, 0.0}, target_up{0.0, 0.0, 0.0};
+};
+TurnDifference turn_difference(const Vec3& d, const Mat3& R);
+
+}  // namespace motion_law
+
 }  // namespace dauntless::combat

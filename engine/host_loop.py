@@ -123,8 +123,6 @@ from engine.appc.ships import ShipClass
 from engine.appc.ship_death import _out_of_action as _oa
 from engine.appc import native_render_feed as _nrf
 from engine.appc import glow_maps as _glow_maps
-from engine.appc.ship_motion import _effective_motion, _cap_keep, step_vector_velocity, law_step_vector, _no_thrust
-from engine.appc.subsystems import impulse_online_fraction
 
 
 def _project_root_for_cef():
@@ -1137,7 +1135,7 @@ def _advance_combat(*args, **kwargs) -> None:
     (combat.apply_hit), and around deaths and subsystem damage.
 
     The tractor force is not here: it runs in the motion stage
-    (ship_motion.tick_tractors, Mark 2026-11-04), so the beam the held-weapon
+    (native_motion.tick_tractors, Mark 2026-11-04), so the beam the held-weapon
     pump grips here first pulls in the next tick's motion stage.
 
     The kernels read the poses the tick's motion stage published (the READ
@@ -2305,42 +2303,32 @@ from engine.cameras.dof import FocusSolver as _DofFocusSolver
 _focus_solver = _DofFocusSolver()
 
 
-def _drop_motion_vel(ship) -> None:
-    """Drop the motion law's velocity vector (``_motion_vel``) of a ship
-    something other than the law is moving, so the law re-seeds it along the
-    nose when it next flies the ship. Through the descriptor, so kernel M's
-    mirror drops it too; written only when one stands, so a long warp burst
-    or dash pushes once."""
-    if getattr(ship, "_motion_vel", None) is not None:
-        ship._motion_vel = None
-
-
 class _PlayerControl:
-    """Keyboard-driven ship-transform integrator.
+    """The player's helm: the keyboard read, the helm-AI / dash / tunnel
+    arbitration, and the helm's own state (throttle level, speed, rates,
+    drift snapshot). The FLIGHT is the C motion law's
+    (``_dauntless_host.helm_fly``: native/src/host/ship_motion_native.h; C
+    runtime phase 2 Task 14), once per frame at the host's _player_dt:
 
     Throttle:
-        1-9 → target speed = (level/9) × MaxSpeed
+        1-9 → target speed = (level/9) × the live MaxSpeed
         0   → target = 0
-        R   → target = -0.25 × MaxSpeed (BC's "reverse 1/4 impulse" idiom)
+        R   → target = -2/9 × the live MaxSpeed (impulse level 2 of 9
+              backwards, measured on stbc.exe)
 
-    Speed ramps from current toward target at MaxAccel rate (units/s²).
-    Held W/S/A/D/Q/E turns at MaxAngularVelocity (no angular ramp in v1).
-
-    When the ship has no ImpulseEngineSubsystem with non-zero MaxSpeed,
-    falls back to legacy IMPULSE_UNIT × level so fake-ship tests and
-    ships before SetupProperties has run still work.
+    Speed follows BC's impulse law on the velocity vector, the held
+    W/S/A/D/Q/E rates the same law on the rate vector, under the impulse
+    engine's live limits. With no authored limits the helm falls back to
+    IMPULSE_UNIT per level and TURN_RATE_RAD_PER_S, snapping (the values
+    below, which the C law uses).
     """
 
-    # Legacy fallbacks — used when the live impulse subsystem isn't populated.
+    # Legacy fallbacks — used when the live impulse subsystem isn't populated
+    # (the C law's kTurnRate / kImpulseUnit / kFallbackMaxAccel: change both).
     TURN_RATE_RAD_PER_S = 1.5    # ~86°/s
     IMPULSE_UNIT        = 50.0   # BC units/s per level
     FALLBACK_MAX_ACCEL  = 1.0e9  # effectively instant — preserves legacy semantics
     REVERSE_LEVEL       = -2
-
-    # Reverse magnitude as a fraction of MaxSpeed: 2/9 -- the reverse key is
-    # impulse level 2 of 9 backwards (measured on stbc.exe, stbc-oracle
-    # mechanics reference, Movement / Throttle).
-    REVERSE_FRACTION = 2.0 / 9.0
 
     def __init__(self, input_map=None):
         # Single source of truth for action → physical key.  Defaults to a
@@ -2424,37 +2412,13 @@ class _PlayerControl:
         if notches:
             self._manual_throttle_nudge = True
 
-    # ── Hardpoint accessors ──────────────────────────────────────────────────
-
-    @staticmethod
-    def _get_ies(player):
-        getter = getattr(player, "GetImpulseEngineSubsystem", None)
-        return getter() if getter else None
-
     def GetTargetSpeed(self, player) -> float:
-        """Convert impulse_level into the throttle-commanded target speed.
-
-        Throttle is a fraction of the engine's LIVE max speed — GetMaxSpeed()
-        already carries BC's derating (damaged pods x the engine power slider,
-        subsystems.impulse_output_fraction), so it must NOT be scaled again
-        here. At the slider's 125 % ceiling full throttle targets 1.25 x the
-        authored MaxSpeed; with a pod shot out it targets correspondingly less,
-        which is exactly the cap _effective_motion enforces, so command and cap
-        agree by construction.
-        """
-        ies = self._get_ies(player)
-        # The AUTHORED value decides whether this ship has real limits at all;
-        # the live one can legitimately be 0 (engines out) without meaning
-        # "fallback ship".
-        authored_max = ies.GetAuthoredMaxSpeed() if ies is not None else 0.0
-        effective_max = ies.GetMaxSpeed() if ies is not None else 0.0
-        if authored_max > 0.0:
-            if self.impulse_level >= 0:
-                return (self.impulse_level / 9.0) * effective_max
-            return -self.REVERSE_FRACTION * effective_max
-        if self.impulse_level >= 0:
-            return self.impulse_level * self.IMPULSE_UNIT
-        return self.impulse_level * self.IMPULSE_UNIT
+        """The throttle-commanded target speed: impulse_level as a fraction
+        of the engine's LIVE max speed (damage and the Engines slider, so at
+        the slider's 125 % full throttle is 1.25 x the authored MaxSpeed),
+        or IMPULSE_UNIT per level with no authored MaxSpeed. The C law's
+        (``_dauntless_host.helm_target_speed``)."""
+        return _native_host.helm_target_speed(player, self.impulse_level)
 
     def GetCurrentSpeed(self) -> float:
         return self._current_speed
@@ -2463,54 +2427,6 @@ class _PlayerControl:
     def GetCurrentYawRate(self)   -> float: return self._current_yaw_rate
     def GetCurrentRollRate(self)  -> float: return self._current_roll_rate
 
-    @staticmethod
-    def _ramp_toward(current: float, target: float, step: float) -> float:
-        delta = target - current
-        if abs(delta) <= step:
-            return target
-        return current + (step if delta > 0 else -step)
-
-    @staticmethod
-    def _apply_body_rotation(player, pitch_rate: float, yaw_rate: float,
-                             roll_rate: float, dt: float) -> None:
-        """Integrate body-frame pitch/yaw/roll rates into the player's world
-        rotation for one tick. Column-vector matrices, body-frame delta
-        POST-multiplies (R · D); pitch (X) → yaw (Z) → roll (Y) Euler order.
-        See CLAUDE.md ↦ 'Rotation matrix convention'. No-op when all rates
-        are zero.
-
-        Yaw (about Z) and roll (about Y) are negated relative to the input
-        rates: the 2026-06-18 un-mirror made the ship frame right-handed
-        (AlignToVectors builds forward × up, so GetCol(0) flipped sign). The
-        body-frame yaw/roll deltas move forward/up toward body ±X, which maps
-        to world through that flipped GetCol(0) — so the on-screen swing
-        reversed for yaw and roll, while pitch (toward body +Z = unchanged
-        GetCol(2)) stayed put. Negating restores "press right → turn right /
-        roll right". See docs/superpowers/plans/2026-06-18-render-handedness-
-        unmirror.md."""
-        # Publish the body-frame angular velocity the collision model reads
-        # (collisions._resolve_body: contact-point velocity = v_cm + omega x r).
-        # Same mapping as the AI handoff (_sync_ship_integrator_from_control):
-        # pitch = cav.x, yaw = -cav.z, roll = -cav.y. Written EVERY tick, zero
-        # included, so a released key stops the ship "spinning" against a
-        # neighbour. Live 2026-09-21: without this the player could pitch the
-        # saucer 180 degrees through a Warbird with no contact -- rotation had
-        # zero slip, so no grind, no impulse, no scuff -- while the first bit
-        # of thrust (v_cm != 0) collided at once.
-        # A whole value: the field is owned by the C++ row, and a read is a
-        # fresh copy, so an in-place edit would be lost (Stage 3c).
-        if getattr(player, "_current_angular_velocity", None) is not None:
-            player._current_angular_velocity = TGPoint3(
-                pitch_rate, -roll_rate, -yaw_rate)
-        if not (pitch_rate or yaw_rate or roll_rate):
-            return
-        R = player.GetWorldRotation()
-        R_pitch = TGMatrix3(); R_pitch.MakeRotation( pitch_rate * dt, TGPoint3(1.0, 0.0, 0.0))
-        R_yaw   = TGMatrix3(); R_yaw.MakeRotation(  -yaw_rate  * dt, TGPoint3(0.0, 0.0, 1.0))
-        R_roll  = TGMatrix3(); R_roll.MakeRotation( -roll_rate * dt, TGPoint3(0.0, 1.0, 0.0))
-        delta = R_pitch.MultMatrix(R_yaw).MultMatrix(R_roll)
-        player.SetMatrixRotation(R.MultMatrix(delta))
-
     # ── Helm-AI ownership handoff ────────────────────────────────────────────
     #
     # When a helm AI is installed on the player (MissionLib.SetPlayerAI —
@@ -2518,11 +2434,11 @@ class _PlayerControl:
     # kernel M's motion row (native_motion; motion_step.cc) own BOTH translation and
     # rotation; apply() must not run its ship-motion path or it clobbers the
     # integrator (the unconditional velocity publish at the bottom of apply() zeroes
-    # the AI-set velocity; _apply_body_rotation fights the AI's angular
+    # the AI-set velocity; the helm's body rotation fights the AI's angular
     # setpoints). The rate mapping between the two integrators: ship
     # ._current_angular_velocity applies (x, z, y) about (X, Z, Y) with no
-    # negation (kernel M's rotation integration), while _apply_body_rotation negates yaw
-    # and roll — so pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y.
+    # negation (kernel M's rotation integration), while the helm negates yaw
+    # and roll (helm_fly) — so pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y.
 
     def _detect_manual_flight_input(self, h) -> bool:
         """True when the player is actively flying this tick: a throttle edge
@@ -2579,8 +2495,8 @@ class _PlayerControl:
         kernel M's setpoint flight disengages and stops double-driving the ship.
 
         While the motion law's vector (``_motion_vel``) stands, the speed is
-        ITS speed, ``[3]``, so the helm's next step_vector_velocity trusts
-        the vector (the re-seed contract): a ship taken over mid-turn keeps
+        ITS speed, ``[3]``, so the helm law's next vector step trusts the
+        vector (the re-seed contract): a ship taken over mid-turn keeps
         its course lag instead of snapping onto the nose at |v| cos(lag).
         With no vector (never stepped, or dropped by a warp or a dash) it is
         the published velocity on the nose, as before the motion law."""
@@ -2635,18 +2551,18 @@ class _PlayerControl:
         # and there's a single motion path (no double-translate).
         #
         # Every exit below that moves (or leaves) the player without the
-        # motion law (step_vector_velocity) records no thrust
-        # (ship_motion._no_thrust): the motion stage writes nothing for the
-        # setpoint-less player, so the helm's last law step would otherwise
-        # stand in GetAccelerationTG (FireScript's 0.5*a*t^2 lead).
+        # motion law records no thrust (motion_no_thrust): the motion stage
+        # writes nothing for the setpoint-less player, so the helm's last
+        # law step would otherwise stand in GetAccelerationTG (FireScript's
+        # 0.5*a*t^2 lead).
         #
-        # The same exits drop the law's velocity vector (_drop_motion_vel):
-        # the warp burst and a dash move the ship on their own, so the vector
-        # would still hold the course flown before them, at a speed nothing
-        # rewrote (the re-seed contract, ship_motion.step_vector_velocity).
+        # The same exits drop the law's velocity vector (motion_no_thrust's
+        # drop): the warp burst and a dash move the ship on their own, so the
+        # vector would still hold the course flown before them, at a speed
+        # nothing rewrote (the re-seed contract, docs/reference/engine/
+        # motion-law.md).
         if self._warp_speed_override is not None:
-            _no_thrust(player)
-            _drop_motion_vel(player)
+            _native_host.motion_no_thrust(player, True)
             s = float(self._warp_speed_override)
             self._current_speed = s
             if s != 0.0:
@@ -2662,8 +2578,7 @@ class _PlayerControl:
         # nothing -- except full stop, which drops out at rest.
         from engine.appc import dash
         if dash.is_dashing(player):
-            _no_thrust(player)
-            _drop_motion_vel(player)
+            _native_host.motion_no_thrust(player, True)
             self._dash_owned = True
             self._manual_throttle_nudge = False
             if h.key_pressed(self._input_map.code("full_stop")):
@@ -2703,12 +2618,11 @@ class _PlayerControl:
                     # not at the zeroed velocity _end_in_system_warp (run by
                     # ClearAI, above) just published, and not at the warp's
                     # own cruise speed. Same source the throttle ramp's cap
-                    # uses (_get_ies → GetMaxSpeed, already derated for
-                    # damage and power). Only this path: every other
+                    # uses (the live MaxSpeed, already derated for damage
+                    # and power: motion_limits). Only this path: every other
                     # takeover keeps _sync_control_from_ship's real-velocity
                     # resume untouched.
-                    ies = self._get_ies(player)
-                    full_impulse = ies.GetMaxSpeed() if ies is not None else 0.0
+                    full_impulse = _native_host.motion_limits(player)[1]
                     if full_impulse > 0.0:
                         fwd = player.GetWorldRotation().GetCol(1)
                         self._current_speed = full_impulse
@@ -2754,112 +2668,31 @@ class _PlayerControl:
                     self.impulse_level = level
                     break
 
-        # ── Engine effectiveness for this tick (spec 2026-06-10) ─────────
-        ies = self._get_ies(player)
-        f = impulse_online_fraction(ies)
-
-        # ── Total loss → inertial drift ─────────────────────────────────
-        if f <= 0.0:
-            if self._drift_velocity is None:
-                fwd = player.GetWorldRotation().GetCol(1)
-                self._drift_velocity = TGPoint3(
-                    fwd.x * self._current_speed,
-                    fwd.y * self._current_speed,
-                    fwd.z * self._current_speed,
-                )
-            # residual rotation: held rates, no thrust, no decay
-            self._apply_body_rotation(
-                player, self._current_pitch_rate, self._current_yaw_rate,
-                self._current_roll_rate, dt,
-            )
-            d = self._drift_velocity
-            p = player.GetTranslate()
-            player.SetTranslateXYZ(p.x + d.x * dt, p.y + d.y * dt, p.z + d.z * dt)
-            player._publish_velocity(TGPoint3(d.x, d.y, d.z))
-            player._current_speed = self._current_speed    # (as below)
-            _no_thrust(player)
-            return
-
-        # ── Powered flight: clear drift, re-seed speed ──────────────────
-        if self._drift_velocity is not None:
-            self._current_speed = self._drift_velocity.Length()
-            self._drift_velocity = None
-
-        em = _effective_motion(player)
-
-        # Linear target (capped); integrated below on the velocity vector.
-        commanded = self.GetTargetSpeed(player)
-        if em.has_linear:
-            target_speed = _cap_keep(commanded, self._current_speed, em.max_speed)
-            accel = em.max_accel if em.max_accel > 0.0 else self.FALLBACK_MAX_ACCEL
-        else:
-            target_speed = commanded
-            accel = self.FALLBACK_MAX_ACCEL
-
-        # Angular: held keys → per-axis target rate, capped + ramped.
+        # ── The flight: the C motion law (helm_fly) ─────────────────────
+        # Engine effectiveness (spec 2026-06-10): every pod out -> inertial
+        # drift on the frozen snapshot, held rates, no thrust; else BC's
+        # impulse law on the velocity vector (the course lags the nose in a
+        # turn and the speed bleeds, as measured) and on the held keys' rate
+        # vector (TurnShip unitizes their sum: a diagonal turns at 1/sqrt(2)
+        # per axis), under the live limits, then the R . D body rotation,
+        # the translate and the velocity publish (GetVelocity is
+        # authoritative for the collision system). The ship's speed record
+        # is the law's vector speed, as kernel M keeps it for every ship it
+        # flies: the SDK's SetVelocity trusts the vector against it, and
+        # GetImpulse / IsReverse read the hand-flown player live.
         # W=nose DOWN S=nose UP A=yaw LEFT D=yaw RIGHT Q=roll LEFT E=roll RIGHT
-        if em.has_angular:
-            ang_rate = em.max_ang_vel
-            aa = em.max_ang_accel if em.max_ang_accel > 0.0 else self.FALLBACK_MAX_ACCEL
-        else:
-            ang_rate = self.TURN_RATE_RAD_PER_S
-            aa = self.FALLBACK_MAX_ACCEL
-        pitch_target = 0.0; yaw_target = 0.0; roll_target = 0.0
         im = self._input_map
-        if h.key_state(im.code("pitch_down")): pitch_target -= ang_rate
-        if h.key_state(im.code("pitch_up")):   pitch_target += ang_rate
-        if h.key_state(im.code("yaw_left")):   yaw_target   -= ang_rate
-        if h.key_state(im.code("yaw_right")):  yaw_target   += ang_rate
-        if h.key_state(im.code("roll_left")):  roll_target  += ang_rate
-        if h.key_state(im.code("roll_right")): roll_target  -= ang_rate
-        # BC's TurnShip (TacticalInterfaceHandlers) unitizes the sum of the
-        # held keys' axes before SetTargetAngularVelocityFraction: two keys at
-        # once (a diagonal) turn at 1/sqrt(2) of the rate on each axis, three
-        # at 1/sqrt(3) -- the turn's total rate is the ship's max either way.
-        _mag = _math.sqrt(pitch_target * pitch_target + yaw_target * yaw_target
-                         + roll_target * roll_target)
-        if _mag > ang_rate > 0.0:
-            _k = ang_rate / _mag
-            pitch_target *= _k; yaw_target *= _k; roll_target *= _k
-        if em.has_angular:
-            pitch_target = _cap_keep(pitch_target, self._current_pitch_rate, em.max_ang_vel)
-            yaw_target   = _cap_keep(yaw_target,   self._current_yaw_rate,   em.max_ang_vel)
-            roll_target  = _cap_keep(roll_target,  self._current_roll_rate,  em.max_ang_vel)
-        # BC eases into and out of turns with the impulse law (capped at
-        # MaxAngularAccel, then tau = 1 s) -- ship_motion's angular ramp. A
-        # ship with no authored limits keeps the legacy instant response.
-        # The law acts on the rate VECTOR: a diagonal's total rate eases in
-        # like a single axis (measured, motion3).
-        (self._current_pitch_rate, self._current_yaw_rate,
-         self._current_roll_rate) = law_step_vector(
-            (self._current_pitch_rate, self._current_yaw_rate, self._current_roll_rate),
-            (pitch_target, yaw_target, roll_target),
-            aa if em.has_angular else self.FALLBACK_MAX_ACCEL, dt)
-        # Rotation integration (R · D body-frame delta; see CLAUDE.md).
-        self._apply_body_rotation(
-            player, self._current_pitch_rate, self._current_yaw_rate,
-            self._current_roll_rate, dt,
-        )
-
-        # Position integration: BC's impulse law on the velocity VECTOR
-        # (ship_motion.step_vector_velocity), so the course lags the nose in
-        # a turn and the speed bleeds, as measured. Publish world velocity
-        # unconditionally so GetVelocity() is authoritative for the
-        # collision system (zero when stationary).
-        forward = player.GetWorldRotation().GetCol(1)
-        vx, vy, vz, self._current_speed = step_vector_velocity(
-            player, forward, self._current_speed, target_speed, accel, dt,
-            snap=not em.has_linear)
-        player._publish_velocity(TGPoint3(vx, vy, vz))
-        # The ship's speed record is the law's vector speed, as kernel M
-        # keeps it for every ship it flies (our design): the SDK's
-        # SetVelocity trusts the vector against it (ShipClass.SetVelocity),
-        # so a hard stop or push lands whatever the frame order, and the
-        # SDK's GetImpulse / IsReverse read the hand-flown player live.
-        player._current_speed = self._current_speed
-        if vx or vy or vz:
-            p = player.GetTranslate()
-            player.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)
+        keys = 0
+        for bit, action in enumerate(("pitch_down", "pitch_up", "yaw_left",
+                                      "yaw_right", "roll_left", "roll_right")):
+            if h.key_state(im.code(action)):
+                keys |= 1 << bit
+        (self._current_speed, self._current_pitch_rate,
+         self._current_yaw_rate, self._current_roll_rate,
+         self._drift_velocity) = _native_host.helm_fly(
+            player, dt, self.impulse_level, self._current_speed,
+            self._current_pitch_rate, self._current_yaw_rate,
+            self._current_roll_rate, self._drift_velocity, keys)
 
 
 from engine.cameras.chase import _ChaseCamera as _CameraControl

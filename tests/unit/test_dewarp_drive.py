@@ -12,7 +12,7 @@ import math
 import App
 import pytest
 
-from engine.appc import ship_motion, warp_state
+from engine.appc import native_motion, warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
@@ -178,7 +178,7 @@ def test_ai_setpoints_cannot_turn_or_move_during_drive():
     s.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     before = _loc(s)
     for _ in range(5):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert _loc(s) == before
     _assert_rot(s.GetWorldRotation(), p.GetWorldRotation())
     x, y, z = _loc(s)

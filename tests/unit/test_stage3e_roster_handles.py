@@ -39,7 +39,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine.appc import ai_driver, ship_motion, warp_flight  # noqa: E402
+from engine.appc import ai_driver, native_motion, warp_flight  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import set_index  # noqa: E402
@@ -289,7 +289,7 @@ def test_the_motion_walk_holds_no_member_at_a_stop(monkeypatch):
 
     monkeypatch.setattr(warp_flight, "step", spy)
     before = _refcounts(watched)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert [s for s, _ in during] == [w]
     assert during[0][1] == before
     assert _refcounts(watched) == before
@@ -312,7 +312,7 @@ def test_the_drift_tractor_and_publish_walks_leave_every_refcount():
     p0 = _pose(rock)
     rock_motion.tick_all(DT)
     assert _pose(rock) != p0                    # the drift walk ran
-    ship_motion.tick_tractors(DT)
+    native_motion.tick_tractors(DT)
     nm.publish_stage()
     assert _refcounts(watched) == before
 
@@ -360,14 +360,14 @@ def test_roster_admits_a_ship_added_mid_mission():
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.0, 0.0))
     for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     b = _ship("B", pSet, (0.0, 0.02, 0.0))
     assert _h.set_index_handles(pSet) == [_carried(a), _carried(b)]
     rows = _h.combat_roster("non_rock_ships")
     assert [(o, h) for o, h in rows] == [(a, _carried(a)), (b, _carried(b))]
     assert all(h >= 0 for _o, h in rows)
     p0 = _pose(b)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert _pose(b) != p0
     assert _refusals() == {}
 
@@ -390,7 +390,7 @@ def test_a_ship_registered_after_joining_a_set_gets_its_handle():
     assert [h for _o, h in _h.combat_roster("ships")] == [_carried(a),
                                                          _carried(b)]
     nm.reset()
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert "no_row" not in _refusals()
 
 
@@ -488,7 +488,7 @@ def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
     monkeypatch.setattr(warp_flight, "step", spy)
     poses = {s: _pose(s) for s in (a, w, c, x)}
     nm.reset()
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert calls == [w]
     assert all(_carried(s) != old[s] for s in (a, w, c))
     assert _h.set_index_handles(s1) == [_carried(a), _carried(w), _carried(c)]
@@ -527,7 +527,7 @@ def test_a_ship_collected_mid_walk_is_still_stepped_natively(monkeypatch):
     monkeypatch.setattr(warp_flight, "step", spy)
     p0 = get_store().get_positions([xf])[0]
     nm.reset()
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert calls == ["W1"]
     assert get_store().get_positions([xf])[0] != p0     # stepped natively
     assert _refusals() == {}
@@ -535,7 +535,7 @@ def test_a_ship_collected_mid_walk_is_still_stepped_natively(monkeypatch):
     assert nm.counts()["collected_skips"] == 1
     nc.drain()
     p_c = _pose(c)
-    ship_motion.tick_all_ship_motion(DT)                # the next tick: A,
+    native_motion.tick_all_ship_motion(DT)                # the next tick: A,
     assert calls == ["W1", "W1"]                        # W1, C only
     assert _pose(c) != p_c
     del a

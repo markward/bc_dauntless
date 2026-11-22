@@ -3258,8 +3258,9 @@ class OwnedTurnGoal(OwnedSpeedSetpoint):
     """ShipClass._turn_goal, the stored turn goal kernel M steers, the row
     OWNS (Stage 7c, spec §4.3; our design): the FloatList `_turn_goal` in
     `_goal_row`'s encoding. Accepts None or `[spec, None]` of exactly that
-    shape (`_begin_turn_goal` builds every point with TGPoint3(...), which
-    float()s each component, so engine writes never refuse); refuses,
+    shape (the motion API's turns write the row directly in C, C runtime
+    phase 2 Task 14; a Python write builds every point with TGPoint3(...),
+    which float()s each component, so engine writes never refuse); refuses,
     counted, anything else (the old TurnGoalField pushed [0], which kernel M
     refused). Reads a FRESH `[spec, None]` (fresh points), with or without a
     row. Every write still clears `_turn_goal_owns_setpoint` (a new goal

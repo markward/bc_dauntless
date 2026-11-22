@@ -1,6 +1,6 @@
 """The motion law's velocity vector stays honest across hand-offs.
 
-``ship_motion.step_vector_velocity`` keeps the world velocity in
+the motion law's ``step_vector_velocity`` keeps the world velocity in
 ``ship._motion_vel`` and trusts it only while ``current_speed`` equals its
 ``[3]`` (the re-seed contract). Two holes the final review found:
 
@@ -36,7 +36,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
@@ -139,7 +139,7 @@ def _cruise(ship, seconds=8.0):
     """Full impulse along the nose (+Y) until the vector is the target."""
     ship.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(int(seconds * 60)):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert ship._current_speed > 6.0
     assert _angle_deg(_vec(ship.GetVelocity()), (0.0, 1.0, 0.0)) < 1e-6
 
@@ -162,12 +162,12 @@ def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
     for _ in range(60 * 60):
         if ship._insystem_warp_transit is None:
             break
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert ship._insystem_warp_transit is None, "flight never dropped out"
     assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (0.0, 1.0, 0.0)) > 45.0, "heading did not change"
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     v = _vec(ship.GetVelocity())
     assert _norm(v) > 6.0
     assert _angle_deg(v, nose) < 1e-6, (
@@ -197,7 +197,7 @@ def test_set_to_set_arrival_follows_the_placement_heading(env):
     assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (1.0, 0.0, 0.0)) < 1e-6
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     v = _vec(ship.GetVelocity())
     assert _norm(v) > 0.0
     assert _angle_deg(v, nose) < 1e-6, (
@@ -251,7 +251,7 @@ def test_taking_the_helm_mid_turn_keeps_the_velocity_vector(env):
     player.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     player.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.28))
     for _ in range(20 * 60):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     v0 = _vec(player.GetVelocity())
     lag = _angle_deg(v0, _nose(player))
     assert lag > 10.0, "the course should lag the nose in the turn (%r)" % lag

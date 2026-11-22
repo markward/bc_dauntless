@@ -20,7 +20,7 @@ import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import HullSubsystem
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ai_driver import tick_all_ai
 from engine.appc.objects import PhysicsObjectClass
 

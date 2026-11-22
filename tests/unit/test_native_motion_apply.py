@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
@@ -92,14 +92,14 @@ def test_motion_fields_never_in_dict():
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.TurnTowardLocation(TGPoint3(100.0, 40.0, -7.0))
     for _ in range(10):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert nm.counts()["native_calls"] == 10, nm.counts()
     assert not any(nm.counts()["motion_refusals"].values()), nm.counts()
     present = [n for n in OWNED if n in ship.__dict__]
     assert present == []
     row = _h.combat_dump(_slot(ship))
     assert ship._current_speed == row["_current_speed"] > 0.0
-    v = ship._velocity
+    v = ship.GetVelocityTG()
     assert (v.x, v.y, v.z) == tuple(row["_velocity"])
     assert ship._motion_vel == tuple(row["_motion_vel"])
     assert ship._acceleration == tuple(row["_acceleration"])
@@ -119,11 +119,11 @@ def test_steering_owns_the_setpoint_through_the_row_bit():
     ship.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     assert ship._turn_goal_owns_setpoint is False
     ship.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
-    assert ship._turn_goal_owns_setpoint is True        # Python's steer
+    assert ship._turn_goal_owns_setpoint is True        # the API's steer (C)
     assert _h.combat_dump(_slot(ship))["turn_goal_owns_setpoint"] == 1
     before = ship._target_angular_velocity_setpoint
     for _ in range(30):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     assert not any(nm.counts()["motion_refusals"].values()), nm.counts()
     after = ship._target_angular_velocity_setpoint
     assert (after.x, after.y, after.z) != (before.x, before.y, before.z)
@@ -132,7 +132,7 @@ def test_steering_owns_the_setpoint_through_the_row_bit():
     ship._target_angular_velocity_setpoint = TGPoint3(0.0, 0.0, 0.1)
     assert ship._turn_goal_owns_setpoint is False
     assert _h.combat_dump(_slot(ship))["turn_goal_owns_setpoint"] == 0
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     sp = ship._target_angular_velocity_setpoint
     assert (sp.x, sp.y, sp.z) == (0.0, 0.0, 0.1)       # not steered
     # A new goal does not own the old setpoint until it steers.
@@ -149,7 +149,7 @@ def test_a_row_less_ship_keeps_its_fields_in_its_dict():
     ship = _galaxy("Dropped", pSet)
     ship.SetSpeed(4.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     speed = ship._current_speed
     forget_row(ship)
     assert handle_of(ship) is None

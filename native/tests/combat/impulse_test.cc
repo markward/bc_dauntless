@@ -120,3 +120,24 @@ TEST(ImpulseFractions, UnrepresentableThrows) {
     EXPECT_THROW(impulse_fractions(w.m, kRefUnrepresentable),
                  std::invalid_argument);
 }
+
+// impulse_online_fraction (the helm's: subsystems.impulse_online_fraction,
+// C runtime phase 2 Task 14) asks each pod the WHOLE _is_offline, its own
+// radiation outage included, where the fused walk skips it (Q1).
+TEST(ImpulseOnlineFraction, APodsRadiationOutageCountsOffline) {
+    World w;
+    const int64_t a = w.pod(), b = w.pod();
+    w.kids({a, b});
+    w.m.set_i(b, Field::_radiation_out, 1);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 0.5);
+    EXPECT_EQ(impulse_fractions(w.m, w.ies).online, 1.0);
+}
+
+TEST(ImpulseOnlineFraction, NoIesNoPodsAndAnOfflineMaster) {
+    World w;
+    EXPECT_EQ(impulse_online_fraction(w.m, -1), 1.0);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 1.0);
+    w.kids({w.pod()});
+    w.m.set_i(w.ies, Field::_destroyed, 1);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 0.0);
+}

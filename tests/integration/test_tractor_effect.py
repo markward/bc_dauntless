@@ -13,7 +13,7 @@ mode-correct direction:
 Mirrors tests/integration/test_disruptor_fire_and_damage.py (build a firing
 energy weapon, then drive it through the per-frame combat passes).  The effect
 is exercised both directly (engine.appc.tractor.advance_tractors) and through
-the motion stage (ship_motion.tick_all_ship_motion) to confirm the wiring
+the motion stage (native_motion.tick_all_ship_motion) to confirm the wiring
 reaches it.
 """
 
@@ -33,7 +33,7 @@ _SHARED_SET = App.SetClass_Create()
 
 from engine.appc.subsystems import TractorBeam, TractorBeamSystem
 from engine.appc.properties import TractorBeamProperty, WeaponSystemProperty
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.tractor import advance_tractors
 from engine.host_loop import _advance_combat, _advance_weapons
 
@@ -216,7 +216,7 @@ def test_tow_target_follows_source():
 # ── Wiring: the effect is reached through the motion stage ───────────────────
 
 def test_effect_runs_through_the_motion_stage():
-    """The force runs in ship_motion.tick_all_ship_motion (GameLoop's motion
+    """The force runs in native_motion.tick_all_ship_motion (GameLoop's motion
     stage, Mark 2026-11-04), over the iter_ships() roster, so the ships are
     in a registered set; _advance_combat no longer runs it."""
     ship, parent = _source_with_tractor()

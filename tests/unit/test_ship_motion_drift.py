@@ -12,7 +12,7 @@ NOT fixed by this module: E8M2's spinning Matan (and E7M2's JonKa, E8M1's
 Galor, E2M1's Karoon) already have an AI installed when their script fires
 a bare SetVelocity/SetAngularVelocity, so they take the ramp path instead
 of this drift path and their scripted velocity is still silently ignored
--- see engine/appc/ship_motion.py's module docstring "known gap" paragraph.
+-- see tests/helpers/ship_motion_oracle.py's module docstring "known gap" paragraph.
 """
 import math
 
@@ -21,7 +21,7 @@ import pytest
 import App
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ships import ShipClass
 from engine.core.game import Game, _set_current_game
 

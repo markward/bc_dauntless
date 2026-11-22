@@ -67,6 +67,7 @@
 
 #include <Python.h>
 
+#include <array>
 #include <cstdint>
 
 #include "dauntless/combat/mirror.h"
@@ -104,6 +105,15 @@ void wrote();
 // setters' own check, objects_native.cc): 0 on the main thread, else -1
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.
 int main_only(PyObject* self, const char* method);
+
+// The transform store's and the velocity's writes, for a native writer
+// outside the family (ship_motion_native.cc: the helm): SetTranslateXYZ's,
+// SetMatrixRotation's (row-major) and _publish_velocity's, each with its
+// own rules (the store's off-main queue, THE MAIN-THREAD RULE for the
+// velocity; `what` names the method). None, or nullptr with the error.
+PyObject* write_position(PyObject* self, double x, double y, double z);
+PyObject* write_rotation(PyObject* self, const std::array<double, 9>& r9);
+PyObject* write_velocity(PyObject* self, double x, double y, double z, const char* what);
 
 // An ObjectClass's record for a native writer outside the family
 // (articulation_native.cc: the leaf and the pose state): THE MAIN-THREAD

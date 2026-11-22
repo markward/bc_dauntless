@@ -31,6 +31,7 @@
 #include "properties_native.h"
 #include "objects_native.h"
 #include "nebula_sensor.h"
+#include "ship_motion_native.h"
 #include "articulation_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -22694,6 +22695,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // A ship's nebula sensor scale (nebula_sensor.h; C runtime phase 2
     // Task 16): the nebula deliveries' save / restore.
     if (dauntless::host::nebula_sensor::install(m.ptr()) < 0) throw py::error_already_set();
+    // The ship motion API's helpers and the helm law (ship_motion_native.h;
+    // C runtime phase 2 Task 14).
+    if (dauntless::host::ship_motion::install(m.ptr()) < 0) throw py::error_already_set();
     // Articulation (articulation_native.h; C runtime phase 2 Task 16): the
     // template base, the rig store, the queries and the attribution table.
     if (dauntless::host::articulation::install(m.ptr()) < 0) throw py::error_already_set();

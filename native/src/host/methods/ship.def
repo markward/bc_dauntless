@@ -62,3 +62,53 @@ DOC(ShipClass, GetNextSubsystemMatch,
 METHOD(ShipClass, EndGetSubsystemMatch, subsystem_match::end, METH_FASTCALL | METH_KEYWORDS)
 DOC(ShipClass, EndGetSubsystemMatch,
     "EndGetSubsystemMatch(iterator=None): a no-op, for symmetry with the SDK's native iterator API; returns None.")
+
+// ── ShipClass: the motion API (C runtime phase 2 Task 14) ──────────────────
+// The deleted ships.py bodies over the ship's motion state (kernel M's row
+// fields; a row-less ship's attributes), the turns on kernel M's own steer
+// (ship_motion_native.h). Each calls the others' C functions: a patch of one
+// reaches Python callers only.
+METHOD(ShipClass, SetSpeed, ship_motion::set_speed, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, SetSpeed,
+    "SetSpeed(speed, direction, frame): the commanded speed (absolute GU/s) along `direction` in `frame` (DIRECTION_MODEL_SPACE or world), stored as (float(speed), a copy of direction, int(frame)) for the motion stage. The direction is copied: a caller may reuse and mutate its point.")
+METHOD(ShipClass, SetImpulse, ship_motion::set_impulse, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, SetImpulse,
+    "SetImpulse(speed, direction, frame): `speed` is a FRACTION of the impulse engine's live max speed (damaged pods x the Engines power slider; the authored max while that is 0), then SetSpeed. With no impulse engine or no authored MaxSpeed the value is stored as it is.")
+METHOD(ShipClass, GetSpeedSetpoint, ship_motion::get_speed_setpoint, METH_NOARGS)
+DOC(ShipClass, GetSpeedSetpoint, "The last SetSpeed command as (speed, direction, frame), or None.")
+EXTENSION(ShipClass, GetSpeedSetpoint, "ours: the engine's read of the speed command (subsystem_glow, tests), where the deleted Python method sat")
+METHOD(ShipClass, SetTargetAngularVelocityDirect, ship_motion::set_target_av_direct, METH_O)
+DOC(ShipClass, SetTargetAngularVelocityDirect,
+    "The angular-velocity setpoint (body frame, rad/s), copied; ends a stored turn goal and the keyboard fraction.")
+METHOD(ShipClass, SetTargetAngularVelocityFraction, ship_motion::set_target_av_fraction, METH_O)
+DOC(ShipClass, SetTargetAngularVelocityFraction,
+    "BC's keyboard turn (TacticalInterfaceHandlers.TurnShip): a model-space axis whose length is the fraction of the ship's LIVE max turn rate, resolved every tick by the motion stage. Zeroes the setpoint and ends a stored turn goal.")
+METHOD(ShipClass, GetTargetAngularVelocitySetpoint, ship_motion::get_target_av_setpoint, METH_NOARGS)
+DOC(ShipClass, GetTargetAngularVelocitySetpoint, "The angular-velocity setpoint (body frame), or None.")
+EXTENSION(ShipClass, GetTargetAngularVelocitySetpoint, "ours: the engine's read of the angular command (subsystem_glow, tests), where the deleted Python method sat")
+METHOD(ShipClass, GetImpulse, ship_motion::get_impulse, METH_NOARGS)
+DOC(ShipClass, GetImpulse,
+    "Current impulse as a FRACTION of the authored max speed (0.0..1.0), magnitude only (IsReverse gives the sign); 0.0 with no impulse engine or a max speed of 0.")
+METHOD(ShipClass, IsReverse, ship_motion::is_reverse, METH_NOARGS)
+DOC(ShipClass, IsReverse, "1 iff the ship is moving in reverse, else 0.")
+METHOD(ShipClass, SetVelocity, ship_motion::set_velocity, METH_O)
+DOC(ShipClass, SetVelocity,
+    "The velocity, hard set (SDK-forced: the impulse law acts on the vector itself, so a hard stop is what its next step starts from): the motion law's vector becomes the written one, at the speed the law last returned. A standing inertial-drift snapshot takes it too. Writing the law's own start changes nothing.")
+METHOD(ShipClass, CompleteStop, ship_motion::complete_stop, METH_NOARGS)
+DOC(ShipClass, CompleteStop,
+    "Halt at once: zero speed and rate and their setpoints, end a stored turn goal, and stop an in-system warp.")
+METHOD(ShipClass, TurnDirectionsToDirections, ship_motion::turn_directions_to_directions, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, TurnDirectionsToDirections,
+    "TurnDirectionsToDirections(primary_from, primary_to, secondary_from=None, secondary_to=None): turn so primary_from lands on primary_to (and, given both, secondary_from on secondary_to about it); the goal is kept and steered every tick until another angular command replaces it. Returns the ETA in seconds: (primary angle + roll angle) / the live MaxAngularVelocity, 0.0 with none.")
+METHOD(ShipClass, TurnTowardOrientation, ship_motion::turn_toward_orientation, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, TurnTowardOrientation,
+    "TurnTowardOrientation(vForward, vUp): steer world-forward onto vForward and world-up onto vUp (TurnDirectionsToDirections from the current forward and up). Returns None.")
+METHOD(ShipClass, TurnTowardDirection, ship_motion::turn_toward_direction, METH_O)
+DOC(ShipClass, TurnTowardDirection,
+    "Steer world-forward onto a world-space direction; returns the ETA. A zero-length direction is a no-op (0.0), any prior setpoint kept.")
+METHOD(ShipClass, TurnTowardLocation, ship_motion::turn_toward_location, METH_O)
+DOC(ShipClass, TurnTowardLocation,
+    "Steer to face a world-space point: the point is the goal, its direction re-taken every tick. Returns None. At the point itself, a no-op.")
+METHOD(ShipClass, TurnTowardDifference, ship_motion::turn_toward_difference, METH_O)
+DOC(ShipClass, TurnTowardDifference,
+    "Steer through a world-space rotation delta (axis x angle; AI/PlainAI/ManeuverLoop) applied to both forward and up; returns the ETA. A zero-length delta is a no-op (0.0).")

@@ -1,0 +1,229 @@
+"""The ship motion API and the player helm's law are C (C runtime phase 2
+Task 14; spec docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-
+objects-design.md §5.5 "Phase 1 R3: ShipClass turn math" and the
+``ship_motion.py`` row; recon r1 §1.7 "Control", r4 A6).
+
+ShipClass's control methods (SetSpeed, SetImpulse, the setpoint getters,
+SetTargetAngularVelocityDirect / Fraction, GetImpulse, IsReverse,
+SetVelocity, CompleteStop, TurnDirectionsToDirections and the four
+TurnToward*) are method-table C functions (methods/ship.def) over the
+ship's motion state; the turn math is kernel M's own steer
+(native/src/combat motion_step.h ``motion_law``), which also hands back the
+primary and roll angles the ETA is made of. The Python copies are gone
+(the motion law's frozen reference is tests/helpers/ship_motion_oracle.py;
+the steer's, tests/helpers/oracle_motion.py). The helm
+(host_loop._PlayerControl) flies through the same C law
+(``_dauntless_host.helm_fly``); its key reading stays Python.
+
+A patch of one of these App methods changes Python callers only: the C
+methods call each other's C functions (programme spec §3.2). Every write
+refuses off the main thread, checked first, nothing written.
+
+The behaviour contracts are tests/fixtures/p2_ship_motion_api_vectors and
+p2_helm_vectors (tests/unit/test_p2_contracts_b.py), and the motion
+differential (tests/unit/test_native_motion_differential.py).
+"""
+import importlib
+import math
+import threading
+
+import pytest
+
+import _dauntless_host as _h
+
+import App
+from engine.appc import ships as ships_mod
+from engine.appc.math import TGPoint3
+from engine.appc.ships import ShipClass
+from engine.appc.subsystems import ImpulseEngineSubsystem
+
+MODEL = App.PhysicsObjectClass.DIRECTION_MODEL_SPACE
+
+#: The ShipClass motion methods the method table serves.
+MOTION_API = (
+    "SetSpeed", "SetImpulse", "GetSpeedSetpoint",
+    "SetTargetAngularVelocityDirect", "SetTargetAngularVelocityFraction",
+    "GetTargetAngularVelocitySetpoint", "GetImpulse", "IsReverse",
+    "SetVelocity", "CompleteStop", "TurnDirectionsToDirections",
+    "TurnTowardOrientation", "TurnTowardDirection", "TurnTowardLocation",
+    "TurnTowardDifference",
+)
+
+
+def _engined(max_av=0.28, max_aa=0.12, max_speed=6.3, max_accel=1.5):
+    ship = ShipClass()
+    ies = ImpulseEngineSubsystem("IES")
+    ies.SetMaxSpeed(max_speed)
+    ies.SetMaxAccel(max_accel)
+    ies.SetMaxAngularVelocity(max_av)
+    ies.SetMaxAngularAccel(max_aa)
+    ship.SetImpulseEngineSubsystem(ies)
+    return ship, ies
+
+
+@pytest.mark.parametrize("name", MOTION_API)
+def test_the_motion_api_is_the_method_table(name):
+    d = vars(ShipClass).get(name)
+    assert type(d).__name__ == "method_descriptor", (name, type(d))
+    owner, installed_as, _reads = _h.method_getter_target(d)
+    assert (owner, installed_as) == (ShipClass, name)
+
+
+def test_no_python_turn_math_or_law_is_left():
+    for name in ("_steer_turn_goal", "_turn_rotation", "_begin_turn_goal",
+                 "_turn_goal_vectors"):
+        assert not hasattr(ShipClass, name), name
+    for name in ("_frame_rotation", "_to_body"):
+        assert not hasattr(ships_mod, name), name
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("engine.appc.ship_motion")
+    from engine import host_loop
+    for name in ("step_vector_velocity", "law_step_vector",
+                 "_effective_motion", "_cap_keep"):
+        assert not hasattr(host_loop, name), name
+    assert callable(_h.helm_fly)
+
+
+def test_the_eta_is_the_steers_angles_over_the_live_rate():
+    """TurnTowardDirection from rest, +Y onto +X: the primary angle is
+    acos(0) and there is no roll, so the ETA is acos(0) / MaxAngularVelocity
+    (the live rate: an undamaged engine at full power)."""
+    ship, ies = _engined()
+    eta = ship.TurnTowardDirection(TGPoint3(1.0, 0.0, 0.0))
+    assert eta == math.acos(0.0) / ies.GetMaxAngularVelocity()
+    # TurnTowardLocation returns None, the others an ETA.
+    assert ship.TurnTowardLocation(TGPoint3(0.0, -50.0, 0.0)) is None
+    assert ship.TurnTowardOrientation(TGPoint3(1.0, 0.0, 0.0),
+                                      TGPoint3(0.0, 0.0, 1.0)) is None
+
+
+def test_native_callers_ignore_a_patched_app_method(monkeypatch):
+    """SetImpulse writes its setpoint without SetSpeed's Python attribute,
+    and the TurnToward* without TurnDirectionsToDirections': a patch of
+    either reaches Python callers only (programme spec §3.2)."""
+    ship, _ies = _engined()
+    calls = []
+    monkeypatch.setattr(ShipClass, "SetSpeed",
+                        lambda self, *a: calls.append("SetSpeed"))
+    monkeypatch.setattr(ShipClass, "TurnDirectionsToDirections",
+                        lambda self, *a: calls.append("TDTD") or 0.0)
+    ship.SetImpulse(0.5, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    assert ship.GetSpeedSetpoint()[0] == 0.5 * 6.3
+    ship.TurnTowardDirection(TGPoint3(1.0, 0.0, 0.0))
+    ship.TurnTowardLocation(TGPoint3(10.0, 0.0, 0.0))
+    ship.TurnTowardOrientation(TGPoint3(1.0, 0.0, 0.0),
+                               TGPoint3(0.0, 0.0, 1.0))
+    ship.TurnTowardDifference(TGPoint3(0.0, 0.0, 0.5))
+    assert calls == []
+    assert ship.GetTargetAngularVelocitySetpoint() is not None
+    # A Python caller of the patched method sees the patch.
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    assert calls == ["SetSpeed"]
+
+
+def _on_thread(fn):
+    out = {}
+
+    def run():
+        try:
+            fn()
+            out["ok"] = True
+        except BaseException as e:  # noqa: BLE001 - reported to the test
+            out["error"] = e
+
+    th = threading.Thread(target=run)
+    th.start()
+    th.join(10.0)
+    return out
+
+
+_WRITES = {
+    "SetSpeed": lambda s: s.SetSpeed(2.0, TGPoint3(0.0, 1.0, 0.0), MODEL),
+    "SetImpulse": lambda s: s.SetImpulse(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL),
+    "SetTargetAngularVelocityDirect":
+        lambda s: s.SetTargetAngularVelocityDirect(TGPoint3(0.1, 0.0, 0.0)),
+    "SetTargetAngularVelocityFraction":
+        lambda s: s.SetTargetAngularVelocityFraction(TGPoint3(0.0, 1.0, 0.0)),
+    "SetVelocity": lambda s: s.SetVelocity(TGPoint3(1.0, 2.0, 3.0)),
+    "CompleteStop": lambda s: s.CompleteStop(),
+    "TurnDirectionsToDirections":
+        lambda s: s.TurnDirectionsToDirections(TGPoint3(0.0, 1.0, 0.0),
+                                               TGPoint3(1.0, 0.0, 0.0)),
+    "TurnTowardLocation":
+        lambda s: s.TurnTowardLocation(TGPoint3(30.0, 0.0, 0.0)),
+    "TurnTowardDirection":
+        lambda s: s.TurnTowardDirection(TGPoint3(1.0, 0.0, 0.0)),
+    "TurnTowardOrientation":
+        lambda s: s.TurnTowardOrientation(TGPoint3(1.0, 0.0, 0.0),
+                                          TGPoint3(0.0, 0.0, 1.0)),
+    "TurnTowardDifference":
+        lambda s: s.TurnTowardDifference(TGPoint3(0.0, 0.0, 0.5)),
+}
+
+
+def _dump(ship):
+    """The ship's row as text (its NaN stamps compare equal as text)."""
+    return repr(sorted(_h.combat_dump(_h.handle_of(ship)).items()))
+
+
+@pytest.mark.parametrize("name", sorted(_WRITES))
+def test_a_write_refuses_off_the_main_thread_and_writes_nothing(name):
+    ship, _ies = _engined()
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    before = _dump(ship)
+    out = _on_thread(lambda: _WRITES[name](ship))
+    err = out.get("error")
+    assert isinstance(err, RuntimeError), out
+    assert str(err).startswith("ShipClass.%s: " % name), str(err)
+    assert "nothing was written" in str(err)
+    assert _dump(ship) == before
+
+
+def test_helm_fly_moves_a_real_ship_by_the_law():
+    """The helm's C law on a ship with no impulse engine: the legacy
+    IMPULSE_UNIT fallback snaps to the commanded speed and translates
+    along the nose (the host test's 5 x 50 GU/s for one second)."""
+    from engine.host_loop import _PlayerControl
+    ship = ShipClass()
+    pc = _PlayerControl()
+    pc.impulse_level = 5
+    for _ in range(60):
+        pc.apply(ship, 1.0 / 60.0, _NoKeys())
+    p = ship.GetTranslate()
+    assert (p.x, p.z) == (0.0, 0.0)
+    assert p.y == pytest.approx(250.0)
+    assert pc.GetCurrentSpeed() == 250.0
+    assert ship._current_speed == 250.0
+
+
+def test_the_helm_fallbacks_are_the_control_classes():
+    """The C law's no-limits fallbacks are _PlayerControl's published
+    constants (dash's arrival turn reads TURN_RATE_RAD_PER_S): held yaw on
+    a ship with no impulse engine snaps to TURN_RATE_RAD_PER_S, throttle 1
+    to IMPULSE_UNIT, reverse to REVERSE_LEVEL x IMPULSE_UNIT."""
+    from engine.host_loop import _PlayerControl
+    ship = ShipClass()
+    yaw_right = 1 << 3
+    speed, pitch, yaw, roll, drift = _h.helm_fly(
+        ship, 1.0 / 60.0, 1, 0.0, 0.0, 0.0, 0.0, None, yaw_right)
+    assert yaw == _PlayerControl.TURN_RATE_RAD_PER_S
+    assert speed == _PlayerControl.IMPULSE_UNIT
+    assert (pitch, roll, drift) == (0.0, 0.0, None)
+    assert _h.helm_target_speed(ship, _PlayerControl.REVERSE_LEVEL) == \
+        _PlayerControl.REVERSE_LEVEL * _PlayerControl.IMPULSE_UNIT
+
+
+class _NoKeys:
+    class keys:
+        KEY_1, KEY_2, KEY_3, KEY_4, KEY_5 = 49, 50, 51, 52, 53
+        KEY_6, KEY_7, KEY_8, KEY_9 = 54, 55, 56, 57
+        KEY_LEFT_SUPER = 343
+        KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT = 340, 344
+        KEY_LEFT_ALT, KEY_RIGHT_ALT = 342, 346
+        KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL = 341, 345
+
+    def key_state(self, key):
+        return False
+
+    def key_pressed(self, key):
+        return False

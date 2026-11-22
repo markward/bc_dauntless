@@ -188,8 +188,8 @@ def PhysicsObjectClass_GetVelocityTG(self) -> TGPoint3:
 def PhysicsObjectClass_GetAccelerationTG(self) -> TGPoint3:
     """World-space acceleration the ship's controller commanded on its last
     motion tick: the motion law's own step / dt (Mark 2026-11-06), recorded
-    by ship_motion.step_vector_velocity -- the AI integrator and the
-    player's helm both run it -- and zero (ship_motion._no_thrust) for a
+    by the motion law's step_vector_velocity -- the AI integrator and the
+    player's helm both run it -- and zero (the law's _no_thrust) for a
     tick the law did not fly (immobile, warp flight, arriving, drifting).
     Not dv/dt: a direct velocity write (a warp drop-out, a dash stop, a
     scripted SetVelocity) gives no one-tick spike. Zero for an object

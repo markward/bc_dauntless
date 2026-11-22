@@ -1,0 +1,90 @@
+// native/src/host/ship_motion_native.h
+//
+// THE SHIP MOTION API AND THE HELM LAW ARE C (C runtime phase 2 Task 14,
+// Track 4; spec docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-
+// objects-design.md §5.5 "Phase 1 R3: ShipClass turn math" and the
+// `ship_motion.py` row; recon r1-object-ship.md §1.7 "Control", r4-travel-
+// sweep.md A6).
+//
+//   THE MOTION API (methods/ship.def): ShipClass's SetSpeed, SetImpulse,
+//   GetSpeedSetpoint, SetTargetAngularVelocityDirect / Fraction,
+//   GetTargetAngularVelocitySetpoint, GetImpulse, IsReverse, SetVelocity,
+//   CompleteStop, TurnDirectionsToDirections and TurnTowardOrientation /
+//   Direction / Location / Difference: the deleted ships.py bodies (frozen
+//   in the p2_ship_motion_api contract), operand for operand, over the
+//   ship's motion state. A turn stores the goal and steers it once at 1/60 s
+//   with kernel M's own steer (motion_step.h motion_law::steer_turn_goal,
+//   which also returns the primary and roll angles): the ETA is (|primary|
+//   + |roll|) / the live MaxAngularVelocity. The engine's limits are read
+//   as kernel M reads them: the impulse engine's Subsystem row (_max_speed,
+//   _max_angular_velocity, _max_angular_accel, the authored values) and
+//   impulse_fractions' output (the live derating walk). The methods call
+//   each other's C functions (SetImpulse's SetSpeed, the TurnToward*'s
+//   TurnDirectionsToDirections, the world pose): a patch of one changes
+//   Python callers only (programme spec §3.2).
+//
+//   THE MOTION STATE is the ship's Object row (kernel M's fields:
+//   _speed_setpoint, _target_angular_velocity_setpoint / _fraction,
+//   _turn_goal, turn_goal_owns_setpoint, _current_speed,
+//   _current_angular_velocity, _drift_velocity, _motion_vel,
+//   _acceleration), written in the rows' own encodings with the owned
+//   descriptors' side effect (a setpoint or goal write clears
+//   turn_goal_owns_setpoint). A ship with NO row (before configure(), or a
+//   test's forget_rows) keeps them as attributes, the owned descriptors'
+//   row-less mode (Task 20 deletes the descriptors): there these functions
+//   read and write the attributes.
+//
+//   THE HELM LAW (module functions): helm_fly is _PlayerControl.apply's
+//   flight (r4 A6 steps 5-6: the online fraction, the inertial drift or the
+//   powered step -- the throttle's commanded speed, the held keys' rates,
+//   the angular law, the body rotation, the velocity-vector law, the
+//   translate and the publishes), per FRAME at the host's _player_dt, the
+//   helm's own state in and out. motion_limits is _effective_motion's,
+//   helm_target_speed GetTargetSpeed's, motion_no_thrust _no_thrust's (and
+//   _drop_motion_vel's). Key reading, the AI hand-off, the dash and the
+//   tunnel override stay in host_loop.py.
+//
+// Subsystem state read here (Task 9 repoints it at the merge): the impulse
+// engine's Subsystem row (_max_speed, _max_accel, _max_angular_velocity,
+// _max_angular_accel) and impulse_fractions / impulse_online_fraction
+// (native/src/combat impulse.h: the pods' condition, disabled and
+// destroyed state, _radiation_out, the engine's _is_on and
+// _power_percentage_wanted).
+//
+// THE MAIN-THREAD RULE (objects_native.h): every write refuses off the main
+// thread with RuntimeError "<Class>.<method>: ...", checked FIRST, nothing
+// written; then THE COMPUTE TRIPWIRE. Reads answer anywhere. The GIL is
+// held. Python still called, by name at call time: the ship's
+// _end_in_system_warp (CompleteStop; Task 15's).
+#pragma once
+
+#include <Python.h>
+
+namespace dauntless::host::ship_motion {
+
+// Adds helm_fly, helm_target_speed, motion_limits and motion_no_thrust to
+// `module`. 0, or -1 with an error.
+int install(PyObject* module);
+
+// ── The method table's C functions (methods/ship.def) ──────────────────────
+PyObject* set_speed(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                    PyObject* kwnames);
+PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                      PyObject* kwnames);
+PyObject* get_speed_setpoint(PyObject* self, PyObject*);
+PyObject* set_target_av_direct(PyObject* self, PyObject* vec);
+PyObject* set_target_av_fraction(PyObject* self, PyObject* vec);
+PyObject* get_target_av_setpoint(PyObject* self, PyObject*);
+PyObject* get_impulse(PyObject* self, PyObject*);
+PyObject* is_reverse(PyObject* self, PyObject*);
+PyObject* set_velocity(PyObject* self, PyObject* v);
+PyObject* complete_stop(PyObject* self, PyObject*);
+PyObject* turn_directions_to_directions(PyObject* self, PyObject* const* args,
+                                        Py_ssize_t nargs, PyObject* kwnames);
+PyObject* turn_toward_orientation(PyObject* self, PyObject* const* args,
+                                  Py_ssize_t nargs, PyObject* kwnames);
+PyObject* turn_toward_direction(PyObject* self, PyObject* d);
+PyObject* turn_toward_location(PyObject* self, PyObject* p);
+PyObject* turn_toward_difference(PyObject* self, PyObject* d);
+
+}  // namespace dauntless::host::ship_motion

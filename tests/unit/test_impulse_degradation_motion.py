@@ -4,12 +4,13 @@ The derating law is BC's (ImpulseEngineSubsystem::GetMaxSpeed, FUN_00561230 —
 clean-room 2026-07-13): pods are condition-WEIGHTED, and the power term is the
 engine slider. It supersedes the binary online/offline pod fraction of
 docs/superpowers/specs/2026-06-10-impulse-engine-degradation-design.md §3.
-_effective_motion therefore just reads the subsystem's already-derated live
-limits; the drift trigger (every pod out) is still impulse_online_fraction.
+The motion law (C since C runtime phase 2 Task 14: motion_limits) therefore
+just reads the subsystem's already-derated live limits; the drift trigger (every pod out) is still impulse_online_fraction.
 """
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ship_motion import _effective_motion, _cap_keep
+from tests.helpers.motion_limits import effective_motion as _effective_motion
+from tests.helpers.ship_motion_oracle import _cap_keep
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.motion_stage import step_motion

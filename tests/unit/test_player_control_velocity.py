@@ -1,10 +1,11 @@
 """_PlayerControl.apply must publish the player's world velocity via
 SetVelocity so downstream systems (collisions) read an authoritative value.
 
-Branch exercised: the f==0 inertial-drift branch, driven by patching
-_get_ies to return a disabled subsystem so impulse_online_fraction == 0.
-_drift_velocity is pre-seeded to (0, 5, 0); the drift branch must call
-SetVelocity with that same vector before returning.
+Branch exercised: the f==0 inertial-drift branch, driven by an impulse
+engine whose one pod is destroyed (impulse_online_fraction == 0; the helm's
+flight is the C motion law since C runtime phase 2 Task 14, which reads the
+engine's native record). _drift_velocity is pre-seeded to (0, 5, 0); the
+drift branch must publish that same vector before returning.
 """
 import App
 from engine.appc.math import TGPoint3
@@ -26,11 +27,15 @@ class _FakeHost:
         return False
 
 
-class _DisabledIES:
-    """Stub ImpulseEngineSubsystem that is fully disabled (impulse_online_fraction == 0)."""
-    def IsDisabled(self): return True
-    def IsDestroyed(self): return False
-    def GetNumChildSubsystems(self): return 0
+def _engines_out(player):
+    """An impulse engine whose one pod is destroyed: every pod out."""
+    from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
+    ies = ImpulseEngineSubsystem("IES")
+    pod = ShipSubsystem("pod")
+    pod.SetMaxCondition(100.0)
+    ies.AddChildSubsystem(pod)
+    player.SetImpulseEngineSubsystem(ies)
+    pod.SetCondition(0.0)
 
 
 def _player():
@@ -47,24 +52,14 @@ def test_player_control_publishes_velocity_when_moving():
     pc = _PlayerControl()
     player = _player()
 
-    # Save original _get_ies so we can restore it after the test.
-    _original_get_ies = _PlayerControl.__dict__["_get_ies"]
-
-    # Force the drift branch: patch _get_ies so impulse_online_fraction
-    # returns 0.0 (master IES disabled).
-    _PlayerControl._get_ies = staticmethod(lambda p: _DisabledIES())
-
-    try:
-        # Pre-seed drift velocity: 5 GU/s along world-Y (forward in identity rot).
-        pc._drift_velocity = TGPoint3(0.0, 5.0, 0.0)
-        pc.apply(player, 1.0 / 60.0, _FakeHost())
-        v = player.GetVelocity()
-        # Drift branch SetVelocity should mirror _drift_velocity exactly.
-        assert v.y == 5.0, f"expected v.y==5.0, got {v.y}"
-        assert v.x == 0.0 and v.z == 0.0
-    finally:
-        # Restore original _get_ies.
-        _PlayerControl._get_ies = _original_get_ies
+    _engines_out(player)
+    # Pre-seed drift velocity: 5 GU/s along world-Y (forward in identity rot).
+    pc._drift_velocity = TGPoint3(0.0, 5.0, 0.0)
+    pc.apply(player, 1.0 / 60.0, _FakeHost())
+    v = player.GetVelocity()
+    # The drift branch publishes _drift_velocity exactly.
+    assert v.y == 5.0, f"expected v.y==5.0, got {v.y}"
+    assert v.x == 0.0 and v.z == 0.0
 
 
 def test_player_control_publishes_velocity_powered_branch():
@@ -72,19 +67,19 @@ def test_player_control_publishes_velocity_powered_branch():
 
     A bare ShipClass has no impulse engine, so f == 1.0 (powered branch) and
     the FALLBACK ramp drives _current_speed to the commanded target in one
-    tick. Override GetTargetSpeed to command 5 GU/s; identity rotation makes
-    forward = +Y, so GetVelocity() must read (0, 5, 0).
+    tick. Impulse 1 commands IMPULSE_UNIT (50 GU/s); identity rotation makes
+    forward = +Y, so GetVelocity() must read (0, 50, 0).
     """
     from engine.host_loop import _PlayerControl
 
     pc = _PlayerControl()
     player = _player()
-    pc.GetTargetSpeed = lambda p: 5.0  # instance override shadows the method
+    pc.impulse_level = 1
 
     pc.apply(player, 1.0 / 60.0, _FakeHost())
 
     v = player.GetVelocity()
-    assert v.y == 5.0, f"expected v.y==5.0, got {v.y}"
+    assert v.y == _PlayerControl.IMPULSE_UNIT, f"expected v.y==50.0, got {v.y}"
     assert v.x == 0.0 and v.z == 0.0
 
 
@@ -95,7 +90,7 @@ def test_player_control_publishes_zero_velocity_when_stationary():
     pc = _PlayerControl()
     player = _player()
     player.SetVelocity(TGPoint3(99.0, 99.0, 99.0))  # stale value to be overwritten
-    pc.GetTargetSpeed = lambda p: 0.0
+    assert pc.impulse_level == 0                    # throttle at stop
 
     pc.apply(player, 1.0 / 60.0, _FakeHost())
 

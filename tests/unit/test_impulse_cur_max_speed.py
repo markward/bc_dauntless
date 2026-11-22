@@ -38,7 +38,7 @@ Full-condition ground truth is the q16 live object-graph walk
 undamaged Shuttle 4.0 GU/s — both equal the authored MaxSpeed
 (galaxy.py:785, shuttle.py:37).
 """
-from engine.appc.ship_motion import _effective_motion
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
 

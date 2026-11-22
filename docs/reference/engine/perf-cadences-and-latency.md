@@ -319,7 +319,7 @@ starts one TICK after the grip, as Mark ruled. The history is kept because
 the two consequences listed here still hold.
 
 The tractor force moved from the combat step (`cb.tractors`) into the motion
-stage (`ship_motion.tick_tractors`, row `motion.tractors` under `gl.motion`;
+stage (`native_motion.tick_tractors`, formerly `ship_motion.tick_tractors`; row `motion.tractors` under `gl.motion`;
 Mark's ruling, native motion phase 2 Task 7). Headless, where a frame is one
 tick, the pull starts one tick after the K1 tractor walk grips. **In the host
 it starts one frame later**: a host frame runs all N `GameLoop` ticks first,

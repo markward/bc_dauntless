@@ -322,8 +322,12 @@ def test_angular_velocity_writers_write_whole_values():
     first = ship._current_angular_velocity
     assert first is not ship._current_angular_velocity  # a fresh copy
 
-    host_loop._PlayerControl._apply_body_rotation(ship, 0.1, 0.2, 0.3, DT)
-    _cav_matches(ship, (0.1, -0.3, -0.2))
+    # The helm's flight (the C law, helm_fly) holding pitch up, yaw right
+    # and roll left: the body rate it writes is (pitch, -roll, -yaw).
+    _speed, p, y, r, _drift = host_loop._native_host.helm_fly(
+        ship, DT, 0, 0.0, 0.0, 0.0, 0.0, None, 2 | 8 | 16)
+    assert (p, y, r) != (0.0, 0.0, 0.0)
+    _cav_matches(ship, (p, -r, -y))
 
     control = types.SimpleNamespace(
         _current_speed=1.5, _current_pitch_rate=-0.05,

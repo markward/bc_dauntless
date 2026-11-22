@@ -1,11 +1,16 @@
-"""Kernel M, the native ship-motion step (native motion phase 2).
+"""Kernel M, the native ship-motion step (native motion phase 2), and the
+motion stage's driver (``tick_all_ship_motion``, ``tick_tractors``: C
+runtime phase 2 Task 14 moved them here from the deleted ship_motion.py).
 
 The kernel (native/src/combat/src/motion_step.cc) is a bit-exact port of
 the Python ``_step_ship_motion`` (the motion law's acceleration included:
 ``step_vector_velocity``, ``_no_thrust``; a stored turn goal's steering:
 ``ShipClass._steer_turn_goal``) and drift step, both deleted from the
 engine in native App layer Stage 3e Task 11 and frozen in
-tests/helpers/oracle_motion.py; it writes the
+tests/helpers/oracle_motion.py (the law it calls in
+tests/helpers/ship_motion_oracle.py since C runtime phase 2 Task 14, which
+made kernel M's law -- motion_step.h ``motion_law`` -- the one the SDK's
+ShipClass motion API and the player's helm call too); it writes the
 transform store and the mirror rows itself, and nothing more: the motion
 fields it writes (``_current_speed``, ``_current_angular_velocity``,
 ``_velocity``, ``_drift_velocity``, ``_motion_vel``, ``_acceleration``, the
@@ -14,7 +19,7 @@ by the rows (native App layer Stage 3c, spec 2026-11-14 section 4.1; our
 design), so Python reads them there through their descriptors and no write
 reaches a Python object. Its binding: ``combat_motion_step``.
 
-THE DRIVER. ``ship_motion.tick_all_ship_motion`` calls ``step_all`` every
+THE DRIVER. ``tick_all_ship_motion`` calls ``step_all`` every
 tick: there is no switch (native App layer Stage 3c deleted the motion
 environment switch; spec 2026-11-14 section 4.3). The Python copy of
 the step is a frozen oracle, tests/helpers/oracle_motion.py, that the
@@ -32,7 +37,8 @@ differentials install.
     - ``WARP_ROW``: ``warp_flight.step(ship, dt)`` in Python, counted
       ``motion_warp_rows`` (section 4.4: the one Python stop left in the
       walk, open for the warp stage). True: the flight owned the tick
-      (``ship_motion._no_thrust``); resume at the next row (``_NEXT``).
+      (no thrust: ``_dauntless_host.motion_no_thrust``); resume at the next
+      row (``_NEXT``).
       False (an "ai" flight holding for its parts): resume AT the row, past
       its warp check (``_RESUME_AT``).
     - Stage 3e Task 6 deleted the other stop, PYTHON_ROW: a ROW-LESS ship
@@ -67,8 +73,8 @@ differentials install.
 
 * No override gate (the Appc contract, Mark 2026-11-13): a Python subclass,
   instance attribute or patch of the motion surface (the ship's, its impulse
-  engine's, the pods', the warp engine's, ship_motion's or drift's
-  functions) was never seen by BC's engine, and kernel M ignores it.
+  engine's, the pods', the warp engine's or the motion law's functions)
+  was never seen by BC's engine, and kernel M ignores it.
 
 * A RAISE out of ``combat_motion_step`` (a bad_alloc mid-walk, the GIL
   probe's throw) or out of a warp row's ``warp_flight.step`` (the one
@@ -77,7 +83,7 @@ differentials install.
   the walk's snapshot is dropped (``_END``).
 """
 import App
-from engine.appc import native_combat, ship_motion, warp_flight
+from engine.appc import native_combat, tractor, warp_flight
 from engine.core import frame_profiler as _prof
 
 try:
@@ -180,7 +186,7 @@ def close_published() -> None:
 
 
 def publish_stage() -> None:
-    """The end of ``ship_motion.tick_all_ship_motion`` (the oracle's stage
+    """The end of ``tick_all_ship_motion`` (the oracle's stage
     too): publish the native roster's ships (no Python roster; native App
     layer Stage 3c, Task 7). Raises before configure(), as the other
     native stages do (native_combat._require_live; Stage 7a)."""
@@ -238,6 +244,43 @@ def _refused(refused) -> None:
 
 # ── The stage ────────────────────────────────────────────────────────────────
 
+def tick_all_ship_motion(dt: float) -> None:
+    """Advance every live ship's motion by `dt` seconds (``gl.motion``).
+
+    Kernel M flies the stage (``step_all``); there is no switch (native App
+    layer Stage 3c). Rocks are excluded from the motion rows -- a rock's
+    motion is never AI-driven (rock-class spec §1) -- but the tractor step's
+    roster includes them. A row-less ship is a counted refusal (native App
+    layer Stage 3e Task 6): it holds still. The frozen Python step for the
+    differentials is tests/helpers/oracle_motion.py.
+
+    Then the tractor force (tick_tractors), then the publish.
+    """
+    step_all(dt)
+    # After every row, before the publish: the tractor force is the stage's
+    # other pose writer (Mark 2026-11-04), so the published poses hold it.
+    tick_tractors(dt)
+    # Last: the tick's poses, for later phases.
+    with _prof.scope("motion.publish"):
+        publish_stage()
+
+
+def tick_tractors(dt: float) -> None:
+    """The tractor force step for one tick (``tractor.advance_tractors``:
+    the native step, tractor_force.h), over the whole native ship roster,
+    rocks included, in ``iter_ships()`` order (read in C++: native App layer
+    Stage 3c, Task 7) -- the roster the host's combat step passed when the
+    force ran there (``cb.tractors``, after K2). It runs here, in the
+    motion stage, so motion is the only ship-pose writer (Mark 2026-11-04):
+    a beam the K1 tractor walk grips in a tick's combat step first pulls in
+    the next tick's motion stage, and a headless GameLoop moves tractored
+    ships too. In the host that is the NEXT FRAME: a frame runs all its
+    GameLoop ticks before its combat steps (perf-cadences-and-latency.md).
+    No-op for ships without a firing tractor."""
+    with _prof.scope("motion.tractors"):
+        tractor.advance_tractors(None, dt)
+
+
 # combat_motion_step's modes (host_bindings.cc kMotionWalk*): begin the
 # stage's walk; go on after the stopped row; go on AT it, past its warp
 # check; drop a walk a raise left behind.
@@ -284,7 +327,7 @@ def step_all(dt: float) -> None:
                 continue
             _counts["motion_warp_rows"] += 1
             if warp_flight.step(ship, dt):
-                ship_motion._no_thrust(ship)
+                _h.motion_no_thrust(ship, False)
                 mode = _NEXT
             else:
                 mode = _RESUME_AT

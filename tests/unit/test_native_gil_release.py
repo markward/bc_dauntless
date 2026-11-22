@@ -41,7 +41,7 @@ from engine.appc import effect_queue
 from engine.appc import collisions
 from engine.appc import defensive_cloak
 from engine.appc import native_combat as nc
-from engine.appc import ship_motion
+from engine.appc import native_motion
 from engine.appc import warp_state
 from engine.appc.ship_iter import iter_ships
 from engine.core import frame_profiler as fp
@@ -148,7 +148,7 @@ class _Fight:
             # released), between the AI window and the warp states.
             game_loop._proximity_pass()
             warp_state.tick_warp_states(TICK_DELTA)
-            ship_motion.tick_all_ship_motion(TICK_DELTA)
+            native_motion.tick_all_ship_motion(TICK_DELTA)
             game_loop._update_ship_subsystems()
             ships = list(iter_ships())
             with host_loop._combat_effect_scope():

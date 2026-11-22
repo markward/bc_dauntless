@@ -1,7 +1,7 @@
 """Player-AI motion handoff (_PlayerControl vs kernel M arbitration).
 
 When a helm AI is installed on the player (MissionLib.SetPlayerAI — Orbit
-Planet, All Stop, ...), the AI setpoints + engine/appc/ship_motion own the
+Planet, All Stop, ...), the AI setpoints + kernel M (engine/appc/native_motion) own the
 transform: _PlayerControl.apply() must not zero the AI-set velocity
 (host_loop's unconditional SetVelocity) nor integrate its own rotation on top
 of the AI's. Handoff back must be seamless: AI removal resumes manual control
@@ -132,7 +132,7 @@ def test_ai_removal_resumes_manual_control_without_speed_snap():
 
 def test_ai_removal_resyncs_angular_rates_with_sign_mapping():
     """ship._current_angular_velocity applies (x, z, y) about (X, Z, Y) with
-    no negation; _apply_body_rotation negates yaw and roll. The handoff must
+    no negation; the helm (helm_fly) negates yaw and roll. The handoff must
     map pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y (then one ramp-toward-zero
     step runs in the same apply — allow that step, forbid a snap)."""
     pc = _PlayerControl()

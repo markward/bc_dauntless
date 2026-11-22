@@ -1,19 +1,25 @@
-"""The motion stage's driver and the motion LAW kernel M and the helm share.
+"""THE FROZEN ORACLE of the motion LAW (C runtime phase 2 Task 14; spec
+docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md
+§5.5, the ``ship_motion.py`` row: "moves to tests/helpers/ as the frozen
+kernel M reference").
 
-Kernel M (native_motion, motion_step.cc) flies every ship: the stage is
-``tick_all_ship_motion`` (kernel M over the native roster, then the tractor
-force, then the publish). The Python per-ship step (``_step_ship_motion``,
-``_step_after_warp``, ``_integrate_rotation``) and the Python drift step
-(``engine.appc.drift``) were deleted in native App layer Stage 3e Task 11
-(Mark's ruling: no engine caller since Task 6, where a row-less ship
-became a counted refusal, motion_refusals no_row: it holds still). Their
-frozen copy, the reference the motion differentials compare kernel M
-against, is tests/helpers/oracle_motion.py; a unit test steps one ship by
-kernel M through tests/helpers/motion_stage.py. What stays here is the
-motion LAW the player's helm shares (step_vector_velocity, law_step_vector,
-_effective_motion, _cap_keep, _no_thrust) and the names the oracle imports
-(_ramp_toward, the body axes). The description below is the law, which the
-kernel ports bit for bit (docs/reference/engine/motion-law.md).
+Verbatim copies, as they stood when Task 14 moved the law to C, of
+``engine/appc/ship_motion.py``'s motion law (``step_vector_velocity``,
+``law_step_vector``, ``_effective_motion``, ``_cap_keep``, ``_no_thrust``,
+``_ramp_toward``, ``FALLBACK_MAX_ACCEL``, ``BC_IMPULSE_TAU`` and the body
+axes). The engine's law is kernel M's (native/src/combat motion_step.h
+``motion_law``), which the motion stage, the SDK's ShipClass motion API
+(native/src/host/ship_motion_native.h) and the player's helm
+(``_dauntless_host.helm_fly``) all call; the stage's driver
+(``tick_all_ship_motion``, ``tick_tractors``) moved to
+``engine.appc.native_motion``. tests/helpers/oracle_motion.py, the frozen
+per-ship step, imports the law from here.
+
+FROZEN (our design): nothing here is maintained alongside the engine.
+⚠️ A change to kernel M's law changes this oracle IN THE SAME COMMIT, or the
+motion differential no longer proves anything.
+
+The law, as the engine's docstring described it:
 
 A ship's ``_speed_setpoint`` / ``_target_angular_velocity_setpoint`` ramp
 ``_current_speed`` / ``_current_angular_velocity`` toward them under the
@@ -66,10 +72,8 @@ from dataclasses import dataclass
 # 115,279 importlib lookups over 150 ticks at 100 ships.
 import math
 
-from engine.appc import tractor
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import impulse_output_fraction
-from engine.core import frame_profiler as _prof
 
 # Match _PlayerControl.FALLBACK_MAX_ACCEL in engine/host_loop.py:613.
 # Used when a ship has no ImpulseEngineSubsystem with non-zero MaxSpeed
@@ -255,55 +259,10 @@ def _no_thrust(ship) -> None:
     ship._acceleration = (0.0, 0.0, 0.0)
 
 
-def tick_all_ship_motion(dt: float) -> None:
-    """Advance every live ship's motion by `dt` seconds.
-
-    Kernel M flies the stage (native_motion.step_all); there is no switch
-    (native App layer Stage 3c). Rocks are excluded from the motion rows --
-    a rock's motion is never AI-driven (rock-class spec §1) -- but the
-    tractor step's roster includes them. A row-less ship is a counted
-    refusal (native App layer Stage 3e Task 6): it holds still. The frozen
-    Python step for the differentials is tests/helpers/oracle_motion.py.
-
-    Then the tractor force (tick_tractors), then the publish.
-    """
-    native_motion.step_all(dt)
-    # After every row, before the publish: the tractor force is the stage's
-    # other pose writer (Mark 2026-11-04), so the published poses hold it.
-    tick_tractors(dt)
-    # Last: the tick's poses, for later phases.
-    with _prof.scope("motion.publish"):
-        native_motion.publish_stage()
-
-
-def tick_tractors(dt: float) -> None:
-    """The tractor force step for one tick (``tractor.advance_tractors``:
-    the native step, tractor_force.h), over the whole native ship roster,
-    rocks included, in ``iter_ships()`` order (read in C++: native App layer
-    Stage 3c, Task 7) -- the roster the host's combat step passed when the
-    force ran there (``cb.tractors``, after K2). It runs here, in the
-    motion stage, so motion is the only ship-pose writer (Mark 2026-11-04):
-    a beam the K1 tractor walk grips in a tick's combat step first pulls in
-    the next tick's motion stage, and a headless GameLoop moves tractored
-    ships too. In the host that is the NEXT FRAME: a frame runs all its
-    GameLoop ticks before its combat steps (perf-cadences-and-latency.md).
-    No-op for ships without a firing tractor."""
-    with _prof.scope("motion.tractors"):
-        tractor.advance_tractors(None, dt)
-
-
 def _ramp_toward(current: float, target: float, step: float) -> float:
-    """Linear ramp: move `current` toward `target` by at most `step`. No
-    engine reader since Stage 3e Task 11 (the helm has its own copy,
-    host_loop._PlayerControl._ramp_toward); kept because the frozen oracle
-    (tests/helpers/oracle_motion.py) imports it."""
+    """Linear ramp: move `current` toward `target` by at most `step` (the
+    frozen oracle's no-limits angular ramp)."""
     delta = target - current
     if abs(delta) <= step:
         return target
     return current + (step if delta > 0 else -step)
-
-
-# At the bottom, not with the imports above: native_motion imports this
-# module (_no_thrust), so the cycle resolves whichever
-# module is imported first.
-from engine.appc import native_motion  # noqa: E402

@@ -42,7 +42,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
 from engine.appc.ship_iter import iter_ships
-from engine.appc.ship_motion import _effective_motion
+from tests.helpers.ship_motion_oracle import _effective_motion
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.core import loop as game_loop

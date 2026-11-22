@@ -6,11 +6,23 @@ ported the law. It was then finished on main (2026-11-06). Kernel M
 reference is the frozen `tests/helpers/oracle_motion.py` (the Python
 per-ship step `_step_ship_motion` and the drift step, deleted from the
 engine in native App layer Stage 3e Task 11); the golden fights and the
-40-seed differential check the kernel against it bit for bit. The law's
-Python halves the helm shares stay live: `engine/appc/ship_motion.py`
-(`step_vector_velocity`, `law_step_vector`) and `engine/appc/ships.py`
-(`_steer_turn_goal`). A unit test steps one ship by kernel M through
-`tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
+40-seed differential check the kernel against it bit for bit. Since C
+runtime phase 2 Task 14 the law has ONE implementation, kernel M's own
+(`motion_step.h` `motion_law`: `step_vector_velocity`, `law_step_vector`,
+`effective_motion`, the stored turn goal's `steer_turn_goal`), which three
+callers share: the motion stage, the SDK's ShipClass motion API (SetSpeed,
+SetImpulse, SetVelocity, CompleteStop, TurnDirectionsToDirections and the
+TurnToward*: C methods, `native/src/host/ship_motion_native.cc`; a turn
+steers the goal once and returns (|primary| + |roll|) / the live
+MaxAngularVelocity from the steer's own angles) and the player's helm
+(`_PlayerControl.apply` -> `_dauntless_host.helm_fly`, per frame; the key
+reading, the AI hand-off, the dash and the tunnel override stay Python).
+The Python law is frozen in `tests/helpers/ship_motion_oracle.py` (the
+deleted `engine/appc/ship_motion.py`) and the Python steer in
+`oracle_motion.py`; the stage's driver (`tick_all_ship_motion`,
+`tick_tractors`) is `engine/appc/native_motion.py`'s. The contracts
+`p2_ship_motion_api` and `p2_helm` pin the API and the helm. A unit test
+steps one ship by kernel M through `tests/helpers/motion_stage.py`. Since Stage 3c (our design) C++ owns
 the fields the kernel writes (`_current_speed`, `_velocity`,
 `_current_angular_velocity`, `_drift_velocity`, `_motion_vel`,
 `_acceleration`, the setpoint and its fraction, `_turn_goal_owns_setpoint`);
