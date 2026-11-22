@@ -59,7 +59,9 @@ members the bodies read and write (`_fire_held`, `_held_target`,
 `_held_offset`, `_target_list`) are the weapon record's, with no attribute,
 so the bodies read and write them through tests/helpers/sub_members (``_sm``),
 as Tasks 9 and 10 did for the subsystem members. The bodies that run on
-native_combat's globals import ``_sm`` themselves.
+native_combat's globals import ``_sm`` themselves. Task 11c: the ammo type's
+`_unlimited` is its native record's too; the TorpedoSystem preamble (run on
+weapon_subsystems' globals) reads it through ``_sm``, imported in its body.
 """
 from tests.helpers import sub_members as _sm
 # ruff: noqa
@@ -114,8 +116,9 @@ class TorpedoSystem:
         torpedo actually launched).  Launches chain across tubes via firing_chain walk-out with
         stagger delay, each firing straight out the tube's authored direction
         (BC-faithful per §2.4.1), never aimed at a target."""
+        from tests.helpers import sub_members as _sm  # the record's I/O (Task 11c)
         ammo = self.GetCurrentAmmoType()
-        finite = ammo is not None and not getattr(ammo, "_unlimited", True)
+        finite = ammo is not None and not _sm.get(ammo, '_unlimited', True)
         if finite and ammo.GetAvailable() <= 0:
             self._post_cant_fire()
             return

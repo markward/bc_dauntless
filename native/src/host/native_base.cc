@@ -9,6 +9,7 @@
 #include "combat_write_apply.h"
 #include "objects_native.h"
 #include "subsystems_native.h"
+#include "ammo_native.h"
 
 namespace py = pybind11;
 
@@ -135,6 +136,7 @@ PyObject* nb_new(PyTypeObject* t, PyObject*, PyObject*) {
     b->parked = nullptr;
     b->sub_parked = nullptr;
     b->torp_parked = nullptr;
+    b->ammo_parked = nullptr;
     b->aux = -1;
     return o;
 }
@@ -153,6 +155,7 @@ void release(Object* b, bool dying) {
     if (row >= 0 && !dying) {
         objects::park(reinterpret_cast<PyObject*>(b), row);
         subsystems::park(reinterpret_cast<PyObject*>(b), row);
+        ammo::park(reinterpret_cast<PyObject*>(b), row);
     }
     if (dying) {
         delete b->parked;
@@ -161,6 +164,8 @@ void release(Object* b, bool dying) {
         b->sub_parked = nullptr;
         delete b->torp_parked;
         b->torp_parked = nullptr;
+        delete b->ammo_parked;
+        b->ammo_parked = nullptr;
     }
     if (row >= 0 && !dying) rowobj::release_shadow(row, reinterpret_cast<PyObject*>(b));
     if (row >= 0 || b->xi >= 0) record_free(row, b->xi, b->xi < 0 ? -1 : b->xg);
@@ -246,6 +251,7 @@ void drop_handle(PyObject* o, std::int64_t h) {
         // free), so the object keeps answering (objects_native.h).
         objects::park(o, h);
         subsystems::park(o, h);  // a ShipSubsystem's (subsystems_native.h)
+        ammo::park(o, h);        // a TorpedoAmmoType's (ammo_native.h)
         b->h = -1;
         b->owns_row = false;
     }

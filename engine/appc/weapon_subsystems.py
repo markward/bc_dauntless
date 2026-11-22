@@ -19,7 +19,7 @@ import _dauntless_host as _host_mod
 
 from engine.core import ids
 from engine.appc import c_getters as _c_getters, effect_queue, native_combat
-from engine.appc.native_combat import OwnedClassDefault, OwnedScalar
+from engine.appc.native_combat import OwnedClassDefault
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -704,86 +704,33 @@ _host_mod.install_start_firing(WeaponSystem, "base")
 class TorpedoAmmoType(_host_mod.NativeBase):
     """A loaded torpedo ammo type -- exposes the SDK GetAmmoName surface.
 
-    It owns an Ammo mirror row, so it carries a native base
-    (_dauntless_host.NativeBase; C runtime phase 2 Task 5). Its three
-    counts stay owned descriptors over that row (no parked Ammo record
-    exists yet for a row-less type; not moved by Task 11).
+    THE AMMO TYPE IS NATIVE (C runtime phase 2 Task 11c;
+    native/src/host/ammo_native.h): its counts (`_unlimited`, `_available`,
+    `_max_torpedoes`) are its Ammo row's, or its parked record's while it
+    has none, and every App method is a C method (methods/weapon.def). The
+    name, launch speed, power cost and script are Python-object slots.
 
     Real BC Appc has a TorpedoAmmoType class with per-instance ammo properties
     (damage, blast radius, etc.); the engine needs the name for the
     MissionLib.SetTotalTorpsAtStarbase / LoadTorpedoes lookup pattern, which
     compares ``pTorpType.GetAmmoName() == "Photon"``.
     """
-    _unlimited = OwnedScalar(bool)
-    _available = OwnedScalar(int)
-    _max_torpedoes = OwnedScalar(int)
 
     def __init__(self, name: str, launch_speed: float = 0.0, power_cost: float = 0.0,
                  max_torpedoes=None, script=None):
         native_combat.register(self, "Ammo")
-        self._name = name
-        # SDK TorpedoRun.py:130 / StationaryAttack.py:78 use launch speed to
-        # predict the torpedo's intercept point.
-        self._launch_speed = float(launch_speed)
-        # SDK Preprocessors.py:563 reads GetPowerCost() to *rate* ammo types.
-        self._power_cost = float(power_cost)
-        # Projectile module path (SDK App.py:9574), read by
-        # AI/Preprocessors.py:566,714.
-        self._script = script
-        # ``None`` marks an UNDECLARED slot: the reserve is inert. A
-        # declared int (incl. 0) is finite and spawns fully loaded.
-        self._unlimited = max_torpedoes is None
-        self._max_torpedoes = 0 if max_torpedoes is None else int(max_torpedoes)
-        self._available = self._max_torpedoes
+        # The slots and the counts (``None``: an UNDECLARED slot, the
+        # reserve inert; a declared int, incl. 0, finite and fully loaded):
+        # ammo_native.cc ammo_init.
+        _host_mod.ammo_init(self, name, launch_speed, power_cost,
+                            max_torpedoes, script)
         native_combat.push_ammo_launch(self)
-
-    def GetAmmoName(self) -> str:
-        return self._name
-
-    def GetMaxTorpedoes(self) -> int:
-        """SDK App.py:9572 -- this type's capacity."""
-        return self._max_torpedoes
-
-    def SetMaxTorpedoes(self, n) -> None:
-        # Declaring a max makes the type finite (App.py:9573).
-        self._max_torpedoes = int(n)
-        self._unlimited = False
-        if self._available > self._max_torpedoes:
-            self._available = self._max_torpedoes
-
-    def GetTorpedoScript(self):
-        return self._script
-
-    def SetTorpedoScript(self, script) -> None:
-        self._script = script
-        native_combat.push_ammo_launch(self)
-
-    def GetAvailable(self) -> int:
-        """Rounds loaded for this type (GetNumAvailableTorpsToType(slot))."""
-        return self._available
-
-    def SetAvailable(self, n) -> None:
-        n = int(n)
-        self._available = n if self._unlimited else max(0, min(n, self._max_torpedoes))
-
-    def AddAvailable(self, delta) -> None:
-        """Load (+) or expend (-) rounds, clamped to [0, max]; no-op for an
-        unlimited type. K1 logs a launch's AddAvailable(-1) itself
-        (k1_fire_control.cc, log_launch): change both."""
-        if self._unlimited:
-            return
-        self._available = max(0, min(self._available + int(delta), self._max_torpedoes))
-
-    def GetLaunchSpeed(self) -> float:
-        """SDK TorpedoRun.py:130 -- used to predict torpedo intercept points."""
-        return float(self._launch_speed)
-
-    def GetPowerCost(self) -> float:
-        """SDK App.py:9570 -- per-shot power debit."""
-        return float(self._power_cost)
 
     def __repr__(self) -> str:
         return f"<TorpedoAmmoType {self._name!r}>"
+
+
+_c_getters.install(TorpedoAmmoType)
 
 
 class TorpedoSystem(WeaponSystem):

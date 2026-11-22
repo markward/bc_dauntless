@@ -713,10 +713,11 @@ OWNED_WEAPON = {
 #: weapon's native record member but these, still owned descriptors
 #: (SetupProperties' `_charge_level` / `_num_ready` until Task 13; the
 #: ammo type, which has no record).
-STILL_DESCRIPTOR = {("TorpedoAmmoType", "_available")}
+STILL_DESCRIPTOR = set()
 # (The energy weapon's `_charge_level` and the tube's `_num_ready` left this
 # set with C runtime phase 2 Task 11c: SetupProperties writes them into the
-# weapon record from C, no descriptor.)
+# weapon record from C, no descriptor; and the ammo's `_available` with it:
+# the ammo type's native record, ammo_native.h.)
 _OWNED_WEAPON_NAMES = {n for c, names in OWNED_WEAPON.items() for n in names
                        if (c, n) in STILL_DESCRIPTOR}
 
@@ -735,7 +736,11 @@ def test_weapon_fields_are_owned():
                 assert isinstance(inspect.getattr_static(cls, n),
                                   nc.OwnedField), (cls_name, n)
             else:
-                assert n in sub_members.names(), (cls_name, n)
+                # The ammo type's counts are its own record's (Task 11c).
+                members = (_h.ammo_member_names()
+                           if cls_name == "TorpedoAmmoType"
+                           else sub_members.names())
+                assert n in members, (cls_name, n)
                 with pytest.raises(AttributeError):
                     inspect.getattr_static(cls, n)
 

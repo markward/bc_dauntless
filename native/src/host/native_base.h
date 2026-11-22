@@ -105,6 +105,11 @@ struct Object {
     // row, as `parked` is an ObjectClass's. nullptr for every other object
     // and while the row holds it. Freed with the object.
     dauntless::combat::TorpedoRow* torp_parked;
+    // THE PARKED AMMO RECORD (C runtime phase 2 Task 11c; ammo_native.h): a
+    // TorpedoAmmoType's counts while it has no Ammo row, as `parked` is an
+    // ObjectClass's. nullptr for every other object and while the row
+    // holds them. Freed with the object.
+    dauntless::combat::AmmoRow* ammo_parked;
     // A family's own native index (objects_native.h: an ObjectGroup's slot
     // in THE GROUP REGISTRY), -1 for none. Frees nothing.
     std::int64_t aux;

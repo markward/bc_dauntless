@@ -398,8 +398,8 @@ ENGINE = {
 #: TractorBeamSystem, PhaserBank, PulseWeapon, TractorBeam, TorpedoTube),
 #: 158 entries where Task 9 had 3 (11b: TorpedoTube._reload_slot_progress,
 #: the inspector's read)); Task 11c: every App method of Torpedo, 14 entries
-#: where Stage 7b had 2.
-ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 158,
+#: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168).
+ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 168,
          "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -417,6 +417,9 @@ EXTENSIONS = {
     # the deleted Python methods sat.
     ("Torpedo", "GetTargetOffset"), ("Torpedo", "_set_launch_offset"),
     ("Torpedo", "SetRadius"),
+    # C runtime phase 2 Task 11c: the ammo type's loaded-round bookkeeping.
+    ("TorpedoAmmoType", "GetAvailable"), ("TorpedoAmmoType", "SetAvailable"),
+    ("TorpedoAmmoType", "AddAvailable"),
     # C runtime phase 2 Task 14: the motion API's engine-facing reads.
     ("ShipClass", "GetSpeedSetpoint"),
     ("ShipClass", "GetTargetAngularVelocitySetpoint"),

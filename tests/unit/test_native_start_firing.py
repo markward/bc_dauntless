@@ -332,8 +332,8 @@ def test_overrides_and_patches_still_win(monkeypatch):
 
         # Torpedo kind: a finite empty ammo type posts can't-fire first.
         ammo = torps.GetCurrentAmmoType()
-        ammo._unlimited = False
-        ammo._available = 0
+        _sm.put(ammo, _unlimited=False)
+        _sm.put(ammo, _available=0)
         with fire_diff.EventLog(w) as log:
             before = _writes(torps)
             torps.StartFiring(v)

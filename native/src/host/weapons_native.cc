@@ -8,6 +8,7 @@
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
 #include "torpedoes_native.h"
+#include "ammo_native.h"
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
@@ -1315,15 +1316,11 @@ int selectable(PyObject* self, PyObject* slot_obj) {
     Ref ammo(slot_lookup(self, slot));
     if (!ammo) return -1;
     if (ammo.get() == Py_None) return 0;
-    // getattr(ammo, "_unlimited", False)
-    PyObject* uv = nullptr;
-    if (opt_attr(ammo.get(), "_unlimited", &uv) < 0) return -1;
-    Ref u(uv);
-    if (u) {
-        const int t = PyObject_IsTrue(u.get());
-        if (t < 0) return -1;
-        if (t) return 1;
-    }
+    // getattr(ammo, "_unlimited", False): the ammo type's record (C
+    // runtime phase 2 Task 11c, ammo_native.h).
+    int unlimited = 0;
+    if (ammo::unlimited(ammo.get(), false, &unlimited) < 0) return -1;
+    if (unlimited) return 1;
     Ref n(ncall(self, "GetNumAvailableTorpsToType", {slot_obj}));
     if (!n) return -1;
     Ref z(PyLong_FromLong(0));
@@ -1924,11 +1921,8 @@ int reload_denied(PyObject* self) {
     Ref ammo(ncall0(parent.get(), "GetCurrentAmmoType"));
     if (!ammo) return -1;
     if (ammo.get() == Py_None) return 0;
-    PyObject* uv = nullptr;  // getattr(ammo, "_unlimited", True)
-    if (opt_attr(ammo.get(), "_unlimited", &uv) < 0) return -1;
-    Ref u(uv != nullptr ? uv : Py_NewRef(Py_True));
-    const int unlimited = PyObject_IsTrue(u.get());
-    if (unlimited < 0) return -1;
+    int unlimited = 0;  // getattr(ammo, "_unlimited", True): its record's
+    if (ammo::unlimited(ammo.get(), true, &unlimited) < 0) return -1;
     if (unlimited) return 0;
     Ref avail(ncall0(ammo.get(), "GetAvailable"));
     if (!avail) return -1;

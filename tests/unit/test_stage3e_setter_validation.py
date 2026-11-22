@@ -27,7 +27,7 @@ from engine.appc import weapon_subsystems  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     PoweredSubsystem, RepairSubsystem, ShieldSubsystem,
-    ShipSubsystem)
+    ShipSubsystem, WarpEngineSubsystem)
 from engine.appc.weapon_subsystems import (  # noqa: E402
     PhaserSystem, TorpedoAmmoType)
 
@@ -80,10 +80,14 @@ CASES = [
     # owned-pose-map is gone (C runtime phase 2 Task 16): the ship's pose
     # state is its record's member; a bad whole-value write's refusal is
     # tests/unit/test_articulation_native.py's.
-    # The 37 former OwnedFields, one of each kind left on a descriptor.
-    ("owned-scalar-bool", lambda: TorpedoAmmoType("V"), "_unlimited", True,
+    # The 37 former OwnedFields, one of each kind left on a descriptor (C
+    # runtime phase 2 Task 11c: the ammo type's, the last of them, are its
+    # native record's; the bool and int kinds are read on the ship's turn
+    # flag and the warp engine's state, owned scalars still).
+    ("owned-scalar-bool", _ship, "_turn_goal_owns_setpoint", True,
      _NoTruth()),
-    ("owned-scalar-int", lambda: TorpedoAmmoType("V"), "_available", 3, 2.5),
+    ("owned-scalar-int", lambda: WarpEngineSubsystem("V"), "_warp_state", 3,
+     2.5),
 ]
 IDS = [c[0] for c in CASES]
 
@@ -216,28 +220,24 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     assert handle_of(obj) == h
 
 
-# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (1
-# left: the subsystems' 17 are native since C runtime phase 2 Task 9, the
-# weapons' 14 but SetupProperties' `_charge_level` / `_num_ready` and the
-# ammo's `_available` since Task 11, and those two since Task 11c, written
-# into the weapon record from C).
-FORMER_OWNED_FIELDS = {
-    weapon_subsystems.TorpedoAmmoType: {"_available": int},
-    # The subsystems' (PoweredSubsystem 4, ShieldSubsystem 1,
-    # PowerSubsystem 9, CloakingSubsystem 3) are their native record's since
-    # C runtime phase 2 Task 9: no descriptor.
+# The 37 OwnedField declarations of Stages 3a and 3b, later OwnedScalar:
+# none is left on a descriptor. The subsystems' 17 are their native record's
+# since C runtime phase 2 Task 9, the weapons' 14 but SetupProperties'
+# `_charge_level` / `_num_ready` and the ammo's `_available` since Task 11,
+# and those three since Task 11c (the weapon record, written from C, and the
+# ammo type's record).
+LAST_FORMER_OWNED_FIELDS = {
+    weapon_subsystems._EnergyWeaponFireMixin: ("_charge_level",),
+    weapon_subsystems.TorpedoTube: ("_num_ready",),
+    weapon_subsystems.TorpedoAmmoType: ("_available",),
 }
 
 
-def test_every_former_owned_field_is_an_owned_scalar():
-    n = 0
-    for cls, names in FORMER_OWNED_FIELDS.items():
-        for name, kind in names.items():
-            f = cls.__dict__[name]
-            assert type(f) is nc.OwnedScalar, (cls.__name__, name)
-            assert f._type is kind, (cls.__name__, name)
-            n += 1
-    assert n == 1
+def test_no_former_owned_field_is_left_on_a_descriptor():
+    for cls, names in LAST_FORMER_OWNED_FIELDS.items():
+        for name in names:
+            for klass in cls.__mro__:
+                assert name not in vars(klass), (klass.__name__, name)
 
 
 def test_no_engine_class_declares_a_plain_owned_field():

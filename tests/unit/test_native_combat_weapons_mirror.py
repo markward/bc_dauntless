@@ -180,8 +180,9 @@ def _check_all(ship):
             _check_leaf(system.GetWeapon(i))
         for ammo in _sm.get(system, '_ammo_by_slot', {}).values():
             for f in AMMO_FIELDS:
+                # The ammo type's record (C runtime phase 2 Task 11c).
                 assert _native(_h.combat_dump(_slot(ammo))[f]) == _py(
-                    getattr(ammo, f)), f
+                    _h.ammo_member(ammo, f)), f
         prop = system.GetProperty()
         row = _h.combat_dump(_slot(prop))
         assert row["_groups"] == int(prop.GetGroups() or 0)

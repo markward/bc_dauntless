@@ -31,6 +31,7 @@
 #include "timer_bindings.h"       // the timers
 #include "weapons_native.h"       // the weapon family
 #include "torpedoes_native.h"     // the torpedo
+#include "ammo_native.h"          // the torpedo ammo type
 
 #include <cstdint>
 #include <cstring>

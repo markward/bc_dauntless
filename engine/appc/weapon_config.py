@@ -219,12 +219,23 @@ def _torpedo_count(torps) -> int:
     readiness so their readout is unchanged.
     """
     ammo = torps.GetCurrentAmmoType() if hasattr(torps, "GetCurrentAmmoType") else None
-    if ammo is not None and not getattr(ammo, "_unlimited", False):
+    if ammo is not None and not _unlimited(ammo):
         try:
             return int(torps.GetNumAvailableTorpsToType(torps.GetCurrentAmmoSlot()))
         except Exception:
             return 0
     return _tube_ready_count(torps)
+
+
+def _unlimited(ammo) -> bool:
+    """`getattr(ammo, "_unlimited", False)`: a TorpedoAmmoType's flag is its
+    native record's (C runtime phase 2 Task 11c, ammo_native.h), a test
+    double's its attribute."""
+    from engine.appc.weapon_subsystems import TorpedoAmmoType
+    if isinstance(ammo, TorpedoAmmoType):
+        import _dauntless_host
+        return bool(_dauntless_host.ammo_member(ammo, "_unlimited"))
+    return bool(getattr(ammo, "_unlimited", False))
 
 
 def _tube_ready_count(torps) -> int:

@@ -104,8 +104,8 @@ def test_k0_matches_python_per_tick(monkeypatch):
         cannons = w.weapons("Vorcha", PULSE)
         _watch(w, cannons[0])                       # cannons[1]: no checks
         ammo = w.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
-        ammo._unlimited = False
-        ammo._available = 3                         # runs out mid-fight
+        _sm.put(ammo, _unlimited=False)
+        _sm.put(ammo, _available=3)                         # runs out mid-fight
 
     def script(w, t):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]

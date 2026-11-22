@@ -358,8 +358,8 @@ def test_a_patched_is_on_is_not_seen_by_the_tractor_fallback():
 
 def _empty_finite_ammo(w, mp):
     ammo = w.firer.GetTorpedoSystem().GetCurrentAmmoType()
-    ammo._unlimited = False
-    ammo._available = 0
+    _sm.put(ammo, _unlimited=False)
+    _sm.put(ammo, _available=0)
 
 
 def _cant_fire_events(run):

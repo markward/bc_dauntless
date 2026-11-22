@@ -8,6 +8,7 @@
 #include "combat_write_apply.h"
 #include "objects_native.h"
 #include "subsystems_native.h"
+#include "ammo_native.h"
 
 #include "ai_ids.h"
 #include "native_base.h"
@@ -256,8 +257,10 @@ int bind(std::int64_t h, PyObject* obj) {
     // An ObjectClass's parked family members move into its Object row
     // (objects_native.h THE PARKED RECORD). Runs no Python.
     objects::unpark(obj, h);
-    // And a ShipSubsystem's parked record (subsystems_native.h).
+    // And a ShipSubsystem's parked record (subsystems_native.h), and a
+    // TorpedoAmmoType's (ammo_native.h).
     subsystems::unpark(obj, h);
+    ammo::unpark(obj, h);
     // Released after the store. A callback-less weakref's release runs no
     // Python; one shared with another holder only drops a count.
     Py_XDECREF(old);

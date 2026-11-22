@@ -4,10 +4,10 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 7 fields (38 before C runtime phase 2 Task 9, 27
+Pinned here: the 5 fields (38 before C runtime phase 2 Task 9, 27
 before Task 19 moved the sensors' `_probe_ids` and `_known_objects`, 15
 before Task 11c moved SetupProperties' weapon writes into the weapon
-record) are owned kinds on their declaring classes; no
+record and the ammo's counts into its record) are owned kinds on their declaring classes; no
 owned name sits in the instance dict while the row lives; every §5.4
 in-place site is a whole write the row shows (SetMaxShields,
 SetShieldChargePerSecond, the repair queue's add / priority toggle /
@@ -40,7 +40,7 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), 7 (C
+#: name -> (declaring class, owned kind, scalar type or None), 5 (C
 #: runtime phase 2 Task 10: the repair queue is the bay's native record,
 #: tests/unit/test_subsystem_deliveries_native.py; Task 19: the sensors'
 #: known set and probe list, tests/unit/test_sensor_known_native.py).
@@ -63,10 +63,9 @@ KINDS = {
     # ruling T10-2; Task 11c: SetupProperties' `_max_charge`,
     # `_min_firing_charge`, `_normal_discharge_rate`, `_recharge_rate`,
     # `_cooldown_time`, `_max_ready`, `_immediate_delay` and `_reload_delay`
-    # are written into the record from C, test_weapons_native pins them.
-    # What is left is the ammo's.)
-    ("_unlimited", TorpedoAmmoType): (_S, bool),
-    ("_max_torpedoes", TorpedoAmmoType): (_S, int),
+    # are written into the record from C, test_weapons_native pins them;
+    # and the ammo's `_unlimited` / `_max_torpedoes` are its native record's,
+    # test_ammo_native pins them.)
     ("DRAWS_DIRECT_FROM_MAIN", TractorBeamSystem): (nc.OwnedClassDefault, bool),
 }
 
@@ -125,8 +124,8 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_7_fields_are_owned_kinds():
-    assert len(KINDS) == 7
+def test_the_5_fields_are_owned_kinds():
+    assert len(KINDS) == 5
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList

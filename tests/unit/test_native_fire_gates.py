@@ -203,8 +203,8 @@ def _randomize_tube(rng, w, leaf):
     _sm.put(leaf, _immediate_delay=rng.choice((0.0, 0.25, 1.0, 5.0, NAN)))
     ammo = parent.GetCurrentAmmoType()
     if ammo is not None:
-        ammo._unlimited = rng.random() < 0.4
-        ammo._available = rng.choice((0, 0, 1, 5))
+        _sm.put(ammo, _unlimited=rng.random() < 0.4)
+        _sm.put(ammo, _available=rng.choice((0, 0, 1, 5)))
         slots = sorted(_sm.get(parent, '_ammo_by_slot'))
         _sm.put(parent, _selected_slot=rng.choice([None] + slots + [99]))
     return base
@@ -432,7 +432,7 @@ def test_tube_stagger_exclusive_boundary(world):
     _sm.put(tube, _immediate_delay=0.0)
     ammo = parent.GetCurrentAmmoType()
     if ammo is not None:
-        ammo._unlimited = True
+        _sm.put(ammo, _unlimited=True)
     _sm.put(parent, _last_system_fire_time=10.0)
     _sm.put(tube, _skew_fire=False)
     # now - last == 0.5 exactly: blocked (`<= 0.5`).
@@ -479,7 +479,7 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     _sm.put(tube, _immediate_delay=2.5)
     ammo = parent.GetCurrentAmmoType()
     assert ammo is not None
-    ammo._unlimited = True
+    _sm.put(ammo, _unlimited=True)
     # now - last == delay: allowed (`<` is strict).
     assert tuple(_native(tube, 22.5)) == (True, False)
     _same(w, tube, 22.5, "== delay")
@@ -487,14 +487,14 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     assert tuple(_native(tube, below)) == (False, False)
     _same(w, tube, below, "< delay")
     # Finite magazines: empty blocks, one round passes; unlimited never gates.
-    ammo._unlimited = False
+    _sm.put(ammo, _unlimited=False)
     for avail in (0, 1, 3):
-        ammo._available = avail
+        _sm.put(ammo, _available=avail)
         _same(w, tube, 30.0, avail)
     assert tuple(_native(tube, 30.0)) == (True, False)
-    ammo._available = 0
+    _sm.put(ammo, _available=0)
     assert tuple(_native(tube, 30.0)) == (False, False)
-    ammo._unlimited = True
+    _sm.put(ammo, _unlimited=True)
     assert tuple(_native(tube, 30.0)) == (True, False)
     # Disabled tube, no rounds ready.
     _sm.put(tube, _num_ready=0)

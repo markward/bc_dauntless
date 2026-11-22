@@ -37,6 +37,7 @@
 #include "subsystem_deliveries.h"
 #include "weapons_native.h"
 #include "torpedoes_native.h"
+#include "ammo_native.h"
 #include "subsystems_native.h"
 #include "radiation_chunk.h"
 #include "ships_native.h"
@@ -10079,7 +10080,7 @@ struct Host {
     PyObject* occ_d;    // sensor_occlusion's
     PyObject *s_is_on, *s_is_offline, *s_cloak_blocks, *s_dewarp_blocks;
     PyObject *s_target_undetectable, *s_can_engage, *s_GetParentShip;
-    PyObject *s_GetCurrentAmmoType, *s_unlimited, *s_GetAvailable;
+    PyObject *s_GetCurrentAmmoType, *s_GetAvailable;
     PyObject *s_pending_pushes, *s_audit;
     PyObject *s_walking_probes, *s_counts, *s_native_calls, *s_fallbacks;
     PyObject *s_py_can_detect, *s_App, *s_g_kUtopiaModule, *s_GetGameTime, *s_now;
@@ -10113,7 +10114,6 @@ Host& host() {
         p->s_can_engage = intern("_can_engage");
         p->s_GetParentShip = intern("GetParentShip");
         p->s_GetCurrentAmmoType = intern("GetCurrentAmmoType");
-        p->s_unlimited = intern("_unlimited");
         p->s_GetAvailable = intern("GetAvailable");
         p->s_pending_pushes = intern("_pending_pushes");
         p->s_audit = intern("_audit");
@@ -10528,11 +10528,12 @@ void fallback(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind k
         Ref ammo = method(sys, h.s_GetCurrentAmmoType, {});
         bool finite = false;
         if (ammo.p != Py_None) {
-            PyObject* u = nullptr;
-            const int found = lookup_attr(ammo.p, h.s_unlimited, &u);
-            if (found < 0) throw py::error_already_set();
-            Ref unlimited = found == 1 ? Ref(u) : borrow(Py_True);
-            finite = !truth(unlimited.p);
+            // The ammo type's record (C runtime phase 2 Task 11c,
+            // ammo_native.h); a test double's attribute.
+            int unlimited = 1;
+            if (dauntless::host::ammo::unlimited(ammo.p, true, &unlimited) < 0)
+                throw py::error_already_set();
+            finite = unlimited == 0;
         }
         if (finite) {
             Ref available = method(ammo.p, h.s_GetAvailable, {});
@@ -23215,6 +23216,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::weapons::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::torpedoes::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::ammo::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
         throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();

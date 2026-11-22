@@ -180,7 +180,6 @@ PATCHES = {
     "watcher_update": _watcher_update,
     "system_instance_is_on": _system_instance_is_on,
     "ship_class_getter": _ship_class_getter,
-    "magazine_get_available": _magazine_get_available,
 }
 
 # The weapon methods whose Python bodies the oracle holds FROZEN (C runtime
@@ -191,6 +190,10 @@ FROZEN = {
     "class_update_charge": _class_update_charge,
     "instance_update_charge": _instance_update_charge,
     "class_stop_firing": _class_stop_firing,
+    # C runtime phase 2 Task 11c: TorpedoAmmoType.GetAvailable is a C method
+    # (ammo_native.h), so the reload gate (weapons_native.cc reload_denied,
+    # both arms' path) calls the C function, not a subclass's override.
+    "magazine_get_available": _magazine_get_available,
 }
 
 def _run(monkeypatch, patch_setup, reference_calls=True):

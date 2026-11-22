@@ -55,10 +55,9 @@ ALLOWED = {
     # Task 13 fix round 1: ships_native.h slot_of.)
     # (Stage 11+12 Task E3's subsystem_match.cc slot reads left with C
     # runtime phase 2 Task 13 fix round 1: ships_native.h slot_of.)
-    # Stage 7b Task 4 (B5 + B6).
-    ("host_bindings.cc", "_unlimited"): (
-        1, "startfire's lookup_attr(ammo, s_unlimited): "
-           "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
+    # Stage 7b Task 4 (B5 + B6). (startfire's and weapons_native.cc's
+    # `_unlimited` reads left with C runtime phase 2 Task 11c: the ammo
+    # type's record, ammo_native.h unlimited().)
     # (Stage 7b Task 5 review M1's getters_rows.cc `_target_ship` left with
     # C runtime phase 2 Task 11c: GetTargetID reads the torpedo record.)
     # Stage 7c Task 2 (the control inputs). (`_insystem_warp_transit`'s
@@ -91,10 +90,6 @@ ALLOWED = {
     # (subsystems_native.cc's member-table key names for SetupProperties'
     # ten weapon members, and ships_native.cc's attribute writes of them,
     # left with C runtime phase 2 Task 11c: no descriptor owns them.)
-    ("weapons_native.cc", "_unlimited"): (
-        2, "the ammo type's `getattr(ammo, \"_unlimited\", ...)` through "
-           "PyObject_GetAttr (the OwnedScalar descriptor runs; the ammo type "
-           "has no record): the launch and the fire gate"),
     # (weapons_native.cc's SPAWN writes of the new torpedo by attribute,
     # `_damage`, `_damage_radius_factor`, `_target_ship`, `_velocity`, left
     # with C runtime phase 2 Task 11c: the torpedo record's C writers.)

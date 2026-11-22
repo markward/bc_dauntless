@@ -393,3 +393,32 @@ METHOD(TorpedoTube, SetSkewFire, weapons::tt_set_skew_fire, METH_O)
 DOC(TorpedoTube, SetSkewFire, "bool(flag).")
 METHOD(TorpedoTube, IsSkewFire, (subsystems::get_one_if<&subsystems::Tube::_skew_fire>), METH_NOARGS)
 DOC(TorpedoTube, IsSkewFire, "1 when set, else 0.")
+
+// ── TorpedoAmmoType (C runtime phase 2 Task 11c slice 3: its record,
+// ammo_native.h) ─────────────────────────────────────────────────────────────
+METHOD(TorpedoAmmoType, GetAmmoName, ammo::get_ammo_name, METH_NOARGS)
+DOC(TorpedoAmmoType, GetAmmoName, "The type's name (MissionLib's LoadTorpedoes compares it: GetAmmoName() == \"Photon\").")
+METHOD(TorpedoAmmoType, GetMaxTorpedoes, ammo::get_max_torpedoes, METH_NOARGS)
+DOC(TorpedoAmmoType, GetMaxTorpedoes, "SDK App.py:9572 -- this type's capacity.")
+METHOD(TorpedoAmmoType, SetMaxTorpedoes, ammo::set_max_torpedoes, METH_O)
+DOC(TorpedoAmmoType, SetMaxTorpedoes, "int(n); declaring a max makes the type finite (App.py:9573), the loaded rounds clamped to it.")
+METHOD(TorpedoAmmoType, GetTorpedoScript, ammo::get_torpedo_script, METH_NOARGS)
+DOC(TorpedoAmmoType, GetTorpedoScript, "The projectile module path (SDK App.py:9574; AI/Preprocessors.py:566,714).")
+METHOD(TorpedoAmmoType, SetTorpedoScript, ammo::set_torpedo_script, METH_O)
+DOC(TorpedoAmmoType, SetTorpedoScript, "The projectile module path, then its launch pushed (native_combat.push_ammo_launch).")
+METHOD(TorpedoAmmoType, GetAvailable, ammo::get_available, METH_NOARGS)
+EXTENSION(TorpedoAmmoType, GetAvailable, "ours: rounds loaded for this type (GetNumAvailableTorpsToType(slot)'s read)")
+DOC(TorpedoAmmoType, GetAvailable, "Rounds loaded for this type (GetNumAvailableTorpsToType(slot)).")
+METHOD(TorpedoAmmoType, SetAvailable, ammo::set_available, METH_O)
+EXTENSION(TorpedoAmmoType, SetAvailable, "ours: the loaded rounds, clamped to [0, max] for a finite type")
+DOC(TorpedoAmmoType, SetAvailable, "int(n); clamped to [0, max] unless the type is unlimited.")
+METHOD(TorpedoAmmoType, AddAvailable, ammo::add_available, METH_O)
+EXTENSION(TorpedoAmmoType, AddAvailable, "ours: load (+) or expend (-) rounds, the reload and launch bookkeeping")
+DOC(TorpedoAmmoType, AddAvailable,
+    "Load (+) or expend (-) rounds, clamped to [0, max]; no-op for an\n"
+    "unlimited type. K1 logs a launch's AddAvailable(-1) itself\n"
+    "(k1_fire_control.cc, log_launch): change both.")
+METHOD(TorpedoAmmoType, GetLaunchSpeed, ammo::get_launch_speed, METH_NOARGS)
+DOC(TorpedoAmmoType, GetLaunchSpeed, "SDK TorpedoRun.py:130 -- used to predict torpedo intercept points.")
+METHOD(TorpedoAmmoType, GetPowerCost, ammo::get_power_cost, METH_NOARGS)
+DOC(TorpedoAmmoType, GetPowerCost, "SDK App.py:9570 -- per-shot power debit.")

@@ -36,12 +36,11 @@ OWNED_NAMES = frozenset({
     # _in_repair_queue.)
     # Stage 3b: every weapon field K0, K1 and K2 write -- native weapon
     # record members since C runtime phase 2 Task 11 (subsystem_members.h
-    # the weapon parts and kinds), but the ammo's `_available`.
-    # (SetupProperties' `_charge_level` and `_num_ready` left with Task 11c:
-    # written into the record from C; `_target_offset` with the torpedo's
-    # record, Task 11c; the ship's `_target` is its native record since
-    # Task 13.)
-    "_available",
+    # the weapon parts and kinds). (SetupProperties' `_charge_level` and
+    # `_num_ready` left with Task 11c: written into the record from C; the
+    # ammo's `_available` with Task 11c: the ammo type's native record;
+    # `_target_offset` with the torpedo's record, Task 11c; the ship's
+    # `_target` is its native record since Task 13.)
     # Stage 3c: ship motion, the AI due and the articulation pose state
     # (ships.py, objects.py).
     # (`_velocity` left with the torpedo's record, Task 11c: an object's is
@@ -92,8 +91,9 @@ OWNED_NAMES = frozenset({
     # (SetupProperties' `_max_charge`, `_min_firing_charge`,
     # `_normal_discharge_rate`, `_recharge_rate`, `_cooldown_time`,
     # `_max_ready`, `_immediate_delay` and `_reload_delay` left with C
-    # runtime phase 2 Task 11c: written into the weapon record from C.)
-    "_unlimited", "_max_torpedoes",
+    # runtime phase 2 Task 11c: written into the weapon record from C; the
+    # ammo's `_unlimited` and `_max_torpedoes` with Task 11c too: the ammo
+    # type's native record, ammo_native.h.)
     # Stage 7b Task 5: MetaNebula's config (B8; nebula.py). (The torpedo's,
     # B7, is its native record since C runtime phase 2 Task 11c,
     # torpedoes_native.h.) `_damage` is a nebula's (a torpedo's record
@@ -193,7 +193,7 @@ def test_the_scan_catches_each_shape():
     for snippet in ('o.__dict__["_warp_state"]',
                     'o.__dict__.get("_transition_remaining")',
                     'o.__dict__.pop("_dewarp_drive", 0)',
-                    '"_available" in o.__dict__',
+                    '"_placement" in o.__dict__',
                     's.__dict__["_current_speed"]',
                     'n.__dict__.get("_spheres")',
                     '"_motion_vel" in s.__dict__'):
