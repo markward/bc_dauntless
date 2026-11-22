@@ -16,6 +16,7 @@ and the recorder (:func:`record`), and the damage observer
 (:func:`observe_damage`), retargeted by C4 to the native stop loop.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import random
 
@@ -428,7 +429,7 @@ def _v_chunk(parent, s, label, pos, vel, ang, n):
     c = DebrisChunk(0, parent, 3, 40.0, 0.8, 1.0, TGPoint3(0.0, 0.0, 0.0),
                     TGPoint3(*pos), TGMatrix3(), TGPoint3(*vel),
                     TGPoint3(*ang), 0x7C100000 + n)
-    c._containing_set = s
+    _sm.put(c, _containing_set=s)
     collision_state.set_overlay(c, None)
     return c
 

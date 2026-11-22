@@ -26,10 +26,10 @@ def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
     obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
-    t._ttl = ttl
-    t._age = age
-    t._source_ship = src
-    t._damage = 100.0
+    _sm.put(t, _ttl=ttl)
+    _sm.put(t, _age=age)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 

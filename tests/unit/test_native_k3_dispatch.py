@@ -226,14 +226,14 @@ class World:
     def fire(self, src, at, vel, target=None, offset=None, ttl=None,
              damage=50.0):
         t = Torpedo()
-        t._source_ship = src
+        _sm.put(t, _source_ship=src)
         t.SetTranslateXYZ(*at)
         obj_members.put(t, _velocity=TGPoint3(*vel))
-        t._damage = damage
+        _sm.put(t, _damage=damage)
         if ttl is not None:
             t.SetLifetime(ttl)
         if target is not None:
-            t._target_ship = target
+            _sm.put(t, _target_ship=target)
             if offset is not None:
                 t.SetTargetOffset(offset)
         label = "T%d" % (len(self.torps) + 1)
@@ -251,14 +251,14 @@ class World:
 
     def _torp_row(self, t):
         p = t.GetTranslate()
-        key = t._mount_key
+        key = _sm.get(t, '_mount_key')
         if key is not None:
             key = (self.label(key[0]), _hx(key[1]), _hx(key[2]),
                    _hx(key[3]), self.label(key[4]))
         return (self.label(t), t in projectiles._active, _hx(p),
-                _hx(t._velocity), _hx(t._age),
-                _hx(t._last_seen_target_pos),
-                _hx(t._last_target_vel), key)
+                _hx(_sm.get(t, '_velocity')), _hx(_sm.get(t, '_age')),
+                _hx(_sm.get(t, '_last_seen_target_pos')),
+                _hx(_sm.get(t, '_last_target_vel')), key)
 
     def _scan_row(self):
         """Each in-flight torpedo's incoming-torpedo scan velocity, while
@@ -604,7 +604,7 @@ def test_a_torpedo_subclass_overriding_translate_is_not_honoured(
         if t == 0:
             g = w.ships["Galaxy"]
             odd = OddTorpedo()
-            odd._source_ship = g
+            _sm.put(odd, _source_ship=g)
             odd.SetTranslateXYZ(0.0, 4.0, 0.0)
             obj_members.put(odd, _velocity=TGPoint3(0.0, 60.0, 0.0))
             w.labels[id(odd)] = "T1"
@@ -886,7 +886,7 @@ def test_a_targets_raising_getter_is_never_called(monkeypatch):
             assert projectiles.update_all(DT, w.listed) == []
             assert not _h.combat_k3_open()
             assert _hx(first.GetTranslate()) != before
-            assert second._age == DT
+            assert _sm.get(second, '_age') == DT
             assert _refusals(nc.counts()) == {}
             w.set.RemoveObjectFromSet("Stray")
         finally:
@@ -912,7 +912,7 @@ def test_a_kernel_error_abandons_and_reraises(monkeypatch):
                 projectiles.update_all(DT, w.listed)
             assert not _h.combat_k3_open()
             assert _hx(first.GetTranslate()) == before
-            assert first._age == 0.0
+            assert _sm.get(first, '_age') == 0.0
         finally:
             nc.clear_step()
             w.close()
@@ -1147,16 +1147,18 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
 
 def _quiet_mount_pushes(w, mp):
     """Count the Python `_mount_key` writes made INSIDE update_all (a
-    Python `_steer_point` writing the key through its owned setter)."""
+    Python `_steer_point` writing the key). The key is the torpedo record's
+    (C runtime phase 2 Task 11c) and its one Python writer is the raw
+    record write (`_dauntless_host.torpedo_set_members`, the oracle's)."""
     w.mount_pushes = []
     inside = [False]
-    setter = nc.OwnedMountKey.__set__
+    setter = _h.torpedo_set_members
     update_all = projectiles.update_all
 
-    def push_spy(field, t, value):
-        if inside[0]:
+    def push_spy(t, **members):
+        if inside[0] and "_mount_key" in members:
             w.mount_pushes.append((w.n, w.label(t)))
-        return setter(field, t, value)
+        return setter(t, **members)
 
     def update_spy(dt, ships, *, ship_instances=None):
         inside[0] = True
@@ -1165,7 +1167,7 @@ def _quiet_mount_pushes(w, mp):
         finally:
             inside[0] = False
 
-    mp.setattr(nc.OwnedMountKey, "__set__", push_spy)
+    mp.setattr(_h, "torpedo_set_members", push_spy)
     mp.setattr(projectiles, "update_all", update_spy)
 
 
@@ -1175,7 +1177,7 @@ def _expire_reads_mount_key(w, mp):
     expire = projectiles.expire
 
     def expire_spy(t):
-        key = t._mount_key
+        key = _sm.get(t, '_mount_key')
         w.calls.append(("expire", w.n, w.label(t), None if key is None else (
             w.label(key[0]), _hx(key[1]), _hx(key[2]), _hx(key[3]),
             w.label(key[4]))))
@@ -1226,14 +1228,14 @@ def test_unattributed_steer_is_native(monkeypatch):
                    offset=later.GetPosition())
         elif t == 1:
             t1, t2, _t3, t4, t5 = w.torps
-            k1, k2, k4 = t1._mount_key, t2._mount_key, t4._mount_key
+            k1, k2, k4 = _sm.get(t1, '_mount_key'), _sm.get(t2, '_mount_key'), _sm.get(t4, '_mount_key')
             child, later = seen["shared"]
             assert child.GetName() != later.GetName()
             seen[w.native] = (
                 k1[0] is v and k1[4] is v.GetShields(),
                 k2[0] is v and k2[4] is None,
                 k4[0] is g and k4[4] is g.GetShields(),
-                t5._mount_key[4] is child,
+                _sm.get(t5, '_mount_key')[4] is child,
                 tuple(type(c) for c in k1[1:4]))
             if w.native:
                 row = _h.combat_torp_dump(t1._k3_row)
@@ -1290,7 +1292,7 @@ def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
     assert why == 20, counts
     assert counts["k3_refusals"]["steer_point"] == why, counts
     assert counts["k3_native_attributions"] == 0, counts
-    assert nat.torps[0]._mount_key is None
+    assert _sm.get(nat.torps[0], '_mount_key') is None
 
 
 def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
@@ -1328,7 +1330,7 @@ def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
                     w.tick(before=lambda w, t=t: script(w, t))
                 logs[native] = [[r[:7] for r in row if r[0] == "T1"]
                                 for row in w.log]
-                key = w.torps[0]._mount_key
+                key = _sm.get(w.torps[0], '_mount_key')
                 if native:
                     counts = nc.counts()
                     assert key is None, key

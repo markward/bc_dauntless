@@ -60,7 +60,7 @@ def test_dumb_fire_after_targeted_fire_clears_stale_lock():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=target, offset=None) is True
     first = _active[-1]
-    assert first._target_ship is target
+    assert _sm.get(first, '_target_ship') is target
     assert _sm.get(tube, '_target') is target
 
     _clear_gates(tube, parent)
@@ -69,6 +69,6 @@ def test_dumb_fire_after_targeted_fire_clears_stale_lock():
         assert tube.Fire(target=None, offset=None) is True
     second = _active[-1]
     assert second is not first
-    assert second._target_ship is None
+    assert _sm.get(second, '_target_ship') is None
     assert _sm.get(tube, '_target') is None
     _active.clear()

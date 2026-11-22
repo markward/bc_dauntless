@@ -509,10 +509,13 @@ def test_an_assignment_on_the_class_steers_every_caller(key, monkeypatch):
 
 
 def test_torpedo_keeps_its_own_velocity_getter():
+    """A Torpedo's GetVelocityTG is its own (the torpedo record's velocity,
+    a C method since C runtime phase 2 Task 11c: torpedoes_native.h), not
+    PhysicsObjectClass's."""
     from engine.appc.projectiles import Torpedo
     t = Torpedo()
     assert "GetVelocityTG" in Torpedo.__dict__
-    assert type(Torpedo.__dict__["GetVelocityTG"]).__name__ == "function"
+    assert type(Torpedo.__dict__["GetVelocityTG"]).__name__ == "method_descriptor"
     obj_members.put(t, _velocity=TGPoint3(1.0, 2.0, 3.0))
     v = t.GetVelocityTG()
     assert (v.x, v.y, v.z) == (1.0, 2.0, 3.0)

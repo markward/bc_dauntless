@@ -10,14 +10,20 @@ make a plain instance attribute nothing reads. ``put`` is that raw write
 (``subsystem_members``), each by the deleted attribute's name. Production
 code calls the App methods; only tests use these.
 
-An object that is no ShipSubsystem (a torpedo's own ``_radius``, a UI
-widget's ``_children``, a test double) keeps the attribute, as before, and
-so does a weapon member the record does not hold (Task 11: the weapon parts
-and kinds answer for their own classes only).
+A torpedo's members are its native record's too since Task 11c
+(native/src/host/torpedoes_native.h): ``put`` / ``get`` of one of them
+(``_velocity``, ``_target_ship``, ..., and its ``_containing_set``, the set
+doors' write) on a Torpedo are ``_dauntless_host.torpedo_set_members`` /
+``torpedo_member``.
+
+Any other object (a UI widget's ``_children``, a test double) keeps the
+attribute, as before, and so does a weapon member the record does not hold
+(Task 11: the weapon parts and kinds answer for their own classes only).
 """
 import _dauntless_host as _h
 
 _NAMES = None
+_TORP_NAMES = None
 
 
 def names() -> frozenset:
@@ -33,12 +39,22 @@ def _native(obj, name) -> bool:
     return isinstance(obj, ShipSubsystem) and name in names()
 
 
+def _torpedo(obj, name) -> bool:
+    global _TORP_NAMES
+    if _TORP_NAMES is None:
+        _TORP_NAMES = frozenset(_h.torpedo_member_names())
+    from engine.appc.projectiles import Torpedo
+    return isinstance(obj, Torpedo) and name in _TORP_NAMES
+
+
 def put(obj, **members) -> None:
     """Raw writes of `obj`'s record members (``_condition=0.0``,
     ``_children=[a, b]``, ...), no side effect."""
     native = {}
     for k, v in members.items():
-        if _native(obj, k):
+        if _torpedo(obj, k):
+            _h.torpedo_set_members(obj, **{k: v})
+        elif _native(obj, k):
             native[k] = v
         else:
             setattr(obj, k, v)
@@ -51,6 +67,8 @@ def get(obj, name, *default):
     point as a fresh TGPoint3, a face list or `_children` as a tuple, a
     reference as its object (None for none); ``getattr(obj, name[,
     default])`` for anything else."""
+    if _torpedo(obj, name):
+        return _h.torpedo_member(obj, name)
     if _native(obj, name):
         try:
             return _h.subsystem_member(obj, name)

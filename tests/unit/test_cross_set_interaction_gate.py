@@ -165,9 +165,9 @@ def _torpedo_from(src, vx, vy, vz):
     p = src.GetWorldLocation()
     t.SetTranslateXYZ(p.x, p.y, p.z)
     obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
-    t._ttl = 30.0
-    t._source_ship = src
-    t._damage = 100.0
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -205,8 +205,8 @@ def _homing_torpedo(target_set):
     target = _ship(0.0, 100.0, 0.0)
     b_set.AddObjectToSet(target, "Target")
     t = _torpedo_from(src, 10.0, 0.0, 0.0)
-    t._target_ship = target
-    t._guidance_lifetime = 10.0
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=10.0)
     _sm.put(t, _max_angular_accel=1.0)
     update_all(0.1, [src, target])
     return t
@@ -214,13 +214,13 @@ def _homing_torpedo(target_set):
 
 def test_torpedo_does_not_home_on_a_target_in_another_set():
     t = _homing_torpedo("B")
-    assert t._velocity.x == 10.0
-    assert t._velocity.y == 0.0
+    assert _sm.get(t, '_velocity').x == 10.0
+    assert _sm.get(t, '_velocity').y == 0.0
 
 
 def test_torpedo_does_home_on_a_target_in_its_own_set():
     t = _homing_torpedo("A")
-    assert t._velocity.y > 0.5
+    assert _sm.get(t, '_velocity').y > 0.5
 
 
 # ── detached hull chunks live in their parent's set ─────────────────────────
@@ -513,11 +513,11 @@ def test_torpedo_homes_on_a_target_in_another_region_of_its_system():
     target = _ship(-off[0] + 500.0, -off[1], -off[2])
     ona2.AddObjectToSet(target, "Target")
     t = _torpedo_from(src, 0.0, 10.0, 0.0)          # heading +y
-    t._target_ship = target
-    t._guidance_lifetime = 10.0
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=10.0)
     _sm.put(t, _max_angular_accel=1.0)
     oracle_k3._guide(t, 0.1)
-    assert t._velocity.x > 0.5
+    assert _sm.get(t, '_velocity').x > 0.5
 
 
 def test_torpedo_resolves_through_its_own_set_after_its_source_leaves():

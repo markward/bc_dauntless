@@ -291,7 +291,7 @@ def test_a_torpedos_hit_inputs_are_mirrored():
             _hexes((412.5, 0.3125))
         # The launch's damage scale (weapon_subsystems: `torp._damage =
         # float(torp._damage) * scale`) is a plain write: pushed too.
-        t._damage = float(t._damage) * 1.5
+        _sm.put(t, _damage=float(_sm.get(t, '_damage')) * 1.5)
         d = _h.combat_torp_dump(t.__dict__["_k3_row"])
         assert float(d["damage"]).hex() == (412.5 * 1.5).hex()
         _clean()

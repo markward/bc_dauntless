@@ -7,8 +7,9 @@ test_owned_field_guard.py catches a Python `__dict__` read of an owned name,
 but not a C++ one: host code that interns "_x" and reads it from an instance
 dict sees a stale or missing value once "_x" is owned, silently. So every
 string literal in native/src/host/*.cc and *.h that IS an owned name
-(test_owned_field_guard's OWNED_NAMES and _TORPEDO_OWNED, which Tasks 2-5
-grow) is listed here, per file and count, with the reason it is safe. A new
+(test_owned_field_guard's OWNED_NAMES, which Tasks 2-5 grew; the torpedo's
+left it with C runtime phase 2 Task 11c, its native record) is listed here,
+per file and count, with the reason it is safe. A new
 one fails until it is read and listed: either it reads the row (or the
 descriptor), or it is the name of something else that collides. Headers
 (native/src/host/*.h) are scanned too (review N2).
@@ -19,7 +20,7 @@ time (concatenation, a format), and every other directory."""
 from collections import Counter
 from pathlib import Path
 
-from tests.unit.test_owned_field_guard import OWNED_NAMES, _TORPEDO_OWNED
+from tests.unit.test_owned_field_guard import OWNED_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 HOST = PROJECT_ROOT / "native" / "src" / "host"
@@ -50,24 +51,6 @@ ALLOWED = {
     ("ships_native.cc", "_num_ready"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_recharge_rate"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_reload_delay"): (1, _SHIPS_WEAPON),
-    ("getters_rows.cc", "_velocity"): (
-        2, "the ObjectClass family's velocity: the native record's (C "
-           "runtime phase 2 Task 8, objects_native.h); the two literals are "
-           "AttributeError names (an unset velocity) and the "
-           "read_velocity_field attribute read of an object that is no "
-           "ObjectClass (a torpedo's own `_velocity`, its descriptor runs)"),
-    ("subsystems_native.cc", "_damage_radius_factor"): (
-        1, "subsystem_members' / subsystem_set_members' key name for the "
-           "subsystem's native record member (C runtime phase 2 Task 9; "
-           "TEST reads/writes, no instance dict); the owned name is the "
-           "torpedo's"),
-    ("subsystems_native.cc", "_max_angular_accel"): (
-        1, "subsystem_members' / subsystem_set_members' key name for the "
-           "impulse engine's native record member (Task 9; TEST "
-           "reads/writes); the owned name is the torpedo's"),
-    ("objects_native.cc", "_velocity"): (
-        2, "object_members' / object_set_members' key names for the native "
-           "record's velocity (TEST reads/writes; no instance dict)"),
     ("getters_rows.cc", "_acceleration"): (1, _KEY),
     ("method_getters.cc", "_drift_velocity"): (1, _KEY + " (test entry)"),
     ("method_getters.cc", "_current_angular_velocity"):
@@ -79,15 +62,6 @@ ALLOWED = {
     # (host_bindings.cc's `_target_list`, `_held_target`, `_held_offset`,
     # `_fire_held` and `_force_update` literals left the list with C runtime
     # phase 2 Task 11: weapon record members, no longer owned names.)
-    ("host_bindings.cc", "_last_seen_target_pos"): (
-        1, "the K3 guide result's field names, written back through the "
-           "torpedo's descriptors"),
-    ("host_bindings.cc", "_last_target_vel"): (
-        1, "the K3 guide result's field names, written back through the "
-           "torpedo's descriptors"),
-    ("host_bindings.cc", "_velocity"): (
-        1, "the K3 guide result's field names, written back through the "
-           "torpedo's descriptors"),
     # Stage 7b Task 2 (B1 + B2).
     # Stage 7b Task 3 (B3 + B4).
     # (startfire's GetSubsystems slot reads left with C runtime phase 2
@@ -98,10 +72,8 @@ ALLOWED = {
     ("host_bindings.cc", "_unlimited"): (
         1, "startfire's lookup_attr(ammo, s_unlimited): "
            "_PyObject_LookupAttr, the OwnedScalar's C get runs"),
-    # Stage 7b Task 5 review M1.
-    ("getters_rows.cc", "_target_ship"): (
-        1, "Torpedo.GetTargetID's PyObject_GetAttr(self, s_target): the "
-           "OwnedTorpRef's C get (owned_descr.cc's torpedo kinds) runs"),
+    # (Stage 7b Task 5 review M1's getters_rows.cc `_target_ship` left with
+    # C runtime phase 2 Task 11c: GetTargetID reads the torpedo record.)
     # Stage 7c Task 2 (the control inputs). (`_insystem_warp_transit`'s
     # FieldRef left with C runtime phase 2 Task 15: the flight is native.)
     # (firesync's `_target_subsystem` store left with Task 13 fix round 1:
@@ -137,21 +109,19 @@ ALLOWED = {
        for name in ("_charge_level", "_cooldown_time", "_immediate_delay",
                     "_max_charge", "_max_ready", "_min_firing_charge",
                     "_normal_discharge_rate", "_num_ready",
-                    "_recharge_rate", "_reload_delay", "_target_offset")},
-    ("weapons_native.cc", "_target_offset"): (
-        2, "weapons::member_get / member_set's key name for the weapon "
-           "record's `_target_offset` (TEST reads/writes); the owned name is "
-           "the torpedo's"),
+                    "_recharge_rate", "_reload_delay")},
     ("weapons_native.cc", "_unlimited"): (
         2, "the ammo type's `getattr(ammo, \"_unlimited\", ...)` through "
            "PyObject_GetAttr (the OwnedScalar descriptor runs; the ammo type "
            "has no record): the launch and the fire gate"),
-    **{("weapons_native.cc", name): (
-        n, "the C launch (SPAWN) writes the new torpedo by attribute, "
-           "PyObject_GetAttr / SetAttr: its OwnedTorp descriptors run "
-           "(until the Torpedo native kind, Task 11c)")
-       for name, n in (("_damage", 2), ("_damage_radius_factor", 1),
-                       ("_target_ship", 2), ("_velocity", 1))},
+    # (weapons_native.cc's SPAWN writes of the new torpedo by attribute,
+    # `_damage`, `_damage_radius_factor`, `_target_ship`, `_velocity`, left
+    # with C runtime phase 2 Task 11c: the torpedo record's C writers.)
+    # C runtime phase 2 Task 11c (the torpedo native kind).
+    ("torpedoes_native.cc", "_damage"): (
+        1, "the torpedo record's member table (torpedo_member / "
+           "torpedo_set_members' key name; no instance dict holds it); the "
+           "owned name is MetaNebula's"),
     # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
     # their C functions since C runtime phase 2 Task 9: no literal left.)
 }
@@ -200,7 +170,7 @@ def literals(src: str):
 
 
 def _found() -> Counter:
-    names = OWNED_NAMES | _TORPEDO_OWNED
+    names = OWNED_NAMES
     got = Counter()
     for path in sorted([*HOST.glob("*.cc"), *HOST.glob("*.h")]):
         for _ln, text in literals(path.read_text(encoding="utf-8")):

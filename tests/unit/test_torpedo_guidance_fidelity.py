@@ -21,7 +21,7 @@ class FakeShip(InSet):
 def _torp(pos=(0, 0, 0), vel=(0, 10, 0), target=None):
     t = Torpedo()
     obj_members.put(t, _velocity=TGPoint3(*vel))
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     if target is not None:           # homing is same-set only
         if target.GetContainingSet() is None:
             share_one_set(target)
@@ -32,8 +32,8 @@ def _torp(pos=(0, 0, 0), vel=(0, 10, 0), target=None):
 
 def test_defaults_match_bc_ctor():
     t = Torpedo()
-    assert t._ttl == 60.0
-    assert t._guidance_lifetime == 4.0 and t._guidance_initial == 4.0
+    assert _sm.get(t, '_ttl') == 60.0
+    assert _sm.get(t, '_guidance_lifetime') == 4.0 and _sm.get(t, '_guidance_initial') == 4.0
     assert _sm.get(t, '_max_angular_accel') == 0.125
 
 
@@ -45,24 +45,24 @@ def test_lead_pursuit_steers_ahead_of_crossing_target():
     # toward +x than the pure-pursuit bearing.
     import math
     pure = math.atan2(100, 100)
-    got = math.atan2(t._velocity.x, t._velocity.y)
+    got = math.atan2(_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y)
     assert got > 0                       # turned toward the target at all
     # With max_step = 0.125*0.016 the turn is budget-clamped; assert the
     # DESIRED direction by widening the budget:
     t2 = _torp(target=target); t2.SetMaxAngularAccel(1000.0)
     oracle_k3._guide(t2, 0.016)
-    got2 = math.atan2(t2._velocity.x, t2._velocity.y)
+    got2 = math.atan2(_sm.get(t2, '_velocity').x, _sm.get(t2, '_velocity').y)
     assert got2 > pure - 1e-6            # at least as far starboard as pure
 
 
 def test_turn_budget_decays_linearly_to_zero():
     target = FakeShip(pos=(1000, 0, 0))
-    early = _torp(target=target); early._age = 0.0
-    late = _torp(target=target); late._age = 3.9
+    early = _torp(target=target); _sm.put(early, _age=0.0)
+    late = _torp(target=target); _sm.put(late, _age=3.9)
     oracle_k3._guide(early, 0.1); oracle_k3._guide(late, 0.1)
     import math
-    turn_early = abs(math.atan2(early._velocity.x, early._velocity.y))
-    turn_late = abs(math.atan2(late._velocity.x, late._velocity.y))
+    turn_early = abs(math.atan2(_sm.get(early, '_velocity').x, _sm.get(early, '_velocity').y))
+    turn_late = abs(math.atan2(_sm.get(late, '_velocity').x, _sm.get(late, '_velocity').y))
     assert turn_early > turn_late > 0.0
     expected_late = (0.1 / 4.0) * 0.125 * 0.1      # remaining/initial × accel × dt
     assert abs(turn_late - expected_late) < 1e-6
@@ -71,9 +71,9 @@ def test_turn_budget_decays_linearly_to_zero():
 def test_dead_target_goes_ballistic_no_cache():
     target = FakeShip(pos=(100, 0, 0), dead=True)
     t = _torp(target=target)
-    before = (t._velocity.x, t._velocity.y, t._velocity.z)
+    before = (_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y, _sm.get(t, '_velocity').z)
     oracle_k3._guide(t, 0.1)
-    assert (t._velocity.x, t._velocity.y, t._velocity.z) == before
+    assert (_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y, _sm.get(t, '_velocity').z) == before
 
 
 def test_cloaked_target_steers_to_frozen_last_seen(monkeypatch):
@@ -81,12 +81,12 @@ def test_cloaked_target_steers_to_frozen_last_seen(monkeypatch):
     t = _torp(target=target)
     monkeypatch.setattr(oracle_k3, "_target_visible", lambda torp, tgt: True)
     oracle_k3._guide(t, 0.016)                    # caches (100,100,0)
-    assert t._last_seen_target_pos is not None
+    assert _sm.get(t, '_last_seen_target_pos') is not None
     target._pos = TGPoint3(-500, 100, 0)            # moves while cloaked
     monkeypatch.setattr(oracle_k3, "_target_visible", lambda torp, tgt: False)
-    t2_vel_before_x = t._velocity.x
+    t2_vel_before_x = _sm.get(t, '_velocity').x
     oracle_k3._guide(t, 0.016)
-    assert t._velocity.x >= t2_vel_before_x         # still steering +x-ward
+    assert _sm.get(t, '_velocity').x >= t2_vel_before_x         # still steering +x-ward
 
 
 def _cloak_scene(target_x):
@@ -126,8 +126,8 @@ def _torp_with_stale_cache(src, tgt):
     test_dead_target_goes_ballistic_no_cache, which returns before any steering.)
     """
     t = _torp(target=tgt)
-    t._source_ship = src
-    t._last_seen_target_pos = TGPoint3(-999.0, -999.0, -999.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _last_seen_target_pos=TGPoint3(-999.0, -999.0, -999.0))
     return t
 
 
@@ -149,10 +149,10 @@ def test_torpedo_keeps_homing_when_target_cloaks_inside_the_bubble():
     oracle_k3._guide(t, 0.016)
 
     # Cache refreshed to the LIVE position, and steering +x toward it.
-    assert (t._last_seen_target_pos.x,
-            t._last_seen_target_pos.y,
-            t._last_seen_target_pos.z) == (inside_gu(), 0.0, 0.0)
-    assert t._velocity.x > 0.0
+    assert (_sm.get(t, '_last_seen_target_pos').x,
+            _sm.get(t, '_last_seen_target_pos').y,
+            _sm.get(t, '_last_seen_target_pos').z) == (inside_gu(), 0.0, 0.0)
+    assert _sm.get(t, '_velocity').x > 0.0
 
 
 def test_torpedo_coasts_on_last_seen_when_target_cloaks_outside_the_bubble():
@@ -166,10 +166,10 @@ def test_torpedo_coasts_on_last_seen_when_target_cloaks_outside_the_bubble():
     assert oracle_k3._target_visible(t, tgt) is False
     oracle_k3._guide(t, 0.016)
 
-    assert (t._last_seen_target_pos.x,
-            t._last_seen_target_pos.y,
-            t._last_seen_target_pos.z) == (-999.0, -999.0, -999.0)
-    assert t._velocity.x < 0.0
+    assert (_sm.get(t, '_last_seen_target_pos').x,
+            _sm.get(t, '_last_seen_target_pos').y,
+            _sm.get(t, '_last_seen_target_pos').z) == (-999.0, -999.0, -999.0)
+    assert _sm.get(t, '_velocity').x < 0.0
 
 
 def test_torpedo_cloak_cache_is_absolute_with_the_contest_off(monkeypatch):
@@ -184,10 +184,10 @@ def test_torpedo_cloak_cache_is_absolute_with_the_contest_off(monkeypatch):
     assert oracle_k3._target_visible(t, tgt) is False
     oracle_k3._guide(t, 0.016)
 
-    assert (t._last_seen_target_pos.x,
-            t._last_seen_target_pos.y,
-            t._last_seen_target_pos.z) == (-999.0, -999.0, -999.0)
-    assert t._velocity.x < 0.0
+    assert (_sm.get(t, '_last_seen_target_pos').x,
+            _sm.get(t, '_last_seen_target_pos').y,
+            _sm.get(t, '_last_seen_target_pos').z) == (-999.0, -999.0, -999.0)
+    assert _sm.get(t, '_velocity').x < 0.0
 
 
 def test_speed_constant_under_guidance():
@@ -195,4 +195,4 @@ def test_speed_constant_under_guidance():
     t = _torp(target=target)
     for _ in range(20):
         oracle_k3._guide(t, 0.05)
-    assert abs(t._velocity.Length() - 10.0) < 1e-6
+    assert abs(_sm.get(t, '_velocity').Length() - 10.0) < 1e-6

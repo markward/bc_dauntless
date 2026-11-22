@@ -11,6 +11,7 @@ Rocks are also exempt from COLLISION_RADIUS_SCALE (0.8): that shrink
 compensates for a SHIP hull sitting well inside its generous bounding sphere,
 while a rock's sphere is its surface.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc import collision_state
 import pytest
@@ -130,9 +131,9 @@ def test_torpedo_hits_a_scaled_rock_at_its_visible_surface():
         t = Torpedo()
         t.SetTranslateXYZ(-1.0, 0.0, 0.0)
         obj_members.put(t, _velocity=TGPoint3(10.0, 0.0, 0.0))
-        t._ttl = 30.0
-        t._source_ship = src
-        t._damage = 1.0
+        _sm.put(t, _ttl=30.0)
+        _sm.put(t, _source_ship=src)
+        _sm.put(t, _damage=1.0)
         register(t)
         hits = update_all(0.1, [src, rock])
         assert [(h[0], h[1]) for h in hits] == [(t, rock)]

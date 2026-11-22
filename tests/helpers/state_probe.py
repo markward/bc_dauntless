@@ -146,8 +146,8 @@ _register(("_part_gen",))
 # (native/src/host/objects_native.h): an ObjectClass's is read through the C
 # read of the record (`object_members`, `object_containing_set`), never an
 # attribute (none holds it). An object of another class keeps its own
-# attribute: a subsystem's `_radius`, a torpedo's `_velocity` (Task 11
-# repoints that half), a test double's.
+# attribute: a subsystem's `_radius`, a test double's (a torpedo's
+# `_velocity` is its own record's: Task 11c, below).
 
 
 def _member(name, key=None, cls_name="ObjectClass"):
@@ -278,12 +278,36 @@ _register(("_loop_handle",), _dict)
 _register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
            "_reload_advanced_at", "_reload_delay"), _sub)
 # Torpedoes.
-# `_damage_radius_factor` and `_max_angular_accel` are a subsystem's too
-# (Task 9: its record's).
+# Their record's since Task 11c (torpedoes_native.h): a Torpedo's member
+# through the C read (`torpedo_member`), any other object's as its entry
+# reads it (`_velocity` a physics object's record, `_target_offset` a
+# weapon's, `_damage_radius_factor` and `_max_angular_accel` a
+# subsystem's: Tasks 8-9, 11). `_is_disruptor` stays a Python-object slot.
 _register(("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
-           "_guidance_lifetime", "_guidance_initial", "_is_disruptor",
-           "_mount_key", "_last_seen_target_pos", "_last_target_vel"))
+           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_last_seen_target_pos", "_last_target_vel"))
 _register(("_damage_radius_factor", "_max_angular_accel"), _sub)
+_register(("_is_disruptor",))
+
+
+def _torp(name, then):
+    """`name` from a Torpedo's record, else `then(obj)`."""
+    def entry(obj):
+        from engine.appc.projectiles import Torpedo
+        if isinstance(obj, Torpedo):
+            from _dauntless_host import torpedo_member
+            return torpedo_member(obj, name)
+        return then(obj)
+    entry.__name__ = "torp" + name
+    return entry
+
+
+for _n in ("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
+           "_guidance_lifetime", "_guidance_initial", "_mount_key",
+           "_last_seen_target_pos", "_last_target_vel",
+           "_damage_radius_factor", "_max_angular_accel", "_velocity",
+           "_target_offset"):
+    REGISTRY[_n] = _torp(_n, REGISTRY[_n])
 
 # ── Task 12: debris, damage and death, rocks ─────────────────────────────────
 # (no entry: nothing the harness or an oracle reads)

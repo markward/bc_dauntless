@@ -17,9 +17,10 @@ def _store_containing_set(obj, pset) -> None:
     """THE SET DOORS' write of `obj`'s containing set. An ObjectClass's is a
     member of its native record (objects_native.h; C runtime phase 2 Task
     8: the Set row's handle, -2 for a set with no row, and the kept
-    referent). A class with a `_containing_set` of its own (Torpedo's and
-    DebrisChunk's properties: their tables follow it, until Tasks 11-12) is
-    assigned it too; any other object only if it has the attribute (a
+    referent; a torpedo's table row and scan group follow it in the same C
+    write, C runtime phase 2 Task 11c). A class with a `_containing_set` of
+    its own (DebrisChunk's property: its table follows it, until Task 12)
+    is assigned it too; any other object only if it has the attribute (a
     test double)."""
     from engine.appc.objects import ObjectClass
     is_object = isinstance(obj, ObjectClass)

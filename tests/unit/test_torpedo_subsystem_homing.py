@@ -45,11 +45,11 @@ def _torpedo_flying_at(target, offset=None, speed=20.0):
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
     obj_members.put(t, _velocity=TGPoint3(0.0, speed, 0.0))
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     share_one_set(t, target)            # homing is same-set only
-    t._guidance_lifetime = 10.0
-    t._guidance_initial = 10.0
-    t._age = 0.0
+    _sm.put(t, _guidance_lifetime=10.0)
+    _sm.put(t, _guidance_initial=10.0)
+    _sm.put(t, _age=0.0)
     _sm.put(t, _max_angular_accel=5.0)          # generous turn budget
     if offset is not None:
         t.SetTargetOffset(offset)
@@ -66,7 +66,7 @@ def _settle(torpedo, ticks=30):
 
 def _aim_elevation_deg(torpedo):
     """Angle of the torpedo's velocity above the XY plane."""
-    v = torpedo._velocity
+    v = _sm.get(torpedo, '_velocity')
     return math.degrees(math.atan2(v.z, math.hypot(v.x, v.y)))
 
 
@@ -100,7 +100,7 @@ def test_the_aim_offset_is_expressed_in_the_targets_own_frame():
     t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
     _settle(t)
     assert _aim_elevation_deg(t) == pytest.approx(0.0, abs=0.5)
-    assert t._velocity.x > 0.5              # pulled toward world +X
+    assert _sm.get(t, '_velocity').x > 0.5              # pulled toward world +X
 
 
 def test_the_offset_is_scaled_by_the_targets_scale():
@@ -145,6 +145,6 @@ def test_a_new_offset_or_target_is_attributed_afresh(monkeypatch):
     assert _aim_elevation_deg(t) == pytest.approx(-5.71, abs=0.5)
     other = _FakeTarget(z=20.0)
     share_one_set(t, other)
-    t._target_ship = other
+    _sm.put(t, _target_ship=other)
     _settle(t, ticks=3)
     assert len(calls) == 3

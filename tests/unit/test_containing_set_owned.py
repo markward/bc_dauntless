@@ -158,10 +158,12 @@ def test_an_off_main_write_is_refused_every_time():
     assert ship.GetContainingSet() is b
 
 
-def test_torpedos_property_writes_the_record_too():
+def test_torpedos_set_door_writes_the_record():
+    """A torpedo's containing set is its ObjectClass record's (no property
+    of its own since C runtime phase 2 Task 11c; the door's C write also
+    follows into its table row and scan group, torpedoes_native.h)."""
     from engine.appc.projectiles import Torpedo
-    assert isinstance(Torpedo.__dict__["_containing_set"],  # owned-guard: class
-                      property)
+    assert "_containing_set" not in Torpedo.__dict__  # owned-guard: class
     t = Torpedo()
     assert nc._slot_of(t) is None           # row-less by design
     s = _set("TorpSet")

@@ -12,6 +12,7 @@ in Python, calling _closing_time per torpedo -- over half of all AI time in a
   * projectiles keeps the table in step with every way the torpedo list and a
     torpedo's own velocity, source and set change.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -166,7 +167,7 @@ def _torp(space, pos, vel, source=None):
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(*pos)
     obj_members.put(t, _velocity=TGPoint3(*vel))
-    t._source_ship = source
+    _sm.put(t, _source_ship=source)
     projectiles.register(t)
     if t.GetContainingSet() is None:
         space.AddObjectToSet(t, "Torp%d" % t._id)
@@ -233,7 +234,7 @@ def test_a_source_change_after_launch_is_seen(space):
     shooter = _ship(space, 0, 500, 0)
     t = _torp(space, (0, 100, 0), (0, -50, 0))
     assert projectiles.incoming_ids(ship, 18.0, shooter.GetObjID(), True) == []
-    t._source_ship = shooter
+    _sm.put(t, _source_ship=shooter)
     assert projectiles.incoming_ids(
         ship, 18.0, shooter.GetObjID(), True) == [t.GetObjID()]
 

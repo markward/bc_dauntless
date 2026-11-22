@@ -185,7 +185,7 @@ def test_fire_spawns_the_selected_ammo_types_projectile_not_slot_zero():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 1
-    assert _active[-1]._damage == 900.0          # Quantum, not Photon's 550
+    assert _sm.get(_active[-1], '_damage') == 900.0          # Quantum, not Photon's 550
     _active.clear()
 
 
@@ -195,7 +195,7 @@ def test_fire_default_selection_still_spawns_slot_zero_photon():
     tube, _, _ = _sovereign_tube_photon_and_quantum()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
-    assert _active[-1]._damage == 550.0          # Photon
+    assert _sm.get(_active[-1], '_damage') == 550.0          # Photon
     _active.clear()
 
 
@@ -220,8 +220,8 @@ def test_fire_spawns_torpedo_with_script_visuals():
     torp = _active[-1]
     assert torp._core_texture.endswith("TorpedoCore.tga")
     assert torp._core_size_a == 0.2
-    assert torp._damage == 500.0
-    assert torp._guidance_lifetime == 6.0
+    assert _sm.get(torp, '_damage') == 500.0
+    assert _sm.get(torp, '_guidance_lifetime') == 6.0
     _active.clear()
 
 
@@ -232,8 +232,8 @@ def test_fire_dumbfires_when_no_target_lock():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     torp = _active[-1]
-    assert torp._target_ship is None
-    assert torp._velocity.Length() > 0.0
+    assert _sm.get(torp, '_target_ship') is None
+    assert _sm.get(torp, '_velocity').Length() > 0.0
     _active.clear()
 
 
@@ -260,9 +260,9 @@ def test_fire_stamps_target_lock_but_launch_ignores_its_position():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=_sm.get(ship, '_target'), offset=None) is True
     torp = _active[-1]
-    assert torp._target_ship is _sm.get(ship, '_target')
-    assert torp._velocity.x == 0.0
-    assert torp._velocity.y > 0.0
+    assert _sm.get(torp, '_target_ship') is _sm.get(ship, '_target')
+    assert _sm.get(torp, '_velocity').x == 0.0
+    assert _sm.get(torp, '_velocity').y > 0.0
     _active.clear()
 
 

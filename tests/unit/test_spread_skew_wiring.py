@@ -13,6 +13,7 @@ ship-wide walk-out.
 See ``TorpedoSystem.SetFiringChainMode`` (engine/appc/weapon_subsystems.py)
 for the wire itself.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
@@ -119,7 +120,7 @@ def test_quad_chain_fires_simultaneous_fanned_salvo():
 
     actual_dirs = []
     for torp in launched:
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         speed = v.Length()
         actual_dirs.append(TGPoint3(v.x / speed, v.y / speed, v.z / speed))
 

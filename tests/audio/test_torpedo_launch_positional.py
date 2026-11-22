@@ -115,7 +115,7 @@ def test_launch_sound_tracks_the_torpedo_in_flight(audio):
 
     # Advance the torpedo the way projectiles.update_all does (position +=
     # velocity * dt), then pump attached sources exactly like host_loop does.
-    advanced = torp.GetTranslate() + torp._velocity * 1.0
+    advanced = torp.GetTranslate() + _sm.get(torp, '_velocity') * 1.0
     torp.SetTranslateXYZ(advanced.x, advanced.y, advanced.z)
 
     _dauntless_host.audio.clear_command_log()

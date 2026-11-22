@@ -21,6 +21,7 @@ the reference the K3 differentials compare the native kernel against.
 ⚠️ A change to K3's behaviour changes this oracle IN THE SAME COMMIT, or the
 differential no longer proves anything.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 from engine.appc import projectiles
@@ -197,7 +198,7 @@ def update_all(dt: float, all_ships, *, ship_instances=None) -> list[tuple]:
         # and no step reads another torpedo), so deferring the write is safe.
         prev_pos = t.GetTranslate()
         cur_pos = prev_pos + state_probe.read(t, "_velocity") * dt
-        t._age += dt
+        _sm.put(t, _age=_sm.get(t, '_age') + (dt))
         if state_probe.read(t, "_age") >= state_probe.read(t, "_ttl"):
             t.SetTranslateXYZ(cur_pos.x, cur_pos.y, cur_pos.z)
             expired.append(t)
@@ -391,9 +392,10 @@ def _steer_point(torpedo, target, off=None):
     if (key is None or key[0] is not target or key[1] != offset.x
             or key[2] != offset.y or key[3] != offset.z):
         from engine.appc.part_severance import authored_mount_subsystem
-        key = torpedo._mount_key = (
+        key = (
             target, offset.x, offset.y, offset.z,
             authored_mount_subsystem(target, (offset.x, offset.y, offset.z)))
+        _sm.put(torpedo, _mount_key=key)
     return _shifted(target_offset_world(target, offset, key[4]), off)
 
 
@@ -424,7 +426,7 @@ def _guide(torpedo, dt: float) -> None:
     if _target_visible(torpedo, target):
         # In the torpedo's frame, so the cached last-seen point below is too.
         pos = _steer_point(torpedo, target, off)
-        torpedo._last_seen_target_pos = TGPoint3(pos.x, pos.y, pos.z)
+        _sm.put(torpedo, _last_seen_target_pos=TGPoint3(pos.x, pos.y, pos.z))
         vel = (target.GetVelocityTG()
                if hasattr(target, "GetVelocityTG") else TGPoint3(0, 0, 0))
         if not isinstance(vel, TGPoint3):
@@ -438,7 +440,7 @@ def _guide(torpedo, dt: float) -> None:
                            (vel.z - prev_vel.z) / dt)
         else:
             acc = TGPoint3(0.0, 0.0, 0.0)
-        torpedo._last_target_vel = TGPoint3(vel.x, vel.y, vel.z)
+        _sm.put(torpedo, _last_target_vel=TGPoint3(vel.x, vel.y, vel.z))
         aim = TGPoint3(
             pos.x + vel.x * t_go + _LEAD_ACCEL_K * acc.x * t_go * t_go,
             pos.y + vel.y * t_go + _LEAD_ACCEL_K * acc.y * t_go * t_go,
@@ -475,7 +477,7 @@ def _guide(torpedo, dt: float) -> None:
         new_dir = TGPoint3(current.x * a + desired.x * b,
                            current.y * a + desired.y * b,
                            current.z * a + desired.z * b)
-    torpedo._velocity = new_dir * speed
+    _sm.put(torpedo, _velocity=new_dir * speed)
 
 
 def apply_hits(hits, ship_instances) -> None:

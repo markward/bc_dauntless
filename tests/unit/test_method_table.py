@@ -89,8 +89,11 @@ BASE = (
     # (was the `_ship` slot getter).
     ('engine.appc.ai', 'ArtificialIntelligence', 'GetShip', 'fixed', 'ArtificialIntelligence.GetShip',
      'ai_get_ship', 'METH_NOARGS', 'ae87ac1591d0'),
-    ('engine.appc.projectiles', 'Torpedo', 'GetDamage', 'slot', '_damage',
-     None, 'METH_NOARGS', 'aa29dd2ea7ce'),
+    # C runtime phase 2 Task 11c: a C function over the torpedo's native
+    # record (torpedoes_native.h), no longer the slot read of `_damage` (no
+    # attribute holds it); the docstring is unchanged.
+    ('engine.appc.projectiles', 'Torpedo', 'GetDamage', 'fixed', 'Torpedo.GetDamage',
+     'torpedoes::get_damage', 'METH_NOARGS', 'aa29dd2ea7ce'),
     ('App', '_UtopiaModule', 'GetGameTime', 'global', 'g_kTimerManager.get_time()',
      None, 'METH_NOARGS', '05b0a32f325c'),
     ('engine.appc.objects', 'ObjectClass', 'GetWorldLocation', 'fixed', 'ObjectClass.GetWorldLocation',
@@ -394,9 +397,10 @@ ENGINE = {
 #: the weapon classes (Weapon, WeaponSystem, TorpedoSystem, PhaserSystem,
 #: TractorBeamSystem, PhaserBank, PulseWeapon, TractorBeam, TorpedoTube),
 #: 158 entries where Task 9 had 3 (11b: TorpedoTube._reload_slot_progress,
-#: the inspector's read)).
+#: the inspector's read)); Task 11c: every App method of Torpedo, 14 entries
+#: where Stage 7b had 2.
 ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 158,
-         "ai": 80, "articulation": 12, "ship": 99}
+         "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -409,6 +413,10 @@ EXTENSIONS = {
         "SetTargetable", "SetWorldLocation", "IsDeleteMe", "GetDeleteMe",
         "GetContainingSetName")},
     ("PhysicsObjectClass", "_publish_velocity"),
+    # C runtime phase 2 Task 11c: the torpedo's engine-facing names, where
+    # the deleted Python methods sat.
+    ("Torpedo", "GetTargetOffset"), ("Torpedo", "_set_launch_offset"),
+    ("Torpedo", "SetRadius"),
     # C runtime phase 2 Task 14: the motion API's engine-facing reads.
     ("ShipClass", "GetSpeedSetpoint"),
     ("ShipClass", "GetTargetAngularVelocitySetpoint"),

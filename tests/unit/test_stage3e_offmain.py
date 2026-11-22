@@ -398,7 +398,7 @@ def _torpedo(projectiles, src):
     from engine.appc.math import TGPoint3
     from engine.appc.projectiles import Torpedo
     t = Torpedo()
-    t._source_ship = src
+    _sm.put(t, _source_ship=src)
     obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     projectiles.register(t)
     return t
@@ -418,39 +418,30 @@ def _thread_writes(rec):
     return [c for c in _writes(rec.calls) if c[0] != _MAIN]
 
 
-def test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain(
-        torps, monkeypatch):
-    """`_damage` is owned by the torpedo row since Stage 7b Task 5: an
-    off-main write is queued WITH its value, so a later main-thread write
-    is overwritten by it at the drain (the owned rule, spec 2026-11-18 §8
-    item 7; the mirrored TorpedoField re-pushed what the torpedo held at
-    the drain, 7.0)."""
+@pytest.mark.parametrize("member, value", [
+    ("_damage", 5.0), ("_source_ship", "other")])
+def test_an_off_main_torpedo_write_is_refused_nothing_queued(
+        torps, monkeypatch, member, value):
+    """C runtime phase 2 Task 11c: a torpedo's members are its native
+    record's (torpedoes_native.h), and a write off the main thread is
+    refused first (RuntimeError), nothing written and nothing queued --
+    the deleted owned descriptors and push_torpedo_field queued it with its
+    value for the drain (the retired
+    test_a_queued_torpedo_field_pushes_the_value_it_carries_at_the_drain and
+    test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain)."""
     projectiles, src = torps
     t = _torpedo(projectiles, src)
+    if value == "other":
+        value = App.ShipClass_Create("TorpSrc2")
+    before = _torp_row(t)
     rec = _recording(monkeypatch)
-    out = _on_thread(lambda: setattr(t, "_damage", 5.0))
-    assert "error" not in out, out
+    out = _on_thread(lambda: _sm.put(t, **{member: value}))
+    assert isinstance(out.get("error"), RuntimeError), out
+    assert "main thread" in str(out["error"])
     assert _thread_writes(rec) == []
-    t._damage = 7.0                         # main thread, before the drain
-    assert _torp_row(t)["damage"] == 7.0
+    assert nc.pending_pushes() == []
     nc.drain()
-    assert _thread_writes(rec) == []
-    assert _torp_row(t)["damage"] == 5.0
-
-
-def test_a_queued_push_torpedo_field_pushes_the_value_held_at_the_drain(
-        torps, monkeypatch):
-    projectiles, src = torps
-    t = _torpedo(projectiles, src)
-    other = App.ShipClass_Create("TorpSrc2")
-    rec = _recording(monkeypatch)
-    out = _on_thread(lambda: setattr(t, "_source_ship", other))
-    assert "error" not in out, out
-    assert _thread_writes(rec) == []
-    assert [label for _o, label in nc.pending_pushes()] == [
-        "push_torpedo_field"]
-    nc.drain()
-    assert _torp_row(t)["source"] == _slot(other)
+    assert _torp_row(t) == before
 
 
 @pytest.mark.parametrize("op", ["append", "remove"])
@@ -464,7 +455,7 @@ def test_an_off_main_table_append_or_remove_rebuilds_at_the_next_read(
     from engine.appc.math import TGPoint3
     from engine.appc.projectiles import Torpedo
     b = Torpedo()
-    b._source_ship = src
+    _sm.put(b, _source_ship=src)
     obj_members.put(b, _velocity=TGPoint3(0.0, 5.0, 0.0))
     if op == "remove":
         projectiles.register(b)

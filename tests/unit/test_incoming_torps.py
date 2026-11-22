@@ -26,6 +26,7 @@ Evidence tiers:
     - armed-but-unresolved source (id == NULL_ID, match == 1) reports NOTHING:
       SetupInitialState:162 declines to count torps in exactly that case.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -71,7 +72,7 @@ def _torp(pos, vel, source=None):
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(*pos)
     obj_members.put(t, _velocity=TGPoint3(*vel))
-    t._source_ship = source
+    _sm.put(t, _source_ship=source)
     projectiles.register(t)
     if t.GetContainingSet() is None:
         _space.AddObjectToSet(t, f"Torp{t._id}")
@@ -210,7 +211,7 @@ def test_torpedo_get_velocity_tg_returns_a_copy():
     torp = _torp((0, 0, 0), (1.0, 2.0, 3.0))
     v = torp.GetVelocityTG()
     v.Subtract(TGPoint3(1.0, 2.0, 3.0))
-    assert (torp._velocity.x, torp._velocity.y, torp._velocity.z) == (1.0, 2.0, 3.0)
+    assert (_sm.get(torp, '_velocity').x, _sm.get(torp, '_velocity').y, _sm.get(torp, '_velocity').z) == (1.0, 2.0, 3.0)
 
 
 # ── Frames: a torpedo in another frame is never incoming ─────────────────────

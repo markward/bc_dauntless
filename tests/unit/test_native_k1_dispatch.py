@@ -681,9 +681,9 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
     def register(torp, *a, **kw):
         # Not a launch function (_K1_LAUNCH_FUNCS): the native arm's bolts
         # still spawn through SPAWN at the session's end, the same tick.
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         bolts[True].append((                # the one (native) arm
-            now[0], torp._source_ship.GetName(),
+            now[0], _sm.get(torp, '_source_ship').GetName(),
             tuple(float(c).hex() for c in (v.x, v.y, v.z))))
         return real_register(torp, *a, **kw)
 
@@ -1405,14 +1405,14 @@ class _Launches:
 
     def fields(self, t):
         """Every value the spawn sets, by .hex()."""
-        g = lambda name: getattr(t, name, None)  # noqa: E731
+        g = lambda name: _sm.get(t, name, None)  # noqa: E731
         return (
-            self.label(t), _hx(t.GetTranslate()), _hx(t._velocity),
+            self.label(t), _hx(t.GetTranslate()), _hx(_sm.get(t, '_velocity')),
             _t(g("_damage")), _t(g("_damage_radius_factor")),
             _t(g("_ttl")), _t(g("_guidance_lifetime")),
             _t(g("_guidance_initial")), _t(g("_max_angular_accel")),
             self.label(g("_target_ship")), _hx(g("_target_offset")),
-            self.label(t._source_ship),
+            self.label(_sm.get(t, '_source_ship')),
             t.GetContainingSet() is self.w.set,
             g("_core_texture"), _t(g("_is_disruptor")),
         )
@@ -1682,7 +1682,7 @@ def test_entered_set_handler_acts_on_the_spawned_torpedo(monkeypatch):
         (rw, rl, _), (nw, nl, counts) = _launch_arms(monkeypatch, script, 40)
     finally:
         _MATAN[:] = []
-    lives = [t._ttl for t in nl.torps]
+    lives = [_sm.get(t, '_ttl') for t in nl.torps]
     assert lives and all(life == 10.0 for life in lives), lives
     assert counts["k1_logged"]["tube_launch"] >= 2, counts
 
@@ -1747,8 +1747,8 @@ def test_native_pulse_launch_spawns_at_the_boundary(monkeypatch):
     assert not any(counts["k1_launch_reasons"].values()), counts
     kinds = [e[0] for e in nl.events]
     assert kinds == ["entered", "fired"] * (len(kinds) // 2), kinds
-    damages = [t._damage for t in nl.torps]
-    assert damages == [t._damage for t in rl.torps]
+    damages = [_sm.get(t, '_damage') for t in nl.torps]
+    assert damages == [_sm.get(t, '_damage') for t in rl.torps]
     assert len(set(damages)) > 1, damages      # more than one power setting
     for spawned in nl.spawned:          # aimed: the held offset, baked
         assert spawned[9] == "Galaxy" and spawned[10] is not None
@@ -1884,7 +1884,7 @@ def test_tube_launch_cache_follows_a_mission_swap_reset(monkeypatch):
              > 31]
     assert len(after) >= 2, nl.events
     for t in after:
-        v = t._velocity
+        v = _sm.get(t, '_velocity')
         d = TGPoint3(v.x - ship_v.x, v.y - ship_v.y, v.z - ship_v.z)
         assert abs(d.Length() - state["slow"]) < 1e-9, (d.Length(), state)
 
@@ -1927,8 +1927,8 @@ def test_swap_reloaded_module_launches_natively(tmp_path, monkeypatch):
     after = [t for t in nl.torps if fired[nl.label(t)] > 31]
     assert len(after) >= 2 and len(after) < len(nl.torps), fired
     for t in after:
-        assert t._damage == 444.0, t._damage
-        v = t._velocity
+        assert _sm.get(t, '_damage') == 444.0, _sm.get(t, '_damage')
+        v = _sm.get(t, '_velocity')
         d = TGPoint3(v.x - ship_v.x, v.y - ship_v.y, v.z - ship_v.z)
         assert abs(d.Length() - 21.0) < 1e-9, d.Length()
 

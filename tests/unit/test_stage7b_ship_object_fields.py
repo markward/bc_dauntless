@@ -382,7 +382,9 @@ def test_get_radius_is_the_guarded_product(scale):
 # ── the Torpedo (trap §6.9) ───────────────────────────────────────────────
 
 def test_the_torpedo_stays_rowless_by_design():
-    assert type(vars(Torpedo)["_radius"]) is property
+    # (Its `_radius` property left with C runtime phase 2 Task 11c: the
+    # radius is its ObjectClass record's, SetRadius a C method.)
+    assert "_radius" not in vars(Torpedo)
     assert nc._is_torpedo_class(Torpedo)
     assert handle_of(Torpedo()) is None
 

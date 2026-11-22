@@ -9,6 +9,7 @@ torpedo decal ever rendered in the live game — scorch was invisible.
 The phaser path (the working reference) forwards its resolved `impact_normal`;
 the torpedo path must do the same. These tests pin that contract.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.one_set import InSet, one_set_for
@@ -79,10 +80,10 @@ def _torp(src):
     t = Torpedo()
     t.SetTranslateXYZ(0, 0, 0)
     obj_members.put(t, _velocity=TGPoint3(10, 0, 0))
-    t._ttl = 30.0
-    t._age = 0.0
-    t._source_ship = src
-    t._damage = 100.0
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -132,8 +133,8 @@ def test_torpedo_path_emits_decal_end_to_end(make_host, monkeypatch):
 
     # Replicate host_loop._advance_combat's torpedo loop (the fixed form).
     for torpedo, ship, hit_point, hit_normal in hits:
-        apply_hit(ship, torpedo._damage, hit_point,
-                  source=torpedo._source_ship,
+        apply_hit(ship, _sm.get(torpedo, '_damage'), hit_point,
+                  source=_sm.get(torpedo, '_source_ship'),
                   normal=hit_normal, ship_instances=ship_instances,
                   weapon_type="torpedo", hardpoint_weapon=torpedo)
     effect_queue.boundary()             # the tick boundary

@@ -13,6 +13,7 @@ ship, exactly as it once did after a live warp. A consumer that compares by
 FRAME never does -- except within the one real system where region anchors
 genuinely put two objects close together.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -246,18 +247,18 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     torp_positive = Torpedo()
     torp_positive.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
     obj_members.put(torp_positive, _velocity=TGPoint3(20.0, 0.0, 0.0))  # lands exactly on victim
-    torp_positive._ttl = 30.0
-    torp_positive._source_ship = src
-    torp_positive._damage = 100.0
+    _sm.put(torp_positive, _ttl=30.0)
+    _sm.put(torp_positive, _source_ship=src)
+    _sm.put(torp_positive, _damage=100.0)
     register(torp_positive)
 
     # Negative check: lands exactly on the shared ARRIVAL point this tick.
     torp_negative = Torpedo()
     torp_negative.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
     obj_members.put(torp_negative, _velocity=TGPoint3(0.0, 6.0, 0.0))
-    torp_negative._ttl = 30.0
-    torp_negative._source_ship = src
-    torp_negative._damage = 100.0
+    _sm.put(torp_negative, _ttl=30.0)
+    _sm.put(torp_negative, _source_ship=src)
+    _sm.put(torp_negative, _damage=100.0)
     register(torp_negative)
     assert torp_negative.GetContainingSet() is sets["Ona1"]
 
@@ -446,9 +447,9 @@ def test_a_setless_object_is_not_struck_by_a_torpedo_that_would_hit_it(world):
     t = Torpedo()
     t.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
     obj_members.put(t, _velocity=TGPoint3(0.0, 6.0, 0.0))  # lands exactly on loose's position
-    t._ttl = 30.0
-    t._source_ship = src
-    t._damage = 100.0
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
 
     torp_hits = projectiles.update_all(1.0, [loose])

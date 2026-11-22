@@ -9,6 +9,7 @@ and begin's protocol errors. The kernel's
 walk itself is pinned by native/tests/combat/k3_projectiles_test.cc; the
 native-vs-Python differential is Task 5's. Floats compare by .hex().
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -88,11 +89,11 @@ def world():
 
 def _fire(w, at, vel, target=None):
     t = Torpedo()
-    t._source_ship = w.src
+    _sm.put(t, _source_ship=w.src)
     t.SetTranslateXYZ(*at)
     obj_members.put(t, _velocity=TGPoint3(*vel))
     if target is not None:
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
     projectiles.register(t)          # joins the source's set; a table row
     assert "_k3_row" in t.__dict__
     return t
@@ -123,7 +124,7 @@ def test_done_layout_writes_and_expiry_order(world):
     assert kinds == {"DONE": 0}
     hit = _fire(w, (0.0, 40.0, 0.0), (0.0, 600.0, 0.0))
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
-    ttl._age = 59.99
+    _sm.put(ttl, _age=59.99)
     st = nc.step_scan()
     assert st.ok
     assert _begin() is None
@@ -170,7 +171,7 @@ def test_untraced_done_builds_no_write_log(world):
     kernel M's `trace` pattern)."""
     w = world
     ttl = _fire(w, (0.0, -500.0, 0.0), (0.0, 600.0, 0.0))
-    ttl._age = 1.5
+    _sm.put(ttl, _age=1.5)
     assert nc.step_scan().ok
     assert _begin() is None
     rec = _h.combat_k3_next()

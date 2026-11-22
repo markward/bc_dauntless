@@ -91,11 +91,19 @@ def launch_torpedo(pSet, announce=False):
     from engine.appc.math import TGPoint3
     torp = projectiles.Torpedo()
     torp.SetTranslateXYZ(0, 100, 0)
-    torp._velocity = TGPoint3(0, -50, 0)
+    _sm.put(torp, _velocity=TGPoint3(0, -50, 0))
     projectiles.register(torp)
     pSet.AddObjectToSet(torp, "Torp")
     if announce:
-        projectiles._post_set_transition(torp, entered=True)
+        # ET_TORPEDO_ENTERED_SET as the launch's set join posts it (the C
+        # registration, torpedoes_native.cc post_set_transition: source and
+        # destination the torpedo).
+        import App
+        evt = App.TGEvent_Create()
+        evt.SetEventType(App.ET_TORPEDO_ENTERED_SET)
+        evt.SetSource(torp)
+        evt.SetDestination(torp)
+        App.g_kEventManager.AddEvent(evt)
 
 
 def _equipped_ship(x, y):

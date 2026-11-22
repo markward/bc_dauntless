@@ -32,8 +32,8 @@ def test_torpedo_homes_to_target_and_damages_hull(galaxy_red, target_ship_at,
     # BC's actual walk-out: no tube ever fires backward at a forward target).
     assert len(projectiles._active) == 1
     torp = projectiles._active[0]
-    assert torp._velocity.y > 0.0
-    assert torp._target_ship is target
+    assert _sm.get(torp, '_velocity').y > 0.0
+    assert _sm.get(torp, '_target_ship') is target
 
     # STRICT impact expectation (Task 7): every launch is now forward-facing
     # and cone-gated onto the resolved aim point, so the homing torpedo

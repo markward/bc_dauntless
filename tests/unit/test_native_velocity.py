@@ -6,6 +6,7 @@ three doubles, the row's or the parked record's), so no object holds an
 arbitrary value for the copy to convert: the dict-held-value tests of the
 descriptor era (a non-float component, a non-point object, a TGPoint3
 subclass) are retired with the descriptor."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import struct
 
@@ -73,9 +74,9 @@ def test_torpedo_velocity_copy():
     obj_members.put(t, _velocity=TGPoint3(1.0, 2.0, 3.0))
     a = t.GetVelocityTG()
     assert type(a) is TGPoint3 and (a.x, a.y, a.z) == (1.0, 2.0, 3.0)
-    assert a is not t.GetVelocityTG() and a is not t._velocity
+    assert a is not t.GetVelocityTG() and a is not _sm.get(t, '_velocity')
     a.Subtract(TGPoint3(1.0, 1.0, 1.0))
-    assert t._velocity.x == 1.0
+    assert _sm.get(t, '_velocity').x == 1.0
 
 
 @pytest.mark.parametrize("fn", [PhysicsObjectClass.GetVelocityTG,

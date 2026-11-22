@@ -39,9 +39,11 @@ GETTERS = (
     # ArtificialIntelligence.GetShip left this table with C runtime phase 2
     # Task 17: a METHOD of the native AI node now (methods/ai.def), its
     # `_ship` a C member; tests/unit/test_ai_native_objects.py pins it.
-    # Torpedo.GetDamage became a slot getter in Stage 7b Task 5 (review M1):
-    # its entry is in native/src/host/methods/projectile.def.
-    ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage"),
+    # Torpedo.GetDamage, a slot getter since Stage 7b Task 5 (review M1),
+    # left this table with C runtime phase 2 Task 11c: a C function over the
+    # torpedo's native record (torpedoes_native.h);
+    # tests/unit/test_stage7b_torpedo_c_reads.py pins it against its frozen
+    # body (oracle_app_getters.TORPEDO_GETTERS).
     # TGTimerManager.get_time left the slot getters in Stage 8a (Task 8a.3):
     # it is a fixed C getter over the manager's native timer table now
     # (native/src/host/methods/timer.def; pinned by the recorded timer

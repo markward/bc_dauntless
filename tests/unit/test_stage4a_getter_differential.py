@@ -111,8 +111,8 @@ def _assert_same(c, py, where):
     """The C getter's outcome is the body's: the same object (`is`), or the
     same exception. A __getattr__ stub is a fresh object per call in BOTH,
     so two stubs agree when their type and state do. So is a float a
-    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, an
-    OwnedTorpFloat over the torpedo's native table): two floats agree when
+    C++-owned field hands back (Torpedo._damage since Stage 7b Task 5, the
+    torpedo's native record since C runtime phase 2 Task 11c): two floats agree when
     their bit patterns do (value, sign of zero and NaN payload alike); 8a
     did the same for GetGameTime."""
     if c[0] == py[0] == "value":
@@ -264,8 +264,7 @@ def _scene_env(monkeypatch, tmp_path):
 #: Getters a scene leaves no live object for: the motion scene has no AI
 #: and fires nothing, so no torpedo (golden_fight._motion_branches: "no
 #: weapon rows").
-_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip"),
-                               ("engine.appc.projectiles", "GetDamage")}}
+_ABSENT = {"motion_branches": {("engine.appc.ai", "GetShip")}}
 
 
 @pytest.mark.parametrize("scene", _SCENES)

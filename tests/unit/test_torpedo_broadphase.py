@@ -8,6 +8,7 @@ apart). The rejection is TransformStore.sweep_candidates now; only the pairs
 it returns reach the narrow tests, in ship order, first hit wins -- so the
 hits are exactly the ones a test of every pair finds.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -48,9 +49,9 @@ def _torp(src, x, y, z, vx, vy, vz):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
     obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
-    t._ttl = 30.0
-    t._source_ship = src
-    t._damage = 10.0
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=10.0)
     register(t)
     return t
 

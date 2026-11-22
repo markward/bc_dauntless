@@ -30,6 +30,7 @@
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers
 #include "weapons_native.h"       // the weapon family
+#include "torpedoes_native.h"     // the torpedo
 
 #include <cstdint>
 #include <cstring>

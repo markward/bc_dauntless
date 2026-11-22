@@ -23,20 +23,20 @@ def test_dumbfire_no_target_torpedo_expires_on_ttl(galaxy_red):
     # ready tube's CanFire() fails the stagger gate at the same instant).
     assert len(projectiles._active) == 1
     torp = projectiles._active[0]
-    assert torp._target_ship is None
-    assert torp._velocity.Length() > 0.0
+    assert _sm.get(torp, '_target_ship') is None
+    assert _sm.get(torp, '_velocity').Length() > 0.0
 
     # Snapshot initial velocity.
-    vx0, vy0, vz0 = torp._velocity.x, torp._velocity.y, torp._velocity.z
+    vx0, vy0, vz0 = _sm.get(torp, '_velocity').x, _sm.get(torp, '_velocity').y, _sm.get(torp, '_velocity').z
 
     # Tick 5s — well within 60s TTL, no targets in this test.
     for _ in range(50):
         _advance_combat([ship], dt=0.1)
 
     # Velocity unchanged (no steering).
-    assert torp._velocity.x == vx0
-    assert torp._velocity.y == vy0
-    assert torp._velocity.z == vz0
+    assert _sm.get(torp, '_velocity').x == vx0
+    assert _sm.get(torp, '_velocity').y == vy0
+    assert _sm.get(torp, '_velocity').z == vz0
     # Still active.
     assert len(projectiles._active) == 1
 

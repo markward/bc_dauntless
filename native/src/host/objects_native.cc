@@ -9,6 +9,7 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+#include "torpedoes_native.h"
 #include "ships_native.h"
 
 #include "instance_dict.h"
@@ -2402,18 +2403,33 @@ PyObject* py_set_containing_set(PyObject*, PyObject* const* args, Py_ssize_t nar
         PyErr_SetString(PyExc_TypeError, "object_set_containing_set(obj, set)");
         return nullptr;
     }
-    PyObject* o = args[0];
-    PyObject* s = args[1];
+    if (set_containing_set(args[0], args[1]) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+}  // namespace
+
+// A torpedo's record follows (torpedoes_native.h containing_set_written):
+// its table row's `cset` and the incoming-torpedo scan's group, after the
+// object's own write (the deleted Torpedo._containing_set property's order).
+int set_containing_set(PyObject* o, PyObject* s) {
     const int obj = is_object(o);
-    if (obj < 0) return nullptr;
-    if (obj == 0) {
-        if (PyObject_SetAttrString(o, "_containing_set", s) < 0) return nullptr;
-        Py_RETURN_NONE;
-    }
+    if (obj < 0) return -1;
+    if (obj == 0) return PyObject_SetAttrString(o, "_containing_set", s);
     Write w;
-    if (!wrec(o, &w, "ObjectClass._containing_set")) return nullptr;
+    if (!wrec(o, &w, "ObjectClass._containing_set")) return -1;
+    const bool torp = torpedoes::is_torpedo(o);
+    PyObject* old = nullptr;  // NEW, the set it was in (a torpedo's)
+    if (torp) {
+        old = get_containing_set(o, nullptr);
+        if (old == nullptr) return -1;
+        w.r = rec(o);  // the read above ran no Python that moves the record
+    }
     PyObject* d = PyObject_GenericGetDict(o, nullptr);
-    if (d == nullptr) return nullptr;
+    if (d == nullptr) {
+        Py_XDECREF(old);
+        return -1;
+    }
     int rc;
     if (s == Py_None) {
         rc = PyDict_DelItem(d, n.keep);
@@ -2425,11 +2441,21 @@ PyObject* py_set_containing_set(PyObject*, PyObject* const* args, Py_ssize_t nar
         rc = PyDict_SetItem(d, n.keep, s);
     }
     Py_DECREF(d);
-    if (rc < 0) return nullptr;
+    if (rc < 0) {
+        Py_XDECREF(old);
+        return -1;
+    }
     w.r->_containing_set = set_ref(s);
     w.done();
-    Py_RETURN_NONE;
+    if (torp) {
+        rc = torpedoes::containing_set_written(o, old, s);
+        Py_DECREF(old);
+        return rc;
+    }
+    return 0;
 }
+
+namespace {
 
 // object_refresh_containing_set(obj): the record's set handle re-derived
 // from the kept set (its Set row's handle now, -2 for a set with none, -1

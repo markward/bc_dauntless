@@ -64,7 +64,7 @@ def _place_one_step_outside_the_bubble(t, dt):
     these tests used to — is unreachable in flight now that the bubble stops
     the shot 1.55 GU earlier; the torpedo would already be inside, which is the
     fall-through-to-hull case, not the shield case."""
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     t.SetTranslateXYZ(0.0, GALAXY_HALF[1] * SQRT3 + 0.5 * step, 0.0)
 
 
@@ -72,9 +72,9 @@ def _torpedo_inbound(src, tgt, speed_gu_s=55.0):
     """A photon torpedo closing on the bow along -Y. Shooter, target and
     torpedo share one set: a torpedo only strikes a ship in its own set."""
     t = Torpedo()
-    t._damage = 500.0
+    _sm.put(t, _damage=500.0)
     _sm.put(t, _damage_radius_factor=0.13)
-    t._source_ship = src
+    _sm.put(t, _source_ship=src)
     obj_members.put(t, _velocity=TGPoint3(0.0, -speed_gu_s, 0.0))
     register(t)
     share_one_set(t, src, tgt)
@@ -217,7 +217,7 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     bubble_y = GALAXY_HALF[1] * SQRT3
     # One step outside the bubble — and still well outside the bounding
     # sphere, so the OLD rule would not have registered a hit this tick at all.
@@ -237,7 +237,7 @@ def test_torpedo_with_shields_down_still_uses_the_hull_path():
     tgt.GetShields().TurnOff()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     bubble_y = GALAXY_HALF[1] * SQRT3
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
 
@@ -255,7 +255,7 @@ def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    speed = abs(t._velocity.y)
+    speed = abs(_sm.get(t, '_velocity').y)
     obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, -speed))  # straight down onto the dorsal
     step = speed * dt
     bubble_z = GALAXY_HALF[2] * SQRT3

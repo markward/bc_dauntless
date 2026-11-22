@@ -38,12 +38,12 @@ def test_guide_homes_on_center_mass_ignoring_subsystem_lock():
     t.SetTranslateXYZ(100.0, -50.0, 0.0)
     obj_members.put(t, _velocity=TGPoint3(-10.0, 0.0, 0.0))
     _sm.put(t, _max_angular_accel=1000.0)              # ample turn authority
-    t._target_ship = ship
+    _sm.put(t, _target_ship=ship)
     share_one_set(t, ship)                     # homing is same-set only
 
     _guide(t, dt=0.05)
-    speed = t._velocity.Length()
-    dir_y = t._velocity.y / speed
+    speed = _sm.get(t, '_velocity').Length()
+    dir_y = _sm.get(t, '_velocity').y / speed
     # Bearing to hull centre from (100,-50,0): (-100,50,0) normalized -> y ~= 0.4472
     # Bearing to subsystem from (100,-50,0): (-100,100,0) normalized -> y ~= 0.7071
     assert dir_y == pytest.approx(0.4472, abs=1e-3)
@@ -60,10 +60,10 @@ def _torp_at(x, y, z, vx, vy, vz, ttl=30.0, age=0.0, src=None):
     t = Torpedo()
     t.SetTranslateXYZ(x, y, z)
     obj_members.put(t, _velocity=TGPoint3(vx, vy, vz))
-    t._ttl = ttl
-    t._age = age
-    t._source_ship = src
-    t._damage = 100.0
+    _sm.put(t, _ttl=ttl)
+    _sm.put(t, _age=age)
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _damage=100.0)
     register(t)
     return t
 
@@ -94,7 +94,7 @@ def test_torpedo_position_advances_by_velocity_dt():
     t = _torp_at(0, 0, 0, 10, 0, 0)
     update_all(dt=0.1, all_ships=[])
     assert t.GetTranslate().x == pytest.approx(1.0)
-    assert t._age == pytest.approx(0.1)
+    assert _sm.get(t, '_age') == pytest.approx(0.1)
 
 
 def test_torpedo_ttl_expires_removes_from_registry():
@@ -143,35 +143,35 @@ def test_homing_torpedo_steers_toward_target():
     src = _FakeShip(-100, 0, 0)
     target = _FakeShip(0, 100, 0, radius=1.0)
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
-    t._target_ship = target
-    t._guidance_lifetime = 10.0
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=10.0)
     _sm.put(t, _max_angular_accel=1.0)
     update_all(dt=0.1, all_ships=[src, target])
-    assert t._velocity.y > 0.5
-    assert t._velocity.x < 10.0
-    speed = (t._velocity.x**2 + t._velocity.y**2 + t._velocity.z**2) ** 0.5
+    assert _sm.get(t, '_velocity').y > 0.5
+    assert _sm.get(t, '_velocity').x < 10.0
+    speed = (_sm.get(t, '_velocity').x**2 + _sm.get(t, '_velocity').y**2 + _sm.get(t, '_velocity').z**2) ** 0.5
     assert speed == pytest.approx(10.0, abs=0.01)
 
 
 def test_dumbfire_velocity_unchanged():
     src = _FakeShip(-100, 0, 0)
     t = _torp_at(0, 0, 0, 10, 0, 0, src=src)
-    t._target_ship = None
+    _sm.put(t, _target_ship=None)
     update_all(dt=0.1, all_ships=[src])
-    assert t._velocity.x == 10.0
-    assert t._velocity.y == 0.0
+    assert _sm.get(t, '_velocity').x == 10.0
+    assert _sm.get(t, '_velocity').y == 0.0
 
 
 def test_homing_past_guidance_lifetime_stops_steering():
     src = _FakeShip(-100, 0, 0)
     target = _FakeShip(0, 100, 0)
     t = _torp_at(0, 0, 0, 10, 0, 0, age=5.0, src=src)
-    t._target_ship = target
-    t._guidance_lifetime = 3.0
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _guidance_lifetime=3.0)
     _sm.put(t, _max_angular_accel=1.0)
-    initial_vx = t._velocity.x
+    initial_vx = _sm.get(t, '_velocity').x
     update_all(dt=0.1, all_ships=[src, target])
-    assert t._velocity.x == initial_vx
+    assert _sm.get(t, '_velocity').x == initial_vx
 
 
 def test_torpedo_uses_host_ray_trace_mesh_when_supplied(monkeypatch):

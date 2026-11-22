@@ -195,8 +195,9 @@ def _table_class(monkeypatch, name, entries, bases=()):
 
 
 _OBJ_ID = ("TGObject", "GetObjID")             # a slot getter: _obj_id
-# A slot getter (ShipClass.GetTarget was one until C runtime phase 2 Task 13).
-_CONTAINING = ("Torpedo", "GetDamage")  # a slot getter: _damage
+# A slot getter (ShipClass.GetTarget was one until C runtime phase 2 Task 13,
+# Torpedo.GetDamage until Task 11c).
+_CONTAINING = ("TGEvent", "GetSource")  # a slot getter: _source
 _GAME_TIME = ("_UtopiaModule", "GetGameTime")  # a global call
 
 
@@ -223,10 +224,10 @@ def test_install_all_checks_and_records_installed(monkeypatch):
     c_getters.install(C)
     c_getters.install_all()
     assert c_getters.INSTALLED == ((C, "GetObjID", "_obj_id"),
-                                   (C, "GetDamage", "_damage"))
+                                   (C, "GetSource", "_source"))
     o = C()
-    o._obj_id, o._damage = 1, 2
-    assert (o.GetObjID(), o.GetDamage()) == (1, 2)
+    o._obj_id, o._source = 1, 2
+    assert (o.GetObjID(), o.GetSource()) == (1, 2)
     assert C.GetObjID.__doc__ == _h.method_table_info(_mid(*_OBJ_ID))["doc"]
 
 

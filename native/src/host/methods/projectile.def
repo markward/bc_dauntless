@@ -2,12 +2,34 @@
 //
 // X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
 // c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
-// why"). The registry (method_table.cc) is generated from it; c_getters.install
-// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
-// checks it against BC's surface.
+// why"), EXTENSION(Class, Name, "ours: why"). The registry (method_table.cc)
+// is generated from it; c_getters.install asks for a class's entries. Edit
+// here only; tests/unit/test_method_table.py checks it against BC's surface.
+//
+// C runtime phase 2 Task 11c: every App method of Torpedo, over the torpedo
+// record (its K3 table row, else its parked record: torpedoes_native.h).
 
 // ── Torpedo ─────────────────────────────────────────────────────────────────
-METHOD(Torpedo, GetDamage, SLOT(_damage), METH_NOARGS)
+METHOD(Torpedo, CreateTorpedoModel, torpedoes::create_torpedo_model, METH_FASTCALL | METH_KEYWORDS)
+DOC(Torpedo, CreateTorpedoModel,
+    "The torpedo-style visual fields (textured core + glow + flares quads), then\n"
+    "the cached visual record (native_combat.torpedo_visual_changed).")
+METHOD(Torpedo, CreateDisruptorModel, torpedoes::create_disruptor_model, METH_FASTCALL | METH_KEYWORDS)
+DOC(Torpedo, CreateDisruptorModel,
+    "Populate the bolt's render fields for a disruptor/pulse-weapon shot.\n"
+    "\n"
+    "BC builds a procedural two-color tapered-tube bolt, NOT a textured\n"
+    "quad (audited weapon-firing-mechanics.md §5.5): a 12-segment\n"
+    "longitudinal ring swept around the travel axis, cross-section taper\n"
+    "profile {0.9927, 0.9727, 0.9273, 0.7273} x width, vertex-colored by\n"
+    "the outer shell + core colors, re-oriented to velocity each frame by\n"
+    "the renderer.  No texture, no light, no controller.  We store the\n"
+    "authentic construction args directly; the torpedo quad fields\n"
+    "(core/glow textures, sizes, flares) stay at their defaults -- a\n"
+    "disruptor bolt never touches them.")
+METHOD(Torpedo, SetDamage, torpedoes::set_damage, METH_O)
+DOC(Torpedo, SetDamage, "The payload damage, float(v) (the hit K3 applies).")
+METHOD(Torpedo, GetDamage, torpedoes::get_damage, METH_NOARGS)
 DOC(Torpedo, GetDamage,
     "Payload damage. Read by `AI/Preprocessors.py:709` to total the\n"
     "damage already inbound on a target before deciding to add to it.\n"
@@ -28,3 +50,40 @@ DOC(Torpedo, GetTargetID,
     "Without this, the comparison read a truthy `_Stub`, `_Stub == id` was\n"
     "always False, and the estimate silently stayed 0.0 -- the failure being\n"
     "invisible rather than loud is exactly why it survived.")
+METHOD(Torpedo, SetTargetOffset, torpedoes::set_target_offset, METH_O)
+DOC(Torpedo, SetTargetOffset,
+    "SWIG `Torpedo.SetTargetOffset` (App.py:5931); MissionLib.py:3245\n"
+    "passes the aimed subsystem's local position. A copy of a TGPoint3,\n"
+    "else None.")
+METHOD(Torpedo, GetTargetOffset, torpedoes::get_target_offset, METH_NOARGS)
+DOC(Torpedo, GetTargetOffset, "The target-local aim offset SetTargetOffset stored (a fresh TGPoint3), or None.")
+EXTENSION(Torpedo, GetTargetOffset, "ours: the offset SetTargetOffset stored (a fresh TGPoint3), or None")
+METHOD(Torpedo, _set_launch_offset, torpedoes::set_launch_offset, METH_O)
+EXTENSION(Torpedo, _set_launch_offset, "ours: SetTargetOffset at launch, the launcher's fire-time TGPoint3 copy or None")
+DOC(Torpedo, _set_launch_offset,
+    "SetTargetOffset at launch: `offset` a TGPoint3 copy (the launcher's,\n"
+    "read at fire time) or None.")
+METHOD(Torpedo, SetDamageRadiusFactor, torpedoes::set_damage_radius_factor, METH_O)
+DOC(Torpedo, SetDamageRadiusFactor, "The splash radius factor, float(v) (weapon_splash_radius's R_hit).")
+METHOD(Torpedo, GetDamageRadiusFactor, torpedoes::get_damage_radius_factor, METH_NOARGS)
+DOC(Torpedo, GetDamageRadiusFactor, "The splash radius factor SetDamageRadiusFactor stored.")
+METHOD(Torpedo, SetGuidanceLifetime, torpedoes::set_guidance_lifetime, METH_O)
+DOC(Torpedo, SetGuidanceLifetime, "The guidance lifetime and its initial value, float(v) each.")
+METHOD(Torpedo, SetLifetime, torpedoes::set_lifetime, METH_O)
+DOC(Torpedo, SetLifetime, "The time to live, float(v).")
+METHOD(Torpedo, SetMaxAngularAccel, torpedoes::set_max_angular_accel, METH_O)
+DOC(Torpedo, SetMaxAngularAccel, "The guidance's maximum angular acceleration, float(v).")
+METHOD(Torpedo, SetNetType, torpedoes::set_net_type, METH_O)
+DOC(Torpedo, SetNetType, "No-op (multiplayer).")
+METHOD(Torpedo, GetVelocityTG, torpedoes::get_velocity_tg, METH_NOARGS)
+DOC(Torpedo, GetVelocityTG,
+    "Current in-flight velocity as a FRESH copy. The copy is load-bearing:\n"
+    "SDK EvadeTorps.UpdateTorpInfo:114-115 does\n"
+    "``vVelocity = pTorp.GetVelocityTG(); vVelocity.Subtract(pShip...)`` --\n"
+    "handing back the live vector would let that in-place Subtract corrupt\n"
+    "the torpedo's real velocity.")
+METHOD(Torpedo, SetRadius, torpedoes::set_radius, METH_O)
+EXTENSION(Torpedo, SetRadius, "ours: ObjectClass.SetRadius plus the proximity walk's sized-torpedo tracking")
+DOC(Torpedo, SetRadius,
+    "ObjectClass.SetRadius (the native record: GetRadius reads it), then the\n"
+    "proximity walk's sized-torpedo tracking (projectiles._radius_set).")

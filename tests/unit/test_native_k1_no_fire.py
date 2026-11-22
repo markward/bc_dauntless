@@ -135,7 +135,7 @@ def test_no_fire_after_shot_keeps_shot(monkeypatch):
         assert c["k1_no_fire"]["launch"] == 1, c["k1_no_fire"]
         assert sum(c["k1_no_fire"].values()) == 1, c["k1_no_fire"]
         assert c["k1_logged"]["tube_launch"] == 1, c["k1_logged"]
-        assert len(spawned) == 1 and spawned[0]._target_ship is \
+        assert len(spawned) == 1 and _sm.get(spawned[0], '_target_ship') is \
             w.ships["Ahead"]
         assert a.GetNumReady() == 0 and b.GetNumReady() == 1
         assert _sm.get(torps, '_last_weapon_idx') == 0

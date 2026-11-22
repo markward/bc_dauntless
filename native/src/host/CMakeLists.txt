@@ -28,6 +28,7 @@ set(HOST_BINDINGS_SOURCES
     subsystem_deliveries.cc
     radiation_chunk.cc
     weapons_native.cc
+    torpedoes_native.cc
     ships_native.cc
     object_ids.cc
     set_members.cc

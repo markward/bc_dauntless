@@ -135,9 +135,9 @@ def fire(src, at, vel, target=None, offset=None, ttl=None, guidance=None,
     target-local `offset`, if given), with the SDK setters for TTL, guidance
     window and turn rate. Registered, so it joins the source's set."""
     t = Torpedo()
-    t._source_ship = src
+    _sm.put(t, _source_ship=src)
     t.SetTranslateXYZ(*at)
-    t._velocity = TGPoint3(*vel)
+    _sm.put(t, _velocity=TGPoint3(*vel))
     t.SetDamage(damage)
     if ttl is not None:
         t.SetLifetime(ttl)
@@ -146,7 +146,7 @@ def fire(src, at, vel, target=None, offset=None, ttl=None, guidance=None,
     if accel is not None:
         t.SetMaxAngularAccel(accel)
     if target is not None:
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
         if offset is not None:
             t.SetTargetOffset(offset)
     projectiles.register(t)

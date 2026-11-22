@@ -273,9 +273,25 @@ def _sub_old_read(obj, name):
     return sub_members.get(obj, name)
 
 
+def _torp_old_read(obj, name):
+    """A torpedo's native record member (C runtime phase 2 Task 11c): the
+    old code's `torp.<name>` read the deleted descriptor's value, which is
+    the record's (torpedoes_native.h). AttributeError when `obj` is no
+    Torpedo or `name` is no member."""
+    import _dauntless_host as _h
+    from engine.appc.projectiles import Torpedo
+    if not isinstance(obj, Torpedo) or name not in _h.torpedo_member_names():
+        raise AttributeError(name)
+    return _h.torpedo_member(obj, name)
+
+
 def _old_read(obj, name):
     try:
         return _sub_old_read(obj, name)
+    except AttributeError:
+        pass
+    try:
+        return _torp_old_read(obj, name)
     except AttributeError:
         pass
     if name in RECORD_READS:

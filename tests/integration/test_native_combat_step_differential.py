@@ -210,12 +210,12 @@ class _Scene:
         return _name(obj)
 
     def torp_row(self, t):
-        g = lambda name: getattr(t, name, None)  # noqa: E731
-        return (self.label(t), _vec(t.GetTranslate()), _vec(t._velocity),
+        g = lambda name: _sm.get(t, name, None)  # noqa: E731
+        return (self.label(t), _vec(t.GetTranslate()), _vec(_sm.get(t, '_velocity')),
                 self.label(g("_target_ship")), _vec(g("_target_offset")),
                 _t(g("_damage")), _t(g("_damage_radius_factor")),
                 _t(g("_ttl")), _t(g("_age")), _t(g("_guidance_lifetime")),
-                _t(g("_max_angular_accel")), self.label(t._source_ship),
+                _t(g("_max_angular_accel")), self.label(_sm.get(t, '_source_ship')),
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def run(self, ticks_per_frame):

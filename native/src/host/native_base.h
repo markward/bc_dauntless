@@ -100,6 +100,11 @@ struct Object {
     // Subsystem row, as `parked` is an ObjectClass's. nullptr for every
     // other object. Freed with the object.
     dauntless::combat::SubsystemRow* sub_parked;
+    // THE PARKED TORPEDO RECORD (C runtime phase 2 Task 11c;
+    // torpedoes_native.h): a Torpedo's record while it has no K3 table
+    // row, as `parked` is an ObjectClass's. nullptr for every other object
+    // and while the row holds it. Freed with the object.
+    dauntless::combat::TorpedoRow* torp_parked;
     // A family's own native index (objects_native.h: an ObjectGroup's slot
     // in THE GROUP REGISTRY), -1 for none. Frees nothing.
     std::int64_t aux;

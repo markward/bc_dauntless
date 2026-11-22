@@ -219,15 +219,15 @@ def _native_guide(t, dt, use_memo=False):
     if r[0] == "steer_point":
         asked = True
         target_h, speed, torp_pos = r[1]
-        target = t._target_ship
+        target = _sm.get(t, '_target_ship')
         assert target_h == _slot(target)
         off = frames.offset_between(frames.containing_set(t),
                                     frames.containing_set(target))
-        saved_key = t._mount_key
+        saved_key = _sm.get(t, '_mount_key')
         p = oracle_k3._steer_point(t, target, off)
         r = _h.combat_test_guide_torpedo_resume(
             _row(t), dt, target_h, speed, torp_pos, _xyz(p))
-        t._mount_key = saved_key
+        _sm.put(t, _mount_key=saved_key)
         assert r[0] == "done", r
     if r[0] != "done":
         return r[0], r[1], None, asked, None
@@ -236,29 +236,30 @@ def _native_guide(t, dt, use_memo=False):
 
 
 def _latch(t):
-    src, tgt = t._source_ship, t._target_ship
+    src, tgt = _sm.get(t, '_source_ship'), _sm.get(t, '_target_ship')
     if src is None or tgt is None:
         return None
     return _h.combat_latched(_slot(src), _slot(tgt))
 
 
 def _python_guide(t, dt):
-    # The guide fields are owned by the row (Stage 3c): every read is a
-    # fresh point, so a write is seen at the setter, not by identity.
+    # The guide fields are the torpedo record's (C runtime phase 2 Task
+    # 11c): every read is a fresh point, so a write is seen at the oracle's
+    # one writer (sub_members.put), not by identity.
     written = set()
-    orig = nc._OwnedTorp.__set__
+    orig = _sm.put
 
-    def spy(field, obj, value):
+    def spy(obj, **members):
         if obj is t:
-            written.add(field._name)
-        return orig(field, obj, value)
+            written.update(members)
+        return orig(obj, **members)
 
-    nc._OwnedTorp.__set__ = spy
+    _sm.put = spy
     try:
         oracle_k3._guide(t, dt)
     finally:
-        nc._OwnedTorp.__set__ = orig
-    writes = [(n, _hx(getattr(t, n))) for n in GUIDE_FIELDS if n in written]
+        _sm.put = orig
+    writes = [(n, _hx(_sm.get(t, n))) for n in GUIDE_FIELDS if n in written]
     return writes, _latch(t)
 
 
@@ -269,7 +270,7 @@ def _compare_guide(t, dt, use_memo=False):
     asked for the steer point). `_compare_guide.attributed` counts the
     native attributions."""
     _reset_sensors()
-    key = t._mount_key
+    key = _sm.get(t, '_mount_key')
     status, writes, latch, asked, mount = _native_guide(t, dt, use_memo)
     assert status == "done", (status, writes)
     _reset_sensors()
@@ -278,8 +279,8 @@ def _compare_guide(t, dt, use_memo=False):
     assert latch == py_latch
     if mount is not None:
         _compare_guide.attributed += 1
-        new = t._mount_key      # owned (Stage 3c): a fresh tuple each read
-        assert new != key and new[0] is t._target_ship
+        new = _sm.get(t, '_mount_key')      # owned (Stage 3c): a fresh tuple each read
+        assert new != key and new[0] is _sm.get(t, '_target_ship')
         assert _slot(new[4]) == mount
     return writes, asked
 
@@ -395,13 +396,13 @@ def test_advance_matches(world):
         if t not in projectiles._active:
             t = w.torp = Torpedo()
             projectiles.register(t)
-        t._target_ship = None
+        _sm.put(t, _target_ship=None)
         t.SetTranslateXYZ(prev.x, prev.y, prev.z)
         obj_members.put(t, _velocity=vel)
-        t._age, t._ttl = age, ttl
+        _tv = age, ttl; _sm.put(t, _age=_tv[0]); _sm.put(t, _ttl=_tv[1])
         projectiles.update_all(dt, [])
         assert _hx(t.GetTranslate()) == _hx(got[0]), mode
-        assert t._age.hex() == got[1].hex(), mode
+        assert _sm.get(t, '_age').hex() == got[1].hex(), mode
         assert (t not in projectiles._active) is got[2], mode
         expired += got[2]
         kept += not got[2]
@@ -425,8 +426,8 @@ def test_steer_point_matches(world):
         off = rng.choice(((0.0, 0.0, 0.0), (-0.0, 0.0, -0.0),
                           (1000.5, -20.25, 3.0), (rng.uniform(-9, 9), 0.0,
                                                   0.0)))
-        t._target_ship = target
-        t._mount_key = None
+        _sm.put(t, _target_ship=target)
+        _sm.put(t, _mount_key=None)
         if mode == 0:
             t.SetTargetOffset(None)
         elif mode == 5:               # an authored mount: a real subsystem
@@ -439,7 +440,7 @@ def test_steer_point_matches(world):
         oracle_k3._steer_point(t, target, off)
         want = oracle_k3._steer_point(t, target, off)
         offset = _sm.get(t, '_target_offset')
-        mount = t._mount_key[4] if t._mount_key is not None else None
+        mount = _sm.get(t, '_mount_key')[4] if _sm.get(t, '_mount_key') is not None else None
         got = _h.combat_test_steer_point(
             _slot(target), None if offset is None else _xyz(offset),
             _slot(mount), off)
@@ -486,9 +487,9 @@ def test_steer_point_posed_pick_matches(world):
                               tuple(rng.uniform(-3, 3) for _ in range(3))))
         shift = rng.choice(((0.0, 0.0, 0.0), (-0.0, 0.0, 0.0),
                             (100.0, -5.0, 0.25)))
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
         t.SetTargetOffset(TGPoint3(*off))
-        t._mount_key = (target,) + off + (None,)
+        _sm.put(t, _mount_key=(target,) + off + (None,))
         want = oracle_k3._steer_point(t, target, shift)
         got = _h.combat_test_steer_point(_slot(target), off, -1, shift)
         assert _hx(got) == _hx(want), (i, off)
@@ -518,17 +519,17 @@ def _setup_guide_case(w, rng, i):
     dt = rng.choice((1.0 / 60.0, 1.0 / 60.0, 1.0 / 60.0, 0.1, 0.0, 1e-10))
     t.SetTranslateXYZ(*(rng.uniform(-250.0, 250.0) for _ in range(3)))
     obj_members.put(t, _velocity=_rand_vec(rng, 50.0))
-    t._age = rng.uniform(0.0, 4.0)
+    _sm.put(t, _age=rng.uniform(0.0, 4.0))
     t.SetGuidanceLifetime(4.0)
     if rng.random() < 0.3:
-        t._guidance_initial = rng.uniform(0.5, 6.0)
+        _sm.put(t, _guidance_initial=rng.uniform(0.5, 6.0))
     t.SetMaxAngularAccel(rng.choice((0.125, 1.0, 1000.0,
                                      rng.uniform(0.0, 3.0))))
-    t._last_seen_target_pos = (_rand_vec(rng, 250.0) if rng.random() < 0.5
+    _sm.put(t, _last_seen_target_pos=_rand_vec(rng, 250.0) if rng.random() < 0.5
                                else None)
-    t._last_target_vel = _rand_vec(rng, 20.0) if rng.random() < 0.5 else None
+    _sm.put(t, _last_target_vel=_rand_vec(rng, 20.0) if rng.random() < 0.5 else None)
     t.SetTargetOffset(None)
-    t._mount_key = None
+    _sm.put(t, _mount_key=None)
 
     if mode == 1 or mode == 2:            # an aim offset
         subs = _mounted(target)
@@ -541,11 +542,11 @@ def _setup_guide_case(w, rng, i):
         target = w.wb_a1
         w.cloak.InstantCloak()
         if mode == 4:
-            t._last_seen_target_pos = None
+            _sm.put(t, _last_seen_target_pos=None)
         elif rng.random() < 0.2:
-            t._last_seen_target_pos = TGPoint3(NAN, 1.0, 2.0)
-        elif t._last_seen_target_pos is None:
-            t._last_seen_target_pos = _rand_vec(rng, 250.0)
+            _sm.put(t, _last_seen_target_pos=TGPoint3(NAN, 1.0, 2.0))
+        elif _sm.get(t, '_last_seen_target_pos') is None:
+            _sm.put(t, _last_seen_target_pos=_rand_vec(rng, 250.0))
     elif mode == 5:
         obj_members.put(target, _dead=True)
     elif mode == 6:                       # another frame, or no set
@@ -560,15 +561,15 @@ def _setup_guide_case(w, rng, i):
     elif mode == 8:                       # dist < 1e-6 after the writes
         target = w.tgt_a1
         obj_members.put(target, _velocity=TGPoint3(0.0, 0.0, 0.0))
-        t._last_target_vel = None
+        _sm.put(t, _last_target_vel=None)
         p = target.GetWorldLocation()
         t.SetTranslateXYZ(p.x, p.y, p.z)
     elif mode == 9:                       # a NaN aim
         obj_members.put(target, _velocity=TGPoint3(NAN, 0.0, 1.0))
     elif mode == 10:                      # the guidance window edge
-        t._age = rng.choice((4.0, 4.0 + 1e-9, 4.5, 4.0 - 1e-12))
+        _sm.put(t, _age=rng.choice((4.0, 4.0 + 1e-9, 4.5, 4.0 - 1e-12)))
     elif mode == 11:                      # re-emerge: a stale target vel
-        t._last_target_vel = _rand_vec(rng, 2000.0)
+        _sm.put(t, _last_target_vel=_rand_vec(rng, 2000.0))
         dt = 1.0 / 60.0
     elif mode == 12:                      # cross-region: dist_sq_gu
         target = w.tgt_a2
@@ -586,10 +587,10 @@ def _setup_guide_case(w, rng, i):
     elif mode == 14:                      # no source: visible
         src = None
     elif mode == 15:                      # initial 0 / NaN, and a snap
-        t._guidance_initial = rng.choice((0.0, -1.0, NAN, 1e-10))
+        _sm.put(t, _guidance_initial=rng.choice((0.0, -1.0, NAN, 1e-10)))
         t.SetMaxAngularAccel(rng.choice((1e6, 0.0)))
-    t._source_ship = src
-    t._target_ship = target if (i % 37) else None
+    _sm.put(t, _source_ship=src)
+    _sm.put(t, _target_ship=target if (i % 37) else None)
     obj_members.set_containing_set(t, tset)
     return t, dt, mode
 
@@ -629,8 +630,8 @@ def test_guide_missing_frame_asks_first(world, monkeypatch):
     is decided (no can_detect has run), then the same answer as Python."""
     w = world
     t = w.torp
-    t._source_ship = w.src_a1
-    t._target_ship = w.tgt_a2
+    _sm.put(t, _source_ship=w.src_a1)
+    _sm.put(t, _target_ship=w.tgt_a2)
     obj_members.set_containing_set(t, w.sets["K3GeoA1"])
     w.tgt_a2.SetTranslateXYZ(-1000.0, 20.0, 0.0)
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -651,8 +652,8 @@ def test_guide_unvouched_inputs_need_guide(world):
     real IsDead is dead, natively (Stage 3b spec §4.3): no guide."""
     w = world
     t = w.torp
-    t._source_ship = w.src_a1
-    t._target_ship = w.tgt_a1
+    _sm.put(t, _source_ship=w.src_a1)
+    _sm.put(t, _target_ship=w.tgt_a1)
     obj_members.set_containing_set(t, w.sets["K3GeoA1"])
     obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     drift, occ = _clocks()
@@ -662,22 +663,22 @@ def test_guide_unvouched_inputs_need_guide(world):
                                             drift, occ)[0]
 
     assert ask() == "done"
-    t._source_ship = object()                 # a source the mirror cannot name
+    _sm.put(t, _source_ship=object())                 # a source the mirror cannot name
     assert ask() == "guide"
-    t._source_ship = w.src_a1
+    _sm.put(t, _source_ship=w.src_a1)
     # An owned field refuses such a value at the setter (Stage 3c); the
     # kernel's rule for a field flagged unrepresentable still holds.
     with pytest.raises(TypeError):
-        t._last_seen_target_pos = (1.0, 2.0, 3.0)  # neither None nor a point
+        _sm.put(t, _last_seen_target_pos=(1.0, 2.0, 3.0))  # neither None nor a point
     _h.combat_torp_set_unrepresentable(
         _row(t), _h.combat_torp_field_names()["_last_seen_target_pos"])
     assert ask() == "guide"
-    t._last_seen_target_pos = None
+    _sm.put(t, _last_seen_target_pos=None)
     _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 0)
     assert ask() == "done"
     _h.combat_set_i(_slot(w.tgt_a1), nc._fid("is_damageable"), 1)
     assert ask() == "done"
-    t._target_ship = object()
+    _sm.put(t, _target_ship=object())
     assert ask() == "guide"
 
 
@@ -687,7 +688,7 @@ def test_guide_memo_only_for_same_set(world):
     the target out of sensor range, and compare inside a combat step."""
     w = world
     t = w.torp
-    t._source_ship = w.src_a1
+    _sm.put(t, _source_ship=w.src_a1)
     obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.src_a1.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -699,7 +700,7 @@ def test_guide_memo_only_for_same_set(world):
     )
     results = []
     for target, tset, near, far in cases:
-        t._target_ship = target
+        _sm.put(t, _target_ship=target)
         obj_members.set_containing_set(t, tset)
         arms = []
         for arm in ("native", "python"):
@@ -734,14 +735,14 @@ def test_posed_target_picked_spot_steers_at_body_point(world):
     w = world
     t = w.torp
     target = w.tgt_a1
-    t._source_ship = w.src_a1
-    t._target_ship = target
+    _sm.put(t, _source_ship=w.src_a1)
+    _sm.put(t, _target_ship=target)
     obj_members.set_containing_set(t, w.sets["K3GeoA1"])
     obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     pick = (0.5, 1.0, -0.25)
     t.SetTargetOffset(TGPoint3(*pick))
     oracle_k3._steer_point(t, target, (0.0, 0.0, 0.0))     # attributed
-    assert t._mount_key[4] is None
+    assert _sm.get(t, '_mount_key')[4] is None
     try:
         drift, occ = _clocks()
         for deg in (15.0, 40.0, -30.0):

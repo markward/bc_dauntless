@@ -17,6 +17,7 @@ preprocessor wrappers are C callables, as FireScript's Update is
   table installed (method_table.h THE RULE): a Python patch or override of
   one reaches Python callers only.
 """
+from tests.helpers import sub_members as _sm
 import inspect
 import random
 import types
@@ -302,11 +303,11 @@ def _crowd(rng):
 
 def _shuffle_crowd(ship, others, rng):
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    avoid_scenes._velocity(ship, rng)
+    _sm.get(avoid_scenes, '_velocity')(ship, rng)
     for o in others:
         avoid_scenes._place(o, rng, 25)
         if isinstance(o, ShipClass):
-            avoid_scenes._velocity(o, rng)
+            _sm.get(avoid_scenes, '_velocity')(o, rng)
             o.SetRadius(rng.uniform(0.5, 3.0))
 
 

@@ -230,7 +230,7 @@ class TorpedoScene(BeamScene):
                            (0.8, 0.9, 1), 6,
                            (0.3, 1.0, 2.0, 0.5, 0.25, 0.5, 0.3),
                            self.scene.set)
-        self.homing._target_ship = foe
+        _sm.put(self.homing, _target_ship=foe)
         self.homing.SetGuidanceLifetime(100.0)
         self.viewed += [self.band, self.culled, self.homing] + self.crowd
 
@@ -277,11 +277,15 @@ class TorpedoScene(BeamScene):
 
 
 def _first_torpedo_id(monkeypatch):
-    """Number this scene's torpedoes from 1: `projectiles._next_id` is a
-    process-wide counter, so a torpedo's drawn `id` would otherwise depend
-    on the tests run before (the render goldens record it)."""
-    from engine.appc import projectiles
-    monkeypatch.setattr(projectiles, "_next_id", 1)
+    """Number this scene's torpedoes from 1: the registration's id is a
+    process-wide counter (the C registration's since C runtime phase 2
+    Task 11c, `torpedo_set_next_id`), so a torpedo's drawn `id` would
+    otherwise depend on the tests run before (the render goldens record
+    it). The counter is put back when the test ends."""
+    import _dauntless_host as _h
+    from tests.helpers import state_probe
+    prev = _h.torpedo_set_next_id(1)
+    state_probe.restore_on_undo(monkeypatch, prev, _h.torpedo_set_next_id)
 
 
 def _scene_fixture(monkeypatch, host, extended):

@@ -134,6 +134,7 @@ PyObject* nb_new(PyTypeObject* t, PyObject*, PyObject*) {
     b->owns_row = false;
     b->parked = nullptr;
     b->sub_parked = nullptr;
+    b->torp_parked = nullptr;
     b->aux = -1;
     return o;
 }
@@ -158,6 +159,8 @@ void release(Object* b, bool dying) {
         b->parked = nullptr;
         delete b->sub_parked;
         b->sub_parked = nullptr;
+        delete b->torp_parked;
+        b->torp_parked = nullptr;
     }
     if (row >= 0 && !dying) rowobj::release_shadow(row, reinterpret_cast<PyObject*>(b));
     if (row >= 0 || b->xi >= 0) record_free(row, b->xi, b->xi < 0 ? -1 : b->xg);

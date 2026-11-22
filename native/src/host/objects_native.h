@@ -157,6 +157,13 @@ int is_stock_method(PyObject* o, PyObject* name);
 // is no ObjectClass (a debris chunk), its `_containing_set` attribute.
 PyObject* containing_set_of(PyObject* o);
 
+// THE SET DOORS' write of `o`'s containing set (object_set_containing_set):
+// an ObjectClass's record (the set's handle and `_containing_set_keep`),
+// then, for a torpedo, its table row and scan group
+// (torpedoes::containing_set_written); any other object's
+// `_containing_set` attribute. 0, or -1 with the error.
+int set_containing_set(PyObject* o, PyObject* s);
+
 // ── The method table's C functions (methods/object.def) ────────────────────
 // Calling conventions: METH_NOARGS (self, nullptr), METH_O (self, value),
 // METH_FASTCALL | METH_KEYWORDS (self, args, nargs, kwnames).

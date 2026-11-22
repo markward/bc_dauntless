@@ -100,7 +100,7 @@ def test_a_fired_torpedo_carries_the_mod_modules_values(name):
     assert len(projectiles._active) == 1
     torp = projectiles._active[0]
     mod = importlib.import_module(name)
-    assert torp._damage == float(mod.GetDamage())
-    assert torp._guidance_lifetime == float(mod.GetGuidanceLifetime())
+    assert _sm.get(torp, '_damage') == float(mod.GetDamage())
+    assert _sm.get(torp, '_guidance_lifetime') == float(mod.GetGuidanceLifetime())
     assert _sm.get(torp, '_max_angular_accel') == float(mod.GetMaxAngularAccel())
-    assert torp._ttl == float(mod.GetLifetime())
+    assert _sm.get(torp, '_ttl') == float(mod.GetLifetime())

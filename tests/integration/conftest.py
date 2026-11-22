@@ -49,7 +49,7 @@ def combat_set():
     torpedo, collision or splash only reaches objects in its own FRAME
     (engine.systems.frames), and objects in one set are always one frame.
     Unregistered, so no set walk sees it; a torpedo joins it through its
-    shooter (projectiles._join_source_set)."""
+    shooter (projectiles.register's set join)."""
     return App.SetClass_Create()
 
 

@@ -36,6 +36,7 @@
 #include "articulation_native.h"
 #include "subsystem_deliveries.h"
 #include "weapons_native.h"
+#include "torpedoes_native.h"
 #include "subsystems_native.h"
 #include "radiation_chunk.h"
 #include "ships_native.h"
@@ -23213,6 +23214,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // phase 2 Task 9): the record's module functions.
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::weapons::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::torpedoes::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
         throw py::error_already_set();
     if (dauntless::host::radiation_chunk::install(m.ptr()) < 0) throw py::error_already_set();

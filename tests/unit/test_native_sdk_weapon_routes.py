@@ -218,7 +218,7 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
 
     (rw, rl, _), (nw, nl, counts) = k1._launch_arms(monkeypatch, script, 64)
     assert len(nl.spawned) >= 2, rl.events
-    assert all(t._damage == fixture.GetDamage() for t in nl.torps)
+    assert all(_sm.get(t, '_damage') == fixture.GetDamage() for t in nl.torps)
     assert counts["k1_logged"]["tube_launch"] == len(nl.spawned), counts
     assert not any(counts["k1_launch_reasons"].values()), counts
 

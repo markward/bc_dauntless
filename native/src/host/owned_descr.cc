@@ -39,18 +39,9 @@
 // Liveness: a ref's referent is resolved through THE ROW OBJECT TABLE
 // (combat_write_apply.h rowobj; Stage 7e), as combat_row_object does.
 //
-// THE TORPEDO TABLE (Stage 7b Task 5 review M1, the controller's ruling;
-// our design): the torpedo kinds (native_combat._OwnedTorp) take this base
-// too, armed for a torpedo-table read shape. Their row handle is `_k3_row`
-// (not the object's handle) and their row the K3 torpedo table's: a float
-// (OwnedTorpFloat -> combat_torp_get_f), a point (OwnedTorpPoint /
-// OwnedTorpOffset -> combat_torp_get_v: 3 doubles, or for an unset row None
-// when the kind reads None, else the slow body: the offset's keep) or a ref
-// (OwnedTorpRef -> combat_torp_get_ref, re-checked: a handle's object or
-// None for a collected one, -1 None, -2 the slow body: the keep). The same
-// gates as above (armed, dict built and str-keyed, an exact int handle, not
-// off the main thread with a write queued); a stale handle is the slow
-// body's.
+// (The torpedo-table kinds, 4-6, are gone: a torpedo's members are its
+// native record's since C runtime phase 2 Task 11c, torpedoes_native.h, with
+// no descriptor over them.)
 //
 // THE AGGREGATES (Stage 7b Task 6b, the controller's ruling: their Python
 // read over a pybind11 binding cost ≈ 1.1-1.3 µs on Debug; our design): the
@@ -126,10 +117,7 @@ enum Kind : int {
     kScalar = 1,
     kPoint = 2,
     kRef = 3,
-    // The torpedo table's (Stage 7b Task 5 review M1): `_k3_row`.
-    kTorpFloat = 4,
-    kTorpPoint = 5,  // sub 1: an unset row reads None; 0: the slow body
-    kTorpRef = 6,
+    // 4-6 were the torpedo table's (deleted, Task 11c): unknown kinds.
     // The aggregates (Stage 7b Task 6b).
     kFloats = 7,    // sub 1: empty reads None
     kIds = 8,       // sub 0 tuple, 1 frozenset
@@ -161,16 +149,12 @@ struct OwnedDescrObject {
 
 PyObject* g_get_slow = nullptr;  // "_get_slow", interned
 PyObject* g_arm = nullptr;       // "_arm", interned
-PyObject* g_k3_row = nullptr;    // "_k3_row", interned
 
 bool names_ready() {
     if (g_get_slow == nullptr) g_get_slow = PyUnicode_InternFromString("_get_slow");
     if (g_arm == nullptr) g_arm = PyUnicode_InternFromString("_arm");
-    if (g_k3_row == nullptr) g_k3_row = PyUnicode_InternFromString("_k3_row");
-    return g_get_slow != nullptr && g_arm != nullptr && g_k3_row != nullptr;
+    return g_get_slow != nullptr && g_arm != nullptr;
 }
-
-bool is_torp(int kind) { return kind >= kTorpFloat && kind <= kTorpRef; }
 
 // A tuple of floats, or nullptr with an error set.
 PyObject* floats_tuple(const double* v, size_t n) {
@@ -361,49 +345,13 @@ PyObject* row_read(OwnedDescrObject* d, PyObject* obj) {
 #else
     PyObject* dict = k1_built_dict(obj);
     if (dict == nullptr || !method_getters::detail::str_keys_only(dict)) return nullptr;
-    long long h = -1;
-    if (is_torp(d->kind)) {
-        // A torpedo's table row: its `_k3_row` (the torpedo is row-less in
-        // the mirror until its track moves it, Task 11).
-        PyObject* hs = PyDict_GetItemWithError(dict, g_k3_row);  // borrowed
-        if (hs == nullptr) {
-            PyErr_Clear();  // str keys only: a miss raises nothing (kept safe)
-            return nullptr;
-        }
-        if (!PyLong_CheckExact(hs)) return nullptr;
-        int overflow = 0;
-        h = PyLong_AsLongLongAndOverflow(hs, &overflow);
-        if (overflow != 0 || (h == -1 && PyErr_Occurred())) {
-            PyErr_Clear();
-            return nullptr;
-        }
-    } else {
-        // The row handle the object carries (native_base.h); none: the
-        // slow body (the dict path).
-        h = native_base::handle_of(obj);
-        if (h < 0) return nullptr;
-    }
+    // The row handle the object carries (native_base.h); none: the slow
+    // body (the dict path).
+    const long long h = native_base::handle_of(obj);
+    if (h < 0) return nullptr;
     const auto field = static_cast<cb::Field>(d->fid);
-    const auto tfield = static_cast<cb::TorpField>(d->fid);
     try {
         switch (d->kind) {
-            case kTorpFloat:
-                return PyFloat_FromDouble(cb::mirror().torpedoes().get_f(h, tfield));
-            case kTorpPoint: {
-                const auto v = cb::mirror().torpedoes().get_v(h, tfield);
-                if (!v) return d->sub != 0 ? Py_NewRef(Py_None) : nullptr;
-                return make_point_nothrow((*v)[0], (*v)[1], (*v)[2]);
-            }
-            case kTorpRef: {
-                auto& mi = cb::mirror();
-                const std::int64_t t = mi.torpedo_ref(mi.torpedoes().checked(h), tfield);
-                if (t >= 0) {
-                    PyObject* o = rowobj::get(t);
-                    return o != nullptr ? o : Py_NewRef(Py_None);
-                }
-                if (t == -1) return Py_NewRef(Py_None);
-                return nullptr;  // -2: the keep, the slow body's
-            }
             case kScalar: {
                 if (d->sub == kFloat) return PyFloat_FromDouble(cb::mirror().get_f(h, field));
                 const std::int64_t v = cb::mirror().get_i(h, field);
@@ -471,13 +419,11 @@ PyObject* c_arm(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
     if (fid == -1 && PyErr_Occurred()) return nullptr;
     const long sub = PyLong_AsLong(args[2]);
     if (sub == -1 && PyErr_Occurred()) return nullptr;
-    if (kind != kNever && (kind < kScalar || kind > kLastKind)) {
+    if (kind != kNever && (kind < kScalar || kind > kLastKind || (kind >= 4 && kind <= 6))) {
         PyErr_Format(PyExc_ValueError, "_c_arm: unknown kind %ld", kind);
         return nullptr;
     }
-    const long count = is_torp(static_cast<int>(kind))
-                           ? static_cast<long>(cb::TorpField::kCount)
-                           : static_cast<long>(cb::Field::kCount);
+    const long count = static_cast<long>(cb::Field::kCount);
     if (kind != kNever && (fid < 0 || fid >= count)) {
         PyErr_Format(PyExc_ValueError, "_c_arm: field id %ld out of range", fid);
         return nullptr;
@@ -540,8 +486,8 @@ PyMethodDef g_methods[] = {
      METH_FASTCALL,
      "_c_arm(kind, fid, sub): arm the C read (native_combat.OwnedField._arm "
      "decides): kind -1 never, 1 scalar (sub: 0 float, 1 int, 2 bool), 2 "
-     "point (sub: 1 optional), 3 ref; the torpedo table's (a TorpField id): "
-     "4 float, 5 point (sub: 1 unset reads None), 6 ref; the aggregates: 7 "
+     "point (sub: 1 optional), 3 ref (4-6 retired: the torpedo's record is "
+     "native); the aggregates: 7 "
      "floats (sub 1: empty None), 8 ids (sub 1 frozenset), 9 vec (sub 1: "
      "unset None), 10 ref list (+ side, keep keys), 11 slot map (+ side "
      "key), 12 spheres, 13 hull box (+ half, set field ids), 14 ramp (+ "
@@ -551,7 +497,7 @@ PyMethodDef g_methods[] = {
 PyMemberDef g_members[] = {
     {"_c_kind", T_INT, offsetof(OwnedDescrObject, kind), READONLY,
      "The armed kind: 0 not yet, -1 never (slow), 1 scalar, 2 point, 3 ref, "
-     "4-6 the torpedo table's float, point, ref, 7 float list, 8 ids, "
+     "7 float list, 8 ids, "
      "9 vec, 10 ref list, 11 slot map, 12 spheres, 13 hull box, 14 ramp."},
     {"_c_fid", T_INT, offsetof(OwnedDescrObject, fid), READONLY, "The armed field id."},
     {"_c_sub", T_INT, offsetof(OwnedDescrObject, sub), READONLY,
@@ -730,8 +676,8 @@ PyTypeObject* type() {
         t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
         t.tp_doc =
             "The C read of an owned field (Stage 7b): tp_descr_get serves the "
-            "row path of an armed scalar, point, ref, torpedo-table field or "
-            "aggregate (kinds 1-14); every other read is "
+            "row path of an armed scalar, point, ref or aggregate (kinds 1-3, "
+            "7-14); every other read is "
             "`self._get_slow(obj, owner)`.";
         t.tp_new = PyType_GenericNew;
         t.tp_dealloc = descr_dealloc;

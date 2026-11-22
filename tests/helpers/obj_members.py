@@ -28,6 +28,13 @@ def _subsystem(obj) -> bool:
     return isinstance(obj, ShipSubsystem)
 
 
+def _torpedo(obj, name) -> bool:
+    """A Torpedo's own record member (C runtime phase 2 Task 11c: its
+    `_velocity`, `_damage`, ...: tests/helpers/sub_members.py)."""
+    from engine.appc.projectiles import Torpedo
+    return isinstance(obj, Torpedo) and name in _h.torpedo_member_names()
+
+
 def put(obj, **members) -> None:
     """Raw writes of `obj`'s record members (``_dead=True``,
     ``_radius=2.0``, ``delete_me=1``, ...), no side effect. A subsystem's
@@ -41,9 +48,11 @@ def put(obj, **members) -> None:
     native = {}
     for k, v in members.items():
         attr = _FLAG_ATTRS.get(k, k)
-        # A class with its own attribute of that name (Torpedo's `_velocity`
-        # and `_radius`, a subsystem's `_radius`) and any object that is no
-        # ObjectClass keep the attribute write.
+        if _torpedo(obj, attr):
+            _h.torpedo_set_members(obj, **{attr: v})
+            continue
+        # A class with its own attribute of that name and any object that
+        # is no ObjectClass keep the attribute write.
         if not _is_object(obj) or hasattr(type(obj), attr):
             setattr(obj, attr, v)
         else:
@@ -60,6 +69,8 @@ def get(obj, name):
     if _subsystem(obj):
         from tests.helpers import sub_members
         return sub_members.get(obj, attr)
+    if _torpedo(obj, attr):
+        return _h.torpedo_member(obj, attr)
     if not _is_object(obj) or hasattr(type(obj), attr):
         return getattr(obj, attr)
     v = _h.object_members(obj)[name]

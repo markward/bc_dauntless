@@ -7,6 +7,7 @@
 // A record pointer is never held across a call into Python (any Python may
 // register a row and grow the tables): every write takes its record afresh.
 #include "weapons_native.h"
+#include "torpedoes_native.h"
 
 #include "combat_effect_queue.h"
 #include "combat_write_apply.h"
@@ -2438,7 +2439,9 @@ int b_spawn(PyObject* ops) {
     Ref torp_cls(mattr("engine.appc.projectiles", "Torpedo"));
     Ref torp(torp_cls ? PyObject_CallNoArgs(torp_cls.get()) : nullptr);
     if (!torp) return -1;
-    if (PyObject_SetAttrString(torp.get(), "_source_ship", ship) < 0) return -1;
+    // The fire-time values are the torpedo record's (torpedoes_native.h; C
+    // runtime phase 2 Task 11c), never an attribute.
+    if (torpedoes::write_source(torp.get(), ship) < 0) return -1;
     {
         Ref r(PyObject_CallMethod(torp.get(), "SetTranslateXYZ", "ddd", px, py, pz));
         if (!r) return -1;
@@ -2450,24 +2453,19 @@ int b_spawn(PyObject* ops) {
     }
     // _launch_projectile: the fire-time values, then the set join and the
     // launch sound.
-    if (drf > 0.0) {
-        Ref d(PyFloat_FromDouble(drf));
-        if (!d || PyObject_SetAttrString(torp.get(), "_damage_radius_factor", d.get()) < 0)
-            return -1;
-    }
-    if (has_velocity) {
-        Ref v(point(vx, vy, vz));
-        if (!v || PyObject_SetAttrString(torp.get(), "_velocity", v.get()) < 0) return -1;
-    }
+    if (drf > 0.0 && torpedoes::write_damage_radius_factor(torp.get(), drf) < 0) return -1;
+    if (has_velocity && torpedoes::write_velocity(torp.get(), vx, vy, vz) < 0) return -1;
     if (target != Py_None) {
-        if (PyObject_SetAttrString(torp.get(), "_target_ship", target) < 0) return -1;
+        if (torpedoes::write_target(torp.get(), target) < 0) return -1;
         Ref off(has_offset ? point(ox, oy, oz) : Py_NewRef(Py_None));
-        Ref r(off ? PyObject_CallMethod(torp.get(), "_set_launch_offset", "O", off.get()) : nullptr);
-        if (!r) return -1;
-    } else if (PyObject_SetAttrString(torp.get(), "_target_ship", Py_None) < 0) {
+        if (!off || torpedoes::write_launch_offset(torp.get(), off.get()) < 0) return -1;
+    } else if (torpedoes::write_target(torp.get(), Py_None) < 0) {
         return -1;
     }
     {
+        // projectiles.register, looked up at call time (a test's spy on the
+        // module function sees every launch): the C registration and set
+        // join (torpedoes_native.h).
         Ref r(mcall("engine.appc.projectiles", "register", {torp.get(), kset}));
         if (!r) return -1;
     }
@@ -2475,11 +2473,10 @@ int b_spawn(PyObject* ops) {
     if (kind == kSpawnPulse) {
         // The bolt's damage scaled after the set join (its handlers saw the
         // module's), then the shot's ET_WEAPON_FIRED.
-        Ref dmg(PyObject_GetAttrString(torp.get(), "_damage"));
-        Ref df(dmg ? PyNumber_Float(dmg.get()) : nullptr);
-        Ref s(df ? PyFloat_FromDouble(scale) : nullptr);
-        Ref scaled(s ? PyNumber_Multiply(df.get(), s.get()) : nullptr);
-        if (!scaled || PyObject_SetAttrString(torp.get(), "_damage", scaled.get()) < 0) return -1;
+        double dmg;
+        if (torpedoes::read_damage(torp.get(), &dmg) < 0 ||
+            torpedoes::write_damage(torp.get(), dmg * scale) < 0)
+            return -1;
         // The shot's ET_WEAPON_FIRED: WEAPON_FIRED's producer acting now
         // (queued while deferring), as the deleted spawn_launch called it.
         Ref wops(PyTuple_Pack(2, launcher, fired_at));

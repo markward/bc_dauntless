@@ -12,6 +12,8 @@ and it does not scan tools/.
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import ast
+
+import _dauntless_host as _h
 import inspect
 from pathlib import Path
 
@@ -35,21 +37,22 @@ OWNED_NAMES = frozenset({
     # Stage 3b: every weapon field K0, K1 and K2 write -- native weapon
     # record members since C runtime phase 2 Task 11 (subsystem_members.h
     # the weapon parts and kinds), but SetupProperties' `_charge_level` and
-    # `_num_ready` (Task 13) and the ammo's `_available`. `_target_offset`
-    # stays listed: the torpedo's (the ship's `_target` is its native
-    # record since Task 13).
-    "_charge_level", "_target_offset", "_num_ready", "_available",
+    # `_num_ready` (Task 13) and the ammo's `_available`. (`_target_offset`
+    # left with the torpedo's record, Task 11c; the ship's `_target` is its
+    # native record since Task 13.)
+    "_charge_level", "_num_ready", "_available",
     # Stage 3c: ship motion, the AI due and the articulation pose state
     # (ships.py, objects.py).
-    "_current_speed", "_current_angular_velocity", "_velocity",
+    # (`_velocity` left with the torpedo's record, Task 11c: an object's is
+    # its record's since Task 8.)
+    "_current_speed", "_current_angular_velocity",
     "_drift_velocity", "_motion_vel", "_acceleration",
     "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
     "_turn_goal_owns_setpoint", "_ai_next_walk_due",
     # (the articulation pose state: the ship's native record's members
     # since C runtime phase 2 Task 16, articulation_native.h)
-    # Stage 3c: the torpedo fields the row owns (projectiles.py; the
-    # _OwnedTorp descriptors are not OwnedField, so listed apart).
-    "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
+    # (Stage 3c's torpedo fields the row owned left with C runtime phase 2
+    # Task 11c: the torpedo's native record, torpedoes_native.h.)
     # Stage 3d: the condition scalars Python alone writes (subsystems.py,
     # ships.py).
     # (Stage 3d's two fields the native damage chain writes: native record
@@ -64,9 +67,9 @@ OWNED_NAMES = frozenset({
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
     # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
-    # (B1 + B2) are native record members since Task 9; the weapons'
-    # `_damage_radius_factor` stays owned.
-    "_damage_radius_factor",
+    # (B1 + B2) are native record members since Task 9 (the weapons'
+    # `_damage_radius_factor` too; its last owned copy, the torpedo's, left
+    # with Task 11c).
     # Stage 7b Task 3: a ship's mounts (B3; ships.py ShipClass) and an
     # object's core (B4; objects.py). `_hidden`,
     # `_scale`, `_mass` and `_static` collide with UI and character fields:
@@ -78,11 +81,9 @@ OWNED_NAMES = frozenset({
     # record members since Task 8.)
     # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
     # config (B5; subsystems.py) and the weapon config (B6;
-    # weapon_subsystems.py). `_queue`, `_mode` and `_max_angular_accel`
-    # collide (crew speech, cameras, the Torpedo's own): those lines carry
-    # escapes.
+    # weapon_subsystems.py). (`_max_angular_accel`'s last owned copy, the
+    # torpedo's, left with Task 11c.)
     "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
-    "_max_angular_accel",
     # (Task 11: the weapon config's `_power_setting`, `_firing_chain_mode`,
     # `_single_fire`, `_selected_slot`, `_ammo_by_slot`, `_power_level`,
     # `_mode` and `_skew_fire` are native weapon record members, and the
@@ -90,12 +91,11 @@ OWNED_NAMES = frozenset({
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
     "_recharge_rate", "_unlimited", "_max_torpedoes", "_cooldown_time",
     "_max_ready", "_immediate_delay", "_reload_delay",
-    # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
-    # projectiles.py; `_max_angular_accel`, `_target_offset` and
-    # `_damage_radius_factor` are listed above), and MetaNebula's (B8;
-    # nebula.py). `_damage` is both a torpedo's and a nebula's; `_seed`
-    # collides with particle and thunder seeds (attribute reads only).
-    "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
+    # Stage 7b Task 5: MetaNebula's config (B8; nebula.py). (The torpedo's,
+    # B7, is its native record since C runtime phase 2 Task 11c,
+    # torpedoes_native.h.) `_damage` is a nebula's (a torpedo's record
+    # member too); `_seed` collides with particle and thunder seeds
+    # (attribute reads only).
     "_damage", "_spheres", "_fbm", "_seed",
     # (Stage 7d Task 5's containing set: a native record member since
     # Task 8.)
@@ -113,13 +113,9 @@ OWNED_NAMES = frozenset({
     # `_instance`) live in __dict__ BY DESIGN, written only by C
     # (tests/unit/test_ai_native_objects.py).
 })
-_TORPEDO_OWNED = frozenset({
-    "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
-    "_mount_key",
-    # Stage 7b Task 5: the config (B7).
-    "_ttl", "_guidance_lifetime", "_guidance_initial", "_max_angular_accel",
-    "_target_ship", "_target_offset", "_damage", "_damage_radius_factor",
-})
+# (_TORPEDO_OWNED left with C runtime phase 2 Task 11c: a torpedo's members
+# are its native record's, torpedoes_native.h, with no descriptor over
+# them; test_torpedoes_native.py pins that none is in its dict.)
 
 
 def _is_dict_attr(node) -> bool:
@@ -168,13 +164,9 @@ def test_owned_name_list_matches_the_code():
         for _, cls in inspect.getmembers(module, inspect.isclass):
             derived.update(n for n, _f in native_combat._owned_fields_of(cls)
                            if n != "_value")
-    torp = {n for n, v in vars(projectiles.Torpedo).items()
-            if isinstance(v, native_combat._OwnedTorp)}
-    assert torp == _TORPEDO_OWNED
-    # ... and the engine's own list of them (native_combat._TORP_OWNED: the
-    # fields the torpedo audit skips and a registration moves in).
-    assert set(native_combat._TORP_OWNED) == _TORPEDO_OWNED
-    derived |= torp
+    # The torpedo has no owned descriptor (Task 11c: its native record).
+    assert not [n for n, v in vars(projectiles.Torpedo).items()
+                if isinstance(v, _h.OwnedDescr)]
     assert derived == OWNED_NAMES
 
 
@@ -200,7 +192,7 @@ def test_the_scan_catches_each_shape():
                     'o.__dict__.pop("_max_charge", 0)',
                     '"_available" in o.__dict__',
                     's.__dict__["_current_speed"]',
-                    't.__dict__.get("_mount_key")',
+                    'n.__dict__.get("_spheres")',
                     '"_motion_vel" in s.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')

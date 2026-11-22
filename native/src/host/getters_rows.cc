@@ -1,6 +1,7 @@
 // native/src/host/getters_rows.cc -- the row and dict getters (Stage 4b
 // Task 3), the death family (Task 4) and the condition getters (Task 5); see
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
+#include "torpedoes_native.h"
 #include "getters_internal.h"
 #include "method_table.h"
 #include "ships_native.h"
@@ -393,8 +394,8 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 
 // ── Torpedo.GetTargetID (Stage 7b Task 5 review M1) ─────────────────────────
 // Exactly its deleted body (oracle_app_getters.py Torpedo_GetTargetID), in
-// order: `target = self._target_ship` (a generic read: the owned torpedo
-// ref's own descriptor, whose row path is the C get, owned_descr.cc), then
+// order: `target = self._target_ship` (the torpedo record's, C runtime
+// phase 2 Task 11c: torpedoes_native.h), then
 // `import App; return App.NULL_ID` for None (the import and the attribute
 // at call time, as the body's IMPORT_NAME / LOAD_ATTR), else
 // `target.GetObjID()` (the target's C function, method_table resolve_fixed).
@@ -402,15 +403,16 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 // weapon_too_dangerous loop (host_bindings.cc) calls it once per torpedo in
 // the target's set, as the SDK's Preprocessors.py:707 does.
 PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
-    static PyObject* s_target = nullptr;
     static PyObject* s_app = nullptr;
     static PyObject* s_null_id = nullptr;
     static PyObject* s_get_obj_id = nullptr;
-    if (interned(s_target, "_target_ship") == nullptr || interned(s_app, "App") == nullptr ||
+    if (interned(s_app, "App") == nullptr ||
         interned(s_null_id, "NULL_ID") == nullptr ||
         interned(s_get_obj_id, "GetObjID") == nullptr)
         return nullptr;
-    PyObject* target = PyObject_GetAttr(self, s_target);
+    // The torpedo record's target (torpedoes_native.h; C runtime phase 2
+    // Task 11c: no descriptor holds it).
+    PyObject* target = torpedoes::target_of(self);
     if (target == nullptr) return nullptr;
     if (target == Py_None) {
         Py_DECREF(target);
@@ -461,8 +463,11 @@ using namespace detail;
 
 int read_velocity_field(PyObject* self, double xyz[3], PyObject** obj) {
     // An ObjectClass's velocity is its record's (C runtime phase 2 Task 8,
-    // objects_native.h); any other object's (a torpedo's own) its attribute.
+    // objects_native.h), a torpedo's its torpedo record's; any other
+    // object's its attribute.
     *obj = nullptr;
+    // A torpedo's is its own record's (C runtime phase 2 Task 11c).
+    if (torpedoes::is_torpedo(self)) return torpedoes::velocity_of(self, xyz) < 0 ? -1 : 1;
     if (const cb::ObjectRow* r = dauntless::host::objects::record_of(self)) {
         if (r->_velocity_state == 1 ||
             native_base::handle_of(self, cb::Kind::Object) >= 0) {

@@ -906,14 +906,14 @@ def test_spawn_builds_the_torpedo_from_its_record(events):
         torp = new[0]
         p = torp.GetTranslate()
         assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         assert (v.x, v.y, v.z) == (4.0, 5.0, 6.0)
-        assert torp._source_ship is ship
-        assert torp._target_ship is target
+        assert _sm.get(torp, '_source_ship') is ship
+        assert _sm.get(torp, '_target_ship') is target
         o = _sm.get(torp, '_target_offset')
         assert (o.x, o.y, o.z) == (0.125, -0.25, 0.5)
         assert _sm.get(torp, '_damage_radius_factor') == 0.25   # the launcher's override
-        assert torp._damage == 500.0                 # PhotonTorpedo.Create
+        assert _sm.get(torp, '_damage') == 500.0                 # PhotonTorpedo.Create
         assert torp.GetContainingSet() is kset
         assert [(e[0], e[1], e[2]) for e in events] == [
             (App.ET_TORPEDO_ENTERED_SET, torp, torp),
@@ -941,9 +941,9 @@ def test_spawn_without_velocity_offset_or_override(events):
                          1.0, 2.0, 3.0, 0.0, 9.0, 9.0, 9.0,
                          0.0, 9.0, 9.0, 9.0, 0.0, 1.0, -1)
         (torp,) = [t for t in projectiles._active if t not in before]
-        v = torp._velocity
+        v = _sm.get(torp, '_velocity')
         assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
-        assert torp._target_ship is None
+        assert _sm.get(torp, '_target_ship') is None
         assert _sm.get(torp, '_target_offset') is None
         assert _sm.get(torp, '_damage_radius_factor') == 0.13   # PhotonTorpedo.Create
     finally:
@@ -967,7 +967,7 @@ def test_pulse_spawn_scales_its_bolt_then_reports_the_shot(events,
 
     def add(evt, _orig=orig):
         if evt.GetEventType() == App.ET_TORPEDO_ENTERED_SET:
-            seen.append(evt.GetDestination()._damage)
+            seen.append(_sm.get(evt.GetDestination(), '_damage'))
         return _orig(evt)
     events.clear()
     try:
@@ -981,7 +981,7 @@ def test_pulse_spawn_scales_its_bolt_then_reports_the_shot(events,
         (bolt,) = [t for t in projectiles._active if t not in before]
         import Tactical.Projectiles.Disruptor as mod
         assert seen == [float(mod.GetDamage())]
-        assert bolt._damage == float(mod.GetDamage()) * 1.5
+        assert _sm.get(bolt, '_damage') == float(mod.GetDamage()) * 1.5
         assert bolt._is_disruptor
         assert [(e[0], e[1], e[3]) for e in events] == [
             (App.ET_TORPEDO_ENTERED_SET, bolt, None),

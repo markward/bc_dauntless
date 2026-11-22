@@ -16,6 +16,7 @@ test_native_motion_driver's combat_stress run (task 3 report):
   DeleteSets the doomed ones), so a torpedo still in flight flew on into the
   next mission, holding its source and target ships until its TTL.
 """
+from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 import gc
 import weakref
@@ -70,11 +71,11 @@ def _ship(pSet, name, y):
 
 def _fire(src, target):
     t = Torpedo()
-    t._source_ship = src
+    _sm.put(t, _source_ship=src)
     p = src.GetWorldLocation()
     t.SetTranslateXYZ(p.x, p.y + 1.0, p.z)
     obj_members.put(t, _velocity=TGPoint3(0.0, 5.0, 0.0))
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     projectiles.register(t)
     return t
 
