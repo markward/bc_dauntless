@@ -1273,6 +1273,9 @@ void copy_family(const Row& f, Row& t) {
     t._repair_complexity = f._repair_complexity;
     t._critical = f._critical;
     t._in_repair_queue = f._in_repair_queue;
+    // Radiation's outage flag (Task 19), handed back at a drop as its
+    // deleted IS_TRUE descriptor did.
+    t._radiation_out = f._radiation_out;
     t.cond_watch_checks = f.cond_watch_checks;
     t.comb_watch_checks = f.comb_watch_checks;
     t.cond_watch_value = f.cond_watch_value;
