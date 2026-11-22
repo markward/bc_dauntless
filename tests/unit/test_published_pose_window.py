@@ -28,7 +28,7 @@ from engine.appc import ai_driver, effect_queue
 from engine.appc.ships import ShipClass
 from engine.core.loop import TICK_DELTA, GameLoop
 from engine.rocks import motion as rock_motion
-from tests.helpers import bc_assets, headless_mission
+from tests.helpers import bc_assets, headless_mission, hit_present_spy
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_motion_published"),
@@ -157,17 +157,17 @@ def test_handler_after_combat_reads_live(fight, monkeypatch):
     enemy = _ship("Enemy-1")
     sentinel = object()
     got = []
-    real_deliver = effect_queue._DELIVER
 
+    # FIRE_SOUND is a native delivery since C runtime phase 2 Task 11: the
+    # drain's TEST-ONLY stub stands in for it (replacing _DELIVER no longer
+    # reaches the native body).
     def fire_sound(bank):
         if bank is not sentinel:
-            return real_deliver[effect_queue.FIRE_SOUND](bank)
+            return hit_present_spy.play_fire_sound(bank)
         enemy.SetTranslateXYZ(*FAR)
         got.append((_h.combat_motion_published_open(), _read(enemy),
                     _live(enemy)))
-    deliver = list(real_deliver)
-    deliver[effect_queue.FIRE_SOUND] = fire_sound
-    monkeypatch.setattr(effect_queue, "_DELIVER", tuple(deliver))
+    hit_present_spy.on_fire_sound(monkeypatch, fire_sound)
 
     def post():
         assert effect_queue.deferring()

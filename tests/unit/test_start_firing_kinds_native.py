@@ -649,6 +649,13 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         ph = w.galaxy.GetPhaserSystem()
         ph.StartFiring(w.vorcha, None)
         ph.StopFiring()
+        # The ship's own handler: ShipClass.ProcessEvent is C since C
+        # runtime phase 2 Task 13, so the ship's processing of the event is
+        # seen as the instance handler it calls.
+        reached = []
+        globals()["_ship_saw_fired"] = lambda _o, evt: reached.append(evt)
+        w.galaxy.AddPythonFuncHandlerForInstance(
+            App.ET_WEAPON_FIRED, __name__ + "._ship_saw_fired")
         entered = []
         delivered = []
         inside = set()                 # the live frames of a delivery
@@ -674,10 +681,12 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         # Not vacuous: the session's end really delivered, from the C drain:
         # the WEAPON_FIRED delivery (C since C runtime phase 2 Task 11, so
         # no `effect_queue._weapon_fired` frame) built the event and the
-        # ship's event manager handed it to the ship.
+        # ship's event manager handed it to the ship (its C ProcessEvent ran
+        # the ship's instance handler, inside the delivery).
         assert ("engine.appc.actions", "TGObjPtrEvent_Create") in delivered, \
             delivered
-        assert ("engine.appc.ships", "ProcessEvent") in delivered, delivered
+        assert (__name__, "<lambda>") in delivered, delivered
+        assert len(reached) == 1, reached
         assert ph.IsFiring()
         assert AttrView(ph).get("_held_target") is w.vorcha
         assert not any(nc.counts()["fire_fallbacks"].values())
