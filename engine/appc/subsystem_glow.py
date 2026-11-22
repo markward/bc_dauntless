@@ -207,7 +207,8 @@ def _power_off(sub) -> bool:
     subsystems._is_offline). `implements`, never hasattr: TGObject vends a
     truthy _Stub for an unknown name. NOT IsOn(): ImpulseEngineSubsystem is
     never turned on."""
-    if getattr(sub, "_radiation_out", False) is True:
+    from engine.appc.subsystems import radiation_outage
+    if radiation_outage(sub):
         return True
     return (implements(sub, "GetPowerPercentageWanted")
             and sub.GetPowerPercentageWanted() == 0.0)

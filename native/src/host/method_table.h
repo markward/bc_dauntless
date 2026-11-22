@@ -57,9 +57,15 @@
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
-//   host_bindings.cc  the native target rating calls
-//                    StartGetSubsystemMatch / GetNextSubsystemMatch /
-//                    GetCombinedConditionPercentage by attribute       T18
+//   host_bindings.cc  the native target rating and the native
+//                    TestCourseOverride (ppentry) call the AI node's
+//                    GetShip (`self.pCodeAI.GetShip()`) by attribute,
+//                    as Task 17's AI edges honour an AI node override:
+//                    calling the C function moves the walk vector
+//                    test_stage5a_preprocessor_kinds/test_both_kinds_
+//                    walk_identically (its recorder logs an avoidance
+//                    root's GetShip through an instance attribute)
+//                                                       T8-1/T17-1 (ruling)
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
@@ -104,6 +110,13 @@
 // and, on another App object, the C function resolve_fixed finds; until
 // Task 11 a weapon or weapon system is still called by attribute -- its
 // family is Python there (ships_native.h THE WEAPON JOIN).)
+// (Task 18 removed the native target rating's attribute calls: the ship's
+// GetTarget / GetShields / GetHull / Start/Next/EndGetSubsystemMatch /
+// GetContainingSet, the objects' GetName, the shield's GetShieldPercentage
+// and the systems' GetCombinedConditionPercentage are the C functions
+// call_native resolves; the native TestCourseOverride's App calls are made
+// the same way from the start. A SLOT getter (GetObjID) has no C function
+// and is read by attribute.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):
@@ -192,6 +205,17 @@ const Entry* installed_fixed(PyTypeObject* cls, const char* name);
 const Entry* resolve_fixed(PyObject* obj, const char* name);
 // `e`'s C function called with no arguments on `obj` (NEW, or nullptr).
 PyObject* call_fixed0(const Entry& e, PyObject* obj);
+// `e`'s C function called on `obj` with the `nargs` positional `args`, as
+// CPython calls the descriptor (its flags' convention; METH_NOARGS / METH_O
+// refuse a wrong count with the descriptor's TypeError). NEW, or nullptr.
+PyObject* call_fixed(const Entry& e, PyObject* obj, PyObject* const* args, Py_ssize_t nargs);
+// `obj.<name>(*args)` AS NATIVE CODE CALLS IT (THE RULE): resolve_fixed's
+// C function; only when no App class on obj's MRO declares `name` (a test
+// double, an SDK object, an App method no family has made C yet) the
+// attribute, called. `pyname` is `name` as a str (the attribute's key).
+// NEW, or nullptr.
+PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
+                      Py_ssize_t nargs);
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();

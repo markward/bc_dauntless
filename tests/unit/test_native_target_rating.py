@@ -559,19 +559,21 @@ def test_a_class_patched_after_a_native_call_is_not_seen(monkeypatch):
     assert (s["native"], s["python"]) == (2, 0), s
 
 
-def test_a_shield_class_overriding_getshieldpercentage_is_honoured():
-    """The shield, weapon and hull factors are the Python methods' own
-    answers, so an override is honoured on the native path itself."""
+def test_a_shield_class_overriding_getshieldpercentage_is_not_seen():
+    """The shield, weapon and hull factors are the method table's C
+    functions' answers (C runtime phase 2 Task 18; method_table.h THE
+    RULE): a shield class's Python override reaches Python callers (the SDK
+    body) only, not the native rating."""
     class Fixed(ShieldSubsystem):
         def GetShieldPercentage(self):
             return 0.125
 
     pSet, ours, them, inst = _pair()
+    stock = inst.GetTargetRating(them)
     them._shield_subsystem = Fixed("Shield")
     r = inst.GetTargetRating(them)
-    assert r.hex() == _sdk(inst, them).hex()
-    them._shield_subsystem = ShieldSubsystem("Shield")
-    assert inst.GetTargetRating(them) != r          # 1.0 vs 0.125
+    assert r.hex() == stock.hex()
+    assert _sdk(inst, them) != r                    # 0.125 vs 1.0
     s = ai_native.stats()["select"]
     assert s == dict(s, native=2, python=0), s
 

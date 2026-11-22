@@ -413,6 +413,7 @@ _REQUIRED_BINDINGS = (
     # FireScript's Update as a C callable (Stage 5b Task 5) and its native
     # subsystem-choice RNG draw count (B12).
     "make_fire_update", "combat_ai_fire_rng_draws",
+    "make_target_rating", "make_test_course_override",
     # Native subsystems_hidden (Stage 5b Task 6, B9): far_tier's pushes,
     # the C entry and its test twin, the belt-fill count.
     "combat_field_push_tiles", "combat_field_push_belt",

@@ -231,17 +231,17 @@ def _destroyed(w, mp):
 
 def _radiation(w, mp):
     for system in w.weapon_systems():
-        system._radiation_out = True
+        _sm.put(system, _radiation_out=True)
 
 
 def _radiation_truthy_not_true(w, mp):
     for system in w.weapon_systems():
-        system._radiation_out = 1     # `is True` only
+        _sm.put(system, _radiation_out=1)     # `is True` only
 
 
 def _parent_radiation(w, mp):
     holder = ws.ShipSubsystem("Holder")
-    holder._radiation_out = True
+    _sm.put(holder, _radiation_out=True)
     for system in w.weapon_systems():
         _sm.put(system, _parent_subsystem=holder)
 

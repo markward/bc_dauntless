@@ -389,8 +389,9 @@ ENGINE = {
 #: six (AddToRepairList, AddSubsystem, IsBeingRepaired,
 #: HandleIncreasePriority, _repair_queue, _clear_repair_queue); Task 13:
 #: ShipClass's 82 non-motion methods, and the cloak's
-#: _set_transition_duration deleted).
-ADDED = {"property": 233, "object": 101, "subsystem": 185, "weapon": 3,
+#: _set_transition_duration deleted; Task 19: the sensors' known set and
+#: probe list and the radiation outage flag, 7).
+ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 3,
          "ai": 80, "articulation": 12, "ship": 99}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -450,6 +451,13 @@ EXTENSIONS = {
     ("WarpEngineSubsystem", "IsWarping"),
     *{("SensorSubsystem", n) for n in (
         "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
+    # C runtime phase 2 Task 19: the known set, the probe walk and the
+    # radiation outage flag, where the deleted Python methods (and the
+    # contact manager's descriptor write) sat.
+    *{("SensorSubsystem", n) for n in (
+        "probes", "AddKnownObject", "RemoveKnownObject",
+        "_forget_known_objects",)},
+    ("ShipSubsystem", "_radiation_outage"),
     *{("ShieldSubsystem", n) for n in (
         "ApplyDamage", "GetCurrentShields", "HasShields", "SetCurrentShields",
         "SetMaxShields", "SetShieldChargePerSecond",)},

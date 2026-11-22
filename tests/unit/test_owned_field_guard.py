@@ -53,7 +53,6 @@ OWNED_NAMES = frozenset({
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
     # Stage 3d: the condition scalars Python alone writes (subsystems.py,
     # ships.py).
-    "_radiation_out",
     # (Stage 3d's two fields the native damage chain writes: native record
     # members since Task 9.)
     # Stage 4b: the death family -- native record members since C runtime
@@ -84,7 +83,6 @@ OWNED_NAMES = frozenset({
     # collide (crew speech, cameras, the Torpedo's own): those lines carry
     # escapes.
     "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
-    "_probe_ids", "_known_objects",
     "_max_angular_accel",
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
     "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",

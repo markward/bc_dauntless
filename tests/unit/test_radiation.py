@@ -240,7 +240,7 @@ def test_outage_never_picks_hull_or_power():
         d.apply_chunk(ship, 1.0, 1.0)
         d.update(s, 1.0 / 16.0)
     hull, power = ship.GetHull(), ship.GetPowerSubsystem()
-    assert hull._radiation_out is False and power._radiation_out is False
+    assert _sm.get(hull, "_radiation_out") is False and _sm.get(power, "_radiation_out") is False
 
 
 def test_outage_rate_is_about_one_per_thirty_seconds_at_full_hard():
@@ -272,11 +272,11 @@ def test_out_subsystem_is_offline_until_expiry():
     s, ship = _subship_in_clear_space()
     d = _driver(rng=_AlwaysRoll())
     d.apply_chunk(ship, 1.0, 1.0)
-    out = [x for x in ship.GetSubsystems() if x._radiation_out]
+    out = [x for x in ship.GetSubsystems() if _sm.get(x, "_radiation_out")]
     assert len(out) == 1 and _is_offline(out[0])
     for _ in range(21 * 60):
         d.update(s, 1.0 / 60.0)
-    assert not out[0]._radiation_out and not _is_offline(out[0])
+    assert not _sm.get(out[0], "_radiation_out") and not _is_offline(out[0])
 
 
 def test_outage_clears_when_ship_leaves_the_ship_list():
@@ -285,7 +285,7 @@ def test_outage_clears_when_ship_leaves_the_ship_list():
     d.apply_chunk(ship, 1.0, 1.0)
     s.RemoveObjectFromSet("P")
     d.update(s, 1.0 / 60.0)
-    assert not any(x._radiation_out for x in ship.GetSubsystems())
+    assert not any(_sm.get(x, "_radiation_out") for x in ship.GetSubsystems())
     assert d.active_outages() == {}
 
 
@@ -294,14 +294,14 @@ def test_reset_clears_all_outages():
     d = RadiationDriver(lambda s: Sample(radiation=0.0), rng=_AlwaysRoll())
     d.apply_chunk(ship, 1.0, 1.0)
     d.reset()
-    assert not any(s._radiation_out for s in ship.subs)
+    assert not any(_sm.get(s, "_radiation_out") for s in ship.subs)
 
 
 def test_child_of_an_out_subsystem_is_offline():
     parent = SensorSubsystem("Parent")
     child = SensorSubsystem("Child")
     _sm.put(child, _parent_subsystem=parent)
-    parent._radiation_out = True
+    _sm.put(parent, _radiation_out=True)
     assert _is_offline(child)
 
 
@@ -396,7 +396,7 @@ def test_immune_ship_takes_no_shield_drain_and_no_outage():
     d.apply_chunk(ship, 1.0, 1.0)
     assert ship.GetShieldSubsystem().GetCurrentShields(0) == 500.0
     assert d.active_outages() == {}
-    assert not any(s._radiation_out for s in ship.subs)
+    assert not any(_sm.get(s, "_radiation_out") for s in ship.subs)
 
 
 def test_immune_ship_with_shields_down_takes_no_hull_drain(monkeypatch):
@@ -432,7 +432,7 @@ def _real_shields(face_value):
 def test_hull_drains_while_the_shield_generator_is_in_radiation_outage():
     ship = _Ship()
     ship._shield = _real_shields(500.0)
-    ship._shield._radiation_out = True
+    _sm.put(ship._shield, _radiation_out=True)
     assert ship._shield.IsOn()                       # on, but offline
     d = RadiationDriver(lambda s: Sample(radiation=1.0), rng=_random.Random(3))
     d.apply_chunk(ship, 1.0, 1.0)

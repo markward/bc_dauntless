@@ -26,7 +26,7 @@ from engine.appc import objects, ships, subsystems  # noqa: E402
 from engine.appc import weapon_subsystems  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
-    PoweredSubsystem, RepairSubsystem, SensorSubsystem, ShieldSubsystem,
+    PoweredSubsystem, RepairSubsystem, ShieldSubsystem,
     ShipSubsystem)
 from engine.appc.weapon_subsystems import (  # noqa: E402
     PhaserSystem, TorpedoAmmoType, TorpedoSystem, TractorBeamSystem, Weapon,
@@ -70,10 +70,6 @@ CASES = [
     ("class-default-index", lambda: PoweredSubsystem("V"), "POWER_MODE", 1,
      "x"),
     ("spheres", _nebula, "_spheres", [(0.0, 0.0, 0.0, 1.0)], [(1.0, 2.0)]),
-    ("ids-list", lambda: SensorSubsystem("V"), "_probe_ids", [1, 2], ["a"]),
-    ("ids-set", lambda: SensorSubsystem("V"), "_known_objects", set(),
-     {object()}),
-    ("ids-int64", lambda: SensorSubsystem("V"), "_probe_ids", [1], [2 ** 63]),
     # Ref lists and the slot map.
     ("slot-map-not-dict", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      [1, 2]),

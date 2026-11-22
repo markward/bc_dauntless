@@ -89,7 +89,9 @@ def test_fire_update_reads_its_own_frozen_module_data():
     frozen = g["_bindings"]()
     assert len(frozen) == 3 and frozen[2] is _h.combat_ai_fire_update
     assert g["_BINDINGS"] is fire_glue_oracle._BINDINGS
-    assert g["_BINDINGS"] is not ai_optimized._BINDINGS
+    # The live table is gone (C runtime phase 2 Task 18: GetTargetRating and
+    # TestCourseOverride are C callables too); the oracle keeps its own.
+    assert not hasattr(ai_optimized, "_BINDINGS")
     assert g["_FIRE_METHODS"] is fire_glue_oracle._FIRE_METHODS
     if fire_glue_oracle.FIRE_UPDATE_KEY not in fire_glue_oracle.PORTED:
         assert g["_FIRE_METHODS"] == ai_optimized._FIRE_METHODS

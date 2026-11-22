@@ -6,6 +6,7 @@ from engine.appc.light_emitters import (
 from engine.appc.properties import SubsystemProperty
 from engine.appc.subsystem_glow import HEALTHY, DISABLED, DESTROYED
 from engine.ui.ship_property_viewer import emitter_spec_to_calls
+from tests.helpers import sub_members as _sm
 
 
 def _prop_with_emitters(specs):
@@ -256,7 +257,7 @@ def test_phaser_bank_emitter_goes_off_when_its_system_is_unpowered():
     system.SetPowerPercentageWanted(0.0)
     assert resolve_emitter_intensity(s, bank, now=0.0) is None
     system.SetPowerPercentageWanted(1.0)
-    system._radiation_out = True
+    _sm.put(system, _radiation_out=True)
     assert resolve_emitter_intensity(s, bank, now=0.0) is None
-    system._radiation_out = False
+    _sm.put(system, _radiation_out=False)
     assert resolve_emitter_intensity(s, bank, now=0.0) == pytest.approx(3.0)

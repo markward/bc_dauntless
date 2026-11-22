@@ -11,6 +11,7 @@
 #include "method_table_link.h"
 
 #include "getters_internal.h"  // the store/row/condition/relpos getters, install cores
+#include "instance_dict.h"     // type_tag (call_native's remembered resolve)
 
 #include "ai_native_objects.h"    // the AI nodes and conditions
 #include "articulation_native.h"  // the articulation templates
@@ -29,6 +30,7 @@
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers
 
+#include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -474,6 +476,95 @@ PyObject* call_fixed0(const Entry& e, PyObject* obj) {
     using FastKw = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
     return reinterpret_cast<FastKw>(reinterpret_cast<void (*)()>(e.impl.fn))(obj, nullptr, 0,
                                                                             nullptr);
+}
+
+PyObject* call_fixed(const Entry& e, PyObject* obj, PyObject* const* args, Py_ssize_t nargs) {
+    switch (e.flags) {
+        case METH_NOARGS:
+            if (nargs != 0) {
+                PyErr_Format(PyExc_TypeError, "%s() takes no arguments (%zd given)", e.id, nargs);
+                return nullptr;
+            }
+            return e.impl.fn(obj, nullptr);
+        case METH_O:
+            if (nargs != 1) {
+                PyErr_Format(PyExc_TypeError, "%s() takes exactly one argument (%zd given)", e.id,
+                             nargs);
+                return nullptr;
+            }
+            return e.impl.fn(obj, args[0]);
+        case METH_FASTCALL | METH_KEYWORDS: {
+            using FastKw = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
+            return reinterpret_cast<FastKw>(reinterpret_cast<void (*)()>(e.impl.fn))(
+                obj, args, nargs, nullptr);
+        }
+        case METH_FASTCALL: {
+            using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t);
+            return reinterpret_cast<Fast>(reinterpret_cast<void (*)()>(e.impl.fn))(obj, args,
+                                                                                  nargs);
+        }
+        default: {
+            PyObject* t = PyTuple_New(nargs);
+            if (t == nullptr) return nullptr;
+            for (Py_ssize_t i = 0; i < nargs; ++i) PyTuple_SET_ITEM(t, i, Py_NewRef(args[i]));
+            PyObject* r;
+            if (e.flags & METH_KEYWORDS)
+                r = reinterpret_cast<PyCFunctionWithKeywords>(
+                    reinterpret_cast<void (*)()>(e.impl.fn))(obj, t, nullptr);
+            else
+                r = e.impl.fn(obj, t);
+            Py_DECREF(t);
+            return r;
+        }
+    }
+}
+
+namespace {
+// resolve_fixed's answers for call_native, remembered per (type, name) under
+// the type's version tag (instance_dict.h type_tag). The answer depends only
+// on the type's MRO and the installed entries; install_method installs by
+// setting the class attribute, and any change to a type or a base renews
+// its tag, so a held answer is exact while the tag holds (a freed type's
+// address taken by a new type comes with a new tag). Keyed by the name's
+// POINTER (call sites pass literals). Untagged types are resolved every
+// call. Measured (Debug, C runtime phase 2 Task 18): the target rating's
+// ~15 App calls cost ~8 us a rating through resolve_fixed's MRO walk.
+struct ResolveSlot {
+    PyTypeObject* type;
+    const char* name;
+    unsigned int tag;
+    const Entry* entry;
+};
+ResolveSlot g_resolve_cache[512];
+
+const Entry* resolve_remembered(PyObject* obj, const char* name) {
+    PyTypeObject* t = Py_TYPE(obj);
+    const unsigned int tag = dauntless::host::type_tag(t);
+    if (tag == 0) return resolve_fixed(obj, name);
+    const std::size_t h = (reinterpret_cast<std::uintptr_t>(t) >> 4) * 0x9E3779B1u ^
+                          (reinterpret_cast<std::uintptr_t>(name) >> 1);
+    ResolveSlot& s = g_resolve_cache[h % std::size(g_resolve_cache)];
+    if (s.type == t && s.name == name && s.tag == tag) return s.entry;
+    const Entry* e = resolve_fixed(obj, name);
+    s = ResolveSlot{t, name, tag, e};
+    return e;
+}
+}  // namespace
+
+PyObject* call_native(PyObject* obj, const char* name, PyObject* pyname, PyObject* const* args,
+                      Py_ssize_t nargs) {
+    if (const Entry* e = resolve_remembered(obj, name)) return call_fixed(*e, obj, args, nargs);
+    // `obj.<name>(*args)`, the method lookup without a bound method.
+    PyObject* small[8];
+    std::vector<PyObject*> big;
+    PyObject** argv = small;
+    if (nargs + 1 > static_cast<Py_ssize_t>(std::size(small))) {
+        big.resize(static_cast<std::size_t>(nargs + 1));
+        argv = big.data();
+    }
+    argv[0] = obj;
+    for (Py_ssize_t i = 0; i < nargs; ++i) argv[i + 1] = args[i];
+    return PyObject_VectorcallMethod(pyname, argv, static_cast<std::size_t>(nargs + 1), nullptr);
 }
 
 const Entry* find_fixed(const char* id) {

@@ -17,7 +17,6 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 
@@ -25,14 +24,12 @@ from tests.helpers.rowless import forget_row  # noqa: E402
 # (The subsystem's condition family -- `_max_condition`, `_condition`,
 # `_disabled_percentage`, `_repair_complexity`, `_destroyed`, `_invincible`,
 # `_critical`, `_threshold_state` -- is its native record's since C runtime
-# phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py.)
+# phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py;
+# `_radiation_out` since Task 19: tests/unit/test_sensor_known_native.py;
+# `_in_repair_queue` since Task 10: the repair queue's record.)
 # (ShipClass's `_hurtable` and `_invincible` are its native record's since C
 # runtime phase 2 Task 13, no descriptor: their App setters are C, SHIP_FLAGS
-# below.)
-FIELDS = [
-    (ShipSubsystem, "_radiation_out", bool, True),
-]
-IDS = ["%s.%s" % (c.__name__, n) for c, n, _k, _v in FIELDS]
+# below.) No Stage 3d condition scalar is an owned descriptor any more.
 
 # (setter, getter, the record's dump key, a value the setter takes, what
 # the getter and the record then read)
@@ -49,18 +46,6 @@ def _live():
     nc.configure({})
     yield
     nc.reset()
-
-
-def _make(cls):
-    return (App.ShipClass_Create("Own") if cls is ShipClass
-            else ShipSubsystem("Own"))
-
-
-def _row_value(obj, cls, name, kind):
-    field = cls.__dict__[name]
-    code = nc._push_code("PUSH_FLOAT" if kind is float else "PUSH_BOOL")
-    return _h.combat_get_scalar(handle_of(obj), nc._fid(field._key),
-                                code)
 
 
 def test_owned_int_accepts_bool_and_integral_float():
@@ -81,23 +66,14 @@ def test_owned_int_accepts_bool_and_integral_float():
                                        (1.0, False), (False, False)])
 def test_radiation_out_is_out_only_when_it_is_true(value, out):
     """`_radiation_out` is IS_TRUE (Stage 3d Task 1 ruling): its readers
-    test `is True`, so a truthy non-bool such as 1 reads as not out."""
+    test `is True`, so a truthy non-bool such as 1 reads as not out. Since
+    C runtime phase 2 Task 19 the flag is the record's (radiation_step.cc
+    writes 0/1); the raw member write keeps the encoding."""
     from engine.appc import subsystems
     sub = ShipSubsystem("Rad")
-    sub._radiation_out = value
-    assert (sub._radiation_out is True) is out
+    _sm.put(sub, _radiation_out=value)
+    assert (_sm.get(sub, "_radiation_out") is True) is out
     assert bool(subsystems._is_offline(sub)) is out
-
-
-@pytest.mark.parametrize("cls,name,kind,value", FIELDS, ids=IDS)
-def test_condition_scalars_are_owned(cls, name, kind, value):
-    assert isinstance(cls.__dict__[name], nc.OwnedScalar)
-    obj = _make(cls)
-    assert handle_of(obj) is not None
-    setattr(obj, name, value)
-    assert name not in obj.__dict__     # owned-guard: dynamic name
-    assert _row_value(obj, cls, name, kind) == value
-    assert getattr(obj, name) == value
 
 
 @pytest.mark.parametrize("setter,getter,key,value,want", SHIP_FLAGS,
@@ -137,23 +113,6 @@ def test_ship_condition_flag_bad_write_raises_and_keeps_row(
     assert repr(_h.combat_dump(slot)) == dump
 
 
-@pytest.mark.parametrize("cls,name,kind,value", FIELDS, ids=IDS)
-def test_bad_write_raises_and_keeps_row(cls, name, kind, value):
-    obj = _make(cls)
-    setattr(obj, name, value)
-    slot = handle_of(obj)
-    bad = "x" if kind is float else object()
-    if kind is bool:
-        class NoTruth:
-            def __bool__(self):
-                raise ValueError("no truth")
-        bad = NoTruth()
-    with pytest.raises(TypeError):
-        setattr(obj, name, bad)
-    assert handle_of(obj) == slot
-    assert getattr(obj, name) == value
-
-
 @pytest.mark.parametrize("configured", [True, False])
 def test_get_critical_reads_an_int_as_before_3d(configured):
     """GetCritical() answers 0 / 1 ints, as it did before the field was an
@@ -186,15 +145,16 @@ def test_preconfigure_value_moves_into_row():
 
 def test_hand_back_at_drop():
     """forget_rows (a test's mirror wipe; _drop went in Stage 3e) hands
-    every owned value back into the __dict__. A ship's condition flags are
-    its native record's (C runtime phase 2 Task 13): the record parks with
-    them, nothing is handed back, and the getters still answer."""
+    every owned value back into the __dict__. A subsystem's radiation
+    outage flag (C runtime phase 2 Task 19) and a ship's condition flags
+    (Task 13) are their native records': the record parks with them,
+    nothing is handed back, and the readers still answer."""
     sub = ShipSubsystem("Drop")
-    for _c, name, _k, value in FIELDS:
-        setattr(sub, name, value)
+    _sm.put(sub, _radiation_out=True)
     forget_row(sub)
-    for _c, name, _k, value in FIELDS:
-        assert sub.__dict__[name] == value
+    assert handle_of(sub) is None
+    assert "_radiation_out" not in sub.__dict__     # owned-guard: the record's
+    assert sub._radiation_outage() is True
     ship = App.ShipClass_Create("DropShip")
     for setter, _g, _key, value, _w in SHIP_FLAGS:
         getattr(ship, setter)(value)

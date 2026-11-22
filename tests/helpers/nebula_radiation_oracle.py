@@ -271,6 +271,7 @@ Design: docs/superpowers/specs/2026-09-23-radial-system-profile-design.md.
 import random
 
 from engine.core.ids import implements
+from tests.helpers import sub_members as _sm
 
 EVENT_HZ = 16.0
 HULL_PER_S = 150.0
@@ -332,7 +333,7 @@ class RadiationDriver:
 
     def _end(self, sid) -> None:
         sub = self._outages.pop(sid)[0]
-        sub._radiation_out = False
+        _sm.put(sub, _radiation_out=False)
 
     def _tick_outages(self, dt, ship_ids) -> None:
         for sid in list(self._outages):
@@ -354,7 +355,7 @@ class RadiationDriver:
         if not pool:
             return
         sub = self._rng.choice(pool)
-        sub._radiation_out = True
+        _sm.put(sub, _radiation_out=True)
         self._outages[id(sub)] = [sub, id(ship),
                                    self._rng.uniform(OUTAGE_MIN_S, OUTAGE_MAX_S)]
 

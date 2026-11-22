@@ -226,6 +226,17 @@ PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs);
 // no such attribute, -1 an error.
 int native_call0(PyObject* obj, const char* name, PyObject** out);
 
+// SensorSubsystem: the known set and the probe list (Task 19)
+PyObject* sn_add_probe(PyObject* self, PyObject* obj_id);
+PyObject* sn_probes(PyObject* self, PyObject*);
+PyObject* sn_is_object_known(PyObject* self, PyObject* obj);
+PyObject* sn_add_known_object(PyObject* self, PyObject* obj);
+PyObject* sn_remove_known_object(PyObject* self, PyObject* obj);
+PyObject* sn_forget_known_objects(PyObject* self, PyObject*);
+
+// ShipSubsystem: the radiation outage flag (Task 19)
+PyObject* radiation_outage(PyObject* self, PyObject*);
+
 // CloakingSubsystem
 PyObject* cl_start_cloaking(PyObject* self, PyObject*);
 PyObject* cl_stop_cloaking(PyObject* self, PyObject*);

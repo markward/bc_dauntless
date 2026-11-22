@@ -18,6 +18,7 @@
 
 #include "combat_write_apply.h"
 #include "native_base.h"
+#include "object_ids.h"
 #include "properties_native.h"
 #include "store_offmain.h"
 
@@ -52,7 +53,7 @@ struct Names {
         *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
         *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
         *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
-        *IsDisabled, *IsDestroyed;
+        *IsDisabled, *IsDestroyed, *GetObjID, *obj_id;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -3487,6 +3488,183 @@ PyObject* cl_set_transition_duration(PyObject* self, PyObject* v) {
     return set_f<&Cloak::_transition_duration, "_set_transition_duration">(self, v);
 }
 
+// ── SensorSubsystem: the known set and the probe list (Task 19) ────────────
+//
+// The deleted Python bodies (engine/appc/subsystems.py, the OwnedIds
+// `_known_objects` / `_probe_ids`), over the sensors' kind record. A
+// contact's id is its GetObjID's: for an App object (the native base) the
+// SLOT getter's own body, `self._obj_id` (a patch or override of GetObjID
+// is never consulted); for anything else (a test double) its attribute,
+// called.
+
+namespace {
+
+// `obj.GetObjID()` as native code calls it: NEW, or nullptr with its error.
+PyObject* obj_id_of(PyObject* obj) {
+    if (native_base::check(obj)) return PyObject_GenericGetAttr(obj, n.obj_id);
+    return method_table::call_native(obj, "GetObjID", n.GetObjID, nullptr, 0);
+}
+
+// `dev_mode.log_swallowed(what, e)` for the pending Exception (taken):
+// 0, or -1 with the logger's error. The logger is looked up at call time.
+int log_swallowed(const char* what) {
+    PyObject *t, *e, *tb;
+    PyErr_Fetch(&t, &e, &tb);
+    PyErr_NormalizeException(&t, &e, &tb);
+    if (tb != nullptr) PyException_SetTraceback(e, tb);
+    Py_XDECREF(t);
+    Py_XDECREF(tb);
+    PyObject* w = PyUnicode_FromString(what);
+    PyObject* r = w == nullptr ? nullptr
+                               : call_mod("engine.dev_mode", "log_swallowed", {w, e});
+    Py_XDECREF(w);
+    Py_DECREF(e);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// The id of `obj` for a known-set write of `method`: 1 with `*oid`; 0 when
+// GetObjID raised an Exception (swallowed and logged as `method`, as the
+// deleted body's `except Exception`); -1 with an error (a refused id: the
+// write sat outside the swallow).
+int known_id(PyObject* obj, const char* method, std::int64_t* oid) {
+    PyObject* id = obj_id_of(obj);
+    if (id == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        return log_swallowed(method) < 0 ? -1 : 0;
+    }
+    const int rc = to_int64(id, oid);
+    Py_DECREF(id);
+    return rc < 0 ? -1 : 1;
+}
+
+// AddKnownObject (add) / RemoveKnownObject (!add). Refused off the main
+// thread FIRST (nothing asked, nothing written).
+PyObject* known_write(PyObject* self, PyObject* obj, bool add) {
+    const char* method = add ? "AddKnownObject" : "RemoveKnownObject";
+    if (main_only(self, method) < 0) return nullptr;
+    std::int64_t oid = 0;
+    const int got = known_id(obj, method, &oid);
+    if (got < 0) return nullptr;
+    if (got == 0) Py_RETURN_NONE;
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return nullptr;
+    Sensors* sn = part_mut<Sensors>(*r, method);
+    if (sn == nullptr) return nullptr;
+    std::vector<std::int64_t>& k = sn->_known_objects;
+    const auto it = std::lower_bound(k.begin(), k.end(), oid);
+    const bool present = it != k.end() && *it == oid;
+    if (add == present) Py_RETURN_NONE;
+    if (add) k.insert(it, oid);
+    else k.erase(it);
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+}  // namespace
+
+PyObject* sn_add_probe(PyObject* self, PyObject* obj_id) {
+    std::int64_t oid;
+    if (to_int64(obj_id, &oid) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, "AddProbe", &row);
+    if (r == nullptr) return nullptr;
+    Sensors* sn = part_mut<Sensors>(*r, "AddProbe");
+    if (sn == nullptr) return nullptr;
+    sn->_probe_ids.push_back(oid);
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* sn_probes(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<std::int64_t> ids = r->sensors()._probe_ids;  // a copy
+    PyObject* live = PyList_New(0);
+    if (live == nullptr || ids.empty()) return live;
+    std::vector<std::int64_t> keep;
+    for (std::int64_t oid : ids) {
+        PyObject* key = PyLong_FromLongLong(oid);
+        PyObject* o = key == nullptr ? nullptr : object_ids::get_object_by_id(key);
+        Py_XDECREF(key);
+        if (o == nullptr) {
+            Py_DECREF(live);
+            return nullptr;
+        }
+        if (o != Py_None) {
+            if (PyList_Append(live, o) < 0) {
+                Py_DECREF(o);
+                Py_DECREF(live);
+                return nullptr;
+            }
+            keep.push_back(oid);
+        }
+        Py_DECREF(o);
+    }
+    // A write only when a probe died: this runs every frame.
+    if (keep.size() != ids.size()) {
+        bool row;
+        Row* w = wrec(self, "probes", &row);
+        Sensors* sn = w == nullptr ? nullptr : part_mut<Sensors>(*w, "probes");
+        if (sn == nullptr) {
+            Py_DECREF(live);
+            return nullptr;
+        }
+        sn->_probe_ids = std::move(keep);
+        wrote(row);
+    }
+    return live;
+}
+
+PyObject* sn_is_object_known(PyObject* self, PyObject* obj) {
+    PyObject* id = obj_id_of(obj);
+    if (id == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+        PyErr_Clear();
+        return PyLong_FromLong(0);
+    }
+    int overflow = 0;
+    const long long oid = PyLong_Check(id) ? PyLong_AsLongLongAndOverflow(id, &overflow) : -1;
+    const bool is_int = PyLong_Check(id) && overflow == 0 && !PyErr_Occurred();
+    Py_DECREF(id);
+    if (!is_int) {
+        PyErr_Clear();
+        return PyLong_FromLong(0);
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<std::int64_t>& k = r->sensors()._known_objects;
+    return PyLong_FromLong(std::binary_search(k.begin(), k.end(), oid) ? 1 : 0);
+}
+
+PyObject* sn_add_known_object(PyObject* self, PyObject* obj) {
+    return known_write(self, obj, true);
+}
+
+PyObject* sn_remove_known_object(PyObject* self, PyObject* obj) {
+    return known_write(self, obj, false);
+}
+
+PyObject* sn_forget_known_objects(PyObject* self, PyObject*) {
+    bool row;
+    Row* r = wrec(self, "_forget_known_objects", &row);
+    if (r == nullptr) return nullptr;
+    Sensors* sn = part_mut<Sensors>(*r, "_forget_known_objects");
+    if (sn == nullptr) return nullptr;
+    sn->_known_objects.clear();
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+// ShipSubsystem._radiation_outage: the outage flag (radiation_step.cc
+// writes it), True / False.
+PyObject* radiation_outage(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : py_bool(r->_radiation_out);
+}
+
 // ── Module functions ────────────────────────────────────────────────────────
 
 namespace {
@@ -3592,7 +3770,7 @@ auto& mwrite(Row& r) {
     return part_raw<class_of<M>>(r).*M;
 }
 
-enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF };
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE };
 struct Member {
     const char* name;
     T type;
@@ -3604,6 +3782,9 @@ struct Member {
     cb::Vec3& (*pw)(Row&) = nullptr;
     const std::vector<double>& (*flr)(const Row&) = nullptr;
     std::vector<double>& (*flw)(Row&) = nullptr;
+    const std::vector<std::int64_t>& (*idr)(const Row&) = nullptr;
+    std::vector<std::int64_t>& (*idw)(Row&) = nullptr;
+    bool ids_sorted = false;  // set semantics (_known_objects)
     cb::Vec4 Row::* v4 = nullptr;
     bool Row::* v4set = nullptr;
     std::int64_t Row::* ref = nullptr;
@@ -3641,6 +3822,15 @@ Member mFL(const char* nm) {
     Member m{nm, T::FL};
     m.flr = &mread<M>;
     m.flw = &mwrite<M>;
+    return m;
+}
+// An id list (`sorted`: a set's, kept sorted and unique).
+template <auto M>
+Member mIDS(const char* nm, bool sorted) {
+    Member m{nm, T::IDS};
+    m.idr = &mread<M>;
+    m.idw = &mwrite<M>;
+    m.ids_sorted = sorted;
     return m;
 }
 Member mREF(const char* nm, std::int64_t Row::* ref, PyObject** keep, cb::Kind k) {
@@ -3719,6 +3909,11 @@ std::vector<Member>& members_table() {
         mF<&Base::indicator_icon_position_y_px>("_indicator_icon_position_y_px"),
         Member{"_position_2d", T::BPAIR}, mF<&Powered::current_power>("_current_power"),
         mI<&Sensors::max_probes>("_max_probes"), mI<&Sensors::num_probes>("_num_probes"),
+        // IS_TRUE (the deleted descriptor's encoding): out only for the
+        // literal True (a raw write of 1 reads as not out).
+        mI<&Row::_radiation_out>("_radiation_out", T::ISTRUE),
+        mIDS<&Sensors::_known_objects>("_known_objects", true),
+        mIDS<&Sensors::_probe_ids>("_probe_ids", false),
     };
     Member osc{"_outer_shell_color", T::V4};
     osc.v4 = &Row::_outer_shell_color;
@@ -3734,7 +3929,7 @@ std::vector<Member>& members_table() {
 PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
     switch (m.type) {
         case T::F: return PyFloat_FromDouble(m.fr(r));
-        case T::B: return py_bool(m.ir(r));
+        case T::B: case T::ISTRUE: return py_bool(m.ir(r));
         case T::I: return PyLong_FromLongLong(m.ir(r));
         case T::P: {
             const cb::Vec3 p = m.pr(r);
@@ -3793,6 +3988,20 @@ PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
             PyObject* fs = PyFrozenSet_New(l);
             Py_DECREF(l);
             return fs;
+        }
+        case T::IDS: {
+            const std::vector<std::int64_t>& v = m.idr(r);
+            PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(v.size()));
+            if (t == nullptr) return nullptr;
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                PyObject* x = PyLong_FromLongLong(v[i]);
+                if (x == nullptr) {
+                    Py_DECREF(t);
+                    return nullptr;
+                }
+                PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+            }
+            return t;
         }
         case T::BPAIR:
             return Py_BuildValue("(dd)", r.members.base.position_2d[0],
@@ -3880,12 +4089,34 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
         wrote(row);
         return 0;
     }
+    std::vector<std::int64_t> ids;
     switch (m.type) {
+        case T::IDS: {
+            PyObject* seq = PySequence_Fast(v, "a subsystem id member needs a sequence");
+            if (seq == nullptr) return -1;
+            for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+                std::int64_t y = 0;
+                if (to_int64(PySequence_Fast_GET_ITEM(seq, i), &y) < 0) {
+                    Py_DECREF(seq);
+                    return -1;
+                }
+                ids.push_back(y);
+            }
+            Py_DECREF(seq);
+            if (m.ids_sorted) {
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            }
+            break;
+        }
         case T::F:
             if (to_double(v, &d) < 0) return -1;
             break;
         case T::B:
             if (to_truth(v, &x) < 0) return -1;
+            break;
+        case T::ISTRUE:
+            x = v == Py_True ? 1 : 0;
             break;
         case T::I:
             if (to_int64(v, &x) < 0) return -1;
@@ -3934,7 +4165,8 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     try {
         switch (m.type) {
             case T::F: m.fw(*r) = d; break;
-            case T::B: case T::I: m.iw(*r) = x; break;
+            case T::B: case T::I: case T::ISTRUE: m.iw(*r) = x; break;
+            case T::IDS: m.idw(*r) = std::move(ids); break;
             case T::P: m.pw(*r) = {xyz[0], xyz[1], xyz[2]}; break;
             case T::V4:
                 if (fl.size() == 4) {
@@ -4113,6 +4345,8 @@ int install(PyObject* module) {
         {&n.IsDamaged, "IsDamaged"},
         {&n.IsDisabled, "IsDisabled"},
         {&n.IsDestroyed, "IsDestroyed"},
+        {&n.GetObjID, "GetObjID"},
+        {&n.obj_id, "_obj_id"},
     };
     for (const auto& e : names)
         if ((*e.slot = intern(e.text)) == nullptr) return -1;
