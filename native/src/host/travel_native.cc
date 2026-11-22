@@ -26,6 +26,7 @@
 #include "dauntless/combat/warp_path.h"
 
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -270,29 +271,35 @@ std::int64_t row_handle(py::handle ship) {
     return (h >= 0 && cb::mirror().object(h) != nullptr) ? h : -1;
 }
 
-double current_speed(py::handle ship) {
+// The ship's live Object row (ruling T14-1, the motion state's: nothing
+// else). A ship with none -- a test's forget_rows, an object made before
+// configure() -- raises RuntimeError "<Class>.<method>: the ship has no
+// native record", before anything is written: every entry that writes the
+// motion state checks first (need_row), so the readers and writers below
+// may assume the row.
+std::int64_t need_row(py::handle ship, const char* what) {
     const std::int64_t h = row_handle(ship);
-    if (h >= 0) return cb::mirror().object(h)->_current_speed;
-    return py::float_(ship.attr("_current_speed")).cast<double>();
+    if (h >= 0) return h;
+    const char* method = what;
+    if (const char* dot = std::strrchr(what, '.')) method = dot + 1;
+    PyObject* cls = PyType_GetName(Py_TYPE(ship.ptr()));
+    if (cls == nullptr) throw py::error_already_set();
+    PyErr_Format(PyExc_RuntimeError, "%U.%s: the ship has no native record", cls, method);
+    Py_DECREF(cls);
+    throw py::error_already_set();
+}
+
+double current_speed(py::handle ship) {
+    return cb::mirror().object(need_row(ship, "_current_speed"))->_current_speed;
 }
 
 void set_current_speed(py::handle ship, double v) {
-    const std::int64_t h = row_handle(ship);
-    if (h >= 0) {
-        cb::mirror().set_f(h, cb::Field::_current_speed, v);
-        return;
-    }
-    ship.attr("_current_speed") = py::float_(v);
+    cb::mirror().set_f(need_row(ship, "_current_speed"), cb::Field::_current_speed, v);
 }
 
 // `ship._motion_vel = None`.
 void drop_motion_vel(py::handle ship) {
-    const std::int64_t h = row_handle(ship);
-    if (h >= 0) {
-        cb::mirror().set_floats(h, cb::Field::_motion_vel, {});
-        return;
-    }
-    ship.attr("_motion_vel") = py::none();
+    cb::mirror().set_floats(need_row(ship, "_motion_vel"), cb::Field::_motion_vel, {});
 }
 
 // `ship._publish_velocity(TGPoint3(v))`.
@@ -508,6 +515,7 @@ void end_in_system_warp(PyObject* ship_ptr, const char* reason) {
     py::handle ship(ship_ptr);
     py::object fo = flight_obj(ship);
     if (fo.is_none()) return;
+    need_row(ship, "_end_in_system_warp");
     Flight& f = flight_of(fo);
     if (!f.ended_reason) f.ended_reason = std::string(reason);
     store_flight(ship, py::none());
@@ -894,6 +902,7 @@ PyObject* in_system_warp(PyObject* self, PyObject* const* args, Py_ssize_t nargs
         if (has_flight(self)) return PyLong_FromLong(1);
         if (warp_consumed(ship)) return PyLong_FromLong(0);
         may_write(self, "ShipClass.InSystemWarp");
+        need_row(ship, "ShipClass.InSystemWarp");
         const auto target_loc = target_local(ship, target);
         if (!target_loc) return PyLong_FromLong(0);
         const double distance =
@@ -1611,7 +1620,9 @@ void install_dash(py::module_& m) {
     // THE MAIN-THREAD RULE for every entry that writes (the dash runs on
     // the main thread, per frame).
     auto writes = [](py::handle player, const char* what) {
-        if (!player.is_none()) may_write(player.ptr(), what);
+        if (player.is_none()) return;
+        may_write(player.ptr(), what);
+        need_row(player, what);
     };
     m.def("dash_state", [](py::object player) { return dash_state(player); }, py::arg("player"),
           "The player's dash record (a Dash), or None (the deleted dash._state).");
@@ -1848,14 +1859,10 @@ void install(py::module_& m) {
         "warp_arrive_at_rest",
         [](py::object ship) {
             may_write(ship.ptr(), "warp_arrive_at_rest");
+            const std::int64_t h = need_row(ship, "warp_arrive_at_rest");
             publish_velocity(ship, kZero);
-            const std::int64_t h = row_handle(ship);
-            if (h >= 0) {
-                if (!cb::mirror().object(h)->_motion_vel.empty())
-                    cb::mirror().set_floats(h, cb::Field::_motion_vel, {});
-            } else if (!py::getattr(ship, "_motion_vel", py::none()).is_none()) {
-                ship.attr("_motion_vel") = py::none();
-            }
+            if (!cb::mirror().object(h)->_motion_vel.empty())
+                cb::mirror().set_floats(h, cb::Field::_motion_vel, {});
         },
         py::arg("ship"),
         "A set-to-set warp's arrival (warp._PlacePlayerAction): the ship at rest (velocity "
@@ -1895,6 +1902,7 @@ void install(py::module_& m) {
         "warp_start_flight",
         [](py::object ship, py::object flight) {
             may_write(ship.ptr(), "warp_start_flight");
+            need_row(ship, "warp_start_flight");
             flight.cast<Flight&>();  // a WarpFlight, or TypeError
             begin_warp_flight(ship, flight);
         },

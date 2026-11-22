@@ -173,27 +173,19 @@ ALLOWED = {
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
        for name in ("_ai", "_target")},
-    # C runtime phase 2 Task 14 (the ship motion API and the helm) and
-    # Task 15 (in-system travel): a ship with no row (before configure, a
-    # test's forget_rows) is read and written through its ATTRIBUTES
-    # (PyObject_GetAttr / PyObject_SetAttr: the owned descriptors' row-less
-    # mode runs), a live row through the mirror. Names, never a dict key.
+    # C runtime phase 2 Task 14 (the ship motion API and the helm; ruling
+    # T14-1: the ship's row and nothing else) and Task 15 (in-system
+    # travel): no attribute is read or written; the literals left are
+    # error-message names.
     **{("ship_motion_native.cc", name): (
-        n, "Names: the row-less ship's attribute backend (PyObject_GetAttr "
-           "/ PyObject_SetAttr, the descriptor runs); a live row is read "
-           "and written through the mirror")
-       for name, n in (("_acceleration", 1), ("_current_angular_velocity", 3),
-                       ("_current_speed", 1), ("_drift_velocity", 2),
-                       ("_impulse_engine_subsystem", 1), ("_motion_vel", 1),
-                       ("_speed_setpoint", 1),
-                       ("_target_angular_velocity_fraction", 1),
-                       ("_target_angular_velocity_setpoint", 2),
-                       ("_turn_goal", 1), ("_turn_goal_owns_setpoint", 1))},
+        n, "an error's name (row_point's unrepresentable TypeError, an unset "
+           "point's AttributeError): never an attribute or dict lookup")
+       for name, n in (("_current_angular_velocity", 2), ("_drift_velocity", 1),
+                       ("_target_angular_velocity_setpoint", 1))},
     **{("travel_native.cc", name): (
-        n, "the row-less ship's attribute backend (py::handle::attr: "
-           "PyObject_GetAttr / PyObject_SetAttr, the descriptor runs); a "
-           "live row is read and written through the mirror")
-       for name, n in (("_current_speed", 2), ("_motion_vel", 3))},
+        n, "need_row's method name in its RuntimeError (a ship with no "
+           "native record): never an attribute or dict lookup")
+       for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),

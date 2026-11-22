@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <vector>
@@ -48,35 +49,15 @@ constexpr Vec3 kZero{0.0, 0.0, 0.0};
 // ── Names ───────────────────────────────────────────────────────────────────
 
 struct Names {
-    PyObject *speed_setpoint, *av_setpoint, *av_fraction, *turn_goal, *owns,
-        *current_speed, *cav, *drift, *motion_vel, *acceleration, *ies, *x, *y,
-        *z, *as_tuple;
+    PyObject *x, *y, *z, *as_tuple;
 };
 
 Names* names() {
     static Names n{};
     static bool ready = false;
     if (ready) return &n;
-    const char* const s[] = {"_speed_setpoint",
-                             "_target_angular_velocity_setpoint",
-                             "_target_angular_velocity_fraction",
-                             "_turn_goal",
-                             "_turn_goal_owns_setpoint",
-                             "_current_speed",
-                             "_current_angular_velocity",
-                             "_drift_velocity",
-                             "_motion_vel",
-                             "_acceleration",
-                             "_impulse_engine_subsystem",
-                             "x",
-                             "y",
-                             "z",
-                             "as_tuple"};
-    PyObject** slots[] = {&n.speed_setpoint, &n.av_setpoint, &n.av_fraction,
-                          &n.turn_goal,      &n.owns,        &n.current_speed,
-                          &n.cav,            &n.drift,       &n.motion_vel,
-                          &n.acceleration,   &n.ies,         &n.x,
-                          &n.y,              &n.z,           &n.as_tuple};
+    const char* const s[] = {"x", "y", "z", "as_tuple"};
+    PyObject** slots[] = {&n.x, &n.y, &n.z, &n.as_tuple};
     for (size_t k = 0; k < sizeof(s) / sizeof(s[0]); ++k) {
         *slots[k] = PyUnicode_InternFromString(s[k]);
         if (*slots[k] == nullptr) return nullptr;
@@ -223,27 +204,34 @@ int pose(PyObject* self, Mat3* R, Vec3* pos) {
 
 Vec3 col(const Mat3& R, int i) { return {R[i], R[3 + i], R[6 + i]}; }
 
-// ── The motion state: the Object row, or the attributes ─────────────────────
+// ── The motion state: the ship's Object row ─────────────────────────────────
 
 struct Ship {
     PyObject* self = nullptr;
     std::int64_t h = -1;
-    cb::ObjectRow* row = nullptr;  // nullptr: the attributes (no row)
+    cb::ObjectRow* row = nullptr;
 };
 
-// `self`'s motion state: its live Object row, else (none, or a stale
-// handle) its attributes. Runs no Python.
-Ship ship_of(PyObject* self) {
-    Ship s;
-    s.self = self;
+// `self`'s motion state: its live Object row (ruling T14-1: nothing else;
+// every ShipClass has one while the mirror is live, since Task 8). A ship
+// with none -- only a test's forget_rows, or an object made before
+// configure(), makes one -- raises RuntimeError "<Class>.<method>: the
+// ship has no native record". Runs no Python. 0, or -1 with the error.
+int ship_of(PyObject* self, const char* method, Ship* s) {
+    s->self = self;
     const std::int64_t h = native_base::handle_of(self, cb::Kind::Object);
-    if (h >= 0) {
-        if (cb::ObjectRow* r = cb::mirror().object_mut(h)) {
-            s.h = h;
-            s.row = r;
-        }
+    cb::ObjectRow* r = h >= 0 ? cb::mirror().object_mut(h) : nullptr;
+    if (r == nullptr) {
+        if (const char* dot = std::strrchr(method, '.')) method = dot + 1;
+        PyObject* cls = PyType_GetName(Py_TYPE(self));
+        if (cls == nullptr) return -1;
+        PyErr_Format(PyExc_RuntimeError, "%U.%s: the ship has no native record", cls, method);
+        Py_DECREF(cls);
+        return -1;
     }
-    return s;
+    s->h = h;
+    s->row = r;
+    return 0;
 }
 
 // A row write's throw (a stale handle) as RuntimeError. -1.
@@ -257,36 +245,7 @@ int row_write(const char* what, F&& f) {
     return 0;
 }
 
-// `setattr(self, name, v)`, `v` stolen. 0, or -1.
-int set_attr(PyObject* self, PyObject* name, PyObject* v) {
-    if (v == nullptr) return -1;
-    const int rc = PyObject_SetAttr(self, name, v);
-    Py_DECREF(v);
-    return rc;
-}
-
-// `getattr(self, name, None)`: a new reference (Py_None for an
-// AttributeError), or nullptr.
-PyObject* get_opt(PyObject* self, PyObject* name) {
-    PyObject* v = PyObject_GetAttr(self, name);
-    if (v == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
-        PyErr_Clear();
-        Py_RETURN_NONE;
-    }
-    return v;
-}
-
-int read_speed(const Ship& s, double* out) {
-    if (s.row) {
-        *out = s.row->_current_speed;
-        return 0;
-    }
-    PyObject* v = PyObject_GetAttr(s.self, names()->current_speed);
-    if (v == nullptr) return -1;
-    *out = PyFloat_AsDouble(v);
-    Py_DECREF(v);
-    return (*out == -1.0 && PyErr_Occurred()) ? -1 : 0;
-}
+double read_speed(const Ship& s) { return s.row->_current_speed; }
 
 // A point-or-None field's row state as its descriptor reads it: 0 None, 1
 // the point; 2 (unrepresentable) raises TypeError.
@@ -300,80 +259,19 @@ int row_point(std::int64_t state, const Vec3& v, const char* name, int* have, Ve
     return 0;
 }
 
-// An attribute read as a point-or-None: `getattr(self, name, None)`.
-int attr_point(PyObject* self, PyObject* name, int* have, Vec3* out) {
-    PyObject* v = get_opt(self, name);
-    if (v == nullptr) return -1;
-    *have = v != Py_None ? 1 : 0;
-    const int rc = *have ? raw_point(v, out) : 0;
-    Py_DECREF(v);
-    return rc;
-}
-
-// `getattr(self, "_current_angular_velocity", None)`: *have 0 when it
-// reads None (unset). 0, or -1.
+// `_current_angular_velocity`: *have 0 when it is unset. 0, or -1.
 int read_cav(const Ship& s, int* have, Vec3* out) {
-    if (s.row)
-        return row_point(s.row->_current_angular_velocity_state, s.row->_current_angular_velocity,
-                         "_current_angular_velocity", have, out);
-    return attr_point(s.self, names()->cav, have, out);
+    return row_point(s.row->_current_angular_velocity_state, s.row->_current_angular_velocity,
+                     "_current_angular_velocity", have, out);
 }
 
 int read_drift(const Ship& s, int* have, Vec3* out) {
-    if (s.row)
-        return row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, "_drift_velocity",
-                         have, out);
-    return attr_point(s.self, names()->drift, have, out);
+    return row_point(s.row->_drift_velocity_state, s.row->_drift_velocity, "_drift_velocity",
+                     have, out);
 }
 
-// `self._motion_vel`: [] for None, else its four floats.
-int read_mv(const Ship& s, std::vector<double>* out) {
-    if (s.row) {
-        *out = s.row->_motion_vel;
-        return 0;
-    }
-    PyObject* v = get_opt(s.self, names()->motion_vel);
-    if (v == nullptr) return -1;
-    out->clear();
-    int rc = 0;
-    if (v != Py_None) {
-        PyObject* seq = PySequence_Fast(v, "_motion_vel is not a sequence");
-        if (seq == nullptr) {
-            rc = -1;
-        } else {
-            for (Py_ssize_t k = 0; k < PySequence_Fast_GET_SIZE(seq) && rc == 0; ++k) {
-                const double d = PyFloat_AsDouble(PySequence_Fast_GET_ITEM(seq, k));
-                if (d == -1.0 && PyErr_Occurred())
-                    rc = -1;
-                else
-                    out->push_back(d);
-            }
-            Py_DECREF(seq);
-        }
-    }
-    Py_DECREF(v);
-    return rc;
-}
-
-// GetImpulseEngineSubsystem as kernel M reads it: the row's ref (-1 None),
-// or for a row-less ship its attribute's handle (-2: an engine with no
-// row).
-int ies_ref(const Ship& s, std::int64_t* out) {
-    if (s.row) {
-        *out = s.row->_impulse_engine_subsystem;
-        return 0;
-    }
-    PyObject* v = get_opt(s.self, names()->ies);
-    if (v == nullptr) return -1;
-    if (v == Py_None) {
-        *out = -1;
-    } else {
-        const std::int64_t h = native_base::handle_of(v, cb::Kind::Subsystem);
-        *out = h >= 0 ? h : cb::kRefUnrepresentable;
-    }
-    Py_DECREF(v);
-    return 0;
-}
+// GetImpulseEngineSubsystem as kernel M reads it: the row's ref (-1 None).
+std::int64_t ies_ref(const Ship& s) { return s.row->_impulse_engine_subsystem; }
 
 // The impulse engine's row for `ref` (nullptr with no error: none), or
 // nullptr with RuntimeError: an engine with no row (only a test's).
@@ -403,11 +301,6 @@ int output_fraction(std::int64_t ref, const char* what, double* out) {
 
 int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_int,
                          const char* what) {
-    if (!s.row) {
-        PyObject* p = point(d);
-        PyObject* t = p ? Py_BuildValue("(dNO)", speed, p, frame_int) : nullptr;
-        return set_attr(s.self, names()->speed_setpoint, t);
-    }
     // The row holds the frame as a double: an int it cannot hold exactly is
     // refused, as OwnedSpeedSetpoint refuses it (TypeError).
     const double f = PyLong_AsDouble(frame_int);
@@ -430,50 +323,24 @@ int write_speed_setpoint(Ship& s, double speed, const Vec3& d, PyObject* frame_i
     });
 }
 
+std::vector<double> opt3(const Vec3* v) {
+    return v ? std::vector<double>{(*v)[0], (*v)[1], (*v)[2]} : std::vector<double>{};
+}
+
 int write_av(Ship& s, const Vec3* v, const char* what) {
-    if (!s.row) {
-        PyObject* p = v ? point(*v) : Py_NewRef(Py_None);
-        return set_attr(s.self, names()->av_setpoint, p);
-    }
     return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_target_angular_velocity_setpoint,
-                 v ? std::vector<double>{(*v)[0], (*v)[1], (*v)[2]} : std::vector<double>{});
+        m.set_fv(s.h, cb::Field::_target_angular_velocity_setpoint, opt3(v));
         m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
     });
 }
 
 int write_fraction(Ship& s, const Vec3* v, const char* what) {
-    if (!s.row) {
-        PyObject* p = v ? point(*v) : Py_NewRef(Py_None);
-        return set_attr(s.self, names()->av_fraction, p);
-    }
     return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_target_angular_velocity_fraction,
-                 v ? std::vector<double>{(*v)[0], (*v)[1], (*v)[2]} : std::vector<double>{});
+        m.set_fv(s.h, cb::Field::_target_angular_velocity_fraction, opt3(v));
     });
 }
 
-// The goal row's Python value (OwnedTurnGoal's `_goal_of`): None, [("loc",
-// p), None], [("dirs", pf, pt, None, None), None] or with both
-// secondaries. A new reference, or nullptr.
-PyObject* goal_value(const std::vector<double>& g) {
-    if (g.empty()) Py_RETURN_NONE;
-    PyObject* spec;
-    if (g[0] == 1.0) {
-        spec = Py_BuildValue("(sN)", "loc", point({g[1], g[2], g[3]}));
-    } else if (g[7] == 0.0) {
-        spec = Py_BuildValue("(sNNOO)", "dirs", point({g[1], g[2], g[3]}),
-                             point({g[4], g[5], g[6]}), Py_None, Py_None);
-    } else {
-        spec = Py_BuildValue("(sNNNN)", "dirs", point({g[1], g[2], g[3]}),
-                             point({g[4], g[5], g[6]}), point({g[8], g[9], g[10]}),
-                             point({g[11], g[12], g[13]}));
-    }
-    return spec ? Py_BuildValue("[NO]", spec, Py_None) : nullptr;
-}
-
 int write_goal(Ship& s, const std::vector<double>& g, const char* what) {
-    if (!s.row) return set_attr(s.self, names()->turn_goal, goal_value(g));
     return row_write(what, [&](cb::Mirror& m) {
         m.set_floats(s.h, cb::Field::_turn_goal, g);
         m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, 0);
@@ -481,46 +348,30 @@ int write_goal(Ship& s, const std::vector<double>& g, const char* what) {
 }
 
 int write_owns(Ship& s, bool v, const char* what) {
-    if (!s.row) return set_attr(s.self, names()->owns, PyBool_FromLong(v ? 1 : 0));
     return row_write(what,
                      [&](cb::Mirror& m) { m.set_i(s.h, cb::Field::turn_goal_owns_setpoint, v); });
 }
 
 int write_speed(Ship& s, double v, const char* what) {
-    if (!s.row) return set_attr(s.self, names()->current_speed, PyFloat_FromDouble(v));
     return row_write(what, [&](cb::Mirror& m) { m.set_f(s.h, cb::Field::_current_speed, v); });
 }
 
 int write_cav(Ship& s, const Vec3& v, const char* what) {
-    if (!s.row) return set_attr(s.self, names()->cav, point(v));
     return row_write(what, [&](cb::Mirror& m) {
         m.set_fv(s.h, cb::Field::_current_angular_velocity, {v[0], v[1], v[2]});
     });
 }
 
 int write_drift(Ship& s, const Vec3* v, const char* what) {
-    if (!s.row) {
-        PyObject* p = v ? point(*v) : Py_NewRef(Py_None);
-        return set_attr(s.self, names()->drift, p);
-    }
-    return row_write(what, [&](cb::Mirror& m) {
-        m.set_fv(s.h, cb::Field::_drift_velocity,
-                 v ? std::vector<double>{(*v)[0], (*v)[1], (*v)[2]} : std::vector<double>{});
-    });
+    return row_write(what,
+                     [&](cb::Mirror& m) { m.set_fv(s.h, cb::Field::_drift_velocity, opt3(v)); });
 }
 
 int write_mv(Ship& s, const std::vector<double>& mv, const char* what) {
-    if (!s.row) {
-        PyObject* v = mv.empty() ? Py_NewRef(Py_None)
-                                 : Py_BuildValue("(dddd)", mv[0], mv[1], mv[2], mv[3]);
-        return set_attr(s.self, names()->motion_vel, v);
-    }
     return row_write(what, [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_motion_vel, mv); });
 }
 
 int write_accel(Ship& s, const Vec3& a, const char* what) {
-    if (!s.row)
-        return set_attr(s.self, names()->acceleration, Py_BuildValue("(ddd)", a[0], a[1], a[2]));
     return row_write(what,
                      [&](cb::Mirror& m) { m.set_floats(s.h, cb::Field::_acceleration, {a[0], a[1], a[2]}); });
 }
@@ -569,7 +420,7 @@ int bind_args(const char* qual, const char* const* params, int n, int required,
 // SetSpeed's body after its thread check: `self._speed_setpoint =
 // (float(speed), TGPoint3(direction.x, ...), int(frame))`, converted in
 // that order.
-PyObject* set_speed_core(PyObject* self, PyObject* speed, PyObject* direction, PyObject* frame,
+PyObject* set_speed_core(Ship& s, PyObject* speed, PyObject* direction, PyObject* frame,
                          const char* what) {
     PyObject* f = PyNumber_Float(speed);
     if (f == nullptr) return nullptr;
@@ -579,7 +430,6 @@ PyObject* set_speed_core(PyObject* self, PyObject* speed, PyObject* direction, P
     if (tg_point(direction, &d) < 0) return nullptr;
     PyObject* fi = PyNumber_Long(frame);
     if (fi == nullptr) return nullptr;
-    Ship s = ship_of(self);
     const int rc = write_speed_setpoint(s, sp, d, fi, what);
     Py_DECREF(fi);
     if (rc < 0) return nullptr;
@@ -593,8 +443,7 @@ PyObject* set_speed_core(PyObject* self, PyObject* speed, PyObject* direction, P
 PyObject* begin_turn_goal(Ship& s, const std::vector<double>& goal, const Mat3& R,
                           const Vec3& here, const char* what) {
     if (write_goal(s, goal, what) < 0) return nullptr;
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, what, &err);
     if (err) return nullptr;
@@ -634,7 +483,7 @@ PyObject* begin_turn_goal(Ship& s, const std::vector<double>& goal, const Mat3& 
 // TurnDirectionsToDirections' body after its conversions: the 'from'
 // vectors in the BODY frame, the 'to' in the world frame, then
 // _begin_turn_goal. A new float, or nullptr.
-PyObject* turn_directions(PyObject* self, const Mat3& R, const Vec3& here, Vec3 pf, Vec3 pt,
+PyObject* turn_directions(Ship& s, const Mat3& R, const Vec3& here, Vec3 pf, Vec3 pt,
                           bool has_secondary, const Vec3& secondary_from,
                           const Vec3& secondary_to, const char* what) {
     ml::unitize(pf);
@@ -648,7 +497,6 @@ PyObject* turn_directions(PyObject* self, const Mat3& R, const Vec3& here, Vec3 
     } else {
         goal.push_back(0.0);
     }
-    Ship s = ship_of(self);
     return begin_turn_goal(s, goal, R, here, what);
 }
 
@@ -725,6 +573,8 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     }
     PyObject* player = args[0];
     if (may_write(player, kWhat) < 0) return nullptr;
+    Ship s;
+    if (ship_of(player, kWhat, &s) < 0) return nullptr;
     double in[5];  // dt, speed, pitch, yaw, roll
     const int at[5] = {1, 3, 4, 5, 6};
     for (int k = 0; k < 5; ++k) {
@@ -741,9 +591,7 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Vec3 drift{0.0, 0.0, 0.0};
     if (has_drift && raw_point(args[7], &drift) < 0) return nullptr;
 
-    Ship s = ship_of(player);
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kWhat, &err);
     if (err) return nullptr;
@@ -833,8 +681,7 @@ PyObject* py_helm_fly(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (body_rotation(s, pitch, yaw, roll, dt, &R, kWhat) < 0) return nullptr;
 
     // Position: BC's impulse law on the velocity VECTOR along the new nose.
-    std::vector<double> mv;
-    if (read_mv(s, &mv) < 0) return nullptr;
+    const std::vector<double> mv = s.row->_motion_vel;
     ml::VectorStep vs;
     try {
         vs = ml::step_vector_velocity(mv, col(R, 1), speed, target, accel, dt, !em.has_linear);
@@ -861,11 +708,11 @@ PyObject* py_helm_target_speed(PyObject*, PyObject* const* args, Py_ssize_t narg
         PyErr_SetString(PyExc_TypeError, "helm_target_speed(player, impulse_level)");
         return nullptr;
     }
+    Ship s;
+    if (ship_of(args[0], kWhat, &s) < 0) return nullptr;
     const long long level = PyLong_AsLongLong(args[1]);
     if (level == -1 && PyErr_Occurred()) return nullptr;
-    Ship s = ship_of(args[0]);
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kWhat, &err);
     if (err) return nullptr;
@@ -878,9 +725,9 @@ PyObject* py_helm_target_speed(PyObject*, PyObject* const* args, Py_ssize_t narg
 // max_ang_vel, max_ang_accel): _effective_motion's.
 PyObject* py_motion_limits(PyObject*, PyObject* ship) {
     static const char* const kWhat = "motion_limits";
-    Ship s = ship_of(ship);
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    Ship s;
+    if (ship_of(ship, kWhat, &s) < 0) return nullptr;
+    const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kWhat, &err);
     if (err) return nullptr;
@@ -901,15 +748,12 @@ PyObject* py_motion_no_thrust(PyObject*, PyObject* const* args, Py_ssize_t nargs
         return nullptr;
     }
     if (may_write(args[0], kWhat) < 0) return nullptr;
+    Ship s;
+    if (ship_of(args[0], kWhat, &s) < 0) return nullptr;
     const int drop = PyObject_IsTrue(args[1]);
     if (drop < 0) return nullptr;
-    Ship s = ship_of(args[0]);
     if (write_accel(s, kZero, kWhat) < 0) return nullptr;
-    if (drop) {
-        std::vector<double> mv;
-        if (read_mv(s, &mv) < 0) return nullptr;
-        if (!mv.empty() && write_mv(s, {}, kWhat) < 0) return nullptr;
-    }
+    if (drop && !s.row->_motion_vel.empty() && write_mv(s, {}, kWhat) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -940,9 +784,11 @@ PyObject* set_speed(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyO
     static const char* const kQual = "ShipClass.SetSpeed";
     static const char* const kParams[] = {"speed", "direction", "frame"};
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     PyObject* a[3];
     if (bind_args(kQual, kParams, 3, 3, args, nargs, kwnames, a) < 0) return nullptr;
-    return set_speed_core(self, a[0], a[1], a[2], kQual);
+    return set_speed_core(s, a[0], a[1], a[2], kQual);
 }
 
 PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
@@ -950,16 +796,16 @@ PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     static const char* const kQual = "ShipClass.SetImpulse";
     static const char* const kParams[] = {"speed", "direction", "frame"};
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     PyObject* a[3];
     if (bind_args(kQual, kParams, 3, 3, args, nargs, kwnames, a) < 0) return nullptr;
-    Ship s = ship_of(self);
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    const std::int64_t ref = ies_ref(s);
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kQual, &err);
     if (err) return nullptr;
     const double max_speed = ies ? ies->_max_speed : 0.0;
-    if (!(max_speed > 0.0)) return set_speed_core(self, a[0], a[1], a[2], kQual);
+    if (!(max_speed > 0.0)) return set_speed_core(s, a[0], a[1], a[2], kQual);
     // The fraction is of the LIVE rated output (damaged pods x the Engines
     // slider), the authored max while that is 0.
     double out_f;
@@ -971,17 +817,14 @@ PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     Py_DECREF(f);
     PyObject* sp = PyFloat_FromDouble(scaled);
     if (sp == nullptr) return nullptr;
-    PyObject* r = set_speed_core(self, sp, a[1], a[2], kQual);
+    PyObject* r = set_speed_core(s, sp, a[1], a[2], kQual);
     Py_DECREF(sp);
     return r;
 }
 
 PyObject* get_speed_setpoint(PyObject* self, PyObject*) {
-    Ship s = ship_of(self);
-    if (!s.row) {
-        Names* n = names();
-        return n ? get_opt(self, n->speed_setpoint) : nullptr;
-    }
+    Ship s;
+    if (ship_of(self, "GetSpeedSetpoint", &s) < 0) return nullptr;
     const std::vector<double>& v = s.row->_speed_setpoint;
     if (v.empty()) Py_RETURN_NONE;
     PyObject* frame = PyLong_FromDouble(v[4]);
@@ -996,9 +839,10 @@ PyObject* get_speed_setpoint(PyObject* self, PyObject*) {
 PyObject* set_target_av_direct(PyObject* self, PyObject* vec) {
     static const char* const kQual = "ShipClass.SetTargetAngularVelocityDirect";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     Vec3 v;
     if (tg_point(vec, &v) < 0) return nullptr;
-    Ship s = ship_of(self);
     // Any other angular command ends a stored turn goal.
     if (write_av(s, &v, kQual) < 0 || write_fraction(s, nullptr, kQual) < 0 ||
         write_goal(s, {}, kQual) < 0)
@@ -1009,9 +853,10 @@ PyObject* set_target_av_direct(PyObject* self, PyObject* vec) {
 PyObject* set_target_av_fraction(PyObject* self, PyObject* vec) {
     static const char* const kQual = "ShipClass.SetTargetAngularVelocityFraction";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     Vec3 frac;
     if (tg_point(vec, &frac) < 0) return nullptr;
-    Ship s = ship_of(self);
     if (write_fraction(s, &frac, kQual) < 0 || write_av(s, &kZero, kQual) < 0 ||
         write_goal(s, {}, kQual) < 0)
         return nullptr;
@@ -1019,11 +864,8 @@ PyObject* set_target_av_fraction(PyObject* self, PyObject* vec) {
 }
 
 PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
-    Ship s = ship_of(self);
-    if (!s.row) {
-        Names* n = names();
-        return n ? get_opt(self, n->av_setpoint) : nullptr;
-    }
+    Ship s;
+    if (ship_of(self, "GetTargetAngularVelocitySetpoint", &s) < 0) return nullptr;
     int have;
     Vec3 v;
     if (row_point(s.row->_target_angular_velocity_setpoint_state,
@@ -1036,46 +878,42 @@ PyObject* get_target_av_setpoint(PyObject* self, PyObject*) {
 
 PyObject* get_impulse(PyObject* self, PyObject*) {
     static const char* const kQual = "ShipClass.GetImpulse";
-    Ship s = ship_of(self);
-    std::int64_t ref;
-    if (ies_ref(s, &ref) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     bool err;
-    const cb::SubsystemRow* ies = ies_row(ref, kQual, &err);
+    const cb::SubsystemRow* ies = ies_row(ies_ref(s), kQual, &err);
     if (err) return nullptr;
     const double max_speed = ies ? ies->_max_speed : 0.0;
     // `if not max_speed or max_speed <= 0.0: return 0.0`
     if (max_speed == 0.0 || max_speed <= 0.0) return PyFloat_FromDouble(0.0);
-    double speed;
-    if (read_speed(s, &speed) < 0) return nullptr;
-    const double frac = std::fabs(speed) / max_speed;
+    const double frac = std::fabs(read_speed(s)) / max_speed;
     return PyFloat_FromDouble(frac > 1.0 ? 1.0 : frac);
 }
 
 PyObject* is_reverse(PyObject* self, PyObject*) {
-    Ship s = ship_of(self);
-    double speed;
-    if (read_speed(s, &speed) < 0) return nullptr;
-    return PyLong_FromLong(speed < 0.0 ? 1 : 0);
+    Ship s;
+    if (ship_of(self, "IsReverse", &s) < 0) return nullptr;
+    return PyLong_FromLong(read_speed(s) < 0.0 ? 1 : 0);
 }
 
 PyObject* set_velocity(PyObject* self, PyObject* v) {
     static const char* const kQual = "ShipClass.SetVelocity";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     // super().SetVelocity(v): the record's _velocity.
     PyObject* r = objects::set_velocity(self, v);
     if (r == nullptr) return nullptr;
     Py_DECREF(r);
     Vec3 xyz;
     if (tg_point(v, &xyz) < 0) return nullptr;
-    Ship s = ship_of(self);
     // Every impulse pod out: a standing drift snapshot takes the vector.
     int have;
     Vec3 drift;
     if (read_drift(s, &have, &drift) < 0) return nullptr;
     if (have && write_drift(s, &xyz, kQual) < 0) return nullptr;
-    std::vector<double> mv;
-    double cs;
-    if (read_mv(s, &mv) < 0 || read_speed(s, &cs) < 0) return nullptr;
+    const std::vector<double> mv = s.row->_motion_vel;
+    const double cs = read_speed(s);
     if (mv.size() == 4 && cs == mv[3]) {
         if (xyz[0] == mv[0] && xyz[1] == mv[1] && xyz[2] == mv[2]) Py_RETURN_NONE;
     } else if (cs == 0.0 && xyz[0] == 0.0 && xyz[1] == 0.0 && xyz[2] == 0.0) {
@@ -1088,7 +926,8 @@ PyObject* set_velocity(PyObject* self, PyObject* v) {
 PyObject* complete_stop(PyObject* self, PyObject*) {
     static const char* const kQual = "ShipClass.CompleteStop";
     if (may_write(self, kQual) < 0) return nullptr;
-    Ship s = ship_of(self);
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     PyObject* zero = PyLong_FromLong(0);
     if (zero == nullptr) return nullptr;
     const Vec3 fwd{0.0, 1.0, 0.0};
@@ -1116,6 +955,8 @@ PyObject* turn_directions_to_directions(PyObject* self, PyObject* const* args, P
     static const char* const kParams[] = {"primary_from", "primary_to", "secondary_from",
                                           "secondary_to"};
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     PyObject* a[4];
     if (bind_args(kQual, kParams, 4, 2, args, nargs, kwnames, a) < 0) return nullptr;
     Mat3 R;
@@ -1126,7 +967,7 @@ PyObject* turn_directions_to_directions(PyObject* self, PyObject* const* args, P
     const bool has_secondary = a[2] != nullptr && a[2] != Py_None && a[3] != nullptr &&
                                a[3] != Py_None;
     if (has_secondary && (raw_point(a[2], &sf) < 0 || tg_point(a[3], &st) < 0)) return nullptr;
-    return turn_directions(self, R, here, pf, pt, has_secondary, sf, st, kQual);
+    return turn_directions(s, R, here, pf, pt, has_secondary, sf, st, kQual);
 }
 
 PyObject* turn_toward_orientation(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
@@ -1134,6 +975,8 @@ PyObject* turn_toward_orientation(PyObject* self, PyObject* const* args, Py_ssiz
     static const char* const kQual = "ShipClass.TurnTowardOrientation";
     static const char* const kParams[] = {"vForward", "vUp"};
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     PyObject* a[2];
     if (bind_args(kQual, kParams, 2, 2, args, nargs, kwnames, a) < 0) return nullptr;
     Mat3 R;
@@ -1144,7 +987,7 @@ PyObject* turn_toward_orientation(PyObject* self, PyObject* const* args, Py_ssiz
     if (tg_point(a[0], &pt) < 0) return nullptr;
     const bool has_secondary = a[1] != Py_None;
     if (has_secondary && tg_point(a[1], &st) < 0) return nullptr;
-    PyObject* eta = turn_directions(self, R, here, col(R, 1), pt, has_secondary, col(R, 2), st,
+    PyObject* eta = turn_directions(s, R, here, col(R, 1), pt, has_secondary, col(R, 2), st,
                                     kQual);
     if (eta == nullptr) return nullptr;
     Py_DECREF(eta);
@@ -1154,6 +997,8 @@ PyObject* turn_toward_orientation(PyObject* self, PyObject* const* args, Py_ssiz
 PyObject* turn_toward_direction(PyObject* self, PyObject* direction) {
     static const char* const kQual = "ShipClass.TurnTowardDirection";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     Vec3 d;
     if (tg_point(direction, &d) < 0) return nullptr;
     // Zero-length: a no-op, any prior setpoint preserved.
@@ -1162,12 +1007,14 @@ PyObject* turn_toward_direction(PyObject* self, PyObject* direction) {
     Mat3 R;
     Vec3 here;
     if (pose(self, &R, &here) < 0) return nullptr;
-    return turn_directions(self, R, here, col(R, 1), d, true, kZero, kZero, kQual);
+    return turn_directions(s, R, here, col(R, 1), d, true, kZero, kZero, kQual);
 }
 
 PyObject* turn_toward_location(PyObject* self, PyObject* target) {
     static const char* const kQual = "ShipClass.TurnTowardLocation";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     Mat3 R;
     Vec3 here;
     if (pose(self, &R, &here) < 0) return nullptr;
@@ -1177,7 +1024,6 @@ PyObject* turn_toward_location(PyObject* self, PyObject* target) {
     // At the target: a no-op, any prior setpoint preserved.
     if (length(diff) < 1e-9) Py_RETURN_NONE;
     // The POINT is the goal: the direction to it is re-taken every tick.
-    Ship s = ship_of(self);
     PyObject* eta = begin_turn_goal(s, {1.0, t[0], t[1], t[2]}, R, here, kQual);
     if (eta == nullptr) return nullptr;
     Py_DECREF(eta);
@@ -1187,6 +1033,8 @@ PyObject* turn_toward_location(PyObject* self, PyObject* target) {
 PyObject* turn_toward_difference(PyObject* self, PyObject* difference) {
     static const char* const kQual = "ShipClass.TurnTowardDifference";
     if (may_write(self, kQual) < 0) return nullptr;
+    Ship s;
+    if (ship_of(self, kQual, &s) < 0) return nullptr;
     Vec3 d;
     if (raw_point(difference, &d) < 0) return nullptr;
     Mat3 R;
@@ -1199,20 +1047,18 @@ PyObject* turn_toward_difference(PyObject* self, PyObject* difference) {
         return raise_law(e);
     }
     if (td.zero) return PyFloat_FromDouble(0.0);
-    return turn_directions(self, R, here, col(R, 1), td.target_forward, true, col(R, 2),
+    return turn_directions(s, R, here, col(R, 1), td.target_forward, true, col(R, 2),
                            td.target_up, kQual);
 }
 
 int clear_setpoints(PyObject* ship, const char* what) {
     if (may_write(ship, what) < 0) return -1;
-    Ship s = ship_of(ship);
-    if (!s.row) {
-        if (set_attr(ship, names()->speed_setpoint, Py_NewRef(Py_None)) < 0) return -1;
-    } else if (row_write(what, [&](cb::Mirror& m) {
-                   m.set_floats(s.h, cb::Field::_speed_setpoint, {});
-               }) < 0) {
+    Ship s;
+    if (ship_of(ship, what, &s) < 0) return -1;
+    if (row_write(what, [&](cb::Mirror& m) {
+            m.set_floats(s.h, cb::Field::_speed_setpoint, {});
+        }) < 0)
         return -1;
-    }
     return write_av(s, nullptr, what);
 }
 

@@ -1479,7 +1479,9 @@ def _reader_modes_ships(mode, monkeypatch):
         nc._unconfigure()
     ship = App.ShipClass_Create("Reader")
     ship._acceleration = (1.0, 2.0, 3.0)
-    ship.SetVelocity(TGPoint3(4.0, 5.0, 6.0))
+    # The record's write (PhysicsObjectClass's): ShipClass.SetVelocity
+    # refuses a ship with no native record (ruling T14-1).
+    App.PhysicsObjectClass.SetVelocity(ship, TGPoint3(4.0, 5.0, 6.0))
     if mode == "rowless":
         forget_row(ship)
     if mode == "preconfigure":

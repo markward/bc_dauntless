@@ -400,3 +400,24 @@ def test_the_dash_refuses_off_the_main_thread():
         e = _off_main(write)
         assert isinstance(e, RuntimeError), e
     assert "_dash" not in player.__dict__
+
+
+def test_a_ship_with_no_native_record_raises():
+    """Ruling T14-1 (the motion state is the ship's row and nothing else):
+    travel's writers refuse a ship with no native record, before anything is
+    written; nothing falls back to attributes."""
+    from tests.helpers.rowless import forget_row
+    pSet = _set("S")
+    ship = _ship("W", pSet)
+    target = _ship("T", pos=(0.0, 1000.0, 0.0))
+    forget_row(ship)
+    before = dict(ship.__dict__)
+    for write in (lambda: ship.InSystemWarp(target, 100.0),
+                  lambda: _h.warp_arrive_at_rest(ship),
+                  lambda: _h.warp_start_flight(
+                      ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {})),
+                  lambda: _h.dash_start_heading(ship, {}),
+                  lambda: _h.dash_tick(ship, DT)):
+        with pytest.raises(RuntimeError, match="has no native record"):
+            write()
+    assert ship.__dict__ == before

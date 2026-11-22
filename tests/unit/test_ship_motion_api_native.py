@@ -179,6 +179,41 @@ def test_a_write_refuses_off_the_main_thread_and_writes_nothing(name):
     assert _dump(ship) == before
 
 
+#: Every motion entry, called on `s` (ruling T14-1: a ship with no native
+#: record raises; there is no attribute path).
+_ENTRIES = dict(_WRITES, **{
+    "GetSpeedSetpoint": lambda s: s.GetSpeedSetpoint(),
+    "GetTargetAngularVelocitySetpoint":
+        lambda s: s.GetTargetAngularVelocitySetpoint(),
+    "GetImpulse": lambda s: s.GetImpulse(),
+    "IsReverse": lambda s: s.IsReverse(),
+    "helm_fly": lambda s: _h.helm_fly(s, 1.0 / 60.0, 1, 0.0, 0.0, 0.0, 0.0,
+                                      None, 0),
+    "helm_target_speed": lambda s: _h.helm_target_speed(s, 3),
+    "motion_limits": lambda s: _h.motion_limits(s),
+    "motion_no_thrust": lambda s: _h.motion_no_thrust(s, True),
+})
+
+
+@pytest.mark.parametrize("name", sorted(_ENTRIES))
+def test_a_ship_with_no_native_record_raises(name):
+    """Ruling T14-1: the motion state is the ship's native record, and
+    nothing else. A ship with none (only a test's forget_rows makes one;
+    every ShipClass has a record since Task 8) raises RuntimeError naming
+    the entry, before anything is read or written; no Python attribute is
+    consulted."""
+    from tests.helpers.rowless import forget_row
+    ship, _ies = _engined()
+    ship.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    forget_row(ship)
+    assert _h.handle_of(ship) is None
+    before = dict(ship.__dict__)
+    with pytest.raises(RuntimeError) as e:
+        _ENTRIES[name](ship)
+    assert str(e.value) == "ShipClass.%s: the ship has no native record" % name
+    assert ship.__dict__ == before
+
+
 def test_helm_fly_moves_a_real_ship_by_the_law():
     """The helm's C law on a ship with no impulse engine: the legacy
     IMPULSE_UNIT fallback snaps to the commanded speed and translates

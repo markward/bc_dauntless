@@ -189,7 +189,10 @@ def test_velocity_in_every_mode(mode, vel, monkeypatch):
     def make():
         p, s = PhysicsObjectClass(), _ship()
         for o in (p, s):
-            o.SetVelocity(TGPoint3(*vel))
+            # The record's write (PhysicsObjectClass's: a ship's own
+            # SetVelocity also reseeds the motion law, and refuses a ship
+            # with no native record, ruling T14-1).
+            PhysicsObjectClass.SetVelocity(o, TGPoint3(*vel))
         return [p, s]
     for o in _build(mode, monkeypatch, make):
         # The native record holds it (C runtime phase 2 Task 8): the row, or
@@ -394,10 +397,12 @@ def test_a_proximity_check_still_returns_its_own_radius():
 def test_in_system_warp_in_every_mode(mode, monkeypatch):
     def make():
         a, b, c, d = _ship(), _ship(), _ship(), _ship()
-        # A live flight (native since C runtime phase 2 Task 15).
+        # A live flight: the native travel keeps it in the instance dict
+        # (C runtime phase 2 Task 15), set here directly because these modes
+        # include ships with no native record (whose flight writers refuse:
+        # ruling T14-1) and the getter is what is under test.
         import _dauntless_host as _th
-        _th.warp_start_flight(b, _th.warp_make_heading_flight(
-            (0.0, 1.0, 0.0), 0.0, {}))
+        b.__dict__["_insystem_warp_flight"] = _th.WarpFlight()
         c.__dict__["_doing_in_system_warp"] = True
         d.__dict__["_doing_in_system_warp"] = 0
         return [a, b, c, d]

@@ -29,10 +29,13 @@
 //   _current_angular_velocity, _drift_velocity, _motion_vel,
 //   _acceleration), written in the rows' own encodings with the owned
 //   descriptors' side effect (a setpoint or goal write clears
-//   turn_goal_owns_setpoint). A ship with NO row (before configure(), or a
-//   test's forget_rows) keeps them as attributes, the owned descriptors'
-//   row-less mode (Task 20 deletes the descriptors): there these functions
-//   read and write the attributes.
+//   turn_goal_owns_setpoint). That record is the only state these
+//   functions read or write (ruling T14-1): a ship with NO row (only a
+//   test's forget_rows, or an object made before configure(); every
+//   ShipClass has one while the mirror is live, since Task 8) raises
+//   RuntimeError "<Class>.<method>: the ship has no native record" right
+//   after the thread check, before anything is read or written. No Python
+//   attribute of the ship is consulted.
 //
 //   THE HELM LAW (module functions): helm_fly is _PlayerControl.apply's
 //   flight (r4 A6 steps 5-6: the online fraction, the inertial drift or the
@@ -74,8 +77,10 @@ int no_thrust(PyObject* ship, bool drop_vector);
 // `ship._speed_setpoint = None; ship._target_angular_velocity_setpoint =
 // None` for a native caller (the dash's take of the conn: C runtime phase 2
 // Task 15), in the rows' encodings with the descriptors' side effect (the
-// angular write clears turn_goal_owns_setpoint); a row-less ship's
-// attributes. THE MAIN-THREAD RULE first. 0, or -1 with the error.
+// angular write clears turn_goal_owns_setpoint). THE MAIN-THREAD RULE
+// first, then the record (ruling T14-1: a ship with none raises
+// RuntimeError "<Class>.<what>: the ship has no native record"). 0, or -1
+// with the error.
 int clear_setpoints(PyObject* ship, const char* what);
 
 // ── The method table's C functions (methods/ship.def) ──────────────────────
