@@ -82,8 +82,6 @@ CASES = [
     ("slot-map-bad-slot", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
      {"x": None}),
     # Each _OwnedAggregate subclass.
-    ("owned-notified-set", lambda: RepairSubsystem("V"),
-     "_cannot_complete_notified", set(), 5),
     ("owned-ref-list", lambda: WeaponSystem("V"), "_target_list", [], 5),
     ("engage-state", lambda: TractorBeamSystem("V"), "_engage_state", None,
      {"x": 1}),

@@ -136,8 +136,18 @@ struct SubsystemWarp {
     int64_t _transition_remaining_set = 0, _placement = -1;
 };
 
+// A bay's queue (subsystem handles in order; -2 for a member the mirror
+// cannot name, kept by the shadow's `_queue_keep`) and the members already
+// told ET_REPAIR_CANNOT_BE_COMPLETED (handles, sorted). C runtime phase 2
+// Task 10: the queue's writers are the bay's C methods
+// (native/src/host/subsystems_native.cc) and the native repair piece. A
+// PARKED record holds no live handle: parking turns every queue entry into
+// -2 (its keep answers) and the notified set into the queue POSITIONS it
+// named (parked_notified), and unparking re-derives both from the keeps,
+// so a stale handle never survives a reset.
 struct SubsystemRepair {
     std::vector<int64_t> _queue, _cannot_complete_notified;
+    std::vector<int64_t> parked_notified;  // queue positions, parked only
 };
 
 struct SubsystemCloak {

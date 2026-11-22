@@ -5327,9 +5327,6 @@ def _flags(obj, h) -> dict:
                 "is_repair_bay": _is_repair_bay(type(obj)),
                 # The native radiation driver's IsWarping (R5, per type).
                 "is_warping_stock": _warp_stock(type(obj)),
-                # The roles the defensive-cloak controller may read the
-                # class in (R5, per type).
-                "def_sub_roles": _defensive_roles(type(obj)),
                 # The native warp-state step's bodies (R5, per type).
                 "warp_in_kind": _warp_in_kind(type(obj))}
     return {}
@@ -5388,38 +5385,22 @@ _defensive_stock_by_type: dict = {}
 
 
 def _defensive_roles(cls) -> int:
-    """The native defensive-cloak controller's R5 flags (native App layer
+    """The native defensive-cloak controller's R5 flag (native App layer
     Stage 4d Task 3, ruling R5; our design), per type, against the
-    functions captured at import (ships._STOCK_DEFENSIVE_SHIP, subsystems.
-    _STOCK_DEFENSIVE_*). For a ShipClass (def_ship_stock): 1 when GetAI,
-    GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are the
-    stock ones, else 0; 1 for any other Object class (the step reads only
-    ShipClass rows). For a subsystem class (def_sub_roles): a bit per role
-    whose stock methods the class keeps (defensive_cloak.h kRole*): 1 a
-    CloakingSubsystem keeping IsDisabled, IsDestroyed, IsTryingToCloak,
-    StartCloaking and StopCloaking; 2 any keeping GetConditionPercentage and
-    GetMaxCondition (a hull); 4 a PowerSubsystem keeping
-    GetBackupBatteryLimit, GetBackupBatteryPower, GetProperty and _prop_f.
-    The step REFUSES a ship whose class, cloak, hull or plant lacks its
-    flag: counted, logged once, never mis-decided."""
+    functions captured at import (ships._STOCK_DEFENSIVE_SHIP): for a
+    ShipClass (def_ship_stock), 1 when GetAI, GetTarget, GetHull,
+    GetCloakingSubsystem and GetPowerSubsystem are the stock ones, else 0;
+    1 for any other Object class (the step reads only ShipClass rows). The
+    step REFUSES a ship whose class lacks it: counted, logged once, never
+    mis-decided. (A subsystem's methods are C since C runtime phase 2 Task
+    9, so the step reads the cloak's, hull's and plant's records and checks
+    only their kind: Task 10 deleted the subsystem roles.)"""
     k = _defensive_stock_by_type.get(cls)
     if k is None:
-        from engine.appc import ships, subsystems
-
-        def keeps(stock):
-            return all(getattr(cls, n, None) is f for n, f in stock)
+        from engine.appc import ships
         if issubclass(cls, ships.ShipClass):
-            k = int(keeps(ships._STOCK_DEFENSIVE_SHIP))
-        elif issubclass(cls, subsystems.ShipSubsystem):
-            k = 0
-            if (issubclass(cls, subsystems.CloakingSubsystem)
-                    and keeps(subsystems._STOCK_DEFENSIVE_CLOAK)):
-                k |= 1
-            if keeps(subsystems._STOCK_DEFENSIVE_HULL):
-                k |= 2
-            if (issubclass(cls, subsystems.PowerSubsystem)
-                    and keeps(subsystems._STOCK_DEFENSIVE_POWER)):
-                k |= 4
+            k = int(all(getattr(cls, n, None) is f
+                        for n, f in ships._STOCK_DEFENSIVE_SHIP))
         else:
             k = 1
         _defensive_stock_by_type[cls] = k

@@ -14,6 +14,7 @@
 #include "subsystems_native.h"
 #include "method_table.h"
 #include "subsystems_native_fns.h"
+#include "subsystem_deliveries.h"
 
 #include "combat_write_apply.h"
 #include "native_base.h"
@@ -48,8 +49,7 @@ struct Names {
     PyObject *name, *inner_shell_color, *outer_core_color, *texture_name, *power_source,
         *parent_subsystem_keep, *parent_ship_keep, *property_keep, *children_keep,
         *condition_watcher, *combined_watcher, *shield_watchers, *main_battery_watcher,
-        *backup_battery_watcher, *fire, *cloak_begin_effects, *decloak_begin_effects,
-        *cloak_dev_log, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
+        *backup_battery_watcher, *queue_keep, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
         *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
         *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
         *IsDisabled, *IsDestroyed;
@@ -94,15 +94,11 @@ int call_attr_void(PyObject* obj, PyObject* name, std::initializer_list<PyObject
     return 0;
 }
 
-// `self._fire(<event_attr>)`: the deleted bodies' post (Task 10's private
-// delivery body, by attribute: CloakingSubsystem's own marks the contact
-// list dirty first). 0, or -1.
+// The deleted `self._fire(<event_attr>)`: the subsystem event post, C
+// (subsystem_deliveries.h; a cloak's marks the contact list dirty first).
+// 0, or -1.
 int fire(PyObject* self, const char* event_attr) {
-    PyObject* s = PyUnicode_FromString(event_attr);
-    if (s == nullptr) return -1;
-    const int rc = call_attr_void(self, n.fire, {s});
-    Py_DECREF(s);
-    return rc;
+    return subsystem_deliveries::fire(self, event_attr);
 }
 
 // ── The record ──────────────────────────────────────────────────────────────
@@ -809,6 +805,7 @@ void copy_family(const Row& f, Row& t) {
     t._invincible = f._invincible;
     t._repair_complexity = f._repair_complexity;
     t._critical = f._critical;
+    t._in_repair_queue = f._in_repair_queue;
     // The kind records, whole: every kind field a row carries is in them
     // (subsystem_members.h), so none is left behind by a hand-kept list.
     t.set_kind_state(f.powered_record(), f.kind_record());
@@ -947,6 +944,22 @@ void park(PyObject* o, std::int64_t h) noexcept {
     p._parent_ship = parked_ref(p._parent_ship);
     p._parent_subsystem = parked_ref(p._parent_subsystem);
     for (std::int64_t& c : p._children) c = cb::kRefUnrepresentable;
+    // A bay's queue holds no live handle while parked (Task 10): its
+    // entries -2 (the keep answers), the notified set the queue positions it
+    // named (unpark re-derives both).
+    if (p.kind() == cb::SubsystemKind::Repair) {
+        Repair& q = p.repair_mut();
+        q.parked_notified.clear();
+        for (std::size_t i = 0; i < q._queue.size(); ++i) {
+            const std::int64_t m = q._queue[i];
+            if (m >= 0 && std::find(q._cannot_complete_notified.begin(),
+                                    q._cannot_complete_notified.end(),
+                                    m) != q._cannot_complete_notified.end())
+                q.parked_notified.push_back(static_cast<std::int64_t>(i));
+            q._queue[i] = cb::kRefUnrepresentable;
+        }
+        q._cannot_complete_notified.clear();
+    }
 }
 
 void unpark(PyObject* o, std::int64_t h) noexcept {
@@ -984,6 +997,34 @@ void rederive_refs(PyObject* o, Row* row) noexcept {
             c != nullptr ? native_base::handle_of(c, cb::Kind::Subsystem) : -1;
         row->_children[i] = ch >= 0 ? ch : cb::kRefUnrepresentable;
     }
+    // A bay's queue from `_queue_keep`, then (unparking) its notified set
+    // from the positions park kept.
+    if (row->kind() != cb::SubsystemKind::Repair) return;
+    Repair& q = row->repair_mut();
+    PyObject* qkeep = nullptr;
+    if (d != nullptr && PyDict_CheckExact(d)) {
+        qkeep = PyDict_GetItemWithError(d, n.queue_keep);
+        if (qkeep == nullptr) PyErr_Clear();
+    }
+    for (std::size_t i = 0; i < q._queue.size(); ++i) {
+        PyObject* c = qkeep != nullptr && PyTuple_Check(qkeep) &&
+                              static_cast<Py_ssize_t>(i) < PyTuple_GET_SIZE(qkeep)
+                          ? PyTuple_GET_ITEM(qkeep, static_cast<Py_ssize_t>(i))
+                          : nullptr;
+        const std::int64_t mh =
+            c != nullptr ? native_base::handle_of(c, cb::Kind::Subsystem) : -1;
+        q._queue[i] = mh >= 0 ? mh : cb::kRefUnrepresentable;
+    }
+    if (q.parked_notified.empty()) return;
+    std::vector<std::int64_t> notified;
+    for (const std::int64_t pos : q.parked_notified)
+        if (pos >= 0 && static_cast<std::size_t>(pos) < q._queue.size() &&
+            q._queue[static_cast<std::size_t>(pos)] >= 0)
+            notified.push_back(q._queue[static_cast<std::size_t>(pos)]);
+    std::sort(notified.begin(), notified.end());
+    notified.erase(std::unique(notified.begin(), notified.end()), notified.end());
+    q._cannot_complete_notified = std::move(notified);
+    q.parked_notified.clear();
 }
 
 const cb::SubsystemRow* record_of(PyObject* o) {
@@ -2466,6 +2507,344 @@ PyObject* rp_get_num_repair_teams(PyObject* self, PyObject*) {
     return repair_prop(self, "GetNumRepairTeams", true);
 }
 
+// ── THE REPAIR QUEUE (C runtime phase 2 Task 10) ────────────────────────────
+// The deleted RepairSubsystem queue methods and _RepairQueueField, body for
+// body. The queue is the bay's record (SubsystemRepair::_queue, handles in
+// order; -2 for a member with no Subsystem row), its members kept in order
+// in the shadow's `_queue_keep` (liveness and the -2 read, as `_children`).
+// Every whole write keeps each member's `_in_repair_queue` true exactly
+// while it is a member (ruling I3): the members that left unmarked, then
+// the ones that arrived marked; a member that is no subsystem is carried
+// unmarked. THE MAIN-THREAD RULE: every method that may write checks the
+// thread FIRST, nothing written off it.
+
+namespace {
+
+// The queue's members in order (a NEW tuple): a handle's shadow (a
+// collected one left out), a -2 entry its kept member.
+PyObject* queue_tuple(PyObject* self) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<std::int64_t> ids = r->repair()._queue;
+    PyObject* keep = slot_get(self, n.queue_keep);
+    if (keep == nullptr && PyErr_Occurred()) return nullptr;
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        PyObject* o = nullptr;
+        if (ids[i] >= 0) {
+            o = rowobj::borrowed(ids[i]);
+        } else if (keep != nullptr && PyTuple_Check(keep) &&
+                   static_cast<Py_ssize_t>(i) < PyTuple_GET_SIZE(keep)) {
+            o = PyTuple_GET_ITEM(keep, static_cast<Py_ssize_t>(i));
+        }
+        if (o == nullptr) continue;
+        if (PyList_Append(out, o) < 0) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+    }
+    PyObject* t = PyList_AsTuple(out);
+    Py_DECREF(out);
+    return t;
+}
+
+bool in_tuple(PyObject* t, PyObject* o) {
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(t); ++i)
+        if (PyTuple_GET_ITEM(t, i) == o) return true;
+    return false;
+}
+
+// `sub._in_repair_queue = queued` for a ShipSubsystem member. 0, or -1.
+int mark_queued(PyObject* sub, bool queued, const char* method) {
+    if (is_subsystem(sub) != 1) return 0;
+    bool row;
+    Row* r = wrec(sub, method, &row);
+    if (r == nullptr) return -1;
+    r->_in_repair_queue = queued ? 1 : 0;
+    wrote(row);
+    return 0;
+}
+
+}  // namespace
+
+// `self._queue = members` (the deleted _RepairQueueField.__set__): the
+// record, the keep, then the marks. 0, or -1.
+int queue_write(PyObject* self, const char* method, PyObject* members) {
+    if (main_only(self, method) < 0) return -1;  // first: nothing written
+    PyObject* old = queue_tuple(self);
+    if (old == nullptr) return -1;
+    std::vector<std::int64_t> ids;
+    ids.reserve(static_cast<std::size_t>(PyTuple_GET_SIZE(members)));
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(members); ++i) {
+        const std::int64_t h =
+            native_base::handle_of(PyTuple_GET_ITEM(members, i), cb::Kind::Subsystem);
+        ids.push_back(h >= 0 ? h : cb::kRefUnrepresentable);
+    }
+    {
+        bool row;
+        Row* r = wrec(self, method, &row);
+        Repair* q = r == nullptr ? nullptr : part_mut<Repair>(*r, method);
+        if (q == nullptr) {
+            Py_DECREF(old);
+            return -1;
+        }
+        q->_queue = std::move(ids);
+        wrote(row);
+    }
+    if (slot_set(self, n.queue_keep, PyTuple_GET_SIZE(members) ? members : nullptr) < 0) {
+        Py_DECREF(old);
+        return -1;
+    }
+    int rc = 0;
+    for (Py_ssize_t i = 0; rc == 0 && i < PyTuple_GET_SIZE(old); ++i) {
+        PyObject* s = PyTuple_GET_ITEM(old, i);
+        if (!in_tuple(members, s)) rc = mark_queued(s, false, method);
+    }
+    for (Py_ssize_t i = 0; rc == 0 && i < PyTuple_GET_SIZE(members); ++i) {
+        PyObject* s = PyTuple_GET_ITEM(members, i);
+        if (!in_tuple(old, s)) rc = mark_queued(s, true, method);
+    }
+    Py_DECREF(old);
+    return rc;
+}
+
+namespace {
+
+// obj.<name>() as native code calls it (prop_call's rule), NEW; an
+// AttributeError for no such attribute.
+PyObject* ncall0(PyObject* obj, const char* name) {
+    PyObject* nm = PyUnicode_InternFromString(name);
+    if (nm == nullptr) return nullptr;
+    PyObject* r = c_call0(obj, nm);
+    Py_DECREF(nm);
+    return r;
+}
+
+// `x <op> 0.0`: 1 / 0 / -1.
+int cmp_zero(PyObject* x, int op) {
+    PyObject* zero = PyFloat_FromDouble(0.0);
+    if (zero == nullptr) return -1;
+    const int r = PyObject_RichCompareBool(x, zero, op);
+    Py_DECREF(zero);
+    return r;
+}
+
+// The deleted _worked(): the first GetNumRepairTeams() queued items that
+// are not destroyed (`s.GetCondition() > 0.0`, every member asked first,
+// then the slice). A NEW list.
+PyObject* worked(PyObject* self) {
+    PyObject* q = queue_tuple(self);
+    if (q == nullptr) return nullptr;
+    PyObject* live = PyList_New(0);
+    if (live == nullptr) {
+        Py_DECREF(q);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(q); ++i) {
+        PyObject* s = PyTuple_GET_ITEM(q, i);
+        PyObject* c = ncall0(s, "GetCondition");
+        const int up = c == nullptr ? -1 : cmp_zero(c, Py_GT);
+        Py_XDECREF(c);
+        if (up < 0 || (up == 1 && PyList_Append(live, s) < 0)) {
+            Py_DECREF(q);
+            Py_DECREF(live);
+            return nullptr;
+        }
+    }
+    Py_DECREF(q);
+    PyObject* teams = rp_get_num_repair_teams(self, nullptr);
+    if (teams == nullptr) {
+        Py_DECREF(live);
+        return nullptr;
+    }
+    // live[:teams] (Python's slice: a negative end counts from the end).
+    PyObject* zero = PyLong_FromLong(0);
+    PyObject* sl = zero ? PySlice_New(zero, teams, nullptr) : nullptr;
+    Py_XDECREF(zero);
+    Py_DECREF(teams);
+    PyObject* out = sl ? PyObject_GetItem(live, sl) : nullptr;
+    Py_XDECREF(sl);
+    Py_DECREF(live);
+    return out;
+}
+
+// IsBeingRepaired's truth: 1 / 0 / -1.
+int being_repaired(PyObject* self, PyObject* sub) {
+    PyObject* w = worked(self);
+    if (w == nullptr) return -1;
+    bool in = false;
+    for (Py_ssize_t i = 0; !in && i < PyList_GET_SIZE(w); ++i) in = PyList_GET_ITEM(w, i) == sub;
+    Py_DECREF(w);
+    return in ? 1 : 0;
+}
+
+}  // namespace
+
+PyObject* rp_add_to_repair_list(PyObject* self, PyObject* sub) {
+    if (main_only(self, "AddToRepairList") < 0) return nullptr;
+    if (sub == Py_None || sub == Py_True || sub == Py_False) return PyLong_FromLong(0);
+    const int has = PyObject_HasAttrString(sub, "GetCondition");
+    if (!has) return PyLong_FromLong(0);
+    PyObject* q = queue_tuple(self);
+    if (q == nullptr) return nullptr;
+    if (in_tuple(q, sub)) {
+        Py_DECREF(q);
+        return PyLong_FromLong(0);
+    }
+    PyObject* cond = ncall0(sub, "GetCondition");
+    int no = cond == nullptr ? -1 : cmp_zero(cond, Py_LE);
+    if (no == 0) {
+        PyObject* mx = ncall0(sub, "GetMaxCondition");
+        no = mx == nullptr ? -1 : PyObject_RichCompareBool(cond, mx, Py_GE);
+        Py_XDECREF(mx);
+    }
+    Py_XDECREF(cond);
+    if (no != 0) {
+        Py_DECREF(q);
+        return no < 0 ? nullptr : PyLong_FromLong(0);
+    }
+    const Py_ssize_t k = PyTuple_GET_SIZE(q);
+    PyObject* now = PyTuple_New(k + 1);
+    if (now == nullptr) {
+        Py_DECREF(q);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < k; ++i) PyTuple_SET_ITEM(now, i, Py_NewRef(PyTuple_GET_ITEM(q, i)));
+    PyTuple_SET_ITEM(now, k, Py_NewRef(sub));
+    Py_DECREF(q);
+    const int rc = queue_write(self, "AddToRepairList", now);
+    Py_DECREF(now);
+    if (rc < 0) return nullptr;
+    if (subsystem_deliveries::repair_event(self, "ET_ADD_TO_REPAIR_LIST", sub, self) < 0)
+        return nullptr;
+    return PyLong_FromLong(1);
+}
+
+PyObject* rp_is_being_repaired(PyObject* self, PyObject* sub) {
+    const int in = being_repaired(self, sub);
+    return in < 0 ? nullptr : PyLong_FromLong(in);
+}
+
+// Stock's binary toggle (FUN_00565B50), not move-up-one: an entry holding a
+// team demotes to the tail; a waiting one promotes to the head; unqueued is
+// a no-op.
+PyObject* rp_handle_increase_priority(PyObject* self, PyObject* sub) {
+    if (main_only(self, "HandleIncreasePriority") < 0) return nullptr;
+    PyObject* q = queue_tuple(self);
+    if (q == nullptr) return nullptr;
+    Py_ssize_t idx = -1;
+    for (Py_ssize_t i = 0; idx < 0 && i < PyTuple_GET_SIZE(q); ++i)
+        if (PyTuple_GET_ITEM(q, i) == sub) idx = i;
+    if (idx < 0) {
+        Py_DECREF(q);
+        Py_RETURN_NONE;
+    }
+    const int active = being_repaired(self, sub);
+    if (active < 0) {
+        Py_DECREF(q);
+        return nullptr;
+    }
+    const Py_ssize_t k = PyTuple_GET_SIZE(q);
+    PyObject* now = PyTuple_New(k);
+    if (now == nullptr) {
+        Py_DECREF(q);
+        return nullptr;
+    }
+    Py_ssize_t j = 0;
+    if (!active) PyTuple_SET_ITEM(now, j++, Py_NewRef(sub));
+    for (Py_ssize_t i = 0; i < k; ++i)
+        if (i != idx) PyTuple_SET_ITEM(now, j++, Py_NewRef(PyTuple_GET_ITEM(q, i)));
+    if (active) PyTuple_SET_ITEM(now, j++, Py_NewRef(sub));
+    Py_DECREF(q);
+    const int rc = queue_write(self, "HandleIncreasePriority", now);
+    Py_DECREF(now);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+int rp_discard(PyObject* bay, PyObject* sub) {
+    if (main_only(bay, "_discard") < 0) return -1;
+    PyObject* q = queue_tuple(bay);
+    if (q == nullptr) return -1;
+    const Py_ssize_t k = PyTuple_GET_SIZE(q);
+    for (Py_ssize_t i = 0; i < k; ++i) {
+        if (PyTuple_GET_ITEM(q, i) != sub) continue;
+        PyObject* now = PyTuple_New(k - 1);
+        if (now == nullptr) {
+            Py_DECREF(q);
+            return -1;
+        }
+        Py_ssize_t j = 0;
+        for (Py_ssize_t m = 0; m < k; ++m)
+            if (m != i) PyTuple_SET_ITEM(now, j++, Py_NewRef(PyTuple_GET_ITEM(q, m)));
+        Py_DECREF(q);
+        const int rc = queue_write(bay, "_discard", now);
+        Py_DECREF(now);
+        return rc;
+    }
+    Py_DECREF(q);
+    return 0;
+}
+
+PyObject* rp_repair_queue(PyObject* self, PyObject*) { return queue_tuple(self); }
+
+int native_call0(PyObject* obj, const char* name, PyObject** out) {
+    PyObject* nm = PyUnicode_InternFromString(name);
+    if (nm == nullptr) return -1;
+    const int got = prop_call(obj, nm, out);
+    Py_DECREF(nm);
+    return got;
+}
+
+PyObject* rp_clear_repair_queue(PyObject* self, PyObject*) {
+    PyObject* empty = PyTuple_New(0);
+    if (empty == nullptr) return nullptr;
+    const int rc = queue_write(self, "_clear_repair_queue", empty);
+    Py_DECREF(empty);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// HandleRepairPriorityEvent(pObject, pEvent): the bay's instance handler for
+// ET_REPAIR_INCREASE_PRIORITY (EngRepairPane's click): `sub =
+// pEvent.GetObjPtr() if hasattr(...) else None`; a RepairSubsystem with a
+// sub toggles it (the C function); then `pObject.CallNextHandler(pEvent)`.
+PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "HandleRepairPriorityEvent(pObject, pEvent)");
+        return nullptr;
+    }
+    PyObject *obj = args[0], *evt = args[1];
+    PyObject* sub = nullptr;
+    if (PyObject_HasAttrString(evt, "GetObjPtr")) {
+        sub = PyObject_CallMethod(evt, "GetObjPtr", nullptr);
+        if (sub == nullptr) return nullptr;
+    } else {
+        sub = Py_NewRef(Py_None);
+    }
+    PyObject* bay_cls = mod_attr("engine.appc.subsystems", "RepairSubsystem");
+    const int is_bay = bay_cls == nullptr ? -1 : PyObject_IsInstance(obj, bay_cls);
+    Py_XDECREF(bay_cls);
+    if (is_bay < 0) {
+        Py_DECREF(sub);
+        return nullptr;
+    }
+    if (is_bay && sub != Py_None) {
+        PyObject* r = rp_handle_increase_priority(obj, sub);
+        if (r == nullptr) {
+            Py_DECREF(sub);
+            return nullptr;
+        }
+        Py_DECREF(r);
+    }
+    Py_DECREF(sub);
+    PyObject* r = PyObject_CallMethod(obj, "CallNextHandler", "O", evt);
+    if (r == nullptr) return nullptr;
+    Py_DECREF(r);
+    Py_RETURN_NONE;
+}
+
 // ── CloakingSubsystem ───────────────────────────────────────────────────────
 
 namespace {
@@ -2537,7 +2916,7 @@ PyObject* cl_start_cloaking(PyObject* self, PyObject*) {
     if (in < 0) return nullptr;
     if (in) Py_RETURN_NONE;
     if (cloak_to(self, n.CLOAK_CLOAKING, "StartCloaking") < 0 ||
-        call_attr_void(self, n.cloak_begin_effects, {}) < 0)
+        subsystem_deliveries::cloak_begin_effects(self) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }
@@ -2548,7 +2927,7 @@ PyObject* cl_stop_cloaking(PyObject* self, PyObject*) {
     if (in < 0) return nullptr;
     if (in) Py_RETURN_NONE;
     if (cloak_to(self, n.CLOAK_DECLOAKING, "StopCloaking") < 0 ||
-        call_attr_void(self, n.decloak_begin_effects, {}) < 0)
+        subsystem_deliveries::decloak_begin_effects(self) < 0)
         return nullptr;
     Py_RETURN_NONE;
 }
@@ -2608,10 +2987,7 @@ PyObject* cl_force_decloak(PyObject* self, PyObject*) {
     const int was_cloaked = cloak_eq(self, n.CLOAK_CLOAKED, s);
     if (was_cloaked < 0) return nullptr;
     if (cloak_to(self, n.CLOAK_DECLOAKED, "_force_decloak") < 0) return nullptr;
-    PyObject* verb = PyUnicode_FromString("forced decloak");
-    const int rc = verb ? call_attr_void(self, n.cloak_dev_log, {verb}) : -1;
-    Py_XDECREF(verb);
-    if (rc < 0) return nullptr;
+    if (subsystem_deliveries::cloak_dev_log(self, "forced decloak") < 0) return nullptr;
     if (was_cloaked && fire(self, "ET_DECLOAK_COMPLETED") < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2725,7 +3101,7 @@ auto& mwrite(Row& r) {
     return part_raw<class_of<M>>(r).*M;
 }
 
-enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR };
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF };
 struct Member {
     const char* name;
     T type;
@@ -2796,6 +3172,10 @@ std::vector<Member>& members_table() {
         mREF("_parent_ship", &Row::_parent_ship, &n.parent_ship_keep, cb::Kind::Object),
         mREF("_property", &Row::_property, &n.property_keep, cb::Kind::Property),
         Member{"_children", T::KIDS},
+        // The repair queue (Task 10): a bay's members in order, its notified
+        // handles, and every subsystem's membership flag.
+        Member{"_queue", T::QUEUE}, Member{"_cannot_complete_notified", T::NOTIF},
+        mB<&Row::_in_repair_queue>("_in_repair_queue"),
         mP<&Row::_position>("_position"), mP<&Row::_direction>("_direction"),
         mP<&Row::_up>("_up"), mP<&Row::_right>("_right"),
         mF<&Row::_arc_width_lo>("_arc_width_lo"), mF<&Row::_arc_width_hi>("_arc_width_hi"),
@@ -2905,6 +3285,24 @@ PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
         }
         case T::REF: return ref_read(obj, r.*m.ref, *m.keep);
         case T::KIDS: return children_tuple(obj);
+        case T::QUEUE: return queue_tuple(obj);
+        case T::NOTIF: {
+            const std::vector<std::int64_t>& ids = r.repair()._cannot_complete_notified;
+            PyObject* l = PyList_New(0);
+            if (l == nullptr) return nullptr;
+            for (const std::int64_t h : ids) {
+                PyObject* x = PyLong_FromLongLong(h);
+                if (x == nullptr || PyList_Append(l, x) < 0) {
+                    Py_XDECREF(x);
+                    Py_DECREF(l);
+                    return nullptr;
+                }
+                Py_DECREF(x);
+            }
+            PyObject* fs = PyFrozenSet_New(l);
+            Py_DECREF(l);
+            return fs;
+        }
         case T::BPAIR:
             return Py_BuildValue("(dd)", r.members.base.position_2d[0],
                                  r.members.base.position_2d[1]);
@@ -2957,6 +3355,40 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     double d = 0.0, xyz[3] = {};
     std::int64_t x = 0;
     std::vector<double> fl;
+    if (m.type == T::QUEUE) {
+        // The deleted `bay._queue = members` (its marks included).
+        PyObject* seq = PySequence_Tuple(v);
+        if (seq == nullptr) return -1;
+        const int rc = queue_write(sub, "subsystem_set_members", seq);
+        Py_DECREF(seq);
+        return rc;
+    }
+    if (m.type == T::NOTIF) {
+        std::vector<std::int64_t> ids;
+        PyObject* it = PyObject_GetIter(v);
+        if (it == nullptr) return -1;
+        while (PyObject* e = PyIter_Next(it)) {
+            std::int64_t h = 0;
+            const int bad = to_int64(e, &h);
+            Py_DECREF(e);
+            if (bad < 0) {
+                Py_DECREF(it);
+                return -1;
+            }
+            ids.push_back(h);
+        }
+        Py_DECREF(it);
+        if (PyErr_Occurred()) return -1;
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        bool row;
+        Row* r = wrec(sub, "subsystem_set_members", &row);
+        Repair* q = r == nullptr ? nullptr : part_mut<Repair>(*r, "subsystem_set_members");
+        if (q == nullptr) return -1;
+        q->_cannot_complete_notified = std::move(ids);
+        wrote(row);
+        return 0;
+    }
     switch (m.type) {
         case T::F:
             if (to_double(v, &d) < 0) return -1;
@@ -3110,6 +3542,12 @@ PyMethodDef kDefs[] = {
     {"subsystem_set_max_condition",
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_max_condition)),
      METH_FASTCALL, "subsystem_set_max_condition(sub, value): SetMaxCondition's C function."},
+    {"subsystem_repair_priority_event",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&rp_priority_event)),
+     METH_FASTCALL,
+     "HandleRepairPriorityEvent(pObject, pEvent): a bay's ET_REPAIR_INCREASE_PRIORITY "
+     "instance handler (subsystems.HandleRepairPriorityEvent): the toggle, then "
+     "CallNextHandler."},
     {"subsystem_record_kind", &py_record_kind, METH_O,
      "subsystem_record_kind(sub): (its kind record's name, powered) -- TEST ONLY."},
     {"subsystem_refresh_refs", &py_refresh_refs, METH_O,
@@ -3153,10 +3591,7 @@ int install(PyObject* module) {
         {&n.shield_watchers, "_shield_watchers"},
         {&n.main_battery_watcher, "_main_battery_watcher"},
         {&n.backup_battery_watcher, "_backup_battery_watcher"},
-        {&n.fire, "_fire"},
-        {&n.cloak_begin_effects, "_cloak_begin_effects"},
-        {&n.decloak_begin_effects, "_decloak_begin_effects"},
-        {&n.cloak_dev_log, "_cloak_dev_log"},
+        {&n.queue_keep, "_queue_keep"},
         {&n.GetName, "GetName"},
         {&n.GetParentSubsystem, "GetParentSubsystem"},
         {&n.parent_ship, "_parent_ship"},

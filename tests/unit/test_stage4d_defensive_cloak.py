@@ -570,31 +570,55 @@ def _odd_ship(kind):
     return s
 
 
-@pytest.mark.parametrize("kind", ["ship", "cloak", "hull", "power"])
-def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
+def test_a_type_overriding_a_stock_predicate_is_refused(capsys):
     """Review Focus 4 (R5): a ShipClass overriding a getter the step reads
-    (GetTarget here), a CloakingSubsystem overriding IsTryingToCloak, a
-    hull overriding GetConditionPercentage, or a plant overriding
-    GetBackupBatteryPower is refused, decided per type: never decided (no
+    (GetTarget here) is refused, decided per type: never decided (no
     event, no state), counted, logged once naming the class; the others are
-    served."""
+    served. (The ship half of the gate is ShipClass's, Task 13.)"""
     a, b = _r1_scene()
-    odd = _odd_ship(kind)
+    odd = _odd_ship("ship")
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
     defensive_cloak.tick_defensive_cloak(DT)
     assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
     assert defensive_cloak.state_of(odd) == (False, None, None)
     assert defensive_cloak.counts()["not_stock"] == before + 2
-    name = {"ship": "_OddShip", "cloak": "_OddCloak", "hull": "_OddHull",
-            "power": "_OddPower"}[kind]
-    assert capsys.readouterr().err.count(name) == 1
+    assert capsys.readouterr().err.count("_OddShip") == 1
+
+
+@pytest.mark.parametrize("kind", ["cloak", "hull", "power"])
+def test_a_subsystem_type_overriding_a_method_is_decided(kind):
+    """C runtime phase 2 Task 10 (programme spec §3.2: native callers call
+    the C function): a CloakingSubsystem overriding IsTryingToCloak, a hull
+    overriding GetConditionPercentage or a plant overriding
+    GetBackupBatteryPower is decided from its record like any other, the
+    override never asked: no stock gate, nothing refused."""
+    a, b = _r1_scene()
+    odd = _odd_ship(kind)
+    before = defensive_cloak.counts()["not_stock"]
+    defensive_cloak.tick_defensive_cloak(DT)
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B", "ODD"]
+    assert defensive_cloak.state_of(odd)[0] is True
+    assert defensive_cloak.counts()["not_stock"] == before
+
+
+@pytest.mark.parametrize("name", ["GetAI", "GetTarget", "GetHull",
+                                  "GetCloakingSubsystem", "GetPowerSubsystem"])
+def test_a_patch_of_a_stock_method_itself_is_refused(name, monkeypatch):
+    """R5: the ShipClass stock identities are captured at import, so a
+    patch of the stock method itself refuses every ship that would ask
+    it."""
+    real = getattr(ShipClass, name)
+    monkeypatch.setattr(ShipClass, name, lambda self, *a: real(self, *a))
+    native_combat._defensive_stock_by_type.clear()
+    a, b = _r1_scene()
+    before = defensive_cloak.counts()["not_stock"]
+    defensive_cloak.tick_defensive_cloak(DT)
+    assert [e for e in _LOG if e[0] == "EVT"] == []
+    assert defensive_cloak.counts()["not_stock"] >= before + 2
 
 
 @pytest.mark.parametrize("owner,name", [
-    ("ShipClass", "GetAI"), ("ShipClass", "GetTarget"),
-    ("ShipClass", "GetHull"), ("ShipClass", "GetCloakingSubsystem"),
-    ("ShipClass", "GetPowerSubsystem"),
     ("CloakingSubsystem", "IsTryingToCloak"),
     ("CloakingSubsystem", "StartCloaking"),
     ("CloakingSubsystem", "StopCloaking"),
@@ -605,14 +629,14 @@ def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
     ("PowerSubsystem", "GetBackupBatteryPower"),
     ("PowerSubsystem", "GetProperty"),
 ])
-def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
-                                                     monkeypatch):
-    """R5: the stock identities are captured at import, so a patch of the
-    stock method itself refuses every ship that would ask it."""
+def test_a_patch_of_a_subsystem_method_is_not_consulted(owner, name,
+                                                        monkeypatch):
+    """C runtime phase 2 Task 10: a patch of a subsystem's App method
+    changes Python callers only; the step reads the records, so both ships
+    are decided as without it."""
     from engine.appc import subsystems
-    cls = ShipClass if owner == "ShipClass" else getattr(subsystems, owner)
-    real = getattr(cls, name)
-    monkeypatch.setattr(cls, name, lambda self, *a: real(self, *a))
+    cls = getattr(subsystems, owner)
+    monkeypatch.setattr(cls, name, lambda self, *a: 0)
     native_combat._defensive_stock_by_type.clear()
     a, b = _r1_scene()
     if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
@@ -626,8 +650,8 @@ def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
             s.SetPowerSubsystem(p)
     before = defensive_cloak.counts()["not_stock"]
     defensive_cloak.tick_defensive_cloak(DT)
-    assert [e for e in _LOG if e[0] == "EVT"] == []
-    assert defensive_cloak.counts()["not_stock"] >= before + 2
+    assert [e[2] for e in _LOG if e[0] == "EVT"] == ["A", "B"]
+    assert defensive_cloak.counts()["not_stock"] == before
 
 
 # ── Review Focus 5: R4, row-less ships and the stage before configure ───────

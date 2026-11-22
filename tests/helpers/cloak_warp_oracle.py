@@ -15,8 +15,11 @@ snapshot ``list(iter_ships())``, every ship's ``_update_ship``, then the
 state pruned against the ids of that list), ``_update_ship`` and
 ``_reserve_recovered``; and of ``CloakingSubsystem.StartCloaking`` /
 ``StopCloaking`` (``_start_cloaking`` / ``_stop_cloaking``: the state change
-the native step makes and the side effects it queues, calling the cloak's
-own ``_cloak_dev_log`` / ``_fire`` / ``_play_cloak_sfx`` / ``_stop_weapons``).
+the native step makes and the side effects it queues: ``_cloak_dev_log`` /
+``_fire`` / ``_play_cloak_sfx`` / ``_stop_weapons``, the CloakingSubsystem
+bodies as they stood before C runtime phase 2 Task 10 moved them to C
+(native/src/host/subsystem_deliveries.cc), frozen here as functions of the
+cloak).
 Nothing here imports an engine body it replaces (R6).
 
 The warp-state walk is frozen WHOLE too (Stage 4d Task 5 moves its bodies
@@ -115,16 +118,75 @@ def _dev_log(ship, verb: str) -> None:
 _CLOAK_DECLOAKED, _CLOAK_CLOAKING, _CLOAK_CLOAKED, _CLOAK_DECLOAKING = 0, 1, 2, 3
 
 
+# The deleted CloakingSubsystem effect bodies (engine/appc/subsystems.py
+# before Task 10), frozen as functions of `cloak`.
+def _cloak_dev_log(cloak, verb: str) -> None:
+    if not dev_mode.is_enabled():
+        return
+    ship = cloak.GetParentShip() if hasattr(cloak, "GetParentShip") else None
+    name = ship.GetName() if (ship is not None and hasattr(ship, "GetName")) else "<ship>"
+    print(f"[cloak] {name} -> {verb}")
+
+
+def _fire(cloak, event_attr: str) -> None:
+    from engine.appc import contact_refresh
+    contact_refresh.mark_dirty("cloak")
+    try:
+        import App
+        ship = cloak.GetParentShip() if hasattr(cloak, "GetParentShip") else None
+        owner = ship if ship is not None else cloak
+        evt = App.TGEvent_Create()
+        evt.SetEventType(vars(App)[event_attr])
+        evt.SetSource(owner)
+        evt.SetDestination(owner)
+        App.g_kEventManager.AddEvent(evt)
+    except Exception as _e:
+        dev_mode.log_swallowed("subsystem event broadcast", _e)
+
+
+def _stop_weapons(cloak) -> None:
+    try:
+        ship = cloak._climb_to_ship()
+        if ship is None:
+            return
+        for getter in (ship.GetPhaserSystem, ship.GetPulseWeaponSystem,
+                       ship.GetTorpedoSystem):
+            system = getter()
+            if system is not None and hasattr(system, "StopFiring"):
+                system.StopFiring()
+    except Exception as _e:
+        dev_mode.log_swallowed("cloak weapons stop", _e)
+
+
+def _play_cloak_sfx(cloak, name: str) -> None:
+    try:
+        import App
+        mgr = getattr(App, "g_kSoundManager", None)
+        if mgr is None:
+            return
+        snd = mgr.GetSound(name)
+        if snd is None:
+            return
+        ship = cloak._climb_to_ship()
+        if ship is not None and hasattr(ship, "GetWorldLocation"):
+            loc = ship.GetWorldLocation()
+            snd.Play(position=(loc.x, loc.y, loc.z))
+        else:
+            snd.Play()
+    except Exception as _e:
+        dev_mode.log_swallowed("cloak sfx", _e)
+
+
 def _start_cloaking(cloak) -> None:
     if state_probe.read(cloak, "_cloak_state") in (_CLOAK_CLOAKED,
                                                   _CLOAK_CLOAKING):
         return
     _sm.put(cloak, _cloak_state=_CLOAK_CLOAKING)
     _sm.put(cloak, _transition_elapsed=0.0)
-    cloak._cloak_dev_log("cloaking")
-    cloak._fire("ET_CLOAK_BEGINNING")
-    cloak._play_cloak_sfx("Cloak")
-    cloak._stop_weapons()
+    _cloak_dev_log(cloak, "cloaking")
+    _fire(cloak, "ET_CLOAK_BEGINNING")
+    _play_cloak_sfx(cloak, "Cloak")
+    _stop_weapons(cloak)
 
 
 def _stop_cloaking(cloak) -> None:
@@ -133,9 +195,9 @@ def _stop_cloaking(cloak) -> None:
         return
     _sm.put(cloak, _cloak_state=_CLOAK_DECLOAKING)
     _sm.put(cloak, _transition_elapsed=0.0)
-    cloak._cloak_dev_log("decloaking")
-    cloak._fire("ET_DECLOAK_BEGINNING")
-    cloak._play_cloak_sfx("Uncloak")
+    _cloak_dev_log(cloak, "decloaking")
+    _fire(cloak, "ET_DECLOAK_BEGINNING")
+    _play_cloak_sfx(cloak, "Uncloak")
 
 
 def tick_defensive_cloak(dt: float) -> None:

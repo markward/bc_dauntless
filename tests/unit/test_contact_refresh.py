@@ -177,13 +177,14 @@ def test_cloak_completed_rebuilds_next_frame(world):
 
 
 def test_native_cloak_completion_marks_dirty(world):
-    """The native cloak piece's completion is delivered through
-    effect_queue._cloak_done (its CLOAK_DONE entry) -> the device's
-    _fire."""
+    """The native cloak piece's completion is delivered by its CLOAK_DONE
+    entry's C body (subsystem_deliveries.h), which marks the contact list
+    dirty as the cloak's event post."""
     from engine.appc import effect_queue
     cloak = world.alpha.GetCloakingSubsystem()
     world.settle()
-    effect_queue._cloak_done(cloak, True)
+    effect_queue.emit(effect_queue.CLOAK_DONE, cloak, True)
+    effect_queue.flush(boundary=False)
     world.pump()
     assert world.calls == 1
 

@@ -24,6 +24,7 @@ the released region.
   pending or failing the mirror audit.
 - apply_hits' compute is K3's: the k3.compute row counts it.
 """
+from tests.helpers import sub_members as _sm
 import random
 import threading
 
@@ -329,7 +330,7 @@ def test_subsystem_walk_runs_without_gil(monkeypatch):
         sensors.SetCondition(sensors.GetMaxCondition() * 0.5)
         host_loop._combat_tick_boundary()   # its REPAIR_ADD delivered
         bay = fight.scene.player.GetRepairSubsystem()
-        assert sensors in list(bay._queue)
+        assert sensors in list(_sm.get(bay, "_queue"))
         before = sensors.GetCondition()
         spied = _spy_calls(mp, ("combat_subsys_run",))
         _h.combat_gil_probe_arm(True)

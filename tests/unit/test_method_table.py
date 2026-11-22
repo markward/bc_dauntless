@@ -381,8 +381,10 @@ ENGINE = {
 #: 5; Task 16: ArticulatedPartProperty's 12 methods, a family of its own;
 #: Task 14: ShipClass's 15 motion API methods; Task 15: InSystemWarp and
 #: StopInSystemWarp; Task 15 fix round 1: WarpEngineSubsystem's
-#: GetWarpState, SetWarpState and IsWarping).
-ADDED = {"property": 233, "object": 101, "subsystem": 180, "weapon": 3,
+#: GetWarpState, SetWarpState and IsWarping; Task 10: the repair queue's
+#: six (AddToRepairList, AddSubsystem, IsBeingRepaired,
+#: HandleIncreasePriority, _repair_queue, _clear_repair_queue)).
+ADDED = {"property": 233, "object": 101, "subsystem": 186, "weapon": 3,
          "ai": 80, "articulation": 12, "ship": 17}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -436,7 +438,8 @@ EXTENSIONS = {
         "GetNormalPowerPerSecond", "GetPowerPerSecond",
         "SetNormalPowerPerSecond", "SetPowerPerSecond",)},
     *{("RepairSubsystem", n) for n in (
-        "GetMaxRepairPoints", "GetNumRepairTeams",)},
+        "GetMaxRepairPoints", "GetNumRepairTeams", "HandleIncreasePriority",
+        "_repair_queue", "_clear_repair_queue",)},
     # C runtime phase 2 Task 15 fix round 1: the warp engine's state read.
     ("WarpEngineSubsystem", "IsWarping"),
     *{("SensorSubsystem", n) for n in (

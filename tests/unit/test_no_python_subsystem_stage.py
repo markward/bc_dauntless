@@ -32,12 +32,12 @@ _GONE = {
 }
 
 _KEPT = {
-    PowerSubsystem: ("_trigger_breach", "StealPower",
+    PowerSubsystem: ("StealPower",
                      "StealPowerFromReserve", "GetMainBatteryWatcher"),
     CloakingSubsystem: ("_force_decloak", "_wants_power", "StartCloaking",
                         "StopCloaking"),
-    RepairSubsystem: ("_fire_repair_event", "AddToRepairList"),
-    PoweredSubsystem: ("_wants_power", "_fire"),
+    RepairSubsystem: ("AddToRepairList",),
+    PoweredSubsystem: ("_wants_power",),
     TractorBeamSystem: ("_wants_power", "_any_child_firing"),
 }
 

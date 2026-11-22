@@ -40,7 +40,9 @@ deferring]`` where it runs: inside a scope, a session, a delivery).
 After every top-level op: ``["state", counts, queue size, deferring()]``.
 
 WHAT A PORT CHANGES: the state reads (:func:`state`) and the observers
-(:func:`install`, :func:`hit_present_observer`). D4's native drain must look
+(:func:`install`, :func:`hit_present_observer`). C runtime phase 2 Task 10
+moved :func:`install`'s stubs onto the drain's TEST-ONLY delivery stub
+(native bodies never read ``_DELIVER``); the rows are unchanged. D4's native drain must look
 ``effect_queue._DELIVER[kind]`` up at DELIVERY time (the stubs replace that
 module global for the run), or :func:`install` must re-install the native
 drain's delivery table with the stubs for the run and restore it after.
@@ -178,22 +180,29 @@ def hit_present_observer(w):
 
 
 def install(w):
+    """The stubs on the drain's TEST-ONLY delivery stub (C runtime phase 2
+    Task 10: the subsystem family's kinds are delivered by native bodies,
+    which a ``_DELIVER`` replacement no longer reaches): each of
+    :data:`KINDS` is recorded and runs its armed actions instead of its
+    body; any other kind (HIT_PRESENT) is delivered as usual."""
     from engine.appc import effect_queue as eq
-    mp = w.mp
-    table = list(eq._DELIVER)
-    for name in KINDS:
-        kind = getattr(eq, name)
+    from tests.helpers.hit_present_spy import stub_every_delivery
+    stubbed = {getattr(eq, name): name for name in KINDS}
 
-        def stub(*ops, _name=name):
-            w.n += 1
-            n = w.n
-            w.trace.append(["deliver", n, _name, [w.norm(o) for o in ops]])
-            actions = w.armed.pop(n, None)
-            if actions:
-                for a in actions:
-                    do(w, a)
-        table[kind] = stub
-    mp.setattr(eq, "_DELIVER", tuple(table))
+    def stub(kind, ops):
+        name = stubbed.get(kind)
+        if name is None:
+            return NotImplemented
+        w.n += 1
+        n = w.n
+        w.trace.append(["deliver", n, name, [w.norm(o) for o in ops]])
+        actions = w.armed.pop(n, None)
+        if actions:
+            for a in actions:
+                do(w, a)
+        return None
+    mp = w.mp
+    stub_every_delivery(mp, stub)
     hit_present_observer(w)
 
     class _Log:

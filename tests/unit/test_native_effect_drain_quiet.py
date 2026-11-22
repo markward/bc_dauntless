@@ -66,6 +66,18 @@ def _stub_table(monkeypatch, log):
     return table
 
 
+def _stub_all(monkeypatch, log):
+    """Every delivery, native bodies included (C runtime phase 2 Task 10:
+    the subsystem family's are C), records (kind name, native context,
+    first operand) instead of running: the drain's TEST-ONLY stub."""
+    from tests.helpers.hit_present_spy import stub_every_delivery
+
+    def stub(k, ops):
+        log.append((eq.KIND_NAMES[k], _h.native_context(),
+                    ops[0] if ops else None))
+    stub_every_delivery(monkeypatch, stub)
+
+
 # ── The API is C ─────────────────────────────────────────────────────────────
 
 def test_the_drain_api_is_c_functions():
@@ -103,7 +115,7 @@ def test_the_state_reads_back():
 
 def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
     ship = _ship()
     eq.post(eq.FIRE_SOUND, ship)
     eq.post(eq.SPLASH, ship)
@@ -179,7 +191,7 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
     subsystem's gone rule among them: the only Python frames a flush enters
     are the deliveries'."""
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
     ship = _ship()
     shields = ship.GetShieldSubsystem()
     eq.post(eq.FIRE_SOUND, ship)
@@ -238,7 +250,7 @@ def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
     `_owning_ship` (the old duck-typed rule): its ship is None, never
     gone."""
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)
 
     class Bare:
         pass

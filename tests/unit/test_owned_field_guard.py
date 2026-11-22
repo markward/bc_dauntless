@@ -29,8 +29,9 @@ OWNED_NAMES = frozenset({
     # 3d and 7b -- power, shields, cloak, conditions, geometry, beam
     # visuals, structure, config -- is a member of the subsystem's native
     # record, subsystems_native.h, and no longer an owned field: no dict
-    # copy can exist, tests/unit/test_subsystems_native.py pins it.)
-    "_cannot_complete_notified",
+    # copy can exist, tests/unit/test_subsystems_native.py pins it; Task 10
+    # did the same for the repair queue, its notified set and
+    # _in_repair_queue.)
     # Stage 3b: every weapon field K0, K1 and K2 write.
     "_charge_level", "_firing", "_depleted", "_beam_on_countdown", "_dwell",
     "_target", "_target_offset", "_fire_timer", "_fire_held",
@@ -52,7 +53,7 @@ OWNED_NAMES = frozenset({
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
     # Stage 3d: the condition scalars Python alone writes (subsystems.py,
     # ships.py).
-    "_invincible", "_in_repair_queue",
+    "_invincible",
     "_radiation_out", "_hurtable",
     # (Stage 3d's two fields the native damage chain writes: native record
     # members since Task 9.)
@@ -88,7 +89,6 @@ OWNED_NAMES = frozenset({
     "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
     "_probe_ids", "_known_objects",
     "_max_angular_accel",
-    "_queue",
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
     "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",
     "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",

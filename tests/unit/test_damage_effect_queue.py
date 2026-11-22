@@ -70,21 +70,12 @@ def events(monkeypatch):
 @pytest.fixture
 def delivered(monkeypatch):
     """Every queue delivery, as (kind name, operands), in delivery order."""
-    log = []
-
-    def wrap(kind, fn):
-        def deliver(*ops):
-            log.append((eq.KIND_NAMES[kind], ops))
-            return fn(*ops)
-        return deliver
-
-    monkeypatch.setattr(eq, "_DELIVER", tuple(
-        wrap(k, fn) for k, fn in enumerate(eq._DELIVER)))
-    # HIT_PRESENT's delivery is native (Stage 9+10 Task D5): logged here,
-    # its presentation body stood in for (this file is about the queue).
-    from tests.helpers.hit_present_spy import stub_hit_present
-    stub_hit_present(monkeypatch,
-                     lambda *ops: log.append(("HIT_PRESENT", ops)))
+    # The drain's TEST-ONLY delivery log: every kind, native bodies
+    # included (C runtime phase 2 Task 10). HIT_PRESENT's presentation body
+    # is stood in for (this file is about the queue).
+    from tests.helpers.hit_present_spy import log_deliveries, stub_hit_present
+    log = log_deliveries(monkeypatch)
+    stub_hit_present(monkeypatch, lambda *ops: None)
     return log
 
 
@@ -351,9 +342,9 @@ def test_the_repair_list_is_added_to_at_delivery(events):
     hull = ship.GetHull()
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(900.0)
-    assert bay._queue == ()                 # owned: a tuple
+    assert _sm.get(bay, "_queue") == ()                 # owned: a tuple
     eq.boundary()
-    assert bay._queue == (hull,)
+    assert _sm.get(bay, "_queue") == (hull,)
     assert (App.ET_ADD_TO_REPAIR_LIST, bay) in events
 
 
@@ -378,7 +369,7 @@ def test_a_repair_bay_tick_emits_no_repair_add():
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(500.0)
     eq.boundary()
-    assert bay._queue == (hull,) and hull._in_repair_queue is True
+    assert _sm.get(bay, "_queue") == (hull,) and _sm.get(hull, "_in_repair_queue") is True
     tick_subsystem(bay, 1.0)
     assert 500.0 < hull.GetCondition() < 1000.0      # repaired, still below
     assert "REPAIR_ADD" not in [k for k, _ in _queued()]
@@ -395,15 +386,15 @@ def test_leaving_the_repair_queue_clears_the_membership():
     hull.SetCondition(999.0)
     eq.boundary()
     tick_subsystem(bay, 1.0)                                   # completes it
-    assert bay._queue == () and hull._in_repair_queue is False
+    assert _sm.get(bay, "_queue") == () and _sm.get(hull, "_in_repair_queue") is False
     hull.SetCondition(500.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1
     hull.SetCondition(500.0)
     eq.boundary()
     bay.HandleIncreasePriority(hull)                  # demoted, still queued
-    assert hull._in_repair_queue is True
-    bay._queue = ()                                   # as repair_ship_fully
-    assert hull._in_repair_queue is False
+    assert _sm.get(hull, "_in_repair_queue") is True
+    _sm.put(bay, _queue=())                                   # as repair_ship_fully
+    assert _sm.get(hull, "_in_repair_queue") is False
     hull.SetCondition(400.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1
 

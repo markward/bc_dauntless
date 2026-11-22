@@ -27,8 +27,8 @@ Because ZERO_CROSS is emitted at the write, the killing hit's death -- its
 ET_OBJECT_EXPLODING -- is delivered before that hit's own ET_WEAPON_HIT
 (event-inventory rule R2).
 
-The destroyed-plant trigger (``PowerSubsystem._trigger_breach``, from
-``GameLoop.tick``) is the same seam (R9): ``note_breach`` emits a crossing
+The destroyed-plant trigger (the BREACH delivery, C:
+native/src/host/subsystem_deliveries.h) is the same seam (R9): ``note_breach`` emits a crossing
 ZERO_CROSS for the plant, so there is one death path.
 
 Nothing is re-checked later: a ship that sat at a critical 0 while

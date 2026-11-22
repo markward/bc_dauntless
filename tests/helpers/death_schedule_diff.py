@@ -70,8 +70,9 @@ callouts up by name at every call (``death_install``'s (holder, name)
 pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
 ``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
 ``_remove``, ``dev_mode.log_swallowed``), and so do C2's
-(``object_lifetime._expire``, ``subsystem_cascade._fire``,
-``ship_death.retire``), so the module attributes :func:`install` replaces
+(``object_lifetime._expire``, ``ship_death.retire``; the cascade's fire is
+C since C runtime phase 2 Task 10 and calls the ship's DestroySystem, which
+the spies replace on the ship), so the module attributes :func:`install` replaces
 are the ones the native walks call and nothing is re-installed; only
 :func:`tables` moved, to the native readbacks; the rows must not change.
 """

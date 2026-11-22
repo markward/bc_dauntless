@@ -209,6 +209,22 @@ PyObject* pw_steal_power_from_reserve(PyObject* self, PyObject* amount);
 // RepairSubsystem (the property readers; the queue is Task 10's)
 PyObject* rp_get_max_repair_points(PyObject* self, PyObject*);
 PyObject* rp_get_num_repair_teams(PyObject* self, PyObject*);
+// The repair queue (Task 10): AddToRepairList / AddSubsystem, IsBeingRepaired,
+// HandleIncreasePriority, the queue read and clear (EXTENSIONs), the
+// REPAIR_DONE delivery's discard (rp_discard: 0, or -1), and the bay's
+// ET_REPAIR_INCREASE_PRIORITY instance handler (HandleRepairPriorityEvent).
+PyObject* rp_add_to_repair_list(PyObject* self, PyObject* sub);
+PyObject* rp_is_being_repaired(PyObject* self, PyObject* sub);
+PyObject* rp_handle_increase_priority(PyObject* self, PyObject* sub);
+PyObject* rp_repair_queue(PyObject* self, PyObject*);
+PyObject* rp_clear_repair_queue(PyObject* self, PyObject*);
+int rp_discard(PyObject* bay, PyObject* sub);
+PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs);
+// `obj.<name>()` as native code calls it: the C function the method table
+// installed on the first App class of obj's MRO declaring `name`, else the
+// attribute (a test double, a not-yet-native method). 1 with *out (NEW), 0
+// no such attribute, -1 an error.
+int native_call0(PyObject* obj, const char* name, PyObject** out);
 
 // CloakingSubsystem
 PyObject* cl_start_cloaking(PyObject* self, PyObject*);

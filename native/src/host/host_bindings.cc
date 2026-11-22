@@ -34,6 +34,7 @@
 #include "ship_motion_native.h"
 #include "travel_native.h"
 #include "articulation_native.h"
+#include "subsystem_deliveries.h"
 #include "subsystems_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -22706,6 +22707,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The subsystem family's native surface (subsystems_native.h; C runtime
     // phase 2 Task 9): the record's module functions.
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
+        throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The native AI nodes and conditions (ai_native_objects.h; C runtime

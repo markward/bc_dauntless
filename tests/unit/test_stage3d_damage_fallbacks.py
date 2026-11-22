@@ -14,7 +14,7 @@ try:
 except ImportError:
     _h = None
 
-from tests.helpers.hit_present_spy import stub_hit_present  # noqa: E402
+from tests.helpers.hit_present_spy import stub_every_delivery, stub_hit_present  # noqa: E402
 from engine.appc import combat
 from engine.appc import effect_queue as eq
 from engine.appc import native_combat as nc
@@ -180,16 +180,13 @@ def _set_max_arm(monkeypatch):
     sensor.GetCombinedPercentageWatcher()
     entries = []
     with monkeypatch.context() as mp:
-        mp.setattr(eq, "_DELIVER", tuple(
-            (lambda fn, k: (lambda *ops: entries.append(
-                (eq.KIND_NAMES[k], tuple(
-                    o.hex() if isinstance(o, float) else
-                    (o.GetName() if hasattr(o, "GetName") else o)
-                    for o in ops)))))(fn, k)
-            for k, fn in enumerate(eq._DELIVER)))
-        # HIT_PRESENT's delivery is native (Stage 9+10 Task D5): its
-        # stand-in on the drain's test body.
-        stub_hit_present(mp, eq._DELIVER[eq.HIT_PRESENT])
+        # Every delivery recorded, none run (native bodies included: the
+        # drain's TEST-ONLY stub, C runtime phase 2 Task 10).
+        stub_every_delivery(mp, lambda k, ops: entries.append(
+            (eq.KIND_NAMES[k], tuple(
+                o.hex() if isinstance(o, float) else
+                (o.GetName() if hasattr(o, "GetName") else o)
+                for o in ops))))
         sensor.SetMaxCondition(500.0)
         state = (_row(sensor, "_condition").hex(),
                  _row(sensor, "_max_condition").hex(),
@@ -311,16 +308,13 @@ def _off_main_arm(monkeypatch, call, on_thread):
                 sensor.GetCombinedPercentageWatcher()._value.hex())
     entries = []
     with monkeypatch.context() as mp:
-        mp.setattr(eq, "_DELIVER", tuple(
-            (lambda fn, k: (lambda *ops: entries.append(
-                (eq.KIND_NAMES[k], tuple(
-                    o.hex() if isinstance(o, float) else
-                    (o.GetName() if hasattr(o, "GetName") else o)
-                    for o in ops)))))(fn, k)
-            for k, fn in enumerate(eq._DELIVER)))
-        # HIT_PRESENT's delivery is native (Stage 9+10 Task D5): its
-        # stand-in on the drain's test body.
-        stub_hit_present(mp, eq._DELIVER[eq.HIT_PRESENT])
+        # Every delivery recorded, none run (native bodies included: the
+        # drain's TEST-ONLY stub, C runtime phase 2 Task 10).
+        stub_every_delivery(mp, lambda k, ops: entries.append(
+            (eq.KIND_NAMES[k], tuple(
+                o.hex() if isinstance(o, float) else
+                (o.GetName() if hasattr(o, "GetName") else o)
+                for o in ops))))
         before = rows()
         if on_thread:
             err = []

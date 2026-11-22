@@ -89,7 +89,7 @@ def test_click_action_posts_priority_event(monkeypatch):
     waiting_id = snap["waiting"][0]["id"]
     panel.dispatch_event("repair:%d" % waiting_id)
     bay = ship.GetRepairSubsystem()
-    assert bay._queue[0] is reg[waiting_id]               # promoted to head
+    assert _sm.get(bay, "_queue")[0] is reg[waiting_id]               # promoted to head
 
 
 def test_snapshot_node_projects_repair_pane_visible_true():

@@ -25,6 +25,7 @@ set(HOST_BINDINGS_SOURCES
     ship_motion_native.cc
     travel_native.cc
     subsystems_native.cc
+    subsystem_deliveries.cc
     object_ids.cc
     set_members.cc
     owned_descr.cc

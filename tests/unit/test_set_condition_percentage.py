@@ -122,7 +122,7 @@ def test_enqueues_the_repair_like_damage():
     ship.SetRepairSubsystem(bay)
     s.SetConditionPercentage(0.5)
     effect_queue.boundary()             # the tick boundary
-    assert bay.IsBeingRepaired(s) or s in bay._queue
+    assert bay.IsBeingRepaired(s) or s in _sm.get(bay, "_queue")
 
 
 def test_works_on_a_child_weapon():

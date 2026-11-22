@@ -33,14 +33,14 @@ FAMILY = (ShipSubsystem, PoweredSubsystem, HullSubsystem, SensorSubsystem,
           ImpulseEngineSubsystem, ShieldSubsystem, PowerSubsystem,
           RepairSubsystem, CloakingSubsystem)
 
-#: Python that stays in the class bodies: the constructors, Task 10's
-#: delivery bodies (events, effects, the repair queue), Task 11's strip
-#: geometry and Task 19's sensor-contact methods.
+#: Python that stays in the class bodies: the constructors, the power
+#: consumers' `_wants_power`, Task 11's strip geometry and Task 19's
+#: sensor-contact methods. Task 10's delivery bodies, the repair queue and
+#: the cloak's effects are C (tests/unit/test_subsystem_deliveries_native.py).
 PYTHON_STAYS = {
-    ShipSubsystem: {"__init__", "_auto_enqueue_for_repair",
-                    "_deliver_threshold_event", "_emitter_world_position",
-                    "_strip_emit_position", "_fire_threshold_event"},
-    PoweredSubsystem: {"__init__", "_wants_power", "_fire"},
+    ShipSubsystem: {"__init__", "_emitter_world_position",
+                    "_strip_emit_position"},
+    PoweredSubsystem: {"__init__", "_wants_power"},
     HullSubsystem: {"__init__"},
     SensorSubsystem: {"__init__", "AddProbe", "probes",
                       "GetIdentificationTime", "IsObjectKnown",
@@ -52,13 +52,9 @@ PYTHON_STAYS = {
                       "IsObjectVisible"},
     ImpulseEngineSubsystem: {"__init__"},
     ShieldSubsystem: {"__init__"},
-    PowerSubsystem: {"__init__", "_trigger_breach"},
-    RepairSubsystem: {"__init__", "AddToRepairList", "AddSubsystem",
-                      "_worked", "IsBeingRepaired", "_fire_repair_event",
-                      "HandleIncreasePriority", "_discard"},
-    CloakingSubsystem: {"__init__", "_cloak_begin_effects",
-                        "_decloak_begin_effects", "_wants_power", "_fire",
-                        "_cloak_dev_log", "_stop_weapons", "_play_cloak_sfx"},
+    PowerSubsystem: {"__init__"},
+    RepairSubsystem: {"__init__"},
+    CloakingSubsystem: {"__init__", "_wants_power"},
 }
 
 

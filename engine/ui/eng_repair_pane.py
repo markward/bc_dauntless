@@ -54,10 +54,10 @@ def repair_pane_snapshot(ship, register) -> dict:
     if ship is None:
         return empty
     bay = ship.GetRepairSubsystem() if hasattr(ship, "GetRepairSubsystem") else None
-    if bay is None or not hasattr(bay, "_queue"):
+    if bay is None or not hasattr(bay, "_repair_queue"):
         return empty
     teams = bay.GetNumRepairTeams()
-    live = [s for s in bay._queue if s.GetCondition() > 0.0]
+    live = [s for s in bay._repair_queue() if s.GetCondition() > 0.0]
     destroyed = [s for s in _iter_ship_subsystems(ship) if s.IsDestroyed()]
     return {
         "repair":    [_row(s, register) for s in live[:teams]],

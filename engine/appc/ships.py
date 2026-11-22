@@ -222,7 +222,7 @@ class ShipClass(DamageableObject):
         # SDK only ever opts OUT (E3M2's derelict Warbird calls
         # SetDestroyBrokenSystems(0) so breaking it doesn't blow it up). Must
         # be a real bool, not left to the truthy _Stub fallback: subsystem_
-        # cascade._destroy_broken_systems() gates on this, and a stubbed query
+        # the cascade's gate (subsystem_deliveries.h) reads this, and a stubbed query
         # made every opt-out silently ignored.
         self._destroy_broken_systems = True
         # Immunity flags (SDK App.py:5482-5485). Invincible is a permanent

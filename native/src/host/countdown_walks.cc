@@ -9,6 +9,7 @@
 
 #include "objects_native.h"
 #include "countdown_walks.h"
+#include "subsystem_deliveries.h"
 
 #include <Python.h>
 
@@ -55,10 +56,9 @@ bool same(const Obj& a, const Obj& b) { return a.is(b); }
 
 // ── the callouts ────────────────────────────────────────────────────────────
 
-enum Callout : int { kExpire = 0, kFire, kRetire, kCallouts };
+enum Callout : int { kExpire = 0, kRetire, kCallouts };
 
-const char* const kCalloutNames[kCallouts] = {"lifetime expire", "subsystem cascade fire",
-                                              "rock death retire"};
+const char* const kCalloutNames[kCallouts] = {"lifetime expire", "rock death retire"};
 
 ws::Callout* callouts() {
     static ws::Callout* c = new ws::Callout[kCallouts];
@@ -139,8 +139,10 @@ struct LifetimeHooks {
     int expire(const Obj& o) { return call(kExpire, o.ptr()); }
 };
 
+// The cascade's fire is C (C runtime phase 2 Task 10:
+// subsystem_deliveries.h), no callout.
 struct CascadeHooks {
-    int fire(const Obj& ship) { return call(kFire, ship.ptr()); }
+    int fire(const Obj& ship) { return subsystem_deliveries::cascade_fire(ship.ptr()); }
 };
 
 struct RockHooks {
@@ -205,18 +207,18 @@ void install(py::module_& m) {
 
     // subsystem_cascade
     m.def(
-        "subsys_cascade_install", [](py::tuple fire) { install_pair(kFire, fire); },
-        py::arg("fire"),
-        "Install subsystem_cascade's callout: a (holder, name) pair looked up "
-        "at every call (countdown_walks.h).");
-    m.def(
         "subsys_cascade_schedule",
         [](py::object ship) {
+            // The gate (subsystem_deliveries.h): None and an opted-out ship
+            // (SetDestroyBrokenSystems(0)) are ignored.
+            const int want = subsystem_deliveries::cascade_wanted(ship.ptr());
+            if (want < 0) throw py::error_already_set();
+            if (want == 0) return;
             cw::cascade_schedule(cascades(), std::move(ship), cw::kCascadeDelay, same);
         },
         py::arg("ship"),
-        "subsystem_cascade.schedule's table step (after its gate): identity "
-        "dedupe, then append with SUBSYS_CASCADE_DELAY.");
+        "subsystem_cascade.schedule(ship): the gate (None, IsDestroyBrokenSystems), then "
+        "identity dedupe and append with SUBSYS_CASCADE_DELAY.");
     m.def(
         "subsys_cascade_advance",
         [](py::object dt) {
