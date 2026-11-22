@@ -340,3 +340,63 @@ def test_a_raising_handler_is_the_event_buss_and_the_walk_goes_on(handler):
     assert flight.ended_reason == "arrived"
     assert _h.warp_consumed(w)
     assert _pose(later) != l0
+
+
+# ── the dash (travel_native.h "THE DASH") ────────────────────────────────────
+
+def test_the_dash_is_c_and_its_glue_stays_python():
+    from engine.appc import dash
+    for name, fn in (("is_dashing", _h.dash_is_dashing), ("tick", _h.dash_tick),
+                     ("drop_out", _h.dash_drop_out), ("abandon", _h.dash_abandon),
+                     ("start_set_course", _h.dash_start_set_course),
+                     ("start_heading", _h.dash_start_heading),
+                     ("is_arrival_turning", _h.dash_is_arrival_turning),
+                     ("cancel_arrival_turn", _h.dash_cancel_arrival_turn),
+                     ("_state", _h.dash_state)):
+        assert getattr(dash, name) is fn, name
+    for name in ("_Dash", "_align", "_cruise", "_cancel", "_engage",
+                 "_turn_to", "_rotation_to", "_step_arrival_turn",
+                 "_begin_arrival_turn", "_turn_rate", "_parts_time",
+                 "_begin_parts_hold", "_maybe_start_enter_warp"):
+        assert not hasattr(dash, name), name
+    # What the C calls, by module attribute (the recorder replaces some).
+    for name in ("_on_engage_fx", "_on_drop_out_fx", "_on_cancel_fx",
+                 "_start_enter_warp", "_take_conn", "_enable_helm_menu",
+                 "_helm_sync", "_play_engage_queues", "_play_after_queue",
+                 "_heading_standoffs", "_log_body_fallback"):
+        assert callable(getattr(dash, name)), name
+
+
+def test_the_heading_dash_calls_its_glue_by_module_attribute(monkeypatch):
+    """The C dash looks its Python glue up at call time: a replaced hook is
+    the one it calls (the contract recorder's seam)."""
+    from engine.appc import dash
+    calls = []
+    monkeypatch.setattr(dash, "_take_conn", lambda p: calls.append("conn"))
+    monkeypatch.setattr(dash, "_helm_sync", lambda p: calls.append("sync"))
+    monkeypatch.setattr(dash, "_start_enter_warp",
+                        lambda p: calls.append("enter") or None)
+    monkeypatch.setattr(dash, "_heading_standoffs", lambda p: {})
+    pSet = _set("S")
+    player = _ship("P", pSet)
+    assert dash.start_heading(player, {}) is True
+    assert calls == ["conn", "enter", "sync"]
+    assert dash.is_dashing(player)
+    st = dash._state(player)
+    assert type(st) is _h.Dash and player.__dict__["_dash"] is st
+    assert st.pending is not None and st.flight is None
+    dash.abandon(player)
+    assert not dash.is_dashing(player)
+    assert calls[-1] == "sync"
+
+
+def test_the_dash_refuses_off_the_main_thread():
+    pSet = _set("S")
+    player = _ship("P", pSet)
+    for write in (lambda: _h.dash_tick(player, DT),
+                  lambda: _h.dash_start_heading(player, {}),
+                  lambda: _h.dash_drop_out(player, "stopped"),
+                  lambda: _h.dash_abandon(player)):
+        e = _off_main(write)
+        assert isinstance(e, RuntimeError), e
+    assert "_dash" not in player.__dict__

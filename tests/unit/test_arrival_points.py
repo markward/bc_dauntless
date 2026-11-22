@@ -79,14 +79,17 @@ def test_a_linked_placement_still_wins_in_a_tunnel_warp(drydock):
 
 
 def test_a_dash_plans_to_the_point(drydock, monkeypatch):
-    from engine.systems import frames
+    # The dash is C (C runtime phase 2 Task 15): it asks the destination for
+    # the placement arrival_points chose, by the set's GetObject.
     seen = []
+    point = drydock.GetObject(ap.NAME)
+    assert point is not None
 
-    def system_position(obj):
-        seen.append(obj)
+    def get_object(name):
+        seen.append(name)
         return None                  # stop before planning: no dash starts
 
-    monkeypatch.setattr(frames, "system_position", system_position)
+    monkeypatch.setattr(drydock, "GetObject", get_object)
     player = App.ShipClass_Create()
     assert dash.start_set_course(player, drydock, "Player Start", {}) is False
-    assert seen[0] is drydock.GetObject(ap.NAME)
+    assert seen[0] == ap.NAME

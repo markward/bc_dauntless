@@ -577,6 +577,15 @@ nothing. Callers keep owning `_warp_consumed` (abort drops it, arrival sets
 it). Pinned by `tests/unit/test_tier_a_event_emitters.py`, including "exactly
 one stop per transit, not one per tick".
 
+Since C runtime phase 2 Task 15 the post and the end are C
+(`native/src/host/travel_native.h`: `post_in_system_warp`,
+`end_in_system_warp`; ShipClass.InSystemWarp / StopInSystemWarp are method-
+table C functions), still through `App.g_kEventManager.AddEvent` looked up at
+the post. A flight's end posts from INSIDE the motion walk (the stop-and-
+callout: its SDK handlers run at the warp row); `tests/unit/
+test_warp_flight_native.py` pins a handler that retargets or deletes the ship
+there.
+
 ---
 
 ## 12. `ET_SET_WARP_SEQUENCE` (0x8000ee) — ✅ DONE

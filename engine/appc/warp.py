@@ -853,16 +853,15 @@ class _PlacePlayerAction(TGAction):
         #
         # Before either version, NOTHING set velocity here at all: whatever
         # vector the ship carried in survived the teleport.
-        from engine.appc.math import TGPoint3
-        if hasattr(ship, "_publish_velocity"):
-            ship._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
+        #
         # The placement turned the ship and nothing wrote its speed, so the
-        # motion law's vector (ship_motion.step_vector_velocity's re-seed
-        # contract) still holds the pre-warp course: drop it, through the
-        # descriptor so kernel M's mirror drops it too, and the law re-seeds
-        # along the new nose.
-        if getattr(ship, "_motion_vel", None) is not None:
-            ship._motion_vel = None
+        # motion law's vector (step_vector_velocity's re-seed contract)
+        # still holds the pre-warp course: it is dropped too, and the law
+        # re-seeds along the new nose. Both are the ship's native state
+        # (C runtime phase 2 Task 15: travel_native.h warp_arrive_at_rest).
+        if hasattr(ship, "_publish_velocity"):
+            import _dauntless_host
+            _dauntless_host.warp_arrive_at_rest(ship)
 
 
 def _silence_ship_weapons(ship):

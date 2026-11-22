@@ -1,5 +1,6 @@
 add_executable(combat_tests
     py_math_test.cc
+    warp_path_test.cc
     mirror_test.cc
     sensor_detect_test.cc
     weapon_geometry_test.cc

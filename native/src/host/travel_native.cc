@@ -20,6 +20,7 @@
 #include "ship_motion_native.h"
 
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/motion_step.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/warp_in_step.h"
 #include "dauntless/combat/warp_path.h"
@@ -977,6 +978,698 @@ std::vector<dauntless::combat::warp_path::Obstacle> ship_obstacles(PyObject* shi
 
 void ship_set_warp_state(PyObject* ship, std::int64_t state) { set_warp_state(py::handle(ship), state); }
 
+// ── THE DASH (the deleted engine/appc/dash.py) ─────────────────────────────
+//
+// The player's Set Course dash within one system and the Warp on Heading
+// dash (in-system-warp spec §2): its record and its per-frame state machine
+// (press -> align / parts hold / "Enter Warp" pre-roll -> engage -> flight ->
+// drop-out -> arrival turn), each step the deleted Python's, in its order.
+// What is SDK, UI or presentation stays Python and is CALLED, by module
+// attribute looked up at call time (tests and the recorder replace them):
+// engine.appc.dash's hooks and glue (_on_engage_fx, _on_drop_out_fx,
+// _on_cancel_fx, _start_enter_warp, _take_conn, _helm_sync,
+// _enable_helm_menu, _play_engage_queues, _play_after_queue,
+// _heading_standoffs, _log_body_fallback), engine.appc.warp's helpers
+// (_align_duration, _silence_ship_weapons, clear_arrived_course,
+// _SFX_ENTER_FLASH_AT), engine.systems.handoff (hand_off,
+// post_exited_warp, region_at), engine.systems.arrival_points.placement_in,
+// engine.appc.ship_death._out_of_action, the button's put_back_queues and
+// the enter sound's Stop. The ship's state is written natively.
+
+namespace {
+
+namespace ml = dauntless::combat::motion_law;
+using Mat9 = std::array<double, 9>;
+
+constexpr const char* kQueueKeys[] = {"before", "before_during", "during", "after_during", "after"};
+// dash._FALLBACK_PLACEMENT
+constexpr const char* kFallbackPlacement = "Player Start";
+// dash.ARRIVAL_ALIGNED_RAD = math.radians(0.5)
+constexpr double kArrivalAlignedRad = 0.5 * (kPi / 180.0);
+
+py::object dash_mod() { return py::module_::import("engine.appc.dash"); }
+
+// `bool(o)`.
+bool truthy(py::handle o) {
+    const int t = PyObject_IsTrue(o.ptr());
+    if (t < 0) throw py::error_already_set();
+    return t != 0;
+}
+py::object warp_mod() { return py::module_::import("engine.appc.warp"); }
+py::object handoff_mod() { return py::module_::import("engine.systems.handoff"); }
+
+}  // namespace
+
+// dash._Dash: the native fields; its Python objects (button, course,
+// dest_set, waypoint, queues, flight, pending, enter_sound) in its instance
+// dict, so the collector sees them.
+struct Dash {
+    std::string placement;
+    bool has_end = false;
+    V3 end{0.0, 0.0, 0.0};
+    V3 forward{0.0, 0.0, 0.0};
+    std::shared_ptr<wp::Path> path;
+    double t0 = 0.0, t_align = 0.0;
+    bool has_pose0 = false;
+    V3 pos0{0.0, 0.0, 0.0};
+    Mat9 rot0{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    V3 axis{0.0, 0.0, 1.0};
+    double angle = 0.0;
+    double t_parts = 0.0;
+    double cruise = 0.0;
+    double t_engage = 0.0;
+    bool enter_started = false;
+};
+
+namespace {
+
+PyObject* dash_key() {
+    static PyObject* k = PyUnicode_InternFromString("_dash");
+    return k;
+}
+
+PyObject* turn_key() {
+    static PyObject* k = PyUnicode_InternFromString("_arrival_turn");
+    return k;
+}
+
+py::object dict_get(py::handle o, PyObject* key) {
+    PyObject** dp = _PyObject_GetDictPtr(o.ptr());
+    if (dp == nullptr || *dp == nullptr) return py::none();
+    PyObject* v = PyDict_GetItemWithError(*dp, key);
+    if (v == nullptr) {
+        if (PyErr_Occurred()) throw py::error_already_set();
+        return py::none();
+    }
+    return py::reinterpret_borrow<py::object>(v);
+}
+
+void dict_set(py::handle o, PyObject* key, py::handle v) {
+    if (PyDict_SetItem(instance_dict(o), key, v.ptr()) < 0) throw py::error_already_set();
+}
+
+// `del d[key]` (KeyError as Python's).
+void dict_del(py::handle o, PyObject* key) {
+    PyObject* d = instance_dict(o);
+    if (d == nullptr || PyDict_DelItem(d, key) < 0) throw py::error_already_set();
+}
+
+// `d.pop(key, None)`.
+void dict_pop(py::handle o, PyObject* key) {
+    PyObject** dp = _PyObject_GetDictPtr(o.ptr());
+    if (dp == nullptr || *dp == nullptr) return;
+    if (PyDict_DelItem(*dp, key) < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_KeyError)) throw py::error_already_set();
+        PyErr_Clear();
+    }
+}
+
+// dash._state: `player.__dict__.get("_dash")` (None for an object with no
+// instance dict).
+py::object dash_state(py::handle player) {
+    if (player.is_none()) return py::none();
+    return dict_get(player, dash_key());
+}
+
+Dash& dash_of(const py::object& st) { return st.cast<Dash&>(); }
+
+py::object st_get(const py::object& st, const char* name) {
+    PyObject* d = instance_dict(st);
+    PyObject* v = d ? PyDict_GetItemString(d, name) : nullptr;
+    if (v == nullptr) return py::none();
+    return py::reinterpret_borrow<py::object>(v);
+}
+
+void st_set(const py::object& st, const char* name, py::handle v) {
+    if (PyDict_SetItemString(instance_dict(st), name, v.ptr()) < 0) throw py::error_already_set();
+}
+
+double game_time() {
+    return py::float_(py::module_::import("App").attr("g_kUtopiaModule").attr("GetGameTime")())
+        .cast<double>();
+}
+
+// The matrix of a TGMatrix3 (as_tuple, row-major).
+Mat9 mat_of(py::handle m) {
+    py::tuple t = m.attr("as_tuple")();
+    Mat9 r{};
+    for (std::size_t k = 0; k < 9; ++k) r[k] = py::float_(t[k]).cast<double>();
+    return r;
+}
+
+Mat9 make_rotation(double angle, const V3& axis) {
+    try {
+        return ml::make_rotation(angle, axis);
+    } catch (const ml::PyError&) {
+        PyErr_SetString(PyExc_ValueError, "math domain error");
+        throw py::error_already_set();
+    }
+}
+
+// `ship.SetMatrixRotation(M)`: the C function's store write.
+void set_rotation(py::handle ship, const Mat9& m) { steal(objects::write_rotation(ship.ptr(), m)); }
+
+double length3(const V3& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// frames.system_position(obj)[1:], nullopt for None.
+std::optional<V3> system_position(py::handle obj) {
+    const Frame f = frame_of(containing_set(obj));
+    if (!f.has) return std::nullopt;
+    const V3 p = world_location(obj);
+    return V3{p[0] + f.anchor[0], p[1] + f.anchor[1], p[2] + f.anchor[2]};
+}
+
+// frames.local_in(set_a, obj), nullopt for None.
+std::optional<V3> local_in(py::handle set_a, py::handle obj) {
+    py::object set_b = containing_set(obj);
+    std::optional<V3> off;
+    if (set_a.ptr() == set_b.ptr()) {
+        if (set_a.is_none()) return std::nullopt;
+        off = kZero;
+    } else if (set_a.is_none() || set_b.is_none()) {
+        return std::nullopt;
+    } else {
+        std::int64_t python_offsets = 0;
+        off = frames_rows::offset_between_sets(set_a.ptr(), set_b.ptr(), python_offsets);
+    }
+    if (!off) return std::nullopt;
+    const V3 p = world_location(obj);
+    return V3{p[0] + (*off)[0], p[1] + (*off)[1], p[2] + (*off)[2]};
+}
+
+// The warp engine's state (warp_state.get_state: WES_NOT_WARPING with no
+// warp engine), from its row; through the facade for a ship the rows
+// cannot answer.
+std::int64_t warp_state_of(py::handle ship) {
+    const std::int64_t h = row_handle(ship);
+    if (h >= 0) {
+        const std::int64_t ref = cb::mirror().object(h)->_warp_engine_subsystem;
+        if (ref == -1) return kWesNotWarping;
+        if (ref >= 0) {
+            if (const cb::SubsystemRow* s = cb::mirror().subsystem(ref)) {
+                if (s->warp_in_kind == cb::warp_in::kNotWarpEngine) return kWesNotWarping;
+                return s->_warp_state;
+            }
+        }
+    }
+    return py::int_(py::module_::import("engine.appc.warp_state").attr("get_state")(ship))
+        .cast<std::int64_t>();
+}
+
+void clear_setpoints(py::handle ship) {
+    if (ship_motion::clear_setpoints(ship.ptr(), "dash") < 0) throw py::error_already_set();
+}
+
+// dash._turn_to: (axis, angle) taking `fwd` onto `target`.
+std::pair<V3, double> turn_to(const V3& fwd, const V3& t, const V3& up) {
+    const double dot = cb::py_max(-1.0, cb::py_min(1.0, fwd[0] * t[0] + fwd[1] * t[1] + fwd[2] * t[2]));
+    const double angle = std::acos(dot);
+    V3 axis{fwd[1] * t[2] - fwd[2] * t[1], fwd[2] * t[0] - fwd[0] * t[2],
+            fwd[0] * t[1] - fwd[1] * t[0]};
+    double n = length3(axis);
+    if (n < 1e-9) {
+        axis = up;
+        n = length3(axis);
+    }
+    return {{axis[0] / n, axis[1] / n, axis[2] / n}, angle};
+}
+
+// dash._rotation_to: (axis, angle) of D with D . R = target.
+std::pair<V3, double> rotation_to(const Mat9& R, const Mat9& target) {
+    const Mat9 Rt{R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]};
+    const Mat9 D = ml::mult(target, Rt);
+    const double c = cb::py_max(-1.0, cb::py_min(1.0, (D[0] + D[4] + D[8] - 1.0) / 2.0));
+    const double angle = std::acos(c);
+    V3 axis{D[7] - D[5], D[2] - D[6], D[3] - D[1]};
+    double n = length3(axis);
+    if (n < 1e-6 && angle > kPi / 2.0) {
+        // `max(range(3), key=lambda i: D.GetEntry(i, i))`: the first maximal.
+        int k = 0;
+        for (int i = 1; i < 3; ++i)
+            if (D[4 * i] > D[4 * k]) k = i;
+        V3 v{D[k], D[3 + k], D[6 + k]};
+        v[static_cast<std::size_t>(k)] += 1.0;
+        axis = v;
+        n = length3(axis);
+    }
+    if (n < 1e-12) return {{0.0, 0.0, 1.0}, 0.0};
+    return {{axis[0] / n, axis[1] / n, axis[2] / n}, angle};
+}
+
+void cancel_arrival_turn(py::handle player) {
+    if (player.is_none()) return;
+    dict_pop(player, turn_key());
+}
+
+// dash._turn_rate: the live max angular velocity, else the helm's
+// fallback (host_loop._PlayerControl.TURN_RATE_RAD_PER_S, 1.5).
+double turn_rate(py::handle player) {
+    py::tuple l = py::module_::import("_dauntless_host").attr("motion_limits")(player);
+    if (py::bool_(l[3])) return py::float_(l[4]).cast<double>();
+    return py::float_(py::module_::import("engine.host_loop")
+                          .attr("_PlayerControl")
+                          .attr("TURN_RATE_RAD_PER_S"))
+        .cast<double>();
+}
+
+void begin_arrival_turn(py::handle player, py::handle waypoint) {
+    py::object target = steal(mg::get_world_rotation(waypoint.ptr(), nullptr));
+    const Mat9 T = mat_of(target);
+    if (rotation_to(rotation(player), T).second <= kArrivalAlignedRad) {
+        set_rotation(player, T);
+        return;
+    }
+    dict_set(player, turn_key(),
+             py::make_tuple(target, steal(objects::get_containing_set(player.ptr(), nullptr))));
+}
+
+bool out_of_action(py::handle player) {
+    return py::bool_(py::module_::import("engine.appc.ship_death").attr("_out_of_action")(player));
+}
+
+void step_arrival_turn(py::handle player, double dt) {
+    py::object turn = dict_get(player, turn_key());
+    if (turn.is_none()) return;
+    py::tuple tt = turn.cast<py::tuple>();
+    py::object target = tt[0];
+    py::object turn_set = tt[1];
+    bool cancel = out_of_action(player);
+    if (!cancel) {
+        py::object cur = steal(objects::get_containing_set(player.ptr(), nullptr));
+        cancel = cur.ptr() != turn_set.ptr();
+    }
+    if (!cancel && py::hasattr(player, "GetAI")) cancel = !player.attr("GetAI")().is_none();
+    if (!cancel) cancel = warp_state_of(player) != kWesNotWarping;
+    if (cancel) {
+        cancel_arrival_turn(player);
+        return;
+    }
+    const Mat9 R = rotation(player);
+    const Mat9 T = mat_of(target);
+    const auto [axis, angle] = rotation_to(R, T);
+    const double step = turn_rate(player) * dt;
+    if (angle <= step) {
+        set_rotation(player, T);
+        cancel_arrival_turn(player);
+    } else if (step > 0.0) {
+        set_rotation(player, ml::mult(make_rotation(step, axis), R));
+    }
+    publish_velocity(player, kZero);
+}
+
+// dash._Dash(...): the record, its t0 the game time now.
+py::object new_dash(py::handle dest_set, const char* placement, py::handle waypoint,
+                    const std::optional<V3>& end, const V3& forward,
+                    std::shared_ptr<wp::Path> path, py::handle queues, py::handle button,
+                    py::handle course) {
+    static py::object cls;
+    if (!cls) cls = py::module_::import("_dauntless_host").attr("Dash");
+    py::object st = cls();
+    Dash& d = dash_of(st);
+    st_set(st, "button", button);
+    st_set(st, "course", course);
+    st_set(st, "dest_set", dest_set);
+    if (placement) d.placement = placement;
+    st_set(st, "placement", placement ? py::object(py::str(placement)) : py::object(py::none()));
+    st_set(st, "waypoint", waypoint);
+    if (end) {
+        d.has_end = true;
+        d.end = *end;
+    }
+    d.forward = forward;
+    d.path = std::move(path);
+    // `{k: list((queues or {}).get(k, ())) for k in _QUEUE_KEYS}`
+    py::dict q;
+    py::object src = truthy(queues) ? py::reinterpret_borrow<py::object>(queues) : py::dict();
+    for (const char* k : kQueueKeys) q[k] = py::list(src.attr("get")(k, py::tuple()));
+    st_set(st, "queues", q);
+    st_set(st, "flight", py::none());
+    st_set(st, "pending", py::none());
+    st_set(st, "enter_sound", py::none());
+    d.t0 = game_time();
+    return st;
+}
+
+void maybe_start_enter_warp(py::handle player, const py::object& st, double elapsed) {
+    Dash& d = dash_of(st);
+    const double pre = py::float_(warp_mod().attr("_SFX_ENTER_FLASH_AT")).cast<double>();
+    if (!d.enter_started && elapsed >= d.t_engage - pre) {
+        d.enter_started = true;
+        st_set(st, "enter_sound", dash_mod().attr("_start_enter_warp")(player));
+    }
+}
+
+void begin_parts_hold(py::handle player, const py::object& st) {
+    Dash& d = dash_of(st);
+    d.t_parts = parts_time(player);
+    if (d.t_parts > 0.0) set_warp_state(player, kWesWarpInitiated);
+    const double pre = py::float_(warp_mod().attr("_SFX_ENTER_FLASH_AT")).cast<double>();
+    d.t_engage = cb::py_max(cb::py_max(d.t_align, d.t_parts), pre);
+    maybe_start_enter_warp(player, st, 0.0);
+}
+
+void dash_align(py::handle player, const py::object& st, double s) {
+    Dash& d = dash_of(st);
+    const double e = s * s * (3.0 - 2.0 * s);
+    set_rotation(player, ml::mult(make_rotation(d.angle * e, d.axis), d.rot0));
+    set_translate(player, d.pos0);
+    publish_velocity(player, kZero);
+}
+
+void dash_cruise(py::handle player, const py::object& st, double dt) {
+    Dash& d = dash_of(st);
+    const V3& h = d.forward;
+    const double s = d.cruise;
+    const V3 p = xyz(steal(mg::get_translate(player.ptr(), nullptr)));
+    set_translate(player, {p[0] + h[0] * s * dt, p[1] + h[1] * s * dt, p[2] + h[2] * s * dt});
+    publish_velocity(player, {h[0] * s, h[1] * s, h[2] * s});
+}
+
+void dash_cancel(py::handle player, const py::object& st) {
+    Dash& d = dash_of(st);
+    dict_del(player, dash_key());
+    py::object sound = st_get(st, "enter_sound");
+    if (!sound.is_none()) {
+        try {
+            sound.attr("Stop")();
+        } catch (py::error_already_set& e) {
+            if (!e.matches(PyExc_Exception)) throw;
+        }
+    }
+    py::object flight = st_get(st, "flight");
+    if (flight.is_none()) {
+        py::object button = st_get(st, "button");
+        if (!button.is_none()) button.attr("put_back_queues")(st_get(st, "queues"));
+        if (d.t_parts > 0.0) set_warp_state(player, kWesNotWarping);
+    } else {
+        if (flight_obj(player).ptr() == flight.ptr()) end_in_system_warp(player.ptr(), "aborted");
+        set_warp_state(player, kWesNotWarping);
+        dash_mod().attr("_on_cancel_fx")();
+    }
+    dash_mod().attr("_helm_sync")(player);
+}
+
+void dash_engage(py::handle player, const py::object& st, py::object flight) {
+    Dash& d = dash_of(st);
+    if (flight.is_none()) {
+        set_rotation(player, ml::mult(make_rotation(d.angle, d.axis), d.rot0));
+        // The ship was held at the planned start through the align: fly the
+        // path already planned rather than planning it a second time.
+        flight = make_set_course_flight(d.end, d.path);
+    }
+    warp_mod().attr("_silence_ship_weapons")(player);
+    set_warp_state(player, kWesWarping);
+    st_set(st, "flight", flight);
+    begin_warp_flight(player, flight);
+    dash_mod().attr("_play_engage_queues")(st_get(st, "queues"));
+    dash_mod().attr("_on_engage_fx")(player);
+}
+
+}  // namespace
+
+// dash.drop_out(player, reason).
+void dash_drop_out(py::handle player, const std::string& reason) {
+    py::object st = dash_state(player);
+    if (st.is_none()) return;
+    py::object flight = st_get(st, "flight");
+    if (flight.is_none()) {
+        dash_cancel(player, st);
+        if (!st_get(st, "pending").is_none()) {   // a heading hold was cruising
+            set_current_speed(player, 0.0);
+            publish_velocity(player, kZero);
+        }
+        return;
+    }
+    dict_del(player, dash_key());
+    if (flight_obj(player).ptr() == flight.ptr()) end_in_system_warp(player.ptr(), reason.c_str());
+    // Exit at rest -- except a heading dash's body drop-out, where the
+    // flight has already left the ship at its engaged impulse speed.
+    const std::optional<std::string> ended = ended_reason(flight);
+    if (!(ended && *ended == "body")) {
+        set_current_speed(player, 0.0);
+        publish_velocity(player, kZero);
+    }
+    py::object src = containing_set(player);
+    py::object handoff = handoff_mod();
+    if (ended && *ended == "arrived") {
+        py::object dest = st_get(st, "dest_set");
+        py::object waypoint = st_get(st, "waypoint");
+        // Before the set events below, so their handlers may plot anew.
+        warp_mod().attr("clear_arrived_course")(player, st_get(st, "course"));
+        // Onto the placement before any set event fires; then exact in the
+        // destination's own frame. The rotation is not snapped.
+        if (const auto local = local_in(src, waypoint)) set_translate(player, *local);
+        if (dest.ptr() != src.ptr()) {
+            handoff.attr("hand_off")(player, dest);
+            set_translate(player, world_location(waypoint));
+        } else {
+            handoff.attr("post_exited_warp")(player);
+        }
+    } else {
+        py::object region = handoff.attr("region_at")(player);
+        if (!region.is_none() && region.ptr() != src.ptr())
+            handoff.attr("hand_off")(player, region);
+        else
+            handoff.attr("post_exited_warp")(player);
+    }
+    if (ended && *ended == "arrived") begin_arrival_turn(player, st_get(st, "waypoint"));
+    dash_mod().attr("_on_drop_out_fx")(player);
+    set_warp_state(player, kWesNotWarping);
+    dash_mod().attr("_helm_sync")(player);
+    if (py::bool_(st_get(st, "queues").attr("get")("after")))
+        dash_mod().attr("_play_after_queue")(st_get(st, "queues"));
+}
+
+namespace {
+
+// dash.tick(player, dt).
+void dash_tick(py::handle player, double dt) {
+    py::object st = dash_state(player);
+    if (st.is_none()) {
+        step_arrival_turn(player, dt);
+        return;
+    }
+    if (out_of_action(player)) {
+        dash_cancel(player, st);
+        return;
+    }
+    Dash& d = dash_of(st);
+    py::object flight = st_get(st, "flight");
+    if (flight.is_none()) {
+        const double elapsed = game_time() - d.t0;
+        maybe_start_enter_warp(player, st, elapsed);
+        py::object pending = st_get(st, "pending");
+        if (!pending.is_none()) {          // a heading dash's hold
+            if (elapsed >= d.t_engage)
+                dash_engage(player, st, pending);
+            else
+                dash_cruise(player, st, dt);
+            return;
+        }
+        // Turn at the ship's own rate; then, if the parts are still moving
+        // or "Enter Warp" has not reached its crack, hold aligned.
+        if (elapsed >= d.t_engage)
+            dash_engage(player, st, py::none());
+        else
+            dash_align(player, st, cb::py_min(elapsed / cb::py_max(d.t_align, 1e-9), 1.0));
+        return;
+    }
+    const std::optional<std::string> ended = ended_reason(flight);
+    if (ended || flight_obj(player).ptr() != flight.ptr())
+        dash_drop_out(player, ended ? *ended : std::string("aborted"));
+}
+
+// dash.start_set_course.
+bool dash_start_set_course(py::handle player, py::handle dest_set, py::object placement_name,
+                           py::handle queues, py::handle button, py::handle course) {
+    if (dest_set.is_none()) return false;
+    py::object placement = py::module_::import("engine.systems.arrival_points")
+                               .attr("placement_in")(dest_set,
+                                                     py::bool_(placement_name)
+                                                         ? placement_name
+                                                         : py::object(py::str(kFallbackPlacement)));
+    py::object waypoint = dest_set.attr("GetObject")(placement);
+    if (waypoint.is_none()) {
+        placement = py::str(kFallbackPlacement);
+        waypoint = dest_set.attr("GetObject")(placement);
+    }
+    const std::optional<V3> wp_sys =
+        waypoint.is_none() ? std::nullopt : system_position(waypoint);
+    const std::optional<V3> start = system_position(player);
+    if (!wp_sys || !start) return false;
+    const V3 end = *wp_sys;
+    const V3 forward = col(rotation(waypoint), 1);
+    // No end_dir: the ship drops out facing its travel direction and turns
+    // onto the placement at impulse afterwards (the arrival turn).
+    auto path = std::make_shared<wp::Path>(plan(*start, end, obstacles_for(player), std::nullopt, std::nullopt));
+    if (path->enters_body) {
+        dash_mod().attr("_log_body_fallback")(dest_set);
+        return false;
+    }
+    cancel_arrival_turn(player);
+    const std::string pl = py::str(placement).cast<std::string>();
+    py::object st = new_dash(dest_set, pl.c_str(), waypoint, end, forward, path, queues,
+                             button, course);
+    Dash& d = dash_of(st);
+    const V3 first = path->tangent_at(0.0);
+    d.t_align = py::float_(warp_mod().attr("_align_duration")(player, tup(first))).cast<double>();
+    d.pos0 = xyz(steal(mg::get_translate(player.ptr(), nullptr)));
+    d.has_pose0 = true;
+    d.rot0 = rotation(player);
+    const auto [axis, angle] = turn_to(col(d.rot0, 1), first, col(d.rot0, 2));
+    d.axis = axis;
+    d.angle = angle;
+    dict_set(player, dash_key(), st);
+    // The Helm has the conn (ruling R12): clear the targets FIRST, then
+    // stand the player's AI down, and drop any stale motion setpoints.
+    dash_mod().attr("_take_conn")(player);
+    clear_setpoints(player);
+    publish_velocity(player, kZero);
+    begin_parts_hold(player, st);
+    dash_mod().attr("_enable_helm_menu")();
+    dash_mod().attr("_helm_sync")(player);
+    return true;
+}
+
+// dash.start_heading.
+bool dash_start_heading(py::handle player, py::handle queues, py::handle button) {
+    py::object src = player.is_none() ? py::object(py::none()) : containing_set(player);
+    if (src.is_none()) {
+        if (!button.is_none())
+            button.attr("put_back_queues")(truthy(queues) ? py::reinterpret_borrow<py::object>(queues)
+                                                             : py::object(py::dict()));
+        return false;
+    }
+    const V3 heading = col(rotation(player), 1);
+    PyObject* noargs[1] = {nullptr};
+    const V3 v = xyz(steal(mg::get_velocity(player.ptr(), noargs, 0, nullptr)));
+    const double engaged = v[0] * heading[0] + v[1] * heading[1] + v[2] * heading[2];
+    // Everything that can raise is built BEFORE the dash is stored on the
+    // player, so a failure leaves no half-built dash behind.
+    py::object flight = make_heading_flight(
+        heading, engaged,
+        dash_mod().attr("_heading_standoffs")(player).cast<std::map<std::string, double>>());
+    py::object st = new_dash(py::none(), nullptr, py::none(), std::nullopt, heading, nullptr,
+                             queues, button, py::none());
+    cancel_arrival_turn(player);
+    dict_set(player, dash_key(), st);
+    dash_mod().attr("_take_conn")(player);
+    clear_setpoints(player);
+    begin_parts_hold(player, st);
+    dash_mod().attr("_helm_sync")(player);
+    // Hold for the "Enter Warp" pre-roll and any parts: cruise on at the
+    // engaged impulse speed until the engage time (tick), then engage.
+    st_set(st, "pending", flight);
+    dash_of(st).cruise = engaged;
+    return true;
+}
+
+// dash.abandon.
+void dash_abandon(py::handle ship) {
+    cancel_arrival_turn(ship);
+    py::object st = dash_state(ship);
+    if (st.is_none()) return;
+    dash_cancel(ship, st);
+    set_current_speed(ship, 0.0);
+    publish_velocity(ship, kZero);
+}
+
+void install_dash(py::module_& m) {
+    m.attr("DASH_ARRIVAL_ALIGNED_RAD") = kArrivalAlignedRad;
+    py::class_<Dash, std::shared_ptr<Dash>>(
+        m, "Dash", py::dynamic_attr(),
+        "One dash in progress (the deleted dash._Dash): its native fields "
+        "read-only; its Python objects (button, course, dest_set, waypoint, "
+        "queues, flight, pending, enter_sound) in its instance dict.")
+        .def(py::init<>())
+        .def_property_readonly("end", [](const Dash& d) -> py::object {
+            if (!d.has_end) return py::none();
+            return tup(d.end);
+        })
+        .def_property_readonly("forward", [](const Dash& d) { return tup(d.forward); })
+        .def_property_readonly("path", [](const Dash& d) -> py::object {
+            if (!d.path) return py::none();
+            return py::cast(d.path);
+        })
+        .def_property_readonly("t0", [](const Dash& d) { return d.t0; })
+        .def_property_readonly("t_align", [](const Dash& d) { return d.t_align; })
+        .def_property_readonly("pos0", [](const Dash& d) -> py::object {
+            if (!d.has_pose0) return py::none();
+            return point(d.pos0);
+        })
+        .def_property_readonly("rot0", [](const Dash& d) -> py::object {
+            if (!d.has_pose0) return py::none();
+            return steal(make_matrix(d.rot0.data()));
+        })
+        .def_property_readonly("axis", [](const Dash& d) { return point(d.axis); })
+        .def_property_readonly("angle", [](const Dash& d) { return d.angle; })
+        .def_property_readonly("t_parts", [](const Dash& d) { return d.t_parts; })
+        .def_property_readonly("cruise", [](const Dash& d) { return d.cruise; })
+        .def_property_readonly("t_engage", [](const Dash& d) { return d.t_engage; })
+        .def_property_readonly("enter_started", [](const Dash& d) { return d.enter_started; });
+
+    // THE MAIN-THREAD RULE for every entry that writes (the dash runs on
+    // the main thread, per frame).
+    auto writes = [](py::handle player, const char* what) {
+        if (!player.is_none()) may_write(player.ptr(), what);
+    };
+    m.def("dash_state", [](py::object player) { return dash_state(player); }, py::arg("player"),
+          "The player's dash record (a Dash), or None (the deleted dash._state).");
+    m.def("dash_is_dashing",
+          [](py::object player) { return !player.is_none() && !dash_state(player).is_none(); },
+          py::arg("player"), "True from the Set Course press (align included) until the drop-out.");
+    m.def("dash_is_arrival_turning",
+          [](py::object player) {
+              return !player.is_none() && !dict_get(player, turn_key()).is_none();
+          },
+          py::arg("player"), "True while a Set Course arrival turns onto its placement.");
+    m.def("dash_cancel_arrival_turn",
+          [writes](py::object player) {
+              writes(player, "dash_cancel_arrival_turn");
+              cancel_arrival_turn(player);
+          },
+          py::arg("player"), "End the arrival turn where the ship is, if one is running.");
+    m.def("dash_tick",
+          [writes](py::object player, double dt) {
+              writes(player, "dash_tick");
+              dash_tick(player, dt);
+          },
+          py::arg("player"), py::arg("dt"),
+          "One frame of the player's dash (align, engage, drop-out) or arrival turn.");
+    m.def("dash_drop_out",
+          [writes](py::object player, std::string reason) {
+              writes(player, "dash_drop_out");
+              dash_drop_out(player, reason);
+          },
+          py::arg("player"), py::arg("reason"),
+          "End the dash where the ship is (or at the placement on arrival), at rest.");
+    m.def("dash_abandon",
+          [writes](py::object ship) {
+              writes(ship, "dash_abandon");
+              dash_abandon(ship);
+          },
+          py::arg("ship"), "The ship stopped being the player mid-dash: cancel it, at rest.");
+    m.def("dash_start_set_course",
+          [writes](py::object player, py::object dest_set, py::object placement_name,
+                   py::object queues, py::object button, py::object course) {
+              writes(player, "dash_start_set_course");
+              return dash_start_set_course(player, dest_set, placement_name, queues, button,
+                                           course);
+          },
+          py::arg("player"), py::arg("dest_set"), py::arg("placement_name"), py::arg("queues"),
+          py::arg("button") = py::none(), py::arg("course") = py::none(),
+          "Plan the dash to dest_set's placement and begin its align; False: nothing started.");
+    m.def("dash_start_heading",
+          [writes](py::object player, py::object queues, py::object button) {
+              writes(player, "dash_start_heading");
+              return dash_start_heading(player, queues, button);
+          },
+          py::arg("player"), py::arg("queues"), py::arg("button") = py::none(),
+          "Warp on Heading: cruise through the pre-roll, then engage along the nose.");
+}
+
+}  // namespace
+
 void install(py::module_& m) {
     m.attr("WARP_DASH_TRIP_S") = wp::kDashTripS;
     m.attr("WARP_DASH_MIN_GUPS") = wp::kDashMinGups;
@@ -1152,6 +1845,23 @@ void install(py::module_& m) {
         "most once: the deleted ShipClass._end_in_system_warp (SetAI, ClearAI, the AI's "
         "retirement, the helm's takeover).");
     m.def(
+        "warp_arrive_at_rest",
+        [](py::object ship) {
+            may_write(ship.ptr(), "warp_arrive_at_rest");
+            publish_velocity(ship, kZero);
+            const std::int64_t h = row_handle(ship);
+            if (h >= 0) {
+                if (!cb::mirror().object(h)->_motion_vel.empty())
+                    cb::mirror().set_floats(h, cb::Field::_motion_vel, {});
+            } else if (!py::getattr(ship, "_motion_vel", py::none()).is_none()) {
+                ship.attr("_motion_vel") = py::none();
+            }
+        },
+        py::arg("ship"),
+        "A set-to-set warp's arrival (warp._PlacePlayerAction): the ship at rest (velocity "
+        "exactly zero, BC's not-warping entry) and the motion law's vector, which still "
+        "holds the pre-warp course, dropped so the law re-seeds along the new nose.");
+    m.def(
         "warp_obstacles_for",
         [](py::object ship) {
             py::list out;
@@ -1211,6 +1921,7 @@ void install(py::module_& m) {
         py::arg("ship"),
         "InSystemWarp's latch (one warp per StopInSystemWarp cycle): the ship's record member "
         "(TEST ONLY).");
+    install_dash(m);
 }
 
 }  // namespace dauntless::host::travel

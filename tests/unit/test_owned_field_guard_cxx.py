@@ -193,7 +193,7 @@ ALLOWED = {
         n, "the row-less ship's attribute backend (py::handle::attr: "
            "PyObject_GetAttr / PyObject_SetAttr, the descriptor runs); a "
            "live row is read and written through the mirror")
-       for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
+       for name, n in (("_current_speed", 2), ("_motion_vel", 3))},
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),

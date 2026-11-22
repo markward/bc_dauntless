@@ -66,9 +66,10 @@ Code that moves a ship without the law and without writing `_current_speed`
 must drop the vector instead (`ship._motion_vel = None`, through the
 descriptor so kernel M's mirror drops it too), or the law resumes the
 course flown before it. Every in-system warp end does
-(`ShipClass._end_in_system_warp`, AI flights and dashes alike), so does a
-set-to-set arrival (`warp._PlacePlayerAction`), and so do the helm's warp
-burst and dash branches (`host_loop._drop_motion_vel`). The warp-in slide
+(the flight's end, C since C runtime phase 2 Task 15: `travel_native.h`
+`end_in_system_warp`, AI flights and dashes alike), so does a set-to-set
+arrival (`warp._PlacePlayerAction` through `warp_arrive_at_rest`), and so do
+the helm's warp burst and dash branches (`motion_no_thrust(player, True)`). The warp-in slide
 writes `_current_speed = 0`, so it needs nothing.
 
 **The SDK's `SetVelocity` is a hard set of the law's vector.** SDK-forced:
