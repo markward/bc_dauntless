@@ -307,7 +307,11 @@ int install(PyObject* module) {
     };
     for (const auto& e : names)
         if ((*e.slot = PyUnicode_InternFromString(e.text)) == nullptr) return -1;
-    return PyModule_AddFunctions(module, g_defs);
+    if (PyModule_AddFunctions(module, g_defs) < 0) return -1;
+    // The one source of the hull rate: engine/systems/profile_fx.py reads
+    // it (the deleted radiation.HULL_PER_S had a second reader there).
+    return PyModule_AddObject(module, "RADIATION_HULL_PER_S",
+                              PyFloat_FromDouble(kHullPerS));
 }
 
 }  // namespace dauntless::host::radiation_chunk

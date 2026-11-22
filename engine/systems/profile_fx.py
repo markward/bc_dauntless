@@ -7,7 +7,10 @@ before. Pure functions; host_loop feeds them.
 """
 from __future__ import annotations
 
-from engine.appc.radiation import HULL_PER_S
+import _dauntless_host as _h
+
+#: radiation_chunk.cc's hull rate: the C chunk's, the one source.
+HULL_PER_S = _h.RADIATION_HULL_PER_S
 
 WAKE_NEBULA_MIN = 0.05   # the cloud's thin floor: any visible gas leaves a wake
 LIGHTNING_NEBULA_MIN = 0.5   # lightning only in the profile's thick cloud
