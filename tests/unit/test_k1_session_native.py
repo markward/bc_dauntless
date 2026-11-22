@@ -18,6 +18,7 @@ The engine side must also never enter the Python the C stands in for
 / ``session_ended``), while the oracle side does: so a scene proves both
 that a session ran and that it ran in C.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import contextlib
@@ -36,7 +37,7 @@ from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
-from tests.helpers import fire_diff, game_clock
+from tests.helpers import fire_diff, game_clock, hit_present_spy
 
 #: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
 _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
@@ -208,7 +209,9 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
     `_unnamed`). StartFiring(None) reaches the session with no other read
     of the list (add_target is skipped for None; the torpedoes' preamble
     passes None on, the held kinds' bail), so only that read tidies: the C
-    session makes the same tidy at the same point."""
+    session makes the same tidy at the same point (since C runtime phase 2
+    Task 11 the list is the weapon record's member and the tidy its C
+    read's, weapons_native.cc list_members)."""
     def act(w, mp):
         ph = w.firer.GetTorpedoSystem()
         ph.StartFiring(w.target)
@@ -219,7 +222,7 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
             nc.k1_pump(w.ships, 0.2)
         cleared = (_h.combat_get_ids(
             handle_of(ph),
-            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),  # owned-guard: the class's descriptor, not an instance field
+            nc._fid("_target_list")) == (),     # the record's member (Task 11)
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
         return kept, cleared, "_target_list_keep" in ph.__dict__
@@ -277,10 +280,14 @@ def test_nested_session_from_a_delivery_matches():
 
 
 def _failing_delivery(mp):
-    """A FIRE_SOUND entry, posted now, whose delivery raises."""
-    def play(self):
-        raise KeyError("delivery " + self.GetName())
-    mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    """A FIRE_SOUND entry, posted now, whose delivery raises. The delivery
+    is C (C runtime phase 2 Task 11: no `_play_fire_sfx` to patch), so the
+    drain's TEST-ONLY delivery stub raises in its place for that kind."""
+    def play(kind, ops):
+        if kind != effect_queue.FIRE_SOUND:
+            return NotImplemented
+        raise KeyError("delivery " + ops[0].GetName())
+    hit_present_spy.stub_every_delivery(mp, play)
     bank = ws.PhaserBank("Bad bank")
     effect_queue.post(effect_queue.FIRE_SOUND, bank)
     return bank
@@ -424,7 +431,7 @@ def test_a_session_before_configure_raises(side):
             with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
                 call()
     assert nc._enabled is False
-    assert tractor._fire_held is True and tractor._held_target is target
+    assert _sm.get(tractor, '_fire_held') is True and _sm.get(tractor, '_held_target') is target
 
 
 class _TruthyFlag:
@@ -458,8 +465,8 @@ def test_tractor_start_writes_intent_before_the_session():
         owner = _Owner()
 
         def push(obj, arg):
-            seen.append((tractor._fire_held, tractor._held_target,
-                         tractor._held_offset, _h.combat_k1_depth()))
+            seen.append((_sm.get(tractor, '_fire_held'), _sm.get(tractor, '_held_target'),
+                         _sm.get(tractor, '_held_offset'), _h.combat_k1_depth()))
         nc._queue_push(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
@@ -473,9 +480,9 @@ def test_tractor_start_writes_intent_before_the_session():
         no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
             lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
-        intent = (loose._fire_held, loose._held_target is w.target,
+        intent = (_sm.get(loose, '_fire_held'), _sm.get(loose, '_held_target') is w.target,
                   nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
-        return (seen, list(tractor._target_list), tractor._held_offset,
+        return (seen, list(_sm.get(tractor, '_target_list')), _sm.get(tractor, '_held_offset'),
                 raised, intent)
     run = _pair(_world(tractor_on=True), act)
     seen, targets, offset, raised, intent = _result(run)[0]

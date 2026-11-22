@@ -69,7 +69,7 @@ def test_launcher_drf_overrides_payload_drf_on_spawn(galaxy_red):
     hull.SetMaxCondition(100000.0)
     target._hull = hull
     target.SetWorldLocation(TGPoint3(0, 200, 0))
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=target, offset=None)
@@ -111,7 +111,7 @@ def test_payload_drf_used_when_launcher_drf_is_zero(galaxy_red):
     hull.SetMaxCondition(100000.0)
     target._hull = hull
     target.SetWorldLocation(TGPoint3(0, 200, 0))
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=target, offset=None)

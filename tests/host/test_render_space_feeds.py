@@ -169,8 +169,8 @@ def _arm(gunner, target):
         prop.SetOuterShellColor(_colour(1.0, 0.5, 0.25))
         prop.SetInnerCoreColor(_colour(0.25, 0.5, 1.0))
         bank.SetProperty(prop)
-        bank._target = target
-        bank._firing = True
+        _sm.put(bank, _target=target)
+        _sm.put(bank, _firing=True)
         sys_ = sys_cls(name + "s")
         sys_.SetProperty(WeaponSystemProperty(name + "s"))
         _sm.put(sys_, _parent_ship=gunner)

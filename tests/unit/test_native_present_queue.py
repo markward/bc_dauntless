@@ -133,7 +133,7 @@ class Arm:
     def _light(self, w):
         for bank in w.lit:
             _light(bank, w.ships["Vorcha"], countdown=0.0)
-            bank._dwell = 0.0
+            _sm.put(bank, _dwell=0.0)
 
     def _spy(self, mp, view, iids):
         w = self.w

@@ -29,6 +29,7 @@
 #include "subsystems_native_fns.h"  // its member accessors
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers
+#include "weapons_native.h"       // the weapon family
 
 #include <cstdint>
 #include <cstring>

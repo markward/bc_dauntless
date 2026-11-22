@@ -15,6 +15,7 @@ seen by K0 (the native arm matches the unpatched native arm).
 This file replaces test_native_k0_override_guard.py, whose tests asserted
 the opposite (the guard's hand-backs, its class-verdict and object caches).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -78,8 +79,8 @@ def _drain_banks(w):
     """Galaxy's first bank firing nearly dry: it depletes (its StopFiring)
     and then recharges (UpdateCharge, the system's IsOn)."""
     bank = w.weapons("Galaxy", PHASER)[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
     bank._charge_level = 0.01
     for b in w.weapons("Galaxy", PHASER)[1:]:
         b.SetChargeLevel(0.0)
@@ -176,28 +177,23 @@ def _magazine_get_available(w):
 
 
 PATCHES = {
-    "class_update_charge": _class_update_charge,
-    "instance_update_charge": _instance_update_charge,
-    "class_stop_firing": _class_stop_firing,
     "watcher_update": _watcher_update,
-    "mixin_update_charge": _mixin_update_charge,
     "system_instance_is_on": _system_instance_is_on,
     "ship_class_getter": _ship_class_getter,
     "magazine_get_available": _magazine_get_available,
 }
 
-# Half K0's: Python's ReloadTorpedo calls `_broadcast_reload` (which, inside
-# the effect scope, queues TORPEDO_RELOAD), and the queue's delivery calls
-# it again to post the event (effect_queue.py). K0 stands in for the first
-# call -- not honoured -- while the delivery, the same in both arms, still
-# calls the patch.
-DELIVERED = {
-    "class_broadcast_reload": _class_broadcast_reload,
-    "instance_broadcast_reload": _instance_broadcast_reload,
+# The weapon methods whose Python bodies the oracle holds FROZEN (C runtime
+# phase 2 Task 11: UpdateCharge and the StopFiring it reaches are the C K0
+# step since, so the reference no longer calls the class's method either):
+# a patch of them is seen by neither arm.
+FROZEN = {
+    "class_update_charge": _class_update_charge,
+    "instance_update_charge": _instance_update_charge,
+    "class_stop_firing": _class_stop_firing,
 }
 
-
-def _run(monkeypatch, patch_setup):
+def _run(monkeypatch, patch_setup, reference_calls=True):
     calls = {}
 
     def setup(w):
@@ -222,7 +218,8 @@ def _run(monkeypatch, patch_setup):
                                       lambda w, t: None, 60, setup=setup)
     finally:
         _LOG.clear()
-    assert calls[False], "the Python reference never called the patch"
+    if reference_calls:
+        assert calls[False], "the Python reference never called the patch"
     assert "override" not in counts["k0_refusals"], counts
     assert not any(counts["k0_refusals"].values()), counts
     assert counts["k0_steps"] > 0, counts
@@ -237,11 +234,22 @@ def test_a_patched_k0_method_is_not_honoured(monkeypatch, patch):
     assert calls[True] == [], calls[True][:5]
 
 
-@pytest.mark.parametrize("patch", sorted(DELIVERED))
-def test_a_patched_reload_broadcast_is_called_at_delivery(monkeypatch,
-                                                         patch):
-    calls = _run(monkeypatch, DELIVERED[patch])
-    assert calls[True] and 2 * len(calls[True]) == len(calls[False]), calls
+@pytest.mark.parametrize("patch", sorted(FROZEN))
+def test_a_patched_frozen_method_is_seen_by_neither_arm(monkeypatch, patch):
+    """The oracle runs its frozen copy and K0 its C step: neither calls the
+    class's patched UpdateCharge / StopFiring, and both arms agree."""
+    calls = _run(monkeypatch, FROZEN[patch], reference_calls=False)
+    assert calls[False] == [] and calls[True] == [], calls
+
+
+def test_the_reload_broadcast_is_a_native_delivery():
+    """C runtime phase 2 Task 11: TORPEDO_RELOAD is delivered natively
+    (weapons_native.h); TorpedoTube has no Python `_broadcast_reload` a
+    patch could reach (the two former delivery-patch cases)."""
+    from engine.appc import effect_queue
+    assert not hasattr(ws.TorpedoTube, "_broadcast_reload")
+    with pytest.raises(RuntimeError, match="delivered natively"):
+        effect_queue._DELIVER[effect_queue.TORPEDO_RELOAD]()
 
 
 class _AlwaysOnPhasers(ws.PhaserSystem):

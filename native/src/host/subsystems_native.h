@@ -63,6 +63,7 @@
 #include <Python.h>
 
 #include <cstdint>
+#include <initializer_list>
 
 #include "dauntless/combat/mirror.h"
 
@@ -249,5 +250,31 @@ PyObject* cl_is_trying_to_cloak(PyObject* self, PyObject*);
 PyObject* cl_get_transition_fraction(PyObject* self, PyObject*);
 PyObject* cl_force_decloak(PyObject* self, PyObject*);
 PyObject* cl_set_transition_duration(PyObject* self, PyObject* v);
+
+// ── Shared with the weapon family (weapons_native.cc; C runtime phase 2
+// Task 11): the rules above, exported. ─────────────────────────────────────
+namespace shared {
+int main_only(PyObject* self, const char* method);
+// The instance dict's `name`, BORROWED, or nullptr (absent, no error).
+PyObject* slot_get(PyObject* self, PyObject* name);
+// `self.<name> = v` into the instance dict; nullptr deletes. 0, or -1.
+int slot_set(PyObject* self, PyObject* name, PyObject* v);
+// A ref field's referent (NEW): a live handle's shadow, None, or the keep.
+PyObject* ref_read(PyObject* self, std::int64_t h, PyObject* keep);
+// The handle a ref field holds for `value` of `kind` (-1 None, -2 unnamed).
+std::int64_t ref_handle(PyObject* value, int kind);
+bool ref_live(std::int64_t h, int kind);
+// `obj.<name>()` as native code calls it (NEW; AttributeError when none).
+PyObject* c_call0(PyObject* obj, PyObject* name);
+// The property call rule: 1 with *out NEW, 0 no such attribute, -1.
+int prop_call(PyObject* prop, PyObject* name, PyObject** out);
+// GetConditionPercentage's value (its C body): 0, or -1.
+int condition_percentage(PyObject* self, double* out);
+// `module.attr` / `module.fn(*args)`, NEW.
+PyObject* mod_attr(const char* module, const char* attr);
+PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args);
+// The children as a tuple (NEW).
+PyObject* children_tuple(PyObject* self);
+}  // namespace shared
 
 }  // namespace dauntless::host::subsystems

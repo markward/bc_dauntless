@@ -4,6 +4,7 @@ Task 3): the one DONE record, the context dict and the queued rests
 tests/unit/test_presentation_observer_rows.py) of combat_k2_* on real ships (k2_beams.h documents every layout). The walk
 itself is pinned by the gtests (native/tests/combat/k2_beams_test.cc); the
 native-vs-Python differential is tests/unit/test_native_k2_dispatch.py."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -96,19 +97,19 @@ def test_done_record_layout(scene):
     pset, a, b, sys_ = scene
     k = _kinds()
     bank = _bank_in_arc(sys_, a, b)
-    bank._firing = True
-    bank._target = b
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _target=b)
+    _sm.put(bank, _beam_on_countdown=0.0)
     # A damage pulse (the dwell past the flush) with no pulse context sent:
     # refused (pulse_context), not applied; DONE carries the reasons refused
     # for the first time and no write (Stage 3b: the kernel writes the row,
     # which owns `_dwell`).
-    bank._dwell = 0.6
+    _sm.put(bank, _dwell=0.6)
     ctx = {"view_offsets": {_set_handle(a): None}, "trace": False}
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
     assert rec == (k["DONE"], ["pulse_context"])
-    assert bank._dwell == 0.0
+    assert _sm.get(bank, '_dwell') == 0.0
     assert _h.combat_k2_rests() == []
     _h.combat_k2_end()
     # A resting contact: DONE carries the writes and the queue (after DONE,
@@ -116,7 +117,7 @@ def test_done_record_layout(scene):
     # 9+10 Task E1) holds the contact's fields plus the values taken at
     # contact time (level, iid; the view offset is the instance's, read at
     # presentation: ruling 13, Mark 2026-11-20).
-    bank._dwell = 0.125
+    _sm.put(bank, _dwell=0.125)
     sys_.SetPowerLevel(sys_.PP_LOW)
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, ctx)
     rec = _h.combat_k2_next()
@@ -131,7 +132,7 @@ def test_done_record_layout(scene):
     assert iid is None                          # no instance
     assert (rbank, rtarget, rship, rsys) == (
         _sub(bank), nc.slot(b), nc.slot(a), _sub(sys_))
-    assert bank._dwell == 0.125 + DT            # the row's (owned)
+    assert _sm.get(bank, '_dwell') == 0.125 + DT            # the row's (owned)
     # The geometry is the Task 2 ports' (no lock: the hull centre).
     pos, sub = _h.combat_test_phaser_aim_point(nc.slot(a), nc.slot(b), True)
     assert sub == -1 and target_pos == tuple(pos)
@@ -193,10 +194,10 @@ def test_a_blocker_the_mirror_cannot_decide_is_unblocked(scene):
     bank = _bank_in_arc(sys_, a, b)
 
     def walk(ships):
-        bank._firing = True
-        bank._target = b
-        bank._beam_on_countdown = 0.0
-        bank._dwell = 0.125
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _target=b)
+        _sm.put(bank, _beam_on_countdown=0.0)
+        _sm.put(bank, _dwell=0.125)
         ctx = {"view_offsets": {_set_handle(a): None, -1: None},
                "trace": False}
         _h.combat_k2_begin(ships, DT, 100.0, True, 0.0, ctx)
@@ -221,9 +222,9 @@ def test_context_and_view_offsets(scene):
     pset, a, b, sys_ = scene
     k = _kinds()
     bank = _bank_in_arc(sys_, a, b)
-    bank._firing = True
-    bank._target = b
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _target=b)
+    _sm.put(bank, _beam_on_countdown=0.0)
     # An instance but no view offset for the set: the hit point cannot be
     # traced, the pulse misses (refusal resolve_hit): nothing to drain. A
     # value that is not an InstanceId is accepted.
@@ -287,13 +288,13 @@ def test_offline_stop_and_a_refused_ship(scene):
     # A bank firing: logged too, its loop sound's LOOP_STOP queued after its
     # writes (combat fire events Task 4), appended once DONE's writes are
     # delivered. The rowless ship is refused (unslotted_ship).
-    sys_.GetWeapon(0)._firing = True
+    _sm.put(sys_.GetWeapon(0), _firing=True)
     _h.combat_effect_clear()
     _h.combat_k2_begin([nc.slot(a), -1], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and rec[1] == ["unslotted_ship"]
-    assert sys_.GetWeapon(0)._firing is False       # the rows own them
-    assert sys_.GetWeapon(0)._beam_on_countdown == 0.0
+    assert _sm.get(sys_.GetWeapon(0), '_firing') is False       # the rows own them
+    assert _sm.get(sys_.GetWeapon(0), '_beam_on_countdown') == 0.0
     kinds = _h.combat_effect_kinds()
     assert _h.combat_effect_take() == [
         (kinds["LOOP_STOP"], True, (_sub(sys_.GetWeapon(0)),))]
@@ -301,19 +302,19 @@ def test_offline_stop_and_a_refused_ship(scene):
     assert _h.combat_k2_counts()["k2_logged_firing_system_stop"] == 1
     # Every bank idle: the stop's writes are made in the rows (Stage 3b:
     # they own them), the system's five then each bank's two.
-    sys_.GetWeapon(0)._firing = False
-    sys_._fire_held = True
-    sys_._last_group_fired = 2
+    _sm.put(sys_.GetWeapon(0), _firing=False)
+    _sm.put(sys_, _fire_held=True)
+    _sm.put(sys_, _last_group_fired=2)
     _h.combat_k2_begin([nc.slot(a)], DT, 100.0, True, 0.0, {})
     rec = _h.combat_k2_next()
     assert rec[0] == k["DONE"] and len(rec) == 2
-    assert sys_._fire_held is False and sys_._held_target is None
-    assert sys_._held_offset is None and sys_._target_list == ()
-    assert sys_._last_group_fired == -1
-    assert type(sys_._last_group_fired) is int
+    assert _sm.get(sys_, '_fire_held') is False and _sm.get(sys_, '_held_target') is None
+    assert _sm.get(sys_, '_held_offset') is None and _sm.get(sys_, '_target_list') == ()
+    assert _sm.get(sys_, '_last_group_fired') == -1
+    assert type(_sm.get(sys_, '_last_group_fired')) is int
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        assert bank._firing is False and bank._beam_on_countdown == 0.0
+        assert _sm.get(bank, '_firing') is False and _sm.get(bank, '_beam_on_countdown') == 0.0
     _h.combat_k2_end()
     assert _h.combat_k2_counts()["k2_logged_system_stop"] == 2
     assert _h.combat_k2_counts()["k2_refusals"]["unslotted_ship"] == 1

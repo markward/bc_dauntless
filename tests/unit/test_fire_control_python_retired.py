@@ -112,34 +112,39 @@ def test_fire_control_python_retired(path, gone):
 def test_sdk_weapon_methods_are_thin_native_calls():
     """The SDK-facing methods KRM §1 keeps -- each kind's CanFire and Fire,
     Weapon.FireDumb -- are one call into native_combat, nothing else (no
-    second copy of a rule behind them)."""
+    second copy of a rule behind them). Since C runtime phase 2 Task 11
+    they are C methods (methods/weapon.def): each class's entry is the one
+    C function whose body is that call, and weapon_subsystems.py defines
+    no Python body for any of them."""
+    import re
+    want = {("PhaserBank", "CanFire"): "ew_can_fire",
+            ("PhaserBank", "Fire"): "ew_fire",
+            ("PulseWeapon", "CanFire"): "ew_can_fire",
+            ("PulseWeapon", "Fire"): "ew_fire",
+            ("TractorBeam", "CanFire"): "ew_can_fire",
+            ("TractorBeam", "Fire"): "ew_fire",
+            ("TorpedoTube", "CanFire"): "ew_can_fire",
+            ("TorpedoTube", "Fire"): "ew_fire",
+            ("Weapon", "FireDumb"): "w_fire_dumb"}
+    calls = {"ew_can_fire": "k1_can_fire", "ew_fire": "k1_fire",
+             "w_fire_dumb": "k1_dumb_fire"}
+    host = ROOT / "native" / "src" / "host"
+    table = (host / "methods" / "weapon.def").read_text()
+    for (cls, name), fn in want.items():
+        assert re.search(r"^METHOD\(%s, %s, weapons::%s," % (cls, name, fn),
+                         table, re.M), (cls, name, fn)
+    src = (host / "weapons_native.cc").read_text()
+    for fn, k1 in calls.items():
+        m = re.search(r"^PyObject\* %s\(.*?\n}" % fn, src, re.M | re.S)
+        assert m, fn
+        assert m.group(0).count('mcall(NC, "') == 1, fn
+        assert 'mcall(NC, "%s"' % k1 in m.group(0), (fn, k1)
     tree = ast.parse(WS.read_text())
-    want = {("_EnergyWeaponFireMixin", "CanFire"): "k1_can_fire",
-            ("_EnergyWeaponFireMixin", "Fire"): "k1_fire",
-            ("PulseWeapon", "CanFire"): "k1_can_fire",
-            ("PulseWeapon", "Fire"): "k1_fire",
-            ("TorpedoTube", "CanFire"): "k1_can_fire",
-            ("TorpedoTube", "Fire"): "k1_fire",
-            ("Weapon", "FireDumb"): "k1_dumb_fire"}
-    seen = {}
-    for cls in tree.body:
-        if not isinstance(cls, ast.ClassDef):
-            continue
-        for fn in cls.body:
-            key = (cls.name, getattr(fn, "name", None))
-            if key not in want:
-                continue
-            body = [s for s in fn.body
-                    if not (isinstance(s, ast.Expr)
-                            and isinstance(s.value, ast.Constant))]
-            assert len(body) == 1, key
-            call = body[0].value
-            assert isinstance(call, ast.Call), key
-            assert isinstance(call.func, ast.Attribute), key
-            assert call.func.attr == want[key], key
-            assert ast.unparse(call.func.value) == "native_combat", key
-            seen[key] = True
-    assert set(seen) == set(want), sorted(set(want) - set(seen))
+    py = {(c.name, f.name) for c in tree.body if isinstance(c, ast.ClassDef)
+          for f in c.body if isinstance(f, ast.FunctionDef)}
+    gone = set(want) | {("_EnergyWeaponFireMixin", "CanFire"),
+                        ("_EnergyWeaponFireMixin", "Fire")}
+    assert not py & gone, sorted(py & gone)
 
 
 def test_the_kernel_has_no_python_hand_back():

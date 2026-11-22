@@ -82,4 +82,14 @@ int flush(bool boundary);
 using NativeBody = int (*)(PyObject* ops);
 void set_native_body(EffectKind kind, NativeBody body);
 
+// A producer acting directly (not deferring: C runtime phase 2 Task 11, the
+// weapon family's UpdateCharge / StopFiring outside the effect queue's
+// scope): `kind`'s delivery called NOW on `ops` (a tuple of the objects a
+// delivery receives), its native body when one is attached, else
+// `effect_queue._DELIVER[kind](*ops)` -- no flush, no gone rule, no
+// collection: an error propagates to the producer, as the deleted direct
+// call's did. 0, or -1 with a Python error. Python: effect_deliver_now(kind,
+// *operands).
+int deliver_now(EffectKind kind, PyObject* ops);
+
 }  // namespace dauntless::host::effect_drain

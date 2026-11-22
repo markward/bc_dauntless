@@ -19,6 +19,7 @@ Frames are real: mapped sets get their system frame through
 `frames.frame_of` (region_hooks' flag + resolve's anchor/system lookups,
 patched here to a table, as test_native_k4_eligibility does).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -437,7 +438,7 @@ def test_steer_point_matches(world):
         # native function answers for an attributed shot.
         oracle_k3._steer_point(t, target, off)
         want = oracle_k3._steer_point(t, target, off)
-        offset = t._target_offset
+        offset = _sm.get(t, '_target_offset')
         mount = t._mount_key[4] if t._mount_key is not None else None
         got = _h.combat_test_steer_point(
             _slot(target), None if offset is None else _xyz(offset),

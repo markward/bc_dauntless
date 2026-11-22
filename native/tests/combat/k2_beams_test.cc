@@ -1236,11 +1236,11 @@ TEST(K2, OfflineStopIsLoggedWrites) {
         w.k.end();
     }
     const SubsystemRow& sr = *w.m.subsystem(s.sys);
-    EXPECT_EQ(sr._fire_held, 0);
-    EXPECT_EQ(sr._held_target, -1);
-    EXPECT_FALSE(sr.held_offset_set);
-    EXPECT_TRUE(sr._target_list.empty());
-    EXPECT_EQ(sr._last_group_fired, -1);
+    EXPECT_EQ(sr.wsys()._fire_held, 0);
+    EXPECT_EQ(sr.wsys()._held_target, -1);
+    EXPECT_FALSE(sr.wsys().held_offset_set);
+    EXPECT_TRUE(sr.wsys()._target_list.empty());
+    EXPECT_EQ(sr.wsys()._last_group_fired, -1);
     EXPECT_EQ(w.m.get_f(b1, Field::_beam_on_countdown), 0.0);
     EXPECT_EQ(w.m.get_f(s.bank, Field::_dwell), 0.25);  // banks not walked
     EXPECT_EQ(w.k.counts().logged_system_stop, 2);
@@ -1322,12 +1322,12 @@ TEST(K2, UnwindUndoesOfflineStopWrites) {
     w.k.begin({a.ship, b}, kDt, 10.0, true, 0.0, ctx);
     EXPECT_ANY_THROW(w.k.next());
     const SubsystemRow& sr = *w.m.subsystem(a.sys);
-    EXPECT_EQ(sr._fire_held, 1);
-    EXPECT_EQ(sr._held_target, a.target);
-    EXPECT_TRUE(sr.held_offset_set);
-    EXPECT_EQ(sr._held_offset, (Vec3{1.0, 2.0, 3.0}));
-    EXPECT_EQ(sr._target_list, (std::vector<int64_t>{a.target}));
-    EXPECT_EQ(sr._last_group_fired, 2);
+    EXPECT_EQ(sr.wsys()._fire_held, 1);
+    EXPECT_EQ(sr.wsys()._held_target, a.target);
+    EXPECT_TRUE(sr.wsys().held_offset_set);
+    EXPECT_EQ(sr.wsys()._held_offset, (Vec3{1.0, 2.0, 3.0}));
+    EXPECT_EQ(sr.wsys()._target_list, (std::vector<int64_t>{a.target}));
+    EXPECT_EQ(sr.wsys()._last_group_fired, 2);
     EXPECT_EQ(w.m.get_f(a.bank, Field::_beam_on_countdown), 0.4);
     w.host.throw_foreign = false;
     const K2Record d = w.k.next();

@@ -428,6 +428,10 @@ _NATIVE_REF_KEYS = {
         "_power_subsystem", "_repair_subsystem", "_cloaking_subsystem",
         "_target_subsystem")},
     "ship_target": "Object", "ai_root": "AiNode",
+    # A weapon's references are its kind record's (C runtime phase 2 Task
+    # 11): the deleted OwnedRef / OwnedRefList / OwnedSlotMap named them.
+    "_target": "Object", "_held_target": "Object", "_target_list": "Object",
+    "_ammo_by_slot": "Ammo",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
@@ -442,10 +446,10 @@ def _ref_keys(obj) -> dict:
     for klass in reversed(type(obj).__mro__):
         for k, v in vars(klass).items():
             if isinstance(v, _REF_DESCRIPTORS):
-                names[k] = v._target
+                names[k] = _sm.get(v, '_target')
                 # The row field, where the descriptor's key differs from
                 # its name (ShipClass._target is `ship_target`, Stage 7c).
-                names[getattr(v, "_dump_key", k)] = v._target
+                names[getattr(v, "_dump_key", k)] = _sm.get(v, '_target')
     return {k: nc._kind(t) for k, t in names.items()}
 
 

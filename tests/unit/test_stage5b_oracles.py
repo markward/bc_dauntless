@@ -76,7 +76,9 @@ def test_the_base_body_is_already_native():
     assert "WeaponSystem.StartFiring" in start_firing_oracle.PORTED
     src = inspect.getsource(start_firing_oracle.start_firing_py)
     assert "_start_firing(" not in src and "_dauntless_host" not in src
-    assert "self._fire_held = True" in src
+    # The fire-held write, repointed to the native record (C runtime phase 2
+    # Task 11: the member is the weapon system part's, no attribute).
+    assert "_sm.put(self, _fire_held=True)" in src
 
 
 def test_fire_update_reads_its_own_frozen_module_data():
@@ -303,7 +305,7 @@ def test_some_seeded_scene_steps_hold_a_latch():
 
 _MUTATIONS = [
     ("scenario", {"WeaponSystem.StartFiring": [
-        ("self._fire_held = True", "pass")]}),
+        ("_sm.put(self, _fire_held=True)", "pass")]}),
     # Seen only in the counters (k1_logged.beam_sustain_skips), never in a
     # step's rows, owned fields or events: abandon() after DONE pops the
     # same session end() pops (k1_fire_control.cc K1Kernel::end/abandon),

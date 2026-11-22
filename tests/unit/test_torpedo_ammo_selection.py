@@ -261,7 +261,7 @@ def _firing_system_with_reserve(max_torpedoes):
 
     tgt = ShipClass_Create("Tgt")       # a real ship: the mirror names it
     tgt.SetTranslateXYZ(0.0, 100.0, 0.0)
-    ship._target = tgt
+    _sm.put(ship, _target=tgt)
     ship._target_subsystem = None
 
     parent = TorpedoSystem("Torpedoes")

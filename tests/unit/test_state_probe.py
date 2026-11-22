@@ -145,9 +145,9 @@ _ALLOWED = {
     ("oracle_bodies.py", "self.owner_module().__dict__"),
     ("oracle_bodies.py", "ns['__oracle_holder__'].__dict__"),
     ("oracle_slot_getters.py", "app_module.__dict__"),
-    # The class's method objects, wrapped by the sound spies.
-    ("effect_split.py", "ws._EnergyWeaponFireMixin._play_fire_sfx"),
-    ("effect_split.py", "ws._EnergyWeaponFireMixin._stop_loop_sound"),
+    # (effect_split's sound spies wrapped the deleted `_play_fire_sfx` /
+    # `_stop_loop_sound`: the drain's delivery stub since C runtime phase 2
+    # Task 11.)
     # The phase 2 recorders' one dynamic read: a PUBLIC App name (asserted).
     ("p2_surface.py", "getattr(obj, name, *default)"),
 }

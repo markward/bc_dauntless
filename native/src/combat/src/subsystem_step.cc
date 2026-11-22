@@ -421,7 +421,7 @@ void update_power(SubsystemSession& s, Mirror& m, int64_t h, Plant& p) {
     if (wants && c.power_kind == kConsumerTractor) {
         bool firing = false;
         for (int64_t ch : c._children)
-            if (m.subsystem(ch)->_firing) {
+            if (m.subsystem(ch)->weapon()._firing) {
                 firing = true;
                 break;
             }

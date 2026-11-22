@@ -27,6 +27,7 @@ set(HOST_BINDINGS_SOURCES
     subsystems_native.cc
     subsystem_deliveries.cc
     radiation_chunk.cc
+    weapons_native.cc
     ships_native.cc
     object_ids.cc
     set_members.cc
@@ -130,6 +131,9 @@ set(HOST_BINDINGS_SOURCES
 #   ships_native.cc      the ship family (C runtime phase 2 Task 13):
 #                        SetupProperties' CloakStrength scaling, the
 #                        deleted Python's arithmetic
+#   weapons_native.cc    the weapon family (C runtime phase 2 Task 11): the
+#                        dwell sums, the charge percentages, CanHit's
+#                        distance and aim, the deleted Python's arithmetic
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -238,6 +242,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     travel_native.cc
     subsystems_native.cc
     radiation_chunk.cc
+    weapons_native.cc
     ships_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)

@@ -62,7 +62,32 @@ def _label(obj):
     return _LABEL.get(id(obj), "?") if obj is not None else None
 
 
+# The weapon stop, seen by its effect: StopFiring writes the system's
+# `_last_group_fired = -1` (both arms reach the C StopFiring: native code
+# ignores a patch, programme spec section 3.2, so a patched spy would see
+# only the oracle's call). Each watched system carries a sentinel; a stop is
+# logged, in order, before the next log entry or at the step's end.
+_STOP_SENTINEL = 7
+_WATCHED = []       # the phaser systems carrying the sentinel
+
+
+def _phasers(ship):
+    system = PhaserSystem("Phasers")
+    ship.SetPhaserSystem(system)
+    _sm.put(system, _last_group_fired=_STOP_SENTINEL)
+    _WATCHED.append(system)
+    return system
+
+
+def _flush_stops():
+    for system in _WATCHED:
+        if _sm.get(system, "_last_group_fired") != _STOP_SENTINEL:
+            _LOG.append(("STOP", _label(system.GetParentShip())))
+            _sm.put(system, _last_group_fired=_STOP_SENTINEL)
+
+
 def record(pObject, pEvent):
+    _flush_stops()
     name = ("CLOAK" if pEvent.GetEventType() == App.ET_CLOAK_BEGINNING
             else "DECLOAK")
     _LOG.append(("EVT", name, _label(pEvent.GetSource()),
@@ -76,6 +101,7 @@ class _Sound:
         self.name = name
 
     def Play(self, position=None):
+        _flush_stops()
         _LOG.append(("SFX", self.name,
                      None if position is None
                      else tuple(float(c).hex() for c in position)))
@@ -93,12 +119,6 @@ def _isolate(monkeypatch):
     oracle.reset_defensive_cloak_state()
     monkeypatch.setattr(App, "g_kSoundManager", _SoundManager(),
                         raising=False)
-    real_stop = PhaserSystem.StopFiring
-
-    def stop(self, *args):
-        _LOG.append(("STOP", _label(self.GetParentShip())))
-        return real_stop(self, *args)
-    monkeypatch.setattr(PhaserSystem, "StopFiring", stop)
     for et in (App.ET_CLOAK_BEGINNING, App.ET_DECLOAK_BEGINNING):
         App.g_kEventManager.AddBroadcastPythonFuncHandler(
             et, ShipClass(), _HANDLER)
@@ -114,6 +134,7 @@ def _isolate(monkeypatch):
     del _HOOK[:]
     _LABEL.clear()
     del _KEEP[:]
+    del _WATCHED[:]
 
 
 def _set(name):
@@ -254,7 +275,7 @@ def _build(plan, init_state):
             s.SetPowerSubsystem(power)
             power.SetBackupBatteryPower(reserve)
         if p["phaser"]:
-            s.SetPhaserSystem(PhaserSystem("Phasers"))
+            _phasers(s)
         if p["ai"]:
             s.SetAI(object())
         if p["target"]:
@@ -347,6 +368,7 @@ def _run(plan, walk, init_state, state_of, skip_of, monkeypatch, capsys):
         effect_queue.boundary()
         walk(dt)
         effect_queue.boundary()
+        _flush_stops()
         out = capsys.readouterr().out
         trace.append((list(_LOG), out, _snapshot(world, state_of, skip_of)))
         del _LOG[:]
@@ -762,16 +784,19 @@ def test_start_and_stop_cloaking_are_unchanged():
     """The Python StartCloaking / StopCloaking (SDK, player, doctrines)
     still make the state change and then the side effects, in order."""
     a, _b = _r1_scene()
-    a.SetPhaserSystem(PhaserSystem("Phasers"))
+    _phasers(a)
     c = a.GetCloakingSubsystem()
     c.StartCloaking()
+    _flush_stops()
     assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_CLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "CLOAK"), ("SFX", "Cloak"),
                                      ("STOP", "A")]
     del _LOG[:]
     c.StartCloaking()
+    _flush_stops()
     assert _LOG == []
     c.StopCloaking()
+    _flush_stops()
     assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_DECLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "DECLOAK"), ("SFX", "Uncloak")]
 

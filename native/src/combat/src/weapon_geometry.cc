@@ -282,7 +282,7 @@ std::optional<Vec3> _resolve_torpedo_aim_point(const Mirror& m, int64_t tube,
     if (!t.is_damageable) fall_back("target has no real IsDead");
     if (t._dead) return std::nullopt;
     const SubsystemRow& tb = sub(m, tube);
-    if (!tb.target_offset_set) return world_location(m, t);
+    if (!tb.weapon().target_offset_set) return world_location(m, t);
     // target_offset_world(target, offset): mount_sub=_RESOLVE, i.e.
     // part_severance.authored_mount_subsystem(target, offset). Only a POSED
     // target reads the mount (an unposed one is the offset whatever it is),
@@ -291,11 +291,11 @@ std::optional<Vec3> _resolve_torpedo_aim_point(const Mirror& m, int64_t tube,
     // tell -> Python's; none -> a plain body point (M5).
     int64_t mount = kNoMount;
     if (t.has_posed_parts) {
-        mount = authored_mount_subsystem(m, t, tb._target_offset);
+        mount = authored_mount_subsystem(m, t, tb.weapon()._target_offset);
         if (mount == kMountUnknown)
             fall_back_as<MountUnknown>("target offset mount unknown");
     }
-    return target_offset_world(m, target, tb._target_offset, mount);
+    return target_offset_world(m, target, tb.weapon()._target_offset, mount);
 }
 
 // ── weapon_subsystems.py:3033 _in_torpedo_cone (K1M F12) ────────────────────
@@ -332,7 +332,7 @@ std::optional<Vec3> _solve_pulse_launch_direction(Mirror& m, int64_t cannon,
                                                   int64_t ship, int64_t target,
                                                   bool use_memo) {
     const SubsystemRow& c = sub(m, cannon);
-    if (!c.module_ok) fall_back("pulse projectile module did not resolve");
+    if (!c.pulse().module_ok) fall_back("pulse projectile module did not resolve");
     const std::optional<Vec3> aim_opt =
         _resolve_torpedo_aim_point(m, cannon, target);
     if (!aim_opt) return std::nullopt;
@@ -349,12 +349,12 @@ std::optional<Vec3> _solve_pulse_launch_direction(Mirror& m, int64_t cannon,
     const Vec3 tgt_vel = obj(m, target)._velocity;
     const Vec3 tgt_acc = zero;  // ObjectClass.GetAccelerationTG (objects.py:649)
 
-    const double launch_speed = c.launch_speed;
+    const double launch_speed = c.pulse().launch_speed;
     const double v_eff = launch_speed + dot(minus(ship_vel, tgt_vel), u);
     if (v_eff <= 0.0) return std::nullopt;
     const double t = dist / v_eff;
     if (t <= 0.0) return std::nullopt;
-    const double lifetime = c.lifetime;
+    const double lifetime = c.pulse().lifetime;
     if (t > lifetime) return std::nullopt;
     // aim + tv*t + 0.5*ta*t*t - sv*t, left-associative.
     Vec3 pred;

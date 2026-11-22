@@ -198,7 +198,7 @@ def test_fire_held_during_drive_then_released():
     sys_ = s.GetPhaserSystem()
     _start(s, sub, p)
     sys_.StartFiring(target=target)
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
 
     for _ in range(120):
@@ -235,7 +235,7 @@ def test_drive_start_silences_weapons():
     sys_.StartFiring(target=_target(pSet))
     assert any(sys_.GetWeapon(i).IsFiring() == 1 for i in range(4))
     _start(s, sub, p)
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
 
 

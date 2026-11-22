@@ -32,6 +32,15 @@ using Impulse = dauntless::combat::SubsystemImpulse;
 using Warp = dauntless::combat::SubsystemWarp;
 using Repair = dauntless::combat::SubsystemRepair;
 using Cloak = dauntless::combat::SubsystemCloak;
+// The weapon kinds and parts (C runtime phase 2 Task 11; weapons_native.h).
+using Weapon = dauntless::combat::SubsystemWeapon;
+using WSys = dauntless::combat::SubsystemWeaponSystem;
+using Energy = dauntless::combat::SubsystemEnergyWeapon;
+using Pulse = dauntless::combat::SubsystemPulseWeapon;
+using Tube = dauntless::combat::SubsystemTube;
+using TorpSys = dauntless::combat::SubsystemTorpedoSystem;
+using PhaserSys = dauntless::combat::SubsystemPhaserSystem;
+using TractorSys = dauntless::combat::SubsystemTractorSystem;
 
 // A method's name as a template argument (C++20 class-type NTTP).
 template <std::size_t K>
@@ -89,6 +98,9 @@ const C& part_get(const Row& r) {
     if constexpr (std::is_same_v<C, Row>) return r;
     else if constexpr (std::is_same_v<C, Base>) return r.members.base;
     else if constexpr (std::is_same_v<C, Powered>) return r.powered();
+    else if constexpr (std::is_same_v<C, Weapon>) return r.weapon();
+    else if constexpr (std::is_same_v<C, WSys>) return r.wsys();
+    else if constexpr (std::is_same_v<C, Energy>) return r.energy();
     else return r.template kind_get<C>();
 }
 template <class C>
@@ -99,6 +111,22 @@ C* part_mut(Row& r, const char* method) {
         return &r.members.base;
     } else if constexpr (std::is_same_v<C, Powered>) {
         return &r.powered_mut();
+    } else if constexpr (std::is_same_v<C, Weapon>) {
+        return &r.weapon_mut();
+    } else if constexpr (std::is_same_v<C, WSys>) {
+        return &r.wsys_mut();
+    } else if constexpr (std::is_same_v<C, Energy> || std::is_same_v<C, Pulse>) {
+        // An energy weapon's state is a phaser bank's or tractor beam's
+        // record, or a pulse cannon's energy part (mirror.h energy_mut /
+        // pulse_mut: a pulse write widens an energy record).
+        const auto k = r.kind();
+        using K = dauntless::combat::SubsystemKind;
+        if (k != K::None && k != K::EnergyWeapon && k != K::PulseWeapon) {
+            kind_mismatch(r, dauntless::combat::kind_of<C>(), method);
+            return nullptr;
+        }
+        if constexpr (std::is_same_v<C, Energy>) return &r.energy_mut();
+        else return &r.pulse_mut();
     } else {
         constexpr auto want = dauntless::combat::kind_of<C>();
         if (r.kind() != dauntless::combat::SubsystemKind::None && r.kind() != want) {

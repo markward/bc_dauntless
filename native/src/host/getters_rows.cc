@@ -2,6 +2,7 @@
 // Task 3), the death family (Task 4) and the condition getters (Task 5); see
 // method_getters.h. Split out of method_getters.cc (Stage 4d Task 6).
 #include "getters_internal.h"
+#include "method_table.h"
 #include "ships_native.h"
 #include "properties_native.h"
 #include "objects_native.h"
@@ -396,8 +397,8 @@ PyObject* get_life_time(PyObject* self, PyObject*) {
 // ref's own descriptor, whose row path is the C get, owned_descr.cc), then
 // `import App; return App.NULL_ID` for None (the import and the attribute
 // at call time, as the body's IMPORT_NAME / LOAD_ATTR), else
-// `target.GetObjID()` (a generic method call). Errors propagate. No
-// override is looked for (the Appc contract). Our design: the native
+// `target.GetObjID()` (the target's C function, method_table resolve_fixed).
+// Errors propagate. No override is looked for (the Appc contract). Our design: the native
 // weapon_too_dangerous loop (host_bindings.cc) calls it once per torpedo in
 // the target's set, as the SDK's Preprocessors.py:707 does.
 PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
@@ -419,7 +420,15 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
         Py_DECREF(app);
         return v;
     }
-    PyObject* v = PyObject_CallMethodNoArgs(target, s_get_obj_id);
+    // `target.GetObjID()` as native code calls it (C runtime phase 2 Task
+    // 11, THE RULE): the C function the method table installed on the
+    // target's App class; only an object no App class declares it on (a
+    // test double) is asked by attribute.
+    PyObject* v;
+    if (const method_table::Entry* e = method_table::resolve_fixed(target, "GetObjID"))
+        v = method_table::call_fixed0(*e, target);
+    else
+        v = PyObject_CallMethodNoArgs(target, s_get_obj_id);
     Py_DECREF(target);
     return v;
 }

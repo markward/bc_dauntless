@@ -46,6 +46,7 @@ Review Focus 4: with three ticks a frame the host's three K0 sessions run
 back to back on one game clock; the tubes credit the whole frame in the
 first session and nothing in the next two, exactly as Python.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -152,15 +153,21 @@ class _K0Scene(k1d._Scene):
         spy on TorpedoTube._broadcast_reload or FloatRangeWatcher._update
         would be a class patch K0's override guard obeys by handing the
         weapons back."""
-        fired = ws._post_weapon_fired
+        # WEAPON_FIRED's producer is a native delivery since C runtime
+        # phase 2 Task 11 (weapons_native.h): the drain's TEST-ONLY stub
+        # sees it, queued or direct, and lets it be delivered.
+        from engine.appc import effect_queue as eq
+        from tests.helpers import hit_present_spy
 
-        def fired_spy(weapon, target, _orig=fired):
-            if (not isinstance(weapon, ws.PhaserBank)
-                    and not effect_queue.deferring()):
-                self._pending.append(("fired", weapon, self.tick))
-            return _orig(weapon, target)
+        def fired_spy(kind, ops):
+            if kind == eq.WEAPON_FIRED:
+                weapon = ops[0]
+                if (not isinstance(weapon, ws.PhaserBank)
+                        and not effect_queue.deferring()):
+                    self._pending.append(("fired", weapon, self.tick))
+            return NotImplemented
 
-        mp.setattr(ws, "_post_weapon_fired", fired_spy)
+        hit_present_spy.stub_every_delivery(mp, fired_spy)
 
     def _settle(self, where):
         """The op or step that just ended: log its productions with their
@@ -215,7 +222,7 @@ class _K0Scene(k1d._Scene):
             for w in self.weapons:
                 watcher = w.__dict__.get("_charge_watcher")
                 h = handle_of(w)
-                if h is None or not nc._owns_watcher(w, watcher):
+                if h is None or getattr(watcher, "_owner", None) is not w:
                     continue
                 self.watch_checked += 1
                 got = _h.combat_dump(h)["_watch_value"]
@@ -254,7 +261,7 @@ class _K0Scene(k1d._Scene):
             # it (its headroom is NaN). A -0.0 is kept by a bank whose
             # system is off (no recharge), so half the time one is picked.
             v = rng.choice((math.nan, -0.0, 0.0))
-            lit = [w for w in self.chargers if getattr(w, "_firing", None)]
+            lit = [w for w in self.chargers if _sm.get(w, '_firing', None)]
             off = [w for w in self.chargers
                    if not w.GetParentSubsystem().IsOn()]
             pool = (lit if math.isnan(v) else off) if rng.random() < 0.5 \

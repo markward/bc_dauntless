@@ -48,8 +48,8 @@ def _clear_gates(tube, parent):
     """Bypass the ship-wide stagger + per-tube ImmediateDelay gates so a
     second Fire() call in the same test tick succeeds deterministically,
     without depending on real game-clock advancement."""
-    tube._last_fire_time = -1000.0
-    parent._last_system_fire_time = -1000.0
+    _sm.put(tube, _last_fire_time=-1000.0)
+    _sm.put(parent, _last_system_fire_time=-1000.0)
 
 
 def test_dumb_fire_after_targeted_fire_clears_stale_lock():
@@ -61,7 +61,7 @@ def test_dumb_fire_after_targeted_fire_clears_stale_lock():
         assert tube.Fire(target=target, offset=None) is True
     first = _active[-1]
     assert first._target_ship is target
-    assert tube._target is target
+    assert _sm.get(tube, '_target') is target
 
     _clear_gates(tube, parent)
 
@@ -70,5 +70,5 @@ def test_dumb_fire_after_targeted_fire_clears_stale_lock():
     second = _active[-1]
     assert second is not first
     assert second._target_ship is None
-    assert tube._target is None
+    assert _sm.get(tube, '_target') is None
     _active.clear()

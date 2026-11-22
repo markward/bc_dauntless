@@ -34,10 +34,34 @@
 //   SubsystemCloak          CloakingSubsystem: the cloak state and clock,
 //                           the backup reserve, the reserve drain.
 //
-// NOT split yet (said here so nothing builds on it as if it were): the
-// weapon state -- the weapon systems', the banks', the tubes', the pulse
-// cannons' and the tractor's (a tractor is a weapon) -- is still on the
-// row for every subsystem; Task 11 makes the weapon kinds. The class tags
+//   SubsystemEnergyWeapon   PhaserBank / TractorBeam (BC's EnergyWeapon):
+//                           the charge, the depleted latch, the power
+//                           setting, the beam-on countdown and dwell.
+//   SubsystemPulseWeapon    PulseWeapon: an energy weapon's state plus the
+//                           cooldown, the charge watcher's value and checks
+//                           and the projectile module's launch values.
+//   SubsystemTube           TorpedoTube: the ready rounds, the delays, the
+//                           reload slots, the skew flag.
+//   SubsystemTorpedoSystem  TorpedoSystem: the ship-wide stagger stamp, the
+//                           selected slot, the ammo slot table.
+//   SubsystemPhaserSystem   PhaserSystem: the power level.
+//   SubsystemTractorSystem  TractorBeamSystem: the mode, the firing-edge
+//                           latch, the emitter cursor, the engagement.
+//
+// and, like SubsystemPowered, two weapon parts present on the rows that
+// have them (C runtime phase 2 Task 11):
+//   SubsystemWeapon         every Weapon or WeaponSystem (ours: the energy
+//                           emitters are both): the target, its offset and
+//                           the offset's source, the fire timer, the firing
+//                           flag (SubsystemRow::weapon()).
+//   SubsystemWeaponSystem   a WeaponSystem's (the systems and the energy
+//                           emitters): the held trigger, the target list,
+//                           the BC tick cursors, the chain and group modes,
+//                           single fire (SubsystemRow::wsys()).
+// A pulse cannon's record starts as an energy weapon's when an energy field
+// is written first (an object no constructor ran on) and is widened to the
+// pulse record, its energy state kept, by the first pulse field's write
+// (SubsystemRow::pulse_mut): the one widening a row allows. The class tags
 // pushed for every subsystem (power_kind, is_repair_bay, dmg_class,
 // warp_in_kind, ...) stay on the row: they are how a row says what it is.
 //
@@ -56,6 +80,7 @@
 // library never includes Python).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <variant>
@@ -157,15 +182,90 @@ struct SubsystemCloak {
     double CLOAK_RESERVE_DRAIN_PER_SECOND = 0.0;
 };
 
+// ── The weapon kinds (C runtime phase 2 Task 11) ────────────────────────────
+
+using WeaponVec3 = std::array<double, 3>;
+
+// Every Weapon / WeaponSystem's. THE OFFSET SOURCE (phase 6 A3;
+// k1_fire_control.h, THE WALK OFFSET): target_offset_src / _stamp name the
+// system whose `_held_offset` OBJECT this `_target_offset` holds (-1 not
+// known); every set of `_target_offset` makes it -1 first.
+struct SubsystemWeapon {
+    int64_t _target = -1;
+    WeaponVec3 _target_offset{0, 0, 0};
+    bool target_offset_set = false;
+    int64_t target_offset_src = -1;
+    uint64_t target_offset_src_stamp = 0;
+    double _fire_timer = 0.0;
+    int64_t _firing = 0;
+};
+
+// A WeaponSystem's. held_offset_stamp: a mirror-wide stamp, new on EVERY
+// set of `_held_offset` (0: never set since the row was made).
+struct SubsystemWeaponSystem {
+    int64_t _fire_held = 0, _held_target = -1;
+    WeaponVec3 _held_offset{0, 0, 0};
+    bool held_offset_set = false;
+    uint64_t held_offset_stamp = 0;
+    std::vector<int64_t> _target_list;
+    int64_t _force_update = 0, _last_weapon_idx = 0, _last_group_fired = 0,
+            _firing_chain_mode = 0, _group_fire_mode = 0, _single_fire = 0;
+};
+
+struct SubsystemEnergyWeapon {
+    double _charge_level = 0.0, _max_charge = 0.0, _min_firing_charge = 0.0;
+    int64_t _depleted = 0;
+    double _normal_discharge_rate = 0.0;
+    int64_t _power_setting = 0;
+    double _beam_on_countdown = 0.0, _dwell = 0.0, _recharge_rate = 0.0;
+};
+
+struct SubsystemPulseWeapon : SubsystemEnergyWeapon {
+    double _cooldown_remaining = 0.0, _cooldown_time = 0.0;
+    int64_t _watch_checks = 0;
+    double _watch_value = 0.0;
+    // The projectile module's (native_combat.push_pulse_params).
+    double launch_speed = 0.0, lifetime = 0.0;
+    int64_t module_ok = 0;
+};
+
+struct SubsystemTube {
+    int64_t _num_ready = 0, _max_ready = 0;
+    double _last_fire_time = 0.0, _immediate_delay = 0.0;
+    int64_t _skew_fire = 0;
+    double _reload_delay = 0.0;
+    std::vector<double> _reload_timers, _reload_advanced_at;
+};
+
+struct SubsystemTorpedoSystem {
+    double _last_system_fire_time = 0.0;
+    int64_t _selected_slot = -1;
+    std::vector<int64_t> _ammo_by_slot;
+};
+
+struct SubsystemPhaserSystem {
+    int64_t _power_level = 0;
+};
+
+struct SubsystemTractorSystem {
+    int64_t _mode = 0, _was_firing = 0, _next_emitter_index = 0,
+            engage_kind = 0;
+    WeaponVec3 engage_point{0, 0, 0};
+};
+
 // Which kind record a row holds (the variant's index).
 enum class SubsystemKind : int32_t {
-    None = 0, PowerPlant, Shields, Sensors, Impulse, Warp, Repair, Cloak
+    None = 0, PowerPlant, Shields, Sensors, Impulse, Warp, Repair, Cloak,
+    EnergyWeapon, PulseWeapon, Tube, TorpedoSystem, PhaserSystem,
+    TractorSystem
 };
 
 using SubsystemKindRecord =
     std::variant<std::monostate, SubsystemPowerPlant, SubsystemShields,
                  SubsystemSensors, SubsystemImpulse, SubsystemWarp,
-                 SubsystemRepair, SubsystemCloak>;
+                 SubsystemRepair, SubsystemCloak, SubsystemEnergyWeapon,
+                 SubsystemPulseWeapon, SubsystemTube, SubsystemTorpedoSystem,
+                 SubsystemPhaserSystem, SubsystemTractorSystem>;
 
 // The kind of record type P (its variant index).
 template <class P> constexpr SubsystemKind kind_of();
@@ -176,6 +276,12 @@ template <> constexpr SubsystemKind kind_of<SubsystemImpulse>() { return Subsyst
 template <> constexpr SubsystemKind kind_of<SubsystemWarp>() { return SubsystemKind::Warp; }
 template <> constexpr SubsystemKind kind_of<SubsystemRepair>() { return SubsystemKind::Repair; }
 template <> constexpr SubsystemKind kind_of<SubsystemCloak>() { return SubsystemKind::Cloak; }
+template <> constexpr SubsystemKind kind_of<SubsystemEnergyWeapon>() { return SubsystemKind::EnergyWeapon; }
+template <> constexpr SubsystemKind kind_of<SubsystemPulseWeapon>() { return SubsystemKind::PulseWeapon; }
+template <> constexpr SubsystemKind kind_of<SubsystemTube>() { return SubsystemKind::Tube; }
+template <> constexpr SubsystemKind kind_of<SubsystemTorpedoSystem>() { return SubsystemKind::TorpedoSystem; }
+template <> constexpr SubsystemKind kind_of<SubsystemPhaserSystem>() { return SubsystemKind::PhaserSystem; }
+template <> constexpr SubsystemKind kind_of<SubsystemTractorSystem>() { return SubsystemKind::TractorSystem; }
 
 const char* subsystem_kind_name(SubsystemKind k);
 

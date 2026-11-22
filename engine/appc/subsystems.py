@@ -1567,8 +1567,6 @@ _WEAPON_EXPORTS = frozenset({
     "_resolve_aim_world",
     "_resolve_bank_aim_world",
     "_emitter_in_arc",
-    "_init_energy_weapon_state",
-    "_resolve_fire_sound",
 })
 
 

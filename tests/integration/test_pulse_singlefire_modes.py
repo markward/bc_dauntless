@@ -124,12 +124,12 @@ def test_single_fire_round_robins_one_cannon_per_trigger():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         parent.StartFiring(target, "hit")
         assert len(_active) == 1, f"first trigger should fire 1 cannon, got {len(_active)}"
-        first_cursor = parent._next_emitter_index
+        first_cursor = _sm.get(parent, '_next_emitter_index')
         # Both cannons are charged, so the only gate on the SECOND trigger
         # is the round-robin cursor — it must advance to the OTHER cannon.
         parent.StartFiring(target, "hit")
     assert len(_active) == 2, f"second trigger should fire the other cannon, got {len(_active)}"
-    assert parent._next_emitter_index != first_cursor or first_cursor == 0
+    assert _sm.get(parent, '_next_emitter_index') != first_cursor or first_cursor == 0
     _active.clear()
 
 
@@ -168,7 +168,7 @@ def test_stop_firing_clears_held_state():
         parent.StartFiring(target, "hit")
         assert len(_active) == 2
         parent.StopFiring()
-        assert parent._fire_held is False
+        assert _sm.get(parent, '_fire_held') is False
         # Recharge then pump — nothing fires because the trigger is released
         # (the host pump skips systems whose _fire_held is clear).
         for _ in range(200):

@@ -126,7 +126,7 @@ def test_firing_discharge_not_gated_on_grid():
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, available=0.0, main_battery=0.0)
     bank._charge_level = 5.0
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     bank.UpdateCharge(1.0)
     # Discharge proceeds: -normal_discharge_rate*dt = -1.0
     assert bank._charge_level < 5.0

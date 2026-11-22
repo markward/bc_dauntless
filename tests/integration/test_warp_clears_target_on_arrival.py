@@ -80,7 +80,7 @@ def _mk_ship(name):
     phasers = PhaserSystem("P"); _sm.put(phasers, _parent_ship=s)
     s.SetPhaserSystem(phasers)
     torps = TorpedoSystem("T"); _sm.put(torps, _parent_ship=s)
-    torps._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(torps, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     s.SetTorpedoSystem(torps)
     return s
 

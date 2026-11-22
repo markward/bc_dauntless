@@ -703,28 +703,28 @@ auto* fptr_sub(R& r, Field f) {
         case Field::s_radius: return static_cast<Out*>(&r._radius);
         case Field::_power_factor: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._power_factor);
         case Field::_base_sensor_range: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::sensors, &SubsystemRow::sensors_mut)._base_sensor_range);
-        case Field::_last_system_fire_time: return static_cast<Out*>(&r._last_system_fire_time);
-        case Field::_fire_timer: return static_cast<Out*>(&r._fire_timer);
-        case Field::_charge_level: return static_cast<Out*>(&r._charge_level);
-        case Field::_max_charge: return static_cast<Out*>(&r._max_charge);
-        case Field::_min_firing_charge: return static_cast<Out*>(&r._min_firing_charge);
-        case Field::_normal_discharge_rate: return static_cast<Out*>(&r._normal_discharge_rate);
-        case Field::_cooldown_remaining: return static_cast<Out*>(&r._cooldown_remaining);
-        case Field::_cooldown_time: return static_cast<Out*>(&r._cooldown_time);
-        case Field::_last_fire_time: return static_cast<Out*>(&r._last_fire_time);
-        case Field::_immediate_delay: return static_cast<Out*>(&r._immediate_delay);
+        case Field::_last_system_fire_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._last_system_fire_time);
+        case Field::_fire_timer: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._fire_timer);
+        case Field::_charge_level: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._charge_level);
+        case Field::_max_charge: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._max_charge);
+        case Field::_min_firing_charge: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._min_firing_charge);
+        case Field::_normal_discharge_rate: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._normal_discharge_rate);
+        case Field::_cooldown_remaining: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._cooldown_remaining);
+        case Field::_cooldown_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._cooldown_time);
+        case Field::_last_fire_time: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._last_fire_time);
+        case Field::_immediate_delay: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._immediate_delay);
         case Field::_arc_width_lo: return static_cast<Out*>(&r._arc_width_lo);
         case Field::_arc_width_hi: return static_cast<Out*>(&r._arc_width_hi);
         case Field::_arc_height_lo: return static_cast<Out*>(&r._arc_height_lo);
         case Field::_arc_height_hi: return static_cast<Out*>(&r._arc_height_hi);
-        case Field::launch_speed: return static_cast<Out*>(&r.launch_speed);
-        case Field::lifetime: return static_cast<Out*>(&r.lifetime);
+        case Field::launch_speed: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).launch_speed);
+        case Field::lifetime: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).lifetime);
         case Field::_length: return static_cast<Out*>(&r._length);
-        case Field::_beam_on_countdown: return static_cast<Out*>(&r._beam_on_countdown);
-        case Field::_dwell: return static_cast<Out*>(&r._dwell);
-        case Field::_recharge_rate: return static_cast<Out*>(&r._recharge_rate);
-        case Field::_reload_delay: return static_cast<Out*>(&r._reload_delay);
-        case Field::_watch_value: return static_cast<Out*>(&r._watch_value);
+        case Field::_beam_on_countdown: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._beam_on_countdown);
+        case Field::_dwell: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._dwell);
+        case Field::_recharge_rate: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._recharge_rate);
+        case Field::_reload_delay: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_delay);
+        case Field::_watch_value: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._watch_value);
         case Field::_damage_radius_factor: return static_cast<Out*>(&r._damage_radius_factor);
         case Field::cond_watch_value: return static_cast<Out*>(&r.cond_watch_value);
         case Field::comb_watch_value: return static_cast<Out*>(&r.comb_watch_value);
@@ -769,28 +769,28 @@ auto* iptr_sub(R& r, Field f) {
         case Field::weapon_kind: return static_cast<Out*>(&r.weapon_kind);
         case Field::_num_sides: return static_cast<Out*>(&r._num_sides);
         case Field::_is_on: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::powered, &SubsystemRow::powered_mut)._is_on);
-        case Field::_fire_held: return static_cast<Out*>(&r._fire_held);
-        case Field::_force_update: return static_cast<Out*>(&r._force_update);
-        case Field::_last_weapon_idx: return static_cast<Out*>(&r._last_weapon_idx);
-        case Field::_last_group_fired: return static_cast<Out*>(&r._last_group_fired);
-        case Field::_firing_chain_mode: return static_cast<Out*>(&r._firing_chain_mode);
-        case Field::_group_fire_mode: return static_cast<Out*>(&r._group_fire_mode);
-        case Field::_single_fire: return static_cast<Out*>(&r._single_fire);
-        case Field::_selected_slot: return static_cast<Out*>(&r._selected_slot);
-        case Field::_firing: return static_cast<Out*>(&r._firing);
-        case Field::_depleted: return static_cast<Out*>(&r._depleted);
-        case Field::_power_setting: return static_cast<Out*>(&r._power_setting);
-        case Field::_num_ready: return static_cast<Out*>(&r._num_ready);
-        case Field::_max_ready: return static_cast<Out*>(&r._max_ready);
-        case Field::_skew_fire: return static_cast<Out*>(&r._skew_fire);
+        case Field::_fire_held: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._fire_held);
+        case Field::_force_update: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._force_update);
+        case Field::_last_weapon_idx: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._last_weapon_idx);
+        case Field::_last_group_fired: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._last_group_fired);
+        case Field::_firing_chain_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._firing_chain_mode);
+        case Field::_group_fire_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._group_fire_mode);
+        case Field::_single_fire: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._single_fire);
+        case Field::_selected_slot: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._selected_slot);
+        case Field::_firing: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._firing);
+        case Field::_depleted: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._depleted);
+        case Field::_power_setting: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::energy, &SubsystemRow::energy_mut)._power_setting);
+        case Field::_num_ready: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._num_ready);
+        case Field::_max_ready: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._max_ready);
+        case Field::_skew_fire: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._skew_fire);
         case Field::_arc_set: return static_cast<Out*>(&r._arc_set);
-        case Field::module_ok: return static_cast<Out*>(&r.module_ok);
+        case Field::module_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut).module_ok);
         case Field::has_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).has_shields);
         case Field::_destroyed: return static_cast<Out*>(&r._destroyed);
         case Field::_radiation_out: return static_cast<Out*>(&r._radiation_out);
         case Field::_cloak_state: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::cloak, &SubsystemRow::cloak_mut)._cloak_state);
-        case Field::_watch_checks: return static_cast<Out*>(&r._watch_checks);
-        case Field::_power_level: return static_cast<Out*>(&r._power_level);
+        case Field::_watch_checks: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::pulse, &SubsystemRow::pulse_mut)._watch_checks);
+        case Field::_power_level: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::phaser_system, &SubsystemRow::phaser_system_mut)._power_level);
         case Field::_threshold_state: return static_cast<Out*>(&r._threshold_state);
         case Field::_invincible: return static_cast<Out*>(&r._invincible);
         case Field::_critical: return static_cast<Out*>(&r._critical);
@@ -798,10 +798,10 @@ auto* iptr_sub(R& r, Field f) {
         case Field::dmg_class: return static_cast<Out*>(&r.dmg_class);
         case Field::cond_watch_checks: return static_cast<Out*>(&r.cond_watch_checks);
         case Field::comb_watch_checks: return static_cast<Out*>(&r.comb_watch_checks);
-        case Field::_mode: return static_cast<Out*>(&r._mode);
-        case Field::_was_firing: return static_cast<Out*>(&r._was_firing);
-        case Field::_next_emitter_index: return static_cast<Out*>(&r._next_emitter_index);
-        case Field::engage_kind: return static_cast<Out*>(&r.engage_kind);
+        case Field::_mode: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._mode);
+        case Field::_was_firing: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._was_firing);
+        case Field::_next_emitter_index: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut)._next_emitter_index);
+        case Field::engage_kind: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut).engage_kind);
         case Field::shield_watch_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut).shield_watch_ok);
         case Field::_breach_fired: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut)._breach_fired);
         case Field::power_watch_ok: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::plant, &SubsystemRow::plant_mut).power_watch_ok);
@@ -827,8 +827,8 @@ auto* rptr_sub(R& r, Field f) {
         case Field::_parent_subsystem: return static_cast<Out*>(&r._parent_subsystem);
         case Field::_parent_ship: return static_cast<Out*>(&r._parent_ship);
         case Field::_property: return static_cast<Out*>(&r._property);
-        case Field::_held_target: return static_cast<Out*>(&r._held_target);
-        case Field::_target: return static_cast<Out*>(&r._target);
+        case Field::_held_target: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._held_target);
+        case Field::_target: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._target);
         case Field::_placement: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._placement);
         default: return none;
     }
@@ -845,9 +845,9 @@ auto* idptr_sub(R& r, Field f) {
         case Field::_queue: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::repair, &SubsystemRow::repair_mut)._queue);
         case Field::_cannot_complete_notified:
             return static_cast<Out*>(&kp<W>(r, &SubsystemRow::repair, &SubsystemRow::repair_mut)._cannot_complete_notified);
-        case Field::_target_list: return static_cast<Out*>(&r._target_list);
+        case Field::_target_list: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._target_list);
         case Field::_children: return static_cast<Out*>(&r._children);
-        case Field::_ammo_by_slot: return static_cast<Out*>(&r._ammo_by_slot);
+        case Field::_ammo_by_slot: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::torpedo_system, &SubsystemRow::torpedo_system_mut)._ammo_by_slot);
         default: return none;
     }
 }
@@ -858,8 +858,8 @@ auto* flptr_sub(R& r, Field f) {
     using Out = std::conditional_t<W, std::vector<double>, const std::vector<double>>;
     Out* none = nullptr;
     switch (f) {
-        case Field::_reload_timers: return static_cast<Out*>(&r._reload_timers);
-        case Field::_reload_advanced_at: return static_cast<Out*>(&r._reload_advanced_at);
+        case Field::_reload_timers: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_timers);
+        case Field::_reload_advanced_at: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tube, &SubsystemRow::tube_mut)._reload_advanced_at);
         case Field::_current_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._current_shields);
         case Field::_max_shields: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._max_shields);
         case Field::_ramp_fraction: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::shields, &SubsystemRow::shields_mut)._ramp_fraction);
@@ -881,13 +881,13 @@ auto* vptr_sub(R& r, Field f) {
     using Out = std::conditional_t<W, Vec3, const Vec3>;
     Out* none = nullptr;
     switch (f) {
-        case Field::_held_offset: return static_cast<Out*>(&r._held_offset);
-        case Field::_target_offset: return static_cast<Out*>(&r._target_offset);
+        case Field::_held_offset: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::wsys, &SubsystemRow::wsys_mut)._held_offset);
+        case Field::_target_offset: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::weapon, &SubsystemRow::weapon_mut)._target_offset);
         case Field::_position: return static_cast<Out*>(&r._position);
         case Field::_direction: return static_cast<Out*>(&r._direction);
         case Field::_up: return static_cast<Out*>(&r._up);
         case Field::_right: return static_cast<Out*>(&r._right);
-        case Field::engage_point: return static_cast<Out*>(&r.engage_point);
+        case Field::engage_point: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::tractor_system, &SubsystemRow::tractor_system_mut).engage_point);
         default: return none;
     }
 }
@@ -1417,6 +1417,28 @@ void Mirror::set_f(int64_t h, Field f, double v) {
     ++epoch_;
 }
 
+// The records a weapon class tag implies (mirror.h weapon_kind; kinds
+// 1-4 the phaser, pulse, tractor and torpedo systems, 5-8 the phaser bank,
+// pulse cannon, tractor beam and tube; k0_charging.cc's constants).
+static void make_weapon_kind(SubsystemRow& r) {
+    const int64_t k = r.weapon_kind;
+    if (k < 1 || k > 8) return;
+    r.weapon_mut();
+    if (k <= 7) r.wsys_mut();
+    // A row that already holds a kind keeps it (a re-tag makes nothing; the
+    // kernels refuse a tag whose record the row does not hold).
+    if (r.kind() != SubsystemKind::None) return;
+    switch (k) {
+        case 1: r.phaser_system_mut(); break;
+        case 3: r.tractor_system_mut(); break;
+        case 4: r.torpedo_system_mut(); break;
+        case 5: case 7: r.energy_mut(); break;
+        case 6: r.pulse_mut(); break;
+        case 8: r.tube_mut(); break;
+        default: break;
+    }
+}
+
 void Mirror::set_i(int64_t h, Field f, int64_t v) {
     if (info(f).type != FieldType::I) bad("not an int field", f);
     if (read_only(f)) bad("read-only (constructor data or derived)", f);
@@ -1428,6 +1450,11 @@ void Mirror::set_i(int64_t h, Field f, int64_t v) {
         // present (Stage 4d Task 4; Field::_angular_space_set).
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, ObjectRow>)
             if (f == Field::_angular_space) row._angular_space_set = 1;
+        // The weapon class tag says what the row is (C runtime phase 2 Task
+        // 11): its kind record and weapon parts are made with it (a row
+        // that already holds a kind keeps it).
+        if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>)
+            if (f == Field::weapon_kind) make_weapon_kind(row);
         // The EvalFunc memo verdict is the kept EvalFunc's (Stage 9+10 Task
         // B3): rebound to another address, the old function may die and its
         // address be reused, so the verdict is dropped with it.
@@ -1558,12 +1585,12 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {
             if (f == Field::_held_offset) {
-                row.held_offset_set = !v.empty();
-                row.held_offset_stamp = ++offset_stamp_;  // a new object
+                row.wsys_mut().held_offset_set = !v.empty();
+                row.wsys_mut().held_offset_stamp = ++offset_stamp_;  // a new object
             }
             if (f == Field::_target_offset) {
-                row.target_offset_set = !v.empty();
-                row.target_offset_src = -1;  // its object no longer known
+                row.weapon_mut().target_offset_set = !v.empty();
+                row.weapon_mut().target_offset_src = -1;  // its object no longer known
             }
         }
     });
@@ -1573,12 +1600,13 @@ void Mirror::set_fv(int64_t h, Field f, const std::vector<double>& v) {
 void Mirror::set_target_offset_source(int64_t bank, int64_t sys,
                                       uint64_t stamp) {
     SubsystemRow& row = checked(subsystems_, bank, Kind::Subsystem);
-    row.target_offset_src = sys;
-    row.target_offset_src_stamp = stamp;
+    row.weapon_mut().target_offset_src = sys;
+    row.weapon_mut().target_offset_src_stamp = stamp;
 }
 
 void Mirror::forget_offset_sources() {
-    for (SubsystemRow& row : subsystems_.rows) row.target_offset_src = -1;
+    for (SubsystemRow& row : subsystems_.rows)
+        if (row.is_weapon()) row.weapon_mut().target_offset_src = -1;
 }
 
 void Mirror::set_id_lists(int64_t h, Field f,
@@ -1959,8 +1987,8 @@ std::vector<double> Mirror::get_fv(int64_t h, Field f) const {
             }
         }
         if constexpr (std::is_same_v<std::decay_t<decltype(row)>, SubsystemRow>) {
-            if ((f == Field::_held_offset && !row.held_offset_set) ||
-                (f == Field::_target_offset && !row.target_offset_set))
+            if ((f == Field::_held_offset && !row.wsys().held_offset_set) ||
+                (f == Field::_target_offset && !row.weapon().target_offset_set))
                 return {};
         }
         return {(*p)[0], (*p)[1], (*p)[2]};
@@ -1978,6 +2006,12 @@ const char* subsystem_kind_name(SubsystemKind k) {
         case SubsystemKind::Warp: return "warp engine";
         case SubsystemKind::Repair: return "repair";
         case SubsystemKind::Cloak: return "cloak";
+        case SubsystemKind::EnergyWeapon: return "energy weapon";
+        case SubsystemKind::PulseWeapon: return "pulse weapon";
+        case SubsystemKind::Tube: return "torpedo tube";
+        case SubsystemKind::TorpedoSystem: return "torpedo system";
+        case SubsystemKind::PhaserSystem: return "phaser system";
+        case SubsystemKind::TractorSystem: return "tractor system";
     }
     return "?";
 }

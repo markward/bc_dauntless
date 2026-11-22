@@ -19,6 +19,7 @@ frozen getter bodies in tests/helpers/oracle_app_getters.py), in every
 state: a row, row-less, a stale handle, an unnamed target / kept offset,
 None, a write queued off the main thread; and that the row path runs no
 Python frame. Boots nothing."""
+from tests.helpers import sub_members as _sm
 import sys
 import threading
 
@@ -152,7 +153,7 @@ def test_each_field_arms_its_torpedo_read():
 def test_the_row_path_runs_no_python():
     t = _fire()
     t._target_ship = App.ShipClass_Create("TorpCRow")
-    t._target_offset = TGPoint3(1.0, 2.0, 3.0)
+    _sm.put(t, _target_offset=TGPoint3(1.0, 2.0, 3.0))
     t._last_seen_target_pos = TGPoint3(4.0, 5.0, 6.0)
     for name in C_TORP:
         getattr(t, name)                        # armed
@@ -173,7 +174,7 @@ def test_the_c_read_is_the_python_body_with_a_row():
     obj_members.put(t, _velocity=TGPoint3(0.1, -0.2, 1.0 / 3.0))
     t._last_target_vel = TGPoint3(1.0, 0.0, 0.0)
     t._target_ship = App.ShipClass_Create("TorpCExact")
-    t._target_offset = TGPoint3(0.5, 1.0, -0.25)
+    _sm.put(t, _target_offset=TGPoint3(0.5, 1.0, -0.25))
     _check_all(t)
     assert t._target_ship.GetName() == "TorpCExact"
 
@@ -182,7 +183,7 @@ def test_the_c_read_is_the_python_body_rowless():
     t = Torpedo()
     t._damage = 3                               # an int, as given row-less
     t._target_ship = object()
-    t._target_offset = "odd"
+    _sm.put(t, _target_offset="odd")
     _check_all(t)
     assert type(t._damage) is int
 
@@ -191,9 +192,9 @@ def test_the_c_read_is_the_python_body_for_kept_values():
     t = _fire()
     stranger, odd = object(), (1.0, 2.0, 3.0)
     t._target_ship = stranger
-    t._target_offset = odd
+    _sm.put(t, _target_offset=odd)
     _check_all(t)
-    assert t._target_ship is stranger and t._target_offset is odd
+    assert t._target_ship is stranger and _sm.get(t, '_target_offset') is odd
 
 
 def test_the_c_read_is_the_python_body_for_a_stale_handle():
@@ -214,9 +215,9 @@ def test_the_c_read_is_the_python_body_off_main_with_a_write_queued():
     def work():
         t.SetDamage(77.0)
         t._target_ship = target
-        t._target_offset = TGPoint3(0.0, 0.0, 9.0)
+        _sm.put(t, _target_offset=TGPoint3(0.0, 0.0, 9.0))
         _check_all(t)
-        return (t._damage, t._target_ship, t._target_offset.z)
+        return (t._damage, t._target_ship, _sm.get(t, '_target_offset').z)
     dmg, tgt, z = _off_main(work)
     assert dmg == 77.0 and tgt is target and z == 9.0
     assert t._damage == 0.0                     # main: the row until drain

@@ -15,6 +15,7 @@
 #include "method_table.h"
 #include "subsystems_native_fns.h"
 #include "subsystem_deliveries.h"
+#include "weapons_native.h"
 
 #include "combat_write_apply.h"
 #include "native_base.h"
@@ -31,6 +32,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace dauntless::host::subsystems {
@@ -535,7 +537,12 @@ PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
 // plant's ok flag, values and encoded checks (SubsystemShields
 // shield_watch_*, SubsystemPowerPlant power_watch_*). The deleted
 // CondWatcherField / ShieldWatchersField / PowerWatcherField and their
-// adopt / push / hand-back machinery (native_combat) are these C writers:
+// adopt / push / hand-back machinery (native_combat) are these C writers.
+// A pulse cannon's charge watcher (weapons_native.cc THE PULSE CANNON'S
+// CHARGE WATCHER, its `_owner`, made by weapon_init) is the same pattern
+// through the same four functions, its state the pulse record's
+// `_watch_checks` / `_watch_value` (Task 11, ruling T10-2; adopted_of's
+// kind 3): ONE adoption rule (adopted_of), ONE thread-first guard.
 //   ADOPTION  only C makes a subsystem's watchers (its __init__, the lazy
 //             GetConditionWatcher / GetCombinedPercentageWatcher) and adopts
 //             them: the watcher's `_cond_owner` / `_cond_which` or
@@ -561,7 +568,8 @@ namespace {
 PyObject* g_frw = nullptr;  // FloatRangeWatcher (strong, at first use)
 
 struct WatchNames {
-    PyObject *cond_owner, *cond_which, *watch_owner, *watch_index, *checks, *value, *owner;
+    PyObject *cond_owner, *cond_which, *watch_owner, *watch_index, *checks, *value, *owner,
+        *charge_watcher;
 } wn{};
 
 int watch_names() {
@@ -572,7 +580,7 @@ int watch_names() {
     } const t[] = {{&wn.cond_owner, "_cond_owner"}, {&wn.cond_which, "_cond_which"},
                    {&wn.watch_owner, "_watch_owner"}, {&wn.watch_index, "_watch_index"},
                    {&wn.checks, "_checks"},         {&wn.value, "_value"},
-                   {&wn.owner, "_owner"}};
+                   {&wn.owner, "_owner"},           {&wn.charge_watcher, "_charge_watcher"}};
     for (const auto& e : t)
         if ((*e.slot = intern(e.text)) == nullptr) return -1;
     return 0;
@@ -597,7 +605,12 @@ PyObject* dget(PyObject* d, PyObject* name) {
 }
 
 // Who adopted `w`: 0 nobody, 1 a condition watcher (*owner, *which), 2 an
-// owned one (*owner, *index); owner BORROWED. -1 an error.
+// owned one (*owner, *index), 3 a pulse cannon's charge watcher (*owner the
+// cannon whose `_charge_watcher` slot holds `w`, made and adopted by its C
+// weapon_init: weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER, ruling
+// T10-2); owner BORROWED. -1 an error. THE ONE ADOPTION RULE: every
+// FloatRangeWatcher write asks it (a watcher with a hand-set `_owner` whose
+// cannon slot does not hold it -- a test fixture's `owner=` -- is nobody's).
 int adopted_of(PyObject* w, PyObject** owner, long* slot) {
     if (watch_names() < 0) return -1;
     PyObject* d = dict_of(w);
@@ -616,6 +629,16 @@ int adopted_of(PyObject* w, PyObject** owner, long* slot) {
         *slot = idx != nullptr ? PyLong_AsLong(idx) : -1;
         if (*slot == -1 && PyErr_Occurred()) return -1;
         return 2;
+    }
+    o = dget(d, wn.owner);
+    if (o != nullptr && o != Py_None) {
+        PyObject* held = slot_get(o, wn.charge_watcher);
+        if (held == nullptr && PyErr_Occurred()) return -1;
+        if (held == w) {
+            *owner = o;
+            *slot = 0;
+            return 3;
+        }
     }
     return 0;
 }
@@ -911,6 +934,11 @@ int watcher_record_value(PyObject* w, double* out) {
         *out = slot == 0 ? r->cond_watch_value : r->comb_watch_value;
         return 1;
     }
+    if (k == 3) {  // the pulse record's committed value (parked too)
+        if (r->kind() != cb::SubsystemKind::PulseWeapon) return 0;
+        *out = r->pulse()._watch_value;
+        return 1;
+    }
     const std::vector<double>* v = nullptr;
     if (r->kind() == cb::SubsystemKind::Shields) v = &r->shields().shield_watch_values;
     else if (r->kind() == cb::SubsystemKind::PowerPlant) v = &r->plant().power_watch_values;
@@ -925,6 +953,23 @@ int watcher_record_value(PyObject* w, double* out) {
 
 namespace {
 
+// A pulse cannon's adopted charge watcher added or removed a check: the
+// pulse record's `_watch_checks` = its check count (the count K0 reads to
+// stand in for the watcher line). Thread first, nothing written off it.
+int write_charge_watch_checks(PyObject* cannon, PyObject* w) {
+    if (main_only(cannon, "charge watcher") < 0) return -1;
+    PyObject* cd = dget(dict_of(w), wn.checks);
+    const std::int64_t count = cd != nullptr && PyDict_Check(cd) ? PyDict_GET_SIZE(cd) : 0;
+    bool row;
+    Row* r = wrec(cannon, "charge watcher", &row);
+    if (r == nullptr) return -1;
+    Pulse* p = part_mut<Pulse>(*r, "charge watcher");
+    if (p == nullptr) return -1;
+    p->_watch_checks = count;
+    wrote(row);
+    return 0;
+}
+
 PyObject* py_watcher_guard(PyObject*, PyObject* w) {
     if (watcher_guard(w) < 0) return nullptr;
     Py_RETURN_NONE;
@@ -938,7 +983,9 @@ PyObject* py_watcher_changed(PyObject*, PyObject* w) {
     if (k < 0) return nullptr;
     if (k == 0 || is_subsystem(owner) != 1) Py_RETURN_NONE;
     Py_INCREF(owner);
-    const int rc = k == 1 ? push_cond_watch(owner, slot) : push_owned_watch(owner);
+    const int rc = k == 1   ? push_cond_watch(owner, slot)
+                   : k == 3 ? write_charge_watch_checks(owner, w)
+                            : push_owned_watch(owner);
     Py_DECREF(owner);
     if (rc < 0) return nullptr;
     Py_RETURN_NONE;
@@ -967,13 +1014,18 @@ PyObject* py_watcher_set_value(PyObject*, PyObject* const* args, Py_ssize_t narg
     const int k = adopted_of(args[0], &owner, &slot);
     if (k < 0) return nullptr;
     if (k == 0 || is_subsystem(owner) != 1) Py_RETURN_FALSE;
-    if (main_only(owner, "FloatRangeWatcher._value") < 0) return nullptr;  // first
+    if (main_only(owner, k == 3 ? "charge watcher" : "FloatRangeWatcher._value") < 0)
+        return nullptr;  // first
     double v;
     if (to_double(args[1], &v) < 0) return nullptr;
     bool row;
     Row* r = wrec(owner, "FloatRangeWatcher._value", &row);
     if (r == nullptr) return nullptr;
-    if (k == 1) {
+    if (k == 3) {
+        Pulse* p = part_mut<Pulse>(*r, "charge watcher");
+        if (p == nullptr) return nullptr;
+        p->_watch_value = v;
+    } else if (k == 1) {
         (slot == 0 ? r->cond_watch_value : r->comb_watch_value) = v;
     } else {
         std::vector<double>* vals = nullptr;
@@ -1282,7 +1334,7 @@ void copy_family(const Row& f, Row& t) {
     t.comb_watch_value = f.comb_watch_value;
     // The kind records, whole: every kind field a row carries is in them
     // (subsystem_members.h), so none is left behind by a hand-kept list.
-    t.set_kind_state(f.powered_record(), f.kind_record());
+    t.set_kind_state(f.powered_record(), f.kind_record(), f.weapon_record(), f.wsys_record());
     t.members = f.members;
 }
 
@@ -1401,6 +1453,156 @@ int kind_mismatch(const Row& r, cb::SubsystemKind want, const char* method) {
 // pending row exists). Runs no Python.
 void rederive_refs(PyObject* o, Row* row) noexcept;
 
+// The weapon references' parked form (park's note). Runs no Python code
+// (dict stores of plain objects only); errors are cleared.
+PyObject* weapon_dict(PyObject* o) {
+    if (Py_REFCNT(o) <= 0) return nullptr;
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    if (dp == nullptr) return nullptr;
+    if (*dp == nullptr) *dp = PyDict_New();
+    return *dp != nullptr && PyDict_CheckExact(*dp) ? *dp : nullptr;
+}
+
+std::int64_t park_ref(PyObject* d, const char* keep, std::int64_t h) noexcept {
+    if (h < 0) return h;
+    PyObject* ref = rowobj::borrowed(h);
+    if (d == nullptr || ref == nullptr) return -1;
+    if (PyDict_SetItemString(d, keep, ref) < 0) {
+        PyErr_Clear();
+        return -1;
+    }
+    return cb::kRefUnrepresentable;
+}
+
+void park_weapon_refs(PyObject* o, Row& p) noexcept {
+    PyObject* d = weapon_dict(o);
+    if (p.is_weapon()) {
+        cb::SubsystemWeapon& w = p.weapon_mut();
+        w._target = park_ref(d, "_target_keep", w._target);
+        w.target_offset_src = -1;
+    }
+    if (p.is_weapon_system_part()) {
+        cb::SubsystemWeaponSystem& ws = p.wsys_mut();
+        ws._held_target = park_ref(d, "_held_target_keep", ws._held_target);
+        // The live members into the side list, in order; each -2.
+        PyObject* side = d != nullptr ? PyList_New(0) : nullptr;
+        std::vector<std::int64_t> ids;
+        PyObject* old_side = d != nullptr ? PyDict_GetItemString(d, "_target_list_unnamed") : nullptr;
+        Py_ssize_t next = 0;
+        for (const std::int64_t h : ws._target_list) {
+            PyObject* ref = nullptr;
+            if (h >= 0) {
+                ref = rowobj::borrowed(h);
+            } else if (h == cb::kRefUnrepresentable && old_side != nullptr &&
+                       PyList_Check(old_side) && next < PyList_GET_SIZE(old_side)) {
+                ref = PyList_GET_ITEM(old_side, next++);
+            }
+            if (ref == nullptr || side == nullptr || PyList_Append(side, ref) < 0) {
+                PyErr_Clear();
+                continue;
+            }
+            ids.push_back(cb::kRefUnrepresentable);
+        }
+        ws._target_list = ids;
+        if (side != nullptr) {
+            if (PyDict_SetItemString(d, "_target_list_unnamed", side) < 0) PyErr_Clear();
+            Py_DECREF(side);
+        }
+    }
+    if (p.kind() == cb::SubsystemKind::TorpedoSystem) {
+        cb::SubsystemTorpedoSystem& t = p.torpedo_system_mut();
+        PyObject* side = d != nullptr ? PyDict_New() : nullptr;
+        PyObject* old_side = d != nullptr ? PyDict_GetItemString(d, "_ammo_by_slot_unnamed") : nullptr;
+        for (std::size_t i = 0; i + 1 < t._ammo_by_slot.size(); i += 2) {
+            const std::int64_t h = t._ammo_by_slot[i + 1];
+            if (h == -1) continue;
+            PyObject* slot = PyLong_FromLongLong(t._ammo_by_slot[i]);
+            PyObject* ref = nullptr;
+            if (h >= 0) ref = rowobj::borrowed(h);
+            else if (old_side != nullptr && slot != nullptr)
+                ref = PyDict_GetItem(old_side, slot);
+            if (slot == nullptr || ref == nullptr || side == nullptr ||
+                PyDict_SetItem(side, slot, ref) < 0)
+                PyErr_Clear();
+            else
+                t._ammo_by_slot[i + 1] = cb::kRefUnrepresentable;
+            if (t._ammo_by_slot[i + 1] >= 0) t._ammo_by_slot[i + 1] = -1;
+            Py_XDECREF(slot);
+        }
+        if (side != nullptr) {
+            if (PyDict_SetItemString(d, "_ammo_by_slot_unnamed", side) < 0) PyErr_Clear();
+            Py_DECREF(side);
+        }
+    }
+}
+
+// Unpark's half: each -2 weapon reference re-derived from its keep.
+void rederive_weapon_refs(PyObject* o, Row* row) noexcept {
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    if (d == nullptr || !PyDict_CheckExact(d)) return;
+    auto handle_from = [&](PyObject* ref, cb::Kind kind) -> std::int64_t {
+        if (ref == nullptr || ref == Py_None) return -1;
+        const std::int64_t h = native_base::handle_of(ref, kind);
+        return h >= 0 ? h : cb::kRefUnrepresentable;
+    };
+    // A -2 with no keep (a holder whose keep lives elsewhere: a test's
+    // OwnedRef stand-in over the same field) stays -2: only a keep names the
+    // referent to re-derive.
+    if (row->is_weapon() && row->weapon()._target == cb::kRefUnrepresentable)
+        if (PyObject* k = PyDict_GetItemString(d, "_target_keep"))
+            row->weapon_mut()._target = handle_from(k, cb::Kind::Object);
+    if (row->is_weapon_system_part()) {
+        cb::SubsystemWeaponSystem& ws = row->wsys_mut();
+        if (ws._held_target == cb::kRefUnrepresentable)
+            if (PyObject* k = PyDict_GetItemString(d, "_held_target_keep"))
+                ws._held_target = handle_from(k, cb::Kind::Object);
+        PyObject* side = PyDict_GetItemString(d, "_target_list_unnamed");
+        if (side != nullptr && PyList_Check(side)) {
+            std::vector<std::int64_t> ids;
+            PyObject* still = PyList_New(0);
+            Py_ssize_t next = 0;
+            for (const std::int64_t h : ws._target_list) {
+                if (h != cb::kRefUnrepresentable) {
+                    ids.push_back(h);
+                    continue;
+                }
+                PyObject* ref = next < PyList_GET_SIZE(side) ? PyList_GET_ITEM(side, next++) : nullptr;
+                const std::int64_t nh = handle_from(ref, cb::Kind::Object);
+                ids.push_back(nh);
+                if (nh == cb::kRefUnrepresentable && still != nullptr && ref != nullptr &&
+                    PyList_Append(still, ref) < 0)
+                    PyErr_Clear();
+            }
+            ws._target_list = ids;
+            if (still != nullptr) {
+                const int rc = PyList_GET_SIZE(still) != 0
+                                   ? PyDict_SetItemString(d, "_target_list_unnamed", still)
+                                   : PyDict_DelItemString(d, "_target_list_unnamed");
+                if (rc < 0) PyErr_Clear();
+                Py_DECREF(still);
+            }
+        }
+    }
+    if (row->kind() == cb::SubsystemKind::TorpedoSystem) {
+        PyObject* side = PyDict_GetItemString(d, "_ammo_by_slot_unnamed");
+        if (side != nullptr && PyDict_Check(side)) {
+            cb::SubsystemTorpedoSystem& t = row->torpedo_system_mut();
+            for (std::size_t i = 0; i + 1 < t._ammo_by_slot.size(); i += 2) {
+                if (t._ammo_by_slot[i + 1] != cb::kRefUnrepresentable) continue;
+                PyObject* slot = PyLong_FromLongLong(t._ammo_by_slot[i]);
+                PyObject* ref = slot != nullptr ? PyDict_GetItem(side, slot) : nullptr;
+                const std::int64_t nh = handle_from(ref, cb::Kind::Ammo);
+                t._ammo_by_slot[i + 1] = nh;
+                if (nh >= 0 && slot != nullptr && PyDict_DelItem(side, slot) < 0) PyErr_Clear();
+                Py_XDECREF(slot);
+            }
+            if (PyDict_GET_SIZE(side) == 0 && PyDict_DelItemString(d, "_ammo_by_slot_unnamed") < 0)
+                PyErr_Clear();
+        }
+    }
+}
+
 void park(PyObject* o, std::int64_t h) noexcept {
     if (!cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Subsystem))) return;
     if (!native_base::check(o)) return;
@@ -1418,6 +1620,13 @@ void park(PyObject* o, std::int64_t h) noexcept {
     p._parent_ship = parked_ref(p._parent_ship);
     p._parent_subsystem = parked_ref(p._parent_subsystem);
     for (std::int64_t& c : p._children) c = cb::kRefUnrepresentable;
+    // A weapon's references (C runtime phase 2 Task 11): parked, each live
+    // referent is -2 and kept in the instance dict (`_target_keep`,
+    // `_held_target_keep`, the target list's and slot table's side
+    // entries), so it answers while parked and unpark re-derives its handle
+    // (rederive_refs); a referent already gone reads None. Not for an
+    // object being freed (no dict to keep in).
+    park_weapon_refs(o, p);
     // A bay's queue holds no live handle while parked (Task 10): its
     // entries -2 (the keep answers), the notified set the queue positions it
     // named (unpark re-derives both).
@@ -1451,6 +1660,7 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
 
 void rederive_refs(PyObject* o, Row* row) noexcept {
     if (n.property_keep == nullptr) return;  // install() never ran: no keeps
+    rederive_weapon_refs(o, row);
     row->_property = unparked_ref(o, row->_property, n.property_keep, cb::Kind::Property);
     row->_parent_ship = unparked_ref(o, row->_parent_ship, n.parent_ship_keep, cb::Kind::Object);
     row->_parent_subsystem =
@@ -3762,6 +3972,10 @@ C& part_raw(Row& r) {
     if constexpr (std::is_same_v<C, Row>) return r;
     else if constexpr (std::is_same_v<C, Base>) return r.members.base;
     else if constexpr (std::is_same_v<C, Powered>) return r.powered_mut();
+    else if constexpr (std::is_same_v<C, Weapon>) return r.weapon_mut();
+    else if constexpr (std::is_same_v<C, WSys>) return r.wsys_mut();
+    else if constexpr (std::is_same_v<C, Energy>) return r.energy_mut();
+    else if constexpr (std::is_same_v<C, Pulse>) return r.pulse_mut();
     else return r.template kind_mut<C>();
 }
 template <auto M>
@@ -3773,7 +3987,7 @@ auto& mwrite(Row& r) {
     return part_raw<class_of<M>>(r).*M;
 }
 
-enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE };
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR, QUEUE, NOTIF, IDS, ISTRUE, WX };
 struct Member {
     const char* name;
     T type;
@@ -3793,7 +4007,24 @@ struct Member {
     std::int64_t Row::* ref = nullptr;
     PyObject** keep = nullptr;
     cb::Kind kind = cb::Kind::Object;
+    // A weapon member (Task 11): answered only by a row holding its part or
+    // kind (nullptr: every row answers it).
+    bool (*held)(const Row&) = nullptr;
 };
+
+bool hold_weapon(const Row& r) { return r.is_weapon(); }
+bool hold_wsys(const Row& r) { return r.is_weapon_system_part(); }
+bool hold_energy(const Row& r) {
+    return r.kind() == cb::SubsystemKind::EnergyWeapon || r.kind() == cb::SubsystemKind::PulseWeapon;
+}
+template <cb::SubsystemKind K>
+bool hold_kind(const Row& r) {
+    return r.kind() == K;
+}
+Member held(Member m, bool (*h)(const Row&)) {
+    m.held = h;
+    return m;
+}
 
 template <auto M>
 Member mF(const char* nm) {
@@ -3917,6 +4148,60 @@ std::vector<Member>& members_table() {
         mI<&Row::_radiation_out>("_radiation_out", T::ISTRUE),
         mIDS<&Sensors::_known_objects>("_known_objects", true),
         mIDS<&Sensors::_probe_ids>("_probe_ids", false),
+        // The weapon kinds (C runtime phase 2 Task 11, weapons_native.h):
+        // each answered by a row holding its part or kind only.
+        held(mB<&Weapon::_firing>("_firing"), hold_weapon),
+        held(mF<&Weapon::_fire_timer>("_fire_timer"), hold_weapon),
+        held(Member{"_target", T::WX}, hold_weapon),
+        held(Member{"_target_offset", T::WX}, hold_weapon),
+        held(mB<&WSys::_fire_held>("_fire_held"), hold_wsys),
+        held(mB<&WSys::_force_update>("_force_update"), hold_wsys),
+        held(mI<&WSys::_last_weapon_idx>("_last_weapon_idx"), hold_wsys),
+        held(mI<&WSys::_last_group_fired>("_last_group_fired"), hold_wsys),
+        held(mI<&WSys::_firing_chain_mode>("_firing_chain_mode"), hold_wsys),
+        held(mI<&WSys::_group_fire_mode>("_group_fire_mode"), hold_wsys),
+        held(mI<&WSys::_single_fire>("_single_fire"), hold_wsys),
+        held(Member{"_held_target", T::WX}, hold_wsys),
+        held(Member{"_held_offset", T::WX}, hold_wsys),
+        held(Member{"_target_list", T::WX}, hold_wsys),
+        held(mF<&Energy::_charge_level>("_charge_level"), hold_energy),
+        held(mF<&Energy::_max_charge>("_max_charge"), hold_energy),
+        held(mF<&Energy::_min_firing_charge>("_min_firing_charge"), hold_energy),
+        held(mB<&Energy::_depleted>("_depleted"), hold_energy),
+        held(mF<&Energy::_normal_discharge_rate>("_normal_discharge_rate"), hold_energy),
+        held(mI<&Energy::_power_setting>("_power_setting"), hold_energy),
+        held(mF<&Energy::_beam_on_countdown>("_beam_on_countdown"), hold_energy),
+        held(mF<&Energy::_dwell>("_dwell"), hold_energy),
+        held(mF<&Energy::_recharge_rate>("_recharge_rate"), hold_energy),
+        held(mF<&Pulse::_cooldown_remaining>("_cooldown_remaining"),
+             hold_kind<cb::SubsystemKind::PulseWeapon>),
+        held(mF<&Pulse::_cooldown_time>("_cooldown_time"),
+             hold_kind<cb::SubsystemKind::PulseWeapon>),
+        held(mI<&Pulse::_watch_checks>("_watch_checks"),
+             hold_kind<cb::SubsystemKind::PulseWeapon>),
+        held(mF<&Pulse::_watch_value>("_watch_value"),
+             hold_kind<cb::SubsystemKind::PulseWeapon>),
+        held(mI<&Tube::_num_ready>("_num_ready"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mI<&Tube::_max_ready>("_max_ready"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mF<&Tube::_last_fire_time>("_last_fire_time"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mF<&Tube::_immediate_delay>("_immediate_delay"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mB<&Tube::_skew_fire>("_skew_fire"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mF<&Tube::_reload_delay>("_reload_delay"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mFL<&Tube::_reload_timers>("_reload_timers"), hold_kind<cb::SubsystemKind::Tube>),
+        held(mFL<&Tube::_reload_advanced_at>("_reload_advanced_at"),
+             hold_kind<cb::SubsystemKind::Tube>),
+        held(mF<&TorpSys::_last_system_fire_time>("_last_system_fire_time"),
+             hold_kind<cb::SubsystemKind::TorpedoSystem>),
+        held(Member{"_ammo_by_slot", T::WX}, hold_kind<cb::SubsystemKind::TorpedoSystem>),
+        held(Member{"_selected_slot", T::WX}, hold_kind<cb::SubsystemKind::TorpedoSystem>),
+        held(mI<&PhaserSys::_power_level>("_power_level"),
+             hold_kind<cb::SubsystemKind::PhaserSystem>),
+        held(mI<&TractorSys::_mode>("_mode"), hold_kind<cb::SubsystemKind::TractorSystem>),
+        held(mB<&TractorSys::_was_firing>("_was_firing"),
+             hold_kind<cb::SubsystemKind::TractorSystem>),
+        held(mI<&TractorSys::_next_emitter_index>("_next_emitter_index"),
+             hold_kind<cb::SubsystemKind::TractorSystem>),
+        held(Member{"_engage_state", T::WX}, hold_kind<cb::SubsystemKind::TractorSystem>),
     };
     Member osc{"_outer_shell_color", T::V4};
     osc.v4 = &Row::_outer_shell_color;
@@ -4009,6 +4294,7 @@ PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
         case T::BPAIR:
             return Py_BuildValue("(dd)", r.members.base.position_2d[0],
                                  r.members.base.position_2d[1]);
+        case T::WX: return weapons::member_get(obj, m.name);
     }
     Py_RETURN_NONE;
 }
@@ -4026,6 +4312,7 @@ PyObject* py_members(PyObject*, PyObject* sub) {
     PyObject* d = PyDict_New();
     if (d == nullptr) return nullptr;
     for (const Member& m : members_table()) {
+        if (m.held != nullptr && !m.held(copy)) continue;  // not this row's
         PyObject* v = member_value(sub, copy, m);
         if (v == nullptr || PyDict_SetItemString(d, m.name, v) < 0) {
             Py_XDECREF(v);
@@ -4035,6 +4322,38 @@ PyObject* py_members(PyObject*, PyObject* sub) {
         Py_DECREF(v);
     }
     return d;
+}
+
+// subsystem_member(sub, name): one member, as subsystem_members answers it;
+// KeyError when the record does not hold it (TEST ONLY: the per-read path
+// of tests/helpers/sub_members and state_probe, which would otherwise build
+// every member per read).
+PyObject* py_member(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyUnicode_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_member(sub, name)");
+        return nullptr;
+    }
+    PyObject* sub = args[0];
+    if (!is_subsystem(sub)) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_member: not a ShipSubsystem");
+        return nullptr;
+    }
+    static std::unordered_map<std::string, const Member*>* by_name = nullptr;
+    if (by_name == nullptr) {
+        by_name = new std::unordered_map<std::string, const Member*>();
+        for (const Member& m : members_table()) (*by_name)[m.name] = &m;
+    }
+    const char* name = PyUnicode_AsUTF8(args[1]);
+    if (name == nullptr) return nullptr;
+    auto it = by_name->find(name);
+    const Row* r = rrec(sub);
+    if (r == nullptr) return nullptr;
+    if (it == by_name->end() || (it->second->held != nullptr && !it->second->held(*r))) {
+        PyErr_SetObject(PyExc_KeyError, args[1]);
+        return nullptr;
+    }
+    const Row copy = *r;
+    return member_value(sub, copy, *it->second);
 }
 
 // subsystem_member_names(): the names subsystem_members answers (TEST ONLY).
@@ -4058,6 +4377,7 @@ int member_store(PyObject* sub, const Member& m, PyObject* v) {
     double d = 0.0, xyz[3] = {};
     std::int64_t x = 0;
     std::vector<double> fl;
+    if (m.type == T::WX) return weapons::member_set(sub, m.name, v);
     if (m.type == T::QUEUE) {
         // The deleted `bay._queue = members` (its marks included).
         PyObject* seq = PySequence_Tuple(v);
@@ -4298,6 +4618,8 @@ PyMethodDef kDefs[] = {
      "subsystem_parent_subsystem(sub): the _parent_subsystem field."},
     {"subsystem_children", &py_children, METH_O,
      "subsystem_children(sub): the children, a tuple (a non-ShipSubsystem's _children)."},
+    {"subsystem_member", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_member)),
+     METH_FASTCALL, "subsystem_member(sub, name): one member (TEST ONLY)."},
     {"subsystem_member_names", &py_member_names, METH_NOARGS,
      "subsystem_member_names(): the member names (TEST ONLY)."},
     {"subsystem_members", &py_members, METH_O,
@@ -4366,5 +4688,36 @@ int install(PyObject* module) {
     Py_DECREF(mod_name);
     return 0;
 }
+
+namespace shared {
+int main_only(PyObject* self, const char* method) { return subsystems::main_only(self, method); }
+PyObject* slot_get(PyObject* self, PyObject* name) { return subsystems::slot_get(self, name); }
+int slot_set(PyObject* self, PyObject* name, PyObject* v) {
+    return subsystems::slot_set(self, name, v);
+}
+PyObject* ref_read(PyObject* self, std::int64_t h, PyObject* keep) {
+    return subsystems::ref_read(self, h, keep);
+}
+std::int64_t ref_handle(PyObject* value, int kind) {
+    return subsystems::ref_handle(value, static_cast<cb::Kind>(kind));
+}
+bool ref_live(std::int64_t h, int kind) {
+    return subsystems::ref_live(h, static_cast<cb::Kind>(kind));
+}
+PyObject* c_call0(PyObject* obj, PyObject* name) { return subsystems::c_call0(obj, name); }
+int prop_call(PyObject* prop, PyObject* name, PyObject** out) {
+    return subsystems::prop_call(prop, name, out);
+}
+int condition_percentage(PyObject* self, double* out) {
+    return subsystems::condition_percentage(self, out);
+}
+PyObject* mod_attr(const char* module, const char* attr) {
+    return subsystems::mod_attr(module, attr);
+}
+PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
+    return subsystems::call_mod(module, fn, args);
+}
+PyObject* children_tuple(PyObject* self) { return subsystems::children_tuple(self); }
+}  // namespace shared
 
 }  // namespace dauntless::host::subsystems

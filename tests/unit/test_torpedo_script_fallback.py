@@ -51,7 +51,7 @@ def _armed_tube(script) -> TorpedoTube:
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
+    _sm.put(ship, _target=None)
     ship._target_subsystem = None
 
     system = TorpedoSystem("Torpedoes")

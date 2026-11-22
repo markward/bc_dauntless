@@ -257,8 +257,12 @@ def log_deliveries(mp) -> list:
 class _StubAllGuard:
     def __setattr__(self, name, value):
         object.__setattr__(self, name, value)
-        if name == "on" and value is None:
-            _h.effect_drain_stub_deliveries()
+        if name == "on":
+            # The undo puts the previous stub (or none) back in C too.
+            if value is None:
+                _h.effect_drain_stub_deliveries()
+            else:
+                _h.effect_drain_stub_deliveries(value)
 
 
 _STUB_GUARD = _StubAllGuard()
@@ -270,6 +274,48 @@ def stub_every_delivery(mp, fn) -> None:
     bodies included, until `mp` undoes (the drain's TEST-ONLY
     ``effect_drain_stub_deliveries``; C runtime phase 2 Task 10: replacing
     ``effect_queue._DELIVER`` no longer reaches the native bodies). A `fn`
-    returning ``NotImplemented`` lets that entry be delivered as usual."""
-    mp.setattr(_STUB_GUARD, "on", fn)
-    _h.effect_drain_stub_deliveries(fn)
+    returning ``NotImplemented`` lets that entry be delivered as usual. A stub
+    already installed is chained after `fn` (it sees what `fn` lets pass),
+    so two spies compose (C runtime phase 2 Task 11)."""
+    prev = _STUB_GUARD.on
+    if prev is not None:
+        def chained(kind, ops, _fn=fn, _prev=prev):
+            r = _fn(kind, ops)
+            return _prev(kind, ops) if r is NotImplemented else r
+        stub = chained
+    else:
+        stub = fn
+    mp.setattr(_STUB_GUARD, "on", stub)
+    _h.effect_drain_stub_deliveries(stub)
+
+
+class _FireSound:
+    fn = None
+    installed = False
+
+
+_FIRE_SOUND = _FireSound()
+
+
+def on_fire_sound(mp, fn) -> None:
+    """A bank's fire sound (the FIRE_SOUND delivery, native since C runtime
+    phase 2 Task 11) is ``fn(bank)`` instead, until `mp` undoes; `fn` None
+    puts the real delivery back. ``play_fire_sound(bank)`` inside `fn` is the
+    real one. One stub (chained with any other) reads the current `fn`."""
+    from engine.appc import effect_queue as eq
+    mp.setattr(_FIRE_SOUND, "fn", fn)
+    if _STUB_GUARD.on is None or not _FIRE_SOUND.installed:
+        def stub(kind, ops):
+            f = _FIRE_SOUND.fn
+            if kind != eq.FIRE_SOUND or f is None:
+                return NotImplemented
+            f(ops[0])
+            return None
+        mp.setattr(_FIRE_SOUND, "installed", True)
+        stub_every_delivery(mp, stub)
+
+
+def play_fire_sound(bank) -> None:
+    """The real FIRE_SOUND delivery for `bank`, now (from inside a stub)."""
+    from engine.appc import effect_queue as eq
+    _h.effect_deliver_now(eq.FIRE_SOUND, bank)

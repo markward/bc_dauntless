@@ -155,7 +155,7 @@ def test_k0_matches_python_per_tick(monkeypatch):
     ammo = nat.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
     assert ammo.GetAvailable() <= sum(t.GetNumReady() for t in vorcha_tubes)
     assert any(t.GetNumReady() < t.GetMaxReady()
-               and max(t._reload_timers) >= t._reload_delay
+               and max(_sm.get(t, '_reload_timers')) >= t._reload_delay
                for t in vorcha_tubes)
 
 
@@ -172,13 +172,13 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
         def Stop(self):
             # StopFiring reads the latch the kernel logged before the record.
-            self.log.append((self.w.n, self.bank._depleted))
+            self.log.append((self.w.n, _sm.get(self.bank, '_depleted')))
 
     def setup(w):
         bank = w.weapons("Galaxy", PHASER)[0]
         log = stops[w.native] = []
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
         bank._charge_level = 0.01
         bank._loop_handle = Handle(w, bank, log)
 
@@ -282,7 +282,7 @@ def _hold(w, ship_name):
     beam's engage writes it: the K0 kernel reads the pushed value). A real
     engage needs a target within 120 GU with its shields down."""
     for beam in w.weapons(ship_name, TRACTOR):
-        beam._firing = True
+        _sm.put(beam, _firing=True)
 
 
 def test_k0_holding_tractor_power_loss_stops(monkeypatch):
@@ -363,13 +363,13 @@ def test_tractor_firing_is_mirrored(monkeypatch):
             def check():
                 for b in beams:
                     row = _h.combat_dump(handle_of(b))
-                    assert row["_firing"] == int(b._firing), (
-                        b.GetName(), row["_firing"], b._firing)
+                    assert row["_firing"] == int(_sm.get(b, '_firing')), (
+                        b.GetName(), row["_firing"], _sm.get(b, '_firing'))
             w.ships["Galaxy"].GetTractorBeamSystem().TurnOn()
             _hold(w, "Galaxy")
             check()
             w.ships["Galaxy"].GetTractorBeamSystem().StopFiring()
-            assert not any(b._firing for b in beams)
+            assert not any(_sm.get(b, '_firing') for b in beams)
             check()
         finally:
             w.close()
@@ -427,45 +427,21 @@ class _LoudWatcher(FloatRangeWatcher):
         FloatRangeWatcher._update(self, new_value)
 
 
-def test_replaced_watcher_keeps_k0_exact(monkeypatch):
-    """A pulse cannon's `_charge_watcher` replaced after construction: K0
-    must not keep the old watcher's check count or value. A plain unowned
-    FloatRangeWatcher is adopted (its checks push `_watch_checks`, its
-    value `_watch_value`) and K0 commits it, queueing WATCH."""
-    calls = {}
+# (test_replaced_watcher_keeps_k0_exact, test_replacing_a_watcher_detaches_
+# the_old_one and test_unadopted_watcher_owned_by_the_weapon_is_released left
+# with ruling T10-2: they pinned ChargeWatcherField's adoption of a watcher
+# assigned by hand. The C weapon_init makes and adopts the cannon's watcher,
+# and no SDK setter replaces it; test_weapons_native pins the adoption.)
 
-    def setup(w):
-        _LoudWatcher.calls = 0
-        w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
-        cannon = w.weapons("Vorcha", PULSE)[0]
-        cannon._charge_watcher = FloatRangeWatcher()
-        _watch(w, cannon)
-
-    def script(w, t):
-        cannon = w.weapons("Vorcha", PULSE)[0]
-        if t == 0:      # its shots cross the threshold downward
-            w.ships["Vorcha"].GetPulseWeaponSystem().StartFiring(
-                w.ships["Galaxy"])
-        elif t == 50:   # and back up
-            w.ships["Vorcha"].GetPulseWeaponSystem().StopFiring()
-            cannon.SetChargeLevel(cannon.GetMaxCharge())
-        calls[w.native] = _LoudWatcher.calls
-
-    # Per-tick reference: a subclass's _update is counted call for call.
-    ref, _nat, counts = run_both(monkeypatch.context, script, 80, setup=setup)
-    assert any(e[0] == "charge_toggle" for e in ref.events), ref.events
-    assert calls[True] == calls[False] == 0
-    _no_converted_records(counts)
-    assert _logged(counts)["watch"] > 0, counts
-    assert _entries(counts)["WATCH"] == _logged(counts)["watch"]
-    assert _reasons(counts) == {}, counts
 
 
 def test_unowned_watcher_cannon_is_refused(monkeypatch):
-    """A watcher subclass runs its own `_update`, which K0 cannot stand in
-    for: the cannon is refused (`watcher`) every tick -- not charged, its
-    cooldown not run down, no `_update` called -- where the old kernel
-    handed it to Python (Stage 3b, spec 2026-11-13 §4.4)."""
+    """A cannon whose record says its watcher is not one K0 stands in for
+    (`_watch_checks` -1: the kernel's refusal; since ruling T10-2 no engine
+    path writes it, the watcher being C-made and adopted, so the test writes
+    the record): the cannon is refused (`watcher`) every tick -- not
+    charged, its cooldown not run down, no `_update` called -- where the old
+    kernel handed it to Python (Stage 3b, spec 2026-11-13 §4.4)."""
     ticks = 30
     with monkeypatch.context() as mp:
         w = World(mp, True, "k0_unowned_watcher")
@@ -474,64 +450,19 @@ def test_unowned_watcher_cannon_is_refused(monkeypatch):
             w.ships["Vorcha"].GetPulseWeaponSystem().TurnOn()
             cannon = w.weapons("Vorcha", PULSE)[0]
             cannon._charge_watcher = _LoudWatcher()
+            _sm.put(cannon, _watch_checks=-1)
             _watch(w, cannon)
             cannon.SetChargeLevel(cannon.GetMaxCharge() * 0.25)
-            cannon._cooldown_remaining = 0.5
+            _sm.put(cannon, _cooldown_remaining=0.5)
             before = cannon.GetChargeLevel()
             for _ in range(ticks):
                 w.tick()
             assert cannon.GetChargeLevel() == before
-            assert cannon._cooldown_remaining == 0.5
+            assert _sm.get(cannon, '_cooldown_remaining') == 0.5
             assert _LoudWatcher.calls == 0
             assert _reasons(nc.counts()) == {"watcher": ticks}, nc.counts()
         finally:
             w.close()
-
-
-def test_replacing_a_watcher_detaches_the_old_one():
-    nc.configure({})
-    cannon = ws.PulseWeapon("c")
-    old = cannon.GetChargeWatcher()
-    cannon._charge_watcher = FloatRangeWatcher()
-    old.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                      App.TGFloatEvent_Create())
-    assert cannon._watch_checks == 0
-    cannon.GetChargeWatcher().AddRangeCheck(
-        0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
-    assert cannon._watch_checks == 1
-    assert _h.combat_dump(handle_of(cannon))["_watch_checks"] == 1
-    shared = ws.PulseWeapon("d")
-    shared._charge_watcher = cannon.GetChargeWatcher()   # owned by `cannon`
-    assert shared._watch_checks == -1                    # always Python
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-
-
-def test_unadopted_watcher_owned_by_the_weapon_is_released():
-    """A watcher the field does not adopt (a subclass) whose `_owner` is
-    already the weapon (FloatRangeWatcher(owner=weapon)): its `_owner` is
-    cleared, so its later AddRangeCheck / RemoveRangeCheck cannot overwrite
-    WATCH_ALWAYS (a 0 there would have K0 store `_value` and skip the
-    subclass's `_update`)."""
-    nc.configure({})
-    cannon = ws.PulseWeapon("c")
-    loud = _LoudWatcher(owner=cannon)
-    cannon._charge_watcher = loud
-    assert cannon._watch_checks == nc.WATCH_ALWAYS
-    assert loud._owner is None
-    cid = loud.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BOTH,
-                             App.TGFloatEvent_Create())
-    loud.RemoveRangeCheck(cid)
-    assert cannon._watch_checks == nc.WATCH_ALWAYS
-    assert _h.combat_dump(handle_of(cannon))["_watch_checks"] \
-        == nc.WATCH_ALWAYS
-    # Owned by ANOTHER weapon: left alone (it pushes that weapon's count).
-    other = ws.PulseWeapon("d")
-    shared = _LoudWatcher(owner=other)
-    cannon._charge_watcher = shared
-    assert shared._owner is other
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 # ── Delivery ───────────────────────────────────────────────────────────────
@@ -583,15 +514,15 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
         w = World(mp, True, "k0_boom_delivery")
         try:
             bank = w.weapons("Galaxy", PHASER)[0]
-            bank._firing = True
-            bank._beam_on_countdown = 0.0
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=0.0)
             bank._charge_level = 0.01
             bank._loop_handle = Handle()
             with pytest.raises(Boom):
                 w.tick()
             assert not _h.combat_k0_open()
             assert nc.counts()["k0_records"]["DONE"] == 1  # it ended
-            assert bank._depleted is True and bank._firing is False
+            assert _sm.get(bank, '_depleted') is True and _sm.get(bank, '_firing') is False
             nc.audit_mirror()
             assert nc.audit_failures() == []
             w.tick()
@@ -673,11 +604,11 @@ def test_index_beyond_int64_raises_and_keeps_the_row():
     nc.configure({})
     system = ws.PhaserSystem("p")
     h = handle_of(system)
-    level = system._power_level
-    with pytest.raises(TypeError):
-        system._power_level = 2 ** 64
+    level = _sm.get(system, '_power_level')
+    with pytest.raises((TypeError, OverflowError)):
+        _sm.put(system, _power_level=2 ** 64)
     assert handle_of(system) == h
-    assert system._power_level == level
+    assert _sm.get(system, '_power_level') == level
     assert _h.combat_dump(h)["_power_level"] == level
 
 
@@ -748,23 +679,22 @@ def test_watcher_value_is_mirrored_for_the_kernels_old_value(monkeypatch):
     assert _logged(counts)["watch"] > 0, counts
 
 
-def test_watcher_adoption_pushes_its_value():
-    """A plain watcher assigned to a cannon is adopted with its value."""
+def test_the_adopted_watchers_value_is_the_record():
+    """The cannon's C-made watcher (ruling T10-2) keeps no `_value`: a write
+    lands in the record, and a shadow copy behind its back is caught by the
+    audit."""
     nc.configure({})
     cannon = ws.PulseWeapon("c")
-    fresh = FloatRangeWatcher(0.625)
-    cannon._charge_watcher = fresh
-    assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.625
-    assert "_value" not in fresh.__dict__   # the row owns it (Stage 3b)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    fresh._value = 0.125                    # a write lands in the row
+    w = cannon.GetChargeWatcher()
+    assert "_value" not in w.__dict__
+    w._value = 0.125                        # a write lands in the row
     assert _h.combat_dump(handle_of(cannon))["_watch_value"] == 0.125
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    fresh.__dict__["_value"] = 0.25         # a shadow copy, behind its back
+    w.__dict__["_value"] = 0.25             # a shadow copy, behind its back
     nc.audit_mirror()
     assert ("PulseWeapon", "_watch_value") in nc.audit_failures()
+
 
 
 def test_a_k0_session_outside_the_scope_delivers_at_its_end(monkeypatch):

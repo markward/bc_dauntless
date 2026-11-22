@@ -148,7 +148,7 @@ def _foe_shield_states(scene):
 
 def _firing(system):
     """The banks of `system` that are firing, in bank order."""
-    return [b for b in _sm.get(system, '_children') if getattr(b, "_firing", None)]
+    return [b for b in _sm.get(system, '_children') if _sm.get(b, '_firing', None)]
 
 
 def _phaser_targets_by_shield(bs):
@@ -160,7 +160,7 @@ def _phaser_targets_by_shield(bs):
         if not (ok and phasers):
             continue
         for bank in _firing(ship.GetPhaserSystem()):
-            sh = getattr(bank._target, "GetShieldSubsystem",
+            sh = getattr(_sm.get(bank, '_target'), "GetShieldSubsystem",
                          lambda: None)()
             if sh is not None:
                 seen[bool(sh.IsOn())] += 1
@@ -483,9 +483,9 @@ def test_beam_scene_matches_the_golden(beam_scene):
             if ship.is_using_target_offset():
                 seen["manual_aim"] += 1
             for bank in _firing(sys_):
-                if bank._target is not None and \
-                        bank._target in bs.ship_instances:
-                    seen["shields_up_hit" if combat.shields_block(bank._target)
+                if _sm.get(bank, '_target') is not None and \
+                        _sm.get(bank, '_target') in bs.ship_instances:
+                    seen["shields_up_hit" if combat.shields_block(_sm.get(bank, '_target'))
                          else "shields_down_hit"] += 1
             lock = getattr(ship, "_target_subsystem", None)
             if (POSE_FROM <= scene.tick < POSE_TO and lock is not None
@@ -523,7 +523,7 @@ def _python_drawn_ends(ships, ship_instances):
         if sys_ is None:
             continue
         for bank in _firing(sys_):
-            target = bank._target
+            target = _sm.get(bank, '_target')
             if target is None:
                 continue
             assert frames.containing_set(target) is \

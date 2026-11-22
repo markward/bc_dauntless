@@ -30,28 +30,24 @@ later task (W1.T2); this module only provides the watcher itself.
 """
 from typing import Optional
 
-_native_combat = None
+import _dauntless_host as _h  # noqa: E402 (the adopted watchers' C)
 
 
-def _push_value(owner, value: float) -> None:
-    """An owned watcher's committed `_value` onto its weapon's mirror row
-    (`_watch_value`: the old value of the K0 kernel's WATCH entry, combat
-    fire events Task 4). Nothing for a row-less weapon."""
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    _native_combat.push_watch_value(owner, value)
-
-
-import _dauntless_host as _h  # noqa: E402 (the subsystem watchers' C)
+def _maybe_adopted(w) -> bool:
+    """`w` names an owner, so C decides whether it is adopted (THE ONE
+    ADOPTION RULE, subsystems_native.cc adopted_of: a subsystem's condition
+    watcher `_cond_owner`, a generator's or plant's `_watch_owner`, a pulse
+    cannon's charge watcher `_owner` whose `_charge_watcher` slot holds it).
+    A plain watcher -- nobody's -- never calls into C."""
+    return (w._cond_owner is not None or w._watch_owner is not None
+            or w._owner is not None)
 
 
 def _guard(w) -> None:
-    """THE MAIN-THREAD RULE for a subsystem's watcher (C runtime phase 2
-    Task 10 fix round 1): every write of an adopted one checks the thread
-    FIRST, before anything changes (RuntimeError off it)."""
-    if w._cond_owner is not None or w._watch_owner is not None:
+    """THE MAIN-THREAD RULE for an adopted watcher (C runtime phase 2 Task
+    10 fix round 1; the pulse cannon's, ruling T10-2): every write checks
+    the thread FIRST, before anything changes (RuntimeError off it)."""
+    if _maybe_adopted(w):
         _h.subsystem_watcher_guard(w)
 
 
@@ -60,15 +56,14 @@ class _WatchedValue:
     (our design, native App layer Stage 3a): the watcher's own copy lives in
     `__dict__["_value"]`; once its owner's row owns the value (native_combat.
     _own_watch_values pops the copy) a read comes from the row and a write
-    goes to it. A subsystem's adopted watcher (`_watch_owner`: a shield
-    generator's seven, a plant's two; `_cond_owner`: a condition watcher)
-    reads and writes its subsystem's NATIVE RECORD (C runtime phase 2 Task
-    10 fix round 1, subsystem_watcher_value / _set_value: the native pieces
-    and the damage chain write the value there, with no copy back); off the
-    main thread such a write raises, nothing written. A pulse weapon's
-    adopted charge watcher (`_owner`) reads its weapon row's `_watch_value`
-    (Stage 3b; native_combat.charge_watcher_row_value; Task 11's). An
-    unadopted watcher never leaves its dict."""
+    goes to it. An adopted watcher (`_watch_owner`: a shield generator's
+    seven, a plant's two; `_cond_owner`: a condition watcher; `_owner`: a
+    pulse cannon's charge watcher, ruling T10-2) reads and writes its
+    subsystem's NATIVE RECORD (C runtime phase 2 Task 10 fix round 1 and
+    Task 11, subsystem_watcher_value / _set_value: the native pieces, the
+    damage chain and K0 write the value there, with no copy back); off the
+    main thread such a write raises, nothing written. An unadopted watcher
+    (a hand-set `owner=` included) never leaves its dict."""
 
     def __get__(self, obj, owner=None):
         if obj is None:
@@ -77,29 +72,15 @@ class _WatchedValue:
             return obj.__dict__["_value"]
         except KeyError:
             pass
-        if obj._watch_owner is not None or obj._cond_owner is not None:
+        if _maybe_adopted(obj):
             return _h.subsystem_watcher_value(obj)     # the record's
-        if obj._owner is not None:          # a pulse weapon's (Stage 3b)
-            return _native().charge_watcher_row_value(obj)
         raise AttributeError("_value")
 
     def __set__(self, obj, value) -> None:
-        if (obj._watch_owner is not None or obj._cond_owner is not None) \
-                and _h.subsystem_watcher_set_value(obj, value):
+        if _maybe_adopted(obj) and _h.subsystem_watcher_set_value(obj, value):
             pass                            # the record took it
-        elif obj._owner is not None \
-                and _native().set_charge_watcher_row_value(obj, value):
-            obj.__dict__.pop("_value", None)
         else:
             obj.__dict__["_value"] = value
-
-
-def _native():
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    return _native_combat
 
 
 class FloatRangeWatcher:
@@ -124,10 +105,11 @@ class FloatRangeWatcher:
     FRW_ABOVE: int = 1
     FRW_BOTH: int = 3
 
-    # The object whose ``_watch_checks`` follows this watcher's check count
-    # (a PulseWeapon: the native charging kernel runs ``_update``'s Python
-    # only for a watcher with checks). None: nobody. A class default, so an
-    # unowned watcher's instance dict is unchanged.
+    # The pulse cannon whose charge watcher this is (its C weapon_init sets
+    # it when it makes the watcher): adopted, the cannon record's
+    # ``_watch_checks`` follows the check count and ``_watch_value`` is the
+    # value (ruling T10-2). None: nobody. A class default, so an unowned
+    # watcher's instance dict is unchanged.
     _owner = None
     # The subsystem whose condition watcher this is, and which one
     # (effect_queue.WATCH_*), set when it made and adopted it (its C
@@ -172,9 +154,7 @@ class FloatRangeWatcher:
         check_id = self._next_id
         self._next_id += 1
         self._checks[check_id] = (float(threshold), int(direction), pEvent)
-        if self._owner is not None:
-            self._owner._watch_checks = len(self._checks)
-        if self._cond_owner is not None or self._watch_owner is not None:
+        if _maybe_adopted(self):
             _h.subsystem_watcher_changed(self)
         return check_id
 
@@ -182,9 +162,7 @@ class FloatRangeWatcher:
         """Stop firing the check with the given id (no-op if already gone)."""
         _guard(self)
         self._checks.pop(check_id, None)
-        if self._owner is not None:
-            self._owner._watch_checks = len(self._checks)
-        if self._cond_owner is not None or self._watch_owner is not None:
+        if _maybe_adopted(self):
             _h.subsystem_watcher_changed(self)
 
     def GetWatchedVariable(self) -> float:
@@ -207,8 +185,8 @@ class FloatRangeWatcher:
 
         The native K0 kernel stands in for this method on a pulse weapon's
         owned watcher (k0_charging.h, THE EFFECT QUEUE: the committed value
-        as a logged write, then WATCH with the old value it mirrors as
-        `_watch_value`, which every commit here pushes): change both. The
+        as a logged write, then WATCH with the old value, the record's
+        `_watch_value`, which every commit here writes): change both. The
         native shield and power pieces stand in for it on an adopted shield
         or battery watcher with no check crossed (subsystem_step.h THE
         WATCHERS, THE POWER PIECE: they write the value; a crossing is
@@ -220,22 +198,17 @@ class FloatRangeWatcher:
         owner = self._owner
         if not self._checks:
             self._value = new_value         # an adopted one: the record's
-            if owner is not None:
-                _push_value(owner, new_value)
             return
         old_value = self._value
         if owner is not None:
             from engine.appc import effect_queue
             if effect_queue.deferring():
                 self._value = new_value
-                _push_value(owner, new_value)
                 effect_queue.post(effect_queue.WATCH, self, old_value,
                                   new_value)
                 return
         self._fire_crossed(old_value, new_value)
         self._value = new_value
-        if owner is not None:
-            _push_value(owner, new_value)
 
     def _update_queued(self, new_value: float, subsystem, which: int) -> None:
         """A subsystem's condition watcher's _update (native damage M2): it

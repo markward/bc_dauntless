@@ -216,7 +216,7 @@ std::optional<Pair> beam_pair(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
                               const Blocking* blocking, bool& blocker_python) {
     const SubsystemRow& b = sub(m, bank);
     // target = bank._target; if target is None: return []
-    const int64_t target = b._target;
+    const int64_t target = b.weapon()._target;
     if (target == -1) return std::nullopt;
     if (target < 0 || !m.object(target))
         skip(BeamSkip::TargetRow, "bank _target unnamed");
@@ -341,7 +341,7 @@ void build_one(Mirror& m, const std::vector<int64_t>& ships,
             // truthy (a patched GetWeapon / IsFiring is not honoured).
             const std::vector<int64_t> children = sub(m, sys)._children;
             for (const int64_t child : children)
-                if (sub(m, child)._firing) banks.push_back(child);
+                if (sub(m, child).weapon()._firing) banks.push_back(child);
             if (banks.empty()) return;
             // pSet = memo.set_of(ship)
             pset = set_of(m, ctx, ship);

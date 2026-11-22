@@ -190,6 +190,10 @@ PyObject* g_delivery_log = nullptr;
 // a fn returning NotImplemented lets that entry be delivered as without
 // it; no argument (or None): off. An untracked C root while set.
 PyObject* g_stub_all = nullptr;
+// Inside the stub's own call: a DIRECT delivery it makes (deliver_now) is
+// the real one, never the stub again; a queued entry a nested drain
+// delivers is the stub's.
+bool g_in_stub = false;
 
 int log_delivery(EffectKind k, PyObject* ops) {
     if (g_delivery_log == nullptr) return 0;
@@ -301,9 +305,16 @@ struct Hooks {
     int deliver(EffectKind k, const Owned& ops) {
         if (log_delivery(k, ops.get()) < 0) return -1;
         const nativectx::Scope scope(nativectx::kDelivery);
+        // A queued entry is always the stub's, a nested drain's (a session
+        // a stubbed delivery's handler ends) included: only a DIRECT
+        // delivery from inside the stub's own call (deliver_now: the stub
+        // playing the real body) skips it.
         if (g_stub_all != nullptr) {
             Owned fn(Py_NewRef(g_stub_all));   // the call may unset it
+            const bool saved = g_in_stub;
+            g_in_stub = true;
             Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops.get()));
+            g_in_stub = saved;
             if (r.get() == nullptr) return -1;
             // NotImplemented: this kind is delivered as without the stub.
             if (r.get() != Py_NotImplemented) return 0;
@@ -592,7 +603,29 @@ PyObject* py_test_owning_ship(PyObject*, PyObject* sub) {
     return owning_ship(sub);
 }
 
+// effect_deliver_now(kind, *operands): the kind's delivery body acting NOW
+// on the operands as a delivery receives them (objects; deliver_now).
+PyObject* py_deliver_now(PyObject*, PyObject* args) {
+    if (PyTuple_GET_SIZE(args) < 1) {
+        PyErr_SetString(PyExc_TypeError, "effect_deliver_now(kind, *operands)");
+        return nullptr;
+    }
+    const long k = PyLong_AsLong(PyTuple_GET_ITEM(args, 0));
+    if (k == -1 && PyErr_Occurred()) return nullptr;
+    if (k < 0 || k >= static_cast<long>(EffectKind::kCount)) {
+        PyErr_SetString(PyExc_ValueError, "effect_deliver_now: no such kind");
+        return nullptr;
+    }
+    Owned ops(PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args)));
+    if (ops.get() == nullptr) return nullptr;
+    if (deliver_now(static_cast<EffectKind>(k), ops.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
 PyMethodDef kDefs[] = {
+    {"effect_deliver_now", &py_deliver_now, METH_VARARGS,
+     "effect_deliver_now(kind, *operands): the kind's delivery acting now, "
+     "outside any flush (a producer that does not defer; effect_drain.h)."},
     {"effect_deferring", &py_deferring, METH_NOARGS,
      "effect_queue.deferring(): a producer must append (post) rather than act."},
     {"effect_drain", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_flush)),
@@ -671,6 +704,35 @@ int flush(bool boundary) {
     if (need_module() < 0) return -1;
     Hooks h;
     return ed::flush(s, h, boundary);
+}
+
+int deliver_now(EffectKind k, PyObject* ops) {
+    if (k == EffectKind::kCount || static_cast<int>(k) < 0) {
+        PyErr_SetString(PyExc_ValueError, "effect_deliver_now: no such kind");
+        return -1;
+    }
+    // The TEST-ONLY stub (effect_drain_stub_deliveries) sees a direct
+    // delivery too, as a spy on the deleted direct call did; not again from
+    // inside the stub's own call (it may deliver through here).
+    if (g_stub_all != nullptr && !g_in_stub) {
+        Owned fn(Py_NewRef(g_stub_all));
+        const bool saved = g_in_stub;
+        g_in_stub = true;
+        Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops));
+        g_in_stub = saved;
+        if (r.get() == nullptr) return -1;
+        if (r.get() != Py_NotImplemented) return 0;
+    }
+    if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops);
+    if (need_module() < 0) return -1;
+    Owned table(PyObject_GetAttr(g_module, g_n.deliver));
+    if (table.get() == nullptr) return -1;
+    Owned index(PyLong_FromLong(static_cast<long>(k)));
+    if (index.get() == nullptr) return -1;
+    Owned fn(PyObject_GetItem(table.get(), index.get()));
+    if (fn.get() == nullptr) return -1;
+    Owned r(PyObject_Call(fn.get(), ops, nullptr));
+    return r.get() == nullptr ? -1 : 0;
 }
 
 void set_native_body(EffectKind kind, NativeBody body) {

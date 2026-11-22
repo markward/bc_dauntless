@@ -134,10 +134,10 @@ class Scene:
         """A bank lit with its beam on at `target`, set on the bank itself
         (no held fire: fire control leaves it to the beam step)."""
         _sys, bank = self.arm(shooter)
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
-        bank._dwell = dwell
-        bank._target = target
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
+        _sm.put(bank, _dwell=dwell)
+        _sm.put(bank, _target=target)
         return bank
 
     def tick(self, n=1):
@@ -353,8 +353,8 @@ def test_walk_makes_no_python_call(scene, monkeypatch):
     scene.tick()                                        # the warm-up
 
     for bank in lit:
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
     assert prime_lit_banks(shooter.GetPhaserSystem()) > 0
     calls = []
     real = _h.combat_k2_next

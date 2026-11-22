@@ -1,5 +1,6 @@
 """Continuous fire drains charge; bank auto-stops when it dips below
 its MinFiringCharge threshold."""
+from tests.helpers import sub_members as _sm
 import sys
 import importlib
 from unittest.mock import patch
@@ -39,7 +40,7 @@ def test_firing_continues_below_min_charge(galaxy_red):
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
     bank._charge_level = 3.5
-    bank._firing = True
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(1.0)  # drains 1.0/s × 1.0s = 1.0 → 2.5
 
@@ -57,7 +58,7 @@ def test_firing_auto_stops_when_charge_reaches_zero(galaxy_red):
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
     bank._charge_level = 0.5
-    bank._firing = True
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(1.0)  # drains 1.0/s × 1.0s = 1.0 → clamped to 0
 
@@ -70,7 +71,7 @@ def test_firing_continues_above_min(galaxy_red):
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
     bank._charge_level = 5.0
-    bank._firing = True
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(0.4)  # 5.0 → 4.6
 
@@ -133,7 +134,7 @@ def test_idle_recharges_only_when_alert_powers_system(galaxy_red):
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
     bank._charge_level = 1.0
-    bank._firing = False
+    _sm.put(bank, _firing=False)
     bank.UpdateCharge(1.0)  # parent on (RED alert) → +0.08/s
     assert bank._charge_level == pytest.approx(1.08)
 

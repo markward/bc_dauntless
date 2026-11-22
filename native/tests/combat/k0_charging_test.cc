@@ -84,7 +84,7 @@ struct World {
         m.set_i(s, Field::weapon_kind, kind);
         m.set_i(s, Field::_is_on, 1);
         m.set_f(s, Field::_power_factor, 1.0);
-        m.set_i(s, Field::_power_level, 2);
+        if (kind == 1) m.set_i(s, Field::_power_level, 2);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         if (ship_h != -1) {
@@ -106,15 +106,20 @@ struct World {
         m.set_ref(b, Field::_parent_subsystem, sys);
         m.set_f(b, Field::_max_condition, 100.0);
         m.set_f(b, Field::_condition, 100.0);
-        m.set_f(b, Field::_charge_level, 5.0);
-        m.set_f(b, Field::_max_charge, 5.0);
-        m.set_f(b, Field::_recharge_rate, 0.3);
-        m.set_f(b, Field::_normal_discharge_rate, 1.0);
-        m.set_i(b, Field::_num_ready, 1);
-        m.set_i(b, Field::_max_ready, 1);
-        m.set_f(b, Field::_reload_delay, 4.0);
-        m.set_floats(b, Field::_reload_timers, {-1.0});
-        m.set_floats(b, Field::_reload_advanced_at, {0.0});
+        // Its kind's fields only (a row is one kind: C runtime phase 2
+        // Task 11's weapon kind records).
+        if (sk + 4 != 8) {
+            m.set_f(b, Field::_charge_level, 5.0);
+            m.set_f(b, Field::_max_charge, 5.0);
+            m.set_f(b, Field::_recharge_rate, 0.3);
+            m.set_f(b, Field::_normal_discharge_rate, 1.0);
+        } else {
+            m.set_i(b, Field::_num_ready, 1);
+            m.set_i(b, Field::_max_ready, 1);
+            m.set_f(b, Field::_reload_delay, 4.0);
+            m.set_floats(b, Field::_reload_timers, {-1.0});
+            m.set_floats(b, Field::_reload_advanced_at, {0.0});
+        }
         auto kids = m.get_ids(sys, Field::_children);
         kids.push_back(b);
         m.set_ids(sys, Field::_children, kids);
@@ -548,7 +553,7 @@ TEST(K0Charging, PulseDepleteStopsThenWatcherLine) {
     EXPECT_TRUE(q.w.entries(r).empty());
     EXPECT_EQ(q.w.m.get_i(q.p, Field::_firing), 0);
     EXPECT_EQ(q.w.m.get_ref(q.p, Field::_target), -1);
-    EXPECT_FALSE(q.w.m.subsystem(q.p)->target_offset_set);
+    EXPECT_FALSE(q.w.m.subsystem(q.p)->weapon().target_offset_set);
     q.w.k.end();
 }
 
@@ -1339,8 +1344,8 @@ TEST(K0Charging, UndoRestoresAPulseStopsRefAndOffset) {
     EXPECT_EQ(q.w.m.get_i(q.p, Field::_depleted), 0);
     EXPECT_EQ(q.w.m.get_ref(q.p, Field::_target), q.ship);
     const SubsystemRow& r = *q.w.m.subsystem(q.p);
-    EXPECT_TRUE(r.target_offset_set);
-    EXPECT_EQ(r._target_offset, (Vec3{1.0, 2.0, 3.0}));
+    EXPECT_TRUE(r.weapon().target_offset_set);
+    EXPECT_EQ(r.weapon()._target_offset, (Vec3{1.0, 2.0, 3.0}));
     EXPECT_EQ(q.w.m.get_f(q.p, Field::_charge_level), 0.001);
     q.w.k.abandon();
 }

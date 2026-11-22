@@ -5,6 +5,7 @@ native only, Task 6): the Python of weapon_subsystems as it stood at
 these are recorded expectations for tests/unit/test_native_weapon_geometry.py
 only -- nothing in the engine may import this module.
 """
+from tests.helpers import sub_members as _sm
 import math as _math
 
 from engine.appc.math import TGMatrix3, TGPoint3
@@ -108,7 +109,7 @@ def _resolve_torpedo_aim_point(tube, target):
         return None
     if target_reads_dead(target):
         return None
-    offset = getattr(tube, "_target_offset", None)
+    offset = _sm.get(tube, '_target_offset', None)
     if not isinstance(offset, TGPoint3):
         pos = target.GetWorldLocation()
         return TGPoint3(pos.x, pos.y, pos.z)

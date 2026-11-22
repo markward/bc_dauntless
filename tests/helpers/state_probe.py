@@ -203,8 +203,13 @@ def _sub(name, then=None):
     def entry(obj):
         from engine.appc.subsystems import ShipSubsystem
         if isinstance(obj, ShipSubsystem):
-            from _dauntless_host import subsystem_members
-            return subsystem_members(obj)[name]
+            from _dauntless_host import subsystem_member
+            try:
+                return subsystem_member(obj, name)
+            except KeyError:
+                pass
+            # A weapon member another class's record holds (Task 11): the
+            # attribute (a plain instance value, or absent), as before.
         return then(obj)
     entry.__name__ = "sub" + name
     return entry
@@ -252,22 +257,26 @@ _register(("_cloak_state", "_transition_elapsed", "_transition_duration",
 # ShipSubsystem's record answers them: none, for any but a bay).
 for _n in ("_queue", "_cannot_complete_notified"):
     REGISTRY[_n] = _sub(_n)
-# The tractor beam system (Task 10's tractor.py).
-_register(("_mode", "_engage_state", "_was_firing", "_next_emitter_index"))
+# The tractor beam system: its record's (Task 11).
+_register(("_mode", "_engage_state", "_was_firing", "_next_emitter_index"),
+          _sub)
 
 # ── Task 11: weapons and torpedoes ───────────────────────────────────────────
 # Weapon systems.
+# Their record's since Task 11 (weapons_native.h): a ShipSubsystem's member,
+# any other object's attribute.
 _register(("_target_list", "_fire_held", "_force_update", "_last_weapon_idx",
            "_last_group_fired", "_group_fire_mode", "_held_target",
-           "_held_offset", "_single_fire"))
+           "_held_offset", "_single_fire"), _sub)
 # Weapons. `_target` is ShipClass's too (Task 13); `_target_offset` a
-# torpedo's too.
+# torpedo's too: their attributes.
 _register(("_target", "_target_offset", "_fire_timer", "_depleted",
-           "_cooldown_remaining", "_beam_on_countdown", "_dwell", "_firing"))
+           "_cooldown_remaining", "_beam_on_countdown", "_dwell", "_firing"),
+          _sub)
 _register(("_loop_handle",), _dict)
 # Torpedo tubes.
 _register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
-           "_reload_advanced_at", "_reload_delay"))
+           "_reload_advanced_at", "_reload_delay"), _sub)
 # Torpedoes.
 # `_damage_radius_factor` and `_max_angular_accel` are a subsystem's too
 # (Task 9: its record's).

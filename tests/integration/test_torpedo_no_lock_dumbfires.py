@@ -2,6 +2,7 @@
 along emitter direction.  No homing.  Expires on TTL without hitting
 anything when there's no ship in front.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -11,7 +12,7 @@ from engine.host_loop import _advance_combat
 
 def test_dumbfire_no_target_torpedo_expires_on_ttl(galaxy_red):
     ship = galaxy_red
-    ship._target = None  # explicit
+    _sm.put(ship, _target=None)  # explicit
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         App.g_kInputManager.OnKeyDown(App.WC_RBUTTON)

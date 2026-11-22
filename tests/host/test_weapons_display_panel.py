@@ -146,7 +146,7 @@ def test_icon_num_zero_mounts_skipped():
 def test_descriptor_carries_firing_state():
     ship = _build_galaxy_as_player()
     bank = _sm.get(ship.GetPhaserSystem(), '_children')[0]
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
         (d for d in descriptors
@@ -187,7 +187,7 @@ def test_render_payload_re_emits_after_firing_flag_flips():
     panel = WeaponsDisplayPanel()
     panel.render_payload()  # prime the cache
     bank = _sm.get(ship.GetPhaserSystem(), '_children')[0]
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     again = panel.render_payload()
     assert again is not None
 
@@ -276,7 +276,7 @@ def test_in_firing_arc_independent_of_charge_and_firing_state():
     # of these flips should affect in_firing_arc.
     for bank in _sm.get(ship.GetPhaserSystem(), '_children'):
         bank._charge_level = 0.0
-        bank._firing = False
+        _sm.put(bank, _firing=False)
     descriptors = _resolve_icon_descriptors(ship)
     forward_phasers = [d for d in descriptors
                        if 330 <= d["icon_num"] <= 366

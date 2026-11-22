@@ -29,8 +29,7 @@ from engine.appc.subsystems import (  # noqa: E402
     PoweredSubsystem, RepairSubsystem, ShieldSubsystem,
     ShipSubsystem)
 from engine.appc.weapon_subsystems import (  # noqa: E402
-    PhaserSystem, TorpedoAmmoType, TorpedoSystem, TractorBeamSystem, Weapon,
-    WeaponSystem)
+    PhaserSystem, TorpedoAmmoType)
 
 
 class _NoTruth:
@@ -57,36 +56,33 @@ CASES = [
     # `_use_target_offset`, `_stationary` and `_target` are its native
     # record's since C runtime phase 2 Task 13: their App setters' refusals
     # are SDK_CASES below.)
-    ("opt-int", lambda: TorpedoSystem("V"), "_selected_slot", 1, "x"),
     # Stage 7c Task 2: the speed setpoint and the turn goal are owned and
     # refuse what the row cannot hold (before, total encoders: [0]*6 / [0]).
     ("speed-setpoint", _ship, "_speed_setpoint",
      (1.0, TGPoint3(0.0, 1.0, 0.0), 0), "x"),
     ("turn-goal", _ship, "_turn_goal",
      [("loc", TGPoint3(1.0, 2.0, 3.0)), None], "x"),
-    # Encoded NativeFields.
-    ("index", lambda: PhaserSystem("V"), "_power_level", 1, 1.5),
-    ("index-int64", lambda: PhaserSystem("V"), "_power_level", 1, 2 ** 63),
+    # Encoded NativeFields. (A weapon's own -- `_selected_slot`,
+    # `_power_level`, `_ammo_by_slot`, `_target_list`, `_engage_state`,
+    # `_firing`, `_target`, `_target_offset` -- are its native record's since
+    # C runtime phase 2 Task 11: no descriptor, and their App setters convert
+    # as the deleted Python bodies did, `int(level)`; test_weapons_native.)
     ("class-default-index", lambda: PoweredSubsystem("V"), "POWER_MODE", 1,
      "x"),
     ("spheres", _nebula, "_spheres", [(0.0, 0.0, 0.0, 1.0)], [(1.0, 2.0)]),
-    # Ref lists and the slot map.
-    ("slot-map-not-dict", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
-     [1, 2]),
-    ("slot-map-bad-slot", lambda: TorpedoSystem("V"), "_ammo_by_slot", {},
-     {"x": None}),
-    # Each _OwnedAggregate subclass.
-    ("owned-ref-list", lambda: WeaponSystem("V"), "_target_list", [], 5),
-    ("engage-state", lambda: TractorBeamSystem("V"), "_engage_state", None,
-     {"x": 1}),
+    # (The sensors' id lists left with C runtime phase 2 Task 19: the
+    # known set and probe list are the sensors' record, written only by
+    # their C methods, tests/unit/test_sensor_known_native.py.)
+    # Each _OwnedAggregate subclass left on a descriptor.
     ("owned-point", _ship, "_current_angular_velocity",
      TGPoint3(0.0, 0.0, 0.0), "x"),
     ("owned-opt-tuple", _ship, "_motion_vel", None, "x"),
     # owned-pose-map is gone (C runtime phase 2 Task 16): the ship's pose
     # state is its record's member; a bad whole-value write's refusal is
     # tests/unit/test_articulation_native.py's.
-    # The 37 former OwnedFields, one of each kind.
-    ("owned-scalar-bool", lambda: Weapon("V"), "_firing", True, _NoTruth()),
+    # The 37 former OwnedFields, one of each kind left on a descriptor.
+    ("owned-scalar-bool", lambda: TorpedoAmmoType("V"), "_unlimited", True,
+     _NoTruth()),
     ("owned-scalar-int", lambda: TorpedoAmmoType("V"), "_available", 3, 2.5),
 ]
 IDS = [c[0] for c in CASES]
@@ -195,44 +191,16 @@ def test_a_ship_setter_refuses_and_changes_nothing(case, row):
     assert nc.setter_refusals() == want
 
 
-class _BadPoint(TGPoint3):
-    """A TGPoint3 whose x float() refuses (a component written raw)."""
-
-    def __getattribute__(self, name):
-        if name == "x":
-            return object()
-        return super().__getattribute__(name)
-
-
-@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
-@pytest.mark.parametrize("factory,name,good,bad", [
-    (lambda: WeaponSystem("V"), "_target_offset", TGPoint3(1.0, 2.0, 3.0),
-     _BadPoint()),
-], ids=["offset-bad-component"])
-def test_a_total_encoding_validates_before_any_write(factory, name, good,
-                                                      bad, row):
-    """Final fix wave (Task 1 minor): RGBA and OFFSET map a value of the
-    wrong shape to unset, but a value of the right shape their encoding
-    still cannot take (an int past float's range in a colour, a TGPoint3
-    whose component float() refuses) raises TypeError at the setter before
-    anything is written, as every other field's (never after the dict
-    write, never at a later register)."""
-    obj = factory()
-    setattr(obj, name, good)
-    _maybe_forget(row)
-    before = _snap(getattr(obj, name))
-    with pytest.raises(TypeError):
-        setattr(obj, name, bad)
-    assert _snap(getattr(obj, name)) == before
-    assert (handle_of(obj) is not None) is row
+# (test_a_total_encoding_validates_before_any_write left with C runtime
+# phase 2 Task 11: its one case, a weapon system's `_target_offset`, is the
+# weapon record's member, no descriptor.)
 
 
 @pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
 @pytest.mark.parametrize("factory,name,value", [
-    (lambda: WeaponSystem("V"), "_target", 5),
-    (lambda: WeaponSystem("V"), "_target_offset", "x"),
     (_ship, "_target_subsystem", 5),
-], ids=["owned-ref", "owned-offset", "ref"])
+    (_ship, "_manual_target_offset", "x"),
+], ids=["ref", "owned-offset"])
 def test_total_encoders_accept_every_value(factory, name, value, row):
     """Descriptors whose encoding is total (an unnameable referent is -2, a
     non-point offset is unset) have no bad value: the write keeps the row
@@ -248,24 +216,14 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     assert handle_of(obj) == h
 
 
-# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (20
-# left: the subsystems' 17 are native since C runtime phase 2 Task 9).
+# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (3
+# left: the subsystems' 17 are native since C runtime phase 2 Task 9, and
+# the weapons' 14 but SetupProperties' `_charge_level` / `_num_ready` and
+# the ammo's `_available` since Task 11).
 FORMER_OWNED_FIELDS = {
-    weapon_subsystems._EnergyWeaponFireMixin: {
-        "_charge_level": float, "_firing": bool, "_depleted": bool,
-        "_beam_on_countdown": float, "_dwell": float},
-    weapon_subsystems.Weapon: {"_firing": bool, "_fire_timer": float},
-    weapon_subsystems.WeaponSystem: {
-        "_fire_timer": float, "_fire_held": bool, "_force_update": bool,
-        "_last_weapon_idx": int, "_last_group_fired": int,
-        "_group_fire_mode": int},
+    weapon_subsystems._EnergyWeaponFireMixin: {"_charge_level": float},
     weapon_subsystems.TorpedoAmmoType: {"_available": int},
-    weapon_subsystems.TorpedoSystem: {"_last_system_fire_time": float},
-    weapon_subsystems.TractorBeamSystem: {
-        "_was_firing": bool, "_next_emitter_index": int},
-    weapon_subsystems.PulseWeapon: {"_cooldown_remaining": float},
-    weapon_subsystems.TorpedoTube: {
-        "_num_ready": int, "_last_fire_time": float},
+    weapon_subsystems.TorpedoTube: {"_num_ready": int},
     # The subsystems' (PoweredSubsystem 4, ShieldSubsystem 1,
     # PowerSubsystem 9, CloakingSubsystem 3) are their native record's since
     # C runtime phase 2 Task 9: no descriptor.
@@ -280,7 +238,7 @@ def test_every_former_owned_field_is_an_owned_scalar():
             assert type(f) is nc.OwnedScalar, (cls.__name__, name)
             assert f._type is kind, (cls.__name__, name)
             n += 1
-    assert n == 20
+    assert n == 3
 
 
 def test_no_engine_class_declares_a_plain_owned_field():

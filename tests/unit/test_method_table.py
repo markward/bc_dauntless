@@ -390,8 +390,12 @@ ENGINE = {
 #: HandleIncreasePriority, _repair_queue, _clear_repair_queue); Task 13:
 #: ShipClass's 82 non-motion methods, and the cloak's
 #: _set_transition_duration deleted; Task 19: the sensors' known set and
-#: probe list and the radiation outage flag, 7).
-ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 3,
+#: probe list and the radiation outage flag, 7; Task 11: every App method of
+#: the weapon classes (Weapon, WeaponSystem, TorpedoSystem, PhaserSystem,
+#: TractorBeamSystem, PhaserBank, PulseWeapon, TractorBeam, TorpedoTube),
+#: 158 entries where Task 9 had 3 (11b: TorpedoTube._reload_slot_progress,
+#: the inspector's read)).
+ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 158,
          "ai": 80, "articulation": 12, "ship": 99}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -480,8 +484,32 @@ EXTENSIONS = {
         "SetPrimary", "SetRadius", "SetRepairComplexity", "SetRight",
         "SetTargetable", "SetUp", "_climb_to_ship", "_has_arc",
         "_owning_ship",)},
+    # C runtime phase 2 Task 11: the weapon family's engine-facing names
+    # where the deleted Python methods sat (methods/weapon.def).
+    *{("PhaserBank", n) for n in (
+        "IsBeamOn", "accumulate_dwell", "take_dwell",)},
+    *{("PhaserSystem", n) for n in (
+        "GetAimedWeapon", "SetAimedWeapon", "_can_engage",)},
+    *{("PulseWeapon", n) for n in (
+        "IsBeamOn", "_shot_cost", "accumulate_dwell", "take_dwell",)},
+    *{("TorpedoSystem", n) for n in (
+        "AddAmmoType", "CycleAmmoType", "GetCurrentAmmoSlot",
+        "GetSelectableAmmoSlots", "IsAmmoTypeSelectable",
+        "SetCurrentAmmoSlot", "_post_cant_fire", "_unload_all_tubes",)},
+    *{("TorpedoTube", n) for n in (
+        "_reload_slot_progress", "_resize_slots", "_restart_reloading_slots",
+        "_set_slot",)},
+    *{("TractorBeam", n) for n in (
+        "IsBeamOn", "accumulate_dwell", "take_dwell",)},
+    *{("TractorBeamSystem", n) for n in (
+        "IsEngaged", "_any_child_firing", "_wants_power",)},
     *{("WeaponSystem", n) for n in (
-        "IsDamaged", "IsDestroyed",)},
+        "GetFiringChains", "GetForceUpdate", "GetNumTargets", "GetNumWeapons",
+        "GetSingleFire", "GetTarget", "GetWeaponSystemType", "IsDamaged",
+        "IsDestroyed", "IsDumbFire", "IsMemberOfGroup", "IsSkewFire",
+        "SetSingleFire", "SetTarget", "SetWeaponSystemType",
+        "_active_chain_groups", "_add_target", "_can_engage",
+        "_target_members",)},
     # C runtime phase 2 Task 13: ShipClass's engine-facing names, where the
     # deleted Python methods sat (ships_native.h).
     *{("ShipClass", n) for n in (

@@ -537,13 +537,12 @@ def test_owned_ref_list_reads_a_tuple_of_objects():
     _h.combat_set_ids(_row(o), fid, [-2, _row(c)])
     got = o.tl
     assert len(got) == 2 and got[0] is b and got[1] is c
-    # A member with no row (a test's forget_rows, Stage 3e) keeps its
-    # place, as -2.
-    o.tl = [a, b, c]
-    forget_row(a)
-    got = o.tl
-    assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
-    assert _h.combat_get_ids(_row(o), fid) == (-2, -2, _row(c))
+    # (A member made row-less by a test's forget_rows: the wipe parks this
+    # row too, and since C runtime phase 2 Task 11 a row's `_target_list`
+    # is the weapon record's, parked and re-derived by C under its own side
+    # list -- test_weapons_native's
+    # test_a_mirror_wipe_keeps_a_weapons_references -- not this stand-in
+    # descriptor's `tl_unnamed`.)
     o.tl = []
     assert o.tl == ()
 
@@ -710,17 +709,34 @@ OWNED_WEAPON = {
     "TractorBeamSystem": ["_next_emitter_index", "_was_firing",
                           "_engage_state"],
 }
-_OWNED_WEAPON_NAMES = {n for names in OWNED_WEAPON.values() for n in names}
+#: C runtime phase 2 Task 11: every kernel-written weapon field is the
+#: weapon's native record member but these, still owned descriptors
+#: (SetupProperties' `_charge_level` / `_num_ready` until Task 13; the
+#: ammo type, which has no record).
+STILL_DESCRIPTOR = {("_EnergyWeaponFireMixin", "_charge_level"),
+                    ("TorpedoTube", "_num_ready"),
+                    ("TorpedoAmmoType", "_available")}
+_OWNED_WEAPON_NAMES = {n for c, names in OWNED_WEAPON.items() for n in names
+                       if (c, n) in STILL_DESCRIPTOR}
 
 
 def test_weapon_fields_are_owned():
+    """Each kernel-written weapon field is an owned descriptor or, since
+    Task 11, a member of the weapon's native record with no class
+    attribute: the kernels' writes land where the App methods read."""
     import inspect
     from engine.appc import weapon_subsystems as ws
+    from tests.helpers import sub_members
     for cls_name, names in OWNED_WEAPON.items():
         cls = getattr(ws, cls_name)
         for n in names:
-            assert isinstance(inspect.getattr_static(cls, n), nc.OwnedField), (
-                cls_name, n)
+            if (cls_name, n) in STILL_DESCRIPTOR:
+                assert isinstance(inspect.getattr_static(cls, n),
+                                  nc.OwnedField), (cls_name, n)
+            else:
+                assert n in sub_members.names(), (cls_name, n)
+                with pytest.raises(AttributeError):
+                    inspect.getattr_static(cls, n)
 
 
 def _fight(mp, ticks, ops=("fire",) * 4 + ("fire_pulse", "player_torps")):
@@ -798,8 +814,8 @@ def test_target_list_and_held_target_read_back():
         system.StartFiring(foe)
         assert system.IsInTargetList(foe)
         assert system.GetNumTargets() == 1
-        assert system._held_target is foe
-        assert type(system._target_list) is tuple
+        assert _sm.get(system, '_held_target') is foe
+        assert type(_sm.get(system, '_target_list')) is tuple
         d = system.__dict__
         assert not ({"_target_list", "_held_target", "_fire_held"} & set(d))
 
@@ -828,16 +844,16 @@ def test_unnameable_target_reads_back_on_the_real_classes():
         system._add_target(ghost)
         assert system.GetNumTargets() == 2
         assert system.IsInTargetList(ghost) and system.IsInTargetList(foe)
-        assert system._target_list == (foe, ghost)
+        assert _sm.get(system, '_target_list') == (foe, ghost)
         assert _h.combat_get_ids(_row(system), nc._fid("_target_list")) \
             == (_row(foe), nc.REF_UNREPRESENTABLE)
         # A tick of the pump: the walk cannot name the ghost, so it does not
         # fire (a counted no-fire) and never rewrites the list.
         from engine import host_loop
         from engine.core.loop import TICK_DELTA
-        system._fire_held = True
+        _sm.put(system, _fire_held=True)
         host_loop._pump_held_weapons(list(scene.ships), TICK_DELTA)
-        assert system._target_list == (foe, ghost)
+        assert _sm.get(system, '_target_list') == (foe, ghost)
         assert nc.owned_ref_counts()["ref_list_mismatch"] == 0
 
 
@@ -906,7 +922,9 @@ def test_pulse_watcher_value_reads_the_row():
         assert "_value" not in w.__dict__
         assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.5
         nc.forget_rows()
-        assert w.__dict__["_value"] == 0.5
+        # The parked record answers (ruling T10-2: the value is the pulse
+        # record's, parked whole; nothing is handed back to the watcher).
+        assert "_value" not in w.__dict__
         assert w.GetWatchedVariable() == 0.5
 
 
@@ -926,7 +944,7 @@ def test_tube_capacity_change_mid_fight_resizes_both_lists():
         row = _h.combat_dump(_row(tube))
         assert len(row["_reload_timers"]) == n
         assert len(row["_reload_advanced_at"]) == n
-        assert len(tube._reload_timers) == len(tube._reload_advanced_at) == n
+        assert len(_sm.get(tube, '_reload_timers')) == len(_sm.get(tube, '_reload_advanced_at')) == n
         tube.SetNumReady(0)                 # every slot cooling from now
         tube._reload_delay = 1.0            # a short reload, for the test
         ships = list(scene.ships)
@@ -956,27 +974,15 @@ def test_a_kernel_written_target_is_kept_alive():
                  if b.Fire(foe, None)]
         assert fired, "no bank could fire at the foe"
         for bank in fired:
-            assert bank._target is foe
+            assert _sm.get(bank, '_target') is foe
             assert bank.__dict__.get("_target_keep") is foe
 
 
-def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):
-    """Review fix: off the main thread a watcher's value push is only
-    queued, so the row does not own it yet; the watcher must keep its own
-    `_value` until the drain pushes it (3a's rule for its watchers)."""
-    from engine.appc import weapon_subsystems as ws
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    cannon = ws.PulseWeapon("c")
-    assert handle_of(cannon) is not None
-    fresh = FloatRangeWatcher(0.625)
-    monkeypatch.setattr(nc, "_off_main", lambda: True)
-    cannon._charge_watcher = fresh
-    assert fresh.GetWatchedVariable() == 0.625
-    monkeypatch.setattr(nc, "_off_main", lambda: False)
-    nc.drain()
-    assert fresh.GetWatchedVariable() == 0.625
-    assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.625
-    assert "_value" not in fresh.__dict__       # the row owns it now
+# (test_charge_watcher_assigned_off_main_keeps_its_value left with ruling
+# T10-2: it pinned ChargeWatcherField's assignment of a watcher by hand. The
+# watcher is made and adopted by the C weapon_init, no SDK setter replaces
+# it, and an off-main watcher write is refused first --
+# test_weapons_native's test_an_off_main_watcher_write_is_refused_first.)
 
 
 def test_kernel_clear_of_a_ref_list_releases_its_referents():

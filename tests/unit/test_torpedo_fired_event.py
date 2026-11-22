@@ -70,7 +70,7 @@ def _armed_tube() -> TorpedoTube:
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
+    _sm.put(ship, _target=None)
     ship._target_subsystem = None
 
     system = TorpedoSystem("Torpedoes")
@@ -154,7 +154,7 @@ def test_pulse_weapons_do_not_post_torpedo_fired(clock, captured):
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
+    _sm.put(ship, _target=None)
     ship._target_subsystem = None
 
     system = PulseWeaponSystem("Pulse")

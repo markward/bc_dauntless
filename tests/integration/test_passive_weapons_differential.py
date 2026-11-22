@@ -24,6 +24,7 @@ load, and frames run in the host's order -- ops, N subsystem ticks, ops, N
 weapon steps -- with a few ops between weapon steps where the host's combat
 step would fire. That puts writes both before and after the weapons walk.
 """
+from tests.helpers import sub_members as _sm
 import random
 import sys
 
@@ -183,12 +184,12 @@ class _Scene:
         for w in self.weapons:
             if isinstance(w, TorpedoTube):
                 row.append((_t(w.GetNumReady()),
-                            tuple(_t(v) for v in w._reload_timers),
-                            tuple(_t(v) for v in w._reload_advanced_at)))
+                            tuple(_t(v) for v in _sm.get(w, '_reload_timers')),
+                            tuple(_t(v) for v in _sm.get(w, '_reload_advanced_at'))))
             else:
                 row.append((_t(w.GetChargeLevel()), _t(w.IsFiring()),
-                            _t(w._depleted),
-                            _t(getattr(w, "_cooldown_remaining", None))))
+                            _t(_sm.get(w, '_depleted')),
+                            _t(_sm.get(w, '_cooldown_remaining', None))))
         self.log.append(row)
 
     def run(self, seed, ticks_per_frame, kinds):

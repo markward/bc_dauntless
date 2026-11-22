@@ -54,10 +54,28 @@ class _Sub(ShipSubsystem):
     # is a sensors row (known, probes), and a row is one kind (C runtime
     # phase 2 Task 9 fix round 1), so the cloak's reserve drain is not it.
     DRAIN = nc.OwnedClassDefault(float, 0.5, key="_repair_complexity")
-    ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
     kids = nc.OwnedRefList("Subsystem", key="_children")
-    t = nc.OwnedRef("Object", key="_target")
     prop = nc.OwnedRef("Property", key="_property")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+class _SubTorps(ShipSubsystem):
+    """The slot map is a torpedo system's (C runtime phase 2 Task 11), and a
+    row is one kind: its own stand-in, not the sensors one."""
+    ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+class _SubRef(ShipSubsystem):
+    """An OwnedRef over a field still held by one (the warp engine's
+    `_placement`): a weapon's `_target` is a C member since C runtime phase
+    2 Task 11, its referent kept in the C keep `_target_keep`, not in a
+    descriptor's."""
+    t = nc.OwnedRef("Object", key="_placement")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
         pass
@@ -417,7 +435,7 @@ def test_class_default_refusal_and_off_main_del():
 # ── OwnedSlotMap ──────────────────────────────────────────────────────────
 
 def test_slot_map_reads_a_fresh_dict_and_lookup():
-    o = _sub()
+    o = _sub(_SubTorps)
     a, b, plain = _ammo_row(), _ammo_row(), _Plain()
     o.ammo = {0: a, 1: None, 2: plain, 3: b}
     got = o.ammo
@@ -426,19 +444,19 @@ def test_slot_map_reads_a_fresh_dict_and_lookup():
     assert list(got) == [0, 1, 2, 3]        # dict order kept
     ids = _h.combat_get_ids(_row(o), nc._fid("_ammo_by_slot"))
     assert ids == (0, _row(a), 1, -1, 2, -2, 3, _row(b))
-    f = _Sub.__dict__["ammo"]
+    f = _SubTorps.__dict__["ammo"]
     assert f._lookup(o, 0) is a and f._lookup(o, 2) is plain
     assert f._lookup(o, 1) is None and f._lookup(o, 9) is None
     got[5] = a                              # editing the copy changes nothing
     assert 5 not in o.ammo
     _no_owned_name_in_dict(o)
-    r = _Sub()
+    r = _SubTorps()
     r.ammo = {1: a}
     assert r.ammo == {1: a} and f._lookup(r, 1) is a and f._lookup(r, 0) is None
 
 
 def test_slot_map_refusals_and_round_trip():
-    o = _sub()
+    o = _sub(_SubTorps)
     a = _ammo_row()
     o.ammo = {0: a}
     for bad in (None, [a], {"0": a}, {2 ** 70: a}, {1.0: a}):
@@ -588,7 +606,7 @@ def test_value_kinds_off_main_are_queued(name, value, want):
 
 
 def test_slot_map_off_main_is_queued():
-    o, a = _sub(), _ammo_row()
+    o, a = _sub(_SubTorps), _ammo_row()
 
     def write():
         o.ammo = {3: a}
@@ -601,7 +619,7 @@ def test_slot_map_off_main_is_queued():
 # ── OwnedRef: the -2 keep and lazy= ───────────────────────────────────────
 
 def test_owned_ref_keeps_an_unnameable_referent_in_the_keep():
-    o, plain = _sub(), _Plain()
+    o, plain = _sub(_SubRef), _Plain()
     o.t = plain
     assert o.t is plain
     assert o.__dict__["t_keep"] is plain
@@ -614,7 +632,7 @@ def test_owned_ref_keeps_an_unnameable_referent_in_the_keep():
     assert o.t is plain and "t_keep" not in o.__dict__
     nc.register(o, "Subsystem")
     assert o.t is plain
-    assert _h.combat_get_ref(_row(o), nc._fid("_target")) == -2
+    assert _h.combat_get_ref(_row(o), nc._fid("_placement")) == -2
     _no_owned_name_in_dict(o)
 
 
@@ -809,18 +827,32 @@ def _on_thread(fn):
     return v
 
 
-# The vehicles are a weapon's owned fields (C runtime phase 2 Task 9: a
-# subsystem's own -- `_radius`, `_parent_ship`, `_direction`, `_children`
-# -- are its native record's, and an off-main write to it is refused).
+# The vehicles are owned fields still held by descriptors: a weapon's
+# kept SetupProperties scalars (`_charge_level`), and, for a reference, a
+# point and a reference list, an Object-row stand-in's (C runtime phase 2
+# Task 9: a subsystem's own -- `_radius`, `_parent_ship`, `_direction`,
+# `_children` -- are its native record's; Task 11: so are a weapon's
+# `_held_target`, `_target_offset`, `_target_list`. An off-main write to a
+# record is refused, so those are no vehicles for a queued write).
 
 def _bank():
     from engine.appc.weapon_subsystems import PhaserBank
     return PhaserBank("S")
 
 
-def _system():
-    from engine.appc.weapon_subsystems import WeaponSystem
-    return WeaponSystem("S")
+class _ObjRyw(NativeBase):
+    tsub = nc.OwnedRef("Subsystem", key="_target_subsystem")
+    off = nc.OwnedOffset(key="_manual_target_offset")
+    cons = nc.OwnedRefList("Subsystem", key="_powered_consumers")
+
+    def GetObjID(self):
+        return 1
+
+
+def _ryw():
+    o = _ObjRyw()
+    nc.register(o, "Object")
+    return o
 
 
 def test_an_off_main_scalar_read_sees_its_queued_write():
@@ -839,30 +871,29 @@ def test_an_off_main_scalar_read_sees_its_queued_write():
 
 
 def test_an_off_main_ref_read_sees_its_queued_write():
-    o = _system()
-    ship = _ship()
-    nc.register(ship, "Object")
+    o = _ryw()
+    sub = _sub()
 
     def write_then_read():
-        o._held_target = ship
-        return o._held_target
-    assert _on_thread(write_then_read) is ship
-    assert o._held_target is None
+        o.tsub = sub
+        return o.tsub
+    assert _on_thread(write_then_read) is sub
+    assert o.tsub is None
     nc.drain()
-    assert o._held_target is ship
+    assert o.tsub is sub
 
 
 def test_an_off_main_point_read_sees_its_queued_write():
-    o = _bank()
+    o = _ryw()
 
     def write_then_read():
-        o._target_offset = TGPoint3(0.0, 0.0, 1.0)
-        d = o._target_offset
+        o.off = TGPoint3(0.0, 0.0, 1.0)
+        d = o.off
         return (d.x, d.y, d.z)
     assert _on_thread(write_then_read) == (0.0, 0.0, 1.0)
-    assert o._target_offset is None
+    assert o.off is None
     nc.drain()
-    assert o._target_offset.z == 1.0
+    assert o.off.z == 1.0
 
 
 def test_off_main_set_at_and_del_compose_over_the_row():
@@ -913,21 +944,19 @@ def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
     """R1: the drain applies an entry before it leaves the queue, so a
     worker read overlapping it sees the entry (in the queue or the row):
     the second child is never built without the first."""
-    parent = _system()
-    a, b = _ship(), _ship()
-    nc.register(a, "Object")
-    nc.register(b, "Object")
+    parent = _ryw()
+    a, b = _sub(), _sub()
     real = nc._push_owned_queued
     seen = []
 
     def add(t):
-        parent._target_list = list(parent._target_list) + [t]
+        parent.cons = list(parent.cons) + [t]
 
     def wrapper(obj, arg):
         if not seen and obj is parent:
             def worker():
                 add(b)
-                return tuple(parent._target_list)
+                return tuple(parent.cons)
             seen.append(_on_thread(worker))   # mid-entry, before its write
         return real(obj, arg)
     monkeypatch.setattr(nc, "_push_owned_queued", wrapper)
@@ -935,7 +964,7 @@ def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
     nc.drain()
     nc.drain()
     assert seen == [(a, b)]
-    assert tuple(parent._target_list) == (a, b)
+    assert tuple(parent.cons) == (a, b)
 
 
 def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
@@ -983,14 +1012,14 @@ def test_the_overlay_never_hands_out_or_edits_a_queued_value():
 
 def test_an_off_main_point_read_is_a_copy():
     """R3: editing the point an off-main read returned changes nothing."""
-    o = _bank()
+    o = _ryw()
     p = TGPoint3(0.0, 0.0, 1.0)
 
     def work():
-        o._target_offset = p
-        got = o._target_offset
+        o.off = p
+        got = o.off
         got.x = 5.0
-        return got is p, o._target_offset.x
+        return got is p, o.off.x
     alias, x = _on_thread(work)
     assert not alias and x == 0.0 and p.x == 0.0
 

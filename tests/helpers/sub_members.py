@@ -11,8 +11,9 @@ make a plain instance attribute nothing reads. ``put`` is that raw write
 code calls the App methods; only tests use these.
 
 An object that is no ShipSubsystem (a torpedo's own ``_radius``, a UI
-widget's ``_children``, a test double) and a name the record does not hold
-(a weapon's descriptor, Task 11's) keep the attribute, as before.
+widget's ``_children``, a test double) keeps the attribute, as before, and
+so does a weapon member the record does not hold (Task 11: the weapon parts
+and kinds answer for their own classes only).
 """
 import _dauntless_host as _h
 
@@ -51,5 +52,10 @@ def get(obj, name, *default):
     reference as its object (None for none); ``getattr(obj, name[,
     default])`` for anything else."""
     if _native(obj, name):
-        return _h.subsystem_members(obj)[name]
+        try:
+            return _h.subsystem_member(obj, name)
+        except KeyError:
+            pass
+        # A weapon member the record does not hold (Task 11: a part or
+        # kind of another class): the attribute read, as before.
     return getattr(obj, name, *default)

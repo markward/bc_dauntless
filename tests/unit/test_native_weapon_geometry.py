@@ -427,12 +427,12 @@ def test_torpedo_aim_point_matches(world):
         w.warbird.SetScale(rng.choice((1.0, 3.0, rng.uniform(0.2, 5.0))))
         tube = rng.choice(w.tubes + w.cannons)
         if i % 4 == 0:
-            tube._target_offset = None
+            _sm.put(tube, _target_offset=None)
         elif i % 4 == 1:                    # a subsystem mount of the target
             hull = rng.choice(list(_sm.get(w.warbird._phaser_system, '_children')))
-            tube._target_offset = hull.GetPosition()
+            _sm.put(tube, _target_offset=hull.GetPosition())
         else:
-            tube._target_offset = _rand_vec(rng, 4.0)
+            _sm.put(tube, _target_offset=_rand_vec(rng, 4.0))
         target = w.warbird if i % 31 else None
         if i % 37 == 0:
             w.warbird.SetDead()
@@ -480,9 +480,9 @@ def test_pulse_launch_matches(world):
         cannon = rng.choice(w.cannons)
         _mount_random(rng, cannon)
         if i % 3 == 0:
-            cannon._target_offset = _rand_vec(rng, 2.0)
+            _sm.put(cannon, _target_offset=_rand_vec(rng, 2.0))
         else:
-            cannon._target_offset = None
+            _sm.put(cannon, _target_offset=None)
         speed = rng.choice((0.0, -1.0, rng.uniform(0.5, 30.0), 3.0))
         lifetime = rng.choice((8.0, rng.uniform(0.01, 20.0), 100.0))
         _h.combat_set_f(_slot(cannon), nc._fid("launch_speed"), speed)
@@ -492,7 +492,7 @@ def test_pulse_launch_matches(world):
         if i % 41 == 0:                      # target on the muzzle: dist < 1e-6
             m = ss.subsystem_world_position(cannon)
             w.warbird.SetTranslateXYZ(m.x, m.y, m.z)
-            cannon._target_offset = None
+            _sm.put(cannon, _target_offset=None)
         want = ref._solve_pulse_launch_direction(cannon, w.vorcha, w.warbird, mod)
         got = _h.combat_test_solve_pulse_launch_direction(
             _slot(cannon), _slot(w.vorcha), _slot(w.warbird), False)
@@ -509,7 +509,7 @@ def test_pulse_launch_edges(world):
     w.vorcha.SetMatrixRotation(TGMatrix3())
     w.vorcha.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     _sm.put(cannon, _position=TGPoint3(0.0, 0.0, 0.0))
-    cannon._target_offset = None
+    _sm.put(cannon, _target_offset=None)
     w.warbird.SetScale(1.0)
     w.warbird.SetTranslateXYZ(0.0, 100.0, 0.0)
     cases = (
@@ -667,7 +667,7 @@ def test_pulse_launch_with_no_ship_uses_zero_velocity(world):
         _place(rng, w.warbird, spread=100.0)
         w.vorcha.SetVelocity(_rand_vec(rng, 6.0))     # must be ignored
         w.warbird.SetVelocity(_rand_vec(rng, 3.0))
-        cannon._target_offset = None
+        _sm.put(cannon, _target_offset=None)
         mod = _fake_mod(7.0, 50.0)
         want = ref._solve_pulse_launch_direction(cannon, None, w.warbird, mod)
         got = _h.combat_test_solve_pulse_launch_direction(
@@ -687,7 +687,7 @@ def test_pulse_launch_n_below_epsilon_is_none(world):
     w.vorcha.SetMatrixRotation(TGMatrix3())
     w.vorcha.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
     _sm.put(cannon, _position=TGPoint3(0.0, 0.0, 0.0))
-    cannon._target_offset = None
+    _sm.put(cannon, _target_offset=None)
     w.warbird.SetScale(1.0)
     w.warbird.SetTranslateXYZ(0.0, 10.0, 0.0)
     # speed 0, target velocity -10 along y: v_eff = 10, t = 1, pred.y =

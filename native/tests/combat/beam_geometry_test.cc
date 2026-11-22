@@ -134,7 +134,7 @@ TEST(BeamGeometry, DwellFlushesOnlyWhenBeamOnAndPastThreshold) {
     EXPECT_EQ(r.flushed, std::nextafter(0.5, 1.0) + 0.25);
     EXPECT_EQ(r.new_dwell, 0.0);
     // Reports only: the row is untouched.
-    EXPECT_EQ(w.m.subsystem(bank)->_dwell, std::nextafter(0.5, 1.0));
+    EXPECT_EQ(w.m.subsystem(bank)->energy()._dwell, std::nextafter(0.5, 1.0));
 }
 
 TEST(BeamGeometry, DwellNanCountdownIsNotBeamOn) {

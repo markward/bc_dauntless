@@ -54,7 +54,6 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
 //   host_bindings.cc  the native target rating and the native
@@ -117,6 +116,10 @@
 // call_native resolves; the native TestCourseOverride's App calls are made
 // the same way from the start. A SLOT getter (GetObjID) has no C function
 // and is read by attribute.)
+// (Task 11 removed Torpedo.GetTargetID's `target.GetObjID()` and StartFiring's
+// stock-descriptor capture of the weapon systems' owned fields: the
+// target's C function is called, and the engage's writes are the weapon
+// family's C functions, weapons_native.h.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):

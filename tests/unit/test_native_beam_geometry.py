@@ -222,27 +222,27 @@ def test_dwell_matches(world):
     for i in range(CASES):
         bank = rng.choice(banks)
         mode = i % 10
-        bank._firing = rng.random() < 0.8
-        bank._beam_on_countdown = {
+        _sm.put(bank, _firing=rng.random() < 0.8)
+        _sm.put(bank, _beam_on_countdown={
             1: 0.0, 2: NAN, 3: -0.0, 4: 1e-300,
-        }.get(mode, rng.choice((0.0, -0.1, 0.3, 0.66)))
-        bank._dwell = {
+        }.get(mode, rng.choice((0.0, -0.1, 0.3, 0.66))))
+        _sm.put(bank, _dwell={
             5: 0.5, 6: NAN, 7: math.nextafter(0.5, 1.0),
             8: math.nextafter(0.5, 0.0),
-        }.get(mode, rng.uniform(0.0, 1.0))
+        }.get(mode, rng.uniform(0.0, 1.0)))
         dt = rng.choice((1.0 / 60.0, 0.1, 0.0, 0.5, rng.uniform(0.0, 0.3)))
         got = _h.combat_test_accumulate_dwell(_slot(bank), dt)
         want = bank.accumulate_dwell(dt)
         assert (got[0].hex(), got[1].hex()) == (
-            float(want).hex(), float(bank._dwell).hex()), mode
+            float(want).hex(), float(_sm.get(bank, '_dwell')).hex()), mode
         # The binding reports and writes nothing: the row still holds the
         # value the Python wrote LAST iteration's pushes, so re-prime it.
-        bank._dwell = rng.choice((0.0, 0.25, 0.5, 0.75, NAN, -0.0))
+        _sm.put(bank, _dwell=rng.choice((0.0, 0.25, 0.5, 0.75, NAN, -0.0)))
         got = _h.combat_test_take_dwell(_slot(bank))
-        before = bank._dwell
+        before = _sm.get(bank, '_dwell')
         want = bank.take_dwell()
         assert (got[0].hex(), got[1].hex()) == (
-            float(want).hex(), float(bank._dwell).hex())
+            float(want).hex(), float(_sm.get(bank, '_dwell')).hex())
         assert float(got[0]).hex() == float(before).hex()
         assert got[1].hex() == (0.0).hex()
 
@@ -250,22 +250,22 @@ def test_dwell_matches(world):
 def test_dwell_exact_boundary(world):
     w = world
     bank = w.phasers[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
     for dwell in (0.5, math.nextafter(0.5, 1.0), math.nextafter(0.5, 0.0)):
-        bank._dwell = dwell
+        _sm.put(bank, _dwell=dwell)
         got = _h.combat_test_accumulate_dwell(_slot(bank), 0.0166)
         want = bank.accumulate_dwell(0.0166)
         assert got[0].hex() == float(want).hex()
-        assert got[1].hex() == float(bank._dwell).hex()
+        assert got[1].hex() == float(_sm.get(bank, '_dwell')).hex()
 
 
 def test_dwell_does_not_write(world):
     w = world
     bank = w.phasers[0]
-    bank._firing = True
-    bank._beam_on_countdown = 0.0
-    bank._dwell = 0.7
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=0.0)
+    _sm.put(bank, _dwell=0.7)
     _h.combat_test_accumulate_dwell(_slot(bank), 0.1)
     _h.combat_test_take_dwell(_slot(bank))
     assert _h.combat_dump(_slot(bank))["_dwell"] == 0.7

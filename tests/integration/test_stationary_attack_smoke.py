@@ -5,6 +5,7 @@ turns toward target's predicted intercept point.
 
 D2 smoke: after one Update call, ship's _speed_setpoint shows
 zero speed and TurnTowardLocation was called toward the target."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -33,7 +34,7 @@ def _build_scene_with_target(target_distance: float = 200.0):
     # StationaryAttack reads GetTorpedoSystem().GetCurrentAmmoType().GetLaunchSpeed()
     # for predicted intercept; install ammo with non-zero launch speed.
     ours._torpedo_system = TorpedoSystem("T")
-    ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(ours._torpedo_system, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, target_distance, 0)
     target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)

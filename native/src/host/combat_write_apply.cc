@@ -298,7 +298,14 @@ void clear() {
     const auto property = static_cast<std::size_t>(dauntless::combat::Kind::Property);
     const auto ai_node = static_cast<std::size_t>(dauntless::combat::Kind::AiNode);
     const auto condition = static_cast<std::size_t>(dauntless::combat::Kind::Condition);
-    for (std::size_t k = 0; k < std::size(table().kinds); ++k) {
+    // The Subsystem kind first: a weapon's parked references (subsystems::
+    // park, C runtime phase 2 Task 11) are looked up here, by handle, in the
+    // Object and Ammo tables, which must still hold their entries.
+    const auto subsystem = static_cast<std::size_t>(dauntless::combat::Kind::Subsystem);
+    std::vector<std::size_t> order{subsystem};
+    for (std::size_t k = 0; k < std::size(table().kinds); ++k)
+        if (k != subsystem) order.push_back(k);
+    for (const std::size_t k : order) {
         std::vector<Entry>& v = table().kinds[k];
         // A property template's, AI node's or condition's record is a native
         // object, not a mirror row (mirror.h THE NATIVE PROPERTY OBJECT, THE

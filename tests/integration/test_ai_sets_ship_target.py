@@ -55,7 +55,7 @@ def test_ai_sets_ship_target_for_torpedo_homing(game_context):
     ours._sensor_subsystem = SensorSubsystem("Sensors")
     ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
     ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
-    ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(ours._torpedo_system, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Attacker")
 
     target = ShipClass(); target.SetTranslateXYZ(0, 150, 0)
@@ -93,7 +93,7 @@ def test_select_target_node_gains_focus_when_dispatched(game_context):
     ours._sensor_subsystem = SensorSubsystem("Sensors")
     ours._phaser = PhaserSystem("P"); _sm.put(ours._phaser, _parent_ship=ours)
     ours._torpedo_system = TorpedoSystem("T"); _sm.put(ours._torpedo_system, _parent_ship=ours)
-    ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(ours._torpedo_system, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Attacker")
     target = ShipClass(); target.SetTranslateXYZ(0, 150, 0)
     target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)

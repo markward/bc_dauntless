@@ -117,13 +117,13 @@ bool parent_is_on(const SubsystemRow& parent) {
 double shot_cost(const Mirror& m, const SubsystemRow& s) {
     const Globals& g = m.globals();
     double scale;
-    switch (s._power_setting) {
+    switch (s.energy()._power_setting) {
         case 0: scale = g.PULSE_COST_SCALE_0; break;
         case 1: scale = g.PULSE_COST_SCALE_1; break;
         case 2: scale = g.PULSE_COST_SCALE_2; break;
         default: fall_back("power setting outside the cost table");
     }
-    return s._normal_discharge_rate * scale;
+    return s.energy()._normal_discharge_rate * scale;
 }
 
 // _EnergyWeaponFireMixin.CanFire (weapon_subsystems.py:813), with `pulse`
@@ -141,21 +141,21 @@ CanFireResult energy_can_fire(const Mirror& m, int64_t h, bool pulse) {
     if (pulse) {
         // 1e-9: PulseWeapon._charge_gate's inline literal
         // (weapon_subsystems.py:2845 when ported).
-        if (!(self._charge_level >= shot_cost(m, self) - 1e-9)) return r;
+        if (!(self.energy()._charge_level >= shot_cost(m, self) - 1e-9)) return r;
     } else {
-        if (self._depleted) {
-            if (self._charge_level < self._min_firing_charge) return r;
+        if (self.energy()._depleted) {
+            if (self.energy()._charge_level < self.energy()._min_firing_charge) return r;
             r.clear_depleted = true;  // self._depleted = False (reported)
         }
-        if (!(self._charge_level > 0.0)) return r;
+        if (!(self.energy()._charge_level > 0.0)) return r;
         // A phaser bank lights only at MinFiringCharge, fresh or after
         // draining; once lit it fires down to 0. Measured on the original
         // (stbc-oracle results_win_charge: Galaxy and Sovereign banks preset
         // to 0.1-2.9 never fire, and light the moment they recharge to 3.0;
         // the Kessok's charge-3 bank in phaser_high_front_57_charge3 lit at
         // 4.01). Tractors share this gate and are unmeasured, so phasers only.
-        if (self.weapon_kind == kPhaserBank && !self._firing &&
-            self._charge_level < self._min_firing_charge)
+        if (self.weapon_kind == kPhaserBank && !self.weapon()._firing &&
+            self.energy()._charge_level < self.energy()._min_firing_charge)
             return r;
     }
     const double combined =
@@ -186,7 +186,7 @@ int64_t current_ammo_handle(const Mirror& m,
     const SubsystemRow* parent = &torpedo_system;
     if (parent->weapon_kind != kTorpedoSystem)
         fall_back("tube parent is not a torpedo system");
-    const std::vector<int64_t>& slots = parent->_ammo_by_slot;  // [slot, h, ...]
+    const std::vector<int64_t>& slots = parent->torpedo_system()._ammo_by_slot;  // [slot, h, ...]
     if (slots.empty()) return -1;  // GetCurrentAmmoType: None
     // GetCurrentAmmoSlot (weapon_subsystems.py:2063): the explicit selection
     // when populated, else the lowest populated slot.
@@ -194,10 +194,10 @@ int64_t current_ammo_handle(const Mirror& m,
     bool found_selected = false;
     for (size_t i = 0; i + 1 < slots.size(); i += 2) {
         slot = (i == 0) ? slots[i] : std::min(slot, slots[i]);
-        if (parent->_selected_slot != -1 && slots[i] == parent->_selected_slot)
+        if (parent->torpedo_system()._selected_slot != -1 && slots[i] == parent->torpedo_system()._selected_slot)
             found_selected = true;
     }
-    if (found_selected) slot = parent->_selected_slot;
+    if (found_selected) slot = parent->torpedo_system()._selected_slot;
     int64_t ammo_h = -1;
     for (size_t i = 0; i + 1 < slots.size(); i += 2) {
         if (slots[i] == slot) { ammo_h = slots[i + 1]; break; }
@@ -241,14 +241,14 @@ CanFireResult tube_can_fire(const Mirror& m, int64_t h, double now) {
     // apart and Quad all four at once (stbc-oracle sweep/torp_spread*.json).
     {
         const double last = (parent->weapon_kind == kTorpedoSystem)
-                                ? parent->_last_system_fire_time
+                                ? parent->torpedo_system()._last_system_fire_time
                                 : -1000.0;
         const double since = now - last;
-        if (since <= 0.5 && !(self._skew_fire && since == 0.0)) return r;
+        if (since <= 0.5 && !(self.tube()._skew_fire && since == 0.0)) return r;
     }
-    if (self._num_ready <= 0) return r;
+    if (self.tube()._num_ready <= 0) return r;
     if (leaf_is_disabled(self)) return r;  // self.IsDisabled(): a plain Weapon
-    if (now - self._last_fire_time < self._immediate_delay) return r;
+    if (now - self.tube()._last_fire_time < self.tube()._immediate_delay) return r;
     if (ammo_exhausted(m, parent)) return r;
     r.ok = true;
     return r;
@@ -299,7 +299,7 @@ CanFireResult can_fire(const Mirror& m, int64_t bank, double now) {
             return energy_can_fire(m, bank, false);
         case kPulseWeapon:
             // PulseWeapon.CanFire (:2847): cooldown first.
-            if (s._cooldown_remaining > 0.0) return CanFireResult{};
+            if (s.pulse()._cooldown_remaining > 0.0) return CanFireResult{};
             return energy_can_fire(m, bank, true);
         case kTorpedoTube:
             return tube_can_fire(m, bank, now);
@@ -317,7 +317,7 @@ double pulse_shot_cost(const Mirror& m, const SubsystemRow& cannon) {
 // Python (PULSE_DAMAGE_SCALE_0..2) as shot_cost's is.
 double pulse_damage_scale(const Mirror& m, const SubsystemRow& cannon) {
     const Globals& g = m.globals();
-    switch (cannon._power_setting) {
+    switch (cannon.energy()._power_setting) {
         case 0: return g.PULSE_DAMAGE_SCALE_0;
         case 1: return g.PULSE_DAMAGE_SCALE_1;
         case 2: return g.PULSE_DAMAGE_SCALE_2;
