@@ -15,7 +15,7 @@ import logging
 import pytest
 
 import App
-from tests.helpers import host_frame_source
+from tests.helpers import hit_present_spy, host_frame_source
 
 try:
     import _dauntless_host as _h
@@ -44,12 +44,19 @@ def _clean():
 
 @pytest.fixture
 def calls(monkeypatch):
-    """Every bank sound delivered, as (what, bank name), in order."""
+    """Every bank sound delivered, as (what, bank name), in order. The
+    FIRE_SOUND and LOOP_STOP deliveries are C (C runtime phase 2 Task 11:
+    no `_play_fire_sfx` / `_stop_loop_sound` to patch), so the drain's
+    TEST-ONLY delivery stub records them in their place."""
     log = []
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                        lambda self: log.append(("play", self.GetName())))
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_stop_loop_sound",
-                        lambda self: log.append(("stop", self.GetName())))
+    what = {eq.FIRE_SOUND: "play", eq.LOOP_STOP: "stop"}
+
+    def stub(kind, ops):
+        if kind not in what:
+            return NotImplemented
+        log.append((what[kind], ops[0].GetName()))
+        return None
+    hit_present_spy.stub_every_delivery(monkeypatch, stub)
     return log
 
 
@@ -171,7 +178,7 @@ def test_delivery_acts_at_once(monkeypatch, events):
         seen.append(eq.deferring())
         ws._post_weapon_fired(self, target)
         seen.append(len(events))
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, bank)
     assert seen == [False, 1]
@@ -204,8 +211,8 @@ def test_the_tick_flush_is_its_own_profiler_row(monkeypatch, profiler):
     under the row the scope sits in."""
     fp = profiler
     stack = []
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                        lambda self: stack.append(list(fp._scope_stack)))
+    hit_present_spy.on_fire_sound(
+        monkeypatch, lambda bank: stack.append(list(fp._scope_stack)))
     nc.configure({})
     fp.begin_frame()
     with fp.scope("sim"):
@@ -272,7 +279,7 @@ def test_a_row_forgotten_by_a_delivery_keeps_its_later_entries(monkeypatch):
         log.append(("play", bank.GetName()))
         if bank is a:
             forget_row(b)
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         _post_native(eq.FIRE_SOUND, handle_of(b))
@@ -295,7 +302,7 @@ def test_a_reset_by_a_delivery_stops_its_batch(monkeypatch):
         log.append(("play", bank.GetName()))
         if bank is a:
             eq.reset()
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         _post_native(eq.FIRE_SOUND, handle_of(b))
@@ -322,7 +329,7 @@ def _failing(monkeypatch, log, bad=("B", "C")):
         if self.GetName() in bad:
             raise _Boom("bank " + self.GetName())
         log.append(self.GetName())
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
 
 
 def test_play_logs_a_failing_entry_and_carries_on(monkeypatch, caplog):
@@ -378,7 +385,8 @@ def _session(appends, monkeypatch, log):
             for h in appends:
                 _post_native(eq.FIRE_SOUND, h)
             eq.session_ended()
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
+    return play
 
 
 def test_a_session_started_by_a_delivery_delivers_at_its_end(monkeypatch):
@@ -402,14 +410,13 @@ def test_a_nested_session_error_is_raised_by_the_outermost_flush(
     of the nested session's does not stop C, and is raised after it."""
     log = []
     a, b, c = _bank("A"), _bank("B"), _bank("C")
-    _session([handle_of(b)], monkeypatch, log)
-    play = ws._EnergyWeaponFireMixin._play_fire_sfx
+    play = _session([handle_of(b)], monkeypatch, log)
 
     def failing(self):
         if self.GetName() == "B":
             raise _Boom("nested")
         play(self)
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", failing)
+    hit_present_spy.on_fire_sound(monkeypatch, failing)
     monkeypatch.setattr(eq, "_strict", lambda: True)
     with pytest.raises(_Boom, match="nested"):
         with eq.scope():
@@ -495,7 +502,7 @@ def test_a_session_started_by_a_delivery_defers_then_delivers_nested(
                 _post_native(eq.FIRE_SOUND, handle_of(b))
                 eq.post(eq.FIRE_SOUND, d)       # Python: queued too
                 assert len(log) == 1        # nothing delivered mid-session
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(monkeypatch, play)
     with eq.scope():
         eq.post(eq.FIRE_SOUND, a)
         eq.post(eq.FIRE_SOUND, c)
@@ -604,7 +611,7 @@ def _beam_edge(bank, target):
     if eq.deferring():
         eq.post(eq.FIRE_SOUND, bank)
     else:
-        bank._play_fire_sfx()
+        _h.effect_deliver_now(eq.FIRE_SOUND, bank)  # the C delivery, now
     return True
 
 
@@ -641,9 +648,9 @@ def test_stop_loop_sound_stops_and_clears_the_handle():
             stopped.append(1)
     bank = _bank("A")
     bank._loop_handle = Handle()
-    bank._stop_loop_sound()
+    _h.effect_deliver_now(eq.LOOP_STOP, bank)   # the C delivery (Task 11)
     assert stopped == [1] and bank._loop_handle is None
-    bank._stop_loop_sound()                 # no handle: nothing
+    _h.effect_deliver_now(eq.LOOP_STOP, bank)   # no handle: nothing
     assert stopped == [1]
 
 
@@ -675,16 +682,23 @@ def test_stopping_a_loop_that_played_before_the_scope_stops_it_once():
     assert stopped == [True] and bank._loop_handle is None
 
 
+def _producer(kind, *ops):
+    """A tube's producer, as the kernels and the C launch make it (C runtime
+    phase 2 Task 11: the deleted `tube._broadcast_*` bodies are the kinds'
+    C deliveries, which queue themselves while the queue defers)."""
+    return lambda: _h.effect_deliver_now(kind, *ops)
+
+
 def test_tube_producers_are_queued(events, monkeypatch):
     tube, torp = ws.TorpedoTube("Tube"), ws.PhaserBank("Torp")
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: None)
-    assert _deferred(tube._broadcast_weapon_fire_failed) == [
+    assert _deferred(_producer(eq.WEAPON_FIRE_FAILED, tube)) == [
         (eq.WEAPON_FIRE_FAILED, (tube,))]
-    assert _deferred(tube._broadcast_torpedo_fired, torp) == [
+    assert _deferred(_producer(eq.TORPEDO_FIRED, tube, torp)) == [
         (eq.TORPEDO_FIRED, (tube, torp))]
-    assert _deferred(tube._broadcast_ammo_consumed_if_player) == [
+    assert _deferred(_producer(eq.AMMO_CONSUMED, tube)) == [
         (eq.AMMO_CONSUMED, (tube,))]
-    assert _deferred(tube._broadcast_reload) == [
+    assert _deferred(_producer(eq.TORPEDO_RELOAD, tube)) == [
         (eq.TORPEDO_RELOAD, (tube,))]
     assert [e[0] for e in events] == [
         App.ET_WEAPON_FIRE_FAILED, App.ET_TORPEDO_FIRED,
@@ -696,18 +710,18 @@ def test_ammo_consumed_reads_the_player_gate_at_delivery(events,
                                                          monkeypatch):
     """The gate (is the firing ship the player?) is read when the entry is
     delivered, not when it is queued."""
-    tube, ship = ws.TorpedoTube("Tube"), _bank("Ship")
-    monkeypatch.setattr(tube, "_climb_to_ship", lambda: ship, raising=False)
+    tube, ship = ws.TorpedoTube("Tube"), App.ShipClass_Create("Ship")
+    _sm.put(tube, _parent_ship=ship)    # the C climb's (Task 11: no patch)
     player = [None]
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: player[0])
     with eq.scope():
-        tube._broadcast_ammo_consumed_if_player()   # not the player yet
+        _producer(eq.AMMO_CONSUMED, tube)()     # not the player yet
         player[0] = ship
     assert [(e[0], e[1], e[2]) for e in events] == [
         (App.ET_TORPEDO_AMMO_CONSUMED, tube, ship)]
     events.clear()
     with eq.scope():
-        tube._broadcast_ammo_consumed_if_player()   # the player now...
+        _producer(eq.AMMO_CONSUMED, tube)()     # the player now...
         player[0] = None                            # ...not at delivery
     assert events == []
 
@@ -731,8 +745,8 @@ def test_cant_fire_posted_while_deferring_raises_when_strict(events,
 
 def test_tube_producers_act_at_once_outside(events):
     tube = ws.TorpedoTube("Tube")
-    tube._broadcast_weapon_fire_failed()
-    tube._broadcast_reload()
+    _producer(eq.WEAPON_FIRE_FAILED, tube)()
+    _producer(eq.TORPEDO_RELOAD, tube)()
     assert [e[0] for e in events] == [App.ET_WEAPON_FIRE_FAILED,
                                       App.ET_TORPEDO_RELOAD]
 

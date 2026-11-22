@@ -71,7 +71,7 @@ class Queued:
                                   self.tick()))
                 _h.effect_deliver_now(FIRE_SOUND, *ops)
                 if state_probe.read(bank, "_loop_handle", None) is None:
-                    bank.__dict__["_loop_handle"] = StandInLoop()
+                    bank._loop_handle = StandInLoop()   # its dict slot
                 return None
             if kind == LOOP_STOP:
                 bank = ops[0]

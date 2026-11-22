@@ -60,19 +60,19 @@ def _charge(sys_):
 def test_phaser_target_in_another_set_is_out_of_range(galaxy_red):
     ship = galaxy_red
     target = _placed_target(ship, App.SetClass_Create())
-    assert ship.GetPhaserSystem()._target_in_system_range(ship, target) is False
+    assert ship.GetPhaserSystem()._can_engage(ship, target) is False
 
 
 def test_phaser_target_in_the_same_set_is_in_range(galaxy_red):
     ship = galaxy_red
     target = _placed_target(ship, ship.GetContainingSet())
-    assert ship.GetPhaserSystem()._target_in_system_range(ship, target) is True
+    assert ship.GetPhaserSystem()._can_engage(ship, target) is True
 
 
 def test_phaser_setless_target_is_out_of_range(galaxy_red):
     ship = galaxy_red
     target = _placed_target(ship, None)
-    assert ship.GetPhaserSystem()._target_in_system_range(ship, target) is False
+    assert ship.GetPhaserSystem()._can_engage(ship, target) is False
 
 
 # ── range gate: tractors ─────────────────────────────────────────────────────

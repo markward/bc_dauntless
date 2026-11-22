@@ -128,16 +128,20 @@ def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     assert _h.native_context() is None
 
 
+# The kinds `_DELIVER` still delivers are the damage family's ZERO_CROSS,
+# SPLASH and WEAPON_HIT (every other kind has a native body since C runtime
+# phase 2 Tasks 10 and 11), held until a boundary: the table tests use them.
+
 def test_a_raising_delivery_leaves_the_context(monkeypatch):
     def boom(*ops):
         raise KeyError("x")
     table = list(eq._DELIVER)
-    table[eq.FIRE_SOUND] = boom
+    table[eq.SPLASH] = boom
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     monkeypatch.setattr(eq, "_strict", lambda: True)
-    eq.post(eq.FIRE_SOUND, _ship())
+    eq.post(eq.SPLASH, _ship())
     with pytest.raises(KeyError):
-        eq.flush()
+        eq.boundary()
     assert _h.native_context() is None
     assert eq.counts()["failed"] == 1
 
@@ -147,19 +151,19 @@ def test_the_table_is_read_at_delivery_time(monkeypatch):
     and one replaced BY a delivery serves the rest of the batch."""
     log = []
     ship = _ship()
-    eq.post(eq.FIRE_SOUND, ship)
-    eq.post(eq.LOOP_STOP, ship)
+    eq.post(eq.SPLASH, ship)
+    eq.post(eq.ZERO_CROSS, ship, None, 0, None)
     table = list(eq._DELIVER)
 
     def first(*ops):
         log.append("first")
         swapped = list(table)
-        swapped[eq.LOOP_STOP] = lambda *o: log.append("swapped")
+        swapped[eq.ZERO_CROSS] = lambda *o: log.append("swapped")
         monkeypatch.setattr(eq, "_DELIVER", tuple(swapped))
-    table[eq.FIRE_SOUND] = first
-    table[eq.LOOP_STOP] = lambda *o: log.append("original")
+    table[eq.SPLASH] = first
+    table[eq.ZERO_CROSS] = lambda *o: log.append("original")
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
-    eq.flush()
+    eq.boundary()
     assert log == ["first", "swapped"]
 
 
@@ -212,7 +216,7 @@ def test_a_flush_enters_only_the_deliveries(monkeypatch):
 
 def test_the_row_flag_alone_skips_a_damage_entry(monkeypatch):
     log = []
-    _stub_table(monkeypatch, log)
+    _stub_all(monkeypatch, log)     # FIRE_SOUND's body is native (Task 11)
     ship = _ship()
     h = handle_of(ship)
     _h.combat_set_i(h, nc._fid("obj_deleted"), 1)
@@ -275,24 +279,27 @@ def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     _h.object_mark_deleted(gone)
     _h.effect_drain_set_test_body(eq.SPLASH)
     try:
-        eq.post(eq.FIRE_SOUND, ship)
+        # The other kinds: ZERO_CROSS, still a `_DELIVER` kind (every
+        # non-damage kind has a native body since Tasks 10 and 11).
+        eq.post(eq.ZERO_CROSS, ship, None, 0, None)
         eq.post(eq.SPLASH, ship)
         eq.post(eq.SPLASH, gone)
-        eq.post(eq.LOOP_STOP, ship)
+        eq.post(eq.ZERO_CROSS, ship, None, 1, None)
         eq.session_ended()                  # a non-boundary flush: held
-        assert [n for n, _, _ in log] == ["FIRE_SOUND", "LOOP_STOP"]
+        assert log == []
         assert _h.effect_drain_test_body_calls() == []
         eq.boundary()
+        assert [n for n, _, _ in log] == ["ZERO_CROSS", "ZERO_CROSS"]
         assert _h.effect_drain_test_body_calls() == [
             (eq.SPLASH, ship, "delivery")]
         assert eq.counts() == {"delivered": 3, "skipped_gone": 1,
-                               "failed": 0, "damage": 1}
+                               "failed": 0, "damage": 3}
     finally:
         _h.effect_drain_set_test_body()
     assert _h.effect_drain_test_body_calls() is None
     eq.post(eq.SPLASH, ship)
     eq.boundary()
-    assert [n for n, _, _ in log] == ["FIRE_SOUND", "LOOP_STOP", "SPLASH"]
+    assert [n for n, _, _ in log] == ["ZERO_CROSS", "ZERO_CROSS", "SPLASH"]
 
 
 def _subsystem_chains():

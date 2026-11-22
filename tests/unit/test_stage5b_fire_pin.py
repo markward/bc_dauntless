@@ -187,6 +187,12 @@ _NOW_C_STAGE910 = frozenset({
 _NOW_C_T8 = frozenset({
     ("engine.core.ids", "get_object_by_id"),
 })
+#: C runtime phase 2 Task 11: the weapon classes' `_can_engage` are C
+#: methods from the method table (methods/weapon.def), no Python code.
+_NOW_C_T11 = frozenset({
+    ("engine.appc.weapon_subsystems", "PhaserSystem._can_engage"),
+    ("engine.appc.weapon_subsystems", "_HeldFireWeaponSystem._can_engage"),
+})
 #: Python defs 5b deleted outright: the C sync does _subsystem_belongs_to's
 #: work (Task 7), the C Update _fire_update's (Task 5), the C K1 session
 #: builds the ship list _k1_system_ships built (Task 2).
@@ -194,6 +200,9 @@ _GONE = frozenset({
     (_AD, "_subsystem_belongs_to"),
     ("engine.appc.ai_optimized", "_fire_update"),
     (_NC, "_k1_system_ships"),
+    # C runtime phase 2 Task 11: PhaserSystem's range check is its C
+    # `_can_engage` (no separate helper).
+    ("engine.appc.weapon_subsystems", "PhaserSystem._target_in_system_range"),
 })
 #: Judged wherever entered (see the module docstring); _CLOSURE too, when
 #: its self is a FireScript.
@@ -464,6 +473,12 @@ def test_every_name_is_spelled_as_the_code_spells_it():
                 key)
             assert getattr(_h, obj.__name__, None) is obj, (
                 "a host function", key, obj)
+            continue
+        if key in _NOW_C_T11:
+            assert getattr(obj, "__code__", None) is None, (
+                "C runtime phase 2 Task 11 replaced this Python def with C",
+                key)
+            assert type(obj).__name__ == "method_descriptor", (key, obj)
             continue
         if "<locals>" in qualname:
             assert qualname.split(".<locals>.")[0] == obj.__qualname__

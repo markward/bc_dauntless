@@ -48,7 +48,10 @@ def spy(monkeypatch):
     per-tick Python step methods left on the classes: UpdateReload left the
     engine in Stage 3b, the K0 oracle's update_reload)."""
     calls = []
-    for cls, name in ((ws._EnergyWeaponFireMixin, "UpdateCharge"),
+    # C runtime phase 2 Task 11: UpdateCharge is each energy class's C
+    # method (no mixin body); a class patch is what a Python hand-back
+    # would call.
+    for cls, name in ((ws.PhaserBank, "UpdateCharge"),
                       (ws.PulseWeapon, "UpdateCharge"),
                       (ws.TractorBeam, "UpdateCharge")):
         real = getattr(cls, name)

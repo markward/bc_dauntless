@@ -489,17 +489,20 @@ def test_an_empty_flush_after_a_reset_in_a_delivery_drops_the_errors(
     """Python's flush on an empty queue after a reset() inside a delivery
     was a new outermost flush: the outer batch's collected error was
     dropped, so (strict, under pytest) nothing raised."""
-    table = list(eq._DELIVER)
+    # FIRE_SOUND and LOOP_STOP are delivered natively (C runtime phase 2
+    # Task 11): the drain's TEST-ONLY stub stands in for them, as the
+    # `_DELIVER` entries did.
+    from tests.helpers.hit_present_spy import stub_every_delivery
 
-    def boom(*ops):
-        raise ValueError("first")
-
-    def swap(*ops):
-        eq.reset()
-        eq.flush()
-    table[eq.FIRE_SOUND] = boom
-    table[eq.LOOP_STOP] = swap
-    monkeypatch.setattr(eq, "_DELIVER", tuple(table))
+    def stub(kind, ops):
+        if kind == eq.FIRE_SOUND:
+            raise ValueError("first")
+        if kind == eq.LOOP_STOP:
+            eq.reset()
+            eq.flush()
+            return None
+        return NotImplemented
+    stub_every_delivery(monkeypatch, stub)
     eq.post(eq.FIRE_SOUND, None)
     eq.post(eq.LOOP_STOP, None)
     eq.flush()                          # no stale error raised

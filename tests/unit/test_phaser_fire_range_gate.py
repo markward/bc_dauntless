@@ -106,7 +106,7 @@ def test_target_at_global_range_boundary_returns_true():
     target = _Target(PHASER_MAX_RANGE_GU, 0, 0)
     banks = [_FakeBank(max_damage_distance=60.0)]
     sys = _build_system(banks, ship)
-    assert sys._target_in_system_range(ship, target) is True
+    assert sys._can_engage(ship, target) is True
 
 
 def test_target_beyond_global_range_returns_false():
@@ -114,7 +114,7 @@ def test_target_beyond_global_range_returns_false():
     target = _Target(PHASER_MAX_RANGE_GU + 1.0, 0, 0)
     banks = [_FakeBank(max_damage_distance=60.0)]
     sys = _build_system(banks, ship)
-    assert sys._target_in_system_range(ship, target) is False
+    assert sys._can_engage(ship, target) is False
 
 
 def test_gate_ignores_per_bank_max_damage_distance():
@@ -125,7 +125,7 @@ def test_gate_ignores_per_bank_max_damage_distance():
     target = _Target(500, 0, 0)  # well beyond bank's 60 GU MDD
     banks = [_FakeBank(max_damage_distance=60.0)]
     sys = _build_system(banks, ship)
-    assert sys._target_in_system_range(ship, target) is True
+    assert sys._can_engage(ship, target) is True
 
 
 def test_legacy_no_world_location_falls_through():
@@ -134,7 +134,7 @@ def test_legacy_no_world_location_falls_through():
     class _BareTarget: pass
     banks = [_FakeBank(max_damage_distance=100.0)]
     sys = _build_system(banks, _BareShip())
-    assert sys._target_in_system_range(_BareShip(), _BareTarget()) is True
+    assert sys._can_engage(_BareShip(), _BareTarget()) is True
 
 
 # ── StartFiring gate ──────────────────────────────────────────────────────

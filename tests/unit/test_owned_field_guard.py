@@ -32,14 +32,12 @@ OWNED_NAMES = frozenset({
     # copy can exist, tests/unit/test_subsystems_native.py pins it; Task 10
     # did the same for the repair queue, its notified set and
     # _in_repair_queue.)
-    # Stage 3b: every weapon field K0, K1 and K2 write.
-    "_charge_level", "_firing", "_depleted", "_beam_on_countdown", "_dwell",
-    "_target", "_target_offset", "_fire_timer", "_fire_held",
-    "_held_target", "_held_offset", "_target_list", "_force_update",
-    "_group_fire_mode", "_last_weapon_idx", "_last_group_fired",
-    "_cooldown_remaining", "_reload_timers", "_reload_advanced_at",
-    "_num_ready", "_last_fire_time", "_last_system_fire_time", "_available",
-    "_next_emitter_index", "_was_firing", "_engage_state",
+    # Stage 3b: every weapon field K0, K1 and K2 write -- native weapon
+    # record members since C runtime phase 2 Task 11 (subsystem_members.h
+    # the weapon parts and kinds), but SetupProperties' `_charge_level` and
+    # `_num_ready` (Task 13) and the ammo's `_available`. `_target` and
+    # `_target_offset` stay listed: the ship's and the torpedo's.
+    "_charge_level", "_target", "_target_offset", "_num_ready", "_available",
     # Stage 3c: ship motion, the AI due and the articulation pose state
     # (ships.py, objects.py).
     "_current_speed", "_current_angular_velocity", "_velocity",
@@ -88,11 +86,12 @@ OWNED_NAMES = frozenset({
     "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
     "_probe_ids", "_known_objects",
     "_max_angular_accel",
+    # (Task 11: the weapon config's `_power_setting`, `_firing_chain_mode`,
+    # `_single_fire`, `_selected_slot`, `_ammo_by_slot`, `_power_level`,
+    # `_mode` and `_skew_fire` are native weapon record members.)
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
-    "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",
-    "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",
-    "_power_level", "_mode", "_cooldown_time", "_watch_checks", "_max_ready",
-    "_immediate_delay", "_skew_fire", "_reload_delay",
+    "_recharge_rate", "_unlimited", "_max_torpedoes", "_cooldown_time",
+    "_watch_checks", "_max_ready", "_immediate_delay", "_reload_delay",
     # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
     # projectiles.py; `_max_angular_accel`, `_target_offset` and
     # `_damage_radius_factor` are listed above), and MetaNebula's (B8;
@@ -200,13 +199,13 @@ def test_no_dict_access_to_an_owned_field():
 
 def test_the_scan_catches_each_shape():
     for snippet in ('o.__dict__["_charge_level"]',
-                    'o.__dict__.get("_firing")',
-                    'o.__dict__.pop("_dwell", 0)',
-                    '"_fire_timer" in o.__dict__',
+                    'o.__dict__.get("_num_ready")',
+                    'o.__dict__.pop("_max_charge", 0)',
+                    '"_available" in o.__dict__',
                     's.__dict__["_current_speed"]',
                     't.__dict__.get("_mount_key")',
                     '"_articulation_poses" in s.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(
-        'o.__dict__["_firing"]  # owned-guard: test')
+        'o.__dict__["_num_ready"]  # owned-guard: test')

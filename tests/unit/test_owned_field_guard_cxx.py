@@ -54,24 +54,12 @@ ALLOWED = {
     ("method_getters.cc", "_drift_velocity"): (1, _KEY + " (test entry)"),
     ("method_getters.cc", "_current_angular_velocity"):
         (1, _KEY + " (test entry)"),
-    ("method_getters.cc", "_held_target"): (1, _KEY + " (kRef test entry)"),
-    ("host_bindings.cc", "_target_list"): (
-        2, "namespace owned (the tractor start's owned writes, which "
-           "replicate OwnedRefList's read and write and check the stock "
-           "descriptor) and the K1 glue's weapon-system read, through "
-           "PyObject_GetAttr: the descriptor runs"),
-    ("host_bindings.cc", "_held_target"): (
-        1, "namespace owned: set_held_target replicates OwnedRef._write "
-           "(no __dict__[name]; the keep) behind the stock-descriptor check"),
-    ("host_bindings.cc", "_held_offset"): (
-        1, "namespace owned: set_held_offset writes the row through the "
-           "stock OwnedOffset, else setattr"),
-    ("host_bindings.cc", "_fire_held"): (
-        1, "namespace owned: set_true writes the row through the stock "
-           "OwnedScalar, else setattr"),
-    ("host_bindings.cc", "_force_update"): (
-        1, "namespace owned: set_true writes the row through the stock "
-           "OwnedScalar, else setattr"),
+    ("method_getters.cc", "_target_subsystem"): (
+        1, _KEY + " (kRef test entry, ShipClass's OwnedRef since C runtime "
+           "phase 2 Task 11)"),
+    # (host_bindings.cc's `_target_list`, `_held_target`, `_held_offset`,
+    # `_fire_held` and `_force_update` literals left the list with C runtime
+    # phase 2 Task 11: weapon record members, no longer owned names.)
     ("host_bindings.cc", "_target"): (
         3, "not an owned field's instance-dict key: namespace owned's and "
            "startfire's `_target` attribute of a DESCRIPTOR (its referent "
@@ -142,6 +130,32 @@ ALLOWED = {
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),
+    # C runtime phase 2 Task 11 (the weapons native).
+    **{("subsystems_native.cc", name): (
+        1, "subsystem_members' / subsystem_set_members' key name for the "
+           "weapon record's member (TEST reads/writes, no instance dict); "
+           "the owned name is the kept SetupProperties descriptor over the "
+           "same member (Task 13), or the ship's / torpedo's")
+       for name in ("_charge_level", "_cooldown_time", "_immediate_delay",
+                    "_max_charge", "_max_ready", "_min_firing_charge",
+                    "_normal_discharge_rate", "_num_ready",
+                    "_recharge_rate", "_reload_delay", "_target",
+                    "_target_offset")},
+    **{("weapons_native.cc", name): (
+        2, "weapons::member_get / member_set's key names for the weapon "
+           "record's `_target` and `_target_offset` (TEST reads/writes); "
+           "the owned names are the ship's and the torpedo's")
+       for name in ("_target", "_target_offset")},
+    ("weapons_native.cc", "_unlimited"): (
+        2, "the ammo type's `getattr(ammo, \"_unlimited\", ...)` through "
+           "PyObject_GetAttr (the OwnedScalar descriptor runs; the ammo type "
+           "has no record): the launch and the fire gate"),
+    **{("weapons_native.cc", name): (
+        n, "the C launch (SPAWN) writes the new torpedo by attribute, "
+           "PyObject_GetAttr / SetAttr: its OwnedTorp descriptors run "
+           "(until the Torpedo native kind, Task 11c)")
+       for name, n in (("_damage", 2), ("_damage_radius_factor", 1),
+                       ("_target_ship", 2), ("_velocity", 1))},
     # (Stage 9+10 Task D4's effect drain reads a subsystem's parents through
     # their C functions since C runtime phase 2 Task 9: no literal left.)
 }

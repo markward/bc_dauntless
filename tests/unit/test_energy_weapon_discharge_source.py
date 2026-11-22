@@ -62,7 +62,7 @@ def test_phaser_drain_is_the_power_table_not_the_authored_rate(
     bank = _cgsov_bank(level)
     assert bank.Fire(target=None, offset=None)
     _sm.put(bank, _beam_on_countdown=0.0)     # past the 0.66 s beam-on delay (oracle B6)
-    bank.UpdateCharge(dt=0.5)
+    bank.UpdateCharge(0.5)
     assert bank.GetChargeLevel() == pytest.approx(expected_after_half_second)
     assert bank.IsFiring() == 1
 
@@ -79,7 +79,7 @@ def test_phaser_still_stops_on_the_update_that_empties_it():
     bank = _cgsov_bank(PhaserSystem.PP_HIGH)
     assert bank.Fire(target=None, offset=None)
     _sm.put(bank, _beam_on_countdown=0.0)     # past the beam-on delay
-    bank.UpdateCharge(dt=1.0)
+    bank.UpdateCharge(1.0)
     assert bank.GetChargeLevel() == 0.0
     assert bank.IsFiring() == 0
 
@@ -182,7 +182,7 @@ def test_pulse_refire_cadence_is_seconds_not_a_full_refill():
     cannon = _bop_cannon()
     assert _fire(cannon)
     for _ in range(20):          # 2.0 s at 0.1 s steps (cooldown 0.2 s expires)
-        cannon.UpdateCharge(dt=0.1)
+        cannon.UpdateCharge(0.1)
     assert cannon.GetChargeLevel() == pytest.approx(3.6)
     assert cannon.CanFire() == 1
 

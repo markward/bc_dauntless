@@ -22,7 +22,6 @@ from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import (
     PulseWeapon, PulseWeaponSystem, TorpedoSystem, TorpedoTube,
-    _EnergyWeaponFireMixin,
 )
 
 MISSING_PULSE = "Tactical.Projectiles._DauntlessNoSuchPulse"
@@ -151,31 +150,26 @@ class _Mgr:
         return self._sounds.get(name)
 
 
-class _Prop:
-    def __init__(self, sound):
-        self._sound = sound
+def _Bank(sound):
+    """A real phaser bank (the FIRE_SOUND delivery, the deleted
+    _play_fire_sfx, is C since C runtime phase 2 Task 11 and reads the
+    native record) on no ship, whose property's fire sound is `sound`."""
+    from engine.appc.properties import PhaserProperty
+    from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
+    system = PhaserSystem("Phasers")
+    bank = PhaserBank("Bank")
+    system.AddChildSubsystem(bank)
+    prop = PhaserProperty("Bank")
+    prop.SetFireSound(sound)
+    bank.SetProperty(prop)
+    return bank
 
-    def GetFireSound(self):
-        return self._sound
 
-
-class _SystemWithoutShip:
-    def GetParentShip(self):
-        return None
-
-
-class _Bank(_EnergyWeaponFireMixin):
-    """Just enough of a phaser bank for _play_fire_sfx (same shape as
-    tests/unit/test_phaser_fire_sfx_attach.py's no-ship fake)."""
-    def __init__(self, sound):
-        self._prop = _Prop(sound)
-        self._loop_handle = None
-
-    def GetParentSubsystem(self):
-        return _SystemWithoutShip()
-
-    def GetProperty(self):
-        return self._prop
+def _play_fire_sfx(bank):
+    """The FIRE_SOUND delivery for `bank`, now."""
+    import _dauntless_host as _h
+    from engine.appc import effect_queue as eq
+    _h.effect_deliver_now(eq.FIRE_SOUND, bank)
 
 
 @pytest.fixture
@@ -191,8 +185,8 @@ def sound_manager(monkeypatch):
 def test_an_unregistered_fire_sound_says_so_once(sound_manager, capsys):
     sound_manager()
     bank = _Bank("_Dauntless No Such Phaser")
-    bank._play_fire_sfx()
-    bank._play_fire_sfx()
+    _play_fire_sfx(bank)
+    _play_fire_sfx(bank)
 
     lines = _weapon_lines(capsys)
     assert len(lines) == 1
@@ -206,7 +200,7 @@ def test_an_unregistered_fire_sound_says_so_once(sound_manager, capsys):
 ])
 def test_a_registered_fire_sound_says_nothing(sound_manager, capsys, registered):
     sound_manager(*registered)
-    _Bank("Galaxy Phaser")._play_fire_sfx()
+    _play_fire_sfx(_Bank("Galaxy Phaser"))
     assert _weapon_lines(capsys) == []
 
 
@@ -216,5 +210,5 @@ def test_an_authored_no_sound_says_nothing(sound_manager, capsys,
     """'' and '(null)' are what hardpoint editors write for "no sound";
     DCMPv2 ships both. They are silent on purpose, not missing."""
     sound_manager()
-    _Bank(authored_silence)._play_fire_sfx()
+    _play_fire_sfx(_Bank(authored_silence))
     assert _weapon_lines(capsys) == []

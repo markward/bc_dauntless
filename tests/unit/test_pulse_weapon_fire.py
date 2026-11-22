@@ -149,9 +149,9 @@ def test_update_charge_decrements_cooldown():
     cannon = _pulse_weapon()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
-    cannon.UpdateCharge(dt=0.1)
+    cannon.UpdateCharge(0.1)
     assert abs(_sm.get(cannon, '_cooldown_remaining') - 0.1) < 1e-9
-    cannon.UpdateCharge(dt=0.2)  # past the 0.2 cooldown total
+    cannon.UpdateCharge(0.2)  # past the 0.2 cooldown total
     assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     _active.clear()
 
@@ -163,7 +163,7 @@ def test_update_charge_recharges_never_discharges():
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     # One shot's cost taken (3.8 -> 2.8); recharge refills it (firing stays
     # False, so UpdateCharge never takes the drain branch).
-    cannon.UpdateCharge(dt=1.0)
+    cannon.UpdateCharge(1.0)
     assert cannon._charge_level == pytest.approx(3.2)  # 2.8 + 0.4/s * 1.0s
     _active.clear()
 

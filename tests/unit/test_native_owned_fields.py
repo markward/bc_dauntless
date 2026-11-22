@@ -565,13 +565,12 @@ def test_owned_ref_list_reads_a_tuple_of_objects():
     _h.combat_set_ids(_row(o), fid, [-2, _row(c)])
     got = o.tl
     assert len(got) == 2 and got[0] is b and got[1] is c
-    # A member with no row (a test's forget_rows, Stage 3e) keeps its
-    # place, as -2.
-    o.tl = [a, b, c]
-    forget_row(a)
-    got = o.tl
-    assert len(got) == 3 and got[0] is a and got[1] is b and got[2] is c
-    assert _h.combat_get_ids(_row(o), fid) == (-2, -2, _row(c))
+    # (A member made row-less by a test's forget_rows: the wipe parks this
+    # row too, and since C runtime phase 2 Task 11 a row's `_target_list`
+    # is the weapon record's, parked and re-derived by C under its own side
+    # list -- test_weapons_native's
+    # test_a_mirror_wipe_keeps_a_weapons_references -- not this stand-in
+    # descriptor's `tl_unnamed`.)
     o.tl = []
     assert o.tl == ()
 
@@ -738,17 +737,34 @@ OWNED_WEAPON = {
     "TractorBeamSystem": ["_next_emitter_index", "_was_firing",
                           "_engage_state"],
 }
-_OWNED_WEAPON_NAMES = {n for names in OWNED_WEAPON.values() for n in names}
+#: C runtime phase 2 Task 11: every kernel-written weapon field is the
+#: weapon's native record member but these, still owned descriptors
+#: (SetupProperties' `_charge_level` / `_num_ready` until Task 13; the
+#: ammo type, which has no record).
+STILL_DESCRIPTOR = {("_EnergyWeaponFireMixin", "_charge_level"),
+                    ("TorpedoTube", "_num_ready"),
+                    ("TorpedoAmmoType", "_available")}
+_OWNED_WEAPON_NAMES = {n for c, names in OWNED_WEAPON.items() for n in names
+                       if (c, n) in STILL_DESCRIPTOR}
 
 
 def test_weapon_fields_are_owned():
+    """Each kernel-written weapon field is an owned descriptor or, since
+    Task 11, a member of the weapon's native record with no class
+    attribute: the kernels' writes land where the App methods read."""
     import inspect
     from engine.appc import weapon_subsystems as ws
+    from tests.helpers import sub_members
     for cls_name, names in OWNED_WEAPON.items():
         cls = getattr(ws, cls_name)
         for n in names:
-            assert isinstance(inspect.getattr_static(cls, n), nc.OwnedField), (
-                cls_name, n)
+            if (cls_name, n) in STILL_DESCRIPTOR:
+                assert isinstance(inspect.getattr_static(cls, n),
+                                  nc.OwnedField), (cls_name, n)
+            else:
+                assert n in sub_members.names(), (cls_name, n)
+                with pytest.raises(AttributeError):
+                    inspect.getattr_static(cls, n)
 
 
 def _fight(mp, ticks, ops=("fire",) * 4 + ("fire_pulse", "player_torps")):
