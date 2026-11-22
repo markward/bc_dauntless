@@ -88,10 +88,11 @@ OWNED_NAMES = frozenset({
     "_max_angular_accel",
     # (Task 11: the weapon config's `_power_setting`, `_firing_chain_mode`,
     # `_single_fire`, `_selected_slot`, `_ammo_by_slot`, `_power_level`,
-    # `_mode` and `_skew_fire` are native weapon record members.)
+    # `_mode` and `_skew_fire` are native weapon record members, and the
+    # pulse watcher's `_watch_checks` is the pulse record's, ruling T10-2.)
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
     "_recharge_rate", "_unlimited", "_max_torpedoes", "_cooldown_time",
-    "_watch_checks", "_max_ready", "_immediate_delay", "_reload_delay",
+    "_max_ready", "_immediate_delay", "_reload_delay",
     # Stage 7b Task 5: the torpedo's config, owned by its table row (B7;
     # projectiles.py; `_max_angular_accel`, `_target_offset` and
     # `_damage_radius_factor` are listed above), and MetaNebula's (B8;

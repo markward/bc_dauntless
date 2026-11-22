@@ -950,7 +950,9 @@ def test_pulse_watcher_value_reads_the_row():
         assert "_value" not in w.__dict__
         assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.5
         nc.forget_rows()
-        assert w.__dict__["_value"] == 0.5
+        # The parked record answers (ruling T10-2: the value is the pulse
+        # record's, parked whole; nothing is handed back to the watcher).
+        assert "_value" not in w.__dict__
         assert w.GetWatchedVariable() == 0.5
 
 
@@ -1004,23 +1006,11 @@ def test_a_kernel_written_target_is_kept_alive():
             assert bank.__dict__.get("_target_keep") is foe
 
 
-def test_charge_watcher_assigned_off_main_keeps_its_value(monkeypatch):
-    """Review fix: off the main thread a watcher's value push is only
-    queued, so the row does not own it yet; the watcher must keep its own
-    `_value` until the drain pushes it (3a's rule for its watchers)."""
-    from engine.appc import weapon_subsystems as ws
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    cannon = ws.PulseWeapon("c")
-    assert handle_of(cannon) is not None
-    fresh = FloatRangeWatcher(0.625)
-    monkeypatch.setattr(nc, "_off_main", lambda: True)
-    cannon._charge_watcher = fresh
-    assert fresh.GetWatchedVariable() == 0.625
-    monkeypatch.setattr(nc, "_off_main", lambda: False)
-    nc.drain()
-    assert fresh.GetWatchedVariable() == 0.625
-    assert _h.combat_dump(_row(cannon))["_watch_value"] == 0.625
-    assert "_value" not in fresh.__dict__       # the row owns it now
+# (test_charge_watcher_assigned_off_main_keeps_its_value left with ruling
+# T10-2: it pinned ChargeWatcherField's assignment of a watcher by hand. The
+# watcher is made and adopted by the C weapon_init, no SDK setter replaces
+# it, and an off-main watcher write is refused first --
+# test_weapons_native's test_an_off_main_watcher_write_is_refused_first.)
 
 
 def test_kernel_clear_of_a_ref_list_releases_its_referents():

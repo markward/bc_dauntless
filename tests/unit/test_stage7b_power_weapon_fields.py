@@ -39,7 +39,7 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), 18 (C
+#: name -> (declaring class, owned kind, scalar type or None), 17 (C
 #: runtime phase 2 Task 10: the repair queue is the bay's native record,
 #: tests/unit/test_subsystem_deliveries_native.py).
 KINDS = {
@@ -59,7 +59,8 @@ KINDS = {
     # `_firing_chain_mode`, `_single_fire`, `_selected_slot`,
     # `_ammo_by_slot`, `_power_level`, `_mode`, `_skew_fire` -- are its
     # native record's members, no owned kind; test_weapons_native pins
-    # them. What is left is SetupProperties' and the ammo's.)
+    # them; the pulse watcher's `_watch_checks` is the pulse record's,
+    # ruling T10-2. What is left is SetupProperties' and the ammo's.)
     ("_max_charge", _EnergyWeaponFireMixin): (_S, float),
     ("_min_firing_charge", _EnergyWeaponFireMixin): (_S, float),
     ("_normal_discharge_rate", _EnergyWeaponFireMixin): (_S, float),
@@ -68,7 +69,6 @@ KINDS = {
     ("_max_torpedoes", TorpedoAmmoType): (_S, int),
     ("DRAWS_DIRECT_FROM_MAIN", TractorBeamSystem): (nc.OwnedClassDefault, bool),
     ("_cooldown_time", PulseWeapon): (_S, float),
-    ("_watch_checks", PulseWeapon): (_S, int),
     ("_max_ready", TorpedoTube): (nc.OwnedMaxReady, int),
     ("_immediate_delay", TorpedoTube): (_S, float),
     ("_reload_delay", TorpedoTube): (_S, float),
@@ -129,8 +129,8 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_18_fields_are_owned_kinds():
-    assert len(KINDS) == 18
+def test_the_17_fields_are_owned_kinds():
+    assert len(KINDS) == 17
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList

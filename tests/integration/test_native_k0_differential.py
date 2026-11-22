@@ -222,7 +222,7 @@ class _K0Scene(k1d._Scene):
             for w in self.weapons:
                 watcher = w.__dict__.get("_charge_watcher")
                 h = handle_of(w)
-                if h is None or not nc._owns_watcher(w, watcher):
+                if h is None or getattr(watcher, "_owner", None) is not w:
                     continue
                 self.watch_checked += 1
                 got = _h.combat_dump(h)["_watch_value"]

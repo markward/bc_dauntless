@@ -4539,7 +4539,9 @@ private:
 //   [x] owned/native field, point and watcher pushes (OwnedScalar,
 //       NativeField, the owned aggregates' set_at, OwnedPoseMap, the
 //       torpedo fields -- the owned _OwnedTorp ones --,
-//       the watcher pushes push_watch_value, push_cond_watch(_value),
+//       the watcher pushes push_cond_watch(_value) (the pulse charge
+//       watcher's writes are C and refused off main since C runtime
+//       phase 2 Task 11, ruling T10-2),
 //       push_shield_watch(_values), push_power_watch and the watcher row
 //       values, obj_id_findable, bump_part_gen, and the articulation
 //       inputs push_rig, push_player, push_art_dev_override,

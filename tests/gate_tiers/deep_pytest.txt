@@ -1535,7 +1535,6 @@ tests/unit/test_native_k0_dispatch.py::test_none_child_is_skipped
 tests/unit/test_native_k0_dispatch.py::test_raise_before_the_record_abandons_the_session
 tests/unit/test_native_k0_dispatch.py::test_reload_and_watcher_crossing_delivered_at_the_boundary
 tests/unit/test_native_k0_dispatch.py::test_reloaded_handler_starts_firing_same_ship
-tests/unit/test_native_k0_dispatch.py::test_replaced_watcher_keeps_k0_exact
 tests/unit/test_native_k0_dispatch.py::test_rowless_ship_is_refused
 tests/unit/test_native_k0_dispatch.py::test_tractor_firing_is_mirrored
 tests/unit/test_native_k0_dispatch.py::test_unowned_watcher_cannon_is_refused

@@ -33,15 +33,19 @@ from typing import Optional
 _native_combat = None
 
 
-def _push_value(owner, value: float) -> None:
-    """An owned watcher's committed `_value` onto its weapon's mirror row
-    (`_watch_value`: the old value of the K0 kernel's WATCH entry, combat
-    fire events Task 4). Nothing for a row-less weapon."""
-    global _native_combat
-    if _native_combat is None:
-        from engine.appc import native_combat
-        _native_combat = native_combat
-    _native_combat.push_watch_value(owner, value)
+def _cannon_adopted(w) -> bool:
+    """`w` is a pulse cannon's adopted charge watcher: the one its C
+    weapon_init made and put in the cannon's `_charge_watcher` slot (ruling
+    T10-2; weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER). Its check
+    count and value are the cannon record's."""
+    owner = w._owner
+    return owner is not None and \
+        getattr(owner, "__dict__", {}).get("_charge_watcher") is w
+
+
+def _weapons():
+    import _dauntless_host
+    return _dauntless_host
 
 
 def _push_cond(sub, which) -> None:
@@ -80,9 +84,10 @@ class _WatchedValue:
     (our design, native App layer Stage 3a): the watcher's own copy lives in
     `__dict__["_value"]`; once its owner's row owns the value (native_combat.
     _own_watch_values pops the copy) a read comes from the row and a write
-    goes to it. A pulse weapon's adopted charge watcher (`_owner`) likewise,
-    its value the weapon row's `_watch_value` (Stage 3b; native_combat.
-    charge_watcher_row_value). A subsystem's adopted condition watcher
+    goes to it. A pulse weapon's adopted charge watcher (`_owner`) keeps no
+    copy at all: its value is the cannon record's `_watch_value`, read and
+    written in C, a write refused off the main thread (ruling T10-2;
+    weapon_watcher_value / weapon_watcher_set_value). A subsystem's adopted condition watcher
     (`_cond_owner`) likewise, its value the subsystem row's
     `cond_watch_value` / `comb_watch_value` by `_cond_which` (Stage 3d;
     native_combat.cond_watch_row_value): the native damage chain writes it
@@ -102,8 +107,8 @@ class _WatchedValue:
             pass
         if obj._watch_owner is not None:
             return _native().watcher_row_value(obj)
-        if obj._owner is not None:          # a pulse weapon's (Stage 3b)
-            return _native().charge_watcher_row_value(obj)
+        if _cannon_adopted(obj):            # a pulse cannon's (T10-2)
+            return _weapons().weapon_watcher_value(obj)
         if obj._cond_owner is not None:     # a subsystem's (Stage 3d)
             return _native().cond_watch_row_value(obj)
         raise AttributeError("_value")
@@ -112,9 +117,8 @@ class _WatchedValue:
         if obj._watch_owner is not None and _native().set_watcher_row_value(
                 obj, value):
             obj.__dict__.pop("_value", None)
-        elif obj._owner is not None \
-                and _native().set_charge_watcher_row_value(obj, value):
-            obj.__dict__.pop("_value", None)
+        elif _cannon_adopted(obj):
+            _weapons().weapon_watcher_set_value(obj, value)   # thread first
         elif obj._cond_owner is not None \
                 and _native().set_cond_watch_row_value(obj, value):
             obj.__dict__.pop("_value", None)
@@ -152,10 +156,11 @@ class FloatRangeWatcher:
     FRW_ABOVE: int = 1
     FRW_BOTH: int = 3
 
-    # The object whose ``_watch_checks`` follows this watcher's check count
-    # (a PulseWeapon: the native charging kernel runs ``_update``'s Python
-    # only for a watcher with checks). None: nobody. A class default, so an
-    # unowned watcher's instance dict is unchanged.
+    # The pulse cannon whose charge watcher this is (its C weapon_init sets
+    # it when it makes the watcher): adopted, the cannon record's
+    # ``_watch_checks`` follows the check count and ``_watch_value`` is the
+    # value (ruling T10-2). None: nobody. A class default, so an unowned
+    # watcher's instance dict is unchanged.
     _owner = None
     # The subsystem whose condition watcher this is, and which one
     # (effect_queue.WATCH_*), when it adopted it (native_combat.
@@ -195,11 +200,14 @@ class FloatRangeWatcher:
         ``pEvent`` is broadcast (with the crossing value stamped via SetFloat)
         whenever the watched value crosses ``threshold`` in ``direction``.
         """
+        cannon = self._owner is not None and _cannon_adopted(self)
+        if cannon:
+            _weapons().weapon_watcher_guard(self)   # the thread, FIRST
         check_id = self._next_id
         self._next_id += 1
         self._checks[check_id] = (float(threshold), int(direction), pEvent)
-        if self._owner is not None:
-            self._owner._watch_checks = len(self._checks)
+        if cannon:
+            _weapons().weapon_watcher_checks(self, len(self._checks))
         if self._cond_owner is not None:
             _push_cond(self._cond_owner, self._cond_which)
         if self._watch_owner is not None:
@@ -208,9 +216,12 @@ class FloatRangeWatcher:
 
     def RemoveRangeCheck(self, check_id: int) -> None:
         """Stop firing the check with the given id (no-op if already gone)."""
+        cannon = self._owner is not None and _cannon_adopted(self)
+        if cannon:
+            _weapons().weapon_watcher_guard(self)   # the thread, FIRST
         self._checks.pop(check_id, None)
-        if self._owner is not None:
-            self._owner._watch_checks = len(self._checks)
+        if cannon:
+            _weapons().weapon_watcher_checks(self, len(self._checks))
         if self._cond_owner is not None:
             _push_cond(self._cond_owner, self._cond_which)
         if self._watch_owner is not None:
@@ -236,8 +247,8 @@ class FloatRangeWatcher:
 
         The native K0 kernel stands in for this method on a pulse weapon's
         owned watcher (k0_charging.h, THE EFFECT QUEUE: the committed value
-        as a logged write, then WATCH with the old value it mirrors as
-        `_watch_value`, which every commit here pushes): change both. The
+        as a logged write, then WATCH with the old value, the record's
+        `_watch_value`, which every commit here writes): change both. The
         native shield and power pieces stand in for it on an adopted shield
         or battery watcher with no check crossed (subsystem_step.h THE
         WATCHERS, THE POWER PIECE: they write the value; a crossing is
@@ -246,10 +257,10 @@ class FloatRangeWatcher:
         """
         new_value = float(new_value)
         owner = self._owner
+        if owner is not None and _cannon_adopted(self):
+            _weapons().weapon_watcher_guard(self)   # the thread, FIRST
         if not self._checks:
-            self._value = new_value
-            if owner is not None:
-                _push_value(owner, new_value)
+            self._value = new_value         # an adopted one's: the record
             if self._watch_owner is not None:
                 _push_owner(self._watch_owner, True)
             return
@@ -258,14 +269,11 @@ class FloatRangeWatcher:
             from engine.appc import effect_queue
             if effect_queue.deferring():
                 self._value = new_value
-                _push_value(owner, new_value)
                 effect_queue.post(effect_queue.WATCH, self, old_value,
                                   new_value)
                 return
         self._fire_crossed(old_value, new_value)
         self._value = new_value
-        if owner is not None:
-            _push_value(owner, new_value)
         if self._watch_owner is not None:
             _push_owner(self._watch_owner, True)
 

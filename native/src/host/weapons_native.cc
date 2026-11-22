@@ -983,7 +983,12 @@ PyObject* ew_update_charge(PyObject* self, PyObject* dt_obj) {
             const Row* rr = m.subsystem(h);
             const double mx = rr != nullptr ? rr->energy()._max_charge : 0.0;
             const double pct = mx <= 0.0 ? 0.0 : rr->energy()._charge_level / mx;
-            Ref watcher(PyObject_GetAttrString(self, "_charge_watcher"));
+            PyObject* slot = sh::slot_get(self, NM("_charge_watcher"));
+            if (slot == nullptr) {
+                if (!PyErr_Occurred()) PyErr_SetString(PyExc_AttributeError, "_charge_watcher");
+                return nullptr;
+            }
+            Ref watcher(Py_NewRef(slot));
             Ref v(PyFloat_FromDouble(pct));
             if (!watcher || !v) return nullptr;
             Ref out(PyObject_CallMethod(watcher.get(), "_update", "O", v.get()));
@@ -1141,7 +1146,13 @@ PyObject* pu_get_launch_speed(PyObject* self, PyObject*) {
 }
 
 PyObject* pu_get_charge_watcher(PyObject* self, PyObject*) {
-    return PyObject_GetAttrString(self, "_charge_watcher");
+    // The slot weapon_init made (never a class attribute).
+    PyObject* w = sh::slot_get(self, NM("_charge_watcher"));
+    if (w == nullptr) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_AttributeError, "_charge_watcher");
+        return nullptr;
+    }
+    return Py_NewRef(w);
 }
 
 // GetDamageScale: PULSE_DAMAGE_SCALE_BY_POWER_SETTING[_power_setting].
@@ -2193,8 +2204,13 @@ int b_watch(PyObject* ops) {
     PyObject* w0 = op(ops, 0);
     const int is = PyObject_IsInstance(w0, frw.get());
     if (is < 0) return -1;
-    Ref watcher(is ? Py_NewRef(w0) : PyObject_GetAttrString(w0, "_charge_watcher"));
-    if (!watcher) return -1;
+    // A kernel's names the cannon: its watcher is the slot, read NOW.
+    PyObject* slot = is ? w0 : sh::slot_get(w0, NM("_charge_watcher"));
+    if (slot == nullptr) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_AttributeError, "_charge_watcher");
+        return -1;
+    }
+    Ref watcher(Py_NewRef(slot));
     Ref r(PyObject_CallMethod(watcher.get(), "_fire_crossed", "OO", op(ops, 1), op(ops, 2)));
     return r ? 0 : -1;
 }
@@ -2504,6 +2520,109 @@ enum InitKind : long {
 // weapon_init(obj, kind): the deleted __init__ bodies' field writes, after
 // super().__init__ (the record's parts and kind made, each value as the
 // body wrote it).
+// ── THE PULSE CANNON'S CHARGE WATCHER (ruling T10-2) ─────────────────────
+// The watcher object is a plain FloatRangeWatcher (SDK-facing: Conditions/
+// ConditionPulseReady.py takes it from GetChargeWatcher) in the cannon's
+// `_charge_watcher` slot, made and adopted here by the constructor's
+// weapon_init; its STATE is the pulse record's: `_watch_checks` (the check
+// count K0 reads to stand in for the watcher line) and `_watch_value` (the
+// committed value, K0's WATCH old value). The watcher keeps no `_value`
+// copy: float_range_watcher._WatchedValue reads and writes the record
+// through weapon_watcher_value / weapon_watcher_set_value, and its
+// Add/RemoveRangeCheck write the count through weapon_watcher_checks. Every
+// write checks the thread FIRST (weapon_watcher_guard, then the record
+// write), nothing written off the main thread.
+
+// `_charge_watcher = FloatRangeWatcher()`, its `_owner` the cannon, its
+// `_value` the record's from here. 0, or -1.
+int make_charge_watcher(PyObject* self) {
+    Ref frw(mattr("engine.appc.float_range_watcher", "FloatRangeWatcher"));
+    Ref w(frw ? PyObject_CallNoArgs(frw.get()) : nullptr);
+    if (!w) return -1;
+    if (PyObject_SetAttrString(w.get(), "_owner", self) < 0) return -1;
+    PyObject** dp = _PyObject_GetDictPtr(w.get());
+    if (dp != nullptr && *dp != nullptr && PyDict_Check(*dp) &&
+        PyDict_DelItemString(*dp, "_value") < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_KeyError)) return -1;
+        PyErr_Clear();
+    }
+    return sh::slot_set(self, NM("_charge_watcher"), w.get());
+}
+
+// The cannon whose adopted charge watcher `w` is (a new reference), or
+// nullptr with TypeError: its `_owner`, whose slot must hold `w`.
+PyObject* watcher_cannon(PyObject* w, const char* what) {
+    Ref owner(PyObject_GetAttrString(w, "_owner"));
+    if (!owner) return nullptr;
+    PyObject* slot = owner.get() != Py_None ? sh::slot_get(owner.get(), NM("_charge_watcher"))
+                                             : nullptr;
+    if (slot != w) {
+        if (!PyErr_Occurred())
+            PyErr_Format(PyExc_TypeError, "%s: not a pulse cannon's adopted charge watcher",
+                         what);
+        return nullptr;
+    }
+    return owner.release();
+}
+
+// weapon_watcher_guard(w): an adopted watcher's write may go ahead (the
+// main thread), else RuntimeError, nothing written.
+PyObject* py_watcher_guard(PyObject*, PyObject* w) {
+    Ref cannon(watcher_cannon(w, "weapon_watcher_guard"));
+    if (!cannon) return nullptr;
+    return sh::main_only(cannon.get(), "charge watcher") < 0 ? nullptr : none();
+}
+
+// weapon_watcher_checks(w, n): the record's `_watch_checks` = n.
+PyObject* py_watcher_checks(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "weapon_watcher_checks(watcher, n)");
+        return nullptr;
+    }
+    Ref cannon(watcher_cannon(args[0], "weapon_watcher_checks"));
+    if (!cannon || sh::main_only(cannon.get(), "charge watcher") < 0) return nullptr;
+    std::int64_t n;
+    if (to_int64(args[1], &n) < 0) return nullptr;
+    bool row;
+    Row* r = wr(cannon.get(), "charge watcher", &row);
+    if (r == nullptr) return nullptr;
+    auto* p = sub::part_mut<cb::SubsystemPulseWeapon>(*r, "charge watcher");
+    if (p == nullptr) return nullptr;
+    p->_watch_checks = n;
+    sub::wrote(row);
+    return none();
+}
+
+// weapon_watcher_value(w): the committed value (the record's, parked too).
+PyObject* py_watcher_value(PyObject*, PyObject* w) {
+    Ref cannon(watcher_cannon(w, "weapon_watcher_value"));
+    if (!cannon) return nullptr;
+    const Row* r = rd(cannon.get());
+    if (r == nullptr) return nullptr;
+    return PyFloat_FromDouble(r->pulse()._watch_value);
+}
+
+// weapon_watcher_set_value(w, v): the thread first, then `_watch_value` =
+// float(v).
+PyObject* py_watcher_set_value(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "weapon_watcher_set_value(watcher, value)");
+        return nullptr;
+    }
+    Ref cannon(watcher_cannon(args[0], "weapon_watcher_set_value"));
+    if (!cannon || sh::main_only(cannon.get(), "charge watcher") < 0) return nullptr;
+    double v;
+    if (to_double(args[1], &v) < 0) return nullptr;
+    bool row;
+    Row* r = wr(cannon.get(), "charge watcher", &row);
+    if (r == nullptr) return nullptr;
+    auto* p = sub::part_mut<cb::SubsystemPulseWeapon>(*r, "charge watcher");
+    if (p == nullptr) return nullptr;
+    p->_watch_value = v;
+    sub::wrote(row);
+    return none();
+}
+
 PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     if (nargs != 2) {
         PyErr_SetString(PyExc_TypeError, "weapon_init(obj, kind)");
@@ -2574,6 +2693,9 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
                 auto* p = static_cast<cb::SubsystemPulseWeapon*>(e);
                 p->_cooldown_time = 0.0;
                 p->_cooldown_remaining = 0.0;
+                // The charge watcher's state (made and adopted below).
+                p->_watch_checks = 0;
+                p->_watch_value = 0.0;
             }
             break;
         }
@@ -2609,6 +2731,7 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         Ref zero(PyLong_FromLong(0));
         if (!zero || sh::slot_set(self, NM("_aimed_weapon"), zero.get()) < 0) return nullptr;
     }
+    if (kind == kInitPulse && make_charge_watcher(self) < 0) return nullptr;
     Py_RETURN_NONE;
 }
 
@@ -2646,6 +2769,18 @@ PyMethodDef kDefs[] = {
      "weapon_tube_fit_slots(tube, n): the slot lists fitted to n (weapons_native.h)."},
     {"weapon_tractor_sync", &py_tractor_sync, METH_O,
      "weapon_tractor_sync(system): the tractor system's firing-edge sync (weapons_native.h)."},
+    {"weapon_watcher_guard", &py_watcher_guard, METH_O,
+     "weapon_watcher_guard(watcher): an adopted charge watcher's write may go ahead (the "
+     "main thread), else RuntimeError, nothing written."},
+    {"weapon_watcher_checks",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_watcher_checks)), METH_FASTCALL,
+     "weapon_watcher_checks(watcher, n): the cannon record's `_watch_checks` (thread first)."},
+    {"weapon_watcher_value", &py_watcher_value, METH_O,
+     "weapon_watcher_value(watcher): the committed value, the cannon record's `_watch_value`."},
+    {"weapon_watcher_set_value",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_watcher_set_value)),
+     METH_FASTCALL,
+     "weapon_watcher_set_value(watcher, value): `_watch_value` = float(value) (thread first)."},
     {nullptr, nullptr, 0, nullptr},
 };
 

@@ -36,11 +36,12 @@ LEDGER = frozenset([
     "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",
     "subsystems ShipSubsystem._combined_watcher CondWatcherField",
     "subsystems ShipSubsystem._condition_watcher CondWatcherField",
-    "weapon_subsystems PulseWeapon._charge_watcher ChargeWatcherField",
+    # (PulseWeapon._charge_watcher's ChargeWatcherField left with ruling
+    # T10-2: the C weapon_init makes and adopts the watcher.)
 ])
 
 #: The mirrored descriptor classes that are no NativeField.
-_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField)
+_NOT_NATIVE = (nc.CondWatcherField, nc.PartLeafField)
 
 
 def _declared() -> set:

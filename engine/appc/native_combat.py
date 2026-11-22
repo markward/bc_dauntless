@@ -3618,170 +3618,11 @@ def _exact_int64(v) -> bool:
     return type(v) is int and -_INT64_LIMIT <= v < _INT64_LIMIT
 
 
-#: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
-#: refuses the cannon (`watcher`, k0_charging.h REFUSALS), whatever it is.
-WATCH_ALWAYS = -1
-
-
-def _owns_watcher(weapon, watcher) -> bool:
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    return type(watcher) is FloatRangeWatcher \
-        and watcher.__dict__.get("_owner") is weapon
-
-
-def push_watch_value(weapon, value) -> None:
-    """A pulse weapon's owned charge watcher committed `value` as its
-    `_value` (FloatRangeWatcher._update, an adoption): into the weapon
-    row's `_watch_value`, the old value of K0's WATCH entry (combat fire
-    events Task 4), which OWNS the value while the row lives (Stage 3b,
-    charge_watcher_row_value)."""
-    h = _h.handle_of(weapon)
-    if h is not None:
-        if _off_main():     # the watcher's value at the drain
-            _queue_push(weapon, _push_watch_value_of_arg, None,
-                        "_watch_value")
-            return
-        _call(weapon, _h.combat_set_f, h, _fid("_watch_value"),
-              float(value))
-
-
-def _push_watch_value_of_arg(weapon, _arg) -> None:
-    _push_watch_value_of(weapon)
-
-
-def _push_watch_value_of(weapon) -> None:
-    """`_watch_value` from the watcher the weapon owns now (0.0 for one it
-    does not own: K0 never reads it then, it refuses the weapon). The row
-    owns the value from here (_own_charge_value)."""
-    watcher = weapon.__dict__.get("_charge_watcher")
-    owned = _owns_watcher(weapon, watcher)
-    push_watch_value(weapon, watcher._value if owned else 0.0)
-    if owned:
-        _own_charge_value(weapon, watcher)
-
-
-# ── The pulse charge watcher's value, owned by the weapon's row (native App
-# layer Stage 3b, spec 2026-11-13 §3.2; our design, as 3a's shield and
-# battery watchers): once the weapon's row holds `_watch_value`, the adopted
-# watcher keeps no `_value` of its own; FloatRangeWatcher._value reads and
-# writes the row (float_range_watcher._WatchedValue), so K0's watcher line,
-# a row write, is what Python reads. With no row or off the main thread,
-# the watcher keeps its own copy.
-
-def _charge_row(w):
-    """The live row handle of the weapon whose adopted charge watcher `w`
-    is, or None."""
-    weapon = w._owner
-    if weapon is None:
-        return None
-    d = weapon.__dict__
-    if d.get("_charge_watcher") is not w:
-        return None
-    return _h.handle_of(weapon)
-
-
-def charge_watcher_row_value(w):
-    """An adopted charge watcher's `_value` as its weapon's row holds it.
-    AttributeError where there is none to read (not adopted, no row, a
-    stale handle): what a missing `_value` is."""
-    h = _charge_row(w)
-    if h is None:
-        raise AttributeError("_value")
-    try:
-        return _h.combat_get_scalar(h, _fid("_watch_value"),
-                                    _push_code("PUSH_FLOAT"))
-    except ValueError:
-        raise AttributeError("_value") from None
-
-
-def set_charge_watcher_row_value(w, value) -> bool:
-    """Write an adopted charge watcher's `_value` into its weapon's row:
-    True when the row took it, False when the watcher keeps it in its own
-    dict (not adopted, off the main thread, no row)."""
-    if _off_main():
-        return False
-    h = _charge_row(w)
-    if h is None:
-        return False
-    try:
-        _h.combat_set_f(h, _fid("_watch_value"), float(value))
-    except (ValueError, TypeError, OverflowError):
-        return False
-    return True
-
-
-def _own_charge_value(weapon, w) -> None:
-    """The weapon's row holds the watcher's value now: the watcher's own
-    copy goes. Off the main thread the push was only queued, so the row
-    does not hold it yet: the watcher keeps its copy, and the drain's push
-    (_push_watch_value_of) owns it then (3a's rule, our design)."""
-    if _off_main():
-        return
-    if _h.handle_of(weapon) is not None:
-        wd = getattr(w, "__dict__", None)
-        if wd is not None:
-            wd.pop("_value", None)
-
-
-def _hand_back_charge_value(weapon) -> None:
-    """The weapon's row is about to go, or its watcher to be released: the
-    adopted watcher takes its value out of the row (a value already in its
-    dict is the newer one and stays)."""
-    w = weapon.__dict__.get("_charge_watcher")
-    wd = getattr(w, "__dict__", None)
-    if wd is None or "_value" in wd or wd.get("_owner") is not weapon:
-        return
-    try:
-        wd["_value"] = charge_watcher_row_value(w)
-    except AttributeError:
-        pass
-
-
-class ChargeWatcherField:
-    """PulseWeapon._charge_watcher: keeps `_watch_checks` (what K0 reads to
-    decide whether it can stand in for the watcher line) true to the watcher the
-    weapon holds, when one is assigned after construction too. No __get__:
-    reads are plain instance-dict reads.
-
-    A plain FloatRangeWatcher with no owner (or this weapon) is adopted: its
-    `_owner` becomes the weapon, so each check it adds or removes pushes
-    the count, and each value it commits pushes `_watch_value`. Anything
-    else -- a subclass (its own `_update`, which K0's logged `_value` store
-    would skip), a watcher another weapon owns -- sets WATCH_ALWAYS: K0
-    never stands in for it, it refuses the cannon (one naming this weapon
-    as its owner is released, so its checks cannot push here). A previous
-    watcher this weapon owned is released (its checks no longer push here).
-    Cost: only at assignment; a weapon with no row stores the same
-    values."""
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __set__(self, obj, value) -> None:
-        from engine.appc.float_range_watcher import FloatRangeWatcher
-        d = obj.__dict__
-        old = d.get(self._name)
-        if old is not None and old is not value:
-            _hand_back_charge_value(obj)    # its value out of the row first
-            od = getattr(old, "__dict__", None)
-            if od is not None and od.get("_owner") is obj:
-                del od["_owner"]        # back to the class default, None
-        d[self._name] = value
-        if type(value) is FloatRangeWatcher \
-                and value.__dict__.get("_owner") in (None, obj):
-            if value.__dict__.get("_owner") is None:
-                value._owner = obj
-            obj._watch_checks = len(value._checks)
-            push_watch_value(obj, value._value)
-            _own_charge_value(obj, value)
-        else:
-            # Not adopted: if it names this weapon as its owner anyway
-            # (FloatRangeWatcher(owner=weapon)), release it, or its next
-            # Add/RemoveRangeCheck would overwrite WATCH_ALWAYS.
-            vd = getattr(value, "__dict__", None)
-            if vd is not None and vd.get("_owner") is obj:
-                del vd["_owner"]        # back to the class default
-            obj._watch_checks = WATCH_ALWAYS
+# (The pulse cannon's charge watcher machinery -- ChargeWatcherField, the
+# `_watch_value` pushes and the row-owned value's hand-back -- is gone with
+# ruling T10-2: the C weapon_init makes and adopts the watcher and its state
+# is the pulse record's, weapons_native.cc THE PULSE CANNON'S CHARGE
+# WATCHER; the record parks whole.)
 
 
 # ── Native damage: the mirror (spec 2026-11-02-native-damage-design.md §4.1) ─
@@ -4469,9 +4310,6 @@ def _hand_back_watchers(owner, h) -> None:
         wd = getattr(w, "__dict__", None)
         if wd is not None and wd.get("_cond_owner") is owner:
             _hand_back_cond_value(w)
-    if "_charge_watcher" in owner.__dict__:
-        _hand_back_charge_value(owner)
-        return
     for w in _watchers_of(owner):
         wd = getattr(w, "__dict__", None)
         if wd is not None and wd.get("_watch_owner") is owner:
@@ -6653,8 +6491,6 @@ def _push_extras(obj, h) -> None:
         # A pulse cannon's module params are pushed by _push_all AFTER the
         # fields (Stage 7b Task 2): the module is named by `_property`,
         # row-owned, which reads its row's None until its own push.
-        if _h.handle_of(obj) is not None and _weapon_kind(obj) == 6:
-            _push_watch_value_of(obj)
         for which in _COND_WATCH_SLOTS:
             if _h.handle_of(obj) is not None:
                 push_cond_watch(obj, which)
@@ -8615,25 +8451,17 @@ def _audit_slot(sub, row, name) -> None:
 
 
 def _audit_watch_checks(weapon, row, name) -> None:
-    """A pulse weapon's `_watch_checks` is its charge watcher's check
-    count, kept by the watcher (FloatRangeWatcher._owner): the row must hold
-    the count the watcher has NOW, so a check added or removed behind the
-    watcher's methods is caught, not only a missed push. A watcher the
-    weapon does not own (ChargeWatcherField) holds WATCH_ALWAYS. An owned
-    watcher's value is the row's `_watch_value` (Stage 3b: the row owns it),
-    so the watcher must keep no `_value` of its own: one there is a shadow
-    copy no read of the row sees."""
+    """A pulse weapon's `_watch_checks` is its adopted charge watcher's
+    check count (ruling T10-2: written by the watcher's Add/RemoveRangeCheck
+    in C): the row must hold the count the watcher has NOW, so a check added
+    or removed behind the watcher's methods is caught. The watcher's value
+    is the row's `_watch_value`, so it must keep no `_value` of its own: one
+    there is a shadow copy no read of the row sees."""
     watcher = weapon.__dict__.get("_charge_watcher")
-    owned = _owns_watcher(weapon, watcher)
-    if not owned:
-        want = WATCH_ALWAYS
-    else:
-        checks = getattr(watcher, "_checks", None)
-        want = len(checks) if isinstance(checks, dict) else None
-    if want is None or row["_watch_checks"] != want:
+    checks = getattr(watcher, "_checks", None)
+    if not isinstance(checks, dict) or row["_watch_checks"] != len(checks):
         _failures.append((name, "_watch_checks"))
-    # Its value, K0's WATCH old value (an unowned watcher's is never read).
-    if owned and "_value" in watcher.__dict__:
+    if "_value" in getattr(watcher, "__dict__", {}):
         _failures.append((name, "_watch_value"))
 
 

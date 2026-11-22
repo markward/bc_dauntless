@@ -616,10 +616,9 @@ def _target_undetectable(weapon_system, target) -> bool:
 #     `_normal_discharge_rate`, `_recharge_rate`, `_charge_level`,
 #     `_cooldown_time`, `_immediate_delay`, `_reload_delay`, `_max_ready`,
 #     `_num_ready`): Task 13 (SetupProperties in C);
-#   * the pulse cannon's charge watcher and its check count
-#     (`_charge_watcher`, `_watch_checks`: FloatRangeWatcher writes the count
-#     onto its owner), which move with the subsystem watchers (a Task 10 fix
-#     round).
+# (The pulse cannon's charge watcher is made and adopted by its C
+# weapon_init, its check count and value the pulse record's: ruling T10-2,
+# weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER.)
 # Each reads and writes the same record member the C methods do.
 
 # Whose __init__ the C record defaults run for (weapons_native.cc
@@ -950,16 +949,10 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     charge FRACTION; K0 commits its value and queues the crossings."""
     # SetupProperties' private write (see above): Task 13.
     _cooldown_time = OwnedScalar(float)
-    # The charge watcher and its check count (see above): they move with
-    # the subsystem watchers.
-    _watch_checks = OwnedScalar(int)
-    _charge_watcher = native_combat.ChargeWatcherField()
+    # The charge watcher (`_charge_watcher`) is made and adopted by the C
+    # weapon_init (ruling T10-2): its check count and value are the pulse
+    # record's `_watch_checks` / `_watch_value`.
     _WEAPON_INIT = _INIT_PULSE
-
-    def __init__(self, name: str = ""):
-        super().__init__(name)
-        self._watch_checks: int = 0
-        self._charge_watcher = FloatRangeWatcher(owner=self)
 
 
 _c_getters.install(PulseWeapon)
