@@ -32,6 +32,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem, ShipSubsystem)
 from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
@@ -63,7 +64,7 @@ def _ship():
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(f, 100.0)
     ship.SetShieldSubsystem(shields)
-    ship._radius = 3.0
+    obj_members.put(ship, _radius=3.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

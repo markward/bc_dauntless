@@ -26,6 +26,7 @@ from engine.appc import native_combat as nc
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import ShipSubsystem
 from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _Ship(NativeBase):
@@ -807,10 +808,10 @@ def _on_thread(fn):
 
 def test_an_off_main_scalar_read_sees_its_queued_write():
     o = ShipSubsystem("S")
-    o._radius = 1.5
+    obj_members.put(o, _radius=1.5)
 
     def write_then_read():
-        o._radius = 2.5
+        obj_members.put(o, _radius=2.5)
         return o._radius
     assert _on_thread(write_then_read) == 2.5
     assert o._radius == 1.5                 # the main thread: the row
@@ -869,7 +870,9 @@ def test_off_main_set_at_and_del_compose_over_the_row():
 
 def test_an_off_main_read_with_nothing_queued_for_it_reads_the_row():
     a, b = ShipSubsystem("A"), ShipSubsystem("B")
-    a._radius, b._radius = 1.0, 2.0
+    _v = 1.0, 2.0
+    obj_members.put(a, _radius=_v[0])
+    obj_members.put(b, _radius=_v[1])
     _on_thread(lambda: setattr(a, "_radius", 9.0))
     assert _on_thread(lambda: b._radius) == 2.0     # another object
     assert _on_thread(lambda: a._length) == 0.0     # another field
@@ -918,7 +921,7 @@ def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
     """R2: the clearer re-checks the queue after clearing, so a worker
     write appended in between keeps both flags set."""
     o = ShipSubsystem("S")
-    o._radius = 1.0
+    obj_members.put(o, _radius=1.0)
     real = nc._clear_owned_pending
     fired = []
 

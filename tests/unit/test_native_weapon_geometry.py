@@ -36,6 +36,7 @@ from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.core import step_memo  # noqa: E402
 from tests.helpers import k1_reference as ref  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 SEED = 20261031
 CASES = 2000
@@ -435,7 +436,7 @@ def test_torpedo_aim_point_matches(world):
         if i % 37 == 0:
             w.warbird.SetDead()
         else:
-            w.warbird._dead = False
+            obj_members.put(w.warbird, _dead=False)
         want = ref._resolve_torpedo_aim_point(tube, target)
         got = _h.combat_test_resolve_torpedo_aim_point(
             _slot(tube), _slot(target))

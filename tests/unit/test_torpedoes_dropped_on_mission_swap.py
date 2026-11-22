@@ -16,6 +16,7 @@ test_native_motion_driver's combat_stress run (task 3 report):
   DeleteSets the doomed ones), so a torpedo still in flight flew on into the
   next mission, holding its source and target ships until its TTL.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import weakref
 
@@ -43,6 +44,7 @@ from engine.core import ids, mission_change  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers.mission_change_fixtures import (  # noqa: E402
     _forget_world, _install, _world)
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +73,7 @@ def _fire(src, target):
     t._source_ship = src
     p = src.GetWorldLocation()
     t.SetTranslateXYZ(p.x, p.y + 1.0, p.z)
-    t._velocity = TGPoint3(0.0, 5.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 5.0, 0.0))
     t._target_ship = target
     projectiles.register(t)
     return t
@@ -104,7 +106,7 @@ def test_a_dirty_scan_holds_no_set():
     App.g_kSetManager._sets.clear()
     del pSet
     ship_lifecycle.reset()      # the ships' other holders, as a swap
-    ids._registry.clear()       # drops them (the scan's table is not one)
+    obj_ids.strong_clear()       # drops them (the scan's table is not one)
     _collect()
     assert projectiles._groups == {}
     assert _alive(refs) == []
@@ -118,7 +120,7 @@ def test_a_set_change_that_finds_the_table_replaced_adds_no_group():
     projectiles._scan_rebuild(projectiles._scan_table())    # table live
     other = SetClass_Create()
     torpedo_scan._SCAN_STORE = None     # as a replaced transform store
-    refs[3]()._containing_set = other
+    obj_members.set_containing_set(refs[3](), other)
     assert projectiles._scan_dirty
     assert projectiles._groups == {}
 

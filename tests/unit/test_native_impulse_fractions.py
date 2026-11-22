@@ -27,6 +27,7 @@ from engine.appc.properties import SensorProperty  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem, impulse_fractions,
     impulse_online_fraction)
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -84,9 +85,9 @@ def _engine(rng):
              prop_max=rng.choice([None, None, 0.0, 150.0, 400.0]))
     r = rng.random()
     if r < 0.1:
-        ship._dying = True
+        obj_members.put(ship, _dying=True)
     elif r < 0.2:
-        ship._dead = True
+        obj_members.put(ship, _dead=True)
     return ship, ies
 
 

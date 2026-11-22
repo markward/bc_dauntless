@@ -66,8 +66,11 @@ BASE = (
      None, 'METH_NOARGS', '2393e397d2f9'),
     ('App', '_TGTypedEvent', 'GetSource', 'slot', '_source',
      None, 'METH_NOARGS', '07e9f546f905'),
-    ('engine.appc.objects', 'ObjectClass', 'GetContainingSet', 'slot', '_containing_set',
-     None, 'METH_NOARGS', 'c69d52556c44'),
+    # C runtime phase 2 Task 8: a C function over the object's native
+    # record (objects_native.h), no longer the slot read of `_containing_set`
+    # (no attribute holds it); the docstring is unchanged.
+    ('engine.appc.objects', 'ObjectClass', 'GetContainingSet', 'fixed', 'ObjectClass.GetContainingSet',
+     'objects::get_containing_set', 'METH_NOARGS', 'c69d52556c44'),
     ('engine.appc.ships', 'ShipClass', 'GetAI', 'slot', '_ai',
      None, 'METH_NOARGS', '68f29222de76'),
     ('engine.appc.ships', 'ShipClass', 'GetShields', 'slot', '_shield_subsystem',
@@ -368,15 +371,24 @@ ENGINE = {
 
 
 #: The entries the tasks after Task 6 added, per family (C runtime phase 2
-#: Task 7: every App method of the 29 property classes; Task 17: every App
-#: method of the AI node, condition and handler classes, 85 entries where
-#: Task 6 had 5).
-ADDED = {"property": 233, "ai": 80}
+#: Task 7: every App method of the 29 property classes; Task 8: every App
+#: method of ObjectClass, PhysicsObjectClass, DamageableObject, ObjectGroup
+#: and ObjectGroupWithInfo; Task 17: every App method of the AI node,
+#: condition and handler classes, 85 entries where Task 6 had 5).
+ADDED = {"property": 233, "object": 101, "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
 #: property surface is unchanged). Adding one is deliberate.
 EXTENSIONS = {
+    # C runtime phase 2 Task 8: the ObjectClass family's engine-facing names,
+    # where the deleted Python methods sat.
+    *{("ObjectClass", n) for n in (
+        "GetScript", "SetScript", "GetBaseRadius", "SetRadius",
+        "SetTargetable", "SetWorldLocation", "IsDeleteMe", "GetDeleteMe",
+        "GetContainingSetName")},
+    ("PhysicsObjectClass", "_publish_velocity"),
+    ("DamageableObject", "SetDying"),
     *{("TGModelProperty", n) for n in (
         "SetPosition", "GetPosition", "GetPositionTG", "SetPhysicalParent",
         "GetPhysicalParent")},

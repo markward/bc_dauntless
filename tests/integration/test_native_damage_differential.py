@@ -67,6 +67,7 @@ from engine.appc.subsystems import (HullSubsystem, ImpulseEngineSubsystem,
                                     SensorSubsystem, ShieldSubsystem)
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.subsystem_stage import tick_subsystem, tick_subsystems
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_effect_post_typed"),
@@ -170,7 +171,7 @@ def _build(name, pos, yaw=0.0, scale=1.0, hull_max=1000.0):
     _place(shields, 0.0, 0.2, 0.0, 0.3)
     ship.SetShieldSubsystem(shields)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
-    ship._radius = 3.0
+    obj_members.put(ship, _radius=3.0)
     ship._shield_hull_box = ((0.0, 0.1, 0.0), (1.0, 2.0, 0.5))
     ship.SetScale(scale)
     ship.SetTranslateXYZ(*pos)
@@ -314,7 +315,7 @@ class _World:
         row = []
         for name in sorted(self.ships):
             ship = self.ships[name]
-            row.append((name, bool(ship._dying), bool(ship._dead)))
+            row.append((name, bool(obj_members.get(ship, "_dying")), bool(obj_members.get(ship, "_dead"))))
             for s in self.subsystems(ship):
                 watchers = tuple(
                     None if w is None else float(w._value).hex()

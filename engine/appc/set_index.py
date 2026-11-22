@@ -35,7 +35,7 @@ What it reproduces, exactly (spec 2026-11-05-phase6-engine-stages-native,
   2026-11-15-native-app-stage4c-rosters section 2.1; our design).
   isinstance Planet / Sun, decided at the door and re-pushed by
   `on_reclassified` (a class fact, never per call), and the object's
-  SetDeleteMe flag (``__dict__["_delete_me"]``), read at the door and
+  SetDeleteMe flag (its native record's, objects_native.h), read at the door and
   pushed by `on_delete_me` (from ObjectClass.SetDeleteMe, its only writer):
   the Planets / PlanetsNoSun / Collidables / DeleteMe rosters read them, and
   the host's deletion pass reads the delete-me flag (`delete_me_pending`,
@@ -60,9 +60,10 @@ changes a set's contact view it also writes the Set row's ship and nebula
 ids itself (si::write_contacts), with no Python round trip; only a Set's
 registration and an off-main door's queued push still go through
 `native_combat.push_set_members`. The doors' observable behaviour (dicts,
-index, Set row, containing set, broadcast order) is pinned by the vectors
-the retired frozen door oracle recorded
-(tests/unit/test_set_doors_differential.py).
+index, Set row, containing set, broadcast order) is pinned by the phase 2
+behaviour contract (tests/fixtures/p2_set_doors_behaviour_vectors.json.gz,
+tests/helpers/p2_object_scenes.py; it replaced the retired door oracle's
+set_doors_vectors at C runtime phase 2 Task 8).
 
 Lifetime: exactly each set's own, never a reset call. Members are BORROWED;
 the door that writes the index writes the dict that owns them, and each set
@@ -180,16 +181,13 @@ def on_reclassified(obj) -> None:
 
 
 def _delete_me(obj) -> bool:
-    """The SetDeleteMe flag as the old per-member deletion pass read it
-    (tests/helpers/oracle_host_walks.py): the truth of
-    ``__dict__["_delete_me"]`` (never getattr: the instance's own flag
-    only)."""
-    d = getattr(obj, "__dict__", None)
-    return False if d is None else bool(d.get("_delete_me", False))
+    """The SetDeleteMe flag: the native record's (objects_native.h; C
+    runtime phase 2 Task 8), False for an object that is no ObjectClass."""
+    return _h.object_delete_me(obj)
 
 
 def on_delete_me(obj) -> None:
-    """ObjectClass.SetDeleteMe just wrote ``obj._delete_me``: the DeleteMe
+    """SetDeleteMe's flag changed: the DeleteMe
     roster's flag (a no-op while no set holds `obj`; the door reads it)."""
     _h.set_index_set_delete_me(obj, _delete_me(obj))
 

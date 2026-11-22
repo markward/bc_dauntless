@@ -11,6 +11,7 @@ This file drives the REAL path: tick_all_ai over a
 ship carrying an SDK AvoidObstacles node, swapped at bind time by
 GetOptimizedVersion exactly as a mission's CreateAI builds it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import importlib
 import sys
 
@@ -366,21 +367,23 @@ def pinned_id_counter():
     and put everything back afterwards: the counter AND the id registries, so
     a base that reuses ids already handed out elsewhere cannot leave another
     test's object shadowed."""
-    import itertools
-    from engine.core import ids
-    saved = (ids._counter, dict(ids._registry), dict(ids._weak_registry))
+    saved = obj_ids.snapshot()
+    resume = []     # the counter where the first pin found it
 
     def pin(base):
-        ids._counter = itertools.count(base)
+        if not resume:
+            resume.append(obj_ids.COUNTER.next)
+        obj_ids.COUNTER.next = base
 
     try:
         yield pin
     finally:
-        ids._counter = saved[0]
-        ids._registry.clear()
-        ids._registry.update(saved[1])
-        ids._weak_registry.clear()
-        ids._weak_registry.update(saved[2])
+        # The tables as they were; the counter where the first pin found
+        # it (the deleted fixture put back the counter object it had saved,
+        # which only that pin's replacement stopped advancing).
+        now = obj_ids.COUNTER.next
+        obj_ids.restore(saved)
+        obj_ids.COUNTER.next = resume[0] if resume else now
 
 
 def test_the_cadence_pays_for_itself_and_costs_no_separation(pinned_id_counter):

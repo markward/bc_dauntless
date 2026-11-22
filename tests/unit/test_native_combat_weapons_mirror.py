@@ -27,6 +27,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
 
@@ -119,7 +120,10 @@ def _native(value):
 
 def _assert_field(obj, field, none=-1):
     got = _native(_dump(obj)[field])
-    want = _py(getattr(obj, field), none)
+    # A family member (a ship's `_velocity`) is the native record's (C
+    # runtime phase 2 Task 8): obj_members reads it; any other field is
+    # the object's attribute, as obj_members.get answers.
+    want = _py(obj_members.get(obj, field), none)
     assert got == want, (
         f"{type(obj).__name__}.{field}: mirror {got!r} != python {want!r}")
 

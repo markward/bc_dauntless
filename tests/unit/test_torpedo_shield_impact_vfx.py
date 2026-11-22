@@ -23,6 +23,7 @@ from tests.helpers.one_set import share_one_set
 # Galaxy AABB half-extents x BC_MODEL_SCALE, as _cache_shield_hull_box leaves
 # them. Values from native model_aabb (see combat._shield_face_from_hit_point).
 from engine.host_loop import BC_MODEL_SCALE
+from tests.helpers import obj_members  # noqa: E402
 
 GALAXY_HALF = tuple(v * BC_MODEL_SCALE for v in (232.064, 322.166, 70.4982))
 SQRT3 = math.sqrt(3.0)
@@ -46,7 +47,7 @@ def _target():
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(0.0, 0.0, 0.0)
     s._shield_hull_box = ((0.0, 0.0, 0.0), GALAXY_HALF)
-    s._radius = math.sqrt(sum(v * v for v in GALAXY_HALF))   # bounding sphere
+    obj_members.put(s, _radius=math.sqrt(sum(v * v for v in GALAXY_HALF)))  # bounding sphere
     return s
 
 
@@ -73,7 +74,7 @@ def _torpedo_inbound(src, tgt, speed_gu_s=55.0):
     t._damage = 500.0
     t._damage_radius_factor = 0.13
     t._source_ship = src
-    t._velocity = TGPoint3(0.0, -speed_gu_s, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, -speed_gu_s, 0.0))
     register(t)
     share_one_set(t, src, tgt)
     return t
@@ -112,7 +113,7 @@ def _run_tick(ships, dt, ship_instances, monkeypatch):
     for s in ships:
         pSet.AddObjectToSet(s, s.GetName())
     for t in projectiles._active:
-        t._containing_set = pSet
+        obj_members.set_containing_set(t, pSet)
     iid = _h.create_instance(0)
     try:
         fake_instances.make({s: iid for s in ship_instances})
@@ -220,7 +221,7 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
     # One step outside the bubble — and still well outside the bounding
     # sphere, so the OLD rule would not have registered a hit this tick at all.
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
-    assert t.GetTranslate().y > tgt._radius, "premise: outside the bounding sphere"
+    assert t.GetTranslate().y > obj_members.get(tgt, "_radius"), "premise: outside the bounding sphere"
 
     hits = update_all(dt, [src, tgt])
 
@@ -242,7 +243,7 @@ def test_torpedo_with_shields_down_still_uses_the_hull_path():
     assert update_all(dt, [src, tgt]) == [], "no bubble to stop it out here"
 
     # It carries on and detonates at the bounding sphere, as before.
-    t.SetTranslateXYZ(0.0, tgt._radius + 0.5 * step, 0.0)
+    t.SetTranslateXYZ(0.0, obj_members.get(tgt, "_radius") + 0.5 * step, 0.0)
     assert len(update_all(dt, [src, tgt])) == 1
 
 
@@ -254,7 +255,7 @@ def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
     speed = abs(t._velocity.y)
-    t._velocity = TGPoint3(0.0, 0.0, -speed)          # straight down onto the dorsal
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, -speed))  # straight down onto the dorsal
     step = speed * dt
     bubble_z = GALAXY_HALF[2] * SQRT3
     t.SetTranslateXYZ(0.0, 0.0, bubble_z + 0.5 * step)

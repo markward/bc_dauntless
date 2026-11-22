@@ -33,6 +33,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc import projectiles
+from tests.helpers import obj_members  # noqa: E402
 
 
 NULL_ID = App.NULL_ID
@@ -69,7 +70,7 @@ def _torp(pos, vel, source=None):
     shared set by hand."""
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     t._source_ship = source
     projectiles.register(t)
     if t.GetContainingSet() is None:

@@ -295,17 +295,20 @@ def test_plain_watchers_and_none_are_accepted():
 
 
 # ── Hidden mirrored fields: Torpedo only (spec §3) ──────────────────────────
+# Retargeted at C runtime phase 2 Task 8 to ShipClass's own owned fields:
+# the ObjectClass family's (`_radius`, `_containing_set`) are native record
+# members, no descriptor a class could hide.
 
 def test_a_class_hiding_a_mirrored_scalar_raises_at_register():
     from engine.appc.ships import ShipClass
 
     class HidesRadius(ShipClass):
         @property
-        def _radius(self):
+        def _current_speed(self):
             return 1.0
 
-        @_radius.setter
-        def _radius(self, value):
+        @_current_speed.setter
+        def _current_speed(self, value):
             pass
     with pytest.raises(TypeError):
         HidesRadius()
@@ -322,11 +325,11 @@ def test_a_refused_register_frees_the_transform_slot():
 
     class HidesRadius(ShipClass):
         @property
-        def _radius(self):
+        def _current_speed(self):
             return 1.0
 
-        @_radius.setter
-        def _radius(self, value):
+        @_current_speed.setter
+        def _current_speed(self, value):
             pass
     store = get_store()
     gc.collect()
@@ -345,11 +348,11 @@ def test_a_class_hiding_a_mirrored_ref_raises_at_register():
 
     class HidesSet(ShipClass):
         @property
-        def _containing_set(self):
+        def _target_subsystem(self):
             return self.__dict__.get("_cs")
 
-        @_containing_set.setter
-        def _containing_set(self, value):
+        @_target_subsystem.setter
+        def _target_subsystem(self, value):
             self.__dict__["_cs"] = value
     with pytest.raises(TypeError):
         HidesSet()

@@ -1042,7 +1042,7 @@ def _reset_leakable_engine_globals():
     # declares it.
     had_ai_ship = any(
         isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
-        for o in list(_ids_scan._registry.values()))
+        for o in _ids_scan.registered_objects())
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()
     rostered = rosters != _last_roster_count[0]
@@ -1747,19 +1747,18 @@ def _reset_leakable_engine_globals_body():
             _m.reset_for_tests()
     except Exception:
         pass
-    # Global TGObject id -> object registry (engine.core.ids._registry). Every
+    # Global TGObject id -> object registry (THE STRONG TABLE, native/src/host/
+    # object_ids.h; engine.core.ids._registry before Task 8 fix round 1). Every
     # TGObject.__init__ inserts itself and nothing removes it, so the table grows
     # for the whole session. Some SDK object lookups (ObjectClass_GetObject ->
     # get_object_by_id) and the character get-or-create idiom assume an id is
     # *absent* until vivified; a leaked object squatting that id makes a fresh
     # test see a stale/foreign object (auto-vivify returns non-None of the wrong
-    # class). Clearing between tests restores per-test isolation. The _counter is
-    # left monotonic so ids never repeat within a run.
-    try:
-        from engine.core import ids as _ids
-        _ids._registry.clear()
-    except Exception:
-        pass
+    # class). Clearing between tests restores per-test isolation. The counter is
+    # left monotonic so ids never repeat within a run. Unguarded: a failed
+    # clear would leak every object into the next test silently.
+    import _dauntless_host as _ids_host
+    _ids_host.ids_strong_clear()
     # implements() answers from a process-lifetime {class: {name: bool}} cache
     # (engine.core.ids._IMPLEMENTS_CACHE). Its staleness argument is "classes do
     # not gain or lose methods while the game runs" — true in production, false
@@ -2036,9 +2035,11 @@ def _reset_leakable_engine_globals_body():
         damage_geometry.reset()
     except Exception:
         pass
-    # ObjectGroup._live: a class-level WeakSet of every live group, used by
-    # ObjectGroup.broadcast_membership to find groups watching an object's
-    # name on every AddObjectToSet/RemoveObjectFromSet. A stale group left
+    # THE GROUP REGISTRY (objects_native.h): every live group, which
+    # ObjectGroup.broadcast_membership walks (the listed ones) to find groups
+    # watching an object's name on every AddObjectToSet/RemoveObjectFromSet.
+    # Every group is unlisted here (the deleted ObjectGroup._live.clear()).
+    # A stale group left
     # over from a prior test (something still holding a strong ref to it)
     # can carry an SDK instance handler that dereferences
     # App.Game_GetCurrentGame() -- None once that test's Game singleton is
@@ -2046,8 +2047,8 @@ def _reset_leakable_engine_globals_body():
     # handler. Clearing here ensures a prior test's groups can never receive
     # membership events again.
     try:
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup._live.clear()
+        import _dauntless_host as _host_groups
+        _host_groups.object_groups_unlist()
     except Exception:
         pass
     # Bird of Prey articulated-part snapshot: production populates

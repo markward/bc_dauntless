@@ -41,11 +41,14 @@ def _deleted_bit(obj) -> int:
     return _get_i(handle_of(obj), nc._fid("obj_deleted"))
 
 
-def test_mark_deleted_writes_the_dict_key_and_the_row_bit():
+def test_mark_deleted_writes_the_record_bit_only():
+    """An ObjectClass's mark is its native record's (C runtime phase 2 Task
+    8): the row bit, no instance-dict key."""
     s = _ship()
     assert _deleted_bit(s) == 0 and "_deleted" not in s.__dict__
     assert objects._mark_deleted(s) is None
-    assert s.__dict__["_deleted"] is True
+    assert "_deleted" not in s.__dict__
+    assert _h.object_is_deleted(s) is True
     assert _deleted_bit(s) == 1
     objects._mark_deleted(s)                # idempotent
     assert _deleted_bit(s) == 1
@@ -54,7 +57,7 @@ def test_mark_deleted_writes_the_dict_key_and_the_row_bit():
 def test_broadcast_object_deleted_marks_the_row():
     s = _ship()
     objects.broadcast_object_deleted(s)
-    assert s.__dict__["_deleted"] is True
+    assert _h.object_is_deleted(s) is True
     assert _deleted_bit(s) == 1
 
 
@@ -62,11 +65,14 @@ def test_forget_deleted_all_marks_each_row():
     a, b = _ship("A"), _ship("B")
     objects.forget_deleted_all((a, b))
     for s in (a, b):
-        assert s.__dict__["_deleted"] is True
+        assert _h.object_is_deleted(s) is True
         assert _deleted_bit(s) == 1
 
 
-def test_a_rowless_object_keeps_only_the_dict_key():
+def test_a_rowless_object_keeps_the_mark_in_its_record():
+    """An object that is no ObjectClass keeps the dict key; a row-less
+    ObjectClass (forget_rows) its parked record's bit, which its next row
+    inherits."""
     class _Plain:
         pass
     p = _Plain()
@@ -76,7 +82,8 @@ def test_a_rowless_object_keeps_only_the_dict_key():
     forget_row(s)                           # row-less via forget_rows
     assert handle_of(s) is None
     objects._mark_deleted(s)
-    assert s.__dict__["_deleted"] is True
+    assert "_deleted" not in s.__dict__
+    assert _h.object_is_deleted(s) is True
 
 
 def test_an_object_with_no_dict_is_left_alone():

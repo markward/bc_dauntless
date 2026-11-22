@@ -33,6 +33,7 @@ from tests.helpers import bc_assets, native_render_feeds
 from tests.helpers.bc_assets import require_game_asset
 from tests.helpers.mapped_regions import load_region
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 ARRIVAL = (0.0, 5236.0, 1.5)   # the measured XiEntrades4 arrival point
 
@@ -244,7 +245,7 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     sets["Ona1"].AddObjectToSet(victim, "OnaTorpVictim")
     torp_positive = Torpedo()
     torp_positive.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    torp_positive._velocity = TGPoint3(20.0, 0.0, 0.0)   # lands exactly on victim
+    obj_members.put(torp_positive, _velocity=TGPoint3(20.0, 0.0, 0.0))  # lands exactly on victim
     torp_positive._ttl = 30.0
     torp_positive._source_ship = src
     torp_positive._damage = 100.0
@@ -253,7 +254,7 @@ def test_torpedo_hits_only_its_own_frame(world, monkeypatch):
     # Negative check: lands exactly on the shared ARRIVAL point this tick.
     torp_negative = Torpedo()
     torp_negative.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    torp_negative._velocity = TGPoint3(0.0, 6.0, 0.0)
+    obj_members.put(torp_negative, _velocity=TGPoint3(0.0, 6.0, 0.0))
     torp_negative._ttl = 30.0
     torp_negative._source_ship = src
     torp_negative._damage = 100.0
@@ -444,7 +445,7 @@ def test_a_setless_object_is_not_struck_by_a_torpedo_that_would_hit_it(world):
     sets["Ona1"].AddObjectToSet(src, "TorpSrc2")
     t = Torpedo()
     t.SetTranslateXYZ(ARRIVAL[0], ARRIVAL[1] - 6.0, ARRIVAL[2])
-    t._velocity = TGPoint3(0.0, 6.0, 0.0)       # lands exactly on loose's position
+    obj_members.put(t, _velocity=TGPoint3(0.0, 6.0, 0.0))  # lands exactly on loose's position
     t._ttl = 30.0
     t._source_ship = src
     t._damage = 100.0

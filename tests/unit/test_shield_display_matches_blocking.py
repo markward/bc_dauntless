@@ -31,6 +31,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.ui.ship_display_panel import _shields_tuple
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _ship(name="NPC", face_max=1000.0):
@@ -44,7 +45,7 @@ def _ship(name="NPC", face_max=1000.0):
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     return ship
 
 
@@ -162,7 +163,9 @@ def _tractor_player(npc):
     tractors.AddChildSubsystem(beam)
     player.SetTractorBeamSystem(tractors)
     npc.SetWorldLocation(TGPoint3(0, 50, 0))
-    player._containing_set = npc._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(player, _v)
+    obj_members.set_containing_set(npc, _v)
     return player, tractors
 
 

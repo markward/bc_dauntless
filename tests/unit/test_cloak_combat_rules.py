@@ -21,6 +21,7 @@ from engine.appc.subsystems import (
     PhaserSystem, PhaserBank, ShieldSubsystem, CloakingSubsystem,
 )
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import obj_members  # noqa: E402
 
 
 # ── shared setup (mirrors test_weapons_disabled_blocks_fire) ──────────────────
@@ -42,7 +43,7 @@ def _cloak_ship():
     """Firing-ready PhaserSystem ship that also carries a cloaking device."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     sys_ = PhaserSystem("Phasers")
     sys_._max_condition = 100.0
     sys_._condition = 100.0
@@ -60,7 +61,7 @@ def _target():
     from engine.appc.ships import ShipClass
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 100.0, 0.0)
-    target._containing_set = _SHARED_SET
+    obj_members.set_containing_set(target, _SHARED_SET)
     return target
 
 

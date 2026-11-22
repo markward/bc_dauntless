@@ -34,6 +34,7 @@ pytestmark = pytest.mark.skipif(
     reason="native combat bindings not built")
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 _INDEX_MASK = 0xFFFFFFFF
 
@@ -194,21 +195,25 @@ def test_the_transform_slot_is_freed_with_its_row():
 # ── Off-main pushes are queued; main-thread pushes are direct (Focus 2) ─────
 
 def test_an_off_main_push_lands_at_the_next_drain_in_order():
+    """Retargeted at C runtime phase 2 Task 8 to two ShipClass owned
+    scalars (the ObjectClass family's `_radius` / `_scale` are native
+    record members now, written at once on any thread: objects_native.h)."""
+    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    obj = _object()
+    obj = ShipClass_Create("Queued")
     h = handle_of(obj)
 
     def write():
-        obj._radius = 3.5
-        obj._scale = 2.25
+        obj._current_speed = 3.5
+        obj._stationary = 1
     _in_thread(write)
     # Owned since Stage 7b Task 3: the write is queued with its value, and
     # the main thread reads the row until the drain (spec §5.4).
-    assert obj._radius == 0.0
-    assert "_radius" not in obj.__dict__           # owned-guard: the row owns it
-    assert _h.combat_dump(h)["_radius"] == 0.0     # the mirror not yet
+    assert obj._current_speed == 0.0
+    assert "_current_speed" not in obj.__dict__    # owned-guard: the row owns it
+    assert _h.combat_dump(h)["_current_speed"] == 0.0     # the mirror not yet
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_radius"), (True, "_scale")]
+        (True, "_current_speed"), (True, "_stationary")]
     log = []
     real = nc._h
     nc._h = _Spy(log)
@@ -216,9 +221,10 @@ def test_an_off_main_push_lands_at_the_next_drain_in_order():
         nc.drain()
     finally:
         nc._h = real
-    assert [e[2] for e in log] == [nc._fid("_radius"), nc._fid("_scale")]
+    assert [e[2] for e in log] == [nc._fid("_current_speed"),
+                                   nc._fid("_stationary")]
     row = _h.combat_dump(h)
-    assert (row["_radius"], row["_scale"]) == (3.5, 2.25)
+    assert (row["_current_speed"], row["_stationary"]) == (3.5, 1)
     assert nc.pending_pushes() == []
 
 
@@ -268,22 +274,20 @@ def test_an_off_main_owned_write_beats_a_later_main_write():
     drain (the older value wins: a lost update). Our design, not
     SDK-forced; no engine Python thread writes owned fields today, and the
     threading stage (stage T, 7b §11.5: "An off-main owned write beats a
-    later main-thread write") owns changing it. `_containing_set` is owned
-    since 7d (an OwnedRef)."""
-    import App
+    later main-thread write") owns changing it. Retargeted at C runtime
+    phase 2 Task 8 to a ShipClass owned scalar (`_containing_set` is a
+    native record member now, written at once on any thread)."""
+    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    obj = _object()
+    obj = ShipClass_Create("Owned")
     h = handle_of(obj)
-    a, b = App.SetClass_Create(), App.SetClass_Create()
-    _in_thread(lambda: setattr(obj, "_containing_set", a))
+    _in_thread(lambda: setattr(obj, "_current_speed", 1.25))
     assert [(o is obj, n) for o, n in nc.pending_pushes()] == [
-        (True, "_containing_set")]
-    obj._containing_set = b                         # direct: the row now
-    assert _h.combat_dump(h)["_containing_set"] == handle_of(b)
-    assert obj._containing_set is b
-    nc.drain()                                      # the queued `a` lands
-    assert _h.combat_dump(h)["_containing_set"] == handle_of(a)
-    assert obj._containing_set is a
+        (True, "_current_speed")]
+    obj._current_speed = 2.5                        # direct: the row now
+    assert _h.combat_dump(h)["_current_speed"] == 2.5
+    nc.drain()                                      # the queued 1.25 lands
+    assert _h.combat_dump(h)["_current_speed"] == 1.25
     assert nc.pending_pushes() == []
 
 
@@ -327,7 +331,7 @@ def test_a_main_thread_push_is_direct():
     nc.configure({})
     obj = _object()
     h = handle_of(obj)
-    obj._radius = 4.0
+    obj_members.put(obj, _radius=4.0)
     assert _h.combat_dump(h)["_radius"] == 4.0
     assert nc.pending_pushes() == []
 
@@ -341,7 +345,7 @@ def test_a_main_thread_del_push_is_direct():
 
     class _Pusher:
         def __del__(self):
-            obj._radius = 9.0
+            obj_members.put(obj, _radius=9.0)
     p = _Pusher()
     p.cycle = p
     del p
@@ -351,11 +355,12 @@ def test_a_main_thread_del_push_is_direct():
 
 
 def test_frees_drain_before_pushes():
+    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    live = _object()
+    live = ShipClass_Create("Live")
     gone = _object()
     lh, gh = handle_of(live), handle_of(gone)
-    _in_thread(lambda: setattr(live, "_radius", 1.5))   # recorded first
+    _in_thread(lambda: setattr(live, "_current_speed", 1.5))   # recorded first
     _forget(gone)
     del gone
     gc.collect()
@@ -527,17 +532,18 @@ def test_a_queued_push_that_raises_is_logged_once_and_the_drain_carries_on(
     """M2: before the queue, an off-main push that raised did so inside a
     __del__, where Python reports it and carries on. A drain does the same:
     the push is logged (once per site), the rest is applied."""
+    from engine.appc.ships import ShipClass_Create
     nc.configure({})
-    obj = _object()
+    obj = ShipClass_Create("Boom")
     h = handle_of(obj)
 
     def boom(o, arg):
         raise RuntimeError("boom %d" % arg)
     nc._queue_push(obj, boom, 1, "boom")
-    _in_thread(lambda: setattr(obj, "_radius", 3.5))
+    _in_thread(lambda: setattr(obj, "_current_speed", 3.5))
     nc._queue_push(obj, boom, 2, "boom")
     nc.drain()
-    assert _h.combat_dump(h)["_radius"] == 3.5
+    assert _h.combat_dump(h)["_current_speed"] == 3.5
     assert nc.pending_pushes() == []
     err = capsys.readouterr().err
     assert err.count("[native-combat]") == 1, err

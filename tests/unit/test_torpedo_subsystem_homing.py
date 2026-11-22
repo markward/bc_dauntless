@@ -20,6 +20,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc import projectiles
 from tests.helpers.one_set import InSet, share_one_set
 from tests.helpers import oracle_k3
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _FakeTarget(InSet):
@@ -42,7 +43,7 @@ def _torpedo_flying_at(target, offset=None, speed=20.0):
     with plenty of guidance left."""
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
-    t._velocity = TGPoint3(0.0, speed, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, speed, 0.0))
     t._target_ship = target
     share_one_set(t, target)            # homing is same-set only
     t._guidance_lifetime = 10.0

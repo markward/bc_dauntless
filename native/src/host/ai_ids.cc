@@ -1,5 +1,6 @@
 // native/src/host/ai_ids.cc -- see ai_ids.h.
 #include "ai_ids.h"
+#include "object_ids.h"
 
 #include <cmath>
 #include <cstdint>
@@ -51,21 +52,16 @@ Maps& maps() {
 
 // ai_ids_install's arguments (strong references) and the interned names.
 PyObject* g_ai_class = nullptr;
-PyObject* g_ids = nullptr;  // engine.core.ids's module dict
 PyObject* s_next_id = nullptr;
 PyObject* s_id = nullptr;
 PyObject* s_obj_id = nullptr;
-PyObject* s_counter = nullptr;
 
 int intern_names() {
     if (s_next_id != nullptr) return 0;
     struct {
         PyObject** slot;
         const char* text;
-    } names[] = {{&s_next_id, "_next_id"},
-                 {&s_id, "_id"},
-                 {&s_obj_id, "_obj_id"},
-                 {&s_counter, "_counter"}};
+    } names[] = {{&s_next_id, "_next_id"}, {&s_id, "_id"}, {&s_obj_id, "_obj_id"}};
     for (auto& n : names) {
         *n.slot = PyUnicode_InternFromString(n.text);
         if (*n.slot == nullptr) return -1;
@@ -194,30 +190,16 @@ PyObject* ai_id_init(PyObject*, PyObject* node) {
 }  // namespace
 
 int condition_id_init(PyObject* cond) {
-    if (g_ids == nullptr) {
+    if (g_ai_class == nullptr) {
         PyErr_SetString(PyExc_RuntimeError,
                         "ai_ids_install has not run (engine.appc.ai does it)");
         return -1;
     }
-    // cond._obj_id = next(ids._counter), the counter read at call time
-    // (retire_previous_side swaps it).
-    PyObject* counter = PyDict_GetItemWithError(g_ids, s_counter);  // borrowed
-    if (counter == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_NameError, "name '_counter' is not defined");
-        return -1;
-    }
-    if (!PyIter_Check(counter)) {
-        PyErr_Format(PyExc_TypeError, "'%.200s' object is not an iterator",
-                     Py_TYPE(counter)->tp_name);
-        return -1;
-    }
-    Ref keep(Py_NewRef(counter));
-    Ref v(PyIter_Next(keep.get()));
-    if (!v) {
-        if (!PyErr_Occurred()) PyErr_SetNone(PyExc_StopIteration);
-        return -1;
-    }
+    // cond._obj_id = the next id from THE COUNTER (object_ids.h; C runtime
+    // phase 2 Task 8 fix round 1: it was next(ids._counter), read at call
+    // time).
+    Ref v(object_ids::next_id());
+    if (!v) return -1;
     if (PyObject_SetAttr(cond, s_obj_id, v.get()) < 0) return -1;
     return bind(kObjId, cond, v.get());
 }
@@ -286,21 +268,20 @@ PyObject* sizes(PyObject*, PyObject*) {
 }
 
 PyObject* install_fn(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2 || !PyType_Check(args[0]) || !PyDict_Check(args[1])) {
-        PyErr_SetString(PyExc_TypeError, "ai_ids_install(ai_class, ids_globals)");
+    if (nargs != 1 || !PyType_Check(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "ai_ids_install(ai_class)");
         return nullptr;
     }
     if (intern_names() < 0) return nullptr;
     Py_XSETREF(g_ai_class, Py_NewRef(args[0]));
-    Py_XSETREF(g_ids, Py_NewRef(args[1]));
     Py_RETURN_NONE;
 }
 
 PyMethodDef kDefs[] = {
     {"ai_ids_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&install_fn)),
      METH_FASTCALL,
-     "ai_ids_install(ai_class, ids_globals): ArtificialIntelligence and "
-     "engine.core.ids's module dict, read at call time (ai_ids.h)."},
+     "ai_ids_install(ai_class): ArtificialIntelligence, whose _next_id is "
+     "read at call time (ai_ids.h)."},
     {"ai_id_init", &ai_id_init, METH_O,
      "ai_id_init(node): node._id from ArtificialIntelligence._next_id, the "
      "counter advanced, the id entered (ai_ids.h)."},

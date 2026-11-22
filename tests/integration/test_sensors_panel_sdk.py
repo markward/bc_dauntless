@@ -2,6 +2,7 @@
 Bridge/TacticalMenuHandlers.py runs against the headless shim and
 registers a working RadarDisplay with the TacticalControlWindow."""
 import App
+from tests.helpers import obj_members  # noqa: E402
 
 
 def test_sdk_create_radar_display_runs():
@@ -35,7 +36,7 @@ def test_sensors_panel_renders_for_empty_world():
     game.SetPlayer(player)
     spatial = SetClass()
     App.g_kSetManager.AddSet(spatial, "smoke_set")
-    player._containing_set = spatial
+    obj_members.set_containing_set(player, spatial)
     _set_current_game(game)
 
     App._reset_target_menu_singleton()

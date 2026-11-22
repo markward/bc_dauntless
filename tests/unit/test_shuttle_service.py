@@ -2,6 +2,7 @@
 the world (a docked shuttle is in no set), and the Starbase 12 legs (undock,
 depart, warp out; approach, enter the bay, dock) and the Dry Docks legs
 (to a random dock, two circles, out to the lane, warp back)."""
+from tests.helpers import obj_ids  # noqa: E402
 import math
 from engine.appc import collision_state
 import random
@@ -45,9 +46,8 @@ def world(monkeypatch):
     # Object ids come off a process-wide counter, and the AI's update phase
     # is derived from them (ai_optimized._phase_factor), so without a fixed
     # start the result depends on how many objects earlier tests made.
-    import itertools
     from engine.core import ids as _ids
-    monkeypatch.setattr(_ids, "_counter", itertools.count(900_000_000))
+    monkeypatch.setattr(obj_ids.COUNTER, "next", 900_000_000)
     _build_world()
     # The dock choice is random: a fixed seed keeps every run the same. So
     # are the AI's own draws (update cadences, avoidance and warp-direction

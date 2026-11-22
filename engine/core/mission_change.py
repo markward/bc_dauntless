@@ -274,7 +274,7 @@ def _survivor_ids(player) -> set:
         return set()
     from engine.core import ids
     from engine.appc.warp import WarpSequence
-    return _subtree_ids([o for o in list(ids._registry.values())
+    return _subtree_ids([o for o in ids.registered_objects()
                          if isinstance(o, WarpSequence) and o.IsPlaying()
                          and o.GetShip() is player])
 
@@ -292,7 +292,7 @@ def _executing_ids() -> set:
     if not running:
         return set()
     parent = {}
-    for o in list(ids._registry.values()):
+    for o in ids.registered_objects():
         if isinstance(o, actions.TGSequence):
             for step in o._steps:
                 parent.setdefault(id(step.action), o)

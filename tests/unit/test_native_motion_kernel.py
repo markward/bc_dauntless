@@ -49,6 +49,7 @@ from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem, WarpEngineSubsystem,
 )
 from engine.core.game import Game, _set_current_game  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -155,7 +156,7 @@ def _state(ship):
         "rot": tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
         "_current_speed": _hx(ship._current_speed),
         "_current_angular_velocity": _vec(ship._current_angular_velocity),
-        "_velocity": _vec(ship._velocity),
+        "_velocity": _vec(obj_members.get(ship, "_velocity")),
         "_drift_velocity": _vec(ship._drift_velocity),
         "_motion_vel": _floats(ship._motion_vel),
         "_acceleration": _floats(ship._acceleration),
@@ -187,7 +188,7 @@ class _Snap:
         self.rot = ship.GetWorldRotation()
         self.speed = ship._current_speed
         self.cav = _copy(ship._current_angular_velocity)
-        self.vel = _copy(ship._velocity)
+        self.vel = _copy(obj_members.get(ship, "_velocity"))
         self.drift = _copy(ship._drift_velocity)
         self.motion_vel = ship._motion_vel
         self.accel = ship._acceleration
@@ -203,7 +204,7 @@ class _Snap:
         s.SetMatrixRotation(self.rot)
         s._current_speed = self.speed
         s._current_angular_velocity = self.cav
-        s._velocity = self.vel
+        obj_members.put(s, _velocity=self.vel)
         s._drift_velocity = self.drift
         s._motion_vel = self.motion_vel
         s._acceleration = self.accel
@@ -358,7 +359,7 @@ def test_turning_at_speed_the_course_lags_the_nose():
     log = _differential([ship], ticks=240)
     assert all(tick[0]["_motion_vel"] is not None for tick in log)
     nose = ship.GetWorldRotation().GetCol(1)
-    v = ship._velocity
+    v = obj_members.get(ship, "_velocity")
     along = v.x * nose.x + v.y * nose.y + v.z * nose.z
     assert along < v.Length() - 1e-6            # off the nose
     assert ship._current_speed < 6.3            # the speed bled
@@ -969,8 +970,8 @@ def test_tuple_velocity_is_refused_and_a_state_2_row_is_refused():
     write one now) is refused for a drifter -- the one branch that READS
     `_velocity` -- with nothing written."""
     drifter = App.ShipClass_Create("TupleV")
-    with pytest.raises(TypeError):
-        drifter._velocity = (1.0, 2.0, 3.0)
+    with pytest.raises(AttributeError):     # the setter's point reads
+        drifter.SetVelocity((1.0, 2.0, 3.0))
     assert _h.combat_dump(_slot(drifter))["_velocity_state"] == 1
     _h.combat_set_i(_slot(drifter), nc._fid("_velocity_state"), 2)
     row = _row_dump(drifter)
@@ -1010,7 +1011,7 @@ def test_setpointless_drift_with_angular_space_absent():
     agree."""
     ship = App.ShipClass_Create("NoSpace")
     _rotate(ship)
-    ship._angular_velocity = TGPoint3(0.4, -0.2, 0.9)
+    obj_members.put(ship, _angular_velocity=TGPoint3(0.4, -0.2, 0.9))
     ship.SetVelocity(TGPoint3(0.1, 0.0, -0.3))
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert _h.combat_dump(_slot(ship))["_angular_space"] == 1

@@ -84,6 +84,7 @@ A test walks a scene through :func:`walk_case` (and holds a plain value
 through :func:`value_case`): checked against the case's vector, or, in a
 recording run (``tools/record_ai_walk_vectors.py``), recorded as it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import functools
 import itertools
 import pickle
@@ -866,7 +867,7 @@ def synthetic_scene(mp, ships, step=None, extra_ships=()):
 def _bases():
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
-    return ArtificialIntelligence._next_id, next(ids._counter)
+    return ArtificialIntelligence._next_id, obj_ids.take()
 
 
 def _fresh_state(mp, base_ai, base_obj):
@@ -874,7 +875,7 @@ def _fresh_state(mp, base_ai, base_obj):
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
     ArtificialIntelligence._next_id = base_ai
-    mp.setattr(ids, "_counter", itertools.count(base_obj))
+    mp.setattr(obj_ids.COUNTER, "next", base_obj)
     ai_driver.reset_script_error_log()
     mp.setattr(ai_driver, "_DISPATCH_BY_TYPE", {})
     ai_driver._walk_min_due_reset()
@@ -1024,14 +1025,14 @@ def run_scene(scene, ticks, bases=None):
                                              s3_before))
             entries["native_reconcile"] = s3[:3]
             entries["activation_skips"] = s3[3]
-            top_obj = next(ids._counter)
+            top_obj = obj_ids.take()
             top_ai = ArtificialIntelligence._next_id
             mp.undo()
             # The walk state a scene's own direct root walk left does not
             # outlive its run.
             _dauntless_host.aitree_release_walk_state()
             ArtificialIntelligence._next_id = top_ai
-            ids._counter = itertools.count(top_obj + 1)
+            obj_ids.COUNTER.next = top_obj + 1
             _BASES[:] = outer_bases
             _IDENT[0] = outer_ident
         return Record(out, entries)

@@ -17,6 +17,7 @@ from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.beams import prime_lit_banks
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _target(at_y=50.0):
@@ -33,14 +34,14 @@ def _target(at_y=50.0):
     for f in range(ShieldProperty.NUM_SHIELDS):
         shields.SetMaxShields(f, 5000.0)
     tgt._shield_subsystem = shields
-    tgt._radius = 20.0
+    obj_members.put(tgt, _radius=20.0)
     tgt.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return tgt
 
 
 def _placed_target(ship, target_set):
     target = _target()
-    target._containing_set = target_set
+    obj_members.set_containing_set(target, target_set)
     p = ship.GetWorldLocation()
     # Identical raw coordinates in both variants of every test.
     target.SetWorldLocation(TGPoint3(p.x, p.y + 50.0, p.z))
@@ -116,7 +117,7 @@ def _fire_one_primed_tick(ship, target, then_move_to=None):
         sys_.StartFiring(target)
         assert prime_lit_banks(sys_) >= 1
         if then_move_to is not None:
-            target._containing_set = then_move_to
+            obj_members.set_containing_set(target, then_move_to)
         _advance_combat([ship, target], dt=0.1, ship_instances=None)
     return sys_
 

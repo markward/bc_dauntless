@@ -30,6 +30,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 SET = "K3BindSet"
@@ -89,7 +90,7 @@ def _fire(w, at, vel, target=None):
     t = Torpedo()
     t._source_ship = w.src
     t.SetTranslateXYZ(*at)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     if target is not None:
         t._target_ship = target
     projectiles.register(t)          # joins the source's set; a table row

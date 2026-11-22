@@ -7,6 +7,7 @@
 #pragma clang fp contract(off)
 #endif
 
+#include "objects_native.h"
 #include "countdown_walks.h"
 
 #include <Python.h>
@@ -76,91 +77,12 @@ void install_pair(int k, py::tuple pair) {
                                                     ": the callout must be a (holder, name) pair"));
 }  // the old pair released in install_callout, after the new one is in place
 
-// ── the owned fields ────────────────────────────────────────────────────────
+// ── the record (C runtime phase 2 Task 8: objects_native.h) ───────────────
 
-mg::FieldRef g_life_time{"engine.appc.objects", "DamageableObject", "_life_time",
-                         mg::FieldKind::kScalar};
-mg::FieldRef g_containing_set{"engine.appc.objects", "ObjectClass", "_containing_set",
-                              mg::FieldKind::kRef};
-mg::FieldRef g_dead{"engine.appc.objects", "DamageableObject", "_dead",
-                    mg::FieldKind::kScalar};
-
-// The descriptor's own main-thread test (OwnedField._store: `_get_ident()
-// != _MAIN_IDENT` queues): `threading.get_ident` is
-// PyThread_get_thread_ident(), compared with native_combat's `_MAIN_IDENT`
-// read at each call, as the descriptor reads it (aitree.cc's
-// on_descriptor_main_thread). 1 on it, 0 off it, -1 with an error.
-int on_main_thread() {
-    static PyObject* mod = nullptr;
-    static PyObject* name = nullptr;
-    if (mod == nullptr) {
-        mod = PyImport_ImportModule("engine.appc.native_combat");
-        if (mod == nullptr) return -1;
-    }
-    if (name == nullptr) {
-        name = PyUnicode_InternFromString("_MAIN_IDENT");
-        if (name == nullptr) return -1;
-    }
-    PyObject* v = PyDict_GetItemWithError(PyModule_GetDict(mod), name);
-    if (v == nullptr) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_SystemError,
-                            "countdown walks: engine.appc.native_combat has no _MAIN_IDENT");
-        return -1;
-    }
-    if (!PyLong_CheckExact(v)) return 0;  // the descriptor's != then queues
-    const unsigned long ident = PyLong_AsUnsignedLong(v);
-    if (ident == static_cast<unsigned long>(-1) && PyErr_Occurred()) {
-        PyErr_Clear();  // out of range: never this thread
-        return 0;
-    }
-    return PyThread_get_thread_ident() == ident ? 1 : 0;
-}
-
-// `obj._life_time = value` (value an exact float), the stock
-// OwnedScalar(float)'s store in C when its conditions hold: the descriptor
-// is the stock one for obj's type (the read replica's verdict), the instance
-// dict has str keys only, and either the object carries no row handle
-// (native_base.h; the dict store) or one, on the main thread (the row; a
-// stale handle is left to the descriptor). 1 stored, 0 the descriptor decides, -1 with an error.
-// OwnedScalar.__set__ of a float validates nothing and stores it as given.
-int store_float_fast(PyObject* obj, PyObject* value) {
-#if defined(Py_GIL_DISABLED)
-    (void)obj;
-    (void)value;
-    return 0;  // platform: the verdict cache is unlocked (as the getters')
-#else
-    namespace cb = dauntless::combat;
-    if (mg::resolve_field(g_life_time) < 0) return -1;
-    if (g_life_time.state != 1 || g_life_time.scalar != mg::ScalarType::kFloat) return 0;
-    if (owned_descr::pending_off_main()) return 0;
-    const int main = on_main_thread();  // may import: before the dict is borrowed
-    if (main < 0) return -1;
-    PyObject* d = k1_built_dict(obj);
-    if (d == nullptr || !mg::str_keys_only(d)) return 0;
-    if (!mg::field_type_fast(g_life_time, Py_TYPE(obj))) return 0;
-    const long long row = native_base::handle_of(obj);
-    if (row < 0) {
-        // No row: `d[self._name] = value`.
-        return PyDict_SetItem(d, g_life_time.name_str, value) < 0 ? -1 : 1;
-    }
-    if (!main) return 0;
-    try {
-        cb::mirror().set_f(row, g_life_time.fid, PyFloat_AS_DOUBLE(value));
-        return 1;
-    } catch (const std::exception&) {
-        return 0;  // a stale handle: the descriptor raises its own error
-    }
-#endif
-}
-
-// `obj._life_time = value` (value owned by the caller): 0, or -1.
+// `obj._life_time = value` (value owned by the caller), for an object that is
+// no DamageableObject (an attribute of its own): 0, or -1.
 int store_life(PyObject* obj, PyObject* value) {
-    if (PyFloat_CheckExact(value)) {
-        const int r = store_float_fast(obj, value);
-        if (r != 0) return r < 0 ? -1 : 0;
-    }
-    return PyObject_SetAttr(obj, g_life_time.name_str, value);
+    return PyObject_SetAttrString(obj, "_life_time", value);
 }
 
 // `life > 0.0` for a non-float: 1 / 0 / -1.
@@ -172,19 +94,6 @@ int positive(PyObject* life) {
     return r;
 }
 
-// The truth of an owned scalar read: 1 / 0 / -1 (getters_rows.cc's
-// owned_truth: a row value's truth without building it).
-int owned_truth(mg::FieldRef& f, PyObject* self) {
-    mg::RowScalar row;
-    PyObject* obj = nullptr;
-    const int r = mg::owned_scalar(f, self, &row, &obj);
-    if (r < 0) return -1;
-    if (r == 1) return row.type == mg::ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
-    const int t = PyObject_IsTrue(obj);
-    Py_DECREF(obj);
-    return t;
-}
-
 // ── the hooks ───────────────────────────────────────────────────────────────
 
 struct LifetimeHooks {
@@ -194,29 +103,28 @@ struct LifetimeHooks {
     // The step (countdown_walks.h): cw::kLife* or -1.
     int step(const Obj& o) {
         PyObject* obj = o.ptr();
-        if (resolve_or_none() < 0) return -1;
-        mg::RowScalar row;
-        PyObject* life = nullptr;
-        const int r = mg::owned_scalar(g_life_time, obj, &row, &life);
-        if (r < 0) {
-            // getattr(obj, "_life_time", None)
+        // A DamageableObject's life time is its record's (objects_native.h).
+        bool row = false;
+        if (dauntless::combat::ObjectRow* r = objects::damageable_record(obj, &row)) {
+            // THE MAIN-THREAD RULE (Task 8 fix round 1): the walk writes the
+            // record, so off the main thread it raises before the first
+            // write, as SetLifeTime does.
+            if (objects::main_only(obj, "SetLifeTime") < 0) return -1;
+            r->_life_time -= dt;
+            if (row) objects::wrote();
+            return r->_life_time > 0.0 ? cw::kLifeKeep : cw::kLifeExpire;
+        }
+        if (PyErr_Occurred()) return -1;  // a stale handle: nothing written
+        // getattr(obj, "_life_time", None): any other object's own attribute.
+        PyObject* life = PyObject_GetAttrString(obj, "_life_time");
+        if (life == nullptr) {
             if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
             PyErr_Clear();
             return cw::kLifeDrop;
         }
-        if (r == 1) {
-            if (row.type == mg::ScalarType::kFloat) return step_float(obj, row.f);
-            life = mg::scalar_object(row);
-            if (life == nullptr) return -1;
-        }
         if (life == Py_None) {
             Py_DECREF(life);
             return cw::kLifeDrop;
-        }
-        if (PyFloat_CheckExact(life)) {
-            const double v = PyFloat_AS_DOUBLE(life);
-            Py_DECREF(life);
-            return step_float(obj, v);
         }
         PyObject* next = PyNumber_InPlaceSubtract(life, dt_obj);  // life -= dt
         Py_DECREF(life);
@@ -228,19 +136,6 @@ struct LifetimeHooks {
         return keep ? cw::kLifeKeep : cw::kLifeExpire;
     }
 
-    int step_float(PyObject* obj, double life) {
-        life -= dt;
-        PyObject* v = PyFloat_FromDouble(life);
-        if (v == nullptr) return -1;
-        const int r = store_life(obj, v);
-        Py_DECREF(v);
-        if (r < 0) return -1;
-        return life > 0.0 ? cw::kLifeKeep : cw::kLifeExpire;
-    }
-
-    // The field's name (interned by its resolve) before any read.
-    static int resolve_or_none() { return mg::resolve_field(g_life_time); }
-
     int expire(const Obj& o) { return call(kExpire, o.ptr()); }
 };
 
@@ -251,12 +146,17 @@ struct CascadeHooks {
 struct RockHooks {
     // `rock.GetContainingSet() is None or rock.IsDead()`: 1 / 0 / -1.
     int skip(const Obj& rock) {
-        PyObject* s = mg::owned_ref_object(g_containing_set, rock.ptr());
+        PyObject* s = objects::containing_set_of(rock.ptr());
         if (s == nullptr) return -1;
         const bool setless = s == Py_None;
         Py_DECREF(s);
         if (setless) return 1;
-        return owned_truth(g_dead, rock.ptr());
+        const dauntless::combat::ObjectRow* r = objects::record_of(rock.ptr());
+        if (r == nullptr) {
+            PyErr_SetString(PyExc_ValueError, "countdown walks: the rock's record is gone");
+            return -1;
+        }
+        return r->_dead != 0 ? 1 : 0;
     }
     int retire(const Obj& rock) { return call(kRetire, rock.ptr()); }
 };

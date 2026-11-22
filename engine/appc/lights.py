@@ -88,9 +88,10 @@ class LightPlacement(PlacementObject):
     def _make_light(self, kind, r, g, b, dimmer):
         light = Light(kind, self.GetName(), r, g, b, dimmer)
         light._placement = self
-        if self._containing_set is not None:
-            self._containing_set._lights.append(light)
-            self._containing_set._lights_by_name[self.GetName()] = light
+        pset = self.GetContainingSet()
+        if pset is not None:
+            pset._lights.append(light)
+            pset._lights_by_name[self.GetName()] = light
         return light
 
 
@@ -100,7 +101,7 @@ def LightPlacement_Create(name, set_name, parent=None):
     import App
     s = App.g_kSetManager.GetSet(set_name)
     if s is not None:
-        s.AddObjectToSet(p, name)  # populates p._containing_set
+        s.AddObjectToSet(p, name)  # p's containing set (GetContainingSet)
     return p
 
 

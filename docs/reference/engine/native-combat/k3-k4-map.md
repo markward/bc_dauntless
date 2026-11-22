@@ -1,3 +1,5 @@
+> **Superseded in part by C runtime phase 2 Task 8 (2026-11-21):** the ObjectClass family's fields (`_radius`, `_scale`, `_hidden`, `_containing_set`, the velocity, spin, mass and death state) are members of the object's native record (`native/src/host/objects_native.h`), read and written by C methods (`methods/object.def`), with no descriptor; ObjectGroup membership is delivered by THE GROUP REGISTRY in creation order (no `_live` WeakSet, no `_by_name`). The descriptor and WeakSet references below are history.
+
 > **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
 
 > **Superseded in part (2026-11-02, native-damage phase):** K3 applies its hits natively after the step's expiries, in the same order; the host loop's per-hit `apply_hit` runs only with the switch off. See the native-damage spec §10.

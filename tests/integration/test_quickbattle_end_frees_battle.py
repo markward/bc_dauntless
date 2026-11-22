@@ -8,6 +8,7 @@ kept every ship, AI tree, condition and event handler alive for the session.
 Each later battle ran with all earlier ones still attached, which is what made
 the second Quick Battle of a session slower.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import collections
 import gc
 import weakref
@@ -78,7 +79,7 @@ def test_a_second_battle_starts_from_what_the_first_left(world):
         _go(hl, panel)
         _fight(3.0)
         _end(hl, QB)
-        return (len(ids._registry), _registered_proximity_checks(),
+        return (obj_ids.strong_count(), _registered_proximity_checks(),
                 len(native_combat.row_objects()))
 
     first = battle()
@@ -145,8 +146,8 @@ def test_crew_hit_reactions_and_fired_timers_do_not_pile_up(world):
         del handler, player
         _end(hl, QB)
         kinds = collections.Counter(
-            type(v).__name__ for v in list(ids._registry.values()))
-        return len(ids._registry), {k: kinds[k] for k in _LEAKED_KINDS}
+            type(v).__name__ for v in obj_ids.strong_objects())
+        return obj_ids.strong_count(), {k: kinds[k] for k in _LEAKED_KINDS}
 
     first = battle()
     second = battle()
@@ -206,7 +207,7 @@ def test_engineering_power_bars_do_not_pile_up(world):
             _fight(1.0)
             _end(hl, QB)
             PD.Update(1)                     # the home ship's display
-            bars = sum(1 for v in list(ids._registry.values())
+            bars = sum(1 for v in obj_ids.strong_objects()
                        if type(v).__name__ == "STNumericBar")
             return bars, len(App.EngPowerCtrl_GetPowerCtrl()._bars)
 
@@ -244,7 +245,7 @@ def test_freed_condition_wrappers_do_not_pile_up(world):
     # condition was freed -- task-4 report) must not fail this one. Held in
     # a list, so no id() of theirs is reused.
     gc.collect()
-    earlier = [w for w in (r() for r in list(ids._weak_registry.values()))
+    earlier = [w for w in obj_ids.weak_objects()
                if isinstance(w, TGPythonInstanceWrapper)]
     earlier_ids = {id(w) for w in earlier}
 
@@ -257,7 +258,7 @@ def test_freed_condition_wrappers_do_not_pile_up(world):
         App.g_kEventManager.AddEvent(evt)
         del evt
         gc.collect()
-        wrappers = [w for w in (r() for r in list(ids._weak_registry.values()))
+        wrappers = [w for w in obj_ids.weak_objects()
                     if isinstance(w, TGPythonInstanceWrapper)
                     and id(w) not in earlier_ids]
         counts = (len(wrappers), sum(1 for w in wrappers if w._owner_gone()))

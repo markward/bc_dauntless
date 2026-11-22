@@ -2,6 +2,7 @@
 // effect_drain_core.h). No float arithmetic: a kernel's numbers become
 // Python floats as they were queued.
 #include "effect_drain.h"
+#include "objects_native.h"
 
 #include <cstdint>
 #include <utility>
@@ -211,11 +212,10 @@ PyObject* owning_ship(PyObject* sub) {
 // The object's deletion mark: 1 / 0 / -1 with the error.
 int is_deleted(PyObject* subject) {
     if (subject == Py_None) return 0;
-    std::int64_t h = -1;
-    if (dmg_fast_handle(subject, cb::Kind::Object, &h) == 1 && h >= 0) {
-        const cb::ObjectRow* row = cb::mirror().object(h);
-        if (row != nullptr && row->obj_deleted != 0) return 1;
-    }
+    // An ObjectClass's mark is its record's (C runtime phase 2 Task 8:
+    // objects_native.h, a row or the parked record); any other subject's,
+    // its `__dict__["_deleted"]`.
+    if (const cb::ObjectRow* row = objects::record_of(subject)) return row->obj_deleted != 0;
     PyObject* d = k2_dict_of(subject);
     if (d == nullptr) {
         PyErr_Clear();

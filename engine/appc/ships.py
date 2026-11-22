@@ -211,8 +211,9 @@ class ShipClass(DamageableObject):
         # Warbird — 21 such calls across the SDK vs only planets/stations that
         # opt IN via SetHailable(TRUE)). Overrides ObjectClass's default of
         # non-hailable set by super().__init__(). This is why E1M2's "Facility"
-        # (a FedOutpost ship) is hailable without any explicit call.
-        self._hailable = True
+        # (a FedOutpost ship) is hailable without any explicit call. A
+        # member of the native record (objects_native.h), set with no event.
+        _h.object_init(self, "ship")
         self._ai = None
         self._net_type: int = 0
         # Multiplayer player id (SDK Get/SetNetPlayerID). -1 = not networked;

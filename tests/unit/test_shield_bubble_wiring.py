@@ -25,6 +25,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
 
 SQRT3 = math.sqrt(3.0)
 HALF = (232.0, 322.0, 70.0)
@@ -42,7 +43,7 @@ def _target(at=(0.0, 0.0, 0.0), shields_up=True):
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(*at)
     s._shield_hull_box = ((0.0, 0.0, 0.0), HALF)
-    s._radius = 400.0
+    obj_members.put(s, _radius=400.0)
     return s
 
 

@@ -411,8 +411,6 @@ int owned_presence(FieldRef& f, PyObject* self);
 
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 
-extern FieldRef g_radius;
-extern FieldRef g_scale;
 extern FieldRef g_acceleration;
 extern FieldRef g_cloak_state;
 

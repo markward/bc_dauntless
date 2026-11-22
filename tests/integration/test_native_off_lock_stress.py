@@ -16,7 +16,7 @@ with the same seeds:
   with __del__ methods and weakref finalizers and collects it (cyclic GC on
   the churn thread, which also collects the fight's own garbage there:
   mirror-row and transform-slot finalizers off the main thread), and makes
-  cyclic "pushers" whose __del__ writes a live ship's `_radius` / `_scale`
+  cyclic "pushers" whose __del__ writes a live ship's `_stationary` / `_hurtable`
   back to itself: an idempotent write (owned by the Object row since
   Stage 7b) from whichever thread collects it. The switch interval is shortened so the thread takes the GIL
   at every compute release, and the GIL probe (host_bindings.cc GilProbe)
@@ -135,10 +135,10 @@ class _Node:
 
 class _Pusher:
     """Cyclic garbage whose __del__ writes a live ship's field back to
-    itself: an idempotent write, from the collecting thread. `_radius` /
-    `_scale` are owned by the Object row since Stage 7b Task 3: the value
-    is read through the descriptor (off the main thread, read-your-writes),
-    and the write is an owned one, queued off the main thread."""
+    itself: an idempotent write, from the collecting thread. The fields are
+    ShipClass owned scalars (`_stationary`, `_hurtable`): the value is read
+    through the descriptor (off the main thread, read-your-writes), and the
+    write is an owned one, queued off the main thread."""
 
     def __init__(self, churn, field):
         self.churn = churn
@@ -150,6 +150,32 @@ class _Pusher:
         setattr(ship, self.field, getattr(ship, self.field))
         c.issued.append((c.tick, self.field,
                          threading.get_ident() != _MAIN))
+
+
+class _FamilyPusher:
+    """Cyclic garbage whose __del__ writes a live ship's radius or scale back
+    to itself through its App setter (SetRadius / SetScale). Those are the
+    ObjectClass family's native record members (C runtime phase 2 Task 8):
+    off the main thread the write is REFUSED, every time, with nothing
+    written (THE MAIN-THREAD RULE, objects_native.h; Task 8 fix round 1),
+    never queued. So these cannot be `_Pusher`s, whose contract is the
+    queue's; this records, per push, whether it raised the refusal."""
+
+    def __init__(self, churn, method):
+        self.churn = churn
+        self.method = method
+        self.me = self
+
+    def __del__(self):
+        c, ship = self.churn, self.churn.ship
+        get = ship.GetRadius if self.method == "SetRadius" else ship.GetScale
+        try:
+            getattr(ship, self.method)(get())
+            raised = None
+        except RuntimeError as e:
+            raised = str(e)
+        c.refused.append((c.tick, self.method,
+                          threading.get_ident() != _MAIN, raised))
 
 
 class _Churn(threading.Thread):
@@ -164,6 +190,8 @@ class _Churn(threading.Thread):
         self.tick = 0
         self.made = self.deleted = self.finalized = 0
         self.issued = []        # (tick, field, off_main) per pusher __del__
+        # (tick, method, off_main, refusal or None) per family pusher __del__
+        self.refused = []
         # The tick's rate write (I1): set by the main thread as K0's first
         # compute call starts (k0_entered), made by batch() before its first
         # step, which is what lets the held call compute.
@@ -200,7 +228,10 @@ class _Churn(threading.Thread):
 
     def batch(self):
         step = _h.combat_gil_probe_step
-        fields = ("_radius", "_scale")
+        # Two ShipClass owned scalars nothing else writes in the fight (the
+        # ObjectClass family's `_radius` / `_scale`, used before C runtime
+        # phase 2 Task 8, are native record members written at once).
+        fields = ("_stationary", "_hurtable")
         if self.rate_tick:
             # K0 is held in compute, GIL released, until this thread steps.
             assert self.k0_entered.wait(WAIT_S), "K0 never started"
@@ -219,6 +250,8 @@ class _Churn(threading.Thread):
             self.made += 2
             if i % PUSH_EVERY == 0:
                 _Pusher(self, fields[(i // PUSH_EVERY) % 2])
+                _FamilyPusher(self, ("SetRadius", "SetScale")[
+                    (i // PUSH_EVERY) % 2])
             del a, b
             if i % COLLECT_EVERY == COLLECT_EVERY - 1:
                 gc.collect(0)
@@ -259,7 +292,7 @@ def _arm(monkeypatch, churn):
             s.SetRadius(RADIUS)
         target = scene.player
         # The drains' applications of a queued owned write on the pushers'
-        # ship, in order. `_radius` / `_scale` are owned since Stage 7b, so
+        # ship, in order. `_stationary` / `_hurtable` are owned, so
         # an off-main write is queued as native_combat._push_owned_queued
         # (looked up when queued: the spy is what the entry holds) and
         # applied by the drain on the main thread. The read-your-writes
@@ -497,6 +530,19 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert st.applied_frees[True] == 0, st.applied_frees
     queued = [(t, f) for t, f, off in c.issued if off]
     assert queued, c.issued[:10]
+    # The family's record writes (Task 8 fix round 1): every one made OFF
+    # the main thread -- while a kernel computed, released, or not -- was
+    # refused, naming the method and the rule; every one the main thread's
+    # collections made landed. Both happened, and the ship's radius and
+    # scale are what the scene set (nothing written by a refused push).
+    off = [r for r in c.refused if r[2]]
+    on = [r for r in c.refused if not r[2]]
+    assert off, c.refused[:10]
+    for _t, method, _off, raised in off:
+        assert raised is not None and "ShipClass.%s" % method in raised \
+            and "main thread" in raised, (method, raised)
+    assert all(r[3] is None for r in on), on[:5]
+    assert c.ship.GetRadius() == RADIUS * c.ship.GetScale()
     assert st.drained == queued, (st.drained[:10], queued[:10])
     # The reference queued none of its own on that ship.
     assert ref.drained == []

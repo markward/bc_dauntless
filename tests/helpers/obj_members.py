@@ -1,0 +1,74 @@
+"""An ObjectClass's native record members for a test (C runtime phase 2
+Task 8; native/src/host/objects_native.h).
+
+Before Task 8 a test set a family field by a direct attribute write
+(``ship._dead = True``) and read it back the same way: no setter ran, so no
+event was posted, no registry joined, no contact mark made. The members are
+native now and no attribute holds them: ``put`` is that raw write (the
+record's, ``_dauntless_host.object_set_members``), ``get`` that read
+(``object_members``). Production code calls the App methods; only tests use
+these.
+"""
+import _dauntless_host as _h
+
+
+_FLAG_ATTRS = {"delete_me": "_delete_me", "targetable": "_targetable",
+               "hailable": "_hailable", "scannable": "_scannable",
+               "vis_dmg_radius_mod": "_vis_dmg_radius_mod",
+               "vis_dmg_strength_mod": "_vis_dmg_strength_mod"}
+
+
+def _is_object(obj) -> bool:
+    from engine.appc.objects import ObjectClass
+    return isinstance(obj, ObjectClass)
+
+
+def put(obj, **members) -> None:
+    """Raw writes of `obj`'s record members (``_dead=True``,
+    ``_radius=2.0``, ``delete_me=1``, ...), no side effect. An object that
+    is no ObjectClass (a subsystem, a test double) keeps its own attribute,
+    as before."""
+    native = {}
+    for k, v in members.items():
+        attr = _FLAG_ATTRS.get(k, k)
+        # A class with its own attribute of that name (Torpedo's `_velocity`
+        # and `_radius`, a subsystem's `_radius`) and any object that is no
+        # ObjectClass keep the attribute write.
+        if not _is_object(obj) or hasattr(type(obj), attr):
+            setattr(obj, attr, v)
+        else:
+            native[k] = v
+    if native:
+        _h.object_set_members(obj, **native)
+
+
+def get(obj, name):
+    """`obj`'s record member `name`, typed as the deleted attribute read: a
+    point member as a fresh TGPoint3, an unset point or frame as
+    AttributeError (the deleted descriptor's absent read)."""
+    attr = _FLAG_ATTRS.get(name, name)
+    if not _is_object(obj) or hasattr(type(obj), attr):
+        return getattr(obj, attr)
+    v = _h.object_members(obj)[name]
+    if name == "_angular_velocity" and v is None:
+        return None     # the optional spin: None while unset
+    if name in ("_velocity", "_angular_space") and v is None:
+        raise AttributeError(name)
+    if name in ("_velocity", "_angular_velocity"):
+        from engine.appc.math import TGPoint3
+        return TGPoint3(*v)
+    return v
+
+
+def has(obj, name) -> bool:
+    """Whether an optional member (a point, the spin's frame) is set."""
+    if not _is_object(obj):
+        return hasattr(obj, name)
+    return _h.object_members(obj)[name] is not None
+
+
+def set_containing_set(obj, pset) -> None:
+    """`obj`'s containing set, as the set doors write it (the native record,
+    and a class's own `_containing_set`: Torpedo's, a double's)."""
+    from engine.appc.sets import _store_containing_set
+    _store_containing_set(obj, pset)

@@ -28,6 +28,7 @@ from engine.appc.combat import apply_hit, _shield_face_from_hit_point
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import obj_members  # noqa: E402
 
 FRONT, REAR, TOP, BOTTOM, LEFT, RIGHT = 0, 1, 2, 3, 4, 5
 
@@ -47,7 +48,7 @@ def _galaxy_with_powered_shields(face_max=1000.0):
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 4.0
+    obj_members.put(ship, _radius=4.0)
     # The cached hull box host_loop._cache_shield_hull_box installs at spawn.
     # Without it the chooser falls back to a raw-component compare and the
     # geometry below stops meaning anything.

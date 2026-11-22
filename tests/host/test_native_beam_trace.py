@@ -38,6 +38,7 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.systems import frames  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 GALAXY_NIF = bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy" / "Galaxy.nif"
 GALAXY_TEX = bc_assets.GAME_ROOT / "data" / "Models" / "SharedTextures" / "FedShips" / "High"
@@ -166,7 +167,7 @@ def _pose(rng, s, view_shift=None, spread=2000.0):
     m.set_from_tuple(rot)
     s.ship.SetMatrixRotation(m)
     s.ship.SetScale(scale)
-    s.ship._radius = RADIUS
+    obj_members.put(s.ship, _radius=RADIUS)
     t = pos if view_shift is None else tuple(
         p + o for p, o in zip(pos, view_shift))
     _h.set_world_transform(s.iid, _instance_mat(rot, MODEL_SCALE * scale, t))
@@ -264,7 +265,7 @@ def test_stale_and_absent_instance_outcomes(scene):
     # The same ray, three outcomes: inside nothing, aimed at the centre.
     s.ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     s.ship.SetScale(1.0)
-    s.ship._radius = RADIUS
+    obj_members.put(s.ship, _radius=RADIUS)
     _h.set_world_transform(s.iid, _instance_mat(
         (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), MODEL_SCALE,
         (0.0, 0.0, 0.0)))

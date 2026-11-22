@@ -335,16 +335,6 @@ def test_a_missing_attribute_raises_the_bodys_error():
     assert str(c_err.value) == str(py_err.value)
 
 
-def test_a_property_of_that_name_goes_through_the_property():
-    from engine.appc.objects import ObjectClass
-    from engine.appc.projectiles import Torpedo
-    t = Torpedo.__new__(Torpedo)
-    t._cset = marker = object()                # the property's __slots__ slot
-    t.__dict__["_containing_set"] = object()  # owned-guard: the property wins over it
-    assert t.GetContainingSet() is marker is oracle.ObjectClass_GetContainingSet(t)
-    assert _h.slot_getter_path(t, ObjectClass, "GetContainingSet") == "getattr"
-
-
 @pytest.mark.parametrize("index", range(len(oracle.GETTERS)))
 def test_an_assignment_on_the_class_steers_every_caller(index, monkeypatch):
     owner, meth, attr, body = _getters()[index]

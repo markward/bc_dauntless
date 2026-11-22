@@ -20,6 +20,7 @@ import _dauntless_host as _h
 from engine.appc import object_lifetime, ship_death, subsystem_cascade
 from engine.appc.objects import DamageableObject
 from engine.rocks import death as rock_death
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _python_frames(fn):
@@ -100,12 +101,12 @@ def test_a_row_less_object_and_a_lost_field():
     class Plain:
         pass
     p, gone = Plain(), Plain()
-    p._life_time = 1.0
+    obj_members.put(p, _life_time=1.0)
     object_lifetime.register(p)
     object_lifetime.register(gone)           # no `_life_time`: dropped
     assert _python_frames(functools.partial(object_lifetime.advance, 0.25)) \
         == []
-    assert p._life_time == 0.75
+    assert obj_members.get(p, "_life_time") == 0.75
     assert object_lifetime.entries() == [p]
 
 
@@ -136,14 +137,14 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
         pass
     p, q = Plain(), Plain()
     life = _Life(0.5)
-    p._life_time = life
-    q._life_time = 2                         # an int: int - float
+    obj_members.put(p, _life_time=life)
+    obj_members.put(q, _life_time=2)  # an int: int - float
     object_lifetime.register(p)
     object_lifetime.register(q)
     object_lifetime.advance(0.25)
-    assert p._life_time is life              # the in-place result, written
+    assert obj_members.get(p, "_life_time") is life              # the in-place result, written
     assert life.ops == [("isub", 0.25), ("gt", 0.0)]
-    assert q._life_time == 1.75 and type(q._life_time) is float
+    assert obj_members.get(q, "_life_time") == 1.75 and type(obj_members.get(q, "_life_time")) is float
     assert object_lifetime.entries() == [p, q]
     seen = []
     monkeypatch.setattr(object_lifetime, "_expire", seen.append)
@@ -152,31 +153,36 @@ def test_a_non_float_life_is_subtracted_written_and_compared_in_python(
     assert object_lifetime.entries() == [q]
 
 
-def test_off_the_main_thread_the_write_is_the_descriptors_queued_store():
-    """C2 review m2: off the main thread the walk's C store declines and the
-    descriptor's store runs, which queues the row write (OwnedField._store);
-    the main thread's reads see the row until the drain applies it."""
+def test_off_the_main_thread_the_walk_is_refused_every_time():
+    """C2 review m2, since C runtime phase 2 Task 8 fix round 1: off the
+    main thread the walk's record write is refused (THE MAIN-THREAD RULE,
+    objects_native.h, as SetLifeTime), before the first write, every time;
+    the entry is kept. On the main thread the same advance lands."""
     import threading
 
-    from engine.appc import native_combat as nc
     a = DamageableObject()
     a.SetLifeTime(4.0)
-    err = []
 
-    def run():
-        try:
-            object_lifetime.advance(0.25)
-        except BaseException as e:  # noqa: BLE001 - reported below
-            err.append(e)
-    th = threading.Thread(target=run)
-    th.start()
-    th.join()
-    assert not err, err
-    assert "_life_time" not in a.__dict__  # owned-guard: row
-    assert a.GetLifeTime() == 4.0            # main: the row until the drain
-    nc.drain()
+    def off_main():
+        err = []
+
+        def run():
+            try:
+                object_lifetime.advance(0.25)
+            except BaseException as e:  # noqa: BLE001 - reported below
+                err.append(e)
+        th = threading.Thread(target=run)
+        th.start()
+        th.join()
+        return err
+    for _ in range(3):
+        err = off_main()
+        assert len(err) == 1 and isinstance(err[0], RuntimeError), err
+        assert "SetLifeTime" in str(err[0]) and "main thread" in str(err[0])
+        assert a.GetLifeTime() == 4.0
+        assert object_lifetime.entries() == [a]
+    object_lifetime.advance(0.25)
     assert a.GetLifeTime() == 3.75
-    assert object_lifetime.entries() == [a]
 
 
 def test_a_stale_handle_is_left_to_the_descriptor():
@@ -194,7 +200,7 @@ def test_a_stale_handle_is_left_to_the_descriptor():
         with pytest.raises(ValueError) as walk:
             object_lifetime.advance(0.25)
         with pytest.raises(ValueError) as direct:
-            a._life_time = 0.75
+            obj_members.put(a, _life_time=0.75)
         assert str(walk.value) == str(direct.value)
         assert a.__dict__["_life_time"] == 1.0  # owned-guard: forged
         assert object_lifetime.entries() == [a]

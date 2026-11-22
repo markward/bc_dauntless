@@ -18,6 +18,7 @@ from engine.appc import effect_queue
 from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo, register, _active
 from tests.helpers.oracle_k3 import update_all
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -77,7 +78,7 @@ def make_host(monkeypatch):
 def _torp(src):
     t = Torpedo()
     t.SetTranslateXYZ(0, 0, 0)
-    t._velocity = TGPoint3(10, 0, 0)
+    obj_members.put(t, _velocity=TGPoint3(10, 0, 0))
     t._ttl = 30.0
     t._age = 0.0
     t._source_ship = src

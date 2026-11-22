@@ -40,6 +40,7 @@ from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import (HullSubsystem, RepairSubsystem,  # noqa: E402
                                     SensorSubsystem, ShieldSubsystem)
 from engine.appc.float_range_watcher import FloatRangeWatcher  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 _PY_TYPES = {"D": float, "I": int, "B": bool}
 
@@ -107,7 +108,7 @@ def _ship(name="Keldon"):
         ss.SetMaxShields(f, 1000.0)
         ss.SetCurrentShields(f, 0.0)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 

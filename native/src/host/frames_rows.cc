@@ -27,6 +27,7 @@
 #include "dauntless/combat/frames_table.h"
 #include "dauntless/transform_store.h"
 #include "getters_internal.h"
+#include "objects_native.h"
 #include "sys_module.h"
 
 namespace py = pybind11;
@@ -147,8 +148,9 @@ std::optional<cb::Vec3> offset_between_sets(PyObject* a, PyObject* b,
 SimLocation sim_world_location(PyObject* obj, std::int64_t& python_locations,
                                cb::Vec3& out, py::object& point) {
     PyObject* const name = get_world_location_name();
-    if (mg::reaches_fixed(mg::g_loc_verdicts, obj, name,
-                          "ObjectClass.GetWorldLocation")) {
+    // An ObjectClass: its C GetWorldLocation's store read (C runtime phase 2
+    // Task 8: never a patched or overridden method, programme spec §3.2).
+    if (dauntless::host::objects::record_of(obj) != nullptr) {
         PyObject* x = mg::read_xform(obj);
         if (x == nullptr) return SimLocation::kRaised;
         std::uint32_t i, g;

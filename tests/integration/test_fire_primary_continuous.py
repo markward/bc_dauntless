@@ -21,6 +21,7 @@ import pytest
 import App
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.host_loop import _advance_weapons
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _setup_input_chain(ship):
@@ -55,7 +56,7 @@ def galaxy_in_red_alert():
     ship.SetAlertLevel(ShipClass.RED_ALERT)
     # In a set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a target outside the shooter's set out of range.
-    ship._containing_set = App.SetClass_Create()
+    obj_members.set_containing_set(ship, App.SetClass_Create())
 
     yield ship
 

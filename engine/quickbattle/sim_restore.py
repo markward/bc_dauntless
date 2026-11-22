@@ -76,6 +76,13 @@ _pre_sim: dict = {}
 _snapshot: list = []
 
 
+
+def _deleting(obj) -> bool:
+    """SetDeleteMe's flag (the native record's, objects_native.h; False for
+    an object that is no ObjectClass)."""
+    import _dauntless_host
+    return _dauntless_host.object_delete_me(obj)
+
 def reset() -> None:
     """Forget the running battle (mission swap, test teardown)."""
     _pre_sim.clear()
@@ -213,7 +220,7 @@ def _every_object(skip_flagged: bool = False) -> dict:
     out = {}
     for pSet in list(App.g_kSetManager._sets.values()):
         for obj in list(pSet._objects.values()):
-            if skip_flagged and obj.__dict__.get("_delete_me"):
+            if skip_flagged and _deleting(obj):
                 continue
             out[id(obj)] = obj
     return out
@@ -447,7 +454,7 @@ def _unflagged_damageables(qb) -> list:
     if pSet is None:
         return []
     return [obj for obj in pSet.GetClassObjectList(App.CT_DAMAGEABLE_OBJECT)
-            if not obj.__dict__.get("_delete_me")]
+            if not _deleting(obj)]
 
 
 def _keep_after_idle_end(objects) -> None:
@@ -455,7 +462,7 @@ def _keep_after_idle_end(objects) -> None:
     object it newly flagged. Torpedoes are not damageable and stay swept."""
     reset()
     for obj in objects:
-        if obj.__dict__.get("_delete_me"):
+        if _deleting(obj):
             obj.SetDeleteMe(0)
 
 

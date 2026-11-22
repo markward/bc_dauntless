@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _target_with_shields(at_x=0.0, at_y=50.0, at_z=0.0,
@@ -24,7 +25,7 @@ def _target_with_shields(at_x=0.0, at_y=50.0, at_z=0.0,
     for f in range(ShieldProperty.NUM_SHIELDS):
         shields.SetMaxShields(f, shields_strength)
     tgt._shield_subsystem = shields
-    tgt._radius = 20.0
+    obj_members.put(tgt, _radius=20.0)
     tgt.SetWorldLocation(TGPoint3(at_x, at_y, at_z))
     return tgt
 
@@ -37,7 +38,7 @@ def test_drift_astern_auto_stops_all_forward_banks(galaxy_red):
         bank._charge_level = bank._max_charge
 
     target = _target_with_shields(at_y=50.0)
-    target._containing_set = ship.GetContainingSet()  # same set: Ruling 5 weapon guard
+    obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     ship.SetTarget(target)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):

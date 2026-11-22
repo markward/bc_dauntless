@@ -496,10 +496,11 @@ def test_the_walk_reads_iter_ships_in_set(hl):
     assert _h.render_reconcile_ships(_make_set("Empty")) == []
 
 
-def test_a_get_world_location_override_is_called_and_counted(hl, session):
-    """A class with its own GetWorldLocation is asked (by attribute,
-    counted python_locations): its answer decides, not the transform
-    store's. Stock ships are read from the store (not counted)."""
+def test_a_get_world_location_override_is_never_called(hl, session):
+    """A class with its own GetWorldLocation, or an instance-assigned one,
+    changes Python callers only: the reconcile reads every ObjectClass from
+    the transform store (C runtime phase 2 Task 8: frames_rows.cc reads the
+    C function, programme spec §3.2), and counts no python location."""
     from engine.appc.math import TGPoint3
     from engine.appc.ships import ShipClass
     sess, r = session
@@ -520,13 +521,12 @@ def test_a_get_world_location_override_is_called_and_counted(hl, session):
     hl._reconcile_runtime_instances(sess, r)
 
     assert near in sess.ship_instances
-    assert liar not in sess.ship_instances           # the override: far
-    assert _h.render_reconcile_counts()["python_locations"] == 1
-    # And an instance-assigned method is the instance's.
+    assert liar in sess.ship_instances               # the store: near
+    assert _h.render_reconcile_counts()["python_locations"] == 0
     near.GetWorldLocation = lambda: TGPoint3(0.0, 2.0 * L, 0.0)
     hl._reconcile_runtime_instances(sess, r)
-    assert _hidden(sess, near)
-    assert _h.render_reconcile_counts()["python_locations"] == 3
+    assert not _hidden(sess, near)
+    assert _h.render_reconcile_counts()["python_locations"] == 0
 
 
 def test_the_draw_distance_boundary_is_inclusive(hl, session):

@@ -24,6 +24,7 @@ A TEST of our design throughout; the frozen Python body is the reference.
 """
 from __future__ import annotations
 
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -116,9 +117,10 @@ def _dead_id(mp):
     a weakref without the registry's cleanup callback)."""
     dead_id = ids.allocate_id()
     obj = _Gone()
-    mp.setitem(ids._weak_registry, dead_id, weakref.ref(obj))
+    obj_ids.weak_put(dead_id, weakref.ref(obj))
+    mp.setattr(obj_ids.WEAK_UNDO, "pending", (dead_id,))  # popped at undo
     del obj
-    assert ids._weak_registry[dead_id]() is None
+    assert obj_ids.weak_ref(dead_id)() is None
     return dead_id
 
 
@@ -241,7 +243,7 @@ def _sync_act(w, mp):
     d = AttrView(w.galaxy)
     sub_id = getattr(w.sync_inst, "idTargetedSubsystem", None)
     return (d.get("_target_subsystem"), _row_target_subsystem(w.galaxy),
-            sub_id in ids._weak_registry,
+            obj_ids.is_weak(sub_id),
             w.galaxy.__dict__.get("_target_subsystem_keep") is _NO_WRITE)
 
 

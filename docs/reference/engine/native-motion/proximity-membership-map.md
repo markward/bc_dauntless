@@ -1,3 +1,5 @@
+> **Superseded in part by C runtime phase 2 Task 8 (2026-11-21):** the ObjectClass family's fields (`_radius`, `_scale`, `_hidden`, `_containing_set`, the velocity, spin, mass and death state) are members of the object's native record (`native/src/host/objects_native.h`), read and written by C methods (`methods/object.def`), with no descriptor; ObjectGroup membership is delivered by THE GROUP REGISTRY in creation order (no `_live` WeakSet, no `_by_name`). The descriptor and WeakSet references below are history.
+
 > **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
 
 # Proximity query table: membership map (spec §5.1 step 1c)

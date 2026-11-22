@@ -190,7 +190,58 @@ def test_dict_reads_are_registered():
 
 # ── the stock world ──────────────────────────────────────────────────────────
 
+#: The ObjectClass family's members (C runtime phase 2 Task 8): no
+#: attribute holds them; the old read is the App getter that answers the
+#: member (unpatched on the stock world), a C method like the probe's own
+#: read but through the class attribute, not the record read.
+def _record_old_read(obj, name):
+    from engine.appc import objects
+    def need(cls):
+        if not isinstance(obj, cls):
+            raise AttributeError(name)
+    if name == "_containing_set":
+        need(objects.ObjectClass)
+        return obj.GetContainingSet()
+    if name == "_radius":
+        need(objects.ObjectClass)
+        return obj.GetBaseRadius()
+    if name == "_scale":
+        need(objects.ObjectClass)
+        return obj.GetScale()
+    if name == "_velocity":
+        need(objects.PhysicsObjectClass)
+        return objects.PhysicsObjectClass.GetVelocityTG(obj)
+    if name == "_angular_velocity":
+        need(objects.PhysicsObjectClass)
+        return objects.PhysicsObjectClass.GetAngularVelocityTG(obj)
+    if name == "_dead":
+        need(objects.DamageableObject)
+        return bool(obj.IsDead())
+    if name == "_life_time":
+        need(objects.DamageableObject)
+        return obj.GetLifeTime()
+    if name == "_dying":
+        need(objects.DamageableObject)
+        if obj.GetLifeTime() < objects.DYING_THRESHOLD:
+            raise AttributeError(name)  # IsDying() is the life time's then
+        return bool(obj.IsDying())
+    if name == "_delete_me":
+        need(objects.ObjectClass)
+        return bool(obj.IsDeleteMe())
+    raise KeyError(name)
+
+
+RECORD_READS = frozenset((
+    "_containing_set", "_radius", "_scale", "_velocity", "_angular_velocity",
+    "_dead", "_life_time", "_dying", "_delete_me"))
+
+
 def _old_read(obj, name):
+    if name in RECORD_READS:
+        from engine.appc.objects import ObjectClass
+        if isinstance(obj, ObjectClass) and not (
+                name == "_velocity" and type(obj).__name__ == "Torpedo"):
+            return _record_old_read(obj, name)
     if name == "_physical_parent":
         # The member's App read (the old code's `prop._physical_parent`,
         # which the C getter returns): unpatched on the stock world.

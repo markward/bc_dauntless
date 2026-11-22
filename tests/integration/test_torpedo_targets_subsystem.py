@@ -13,6 +13,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import SensorSubsystem
 from engine.host_loop import _advance_combat
+from tests.helpers import obj_members  # noqa: E402
 
 
 def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at,
@@ -33,7 +34,7 @@ def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at,
     bridge.SetMaxCondition(500.0)
     bridge._parent_ship = target
     bridge._position = TGPoint3(0, 0, 0)   # centroid
-    bridge._radius = 25.0                   # covers full bounding sphere
+    obj_members.put(bridge, _radius=25.0)  # covers full bounding sphere
     # Attach via the named slot that GetSubsystems() walks.
     target._sensor_subsystem = bridge
 

@@ -6,6 +6,7 @@ the dict(s) and the native SetIndex in one call.
 Spec docs/superpowers/specs/2026-11-18-native-app-stage7d-set-membership-design.md
 §2.1 (the type), §2.2 (the doors, re-entrancy), §6.4 (these tests).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import copy
 import gc
 import pickle
@@ -270,7 +271,7 @@ def _clear_other_holders():
     from engine.core import ids
     hl.reset_mission_state(None)
     contact_index.reset()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
 
 
@@ -443,7 +444,7 @@ def test_a_door_run_by_a_finaliser_inside_a_door_leaves_them_agreeing():
     #    agree.
     t = _ReentersTorpedo(s, lambda st: st.RemoveObjectFromSet("k2"))
     s.AddObjectToSet(t, "torp")
-    ids._registry.pop(t.GetObjID(), None)  # the id registry holds TGObjects
+    obj_ids.strong_pop(t.GetObjID())  # the id registry holds TGObjects
     del t
     s.AddObjectToSet(_make(), "torp")
     assert _Reenters.ran == [True] * 4 and _agree(s)

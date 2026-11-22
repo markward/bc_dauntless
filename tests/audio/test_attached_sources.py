@@ -464,37 +464,32 @@ def test_a_sound_follows_its_owner_through_reset_mission_state(audio, scene):
 
 
 # ── The counted fallbacks of a ROW record (Task P, P-24) ─────────────────────
-# audio_attach.h: a ROW record's owner with its own GetWorldLocation is
-# called by attribute (counted python_locations); the chainable stub answer
-# drops the record, as node_world_position did; the pump is a host-only door
-# that refuses inside a released compute.
+# audio_attach.h: a ROW record's owner's location is the transform store's
+# (since C runtime phase 2 Task 8 no override is called, so python_locations
+# stays 0); the pump is a host-only door that refuses inside a released
+# compute.
 
-def test_an_owner_with_its_own_location_is_followed_and_counted(audio, scene):
+def test_an_owners_own_location_override_is_never_called(audio, scene):
+    """C runtime phase 2 Task 8: the pump reads every ObjectClass owner's
+    location from the transform store (frames_rows.cc calls the C function,
+    programme spec §3.2), so an instance-level GetWorldLocation -- a real
+    point, or the chainable stub that once dropped the record -- changes
+    Python callers only: the source follows the stored position, counts no
+    python location, and stays attached."""
     s = _plain_set("A")
     App.g_kSetManager.MakeRenderedSet("A")
-    ship = _ship(s, "Own", (1.0, 2.0, 3.0))
-    ship.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)   # instance-level
-    handle2 = audio.GetSound("Torp").Play(attach_node=ship.GetNode())
+    own = _ship(s, "Own", (1.0, 2.0, 3.0))
+    own.GetWorldLocation = lambda: _Loc(9.0, 8.0, 7.0)    # instance-level
+    stub = _ship(s, "Stub", (4.0, 5.0, 6.0))
+    stub.GetWorldLocation = lambda: _ChainableStub()
+    handles = [audio.GetSound("Torp").Play(attach_node=o.GetNode())
+               for o in (own, stub)]
     _dauntless_host.audio.clear_command_log()
     attached_sources.pump(dt=0.016)
-    assert _set_positions() == [(9.0, 8.0, 7.0)]
-    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
-    assert _dauntless_host.audio_attach_counts()["python_nodes"] == 0
-    assert _dauntless_host.audio_attached() == [handle2._pid]
-
-
-def test_an_owner_answering_the_chainable_stub_is_dropped(audio, scene):
-    s = _plain_set("A")
-    App.g_kSetManager.MakeRenderedSet("A")
-    ship = _ship(s, "Stub", (1.0, 2.0, 3.0))
-    ship.GetWorldLocation = lambda: _ChainableStub()
-    audio.GetSound("Torp").Play(attach_node=ship.GetNode())
-    assert len(_dauntless_host.audio_attached()) == 1
-    _dauntless_host.audio.clear_command_log()
-    attached_sources.pump(dt=0.016)
-    assert _set_positions() == []
-    assert _dauntless_host.audio_attached() == []
-    assert _dauntless_host.audio_attach_counts()["python_locations"] == 1
+    assert sorted(_set_positions()) == [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]
+    assert _dauntless_host.audio_attach_counts()["python_locations"] == 0
+    assert sorted(_dauntless_host.audio_attached()) == sorted(
+        h._pid for h in handles)
 
 
 def test_the_pump_refuses_inside_a_released_compute(audio, scene):

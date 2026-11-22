@@ -13,6 +13,9 @@ from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
 
 
+import _dauntless_host as _h  # noqa: E402
+
+
 class RockClass(ShipClass):
     """No __slots__, no __init__: instances are made by reassigning the
     __class__ of a live ShipClass, so the layout must stay identical."""
@@ -21,10 +24,9 @@ class RockClass(ShipClass):
         d = self.__dict__
         d.setdefault("_model_override", None)
         d.setdefault("_rock_family", "silicate")
-        # Through the descriptor: the row owns _angular_space (Stage 4d Task
-        # 4), so a dict setdefault would hide a copy the row never sees.
-        if not hasattr(self, "_angular_space"):
-            self._angular_space = PhysicsObjectClass.DIRECTION_WORLD_SPACE
+        # The spin's frame, DIRECTION_WORLD_SPACE unless one was set: a member
+        # of the native record (objects_native.h; C runtime phase 2 Task 8).
+        _h.object_init(self, "rock")
         d.setdefault("_rock_generation", 0)
         self._ai = None
         # Spec §1: "Shield maxima are zeroed so shields_block is false" --
@@ -43,8 +45,9 @@ class RockClass(ShipClass):
                 shields.SetCurrentShields(face, 0.0)
 
     def SetAngularVelocity(self, v, space=PhysicsObjectClass.DIRECTION_WORLD_SPACE) -> None:
+        # The base's writes (the spin, int(space) its frame): a rock's own
+        # method only for the R5 identity below.
         super().SetAngularVelocity(v, space)
-        self._angular_space = int(space)
 
     def SetAI(self, ai, *_extra) -> None:
         if ai is not None:

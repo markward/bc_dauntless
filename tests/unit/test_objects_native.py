@@ -1,0 +1,491 @@
+"""The ObjectClass family is native (C runtime phase 2 Task 8; spec
+docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md
+§5.1, §5.2, §10; native/src/host/objects_native.h).
+
+Pins: every App method of ObjectClass, PhysicsObjectClass, DamageableObject,
+ObjectGroup and ObjectGroupWithInfo is a C method descriptor; no descriptor
+or instance attribute holds a family member; THE PARKED RECORD keeps an
+object's members across a row's loss (a test's forget_rows) and moves them
+into its next row; a native reader reads the record, never a patched or
+overridden method; THE GROUP REGISTRY delivers in creation order; a stale
+reference to a deleted object still answers.
+"""
+import gc
+
+import pytest
+
+import App
+import _dauntless_host as _h
+
+from engine.appc import native_combat, objects
+from engine.appc.objects import (DamageableObject, ObjectClass, ObjectGroup,
+                                 ObjectGroupWithInfo, PhysicsObjectClass)
+
+FAMILY = (ObjectClass, PhysicsObjectClass, DamageableObject, ObjectGroup,
+          ObjectGroupWithInfo)
+
+#: Python that stays in the class bodies: the constructors (they chain the
+#: SDK-visible __init__ order and call object_init), DamageableObject's
+#: damage track (Task 12) and WithInfo's FixApp-assignable dunders.
+PYTHON_STAYS = {
+    ObjectClass: {"__init__"},
+    PhysicsObjectClass: {"__init__"},
+    DamageableObject: {"__init__", "AddDamage", "DamageSystem",
+                       "DestroySystem"},
+    ObjectGroup: {"__init__"},
+    ObjectGroupWithInfo: {"__init__", "__getitem__", "__setitem__",
+                          "__delitem__"},
+}
+
+#: The deleted descriptors and attributes (r1 §1.8): none may come back.
+MEMBERS = ("_radius", "_scale", "_hidden", "_containing_set", "_velocity",
+           "_mass", "_angular_velocity", "_angular_space", "_static",
+           "_dying", "_dead", "_life_time", "_splash_damage",
+           "_splash_damage_radius", "_delete_me", "_hailable", "_scannable",
+           "_targetable", "_rotational_inertia", "_use_physics",
+           "_vis_dmg_radius_mod", "_vis_dmg_strength_mod", "_deleted")
+
+
+@pytest.mark.parametrize("cls", FAMILY, ids=lambda c: c.__name__)
+def test_every_method_is_c(cls):
+    from engine.core import app_surface
+    for name, attr in vars(cls).items():
+        if app_surface.is_stub(attr):
+            continue        # BC surface not implemented: a marked stub
+        if callable(attr) and type(attr).__name__ == "function":
+            assert name in PYTHON_STAYS[cls], "%s.%s is Python" % (
+                cls.__name__, name)
+
+
+@pytest.mark.parametrize("cls", (ObjectClass, PhysicsObjectClass,
+                                 DamageableObject), ids=lambda c: c.__name__)
+def test_no_family_member_is_a_python_attribute(cls):
+    for klass in cls.__mro__:
+        for name in MEMBERS:
+            assert name not in vars(klass), "%s.%s" % (klass.__name__, name)
+    o = DamageableObject()
+    o.SetRadius(2.0)
+    o.SetScale(3.0)
+    o.SetHidden(1)
+    o.SetVelocity(App.TGPoint3(1.0, 2.0, 3.0))
+    o.SetMass(5.0)
+    o.SetLifeTime(4.0)
+    o.SetSplashDamage(7.0, 8.0)
+    o.SetDeleteMe(1)
+    o.SetTargetable(0)
+    for name in MEMBERS:
+        assert name not in o.__dict__, name
+    assert (o.GetBaseRadius(), o.GetScale(), o.GetRadius()) == (2.0, 3.0,
+                                                                 6.0)
+    assert o.IsHidden() is True
+    assert (o.GetMass(), o.GetLifeTime(), o.IsDying()) == (5.0, 4.0, 1)
+    assert (o.GetSplashDamage(), o.GetSplashDamageRadius()) == (7.0, 8.0)
+    assert (o.IsDeleteMe(), o.IsTargetable()) == (1, 0)
+    v = o.GetVelocityTG()
+    assert (v.x, v.y, v.z) == (1.0, 2.0, 3.0)
+
+
+def test_the_record_is_the_row_while_the_object_has_one():
+    o = DamageableObject()
+    h = _h.handle_of(o)
+    assert h is not None
+    o.SetRadius(4.5)
+    o.SetDead(1)
+    row = _h.combat_dump(h)
+    assert (row["_radius"], row["_dead"]) == (4.5, 1)
+    assert _h.object_members(o)["row"] is True
+
+
+def test_the_parked_record_keeps_the_members_across_a_lost_row():
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "ParkSet")
+    o = DamageableObject()
+    o.SetName("Parked")
+    o.SetRadius(3.0)
+    o.SetScale(2.0)
+    o.SetHailable(1)
+    o.SetLifeTime(9.0)
+    pset.AddObjectToSet(o, "Parked")
+    # A test's per-test reset: every row forgotten, the mirror cleared.
+    native_combat.forget_rows()
+    _h.combat_clear()
+    native_combat.configure()
+    assert _h.handle_of(o) is None
+    assert _h.object_members(o)["row"] is False
+    assert (o.GetName(), o.GetRadius(), o.IsHailable(), o.GetLifeTime()) == (
+        "Parked", 6.0, 1, 9.0)
+    assert o.GetContainingSet() is pset
+    o.SetRadius(5.0)        # a parked write
+    assert o.GetBaseRadius() == 5.0
+    App.g_kSetManager.DeleteSet("ParkSet")
+
+
+def test_a_deferred_object_moves_its_parked_record_into_its_row():
+    native_combat._unconfigure()
+    try:
+        o = DamageableObject()
+        assert _h.handle_of(o) is None
+        o.SetRadius(2.5)
+        o.SetDying(1)
+        native_combat.configure()
+        h = _h.handle_of(o)
+        assert h is not None
+        assert _h.combat_dump(h)["_radius"] == 2.5
+        assert _h.combat_dump(h)["_dying"] == 1
+        assert o.IsDying() == 1
+    finally:
+        native_combat.configure()
+
+
+def test_a_second_init_resets_the_members_and_keeps_the_slot_and_row():
+    o = DamageableObject()
+    xf, h = _h.native_xform_of(o), _h.handle_of(o)
+    o.SetName("A")
+    o.SetRadius(7.0)
+    o.SetDead(1)
+    DamageableObject.__init__(o)
+    assert (_h.native_xform_of(o), _h.handle_of(o)) == (xf, h)
+    assert (o.GetName(), o.GetBaseRadius(), o.IsDead()) == ("", 0.0, 0)
+
+
+def test_a_patch_reaches_python_callers_only(monkeypatch):
+    """Programme spec §3.2: the collidables roster's radius filter
+    (getters_rosters.cc) reads the record, never the patched method."""
+    from engine.appc.ships import ShipClass, ShipClass_Create
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "PatchSet")
+    ship = ShipClass_Create("Sized")
+    ship.SetRadius(2.0)
+    pset.AddObjectToSet(ship, "Sized")
+    monkeypatch.setattr(ShipClass, "GetRadius", lambda self: -1.0)
+    assert ship.GetRadius() == -1.0                 # a Python caller
+    assert ship in _h.combat_collidables()[0]  # native: the record
+    App.g_kSetManager.DeleteSet("PatchSet")
+
+
+def test_a_stale_reference_to_a_deleted_object_still_answers():
+    pset = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pset, "StaleSet")
+    o = DamageableObject()
+    pset.AddObjectToSet(o, "Gone")
+    o.SetDead(1)
+    pset.DeleteObjectFromSet("Gone")
+    gc.collect()
+    assert (o.GetName(), o.IsDead(), o.GetContainingSet()) == ("Gone", 1,
+                                                                None)
+    assert _h.object_is_deleted(o) is True
+    App.g_kSetManager.DeleteSet("StaleSet")
+
+
+def test_groups_are_delivered_in_creation_order_and_relisted_by_a_flag():
+    grps = [ObjectGroup() for _ in range(4)]
+    listed = [g for g in _h.object_groups_listed() if g in grps]
+    assert listed == grps
+    _h.object_groups_unlist()
+    assert not any(_h.object_group_is_listed(g) for g in grps)
+    grps[2].SetEventFlag(ObjectGroup.ENTERED_SET)
+    grps[0].SetEventFlag(ObjectGroup.ENTERED_SET)
+    assert [g for g in _h.object_groups_listed() if g in grps] == [
+        grps[0], grps[2]]
+
+
+def test_a_with_info_group_keeps_its_info_and_dict_syntax():
+    g = ObjectGroupWithInfo()
+    g.AddNameAndInfo("Bart", {"Priority": 3})
+    g["Lisa"] = 5
+    assert g.GetNameTuple() == ("Bart", "Lisa")
+    assert (g.GetInfo("Bart"), g["Lisa"], g["Absent"]) == ({"Priority": 3},
+                                                         5, {})
+    del g["Bart"]
+    assert (g.GetNameTuple(), g.GetInfo("Bart")) == (("Lisa",), None)
+
+
+def test_the_rock_frame_default_and_angular_space():
+    o = PhysicsObjectClass()
+    assert _h.object_angular_space(o) is None
+    o.SetAngularVelocity(App.TGPoint3(0.0, 0.0, 1.0),
+                         PhysicsObjectClass.DIRECTION_MODEL_SPACE)
+    assert _h.object_angular_space(o) == 0
+    w = o.GetAngularVelocityTG()
+    assert (w.x, w.y, w.z) == (0.0, 0.0, 1.0)
+
+
+def test_objects_module_keeps_no_python_copy_of_the_bodies():
+    for gone in ("_GAME_STREAM", "_is_type_of", "_unindex_name"):
+        assert not hasattr(objects, gone), gone
+    assert not hasattr(ObjectGroup, "_live")
+    assert not hasattr(ObjectGroup, "_by_name")
+
+
+# ── Off the main thread: refused, deterministically (Task 8 fix round 1) ────
+# The deleted owned descriptors queued an off-main write (@_main_or_queue).
+# An object's record is read by the kernels (a released compute may run on
+# another thread), so a write to it -- and the record's making in
+# object_init -- is refused off the main thread with a RuntimeError naming
+# the class and method, the thread checked FIRST: nothing is written (the
+# A2-1 / AB-2 rule, as Task 7's templates). Not dependent on a compute.
+
+def _in_thread(fn):
+    import threading
+    out = []
+
+    def run():
+        try:
+            out.append(("ok", fn()))
+        except BaseException as e:  # noqa: BLE001  the failure IS the answer
+            out.append(("raise", e))
+    t = threading.Thread(target=run)
+    t.start()
+    t.join()
+    return out[0]
+
+
+def _ship():
+    return App.ShipClass_Create("Threaded")
+
+
+def _m(name):
+    return lambda o: _h.object_members(o)[name]
+
+
+#: (method, args, readback): every family setter that writes the record.
+_WRITES = (
+    ("SetRadius", (3.5,), lambda o: o.GetRadius()),
+    ("SetScale", (2.0,), lambda o: o.GetScale()),
+    ("SetHidden", (1,), lambda o: o.IsHidden()),
+    ("SetHailable", (0,), _m("hailable")),
+    ("SetScannable", (0,), _m("scannable")),
+    ("SetTargetable", (0,), _m("targetable")),
+    ("SetDeleteMe", (1,), _m("delete_me")),
+    ("SetVelocity", (App.TGPoint3(1.0, 2.0, 3.0),), _m("_velocity")),
+    ("SetAngularVelocity", (App.TGPoint3(0.1, 0.2, 0.3), 1),
+     _m("_angular_velocity")),
+    ("SetMass", (42.0,), lambda o: o.GetMass()),
+    ("SetRotationalInertia", (7.0,), _m("rotational_inertia")),
+    ("SetStatic", (1,), lambda o: o.IsStatic()),
+    ("SetUsePhysics", (1,), _m("use_physics")),
+    ("SetLifeTime", (9.0,), lambda o: o.GetLifeTime()),
+    ("SetDying", (1,), lambda o: o.IsDying()),
+    ("SetDead", (), lambda o: o.IsDead()),
+    ("SetSplashDamage", (5.0, 6.0), lambda o: (o.GetSplashDamage(),
+                                               o.GetSplashDamageRadius())),
+    ("SetVisibleDamageRadiusModifier", (2.0,), _m("vis_dmg_radius_mod")),
+    ("SetVisibleDamageStrengthModifier", (3.0,),
+     _m("vis_dmg_strength_mod")),
+)
+
+
+@pytest.mark.parametrize("meth,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_an_off_main_record_write_is_refused_every_time(meth, args, read):
+    o = _ship()
+    before = read(o)
+    for _ in range(3):
+        how, err = _in_thread(lambda: getattr(o, meth)(*args))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert "ShipClass.%s" % meth in str(err), err
+        assert "main thread" in str(err), err
+        assert read(o) == before
+
+
+@pytest.mark.parametrize("meth,args,read", _WRITES,
+                         ids=[w[0] for w in _WRITES])
+def test_the_same_write_on_the_main_thread_lands(meth, args, read):
+    o = _ship()
+    before = read(o)
+    getattr(o, meth)(*args)
+    assert read(o) != before
+
+
+def test_the_raw_record_writers_are_refused_off_main():
+    """object_set_containing_set, object_set_members, object_mark_deleted
+    and object_refresh_containing_set write the record too."""
+    o = _ship()
+    s = App.SetClass_Create()
+    before = _h.object_members(o)
+    for fn in (lambda: _h.object_set_containing_set(o, s),
+               lambda: _h.object_set_members(o, _radius=9.0),
+               lambda: _h.object_mark_deleted(o),
+               lambda: _h.object_refresh_containing_set(o)):
+        for _ in range(3):
+            how, err = _in_thread(fn)
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "main thread" in str(err), err
+    assert _h.object_members(o) == before
+    assert _h.object_containing_set(o) is None
+    assert not _h.object_is_deleted(o)
+    _h.object_set_members(o, _radius=9.0)       # the main-thread control
+    assert _h.object_members(o)["_radius"] == 9.0
+
+
+def test_an_off_main_construction_is_refused_every_time():
+    """Construction allocates the transform slot first, refused off main
+    (transform_alloc); object_init, the record's making, is refused off main
+    too (a re-init writes nothing)."""
+    for cls in (ObjectClass, PhysicsObjectClass, DamageableObject):
+        for _ in range(3):
+            how, err = _in_thread(lambda: cls())
+            assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+            assert "main thread" in str(err), err
+    o = _ship()
+    o.SetRadius(4.0)
+    for _ in range(3):
+        how, err = _in_thread(lambda: _h.object_init(o, "ship"))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert "ShipClass.object_init" in str(err), err
+    assert o.GetRadius() == 4.0                 # no re-init happened
+    assert isinstance(DamageableObject(), DamageableObject)  # main: fine
+
+
+# ── The generic mirror writers cannot bypass the C setters (fix round 1 I3) ─
+# The Object mirror field ids of the family's members stay until Task 20
+# deletes the generic combat_get_* / combat_set_* bindings: the kernels
+# (motion_step, warp_in_step, tractor_force) write `_velocity`,
+# `_angular_velocity` and `_angular_space` by Field id in C, and the test
+# dump names every field by id. A generic Python write of one of those ids
+# takes the family setters' checks: THE MAIN-THREAD RULE first, THE COMPUTE
+# TRIPWIRE, and the epoch bump (Mirror::set_*).
+
+_GENERIC = (
+    ("combat_set_f", "_radius", 9.0, lambda o: o.GetRadius()),
+    ("combat_set_i", "_hidden", 1, lambda o: o.IsHidden()),
+    ("combat_set_fv", "_velocity", [1.0, 2.0, 3.0], _m("_velocity")),
+    ("combat_set_ref", "_containing_set", -1,
+     lambda o: _h.combat_dump(_h.handle_of(o))["_containing_set"]),
+    ("combat_push_scalar", "_life_time", 2.5, lambda o: o.GetLifeTime()),
+)
+
+
+def _generic(fn, h, field, value):
+    if fn == "combat_push_scalar":
+        return _h.combat_push_scalar(h, native_combat._fid(field),
+                                     _h.combat_push_codes()["PUSH_FLOAT"],
+                                     value)
+    return getattr(_h, fn)(h, native_combat._fid(field), value)
+
+
+@pytest.mark.parametrize("fn,field,value,read", _GENERIC,
+                         ids=[g[0] for g in _GENERIC])
+def test_a_generic_family_write_off_main_is_refused(fn, field, value, read):
+    o = _ship()
+    s = App.SetClass_Create()
+    s.AddObjectToSet(o, "G")
+    h = _h.handle_of(o)
+    before, epoch = read(o), _h.combat_epoch()
+    for _ in range(3):
+        how, err = _in_thread(lambda: _generic(fn, h, field, value))
+        assert how == "raise" and isinstance(err, RuntimeError), (how, err)
+        assert field in str(err) and "main thread" in str(err), err
+        assert read(o) == before
+    assert _h.combat_epoch() == epoch
+    _generic(fn, h, field, value)               # the main-thread control
+    assert read(o) != before
+    assert _h.combat_epoch() > epoch
+
+
+def test_a_generic_write_of_another_field_is_unchanged():
+    """Only the family's member ids are guarded: a ship's own field (here
+    `_hurtable`) keeps the generic path's behaviour on any thread."""
+    o = _ship()
+    h = _h.handle_of(o)
+    how, err = _in_thread(
+        lambda: _h.combat_set_i(h, native_combat._fid("_hurtable"), 0))
+    assert how == "ok", (how, err)
+
+
+# ── ids, casts and deletion bookkeeping are C (fix round 1 I2) ──────────────
+
+def test_the_casts_and_lookups_are_c_and_answer_the_same_object():
+    from engine.core import ids
+    for name in ("ObjectClass_Cast", "PhysicsObjectClass_Cast",
+                 "DamageableObject_Cast", "ObjectGroupWithInfo_Cast",
+                 "ObjectClass_GetObject", "PhysicsObjectClass_GetObject",
+                 "ObjectClass_GetObjectByID",
+                 "DamageableObject_GetObjectByID"):
+        assert type(getattr(objects, name)).__name__ == \
+            "builtin_function_or_method", name
+    ship = App.ShipClass_Create("Cast")
+    plain = ObjectClass()
+    group = ObjectGroupWithInfo()
+    assert objects.ObjectClass_Cast(ship) is ship
+    assert objects.PhysicsObjectClass_Cast(ship) is ship
+    assert objects.DamageableObject_Cast(ship) is ship
+    assert objects.PhysicsObjectClass_Cast(plain) is None
+    assert objects.DamageableObject_Cast(plain) is None
+    assert objects.ObjectClass_Cast(3) is None
+    assert objects.ObjectGroupWithInfo_Cast(group) is group
+    assert objects.ObjectGroupWithInfo_Cast(ObjectGroup()) is None
+    s = App.SetClass_Create()
+    s.AddObjectToSet(ship, "Cast")
+    assert objects.ObjectClass_GetObject(s, "Cast") is ship
+    assert objects.PhysicsObjectClass_GetObject(s, "Cast") is ship
+    assert objects.PhysicsObjectClass_GetObject(None, "Cast") is None
+    assert objects.ObjectClass_GetObject(object(), "Cast") is None
+    assert objects.ObjectClass_GetObjectByID(None, ship.GetObjID()) is ship
+    assert objects.ObjectClass_GetObjectByID(None, float(ship.GetObjID())) \
+        is ship                                   # int(obj_id)
+    assert objects.DamageableObject_GetObjectByID(None, ship.GetObjID()) \
+        is ship
+    assert objects.ObjectClass_GetObjectByID(None, None) is None
+    assert objects.DamageableObject_GetObjectByID(
+        None, plain.GetObjID()) is None
+    assert ids.get_object_by_id(plain.GetObjID()) is plain
+
+
+def test_the_id_registry_is_c():
+    from engine.core import ids
+    from engine.core.ids import TGObject
+    from tests.helpers import obj_ids
+    assert type(vars(TGObject)["__init__"]).__name__ == "method_descriptor"
+    for name in ("get_object_by_id", "unregister", "register", "clear_weak",
+                 "hold_weakly", "hold_tree_weakly", "allocate_id"):
+        assert type(getattr(ids, name)).__name__ == \
+            "builtin_function_or_method", name
+    assert not hasattr(ids, "_registry") and not hasattr(ids, "_counter")
+    first = obj_ids.COUNTER.next
+    a, b = TGObject(), TGObject()
+    assert (a.GetObjID(), b.GetObjID()) == (first, first + 1)
+    assert obj_ids.strong(a.GetObjID()) is a
+    # Held weakly: found while alive, its entry gone with it.
+    ids.hold_weakly(b)
+    bid = b.GetObjID()
+    assert not obj_ids.is_strong(bid) and obj_ids.is_weak(bid)
+    assert ids.get_object_by_id(bid) is b
+    del b
+    gc.collect()
+    assert not obj_ids.is_weak(bid)
+    assert ids.get_object_by_id(bid) is None
+    # unregister, then register again.
+    ids.unregister(a.GetObjID())
+    assert ids.get_object_by_id(a.GetObjID()) is None
+    ids.register(a)
+    assert ids.get_object_by_id(a.GetObjID()) is a
+
+
+def test_deletion_is_marked_noticed_then_forgotten_in_order():
+    """broadcast_object_deleted: the object is marked gone BEFORE its
+    ET_DELETE_OBJECT_PUBLIC handlers run, still registered DURING them, and
+    released after; a handler's Exception is logged and the forget runs."""
+    from engine.core import ids
+    for name in ("broadcast_object_deleted", "forget_deleted",
+                 "forget_deleted_all", "forget_deleted_with_sets",
+                 "release_ids", "_mark_deleted"):
+        assert type(getattr(objects, name)).__name__ == \
+            "builtin_function_or_method", name
+    ship = App.ShipClass_Create("Gone")
+    seen = []
+
+    def handler(obj, evt):
+        seen.append((_h.object_is_deleted(ship),
+                     ids.get_object_by_id(ship.GetObjID()) is ship))
+        raise ValueError("an SDK handler raises")
+
+    ship.AddPythonFuncHandlerForInstance(App.ET_DELETE_OBJECT_PUBLIC,
+                                         __name__ + "._deleted_handler")
+    globals()["_deleted_handler"] = handler
+    try:
+        objects.broadcast_object_deleted(ship)
+    finally:
+        globals().pop("_deleted_handler", None)
+    assert seen == [(True, True)]
+    assert ids.get_object_by_id(ship.GetObjID()) is None

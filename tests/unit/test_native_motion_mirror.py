@@ -34,6 +34,7 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
     ImpulseEngineSubsystem, ShipSubsystem,
 )
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 
@@ -89,16 +90,21 @@ def _ship_expect(ship):
     """{dump key: expected} for every motion input of `ship`'s row."""
     out = {}
     for name in POINTS:
-        vec, state = _point(getattr(ship, name, None))
+        # `_angular_velocity` is the native record's (C runtime phase 2
+        # Task 8): read through it; the rest are ShipClass descriptors.
+        v = (obj_members.get(ship, name) if name == "_angular_velocity"
+             else getattr(ship, name, None))
+        vec, state = _point(v)
         out[name] = vec
         out[name + "_state"] = state
     out["_current_speed"] = float(ship._current_speed).hex()
     # Owned since Stage 7c Task 2: through the descriptors.
     out["_speed_setpoint"] = _setpoint(ship._speed_setpoint)
     # Owned (Stage 4d Task 4): the exact int, the row's 1 while absent.
-    out["_angular_space"] = int(getattr(ship, "_angular_space", 1))
+    sp = _h.object_angular_space(ship)
+    out["_angular_space"] = 1 if sp is None else int(sp)
     # Owned (Stage 7b Task 3 / 7c Task 2): read through the descriptors.
-    out["_static"] = 1 if ship._static else 0
+    out["_static"] = 1 if obj_members.get(ship, "_static") else 0
     out["_stationary"] = int(ship._stationary)     # an int since 7c
     out["_insystem_warp_transit"] = (
         0 if ship._insystem_warp_transit is None else 1)
@@ -206,6 +212,8 @@ def test_point_or_none_states():
     assert _dump(ship)["_drift_velocity_state"] == 0
     assert handle_of(ship) is not None
     for name in POINTS:
+        if name == "_angular_velocity":
+            continue    # the native record's (Task 8): no descriptor to test
         setattr(ship, name, TGPoint3(0.5, 0.0, 0.0))
         with pytest.raises(TypeError):
             setattr(ship, name, (0.0, 0.0, 0.0))
@@ -228,14 +236,14 @@ def test_absent_optional_fields_read_like_plain_attributes():
     ship = App.ShipClass_Create("Absent")
     assert "_angular_space" not in ship.__dict__  # owned-guard: absent, never written
     assert getattr(ship, "_angular_space", 7) == 7
-    assert not hasattr(ship, "_angular_space")
+    assert not obj_members.has(ship, "_angular_space")
     assert ship._drift_velocity is None
     ship._drift_velocity = TGPoint3(1.0, 2.0, 3.0)
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
                             PhysicsObjectClass.DIRECTION_MODEL_SPACE)
     assert _dump(ship)["_drift_velocity_state"] == 1
     assert _dump(ship)["_angular_space"] == 0
-    del ship._angular_space
+    obj_members.put(ship, _angular_space=None)
     assert _dump(ship)["_angular_space"] == \
         PhysicsObjectClass.DIRECTION_WORLD_SPACE
     with pytest.raises(AttributeError):
@@ -279,7 +287,7 @@ def test_angular_space_defaults_to_world_and_rock_setdefault_agrees():
     # Through the descriptor (owned since Stage 4d Task 4): present, WORLD,
     # no dict copy.
     assert "_angular_space" not in ship.__dict__  # owned-guard: the row owns it
-    assert ship._angular_space == world
+    assert obj_members.get(ship, "_angular_space") == world
     assert _dump(ship)["_angular_space"] == world
     assert _dump(ship)["_angular_space_set"] == 1
     ship.SetAngularVelocity(TGPoint3(0.0, 0.0, 0.1),
@@ -411,13 +419,15 @@ def test_velocity_state_beside_the_vec3():
     row = _dump(ship)
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
+    # The App setter refuses what is no point (its attribute reads): the
+    # record (C runtime phase 2 Task 8) keeps what it held.
     for bad in ((4.0, 5.0, 6.0), None):
-        with pytest.raises(TypeError):
-            ship._velocity = bad
+        with pytest.raises(AttributeError):
+            ship.SetVelocity(bad)
     row = _dump(ship)
     assert handle_of(ship) is not None
     assert (_hex(row["_velocity"]), row["_velocity_state"]) == (
         _hex((1.5, -2.5, 3.5)), 1)
-    v = ship._velocity
+    v = obj_members.get(ship, "_velocity")
     assert (v.x, v.y, v.z) == (1.5, -2.5, 3.5)
     assert "_velocity" not in ship.__dict__  # owned-guard: asserts the row owns it (absent from __dict__)

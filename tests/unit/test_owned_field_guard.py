@@ -57,12 +57,12 @@ OWNED_NAMES = frozenset({
     "_radiation_out", "_hurtable",
     # Stage 3d: the two fields the native damage chain writes.
     "_condition", "_threshold_state",
-    # Stage 4b: the death family (objects.py DamageableObject).
-    "_dead", "_dying", "_life_time",
+    # Stage 4b: the death family -- native record members since C runtime
+    # phase 2 Task 8 (objects_native.h), no longer owned fields.
     # Stage 4d Task 1: a ship's nebula-scaled sensor range (ships.py).
     "_nebula_sensor_saved", "_nebula_sensor_base",
-    # Stage 4d Task 4: a drifter's scripted spin and its frame (objects.py).
-    "_angular_velocity", "_angular_space",
+    # Stage 4d Task 4: a drifter's scripted spin and its frame -- native
+    # record members since Task 8.
     # Stage 4d Task 5: a warp engine's state, transition, slide and
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
@@ -88,8 +88,8 @@ OWNED_NAMES = frozenset({
     "_impulse_engine_subsystem", "_warp_engine_subsystem",
     "_power_subsystem", "_powered_consumers", "_repair_subsystem",
     "_shield_subsystem", "_shield_hull_box",
-    "_scale", "_hidden", "_mass", "_static", "_splash_damage",
-    "_splash_damage_radius",
+    # (B4's `_scale`, `_hidden`, `_mass`, `_static`, the splash: native
+    # record members since Task 8.)
     # Stage 7b Task 4: the power, sensor, impulse, shield, repair and cloak
     # config (B5; subsystems.py) and the weapon config (B6;
     # weapon_subsystems.py). `_queue`, `_mode` and `_max_angular_accel`
@@ -112,9 +112,8 @@ OWNED_NAMES = frozenset({
     # collides with particle and thunder seeds (attribute reads only).
     "_ttl", "_guidance_lifetime", "_guidance_initial", "_target_ship",
     "_damage", "_spheres", "_fbm", "_seed",
-    # Stage 7d Task 5: an object's containing set (objects.py ObjectClass).
-    # DebrisChunk's plain `_containing_set` (no ObjectClass) carries escapes.
-    "_containing_set",
+    # (Stage 7d Task 5's containing set: a native record member since
+    # Task 8.)
     # Stage 7c Task 2: a ship's control inputs (ships.py ShipClass).
     # `_target` is listed above (the weapons').
     "_alert_level", "_insystem_warp_transit", "_manual_target_offset",

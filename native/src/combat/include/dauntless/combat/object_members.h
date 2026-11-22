@@ -1,0 +1,40 @@
+// dauntless/combat/object_members.h -- an ObjectClass's typed members that
+// no kernel reads (C runtime phase 2 Task 8; spec docs/superpowers/specs/
+// 2026-11-21-c-runtime-phase2-native-objects-design.md §5.1).
+//
+// An ObjectClass (engine/appc/objects.py: ObjectClass, PhysicsObjectClass,
+// DamageableObject and every Python subclass) is a native object: its
+// record is its combat mirror Object row (mirror.h ObjectRow, THE NATIVE
+// OBJECT RECORD), or, while it has none, the same struct parked on its
+// native base (native/src/host/objects_native.h THE PARKED RECORD). The
+// family members a kernel reads (_radius, _scale, _hidden, _containing_set,
+// _velocity, _mass, _angular_velocity, _angular_space, _static, _dead,
+// _dying, _life_time, the splash, obj_deleted) are the row's own fields;
+// these are the rest. The family's C methods (objects_native.cc, the
+// method table's object family) are their only readers and writers.
+//
+// Python-free (the combat library never includes Python): the values a
+// Python object is held for (the name, the display name, the script, the
+// containing set's referent, the property set) live in the object's
+// instance dict, never here.
+#pragma once
+
+namespace dauntless::combat {
+
+struct ObjectMembers {
+    // ── ObjectClass ──────────────────────────────────────────────────────
+    bool delete_me = false;   // SetDeleteMe
+    bool hailable = false;    // SetHailable (ShipClass's default is true)
+    bool scannable = true;    // SetScannable
+    bool targetable = true;   // SetTargetable (a placement's default is false)
+
+    // ── PhysicsObjectClass ───────────────────────────────────────────────
+    double rotational_inertia = 0.0;
+    bool use_physics = false;
+
+    // ── DamageableObject ─────────────────────────────────────────────────
+    double vis_dmg_radius_mod = 1.0;
+    double vis_dmg_strength_mod = 1.0;
+};
+
+}  // namespace dauntless::combat

@@ -15,6 +15,7 @@ first ``DAUNTLESS_TIMER_SEED0`` (default 0).
 """
 from __future__ import annotations
 
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import gzip
 import os
@@ -39,7 +40,7 @@ def test_a_run_restores_the_managers_gc_and_registry(mode):
     from engine.core import ids
     game, real = App.g_kTimerManager, App.g_kRealtimeTimerManager
     was, threshold, err = gc.isenabled(), gc.get_threshold(), sys.stderr
-    strong = len(ids._registry)
+    strong = obj_ids.strong_count()
     diff.run(_SEED0, "live", n_ops=80, mode=mode)
     assert App.g_kTimerManager is game
     assert App.g_kRealtimeTimerManager is real
@@ -48,7 +49,7 @@ def test_a_run_restores_the_managers_gc_and_registry(mode):
     assert gc.get_freeze_count() == 0
     assert sys.stderr is err
     assert diff._HANDLER_MODULE not in sys.modules
-    assert len(ids._registry) == strong     # real_bus's managers released
+    assert obj_ids.strong_count() == strong     # real_bus's managers released
 
 
 # -- the fuzz -------------------------------------------------------------

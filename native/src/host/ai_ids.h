@@ -20,9 +20,11 @@
 // together: at refcount zero after its finaliser, in a collection before
 // the finalisers). The maps hold no Python object.
 //
-// The counters stay Python (spec): the calls read and advance them.
+// The AI counter stays Python (ArtificialIntelligence._next_id: the call
+// reads and advances it); a condition's object id is THE COUNTER's
+// (object_ids.h, C runtime phase 2 Task 8).
 //
-//   ai_ids_install(ai_class, ids_globals)   ai.py at import
+//   ai_ids_install(ai_class)  ai.py at import
 //   ai_id_init(node)          ArtificialIntelligence.__init__'s last
 //                             statement (the old _allocate_id): node._id =
 //                             ArtificialIntelligence._next_id; the class's
@@ -30,8 +32,10 @@
 //   condition_id_init(cond), the condition's C __init__'s step
 //                             (ai_native_objects.cc; the old ids.allocate_id +
 //                             ids.register_weak in TGCondition.__init__,
-//                             right after the row): cond._obj_id =
-//                             next(ids._counter); the object-id map's entry
+//                             right after the row): cond._obj_id = the
+//                             next id from THE COUNTER (object_ids.h; C
+//                             runtime phase 2 Task 8); the object-id map's
+//                             entry
 //   condition_script_id_bind(cond)  ConditionScript.__init__ (the old
 //                             `_registry[self._obj_id] = weakref.ref(self)`):
 //                             the script map's entry under cond._obj_id

@@ -6,6 +6,7 @@ import App
 import pytest
 
 from engine.appc import collisions
+from tests.helpers import obj_members  # noqa: E402
 
 
 class _B:
@@ -106,12 +107,12 @@ def _build_cluster(seed, pSet):
         if d > 1e-9:
             speed = 3.0
             rock.SetVelocity(TGPoint3(-x / d * speed, -y / d * speed, -z / d * speed))
-        rock._containing_set = pSet
+        obj_members.set_containing_set(rock, pSet)
         rocks.append(rock)
     # One large body so cell size is driven by 2 x rmax, not the 4.0 floor.
     big = _make_rock(rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0), rng.uniform(-3.0, 3.0),
                      radius=5.0)
-    big._containing_set = pSet
+    obj_members.set_containing_set(big, pSet)
     rocks.append(big)
     return rocks
 

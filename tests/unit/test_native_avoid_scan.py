@@ -553,9 +553,9 @@ def test_the_scan_radius_is_get_radius_bit_for_bit(radius, scale):
 
 def test_the_scan_radius_memo_re_decides_when_the_type_changes():
     """The memo is per type and version tag: a ship of another class, and
-    a class attribute patched in and out, are each re-decided -- a shadowed
-    `_radius` is read through Python (no row read), the stock one from the
-    row again -- and every answer is GetRadius' to the bit."""
+    a class attribute patched in and out, are each re-decided -- and every
+    answer is the native record's (C runtime phase 2 Task 8: a class
+    attribute named `_radius` is not read), GetRadius' to the bit."""
 
     class _Shadowing(ShipClass):
         pass
@@ -569,10 +569,12 @@ def test_the_scan_radius_memo_re_decides_when_the_type_changes():
         assert _h._test_radius_row_reads() == before + 1
     _Shadowing._radius = property(lambda self: 0.3)     # the tag moves
     try:
+        # C runtime phase 2 Task 8: the radius is the native record's, so a
+        # class attribute of that name is read by neither (the record again).
         before = _h._test_radius_row_reads()
         got = _h._test_read_radius(odd)
-        assert _h._test_radius_row_reads() == before     # generic read
-        assert got.hex() == (0.3 * 3.0).hex() == odd.GetRadius().hex()
+        assert _h._test_radius_row_reads() == before + 1
+        assert got.hex() == (0.7 * 3.0).hex() == odd.GetRadius().hex()
     finally:
         del _Shadowing._radius
     before = _h._test_radius_row_reads()

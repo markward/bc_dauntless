@@ -31,6 +31,7 @@ from engine.appc.sets import SetClass_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
 from tests.helpers import cloak_warp_oracle as oracle
+from tests.helpers import obj_members  # noqa: E402
 
 W = WarpEngineSubsystem
 DT = 1.0 / 60.0
@@ -199,7 +200,7 @@ def _record(scene):
         loc = s.GetWorldLocation()
         row = [label, _p(loc),
                b"".join(_d(v) for v in s.GetWorldRotation().as_tuple()),
-               _p(s._velocity), _p(s._angular_velocity),
+               _p(obj_members.get(s, "_velocity")), _p(obj_members.get(s, "_angular_velocity")),
                getattr(s, "_angular_space", "absent"),
                _d(s._current_speed), _p(s._current_angular_velocity),
                _h.combat_dump(handle_of(s))["arriving"]]
@@ -414,10 +415,10 @@ def test_the_hold_makes_the_spin_frame_present():
     through Mirror::set_i, so an absent frame becomes present (WORLD), as
     Python's SetAngularVelocity made it."""
     s, sub, p = _slide()
-    del s._angular_space
-    assert not hasattr(s, "_angular_space")
+    obj_members.put(s, _angular_space=None)
+    assert not obj_members.has(s, "_angular_space")
     warp_state.tick_warp_states(DT)
-    assert s._angular_space == 1
+    assert obj_members.get(s, "_angular_space") == 1
     assert _dump(s)["_angular_space_set"] == 1
 
 

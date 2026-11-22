@@ -30,6 +30,7 @@ from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 
 
@@ -176,7 +177,7 @@ def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
     _fire()
     nc.torpedo_table_mark_dirty()
     t = Torpedo()
-    t._velocity = TGPoint3(0.0, 7.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 7.0, 0.0))
     t._age = 1.5
     t._last_target_vel = TGPoint3(0.25, -0.5, 0.125)
     projectiles.register(t)
@@ -274,7 +275,7 @@ def test_sdk_setters_push(on, scene):
     kset.RemoveObjectFromSet(t.GetName())
     assert _row(t)["cset"] == -1
 
-    t._velocity = TGPoint3(0.5, 7.25, -3.0)
+    obj_members.put(t, _velocity=TGPoint3(0.5, 7.25, -3.0))
     assert _vec(_row(t)["vel"]) == _hex(0.5, 7.25, -3.0)
 
     t._last_seen_target_pos = TGPoint3(10.0, 20.0, 30.0)
@@ -322,7 +323,7 @@ def _guided(scene):
     target.SetTranslateXYZ(0.0, 100.0, 50.0)
     t = Torpedo()
     t._source_ship = ship
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     t._target_ship = target
     t.SetTargetOffset(TGPoint3(0.5, 1.0, -0.25))
     projectiles.register(t)

@@ -29,6 +29,7 @@ from tests.helpers.one_set import share_one_set
 from engine.appc.subsystems import HullSubsystem, PulseWeapon, PulseWeaponSystem
 from engine.appc.properties import PulseWeaponProperty, WeaponSystemProperty
 from engine.host_loop import _advance_combat, _advance_weapons
+from tests.helpers import obj_members  # noqa: E402
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -85,7 +86,7 @@ def _build_target(at_y=40.0, hull_max=100000.0, radius=20.0):
     hull.SetMaxCondition(hull_max)
     tgt._hull = hull
     tgt.SetWorldLocation(TGPoint3(0.0, at_y, 0.0))
-    tgt._radius = radius
+    obj_members.put(tgt, _radius=radius)
     return tgt
 
 

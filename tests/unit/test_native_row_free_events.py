@@ -373,16 +373,18 @@ def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
 # ── A registration that raises: no leaked row, no leaked slot ───────────────
 
 def _hider():
-    from engine.appc.objects import ObjectClass
+    from engine.appc.ships import ShipClass
 
-    class SetHider(ObjectClass):
+    class SetHider(ShipClass):
         """Hides a mirrored field: register raises before any row."""
+        # A ShipClass owned ref (the ObjectClass family's `_containing_set`
+        # is a native record member since C runtime phase 2 Task 8).
         @property
-        def _containing_set(self):
+        def _target_subsystem(self):
             return self.__dict__.get("_cs")
 
-        @_containing_set.setter
-        def _containing_set(self, value):
+        @_target_subsystem.setter
+        def _target_subsystem(self, value):
             self.__dict__["_cs"] = value
     return SetHider
 

@@ -90,12 +90,17 @@ def iter_collidables():
     (combat_coll_roster) is pinned to it entry for entry
     (tests/unit/test_stage4c_collidables_roster.py), and the recorder labels
     and lists the frame's state in its order (:func:`_vstate`)."""
+    from engine.appc.objects import ObjectClass
     from engine.appc.ship_iter import iter_set_objects
     from engine.appc.ships import ShipClass
     from engine.appc.planet import Planet
     for pSet in App.g_kSetManager._sets.values():
         for obj in iter_set_objects(pSet):
-            if isinstance(obj, (ShipClass, Planet)) and obj.GetRadius() > 0.0:
+            # Re-anchored by C runtime phase 2 Task 8 (programme spec §3.2):
+            # the radius filter is ObjectClass's own C GetRadius (the
+            # native record's radius x scale), never an override or patch.
+            if isinstance(obj, (ShipClass, Planet)) and \
+                    ObjectClass.GetRadius(obj) > 0.0:
                 yield obj
     # Detached hull chunks are bodies too: they can be struck and can
     # strike. Not ShipClass on purpose -- see debris_chunk.py.

@@ -134,8 +134,11 @@ def _slow_calls(fn):
 
 # ── Which kinds take the base ─────────────────────────────────────────────
 
-#: The engine kinds whose read is the C base's (rule 4 held for each).
-C_KINDS = (nc.OwnedField, nc.OwnedScalar, nc.PreprocessStatusField,
+#: The engine kinds whose read is the C base's (rule 4 held for each). The
+#: AI kinds (PreprocessStatusField, EvalMemoField, ArityCacheField,
+#: RootNodeList) left with C runtime phase 2 Task 17: their fields are the
+#: native AI record's members.
+C_KINDS = (nc.OwnedField, nc.OwnedScalar,
            nc.OwnedClassDefault, nc.OwnedPoint, nc.TurnGoalSetpoint,
            nc.OwnedRef, nc.OwnedMountRef, nc.OwnedTargetRef,
            # The aggregates (Stage 7b Task 6b; their exactness:
@@ -148,8 +151,7 @@ C_KINDS = (nc.OwnedField, nc.OwnedScalar, nc.PreprocessStatusField,
 #: Kinds that keep a Python `__get__` of their own (the C base serves none
 #: of their reads).
 PY_KINDS = (nc._OwnedAggregate, nc.OwnedOptView,
-            nc.AngularSpaceField, nc.EvalMemoField, nc.ArityCacheField,
-            nc.RootNodeList, nc.OwnedPoseMap, nc.EngageStateField,
+            nc.OwnedPoseMap, nc.EngageStateField,
             nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal, nc.OwnedKept,
             nc.OwnedKeptPresence)
 

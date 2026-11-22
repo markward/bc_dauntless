@@ -114,7 +114,7 @@ def test_scaled_planet_natural_scale_uses_the_base_radius(monkeypatch):
     planet.SetScale(2.0)
     s2.AddObjectToSet(planet, "Ona 1")
     monkeypatch.setattr(ObjectClass, "GetRadius",
-                        lambda self: self._radius * self._scale)
+                        lambda self: self.GetBaseRadius() * self.GetScale())
     sess = hl.MissionSession(mission_name="t")
     hl.realize_set_objects(sess, s2, _FakeRenderer())
     assert sess.planet_natural_scale[planet] == pytest.approx(expected)

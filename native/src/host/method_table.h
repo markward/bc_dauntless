@@ -58,10 +58,6 @@
 //                    (:1013-1025; reaches_fixed, else the call)        T9
 //   getters_rows.cc  ShipClass.IsCloaked's `cloak.IsCloaked()` (:315)   T9
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
-//   getters_rosters.cc  radius_positive's GetRadius (:46),
-//                    k2 planet GetWorldLocation (:136) and the other
-//                    roster calls (:120, :163, :261)                   T8
-//   frames_rows.cc   the frames table's GetWorldLocation (:150, :174)   T8
 //   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
 //                    GetWorldRotation (:348, :382)                     T13
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
@@ -74,6 +70,17 @@
 //   event_bus.cc     GetEventType / GetDestination off the slot getter,
 //                    ProcessEvent and GetPyWrapper on an override
 //                    (:383, :729, :776, :1181, :1446)                  T20
+//   getters_rosters.cc  THE BLOCKER's planet rows: a planet class's own
+//                    GetRadius / GetWorldLocation / GetContainingSet /
+//                    IsHidden (objects::is_stock_method, else the call).
+//                    k2_planets_vectors records the overriding classes'
+//                    answers: removing it moves the fixture (Mark's
+//                    ruling, the Task 8 report)                       T8 (ruling)
+// (Task 8 removed the collision roster's radius filter (getters_rosters.cc)
+// and the frames table's (frames_rows.cc) reads: an ObjectClass is read
+// through its C functions on its native record, objects_native.h; only an
+// object that is no ObjectClass -- a debris chunk, a test double -- is
+// asked by attribute.)
 // (Task 7 removed GetMaxCondition's `prop.GetMaxCondition()`: a property
 // template's value is read by its C function, properties_native.h
 // max_condition_value; only a `_property` that is no property template --

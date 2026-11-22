@@ -30,8 +30,8 @@ GETTERS = (
     ("App", "_TGTypedEvent", "GetEventType", "_event_type"),
     ("App", "_TGTypedEvent", "GetDestination", "_destination"),
     ("App", "_TGTypedEvent", "GetSource", "_source"),
-    ("engine.appc.objects", "ObjectClass", "GetContainingSet",
-     "_containing_set"),
+    # ObjectClass.GetContainingSet left the slot getters at C runtime phase
+    # 2 Task 8: a C function over the native record (objects_native.h).
     ("engine.appc.ships", "ShipClass", "GetAI", "_ai"),
     ("engine.appc.ships", "ShipClass", "GetShields", "_shield_subsystem"),
     ("engine.appc.ships", "ShipClass", "GetHull", "_hull"),
@@ -76,10 +76,6 @@ def _TGTypedEvent_GetDestination(self):
     return state_probe.read(self, "_destination")
 def _TGTypedEvent_GetSource(self):
     return state_probe.read(self, "_source")
-
-
-def ObjectClass_GetContainingSet(self):
-    return state_probe.read(self, "_containing_set")
 
 
 def ShipClass_GetAI(self):

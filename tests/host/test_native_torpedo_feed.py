@@ -248,7 +248,7 @@ class TorpedoScene(BeamScene):
         from engine.appc import projectiles
         from engine.appc.math import TGPoint3
         t.SetTranslateXYZ(*at)
-        t._velocity = TGPoint3(*vel)
+        obj_members.put(t, _velocity=TGPoint3(*vel))
         t.SetLifetime(1e6)
         kset.AddObjectToSet(t, "torp-" + name + str(len(projectiles._active)))
         projectiles.register(t, None)
@@ -566,6 +566,7 @@ from tests.helpers import render_golden  # noqa: E402
 from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
+from tests.helpers import obj_members  # noqa: E402
 
 
 def _golden_lights(scene):

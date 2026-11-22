@@ -33,6 +33,7 @@ from engine.appc.properties import TractorBeamProperty, WeaponSystemProperty
 from engine.appc.tractor import advance_tractors
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
 
 # Tractors are native only (fire control native only, M4).
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -66,7 +67,7 @@ def _make_emitter(name):
 
 def _source_with_tractor(mass=100.0):
     ship = ShipClass_Create("Source")
-    ship._containing_set = _SHARED_SET
+    obj_members.set_containing_set(ship, _SHARED_SET)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     ship.SetMass(mass)
     parent = TractorBeamSystem("Tractors")
@@ -81,7 +82,7 @@ def _source_with_tractor(mass=100.0):
 
 def _target(pos, mass=100.0, *, shields_up=False):
     t = ShipClass_Create("Target")
-    t._containing_set = _SHARED_SET
+    obj_members.set_containing_set(t, _SHARED_SET)
     t.SetWorldLocation(TGPoint3(*pos))
     t.SetMass(mass)
     if shields_up:

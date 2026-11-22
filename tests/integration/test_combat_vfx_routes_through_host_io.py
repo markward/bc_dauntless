@@ -17,6 +17,7 @@ from engine import host_io
 from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +66,7 @@ def test_advance_combat_publishes_torpedo_descriptors_natively():
     t = Torpedo()
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
     t._ttl = 30.0
     t._age = 0.0
     t._source_ship = None
@@ -111,7 +112,7 @@ def test_advance_combat_publishes_dynamic_light_descriptors_natively():
     )
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
     register(t)
 
     try:

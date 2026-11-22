@@ -49,10 +49,11 @@ def test_empty_queues_drain_without_entering_python():
 
 def test_a_queued_group_does_enter_python():
     """The probe above can see a drain's Python: a queued group's delivery
-    is the Python body ObjectGroup._post_changed."""
+    (the C body object_group_post_changed since C runtime phase 2 Task 8)
+    posts through the SDK-facing event creation, which is Python."""
     group = App.ObjectGroup()
     _h.tickq_post_group(group)
-    assert "ObjectGroup._post_changed" in _python_frames(_h.tickq_drain)
+    assert "TGEvent_Create" in _python_frames(_h.tickq_drain)
     assert _h.tickq_snapshot("groups") == []
 
 

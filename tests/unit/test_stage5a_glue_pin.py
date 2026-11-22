@@ -59,12 +59,11 @@ ALLOWED = {
     # walk through its ai_driver name, a C function the profiler does not
     # enter); what it calls, once per SelectTarget on its first visit, is
     # the App surface the native CodeAISet used: the instance wrapper, the
-    # broadcast registrations' event-type check, the target group's flag and
-    # the initial SetTarget.
+    # broadcast registrations' event-type check and the initial SetTarget
+    # (the target group's SetEventFlag is a C method since Task 8).
     ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): "SelectTarget init, first visit",
     ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper"): "SelectTarget init, first visit",
     ("engine.appc.events", "_validate_event_type"): "SelectTarget init, first visit",
-    ("engine.appc.objects", "ObjectGroup.SetEventFlag"): "SelectTarget init, first visit",
     ("engine.appc.ships", "ShipClass.SetTarget"): "SelectTarget init, first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
     # Stage 9+10 Task B5: the BuilderAI activation is C (ai_mutators.cc),
@@ -146,11 +145,10 @@ PER_SHIP = {
     _SELECT: 1,
     _GROWTH: 1,
     # The C SelectTarget init's App calls (Task 17): its wrapper, four
-    # broadcast registrations' event-type checks, the target group's flag,
-    # the initial SetTarget.
+    # broadcast registrations' event-type checks, the initial SetTarget (the
+    # target group's SetEventFlag is a C method since Task 8: not entered).
     ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): 1,
     ("engine.appc.events", "_validate_event_type"): 4,
-    ("engine.appc.objects", "ObjectGroup.SetEventFlag"): 1,
     ("engine.appc.ships", "ShipClass.SetTarget"): 1,
 }
 

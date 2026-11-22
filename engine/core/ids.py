@@ -1,132 +1,50 @@
-import itertools
-import weakref
-
+"""THE OBJECT ID REGISTRY's engine names (C runtime phase 2 Task 8 fix
+round 1): the counter, the strong and weak tables and the findable hook are
+native (native/src/host/object_ids.h is the authority), and these names are
+the C functions. Kept from before: the SDK's lookups through
+get_object_by_id (App.TGObject_GetTGObjectPtr, ObjectClass_GetObjectByID),
+the destroyed-object unregister (engine/appc/objects.py), the weak holds of
+the TGObjects the SDK creates and drops freely (every TGEvent, the
+ObjectGroups ConditionInRange.SetObjects builds) and of deleted UI subtrees.
+Tests reach the tables through the ``ids_*`` functions and pin the counter
+with tests/helpers/obj_ids.py."""
 # A plain import: c_getters (below) already requires the host extension.
 import _dauntless_host as _h
 
 from engine.appc import c_getters as _c_getters
 from engine.core import stub_telemetry
 
-_counter = itertools.count(1)
-_registry: dict[int, "TGObject"] = {}
-_weak_registry: dict[int, "weakref.ref"] = {}
-# Called as (obj, findable) when a strongly registered object leaves the
-# registry (unregister) or rejoins it (register): engine/appc/native_combat
-# keeps its mirror row's obj_id lookup in step, so native can_detect's probe
-# walk skips the ids Python's skips.
-_findable_hook = None
-
-
-def get_object_by_id(obj_id: int) -> "TGObject | None":
-    obj = _registry.get(obj_id)
-    if obj is not None:
-        return obj
-    ref = _weak_registry.get(obj_id)
-    if ref is None:
-        # A condition (TGCondition: not a TGObject, E2M0.py:156): the
-        # native id map's answer, None once it is dead (Stage 9+10 Task B6,
-        # native/src/host/ai_ids.h; it replaced register_weak's entries).
-        return _h.condition_by_obj_id(obj_id)
-    obj = ref()
-    if obj is None:
-        # Referent already collected -- drop the dead entry rather than
-        # leaving it to be found (and re-derefed) again.
-        _weak_registry.pop(obj_id, None)
-    return obj
-
-
-def unregister(obj_id: int) -> None:
-    """Drop an object from the id registry so get_object_by_id() (and thus
-    App.TGObject_GetTGObjectPtr) returns None for it.
-
-    Mirrors the original engine destroying a finished TGObject: some SDK code
-    (notably MissionLib.QueueActionToPlay) stores a TGSequence's id and relies
-    on that id becoming invalid once the sequence completes, so the next lookup
-    returns null and a fresh master sequence is started. See
-    engine/appc/actions.py TGSequence. engine/appc/events.py dispatch_passes
-    also releases each event it dispatches once that dispatch has ended.
-    """
-    obj = _registry.pop(obj_id, None)
-    if _weak_registry.pop(obj_id, None) is None and obj is None:
-        # Neither table held it: a condition's entry goes from the native
-        # id map (Stage 9+10 Task B6).
-        _h.condition_obj_id_forget(obj_id)
-    if obj is not None and _findable_hook is not None:
-        _findable_hook(obj, False)
-
-
-def register(obj: "TGObject") -> None:
-    """Re-add an object to the id registry (e.g. a completed sequence that is
-    replayed). Idempotent."""
-    _registry[obj.GetObjID()] = obj
-    if _findable_hook is not None:
-        _findable_hook(obj, True)
-
-
-def clear_weak() -> None:
-    """Every weakly held entry gone: the weak table and the conditions'
-    entries in the native id map (TGCondition's constructor makes them,
-    Stage 9+10 Task B6; before it, register_weak's in the weak table)."""
-    _weak_registry.clear()
-    _h.condition_obj_ids_clear()
-
-
-def hold_weakly(obj) -> None:
-    """Move a TGObject's own entry from the strong registry to the weak one:
-    still found by id while something holds it, freed with its last
-    reference. For TGObjects the SDK creates and drops freely (ObjectGroup:
-    ConditionInRange.SetObjects builds one per retarget; every TGEvent)."""
-    obj_id = obj.GetObjID()
-    if _registry.pop(obj_id, None) is not None:
-        _weak_registry[obj_id] = _weak_entry(obj, obj_id)
-
-
-def hold_tree_weakly(roots) -> None:
-    """A UI subtree was deleted (DeleteChild / KillChildren): hold each
-    widget in it, and its descendants, weakly from now on.
-
-    BC deletes the children here. Held strongly, every menu row the SDK
-    rebuilt or removed stayed alive -- Helm's hail and Science's scan
-    buttons hold an event naming their ship, so each removed button kept a
-    destroyed ship alive. Weak rather than gone, because our own code may
-    detach a widget and add it back: while anything holds it, it is still
-    found by id. `roots` may hold the (child, x, y) tuples TGPane keeps."""
-    stack = list(roots)
-    seen = set()
-    while stack:
-        w = stack.pop()
-        if type(w) is tuple:
-            w = w[0] if w else None
-        d = getattr(w, "__dict__", None)
-        if d is None or id(w) in seen:
-            continue
-        seen.add(id(w))
-        obj_id = d.get("_obj_id")
-        if obj_id is not None and _registry.get(obj_id) is w:
-            del _registry[obj_id]
-            _weak_registry[obj_id] = _weak_entry(w, obj_id)
-        children = d.get("_children")
-        if children:
-            stack.extend(children)
-
-
-def _weak_entry(obj, obj_id):
-    """A weak registry entry that removes itself when `obj` is freed. Events
-    are registered weakly, thousands a second in a fight: dead entries left
-    for a lookup to find would grow the dict for the whole session."""
-    def _gone(ref, obj_id=obj_id, entries=_weak_registry):
-        if entries.get(obj_id) is ref:
-            del entries[obj_id]
-    return weakref.ref(obj, _gone)
-
-
-def allocate_id() -> int:
-    """Hand out the next object id without creating a TGObject. TGCondition
-    (findable via TGObject_GetTGObjectPtr but deliberately NOT a TGObject:
-    its explicit BC stubs, and before Stage 4d TGObject's catch-all, would
-    have hidden condition-script bugs) takes the same next(_counter) in C
-    (Stage 9+10 Task B6, native/src/host/ai_ids.h)."""
-    return next(_counter)
+#: get_object_by_id(obj_id): the strongly held object, else the weakly
+#: held one (a dead weak entry is dropped), else a condition's (the native
+#: object-id map, Stage 9+10 Task B6), else None.
+get_object_by_id = _h.ids_get_object_by_id
+#: unregister(obj_id): out of both tables (a condition's entry from the
+#: native id map when neither held it), so TGObject_GetTGObjectPtr returns
+#: None for it -- BC destroying a finished TGObject (MissionLib.
+#: QueueActionToPlay relies on a completed sequence's id going invalid;
+#: engine/appc/actions.py TGSequence, events.py dispatch_passes).
+unregister = _h.ids_unregister
+#: register(obj): back in the strong table (a completed sequence replayed).
+register = _h.ids_register
+#: clear_weak(): every weakly held entry gone, the conditions' included.
+clear_weak = _h.ids_clear_weak
+#: hold_weakly(obj): its strong entry becomes a weak one -- found by id
+#: while something holds it, freed with its last reference.
+hold_weakly = _h.ids_hold_weakly
+#: hold_tree_weakly(roots): a deleted UI subtree (DeleteChild /
+#: KillChildren), each widget and its descendants held weakly from now on
+#: (BC deletes them; held strongly, every removed menu row kept a destroyed
+#: ship alive through its event).
+hold_tree_weakly = _h.ids_hold_tree_weakly
+#: allocate_id(): the next id without a TGObject (a TGCondition takes the
+#: same counter in C, ai_ids.h).
+allocate_id = _h.ids_allocate
+#: The strong table read in place: `registered(obj_id)` (the deleted
+#: `_registry.get`), its objects and (id, object) pairs in order, copied in
+#: C so no Python runs during the copy (test_release_ids_gc).
+registered = _h.ids_strong_get
+registered_objects = _h.ids_strong_objects
+registered_items = _h.ids_strong_items
 
 
 class _Stub:
@@ -311,9 +229,8 @@ class TGObject(_h.NativeBase):
             return
         _app_surface.install(cls)
 
-    def __init__(self):
-        self._obj_id = next(_counter)
-        _registry[self._obj_id] = self
+    # __init__ is a C method (object_ids.h tgobject_init, installed below):
+    # `self._obj_id = <the next id>` and its strong table entry.
 
     # GetObjID is a C method descriptor: engine/appc/c_getters.py.
     #
@@ -326,6 +243,7 @@ class TGObject(_h.NativeBase):
 
 # The table's getters for TGObject, from the moment the class exists (Stage 4a).
 _c_getters.install(TGObject)
+_h.ids_install_tgobject(TGObject)
 
 # BC's TGObject surface as stubs (Stage 4d): imported here, after TGObject,
 # because app_surface reads TGObject and _Stub from this module.

@@ -54,6 +54,7 @@ from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
@@ -540,36 +541,15 @@ def _odd_scene(write):
 # moved to setter-refusal tests in tests/unit/test_stage7c_control_fields.py.
 
 
-@pytest.mark.parametrize("value", [0.5, "0", None, 2 ** 70])
-def test_an_odd_angular_space_raises_at_the_setter(value):
-    """`_angular_space` is an owned int since Stage 4d Task 4 (our design):
-    a value that is not an int (0.5, "0", None) or does not fit the int64
-    row raises TypeError at the assignment and changes nothing, so the ship
-    keeps the frame it had and is never refused (before it, such a value
-    was mirrored as 2 and kernel M refused the row: test_odd_values_are_
-    refused's old angular-space cases)."""
-    def build():
-        pSet = _set("S")
-        ships = [_ship("Before", pSet, (0.01, 0.0, 0.0)),
-                 _ship("Odd", pSet, (0.0, 0.01, 0.0))]
-        for s in ships:
-            _fly(s)
-        odd = ships[1]
-        odd._speed_setpoint = None
-        odd._target_angular_velocity_setpoint = None
-        _drifting(odd)
-        with pytest.raises(TypeError):
-            odd._angular_space = value
-        assert odd._angular_space == MODEL
-        return ships
-    counts = _both(build, ticks=3)
-    assert _refusals(counts) == {}, counts
+# The odd-`_angular_space` setter test is retired with its descriptor (C
+# runtime phase 2 Task 8): the frame is a member of the native record, set
+# by SetAngularVelocity's int(space) (objects_native.h).
 
 
 def test_odd_value_encodings():
     """What the mirror holds: `_angular_space` is the exact int written
-    (owned since Stage 4d Task 4; a bool or an integral float as its int),
-    anything else raising TypeError at the setter with the row unchanged.
+    through SetAngularVelocity's int(space) (the native record's since C
+    runtime phase 2 Task 8; a bool or an integral float as its int).
     (The speed setpoint half is gone since Stage 7c Task 2: its setter
     refuses an odd value, tests/unit/test_stage7c_control_fields.py.) The
     audit agrees."""
@@ -579,16 +559,13 @@ def test_odd_value_encodings():
     def dump():
         return _h.combat_dump(handle_of(ship))
 
+    spin = TGPoint3(0.0, 0.0, 0.0)
     for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 5),
                         (-3, -3), (2 ** 62, 2 ** 62), (0.0, 0), (7.0, 7)):
-        ship._angular_space = value
+        PhysicsObjectClass.SetAngularVelocity(ship, spin, value)
         assert dump()["_angular_space"] == held, value
-        assert ship._angular_space == held and \
-            type(ship._angular_space) is int, value
-    for value in (2 ** 70, 0.5, "0", None):
-        with pytest.raises(TypeError):
-            ship._angular_space = value
-        assert dump()["_angular_space"] == 7, value
+        assert obj_members.get(ship, "_angular_space") == held and \
+            type(obj_members.get(ship, "_angular_space")) is int, value
     nc.audit_mirror()
     assert nc.audit_failures() == []
 

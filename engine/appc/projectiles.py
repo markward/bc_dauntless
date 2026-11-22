@@ -26,6 +26,7 @@ from engine.appc import torpedo_scan as _torpedo_scan
 from engine.appc import native_combat as _nc
 from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass, _point_copy
+import _dauntless_host as _h_objects
 
 
 class _TorpVelocity(_nc.OwnedTorpPoint):
@@ -128,6 +129,7 @@ class Torpedo(ObjectClass):
         self._scan_live = 0
         self._cset = None
         self._src = None
+        self._rad = 0.0
         super().__init__()
         # Position/rotation come from ObjectClass.__init__ -> the
         # TransformStore (default (0, 0, 0) / identity); no local field.
@@ -294,6 +296,13 @@ class Torpedo(ObjectClass):
             _sized.discard(self)
             proximity_cache.bump()
 
+    def SetRadius(self, r) -> None:
+        """ObjectClass.SetRadius (the native record: GetRadius reads it),
+        then the proximity walk's `_sized` tracking through `_radius` (the
+        torpedo's own until it is native, Task 11)."""
+        ObjectClass.SetRadius(self, r)
+        self._radius = float(r)
+
     @property
     def _containing_set(self):
         return self._cset
@@ -302,6 +311,10 @@ class Torpedo(ObjectClass):
     def _containing_set(self, pSet):
         old = self._cset
         self._cset = pSet
+        # The native record's too (GetContainingSet reads it: C runtime
+        # phase 2 Task 8, objects_native.h), until the torpedo is native
+        # (Task 11).
+        _h_objects.object_set_containing_set(self, pSet)
         if old is not pSet and self._scan_live == _scan_gen:
             # The table first, as _scan_add: a replaced store marks it dirty
             # (and empties _groups) here, before any group is joined.

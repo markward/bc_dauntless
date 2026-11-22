@@ -7,6 +7,7 @@ bitwise: floats by their bytes (so -0.0 != 0.0), NaN as NaN on both sides.
 A mismatch means the C++ operand order differs from the Python; never
 loosen a comparison here.
 """
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import math
@@ -217,7 +218,7 @@ def _settle():
     one clear frees ~13,000 rows with no drain and trips native_combat's
     pending-frees warning. Nothing here looks objects up by id."""
     from engine.core import ids
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
     nc.drain(boundary=True)
 

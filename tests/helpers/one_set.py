@@ -27,9 +27,12 @@ class InSet:
 
 def share_one_set(*objs):
     """Put every object in one fresh, unregistered SetClass; return the set."""
+    from engine.appc.sets import _store_containing_set
     pSet = App.SetClass_Create()
     for obj in objs:
-        obj._containing_set = pSet
+        # The set doors' write: an ObjectClass's native record (C runtime
+        # phase 2 Task 8), a double's own attribute.
+        _store_containing_set(obj, pSet)
     return pSet
 
 

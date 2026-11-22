@@ -29,6 +29,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
 from engine.appc.sets import SetClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
 DT = 1.0 / 60.0
 SET = "TorpOwnedSet"
@@ -68,7 +69,7 @@ def _fire(src, vel=(0.0, 10.0, 0.0)):
     t = Torpedo()
     t._source_ship = src
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     projectiles.register(t)
     return t
 
@@ -157,7 +158,7 @@ def test_unrepresentable_guide_point_raises(src):
     with pytest.raises(TypeError):
         t._last_target_vel = (1.0, 2.0, 3.0)
     with pytest.raises(TypeError):
-        t._velocity = None
+        obj_members.put(t, _velocity=None)
     with pytest.raises(TypeError):
         t._age = "old"
     # The rejected writes changed nothing.
@@ -192,7 +193,7 @@ def _guided(src, at=(0.0, 100.0, 50.0), name="TorpOwnedTarget"):
     target.SetTranslateXYZ(*at)
     t = Torpedo()
     t._source_ship = src
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
     t._target_ship = target
     t.SetTargetOffset(TGPoint3(0.5, 1.0, -0.25))
     projectiles.register(t)
@@ -275,7 +276,7 @@ def test_scan_velocity_written_natively(src, monkeypatch):
     t = Torpedo()
     t._source_ship = src
     t.SetTranslateXYZ(0.0, 100.0, 0.0)
-    t._velocity = TGPoint3(10.0, 0.0, 0.0)      # across, not closing
+    obj_members.put(t, _velocity=TGPoint3(10.0, 0.0, 0.0))  # across, not closing
     t._target_ship = observer
     t.SetMaxAngularAccel(10.0)
     projectiles.register(t)
@@ -302,7 +303,7 @@ def test_python_velocity_write_off_main_reaches_the_scan_at_the_drain(
     calls = _scan_spy(monkeypatch)
     real = nc._get_ident
     monkeypatch.setattr(nc, "_get_ident", lambda: -1)
-    t._velocity = TGPoint3(0.0, 0.0, 5.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 5.0))
     monkeypatch.setattr(nc, "_get_ident", real)
     assert calls == []
     assert _hex(t._velocity) == _hex(TGPoint3(0.0, 10.0, 0.0))

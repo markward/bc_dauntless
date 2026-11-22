@@ -94,6 +94,7 @@ Never hand-edit them.
 """
 from __future__ import annotations
 
+from tests.helpers import obj_ids  # noqa: E402
 import contextlib
 import gc
 import gzip
@@ -238,7 +239,7 @@ def _registered(obj_id, _ids=[]):
         from engine.core import ids
         _ids.append(ids)
     ids = _ids[0]
-    return obj_id in ids._registry or obj_id in ids._weak_registry
+    return obj_ids.is_strong(obj_id) or obj_ids.is_weak(obj_id)
 
 
 @contextlib.contextmanager

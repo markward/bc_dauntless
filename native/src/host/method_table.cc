@@ -17,6 +17,7 @@
 #include "event_bus.h"            // the event bus
 #include "particle_records.h"     // the particle controllers
 #include "properties_native.h"    // the property templates
+#include "objects_native.h"       // the ObjectClass family
 #include "set_iteration.h"        // SetClass iteration and lookup
 #include "subsystem_match.h"      // the rating's match callbacks
 #include "time_slice_bindings.h"  // the TimeSlice scheduler

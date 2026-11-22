@@ -67,27 +67,38 @@ def test_store_getters_read_the_store_directly(getter_id):
     assert out == getattr(ship, method)()
 
 
-def test_get_radius_reads_the_row():
-    # `_radius` / `_scale` are owned since Stage 7b Task 3: the kScalar
-    # replica (owned_fast), never the dict field.
+def test_get_radius_reads_the_record():
+    # The radius and scale are members of the NATIVE RECORD since C runtime
+    # phase 2 Task 8 (objects_native.h): read in place, no replica, no dict.
     ship = _ship()
     ship.SetRadius(2.5)
     ship.SetScale(2.0)
     out, sites = _sites(ship, "ObjectClass.GetRadius")
-    assert "owned_fast" in sites
+    assert "owned_fast" not in sites
     assert "dict_field" not in sites
     assert out == ship.GetRadius() == 5.0
 
 
 @pytest.mark.parametrize("getter_id", [
-    "PhysicsObjectClass.GetVelocityTG", "PhysicsObjectClass.GetAccelerationTG",
-    "DamageableObject.IsDead", "DamageableObject.IsDying",
-    "DamageableObject.GetLifeTime", "ShipClass.IsCloaked"])
+    "PhysicsObjectClass.GetAccelerationTG", "ShipClass.IsCloaked"])
 def test_owned_reads_take_the_replica(getter_id):
     ship = _ship()
     method = getter_id.split(".")[1]
     out, sites = _sites(ship, getter_id)
     assert "owned_fast" in sites
+    assert out == getattr(ship, method)()
+
+
+@pytest.mark.parametrize("getter_id", [
+    "PhysicsObjectClass.GetVelocityTG", "DamageableObject.IsDead",
+    "DamageableObject.IsDying", "DamageableObject.GetLifeTime"])
+def test_record_reads_take_no_replica(getter_id):
+    """The ObjectClass family's getters read the NATIVE RECORD in place (C
+    runtime phase 2 Task 8): no owned replica, no dict field."""
+    ship = _ship()
+    method = getter_id.split(".")[1]
+    out, sites = _sites(ship, getter_id)
+    assert "owned_fast" not in sites and "dict_field" not in sites
     assert out == getattr(ship, method)()
 
 
@@ -126,23 +137,25 @@ def test_the_radius_filter_reaches_get_radius():
     ship = _ship()
     ship.SetRadius(1.0)
     out, sites = _sites(ship, "radius_positive")
-    assert {"reaches_fixed", "owned_fast"} <= sites
-    assert "dict_field" not in sites
+    # The record's radius (Task 8): never the method, never a replica.
+    assert not ({"reaches_fixed", "owned_fast", "dict_field"} & sites)
     assert out is True
 
 
 def test_the_planet_rows_take_their_fast_paths():
     p = Planet()
     p.SetTranslateXYZ(7.0, 8.0, 9.0)
+    # A stock planet class (objects::is_stock_method): GetWorldLocation's
+    # store read; the radius and the hidden flag from the NATIVE RECORD
+    # (C runtime phase 2 Task 8), no replica, no dict.
     out, sites = _sites(p, "k2_planet_location")
-    assert {"reaches_fixed", "xform_dict", "store_read"} <= sites
+    assert {"xform_dict", "store_read"} <= sites
     assert out == (7.0, 8.0, 9.0)
     out, sites = _sites(p, "k2_planet_world_radius")
-    assert {"reaches_fixed", "owned_fast"} <= sites
+    assert not ({"owned_fast", "dict_field"} & sites)
     assert out == float(p.GetRadius())
     out, sites = _sites(p, "k2_planet_hidden")
-    assert {"hidden_body", "owned_fast"} <= sites
-    assert "dict_field" not in sites
+    assert not ({"owned_fast", "dict_field"} & sites)
     assert out is False
 
 

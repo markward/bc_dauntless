@@ -19,6 +19,8 @@ set(HOST_BINDINGS_SOURCES
     combat_write_apply.cc
     native_base.cc
     properties_native.cc
+    objects_native.cc
+    object_ids.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc
@@ -95,6 +97,9 @@ set(HOST_BINDINGS_SOURCES
 #   properties_native.cc the property templates (C runtime phase 2 Task 7):
 #                        WeaponProperty.SetOrientation's Right = Forward x
 #                        Up, the deleted Python's products and differences
+#   objects_native.cc    the ObjectClass family (C runtime phase 2 Task 8):
+#                        AlignToVectors, RandomOrientation, LineCollides and
+#                        GetRandomPointOnModel, the deleted Python's maths
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -196,6 +201,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     contacts_refresh.cc
     subsystem_match.cc
     properties_native.cc
+    objects_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

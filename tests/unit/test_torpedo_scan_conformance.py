@@ -22,6 +22,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from engine.appc.transform_store import NativeTransformStore
+from tests.helpers import obj_members  # noqa: E402
 
 try:
     import _dauntless_host as _h
@@ -164,7 +165,7 @@ def _ship(space, x, y, z, vel=(0.0, 0.0, 0.0)):
 def _torp(space, pos, vel, source=None):
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     t._source_ship = source
     projectiles.register(t)
     if t.GetContainingSet() is None:
@@ -223,7 +224,7 @@ def test_a_velocity_change_after_launch_is_seen(space):
     ship = _ship(space, 0, 0, 0)
     t = _torp(space, (0, 100, 0), (0, 50, 0))
     assert _ids(ship) == []
-    t._velocity = TGPoint3(0, -50, 0)
+    obj_members.put(t, _velocity=TGPoint3(0, -50, 0))
     assert _ids(ship) == [t.GetObjID()]
 
 
@@ -278,14 +279,14 @@ def test_a_replaced_list_rebuilds_the_table(space, monkeypatch):
     ship = _ship(space, 0, 0, 0)
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0, 100, 0)
-    t._velocity = TGPoint3(0, -50, 0)
+    obj_members.put(t, _velocity=TGPoint3(0, -50, 0))
     space.AddObjectToSet(t, "Loose")
     monkeypatch.setattr(projectiles, "_active", [t])
     assert _ids(ship) == [t.GetObjID()]
     # A change no hook sees (the list is plain) is still answered.
     u = projectiles.Torpedo()
     u.SetTranslateXYZ(0, -100, 0)
-    u._velocity = TGPoint3(0, 50, 0)
+    obj_members.put(u, _velocity=TGPoint3(0, 50, 0))
     space.AddObjectToSet(u, "Loose2")
     projectiles._active[:] = [u]           # same length: no size mismatch
     assert _ids(ship) == [u.GetObjID()]
