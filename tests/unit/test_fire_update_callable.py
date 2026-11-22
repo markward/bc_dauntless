@@ -150,12 +150,16 @@ def test_other_wrapper_classes_keep_their_python_closure():
 
 
 def test_the_fire_binding_left_the_table():
-    """_BINDINGS is (avoid scan, target rating); combat_ai_fire_update stays
-    a binding (tests/helpers/ai_memo_child.py calls it)."""
-    assert ai_optimized._bindings() == (_h.combat_ai_avoid_scan,
-                                        _h.combat_ai_target_rating)
+    """No Python glue calls the native bodies: FireScript's Update, and
+    since C runtime phase 2 Task 18 GetTargetRating and TestCourseOverride,
+    are the host's own callables (ai_optimized's _BINDINGS table is gone).
+    The bindings stay for direct callers (tests/helpers/ai_memo_child.py
+    calls combat_ai_fire_update; the frozen oracles the other two)."""
+    assert not hasattr(ai_optimized, "_bindings")
     assert not hasattr(ai_optimized, "_fire_update")
     assert callable(_h.combat_ai_fire_update)
+    assert callable(_h.combat_ai_avoid_scan)
+    assert callable(_h.combat_ai_target_rating)
 
 
 def test_the_new_bindings_are_required():

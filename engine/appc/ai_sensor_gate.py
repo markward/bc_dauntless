@@ -134,8 +134,10 @@ def _best_detectable_candidate(select_target, ship):
     sdk/Build/scripts/AI/Preprocessors.py:1444-1450 with an unconditional
     `if pCloakSystem.IsCloaked(): continue`.
 
-    Scoring is the SDK's OWN `GetTargetRating`, and the dead/dying and
-    skip-ourselves filters mirror its loop exactly. The ONLY rule that differs is
+    Scoring is the SDK's OWN `GetTargetRating` (for a stock instance the
+    engine class's C callable, native, bit for bit the SDK body; C runtime
+    phase 2 Task 18), and the dead/dying and skip-ourselves filters mirror
+    its loop exactly. The ONLY rule that differs is
     cloak, which `can_detect` has already decided upstream. Do not add scoring or
     filtering of our own here — the point of the fallback shape is that the
     original selection logic stays the single source of ranking.

@@ -26,8 +26,8 @@ from engine.appc.objects import PhysicsObjectClass
 
 
 # [scans, scans that returned an override], counted at the shipped scan's
-# entry (ai_optimized._native_test_course_override, the default binding's
-# TestCourseOverride for a stock node).
+# entry (the default binding's TestCourseOverride, a C callable since C
+# runtime phase 2 Task 18; host_bindings.cc namespace ppentry).
 _SCAN_COUNT = [0, 0]
 
 
@@ -35,9 +35,12 @@ _SCAN_COUNT = [0, 0]
 def _count_scans(monkeypatch):
     """Count the shipped scan, as the removed engine scan's own counter did.
     The default binding is the registry's (_wrap_avoid_obstacles); only the
-    count is added."""
+    count is added, on its engine class (marked as the C callable is, so the
+    stock rule still checks the SDK base's TestCourseOverride)."""
+    import AI.Preprocessors as pp
     from engine.appc import ai_optimized
-    real = ai_optimized._native_test_course_override
+    cls = ai_optimized._phased_avoidance_class(pp.AvoidObstacles)
+    real = cls.__dict__["TestCourseOverride"]
 
     def counting(self):
         r = real(self)
@@ -45,9 +48,10 @@ def _count_scans(monkeypatch):
         if r[0] is not None:
             _SCAN_COUNT[1] += 1
         return r
+    counting._dauntless_native_entry = True
 
     _SCAN_COUNT[:] = [0, 0]
-    monkeypatch.setattr(ai_optimized, "_native_test_course_override", counting)
+    monkeypatch.setattr(cls, "TestCourseOverride", counting)
 
 
 def _load_galaxy(ship):

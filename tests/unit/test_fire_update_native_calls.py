@@ -501,9 +501,11 @@ def test_update_dispatch_picks_the_body_start_firing_resolves_to():
 # ── B11 in the rating and the avoid scan ────────────────────────────────────
 
 def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
-    """The rating's and the avoid scan's Python callbacks run under
-    "stand-in": a shield class's own GetShieldPercentage (the rating calls
-    it) and the SDK's NeedToAvoid for an object the scan cannot read."""
+    """The rating's Python callbacks run under "stand-in": a damage ledger's
+    own ``__contains__`` (the SDK's ``has_key``, which the rating calls on a
+    ledger that is not an exact dict). Since C runtime phase 2 Task 18 a
+    shield class's own GetShieldPercentage is not called (the rating calls
+    the method table's C function: method_table.h THE RULE)."""
     from engine.appc.objects import ObjectGroup
     from engine.appc.planet import _ProximityIteration
     from engine.appc.ships import ShipClass, ShipClass_Create
@@ -512,8 +514,13 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
 
     class Shield(ShieldSubsystem):
         def GetShieldPercentage(self):
-            seen.append(("rating", _h.native_context()))
+            seen.append(("shield", _h.native_context()))
             return 0.5
+
+    class Ledger(dict):
+        def __contains__(self, key):
+            seen.append(("rating", _h.native_context()))
+            return dict.__contains__(self, key)
 
     pset = App.SetClass_Create()
     pset.SetName("StandIn")
@@ -532,11 +539,11 @@ def test_rating_and_avoid_scan_callbacks_read_stand_in(monkeypatch):
         node = PreprocessingAI_Create(ours, "Select")
         node.SetPreprocessingMethod(pp.SelectTarget(group), "Update")
         inst = node.GetPreprocessingInstance()
-        inst.dDamageReceived = {}
+        inst.dDamageReceived = Ledger()
         ai_native.reset_stats()
         inst.GetTargetRating(them)
         assert ai_native.stats()["select"]["native"] == 1
-        assert ("rating", "stand-in") in seen, seen
+        assert seen == [("rating", "stand-in")], seen
 
         # The avoid scan's SDK NeedToAvoid half is retired with the
         # `_radius` descriptor (C runtime phase 2 Task 8): it took a

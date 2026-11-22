@@ -7,8 +7,9 @@ Task E3; spec docs/superpowers/specs/2026-11-20-native-app-stage11-12-design.md
 ``EndGetSubsystemMatch`` are method descriptors (no Python frame), the
 Python signatures unchanged; the match iterator is a C object. Pinned: the
 descriptors and their ``c_getters`` records, the iterator, an override of any
-of them still used by the native rating path (programme §3.2: the native
-rating reaches them by attribute), the frozen Python bodies' results
+of them NOT used by the native rating path (C runtime phase 2 Task 18;
+programme §3.2: the native rating calls their C functions, a Python override
+reaches the SDK body only), the frozen Python bodies' results
 (``float.hex()``), and what the held table cannot see.
 """
 from tests.helpers import sub_members as _sm
@@ -208,7 +209,10 @@ def test_combined_condition_calls_the_percentages_c_function():
     assert sub.GetCombinedConditionPercentage() == 1.0
 
 
-def test_a_subclass_overriding_combined_condition_is_used_by_the_rating():
+def test_a_subclass_overriding_combined_condition_is_not_seen_by_the_rating():
+    """The native rating calls GetCombinedConditionPercentage's C function
+    (C runtime phase 2 Task 18; method_table.h THE RULE): a hull class's
+    Python override reaches the SDK body only."""
     class Half(HullSubsystem):
         def GetCombinedConditionPercentage(self):
             return 0.5
@@ -218,15 +222,17 @@ def test_a_subclass_overriding_combined_condition_is_used_by_the_rating():
     them._hull = Half("Hull")
     them._hull.SetMaxCondition(1000.0)
     r = inst.GetTargetRating(them)
-    assert r.hex() == pp.SelectTarget.GetTargetRating(inst, them).hex()
-    assert r != stock
+    assert r.hex() == stock.hex()
+    assert pp.SelectTarget.GetTargetRating(inst, them) != stock
     s = ai_native.stats()["select"]
     assert s["native"] >= 2 and s["python"] == 0, s
 
 
-def test_a_ship_overriding_the_match_methods_is_used_by_the_rating(monkeypatch):
-    """The native rating asks StartGetSubsystemMatch / GetNext / End by
-    attribute: an override on the ship's class is what it calls."""
+def test_a_ship_overriding_the_match_methods_is_not_used_by_the_rating(monkeypatch):
+    """The native rating calls StartGetSubsystemMatch / GetNext / End's C
+    functions (C runtime phase 2 Task 18; method_table.h THE RULE): an
+    override on the ship's class is what the SDK body calls, never the
+    native rating."""
     calls = []
     real_start = ShipClass.StartGetSubsystemMatch
     real_next = ShipClass.GetNextSubsystemMatch
@@ -246,6 +252,8 @@ def test_a_ship_overriding_the_match_methods_is_used_by_the_rating(monkeypatch):
     calls.clear()
     r = inst.GetTargetRating(them)
     assert r.hex() == stock.hex()
+    assert calls == [], calls
+    assert pp.SelectTarget.GetTargetRating(inst, them).hex() == stock.hex()
     assert "start" in calls and "next" in calls, calls
     s = ai_native.stats()["select"]
     assert s["python"] == 0, s
