@@ -31,7 +31,7 @@
 #include "properties_native.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
-#include "ai_row_init.h"
+#include "ai_native_objects.h"
 #include "condition_edges.h"
 #include "focus_edges.h"
 #include "evalfunc_verdict.h"
@@ -13744,8 +13744,16 @@ void gate_body(PyObject* self, PyObject* target) {
     py::object code_ai = found == 1 ? py::reinterpret_steal<py::object>(raw) : py::none();
     py::object ship = py::none();
     if (!is_none(code_ai.ptr())) {
-        ship = PyObject_TypeCheck(code_ai.ptr(), h.ai_cls) ? attr(code_ai.ptr(), h.s__ship)
-                                                          : call0(code_ai.ptr(), h.s_GetShip);
+        // A node's `_ship` is its record member (C runtime phase 2 Task 17):
+        // GetShip's C function, not the attribute.
+        if (PyObject_TypeCheck(code_ai.ptr(), h.ai_cls)) {
+            PyObject* got = dauntless::host::ai_objects::methods::ai_get_ship(code_ai.ptr(),
+                                                                             nullptr);
+            if (got == nullptr) throw py::error_already_set();
+            ship = py::reinterpret_steal<py::object>(got);
+        } else {
+            ship = call0(code_ai.ptr(), h.s_GetShip);
+        }
     }
     bool visible = true;
     if (is_none(ship.ptr())) {
@@ -16043,7 +16051,10 @@ void sync(PyObject* inst) {
     }
     Ref code_ai;
     if (!lookup(inst, h.s_pCodeAI, code_ai) || code_ai.p == Py_None) return;
-    Ref ship = is_a(code_ai.p, h.AI) ? attr(code_ai.p, h.s_ship) : call0(code_ai.p, h.s_GetShip);
+    // A node's `_ship` is its record member (C runtime phase 2 Task 17).
+    Ref ship = is_a(code_ai.p, h.AI)
+                   ? own(dauntless::host::ai_objects::methods::ai_get_ship(code_ai.p, nullptr))
+                   : call0(code_ai.p, h.s_GetShip);
     if (ship.p == Py_None) return;
     {
         Ref setter;
@@ -22774,8 +22785,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::properties::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
-    // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
-    if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The native AI nodes and conditions (ai_native_objects.h; C runtime
+    // phase 2 Task 17) ─────────────────────────────────────────────────────
+    if (dauntless::host::ai_objects::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
     if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The focus edges' captures (focus_edges.h; Stage 9+10 B2) ─────────────

@@ -120,26 +120,15 @@ OWNED_NAMES = frozenset({
     "_alert_level", "_insystem_warp_transit", "_manual_target_offset",
     "_speed_setpoint", "_stationary", "_target_subsystem", "_turn_goal",
     "_use_target_offset",
-    # Stage 7c Task 3: the AI tree (ai.py; ShipClass `_ai`), with Stage 5c's
-    # owned node scalars, lists and memos, which were never listed (spec
-    # §9 trap 2). `_ship`, `_status`, `_conditions`, `_name`-like
-    # collisions (WarpSequence / STSubsystemMenu `_ship`, actions.py and
-    # ConditionEventCreator `_conditions`, UI `_status`) carry escapes.
-    "_ai", "_ship", "_interruptable", "_ais", "_skip_dormant",
-    "_current_child", "_contained_ai", "_preprocessing_instance",
-    "_preprocessing_method", "_evaluation_function", "_conditions",
-    "_activated", "_activation_failed", "_status", "_has_focus",
-    "_got_focus_called", "_next_update_time", "_is_active_in_tree",
-    "_focused_preprocessors", "_active_nodes", "_current_index",
-    "_loops_remaining", "_last_preprocess_status",
-    "_preprocess_arity_cache", "_evalfn_cache",
-    # Stage 9+10 Task A2: PlainAI's script instance, TGCondition's active
-    # flag and ConditionScript's instance (ai.py). `_active` and
-    # `_instance` collide with module globals and other classes' fields
-    # (attribute or vars() reads only, none through __dict__).
-    "_script_instance", "_active", "_instance",
-    # Stage 9+10 Task B4: a root's ET_AI_DONE flag (ai.py OwnedPresentBool).
-    "_done_event_fired",
+    # Stage 7c Task 3: a ship's AI tree (ships.py ShipClass `_ai`). The AI
+    # nodes' and conditions' own fields (Stage 5c, 7c, 9+10 A2/B4) left
+    # this list with C runtime phase 2 Task 17: they are C members of the
+    # native record now, never in __dict__, and the five Python-object
+    # slots (`_script_instance`, `_preprocessing_instance`,
+    # `_preprocessing_method`, `_evaluation_function`, a ConditionScript's
+    # `_instance`) live in __dict__ BY DESIGN, written only by C
+    # (tests/unit/test_ai_native_objects.py).
+    "_ai",
 })
 _TORPEDO_OWNED = frozenset({
     "_age", "_velocity", "_last_seen_target_pos", "_last_target_vel",
@@ -185,8 +174,9 @@ def violations(source: str):
 def test_owned_name_list_matches_the_code():
     """Every owned field of every class in the modules that declare them:
     the subsystems (3a), the weapons (3b), the ships and objects (3c), the
-    nebulae (7b), the AI tree (7c) and the torpedoes' row-owned descriptors
-    (3c, 7b)."""
+    nebulae (7b), a ship's AI tree (7c) and the torpedoes' row-owned
+    descriptors (3c, 7b). The ai module is still scanned: it must declare
+    no owned field (Task 17)."""
     from engine.appc import (ai, native_combat, nebula, objects, projectiles,
                              ships, subsystems, weapon_subsystems)
     derived = set()

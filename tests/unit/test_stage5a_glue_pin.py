@@ -38,6 +38,7 @@ import App
 import _dauntless_host
 
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 TICKS = 240
 #: From this tick the trees are settled (the first walk's activation, the
@@ -53,7 +54,18 @@ TARGET_Y = 30.0
 # ALLOWED is the named SUPERSET (every callee the walk may enter once); the
 # real pin is PER_SHIP below, the exact per-ship counts.
 ALLOWED = {
-    ("engine.appc.ai_driver", "_ensure_select_target_initialized"): "gated: first visit",
+    # C runtime phase 2 Task 17: the SelectTarget init's body is C
+    # (ai_native_objects.h ensure_select_target_initialized, called by the
+    # walk through its ai_driver name, a C function the profiler does not
+    # enter); what it calls, once per SelectTarget on its first visit, is
+    # the App surface the native CodeAISet used: the instance wrapper, the
+    # broadcast registrations' event-type check, the target group's flag and
+    # the initial SetTarget.
+    ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): "SelectTarget init, first visit",
+    ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper"): "SelectTarget init, first visit",
+    ("engine.appc.events", "_validate_event_type"): "SelectTarget init, first visit",
+    ("engine.appc.objects", "ObjectGroup.SetEventFlag"): "SelectTarget init, first visit",
+    ("engine.appc.ships", "ShipClass.SetTarget"): "SelectTarget init, first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
     # Stage 9+10 Task B5: the BuilderAI activation is C (ai_mutators.cc),
     # run by the walk directly; the one engine Python it calls by name is
@@ -92,7 +104,7 @@ ALLOWED = {
     ("engine.appc.ai_optimized", "_fire_surface_globals"): "memo fill, once",
 }
 
-_SELECT = ("engine.appc.ai_driver", "_ensure_select_target_initialized")
+_SELECT = ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper")
 _GROWTH = ("engine.core.gc_freeze", "note_growth")
 _FID = ("engine.appc.native_combat", "_fid")
 _ARM = ("engine.appc.native_combat", "OwnedField._arm")
@@ -133,6 +145,13 @@ FIRE_STEPS_LATE = 10
 PER_SHIP = {
     _SELECT: 1,
     _GROWTH: 1,
+    # The C SelectTarget init's App calls (Task 17): its wrapper, four
+    # broadcast registrations' event-type checks, the target group's flag,
+    # the initial SetTarget.
+    ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): 1,
+    ("engine.appc.events", "_validate_event_type"): 4,
+    ("engine.appc.objects", "ObjectGroup.SetEventFlag"): 1,
+    ("engine.appc.ships", "ShipClass.SetTarget"): 1,
 }
 
 
@@ -233,8 +252,8 @@ def _tree(root):
         inst = getattr(node, "_preprocessing_instance", None)
         if inst is not None:
             instances.append(inst)
-        stack.append(getattr(node, "_contained_ai", None))
-        for child in getattr(node, "_ais", ()):
+        stack.append(ai_fields.attr(node, "_contained_ai", None))
+        for child in ai_fields.attr(node, "_ais", ()):
             stack.append(child[1] if isinstance(child, tuple) else child)
     return nodes, instances
 
@@ -267,13 +286,15 @@ def test_a_stock_attack_walk_calls_only_allowed_engine_python(n_ships):
     assert len(selects) == n_ships and len(builders) == n_ships
 
     # The SelectTarget init runs once per SelectTarget node, on its first
-    # visit (its C gate reads the done flag the body sets).
+    # visit (its C gate reads the done flag the body sets): one wrapper each,
+    # wrapping its instance.
     n_select_target_nodes = len(selects)
     assert direct[_SELECT] == n_select_target_nodes
-    assert _ids(args[_SELECT]) == _ids(selects)
+    assert _ids(w.GetPyWrapper() for w in args[_SELECT]) == _ids(selects)
+    assert all(getattr(i, "_dauntless_codeaiset_done", False) for i in selects)
     # Each builder activates once: built, and one refreeze note each (the
     # note takes no argument naming its tree).
-    assert all(b._activated and b.GetContainedAI() is not None
+    assert all(ai_fields.attr(b, "_activated") and b.GetContainedAI() is not None
                for b in builders)
     assert direct[_GROWTH] == len(builders)
     # Each row field id is resolved at most once (once per process: 0 calls

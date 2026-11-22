@@ -223,12 +223,31 @@ _register(("_articulation_poses", "_articulation_transitions", "_poses",
 _register(("_nebula_sensor_saved", "_nebula_sensor_base"))
 
 # ── Task 17: AI nodes ────────────────────────────────────────────────────────
-_register(("_ship", "_has_focus", "_paused", "_interruptable"))
+def _ai_member(name):
+    """An AI node's or condition's record member (C runtime phase 2 Task 17:
+    no Python attribute), read through the native field read
+    (`_dauntless_host.ai_node_field`, TEST ONLY: the deleted descriptor's
+    read); an object whose class has no such member, the attribute."""
+    def entry(obj):
+        from _dauntless_host import ai_node_field
+        try:
+            return ai_node_field(obj, name)
+        except AttributeError as e:
+            if "has no AI member" not in str(e):
+                raise
+        return getattr(obj, name)
+    entry.__name__ = "member" + name
+    return entry
+
+
+_register(("_ship", "_has_focus", "_paused", "_interruptable"), _ai_member)
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
-# A node's external-function registry and a ConditionalAI's conditions (no
-# App getter; the phase 2 AI contract, tests/helpers/p2_ai_scenes.py).
-_register(("_external_functions", "_conditions"))
+# A node's external-function registry (a slot: the instance dict's) and a
+# ConditionalAI's conditions (a member; no App getter on BC's surface: the
+# phase 2 AI contract, tests/helpers/p2_ai_scenes.py).
+_register(("_external_functions",))
+_register(("_conditions",), _ai_member)
 
 
 def read(obj, name, default=_MISSING):

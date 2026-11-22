@@ -16,6 +16,7 @@ from engine.appc.ai import (
 )
 from engine.appc.ships import ShipClass
 from engine.appc.objects import ObjectClass
+from tests.helpers import ai_fields
 
 
 # ── ArtificialIntelligence base ───────────────────────────────────────────────
@@ -201,9 +202,9 @@ def test_sequence_ai_flag_setters_are_quiet():
     seq.SetResetIfInterrupted(1)
     seq.SetDoubleCheckAllDone(1)
     seq.SetSkipDormant(1)
-    assert seq._reset_if_interrupted is True
-    assert seq._double_check_all_done is True
-    assert seq._skip_dormant is True
+    assert ai_fields.attr(seq, "_reset_if_interrupted") is True
+    assert ai_fields.attr(seq, "_double_check_all_done") is True
+    assert ai_fields.attr(seq, "_skip_dormant") is True
 
 
 # ── PreprocessingAI ───────────────────────────────────────────────────────────
@@ -295,7 +296,7 @@ def test_conditional_ai_subscribes_as_handler():
     ai = ConditionalAI_Create(None, "X")
     cond = TGCondition()
     ai.AddCondition(cond)
-    assert cond._live_handlers() == [ai]
+    assert ai_fields.live_handlers(cond) == [ai]
 
 
 def test_conditional_ai_evaluation_function_round_trip():

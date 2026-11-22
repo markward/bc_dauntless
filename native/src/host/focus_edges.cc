@@ -21,9 +21,7 @@ constexpr std::int64_t kMethodNone = 0;  // native_combat.METHOD_NONE
 
 struct Names {
     PyObject* script_instance;
-    PyObject* script_instance_keep;
     PyObject* preprocessing_instance;
-    PyObject* preprocessing_instance_keep;
     PyObject* getattr;
     PyObject* got_focus;
     PyObject* lost_focus;
@@ -34,9 +32,7 @@ const Names* names() {
     if (g != nullptr) return g;
     auto* n = new Names{
         PyUnicode_InternFromString("_script_instance"),
-        PyUnicode_InternFromString("_script_instance_keep"),
         PyUnicode_InternFromString("_preprocessing_instance"),
-        PyUnicode_InternFromString("_preprocessing_instance_keep"),
         PyUnicode_InternFromString("__getattr__"),
         PyUnicode_InternFromString("GotFocus"),
         PyUnicode_InternFromString("LostFocus"),
@@ -89,11 +85,11 @@ int verdict_state(std::int64_t h, bool on) {
          ce::class_attr(t, n->getattr) != nullptr ||
          ce::own_dict_has(o, n->preprocessing_instance)))
         return ce::kOverride;
-    // the instance as the row names it: set, its keep unreadable -> the
+    // the instance as the row names it: set, its slot unreadable -> the
     // Python path (the queue's capture and a departure alike: B2 review N-2)
     PyObject* inst = nullptr;
-    if (script) inst = dict_item(o, n->script_instance_keep);
-    else if (pre && r->ain_pre_inst_set != 0) inst = dict_item(o, n->preprocessing_instance_keep);
+    if (script) inst = dict_item(o, n->script_instance);
+    else if (pre && r->ain_pre_inst_set != 0) inst = dict_item(o, n->preprocessing_instance);
     else return ce::kCurrent;  // no instance
     if (inst == nullptr) return ce::kOverride;
     if (on) return ce::kCurrent;

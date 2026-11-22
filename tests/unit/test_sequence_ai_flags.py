@@ -10,6 +10,7 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI_Create, SequenceAI_Create,
 )
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
 
 
 class _Leaf:
@@ -27,7 +28,7 @@ class _Leaf:
 
 def _leaf(name, status):
     ai = PlainAI_Create(None, name)
-    ai._script_instance = _Leaf(status)
+    ai_fields.set(ai, "_script_instance", _Leaf(status))
     return ai
 
 
@@ -67,7 +68,7 @@ def test_finite_loop_count_runs_that_many_passes():
         tick_ai(seq, float(t))
 
     assert only._script_instance.updates == 2, "two passes, then done"
-    assert seq._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(seq, "_status") == ArtificialIntelligence.US_DONE
 
 
 def test_loop_count_minus_one_loops_forever():
@@ -80,4 +81,4 @@ def test_loop_count_minus_one_loops_forever():
         tick_ai(seq, float(t))
 
     assert only._script_instance.updates >= 3
-    assert seq._status != ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(seq, "_status") != ArtificialIntelligence.US_DONE

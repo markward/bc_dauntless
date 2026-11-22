@@ -34,6 +34,7 @@ from engine.appc import native_combat as nc
 from tests.helpers.row_read import get_i as _get_i
 from engine.appc.ai import (ConditionScript, PlainAI, PreprocessingAI,
                             TGCondition, _AIScriptInstance)
+from tests.helpers import ai_fields
 
 NONE, CLASS, ASK = nc.METHOD_NONE, nc.METHOD_CLASS, nc.METHOD_ASK
 FOCUS = ("GotFocus", "LostFocus")
@@ -330,28 +331,28 @@ def _focus(node):
     return _get(node, "ain_focus_got"), _get(node, "ain_focus_lost")
 
 
-def test_script_instance_is_a_kept_instance():
-    d = vars(PlainAI)["_script_instance"]
-    assert type(d) is nc.OwnedKeptInstance
-    assert d._key == "ain_script_inst_set"
+def test_script_instance_is_a_slot_not_a_descriptor():
+    """C runtime phase 2 Task 17: the script instance is a Python-object
+    slot in the node's instance dict, written by C (SetScriptInstance,
+    SetScriptModule), the record holding its flags."""
+    assert not any("_script_instance" in vars(k) for k in PlainAI.__mro__)
 
 
 def test_script_instance_lives_in_the_row():
     n = PlainAI()
     assert n._script_instance is None
-    assert "_script_instance" not in n.__dict__  # owned-guard: the row is the only copy
+    assert n.__dict__["_script_instance"] is None  # owned-guard: the slot
     assert _get(n, "ain_script_inst_set") == 0
     assert _get(n, "ain_script_inst_addr") == 0
     assert _focus(n) == (NONE, NONE)
     leaf = _Leaf()
-    n._script_instance = leaf
+    n.SetScriptInstance(leaf)
     assert n._script_instance is leaf
-    assert "_script_instance" not in n.__dict__  # owned-guard: the row is the only copy
-    assert n.__dict__["_script_instance_keep"] is leaf
+    assert n.__dict__["_script_instance"] is leaf  # owned-guard: the slot
     assert _get(n, "ain_script_inst_set") == 1
     assert _get(n, "ain_script_inst_addr") == id(leaf)
     assert _focus(n) == (CLASS, NONE)
-    n._script_instance = None
+    ai_fields.set(n, "_script_instance", None)
     assert n._script_instance is None
     assert "_script_instance_keep" not in n.__dict__
     assert _get(n, "ain_script_inst_set") == 0
@@ -372,7 +373,7 @@ def test_a_falsy_script_instance_is_present():
             return False
     n = PlainAI()
     f = Falsy()
-    n._script_instance = f
+    ai_fields.set(n, "_script_instance", f)
     assert n._script_instance is f
     assert _get(n, "ain_script_inst_set") == 1
     assert _focus(n) == (ASK, ASK)
@@ -385,9 +386,9 @@ def test_the_preprocessing_instance_sets_the_focus_flags():
     class Pre:
         def LostFocus(self):
             pass
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (NONE, CLASS)
-    n._preprocessing_instance = None
+    ai_fields.set(n, "_preprocessing_instance", None)
     assert _focus(n) == (NONE, NONE)
 
 
@@ -402,15 +403,15 @@ def test_the_script_instance_wins_over_the_preprocessing_instance():
         def LostFocus(self):
             pass
     n = Both()
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (NONE, CLASS)
-    n._script_instance = _Leaf()
+    ai_fields.set(n, "_script_instance", _Leaf())
     assert _focus(n) == (CLASS, NONE)
-    n._preprocessing_instance = None
+    ai_fields.set(n, "_preprocessing_instance", None)
     assert _focus(n) == (CLASS, NONE)
-    n._preprocessing_instance = Pre()
+    ai_fields.set(n, "_preprocessing_instance", Pre())
     assert _focus(n) == (CLASS, NONE)
-    n._script_instance = None
+    ai_fields.set(n, "_script_instance", None)
     assert _focus(n) == (NONE, CLASS)
 
 
@@ -423,7 +424,7 @@ def test_reset_reads_the_script_instance_attribute():
         def Reset(self):
             Counting.resets += 1
     n = PlainAI()
-    n._script_instance = Counting()
+    ai_fields.set(n, "_script_instance", Counting())
     n.Reset()
     assert Counting.resets == 1
 
@@ -431,7 +432,7 @@ def test_reset_reads_the_script_instance_attribute():
 def test_forget_rows_hands_the_script_instance_back():
     n = PlainAI()
     leaf = _Leaf()
-    n._script_instance = leaf
+    ai_fields.set(n, "_script_instance", leaf)
     nc.forget_rows()
     assert n.__dict__["_script_instance"] is leaf  # owned-guard: the hand-back
     assert "_script_instance_keep" not in n.__dict__
@@ -439,7 +440,7 @@ def test_forget_rows_hands_the_script_instance_back():
 
 def test_a_pickle_carries_the_script_instance():
     n = PlainAI()
-    n._script_instance = _Leaf()
+    ai_fields.set(n, "_script_instance", _Leaf())
     m = pickle.loads(pickle.dumps(n))
     assert type(m._script_instance) is _Leaf
     assert _get(m, "ain_script_inst_set") == 1
@@ -447,38 +448,45 @@ def test_a_pickle_carries_the_script_instance():
     assert _focus(m) == (CLASS, NONE)
 
 
-def test_an_off_main_write_is_queued_and_wins_at_the_drain():
-    """7b §8 item 7: an owned off-main write is queued with its value, and
-    the queued value is what the row holds after the drain."""
+def test_an_off_main_write_is_refused():
+    """AB-2 (C runtime phase 2 Task 17): an off-main write of a node is
+    refused, RuntimeError, nothing written (the descriptor used to queue
+    it)."""
     n = PlainAI()
     leaf = _Leaf()
-    t = threading.Thread(target=lambda: setattr(n, "_script_instance", leaf))
+    errors = []
+
+    def write():
+        try:
+            n.SetScriptInstance(leaf)
+        except RuntimeError as e:
+            errors.append(e)
+    t = threading.Thread(target=write)
     t.start()
     t.join()
-    assert _get(n, "ain_script_inst_set") == 0
+    assert len(errors) == 1 and "main thread" in str(errors[0])
     nc.drain()
-    assert n._script_instance is leaf
-    assert _focus(n) == (CLASS, NONE)
+    assert _get(n, "ain_script_inst_set") == 0
+    assert n._script_instance is None
 
 
 # ── TGCondition._active ───────────────────────────────────────────────────
 
-def test_active_is_an_owned_bool():
-    d = vars(TGCondition)["_active"]
-    assert type(d) is nc.OwnedScalar
-    assert d._type is bool and d._key == "cond_active"
+def test_active_is_a_record_member():
+    assert not any("_active" in vars(k) for k in TGCondition.__mro__)
+    assert ai_fields.get(TGCondition(), "_active") is False
 
 
 def test_active_lives_in_the_row():
     c = TGCondition()
-    assert c._active is False and c.IsActive() == 0
-    assert "_active" not in c.__dict__  # owned-guard: the row is the only copy
+    assert ai_fields.get(c, "_active") is False and c.IsActive() == 0
+    assert "_active" not in c.__dict__  # owned-guard: a member
     assert _get(c, "cond_active") == 0
     c.SetActive()
-    assert c._active is True and c.IsActive() == 1
+    assert ai_fields.get(c, "_active") is True and c.IsActive() == 1
     assert _get(c, "cond_active") == 1
     c.SetInactive()
-    assert c._active is False
+    assert ai_fields.get(c, "_active") is False
     assert _get(c, "cond_active") == 0
 
 
@@ -497,25 +505,23 @@ def _cond_flags(c):
             _get(c, "cond_inst_activate"), _get(c, "cond_inst_deactivate"))
 
 
-def test_instance_is_a_kept_instance():
-    d = vars(ConditionScript)["_instance"]
-    assert type(d) is nc.OwnedKeptInstance
-    assert d._key == "cond_inst_set"
+def test_instance_is_a_slot_not_a_descriptor():
+    assert not any("_instance" in vars(k) for k in ConditionScript.__mro__)
 
 
 def test_instance_lives_in_the_row():
     c = ConditionScript()
-    assert c._instance is None
-    assert "_instance" not in c.__dict__  # owned-guard: the row is the only copy
+    assert c._instance is None and c.GetConditionScript() is None
+    assert c.__dict__["_instance"] is None  # owned-guard: the slot
     assert _cond_flags(c) == (0, 0, NONE, NONE)
     inst = _CondInst()
-    c._instance = inst
-    assert c._instance is inst
-    assert c.__dict__["_instance_keep"] is inst
+    ai_fields.set(c, "_instance", inst)
+    assert c._instance is inst and c.GetConditionScript() is inst
+    assert c.__dict__["_instance"] is inst  # owned-guard: the slot
     assert _cond_flags(c) == (1, id(inst), CLASS, NONE)
     c.SetActive()
     assert inst.activations == 1
-    c._instance = None
+    ai_fields.set(c, "_instance", None)
     assert _cond_flags(c) == (0, 0, NONE, NONE)
 
 
@@ -526,7 +532,7 @@ def test_a_truthiness_class_asks():
         def __len__(self):
             return 0
     c = ConditionScript()
-    c._instance = Sized()
+    ai_fields.set(c, "_instance", Sized())
     assert _cond_flags(c)[2:] == (ASK, ASK)
     c.SetActive()
     assert c._instance.activations == 0        # falsy: never forwarded
@@ -534,9 +540,9 @@ def test_a_truthiness_class_asks():
 
 def test_a_pickle_carries_the_condition_state():
     c = ConditionScript()
-    c._instance = _CondInst()
+    ai_fields.set(c, "_instance", _CondInst())
     c.SetActive()
     d = pickle.loads(pickle.dumps(c))
     assert type(d._instance) is _CondInst
-    assert d._active is True and _get(d, "cond_active") == 1
+    assert ai_fields.get(d, "_active") is True and _get(d, "cond_active") == 1
     assert _cond_flags(d) == (1, id(d._instance), CLASS, NONE)

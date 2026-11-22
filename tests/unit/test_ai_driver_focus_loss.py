@@ -8,6 +8,7 @@ from engine.appc.ai import (
 )
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DORMANT = ArtificialIntelligence.US_DORMANT
@@ -66,8 +67,8 @@ def test_lost_focus_when_node_drops_off_active_path():
     ia.result = PS_SKIP_DORMANT          # a's Update now goes dormant
     tick_ai(pl, 1.0)                     # a drops -> a.LostFocus; b focused
     assert ia.lost == 1
-    assert a._has_focus is False
-    assert a._got_focus_called is False
+    assert ai_fields.attr(a, "_has_focus") is False
+    assert ai_fields.attr(a, "_got_focus_called") is False
 
 
 def test_regaining_focus_refires_got_focus():
@@ -101,8 +102,8 @@ def test_no_lost_focus_method_is_noop_but_resets_flags():
     tick_ai(pl, 0.0)
     ia.result = PS_SKIP_DORMANT
     tick_ai(pl, 1.0)                     # a drops; no LostFocus method -> no error
-    assert a._has_focus is False
-    assert a._got_focus_called is False
+    assert ai_fields.attr(a, "_has_focus") is False
+    assert ai_fields.attr(a, "_got_focus_called") is False
 
 
 def test_two_ships_focus_isolated():
@@ -162,7 +163,7 @@ def test_skip_active_does_not_cost_the_child_its_focus():
 
     tick_ai(root, 0.0)
     assert child_inst.got == 1 and child_inst.lost == 0
-    assert child._has_focus is True
+    assert ai_fields.attr(child, "_has_focus") is True
 
     guard.result = PreprocessingAI.PS_SKIP_ACTIVE
     tick_ai(root, 1.0)
@@ -172,7 +173,7 @@ def test_skip_active_does_not_cost_the_child_its_focus():
         "lost focus; AlertLevel.LostFocus drops shields and "
         "FireScript.LostFocus stops firing on that signal"
     )
-    assert child._has_focus is True
+    assert ai_fields.attr(child, "_has_focus") is True
 
 
 def test_focus_survives_a_sustained_skip_and_no_refocus_churn():

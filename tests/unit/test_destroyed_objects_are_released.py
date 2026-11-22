@@ -13,6 +13,7 @@ from engine.appc.events import (
     TGEvent_Create, TGEventManager, TGPythonInstanceWrapper,
 )
 from engine.core import ids
+from tests.helpers import ai_fields
 
 
 def test_a_weak_entry_leaves_the_registry_with_its_object():
@@ -82,11 +83,11 @@ def test_a_condition_does_not_keep_its_handler_alive():
     h = Handler()
     ref = weakref.ref(h)
     cond.AddHandler(h)
-    assert cond._live_handlers() == [h]
+    assert ai_fields.live_handlers(cond) == [h]
     del h
     gc.collect()
     assert ref() is None
-    assert cond._live_handlers() == []
+    assert ai_fields.live_handlers(cond) == []
 
 
 def test_a_deleted_ships_ai_is_torn_down_at_once():
@@ -115,7 +116,7 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
 
     cs = ConditionScript()
     inst = Cond()
-    cs._instance = inst
+    ai_fields.set(cs, "_instance", inst)
     wrapper = inst.pEventHandler
     iref = weakref.ref(inst)
     del inst

@@ -152,28 +152,26 @@ def test_an_object_resurrected_by_its_finaliser_is_still_found():
     assert App.TGObject_GetTGObjectPtr(cid) is None
 
 
-def test_an_object_built_before_configure_is_found_once_it_has_its_row():
-    """A+B review M-2 (our design): an AI node or condition built before
-    configure() (only tests: `_unconfigure`) has no row, so its id step
-    enters nothing then; configure() gives it its deferred row
-    (_register_pending) and makes the entries its construction would have
-    made, in construction order, with no counter advanced. Before configure
-    nothing is found (an entry names a row)."""
+def test_an_object_built_before_configure_is_found_at_once():
+    """C runtime phase 2 Task 17 (replaces A+B review M-2's deferred row):
+    an AI node or condition IS its native record, allocated by its C
+    __init__, so one built before configure() (only tests:
+    `_unconfigure`) has its record and its id entries at once, and keeps
+    them through configure(), with no counter advanced by it."""
     from engine.appc import native_combat
     native_combat._unconfigure()
     try:
         node, cond = ai.PlainAI_Create(None, "N"), ai.TGCondition()
         script = _cond_script()
-        assert handle_of(node) is None
-        assert handle_of(cond) is None
+        assert handle_of(node) is not None
+        assert handle_of(cond) is not None
         nid, cid, sid = node.GetID(), cond.GetObjID(), script.GetObjID()
         next_ai = ai.ArtificialIntelligence._next_id
-        assert App.ArtificialIntelligence_GetAIByID(nid) is None
-        assert App.TGObject_GetTGObjectPtr(cid) is None
-        assert ai.ConditionScript_GetByID(sid) is None
+        assert App.ArtificialIntelligence_GetAIByID(nid) is node
+        assert App.TGObject_GetTGObjectPtr(cid) is cond
+        assert ai.ConditionScript_GetByID(sid) is script
     finally:
         native_combat.configure({})
-    assert handle_of(node) is not None and handle_of(cond) is not None
     assert App.ArtificialIntelligence_GetAIByID(nid) is node
     assert App.TGObject_GetTGObjectPtr(cid) is cond
     assert App.TGObject_GetTGObjectPtr(sid) is script
@@ -223,10 +221,11 @@ def test_deferred_entries_keep_construction_order_for_a_reused_id(
     assert App.ArtificialIntelligence_GetAIByID(47000) is b
 
 
-def test_a_deferred_pickled_copy_is_still_not_registered():
-    """A copy rebuilt from a pickle before configure() never ran its
-    constructor, so its deferred row makes no id entry: the id still
-    answers the original (test_a_pickled_copy_is_not_registered's rule)."""
+def test_a_pickled_copy_made_before_configure_is_not_registered():
+    """A copy rebuilt from a pickle never ran its constructor, so it makes
+    no id entry, before configure() or after (test_a_pickled_copy_is_not_
+    registered's rule); the originals' records and entries outlive the
+    mirror's reset (Task 17), so the ids still answer the originals."""
     from engine.appc import native_combat
     node = ai.PlainAI_Create(None, "N")
     cond = _cond_script()
@@ -234,22 +233,21 @@ def test_a_deferred_pickled_copy_is_still_not_registered():
     native_combat._unconfigure()
     try:
         node_copy, cond_copy = (pickle.loads(b) for b in blobs)
-        assert handle_of(node_copy) is None
+        assert handle_of(node_copy) is not None
     finally:
         native_combat.configure({})
-    # forget_rows (in _unconfigure) dropped the originals' rows and entries:
-    # nothing names them now, and the copies made none.
     assert handle_of(node_copy) is not None and handle_of(cond_copy) is not None
-    assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
-    assert ai.ConditionScript_GetByID(cond.GetObjID()) is None
-    assert App.TGObject_GetTGObjectPtr(cond.GetObjID()) is None
+    assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is node
+    assert ai.ConditionScript_GetByID(cond.GetObjID()) is cond
+    assert App.TGObject_GetTGObjectPtr(cond.GetObjID()) is cond
 
 
-def test_a_failed_go_live_keeps_the_deferred_entries_for_the_next(
+def test_a_failed_go_live_keeps_the_records_and_their_entries(
         monkeypatch):
-    """configure() is all or nothing (Stage 7a Task 2 review M2): a raise
-    part-way takes its rows back, and with them their entries; the next
-    configure() makes both again."""
+    """configure() is all or nothing (Stage 7a Task 2 review M2), but an AI
+    node's record is not the mirror's to take back (Task 17): a raise
+    part-way leaves the node and its id entry, and the next configure()
+    finds them still."""
     from engine.appc import native_combat
     native_combat._unconfigure()
     try:
@@ -260,8 +258,8 @@ def test_a_failed_go_live_keeps_the_deferred_entries_for_the_next(
             mp.setattr(native_combat, "_push_mirror_state", boom)
             with pytest.raises(RuntimeError, match="push failed"):
                 native_combat.configure({})
-        assert handle_of(node) is None
-        assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is None
+        assert handle_of(node) is not None
+        assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is node
     finally:
         native_combat.configure({})
     assert App.ArtificialIntelligence_GetAIByID(node.GetID()) is node

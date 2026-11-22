@@ -1786,14 +1786,6 @@ def _reset_leakable_engine_globals_body():
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
         pass
-    # The AI / condition row plans (Stage 9+10 Task A3), Python's and the C
-    # init's, key their class strongly too (native_combat.reset clears them
-    # as well; spec §4.2 A3 names this place).
-    try:
-        from engine.appc import native_combat as _nc_plans
-        _nc_plans.clear_row_plans()
-    except ImportError:
-        pass
     try:
         import _dauntless_host as _h_kind
         if hasattr(_h_kind, "aitree_kind_cache_clear"):

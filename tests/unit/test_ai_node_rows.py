@@ -28,6 +28,7 @@ from engine.appc import native_combat
 from engine.appc.ai import (BuilderAI, ConditionalAI, ConditionScript,
                             PlainAI, PreprocessingAI, PriorityListAI,
                             RandomAI, SequenceAI, TGCondition)
+from tests.helpers import ai_fields
 
 
 def slot(o) -> int:
@@ -228,39 +229,42 @@ def test_a_live_row_whose_object_is_gone_raises_runtime_error():
         _h.aitree_object_of(h)
 
 
-def test_forget_rows_drops_every_ai_row_and_the_object_table():
+def test_forget_rows_keeps_every_ai_record():
+    """C runtime phase 2 Task 17: a node's or condition's record is a native
+    object its shadow owns, not a mirror row: the per-test reset
+    (forget_rows, combat_clear) keeps it, its handle and its table entry,
+    as it keeps a property template's (Task 7)."""
     n = PlainAI()
     c = TGCondition()
     h, hc = slot(n), slot(c)
     native_combat.forget_rows()
     _h.combat_clear()
-    assert handle_of(n) is None and handle_of(c) is None
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(h)
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(hc)
+    assert handle_of(n) == h and handle_of(c) == hc
+    assert _h.aitree_object_of(h) is n
+    assert _h.aitree_object_of(hc) is c
 
 
-def test_rows_clear_empties_the_object_table():
+def test_rows_clear_keeps_the_ai_entries():
     """The AI table is THE ROW OBJECT TABLE (Stage 7e Task 3): its own bind
-    and clear bindings are gone; combat_rows_clear (forget_rows) empties
-    the one table."""
+    and clear bindings are gone; combat_rows_clear (forget_rows) empties the
+    one table but an AI record's entry (C runtime phase 2 Task 17)."""
     assert not hasattr(_h, "aitree_bind_row")
     assert not hasattr(_h, "aitree_rows_clear")
     n = PlainAI()
     h = slot(n)
     _h.combat_rows_clear()
-    assert live(h)              # the row is the mirror's: still live
-    assert _h.combat_row_object(h) is None
-    with pytest.raises(ValueError):
-        _h.aitree_object_of(h)
+    assert live(h)
+    assert _h.combat_row_object(h) is n
+    assert _h.aitree_object_of(h) is n
 
 
-def test_a_node_built_before_configure_has_its_kind_after_it():   # PF5
+def test_a_node_built_before_configure_has_its_record_at_once():   # PF5
+    """C runtime phase 2 Task 17: the record is the node's from its C
+    __init__, configured mirror or not (Stage 7a's deferral is gone)."""
     native_combat._unconfigure()
     n = SequenceAI()
     b = BuilderAI()
-    assert handle_of(n) is None       # deferred (Stage 7a D1)
+    assert handle_of(n) is not None and handle_of(b) is not None
     native_combat.configure({})
     assert _h.aitree_object_of(slot(n)) is n
     assert read(n, "ain_kind") == 3
@@ -273,7 +277,7 @@ NOT_CONFIGURED = r"configure\(\) has not run"
 
 def call_lost_focus() -> None:
     n = PlainAI()
-    n._has_focus = True
+    ai_fields.set(n, "_has_focus", True)
     _h.aitree_run("_dispatch_lost_focus", ai_driver.__dict__, n)
 
 
@@ -334,17 +338,17 @@ def test_pickle_round_trip_registers_a_fresh_row():
     assert slot(n2) != slot(n)
     assert _h.aitree_object_of(slot(n2)) is n2
     assert read(n2, "ain_kind") == 1
-    assert n2.GetName() == "N" and n2._status == n._status
+    assert n2.GetName() == "N" and ai_fields.attr(n2, "_status") == ai_fields.attr(n, "_status")
     assert not any(k.endswith("_keep") for k in n2.__dict__)
 
 
 def test_pickle_round_trip_of_a_condition():
     c = TGCondition()
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     c2 = pickle.loads(pickle.dumps(c))
     assert slot(c2) != slot(c)
     assert slot(c2) >> native_combat._KIND_SHIFT == native_combat._kind("Condition")
-    assert c2._status == 1
+    assert ai_fields.attr(c2, "_status") == 1
 
 
 def test_reduce_state_drops_the_slot_and_the_keeps():

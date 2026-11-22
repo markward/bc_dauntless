@@ -1,7 +1,7 @@
 """Detaching an AI tree (ClearAI / SetAI-over-an-old-tree) must tear down the
 FOCUS lifecycle, not just the ACTIVATION lifecycle.
 
-`_reconcile_focus` tracks the focused set PER ROOT (`root_ai._focused_preprocessors`),
+`_reconcile_focus` tracks the focused set PER ROOT (`ai_fields.attr(root_ai, "_focused_preprocessors")`),
 exactly as `_reconcile_active` tracks the active set per root. So a node's
 `_has_focus` / `_got_focus_called` latches can only be cleared by the same root
 that set them — and a detached root never ticks again. Three consequences, all
@@ -29,6 +29,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, WarpEngineSubsystem,
 )
+from tests.helpers import ai_fields
 
 
 class _Leaf:
@@ -37,7 +38,7 @@ class _Leaf:
     def __init__(self, status=ArtificialIntelligence.US_ACTIVE):
         self.got = 0
         self.lost = 0
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
     def GotFocus(self):
         self.got += 1
@@ -109,7 +110,7 @@ def test_a_detached_tree_holds_no_focus_and_dispatched_lost_focus():
     root = PriorityListAI_Create(ship, "root")
     leaf_ai = PlainAI_Create(ship, "leaf")
     leaf = _Leaf()
-    leaf_ai._script_instance = leaf
+    ai_fields.set(leaf_ai, "_script_instance", leaf)
     root.AddAI(leaf_ai, 0)
     ship.SetAI(root)
 
@@ -122,10 +123,10 @@ def test_a_detached_tree_holds_no_focus_and_dispatched_lost_focus():
     assert leaf.lost == 1, "LostFocus must be dispatched on detach"
     assert leaf_ai.HasFocus() == 0
     assert root.HasFocus() == 0
-    assert leaf_ai._got_focus_called is False, (
+    assert ai_fields.attr(leaf_ai, "_got_focus_called") is False, (
         "the GotFocus latch must be cleared, else GotFocus can never re-fire")
-    assert list(getattr(root, "_focused_preprocessors", [])) == []
-    assert list(getattr(root, "_active_nodes", [])) == []
+    assert list(ai_fields.attr(root, "_focused_preprocessors", [])) == []
+    assert list(ai_fields.attr(root, "_active_nodes", [])) == []
 
 
 def test_set_ai_over_an_old_tree_also_clears_focus():
@@ -135,7 +136,7 @@ def test_set_ai_over_an_old_tree_also_clears_focus():
     old_root = PriorityListAI_Create(ship, "old")
     leaf_ai = PlainAI_Create(ship, "leaf")
     leaf = _Leaf()
-    leaf_ai._script_instance = leaf
+    ai_fields.set(leaf_ai, "_script_instance", leaf)
     old_root.AddAI(leaf_ai, 0)
     ship.SetAI(old_root)
     tick_ai(old_root, 0.0)
@@ -162,7 +163,7 @@ def test_fleet_command_override_re_focuses_the_old_subtree_on_fallback():
     old_root = PriorityListAI_Create(ship, "old")
     old_leaf_ai = PlainAI_Create(ship, "old_leaf")
     old_leaf = _Leaf()
-    old_leaf_ai._script_instance = old_leaf
+    ai_fields.set(old_leaf_ai, "_script_instance", old_leaf)
     old_root.AddAI(old_leaf_ai, 0)
     ship.SetAI(old_root)
 
@@ -173,7 +174,7 @@ def test_fleet_command_override_re_focuses_the_old_subtree_on_fallback():
     override = PriorityListAI_Create(ship, "override")
     override_ai = PlainAI_Create(ship, "override_leaf")
     override_leaf = _Leaf()
-    override_ai._script_instance = override_leaf
+    ai_fields.set(override_ai, "_script_instance", override_leaf)
     override.AddAI(override_ai, 0)
     override.AddAI(old_root, 2)
     ship.ClearAI(0, old_root)
@@ -186,7 +187,7 @@ def test_fleet_command_override_re_focuses_the_old_subtree_on_fallback():
     assert old_leaf.got == 1, "the old leaf is starved by the override"
 
     # The override finishes; the priority list falls back to the old subtree.
-    override_leaf._status = ArtificialIntelligence.US_DONE
+    ai_fields.set(override_leaf, "_status", ArtificialIntelligence.US_DONE)
     tick_ai(ship.GetAI(), 0.2)   # override reports DONE
     tick_ai(ship.GetAI(), 0.3)   # old subtree runs again
 

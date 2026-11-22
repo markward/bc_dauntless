@@ -342,6 +342,22 @@ void forget_row(std::int64_t h) {
     m.rev.erase(it);
 }
 
+int node_id_init(PyObject* node) {
+    if (intern_names() < 0) return -1;
+    Ref r(ai_id_init(nullptr, node));
+    return r ? 0 : -1;
+}
+
+int script_id_bind(PyObject* cond) {
+    Ref r(condition_script_id_bind(nullptr, cond));
+    return r ? 0 : -1;
+}
+
+PyObject* script_by_id(PyObject* key) {
+    if (intern_names() < 0) return nullptr;
+    return lookup(kScript, key);
+}
+
 void clear_all() {
     Maps& m = maps();
     for (IdMap& map : m.by_id) map.clear();

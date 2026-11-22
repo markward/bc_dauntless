@@ -388,85 +388,23 @@ def _aitree(name):
 _sync_fire_script_target_subsystem = _aitree("fire_sync_target_subsystem")
 
 
-def _ensure_select_target_initialized(inst) -> None:
-    """Phase-1 substitute for the C++ CodeAISet path on SelectTarget.
-
-    The SDK's SelectTarget.__init__ leaves three pieces of state to be
-    set up by the engine after pCodeAI is bound: a TGPythonInstanceWrapper
-    to receive events, the dDamageReceived accounting dict, and a broadcast
-    handler for ET_WEAPON_HIT routed to its DamageEvent method (see the
-    block comment in AI/Preprocessors.py:1133-1148).
-
-    Duck-typed on having a DamageEvent method + a bound pCodeAI so we
-    don't accidentally instrument unrelated preprocessors. Guarded by a
-    sentinel attribute so re-ticks are no-ops.
-    """
-    if getattr(inst, "_dauntless_codeaiset_done", False):
-        return
-    if not callable(getattr(inst, "DamageEvent", None)):
-        return
-    pCodeAI = getattr(inst, "pCodeAI", None)
-    if pCodeAI is None:
-        return
-    pShip = pCodeAI.GetShip() if hasattr(pCodeAI, "GetShip") else None
-    if pShip is None:
-        return
-
-    import App
-    if not hasattr(inst, "pEventHandler") or inst.pEventHandler is None:
-        wrapper = App.TGPythonInstanceWrapper()
-        # Stored on the instance BEFORE SetPyWrapper, the SDK's own order
-        # (Preprocessors.py's commented-out SelectTarget.__init__): that is
-        # how SetPyWrapper recognises the owner idiom and holds `inst`
-        # weakly. The other order held it strongly from a wrapper the id
-        # registry keeps, so every SelectTarget (and its ship and targets)
-        # outlived its battle.
-        inst.pEventHandler = wrapper
-        wrapper.SetPyWrapper(inst)
-    if not hasattr(inst, "dDamageReceived") or inst.dDamageReceived is None:
-        inst.dDamageReceived = {}
-    App.g_kEventManager.AddBroadcastPythonMethodHandler(
-        App.ET_WEAPON_HIT, inst.pEventHandler, "DamageEvent", pShip,
-    )
-    # Neither this registration nor the three below are ever removed on node
-    # teardown (grep for RemoveBroadcastHandler in ai_driver.py/ai.py finds
-    # no call site) -- a pre-existing gap this task does not close.
-
-    # The native CodeAISet's other registrations (SDK Preprocessors.py:1094-
-    # 1157, commented out there because the native node did this work). Each
-    # handler just ForceUpdate()s so the next tick re-selects instead of
-    # waiting out the 5 s cadence. GROUP_CHANGED is not registered: no engine
-    # producer (see plan Task 11).
-    group = getattr(inst, "pTargetGroup", None)
-    if group is not None and callable(getattr(inst, "TargetEnteredSet", None)):
-        group.SetEventFlag(App.ObjectGroup.ENTERED_SET)
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_OBJECT_GROUP_OBJECT_ENTERED_SET, inst.pEventHandler, "TargetEnteredSet", group)
-    if callable(getattr(inst, "OurShipEnteredSet", None)):
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_ENTERED_SET, inst.pEventHandler, "OurShipEnteredSet", pShip)
-    if callable(getattr(inst, "ObjectDecloaked", None)):
-        # ObjectDecloaked filters on pTargetGroup.IsNameInGroup(destination
-        # name) itself (Preprocessors.py:1291-1295), so the broadcast target
-        # is None -- events.py:806-810 treats target=None as unfiltered.
-        App.g_kEventManager.AddBroadcastPythonMethodHandler(
-            App.ET_DECLOAK_BEGINNING, inst.pEventHandler, "ObjectDecloaked", None)
-
-    # Initial ship-target push. NonFedAttack/FedAttack build SelectTarget
-    # with ForceCurrentTargetString(sInitialTarget), which presets
-    # sCurrentTarget *without* calling pShip.SetTarget — the on-change
-    # branch in SelectTarget.Update (Preprocessors.py:1255) then sees no
-    # change and skips it forever. In stock BC the C++-optimized CodeAISet
-    # performed this initial push (the Python CodeAISet is a dead `return`
-    # stub, lines 1136-1157). Without it the AI ship's GetTarget() stays
-    # None and every torpedo dumbfires forward (subsystems.py:1700). Mirror
-    # SelectTarget.Update's `pOurShip.SetTarget(self.sCurrentTarget)`
-    # (line 1260); mid-combat target *changes* are handled by the same
-    # call once HasFocus() is true.
-    if getattr(inst, "bSetShipTarget", 0) and getattr(inst, "sCurrentTarget", None):
-        pShip.SetTarget(inst.sCurrentTarget)
-
-    inst._dauntless_codeaiset_done = True
+# The native CodeAISet's work for a SelectTarget instance (C runtime phase 2
+# Task 17: its body is C, ai_native_objects.h
+# ensure_select_target_initialized). The SDK's SelectTarget.__init__
+# leaves three pieces of state for the engine once pCodeAI is bound: a
+# TGPythonInstanceWrapper to receive events (stored on the instance BEFORE
+# SetPyWrapper, the SDK's own order, so the wrapper holds the instance
+# weakly), the dDamageReceived dict, and broadcast handlers (ET_WEAPON_HIT ->
+# DamageEvent on the ship; ET_OBJECT_GROUP_OBJECT_ENTERED_SET ->
+# TargetEnteredSet on pTargetGroup; ET_ENTERED_SET -> OurShipEnteredSet;
+# ET_DECLOAK_BEGINNING -> ObjectDecloaked, unfiltered), then the initial
+# `pShip.SetTarget(sCurrentTarget)` the C++ CodeAISet made, and the sentinel
+# `_dauntless_codeaiset_done`. Duck-typed on a DamageEvent method and a bound
+# pCodeAI. The name stays a module global: the native walk loads it and
+# calls it (5a R8 ii), behind its C gate, and the walk vectors' glue
+# wrapper records the call (none of these registrations is removed on node
+# teardown: ai_teardown.silence removes them by owner).
+_ensure_select_target_initialized = _aitree("ai_ensure_select_target_initialized")
 
 
 # The BuilderAI activation (Stage 9+10 Task B5, spec §5.2 B-builder): its
@@ -499,29 +437,18 @@ def _activate_builder(ai: BuilderAI) -> None:
     _aitree_activate_builder(ai)
 
 
-def fire_ai_done(ship, ai) -> None:
-    """Broadcast ET_AI_DONE for an AI that just ended on `ship`.
-
-    BC fires this when a ship's AI is destroyed/replaced or completes;
-    listeners key on GetInt() == the ended AI's id with the ship as the
-    event destination (Conditions/ConditionPlayerOrbitting.OrbitDone
-    registers a method-broadcast handler with target=pPlayer, and
-    Bridge/HelmCharacterHandlers.AIDone is an instance handler on the
-    player). Skips AIs without a GetID (bare test doubles)."""
-    get_id = getattr(ai, "GetID", None)
-    if not callable(get_id):
-        return
-    try:
-        import App
-        evt = App.TGIntEvent_Create()
-        evt.SetEventType(App.ET_AI_DONE)
-        evt.SetInt(int(get_id()))
-        evt.SetSource(ship)
-        evt.SetDestination(ship)
-        App.g_kEventManager.AddEvent(evt)
-    except Exception as _e:
-        from engine import dev_mode
-        dev_mode.log_swallowed("fire ET_AI_DONE", _e)
+# Broadcast ET_AI_DONE for an AI that just ended on `ship` (C runtime phase 2
+# Task 17: its body is C, ai_native_objects.h fire_ai_done). BC fires this
+# when a ship's AI is destroyed/replaced or completes; listeners key on
+# GetInt() == the ended AI's id with the ship as the event destination
+# (Conditions/ConditionPlayerOrbitting.OrbitDone registers a method-broadcast
+# handler with target=pPlayer, and Bridge/HelmCharacterHandlers.AIDone is an
+# instance handler on the player). An AI with no callable GetID (a bare test
+# double) posts nothing; an Exception building or posting the event is
+# logged (dev_mode.log_swallowed "fire ET_AI_DONE") and swallowed. The name
+# stays a module global: the roster's root end calls it by name, and
+# ShipClass._retire_ai_tree imports it.
+fire_ai_done = _aitree("ai_fire_ai_done")
 
 
 # ── Due-time tree walking ────────────────────────────────────────────────────

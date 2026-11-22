@@ -1,6 +1,7 @@
 import pytest
 import App
 from engine.core.loop import GameLoop
+from tests.helpers import ai_fields
 
 TICK = 1.0 / 60.0
 
@@ -84,7 +85,7 @@ def test_gameloop_ticks_ai_driver_for_ships_with_ai():
 
     ship = ShipClass()
     pai = PlainAI(ship, "T")
-    pai._script_instance = _Leaf()
+    ai_fields.set(pai, "_script_instance", _Leaf())
     ship.SetAI(pai)
 
     pSet = App.SetClass_Create()
@@ -135,7 +136,7 @@ def test_gameloop_runs_ai_before_motion_integrator():
 
     ship = ShipClass()
     pai = PlainAI(ship, "T")
-    pai._script_instance = _Leaf()
+    ai_fields.set(pai, "_script_instance", _Leaf())
     ship.SetAI(pai)
 
     pSet = App.SetClass_Create()

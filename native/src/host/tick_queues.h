@@ -51,4 +51,8 @@ int install(PyObject* module);
 // boundary, Stage 9+10 D4): 0, or -1 with a Python error.
 int drain_condition_events();
 
+// `tickq_post_condition(evt)` for C callers (ConditionEventCreator's
+// ConditionChanged, ai_native_objects.cc): the event queued. 0.
+int post_condition_event(PyObject* evt);
+
 }  // namespace dauntless::host::tickq

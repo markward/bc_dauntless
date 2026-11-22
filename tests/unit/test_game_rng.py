@@ -26,6 +26,7 @@ import App
 import _dauntless_host as _h
 
 from engine.appc import presentation_rng as prng
+from tests.helpers import ai_fields
 
 SEEDS = (0, 1, 12345, 2 ** 40 + 7)
 NS = (1, 2, 7, 100, 2 ** 31 + 3)
@@ -298,11 +299,11 @@ def test_random_ai_pick_draws_the_c_stream():
         kids = []
         for i in range(5):
             ai = PlainAI_Create(None, "c%d" % i)
-            ai._script_instance = _Leaf()
+            ai_fields.set(ai, "_script_instance", _Leaf())
             rnd.AddAI(ai)
             kids.append(ai)
         tick_ai(rnd, 0.0)
-        return kids.index(rnd._current_child)
+        return kids.index(ai_fields.attr(rnd, "_current_child"))
     _moves_c_not_module(draw)
     # The pick is CPython's choice over the untried list.
     _h.rng_seed(31)

@@ -9,6 +9,7 @@ import App
 from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 class _ZeroArgPreprocessor:
@@ -66,8 +67,8 @@ def test_signature_introspection_caches_after_first_tick():
 
     # First tick: introspection runs, cache is populated.
     tick_ai(pp, game_time=1.0)
-    assert hasattr(pp, "_preprocess_arity_cache")
-    cached = pp._preprocess_arity_cache
+    assert ai_fields.attr(pp, "_preprocess_arity_cache", None) is not None
+    cached = ai_fields.attr(pp, "_preprocess_arity_cache")
 
     # Patch inspect.signature so a second call would crash if used.
     real_sig = inspect.signature
@@ -81,6 +82,6 @@ def test_signature_introspection_caches_after_first_tick():
     # The cache is a view of the node's row since Stage 5c Task 4 (spec
     # R8): each read is a fresh tuple, so equality, not identity, shows it
     # was not rewritten (the patched signature above shows no re-probe).
-    assert pp._preprocess_arity_cache == cached
-    assert pp._preprocess_arity_cache[0] is cached[0]
+    assert ai_fields.attr(pp, "_preprocess_arity_cache") == cached
+    assert ai_fields.attr(pp, "_preprocess_arity_cache")[0] is cached[0]
     assert spy.calls == [2.0, 6.0]

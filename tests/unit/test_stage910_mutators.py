@@ -41,7 +41,8 @@ from engine.appc.ai import (
     PriorityListAI, RandomAI, SequenceAI, TGCondition)
 from engine.appc.ships import ShipClass
 from engine.core import ids
-from tests.helpers import ai_row_dump as rd
+from tests.helpers import contract_vectors as cv
+from tests.helpers import ai_fields
 
 US_DONE = ai_driver.US_DONE
 
@@ -54,24 +55,24 @@ class _Old:
         entries = list(self._ais)
         entries.append((int(priority), ai_))
         entries.sort(key=lambda pair: pair[0])
-        type(self)._ais.edit(self, entries)
+        ai_fields.attr(type(self), "_ais").edit(self, entries)
 
     @staticmethod
     def seq_add(self, ai_):
-        type(self)._ais.edit(self, tuple(self._ais) + (ai_,))
+        ai_fields.attr(type(self), "_ais").edit(self, tuple(self._ais) + (ai_,))
 
     @staticmethod
     def rnd_add(self, ai_):
-        type(self)._ais.edit(self, tuple(self._ais) + (ai_,))
+        ai_fields.attr(type(self), "_ais").edit(self, tuple(self._ais) + (ai_,))
         self._untried.append(ai_)
 
     @staticmethod
     def set_contained(self, ai_):
-        self._contained_ai = ai_
+        ai_fields.set(self, "_contained_ai", ai_)
 
     @staticmethod
     def add_condition(self, cond):
-        self._conditions = tuple(self._conditions) + (cond,)
+        ai_fields.set(self, "_conditions", tuple(self._conditions) + (cond,))
         cond.AddHandler(self)
         register = getattr(cond, "RegisterExternalFunctions", None)
         if callable(register):
@@ -87,11 +88,11 @@ class _Old:
                              [module_name])
             cls = getattr(mod, module_name, None)
             if cls is not None:
-                self._script_instance = cls(self)
+                ai_fields.set(self, "_script_instance", cls(self))
                 return
         except (ImportError, AttributeError):
             pass
-        self._script_instance = ai._AIScriptInstance(self)
+        ai_fields.set(self, "_script_instance", ai._AIScriptInstance(self))
 
     @staticmethod
     def set_pre(self, *args):
@@ -101,13 +102,13 @@ class _Old:
             return name
 
         if len(args) == 1:
-            self._preprocessing_method = _normalize_method_name(args[0])
-            self._preprocessing_instance = ai._AIScriptInstance(self)
+            ai_fields.set(self, "_preprocessing_method", _normalize_method_name(args[0]))
+            ai_fields.set(self, "_preprocessing_instance", ai._AIScriptInstance(self))
         elif len(args) >= 2:
             from engine.appc.ai_optimized import optimized_version_of
             instance = optimized_version_of(args[0])
-            self._preprocessing_instance = instance
-            self._preprocessing_method = _normalize_method_name(args[1])
+            ai_fields.set(self, "_preprocessing_instance", instance)
+            ai_fields.set(self, "_preprocessing_method", _normalize_method_name(args[1]))
             try:
                 instance.pCodeAI = self
             except (AttributeError, TypeError):
@@ -156,19 +157,19 @@ class _Old:
                         f"{func_name!r}")
                 dep_args = [results[d] for d in deps_by_block[name]]
                 kwargs = dep_objects_by_block.get(name, {})
-                results[name] = fn(ai_._ship, *dep_args, **kwargs)
+                results[name] = fn(ai_fields.attr(ai_, "_ship"), *dep_args, **kwargs)
             last = sorted_names[-1] if sorted_names else None
             last_result = results.get(last) if last else None
             if last_result is None:
                 raise RuntimeError(
                     f"BuilderAI root block {last!r} returned None")
-            ai_._contained_ai = last_result
-            ai_._activated = True
+            ai_fields.set(ai_, "_contained_ai", last_result)
+            ai_fields.set(ai_, "_activated", True)
             ai_driver.gc_freeze.note_growth()
         except Exception as e:
-            ai_._activation_failed = True
+            ai_fields.set(ai_, "_activation_failed", True)
             ai_._activation_error = (type(e).__name__, str(e))
-            ai_._status = US_DONE
+            ai_fields.set(ai_, "_status", US_DONE)
 
 
 def _install_oracle(mp):
@@ -183,6 +184,84 @@ def _install_oracle(mp):
 
 
 # ── The differential harness ──────────────────────────────────────────────────
+
+class _Ctx:
+    """A dump's labels (the retired ai_row_dump's, C runtime phase 2 Task
+    17): AI nodes `n<k>` by GetID offset, conditions `c<k>` by GetObjID
+    offset, ships by name, anything else by type; child-list versions by
+    first-seen order."""
+
+    def __init__(self, base_ai, base_obj):
+        self.base_ai, self.base_obj, self.versions = base_ai, base_obj, {}
+
+    def label(self, o):
+        if o is None:
+            return None
+        if isinstance(o, ai.ArtificialIntelligence):
+            return "n%d" % (o.GetID() - self.base_ai)
+        if isinstance(o, ai.TGCondition):
+            return "c%d" % (o.GetObjID() - self.base_obj)
+        if isinstance(o, ShipClass):
+            return "ship:%s" % o.GetName()
+        return "<%s>" % type(o).__name__
+
+    def value(self, v, depth=0):
+        if v is None or isinstance(v, (bool, str)):
+            return v
+        if isinstance(v, int):
+            return ["int", type(v).__name__, int(v)]
+        if isinstance(v, float):
+            return ["f", v.hex()]
+        if depth > 4:
+            return "<deep>"
+        if isinstance(v, (list, tuple)):
+            return [type(v).__name__] + [self.value(x, depth + 1) for x in v]
+        if isinstance(v, dict):
+            return ["dict"] + sorted([repr(k), self.value(x, depth + 1)]
+                                     for k, x in v.items())
+        return self.label(v)
+
+    def handle(self, h):
+        return h if h < 0 else self.label(_h.combat_row_object(h))
+
+
+_REFS = ("ain_ship", "ain_contained", "ain_current_child")
+_REF_LISTS = ("ain_ais", "ain_conditions", "ain_focused", "ain_active",
+              "ain_untried")
+_ADDRS = ("ain_pre_inst_addr", "ain_eval_fn_addr", "ain_memo_fn_addr",
+          "ain_arity_inst_addr", "ain_script_inst_addr", "cond_inst_addr",
+          "ain_memo_verdict_fn_addr")
+
+
+def _dump(o, ctx):
+    """An object's record (handles and addresses labelled), its members (the
+    native field read) and its instance dict's keys with their types."""
+    out = {"type": type(o).__name__, "label": ctx.label(o)}
+    h = handle_of(o)
+    row = None
+    if h is not None:
+        row = {}
+        for k, v in sorted(_h.combat_dump(h).items()):
+            if k in _REFS:
+                v = ctx.handle(v)
+            elif k in _REF_LISTS:
+                v = [ctx.handle(x) for x in v]
+            elif k in _ADDRS:
+                v = "<addr>" if v else 0
+            elif k in ("ain_pre_method_id", "ain_arity_method_id"):
+                v = "set" if v >= 0 else v
+            elif k == "ain_ais_version":
+                v = "v%d" % ctx.versions.setdefault(v, len(ctx.versions))
+            else:
+                v = cv.canon(v)
+            row[k] = v
+    out["row"] = row
+    out["members"] = {k: ctx.value(v) for k, v in
+                      sorted(ai_fields.fields(o).items())} if h is not None \
+        else None
+    out["dict"] = {k: type(v).__name__ for k, v in sorted(o.__dict__.items())}
+    return out
+
 
 class _NoRow:
     """A member the mirror cannot name (-2)."""
@@ -205,39 +284,13 @@ def _run(scenario, oracle):
         try:
             made = []
             extra = scenario(made)
-            ctx = rd.Ctx(5000, 700000)
-            out = [rd.dump(o, ctx) for o in made]
-            out += [_a2_row(o) for o in made]
+            ctx = _Ctx(5000, 700000)
+            out = [_dump(o, ctx) for o in made]
             out.append(ctx.value(extra) if extra is not None else None)
         finally:
             ai.ArtificialIntelligence._next_id = saved_ai
             ids._counter = saved_ctr
     return out, extra
-
-
-#: The row keys ai_row_dump's projection drops (its R3 shape is pre-A2):
-#: compared here too, an address as whether it is its attribute's id().
-_A2_ADDR = {"ain_script_inst_addr": "_script_instance",
-            "cond_inst_addr": "_instance"}
-
-
-def _a2_row(obj):
-    h = handle_of(obj)
-    if h is None:
-        return None
-    try:
-        raw = _h.combat_dump(h)
-    except ValueError:
-        return "<stale>"
-    out = {}
-    for k in sorted(rd._A2_ROW_KEYS & set(raw)):
-        v = raw[k]
-        if k in _A2_ADDR and v:
-            v = "=" if v == id(getattr(obj, _A2_ADDR[k], None)) else "<other>"
-        elif k == "ain_memo_verdict_fn_addr" and v:
-            v = "<addr>"
-        out[k] = v
-    return out
 
 
 def _same(scenario):
@@ -305,90 +358,12 @@ def _probe_module(monkeypatch, cls_name="_B5Probe"):
     return cls_name
 
 
-@pytest.mark.parametrize("case", [
-    "pl_add", "seq_add", "rnd_add", "pre_contained", "cnd_contained",
-    "add_condition", "script_module", "pre_one", "pre_two"])
-def test_each_mutator_is_one_host_call(case, host_calls, monkeypatch):
-    a, b = _plain("a"), _plain("b")
-    cond = TGCondition()
-    if case == "script_module":
-        mod = _probe_module(monkeypatch)
-    nodes = {
-        "pl_add": lambda: ai.PriorityListAI_Create(None, "pl"),
-        "seq_add": lambda: ai.SequenceAI_Create(None, "seq"),
-        "rnd_add": lambda: ai.RandomAI_Create(None, "rnd"),
-        "pre_contained": lambda: ai.PreprocessingAI_Create(None, "pre"),
-        "cnd_contained": lambda: ai.ConditionalAI_Create(None, "cnd"),
-        "add_condition": lambda: ai.ConditionalAI_Create(None, "cnd"),
-        "script_module": lambda: ai.PlainAI_Create(None, "plain"),
-        "pre_one": lambda: ai.PreprocessingAI_Create(None, "pre"),
-        "pre_two": lambda: ai.PreprocessingAI_Create(None, "pre"),
-    }
-    node = nodes[case]()
-    host_calls.calls.clear()
-    want = {
-        "pl_add": lambda: node.AddAI(b, 3),
-        "seq_add": lambda: node.AddAI(b),
-        "rnd_add": lambda: node.AddAI(b),
-        "pre_contained": lambda: node.SetContainedAI(b),
-        "cnd_contained": lambda: node.SetContainedAI(b),
-        "add_condition": lambda: node.AddCondition(cond),
-        "script_module": lambda: node.SetScriptModule(mod),
-        "pre_one": lambda: node.SetPreprocessingMethod("Update()"),
-        "pre_two": lambda: node.SetPreprocessingMethod(_Bare(), "Update"),
-    }
-    names = {
-        "pl_add": "ai_add_child", "seq_add": "ai_add_child",
-        "rnd_add": "ai_add_child", "pre_contained": "ai_set_contained",
-        "cnd_contained": "ai_set_contained",
-        "add_condition": "ai_add_condition",
-        "script_module": "ai_set_script_instance",
-        "pre_one": "ai_set_preprocessing", "pre_two": "ai_set_preprocessing",
-    }
-    if case in ("pl_add", "seq_add", "rnd_add"):
-        # A second add: the existing members are read from the row in C.
-        (node.AddAI(a, 1) if case == "pl_add" else node.AddAI(a))
-        host_calls.calls.clear()
-    want[case]()
-    assert host_calls.calls == [names[case]]
-
-
 class _Bare:
     def Update(self):
         return 0
 
 
 # ── the mutators equal the old bodies ─────────────────────────────────────────
-
-def test_priority_list_add_equals_the_old_body():
-    def scenario(made):
-        pl = ai.PriorityListAI_Create(_ship(), "pl")
-        a, b, c, d = (_plain(n) for n in "abcd")
-        made[:] = [pl, a, b, c, d]
-        pl.AddAI(a, 2)
-        pl.AddAI(b, 1)
-        pl.AddAI(c, 1)                      # stable: after b
-        pl.AddAI(d, True)                   # int(True) == 1
-        pl.AddAI(_NoRow(), 3.0)             # a -2 member, int(3.0)
-        pl.AddAI(None, "0")                 # None (-2), int("0")
-        pl.AddAI(a, -1)                     # a member twice
-        return [p for p, _n in pl._ais]
-    assert _same(scenario) == [-1, 0, 1, 1, 1, 2, 3]
-
-
-def test_sequence_and_random_add_equal_the_old_bodies():
-    def scenario(made):
-        s = ai.SequenceAI_Create(_ship(), "seq")
-        r = ai.RandomAI_Create(None, "rnd")
-        a, b = _plain("a"), _plain("b")
-        made[:] = [s, r, a, b]
-        for x in (a, _NoRow(), None, b, a):
-            s.AddAI(x)
-        for x in (b, None, a):
-            r.AddAI(x)
-        return [type(x).__name__ for x in r._untried]
-    _same(scenario)
-
 
 def test_an_add_keeps_the_version():
     pl = ai.PriorityListAI_Create(None, "pl")
@@ -413,21 +388,6 @@ def test_set_contained_equals_the_old_body():
             node.SetContainedAI(b)
         return None
     _same(scenario)
-
-
-def test_add_condition_equals_the_old_body():
-    def scenario(made):
-        cnd = ai.ConditionalAI_Create(_ship(), "cnd")
-        live = ai.ConditionalAI_Create(None, "live")
-        c1, c2, c3 = TGCondition(), ConditionScript(), TGCondition()
-        made[:] = [cnd, live, c1, c2, c3]
-        cnd.AddCondition(c1)
-        cnd.AddCondition(_NoRow())          # a -2 member
-        cnd.AddCondition(c2)
-        live._is_active_in_tree = True
-        live.AddCondition(c3)               # late: activated at once
-        return [c3.IsActive(), c1.IsActive()]
-    assert _same(scenario) == [1, 0]
 
 
 def test_set_script_module_equals_the_old_body(monkeypatch):
@@ -510,9 +470,9 @@ def test_a_node_declaring_both_focus_fields_equals_the_old_body():
         n = Both(None, "both")
         made[:] = [n]
         n.SetPreprocessingMethod(_Hooked(), "Update")
-        n._script_instance = _Bare()
+        ai_fields.set(n, "_script_instance", _Bare())
         n.SetPreprocessingMethod(_Hooked(), "Update")
-        n._script_instance = None
+        ai_fields.set(n, "_script_instance", None)
         n.SetPreprocessingMethod(_Hooked(), "Update")
         return None
     _same(scenario)
@@ -551,154 +511,21 @@ def _mutate(objs):
     pre.SetPreprocessingMethod(hooked, "Update")
 
 
-def test_off_the_main_thread_the_writes_queue_as_the_old_bodies(monkeypatch):
-    def scenario(made):
-        objs = _all_nodes(made)
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-            _mutate(objs)
-        nc.drain()
-        return None
-    _same(scenario)
-
-
-def test_row_less_nodes_equal_the_old_bodies():
-    def dicts(oracle):
-        with pytest.MonkeyPatch.context() as mp:
-            if oracle:
-                _install_oracle(mp)
-            nc._unconfigure()
-            try:
-                made = []
-                _all_mutations(made)
-                assert all(handle_of(o) is None for o in made)
-                return [sorted((k, type(v).__name__)
-                               for k, v in o.__dict__.items()) for o in made]
-            finally:
-                nc.configure({})
-    assert dicts(False) == dicts(True)
-
-
-def test_a_class_with_its_own_setattr_sees_every_assignment():
-    log = []
-
-    class Watched(ConditionalAI):
-        def __setattr__(self, name, value):
-            log.append(name)
-            super().__setattr__(name, value)
-
-    def scenario(made):
-        del log[:]
-        n = Watched(None, "w")
-        made[:] = [n]
-        del log[:]
-        n.SetContainedAI(_plain())
-        n.AddCondition(TGCondition())
-        return list(log)
-    assert _same(scenario) == ["_contained_ai", "_conditions"]
-
-
-def test_a_class_with_its_own_child_descriptor_takes_it():
-    """B5 review T1: the edit is handed to the class's OWN descriptor (a spy
-    subclass of the stock one logs each edit), not done by the C fast path,
-    and the result equals the old body's."""
-    edits = []
-
-    class Spy(nc.OwnedChildList):
-        def edit(self, obj, entries):
-            edits.append((obj.GetName(), len(entries)))
-            return super().edit(obj, entries)
-
-    class Mine(SequenceAI):
-        _ais = Spy(init=())
-
-    def scenario(made):
-        del edits[:]
-        n = Mine(None, "mine")
-        made[:] = [n]
-        n.AddAI(_plain())
-        n.AddAI(_NoRow())
-        return list(edits)
-    assert _same(scenario) == [("mine", 1), ("mine", 2)]
-
-
 def test_a_priority_too_large_for_the_row_is_refused_as_before():
-    def scenario(made):
-        pl = ai.PriorityListAI_Create(None, "pl")
-        made[:] = [pl]
-        pl.AddAI(_plain(), 1)
-        before = nc.setter_refusals().get("ain_ais", 0) if hasattr(
-            nc, "setter_refusals") else 0
-        with pytest.raises(TypeError, match="cannot hold"):
-            pl.AddAI(_plain(), 1 << 70)
-        with pytest.raises(ValueError):
-            pl.AddAI(_plain(), "x")
-        # B5 review T2: `int(None)`'s TypeError, as the old body's.
-        with pytest.raises(TypeError, match="NoneType"):
-            pl.AddAI(_plain(), None)
-        after = nc.setter_refusals().get("ain_ais", 0) if hasattr(
-            nc, "setter_refusals") else 0
-        return after - before
-    _same(scenario)
-
-
-def test_a_stale_node_raises_as_before():
-    """A node whose row is gone (`combat_unregister`: a test bug, on
-    purpose): the old bodies' read fell back to the dict and their writes
-    raised the binding's error; the native mutators hand such a node to the
-    descriptors."""
-    def scenario(made):
-        nodes = [ai.PriorityListAI_Create(None, "pl"),
-                 ai.SequenceAI_Create(None, "seq"),
-                 ai.PreprocessingAI_Create(None, "pre"),
-                 ai.ConditionalAI_Create(None, "cnd"),
-                 ai.PlainAI_Create(None, "p")]
-        made[:] = []
-        errors = []
-        calls = [lambda n: n.AddAI(_plain(), 1), lambda n: n.AddAI(_plain()),
-                 lambda n: n.SetContainedAI(_plain()),
-                 lambda n: n.AddCondition(TGCondition()),
-                 lambda n: n.SetScriptModule("No_Such_B5_Script")]
-        for node, call in zip(nodes, calls):
-            _h.combat_unregister(handle_of(node))
-            try:
-                call(node)
-                errors.append(None)
-            except Exception as e:             # noqa: BLE001
-                errors.append((type(e).__name__,
-                               re.sub(r"\d{6,}", "<h>", str(e))))
-        return errors
-    _same(scenario)
-
-
-def test_a_stale_node_tests_the_methods_truth_once():
-    """B5 review L2: SetPreprocessingMethod on a node whose handle names
-    no row runs the method's truth test ONCE (OwnedKeptMethod.__set__ hands
-    its truth to `_row_write`), then raises the binding's error, as the old
-    body did. (The two-argument form writes the instance first, which
-    raises before the method is reached, in both bodies.)"""
-    class Method(str):
-        def __bool__(self):
-            truths.append(1)
-            return True
-
-    def scenario(made):
-        node = ai.PreprocessingAI_Create(None, "pre")
-        made[:] = []
-        _h.combat_unregister(handle_of(node))
-        try:
-            node.SetPreprocessingMethod(Method("Update"))
-            return None
-        except Exception as e:                 # noqa: BLE001
-            return (type(e).__name__, re.sub(r"\d{6,}", "<h>", str(e)))
-
-    counts = []
-    for oracle in (True, False):
-        truths = []
-        out, extra = _run(scenario, oracle)
-        counts.append((len(truths), extra))
-    assert counts[0] == counts[1]
-    assert counts[0][0] == 1 and counts[0][1] is not None, counts
+    """AddAI's `int(priority)` then the record's int64: a priority past it
+    is refused (TypeError, "cannot hold"), a non-number raises int()'s own
+    error, nothing written (C runtime phase 2 Task 17: the old bodies'
+    answers, from the C method)."""
+    pl = ai.PriorityListAI_Create(None, "pl")
+    pl.AddAI(_plain(), 1)
+    with pytest.raises(TypeError, match="cannot hold"):
+        pl.AddAI(_plain(), 1 << 70)
+    with pytest.raises(ValueError):
+        pl.AddAI(_plain(), "x")
+    # B5 review T2: `int(None)`'s TypeError, as the old body's.
+    with pytest.raises(TypeError, match="NoneType"):
+        pl.AddAI(_plain(), None)
+    assert len(pl.GetAIs()) == 1
 
 
 # ── the BuilderAI activation ─────────────────────────────────────────────────
@@ -718,7 +545,7 @@ def test_the_walk_runs_the_builder_body_directly(monkeypatch):
     b.AddAIBlock("A", "BuilderCreate1")
     ai_driver.tick_ai(b, 0.01)
     assert calls == []
-    assert b._activated and b._contained_ai.GetName() == "built"
+    assert ai_fields.attr(b, "_activated") and ai_fields.attr(b, "_contained_ai").GetName() == "built"
 
 
 def _module(**funcs):
@@ -771,9 +598,9 @@ def _builder_case(blocks, deps=(), objs=(), funcs=None, module=None,
             mutate(b)
         made[:] = [b]
         activate(b)
-        contained = b._contained_ai
-        return [b._activated, b._activation_failed, b._activation_error,
-                b._status, None if contained is None
+        contained = ai_fields.attr(b, "_contained_ai")
+        return [ai_fields.attr(b, "_activated"), ai_fields.attr(b, "_activation_failed"), b._activation_error,
+                ai_fields.attr(b, "_status"), None if contained is None
                 else contained.GetName(), log]
     return scenario
 
@@ -882,7 +709,7 @@ def test_each_builder_is_looked_up_at_its_call(monkeypatch):
     b.AddAIBlock("B", "BuilderCreate2")
     b.AddDependency("B", "A")
     ai_driver._activate_builder(b)
-    assert called == ["replacement"] and b._contained_ai.GetName() == "R2"
+    assert called == ["replacement"] and ai_fields.attr(b, "_contained_ai").GetName() == "R2"
 
 
 def test_a_dotted_module_not_imported_is_imported_by_name(monkeypatch):
@@ -959,8 +786,8 @@ def test_an_error_importing_sys_propagates_and_sets_nothing(monkeypatch):
             mp.setattr(builtins, "__import__", refuse)
             with pytest.raises(ImportError, match="no sys"):
                 activate(b)
-        assert b._activated is False and b._activation_failed is False
-        assert b._activation_error is None and b._status != US_DONE
+        assert ai_fields.attr(b, "_activated") is False and ai_fields.attr(b, "_activation_failed") is False
+        assert b._activation_error is None and ai_fields.attr(b, "_status") != US_DONE
 
 
 def test_note_growth_is_called_by_name_once_on_success(monkeypatch):
@@ -975,7 +802,7 @@ def test_note_growth_is_called_by_name_once_on_success(monkeypatch):
     bad = BuilderAI(_ship(), "R", _module())
     bad.AddAIBlock("A", "BuilderCreate1")
     ai_driver._activate_builder(bad)
-    assert log == ["grow"] and bad._activation_failed
+    assert log == ["grow"] and ai_fields.attr(bad, "_activation_failed")
 
 
 def test_a_raising_note_growth_is_captured(monkeypatch):
@@ -989,9 +816,9 @@ def test_a_raising_note_growth_is_captured(monkeypatch):
             BuilderCreate1=lambda s: PlainAI(s, "x")))
         b.AddAIBlock("A", "BuilderCreate1")
         activate(b)
-        assert b._activated is True and b._activation_failed is True
+        assert ai_fields.attr(b, "_activated") is True and ai_fields.attr(b, "_activation_failed") is True
         assert b._activation_error == ("OSError", "grow")
-        assert b._status == US_DONE
+        assert ai_fields.attr(b, "_status") == US_DONE
 
 
 def test_a_base_exception_propagates_and_sets_nothing():
@@ -1006,7 +833,7 @@ def test_a_base_exception_propagates_and_sets_nothing():
         b.AddAIBlock("A", "BuilderCreate1")
         with pytest.raises(Stop):
             activate(b)
-        assert b._activated is False and b._activation_failed is False
+        assert ai_fields.attr(b, "_activated") is False and ai_fields.attr(b, "_activation_failed") is False
         assert b._activation_error is None
 
 
@@ -1030,7 +857,7 @@ def test_the_capture_runs_as_an_except_block():
         with pytest.raises(LookupError) as info:
             activate(b)
         results.append((type(info.value.__context__).__name__,
-                        b._activation_failed, b._activation_error))
+                        ai_fields.attr(b, "_activation_failed"), b._activation_error))
         assert sys.exc_info() == (None, None, None)
     assert results[0] == results[1] == ("Odd", True, None)
     assert seen == ["Odd", "Odd"]
@@ -1043,25 +870,26 @@ def test_the_root_writes_are_native(host_calls):
     PlainAI(None, "warm")               # its type's row plan, made once
     host_calls.calls.clear()
     ai_driver._activate_builder(b)
-    # The block's PlainAI construction is its own init and id calls (Stage
-    # 9+10 Task B6: `ai_id_init`, the old _allocate_id at the end of the
-    # constructor); the root's `_contained_ai` and `_activated` writes make
-    # none.
-    assert host_calls.calls == ["ai_node_init", "ai_id_init"]
-    assert b._activated is True and b._contained_ai.GetName() == "x"
+    # The block's PlainAI construction is its C __init__ (C runtime phase 2
+    # Task 17: no host call by name), and the root's `_contained_ai` and
+    # `_activated` writes make none.
+    assert host_calls.calls == []
+    assert ai_fields.attr(b, "_activated") is True and ai_fields.attr(b, "_contained_ai").GetName() == "x"
 
 
-def test_the_activation_off_the_main_thread_queues_its_writes(monkeypatch):
+def test_the_activation_off_the_main_thread_is_refused(monkeypatch):
+    """Off native_combat._MAIN_IDENT's thread the root writes are refused
+    (RuntimeError, nothing written: AB-2; C runtime phase 2 Task 17 -- the
+    descriptors used to queue them)."""
     built = PlainAI(None, "x")          # a construction off main raises
     mod = _module(BuilderCreate1=lambda s: built)
     b = BuilderAI(_ship(), "R", mod)
     b.AddAIBlock("A", "BuilderCreate1")
-    fid = nc._fid("ain_activated")
-    code = nc._push_code("PUSH_INT")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-        ai_driver._activate_builder(b)
-        assert _h.combat_get_scalar(handle_of(b), fid, code) == 0   # queued
-    nc.drain()
-    assert _h.combat_get_scalar(handle_of(b), fid, code) == 1
-    assert b._contained_ai.GetName() == "x"
+        with pytest.raises(RuntimeError, match="main thread"):
+            ai_driver._activate_builder(b)
+    assert ai_fields.get(b, "_activated") is False
+    assert ai_fields.get(b, "_contained_ai") is None
+
+

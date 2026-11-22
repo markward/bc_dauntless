@@ -37,7 +37,8 @@
 // finaliser of that collection finds nothing, so it never hands out cyclic
 // trash: tests/unit/test_ai_id_registry.py pins both; a plain borrowed
 // pointer cleared at dealloc could not keep the second). Filled at
-// registration (bind: combat_row_bind, ai_row_init.cc), which sets the
+// registration (bind: combat_row_bind; an AI record's C __init__,
+// ai_native_objects.cc), which sets the
 // shadow's handle in the same step; emptied for a handle by forget
 // (combat_unregister, the drain's free; combat_row_forget, a row taken
 // back) and wholly by clear (combat_rows_clear, native_combat.forget_rows),

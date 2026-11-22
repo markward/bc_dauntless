@@ -15,6 +15,7 @@ import loadspacehelper  # noqa: E402
 from engine.appc import ai as aimod, ai_driver, ai_native  # noqa: E402
 from engine.appc.sets import SetClass_Create  # noqa: E402
 from engine.wings import brain, decisions, dials, roster, tree  # noqa: E402
+from tests.helpers import ai_fields
 
 AIC = App.ArtificialIntelligence
 _STOCK_FACTORS = ("fDistanceFactor", "fInFrontFactor", "fIsTargetFactor",
@@ -67,7 +68,7 @@ def _scene(n_members=3):
 
 
 def _branches(root):
-    return dict(root._ais)
+    return dict(ai_fields.attr(root, "_ais"))
 
 
 def _rejoin_ai(root):
@@ -93,7 +94,7 @@ def test_wrapped_tree_shape():
     root = ships["m2"].GetAI()
     member = roster.member("m2")
     assert isinstance(root, aimod.PriorityListAI)
-    assert [p for p, _a in root._ais] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert [p for p, _a in ai_fields.attr(root, "_ais")] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     b = _branches(root)
     assert b[10] is stock["m2"]
     for prio, kind in ((1, "ram"), (2, "flee"), (9, "rejoin")):
@@ -144,11 +145,11 @@ def test_condition_for_a_non_member_registers_nothing():
 def test_wrap_tree_branch_order_c():
     _wing, ships, stock = _scene()
     root = ships["m2"].GetAI()
-    names = [a.GetName() for _p, a in root._ais]
+    names = [a.GetName() for _p, a in ai_fields.attr(root, "_ais")]
     assert names[:9] == ["WingRam", "WingFlee", "WingWithdraw", "WingHold",
                          "WingGuard", "WingFallback", "WingReserve",
                          "WingAttack", "WingRejoin"]
-    assert root._ais[9][1] is stock["m2"]
+    assert ai_fields.attr(root, "_ais")[9][1] is stock["m2"]
     b = _branches(root)
     attack = b[8].GetContainedAI()
     assert attack.GetName() == "WingFire"
@@ -194,10 +195,10 @@ def test_condition_push_activates_branch():
     root = ships["m2"].GetAI()
     rejoin_branch = _branches(root)[9]
     ai_driver.tick_ai(root, 1.0)
-    assert rejoin_branch._status == AIC.US_DORMANT
+    assert ai_fields.attr(rejoin_branch, "_status") == AIC.US_DORMANT
     roster.member("m2").conditions["rejoin"].SetStatus(1)
     ai_driver.tick_ai(root, 2.0)
-    assert rejoin_branch._status == AIC.US_ACTIVE
+    assert ai_fields.attr(rejoin_branch, "_status") == AIC.US_ACTIVE
     assert _rejoin_ai(root).GetScriptInstance().pcFollowObjectName == "m1"
 
 
@@ -238,10 +239,10 @@ def test_new_kinds_activate_branch(kind, prio):
     root = ships["m2"].GetAI()
     branch = _branches(root)[prio]
     ai_driver.tick_ai(root, 1.0)
-    assert branch._status == AIC.US_DORMANT
+    assert ai_fields.attr(branch, "_status") == AIC.US_DORMANT
     roster.member("m2").conditions[kind].SetStatus(1)
     ai_driver.tick_ai(root, 2.0)
-    assert branch._status == AIC.US_ACTIVE
+    assert ai_fields.attr(branch, "_status") == AIC.US_ACTIVE
 
 
 # ── SelectTarget discovery ─────────────────────────────────────────────────

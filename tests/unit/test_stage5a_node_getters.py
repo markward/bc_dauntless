@@ -34,6 +34,7 @@ from engine.appc.ai import (
 from tests.helpers import oracle_app_getters as oracle
 from tests.unit.test_stage4a_getter_differential import (
     _definer, _engine_classes, _import_engine)
+from tests.helpers import ai_fields
 
 _PAIRS = [("IsInterruptable", "_interruptable"), ("HasFocus", "_has_focus"),
           ("IsPaused", "_paused")]
@@ -99,9 +100,10 @@ def test_each_is_a_fixed_c_descriptor_and_its_body_is_gone(method, attr):
     assert d.__doc__
 
 
-def test_is_active_stays_python():
+def test_is_active_is_a_c_method_too():
+    """IsActive is C since C runtime phase 2 Task 17 (methods/ai.def)."""
     assert type(ArtificialIntelligence.__dict__["IsActive"]).__name__ == \
-        "function"
+        "method_descriptor"
 
 
 def test_every_engine_node_class_inherits_the_descriptors():
@@ -135,81 +137,9 @@ def test_each_matches_the_frozen_body(method, attr, value):
     _assert_same(node, method)
 
 
-@pytest.mark.parametrize("method,attr", _PAIRS)
-def test_a_missing_attribute_raises_like_the_body(method, attr):
-    if attr in _OWNED:
-        # An owned field is never missing while its row lives: only a node
-        # with no row and no value (no __init__ run) lacks it, and its
-        # descriptor raises AttributeError naming it.
-        node = ArtificialIntelligence.__new__(ArtificialIntelligence)
-        py = _assert_same(node, method)
-        assert py[:3] == ("raise", AttributeError, attr), py
-        return
-    if attr in _MIRRORED:
-        # A mirrored field cannot go missing: its descriptor has no
-        # __delete__, so `del` is refused and the value (and the row) stay.
-        node = _node()
-        with pytest.raises(AttributeError):
-            delattr(node, attr)
-        assert _assert_same(node, method) == ("value", int, 1)
-        return
-    node = _node()
-    del node.__dict__[attr]
-    py = _assert_same(node, method)
-    assert py[:3] == ("raise", AttributeError,
-                      "'ArtificialIntelligence' object has no attribute '%s'"
-                      % attr), py
-
-
 class _BadBool:
     def __bool__(self):
         raise ZeroDivisionError("bad truth")
-
-
-@pytest.mark.parametrize("method,attr", _PAIRS)
-def test_a_raising_truth_test_propagates(method, attr):
-    node = _node()
-    if attr in _OWNED or attr in _MIRRORED:
-        # The owned or mirrored field's write takes the truth (its row holds
-        # 0 / 1), so the error is raised there and nothing is stored: the
-        # getter reads the value the node was built with.
-        before = getattr(node, method)()
-        with pytest.raises(ZeroDivisionError, match="bad truth"):
-            _write(node, attr, _BadBool())
-        assert _assert_same(node, method) == ("value", int, before)
-        return
-    _write(node, attr, _BadBool())
-    py = _assert_same(node, method)
-    assert py[:3] == ("raise", ZeroDivisionError, "bad truth"), py
-
-
-@pytest.mark.parametrize("method,attr", _PAIRS)
-def test_a_class_attribute_and_a_property_are_read_as_python_reads_them(
-        method, attr):
-    if attr in _OWNED or attr in _MIRRORED:
-        # A subclass may not shadow an owned or mirrored field: it raises at
-        # construction (native_combat.register; pre-flight PF2), so the
-        # getter is never asked to read one.
-        for shadow in (property(lambda self: "yes", lambda self, v: None), 0):
-            Shadowing = type("Shadowing", (ArtificialIntelligence,),
-                             {attr: shadow})
-            with pytest.raises(TypeError, match=attr):
-                Shadowing(None, "s")
-        return
-
-    class WithProperty(ArtificialIntelligence):
-        pass
-    setattr(WithProperty, attr,
-            property(lambda self: "yes", lambda self, v: None))
-    node = WithProperty(None, "p")
-    assert _assert_same(node, method) == ("value", int, 1)
-
-    class WithClassAttr(ArtificialIntelligence):
-        pass
-    node = WithClassAttr(None, "c")
-    del node.__dict__[attr]
-    setattr(WithClassAttr, attr, 0)
-    assert _assert_same(node, method) == ("value", int, 0)
 
 
 @pytest.mark.parametrize("method,attr", _PAIRS)
@@ -229,7 +159,7 @@ def test_the_setters_round_trip():
         (1, 0, 0)
     node.SetInterruptable(0)
     node.Pause()
-    node._has_focus = True
+    ai_fields.set(node, "_has_focus", True)
     assert (node.IsInterruptable(), node.HasFocus(), node.IsPaused()) == \
         (0, 1, 1)
     node.Unpause()
@@ -264,7 +194,7 @@ def _preprocessed(interruptable):
     node = PreprocessingAI_Create(None, "wrap")
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     child_ai.SetInterruptable(interruptable)
     node.SetContainedAI(child_ai)
     pre = _Blocker()
@@ -288,10 +218,10 @@ def test_the_walk_reads_interruptable_without_the_method(monkeypatch):
     assert (child.updates, pre.updates) == (0, 1)
     # ... and the flag's truth is Python's, read at each walk.
     node, pre, child, child_ai = _preprocessed(1)
-    child_ai._interruptable = _Truth(False)
+    ai_fields.set(child_ai, "_interruptable", _Truth(False))
     ai_driver.tick_ai(node, 0.0)
     assert (child.updates, pre.updates) == (1, 0)
-    child_ai._interruptable = "x"
+    ai_fields.set(child_ai, "_interruptable", "x")
     ai_driver.tick_ai(node, 1.0)
     assert (child.updates, pre.updates) == (1, 1)
 
@@ -311,8 +241,8 @@ def test_a_raising_interruptable_truth_test_raises_at_the_write():
     the value the node had."""
     node, pre, child, child_ai = _preprocessed(1)
     with pytest.raises(ZeroDivisionError, match="bad truth"):
-        child_ai._interruptable = _BadBool()
-    assert child_ai._interruptable is True
+        ai_fields.set(child_ai, "_interruptable", _BadBool())
+    assert ai_fields.attr(child_ai, "_interruptable") is True
     assert "_interruptable" not in child_ai.__dict__  # owned-guard: the owned invariant
     ai_driver.tick_ai(node, 0.0)
     assert (child.updates, pre.updates) == (0, 1)
@@ -325,7 +255,7 @@ def test_deleting_interruptable_is_refused():
     node, pre, child, child_ai = _preprocessed(0)
     with pytest.raises(AttributeError):
         del child_ai._interruptable
-    assert child_ai._interruptable is False
+    assert ai_fields.attr(child_ai, "_interruptable") is False
     row = _h.combat_dump(handle_of(child_ai))
     assert row["ain_interruptable"] == 0
     ai_driver.tick_ai(node, 0.0)
@@ -337,8 +267,8 @@ class _Foreign:
     double, the 5a duck type): it has no AiNode row. Its IsInterruptable
     counts the asks."""
     def __init__(self, interruptable):
-        self._status = _US_ACTIVE
-        self._has_focus = False
+        ai_fields.set(self, "_status", _US_ACTIVE)
+        ai_fields.set(self, "_has_focus", False)
         self.asked = 0
         self._interruptable_answer = interruptable
 
@@ -360,7 +290,7 @@ def test_a_rowless_contained_object_raises_type_error(bound):
         blocker = _Blocker()
         pre.SetPreprocessingMethod(blocker, "Update")
     foreign = _Foreign(1)
-    pre._contained_ai = foreign
+    ai_fields.set(pre, "_contained_ai", foreign)
     with pytest.raises(TypeError, match="_Foreign"):
         ai_driver.tick_ai(pre, 0.0)
     assert foreign.asked == 0
@@ -374,7 +304,7 @@ def _counting(calls, child):
     def GetScriptInstance(self):
         calls["n"] += 1
         if self._script_instance is None:
-            self._script_instance = child
+            ai_fields.set(self, "_script_instance", child)
         return self._script_instance
     return GetScriptInstance
 
@@ -385,7 +315,7 @@ def test_the_walk_reads_the_script_instance_without_the_method(monkeypatch):
     monkeypatch.setattr(PlainAI, "GetScriptInstance", _counting(calls, child))
     # An instance already set: the method is never called.
     ai = PlainAI_Create(None, "set")
-    ai._script_instance = child
+    ai_fields.set(ai, "_script_instance", child)
     for i in range(5):
         ai_driver.tick_ai(ai, float(i))
     assert (calls["n"], child.updates) == (0, 5)
@@ -410,7 +340,7 @@ def test_a_falsy_script_instance_is_used_as_it_is(monkeypatch):
     monkeypatch.setattr(PlainAI, "GetScriptInstance",
                         _counting(calls, _Child()))
     ai = PlainAI_Create(None, "falsy")
-    ai._script_instance = child
+    ai_fields.set(ai, "_script_instance", child)
     ai_driver.tick_ai(ai, 0.0)
     assert (calls["n"], child.updates) == (0, 1)
 

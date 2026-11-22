@@ -75,6 +75,7 @@ import App
 import _dauntless_host as _h
 
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 WARM = 120
 MEASURED = 120
@@ -430,7 +431,7 @@ def _edge_scene(case, n):
     for ship in ships:
         gate = ConditionalAI_Create(ship, "EdgeGate")
         cond = TGCondition()
-        cond._status = 1
+        ai_fields.set(cond, "_status", 1)
         gate.AddCondition(cond)
         gate.SetContainedAI(sdk_ai_world.CASES[case](ship, target))
         ship.SetAI(gate)
@@ -450,7 +451,7 @@ def _edge_scene(case, n):
     for i in range(WARM, WARM + MEASURED):
         game_time = (i + 1) / 60.0
         for cond in conds:
-            cond._status = 1 - cond._status
+            ai_fields.set(cond, "_status", 1 - ai_fields.attr(cond, "_status"))
         before = _snapshot([_root_of(s) for s in ships])
         due = not _not_due_anywhere(before, game_time)
         del frames[:]

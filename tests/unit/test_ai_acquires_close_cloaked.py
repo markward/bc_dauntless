@@ -34,6 +34,7 @@ from engine.appc.subsystems import (
 )
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
 from tests.helpers.native_push import setattr_pushed
+from tests.helpers import ai_fields
 
 
 
@@ -74,7 +75,7 @@ def _kitted_ship(x, y, z, cloak=False, sensor_range=None):
 def _wire_select_target(ours, *target_names):
     from AI.Preprocessors import SelectTarget
     pp = PreprocessingAI_Create(ours, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     for n in target_names:
         grp.AddName(n)

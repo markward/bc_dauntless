@@ -18,6 +18,7 @@ handful in mission-specific scripts.
 from engine.appc.ai import ArtificialIntelligence, PreprocessingAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 class _PreprocessorWithFocus:
@@ -71,7 +72,7 @@ def test_preprocessor_without_got_focus_does_not_error():
     pp = _wrap(inst)
     tick_ai(pp, game_time=0.0)
     assert inst.update_calls == 1
-    assert pp._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(pp, "_status") == ArtificialIntelligence.US_ACTIVE
 
 
 def test_got_focus_side_effects_visible_to_contained_ai():

@@ -446,7 +446,21 @@ def test_a_second_object_init_keeps_the_live_row_and_slot():
     assert store.live_count() == live - 1
 
 
-@pytest.mark.parametrize("kind", ("Object", "Subsystem", "AiNode"))
+@pytest.mark.parametrize("kind", ("AiNode", "Condition"))
+def test_forget_rows_keeps_an_ai_record(kind):
+    """An AI node's or condition's record is a native object (C runtime
+    phase 2 Task 17), not a mirror row: forget_rows and the mirror clear
+    keep it, its handle and its row object entry, as a property
+    template's (Task 7)."""
+    obj = _make(kind)
+    h = _h.handle_of(obj)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.handle_of(obj) == h and _h.combat_row_object(h) is obj
+
+
+@pytest.mark.parametrize("kind", ("Object", "Subsystem"))
 def test_forget_rows_leaves_every_object_row_less(kind):
     """forget_rows (test isolation) sets every live object's handle back to
     -1, so its later death frees no row of the rebuilt mirror; registered

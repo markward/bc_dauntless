@@ -1276,7 +1276,7 @@ TEST(Mirror, ArticulationInputs) {
 // nodes and conditions get rows of their own kinds. An AiNode row records
 // its handler kind and stock-class bits (ain_kind / ain_isa); a Condition
 // row has no field yet.
-TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
+TEST(Mirror, AiNodeAndConditionRecordsRegisterFreeAndOutliveClear) {
     Fixture f;
     const int64_t n = f.m.register_row(Kind::AiNode);
     const int64_t c = f.m.register_row(Kind::Condition);
@@ -1308,12 +1308,22 @@ TEST(Mirror, AiNodeAndConditionRowsRegisterFreeAndClear) {
     EXPECT_EQ(n2 & 0xFFFFFFFF, n & 0xFFFFFFFF);
     EXPECT_NE(n2, n);
     EXPECT_EQ(f.m.get_i(n2, Field::ain_kind), 0);       // a fresh row
-    // clear() frees both tables.
+    // clear() keeps both tables (C runtime phase 2 Task 17: an AI node's and
+    // a condition's record is a native object its shadow owns, freed with
+    // it, as a property template's: ClearKeepsPropertyRecords); the Object
+    // row goes.
+    f.m.set_i(n2, Field::ain_status, 2);
     f.m.clear();
+    EXPECT_FALSE(f.m.valid(o));
+    ASSERT_TRUE(f.m.valid(n2));
+    EXPECT_TRUE(f.m.valid(c));
+    EXPECT_EQ(f.m.ai_node(n2)->ain_status, 2);
+    EXPECT_NE(f.m.condition(c), nullptr);
+    f.m.unregister_row(n2);
+    f.m.unregister_row(c);
     EXPECT_FALSE(f.m.valid(n2));
-    EXPECT_FALSE(f.m.valid(c));
-    EXPECT_EQ(f.m.ai_node(n2), nullptr);
-    EXPECT_EQ(f.m.condition(c), nullptr);
+    EXPECT_EQ(f.m.ai_node_mut(n2), nullptr);
+    EXPECT_EQ(f.m.condition_mut(c), nullptr);
 }
 
 // Stage 5c Task 2: an AiNode row owns the walk's scheduling scalars; each

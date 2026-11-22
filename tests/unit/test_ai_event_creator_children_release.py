@@ -29,6 +29,7 @@ import pytest
 
 import App
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 # The only SDK objects a released stock tree may leave to the cyclic GC
 # (measured with gc off): ConditionSystemDisabled's SubsystemInfo, which puts
@@ -398,7 +399,7 @@ class _Made:
 def _script(child=None):
     from engine.appc import ai
     cond = ai.ConditionScript_Create("", "")
-    cond._instance = _Made(cond, child)
+    ai_fields.set(cond, "_instance", _Made(cond, child))
     return cond
 
 
@@ -434,7 +435,7 @@ class _Untracked:
     _live_handlers): release_tree cannot tell who watches it."""
 
     def __init__(self):
-        self._instance = _Made(self)
+        ai_fields.set(self, "_instance", _Made(self))
 
     def AddHandler(self, handler):
         pass

@@ -23,7 +23,7 @@ set(HOST_BINDINGS_SOURCES
     owned_descr.cc
     tick_queues.cc
     proximity_pass.cc
-    ai_row_init.cc
+    ai_native_objects.cc
     condition_edges.cc
     focus_edges.cc
     evalfunc_verdict.cc

@@ -78,8 +78,10 @@ BASE = (
      None, 'METH_NOARGS', '082069814ec8'),
     ('engine.appc.ships', 'ShipClass', 'GetTarget', 'slot', '_target',
      None, 'METH_NOARGS', 'ee678b322f6d'),
-    ('engine.appc.ai', 'ArtificialIntelligence', 'GetShip', 'slot', '_ship',
-     None, 'METH_NOARGS', '9abd27ae2579'),
+    # C runtime phase 2 Task 17: the record's ship member, a C function
+    # (was the `_ship` slot getter).
+    ('engine.appc.ai', 'ArtificialIntelligence', 'GetShip', 'fixed', 'ArtificialIntelligence.GetShip',
+     'ai_get_ship', 'METH_NOARGS', 'ae87ac1591d0'),
     ('engine.appc.projectiles', 'Torpedo', 'GetDamage', 'slot', '_damage',
      None, 'METH_NOARGS', 'aa29dd2ea7ce'),
     ('App', '_UtopiaModule', 'GetGameTime', 'global', 'g_kTimerManager.get_time()',
@@ -336,7 +338,7 @@ RENAMED = {
         "TGEventManager.RemoveBroadcastHandler",
 }
 
-_FLAGS = {"METH_NOARGS": 0x0004, "METH_O": 0x0008,
+_FLAGS = {"METH_NOARGS": 0x0004, "METH_O": 0x0008, "METH_FASTCALL": 0x0080,
           "METH_FASTCALL | METH_KEYWORDS": 0x0080 | 0x0002}
 
 #: The ENGINE entries today: names not on BC's surface, each with the task
@@ -366,8 +368,10 @@ ENGINE = {
 
 
 #: The entries the tasks after Task 6 added, per family (C runtime phase 2
-#: Task 7: every App method of the 29 property classes).
-ADDED = {"property": 233}
+#: Task 7: every App method of the 29 property classes; Task 17: every App
+#: method of the AI node, condition and handler classes, 85 entries where
+#: Task 6 had 5).
+ADDED = {"property": 233, "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -397,6 +401,25 @@ EXTENSIONS = {
     *{("WeaponSystemProperty", n) for n in (
         "GetAimedWeapon", "SetTorpedoScript", "GetTorpedoScript",
         "GetFiringChains")},
+    # C runtime phase 2 Task 17: the AI family's accessors and edge hooks
+    # where the deleted Python methods sat (the engine's, never BC's).
+    *{("ConditionScript", n) for n in (
+        "RegisterExternalFunctions", "GetModuleName", "GetClassName",
+        "GetArguments")},
+    *{("ArtificialIntelligence", n) for n in (
+        "GetExternalFunctions", "SetInactive", "_on_activated",
+        "_on_deactivated", "ForceUpdate")},
+    ("PlainAI", "GetScriptModule"),
+    ("PriorityListAI", "GetAIs"),
+    ("RandomAI", "GetAIs"),
+    *{("ConditionalAI", n) for n in (
+        "GetEvaluationFunction", "GetConditions", "_on_activated",
+        "_on_deactivated")},
+    ("ConditionEventCreator", "GetConditions"),
+    ("ConditionEventCreator", "GetEvent"),
+    *{("BuilderAI", n) for n in (
+        "GetModuleName", "GetAIBlock", "GetDependencies",
+        "GetDependencyObjects")},
 }
 
 

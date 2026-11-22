@@ -431,3 +431,11 @@ int install(PyObject* module) {
 }
 
 }  // namespace dauntless::host::tickq
+
+namespace dauntless::host::tickq {
+int post_condition_event(PyObject* evt) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_condition");
+    store().conditions.push_back(Py_NewRef(evt));
+    return 0;
+}
+}  // namespace dauntless::host::tickq

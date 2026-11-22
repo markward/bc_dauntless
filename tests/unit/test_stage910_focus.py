@@ -30,6 +30,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import (
     ArtificialIntelligence, ConditionalAI, ConditionalAI_Create, PlainAI,
     PreprocessingAI, PriorityListAI_Create, TGCondition)
+from tests.helpers import ai_fields
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DORMANT = ai_driver.US_DORMANT
@@ -60,7 +61,7 @@ class _Hooks(_Bare):
 
 def _leaf(inst, name="leaf"):
     ai = PlainAI(None, name)
-    ai._script_instance = inst
+    ai_fields.set(ai, "_script_instance", inst)
     return ai
 
 
@@ -102,8 +103,8 @@ def test_an_arrival_and_a_departure_with_no_hooks_make_no_focus_op():
     on[0] = True                   # and back
     ai_driver.tick_ai(root, 2.0)
     assert _ops() == before
-    assert a.HasFocus() and a._got_focus_called
-    assert not b.HasFocus() and not b._got_focus_called
+    assert a.HasFocus() and ai_fields.attr(a, "_got_focus_called")
+    assert not b.HasFocus() and not ai_fields.attr(b, "_got_focus_called")
     assert _h.aitree_focus_capture_count() == 0
 
 
@@ -116,13 +117,14 @@ def test_an_edge_only_walk_with_no_hooks_makes_no_python_call():
     root.AddAI(a, 0)
     root.AddAI(b, 1)
     ai_driver.tick_ai(root, 0.0)            # a's first, due visit
-    a._next_update_time = b._next_update_time = 100.0
+    ai_fields.set(a, "_next_update_time", 100.0)
+    ai_fields.set(b, "_next_update_time", 100.0)
     ai_driver.tick_ai(root, 1.0)
-    a._status = ai_driver.US_DONE           # the list moves on to b
+    ai_fields.set(a, "_status", ai_driver.US_DONE)  # the list moves on to b
     before = _h.aitree_bridge_counts()
     ai_driver.tick_ai(root, 2.0)
     after = _h.aitree_bridge_counts()
-    assert b.HasFocus() and b._got_focus_called and not a.HasFocus()
+    assert b.HasFocus() and ai_fields.attr(b, "_got_focus_called") and not a.HasFocus()
     assert after["python_calls"] == before["python_calls"]
     assert after["focus_hook"] == before["focus_hook"]
     assert _h.aitree_focus_capture_count() == 0
@@ -140,7 +142,7 @@ def test_flagged_hooks_make_one_op_each_in_order():
     ai_driver.tick_ai(root, 1.0)
     assert log[1:] == [("LostFocus", "a"), ("GotFocus", "b")]
     assert _ops() - before == 2
-    assert not a.HasFocus() and not a._got_focus_called
+    assert not a.HasFocus() and not ai_fields.attr(a, "_got_focus_called")
     assert _h.aitree_focus_capture_count() == 0
 
 
@@ -201,7 +203,7 @@ def test_a_lost_focus_added_after_construction_is_called(where):
     on[0] = False
     ai_driver.tick_ai(root, 1.0)
     assert log == ["lost"]
-    assert not leaf.HasFocus() and not leaf._got_focus_called
+    assert not leaf.HasFocus() and not ai_fields.attr(leaf, "_got_focus_called")
 
 
 def test_a_got_focus_patched_between_the_queue_and_the_flush_is_called():
@@ -225,7 +227,7 @@ def test_got_focus_runs_on_the_instance_captured_at_the_queue():
 
     class First(_Hooks):
         def Update(self):
-            holder["leaf"]._script_instance = _Hooks("second", log)
+            ai_fields.set(holder["leaf"], "_script_instance", _Hooks("second", log))
             return US_ACTIVE
 
     leaf = _leaf(First("first", log), "leaf")
@@ -245,7 +247,7 @@ def test_a_captured_instance_lives_until_the_flush_is_done():
 
     class Dropped(_Bare):
         def Update(self):
-            holder["leaf"]._script_instance = _Bare()   # its last holder
+            ai_fields.set(holder["leaf"], "_script_instance", _Bare())  # its last holder
             return US_ACTIVE
 
         def __del__(self):
@@ -259,8 +261,8 @@ def test_a_captured_instance_lives_until_the_flush_is_done():
             log.append("got pre")
 
     pre = PreprocessingAI(None, "pre")
-    pre._preprocessing_instance = Pre()
-    pre._preprocessing_method = "Update"
+    ai_fields.set(pre, "_preprocessing_instance", Pre())
+    ai_fields.set(pre, "_preprocessing_method", "Update")
     leaf = _leaf(Dropped(), "leaf")
     holder["leaf"] = leaf
     pre.SetContainedAI(leaf)
@@ -284,9 +286,9 @@ def test_a_rollback_releases_the_cut_captures():
     root.AddAI(_leaf(_Hooks("next", log), "next"), 1)
     before = _ops()
     ai_driver.tick_ai(root, 0.0)
-    assert ends._status == ai_driver.US_DONE
+    assert ai_fields.attr(ends, "_status") == ai_driver.US_DONE
     assert ("GotFocus", "ends") not in log
-    assert not ends._got_focus_called
+    assert not ai_fields.attr(ends, "_got_focus_called")
     assert _h.aitree_focus_capture_count() == 0
     ai_driver.tick_ai(root, 1.0)
     assert ("GotFocus", "ends") not in log
@@ -325,8 +327,8 @@ def test_a_node_the_rows_cannot_describe_takes_the_python_path():
     log = []
     on = [True]
     carrier = _PreCarrier(None, "carrier")
-    carrier._preprocessing_instance = _PreScript()
-    carrier._preprocessing_method = "Update"
+    ai_fields.set(carrier, "_preprocessing_instance", _PreScript())
+    ai_fields.set(carrier, "_preprocessing_method", "Update")
     carrier.__dict__["_script_instance"] = _Probe(log)  # owned-guard: a plain attribute (B2)
     carrier.SetContainedAI(_leaf(_Bare(), "inner"))
     root = _switch(on, carrier, _leaf(_Bare(), "other"))
@@ -362,12 +364,12 @@ def test_dispatch_lost_focus_calls_the_hook_and_clears_the_latches():
     log = []
     leaf = _leaf(_Hooks("leaf", log), "leaf")
     ai_driver.tick_ai(leaf, 0.0)
-    assert leaf.HasFocus() and leaf._got_focus_called
+    assert leaf.HasFocus() and ai_fields.attr(leaf, "_got_focus_called")
     before = _ops()
     ai_driver._dispatch_lost_focus(leaf)
     assert log == [("GotFocus", "leaf"), ("LostFocus", "leaf")]
     assert _ops() - before == 1
-    assert not leaf.HasFocus() and not leaf._got_focus_called
+    assert not leaf.HasFocus() and not ai_fields.attr(leaf, "_got_focus_called")
 
 
 def test_dispatch_lost_focus_with_no_hook_makes_no_op():
@@ -376,26 +378,29 @@ def test_dispatch_lost_focus_with_no_hook_makes_no_op():
     before = _ops()
     ai_driver._dispatch_lost_focus(leaf)
     assert _ops() == before
-    assert not leaf.HasFocus() and not leaf._got_focus_called
+    assert not leaf.HasFocus() and not ai_fields.attr(leaf, "_got_focus_called")
 
 
-def test_dispatch_lost_focus_off_the_main_thread_queues_the_writes(
-        monkeypatch):
+def test_dispatch_lost_focus_off_the_main_thread_is_refused(monkeypatch):
+    """AB-2 (C runtime phase 2 Task 17): refused FIRST off the main thread
+    (RuntimeError): no LostFocus, the latches untouched (the descriptors
+    used to queue them)."""
     import threading
     from engine.appc import native_combat as nc
     log = []
     leaf = _leaf(_Hooks("leaf", log), "leaf")
     ai_driver.tick_ai(leaf, 0.0)
+    del log[:]
     fid = nc._fid("ain_has_focus")
     code = nc._push_code("PUSH_INT")
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-    ai_driver._dispatch_lost_focus(leaf)
-    assert log[-1] == ("LostFocus", "leaf")
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1   # queued
+    with pytest.raises(RuntimeError, match="main thread"):
+        ai_driver._dispatch_lost_focus(leaf)
+    assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 0
-    assert not leaf.HasFocus() and not leaf._got_focus_called
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
+    assert leaf.HasFocus()
 
 
 def test_dispatch_lost_focus_refuses_a_rowless_node():

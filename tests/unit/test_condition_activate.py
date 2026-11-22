@@ -6,6 +6,7 @@ list. ConditionTimer (65 SDK uses) re-arms its timer in Activate() — without
 the forward it fires once and latches true forever.
 """
 from engine.appc.ai import ConditionScript, ConditionalAI, TGCondition
+from tests.helpers import ai_fields
 
 
 class _Spy(ConditionScript):
@@ -25,7 +26,7 @@ class _Spy(ConditionScript):
             def Deactivate(self):
                 outer.deactivated += 1
 
-        self._instance = _Inst()
+        ai_fields.set(self, "_instance", _Inst())
 
 
 def test_set_active_calls_the_scripts_activate():

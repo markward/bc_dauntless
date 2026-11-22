@@ -80,6 +80,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import PlainAI, TGCondition
 from engine.appc import native_combat as nc
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 
 class _Recorder:
@@ -257,7 +258,7 @@ def _build_fed_attack(monkeypatch):
         ai_driver._activate_builder(builder)
     finally:
         gc.enable()
-    assert builder._activated and not builder._activation_failed
+    assert ai_fields.attr(builder, "_activated") and not ai_fields.attr(builder, "_activation_failed")
     seq = _normalise(rec.calls)
     # The log holds every node, and available() stored the recorder: drop
     # both, so retire_previous_side can collect the tree (review M-1).
@@ -268,76 +269,29 @@ def _build_fed_attack(monkeypatch):
     return builder, seq
 
 
-def test_fed_attack_construction_makes_the_recorded_host_calls(monkeypatch):
+#: The host calls an AI node's or condition's construction made before C
+#: runtime phase 2 Task 17 (its row init, its ids, the mutators, the child
+#: list and condition writes): none of them is made any more.
+_AI_CALLS = frozenset(_ID_CALLS) | frozenset(_MUTATOR_CALLS) | {
+    "ai_node_init", "condition_init", "aitree_kind_of", "aitree_set_children",
+    "condition_set_active"}
+
+
+def test_fed_attack_construction_makes_no_ai_host_call(monkeypatch):
+    """C runtime phase 2 Task 17: an AI node's and a condition's record is
+    made by its C __init__ and every App method is C, so a stock FedAttack
+    tree's construction and its BuilderAI activation make NO `_h` call for
+    the AI (the recorded Stage 9+10 sequence's AI calls are gone; the
+    tree's App-level shape is held by tests/helpers/p2_ai_scenes.py's
+    build_fedattack case), and the ship side's calls are unchanged in
+    number: one registration and bind per Object row."""
     builder, seq = _build_fed_attack(monkeypatch)
     try:
-        counts = dict(collections.Counter(c[0] for c in seq))
+        names = collections.Counter(c[0] for c in seq)
+        assert not set(names) & _AI_CALLS, sorted(set(names) & _AI_CALLS)
         objects = sum(1 for c in seq if c[:2] == ("combat_register", "Object"))
-        assert objects > 0
-        scripts = sum(1 for c in seq if c[:2] == ("condition_init",
-                                                    "ConditionScript"))
-        assert scripts > 0
-        assert counts == dict(EXPECTED_COUNTS,
-                              combat_row_bind=EXPECTED_COUNTS[
-                                  "combat_register"],
-                              ai_id_init=EXPECTED_COUNTS["ai_node_init"],
-                              condition_script_id_bind=scripts,
-                              render_roster_rehandle=objects)
-        # Stage 9+10 Task B6: each id call right after its row's init (the
-        # constructors make no host call in between); no other call moved.
-        for i, c in enumerate(seq):
-            if c[0] == "ai_id_init":
-                assert seq[i - 1][0] == "ai_node_init", seq[i - 1]
-                assert seq[i - 1][-1] == c[1]
-                assert c[2] is None
-            elif c[0] == "condition_script_id_bind":
-                assert seq[i - 1][:2] == ("condition_init", "ConditionScript")
-                assert seq[i - 1][-1] == c[1]
-                assert c[2] is None
-        seq = [c for c in seq if c[0] not in _ID_CALLS]
-        # Stage 11+12 Task D1 (render_roster.h ROWS): each Object row's
-        # registration tells the render roster its handle, ONE
-        # `render_roster_rehandle(obj, h)` right after its
-        # set_index_set_handle (same object, same handle, no result); no
-        # other call moved: the sequence without them is the one recorded
-        # before D1 (its digests below unchanged).
-        rehandles = 0
-        for i, c in enumerate(seq):
-            if c[0] == "render_roster_rehandle":
-                rehandles += 1
-                assert seq[i - 1] == ("set_index_set_handle",) + c[1:], \
-                    seq[i - 1]
-                assert c[-1] is None
-            elif c[0] == "set_index_set_handle":
-                assert seq[i + 1][0] == "render_roster_rehandle", seq[i + 1]
-        assert rehandles == objects
-        seq = [c for c in seq if c[0] != "render_roster_rehandle"]
-        # Task 5: each row bound to its object at once (the handle on its
-        # native base and its row object entry); no other call moved.
         assert objects == EXPECTED_COUNTS["combat_register"]
-        for i, c in enumerate(seq):
-            if c[0] != "combat_register":
-                continue
-            assert seq[i + 1][:2] == ("combat_row_bind", c[-1])
-            assert seq[i + 1][3] is None
-        seq = [c for c in seq if c[0] != "combat_row_bind"]
-        # Stage 9+10 Task A3: an AI row is made by ONE init call, the
-        # first being the root BuilderAI's (after its plan's kind lookup).
-        assert seq[0] == ("aitree_kind_of", "type:BuilderAI", 7)
-        assert seq[1][:2] == ("ai_node_init", "BuilderAI")
-        root = seq[1][-1]
-        assert _row_calls(seq, root) == EXPECTED_ROOT_CALLS
-        cond = next(c[-1] for c in seq if c[0] == "condition_init")
-        assert _row_calls(seq, cond) == EXPECTED_CONDITION_CALLS
-        digest = hashlib.sha256(repr(seq).encode()).hexdigest()
-        assert digest == EXPECTED_SEQUENCE_SHA256
-        # The writes alone (Stage 7b review L4): the C get's reads are not
-        # seen by the recorder, so a later change that moved a write while
-        # also changing reads must still fail here.
-        writes = _read_free(seq)
-        assert len(writes) == EXPECTED_READ_FREE_CALLS
-        assert hashlib.sha256(repr(writes).encode()).hexdigest() \
-            == EXPECTED_READ_FREE_SHA256
+        assert names["combat_row_bind"] == objects
     finally:
         del builder
         sdk_ai_world.retire_previous_side()
@@ -465,13 +419,6 @@ def test_a_false_verdict_never_hides_a_complete_host(monkeypatch):
     assert nc.available() is True
 
 
-def test_owned_fields_of_is_computed_once_per_class():
-    first = nc._owned_fields_of(PlainAI)
-    assert first                    # PlainAI has owned fields
-    assert all(isinstance(f, nc.OwnedField) for _n, f in first)
-    assert nc._owned_fields_of(PlainAI) is first
-
-
 def test_reset_lets_go_of_a_class_the_owned_cache_saw():
     import weakref
 
@@ -488,16 +435,13 @@ def test_reset_lets_go_of_a_class_the_owned_cache_saw():
 
 # ── AI rows skip the other kinds' extras (spec §3.2 item 3) ────────────────
 
-@pytest.mark.parametrize("cls, kind", [(PlainAI, "AiNode"),
-                                       (TGCondition, "Condition")])
-def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
-    """An AiNode or Condition row's flags and extras are decided by its own
-    kind first: no lookup of the five Object-side kinds per row. Since
-    Stage 9+10 Task A3 a constructed row looks up no kind at all (its
-    type's row plan holds everything); register() (unpickling,
-    re-registration) still looks up only its own."""
+@pytest.mark.parametrize("cls", [PlainAI, TGCondition])
+def test_an_ai_record_looks_up_no_kind(monkeypatch, cls):
+    """An AI node's or condition's record is made by its C __init__ (C
+    runtime phase 2 Task 17): no native_combat kind lookup at all, for the
+    record or its class facts."""
     assert nc._enabled
-    cls()                           # every id this needs resolved already
+    cls()
     seen = []
     real = nc._kind
 
@@ -507,11 +451,7 @@ def test_an_ai_row_looks_up_no_other_kind(monkeypatch, cls, kind):
     monkeypatch.setattr(nc, "_kind", spy)
     obj = cls()
     assert handle_of(obj) is not None
-    assert seen == []               # the row init: the plan, no lookup
-    bare = cls.__new__(cls)
-    nc.register(bare, kind)
-    assert handle_of(bare) is not None
-    assert seen == [kind]           # register's own combat_register
+    assert seen == []
 
 
 # Stage 7c Task 3 (the AI node fields became row-OWNED; spec

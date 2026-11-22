@@ -27,6 +27,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import (
     ConditionScript, ConditionalAI, ConditionalAI_Create, PlainAI,
     PriorityListAI_Create, TGCondition)
+from tests.helpers import ai_fields
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DORMANT = ai_driver.US_DORMANT
@@ -42,7 +43,7 @@ class _Script:
 
 def _leaf(name="leaf"):
     ai = PlainAI(None, name)
-    ai._script_instance = _Script()
+    ai_fields.set(ai, "_script_instance", _Script())
     return ai
 
 
@@ -76,7 +77,7 @@ class _Recorder:
 
 def _script_cond(log, inst_cls=_Recorder):
     cond = ConditionScript()
-    cond._instance = inst_cls(cond, log)
+    ai_fields.set(cond, "_instance", inst_cls(cond, log))
     return cond
 
 
@@ -212,7 +213,7 @@ def test_a_foreign_set_active_is_called_and_its_super_does_not_reenter():
 
     log = []
     cond = Own()
-    cond._instance = _Recorder(cond, log)
+    ai_fields.set(cond, "_instance", _Recorder(cond, log))
     gate = _gated([cond])
     ai_driver.tick_ai(gate, 0.0)
     assert calls == ["own"]
@@ -287,7 +288,7 @@ def test_is_active_is_a_c_getter():
     cond = TGCondition()
     assert cond.IsActive() == 0
     cond.SetActive()
-    assert cond.IsActive() == 1 and cond._active is True
+    assert cond.IsActive() == 1 and ai_fields.get(cond, "_active") is True
     cond.SetInactive()
     assert cond.IsActive() == 0
 
@@ -295,18 +296,21 @@ def test_is_active_is_a_c_getter():
 def test_a_patched_stock_hook_reaches_the_next_rows_plan(monkeypatch):
     """A3 review M5: the stock hooks are the ones frozen at import, so a
     STOCK class patched afterwards reads as a class with hooks of its own
-    (2); once an edge has found the change, the row plans are rebuilt and a
-    node built after it carries the new verdict from its first row write."""
+    (2): a node built after the patch carries the new verdict from its
+    construction (C runtime phase 2 Task 17: the record's class facts are
+    decided at its C __init__), and an existing node's verdict is found by
+    the edge's check."""
     from engine.appc import native_combat as nc
     gate = _gated([TGCondition()])
     assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 1
     monkeypatch.setattr(ConditionalAI, "_on_activated",
                         lambda self: None)
-    assert nc._ai_hook(ConditionalAI) == 2
-    ai_driver.tick_ai(gate, 0.0)      # the edge finds it, the plans go
     fresh = ConditionalAI_Create(None, "fresh")
     assert _h.combat_get_scalar(handle_of(fresh), nc._fid("ain_hook"),
+                                nc._push_code("PUSH_INT")) == 2
+    ai_driver.tick_ai(gate, 0.0)      # the edge finds it
+    assert _h.combat_get_scalar(handle_of(gate), nc._fid("ain_hook"),
                                 nc._push_code("PUSH_INT")) == 2
 
 
@@ -357,7 +361,7 @@ def test_a_mixin_between_condition_script_and_tgcondition_is_called():
     assert [k.__name__ for k in Mixed.__mro__[:4]] == [
         "Mixed", "ConditionScript", "Mixin", "TGCondition"]
     cond = Mixed()
-    cond._instance = _Recorder(cond, log)
+    ai_fields.set(cond, "_instance", _Recorder(cond, log))
     ai_driver.tick_ai(_gated([cond]), 0.0)
     assert log == ["Mixin.SetActive", ("Activate", 1)]
 
@@ -404,8 +408,11 @@ def test_an_instance_dict_activate_is_called():
 
 # ── B1 review M-3: off the main thread the owned write is queued ─────────────
 
-def test_off_the_main_thread_the_active_write_takes_the_descriptor_queue(
-        monkeypatch):
+def test_off_the_main_thread_the_active_write_is_refused(monkeypatch):
+    """AB-2 (C runtime phase 2 Task 17): a condition's `_active` is a record
+    member written on the main thread only; off it SetActive is refused
+    FIRST (RuntimeError), so the instance hook does not run and nothing is
+    written (the descriptor used to queue the write)."""
     import threading
     from engine.appc import native_combat as nc
     log = []
@@ -413,14 +420,13 @@ def test_off_the_main_thread_the_active_write_takes_the_descriptor_queue(
     fid = nc._fid("cond_active")
     code = nc._push_code("PUSH_INT")
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-    cond.SetActive()
-    # the instance hook ran; the row write waits in the descriptor's queue
-    assert log == [("Activate", 1)]
-    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 0
+    with pytest.raises(RuntimeError, match="main thread"):
+        cond.SetActive()
+    assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 1
-    assert cond.IsActive() == 1
+    assert _h.combat_get_scalar(handle_of(cond), fid, code) == 0
+    assert cond.IsActive() == 0
 
 
 # ── B1 review M-2: the root end's order with native edges ───────────────────
@@ -464,11 +470,11 @@ def test_a_handover_runs_departures_before_arrivals_after_the_flush():
     gates = []
     for name in ("A", "B"):
         c = ConditionScript()
-        c._instance = _NamedRecorder(name, log)
+        ai_fields.set(c, "_instance", _NamedRecorder(name, log))
         c.SetStatus(1)
         conds[name] = c
         leaf = PlainAI(None, name + "leaf")
-        leaf._script_instance = _FocusScript(name + "leaf", log)
+        ai_fields.set(leaf, "_script_instance", _FocusScript(name + "leaf", log))
         gate = ConditionalAI_Create(None, name)
         gate.SetEvaluationFunction(
             lambda s, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT:
@@ -509,7 +515,7 @@ def test_a_finaliser_dropped_mid_walk_runs_before_the_root_end_deactivates():
     del dropped
     gone = weakref.ref(gated)
     other_cond = ConditionScript()
-    other_cond._instance = _NamedRecorder("Other", log)
+    ai_fields.set(other_cond, "_instance", _NamedRecorder("Other", log))
     other_cond.SetStatus(1)
     other = ConditionalAI_Create(None, "Other")
     other.SetEvaluationFunction(lambda a: US_ACTIVE if a else US_DORMANT)
@@ -528,7 +534,7 @@ def test_a_finaliser_dropped_mid_walk_runs_before_the_root_end_deactivates():
             return 0.0
 
     remover = PlainAI(None, "Remover")
-    remover._script_instance = Remover()
+    ai_fields.set(remover, "_script_instance", Remover())
     root = PriorityListAI_Create(None, "Root")
     root.AddAI(other, 0)
     root.AddAI(remover, 1)
@@ -565,13 +571,13 @@ def _ship(name="S"):
 
 def _focus_leaf(name, log, cls=None):
     leaf = PlainAI(None, name)
-    leaf._script_instance = (cls or _FocusScript)(name, log)
+    ai_fields.set(leaf, "_script_instance", (cls or _FocusScript)(name, log))
     return leaf
 
 
 def _named_cond(name, log, status=1):
     c = ConditionScript()
-    c._instance = _NamedRecorder(name, log)
+    ai_fields.set(c, "_instance", _NamedRecorder(name, log))
     c.SetStatus(status)
     return c
 
@@ -622,10 +628,10 @@ def test_the_detach_runs_lostfocus_before_setinactive_in_tree_order():
     ShipClass._deactivate_ai_tree(root)
     assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
                    ("deactivated", 0)]
-    assert leaf.HasFocus() == 0 and leaf._got_focus_called is False
-    assert all(not n._is_active_in_tree for n in (root, gate, leaf))
+    assert leaf.HasFocus() == 0 and ai_fields.attr(leaf, "_got_focus_called") is False
+    assert all(not ai_fields.attr(n, "_is_active_in_tree") for n in (root, gate, leaf))
     assert cond.IsActive() == 0
-    assert root._focused_preprocessors == [] and root._active_nodes == []
+    assert ai_fields.attr(root, "_focused_preprocessors") == [] and ai_fields.attr(root, "_active_nodes") == []
 
 
 def test_the_detach_visits_a_duplicate_twice_but_its_edges_once():
@@ -645,9 +651,9 @@ def test_the_detach_visits_a_duplicate_twice_but_its_edges_once():
 def test_the_detach_writes_the_root_lists_even_when_never_walked():
     root = _leaf("never")
     with pytest.raises(AttributeError):
-        root._active_nodes
+        ai_fields.attr(root, "_active_nodes")
     ShipClass._deactivate_ai_tree(root)
-    assert root._active_nodes == [] and root._focused_preprocessors == []
+    assert ai_fields.attr(root, "_active_nodes") == [] and ai_fields.attr(root, "_focused_preprocessors") == []
 
 
 def test_a_detach_with_no_hooks_makes_no_python_call():
@@ -662,14 +668,14 @@ def test_a_detach_with_no_hooks_makes_no_python_call():
             return 100.0
 
     leaf = PlainAI(None, "leaf")
-    leaf._script_instance = NoHooks()
+    ai_fields.set(leaf, "_script_instance", NoHooks())
     gate = _gated([TGCondition()])
     gate.SetContainedAI(leaf)
     root = PriorityListAI_Create(None, "root")
     root.AddAI(gate, 0)
     ai_driver.tick_ai(root, 0.0)
-    root._focused_preprocessors = []
-    root._active_nodes = []
+    ai_fields.set(root, "_focused_preprocessors", [])
+    ai_fields.set(root, "_active_nodes", [])
     before = _h.aitree_bridge_counts()
     ShipClass._deactivate_ai_tree(root)
     after = _h.aitree_bridge_counts()
@@ -677,7 +683,7 @@ def test_a_detach_with_no_hooks_makes_no_python_call():
              if after[k] != before[k] and k not in ("walks",
                                                     "bridge_free_walks")}
     assert moved == {}, moved
-    assert leaf.HasFocus() == 0 and not gate._is_active_in_tree
+    assert leaf.HasFocus() == 0 and not ai_fields.attr(gate, "_is_active_in_tree")
 
 
 def test_hooks_patched_late_on_a_class_a_base_or_an_instance_are_called(
@@ -710,9 +716,9 @@ def test_hooks_patched_late_on_a_class_a_base_or_an_instance_are_called(
             pass
 
         leaf = PlainAI(None, "leaf")
-        leaf._script_instance = Script("leaf", log)
+        ai_fields.set(leaf, "_script_instance", Script("leaf", log))
         cond = ConditionScript()
-        cond._instance = CondInst(log)
+        ai_fields.set(cond, "_instance", CondInst(log))
         cond.SetStatus(1)
         gate = _status_gate("gate", [cond], leaf)
         ai_driver.tick_ai(gate, 0.0)
@@ -773,7 +779,7 @@ def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
 
     root = PriorityListAI_Create(None, "root")
     x = Departed(None, "X")
-    x._script_instance = _FocusScript("X", [])
+    ai_fields.set(x, "_script_instance", _FocusScript("X", []))
     root.AddAI(x, 0)
     ai_driver.tick_ai(root, 0.0)          # X is in the root's lists
     _h.aitree_release_walk_state()        # and only there, once removed
@@ -796,9 +802,9 @@ def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
     root.AddAI(b, 2)
     root.AddAI(c, 3)
     holder.append(b)
-    a._has_focus = True
-    b._is_active_in_tree = True
-    c._has_focus = True
+    ai_fields.set(a, "_has_focus", True)
+    ai_fields.set(b, "_is_active_in_tree", True)
+    ai_fields.set(c, "_has_focus", True)
     del b
     was = gc.isenabled()
     gc.disable()
@@ -827,8 +833,8 @@ def test_a_lostfocus_exception_is_reported_and_a_base_exception_propagates(
     ai_driver.tick_ai(gate, 0.0)
     ShipClass._deactivate_ai_tree(gate)
     assert reports == [(leaf, ValueError)]
-    assert leaf.HasFocus() == 0 and not leaf._is_active_in_tree
-    assert gate._active_nodes == []
+    assert leaf.HasFocus() == 0 and not ai_fields.attr(leaf, "_is_active_in_tree")
+    assert ai_fields.attr(gate, "_active_nodes") == []
 
     class Stop(BaseException):
         pass
@@ -843,8 +849,8 @@ def test_a_lostfocus_exception_is_reported_and_a_base_exception_propagates(
     ai_driver.tick_ai(gate2, 0.0)
     with pytest.raises(Stop):
         ShipClass._deactivate_ai_tree(gate2)
-    assert leaf2._is_active_in_tree           # never reached its SetInactive
-    assert gate2._active_nodes != []          # the lists were not cleared
+    assert ai_fields.attr(leaf2, "_is_active_in_tree")           # never reached its SetInactive
+    assert ai_fields.attr(gate2, "_active_nodes") != []          # the lists were not cleared
 
 
 def test_a_cyclic_tree_raises_recursion_error_before_any_hook():
@@ -876,15 +882,16 @@ def test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree():
     foreign = Foreign(None, "foreign")
     root = PriorityListAI_Create(None, "root")
     root.AddAI(foreign, 0)
-    hidden._has_focus = True
+    ai_fields.set(hidden, "_has_focus", True)
     d0 = _h.aitree_bridge_counts()
     ShipClass._deactivate_ai_tree(root)
     assert _h.aitree_bridge_counts()["tree_nodes"] - d0["tree_nodes"] == 1
     assert log == [("LostFocus", "hidden")]
 
 
-def test_off_the_main_thread_the_detach_takes_the_descriptor_queue(
-        monkeypatch):
+def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
+    """AB-2 (C runtime phase 2 Task 17): the detach off the main thread is
+    refused FIRST (RuntimeError): no LostFocus runs, no latch is written."""
     import threading
     from engine.appc import native_combat as nc
     log = []
@@ -894,14 +901,12 @@ def test_off_the_main_thread_the_detach_takes_the_descriptor_queue(
     fid = nc._fid("ain_has_focus")
     code = nc._push_code("PUSH_INT")
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-    ShipClass._deactivate_ai_tree(leaf)
-    assert log == [("LostFocus", "leaf")]
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
+    with pytest.raises(RuntimeError, match="main thread"):
+        ShipClass._deactivate_ai_tree(leaf)
+    assert log == []
     monkeypatch.undo()
     nc.drain()
-    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 0
-    assert not leaf._is_active_in_tree
-    assert leaf._active_nodes == []
+    assert _h.combat_get_scalar(handle_of(leaf), fid, code) == 1
 
 
 # ── the attribute body (B4 review m-2) ──────────────────────────────────────
@@ -921,8 +926,8 @@ def _old_detach(ai):
         set_inactive = getattr(node, "SetInactive", None)
         if callable(set_inactive):
             set_inactive()
-    ai._focused_preprocessors = []
-    ai._active_nodes = []
+    ai_fields.set(ai, "_focused_preprocessors", [])
+    ai_fields.set(ai, "_active_nodes", [])
 
 
 class _Gone(Exception):
@@ -1063,31 +1068,6 @@ def test_an_error_releases_the_iterator_then_node_then_set_inactive(
     assert not [e for e in old if e[0] == "set"]
 
 
-def test_off_the_main_thread_a_gate_detaches_in_the_rows_order(monkeypatch):
-    """The attribute body off the main thread on a stock tree: a gate's
-    condition Deactivate (its SetInactive edge), then the leaf's LostFocus,
-    then its `_on_deactivated`, as the rows path does."""
-    import threading
-    from engine.appc import native_combat as nc
-    log = []
-    cond = _named_cond("C", log)
-    leaf = _focus_leaf("leaf", log)
-    gate = _status_gate("gate", [cond], leaf)
-    root = PriorityListAI_Create(None, "root")
-    root.AddAI(gate, 0)
-    ai_driver.tick_ai(root, 0.0)
-    del log[:]
-    leaf._on_deactivated = lambda: log.append(("deactivated",))
-    with monkeypatch.context() as mp:
-        mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
-        ShipClass._deactivate_ai_tree(root)
-    nc.drain()
-    assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
-                   ("deactivated",)]
-    assert leaf.HasFocus() == 0 and cond.IsActive() == 0
-    assert root._focused_preprocessors == [] and root._active_nodes == []
-
-
 # ── a patched GetAllAIsInTree on a stock tree (THE PATCH RULE) ──────────────
 
 @pytest.mark.parametrize("where", ["instance", "class"])
@@ -1114,7 +1094,7 @@ def test_a_patched_get_all_ais_in_tree_on_a_stock_tree_is_not_called(
     ai_driver.tick_ai(root, 0.0)
     del log[:]
     extra = _focus_leaf("extra", log)
-    extra._has_focus = True
+    ai_fields.set(extra, "_has_focus", True)
 
     def patched(self=None):
         log.append(("GetAllAIsInTree",))
@@ -1155,7 +1135,7 @@ def test_the_graft_idiom_refires_activate_and_gotfocus():
     ov.AddAI(_focus_leaf("order", log, Order), 1)
     s.ClearAI(0, old)
     assert log == [("Deactivate", "C"), ("LostFocus", "old")]
-    assert old._active_nodes == [] and old._focused_preprocessors == []
+    assert ai_fields.attr(old, "_active_nodes") == [] and ai_fields.attr(old, "_focused_preprocessors") == []
     s.SetAI(ov)
     del log[:]
     for t in (1.0, 2.0, 3.0):
@@ -1215,11 +1195,11 @@ def test_a_done_installed_root_is_cleared_and_its_flag_is_the_row(
     stock = s.ClearAI
     s.ClearAI = lambda *a: (cleared.append(a), stock(*a))
     with pytest.raises(AttributeError):
-        root._done_event_fired
+        ai_fields.attr(root, "_done_event_fired")
     ai_driver.tick_all_ai(1.0)
     assert cleared == [()]
     assert s.GetAI() is None
-    assert root._done_event_fired is True
+    assert ai_fields.attr(root, "_done_event_fired") is True
     assert "_done_event_fired" not in root.__dict__  # owned-guard: the row is the only copy
     assert _h.combat_get_scalar(handle_of(root), nc._fid("ain_done_fired"),
                                 nc._push_code("PUSH_INT")) == 1
@@ -1243,7 +1223,7 @@ def test_a_done_root_replaced_by_its_own_update_makes_no_op(monkeypatch):
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(1.0)
     assert cleared == []
-    assert root._done_event_fired is True
+    assert ai_fields.attr(root, "_done_event_fired") is True
     assert s.GetAI().GetName() == "next"
     assert _h.aitree_bridge_counts()["root_done"] == d0["root_done"]
 
@@ -1259,7 +1239,7 @@ def test_a_done_root_on_a_ship_without_clear_ai_fires_ai_done_by_name(
                         lambda ship, ai: fired.append((ship, ai)))
     ai_driver.tick_all_ai(1.0)
     assert fired == [(s, root)]
-    assert s.GetAI() is root and root._done_event_fired is True
+    assert s.GetAI() is root and ai_fields.attr(root, "_done_event_fired") is True
     # Fired once: the next done walk makes no op at all.
     d0 = _h.aitree_bridge_counts()
     ai_driver.tick_all_ai(2.0)
@@ -1303,7 +1283,7 @@ def test_a_walk_off_the_main_thread_raises_before_anything_runs(entry):
             getattr(ai_driver, entry)(root, 0.0)
     assert log == []
     assert _h.aitree_bridge_counts() == d0
-    assert not leaf._is_active_in_tree and cond.IsActive() == 0
+    assert not ai_fields.attr(leaf, "_is_active_in_tree") and cond.IsActive() == 0
     # On the main thread again the same tree walks as ever.
     ai_driver.tick_ai(root, 0.0)
     assert ("GotFocus", "leaf") in log and ("Activate", "C") in log
@@ -1321,7 +1301,7 @@ def test_the_roster_off_the_main_thread_raises_before_any_ship_walks(
         _off_main(mp)
         with pytest.raises(RuntimeError, match="main thread"):
             ai_driver.tick_all_ai(0.0)
-    assert log == [] and not leaf._is_active_in_tree
+    assert log == [] and not ai_fields.attr(leaf, "_is_active_in_tree")
     ai_driver.tick_all_ai(0.0)
     assert ("GotFocus", "leaf") in log
 
@@ -1342,4 +1322,4 @@ def test_a_walk_on_another_real_thread_raises():
     t.join(10.0)
     assert len(out) == 1 and type(out[0]) is RuntimeError, out
     assert "main thread" in str(out[0])
-    assert log == [] and not leaf._is_active_in_tree
+    assert log == [] and not ai_fields.attr(leaf, "_is_active_in_tree")

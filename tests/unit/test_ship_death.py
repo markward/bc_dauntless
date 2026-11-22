@@ -3,6 +3,7 @@
 import pytest
 
 from engine.appc import death_cascade, effect_queue, ship_death
+from tests.helpers import ai_fields
 
 
 class FakeSet:
@@ -381,8 +382,7 @@ def test_dying_ship_ai_tick_returns_done_without_running():
 
     class SpyAI(PlainAI):
         def __init__(self, ship):
-            super().__init__()
-            self._ship = ship
+            super().__init__(ship)
 
     ship = _real_ship("AIShip")
     ship.SetDying(True)
@@ -397,7 +397,7 @@ def test_alive_ship_ai_tick_not_gated():
     from engine.appc.ai import PlainAI
     ship = _real_ship("LiveShip")  # not dying
     ai = PlainAI()
-    ai._ship = ship
+    ai_fields.set(ai, "_ship", ship)
     # Should not raise and should not be force-returned by the death gate.
     ai_driver.tick_ai(ai, 0.0)
 

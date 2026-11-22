@@ -26,6 +26,7 @@ from tests.helpers.ai_rows import roster_sets
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE
 from engine.appc.ships import ShipClass
 from tests.helpers.rowless import forget_row
+from tests.helpers import ai_fields
 
 
 class _Ship(ShipClass):
@@ -46,7 +47,7 @@ class _Node(ArtificialIntelligence):
     def __init__(self, interval):
         super().__init__()
         self._interval = interval
-        self._contained_ai = None
+        ai_fields.set(self, "_contained_ai", None)
         self.walks = 0
         self.runs = 0
 
@@ -54,12 +55,12 @@ class _Node(ArtificialIntelligence):
 def _handler(ai, game_time):
     """Stands in for _tick_plain: reports its due time, runs only when due."""
     ai.walks += 1
-    ai_driver._note_due(ai._next_update_time)
-    if game_time < ai._next_update_time:
+    ai_driver._note_due(ai_fields.attr(ai, "_next_update_time"))
+    if game_time < ai_fields.attr(ai, "_next_update_time"):
         return US_ACTIVE
     ai.runs += 1
-    ai._next_update_time = game_time + ai._interval
-    ai_driver._note_due(ai._next_update_time)
+    ai_fields.set(ai, "_next_update_time", game_time + ai._interval)
+    ai_driver._note_due(ai_fields.attr(ai, "_next_update_time"))
     return US_ACTIVE
 
 
@@ -72,7 +73,7 @@ def scene(monkeypatch):
     def build(interval, max_sleep=4):
         node = _Node(interval)
         ship = _Ship("S", node)
-        node._ship = ship
+        ai_fields.set(node, "_ship", ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
         ai_driver._DISPATCH_BY_TYPE[_Node] = _handler
         # The roster is the real sets (read through the set index).

@@ -12,6 +12,7 @@ from engine.appc.ai import (
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -40,16 +41,16 @@ def test_no_sensors_evasive_create_ai_returns_expected_tree():
     ai = nse.CreateAI(ours)
     assert isinstance(ai, ConditionalAI)
     assert ai.GetName() == "SensorsDisabled"
-    loop = ai._contained_ai
+    loop = ai_fields.attr(ai, "_contained_ai")
     assert isinstance(loop, SequenceAI)
     assert loop.GetName() == "LoopForever"
-    random_ai = loop._ais[0]
+    random_ai = ai_fields.attr(loop, "_ais")[0]
     assert isinstance(random_ai, RandomAI)
     assert random_ai.GetName() == "Random"
-    assert len(random_ai._ais) == 4
-    leaf_names = [c.GetName() for c in random_ai._ais]
+    assert len(ai_fields.attr(random_ai, "_ais")) == 4
+    leaf_names = [c.GetName() for c in ai_fields.attr(random_ai, "_ais")]
     assert set(leaf_names) == {"DriftUp", "DriftDown", "DriftRight", "DriftLeft"}
-    for c in random_ai._ais:
+    for c in ai_fields.attr(random_ai, "_ais"):
         assert isinstance(c, PlainAI)
 
 
@@ -116,7 +117,7 @@ def test_losing_sensors_makes_the_ship_actually_jink():
         return v
 
     GameLoop().advance(TICK_RATE * 1)
-    assert [c.GetStatus() for c in ai._conditions] == [0], (
+    assert [c.GetStatus() for c in ai_fields.attr(ai, "_conditions")] == [0], (
         "sensors are intact — the evasive must be dormant")
     start = _forward()
 
@@ -145,7 +146,7 @@ def test_losing_sensors_makes_the_ship_actually_jink():
         travelled += math.acos(max(-1.0, min(1.0, dot)))
         previous = now
 
-    assert [c.GetStatus() for c in ai._conditions] == [1], (
+    assert [c.GetStatus() for c in ai_fields.attr(ai, "_conditions")] == [1], (
         "ET_SUBSYSTEM_DISABLED never reached ConditionSystemDisabled")
     # Measured 3.68 rad (211 deg) of cumulative drift over these 20 s, against a
     # net displacement of only 5 deg. The floor is deliberately loose: the child

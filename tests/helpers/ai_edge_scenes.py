@@ -25,6 +25,7 @@ import types
 
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ai_fields
 
 US_ACTIVE = 0
 US_DONE = 1
@@ -73,12 +74,12 @@ class Leaf:
     def GotFocus(self):
         node = self.pCodeAI
         awv.mark(self.owner, "hook", "GotFocus", self.tag,
-                 node.HasFocus(), node._got_focus_called)
+                 node.HasFocus(), ai_fields.attr(node, "_got_focus_called"))
 
     def LostFocus(self):
         node = self.pCodeAI
         awv.mark(self.owner, "hook", "LostFocus", self.tag,
-                 node.HasFocus(), node._got_focus_called)
+                 node.HasFocus(), ai_fields.attr(node, "_got_focus_called"))
 
 
 class Pre(Leaf):
@@ -146,7 +147,7 @@ class AskInstance:
 
             def hook(*args):
                 awv.mark(owner, "hook", name, tag, node.HasFocus(),
-                         node._got_focus_called)
+                         ai_fields.attr(node, "_got_focus_called"))
             return hook
         if name == "Update":
             return lambda *a: US_ACTIVE
@@ -157,14 +158,14 @@ class AskInstance:
 
 def _leaf(ship, name, owner, **kw):
     node = _ai().PlainAI_Create(ship, name)
-    node._script_instance = Leaf(node, name, owner, **kw)
+    ai_fields.set(node, "_script_instance", Leaf(node, name, owner, **kw))
     return node
 
 
 def _pre(ship, name, owner, contained, **kw):
     node = _ai().PreprocessingAI_Create(ship, name)
-    node._preprocessing_instance = Pre(node, name, owner, **kw)
-    node._preprocessing_method = "PreUpdate"
+    ai_fields.set(node, "_preprocessing_instance", Pre(node, name, owner, **kw))
+    ai_fields.set(node, "_preprocessing_method", "PreUpdate")
     node.SetContainedAI(contained)
     return node
 
@@ -180,7 +181,7 @@ def _cscript(tag, owner, status=1, hook_cls=CondHook, **kw):
     cond = _ai().ConditionScript()
     hook = hook_cls(tag, owner, **kw)
     hook.cond = cond
-    cond._instance = hook
+    ai_fields.set(cond, "_instance", hook)
     cond.SetStatus(status)
     return cond
 
@@ -284,12 +285,12 @@ def rebind_before_flush(mp):
     def rebind(n):
         if n == 1:
             p, leaf = holder["p"], holder["l"]
-            p._preprocessing_instance = Pre(p, "P.new", owner, interval=0.05)
-            leaf._script_instance = Leaf(leaf, "L.new", owner,
-                                         interval=0.02)
+            ai_fields.set(p, "_preprocessing_instance", Pre(p, "P.new", owner, interval=0.05))
+            ai_fields.set(leaf, "_script_instance",
+                          Leaf(leaf, "L.new", owner, interval=0.02))
     leaf = _ai().PlainAI_Create(s, "L")
-    leaf._script_instance = Leaf(leaf, "L.old", owner, interval=0.02,
-                                 on_update=rebind)
+    ai_fields.set(leaf, "_script_instance",
+                  Leaf(leaf, "L.old", owner, interval=0.02, on_update=rebind))
     p = _pre(s, "P", owner, leaf, interval=0.05)
     p._preprocessing_instance.tag = "P.old"
     holder.update(p=p, l=leaf)
@@ -463,9 +464,9 @@ def builder(mp):
 
     def after(i):
         awv.mark(owner, "tick", "builders",
-                 [(n._activated, n._activation_failed,
+                 [(ai_fields.attr(n, "_activated"), ai_fields.attr(n, "_activation_failed"),
                    n.__dict__.get("_activation_error"),
-                   n._status) for n in builders])
+                   ai_fields.attr(n, "_status")) for n in builders])
     return _scene(mp, ships, after=after)
 
 
@@ -501,13 +502,13 @@ def ask_focus(mp):
     bag = ai.PlainAI_Create(s, "Bag")
     bag.GetScriptInstance()                 # the stock data bag
     ask = ai.PlainAI_Create(s, "AskLeaf")
-    ask._script_instance = AskInstance(ask, "leaf", owner)
+    ai_fields.set(ask, "_script_instance", AskInstance(ask, "leaf", owner))
     pre = ai.PreprocessingAI_Create(s, "AskPre")
-    pre._preprocessing_instance = Pre(pre, "pre", owner, interval=0.05)
-    pre._preprocessing_method = "PreUpdate"
+    ai_fields.set(pre, "_preprocessing_instance", Pre(pre, "pre", owner, interval=0.05))
+    ai_fields.set(pre, "_preprocessing_method", "PreUpdate")
     pre.SetContainedAI(ask)
     cond = ai.ConditionScript()
-    cond._instance = AskInstance(None, "cond", owner)
+    ai_fields.set(cond, "_instance", AskInstance(None, "cond", owner))
     cond._instance.__dict__["pCodeAI"] = bag
     cond.SetStatus(1)
     seq = ai.SequenceAI_Create(s, "Both")

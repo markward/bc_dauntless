@@ -194,10 +194,11 @@ class _NoInit:
 #: (Stage 9+10 Task A3, spec §4.2 A3): the row plan leaves it unset, so it
 #: reads what an unset field reads (AttributeError, or a kind's default).
 NO_INIT = _NoInit()
-#: A row plan template op's code (ai_row_init.cc's OpCode, in order): an int
-#: field, a float field, a ref field, an Ids field, a container node's child
-#: list (a rebind: a fresh version), the AI node's ship ref (the init call's
-#: argument; the value names its keep).
+#: A row plan template op's code (Stage 9+10 Task A3's AI row plans, in
+#: order; the plans went with the AI descriptors in C runtime phase 2 Task
+#: 17 -- the descriptors' `_init_ops` still name them until Task 20 deletes
+#: the machinery): an int field, a float field, a ref field, an Ids field,
+#: a container node's child list, the AI node's ship ref.
 INIT_I, INIT_F, INIT_REF, INIT_IDS, INIT_CHILDREN, INIT_SHIP = range(6)
 
 # system name -> (the map's Profile object, its Profile row handle). One row
@@ -423,9 +424,10 @@ _REQUIRED_BINDINGS = (
     # A container node's owned `_ais` with its version and the rebind
     # stash (Stage 7c Task 3, spec §5).
     "aitree_set_children", "aitree_list_counts",
-    # One init call per AI / condition row, from its type's row plan
-    # (Stage 9+10 Task A3, spec §4.2 A3; ai_row_init.cc).
-    "ai_node_init", "condition_init", "ai_row_plans_clear",
+    # The native AI nodes and conditions (C runtime phase 2 Task 17,
+    # ai_native_objects.h).
+    "ai_objects_install", "ai_rebuild", "ai_node_field", "ai_node_set_field",
+    "ai_node_fields", "ai_fire_ai_done", "ai_ensure_select_target_initialized",
     # The AI node and condition id lookups (Stage 9+10 Task B6, ai_ids.h).
     "ai_ids_install", "ai_id_init", "condition_script_id_bind", "ai_ids_bind_deferred",
     "ai_by_id", "condition_script_by_id",
@@ -671,7 +673,6 @@ def reset() -> None:
     _logged_once.clear()
     _owned_ref_counts["ref_list_mismatch"] = 0
     _owned_arm_failures["arm_refused"] = 0
-    _ai_row_counts["last_status_coerced"] = 0
     _setter_refusals.clear()
     # The part-map generation is NOT reset: it is monotonic for the process,
     # so a slot stamped before the reset can never read fresh again.
@@ -691,8 +692,6 @@ def reset() -> None:
     _defensive_stock_by_type.clear()
     _warp_in_by_type.clear()
     _warp_hold_by_type.clear()
-    _ain_isa_by_type.clear()
-    clear_row_plans()
     _dmg_classes.clear()
     for k in _dmg_counts:
         _dmg_counts[k] = 0
@@ -1318,8 +1317,8 @@ class OwnedField(NativeField, _h.OwnedDescr):
     `__get__` of its own keeps it (the C slot is then never called):
     OwnedOptView, AngularSpaceField, the memos."""
 
-    #: The value the old constructor chain assigned (Stage 9+10 Task A3;
-    #: row_plan), or NO_INIT. A kind that takes `init=` sets it and has an
+    #: The value the old constructor chain assigned (Stage 9+10 Task A3's
+    #: AI row plans, deleted in C runtime phase 2 Task 17), or NO_INIT. A kind that takes `init=` sets it and has an
     #: `_init_ops(value)`: the template ops and dict keeps a fresh row gets.
     _init = NO_INIT
 
@@ -1562,77 +1561,6 @@ class OwnedOptInt(OwnedScalar):
     def _read(self, h):
         v = OwnedField._read(self, h)
         return None if v == -1 else v
-
-
-#: The AI node table's counts (native App layer Stage 5c): how many
-#: `_last_preprocess_status` writes PreprocessStatusField coerced.
-_ai_row_counts = {"last_status_coerced": 0}
-
-
-def ai_row_counts() -> dict:
-    """The AI node table's counts (Stage 5c Task 2): `last_status_coerced`,
-    the `_last_preprocess_status` writes that stored a value other than the
-    one given (PreprocessStatusField, plan P17). A fresh dict."""
-    return dict(_ai_row_counts)
-
-
-class PreprocessStatusField(OwnedScalar):
-    """PreprocessingAI._last_preprocess_status, owned by the node's AiNode
-    row (native App layer Stage 5c Task 2; spec R9, plan P17, pre-flight
-    PF8; our design). The oracle stores the preprocessor's raw result, which
-    the int64 row cannot always hold, so the write maps it: an exact int
-    (`int`, not `bool`) that is one of PS_NORMAL..PS_INVALID (0-4) is stored
-    as given; any other value (an int outside 0-4 such as 7 or 2**70, a
-    bool, a float, a string, None) is mapped by R9 LITERALLY, the walk's
-    live arm's order (aitree.cc map_ps, the oracle's three tests): 1 if it
-    `== PS_SKIP_ACTIVE`, elif 2 if `== PS_SKIP_DORMANT`, elif 0 if
-    `not (value != PS_NORMAL)`, elif 3 if `== PS_DONE`, else PS_INVALID;
-    counted (`ai_row_counts()["last_status_coerced"]`) and logged once. A
-    comparison (or its truth test) that raises raises here, as the live
-    arm's comparison raised, and nothing is stored or counted. The walk's
-    decision is unchanged, and both walkers write through this descriptor,
-    so they store the same int. (For an exact int 0-4 the order gives the
-    value itself, which is why it, and aitree.cc owned_set's row write, store
-    it as given.)"""
-
-    #: PreprocessingAI.PS_NORMAL..PS_INVALID, in order (engine/appc/ai.py;
-    #: pinned by tests/unit/test_ai_node_owned_fields.py).
-    _PS = (0, 1, 2, 3, 4)
-
-    def __init__(self, key=None, init=NO_INIT) -> None:
-        if init is not NO_INIT and (type(init) is not int
-                                    or not 0 <= init <= 4):
-            raise TypeError("a PreprocessStatusField init is an exact int "
-                            "0-4 (stored as given)")
-        super().__init__(int, key, init)
-
-    def _validate(self, value) -> None:
-        return None                 # every value maps (__set__)
-
-    def __set__(self, obj, value) -> None:
-        if type(value) is not int or not 0 <= value <= 4:
-            value = self._coerce(value)
-        self._store(obj, value)
-
-    def _coerce(self, value) -> int:
-        normal, skip_active, skip_dormant, done, invalid = self._PS
-        if value == skip_active:
-            stored = skip_active
-        elif value == skip_dormant:
-            stored = skip_dormant
-        elif not (value != normal):
-            stored = normal
-        elif value == done:
-            stored = done
-        else:
-            stored = invalid
-        _ai_row_counts["last_status_coerced"] += 1
-        _log_once(("last_status_coerced", self._name),
-                  lambda: "%s: a value the row cannot hold as given (%s) "
-                          "is stored as %d (ai_row_counts "
-                          "last_status_coerced)"
-                          % (self._name, type(value).__name__, stored))
-        return stored
 
 
 def _push_owned_queued(obj, arg) -> None:
@@ -3449,202 +3377,6 @@ class OwnedKeptPresence(OwnedKept):
         _h.combat_set_i(h, self._id(), 0 if value is None else 1)
 
 
-class OwnedKeptInstance(OwnedKept):
-    """A script instance kept as itself (Stage 7c Task 3, spec §4.4;
-    generalised by Stage 9+10 Task A2, spec 2026-11-19-native-app-stage9-10
-    §4.2 A2; our design): the row holds its presence (`key`), its `id()`
-    (`addr_key`, 0 for None; the keep holds the object, so the address is
-    not reused while the row names it) and, for each method name in
-    `flags`, `_method_flag` of it into the matching `flag_keys` field,
-    decided from the instance's CLASS at the write (R14: an instance-level
-    method is not seen); the object sits in `<name>_keep`. Declared as:
-
-    - PreprocessingAI._preprocessing_instance (ain_pre_inst_set /
-      ain_pre_inst_addr, `select_gate`): also what the SelectTarget gate's
-      DamageEvent test is for its class (ain_pre_inst_damage_event,
-      `_damage_event_flag`), and every write clears the walk's SelectTarget
-      latch (ain_select_latched; 5c Task 4, PF10): a new instance is gated
-      afresh.
-    - PlainAI._script_instance (ain_script_inst_set / ain_script_inst_addr).
-    - ConditionScript._instance (cond_inst_set / cond_inst_addr; Activate /
-      Deactivate into cond_inst_activate / cond_inst_deactivate).
-
-    A `focus` field (the first two) has GotFocus / LostFocus's flags for
-    the node's FOCUS instance (aitree's focus_instance_of: `_script_instance`
-    when not None, else `_preprocessing_instance`), so they are written
-    from that instance, after the row and the keep, on every write of
-    either (`_write_focus_flags`)."""
-
-    def __init__(self, key, addr_key, flags=(), flag_keys=(),
-                 select_gate=False, focus=False, init=NO_INIT) -> None:
-        if len(flags) != len(flag_keys):
-            raise TypeError("one flag key per flag name")
-        super().__init__(int, key=key)
-        self._addr_key = addr_key
-        self._flags = tuple(zip(flags, flag_keys))
-        self._select_gate = select_gate
-        self._focus = focus
-        if init is not NO_INIT and init is not None:
-            raise TypeError("an OwnedKeptInstance's init is None (a row plan cannot "
-                            "name a referent)")
-        self._init = init
-
-    def _init_ops(self, value) -> tuple:
-        """`_row_write(h, None)` then, for a focus field, its focus flags:
-        on a fresh row every focus field reads None, so every flag is
-        METHOD_NONE (`_method_flag(None, ...)`)."""
-        ops = [(INIT_I, self._id(), 0), (INIT_I, _fid(self._addr_key), 0)]
-        if not self._focus:
-            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
-        if self._select_gate:
-            ops += [(INIT_I, _fid("ain_pre_inst_damage_event"),
-                     DAMAGE_EVENT_NONE),
-                    (INIT_I, _fid("ain_select_latched"), 0)]
-        if self._focus:
-            ops += [(INIT_I, _fid(key), METHOD_NONE) for _n, key in self._flags]
-        return tuple(ops), ()
-
-    def _present(self, h) -> bool:
-        return _h.combat_get_scalar(h, self._id(),
-                                    _push_code("PUSH_INT")) != 0
-
-    def _row_write(self, h, value) -> None:
-        # Every flag first: a class whose MRO walk raises writes nothing.
-        flags = () if self._focus else tuple(
-            (key, _method_flag(value, name)) for name, key in self._flags)
-        gate = _damage_event_flag(value) if (
-            self._select_gate and value is not None) else DAMAGE_EVENT_NONE
-        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
-        _h.combat_set_i(h, _fid(self._addr_key),
-                        0 if value is None else id(value))
-        for key, flag in flags:
-            _h.combat_set_i(h, _fid(key), flag)
-        if self._select_gate:
-            _h.combat_set_i(h, _fid("ain_pre_inst_damage_event"), gate)
-            _h.combat_set_i(h, _fid("ain_select_latched"), 0)
-
-    def _write(self, obj, h, value) -> None:
-        super()._write(obj, h, value)
-        if self._focus:
-            _write_focus_flags(obj, h, self, value)
-
-
-#: The focus instance's fields, in focus_instance_of's order (aitree.cc):
-#: `_script_instance` when not None, else `_preprocessing_instance`.
-_FOCUS_FIELDS = ("_script_instance", "_preprocessing_instance")
-
-
-def _write_focus_flags(obj, h, written, value) -> None:
-    """The node's focus-instance flags (`written._flags`: (method name, row
-    key) pairs, GotFocus / LostFocus) after focus field `written` took
-    `value` (Stage 9+10 Task A2; our design): the focus instance from the
-    node's owned focus fields in `_FOCUS_FIELDS` order, `value` standing
-    for `written` and every other one read through its descriptor (only a
-    node declaring both, a mod's multiple inheritance, reads one). A focus
-    field the node's class does not declare as a focus OwnedKeptInstance
-    is not read: the flags speak for the owned fields only."""
-    inst = None
-    cls = type(obj)
-    for name in _FOCUS_FIELDS:
-        field = _class_attr(cls, name)
-        if field is written:
-            inst = value
-        elif type(field) is not OwnedKeptInstance or not field._focus:
-            continue
-        else:
-            try:
-                inst = field._get_slow(obj)
-            except AttributeError:
-                inst = None         # never set
-        if inst is not None:
-            break
-    for name, key in written._flags:
-        _h.combat_set_i(h, _fid(key), _method_flag(inst, name))
-
-
-class OwnedKeptMethod(OwnedKept):
-    """PreprocessingAI._preprocessing_method (Stage 7c Task 3, spec §4.4;
-    our design): EVERY value is kept as itself, an exact str included (its
-    identity is what aitree's method_is_current and the visit locals
-    compare, so it is never read back from `_method_names`). The row holds
-    whether it is set (ain_pre_method_set, new in 7c: -1 alone could not
-    tell None from a value that is not an exact str), its truth
-    (ain_pre_method_truth) and an exact str's id in the append-only
-    method-name table (ain_pre_method_id; -1 any other value). A truth
-    test that raises raises at the assignment and writes nothing."""
-
-    def __init__(self, init=NO_INIT) -> None:
-        super().__init__(int, key="ain_pre_method_set")
-        if init is not NO_INIT and init is not None and type(init) is not str:
-            raise TypeError("an OwnedKeptMethod's init is an exact str or "
-                            "None")
-        self._init = init
-
-    def _init_ops(self, value) -> tuple:
-        """`_row_write(h, value)` and the keep (the value as itself)."""
-        ops = ((INIT_I, self._id(), 0 if value is None else 1),
-               (INIT_I, _fid("ain_pre_method_truth"), 1 if value else 0),
-               (INIT_I, _fid("ain_pre_method_id"), _method_id(value)))
-        return ops, (() if value is None else ((self._keep, value),))
-
-    def __set__(self, obj, value) -> None:
-        # The truth test runs ONCE per write, at the assignment (Task 3
-        # review M3): a raise writes nothing. On the main thread with a row
-        # it is handed to the row write; row-less or off the main thread
-        # the value is stored or queued as OwnedField's, and a queued
-        # write's drain takes the truth there (_row_write).
-        truth = 1 if value else 0
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None and _get_ident() == _MAIN_IDENT:
-            self._row_write(h, value, truth)
-            d.pop(self._name, None)
-            if value is None:
-                d.pop(self._keep, None)
-            else:
-                d[self._keep] = value
-        else:
-            self._store(obj, value)
-
-    def _present(self, h) -> bool:
-        return _h.combat_get_scalar(h, self._id(),
-                                    _push_code("PUSH_INT")) != 0
-
-    def _row_write(self, h, value, truth=None) -> None:
-        if truth is None:
-            truth = 1 if value else 0       # first: a raise writes nothing
-        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
-        _h.combat_set_i(h, _fid("ain_pre_method_truth"), truth)
-        _h.combat_set_i(h, _fid("ain_pre_method_id"), _method_id(value))
-
-
-class OwnedKeptCallable(OwnedKept):
-    """ConditionalAI._evaluation_function, the EvalFunc (Stage 7c Task 3,
-    spec §4.4; our design): the row holds its presence (ain_eval_fn_set)
-    and its `id()` (ain_eval_fn_addr, 0 for None; the keep holds the
-    function, so the address is not reused while the row names it)."""
-
-    def __init__(self, init=NO_INIT) -> None:
-        super().__init__(int, key="ain_eval_fn_set")
-        if init is not NO_INIT and init is not None:
-            raise TypeError("an OwnedKeptCallable's init is None (a row plan cannot "
-                            "name a referent)")
-        self._init = init
-
-    def _init_ops(self, value) -> tuple:
-        return ((INIT_I, self._id(), 0),
-                (INIT_I, _fid("ain_eval_fn_addr"), 0)), ()
-
-    def _present(self, h) -> bool:
-        return _h.combat_get_scalar(h, self._id(),
-                                    _push_code("PUSH_INT")) != 0
-
-    def _row_write(self, h, value) -> None:
-        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
-        _h.combat_set_i(h, _fid("ain_eval_fn_addr"),
-                        0 if value is None else id(value))
-
-
 class OwnedAiRoot(OwnedRef):
     """ShipClass._ai, the AI tree's root (Stage 7c Task 3, spec §2 row 10;
     our design): an OwnedRef("AiNode") over the Object row's `ai_root`
@@ -3663,166 +3395,6 @@ class OwnedAiRoot(OwnedRef):
             f = self._has_fid = _fid("has_ai")
         super()._write(obj, h, value)   # the ref and the keep (or raises)
         _h.combat_set_i(h, f, 0 if value is None else 1)
-
-
-def _edit_children_queued(obj, arg) -> None:
-    field, entries = arg
-    h = _h.handle_of(obj)
-    if h is not None:
-        field._set(obj, h, entries, False)
-    else:
-        obj.__dict__[field._name] = entries
-
-
-class OwnedChildList(_OwnedRefKind):
-    """A container node's `_ais` (PriorityListAI, SequenceAI, RandomAI),
-    OWNED by the row with a VERSION (Stage 7c Task 3, spec §5; our design).
-
-    Row: ain_ais (each member's AiNode handle in list order; -2 a member
-    with no AiNode row, None included, kept in order in the side list
-    `_ais_unnamed`), ain_ais_priority (a PriorityList's priorities, one per
-    entry) and ain_ais_version (the list's identity: a REBIND takes a fresh
-    one, an EDIT keeps it). The entries are kept alive in `_ais_keep` (a
-    tuple, the value as written).
-
-    Reads a fresh TUPLE: `((prio, node), ...)` for a PriorityList, else
-    `(node, ...)` (an in-place edit then raises AttributeError, §4.5).
-
-    Two writes (§5.2), both through `aitree_set_children`:
-    - a REBIND is an assignment through the descriptor (`self._ais = ...`:
-      __init__, PriorityList RemoveAI / RemoveAIByPriority, unpickling,
-      registration): a fresh version, Python's "a new list object". A loop
-      the walk has open on the old version has its pin take the old content
-      first (the stash, aitree.cc).
-    - an EDIT is `type(self)._ais.edit(self, entries)` (AddAI, Sequence
-      RemoveAI / RemoveAIByIndex): the version is kept, Python's in-place
-      append / sort / remove / pop.
-
-    Accepts any iterable; a PriorityList entry must be an exact tuple of
-    two whose first item is an exact int within int64 (5c's shape rule,
-    which AddAI's `int(priority)` always meets). Anything else raises
-    TypeError and is counted (setter_refusals). Off the main thread a write
-    is queued with its value (an edit stays an edit). forget_rows hands
-    back the tuple."""
-
-    def __init__(self, priority: bool = False, init=NO_INIT) -> None:
-        super().__init__("AiNode", list, "ain_ais")
-        self._priority = priority
-        self._prio_fid = None
-        if init is not NO_INIT and tuple(init) != ():
-            raise TypeError("an OwnedChildList's init is empty (a row plan "
-                            "cannot name a member)")
-        self._init = init
-
-    def _init_ops(self, value) -> tuple:
-        """An empty REBIND (the old `self._ais = []`): a fresh version. On
-        a fresh row no loop can pin its version (0, never issued), so the
-        rebind stashes nothing (aitree_set_children's stash)."""
-        return ((INIT_CHILDREN, self._id(), ()),), ()
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._side = name + "_unnamed"
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        if _owned_pending and _h.handle_of(obj) is not None \
-                and _get_ident() != _MAIN_IDENT:
-            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None:
-            try:
-                return self._row_value(d, h)
-            except ValueError:
-                pass            # a stale handle: the dict copy, if any
-        try:
-            return d[self._name]
-        except KeyError:
-            return self._off_row(obj)
-
-    def _row_value(self, d, h) -> tuple:
-        """The row's entries as a tuple (ValueError: a stale handle)."""
-        ids = _h.combat_get_ids(h, self._id())
-        if not ids:
-            return ()
-        unnamed = iter(d.get(self._side, ()))
-        members = [next(unnamed, None) if t == REF_UNREPRESENTABLE
-                   else _h.combat_row_object(t) for t in ids]
-        if not self._priority:
-            return tuple(members)
-        f = self._prio_fid
-        if f is None:
-            f = self._prio_fid = _fid("ain_ais_priority")
-        return tuple(zip(_h.combat_get_ids(h, f), members))
-
-    def _validate(self, value):
-        """The entries as a tuple, or TypeError (counted) for a value that
-        is not iterable or a PriorityList entry of another shape."""
-        try:
-            entries = tuple(value)
-            if self._priority:
-                for e in entries:
-                    if not (type(e) is tuple and len(e) == 2
-                            and type(e[0]) is int):
-                        raise TypeError(
-                            "a PriorityList entry is an exact (int, node) "
-                            "pair, not %r" % (e,))
-                    _int64(e[0])
-        except (TypeError, OverflowError) as e:
-            raise _cannot_hold(self, value, e) from None
-        return entries
-
-    def _write(self, obj, h, value) -> None:
-        self._set(obj, h, value, True)          # an assignment: a rebind
-
-    def edit(self, obj, entries) -> None:
-        """An in-place edit of `obj`'s list: the new entries written, the
-        version kept. Validated as an assignment is."""
-        value = self._validate(entries)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is None:
-            d[self._name] = value
-        elif _get_ident() != _MAIN_IDENT:
-            _queue_owned(obj, _edit_children_queued, (self, value),
-                         self._name)
-        else:
-            self._set(obj, h, value, False)
-
-    def _set(self, obj, h, entries, rebind: bool) -> None:
-        entries = tuple(entries)
-        if self._priority:
-            members = [e[1] for e in entries]
-            prios = [e[0] for e in entries]
-        else:
-            members = list(entries)
-            prios = []
-        ids = [_handle_of(m, "AiNode") for m in members]
-        d = obj.__dict__
-        # The old keep and side list go to the binding first: a rebind of a
-        # version a loop holds stashes them (aitree.cc, spec §5.4).
-        _h.aitree_set_children(h, ids, prios, rebind, d.get(self._keep),
-                               d.get(self._side))
-        d.pop(self._name, None)
-        unnamed = [m for m, t in zip(members, ids)
-                   if t == REF_UNREPRESENTABLE]
-        if unnamed:
-            d[self._side] = unnamed
-        else:
-            d.pop(self._side, None)
-        if entries:
-            d[self._keep] = entries     # liveness; replaced last
-        else:
-            d.pop(self._keep, None)
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._name not in d:
-            d[self._name] = self._row_value(d, h)
-        d.pop(self._side, None)
-        d.pop(self._keep, None)     # __dict__[name] holds them from here
 
 
 class NativeRefField(NativeField):
@@ -3979,11 +3551,11 @@ def _delete_owned_queued(obj, field) -> None:
 # Spec docs/superpowers/specs/2026-11-16-native-app-stage5c-node-table-design
 # .md §1 rows 3-4, R2, R7, R11; plan P10, P14 (our design). The method-name
 # table and the SelectTarget class flag the AI node's row holds. Stage 5c
-# mirrored the node fields (the __dict__ the truth, each write pushed);
-# since Stage 7c Task 3 the row OWNS them (OwnedKeptInstance /
-# OwnedKeptMethod / OwnedKeptCallable, OwnedChildList, OwnedRefList,
-# OwnedAiRoot), and 7c Task 4 deleted the mirrored kinds. The fields'
-# meanings are mirror.h's Field comment.
+# mirrored the node fields; since C runtime phase 2 Task 17 a node is a
+# native object (native/src/host/ai_native_objects.h) whose record owns
+# them, its C methods writing them; this module keeps only the method-name
+# table and the flag rules (read by the C twins in ai_mutators.cc). The
+# fields' meanings are mirror.h's Field comment.
 
 #: `_preprocessing_method` name -> ain_pre_method_id (our design).
 #: Append-only for the process: an id is never reused or dropped (reset()
@@ -4130,293 +3702,6 @@ _FUNCTION_TYPE = type(_damage_event_flag)
 
 def _exact_int64(v) -> bool:
     return type(v) is int and -_INT64_LIMIT <= v < _INT64_LIMIT
-
-
-def _store_memo_queued(obj, arg) -> None:
-    field, value = arg
-    field._store(obj, value)
-
-
-class _OwnedMemo(_OwnedAggregate):
-    """What EvalMemoField and ArityCacheField share. A subclass names its
-    row slots (`_set_key`, then `_slots`: ((key, how), ...), how "i" or
-    "ids") and `_entry(value)`: (held object, slot values) or None for no
-    entry; `_view(held, row values)` builds the read. With no row the
-    value sits in __dict__ as written (an entry) or is absent (no
-    entry)."""
-
-    _total = True
-    _set_key = ""
-    _slots: tuple = ()
-
-    def __init__(self) -> None:
-        super().__init__(None, key=self._set_key)
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._keep = name + "_keep"
-
-    def _validate(self, value):
-        if type(value) is not tuple or len(value) != 3:
-            raise _cannot_hold(self, value, "takes a 3-tuple")
-        return value
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        if _owned_pending and _h.handle_of(obj) is not None \
-                and _get_ident() != _MAIN_IDENT:
-            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None:
-            try:
-                return self._row_value(d, h)
-            except ValueError:
-                pass            # a stale handle: the dict copy, if any
-        try:
-            return d[self._name]
-        except KeyError:
-            return self._off_row(obj)
-
-    def _store(self, obj, value) -> None:
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is None:
-            if self._entry(value) is None:
-                d.pop(self._name, None)
-            else:
-                d[self._name] = value
-        elif _get_ident() != _MAIN_IDENT:
-            _queue_owned(obj, _store_memo_queued, (self, value), self._name)
-        else:
-            self._write(obj, h, value)
-
-    def _write(self, obj, h, value) -> None:
-        entry = self._entry(value)
-        d = obj.__dict__
-        set_fid = _fid(self._set_key)
-        if entry is None:
-            _h.combat_set_i(h, set_fid, 0)
-            d.pop(self._keep, None)
-            return
-        held, vals = entry
-        for (key, how), v in zip(self._slots, vals):
-            if how == "ids":
-                _h.combat_set_ids(h, _fid(key), v)
-            else:
-                _h.combat_set_i(h, _fid(key), v)
-        _h.combat_set_i(h, set_fid, 1)
-        d[self._keep] = held        # the address's liveness
-
-    def _row_value(self, d, h):
-        """The view from row `h` (ValueError: stale), or AttributeError."""
-        if _h.combat_get_scalar(h, _fid(self._set_key),
-                                _push_code("PUSH_INT")) == 0:
-            raise AttributeError(self._name)
-        vals = []
-        for key, how in self._slots:
-            if how == "ids":
-                vals.append(_h.combat_get_ids(h, _fid(key)))
-            else:
-                vals.append(_h.combat_get_scalar(h, _fid(key),
-                                                 _push_code("PUSH_INT")))
-        return self._view(d[self._keep], vals)
-
-    def _read(self, h):
-        raise TypeError("%s reads through _row_value" % self._name)
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._name not in d:
-            try:
-                d[self._name] = self._row_value(d, h)
-            except AttributeError:
-                pass                # no entry: nothing to hand back
-        d.pop(self._keep, None)
-
-    def _release(self, obj, h) -> None:
-        obj.__dict__.pop(self._name, None)
-
-
-class EvalMemoField(_OwnedMemo):
-    """ConditionalAI `_evalfn_cache`, `(eval_fn, key, status)` (Stage 5c
-    Task 4, spec R8, plan P14): ain_memo_fn_addr `id(eval_fn)` (eval_fn
-    held in `_evalfn_cache_keep`), ain_memo_key the key's ints,
-    ain_memo_status the status. An entry is stored only when the key is
-    an exact tuple of exact ints within int64 and the status an exact int
-    within int64; a bool, a float, a str, None or a bigger int stores no
-    entry (both walkers then call the EvalFunc again next time: a lost
-    saving, never a wrong answer). The read returns
-    `(eval_fn, key tuple, status)`."""
-
-    _set_key = "ain_memo_set"
-    _slots = (("ain_memo_fn_addr", "i"), ("ain_memo_key", "ids"),
-              ("ain_memo_status", "i"))
-
-    def _entry(self, value):
-        fn, key, status = value
-        if (type(key) is not tuple or not _exact_int64(status)
-                or not all(_exact_int64(a) for a in key)):
-            return None
-        return fn, (id(fn), list(key), status)
-
-    def _view(self, held, vals):
-        return (held, tuple(vals[1]), vals[2])
-
-
-class ArityCacheField(_OwnedMemo):
-    """PreprocessingAI `_preprocess_arity_cache`, `(inst, method, arity)`
-    (Stage 5c Task 4, spec R8): ain_arity_inst_addr `id(inst)` (inst held
-    in `_preprocess_arity_cache_keep`), ain_arity_method_id the method
-    name's id in the append-only table `_preprocessing_method` uses
-    (`_method_id`), ain_arity the arity. A str method is interned as an
-    exact str (`str.__str__`, which runs no override); an entry is stored
-    only for a str method and an exact int arity within int64 (the probe
-    only ever writes those: `getattr(inst, method)` refuses a non-str
-    first). The read returns `(inst, method, arity)` with the interned
-    exact str, which compares equal to the name it was written for."""
-
-    _set_key = "ain_arity_set"
-    _slots = (("ain_arity_inst_addr", "i"), ("ain_arity_method_id", "i"),
-              ("ain_arity", "i"))
-
-    def _entry(self, value):
-        inst, method, arity = value
-        if not isinstance(method, str) or not _exact_int64(arity):
-            return None
-        return inst, (id(inst), _method_id(str.__str__(method)), arity)
-
-    def _view(self, held, vals):
-        return (held, _method_names[vals[1]], vals[2])
-
-
-class RootNodeList(_OwnedAggregate):
-    """A root AI node's `_focused_preprocessors` / `_active_nodes` (Stage 5c
-    Task 8, spec R10, plan P20; our design): the node handles in list order
-    (`ain_focused` / `ain_active`, Ids) and a set flag, OWNED by the row,
-    which the walk's root end reads and writes in C.
-
-    Read: a fresh `list` of the members (through `aitree_object_of`); a
-    list never set raises AttributeError, so `getattr(root, name, ())` is
-    () as for a missing attribute. Write: any iterable of row-holding AI
-    nodes (anything else raises TypeError at the assignment, nothing
-    written; spec R3); the row takes their handles and the set flag, and
-    `__dict__["<name>_keep"]` is replaced, at the write, by a tuple of the
-    members with the root itself left out (P20: a root lists itself in
-    `_active_nodes`, and that self-reference would leave its death to the
-    cyclic collector). The keep holds the members strongly, as the list
-    did, so a member leaves when the next write drops it. The walk
-    rewrites the row and the keep (aitree.cc store_root_keep, by the same
-    rule) only when the list changed, so a settled walk writes nothing.
-    With no row the list sits in __dict__ as written;
-    forget_rows hands it back as a list; a pickle carries the list."""
-
-    def __init__(self, ids_key: str, set_key: str) -> None:
-        super().__init__(list, key=ids_key)
-        self._set_key = set_key
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._keep = name + "_keep"
-
-    def _validate(self, value):
-        try:
-            values = list(value)
-        except TypeError as e:
-            raise _cannot_hold(self, value, e) from None
-        for v in values:
-            if _node_handle(v, "AiNode") is None:
-                raise _cannot_hold(
-                    self, v, "a member with no AiNode row (every member "
-                    "must be an engine.appc.ai.ArtificialIntelligence; spec "
-                    "R3)")
-        return values
-
-    def _write(self, obj, h, values) -> None:
-        _h.combat_set_ids(h, _fid(self._key),
-                          [_node_handle(v, "AiNode") for v in values])
-        _h.combat_set_i(h, _fid(self._set_key), 1)
-        obj.__dict__[self._keep] = tuple(v for v in values if v is not obj)
-
-    def _read_view(self, h):
-        if _h.combat_get_scalar(h, _fid(self._set_key),
-                                _push_code("PUSH_INT")) == 0:
-            raise AttributeError(self._name)
-        ids = _h.combat_get_ids(h, _fid(self._key))
-        try:
-            return [_h.aitree_object_of(t) for t in ids]
-        except ValueError as e:
-            # A member's row is gone while the keep should hold it: not a
-            # stale holder (whose ValueError __get__ reads as "no row").
-            raise RuntimeError("%s: %s" % (self._name, e)) from None
-
-    def _read(self, h):
-        return self._read_view(h)
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._name not in d:
-            try:
-                d[self._name] = self._read_view(h)
-            except AttributeError:
-                pass                # never set: nothing to hand back
-        d.pop(self._keep, None)     # __dict__[name] holds them from here
-
-
-class OwnedPresentBool(_OwnedAggregate):
-    """A bool that is ABSENT until first written, the row OWNS (native App
-    layer Stage 9+10 Task B4; our design): ArtificialIntelligence.
-    `_done_event_fired`, which the AI roster's root end reads and sets in C
-    (aitree.cc, `ain_done_fired`). The row holds the truth (`<key>`, 0 / 1)
-    and a presence flag (`<set_key>`) that every write sets. Never written,
-    a read raises AttributeError as a plain attribute's (so `getattr(ai,
-    "_done_event_fired", False)` is False). A write takes any value with a
-    truth value, stored as `bool(value)` (a raising truth test raises
-    TypeError, nothing written); it reads back True or False. Off the main
-    thread a write is queued with its value. With no row it is a plain
-    __dict__ attribute; forget_rows hands back the bool, or nothing for an
-    absent one."""
-
-    def __init__(self, key: str, set_key: str) -> None:
-        super().__init__(bool, key=key)
-        self._set_key = set_key
-        self._fids = None
-
-    def _ids(self) -> tuple:
-        f = self._fids
-        if f is None:
-            f = self._fids = (_fid(self._key), _fid(self._set_key),
-                              _push_code("PUSH_INT"))
-        return f
-
-    def _validate(self, value):
-        try:
-            return bool(value)
-        except (TypeError, ValueError) as e:
-            raise _cannot_hold(self, value, e) from None
-
-    def _write(self, obj, h, value) -> None:
-        f = self._ids()
-        _h.combat_set_i(h, f[0], 1 if value else 0)
-        _h.combat_set_i(h, f[1], 1)
-
-    def _read_view(self, h):
-        f = self._ids()
-        if not _h.combat_get_scalar(h, f[1], f[2]):
-            raise AttributeError(self._name)
-        return bool(_h.combat_get_scalar(h, f[0], f[2]))
-
-    def _read(self, h):
-        return self._read_view(h)
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._name not in d:
-            try:
-                d[self._name] = self._read_view(h)
-            except AttributeError:
-                pass                # never set: it stays absent
 
 
 #: `_watch_checks` of a pulse weapon whose watcher it does not own: K0 then
@@ -5528,228 +4813,6 @@ def _refuse_hidden(cls, refs, scalars) -> None:
 
 # ── Row plans: one init call per AI / condition row (Stage 9+10 Task A3) ─────
 
-class RowPlan:
-    """A type's row plan (spec 2026-11-19-native-app-stage9-10 §4.2 A3; our
-    design), built at its first construction by `row_plan`:
-
-    - `kind`: "AiNode" or "Condition";
-    - `flags`: the row's class facts, `_flags`' (an AiNode's `ain_kind`,
-      `ain_isa` and `ain_hook`; a condition's `cond_hook`);
-    - `inits`: ((name, field, value), ...) every owned field with an
-      `init=`, base class first and each class's fields in declaration
-      order: what the old `__init__` chain assigned (the ship ref is the
-      init call's argument, not here);
-    - `template`: what `_h.ai_node_init` / `_h.condition_init` copy into a
-      fresh row, `(kind id, ops, keeps)`: ops `(code, field id, value)`
-      (INIT_*: the flags, then an AiNode's ship ref, then each init's
-      `_init_ops`), keeps `((dict key, value), ...)` set into the new
-      object's `__dict__` after them.
-
-    ORDER (our design): the template and the fallback `_init_by_assignment`
-    both write `inits` in base-class-first declaration order, NOT the old
-    chain's statement order (spec §4.2 A3 asked for the chain's order;
-    e.g. ArtificialIntelligence's `_status` now comes before
-    `_interruptable`, and every init before the constructors' plain
-    attributes). Ruled by the controller 2026-11-19 (A3 review M1,
-    progress.md): accepted, because the row it leaves is the same either
-    way: each op writes its own field, except the focus flags, which every
-    focus field's op writes with the same METHOD_NONE, and the template's
-    stores are not observable to Python. A future owned field whose write
-    reads another owned field (as the focus fields' do) would see a
-    different neighbour value than the chain's order gave it: re-check
-    this then.
-
-    ACCEPTED DIVERGENCES from the old chain, foreign subclasses only (our
-    design; no engine, SDK or local mod class subclasses the AI or
-    condition classes, A3 report and review greps):
-    1. a subclass defining `__setattr__` no longer sees the owned fields'
-       assignments at construction (the template writes the row directly);
-    2. a subclass skipping an intermediate `__init__` (calling
-       `ArtificialIntelligence.__init__` straight from a PreprocessingAI
-       subclass) now gets that class's init values (e.g.
-       `_preprocessing_method` "") where it used to read row defaults;
-    3. a subclass REDECLARING an owned field (A3 review M2): the init is
-       the winning descriptor's own, not the base constructor's value. The
-       old chain wrote the base's value through the subclass's descriptor;
-       now a redeclaration without `init=` reads the row default (e.g.
-       `_interruptable` False, not ArtificialIntelligence's True; checked
-       2026-11-19), and one with its own `init=` gets that value instead
-       of the base's. Observable only where the init differs from the row
-       default (`_loops_remaining` does not: both 1)."""
-
-    __slots__ = ("kind", "flags", "inits", "template")
-
-    def __init__(self, kind, flags, inits, template) -> None:
-        self.kind = kind
-        self.flags = flags
-        self.inits = inits
-        self.template = template
-
-
-_row_plans: dict = {}
-
-
-def row_plan(cls, kind: str) -> RowPlan:
-    """`cls`'s row plan for a row of `kind` ("AiNode" / "Condition"),
-    built once and cached (cleared by `clear_row_plans`). A class that hides
-    a mirrored field raises register()'s TypeError and stores no plan, so
-    every construction raises, as before. The C init (ai_row_init.cc) calls
-    it at a type's first construction and keeps its own copy of the
-    template."""
-    plan = _row_plans.get((cls, kind))
-    if plan is None:
-        plan = _build_row_plan(cls, kind)
-        _row_plans[(cls, kind)] = plan
-    return plan
-
-
-def _build_row_plan(cls, kind: str) -> RowPlan:
-    refs, scalars = _hidden_fields(cls)
-    if refs or scalars:
-        _refuse_hidden(cls, refs, scalars)
-    flags = _ai_flags(cls, kind)
-    winners = dict(_fields_of(cls))
-    inits = []
-    for klass in reversed(cls.__mro__):
-        for name, attr in vars(klass).items():
-            if winners.get(name) is attr and getattr(
-                    attr, "_init", NO_INIT) is not NO_INIT:
-                inits.append((name, attr, attr._init))
-    ops = [(INIT_I, _fid(k), v) for k, v in flags.items()]
-    keeps = []
-    if kind == "AiNode":
-        ship = winners["_ship"]
-        ops.append((INIT_SHIP, ship._id(), ship._keep))
-    for _name, field, value in inits:
-        o, k = field._init_ops(value)
-        ops.extend(o)
-        keeps.extend(k)
-    return RowPlan(kind, flags, tuple(inits),
-                   (_kind(kind), tuple(ops), tuple(keeps)))
-
-
-def clear_row_plans() -> None:
-    """Drop every row plan, Python's and the C init's (each keys its class
-    strongly): reset() and the per-test reset."""
-    _row_plans.clear()
-    if _h is not None and hasattr(_h, "ai_row_plans_clear"):
-        _h.ai_row_plans_clear()
-
-
-def _init_by_assignment(obj, kind: str, ship=None) -> int:
-    """The row made as the old `__init__` chain made it: register(), then
-    the ship ref and every init value assigned through its descriptor (in
-    the chain's place, the base constructor's first statement, and in the
-    plan's base-class-first declaration order, not the chain's statement
-    order: RowPlan's ORDER, the same final row). The C init
-    takes this path when the template cannot stand for it (our design;
-    §4.2 A3's "no pre-configure fallback" keeps the deferred path): before
-    configure() (register defers, the values wait in __dict__ for
-    configure's push), a constructor run again on an object with a row,
-    and a subclass that filled its __dict__ before its super().__init__
-    (register pushes what it set first). Returns the row handle, -1 for
-    none yet."""
-    register(obj, kind)
-    plan = row_plan(type(obj), kind)
-    if kind == "AiNode":
-        obj._ship = ship
-    for name, _field, value in plan.inits:
-        setattr(obj, name, value)
-    h = _h.handle_of(obj)
-    return -1 if h is None else h
-
-
-def _ai_hook(cls) -> int:
-    """ain_hook (spec §4.2 A2): 0 when the type's `_on_activated` and
-    `_on_deactivated` are ArtificialIntelligence's, 1 ConditionalAI's, 2
-    anything else (a class answering attributes through a
-    `__getattribute__` of its own too: `_class_method_flag`'s rule)."""
-    return _hook_kind(cls, ("_on_activated", "_on_deactivated"), "ai")
-
-
-def _cond_hook(cls) -> int:
-    """cond_hook (spec §4.2 A2): 0 when the type's `SetActive` and
-    `SetInactive` are TGCondition's, 1 ConditionScript's, 2 foreign."""
-    return _hook_kind(cls, ("SetActive", "SetInactive"), "cond")
-
-
-def _hook_kind(cls, names, key) -> int:
-    """0 / 1 when `cls`'s `names` are exactly the base's / the stock
-    class's methods as `freeze_stock_hooks` took them (a stock class patched
-    since reads as its own: 2), else 2. ConditionScript's (key "cond", 1)
-    also needs its super() target to be TGCondition's own for both names
-    (`_super_is_stock`; B1 review I-1)."""
-    if _class_attr(cls, "__getattribute__") is not _OBJECT_GETATTRIBUTE:
-        return 2
-    if key not in _STOCK_HOOKS:
-        freeze_stock_hooks()
-    got = tuple(_class_attr(cls, n) for n in names)
-    for k, want in enumerate(_STOCK_HOOKS[key]):
-        if all(g is w for g, w in zip(got, want)):
-            if key == "cond" and k == 1 and not all(
-                    _super_is_stock(cls, n, base_fn) for n, base_fn in
-                    zip(names, _STOCK_HOOKS["cond"][0])):
-                return 2
-            return k
-    return 2
-
-
-def _super_is_stock(cls, name, want) -> bool:
-    """ConditionScript's `super().<name>()` on an instance of `cls` would
-    run TGCondition's own `want`: the next class after ConditionScript in
-    `cls.__mro__` defining `name` is TGCondition, defining exactly `want`
-    (a patch on TGCondition, or a mixin between them, is not; B1 review
-    I-1). condition_edges.cc super_is_stock is its C twin."""
-    tg, cs = _STOCK_HOOKS["cond_classes"]
-    mro = cls.__mro__
-    if cs not in mro:
-        return False
-    for klass in mro[mro.index(cs) + 1:]:
-        if name in klass.__dict__:
-            return klass is tg and klass.__dict__[name] is want
-    return False
-
-
-def refresh_verdicts(obj) -> None:
-    """Decide `obj`'s row verdicts again from its classes as they are NOW
-    (native App layer Stage 9+10 Task B1, A3 review M5; our design). The
-    walk calls this (the `refresh_verdict` op) when its native check
-    (native/src/host/condition_edges.cc verdict_current) cannot confirm a
-    verdict that would let it SKIP a Python call -- a method patched onto
-    the class or a base since the verdict was cached -- and follows the row
-    as this leaves it. An AiNode: `ain_hook`. A condition: `cond_hook`, and
-    its `_instance`'s Activate / Deactivate flags. A hook verdict that
-    changed also drops the row plans (Python's and the C init's), so the
-    next row of that type is built with the new one. An AiNode's focus
-    flags (`ain_focus_got` / `ain_focus_lost`, Stage 9+10 Task B2) are
-    written again from its focus instance as it is now."""
-    h = _h.handle_of(obj)
-    if h is None:
-        return
-    cls = type(obj)
-    ai_node, condition = _ai_kinds()
-    k = h >> _KIND_SHIFT
-    if k == ai_node:
-        field, hook = "ain_hook", _ai_hook(cls)
-    elif k == condition:
-        field, hook = "cond_hook", _cond_hook(cls)
-    else:
-        return
-    if hook != _h.combat_get_scalar(h, _fid(field), _push_code("PUSH_INT")):
-        _h.combat_set_i(h, _fid(field), hook)
-        clear_row_plans()
-    if k == condition:
-        descr = _class_attr(cls, "_instance")
-        if isinstance(descr, OwnedKeptInstance):
-            descr._row_write(h, obj._instance)
-        return
-    for name in _FOCUS_FIELDS:
-        descr = _class_attr(cls, name)
-        if type(descr) is OwnedKeptInstance and descr._focus:
-            _write_focus_flags(obj, h, descr, getattr(obj, name))
-            return
-
-
 #: The stock hook methods a row's hook verdict names (Stage 9+10 Task B1):
 #: frozen when engine.appc.ai finishes importing (`freeze_stock_hooks`), so
 #: a later patch of a STOCK class's own method reads as a class of its own
@@ -5776,16 +4839,6 @@ def freeze_stock_hooks() -> None:
     _h.aitree_set_stock_hooks(*(f for key in ("ai", "cond")
                                 for pair in _STOCK_HOOKS[key] for f in pair),
                               ai.TGCondition, ai.ConditionScript)
-
-
-def _ai_flags(cls, kind: str) -> dict:
-    """An AI row's class facts (`_flags`): per type, as the class is when
-    its plan is built or its row registers (Stage 5c P5: a `__class__`
-    reassignment later is not seen)."""
-    if kind == "AiNode":
-        return {"ain_kind": _h.aitree_kind_of(cls), "ain_isa": _ain_isa(cls),
-                "ain_hook": _ai_hook(cls)}
-    return {"cond_hook": _cond_hook(cls)}
 
 
 # ── Rows ─────────────────────────────────────────────────────────────────────
@@ -5991,9 +5044,12 @@ def forget_rows() -> None:
     # (`_target_ship`, `_mount_key`'s) are read back through the row object
     # table, which combat_rows_clear empties below.
     torpedo_table_clear()   # owned torpedo values handed back first
+    native_kinds = (_kind("Property"), _kind("AiNode"), _kind("Condition"))
     for handle, obj in row_objects():
-        if (handle >> _KIND_SHIFT) == _kind("Property"):
-            continue    # a template's record is no row: it stays (Task 7)
+        if (handle >> _KIND_SHIFT) in native_kinds:
+            # A template's, AI node's or condition's record is no row: it
+            # stays (phase 2 Tasks 7, 17).
+            continue
         hand_back_owned(obj)        # the rows are still readable here
         obj.__dict__.pop("_native_pieces_state", None)
     # THE ROW OBJECT TABLE (every kind, the AI walk's included): no row is
@@ -6252,8 +5308,7 @@ class _QueuedShadow:
 
 def _queued_field(fn, arg):
     """The owned field a queued entry writes, or None (not an owned write)."""
-    if fn is _push_owned_queued or fn is _set_at_queued \
-            or fn is _store_memo_queued or fn is _edit_children_queued:
+    if fn is _push_owned_queued or fn is _set_at_queued:
         return arg[0]
     if fn is _delete_owned_queued:
         return arg
@@ -6282,8 +5337,6 @@ def _queued_view(field, obj):
         pass                            # stale, or absent: none to start from
     for fn, arg in entries:
         if fn is _push_owned_queued:
-            arg = (arg[0], _copy_queued(arg[1]))
-        elif fn is _store_memo_queued:
             arg = (arg[0], _copy_queued(arg[1]))
         try:
             fn(shadow, arg)             # its row-less path: no row write
@@ -6620,13 +5673,6 @@ def _posed_flag(ship) -> int:
 
 def _flags(obj, h) -> dict:
     k = h >> _KIND_SHIFT
-    ai_node, condition = _ai_kinds()
-    if k == ai_node:
-        # The walk's handler kind, the stock classes the type subclasses
-        # (Stage 5c P5; our design) and its hook kind (Stage 9+10 A3).
-        return _ai_flags(type(obj), "AiNode")
-    if k == condition:
-        return _ai_flags(type(obj), "Condition")
     if k == _kind("Object"):
         from engine.appc.nebula import MetaNebula
         from engine.appc.objects import DamageableObject
@@ -6682,27 +5728,6 @@ def _flags(obj, h) -> dict:
                 # The native warp-state step's bodies (R5, per type).
                 "warp_in_kind": _warp_in_kind(type(obj))}
     return {}
-
-
-_ain_isa_by_type: dict = {}
-# The stock node classes by handler kind (aitree.cc's Kind order, 1-7).
-_AIN_STOCK = ("PlainAI", "PriorityListAI", "SequenceAI", "RandomAI",
-              "ConditionalAI", "PreprocessingAI", "BuilderAI")
-
-
-def _ain_isa(cls) -> int:
-    """Bit k-1 set when `cls` subclasses the stock engine.appc.ai node
-    class of handler kind k (Stage 5c P5; our design): a BuilderAI has the
-    PreprocessingAI bit too. Decided once per type."""
-    isa = _ain_isa_by_type.get(cls)
-    if isa is None:
-        from engine.appc import ai
-        isa = 0
-        for bit, name in enumerate(_AIN_STOCK):
-            if issubclass(cls, getattr(ai, name)):
-                isa |= 1 << bit
-        _ain_isa_by_type[cls] = isa
-    return isa
 
 
 _nebula_stock_by_type: dict = {}

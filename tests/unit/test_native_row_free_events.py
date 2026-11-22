@@ -14,7 +14,8 @@ native token, so the replacement must free on exactly the same events:
   made there, the free is applied only at the main thread's drain;
 - forget_rows() (the test wipe before a combat_clear) leaves an object
   row-less: its later death frees no row of the rebuilt mirror (its
-  transform slot is still freed);
+  transform slot is still freed); an AI node's or condition's record is
+  not the mirror's (C runtime phase 2 Task 17) and outlives the wipe;
 - a constructor whose registration raises leaks no row and no slot.
 
 Kinds: Object (the row and its transform slot together), Subsystem,
@@ -41,6 +42,9 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 
 KINDS = ("Object", "Subsystem", "AiNode", "Condition")
+# The kinds the mirror's wipe and the Python register() path still own;
+# an AI node or condition is its own record, made by its C __init__.
+MIRROR_KINDS = ("Object", "Subsystem")
 
 
 @pytest.fixture(autouse=True)
@@ -326,7 +330,7 @@ def test_an_allocation_triggered_collection_on_another_thread_records(
 
 # ── forget_rows: a row-less object frees nothing of the rebuilt mirror ───────
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", MIRROR_KINDS)
 def test_after_forget_rows_a_death_frees_no_row_of_the_rebuilt_mirror(kind):
     old = _make(kind)
     old_h, xform = _row(old)
@@ -346,6 +350,24 @@ def test_after_forget_rows_a_death_frees_no_row_of_the_rebuilt_mirror(kind):
     assert not [e for e in log if e[1] in handles]
     if xform is not None:
         assert not _slot_live(xform)        # the store was not cleared
+
+
+@pytest.mark.parametrize("kind", ("AiNode", "Condition"))
+def test_a_record_outlives_the_wipe_and_frees_at_its_death(kind):
+    """Task 17: forget_rows() + combat_clear() leave an AI node's or
+    condition's record (its C __init__ made it; the mirror never owned
+    it); its death then frees exactly that record at the drain."""
+    obj = _make(kind)
+    h = handle_of(obj)
+    _forget_id(obj)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert handle_of(obj) == h and nc._live(h)
+    del obj
+    gc.collect()
+    nc.drain()
+    _assert_freed(h, None)
 
 
 # ── A registration that raises: no leaked row, no leaked slot ───────────────
@@ -387,31 +409,12 @@ def _raising_push(made):
     return push_all
 
 
-def _make_early(kind):
-    """An AI node / condition whose class fills its __dict__ before its
-    super().__init__: its row is made by register() and the old chain's
-    writes (native_combat._init_by_assignment; Stage 9+10 Task A3)."""
-    from engine.appc.ai import PlainAI, TGCondition
-
-    class EarlyNode(PlainAI):
-        def __init__(self):
-            self.early = 1
-            super().__init__()
-
-    class EarlyCondition(TGCondition):
-        def __init__(self):
-            self.early = 1
-            super().__init__()
-    return EarlyNode() if kind == "AiNode" else EarlyCondition()
-
-
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", MIRROR_KINDS)
 def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     """The row is made, then its first push raises: the half-built object
-    is dropped, and its row (and an Object's slot) with it. An AI node or
-    condition is given its row by register() only when its constructor
-    cannot take the row init's template (Stage 9+10 Task A3): here a class
-    that fills its dict first."""
+    is dropped, and its row (and an Object's slot) with it. (An AI node or
+    condition makes no push: its C __init__ fills its record, Task 17;
+    test_a_c_init_raising_after_the_record_frees_it is its case.)"""
     store = _store()
     gc.collect()
     nc.drain()
@@ -419,10 +422,7 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     made = []
     monkeypatch.setattr(nc, "_push_all", _raising_push(made))
     try:
-        if kind in ("AiNode", "Condition"):
-            _make_early(kind)
-        else:
-            _make(kind)
+        _make(kind)
     except RuntimeError:
         pass
     else:
@@ -441,10 +441,11 @@ def test_a_registration_raising_after_the_row_frees_it(kind, monkeypatch):
     assert sys.exc_info() == (None, None, None)
 
 
-def test_a_row_init_raising_after_the_row_frees_it():
-    """Stage 9+10 Task A3: the row init makes the row, then its template's
-    ship ref names a freed Object row and raises (the binding's ValueError):
-    the half-built node is dropped, and its row with it."""
+def test_a_c_init_raising_after_the_record_frees_it():
+    """Task 17 (was Stage 9+10 Task A3's row init): the C __init__ makes
+    the record, then the ship ref names a freed Object row and raises (the
+    binding's ValueError): the half-built node is dropped, and its record
+    with it."""
     from engine.appc.ai import PlainAI
     from engine.appc.objects import ObjectClass
     gone = ObjectClass()
@@ -459,20 +460,12 @@ def test_a_row_init_raising_after_the_row_frees_it():
         pass
     ship = Stale()
     native_set_handle(ship, dead)
-    try:
-        PlainAI(ship)
-    except ValueError as e:
-        # The constructor's frame (never this one's: a snapshot of the
-        # running frame's locals would hold the traceback).
-        tb = e.__traceback__.tb_next
-        while tb is not None and "self" not in tb.tb_frame.f_locals:
-            tb = tb.tb_next
-        h = handle_of(tb.tb_frame.f_locals["self"])
-        del e, tb
-    else:
-        pytest.fail("the row init did not raise")
-    assert nc._live(h)                  # made before the raise
+    node = PlainAI.__new__(PlainAI)
+    with pytest.raises(ValueError, match="stale"):
+        node.__init__(ship)
+    h = handle_of(node)
+    assert h is not None and nc._live(h)    # made before the raise
+    del node
     gc.collect()
     nc.drain()
     _assert_freed(h, None)
-    assert sys.exc_info() == (None, None, None)

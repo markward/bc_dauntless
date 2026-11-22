@@ -11,6 +11,7 @@ from engine.appc.actions import (
     TGActionManager, TGObjPtrEvent, TGObjPtrEvent_Create,
     TGAction_Cast,
 )
+from tests.helpers import ai_fields
 
 
 # ── TGAction base ──────────────────────────────────────────────────────────────
@@ -327,7 +328,7 @@ def test_tg_condition_action_add_condition_subscribes():
     cond = TGCondition()
     ca.AddCondition(cond)
     # Underlying TGCondition wired up to invoke ConditionChanged.
-    assert ca in cond._live_handlers()
+    assert ca in ai_fields.live_handlers(cond)
 
 
 def test_tg_condition_action_completes_on_condition_change():
@@ -345,7 +346,7 @@ def test_tg_condition_action_play_evaluates_existing_truthy_status():
     from engine.appc.ai import TGCondition
     ca = App.TGConditionAction_Create()
     cond = TGCondition()
-    cond._status = 1   # bypass handler firing for setup
+    ai_fields.set(cond, "_status", 1)  # bypass handler firing for setup
     ca.AddCondition(cond)
     ca.Play()
     assert ca.GetState() == App.TGConditionAction.TGCA_COMPLETED

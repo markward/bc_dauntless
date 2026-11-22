@@ -24,7 +24,7 @@ def test_marking_a_ship_dead_dispatches_lost_focus_and_detaches_the_tree():
     ship = ShipClass(); ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ship, "Doomed")
     leaf = _Leaf()
-    plain = PlainAI_Create(ship, "Leaf"); plain._script_instance = leaf
+    plain = PlainAI_Create(ship, "Leaf"); plain.SetScriptInstance(leaf)
     ship.SetAI(plain)
     tick_ai(plain, 0.0)                      # gains focus
     done_events = []

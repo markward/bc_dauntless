@@ -18,7 +18,7 @@ from engine.ui.ai_inspector_model import serialize_ai_tree, collect_all_ship_ai
 def test_serialize_plain_ai_leaf():
     leaf = ai_mod.PlainAI_Create(None, "ChaseEnemy")
     leaf.SetScriptModule("FollowObject")
-    leaf._next_update_time = 12.5
+    ai_fields.set(leaf, "_next_update_time", 12.5)
     d = serialize_ai_tree(leaf)
     assert d["name"] == "ChaseEnemy"
     assert d["type"] == "PlainAI"
@@ -33,7 +33,7 @@ def test_cadence_diagnostics_read_the_owned_due_time():
     layer Stage 5c (nothing in __dict__): the cadence diagnostics read it as
     an attribute, so a non-leaf node shows them too."""
     pre = ai_mod.PreprocessingAI_Create(None, "Pre")
-    pre._next_update_time = 12.5
+    ai_fields.set(pre, "_next_update_time", 12.5)
     assert "_next_update_time" not in pre.__dict__  # owned-guard: the owned invariant
     now = float(App.g_kUtopiaModule.GetGameTime())
     d = serialize_ai_tree(pre)
@@ -43,17 +43,17 @@ def test_cadence_diagnostics_read_the_owned_due_time():
 
 def test_serialize_status_mapping():
     leaf = ai_mod.PlainAI_Create(None, "L")
-    leaf._status = ai_mod.ArtificialIntelligence.US_DONE
+    ai_fields.set(leaf, "_status", ai_mod.ArtificialIntelligence.US_DONE)
     assert serialize_ai_tree(leaf)["status"] == "DONE"
-    leaf._status = ai_mod.ArtificialIntelligence.US_DORMANT
+    ai_fields.set(leaf, "_status", ai_mod.ArtificialIntelligence.US_DORMANT)
     assert serialize_ai_tree(leaf)["status"] == "DORMANT"
-    leaf._status = ai_mod.ArtificialIntelligence.US_INVALID
+    ai_fields.set(leaf, "_status", ai_mod.ArtificialIntelligence.US_INVALID)
     assert serialize_ai_tree(leaf)["status"] == "INVALID"
 
 
 def test_serialize_focus_true():
     leaf = ai_mod.PlainAI_Create(None, "L")
-    leaf._has_focus = True
+    ai_fields.set(leaf, "_has_focus", True)
     assert serialize_ai_tree(leaf)["focus"] is True
 
 
@@ -63,14 +63,14 @@ def test_serialize_sequence_with_children():
     plain.SetScriptModule("Flee")
     cond = ai_mod.ConditionalAI_Create(None, "Gate")
     c = ai_mod.TGCondition()
-    c._name = "InRange"
+    ai_fields.set(c, "_name", "InRange")
     c.SetStatus(1)
     cond.AddCondition(c)
     inner = ai_mod.PlainAI_Create(None, "Inner")
     cond.SetContainedAI(inner)
     seq.AddAI(plain)
     seq.AddAI(cond)
-    seq._current_index = 1
+    ai_fields.set(seq, "_current_index", 1)
 
     d = serialize_ai_tree(seq)
     assert d["name"] == "Seq"
@@ -99,7 +99,7 @@ def test_serialize_sequence_default_current_index():
 def test_serialize_priority_list_marks_active_child():
     pl = ai_mod.PriorityListAI_Create(None, "PL")
     low = ai_mod.PlainAI_Create(None, "Low")
-    low._status = ai_mod.ArtificialIntelligence.US_DONE
+    ai_fields.set(low, "_status", ai_mod.ArtificialIntelligence.US_DONE)
     high = ai_mod.PlainAI_Create(None, "High")  # ACTIVE -> first non-done
     pl.AddAI(low, 10)
     pl.AddAI(high, 20)
@@ -117,7 +117,7 @@ def test_serialize_random_ai_marks_current_child():
     b = ai_mod.PlainAI_Create(None, "B")
     r.AddAI(a)
     r.AddAI(b)
-    r._current_child = b
+    ai_fields.set(r, "_current_child", b)
     d = serialize_ai_tree(r)
     assert d["type"] == "RandomAI"
     names_current = [(c["name"], c["current"]) for c in d["children"]]
@@ -187,6 +187,7 @@ def test_collect_all_ship_ai_empty_when_no_ships():
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import PhaserSystem, TorpedoSystem, TorpedoTube
 from engine.appc.weapon_subsystems import PhaserBank, TorpedoAmmoType
+from tests.helpers import ai_fields
 
 
 def _two_ship_set():

@@ -43,7 +43,20 @@ DICT_READS = frozenset((
 #: row handle (C runtime phase 2 Task 5: `_dauntless_host.handle_of`), and a
 #: property template's physical parent (Task 7: a typed member of its
 #: record, read by its C function).
-NATIVE_READS = frozenset(("handle", "_physical_parent"))
+NATIVE_READS = frozenset(("handle", "_physical_parent",
+                          # AI node record members (C runtime phase 2
+                          # Task 17): the native field read.
+                          "_ship", "_has_focus", "_paused", "_interruptable",
+                          "_conditions"))
+
+#: An AI node member's App read (its old attribute's value), by name.
+_AI_MEMBER_READS = {
+    "_ship": lambda o: o.GetShip(),
+    "_has_focus": lambda o: bool(o.HasFocus()),
+    "_paused": lambda o: bool(o.IsPaused()),
+    "_interruptable": lambda o: bool(o.IsInterruptable()),
+    "_conditions": lambda o: tuple(o.GetConditions()),
+}
 
 #: The registered names no object of a stepped k1_fight world holds (a warp
 #: flight, an articulated part, an event, a set's lists, ...): checked by
@@ -185,6 +198,11 @@ def _old_read(obj, name):
         if not isinstance(obj, TGModelProperty):
             raise AttributeError(name)
         return obj.GetPhysicalParent()
+    if name in _AI_MEMBER_READS:
+        from engine.appc.ai import ArtificialIntelligence
+        if not isinstance(obj, ArtificialIntelligence):
+            return getattr(obj, name)
+        return _AI_MEMBER_READS[name](obj)
     if name in NATIVE_READS:
         import _dauntless_host as _h
         h = _h.handle_of(obj)

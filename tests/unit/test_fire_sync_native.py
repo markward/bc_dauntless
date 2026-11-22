@@ -39,6 +39,7 @@ from engine.core import ids
 from engine.rocks import density, far_tier
 from tests.helpers import fire_diff, fire_glue_oracle, rowless
 from tests.helpers.attr_view import AttrView
+from tests.helpers import ai_fields
 
 _h = importlib.import_module("_dauntless_host")
 
@@ -301,7 +302,7 @@ def _missing_link(case):
         elif case == "ship_gone":
             # The AI's ship deleted between ticks: the node no longer has
             # one.
-            w.node._ship = None
+            ai_fields.set(w.node, "_ship", None)
         elif case == "ship_left_its_set":
             w.set.RemoveObjectFromSet("Galaxy")
         elif case == "target_left_its_set":

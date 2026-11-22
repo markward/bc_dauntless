@@ -11,8 +11,8 @@ value and side effect; the class default's class read, instance write and
 `del`; `contains` and `_lookup`; and the invariant that no owned field's
 own name is a key of the object's `__dict__` while its row lives (OwnedRef
 -2 and the side lists included). Also: OwnedRef's `lazy=`, the `_children`
-generation hook, `_row_state` dropping `*_unnamed`, and the three read
-bindings. Boots nothing."""
+generation hook and the three read bindings (`_row_state` left with the
+AI descriptors, C runtime phase 2 Task 17: a node pickles its members). Boots nothing."""
 from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import threading
 
@@ -203,12 +203,23 @@ def test_existing_validating_kinds_count_their_refusals():
 
 
 def test_memo_and_root_list_refusals_are_counted():
-    """Review M1: the AI memo and root-list kinds raise through
-    `_cannot_hold` too."""
+    """Review M1: the AI memo and root-list writes raise through
+    `_cannot_hold`'s rule too. They are C members since C runtime phase 2
+    Task 17 (no attribute: written through tests/helpers/ai_fields), and
+    their refusal is counted the same way and writes nothing."""
     from engine.appc.ai import ConditionalAI, PlainAI
+    from tests.helpers import ai_fields
     root, cond = PlainAI(), ConditionalAI()
-    _refused(root, "_active_nodes", [_Plain()])     # no AiNode row
-    _refused(cond, "_evalfn_cache", "not a 3-tuple")
+    for o, name, bad in ((root, "_active_nodes", [_Plain()]),   # no record
+                         (cond, "_evalfn_cache", "not a 3-tuple")):
+        before = nc.setter_refusals().get(name, 0)
+        with pytest.raises(AttributeError):
+            ai_fields.get(o, name)              # unset
+        with pytest.raises(TypeError):
+            ai_fields.put(o, name, bad)
+        assert nc.setter_refusals().get(name, 0) == before + 1, name
+        with pytest.raises(AttributeError):
+            ai_fields.get(o, name)              # still unset
     assert nc.setter_refusals() == {"_active_nodes": 1, "_evalfn_cache": 1}
 
 
@@ -746,20 +757,6 @@ def test_children_writes_bump_the_children_generation():
     assert nc._children_gen == g + 1 and o.kids == (a,)
     nc.drain()
     assert nc._children_gen == g + 2 and o.kids == (a, b)
-
-
-# ── _row_state ────────────────────────────────────────────────────────────
-
-def test_row_state_drops_the_unnamed_side_lists():
-    o = _sub()
-    plain = _Plain()
-    o.kids = [plain]                        # a -2 member: the side list
-    o.ammo = {0: plain}
-    assert "kids_unnamed" in o.__dict__ and "ammo_unnamed" in o.__dict__
-    state = ai._row_state(o)
-    assert not [k for k in state if k.endswith("_unnamed")]
-    assert not [k for k in state if k.endswith("_keep")]
-    assert state["kids"] == (plain,)
 
 
 # ── The read bindings ─────────────────────────────────────────────────────
