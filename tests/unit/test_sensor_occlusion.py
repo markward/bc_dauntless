@@ -1,4 +1,5 @@
 """Major rocks block line of sight (sensor continuity/occlusion spec)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -31,8 +32,8 @@ def _ship(s, name, x, base_range=2000.0):
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(float(x), 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     s.AddObjectToSet(ship, name)

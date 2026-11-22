@@ -12,6 +12,8 @@ Every scene runs with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference); both must report
 the same.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import obj_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -77,8 +79,8 @@ def _engine(ship, pods=3):
     """Galaxy-like limits: MaxSpeed 6.3, MaxAccel 1.5."""
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)
@@ -163,7 +165,7 @@ def test_drift_and_immobile_rows_report_zero(env):
     drifter._current_speed = 3.0
     ies = drifter.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
     anchor = _ship("Anchor", pSet, pos=(0.3, 0.0, 0.0))
     anchor.SetStatic(1)
     anchor.SetSpeed(3.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
@@ -260,7 +262,7 @@ def test_player_helm_engines_out_drift_reports_zero():
     player, pc, reader = _helm_after_powered_tick()
     ies = player.GetImpulseEngineSubsystem()
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
     before = player.GetTranslate()
     pc.apply(player, dt=DT, h=reader)
     assert pc._drift_velocity is not None           # really drifting

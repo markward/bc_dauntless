@@ -29,6 +29,7 @@ multiplicity (3), types overriding a stock predicate and patched stock
 methods (R5, 4), row-less ships and the stage before configure (R4, 5), and
 R7 (`has_target` truthiness is `is not None` for every App target type).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -238,8 +239,8 @@ def _build(plan, init_state):
             c.SetCondition({"ok": 100.0, "disabled": 40.0,
                             "destroyed": 0.0}[p["cloak"]])
             s.SetCloakingSubsystem(c)
-            c._cloak_state = p["cloak_state"]
-            c._transition_elapsed = 0.25
+            _sm.put(c, _cloak_state=p["cloak_state"])
+            _sm.put(c, _transition_elapsed=0.25)
         if p["power"] is not None:
             limit, reserve = p["power"]
             power = PowerSubsystem("Warp Core")
@@ -287,7 +288,7 @@ def _apply(world, plan, op):
     elif kind == "state":
         c = s.GetCloakingSubsystem()
         if c is not None:
-            c._cloak_state = op[2]
+            _sm.put(c, _cloak_state=op[2])
     elif kind == "reserve":
         power = s.GetPowerSubsystem()
         if power is not None:
@@ -324,8 +325,8 @@ def _snapshot(world, state_of, skip_of):
         c = s.GetCloakingSubsystem()
         hiding, elapsed, cooldown = state_of(s)
         rows.append((name,
-                     None if c is None else (c._cloak_state,
-                                             _hex(c._transition_elapsed)),
+                     None if c is None else (_sm.get(c, '_cloak_state'),
+                                             _hex(_sm.get(c, '_transition_elapsed'))),
                      hiding, _hex(elapsed), _hex(cooldown), skip_of(s)))
     return rows
 
@@ -602,7 +603,7 @@ def test_a_type_overriding_a_stock_predicate_is_refused(kind, capsys):
     ("ShipSubsystem", "GetMaxCondition"),
     ("PowerSubsystem", "GetBackupBatteryLimit"),
     ("PowerSubsystem", "GetBackupBatteryPower"),
-    ("PowerSubsystem", "GetProperty"), ("PowerSubsystem", "_prop_f"),
+    ("PowerSubsystem", "GetProperty"),
 ])
 def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
                                                      monkeypatch):
@@ -615,7 +616,7 @@ def test_a_patch_of_a_stock_method_itself_is_refused(owner, name,
     native_combat._defensive_stock_by_type.clear()
     a, b = _r1_scene()
     if name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
-                "GetProperty", "_prop_f"):
+                "GetProperty"):
         for s in (a, b):
             p = PowerSubsystem("Warp Core")
             prop = PowerProperty("Warp Core")
@@ -740,14 +741,14 @@ def test_start_and_stop_cloaking_are_unchanged():
     a.SetPhaserSystem(PhaserSystem("Phasers"))
     c = a.GetCloakingSubsystem()
     c.StartCloaking()
-    assert c._cloak_state == CloakingSubsystem.CLOAK_CLOAKING
+    assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_CLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "CLOAK"), ("SFX", "Cloak"),
                                      ("STOP", "A")]
     del _LOG[:]
     c.StartCloaking()
     assert _LOG == []
     c.StopCloaking()
-    assert c._cloak_state == CloakingSubsystem.CLOAK_DECLOAKING
+    assert _sm.get(c, '_cloak_state') == CloakingSubsystem.CLOAK_DECLOAKING
     assert [e[:2] for e in _LOG] == [("EVT", "DECLOAK"), ("SFX", "Uncloak")]
 
 

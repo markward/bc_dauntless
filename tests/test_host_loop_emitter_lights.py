@@ -7,6 +7,7 @@ and the renderer resolves them to world through the hull's own matrix. See
 `.superpowers/sdd/2026-07-29-subsystem-light-emitters/task-5-brief.md` and
 `.superpowers/sdd/2026-09-16-instance-attached-emitter-lights/task-4-brief.md`.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -58,14 +59,14 @@ class _Sub:
 
     def __init__(self, prop, destroyed=False, disabled=False):
         self._prop = prop
-        self._destroyed = destroyed
+        _sm.put(self, _destroyed=destroyed)
         self._disabled = disabled
 
     def GetProperty(self):
         return self._prop
 
     def IsDestroyed(self):
-        return self._destroyed
+        return _sm.get(self, '_destroyed')
 
     def IsDisabled(self):
         return self._disabled

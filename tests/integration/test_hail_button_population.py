@@ -6,6 +6,7 @@ Regression: identifying every set object made the Hail submenu list lights,
 markers, asteroids and moons. Only objects whose IsHailable()==1 must produce
 a hail button (SDK CreateHailButton gate).
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -201,8 +202,8 @@ def test_identification_localizes_display_name():
         App.g_kSetManager.AddSet(pSet, "Vesuvi6")
         player = ShipClass_Create("Galaxy")
         sensors = SensorSubsystem("Sensors")
-        sensors._max_condition = 100.0
-        sensors._condition = 100.0
+        _sm.put(sensors, _max_condition=100.0)
+        _sm.put(sensors, _condition=100.0)
         sensors.SetBaseSensorRange(30000.0)
         player.SetSensorSubsystem(sensors)
         pSet.AddObjectToSet(player, "player")

@@ -13,6 +13,7 @@ configure() every entry raises and nothing native runs (Stage 7a; there is
 no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -39,7 +40,6 @@ pytestmark = pytest.mark.skipif(
     reason="native damage bindings not built")
 
 
-
 @pytest.fixture(autouse=True)
 def _clean():
     nc.reset()
@@ -57,7 +57,7 @@ def _ship():
     sensor = SensorSubsystem("Sensors")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(0.5)
-    sensor._position = TGPoint3(0.0, 1.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 1.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     shields = ShieldSubsystem("Shield Generator")
     shields.SetMaxCondition(100.0)
@@ -411,27 +411,3 @@ def test_a_nan_hull_box_half_extent_picks_the_references_face(monkeypatch):
     assert on == off
 
 
-@pytest.mark.parametrize("python", (True, False), ids=("off", "on"))
-def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(
-        monkeypatch, python):
-    """_apply_hit calls each subsystem's GetPosition() unguarded, so one
-    that raises raises out of the hit; the mount order the native hit walks
-    (part_severance._mounted_subsystems) used to skip it, and the native hit
-    went on without it (final review M-2). It now names it
-    REF_UNREPRESENTABLE, and the hit is the reference's. (Only a value
-    that bypassed the setter can be one; since Stage 3e resync raises on it
-    instead of dropping the row, so the sensor's row is forgotten BEFORE
-    the bad value would be pushed: forget_row.)"""
-    ship = _ship()
-    sensor = ship.GetSensorSubsystem()
-    nc.configure({})
-    forget_row(sensor)
-    # Row-less (forget_row): the dict is the store, and only a value that
-    # bypassed the setter can be one.
-    sensor.__dict__["_position"] = "not a point"   # owned-guard: row-less; GetPosition() raises
-    if python:          # the reference: the Python damage path
-        from tests.helpers.k1_fight import refuse_native_damage
-        refuse_native_damage(monkeypatch)
-    with pytest.raises(AttributeError):
-        _hit(ship)
-    assert nc.damage_counts()["hits"] == 0

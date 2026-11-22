@@ -22,6 +22,7 @@ never be bucketed, so `perceived_by` would read an empty tuple and every
 "not perceivable" assertion would pass for the wrong reason.
 `test_the_contacts_are_really_indexed` pins that they are.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import contact_index
@@ -58,8 +59,8 @@ def _observer(pSet, x, y, z, base_range=30000.0):
     ship.SetName("player")
     ship.SetTranslateXYZ(x, y, z)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, "player")
@@ -227,7 +228,7 @@ def test_toggle_off_agrees_with_the_pre_stage_4_rule_everywhere(monkeypatch,
     contact_index.reset()
     pSet, _neb = _tnc._set_with_dense_nebula()
     observer = _observer(pSet, 0.0, 0.0, 300.0, base_range=2000.0)
-    observer.GetSensorSubsystem()._condition = condition
+    _sm.put(observer.GetSensorSubsystem(), _condition=condition)
 
     cases = [
         ("in-nebula-core", 0.0, 0.0, 0.0, False),

@@ -15,6 +15,7 @@ Our design: a test scene, not SDK behaviour.
   (moved here from the SDK differential for the Stage 5c exit pin,
   ``tests/unit/test_ai_walk_nothing_due_no_python.py``).
 """
+from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 import gc
 import math
@@ -125,12 +126,12 @@ def _equipped_ship(x, y):
     for face in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(face, 100.0)
     # A whole write: the row owns the faces (Stage 3a), a read is a tuple.
-    shields._current_shields = [80.0] * ShieldSubsystem.NUM_SHIELDS
+    _sm.put(shields, _current_shields=[80.0] * ShieldSubsystem.NUM_SHIELDS)
     ship.SetShieldSubsystem(shields)
     ship._phaser = PhaserSystem("P")
-    ship._phaser._parent_ship = ship
+    _sm.put(ship._phaser, _parent_ship=ship)
     ship._torpedo_system = TorpedoSystem("T")
-    ship._torpedo_system._parent_ship = ship
+    _sm.put(ship._torpedo_system, _parent_ship=ship)
     ship._torpedo_system._ammo_by_slot = {
         0: TorpedoAmmoType("Photon", launch_speed=19.0)}
     ship._warp_engine_subsystem = WarpEngineSubsystem("WES")

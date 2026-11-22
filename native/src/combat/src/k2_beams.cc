@@ -794,7 +794,7 @@ K2Record Walker::run() {
                 //     sys_.StopFiring(); continue      (EVERY tick)
                 bool stop;
                 try {
-                    stop = weapon_system_offline(m_, sys) || !sr->_is_on;
+                    stop = weapon_system_offline(m_, sys) || !sr->powered()._is_on;
                 } catch (const std::invalid_argument&) {
                     refuse_ship(K2Refusal::gate);
                     break;

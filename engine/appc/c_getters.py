@@ -99,14 +99,6 @@ def table() -> tuple:
     return tuple(out)
 
 
-def register_child_bodies(num_body, child_body) -> None:
-    """Hold engine/appc/subsystems.py's GetNumChildSubsystems /
-    GetChildSubsystem bodies for the C getters' non-row calls (Stage 7b
-    Task 2; our design, as register_vector_templates): taken right after
-    the class body, so a later rebinding of the module names is not seen."""
-    _h.children_register(num_body, child_body)
-
-
 def register_vector_templates(point_cls, matrix_cls) -> None:
     """Hold TGPoint3's ``__init__`` / ``Length`` / ``x`` / ``y`` / ``z`` and
     TGMatrix3's ``GetCol`` / ``m01`` / ``m11`` / ``m21`` for

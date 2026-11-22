@@ -6,6 +6,7 @@ write into the C++ mirror row of its object, so the mirror can never lag the
 Python. These tests write each field through its PUBLIC API and read the row
 back with combat_dump. Floats are compared by float.hex(): no tolerance.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
@@ -158,7 +159,7 @@ def test_every_sensor_field_writes_through():
     # Damage, repair, max condition, disable threshold, destroyed.
     sensors.SetCondition(sensors.GetMaxCondition() * 0.375)
     _assert_mirrored(sensors, "_condition")
-    sensors.SetMaxCondition(sensors._max_condition * 2.0)
+    sensors.SetMaxCondition(_sm.get(sensors, '_max_condition') * 2.0)
     _assert_mirrored(sensors, "_max_condition")
     _assert_mirrored(sensors, "_condition")
     sensors.Repair(10.0)
@@ -221,7 +222,7 @@ def test_every_sensor_field_writes_through():
     # Cloak, driven to cloaked.
     cloak.StartCloaking()
     _assert_mirrored(cloak, "_cloak_state")
-    for _ in range(int(cloak._transition_duration / TICK_DELTA) + 2):
+    for _ in range(int(_sm.get(cloak, '_transition_duration') / TICK_DELTA) + 2):
         tick_subsystem(cloak, TICK_DELTA)
     assert cloak.IsCloaked()
     _assert_mirrored(cloak, "_cloak_state")
@@ -414,13 +415,15 @@ def test_unencodable_value_raises_and_keeps_the_row():
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Unencodable")
     h = _slot(sub)
-    sub._base_sensor_range = 0.25
-    with pytest.raises(TypeError):
-        sub._base_sensor_range = "not a float"
+    # (C runtime phase 2 Task 9: the record's setter converts with float(),
+    # whose ValueError the deleted descriptor re-raised as TypeError.)
+    sub.SetBaseSensorRange(0.25)
+    with pytest.raises(ValueError):
+        sub.SetBaseSensorRange("not a float")
     assert _slot(sub) == h
-    assert sub._base_sensor_range == 0.25
+    assert sub.GetBaseSensorRange() == 0.25
     assert _dump(sub)["_base_sensor_range"] == 0.25
-    sub._base_sensor_range = 0.5
+    sub.SetBaseSensorRange(0.5)
     assert _dump(sub)["_base_sensor_range"] == 0.5
 
 
@@ -612,11 +615,17 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     nc.forget_rows()
     _h.combat_clear()
     assert not any(handle_of(s) is not None for s in ships)
-    # A property template's record is no mirror row (C runtime phase 2
-    # Task 7): the templates alone are left, their handles live.
+    # A property template's (C runtime phase 2 Task 7) and an AI node's or
+    # condition's (Task 17) record is a native object, no mirror row: it
+    # outlives the wipe while its object lives, by design. Those alone are
+    # left, each still bound to its object. (A LIVE one here from an
+    # earlier test is that test's leak: Task 17 fix round 1 found the
+    # placement waypoint registry pinning a whole AI world, now cleared
+    # per test; test_conftest_leak_resets g8/h8.)
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
     left = nc.row_objects()
-    assert all((h >> nc._KIND_SHIFT) == nc._kind("Property")
-               and handle_of(o) == h for h, o in left)
+    assert all((h >> nc._KIND_SHIFT) in native and handle_of(o) == h
+               for h, o in left)
     nc.configure({})
     assert nc._enabled
 

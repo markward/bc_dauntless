@@ -4,6 +4,7 @@ Handlers are pulled straight from the dev_mode registry after
 register_for_frame(), bypassing is_enabled() — dispatch gating is covered
 by test_dev_mode.py; here we test the handler behaviour itself.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import engine.dev_mode as dev_mode
@@ -57,12 +58,12 @@ class _FakeHost:
 class _Hull:
     def __init__(self):
         self._cond = 100.0
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
     def GetCondition(self):     return self._cond
     def SetCondition(self, v):  self._cond = max(0.0, float(v))
     def IsCritical(self):       return 1
-    def SetDestroyed(self, v):  self._destroyed = bool(v)
-    def IsDestroyed(self):      return 1 if self._destroyed else 0
+    def SetDestroyed(self, v):  _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):      return 1 if _sm.get(self, '_destroyed') else 0
 
 
 class _Ship:

@@ -23,11 +23,21 @@ def _is_object(obj) -> bool:
     return isinstance(obj, ObjectClass)
 
 
+def _subsystem(obj) -> bool:
+    from engine.appc.subsystems import ShipSubsystem
+    return isinstance(obj, ShipSubsystem)
+
+
 def put(obj, **members) -> None:
     """Raw writes of `obj`'s record members (``_dead=True``,
-    ``_radius=2.0``, ``delete_me=1``, ...), no side effect. An object that
-    is no ObjectClass (a subsystem, a test double) keeps its own attribute,
-    as before."""
+    ``_radius=2.0``, ``delete_me=1``, ...), no side effect. A subsystem's
+    are its own native record's (C runtime phase 2 Task 9:
+    tests/helpers/sub_members.py); an object that is neither (a test
+    double) keeps its own attribute, as before."""
+    if _subsystem(obj):
+        from tests.helpers import sub_members
+        sub_members.put(obj, **members)
+        return
     native = {}
     for k, v in members.items():
         attr = _FLAG_ATTRS.get(k, k)
@@ -47,6 +57,9 @@ def get(obj, name):
     point member as a fresh TGPoint3, an unset point or frame as
     AttributeError (the deleted descriptor's absent read)."""
     attr = _FLAG_ATTRS.get(name, name)
+    if _subsystem(obj):
+        from tests.helpers import sub_members
+        return sub_members.get(obj, attr)
     if not _is_object(obj) or hasattr(type(obj), attr):
         return getattr(obj, attr)
     v = _h.object_members(obj)[name]

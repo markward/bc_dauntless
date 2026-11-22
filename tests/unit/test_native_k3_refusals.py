@@ -21,6 +21,7 @@ returning DONE:
   counted in `counts()["k4_refusals"]`;
 - the hits' damage writes are applied in one batch after the walk (§3.2).
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -322,8 +323,8 @@ def test_refused_hit_spends_the_torpedo(monkeypatch):
         v = w.ships["Vorcha"]
         first = next(s for s in v.GetSubsystems()
                      if s is not None and s is not v.GetHull())
-        first._children = [_Unnamed((31.5, 32.5, 33.5))] + list(
-            first._children)
+        _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
+            _sm.get(first, '_children')))
         nc.push_mount_order(v)
 
     def script(w, t):
@@ -363,8 +364,8 @@ def test_k3_walk_makes_no_python_call(monkeypatch):
         v = w.ships["Vorcha"]
         first = next(s for s in v.GetSubsystems()
                      if s is not None and s is not v.GetHull())
-        first._children = [_Unnamed((31.5, 32.5, 33.5))] + list(
-            first._children)
+        _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
+            _sm.get(first, '_children')))
         nc.push_mount_order(v)
         real_next, real_end = _h.combat_k3_next, _h.combat_k3_end
 

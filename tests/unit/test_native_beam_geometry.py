@@ -7,6 +7,7 @@ compares the `combat_test_*` binding with the Python function of the same name
 BY float.hex(): no tolerance anywhere. docs/reference/engine/native-combat/
 k2-beams-map.md sections 1.2-1.5 and F3-F18 are the specification.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -82,9 +83,9 @@ def world():
     w.warbird = _ship("Warbird1", "warbird", at=(0.0, 600.0, 0.0))
     for ship in (w.galaxy, w.vorcha, w.warbird):
         w.set.AddObjectToSet(ship, ship.GetName())
-    w.phasers = list(w.galaxy._phaser_system._children)
-    w.vorcha_banks = list(w.vorcha._phaser_system._children)
-    w.warbird_banks = list(w.warbird._phaser_system._children)
+    w.phasers = list(_sm.get(w.galaxy._phaser_system, '_children'))
+    w.vorcha_banks = list(_sm.get(w.vorcha._phaser_system, '_children'))
+    w.warbird_banks = list(_sm.get(w.warbird._phaser_system, '_children'))
     assert w.phasers and w.vorcha_banks and w.warbird_banks
     try:
         yield w
@@ -129,9 +130,9 @@ def _rand_vec(rng, scale=1.0):
 
 
 def _mount_random(rng, sub):
-    sub._position = _rand_vec(rng, 3.0)
-    sub._direction = _rand_vec(rng, 1.0)
-    sub._up = _rand_vec(rng, 1.0)
+    _sm.put(sub, _position=_rand_vec(rng, 3.0))
+    _sm.put(sub, _direction=_rand_vec(rng, 1.0))
+    _sm.put(sub, _up=_rand_vec(rng, 1.0))
 
 
 def _xyz(p):
@@ -149,15 +150,15 @@ def test_strip_emit_matches(world):
         bank = rng.choice(banks)
         _mount_random(rng, bank)
         mode = i % 12
-        bank._length = {
+        _sm.put(bank, _length={
             1: 0.0, 2: -1.5, 3: NAN, 4: -0.0,
-        }.get(mode, rng.uniform(0.0, 6.0))
+        }.get(mode, rng.uniform(0.0, 6.0)))
         lo, hi = sorted((rng.uniform(-3.5, 3.5), rng.uniform(-3.5, 3.5)))
         if mode == 5:                    # reversed authored width: always lo
             lo, hi = hi, lo
         if mode == 6:
             lo, hi = -math.pi, math.pi
-        bank._arc_width_lo, bank._arc_width_hi = lo, hi
+        _tv = lo, hi; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
         centre = bank._emitter_world_position()
         tw = TGPoint3(*(rng.uniform(-2000.0, 2000.0) for _ in range(3)))
         if mode == 7:                    # exactly the centre: zero projections
@@ -165,8 +166,8 @@ def test_strip_emit_matches(world):
         elif mode == 8:                  # NaN target: atan2 of NaN, then clamp
             tw = TGPoint3(NAN, 1.0, 2.0)
         elif mode == 9:                  # no ship: the centre comes back
-            bank._parent_ship = None
-            bank._parent_subsystem = None
+            _sm.put(bank, _parent_ship=None)
+            _sm.put(bank, _parent_subsystem=None)
             tw = TGPoint3(*(rng.uniform(-9.0, 9.0) for _ in range(3)))
         want = bank._strip_emit_position(tw)
         try:
@@ -174,8 +175,8 @@ def test_strip_emit_matches(world):
                 _slot(bank), _xyz(tw), False)
         finally:
             if mode == 9:
-                bank._parent_ship = w.galaxy if bank in w.phasers else (
-                    w.vorcha if bank in w.vorcha_banks else w.warbird)
+                _sm.put(bank, _parent_ship=w.galaxy if bank in w.phasers else (
+                    w.vorcha if bank in w.vorcha_banks else w.warbird))
         assert _hx(got) == _hx(want), mode
 
 
@@ -184,13 +185,13 @@ def test_strip_zero_projection_is_positive_zero_yaw(world):
     never atan2(+-0, +-0) = pi or -0.0."""
     w = world
     bank = w.phasers[0]
-    bank._length = 2.0
-    bank._arc_width_lo, bank._arc_width_hi = -math.pi, math.pi
+    _sm.put(bank, _length=2.0)
+    _tv = -math.pi, math.pi; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
     # Every forward component negative: fwd_proj is -0.0 and right_proj +0.0,
     # so an un-guarded atan2(+0.0, -0.0) would give pi.
     w.galaxy.SetMatrixRotation(TGMatrix3())
-    bank._direction = TGPoint3(-1.0, -1.0, -1.0)
-    bank._up = TGPoint3(1.0, 2.0, 4.0)
+    _sm.put(bank, _direction=TGPoint3(-1.0, -1.0, -1.0))
+    _sm.put(bank, _up=TGPoint3(1.0, 2.0, 4.0))
     centre = bank._emitter_world_position()
     for tw in (TGPoint3(centre.x, centre.y, centre.z),
                TGPoint3(centre.x, centre.y, centre.z + 1.0)):
@@ -202,8 +203,8 @@ def test_strip_zero_projection_is_positive_zero_yaw(world):
 def test_strip_reversed_width_clamps_to_lo(world):
     w, rng = world, random.Random(SEED + 1)
     bank = w.phasers[0]
-    bank._length = 3.0
-    bank._arc_width_lo, bank._arc_width_hi = 1.0, -1.0
+    _sm.put(bank, _length=3.0)
+    _tv = 1.0, -1.0; _sm.put(bank, _arc_width_lo=_tv[0]); _sm.put(bank, _arc_width_hi=_tv[1])
     for _ in range(300):
         tw = TGPoint3(*(rng.uniform(-500.0, 500.0) for _ in range(3)))
         want = bank._strip_emit_position(tw)
@@ -299,7 +300,7 @@ def test_aim_point_matches(world):
     w, rng = world, random.Random(SEED + 3)
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
-        pool = list(target._phaser_system._children)
+        pool = list(_sm.get(target._phaser_system, '_children'))
         _aim_case(rng, w, w.galaxy, target, pool)
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
@@ -315,17 +316,17 @@ def test_lock_on_other_ship_aim_matches(world):
     for _ in range(CASES):
         target = rng.choice((w.vorcha, w.warbird))
         other = w.warbird if target is w.vorcha else w.vorcha
-        pool = list(other._phaser_system._children) + list(
-            w.galaxy._phaser_system._children)
+        pool = list(_sm.get(other._phaser_system, '_children')) + list(
+            _sm.get(w.galaxy._phaser_system, '_children'))
         _place(rng, w.galaxy)
         _place(rng, target)
         _place(rng, other)
         w.galaxy.SetTarget(target)
         sub = rng.choice(pool)
         if rng.random() < 0.15:              # a lock with no ship at all
-            saved = (sub._parent_ship, sub._parent_subsystem)
-            sub._parent_ship = None
-            sub._parent_subsystem = None
+            saved = (_sm.get(sub, '_parent_ship'), _sm.get(sub, '_parent_subsystem'))
+            _sm.put(sub, _parent_ship=None)
+            _sm.put(sub, _parent_subsystem=None)
         else:
             saved = None
         w.galaxy.SetTargetSubsystem(sub)
@@ -338,7 +339,7 @@ def test_lock_on_other_ship_aim_matches(world):
             assert got_sub == _slot(sub)
         finally:
             if saved is not None:
-                sub._parent_ship, sub._parent_subsystem = saved
+                _tv = saved; _sm.put(sub, _parent_ship=_tv[0]); _sm.put(sub, _parent_subsystem=_tv[1])
 
 
 def test_manual_aim_point_matches(world):
@@ -350,7 +351,7 @@ def test_manual_aim_point_matches(world):
         target.SetScale(rng.choice((1.0, 3.0, 0.0, -2.0, rng.uniform(0.0, 6.0))))
         w.galaxy.set_manual_target_offset(_rand_vec(rng, 12.0))
         w.galaxy.SetTargetSubsystem(rng.choice(
-            [None] + list(target._phaser_system._children)))
+            [None] + list(_sm.get(target._phaser_system, '_children'))))
         want_p, want_sub = oracle_k2._phaser_aim_point(w.galaxy, target)
         got_p, got_sub = _h.combat_test_phaser_aim_point(
             _slot(w.galaxy), _slot(target), False)
@@ -560,11 +561,11 @@ def test_shields_block_matches(world, monkeypatch):
             shields.TurnOn()
         else:
             shields.TurnOff()
-        shields._condition = rng.choice((shields._max_condition, 0.0,
-                                         shields._max_condition * 0.1))
-        shields._destroyed = rng.random() < 0.1
+        _sm.put(shields, _condition=rng.choice((_sm.get(shields, '_max_condition'), 0.0,
+                                         _sm.get(shields, '_max_condition') * 0.1)))
+        _sm.put(shields, _destroyed=rng.random() < 0.1)
         if target is w.warbird:
-            cloak._cloak_state = rng.choice((0, 1, 2, 3))
+            _sm.put(cloak, _cloak_state=rng.choice((0, 1, 2, 3)))
         npc_off = rng.random() < 0.5
         player = rng.choice((None, w.galaxy, target, w.warbird))
         monkeypatch.setattr(cheats, "disable_npc_shields_active",

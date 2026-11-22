@@ -21,6 +21,7 @@ fallback nothing and stock BC's absolute behaviour returns on its own. That is
 asserted below — if someone "helpfully" adds a flag check to the wrapper, these
 tests still pass, but the module regains a rule it deliberately does not own.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -65,8 +66,8 @@ def _kitted_ship(x, y, z, cloak=False, sensor_range=None):
         s.SetCloakingSubsystem(CloakingSubsystem("Cloaking Device"))
     if sensor_range is not None:
         sen = SensorSubsystem("Sensors")
-        sen._max_condition = 100.0
-        sen._condition = 100.0
+        _sm.put(sen, _max_condition=100.0)
+        _sm.put(sen, _condition=100.0)
         sen.SetBaseSensorRange(sensor_range)
         s.SetSensorSubsystem(sen)
     return s
@@ -172,7 +173,7 @@ def test_offline_sensors_acquire_nothing_even_point_blank():
     App.g_kSetManager._sets["S"] = pSet
     ours = _kitted_ship(0, 0, 0, sensor_range=2000.0)
     ours.SetName("Ours")
-    ours.GetSensorSubsystem()._condition = 20.0     # below the 25% cutoff
+    _sm.put(ours.GetSensorSubsystem(), _condition=20.0)     # below the 25% cutoff
     pSet.AddObjectToSet(ours, "Ours")
     bandit = _kitted_ship(1.0, 0, 0, cloak=True)
     bandit.SetName("Bandit")

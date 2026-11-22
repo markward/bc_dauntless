@@ -10,6 +10,7 @@ at a BOUNDARY (effect_queue.boundary: the tick's combat flush, the host's
 frame-end drain, a host-less GameLoop tick's end). Outside the tick scope
 they are held until then (R8), never delivered at the end of the call.
 """
+from tests.helpers import sub_members as _sm
 import logging
 
 import App
@@ -110,7 +111,7 @@ def _ship(name="Keldon", hull_max=1000.0):
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(1.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
     ss = ShieldSubsystem("Shield Generator")
@@ -639,7 +640,7 @@ def test_a_destroyed_plant_kills_at_the_boundary_through_the_seam():
     breach arms and the ship dies at the boundary, even with a non-critical
     plant (a breach destroys the ship)."""
     ship, plant = _plant_ship(critical=False)
-    plant._condition = 0.0                       # destroyed, unannounced
+    _sm.put(plant, _condition=0.0)                       # destroyed, unannounced
     tick_subsystem(plant, 0.1)
     assert not ship.IsDying()
     assert warp_core_breach.armed() == []
@@ -650,7 +651,7 @@ def test_a_destroyed_plant_kills_at_the_boundary_through_the_seam():
 
 def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
     ship, plant = _plant_ship(critical=False)
-    plant._condition = 0.0
+    _sm.put(plant, _condition=0.0)
     tick_subsystem(plant, 0.1)
     ship.SetInvincible(1)
     eq.boundary()

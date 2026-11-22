@@ -7,6 +7,7 @@ held at zero, heading held at the placement's, and every weapon on it held
 silent until it lands. Advanced by warp_state.tick_warp_states, which
 GameLoop.tick runs, so the host and the headless harness drive it alike.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import App
@@ -38,19 +39,19 @@ def _bank(name):
     b._max_charge = 5.0
     b._charge_level = 5.0
     b._min_firing_charge = 3.0
-    b._max_damage = 1.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=1.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
 def _phasers():
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     for i in range(4):
         sys_.AddChildSubsystem(_bank("Bank%d" % i))

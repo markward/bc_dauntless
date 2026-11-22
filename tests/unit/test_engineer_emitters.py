@@ -23,6 +23,7 @@ then _advance() drives the loop past the 0.5s delay so the delayed action
 fires. Shield/specific-shield announces bail at GREEN_ALERT, so the ship is
 put at RED_ALERT.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -109,7 +110,7 @@ def engineer_world(monkeypatch):
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100.0)
     hull.SetCondition(100.0)
-    hull._parent_ship = player
+    _sm.put(hull, _parent_ship=player)
     player.SetHull(hull)
 
     # Repair bay: seed teams + points so the native repair piece actually runs

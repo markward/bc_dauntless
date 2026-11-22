@@ -18,7 +18,7 @@ real class attributes, not stubs.
 # Their targets are duck-typed fakes with no mirror row: since native App
 # layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
 # no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
+# combat._apply_hit (kept: the class / unrepresentable /
 # pre-configure path).
 import pytest
 

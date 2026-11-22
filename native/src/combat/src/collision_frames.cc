@@ -16,7 +16,7 @@ bool coll_is_warping(const Mirror& m, int64_t object) {
     const int64_t ref = o->_warp_engine_subsystem;
     if (ref < 0) return false;  // none (-1) or unrepresentable (-2)
     const SubsystemRow* sub = m.subsystem(ref);
-    return sub && sub->_warp_state != 0;
+    return sub && sub->warp()._warp_state != 0;
 }
 
 std::unordered_map<int64_t, SetFrame> coll_frames_from_rows(

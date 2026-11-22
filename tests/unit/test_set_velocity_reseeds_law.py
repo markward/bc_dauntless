@@ -21,6 +21,7 @@ Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py); the field contract also with no mirror
 (before configure) and on a row-less ship.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -86,8 +87,8 @@ def _ship(name, pSet):
     ship.SetName(name)
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)

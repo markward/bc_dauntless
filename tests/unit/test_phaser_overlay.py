@@ -2,6 +2,7 @@
 """Phaser strip/arc overlay geometry (Ship Property Viewer).
 Spec: docs/superpowers/specs/2026-06-16-spv-phaser-strips-and-arcs-design.md
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -46,7 +47,7 @@ def _dist(a, b):
 def test_strip_outer_rim_lies_on_sphere_of_radius_length():
     bank = _galaxy_dorsal1_bank()
     ship = _StubShip([bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     beams = po.build_strip_beams([bank], ship)
     assert beams, "expected strip beams"
     pos = (0.0, 1.27, 0.5)  # bank world Position (identity rotation)
@@ -62,7 +63,7 @@ def test_strip_outer_rim_lies_on_sphere_of_radius_length():
 def test_strip_spans_arc_width_angles():
     bank = _galaxy_dorsal1_bank()
     ship = _StubShip([bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     beams = po.build_strip_beams([bank], ship)
     pos = (0.0, 1.27, 0.5)
     # First outer sample at yaw_lo. Identity rotation: world forward =
@@ -80,7 +81,7 @@ def test_strip_is_outer_arc_only_regardless_of_width():
     # regression: still exactly STRIP_SAMPLES outer-arc segments, no extras.
     bank = _galaxy_dorsal1_bank()           # Width = 1.35
     ship = _StubShip([bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     beams = po.build_strip_beams([bank], ship)
     assert len(beams) == po.STRIP_SAMPLES
     pos = (0.0, 1.27, 0.5)
@@ -93,7 +94,7 @@ def test_strip_is_outer_arc_only_regardless_of_width():
 def test_arc_wireframe_has_four_edges_at_radius_length():
     bank = _galaxy_dorsal1_bank()
     ship = _StubShip([bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     beams = po.build_arc_beams(bank, ship)
     # 4 edges × ARC_SAMPLES segments each.
     assert len(beams) == 4 * po.ARC_SAMPLES
@@ -119,7 +120,7 @@ def test_arc_empty_when_length_zero():
     bank.SetProperty(prop)   # re-mirror: bank._length now 0.0
     assert bank.GetLength() == 0.0
     ship = _StubShip([bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     assert po.build_arc_beams(bank, ship) == []
 
 
@@ -149,7 +150,7 @@ def test_phaser_banks_filters_non_phaser_subsystems():
         def GetHull(self): return hull
 
     ship = _StubShipWithGetters([a])
-    a._parent_ship = ship
+    _sm.put(a, _parent_ship=ship)
 
     banks = po.phaser_banks(ship)
     assert banks == [a]
@@ -163,8 +164,8 @@ def test_overlay_selected_bank_only():
     a = _galaxy_dorsal1_bank("DorsalPhaser1")
     b = _galaxy_dorsal1_bank("DorsalPhaser2")
     ship = _StubShip([a, b])
-    a._parent_ship = ship
-    b._parent_ship = ship
+    _sm.put(a, _parent_ship=ship)
+    _sm.put(b, _parent_ship=ship)
     banks = [a, b]
     # No selection → nothing at all (no strips for unselected banks).
     assert po.build_phaser_overlay(ship, selected_name=None, banks=banks) == []
@@ -206,15 +207,15 @@ class _ShipWithWeapons(_StubShip):
     def __init__(self, banks=(), pulses=(), radius=10.0):
         from engine.appc.weapon_subsystems import PhaserSystem, PulseWeaponSystem
         super().__init__(list(banks) + list(pulses))
-        self._radius = radius
+        _sm.put(self, _radius=radius)
         self._phaser_sys = PhaserSystem("PhaserSystem")
         for b in banks:
             self._phaser_sys.AddChildSubsystem(b)
         self._pulse_sys = PulseWeaponSystem("PulseWeaponSystem")
         for p in pulses:
             self._pulse_sys.AddChildSubsystem(p)
-    def GetRadius(self): return self._radius
-    def GetBaseRadius(self): return self._radius
+    def GetRadius(self): return _sm.get(self, '_radius')
+    def GetBaseRadius(self): return _sm.get(self, '_radius')
     def GetPhaserSystem(self): return self._phaser_sys
     def GetPulseWeaponSystem(self): return self._pulse_sys
 
@@ -223,8 +224,8 @@ def test_arc_toggle_shows_only_selected_weapon():
     bank = _galaxy_dorsal1_bank("DorsalPhaser1")
     pulse = _pulse_cannon("PulseCannon", length=0.0)
     ship = _ShipWithWeapons(banks=[bank], pulses=[pulse])
-    bank._parent_ship = ship
-    pulse._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
+    _sm.put(pulse, _parent_ship=ship)
     # Toggle ON but nothing selected → no arcs (and no strips).
     assert po.build_phaser_overlay(ship, show_all_arcs=True) == []
     # Toggle ON + select the pulse → only the pulse's arc (Length 0 → fallback),
@@ -238,7 +239,7 @@ def test_arc_toggle_shows_only_selected_weapon():
 def test_selected_length_zero_weapon_uses_ship_radius_fallback():
     pulse = _pulse_cannon("PulseCannon", length=0.0)
     ship = _ShipWithWeapons(pulses=[pulse], radius=10.0)
-    pulse._parent_ship = ship
+    _sm.put(pulse, _parent_ship=ship)
     beams = po.build_phaser_overlay(ship, selected_name="PulseCannon",
                                     show_all_arcs=True)
     arcs = [x for x in beams if x["color"] == po.ARC_COLOR]
@@ -258,7 +259,7 @@ def test_selected_toggle_off_is_strip_only():
     # with NO firing arc (the arc now requires the toggle).
     bank = _galaxy_dorsal1_bank("DorsalPhaser1")
     ship = _ShipWithWeapons(banks=[bank])
-    bank._parent_ship = ship
+    _sm.put(bank, _parent_ship=ship)
     off = po.build_phaser_overlay(ship, selected_name="DorsalPhaser1",
                                   banks=[bank])
     assert off == po.build_strip_beams([bank], ship)

@@ -2,6 +2,7 @@
 (sensor-subsystem.md: IsObjectNear = half range, IsObjectFar = full range,
 pure distance; IsObjectVisible = BC's set gate, then the one rule
 sensor_detection.can_detect -- sub-project 3)."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem, CloakingSubsystem
@@ -21,8 +22,8 @@ def _player_in_set(base_range=2000.0):
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -94,14 +95,14 @@ def test_fully_cloaked_follows_the_cloak_contest():
         sensors.AddKnownObject(ship)
     assert sensors.IsObjectVisible(inside) == 1
     assert sensors.IsObjectVisible(outside) == 0
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sensors.IsObjectVisible(outside) == 0
 
 
 def test_over_boost_sees_the_whole_set():
     s, player, sensors = _player_in_set(2000.0)
     beyond = _ship_at(s, "beyond", 50000.0)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sensors.IsObjectVisible(beyond) == 1
 
 
@@ -109,7 +110,7 @@ def test_offline_sensors_see_nothing():
     s, player, sensors = _player_in_set(2000.0)
     inside = _ship_at(s, "in", 10.0)
     sensors.AddKnownObject(inside)
-    sensors._power_factor = 0.0
+    _sm.put(sensors, _power_factor=0.0)
     assert sensors.GetSensorRange() == 0.0
     assert sensors.IsObjectVisible(inside) == 0
 
@@ -127,7 +128,7 @@ def test_nebula_jam_cancels_memory_and_boost(monkeypatch):
 
     monkeypatch.setattr(contact_index, "nebulae_in", lambda pSet: (_Neb(),))
     assert sensors.IsObjectVisible(beyond) == 0      # memory blocked
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sensors.IsObjectVisible(beyond) == 0      # boost blocked
     near = _ship_at(s, "near", 100.0)
     assert sensors.IsObjectVisible(near) == 1        # range test still applies
@@ -146,7 +147,7 @@ def test_is_object_visible_matches_can_detect(monkeypatch):
             return 1 if obj is ships[3] else 0
 
     for power in (1.0, 1.25):
-        sensors._power_factor = power
+        _sm.put(sensors, _power_factor=power)
         for jam in (False, True):
             monkeypatch.setattr(contact_index, "nebulae_in",
                                 (lambda pSet: (_Neb(),)) if jam else (lambda pSet: ()))

@@ -6,6 +6,7 @@ combat_dump; floats compare by float.hex(), never with a tolerance. The
 switch-off case needs no test body of its own: the existing phaser tests run
 with native off (Step 4 of the brief) are the proof.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -162,8 +163,8 @@ def test_k2_fields_write_through(arena):
     # Bank: _length (SetProperty), countdown (StartFiring, UpdateCharge),
     # dwell (accumulate / take).
     bank = _first_bank(galaxy)
-    assert bank._length != 0.0
-    assert _dump(bank)["_length"].hex() == bank._length.hex()
+    assert _sm.get(bank, '_length') != 0.0
+    assert _dump(bank)["_length"].hex() == _sm.get(bank, '_length').hex()
     system = galaxy.GetPhaserSystem()
     galaxy.SetAlertLevel(galaxy.RED_ALERT)
     system.TurnOn()
@@ -233,9 +234,9 @@ def test_set_max_shields_pushes_has_shields(arena):
     shields.SetMaxShields(2, 0)
     assert _dump(shields)["has_shields"] == 0
     # A rebind of the whole list is a descriptor write.
-    shields._max_shields = [5.0] * shields.NUM_SHIELDS
+    _sm.put(shields, _max_shields=[5.0] * shields.NUM_SHIELDS)
     assert _dump(shields)["has_shields"] == 1
-    shields._max_shields = [0.0] * shields.NUM_SHIELDS
+    _sm.put(shields, _max_shields=[0.0] * shields.NUM_SHIELDS)
     assert _dump(shields)["has_shields"] == 0
     # A fresh generator is registered before __init__ gives it a list.
     from engine.appc.subsystems import ShieldSubsystem
@@ -400,56 +401,34 @@ def test_bank_visuals_reach_the_mirror_after_set_property(arena):
     bank = _first_bank(galaxy)
     d = _dump(bank)
     for name in _VISUALS_F:
-        assert d[name].hex() == float(getattr(bank, name)).hex(), name
-    assert bank._phaser_width != 0.0 and bank._main_radius != 0.0
-    assert d["_num_sides"] == bank._num_sides
+        assert d[name].hex() == float(_sm.get(bank, name)).hex(), name
+    assert _sm.get(bank, '_phaser_width') != 0.0 and _sm.get(bank, '_main_radius') != 0.0
+    assert d["_num_sides"] == _sm.get(bank, '_num_sides')
     for name in ("_outer_shell_color", "_inner_core_color"):
-        assert getattr(bank, name) != (1.0, 1.0, 1.0, 1.0), name
-        assert _hex(*d[name]) == _hex(*getattr(bank, name)), name
+        assert _sm.get(bank, name) != (1.0, 1.0, 1.0, 1.0), name
+        assert _hex(*d[name]) == _hex(*_sm.get(bank, name)), name
 
 
 def test_a_value_written_after_set_property_reaches_the_mirror(arena):
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._phaser_width = 0.7
-    bank._outer_shell_color = (0.1, 0.2, 0.3, 0.4)
+    _sm.put(bank, _phaser_width=0.7)
+    _sm.put(bank, _outer_shell_color=(0.1, 0.2, 0.3, 0.4))
     assert _dump(bank)["_phaser_width"].hex() == (0.7).hex()
     assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.1, 0.2, 0.3, 0.4)
 
 
-def test_num_sides_takes_an_integral_float_and_refuses_a_fraction(arena):
-    """`_num_sides` is an owned int (Stage 7b): an integral float is stored
-    as its int, a fraction refused and counted (before 7b the mirror
-    truncated it). SetProperty's copy int()s first, so it never refuses."""
+def test_num_sides_and_the_colours_come_from_the_property_copy(arena):
+    """`_num_sides` and the two row colours are the bank's native record's
+    (C runtime phase 2 Task 9): SetProperty's copy int()s the sides and
+    refuses a colour that is not four numbers (the default stays,
+    test_stage7b_subsystem_fields); the deleted descriptors' own refusals
+    and their counter went with them."""
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._num_sides = 7.0
-    assert _dump(bank)["_num_sides"] == bank.GetNumSides() == 7
-    before = nc.setter_refusals().get("_num_sides", 0)
-    with pytest.raises(TypeError):
-        bank._num_sides = 6.7
-    assert nc.setter_refusals().get("_num_sides", 0) == before + 1
-    assert _dump(bank)["_num_sides"] == bank.GetNumSides() == 7
-
-
-@pytest.mark.parametrize("bad", [None, (1.0, 2.0, 3.0), (1.0, 2.0, 3.0, "x"),
-                                 (1, 2, 3, 4, 5), "abcd"])
-def test_a_non_tuple_colour_is_refused_and_counted(arena, bad):
-    """The two colours are owned (Stage 7b, spec §5.2): a value that is not
-    four numbers is refused and counted, and the row keeps its colour
-    (before 7b it read as unset)."""
-    galaxy, _bop = arena
-    bank = _first_bank(galaxy)
-    for name in ("_outer_shell_color", "_inner_core_color"):
-        was = _dump(bank)[name]
-        before = nc.setter_refusals().get(name, 0)
-        with pytest.raises(TypeError):
-            setattr(bank, name, bad)
-        assert nc.setter_refusals().get(name, 0) == before + 1
-        assert _hex(*_dump(bank)[name]) == _hex(*was)
-    assert _dump(bank)["_length"].hex() == bank._length.hex()
-    bank._outer_shell_color = (0.5, 0.5, 0.5, 1.0)
-    assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.5, 0.5, 0.5, 1.0)
+    assert _dump(bank)["_num_sides"] == bank.GetNumSides()
+    assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(
+        *bank.GetOuterShellColor())
 
 
 def test_hidden_is_mirrored(arena):

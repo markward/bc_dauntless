@@ -54,16 +54,11 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   getters_rows.cc  GetConditionPercentage's `self.GetMaxCondition()`
-//                    (:1013-1025; reaches_fixed, else the call)        T9
-//   getters_rows.cc  ShipClass.IsCloaked's `cloak.IsCloaked()` (:315)   T9
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
 //                    GetWorldRotation (:348, :382)                     T13
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
-//   subsystem_match.cc  GetCombinedConditionPercentage's
-//                    `self.GetConditionPercentage()` (:189)            T9
 //   host_bindings.cc  the native target rating calls
 //                    StartGetSubsystemMatch / GetNextSubsystemMatch /
 //                    GetCombinedConditionPercentage by attribute       T18
@@ -85,6 +80,18 @@
 // template's value is read by its C function, properties_native.h
 // max_condition_value; only a `_property` that is no property template --
 // a test double -- is still asked by attribute.)
+// (Task 9 removed GetConditionPercentage's `self.GetMaxCondition()`,
+// ShipClass.IsCloaked's `cloak.IsCloaked()` and
+// GetCombinedConditionPercentage's `self.GetConditionPercentage()`: a
+// subsystem's methods are its C functions over its native record,
+// subsystems_native.h; the getters a subsystem asks of its property or
+// its children -- its SetProperty copy, the power plant's limits, the
+// repair bay's values, the WeaponSystem aggregates, GetChildSubsystem by
+// name -- are the C function this table installed on the first App class
+// of the object's MRO (resolve_fixed below, keyed by the class object), so
+// a patch of the DECLARING class is never called either (Task 9 fix round
+// 1, review I2). Only an object no App class on whose MRO declares the
+// name -- a test double, a template's data bag -- is asked by attribute.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):
@@ -160,6 +167,19 @@ int check();
 
 // The fixed entry whose id is `id`, or nullptr.
 const Entry* find_fixed(const char* id);
+
+// THE NATIVE CALL (THE RULE below): the fixed entry install_method put on
+// `cls` under `name`, or nullptr. Keyed by the class object, never its name,
+// so a same-named class of a mod or a test is not an App class.
+const Entry* installed_fixed(PyTypeObject* cls, const char* name);
+// The C function `obj.<name>` resolves to as native code calls it: the
+// installed entry of the first class on `obj`'s MRO that has one, or
+// nullptr (no App class on the MRO declares `name`: a test double, a
+// template's data bag). A patch of that class's attribute, a subclass's
+// Python override and an instance attribute are never consulted.
+const Entry* resolve_fixed(PyObject* obj, const char* name);
+// `e`'s C function called with no arguments on `obj` (NEW, or nullptr).
+PyObject* call_fixed0(const Entry& e, PyObject* obj);
 
 // The functions above, for host_bindings.cc to add to the module.
 std::span<PyMethodDef> method_defs();

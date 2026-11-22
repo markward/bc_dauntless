@@ -18,6 +18,7 @@ The two power fields are different objects: PhaserSystem.PowerLevel is the
 system's; EnergyWeapon.PowerSetting is the emitter's.  Collapsing them is the
 next bug of this shape.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -96,7 +97,7 @@ def _bop_cannon():
     parent = PulseWeaponSystem("Pulse")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     cannon = PulseWeapon("Port Cannon")

@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.subsystems import ShipSubsystem
@@ -40,7 +41,7 @@ def test_aim_point_target_no_subsystem_is_hull_centre():
 def test_aim_point_subsystem_uses_rotated_world_pos():
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
     tgt = _ship(TGPoint3(200, 0, 0), R)
-    sub = _Sub("Port Nacelle"); sub._position = TGPoint3(10, 0, 0)
+    sub = _Sub("Port Nacelle"); _sm.put(sub, _position=TGPoint3(10, 0, 0))
     sub.SetParentShip(tgt)
     # The subsystem lock lives on the PLAYER (firing ship), not the target.
     p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
@@ -51,7 +52,7 @@ def test_aim_point_subsystem_uses_rotated_world_pos():
 
 def test_aim_point_destroyed_subsystem_falls_back_to_hull():
     tgt = _ship(TGPoint3(200, 0, 0), _identity())
-    sub = _Sub("Port Nacelle"); sub._position = TGPoint3(10, 0, 0)
+    sub = _Sub("Port Nacelle"); _sm.put(sub, _position=TGPoint3(10, 0, 0))
     sub.SetParentShip(tgt); sub.SetDestroyed(True)
     p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
     a = target_aim_point(p)
@@ -76,7 +77,7 @@ def test_build_reticle_box_only_when_no_subsystem():
 def test_build_reticle_ship_center_is_hull_not_subsystem():
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
     tgt = _ship(TGPoint3(200, 0, 0), R, radius=6.0)
-    sub = ShipSubsystem("Port Nacelle"); sub._position = TGPoint3(10, 0, 0)
+    sub = ShipSubsystem("Port Nacelle"); _sm.put(sub, _position=TGPoint3(10, 0, 0))
     sub.SetParentShip(tgt)
     p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
     r = build_target_reticle(p)
@@ -92,7 +93,7 @@ def test_build_reticle_ship_center_is_hull_not_subsystem():
 def test_build_reticle_subtarget_agrees_with_aim_point():
     R = TGMatrix3(); R.MakeZRotation(math.pi / 2.0)
     tgt = _ship(TGPoint3(200, 0, 0), R)
-    sub = _Sub("Port Nacelle"); sub._position = TGPoint3(10, 0, 0)
+    sub = _Sub("Port Nacelle"); _sm.put(sub, _position=TGPoint3(10, 0, 0))
     sub.SetParentShip(tgt)
     p = _ship(TGPoint3(0, 0, 0), _identity()); p._t = tgt; p._sub = sub
     r = build_target_reticle(p)

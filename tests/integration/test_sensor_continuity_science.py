@@ -8,6 +8,7 @@ exactly as tests/integration/test_science_scan_unknown_labels.py does (its
 fixture is mirrored here), and leave `sensor_contacts._helm_exited_set`
 un-patched so the real SDK function runs.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -63,8 +64,8 @@ def world():
         player = ShipClass_Create("Dauntless")
         player.SetName("Dauntless")
         sensors = player.GetSensorSubsystem()
-        sensors._max_condition = 100.0
-        sensors._condition = 100.0
+        _sm.put(sensors, _max_condition=100.0)
+        _sm.put(sensors, _condition=100.0)
         sensors.SetBaseSensorRange(2000.0)
         game.SetPlayer(player)
         science_scan_labels.install()
@@ -86,7 +87,7 @@ def world():
 
 
 def _labels(menu):
-    return [c.GetLabel() for c in menu._children]
+    return [c.GetLabel() for c in _sm.get(menu, '_children')]
 
 
 def _known_bird_with_buttons(player, pSet, x=500.0):

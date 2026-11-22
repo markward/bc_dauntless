@@ -7,6 +7,7 @@ approach each other now. no firing observed between them either.'
 The headless diagnostic showed setpoints landing — this test runs
 the integrator too, which is what the live game does.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -65,7 +66,7 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     s._impulse_engine_subsystem = ies
     s._sensor_subsystem = SensorSubsystem("Sensors")
 
-    phaser = PhaserSystem("P"); phaser._parent_ship = s
+    phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=s)
     bank = PhaserBank("PB0"); bank._parent = phaser
     bank._max_charge = 100.0
     bank._charge_level = 100.0
@@ -75,11 +76,11 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     phaser._child_subsystems = [bank]
     s._phaser_system = phaser
 
-    torp = TorpedoSystem("T"); torp._parent_ship = s
+    torp = TorpedoSystem("T"); _sm.put(torp, _parent_ship=s)
     torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
     s._torpedo_system = torp
     s._pulse_weapon_system = PulseWeaponSystem("PW")
-    s._pulse_weapon_system._parent_ship = s
+    _sm.put(s._pulse_weapon_system, _parent_ship=s)
 
     shield = ShieldSubsystem("Shields")
     for face in range(6):

@@ -13,6 +13,7 @@ flat with sliders at 1.25, NOT 600*1.25=750). This module pins the mechanism
 in isolation, through the native power pump (the stage is native only);
 test_power_reference_values.py pins the full split.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import PowerSubsystem
 from engine.appc.weapon_subsystems import TractorBeam, TractorBeamSystem
@@ -73,7 +74,7 @@ def test_tractor_draws_direct_from_main_battery_bypassing_conduit():
     assert ps.GetMainBatteryPower() == main_before - 600.0
     # The interval seeded the budget from the capped capacity; the steal
     # did not spend it.
-    assert ps._main_conduit_current == 10.0
+    assert _sm.get(ps, '_main_conduit_current') == 10.0
     assert ps.GetPowerDispensed() == 0.0
 
 

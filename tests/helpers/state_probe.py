@@ -187,8 +187,32 @@ def _delete_me(obj):
         raise AttributeError("_delete_me") from None
 
 
+# ── Task 9: subsystems (state, power, shields, cloak) ───────────────────────
+# A ShipSubsystem's members are its NATIVE RECORD's since Task 9
+# (native/src/host/subsystems_native.h): read through the C read of the
+# record (`subsystem_members`, by the deleted attribute's name), never an
+# attribute (none holds it). An object of another class keeps `then`'s read
+# (an ObjectClass's record, a torpedo's own attribute, a test double's).
+
+
+def _sub(name, then=None):
+    """`name` from a ShipSubsystem's record, else `then(obj)` (an attribute
+    read by default)."""
+    then = then or _attr(name)
+
+    def entry(obj):
+        from engine.appc.subsystems import ShipSubsystem
+        if isinstance(obj, ShipSubsystem):
+            from _dauntless_host import subsystem_members
+            return subsystem_members(obj)[name]
+        return then(obj)
+    entry.__name__ = "sub" + name
+    return entry
+
+
 _register(("_obj_id", "_xform", "_acceleration"))
-for _n in ("_radius", "_scale", "_angular_space"):
+REGISTRY["_radius"] = _sub("_radius", _member("_radius"))
+for _n in ("_scale", "_angular_space"):
     REGISTRY[_n] = _member(_n)
 for _n in ("_velocity", "_angular_velocity"):
     REGISTRY[_n] = _member(_n, cls_name="PhysicsObjectClass")
@@ -202,25 +226,28 @@ _register(("_event_type", "_destination", "_source"))
 
 # ── Tasks 9-10: subsystems (state, power, shields, cloak, repair, tractor) ──
 _register(("_condition", "_max_condition", "_disabled_percentage",
-           "_property", "_children", "_threshold_state", "_in_repair_queue"))
+           "_property", "_children", "_threshold_state"), _sub)
+# The repair queue's membership flag (Task 10's).
+_register(("_in_repair_queue",))
 # Watchers: a subsystem's (instance dict), and any watcher's value and owner.
 _register(("_condition_watcher", "_combined_watcher"), _dict)
 _register(("_value", "_owner"))
 # Every powered consumer.
 _register(("_is_on", "_power_wanted", "_power_received", "_efficiency",
-           "_power_factor", "_normal_power", "_power_percentage_wanted"))
+           "_power_factor", "_normal_power", "_power_percentage_wanted"),
+          _sub)
 # The shield generator.
-_register(("_charge_accum", "_ramp_fraction", "_current_shields",
-           "_shield_watchers"))
+_register(("_charge_accum", "_ramp_fraction", "_current_shields"), _sub)
+_register(("_shield_watchers",))
 # The power plant.
 _register(("_available_power", "_main_battery_power",
            "_backup_battery_power", "_main_conduit_current",
            "_backup_conduit_current", "_interval_elapsed", "_power_dispensed",
-           "_power_wanted_total", "_breach_fired", "_main_battery_watcher",
-           "_backup_battery_watcher"))
+           "_power_wanted_total", "_breach_fired"), _sub)
+_register(("_main_battery_watcher", "_backup_battery_watcher"))
 # The cloak.
 _register(("_cloak_state", "_transition_elapsed", "_transition_duration",
-           "_backup_reserve"))
+           "_backup_reserve"), _sub)
 # The repair bay.
 _register(("_queue", "_cannot_complete_notified"))
 # The tractor beam system (Task 10's tractor.py).
@@ -240,10 +267,12 @@ _register(("_loop_handle",), _dict)
 _register(("_reload_timers", "_last_fire_time", "_num_ready", "_max_ready",
            "_reload_advanced_at", "_reload_delay"))
 # Torpedoes.
-_register(("_source_ship", "_target_ship", "_damage", "_damage_radius_factor",
-           "_ttl", "_age", "_guidance_lifetime", "_guidance_initial",
-           "_max_angular_accel", "_is_disruptor", "_mount_key",
-           "_last_seen_target_pos", "_last_target_vel"))
+# `_damage_radius_factor` and `_max_angular_accel` are a subsystem's too
+# (Task 9: its record's).
+_register(("_source_ship", "_target_ship", "_damage", "_ttl", "_age",
+           "_guidance_lifetime", "_guidance_initial", "_is_disruptor",
+           "_mount_key", "_last_seen_target_pos", "_last_target_vel"))
+_register(("_damage_radius_factor", "_max_angular_accel"), _sub)
 
 # ── Task 12: debris, damage and death, rocks ─────────────────────────────────
 # (no entry: nothing the harness or an oracle reads)
@@ -368,7 +397,10 @@ def _ai_member(name):
     return entry
 
 
-_register(("_ship", "_has_focus", "_paused", "_interruptable"), _ai_member)
+# (`_ship` left with ArtificialIntelligence.GetShip's frozen slot-getter
+# body, oracle_slot_getters.py: GetShip is a C method since Task 17, and
+# nothing else reads the member through the probe.)
+_register(("_has_focus", "_paused", "_interruptable"), _ai_member)
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
 # A node's external-function registry (a slot: the instance dict's) and a

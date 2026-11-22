@@ -16,6 +16,7 @@ point sat past the target on the strip.
 See ``docs/reference/instrumented_experiments/hardpoint_handling_research.md``
 section "Bug F" for the full investigation.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 from engine.appc.math import TGMatrix3, TGPoint3
@@ -53,7 +54,7 @@ def _galaxy_dorsal1_bank(ship_loc=(0.0, 0.0, 0.0)):
     prop.SetArcWidthAngles(-0.872665, 0.872665)
     prop.SetArcHeightAngles(-0.052360, 1.047198)
     bank.SetProperty(prop)
-    bank._parent_ship = _StubShip(*ship_loc)
+    _sm.put(bank, _parent_ship=_StubShip(*ship_loc))
     return bank
 
 
@@ -78,7 +79,7 @@ def test_aim_origin_for_distant_target_approaches_ship_aim():
     bank = _galaxy_dorsal1_bank()
     target = _StubTarget(-10000.0, 0.0, 0.0)  # very far port
     bank_aim = _resolve_bank_aim_world(bank, target)
-    ship_aim = _resolve_aim_world(bank._parent_ship, target)
+    ship_aim = _resolve_aim_world(_sm.get(bank, '_parent_ship'), target)
     # Within milli-radians.
     assert abs(bank_aim.x - ship_aim.x) < 1e-3
     assert abs(bank_aim.y - ship_aim.y) < 1e-3

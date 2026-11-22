@@ -6,6 +6,7 @@ proximity.  The bridge is positioned at the ship centroid with a radius
 large enough to guarantee the torpedo impact point falls within its splash
 sphere regardless of where on the ship hull the torpedo detonates.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -32,8 +33,8 @@ def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at,
 
     bridge = SensorSubsystem("Bridge")
     bridge.SetMaxCondition(500.0)
-    bridge._parent_ship = target
-    bridge._position = TGPoint3(0, 0, 0)   # centroid
+    _sm.put(bridge, _parent_ship=target)
+    _sm.put(bridge, _position=TGPoint3(0, 0, 0))   # centroid
     obj_members.put(bridge, _radius=25.0)  # covers full bounding sphere
     # Attach via the named slot that GetSubsystems() walks.
     target._sensor_subsystem = bridge

@@ -1,0 +1,3193 @@
+// native/src/host/subsystems_native.cc -- see subsystems_native.h.
+//
+// The deleted Python (engine/appc/subsystems.py before C runtime phase 2
+// Task 9) is this file's specification, body for body: each conversion is
+// the builtin the body called (PyNumber_Float for float(), PyObject_IsTrue
+// for bool(), PyNumber_Long for int()), made in the body's order; each value
+// lands where the body's read would have found it. Every arithmetic step is
+// one IEEE double operation, as Python's on two floats; the file is on the
+// exact-FP list (-ffp-contract=off), so nothing is fused.
+//
+// A record pointer is never held across a call into Python: any Python code
+// may register a row (the mirror's tables grow), so every write takes its
+// record afresh (wrec) right before it stores.
+#include "subsystems_native.h"
+#include "method_table.h"
+#include "subsystems_native_fns.h"
+
+#include "combat_write_apply.h"
+#include "native_base.h"
+#include "properties_native.h"
+#include "store_offmain.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace dauntless::host::subsystems {
+namespace {
+
+namespace cb = dauntless::combat;
+namespace so = dauntless::host::store_offmain;
+
+// ── Held objects ────────────────────────────────────────────────────────────
+
+PyObject* g_module = nullptr;    // _dauntless_host (install)
+PyObject* g_sub_cls = nullptr;   // ShipSubsystem (subsystem_install)
+PyObject* g_cloak_cls = nullptr; // CloakingSubsystem (subsystem_install)
+
+// Interned names (install()).
+struct Names {
+    PyObject *name, *inner_shell_color, *outer_core_color, *texture_name, *power_source,
+        *parent_subsystem_keep, *parent_ship_keep, *property_keep, *children_keep,
+        *condition_watcher, *combined_watcher, *shield_watchers, *main_battery_watcher,
+        *backup_battery_watcher, *fire, *cloak_begin_effects, *decloak_begin_effects,
+        *cloak_dev_log, *GetName, *GetParentSubsystem, *parent_ship, *parent_subsystem,
+        *update, *CLOAK_DECLOAKED, *CLOAK_CLOAKING, *CLOAK_CLOAKED, *CLOAK_DECLOAKING,
+        *children_gen, *IsCloaked, *GetConditionPercentage, *GetMaxCondition, *IsDamaged,
+        *IsDisabled, *IsDestroyed;
+} n{};
+
+PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
+
+// `module.attr`, a NEW reference.
+PyObject* mod_attr(const char* module, const char* attr) {
+    PyObject* m = PyImport_ImportModule(module);
+    if (m == nullptr) return nullptr;
+    PyObject* a = PyObject_GetAttrString(m, attr);
+    Py_DECREF(m);
+    return a;
+}
+
+// `module.fn(*args)`: a NEW reference, or nullptr.
+PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyObject*> args) {
+    PyObject* f = mod_attr(module, fn);
+    if (f == nullptr) return nullptr;
+    std::vector<PyObject*> v(args);
+    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
+    Py_DECREF(f);
+    return r;
+}
+
+// `obj.<name>(*args)` by attribute (a callout: an SDK post, a delivery body
+// of Task 10's): a NEW reference, or nullptr.
+PyObject* call_attr(PyObject* obj, PyObject* name, std::initializer_list<PyObject*> args) {
+    PyObject* f = PyObject_GetAttr(obj, name);
+    if (f == nullptr) return nullptr;
+    std::vector<PyObject*> v(args);
+    PyObject* r = PyObject_Vectorcall(f, v.data(), v.size(), nullptr);
+    Py_DECREF(f);
+    return r;
+}
+
+int call_attr_void(PyObject* obj, PyObject* name, std::initializer_list<PyObject*> args) {
+    PyObject* r = call_attr(obj, name, args);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// `self._fire(<event_attr>)`: the deleted bodies' post (Task 10's private
+// delivery body, by attribute: CloakingSubsystem's own marks the contact
+// list dirty first). 0, or -1.
+int fire(PyObject* self, const char* event_attr) {
+    PyObject* s = PyUnicode_FromString(event_attr);
+    if (s == nullptr) return -1;
+    const int rc = call_attr_void(self, n.fire, {s});
+    Py_DECREF(s);
+    return rc;
+}
+
+// ── The record ──────────────────────────────────────────────────────────────
+
+cb::Mirror& mirror() { return cb::mirror(); }
+
+native_base::Object* base(PyObject* o) { return reinterpret_cast<native_base::Object*>(o); }
+
+bool has_row(PyObject* self) {
+    const std::int64_t h = base(self)->h;
+    return h >= 0 && cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Subsystem));
+}
+
+// The defaults a subclass whose __init__ never reached ShipSubsystem's reads
+// (nothing is allocated by a read).
+const Row& empty_record() {
+    static const Row r{};
+    return r;
+}
+
+PyObject* stale(PyObject* self) {
+    PyErr_Format(PyExc_ValueError, "%.200s's Subsystem row %lld is gone (a stale handle)",
+                 Py_TYPE(self)->tp_name, static_cast<long long>(base(self)->h));
+    return nullptr;
+}
+
+// Off the main thread: RuntimeError naming the method, nothing written.
+// 0 on the main thread, -1.
+int main_only(PyObject* self, const char* method) {
+    const int on = so::on_main_thread();
+    if (on < 0) return -1;
+    if (on == 0) {
+        PyErr_Format(PyExc_RuntimeError,
+                     "%.200s.%s: a subsystem's record is written on the main thread only "
+                     "(native_combat._MAIN_IDENT); nothing was written",
+                     Py_TYPE(self)->tp_name, method);
+        return -1;
+    }
+    return 0;
+}
+
+// The instance dict's `name`, BORROWED, or nullptr (absent; no error unless
+// the lookup raised, which a str-keyed dict never does).
+PyObject* slot_get(PyObject* self, PyObject* name) {
+    PyObject** dp = _PyObject_GetDictPtr(self);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    if (d == nullptr) return nullptr;
+    return PyDict_GetItemWithError(d, name);
+}
+
+// `self.<name> = v` into the instance dict (a Python-object slot); v nullptr
+// deletes it (absent is fine). 0, or -1.
+int slot_set(PyObject* self, PyObject* name, PyObject* v) {
+    if (v != nullptr) return PyObject_GenericSetAttr(self, name, v);
+    PyObject* had = slot_get(self, name);
+    if (had == nullptr) return PyErr_Occurred() ? -1 : 0;
+    return PyObject_GenericSetAttr(self, name, nullptr);
+}
+
+// A slot's value, a NEW reference; AttributeError named after the deleted
+// attribute when absent.
+PyObject* slot_read(PyObject* self, PyObject* name) {
+    PyObject* v = slot_get(self, name);
+    if (v != nullptr) return Py_NewRef(v);
+    if (!PyErr_Occurred()) PyErr_SetObject(PyExc_AttributeError, name);
+    return nullptr;
+}
+
+// ── References (the row's handle, the referent kept in `<name>_keep`) ──────
+
+// The field's referent: a handle's live shadow (None for a collected one),
+// None for -1, the kept referent for -2 (None when none is kept). NEW.
+PyObject* ref_read(PyObject* self, std::int64_t h, PyObject* keep) {
+    if (h >= 0) {
+        PyObject* o = rowobj::borrowed(h);
+        return Py_NewRef(o != nullptr ? o : Py_None);
+    }
+    if (h == -1) Py_RETURN_NONE;
+    PyObject* k = slot_get(self, keep);
+    if (k != nullptr) return Py_NewRef(k);
+    if (PyErr_Occurred()) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// The handle a ref field holds for `value`: -1 None, its row of `kind`, -2
+// for a referent the mirror cannot name (it is kept).
+std::int64_t ref_handle(PyObject* value, cb::Kind kind) {
+    if (value == Py_None) return -1;
+    const std::int64_t h = native_base::handle_of(value, kind);
+    return h >= 0 ? h : cb::kRefUnrepresentable;
+}
+
+// A handle of `kind` names a live row (a stale one -- freed behind its
+// object's back, tests only -- does not): as the mirror's set_ref checks.
+bool ref_live(std::int64_t h, cb::Kind kind) {
+    switch (kind) {
+        case cb::Kind::Object: return cb::mirror().object(h) != nullptr;
+        case cb::Kind::Subsystem: return cb::mirror().subsystem(h) != nullptr;
+        case cb::Kind::Property: return cb::mirror().property(h) != nullptr;
+        default: return true;
+    }
+}
+
+// The current record's ref field `field` of `self` (read through rrec).
+template <std::int64_t Row::*F>
+PyObject* ref_field(PyObject* self, PyObject* keep) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    return ref_read(self, r->*F, keep);
+}
+
+// `self.<field> = value` (an OwnedRef's write): the row's handle, then the
+// keep (liveness; the -2 read). 0, or -1.
+template <std::int64_t Row::*F>
+int ref_write(PyObject* self, const char* method, PyObject* keep, cb::Kind kind,
+              PyObject* value) {
+    const std::int64_t h = ref_handle(value, kind);
+    if (h >= 0 && !ref_live(h, kind)) {
+        // A stale referent raises, nothing written (the deleted OwnedRef's
+        // Stage 3e rule).
+        PyErr_Format(PyExc_ValueError, "%.200s.%s: the referent's row %lld is gone",
+                     Py_TYPE(self)->tp_name, method, static_cast<long long>(h));
+        return -1;
+    }
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return -1;
+    r->*F = h;
+    wrote(row);
+    return slot_set(self, keep, value == Py_None ? nullptr : value);
+}
+
+// native_combat.bump_part_gen(): a part-slot input changed (the deleted
+// OwnedRef / OwnedPoint part_key's bump). 0, or -1.
+int bump_part_gen() {
+    PyObject* r = call_mod("engine.appc.native_combat", "bump_part_gen", {});
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+
+// native_combat._children_gen += 1 (the deleted OwnedRefList's bump on every
+// write of `_children`: native_render_feed's glow re-check). 0, or -1.
+int bump_children_gen() {
+    PyObject* nc = PyImport_ImportModule("engine.appc.native_combat");
+    if (nc == nullptr) return -1;
+    PyObject* g = PyObject_GetAttr(nc, n.children_gen);
+    PyObject* one = g ? PyLong_FromLong(1) : nullptr;
+    PyObject* s = one ? PyNumber_Add(g, one) : nullptr;
+    const int rc = s ? PyObject_SetAttr(nc, n.children_gen, s) : -1;
+    Py_XDECREF(s);
+    Py_XDECREF(one);
+    Py_XDECREF(g);
+    Py_DECREF(nc);
+    return rc;
+}
+
+// ── Children ────────────────────────────────────────────────────────────────
+
+// The live members in row order (the deleted OwnedRefList read): a handle's
+// shadow (a collected one left out), a -2 entry the kept member at its
+// position. A NEW tuple.
+PyObject* children_tuple(PyObject* self) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    std::vector<std::int64_t> ids = r->_children;
+    PyObject* keep = slot_get(self, n.children_keep);
+    if (keep == nullptr && PyErr_Occurred()) return nullptr;
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        PyObject* o = nullptr;
+        if (ids[i] >= 0) {
+            o = rowobj::borrowed(ids[i]);
+        } else if (keep != nullptr && PyTuple_Check(keep) &&
+                   static_cast<Py_ssize_t>(i) < PyTuple_GET_SIZE(keep)) {
+            o = PyTuple_GET_ITEM(keep, static_cast<Py_ssize_t>(i));
+        }
+        if (o == nullptr) continue;
+        if (PyList_Append(out, o) < 0) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+    }
+    PyObject* t = PyList_AsTuple(out);
+    Py_DECREF(out);
+    return t;
+}
+
+// `self._children = members` (a whole write): each member's handle (-2 for
+// one with no Subsystem row), the members kept in order. 0, or -1.
+int children_write(PyObject* self, const char* method, PyObject* members) {
+    std::vector<std::int64_t> ids;
+    ids.reserve(static_cast<std::size_t>(PyTuple_GET_SIZE(members)));
+    // A member with no Subsystem row -- None included (the deleted
+    // OwnedRefList's rule: the entry keeps its place) -- is -2.
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(members); ++i) {
+        const std::int64_t h =
+            native_base::handle_of(PyTuple_GET_ITEM(members, i), cb::Kind::Subsystem);
+        ids.push_back(h >= 0 ? h : cb::kRefUnrepresentable);
+    }
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return -1;
+    r->_children = std::move(ids);
+    wrote(row);
+    if (slot_set(self, n.children_keep, PyTuple_GET_SIZE(members) ? members : nullptr) < 0)
+        return -1;
+    return bump_children_gen();
+}
+
+// ── Numbers ─────────────────────────────────────────────────────────────────
+
+// `isinstance(v, (int, float))`.
+bool is_number(PyObject* v) { return PyLong_Check(v) || PyFloat_Check(v); }
+
+// `_numbers(value, 4, ...)` (native_combat): a list or tuple (exactly) of
+// four ints and floats, never a str: 1 with out; 0 refused (TypeError
+// cleared); -1 another error.
+int four_numbers(PyObject* v, double out[4]) {
+    if (!(PyList_CheckExact(v) || PyTuple_CheckExact(v)) || PySequence_Fast_GET_SIZE(v) != 4)
+        return 0;
+    for (Py_ssize_t i = 0; i < 4; ++i) {
+        PyObject* x = PySequence_Fast_GET_ITEM(v, i);
+        if (PyUnicode_Check(x) || PyBytes_Check(x) || !is_number(x)) return 0;
+        if (to_double(x, &out[i]) < 0) {
+            if (PyErr_ExceptionMatches(PyExc_OverflowError) ||
+                PyErr_ExceptionMatches(PyExc_TypeError)) {
+                PyErr_Clear();
+                return 0;
+            }
+            return -1;
+        }
+    }
+    return 1;
+}
+
+// A face index as `int(face)` indexes a Python sequence of `n`: a negative
+// one counts from the end, anything else out of range raises IndexError
+// (`what`: "tuple index" for a read, "list assignment index" for a write).
+int face_of(PyObject* face, std::size_t n, const char* what, std::size_t* out) {
+    PyObject* f = PyNumber_Long(face);
+    if (f == nullptr) return -1;
+    Py_ssize_t i = PyLong_AsSsize_t(f);
+    Py_DECREF(f);
+    if (i == -1 && PyErr_Occurred()) {
+        if (!PyErr_ExceptionMatches(PyExc_OverflowError)) return -1;
+        PyErr_Clear();
+        PyErr_Format(PyExc_IndexError, "cannot fit 'int' into an index-sized integer");
+        return -1;
+    }
+    if (i < 0) i += static_cast<Py_ssize_t>(n);
+    if (i < 0 || i >= static_cast<Py_ssize_t>(n)) {
+        PyErr_Format(PyExc_IndexError, "%s out of range", what);
+        return -1;
+    }
+    *out = static_cast<std::size_t>(i);
+    return 0;
+}
+
+// ── The property's getters, as native code asks them ────────────────────────
+
+// `prop.<name>()` as native code calls it (programme spec §3.2, THE RULE in
+// method_table.h): the C function the method table installed on the first
+// App class of prop's MRO that declares `name` (method_table::resolve_fixed,
+// keyed by the class object: a patch of that class's attribute -- the
+// declaring class's own included --, a subclass's Python override and an
+// instance attribute are never called), else -- no App class on the MRO
+// declares it (a test double; a template's data bag, its C __getattr__) --
+// the attribute. 1 with *out (NEW), 0 no such attribute (`hasattr` false),
+// -1 an error.
+int prop_call(PyObject* prop, PyObject* name, PyObject** out) {
+    *out = nullptr;
+    const char* nm = PyUnicode_AsUTF8(name);
+    if (nm == nullptr) return -1;
+    if (const method_table::Entry* e = method_table::resolve_fixed(prop, nm)) {
+        *out = method_table::call_fixed0(*e, prop);
+        return *out == nullptr ? -1 : 1;
+    }
+    PyObject* f = PyObject_GetAttr(prop, name);
+    if (f == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    *out = PyObject_CallNoArgs(f);
+    Py_DECREF(f);
+    return *out == nullptr ? -1 : 1;
+}
+
+// `obj.<name>()` as native code calls it (prop_call's rule), the call made:
+// a NEW reference, or nullptr (AttributeError for no such attribute).
+PyObject* c_call0(PyObject* obj, PyObject* name) {
+    PyObject* out = nullptr;
+    const int got = prop_call(obj, name, &out);
+    if (got == 0) PyErr_SetObject(PyExc_AttributeError, name);
+    return got == 1 ? out : nullptr;
+}
+
+// `bool(obj.<name>())` (c_call0): 1 / 0, -1.
+int c_truth0(PyObject* obj, PyObject* name) {
+    PyObject* r = c_call0(obj, name);
+    if (r == nullptr) return -1;
+    const int t = PyObject_IsTrue(r);
+    Py_DECREF(r);
+    return t;
+}
+
+int prop_call_str(PyObject* prop, const char* name, PyObject** out) {
+    PyObject* s = PyUnicode_InternFromString(name);
+    if (s == nullptr) return -1;
+    const int rc = prop_call(prop, s, out);
+    Py_DECREF(s);
+    return rc;
+}
+
+// ── GetMaxCondition and friends (Stage 4b's bodies, on the record) ─────────
+
+// GetMaxCondition's answer: `float(pm)` when the property's MaxCondition is
+// set and float() of it is > 0 (pm itself for an exact float), else
+// `_max_condition`. A NEW float, or nullptr.
+PyObject* max_condition_obj(PyObject* self) {
+    PyObject* prop = ref_field<&Row::_property>(self, n.property_keep);
+    if (prop == nullptr) return nullptr;
+    if (prop != Py_None) {
+        // try: pm = prop.GetMaxCondition() / except Exception: pm = None
+        PyObject* pm = nullptr;
+        const int got = properties::max_condition_value(prop, &pm);
+        if (got == 0) {
+            const int c = prop_call(prop, n.GetMaxCondition, &pm);
+            if (c == 0) {
+                PyErr_SetObject(PyExc_AttributeError, n.GetMaxCondition);
+                pm = nullptr;
+            }
+        }
+        Py_DECREF(prop);
+        if (pm == nullptr) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+            PyErr_Clear();
+            pm = Py_NewRef(Py_None);
+        }
+        if (pm != Py_None) {
+            if (PyFloat_CheckExact(pm)) {
+                if (PyFloat_AS_DOUBLE(pm) > 0.0) return pm;  // float(pm) is pm
+            } else {
+                // float(pm) twice, as the body calls it twice.
+                PyObject* f1 = PyNumber_Float(pm);
+                if (f1 == nullptr) {
+                    Py_DECREF(pm);
+                    return nullptr;
+                }
+                const bool gt = PyFloat_AS_DOUBLE(f1) > 0.0;
+                Py_DECREF(f1);
+                if (gt) {
+                    PyObject* f2 = PyNumber_Float(pm);
+                    Py_DECREF(pm);
+                    return f2;
+                }
+            }
+        }
+        Py_DECREF(pm);
+    } else {
+        Py_DECREF(prop);
+    }
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : PyFloat_FromDouble(r->_max_condition);
+}
+
+// GetMaxCondition as a double: 0, or -1.
+int max_condition(PyObject* self, double* out) {
+    PyObject* m = max_condition_obj(self);
+    if (m == nullptr) return -1;
+    *out = PyFloat_AS_DOUBLE(m);
+    Py_DECREF(m);
+    return 0;
+}
+
+// GetConditionPercentage as a double: 0, or -1.
+int condition_percentage(PyObject* self, double* out) {
+    double mx;
+    if (max_condition(self, &mx) < 0) return -1;
+    if (mx <= 0.0) {
+        *out = 0.0;
+        return 0;
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) return -1;
+    const double q = r->_condition / mx;
+    const double lo = q < 1.0 ? q : 1.0;  // min(1.0, q)
+    *out = lo > 0.0 ? lo : 0.0;           // max(0.0, lo)
+    return 0;
+}
+
+// The condition chain's write: native_combat.set_condition(self, value,
+// killer, ship) -- the native chain under the damage applier context,
+// deferred off the main thread (Stage 3d). Its refusal (counted there) does
+// what the deleted Python body did up to its first error (T3-1, like for
+// like): float(value) -- a value float() refuses raises its error -- and
+// the value written, then the percentage the body's watchers read, so a
+// max the chain cannot represent (a property's MaxCondition "abc") raises
+// that read's error with the value landed. A refusal that raises nothing
+// there (no stock case: every subsystem has its row once configure() has
+// run) leaves the written value alone. None, or nullptr.
+PyObject* chain_set_condition(PyObject* self, PyObject* value, PyObject* killer,
+                              PyObject* ship) {
+    PyObject* done = call_mod("engine.appc.native_combat", "set_condition",
+                              {self, value, killer, ship});
+    if (done == nullptr) return nullptr;
+    const int t = PyObject_IsTrue(done);
+    Py_DECREF(done);
+    if (t < 0) return nullptr;
+    if (t == 0) {
+        double v;
+        if (to_double(value, &v) < 0) return nullptr;  // float(value)
+        bool row;
+        Row* r = wrec(self, "SetCondition", &row);
+        if (r == nullptr) return nullptr;
+        r->_condition = v;
+        wrote(row);
+        double pct;
+        if (condition_percentage(self, &pct) < 0) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// ── Watchers (Python-object slots behind their adopting fields) ────────────
+
+// `w = self.<attr>; if w is None: w = self.<attr> = FloatRangeWatcher(pct)`
+// and the read after the write (its adopting field's answer).
+PyObject* lazy_watcher(PyObject* self, PyObject* attr) {
+    PyObject* w = PyObject_GetAttr(self, attr);
+    if (w == nullptr) return nullptr;
+    if (w != Py_None) return w;
+    Py_DECREF(w);
+    double pct;
+    if (condition_percentage(self, &pct) < 0) return nullptr;
+    PyObject* p = PyFloat_FromDouble(pct);
+    if (p == nullptr) return nullptr;
+    PyObject* made = call_mod("engine.appc.float_range_watcher", "FloatRangeWatcher", {p});
+    Py_DECREF(p);
+    if (made == nullptr) return nullptr;
+    const int rc = PyObject_SetAttr(self, attr, made);
+    Py_DECREF(made);
+    if (rc < 0) return nullptr;
+    return PyObject_GetAttr(self, attr);
+}
+
+// ── Cloak constants (read through the instance, as the bodies) ─────────────
+
+int cloak_const(PyObject* self, PyObject* name, std::int64_t* out) {
+    PyObject* v = PyObject_GetAttr(self, name);
+    if (v == nullptr) return -1;
+    const int rc = to_int64(v, out);
+    Py_DECREF(v);
+    return rc;
+}
+
+// ── Defaults (each class's __init__, its own level) ─────────────────────────
+
+enum InitKind : long {
+    kInitBase = 0, kInitHull, kInitPowered, kInitSensor, kInitImpulse, kInitWarp,
+    kInitShield, kInitPower, kInitRepair, kInitCloak
+};
+
+constexpr double kPi = 3.141592653589793;
+
+int init_base(PyObject* self, PyObject* name) {
+    if (main_only(self, "__init__") < 0) return -1;
+    // The name and the Python-object slots first (the deleted body wrote
+    // `_name` first; the rest are values, not order-sensitive).
+    if (slot_set(self, n.name, name) < 0) return -1;
+    {
+        bool row;
+        Row* r = wrec(self, "__init__", &row);
+        if (r == nullptr) return -1;
+        r->_property = -1;
+        r->_parent_ship = -1;
+        r->_parent_subsystem = -1;
+        r->_children.clear();
+        r->_condition = 1.0;
+        r->_max_condition = 1.0;
+        r->_radius = 0.0;
+        r->_position = {0.0, 0.0, 0.0};
+        r->_direction = {0.0, 1.0, 0.0};
+        r->_right = {1.0, 0.0, 0.0};
+        r->_up = {0.0, 0.0, 1.0};
+        r->_arc_width_lo = -kPi;
+        r->_arc_width_hi = kPi;
+        r->_arc_height_lo = -kPi / 2;
+        r->_arc_height_hi = kPi / 2;
+        r->_max_damage = 0.0;
+        r->_max_damage_distance = 0.0;
+        r->_damage_radius_factor = 0.0;
+        r->_length = 0.0;
+        r->_length_texture_tile_per_unit = 0.0;
+        r->_phaser_width = 0.0;
+        r->_main_radius = 0.0;
+        r->_core_scale = 0.0;
+        r->_outer_shell_color = {1.0, 1.0, 1.0, 1.0};
+        r->outer_shell_color_set = true;
+        r->_inner_core_color = {1.0, 1.0, 1.0, 1.0};
+        r->inner_core_color_set = true;
+        r->_num_sides = 6;
+        r->_taper_radius = 0.01;
+        r->_taper_ratio = 0.25;
+        r->_taper_min_length = 5.0;
+        r->_taper_max_length = 30.0;
+        r->_perimeter_tile = 1.0;
+        r->_texture_speed = 0.0;
+        r->_arc_set = 0;
+        r->_critical = 0;
+        r->_disabled_percentage = 0.25;
+        r->_threshold_state = 0;  // _THRESHOLD_OPERATIONAL
+        r->_repair_complexity = 1.0;
+        r->_destroyed = 0;
+        r->_invincible = 0;
+        r->members.base = cb::SubsystemBase{};
+        wrote(row);
+    }
+    PyObject* white = Py_BuildValue("(dddd)", 1.0, 1.0, 1.0, 1.0);
+    if (white == nullptr) return -1;
+    int rc = slot_set(self, n.inner_shell_color, white);
+    if (rc == 0) rc = slot_set(self, n.outer_core_color, white);
+    Py_DECREF(white);
+    if (rc < 0) return -1;
+    PyObject* empty = PyUnicode_FromString("");
+    if (empty == nullptr) return -1;
+    rc = slot_set(self, n.texture_name, empty);
+    Py_DECREF(empty);
+    if (rc < 0) return -1;
+    if (slot_set(self, n.property_keep, nullptr) < 0 ||
+        slot_set(self, n.parent_ship_keep, nullptr) < 0 ||
+        slot_set(self, n.parent_subsystem_keep, nullptr) < 0 ||
+        slot_set(self, n.children_keep, nullptr) < 0)
+        return -1;
+    // `self._property = None` and `self._position = TGPoint3(...)` each
+    // bumped the part-slot generation (part_key); `self._children = []`
+    // bumped the children generation.
+    if (bump_part_gen() < 0 || bump_part_gen() < 0) return -1;
+    return bump_children_gen();
+}
+
+int init_kind(PyObject* self, long kind) {
+    if (main_only(self, "__init__") < 0) return -1;
+    if (kind == kInitCloak) {
+        // `self._transition_duration = CLOAK_TRANSITION_DURATION` (the
+        // module constant, read at construction).
+        PyObject* d = mod_attr("engine.appc.subsystems", "CLOAK_TRANSITION_DURATION");
+        double dur;
+        const int rc = d == nullptr ? -1 : to_double(d, &dur);
+        Py_XDECREF(d);
+        if (rc < 0) return -1;
+        bool row;
+        Row* r = wrec(self, "__init__", &row);
+        if (r == nullptr) return -1;
+        Cloak* c = part_mut<Cloak>(*r, "__init__");
+        if (c == nullptr) return -1;
+        c->_cloak_state = 0;
+        c->_transition_elapsed = 0.0;
+        c->_transition_duration = dur;
+        c->_backup_reserve = std::numeric_limits<double>::infinity();
+        wrote(row);
+        return 0;
+    }
+    bool row;
+    Row* r = wrec(self, "__init__", &row);
+    if (r == nullptr) return -1;
+    // The kind's own record (subsystem_members.h), made here: a row is one
+    // kind (TypeError when the row is already another).
+    switch (kind) {
+        case kInitSensor:
+            if (part_mut<Sensors>(*r, "__init__") == nullptr) return -1;
+            break;
+        case kInitImpulse:
+            if (part_mut<Impulse>(*r, "__init__") == nullptr) return -1;
+            break;
+        case kInitWarp:
+            if (part_mut<Warp>(*r, "__init__") == nullptr) return -1;
+            break;
+        case kInitRepair:
+            if (part_mut<Repair>(*r, "__init__") == nullptr) return -1;
+            break;
+        case kInitShield:
+            if (part_mut<Shields>(*r, "__init__") == nullptr) return -1;
+            break;
+        case kInitPower:
+            if (part_mut<Plant>(*r, "__init__") == nullptr) return -1;
+            break;
+        default:
+            break;
+    }
+    switch (kind) {
+        case kInitHull:
+            r->_critical = 1;
+            break;
+        case kInitPowered: {
+            Powered& p = r->powered_mut();
+            p._normal_power = 0.0;
+            p.current_power = 0.0;
+            p._is_on = 0;
+            p._power_percentage_wanted = 1.0;
+            p._power_wanted = 0.0;
+            p._power_received = 0.0;
+            p._efficiency = 1.0;
+            p._power_factor = 1.0;
+            break;
+        }
+        case kInitSensor: {
+            r->powered_mut()._is_on = 1;
+            Sensors& sn = r->sensors_mut();
+            sn._base_sensor_range = 0.0;
+            sn.max_probes = 0;
+            sn.num_probes = 0;
+            break;
+        }
+        case kInitImpulse: {
+            r->powered_mut()._is_on = 1;
+            r->powered_mut()._power_percentage_wanted = 1.0;
+            Impulse& ie = r->impulse_mut();
+            ie._max_speed = 0.0;
+            ie._max_accel = 0.0;
+            ie._max_angular_velocity = 0.0;
+            ie._max_angular_accel = 0.0;
+            break;
+        }
+        case kInitWarp:
+        case kInitRepair:
+            r->powered_mut()._is_on = 1;
+            if (kind == kInitWarp) r->powered_mut()._power_percentage_wanted = 1.0;
+            break;
+        case kInitShield: {
+            r->powered_mut()._is_on = 1;
+            Shields& sh = r->shields_mut();
+            sh._max_shields.assign(6, 0.0);
+            sh._current_shields.assign(6, 0.0);
+            sh._charge_per_second.assign(6, 0.0);
+            sh._ramp_fraction.assign(6, 0.0);
+            sh._ramp_set.assign(6, 0.0);  // None: no charge tick yet
+            sh.has_shields = 0;
+            sh._charge_accum = 0.0;
+            break;
+        }
+        case kInitPower: {
+            Plant& pl = r->plant_mut();
+            pl._available_power = 0.0;
+            pl._main_battery_power = 0.0;
+            pl._backup_battery_power = 0.0;
+            pl._main_conduit_current = 0.0;
+            pl._backup_conduit_current = 0.0;
+            pl._interval_elapsed = 0.0;
+            pl._power_dispensed = 0.0;
+            pl._power_wanted_total = 0.0;
+            pl._breach_fired = 0;
+            break;
+        }
+        default:
+            break;
+    }
+    wrote(row);
+    if (kind == kInitPowered) return slot_set(self, n.power_source, Py_None);
+    return 0;
+}
+
+// The parked moves' field list (everything this family owns in the row).
+void copy_family(const Row& f, Row& t) {
+    t._condition = f._condition;
+    t._max_condition = f._max_condition;
+    t._disabled_percentage = f._disabled_percentage;
+    t._destroyed = f._destroyed;
+    t._radius = f._radius;
+    t._parent_subsystem = f._parent_subsystem;
+    t._parent_ship = f._parent_ship;
+    t._property = f._property;
+    t._children = f._children;
+    t._position = f._position;
+    t._direction = f._direction;
+    t._up = f._up;
+    t._right = f._right;
+    t._arc_width_lo = f._arc_width_lo;
+    t._arc_width_hi = f._arc_width_hi;
+    t._arc_height_lo = f._arc_height_lo;
+    t._arc_height_hi = f._arc_height_hi;
+    t._arc_set = f._arc_set;
+    t._length = f._length;
+    t._length_texture_tile_per_unit = f._length_texture_tile_per_unit;
+    t._phaser_width = f._phaser_width;
+    t._main_radius = f._main_radius;
+    t._core_scale = f._core_scale;
+    t._taper_radius = f._taper_radius;
+    t._taper_ratio = f._taper_ratio;
+    t._taper_min_length = f._taper_min_length;
+    t._taper_max_length = f._taper_max_length;
+    t._perimeter_tile = f._perimeter_tile;
+    t._texture_speed = f._texture_speed;
+    t._num_sides = f._num_sides;
+    t._outer_shell_color = f._outer_shell_color;
+    t.outer_shell_color_set = f.outer_shell_color_set;
+    t._inner_core_color = f._inner_core_color;
+    t.inner_core_color_set = f.inner_core_color_set;
+    t._max_damage = f._max_damage;
+    t._max_damage_distance = f._max_damage_distance;
+    t._damage_radius_factor = f._damage_radius_factor;
+    t._threshold_state = f._threshold_state;
+    t._invincible = f._invincible;
+    t._repair_complexity = f._repair_complexity;
+    t._critical = f._critical;
+    // The kind records, whole: every kind field a row carries is in them
+    // (subsystem_members.h), so none is left behind by a hand-kept list.
+    t.set_kind_state(f.powered_record(), f.kind_record());
+    t.members = f.members;
+}
+
+// A reference's parked form: None stays -1, any referent is -2 (its keep
+// answers: the handle dies with the reset that parked it).
+std::int64_t parked_ref(std::int64_t h) { return h == -1 ? -1 : cb::kRefUnrepresentable; }
+
+// The handle a fresh registration would push for the kept referent `keep`.
+std::int64_t unparked_ref(PyObject* self, std::int64_t h, PyObject* keep, cb::Kind kind) {
+    if (h == -1) return -1;
+    PyObject* d = nullptr;
+    PyObject** dp = _PyObject_GetDictPtr(self);
+    if (dp != nullptr) d = *dp;
+    PyObject* k = nullptr;
+    if (d != nullptr && PyDict_CheckExact(d)) {
+        k = PyDict_GetItemWithError(d, keep);
+        if (k == nullptr) PyErr_Clear();
+    }
+    return k != nullptr ? ref_handle(k, kind) : cb::kRefUnrepresentable;
+}
+
+}  // namespace
+
+// ── Shared (subsystems_native_fns.h) ────────────────────────────────────────
+
+const Row* rrec(PyObject* self) {
+    native_base::Object* b = base(self);
+    if (has_row(self)) {
+        const Row* r = mirror().subsystem(b->h);
+        if (r == nullptr) stale(self);
+        return r;
+    }
+    return b->sub_parked != nullptr ? b->sub_parked : &empty_record();
+}
+
+Row* wrec(PyObject* self, const char* method, bool* row) {
+    if (main_only(self, method) < 0) return nullptr;
+    native_base::Object* b = base(self);
+    *row = has_row(self);
+    if (*row) {
+        try {
+            cb::refuse_during_compute("a subsystem's record write");
+        } catch (const std::logic_error& e) {
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+            return nullptr;
+        }
+        Row* r = mirror().subsystem_mut(b->h);
+        if (r == nullptr) stale(self);
+        return r;
+    }
+    if (b->sub_parked == nullptr) {
+        try {
+            b->sub_parked = new Row();
+        } catch (const std::bad_alloc&) {
+            PyErr_NoMemory();
+            return nullptr;
+        }
+    }
+    return b->sub_parked;
+}
+
+void wrote(bool row) {
+    if (row) mirror().bump_epoch();
+}
+
+int to_double(PyObject* v, double* out) {
+    if (PyFloat_CheckExact(v)) {
+        *out = PyFloat_AS_DOUBLE(v);
+        return 0;
+    }
+    PyObject* f = PyNumber_Float(v);
+    if (f == nullptr) return -1;
+    *out = PyFloat_AS_DOUBLE(f);
+    Py_DECREF(f);
+    return 0;
+}
+
+int to_int64(PyObject* v, std::int64_t* out) {
+    PyObject* i = PyNumber_Long(v);
+    if (i == nullptr) return -1;
+    int overflow = 0;
+    const long long x = PyLong_AsLongLongAndOverflow(i, &overflow);
+    Py_DECREF(i);
+    if (x == -1 && PyErr_Occurred()) return -1;
+    if (overflow != 0) {
+        PyErr_SetString(PyExc_OverflowError,
+                        "a subsystem's int member holds a 64-bit signed int");
+        return -1;
+    }
+    *out = x;
+    return 0;
+}
+
+int to_truth(PyObject* v, std::int64_t* out) {
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) return -1;
+    *out = t;
+    return 0;
+}
+
+const Base* base_r(PyObject* self) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : &r->members.base;
+}
+int kind_mismatch(const Row& r, cb::SubsystemKind want, const char* method) {
+    PyErr_Format(PyExc_TypeError,
+                 "%s: a %s subsystem's state on a %s subsystem (a subsystem is one kind)",
+                 method, cb::subsystem_kind_name(want), cb::subsystem_kind_name(r.kind()));
+    return -1;
+}
+
+// ── THE PARKED RECORD ───────────────────────────────────────────────────────
+
+// Each reference's handle re-derived from its kept referent (a fresh
+// registration's push: unpark, and native_combat._push_all once every
+// pending row exists). Runs no Python.
+void rederive_refs(PyObject* o, Row* row) noexcept;
+
+void park(PyObject* o, std::int64_t h) noexcept {
+    if (!cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Subsystem))) return;
+    if (!native_base::check(o)) return;
+    const Row* row = mirror().subsystem(h);
+    native_base::Object* b = base(o);
+    if (row == nullptr) return;  // already freed: nothing to keep
+    try {
+        if (b->sub_parked == nullptr) b->sub_parked = new Row();
+    } catch (...) {
+        return;  // out of memory: the record is lost, as the row
+    }
+    Row& p = *b->sub_parked;
+    copy_family(*row, p);
+    p._property = parked_ref(p._property);
+    p._parent_ship = parked_ref(p._parent_ship);
+    p._parent_subsystem = parked_ref(p._parent_subsystem);
+    for (std::int64_t& c : p._children) c = cb::kRefUnrepresentable;
+}
+
+void unpark(PyObject* o, std::int64_t h) noexcept {
+    if (!cb::handle_is_kind(h, static_cast<std::int64_t>(cb::Kind::Subsystem))) return;
+    if (!native_base::check(o)) return;
+    native_base::Object* b = base(o);
+    Row* row = mirror().subsystem_mut(h);
+    if (row == nullptr || b->sub_parked == nullptr) return;
+    copy_family(*b->sub_parked, *row);
+    delete b->sub_parked;
+    b->sub_parked = nullptr;
+    rederive_refs(o, row);
+    mirror().bump_epoch();
+}
+
+void rederive_refs(PyObject* o, Row* row) noexcept {
+    if (n.property_keep == nullptr) return;  // install() never ran: no keeps
+    row->_property = unparked_ref(o, row->_property, n.property_keep, cb::Kind::Property);
+    row->_parent_ship = unparked_ref(o, row->_parent_ship, n.parent_ship_keep, cb::Kind::Object);
+    row->_parent_subsystem =
+        unparked_ref(o, row->_parent_subsystem, n.parent_subsystem_keep, cb::Kind::Subsystem);
+    PyObject** dp = _PyObject_GetDictPtr(o);
+    PyObject* d = dp != nullptr ? *dp : nullptr;
+    PyObject* keep = nullptr;
+    if (d != nullptr && PyDict_CheckExact(d)) {
+        keep = PyDict_GetItemWithError(d, n.children_keep);
+        if (keep == nullptr) PyErr_Clear();
+    }
+    for (std::size_t i = 0; i < row->_children.size(); ++i) {
+        PyObject* c = keep != nullptr && PyTuple_Check(keep) &&
+                              static_cast<Py_ssize_t>(i) < PyTuple_GET_SIZE(keep)
+                          ? PyTuple_GET_ITEM(keep, static_cast<Py_ssize_t>(i))
+                          : nullptr;
+        const std::int64_t ch =
+            c != nullptr ? native_base::handle_of(c, cb::Kind::Subsystem) : -1;
+        row->_children[i] = ch >= 0 ? ch : cb::kRefUnrepresentable;
+    }
+}
+
+const cb::SubsystemRow* record_of(PyObject* o) {
+    if (!native_base::check(o) || is_subsystem(o) != 1) return nullptr;
+    native_base::Object* b = base(o);
+    if (has_row(o)) return mirror().subsystem(b->h);
+    return b->sub_parked;
+}
+
+int is_subsystem(PyObject* o) {
+    if (g_sub_cls == nullptr || o == nullptr) return 0;
+    return PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(g_sub_cls)) ? 1 : 0;
+}
+
+int is_cloaking_subsystem(PyObject* o) {
+    if (g_cloak_cls == nullptr || o == nullptr) return 0;
+    return PyObject_TypeCheck(o, reinterpret_cast<PyTypeObject*>(g_cloak_cls)) ? 1 : 0;
+}
+
+PyObject* parent_ship_of(PyObject* sub) {
+    if (is_subsystem(sub)) return ref_field<&Row::_parent_ship>(sub, n.parent_ship_keep);
+    PyObject* v = nullptr;
+    if (_PyObject_LookupAttr(sub, n.parent_ship, &v) < 0) return nullptr;
+    return v != nullptr ? v : Py_NewRef(Py_None);
+}
+
+PyObject* parent_subsystem_of(PyObject* sub) {
+    if (is_subsystem(sub))
+        return ref_field<&Row::_parent_subsystem>(sub, n.parent_subsystem_keep);
+    PyObject* v = nullptr;
+    if (_PyObject_LookupAttr(sub, n.parent_subsystem, &v) < 0) return nullptr;
+    return v != nullptr ? v : Py_NewRef(Py_None);
+}
+
+// ── ShipSubsystem ───────────────────────────────────────────────────────────
+
+PyObject* get_name(PyObject* self, PyObject*) { return slot_read(self, n.name); }
+
+PyObject* set_name(PyObject* self, PyObject* name) {
+    if (main_only(self, "SetName") < 0) return nullptr;
+    if (slot_set(self, n.name, name) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* get_property(PyObject* self, PyObject*) {
+    return ref_field<&Row::_property>(self, n.property_keep);
+}
+
+namespace {
+
+// One SetProperty copy into a float field, from `prop.<getter>()` when it
+// answers an int or a float (isinstance): 0, or -1.
+template <double Row::*F>
+int copy_number(PyObject* self, PyObject* prop, const char* getter) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (is_number(v)) {
+        double d;
+        rc = to_double(v, &d);
+        if (rc == 0) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else {
+                r->*F = d;
+                wrote(row);
+            }
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+
+// A point SetProperty copies when `prop.<getter>()` is a TGPoint3. `bump`:
+// the field is a part-slot key (`_position`). 0, or -1.
+template <cb::Vec3 Row::*F>
+int copy_point(PyObject* self, PyObject* prop, const char* getter, bool bump) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    const int pt = properties::is_point(v);
+    int rc = pt < 0 ? -1 : 0;
+    if (pt == 1) {
+        double xyz[3];
+        rc = properties::point_attrs(v, xyz);
+        if (rc == 0) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else {
+                r->*F = {xyz[0], xyz[1], xyz[2]};
+                wrote(row);
+                if (bump) rc = bump_part_gen();
+            }
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+
+// The two arcs: `(lo, hi)` a 2-tuple -> float() of each, then `_arc_set`.
+template <double Row::*Lo, double Row::*Hi>
+int copy_arc(PyObject* self, PyObject* prop, const char* getter) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (PyTuple_Check(v) && PyTuple_GET_SIZE(v) == 2) {
+        double lo, hi;
+        rc = to_double(PyTuple_GET_ITEM(v, 0), &lo);
+        if (rc == 0) rc = to_double(PyTuple_GET_ITEM(v, 1), &hi);
+        if (rc == 0) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else {
+                r->*Lo = lo;
+                r->*Hi = hi;
+                r->_arc_set = 1;
+                wrote(row);
+            }
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+
+// A WeaponsDisplay icon member: int(v) or float(v) of an int / float answer.
+template <std::int64_t Base::*M>
+int copy_icon_i(PyObject* self, PyObject* prop, const char* getter) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (is_number(v)) {
+        std::int64_t x;
+        rc = to_int64(v, &x);
+        if (rc == 0) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else r->members.base.*M = x;
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+template <double Base::*M>
+int copy_icon_f(PyObject* self, PyObject* prop, const char* getter) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (is_number(v)) {
+        double d;
+        rc = to_double(v, &d);
+        if (rc == 0) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else r->members.base.*M = d;
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+
+// A beam colour: `setattr(self, attr, v)` for a 4-tuple. The two the row
+// holds refuse one that is not four numbers (the default stays: the deleted
+// OwnedVecTuple raised TypeError, which the body passed over); the two
+// slots take it as given.
+template <cb::Vec4 Row::*F, bool Row::*Set>
+int copy_color_row(PyObject* self, PyObject* prop, const char* getter) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (PyTuple_Check(v) && PyTuple_GET_SIZE(v) == 4) {
+        double c[4];
+        const int ok = four_numbers(v, c);
+        if (ok < 0) rc = -1;
+        else if (ok == 1) {
+            bool row;
+            Row* r = wrec(self, "SetProperty", &row);
+            if (r == nullptr) rc = -1;
+            else {
+                r->*F = {c[0], c[1], c[2], c[3]};
+                r->*Set = true;
+                wrote(row);
+            }
+        }
+    }
+    Py_DECREF(v);
+    return rc;
+}
+int copy_color_slot(PyObject* self, PyObject* prop, const char* getter, PyObject* slot) {
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    if (got <= 0) return got;
+    int rc = 0;
+    if (PyTuple_Check(v) && PyTuple_GET_SIZE(v) == 4) rc = slot_set(self, slot, v);
+    Py_DECREF(v);
+    return rc;
+}
+
+}  // namespace
+
+PyObject* set_property(PyObject* self, PyObject* prop) {
+    if (main_only(self, "SetProperty") < 0) return nullptr;
+    // self._property = prop (part_key: the part-slot generation bumps).
+    if (ref_write<&Row::_property>(self, "SetProperty", n.property_keep, cb::Kind::Property,
+                                   prop) < 0 ||
+        bump_part_gen() < 0)
+        return nullptr;
+    if (prop == Py_None) Py_RETURN_NONE;
+    if (copy_point<&Row::_position>(self, prop, "GetPosition", true) < 0 ||
+        copy_point<&Row::_direction>(self, prop, "GetDirection", false) < 0 ||
+        copy_point<&Row::_right>(self, prop, "GetRight", false) < 0 ||
+        copy_point<&Row::_up>(self, prop, "GetUp", false) < 0 ||
+        copy_arc<&Row::_arc_width_lo, &Row::_arc_width_hi>(self, prop, "GetArcWidthAngles") < 0 ||
+        copy_arc<&Row::_arc_height_lo, &Row::_arc_height_hi>(self, prop, "GetArcHeightAngles") <
+            0 ||
+        copy_number<&Row::_max_damage>(self, prop, "GetMaxDamage") < 0 ||
+        copy_number<&Row::_max_damage_distance>(self, prop, "GetMaxDamageDistance") < 0 ||
+        copy_number<&Row::_damage_radius_factor>(self, prop, "GetDamageRadiusFactor") < 0 ||
+        copy_number<&Row::_length>(self, prop, "GetLength") < 0)
+        return nullptr;
+    {
+        // GetWidth: the strip's lateral size (a member).
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, "GetWidth", &v);
+        if (got < 0) return nullptr;
+        if (got == 1) {
+            int rc = 0;
+            if (is_number(v)) {
+                double d;
+                rc = to_double(v, &d);
+                if (rc == 0) {
+                    bool row;
+                    Row* r = wrec(self, "SetProperty", &row);
+                    if (r == nullptr) rc = -1;
+                    else r->members.base.width = d;
+                }
+            }
+            Py_DECREF(v);
+            if (rc < 0) return nullptr;
+        }
+    }
+    if (copy_number<&Row::_length_texture_tile_per_unit>(self, prop,
+                                                         "GetLengthTextureTilePerUnit") < 0 ||
+        copy_number<&Row::_phaser_width>(self, prop, "GetPhaserWidth") < 0 ||
+        copy_number<&Row::_main_radius>(self, prop, "GetMainRadius") < 0 ||
+        copy_number<&Row::_core_scale>(self, prop, "GetCoreScale") < 0 ||
+        copy_color_row<&Row::_outer_shell_color, &Row::outer_shell_color_set>(
+            self, prop, "GetOuterShellColor") < 0 ||
+        copy_color_slot(self, prop, "GetInnerShellColor", n.inner_shell_color) < 0 ||
+        copy_color_slot(self, prop, "GetOuterCoreColor", n.outer_core_color) < 0 ||
+        copy_color_row<&Row::_inner_core_color, &Row::inner_core_color_set>(
+            self, prop, "GetInnerCoreColor") < 0)
+        return nullptr;
+    {
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, "GetTextureName", &v);
+        if (got < 0) return nullptr;
+        if (got == 1) {
+            const int rc = PyUnicode_Check(v) ? slot_set(self, n.texture_name, v) : 0;
+            Py_DECREF(v);
+            if (rc < 0) return nullptr;
+        }
+    }
+    {
+        // GetNumSides: int(v) of an int / float answer.
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, "GetNumSides", &v);
+        if (got < 0) return nullptr;
+        if (got == 1) {
+            int rc = 0;
+            if (is_number(v)) {
+                std::int64_t x;
+                rc = to_int64(v, &x);
+                if (rc == 0) {
+                    bool row;
+                    Row* r = wrec(self, "SetProperty", &row);
+                    if (r == nullptr) rc = -1;
+                    else {
+                        r->_num_sides = x;
+                        wrote(row);
+                    }
+                }
+            }
+            Py_DECREF(v);
+            if (rc < 0) return nullptr;
+        }
+    }
+    if (copy_number<&Row::_taper_radius>(self, prop, "GetTaperRadius") < 0 ||
+        copy_number<&Row::_taper_ratio>(self, prop, "GetTaperRatio") < 0 ||
+        copy_number<&Row::_taper_min_length>(self, prop, "GetTaperMinLength") < 0 ||
+        copy_number<&Row::_taper_max_length>(self, prop, "GetTaperMaxLength") < 0 ||
+        copy_number<&Row::_perimeter_tile>(self, prop, "GetPerimeterTile") < 0 ||
+        copy_number<&Row::_texture_speed>(self, prop, "GetTextureSpeed") < 0 ||
+        copy_icon_i<&Base::icon_num>(self, prop, "GetIconNum") < 0 ||
+        copy_icon_f<&Base::icon_position_x_px>(self, prop, "GetIconPositionX") < 0 ||
+        copy_icon_f<&Base::icon_position_y_px>(self, prop, "GetIconPositionY") < 0 ||
+        copy_icon_i<&Base::icon_above_ship>(self, prop, "IsIconAboveShip") < 0 ||
+        copy_icon_i<&Base::indicator_icon_num>(self, prop, "GetIndicatorIconNum") < 0 ||
+        copy_icon_f<&Base::indicator_icon_position_x_px>(self, prop,
+                                                         "GetIndicatorIconPositionX") < 0 ||
+        copy_icon_f<&Base::indicator_icon_position_y_px>(self, prop,
+                                                         "GetIndicatorIconPositionY") < 0)
+        return nullptr;
+    {
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, "GetPosition2D", &v);
+        if (got < 0) return nullptr;
+        if (got == 1) {
+            int rc = 0;
+            if (PyTuple_Check(v) && PyTuple_GET_SIZE(v) == 2 &&
+                is_number(PyTuple_GET_ITEM(v, 0)) && is_number(PyTuple_GET_ITEM(v, 1))) {
+                double a, b;
+                rc = to_double(PyTuple_GET_ITEM(v, 0), &a);
+                if (rc == 0) rc = to_double(PyTuple_GET_ITEM(v, 1), &b);
+                if (rc == 0) {
+                    bool row;
+                    Row* r = wrec(self, "SetProperty", &row);
+                    if (r == nullptr) rc = -1;
+                    else {
+                        r->members.base.position_2d[0] = a;
+                        r->members.base.position_2d[1] = b;
+                    }
+                }
+            }
+            Py_DECREF(v);
+            if (rc < 0) return nullptr;
+        }
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* is_type_of(PyObject* self, PyObject* cls) {
+    PyObject* f = PyObject_GetAttrString(g_module, "subsystem_is_type_of");
+    if (f == nullptr) return nullptr;
+    PyObject* args[2] = {self, cls};
+    PyObject* r = PyObject_Vectorcall(f, args, 2, nullptr);
+    Py_DECREF(f);
+    return r;
+}
+
+PyObject* get_obj_type(PyObject* self, PyObject*) {
+    return call_mod("engine.appc.subsystem_types", "ct_for_subsystem", {self});
+}
+
+PyObject* get_parent_subsystem(PyObject* self, PyObject*) {
+    return ref_field<&Row::_parent_subsystem>(self, n.parent_subsystem_keep);
+}
+
+PyObject* set_parent_ship(PyObject* self, PyObject* ship) {
+    if (ref_write<&Row::_parent_ship>(self, "SetParentShip", n.parent_ship_keep, cb::Kind::Object,
+                                      ship) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+// _climb_to_ship: `_parent_ship`, else each ancestor's `_parent_ship` FIELD
+// (never its GetParentShip, which climbs back here), a cyclic chain bounded
+// by the ancestors seen.
+PyObject* climb_to_ship(PyObject* self, PyObject*) {
+    PyObject* ps = ref_field<&Row::_parent_ship>(self, n.parent_ship_keep);
+    if (ps == nullptr || ps != Py_None) return ps;
+    Py_DECREF(ps);
+    std::vector<PyObject*> seen;  // owned
+    auto drop = [&seen]() {
+        for (PyObject* o : seen) Py_DECREF(o);
+    };
+    PyObject* node = get_parent_subsystem(self, nullptr);
+    while (node != nullptr && node != Py_None &&
+           std::find(seen.begin(), seen.end(), node) == seen.end()) {
+        seen.push_back(node);  // owns node
+        PyObject* owner = parent_ship_of(node);
+        if (owner == nullptr) {
+            drop();
+            return nullptr;
+        }
+        if (owner != Py_None) {
+            drop();
+            return owner;
+        }
+        Py_DECREF(owner);
+        if (is_subsystem(node)) {
+            node = get_parent_subsystem(node, nullptr);
+        } else {
+            PyObject* m = nullptr;
+            if (_PyObject_LookupAttr(node, n.GetParentSubsystem, &m) < 0) {
+                drop();
+                return nullptr;
+            }
+            if (m == nullptr) {
+                node = Py_NewRef(Py_None);
+            } else {
+                node = PyObject_CallNoArgs(m);
+                Py_DECREF(m);
+            }
+        }
+    }
+    if (node == nullptr) {
+        drop();
+        return nullptr;
+    }
+    // node is a fresh reference: None, or an ancestor already seen.
+    Py_DECREF(node);
+    drop();
+    Py_RETURN_NONE;
+}
+
+PyObject* get_parent_ship(PyObject* self, PyObject*) {
+    PyObject* ps = ref_field<&Row::_parent_ship>(self, n.parent_ship_keep);
+    if (ps == nullptr || ps != Py_None) return ps;
+    Py_DECREF(ps);
+    return climb_to_ship(self, nullptr);
+}
+
+// _owning_ship: up to 16 hops of `_parent_ship`, else `_parent_subsystem`.
+PyObject* owning_ship(PyObject* self, PyObject*) {
+    PyObject* obj = Py_NewRef(self);
+    for (int hops = 0; obj != Py_None && hops < 16; ++hops) {
+        PyObject* ship = parent_ship_of(obj);
+        if (ship == nullptr) {
+            Py_DECREF(obj);
+            return nullptr;
+        }
+        if (ship != Py_None) {
+            Py_DECREF(obj);
+            return ship;
+        }
+        Py_DECREF(ship);
+        PyObject* up = parent_subsystem_of(obj);
+        Py_DECREF(obj);
+        if (up == nullptr) return nullptr;
+        obj = up;
+    }
+    Py_DECREF(obj);
+    Py_RETURN_NONE;
+}
+
+PyObject* get_condition(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : PyFloat_FromDouble(r->_condition);
+}
+
+PyObject* set_condition(PyObject* self, PyObject* value) {
+    return chain_set_condition(self, value, Py_None, Py_None);
+}
+
+PyObject* set_condition_percentage(PyObject* self, PyObject* fraction) {
+    double f, mx;
+    if (to_double(fraction, &f) < 0 || max_condition(self, &mx) < 0) return nullptr;
+    PyObject* v = PyFloat_FromDouble(f * mx);
+    if (v == nullptr) return nullptr;
+    PyObject* r = set_condition(self, v);
+    Py_DECREF(v);
+    return r;
+}
+
+PyObject* set_max_condition(PyObject* self, PyObject* value) {
+    PyObject* done = call_mod("engine.appc.native_combat", "set_max_condition", {self, value});
+    if (done == nullptr) return nullptr;
+    const int t = PyObject_IsTrue(done);
+    Py_DECREF(done);
+    if (t < 0) return nullptr;
+    if (t == 0) {
+        PyObject* f = PyNumber_Float(value);  // the reference's float(value)
+        if (f == nullptr) return nullptr;
+        Py_DECREF(f);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* get_max_condition(PyObject* self, PyObject*) { return max_condition_obj(self); }
+
+PyObject* get_condition_percentage(PyObject* self, PyObject*) {
+    double p;
+    if (condition_percentage(self, &p) < 0) return nullptr;
+    return PyFloat_FromDouble(p);
+}
+
+PyObject* is_disabled(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (r->_max_condition <= 0.0) return PyLong_FromLong(0);
+    const double threshold = r->_disabled_percentage * r->_max_condition;
+    return PyLong_FromLong(r->_condition <= threshold ? 1 : 0);
+}
+
+PyObject* get_damage(PyObject* self, PyObject*) {
+    double mx;
+    if (max_condition(self, &mx) < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double d = mx - r->_condition;
+    return PyFloat_FromDouble(d > 0.0 ? d : 0.0);  // max(0.0, d)
+}
+
+PyObject* get_repair_points_needed(PyObject* self, PyObject*) {
+    double mx;
+    if (max_condition(self, &mx) < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double d = mx - r->_condition;
+    return PyLong_FromDouble(d > 0.0 ? d : 0.0);  // int(max(0.0, d))
+}
+
+PyObject* repair(PyObject* self, PyObject* points) {
+    if (points == Py_None) Py_RETURN_NONE;
+    double p;
+    if (to_double(points, &p) < 0) return nullptr;
+    if (p <= 0.0) Py_RETURN_NONE;
+    double mx;
+    if (max_condition(self, &mx) < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double up = r->_condition + p;
+    PyObject* v = PyFloat_FromDouble(up < mx ? up : mx);  // min(mx, up)
+    if (v == nullptr) return nullptr;
+    PyObject* res = set_condition(self, v);
+    Py_DECREF(v);
+    return res;
+}
+
+namespace {
+
+template <cb::Vec3 Row::*F>
+PyObject* point_get(PyObject* self) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const cb::Vec3 p = r->*F;
+    return properties::make_point(p[0], p[1], p[2]);
+}
+
+// SetX(v): a copy when v is a TGPoint3, else nothing.
+template <cb::Vec3 Row::*F>
+PyObject* point_set(PyObject* self, PyObject* v, const char* method) {
+    const int pt = properties::is_point(v);
+    if (pt < 0) return nullptr;
+    if (pt == 1) {
+        double xyz[3];
+        if (properties::point_attrs(v, xyz) < 0) return nullptr;
+        bool row;
+        Row* r = wrec(self, method, &row);
+        if (r == nullptr) return nullptr;
+        r->*F = {xyz[0], xyz[1], xyz[2]};
+        wrote(row);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* pair(double a, double b) { return Py_BuildValue("(dd)", a, b); }
+
+}  // namespace
+
+PyObject* get_position(PyObject* self, PyObject*) { return point_get<&Row::_position>(self); }
+PyObject* get_direction(PyObject* self, PyObject*) { return point_get<&Row::_direction>(self); }
+PyObject* get_right(PyObject* self, PyObject*) { return point_get<&Row::_right>(self); }
+PyObject* get_up(PyObject* self, PyObject*) { return point_get<&Row::_up>(self); }
+PyObject* set_direction(PyObject* self, PyObject* v) {
+    return point_set<&Row::_direction>(self, v, "SetDirection");
+}
+PyObject* set_right(PyObject* self, PyObject* v) {
+    return point_set<&Row::_right>(self, v, "SetRight");
+}
+PyObject* set_up(PyObject* self, PyObject* v) { return point_set<&Row::_up>(self, v, "SetUp"); }
+
+PyObject* get_arc_width_angles(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : pair(r->_arc_width_lo, r->_arc_width_hi);
+}
+PyObject* get_arc_height_angles(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : pair(r->_arc_height_lo, r->_arc_height_hi);
+}
+PyObject* get_position_2d(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr
+                        : pair(r->members.base.position_2d[0], r->members.base.position_2d[1]);
+}
+
+namespace {
+template <cb::Vec4 Row::*F, bool Row::*Set>
+PyObject* color_get(PyObject* self, const char* attr) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (!(r->*Set)) {
+        PyErr_SetString(PyExc_AttributeError, attr);  // never written
+        return nullptr;
+    }
+    const cb::Vec4 c = r->*F;
+    return Py_BuildValue("(dddd)", c[0], c[1], c[2], c[3]);
+}
+}  // namespace
+
+PyObject* get_outer_shell_color(PyObject* self, PyObject*) {
+    return color_get<&Row::_outer_shell_color, &Row::outer_shell_color_set>(self,
+                                                                            "_outer_shell_color");
+}
+PyObject* get_inner_core_color(PyObject* self, PyObject*) {
+    return color_get<&Row::_inner_core_color, &Row::inner_core_color_set>(self,
+                                                                          "_inner_core_color");
+}
+PyObject* get_inner_shell_color(PyObject* self, PyObject*) {
+    return slot_read(self, n.inner_shell_color);
+}
+PyObject* get_outer_core_color(PyObject* self, PyObject*) {
+    return slot_read(self, n.outer_core_color);
+}
+PyObject* get_texture_name(PyObject* self, PyObject*) { return slot_read(self, n.texture_name); }
+
+// GetWorldLocation: the owning ship's (or the climbed one's)
+// subsystem_world_position, else the bare mount.
+PyObject* get_world_location(PyObject* self, PyObject*) {
+    PyObject* ship = ref_field<&Row::_parent_ship>(self, n.parent_ship_keep);
+    if (ship == nullptr) return nullptr;
+    if (ship == Py_None) {
+        Py_DECREF(ship);
+        ship = climb_to_ship(self, nullptr);
+        if (ship == nullptr) return nullptr;
+    }
+    if (ship != Py_None) {
+        PyObject* r = call_mod("engine.appc.subsystems", "subsystem_world_position", {self, ship});
+        Py_DECREF(ship);
+        return r;
+    }
+    Py_DECREF(ship);
+    return get_position(self, nullptr);
+}
+
+PyObject* none_(PyObject*, PyObject*) { Py_RETURN_NONE; }
+
+PyObject* get_condition_watcher(PyObject* self, PyObject*) {
+    return lazy_watcher(self, n.condition_watcher);
+}
+PyObject* get_combined_percentage_watcher(PyObject* self, PyObject*) {
+    return lazy_watcher(self, n.combined_watcher);
+}
+
+PyObject* add_child_subsystem(PyObject* self, PyObject* sub) {
+    if (main_only(self, "AddChildSubsystem") < 0) return nullptr;
+    // sub._parent_subsystem = self
+    if (is_subsystem(sub)) {
+        if (ref_write<&Row::_parent_subsystem>(sub, "AddChildSubsystem",
+                                               n.parent_subsystem_keep, cb::Kind::Subsystem,
+                                               self) < 0)
+            return nullptr;
+    } else if (PyObject_SetAttr(sub, n.parent_subsystem, self) < 0) {
+        return nullptr;
+    }
+    // self._children = list(self._children) + [sub] (a whole write)
+    PyObject* old = children_tuple(self);
+    if (old == nullptr) return nullptr;
+    const Py_ssize_t k = PyTuple_GET_SIZE(old);
+    PyObject* now = PyTuple_New(k + 1);
+    if (now == nullptr) {
+        Py_DECREF(old);
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < k; ++i) PyTuple_SET_ITEM(now, i, Py_NewRef(PyTuple_GET_ITEM(old, i)));
+    PyTuple_SET_ITEM(now, k, Py_NewRef(sub));
+    Py_DECREF(old);
+    const int rc = children_write(self, "AddChildSubsystem", now);
+    Py_DECREF(now);
+    if (rc < 0) return nullptr;
+    // A system not yet attached has no ship; attaching it pushes the order.
+    PyObject* ship = climb_to_ship(self, nullptr);
+    if (ship == nullptr) return nullptr;
+    if (ship != Py_None) {
+        PyObject* r = call_mod("engine.appc.native_combat", "push_mount_order", {ship});
+        Py_DECREF(ship);
+        if (r == nullptr) return nullptr;
+        Py_DECREF(r);
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(ship);
+    Py_RETURN_NONE;
+}
+
+PyObject* get_num_child_subsystems(PyObject* self, PyObject*) {
+    PyObject* t = children_tuple(self);
+    if (t == nullptr) return nullptr;
+    const Py_ssize_t k = PyTuple_GET_SIZE(t);
+    Py_DECREF(t);
+    return PyLong_FromSsize_t(k);
+}
+
+// GetChildSubsystem(arg=None): the child at index `arg` (an int), the first
+// child named `arg` (a str), else None.
+PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                              PyObject* kwnames) {
+    PyObject* arg = Py_None;
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    if (nargs + nkw > 1) {
+        PyErr_Format(PyExc_TypeError,
+                     "GetChildSubsystem() takes from 1 to 2 positional arguments but %zd were "
+                     "given",
+                     nargs + nkw + 1);
+        return nullptr;
+    }
+    if (nargs == 1) {
+        arg = args[0];
+    } else if (nkw == 1) {
+        if (PyUnicode_CompareWithASCIIString(PyTuple_GET_ITEM(kwnames, 0), "arg") != 0) {
+            PyErr_Format(PyExc_TypeError,
+                         "GetChildSubsystem() got an unexpected keyword argument '%U'",
+                         PyTuple_GET_ITEM(kwnames, 0));
+            return nullptr;
+        }
+        arg = args[0];
+    }
+    if (arg == Py_None) Py_RETURN_NONE;
+    if (PyLong_Check(arg)) {
+        PyObject* t = children_tuple(self);
+        if (t == nullptr) return nullptr;
+        int overflow = 0;
+        const long long i = PyLong_AsLongLongAndOverflow(arg, &overflow);
+        if (i == -1 && PyErr_Occurred()) {
+            Py_DECREF(t);
+            return nullptr;
+        }
+        PyObject* out = Py_None;
+        if (overflow == 0 && i >= 0 && i < PyTuple_GET_SIZE(t))
+            out = PyTuple_GET_ITEM(t, static_cast<Py_ssize_t>(i));
+        Py_INCREF(out);
+        Py_DECREF(t);
+        return out;
+    }
+    if (PyUnicode_Check(arg)) {
+        PyObject* t = children_tuple(self);
+        if (t == nullptr) return nullptr;
+        for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(t); ++i) {
+            PyObject* c = PyTuple_GET_ITEM(t, i);
+            PyObject* nm = c_call0(c, n.GetName);
+            if (nm == nullptr) {
+                Py_DECREF(t);
+                return nullptr;
+            }
+            const int eq = PyObject_RichCompareBool(nm, arg, Py_EQ);
+            Py_DECREF(nm);
+            if (eq < 0) {
+                Py_DECREF(t);
+                return nullptr;
+            }
+            if (eq) {
+                Py_INCREF(c);
+                Py_DECREF(t);
+                return c;
+            }
+        }
+        Py_DECREF(t);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* get_critical(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : py_one_if(r->_critical);
+}
+
+PyObject* set_critical(PyObject* self, PyObject* v) {
+    // self._critical = int(v), held as an owned bool.
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, "SetCritical", &row);
+    if (r == nullptr) return nullptr;
+    r->_critical = x != 0 ? 1 : 0;
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* is_targetable(PyObject* self, PyObject*) {
+    const Base* m = base_r(self);
+    return m == nullptr ? nullptr : py_one_if(m->targetable);
+}
+
+PyObject* set_repair_complexity(PyObject* self, PyObject* v) {
+    double d;
+    if (to_double(v, &d) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, "SetRepairComplexity", &row);
+    if (r == nullptr) return nullptr;
+    r->_repair_complexity = d > 0.0 ? d : 1.0;
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* is_damaged(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (r->members.base.damaged) return PyLong_FromLong(1);
+    if (r->_max_condition > 0.0 && 0.0 < r->_condition && r->_condition < r->_max_condition)
+        return PyLong_FromLong(1);
+    return PyLong_FromLong(0);
+}
+
+PyObject* is_destroyed(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (r->_destroyed) return PyLong_FromLong(1);
+    if (r->_max_condition > 0.0 && r->_condition <= 0.0) return PyLong_FromLong(1);
+    return PyLong_FromLong(0);
+}
+
+PyObject* is_hittable_from_location(PyObject*, PyObject*) { return PyFloat_FromDouble(1.0); }
+
+PyObject* has_arc(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : py_bool(r->_arc_set);
+}
+
+// ── WeaponSystem: the aggregate predicates (the children's own, each asked
+// through its class's C method) ─────────────────────────────────────────────
+
+PyObject* ws_is_damaged(PyObject* self, PyObject*) {
+    PyObject* kids = children_tuple(self);
+    if (kids == nullptr) return nullptr;
+    if (PyTuple_GET_SIZE(kids) == 0) {
+        Py_DECREF(kids);
+        return is_damaged(self, nullptr);  // a leaf: the condition rule
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) {
+        Py_DECREF(kids);
+        return nullptr;
+    }
+    if (r->members.base.damaged) {
+        Py_DECREF(kids);
+        return PyLong_FromLong(1);
+    }
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kids); ++i) {
+        PyObject* c = PyTuple_GET_ITEM(kids, i);
+        int t = c_truth0(c, n.IsDamaged);
+        if (t == 0) t = c_truth0(c, n.IsDestroyed);
+        if (t != 0) {
+            Py_DECREF(kids);
+            return t < 0 ? nullptr : PyLong_FromLong(1);
+        }
+    }
+    Py_DECREF(kids);
+    return PyLong_FromLong(0);
+}
+
+PyObject* ws_is_disabled(PyObject* self, PyObject*) {
+    PyObject* kids = children_tuple(self);
+    if (kids == nullptr) return nullptr;
+    if (PyTuple_GET_SIZE(kids) == 0) {
+        Py_DECREF(kids);
+        return is_disabled(self, nullptr);
+    }
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kids); ++i) {
+        const int t = c_truth0(PyTuple_GET_ITEM(kids, i), n.IsDisabled);
+        if (t <= 0) {
+            Py_DECREF(kids);
+            return t < 0 ? nullptr : PyLong_FromLong(0);
+        }
+    }
+    Py_DECREF(kids);
+    return PyLong_FromLong(1);
+}
+
+PyObject* ws_is_destroyed(PyObject* self, PyObject*) {
+    PyObject* kids = children_tuple(self);
+    if (kids == nullptr) return nullptr;
+    if (PyTuple_GET_SIZE(kids) == 0) {
+        Py_DECREF(kids);
+        return is_destroyed(self, nullptr);
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) {
+        Py_DECREF(kids);
+        return nullptr;
+    }
+    if (r->_destroyed) {
+        Py_DECREF(kids);
+        return PyLong_FromLong(1);
+    }
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kids); ++i) {
+        const int t = c_truth0(PyTuple_GET_ITEM(kids, i), n.IsDestroyed);
+        if (t <= 0) {
+            Py_DECREF(kids);
+            return t < 0 ? nullptr : PyLong_FromLong(0);
+        }
+    }
+    Py_DECREF(kids);
+    return PyLong_FromLong(1);
+}
+
+// ── PoweredSubsystem ────────────────────────────────────────────────────────
+
+PyObject* turn_on(PyObject* self, PyObject*) {
+    return store_b<&Powered::_is_on, 1, "TurnOn">(self, nullptr);
+}
+PyObject* turn_off(PyObject* self, PyObject*) {
+    return store_b<&Powered::_is_on, 0, "TurnOff">(self, nullptr);
+}
+PyObject* turn(PyObject* self, PyObject* on) {
+    const int t = PyObject_IsTrue(on);
+    if (t < 0) return nullptr;
+    return t ? turn_on(self, nullptr) : turn_off(self, nullptr);
+}
+
+PyObject* set_power_percentage_wanted(PyObject* self, PyObject* pct) {
+    if (main_only(self, "SetPowerPercentageWanted") < 0) return nullptr;
+    double p;
+    if (to_double(pct, &p) < 0) return nullptr;
+    if (p < 0.0) p = 0.0;
+    if (p > 1.25) p = 1.25;
+    {
+        bool row;
+        Row* r = wrec(self, "SetPowerPercentageWanted", &row);
+        if (r == nullptr) return nullptr;
+        Powered& pw = r->powered_mut();
+        const double old = pw._power_percentage_wanted;
+        pw._power_percentage_wanted = p;
+        // BC FUN_00562430: rescale current demand in place.
+        if (old != 0.0) pw._power_wanted = pw._power_wanted * p / old;
+        wrote(row);
+    }
+    if (fire(self, "ET_SUBSYSTEM_POWER_CHANGED") < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* set_power_source(PyObject* self, PyObject* src) {
+    if (main_only(self, "SetPowerSource") < 0) return nullptr;
+    if (slot_set(self, n.power_source, src) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ── ImpulseEngineSubsystem: the live limits ────────────────────────────────
+
+namespace {
+// `self.<authored> * impulse_output_fraction(self)`.
+template <auto F>
+PyObject* ie_live(PyObject* self) {
+    PyObject* f = call_mod("engine.appc.subsystems", "impulse_output_fraction", {self});
+    if (f == nullptr) return nullptr;
+    double fr;
+    const int rc = to_double(f, &fr);
+    Py_DECREF(f);
+    if (rc < 0) return nullptr;
+    const Row* r = rrec(self);
+    return r == nullptr ? nullptr : PyFloat_FromDouble(part_get<class_of<F>>(*r).*F * fr);
+}
+}  // namespace
+
+PyObject* ie_get_max_speed(PyObject* self, PyObject*) { return ie_live<&Impulse::_max_speed>(self); }
+PyObject* ie_get_max_accel(PyObject* self, PyObject*) { return ie_live<&Impulse::_max_accel>(self); }
+PyObject* ie_get_max_angular_velocity(PyObject* self, PyObject*) {
+    return ie_live<&Impulse::_max_angular_velocity>(self);
+}
+PyObject* ie_get_max_angular_accel(PyObject* self, PyObject*) {
+    return ie_live<&Impulse::_max_angular_accel>(self);
+}
+
+// ── ShieldSubsystem ─────────────────────────────────────────────────────────
+
+namespace {
+
+// `self._shield_watchers[i]` (the adopting field's list), NEW.
+PyObject* shield_watcher(PyObject* self, PyObject* index) {
+    PyObject* ws = PyObject_GetAttr(self, n.shield_watchers);
+    if (ws == nullptr) return nullptr;
+    PyObject* w = PyObject_GetItem(ws, index);
+    Py_DECREF(ws);
+    return w;
+}
+
+// `self._<faces>[int(face)]`.
+template <std::vector<double> Shields::*F>
+PyObject* face_get(PyObject* self, PyObject* face) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const std::size_t k = (r->shields().*F).size();
+    std::size_t i;
+    if (face_of(face, k, "tuple index", &i) < 0) return nullptr;
+    r = rrec(self);  // int(face) may have run Python
+    if (r == nullptr) return nullptr;
+    return PyFloat_FromDouble((r->shields().*F)[i]);
+}
+
+// `set_at(self, int(face), float(value))` into a face list, the one
+// element, IndexError past the end (a negative face from the end).
+template <std::vector<double> Shields::*F>
+int face_store(PyObject* self, const char* method, std::size_t i, double v) {
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return -1;
+    Shields* sh = part_mut<Shields>(*r, method);
+    if (sh == nullptr) return -1;
+    (sh->*F)[i] = v;
+    if constexpr (F == &Shields::_max_shields) {
+        double sum = 0.0;
+        for (const double x : sh->_max_shields) sum += x;
+        sh->has_shields = sum > 0.0 ? 1 : 0;
+    }
+    wrote(row);
+    return 0;
+}
+
+int two_args(const char* name, Py_ssize_t nargs, PyObject* kwnames) {
+    if (kwnames != nullptr && PyTuple_GET_SIZE(kwnames) != 0) {
+        PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", name,
+                     PyTuple_GET_ITEM(kwnames, 0));
+        return -1;
+    }
+    if (nargs != 2) {
+        PyErr_Format(PyExc_TypeError, "%s() takes 3 positional arguments but %zd were given",
+                     name, nargs + 1);
+        return -1;
+    }
+    return 0;
+}
+
+double sum_of(const std::vector<double>& v) {
+    double s = 0.0;  // sum() of floats: a left fold from 0
+    for (const double x : v) s += x;
+    return s;
+}
+
+int is_on(PyObject* self, bool* on) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return -1;
+    *on = r->powered()._is_on != 0;
+    return 0;
+}
+
+// GetShieldPercentage: total current / total max (1.0 unshielded, 0.0 off).
+int shield_percentage(PyObject* self, double* out) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return -1;
+    const double total_max = sum_of(r->shields()._max_shields);
+    if (total_max <= 0.0) {
+        *out = 1.0;
+        return 0;
+    }
+    if (r->powered()._is_on == 0) {
+        *out = 0.0;
+        return 0;
+    }
+    *out = sum_of(r->shields()._current_shields) / total_max;
+    return 0;
+}
+
+// GetSingleShieldPercentage(face) for an int face `f` (already int()).
+int single_percentage(PyObject* self, PyObject* f, double* out) {
+    int overflow = 0;
+    const long long fv = PyLong_AsLongLongAndOverflow(f, &overflow);
+    if (fv == -1 && PyErr_Occurred()) return -1;
+    if (overflow == 0 && fv == 6) {  // NUM_SHIELDS: the whole generator
+        bool on;
+        if (is_on(self, &on) < 0) return -1;
+        if (!on) {
+            *out = 0.0;
+            return 0;
+        }
+        return shield_percentage(self, out);
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) return -1;
+    std::size_t i;
+    if (face_of(f, r->shields()._max_shields.size(), "tuple index", &i) < 0) return -1;
+    const double mx = r->shields()._max_shields[i];
+    if (mx == 0.0 || r->powered()._is_on == 0) {
+        *out = 0.0;
+        return 0;
+    }
+    *out = r->shields()._current_shields[i] / mx;
+    return 0;
+}
+
+}  // namespace
+
+PyObject* sh_get_shield_watcher(PyObject* self, PyObject* face) {
+    PyObject* f = PyNumber_Long(face);
+    if (f == nullptr) return nullptr;
+    PyObject* w = shield_watcher(self, f);
+    Py_DECREF(f);
+    return w;
+}
+
+PyObject* sh_get_combined_percentage_watcher(PyObject* self, PyObject*) {
+    PyObject* six = PyLong_FromLong(6);
+    if (six == nullptr) return nullptr;
+    PyObject* w = shield_watcher(self, six);
+    Py_DECREF(six);
+    return w;
+}
+
+PyObject* sh_has_shields(PyObject* self, PyObject*) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    return PyLong_FromLong(sum_of(r->shields()._max_shields) > 0.0 ? 1 : 0);
+}
+
+PyObject* sh_get_max_shields(PyObject* self, PyObject* face) {
+    return face_get<&Shields::_max_shields>(self, face);
+}
+
+PyObject* sh_set_max_shields(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                             PyObject* kwnames) {
+    if (two_args("SetMaxShields", nargs, kwnames) < 0) return nullptr;
+    if (main_only(self, "SetMaxShields") < 0) return nullptr;
+    // f = int(face); v = float(value)
+    PyObject* f = PyNumber_Long(args[0]);
+    if (f == nullptr) return nullptr;
+    double v;
+    if (to_double(args[1], &v) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    const Row* r = rrec(self);
+    if (r == nullptr) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    std::size_t i;
+    // if self._current_shields[f] == 0.0: the current face seeded first.
+    if (face_of(f, r->shields()._current_shields.size(), "tuple index", &i) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    Py_DECREF(f);
+    r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (r->shields()._current_shields[i] == 0.0 &&
+        face_store<&Shields::_current_shields>(self, "SetMaxShields", i, v) < 0)
+        return nullptr;
+    r = rrec(self);
+    if (r == nullptr) return nullptr;
+    if (i >= r->shields()._max_shields.size()) {
+        PyErr_SetString(PyExc_IndexError, "list assignment index out of range");
+        return nullptr;
+    }
+    if (face_store<&Shields::_max_shields>(self, "SetMaxShields", i, v) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* sh_get_current_shields(PyObject* self, PyObject* face) {
+    return face_get<&Shields::_current_shields>(self, face);
+}
+
+PyObject* sh_set_current_shields(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                 PyObject* kwnames) {
+    if (two_args("SetCurrentShields", nargs, kwnames) < 0) return nullptr;
+    if (main_only(self, "SetCurrentShields") < 0) return nullptr;
+    PyObject* f = PyNumber_Long(args[0]);
+    if (f == nullptr) return nullptr;
+    double v;
+    if (to_double(args[1], &v) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    const Row* r = rrec(self);
+    std::size_t i;
+    if (r == nullptr || face_of(f, r->shields()._current_shields.size(), "list assignment index", &i) < 0 ||
+        face_store<&Shields::_current_shields>(self, "SetCurrentShields", i, v) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    // self._shield_watchers[f]._update(self.GetSingleShieldPercentage(f))
+    PyObject* w = shield_watcher(self, f);
+    double pct = 0.0;
+    int rc = w == nullptr ? -1 : single_percentage(self, f, &pct);
+    PyObject* p = rc == 0 ? PyFloat_FromDouble(pct) : nullptr;
+    if (p != nullptr) rc = call_attr_void(w, n.update, {p});
+    else rc = -1;
+    Py_XDECREF(p);
+    Py_XDECREF(w);
+    Py_DECREF(f);
+    if (rc < 0) return nullptr;
+    // self._shield_watchers[NUM_SHIELDS]._update(self.GetShieldPercentage())
+    PyObject* six = PyLong_FromLong(6);
+    PyObject* all = six ? shield_watcher(self, six) : nullptr;
+    Py_XDECREF(six);
+    if (all == nullptr) return nullptr;
+    rc = shield_percentage(self, &pct);
+    p = rc == 0 ? PyFloat_FromDouble(pct) : nullptr;
+    rc = p != nullptr ? call_attr_void(all, n.update, {p}) : -1;
+    Py_XDECREF(p);
+    Py_DECREF(all);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* sh_get_num_shields(PyObject*, PyObject*) { return PyLong_FromLong(6); }
+
+PyObject* sh_get_single_shield_percentage(PyObject* self, PyObject* face) {
+    PyObject* f = PyNumber_Long(face);
+    if (f == nullptr) return nullptr;
+    double pct;
+    const int rc = single_percentage(self, f, &pct);
+    Py_DECREF(f);
+    if (rc < 0) return nullptr;
+    return PyFloat_FromDouble(pct);
+}
+
+PyObject* sh_get_shield_percentage(PyObject* self, PyObject*) {
+    double pct;
+    if (shield_percentage(self, &pct) < 0) return nullptr;
+    return PyFloat_FromDouble(pct);
+}
+
+PyObject* sh_get_charge_per_second(PyObject* self, PyObject* face) {
+    return face_get<&Shields::_charge_per_second>(self, face);
+}
+
+PyObject* sh_set_charge_per_second(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                                   PyObject* kwnames) {
+    if (two_args("SetShieldChargePerSecond", nargs, kwnames) < 0) return nullptr;
+    if (main_only(self, "SetShieldChargePerSecond") < 0) return nullptr;
+    PyObject* f = PyNumber_Long(args[0]);
+    if (f == nullptr) return nullptr;
+    double v;
+    if (to_double(args[1], &v) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    const Row* r = rrec(self);
+    std::size_t i;
+    const int rc = r == nullptr ? -1
+                                : face_of(f, r->shields()._charge_per_second.size(),
+                                          "list assignment index", &i);
+    Py_DECREF(f);
+    if (rc < 0 ||
+        face_store<&Shields::_charge_per_second>(self, "SetShieldChargePerSecond", i, v) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ApplyDamage(face, amount): the face absorbs its share of the hit; what
+// reaches the hull is returned (the pass-through ramp on the charge tick's
+// fraction; the docstring's evidence is the deleted body's).
+PyObject* sh_apply_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (two_args("ApplyDamage", nargs, kwnames) < 0) return nullptr;
+    PyObject* f = PyNumber_Long(args[0]);
+    if (f == nullptr) return nullptr;
+    double amt;
+    if (to_double(args[1], &amt) < 0) {
+        Py_DECREF(f);
+        return nullptr;
+    }
+    const Row* r = rrec(self);
+    std::size_t i;
+    const int rc = r == nullptr ? -1 : face_of(f, r->shields()._current_shields.size(), "tuple index", &i);
+    Py_DECREF(f);
+    if (rc < 0) return nullptr;
+    r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double cur = r->shields()._current_shields[i];
+    const double mx = i < r->shields()._max_shields.size() ? r->shields()._max_shields[i] : 0.0;
+    if (mx <= 0.0 || cur <= 0.0) return PyFloat_FromDouble(amt);
+    double frac = cur / mx;
+    if (i < r->shields()._ramp_set.size() && r->shields()._ramp_set[i] != 0.0) frac = r->shields()._ramp_fraction[i];
+    if (frac <= 0.1) return PyFloat_FromDouble(amt);  // bypassed entirely
+    const double b = frac >= 0.6 ? 0.0 : 0.6 * (1.0 - 2.0 * (frac - 0.1));
+    const double now = cur - (1.0 - b) * amt;
+    if (main_only(self, "ApplyDamage") < 0) return nullptr;
+    if (now >= 0.0) {
+        if (face_store<&Shields::_current_shields>(self, "ApplyDamage", i, now) < 0) return nullptr;
+        return PyFloat_FromDouble(b * amt);
+    }
+    if (face_store<&Shields::_current_shields>(self, "ApplyDamage", i, 0.0) < 0) return nullptr;
+    return PyFloat_FromDouble(b * amt - now);
+}
+
+// ── PowerSubsystem ──────────────────────────────────────────────────────────
+
+namespace {
+
+// _prop_f(getter): `float(getattr(prop, getter)() or 0.0)`, 0.0 with no
+// property. 0, or -1.
+int prop_f(PyObject* self, const char* getter, double* out) {
+    PyObject* prop = get_property(self, nullptr);
+    if (prop == nullptr) return -1;
+    if (prop == Py_None) {
+        Py_DECREF(prop);
+        *out = 0.0;
+        return 0;
+    }
+    PyObject* v = nullptr;
+    const int got = prop_call_str(prop, getter, &v);
+    Py_DECREF(prop);
+    if (got < 0) return -1;
+    if (got == 0) {
+        PyErr_Format(PyExc_AttributeError, "%s", getter);
+        return -1;
+    }
+    const int t = PyObject_IsTrue(v);
+    if (t < 0) {
+        Py_DECREF(v);
+        return -1;
+    }
+    int rc = 0;
+    if (t == 0) *out = 0.0;
+    else rc = to_double(v, out);
+    Py_DECREF(v);
+    return rc;
+}
+
+int rated_main(PyObject* self, double* out) {
+    double cap, pct;
+    if (prop_f(self, "GetMainConduitCapacity", &cap) < 0 ||
+        condition_percentage(self, &pct) < 0)
+        return -1;
+    *out = cap * pct;
+    return 0;
+}
+
+}  // namespace
+
+PyObject* pw_set_property(PyObject* self, PyObject* prop) {
+    PyObject* r = set_property(self, prop);
+    if (r == nullptr) return nullptr;
+    Py_DECREF(r);
+    if (prop == Py_None) Py_RETURN_NONE;
+    // Batteries full on bind (BC FUN_005636D0):
+    // float(prop.GetMainBatteryLimit() or 0.0), then the backup's.
+    const char* getters[2] = {"GetMainBatteryLimit", "GetBackupBatteryLimit"};
+    for (int k = 0; k < 2; ++k) {
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, getters[k], &v);
+        if (got < 0) return nullptr;
+        if (got == 0) {
+            PyErr_Format(PyExc_AttributeError, "%s", getters[k]);
+            return nullptr;
+        }
+        const int t = PyObject_IsTrue(v);
+        double d = 0.0;
+        const int rc = t < 0 ? -1 : (t == 0 ? 0 : to_double(v, &d));
+        Py_DECREF(v);
+        if (rc < 0) return nullptr;
+        bool row;
+        Row* rr = wrec(self, "SetProperty", &row);
+        if (rr == nullptr) return nullptr;
+        Plant* pl = part_mut<Plant>(*rr, "SetProperty");
+        if (pl == nullptr) return nullptr;
+        (k == 0 ? pl->_main_battery_power : pl->_backup_battery_power) = d;
+        wrote(row);
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* pw_get_main_battery_limit(PyObject* self, PyObject*) {
+    double v;
+    return prop_f(self, "GetMainBatteryLimit", &v) < 0 ? nullptr : PyFloat_FromDouble(v);
+}
+PyObject* pw_get_backup_battery_limit(PyObject* self, PyObject*) {
+    double v;
+    return prop_f(self, "GetBackupBatteryLimit", &v) < 0 ? nullptr : PyFloat_FromDouble(v);
+}
+PyObject* pw_get_power_output(PyObject* self, PyObject*) {
+    double out, pct;
+    if (prop_f(self, "GetPowerOutput", &out) < 0 || condition_percentage(self, &pct) < 0)
+        return nullptr;
+    return PyFloat_FromDouble(out * pct);
+}
+PyObject* pw_get_max_main_conduit_capacity(PyObject* self, PyObject*) {
+    double v;
+    return prop_f(self, "GetMainConduitCapacity", &v) < 0 ? nullptr : PyFloat_FromDouble(v);
+}
+PyObject* pw_get_main_conduit_capacity(PyObject* self, PyObject*) {
+    double rated;
+    if (rated_main(self, &rated) < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double main = r->plant()._main_battery_power;
+    return PyFloat_FromDouble(rated < main ? rated : main);  // min(main, rated)
+}
+PyObject* pw_get_backup_conduit_capacity(PyObject* self, PyObject*) {
+    double rated;
+    if (prop_f(self, "GetBackupConduitCapacity", &rated) < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double backup = r->plant()._backup_battery_power;
+    return PyFloat_FromDouble(rated < backup ? rated : backup);
+}
+PyObject* pw_get_main_battery_watcher(PyObject* self, PyObject*) {
+    return PyObject_GetAttr(self, n.main_battery_watcher);
+}
+PyObject* pw_get_backup_battery_watcher(PyObject* self, PyObject*) {
+    return PyObject_GetAttr(self, n.backup_battery_watcher);
+}
+
+PyObject* pw_add_power(PyObject* self, PyObject* amount) {
+    double a;
+    if (to_double(amount, &a) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, "AddPower", &row);
+    if (r == nullptr) return nullptr;
+    Plant* pl = part_mut<Plant>(*r, "AddPower");
+    if (pl == nullptr) return nullptr;
+    pl->_available_power += a;
+    wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* pw_deduct_power(PyObject* self, PyObject* amount) {
+    double a;
+    if (to_double(amount, &a) < 0) return nullptr;
+    const Row* rr = rrec(self);
+    if (rr == nullptr) return nullptr;
+    if (a > rr->plant()._available_power) return PyLong_FromLong(0);
+    bool row;
+    Row* r = wrec(self, "DeductPower", &row);
+    if (r == nullptr) return nullptr;
+    Plant* pl = part_mut<Plant>(*r, "DeductPower");
+    if (pl == nullptr) return nullptr;
+    pl->_available_power -= a;
+    wrote(row);
+    return PyLong_FromLong(1);
+}
+
+namespace {
+template <double Plant::*F>
+PyObject* steal(PyObject* self, PyObject* amount, const char* method) {
+    double a;
+    if (to_double(amount, &a) < 0) return nullptr;
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return nullptr;
+    Plant* pl = part_mut<Plant>(*r, method);
+    if (pl == nullptr) return nullptr;
+    const double have = pl->*F;
+    const double take = have < a ? have : a;  // min(float(amount), have)
+    pl->*F -= take;
+    wrote(row);
+    return PyFloat_FromDouble(take);
+}
+}  // namespace
+
+PyObject* pw_steal_power(PyObject* self, PyObject* amount) {
+    return steal<&Plant::_main_battery_power>(self, amount, "StealPower");
+}
+PyObject* pw_steal_power_from_reserve(PyObject* self, PyObject* amount) {
+    return steal<&Plant::_backup_battery_power>(self, amount, "StealPowerFromReserve");
+}
+
+// ── RepairSubsystem ─────────────────────────────────────────────────────────
+
+namespace {
+// `prop = self._property; v = prop.<getter>() if prop else None`, then
+// float(v) / int(v), 0.0 / 0 for None.
+PyObject* repair_prop(PyObject* self, const char* getter, bool as_int) {
+    PyObject* prop = get_property(self, nullptr);
+    if (prop == nullptr) return nullptr;
+    if (prop != Py_None) {
+        PyObject* v = nullptr;
+        const int got = prop_call_str(prop, getter, &v);
+        Py_DECREF(prop);
+        if (got < 0) return nullptr;
+        if (got == 0) {
+            PyErr_Format(PyExc_AttributeError, "%s", getter);
+            return nullptr;
+        }
+        if (v != Py_None) {
+            PyObject* out = as_int ? PyNumber_Long(v) : PyNumber_Float(v);
+            Py_DECREF(v);
+            return out;
+        }
+        Py_DECREF(v);
+    } else {
+        Py_DECREF(prop);
+    }
+    return as_int ? PyLong_FromLong(0) : PyFloat_FromDouble(0.0);
+}
+}  // namespace
+
+PyObject* rp_get_max_repair_points(PyObject* self, PyObject*) {
+    return repair_prop(self, "GetMaxRepairPoints", false);
+}
+PyObject* rp_get_num_repair_teams(PyObject* self, PyObject*) {
+    return repair_prop(self, "GetNumRepairTeams", true);
+}
+
+// ── CloakingSubsystem ───────────────────────────────────────────────────────
+
+namespace {
+
+int cloak_state(PyObject* self, std::int64_t* out) {
+    const Row* r = rrec(self);
+    if (r == nullptr) return -1;
+    *out = r->cloak()._cloak_state;
+    return 0;
+}
+
+// `self._cloak_state = self.<to>; self._transition_elapsed = 0.0`.
+int cloak_to(PyObject* self, PyObject* to, const char* method) {
+    std::int64_t v;
+    if (cloak_const(self, to, &v) < 0) return -1;
+    bool row;
+    Row* r = wrec(self, method, &row);
+    if (r == nullptr) return -1;
+    Cloak* c = part_mut<Cloak>(*r, method);
+    if (c == nullptr) return -1;
+    c->_cloak_state = v;
+    c->_transition_elapsed = 0.0;
+    wrote(row);
+    return 0;
+}
+
+// `self._cloak_state == self.<c>` (Python's ==, the constant read through
+// the instance: a huge or odd constant compares as the body compared it):
+// 1 / 0, -1.
+int cloak_eq(PyObject* self, PyObject* c, std::int64_t s) {
+    PyObject* k = PyObject_GetAttr(self, c);
+    if (k == nullptr) return -1;
+    int eq;
+    if (PyLong_CheckExact(k)) {
+        int overflow = 0;
+        const long long kv = PyLong_AsLongLongAndOverflow(k, &overflow);
+        eq = (kv == -1 && PyErr_Occurred()) ? -1 : (overflow == 0 && kv == s);
+    } else {
+        PyObject* sv = PyLong_FromLongLong(s);
+        eq = sv == nullptr ? -1 : PyObject_RichCompareBool(sv, k, Py_EQ);
+        Py_XDECREF(sv);
+    }
+    Py_DECREF(k);
+    return eq;
+}
+
+// `1 if self._cloak_state == self.<c> else 0`.
+PyObject* cloak_is(PyObject* self, PyObject* c) {
+    std::int64_t s;
+    if (cloak_state(self, &s) < 0) return nullptr;
+    const int eq = cloak_eq(self, c, s);
+    return eq < 0 ? nullptr : PyLong_FromLong(eq);
+}
+
+// `self._cloak_state in (self.<a>, self.<b>)`: 1 / 0, -1.
+int cloak_in(PyObject* self, PyObject* a, PyObject* b) {
+    std::int64_t s;
+    if (cloak_state(self, &s) < 0) return -1;
+    const int x = cloak_eq(self, a, s);
+    if (x != 0) return x;
+    return cloak_eq(self, b, s);
+}
+
+}  // namespace
+
+PyObject* cl_start_cloaking(PyObject* self, PyObject*) {
+    if (main_only(self, "StartCloaking") < 0) return nullptr;
+    const int in = cloak_in(self, n.CLOAK_CLOAKED, n.CLOAK_CLOAKING);
+    if (in < 0) return nullptr;
+    if (in) Py_RETURN_NONE;
+    if (cloak_to(self, n.CLOAK_CLOAKING, "StartCloaking") < 0 ||
+        call_attr_void(self, n.cloak_begin_effects, {}) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* cl_stop_cloaking(PyObject* self, PyObject*) {
+    if (main_only(self, "StopCloaking") < 0) return nullptr;
+    const int in = cloak_in(self, n.CLOAK_DECLOAKED, n.CLOAK_DECLOAKING);
+    if (in < 0) return nullptr;
+    if (in) Py_RETURN_NONE;
+    if (cloak_to(self, n.CLOAK_DECLOAKING, "StopCloaking") < 0 ||
+        call_attr_void(self, n.decloak_begin_effects, {}) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* cl_instant_cloak(PyObject* self, PyObject*) {
+    if (cloak_to(self, n.CLOAK_CLOAKED, "InstantCloak") < 0 ||
+        fire(self, "ET_CLOAK_COMPLETED") < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* cl_instant_decloak(PyObject* self, PyObject*) {
+    if (cloak_to(self, n.CLOAK_DECLOAKED, "InstantDecloak") < 0 ||
+        fire(self, "ET_DECLOAK_COMPLETED") < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* cl_is_cloaked(PyObject* self, PyObject*) { return cloak_is(self, n.CLOAK_CLOAKED); }
+PyObject* cl_is_cloaking(PyObject* self, PyObject*) { return cloak_is(self, n.CLOAK_CLOAKING); }
+PyObject* cl_is_decloaking(PyObject* self, PyObject*) {
+    return cloak_is(self, n.CLOAK_DECLOAKING);
+}
+
+PyObject* cl_is_trying_to_cloak(PyObject* self, PyObject*) {
+    const int in = cloak_in(self, n.CLOAK_CLOAKING, n.CLOAK_CLOAKED);
+    return in < 0 ? nullptr : PyLong_FromLong(in);
+}
+
+PyObject* cl_get_transition_fraction(PyObject* self, PyObject*) {
+    std::int64_t s;
+    if (cloak_state(self, &s) < 0) return nullptr;
+    int eq = cloak_eq(self, n.CLOAK_DECLOAKED, s);
+    if (eq < 0) return nullptr;
+    if (eq) return PyFloat_FromDouble(0.0);
+    if ((eq = cloak_eq(self, n.CLOAK_CLOAKED, s)) < 0) return nullptr;
+    if (eq) return PyFloat_FromDouble(1.0);
+    const int cloaking = cloak_eq(self, n.CLOAK_CLOAKING, s);
+    if (cloaking < 0) return nullptr;
+    const Row* r = rrec(self);
+    if (r == nullptr) return nullptr;
+    const double dur = r->cloak()._transition_duration > 0.0 ? r->cloak()._transition_duration : 1.0;
+    double f = r->cloak()._transition_elapsed / dur;
+    f = f < 0.0 ? 0.0 : (f > 1.0 ? 1.0 : f);
+    return PyFloat_FromDouble(cloaking ? f : 1.0 - f);
+}
+
+// _force_decloak: CLOAKING / CLOAKED snap to DECLOAKED, the dev log, and
+// ET_DECLOAK_COMPLETED when it was fully cloaked.
+PyObject* cl_force_decloak(PyObject* self, PyObject*) {
+    if (main_only(self, "_force_decloak") < 0) return nullptr;
+    const int in = cloak_in(self, n.CLOAK_CLOAKING, n.CLOAK_CLOAKED);
+    if (in < 0) return nullptr;
+    if (!in) Py_RETURN_NONE;
+    std::int64_t s;
+    if (cloak_state(self, &s) < 0) return nullptr;
+    const int was_cloaked = cloak_eq(self, n.CLOAK_CLOAKED, s);
+    if (was_cloaked < 0) return nullptr;
+    if (cloak_to(self, n.CLOAK_DECLOAKED, "_force_decloak") < 0) return nullptr;
+    PyObject* verb = PyUnicode_FromString("forced decloak");
+    const int rc = verb ? call_attr_void(self, n.cloak_dev_log, {verb}) : -1;
+    Py_XDECREF(verb);
+    if (rc < 0) return nullptr;
+    if (was_cloaked && fire(self, "ET_DECLOAK_COMPLETED") < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* cl_set_transition_duration(PyObject* self, PyObject* v) {
+    return set_f<&Cloak::_transition_duration, "_set_transition_duration">(self, v);
+}
+
+// ── Module functions ────────────────────────────────────────────────────────
+
+namespace {
+
+PyObject* py_install(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !PyType_Check(args[0]) || !PyType_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError,
+                        "subsystem_install(ShipSubsystem, CloakingSubsystem): two classes");
+        return nullptr;
+    }
+    Py_XSETREF(g_sub_cls, Py_NewRef(args[0]));
+    Py_XSETREF(g_cloak_cls, Py_NewRef(args[1]));
+    Py_RETURN_NONE;
+}
+
+// subsystem_init(obj, kind, name=None): an __init__'s defaults, its own level.
+PyObject* py_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs < 2 || nargs > 3 || !PyLong_Check(args[1])) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_init(obj, kind, name=None)");
+        return nullptr;
+    }
+    if (!is_subsystem(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_init: not a ShipSubsystem");
+        return nullptr;
+    }
+    const long kind = PyLong_AsLong(args[1]);
+    if (kind == -1 && PyErr_Occurred()) return nullptr;
+    const int rc = kind == kInitBase ? init_base(args[0], nargs == 3 ? args[2] : Py_None)
+                                     : init_kind(args[0], kind);
+    if (rc < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// subsystem_set_condition(sub, value, killer, ship): the one condition write
+// (objects.write_condition, the off-main replay): the native chain.
+PyObject* py_set_condition(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 4) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_set_condition(sub, value, killer, ship)");
+        return nullptr;
+    }
+    return chain_set_condition(args[0], args[1], args[2], args[3]);
+}
+
+// subsystem_refresh_refs(sub): the references re-derived from their keeps
+// (native_combat._push_all, once every pending row exists).
+PyObject* py_refresh_refs(PyObject*, PyObject* sub) {
+    if (!is_subsystem(sub) || !has_row(sub)) Py_RETURN_NONE;
+    Row* r = mirror().subsystem_mut(base(sub)->h);
+    if (r != nullptr) {
+        rederive_refs(sub, r);
+        mirror().bump_epoch();
+    }
+    Py_RETURN_NONE;
+}
+
+// subsystem_parent_ship(sub): the raw `_parent_ship` field (no climb):
+// objects._release_attached_ids' owner test.
+PyObject* py_parent_ship(PyObject*, PyObject* sub) { return parent_ship_of(sub); }
+// subsystem_parent_subsystem(sub): the `_parent_subsystem` field (a
+// non-ShipSubsystem's attribute, None when it has none).
+PyObject* py_parent_subsystem(PyObject*, PyObject* sub) { return parent_subsystem_of(sub); }
+
+PyObject* py_set_max_condition(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2 || !is_subsystem(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_set_max_condition(sub, value)");
+        return nullptr;
+    }
+    return set_max_condition(args[0], args[1]);
+}
+
+// subsystem_children(sub): the children walk's tuple (combat._iter_subsystems,
+// native_combat._slot_subsystems); a non-ShipSubsystem's `_children`
+// attribute (a test double), () when it has none.
+PyObject* py_children(PyObject*, PyObject* sub) {
+    if (is_subsystem(sub)) return children_tuple(sub);
+    PyObject* c = nullptr;
+    PyObject* name = PyUnicode_InternFromString("_children");
+    if (name == nullptr) return nullptr;
+    const int rc = _PyObject_LookupAttr(sub, name, &c);
+    Py_DECREF(name);
+    if (rc < 0) return nullptr;
+    return c != nullptr ? c : PyTuple_New(0);
+}
+
+// ── TEST ONLY: the record's members by their deleted attribute names ───────
+
+// A member's part, for a raw write (TEST ONLY): the kind record made when
+// the row holds none (std::invalid_argument when another: member_store turns it
+// into TypeError).
+template <class C>
+C& part_raw(Row& r) {
+    if constexpr (std::is_same_v<C, Row>) return r;
+    else if constexpr (std::is_same_v<C, Base>) return r.members.base;
+    else if constexpr (std::is_same_v<C, Powered>) return r.powered_mut();
+    else return r.template kind_mut<C>();
+}
+template <auto M>
+const auto& mread(const Row& r) {
+    return part_get<class_of<M>>(r).*M;
+}
+template <auto M>
+auto& mwrite(Row& r) {
+    return part_raw<class_of<M>>(r).*M;
+}
+
+enum class T { F, B, I, P, V4, FL, RAMP, REF, KIDS, BPAIR };
+struct Member {
+    const char* name;
+    T type;
+    const double& (*fr)(const Row&) = nullptr;
+    double& (*fw)(Row&) = nullptr;
+    const std::int64_t& (*ir)(const Row&) = nullptr;
+    std::int64_t& (*iw)(Row&) = nullptr;
+    const cb::Vec3& (*pr)(const Row&) = nullptr;
+    cb::Vec3& (*pw)(Row&) = nullptr;
+    const std::vector<double>& (*flr)(const Row&) = nullptr;
+    std::vector<double>& (*flw)(Row&) = nullptr;
+    cb::Vec4 Row::* v4 = nullptr;
+    bool Row::* v4set = nullptr;
+    std::int64_t Row::* ref = nullptr;
+    PyObject** keep = nullptr;
+    cb::Kind kind = cb::Kind::Object;
+};
+
+template <auto M>
+Member mF(const char* nm) {
+    Member m{nm, T::F};
+    m.fr = &mread<M>;
+    m.fw = &mwrite<M>;
+    return m;
+}
+template <auto M>
+Member mI(const char* nm, T t = T::I) {
+    Member m{nm, t};
+    m.ir = &mread<M>;
+    m.iw = &mwrite<M>;
+    return m;
+}
+template <auto M>
+Member mB(const char* nm) {
+    return mI<M>(nm, T::B);
+}
+template <auto M>
+Member mP(const char* nm) {
+    Member m{nm, T::P};
+    m.pr = &mread<M>;
+    m.pw = &mwrite<M>;
+    return m;
+}
+template <auto M>
+Member mFL(const char* nm) {
+    Member m{nm, T::FL};
+    m.flr = &mread<M>;
+    m.flw = &mwrite<M>;
+    return m;
+}
+Member mREF(const char* nm, std::int64_t Row::* ref, PyObject** keep, cb::Kind k) {
+    Member m{nm, T::REF};
+    m.ref = ref;
+    m.keep = keep;
+    m.kind = k;
+    return m;
+}
+
+std::vector<Member>& members_table() {
+    static std::vector<Member> t;
+    if (!t.empty()) return t;
+    t = {
+        mF<&Row::_condition>("_condition"), mF<&Row::_max_condition>("_max_condition"),
+        mF<&Row::_disabled_percentage>("_disabled_percentage"),
+        mB<&Row::_destroyed>("_destroyed"), mF<&Row::_radius>("_radius"),
+        mREF("_parent_subsystem", &Row::_parent_subsystem, &n.parent_subsystem_keep,
+             cb::Kind::Subsystem),
+        mREF("_parent_ship", &Row::_parent_ship, &n.parent_ship_keep, cb::Kind::Object),
+        mREF("_property", &Row::_property, &n.property_keep, cb::Kind::Property),
+        Member{"_children", T::KIDS},
+        mP<&Row::_position>("_position"), mP<&Row::_direction>("_direction"),
+        mP<&Row::_up>("_up"), mP<&Row::_right>("_right"),
+        mF<&Row::_arc_width_lo>("_arc_width_lo"), mF<&Row::_arc_width_hi>("_arc_width_hi"),
+        mF<&Row::_arc_height_lo>("_arc_height_lo"), mF<&Row::_arc_height_hi>("_arc_height_hi"),
+        mB<&Row::_arc_set>("_arc_set"), mF<&Row::_length>("_length"),
+        mF<&Row::_length_texture_tile_per_unit>("_length_texture_tile_per_unit"),
+        mF<&Row::_phaser_width>("_phaser_width"), mF<&Row::_main_radius>("_main_radius"),
+        mF<&Row::_core_scale>("_core_scale"), mF<&Row::_taper_radius>("_taper_radius"),
+        mF<&Row::_taper_ratio>("_taper_ratio"), mF<&Row::_taper_min_length>("_taper_min_length"),
+        mF<&Row::_taper_max_length>("_taper_max_length"),
+        mF<&Row::_perimeter_tile>("_perimeter_tile"), mF<&Row::_texture_speed>("_texture_speed"),
+        mI<&Row::_num_sides>("_num_sides"), mF<&Row::_max_damage>("_max_damage"),
+        mF<&Row::_max_damage_distance>("_max_damage_distance"),
+        mF<&Row::_damage_radius_factor>("_damage_radius_factor"),
+        mI<&Row::_threshold_state>("_threshold_state"), mB<&Row::_invincible>("_invincible"),
+        mF<&Row::_repair_complexity>("_repair_complexity"), mB<&Row::_critical>("_critical"),
+        mB<&Powered::_is_on>("_is_on"), mF<&Powered::_normal_power>("_normal_power"),
+        mF<&Powered::_power_percentage_wanted>("_power_percentage_wanted"),
+        mF<&Powered::_power_wanted>("_power_wanted"),
+        mF<&Powered::_power_received>("_power_received"),
+        mF<&Powered::_efficiency>("_efficiency"), mF<&Powered::_power_factor>("_power_factor"),
+        mF<&Sensors::_base_sensor_range>("_base_sensor_range"),
+        mF<&Impulse::_max_speed>("_max_speed"), mF<&Impulse::_max_accel>("_max_accel"),
+        mF<&Impulse::_max_angular_velocity>("_max_angular_velocity"),
+        mF<&Impulse::_max_angular_accel>("_max_angular_accel"),
+        mFL<&Shields::_max_shields>("_max_shields"),
+        mFL<&Shields::_current_shields>("_current_shields"),
+        mFL<&Shields::_charge_per_second>("_charge_per_second"),
+        Member{"_ramp_fraction", T::RAMP},
+        mF<&Shields::_charge_accum>("_charge_accum"),
+        mF<&Plant::_available_power>("_available_power"),
+        mF<&Plant::_main_battery_power>("_main_battery_power"),
+        mF<&Plant::_backup_battery_power>("_backup_battery_power"),
+        mF<&Plant::_main_conduit_current>("_main_conduit_current"),
+        mF<&Plant::_backup_conduit_current>("_backup_conduit_current"),
+        mF<&Plant::_interval_elapsed>("_interval_elapsed"),
+        mF<&Plant::_power_dispensed>("_power_dispensed"),
+        mF<&Plant::_power_wanted_total>("_power_wanted_total"),
+        mB<&Plant::_breach_fired>("_breach_fired"), mI<&Cloak::_cloak_state>("_cloak_state"),
+        mF<&Cloak::_transition_elapsed>("_transition_elapsed"),
+        mF<&Cloak::_transition_duration>("_transition_duration"),
+        mF<&Cloak::_backup_reserve>("_backup_reserve"),
+        mB<&Base::damaged>("_damaged"), mI<&Base::targetable>("_targetable"),
+        mI<&Base::primary>("_primary"), mF<&Base::width>("_width"),
+        mI<&Base::icon_num>("_icon_num"), mF<&Base::icon_position_x_px>("_icon_position_x_px"),
+        mF<&Base::icon_position_y_px>("_icon_position_y_px"),
+        mI<&Base::icon_above_ship>("_icon_above_ship"),
+        mI<&Base::indicator_icon_num>("_indicator_icon_num"),
+        mF<&Base::indicator_icon_position_x_px>("_indicator_icon_position_x_px"),
+        mF<&Base::indicator_icon_position_y_px>("_indicator_icon_position_y_px"),
+        Member{"_position_2d", T::BPAIR}, mF<&Powered::current_power>("_current_power"),
+        mI<&Sensors::max_probes>("_max_probes"), mI<&Sensors::num_probes>("_num_probes"),
+    };
+    Member osc{"_outer_shell_color", T::V4};
+    osc.v4 = &Row::_outer_shell_color;
+    osc.v4set = &Row::outer_shell_color_set;
+    Member icc{"_inner_core_color", T::V4};
+    icc.v4 = &Row::_inner_core_color;
+    icc.v4set = &Row::inner_core_color_set;
+    t.push_back(osc);
+    t.push_back(icc);
+    return t;
+}
+
+PyObject* member_value(PyObject* obj, const Row& r, const Member& m) {
+    switch (m.type) {
+        case T::F: return PyFloat_FromDouble(m.fr(r));
+        case T::B: return py_bool(m.ir(r));
+        case T::I: return PyLong_FromLongLong(m.ir(r));
+        case T::P: {
+            const cb::Vec3 p = m.pr(r);
+            return properties::make_point(p[0], p[1], p[2]);
+        }
+        case T::V4: {
+            if (!(r.*m.v4set)) Py_RETURN_NONE;
+            const cb::Vec4 c = r.*m.v4;
+            return Py_BuildValue("(dddd)", c[0], c[1], c[2], c[3]);
+        }
+        case T::FL: {
+            const std::vector<double>& v = m.flr(r);
+            PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(v.size()));
+            if (t == nullptr) return nullptr;
+            for (std::size_t i = 0; i < v.size(); ++i) {
+                PyObject* x = PyFloat_FromDouble(v[i]);
+                if (x == nullptr) {
+                    Py_DECREF(t);
+                    return nullptr;
+                }
+                PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+            }
+            return t;
+        }
+        case T::RAMP: {
+            const Shields& sh = r.shields();
+            PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(sh._ramp_fraction.size()));
+            if (t == nullptr) return nullptr;
+            for (std::size_t i = 0; i < sh._ramp_fraction.size(); ++i) {
+                const bool set = i < sh._ramp_set.size() && sh._ramp_set[i] != 0.0;
+                PyObject* x = set ? PyFloat_FromDouble(sh._ramp_fraction[i]) : Py_NewRef(Py_None);
+                if (x == nullptr) {
+                    Py_DECREF(t);
+                    return nullptr;
+                }
+                PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(i), x);
+            }
+            return t;
+        }
+        case T::REF: return ref_read(obj, r.*m.ref, *m.keep);
+        case T::KIDS: return children_tuple(obj);
+        case T::BPAIR:
+            return Py_BuildValue("(dd)", r.members.base.position_2d[0],
+                                 r.members.base.position_2d[1]);
+    }
+    Py_RETURN_NONE;
+}
+
+// subsystem_members(sub): every member by its deleted attribute name (TEST
+// ONLY: the golden harness's probe, the tests' reads).
+PyObject* py_members(PyObject*, PyObject* sub) {
+    if (!is_subsystem(sub)) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_members: not a ShipSubsystem");
+        return nullptr;
+    }
+    const Row* r = rrec(sub);
+    if (r == nullptr) return nullptr;
+    const Row copy = *r;  // the values below may run Python (a point's class)
+    PyObject* d = PyDict_New();
+    if (d == nullptr) return nullptr;
+    for (const Member& m : members_table()) {
+        PyObject* v = member_value(sub, copy, m);
+        if (v == nullptr || PyDict_SetItemString(d, m.name, v) < 0) {
+            Py_XDECREF(v);
+            Py_DECREF(d);
+            return nullptr;
+        }
+        Py_DECREF(v);
+    }
+    return d;
+}
+
+// subsystem_member_names(): the names subsystem_members answers (TEST ONLY).
+PyObject* py_member_names(PyObject*, PyObject*) {
+    const std::vector<Member>& t = members_table();
+    PyObject* out = PyTuple_New(static_cast<Py_ssize_t>(t.size()));
+    if (out == nullptr) return nullptr;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        PyObject* s = PyUnicode_FromString(t[i].name);
+        if (s == nullptr) {
+            Py_DECREF(out);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(out, static_cast<Py_ssize_t>(i), s);
+    }
+    return out;
+}
+
+// One raw member write (no side effect): 0, or -1.
+int member_store(PyObject* sub, const Member& m, PyObject* v) {
+    double d = 0.0, xyz[3] = {};
+    std::int64_t x = 0;
+    std::vector<double> fl;
+    switch (m.type) {
+        case T::F:
+            if (to_double(v, &d) < 0) return -1;
+            break;
+        case T::B:
+            if (to_truth(v, &x) < 0) return -1;
+            break;
+        case T::I:
+            if (to_int64(v, &x) < 0) return -1;
+            break;
+        case T::P:
+            if (properties::point_attrs(v, xyz) < 0) return -1;
+            break;
+        case T::FL: case T::RAMP: case T::V4: case T::BPAIR: {
+            PyObject* seq = PySequence_Fast(v, "a subsystem member needs a sequence");
+            if (seq == nullptr) return -1;
+            for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+                PyObject* e = PySequence_Fast_GET_ITEM(seq, i);
+                double y = 0.0;
+                if (!(m.type == T::RAMP && e == Py_None) && to_double(e, &y) < 0) {
+                    Py_DECREF(seq);
+                    return -1;
+                }
+                fl.push_back(m.type == T::RAMP && e == Py_None
+                                 ? std::numeric_limits<double>::quiet_NaN()
+                                 : y);
+            }
+            Py_DECREF(seq);
+            break;
+        }
+        case T::REF: {
+            return m.ref == &Row::_parent_subsystem
+                       ? ref_write<&Row::_parent_subsystem>(sub, "subsystem_set_members",
+                                                            *m.keep, m.kind, v)
+                   : m.ref == &Row::_parent_ship
+                       ? ref_write<&Row::_parent_ship>(sub, "subsystem_set_members", *m.keep,
+                                                       m.kind, v)
+                       : ref_write<&Row::_property>(sub, "subsystem_set_members", *m.keep,
+                                                    m.kind, v);
+        }
+        case T::KIDS: {
+            PyObject* seq = PySequence_Tuple(v);
+            if (seq == nullptr) return -1;
+            const int rc = children_write(sub, "subsystem_set_members", seq);
+            Py_DECREF(seq);
+            return rc;
+        }
+    }
+    bool row;
+    Row* r = wrec(sub, "subsystem_set_members", &row);
+    if (r == nullptr) return -1;
+    try {
+        switch (m.type) {
+            case T::F: m.fw(*r) = d; break;
+            case T::B: case T::I: m.iw(*r) = x; break;
+            case T::P: m.pw(*r) = {xyz[0], xyz[1], xyz[2]}; break;
+            case T::V4:
+                if (fl.size() == 4) {
+                    r->*m.v4 = {fl[0], fl[1], fl[2], fl[3]};
+                    r->*m.v4set = true;
+                } else {
+                    r->*m.v4set = false;
+                }
+                break;
+            case T::FL: {
+                std::vector<double>& dst = m.flw(*r);
+                dst = fl;
+                if (&dst == &r->shields()._max_shields) {
+                    Shields& sh = r->shields_mut();
+                    sh.has_shields = sum_of(sh._max_shields) > 0.0 ? 1 : 0;
+                }
+                break;
+            }
+            case T::RAMP: {
+                Shields& sh = r->shields_mut();
+                sh._ramp_fraction.assign(fl.size(), 0.0);
+                sh._ramp_set.assign(fl.size(), 0.0);
+                for (std::size_t i = 0; i < fl.size(); ++i)
+                    if (!std::isnan(fl[i])) {
+                        sh._ramp_fraction[i] = fl[i];
+                        sh._ramp_set[i] = 1.0;
+                    }
+                break;
+            }
+            case T::BPAIR:
+                if (fl.size() == 2) {
+                    r->members.base.position_2d[0] = fl[0];
+                    r->members.base.position_2d[1] = fl[1];
+                }
+                break;
+            default: break;
+        }
+    } catch (const std::logic_error& e) {
+        PyErr_Format(PyExc_TypeError, "subsystem_set_members(%s): %s", m.name, e.what());
+        return -1;
+    }
+    wrote(row);
+    return 0;
+}
+
+// subsystem_record_kind(sub): (kind record name, powered) of `sub`'s record
+// (TEST ONLY: the per-kind split's pins, subsystem_members.h).
+PyObject* py_record_kind(PyObject*, PyObject* sub) {
+    if (!is_subsystem(sub)) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_record_kind: not a ShipSubsystem");
+        return nullptr;
+    }
+    const Row* r = rrec(sub);
+    if (r == nullptr) return nullptr;
+    return Py_BuildValue("(sO)", cb::subsystem_kind_name(r->kind()),
+                         r->is_powered() ? Py_True : Py_False);
+}
+
+// subsystem_set_members(sub, **members): raw writes (TEST ONLY), the
+// deleted `sub._x = v` with no setter's side effect.
+PyObject* py_set_members(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                         PyObject* kwnames) {
+    if (nargs != 1 || !is_subsystem(args[0])) {
+        PyErr_SetString(PyExc_TypeError, "subsystem_set_members(sub, **members)");
+        return nullptr;
+    }
+    const Py_ssize_t nk = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t k = 0; k < nk; ++k) {
+        PyObject* key = PyTuple_GET_ITEM(kwnames, k);
+        const char* name = PyUnicode_AsUTF8(key);
+        if (name == nullptr) return nullptr;
+        const Member* found = nullptr;
+        for (const Member& m : members_table())
+            if (std::strcmp(m.name, name) == 0) found = &m;
+        if (found == nullptr) {
+            PyErr_Format(PyExc_KeyError, "%s: no such subsystem member", name);
+            return nullptr;
+        }
+        if (member_store(args[0], *found, args[nargs + k]) < 0) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyMethodDef kDefs[] = {
+    {"subsystem_install", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_install)),
+     METH_FASTCALL, "subsystem_install(ShipSubsystem, CloakingSubsystem): the classes."},
+    {"subsystem_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_init)),
+     METH_FASTCALL,
+     "subsystem_init(sub, kind, name=None): an __init__'s defaults into the record, its own "
+     "level (kind 0 base .. 9 cloak: subsystems.py _INIT_*)."},
+    {"subsystem_set_condition",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_condition)),
+     METH_FASTCALL,
+     "subsystem_set_condition(sub, value, killer, ship): THE condition write (the native "
+     "chain)."},
+    {"subsystem_set_max_condition",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_max_condition)),
+     METH_FASTCALL, "subsystem_set_max_condition(sub, value): SetMaxCondition's C function."},
+    {"subsystem_record_kind", &py_record_kind, METH_O,
+     "subsystem_record_kind(sub): (its kind record's name, powered) -- TEST ONLY."},
+    {"subsystem_refresh_refs", &py_refresh_refs, METH_O,
+     "subsystem_refresh_refs(sub): the references' handles re-derived from their keeps."},
+    {"subsystem_parent_ship", &py_parent_ship, METH_O,
+     "subsystem_parent_ship(sub): the raw _parent_ship field (no climb)."},
+    {"subsystem_parent_subsystem", &py_parent_subsystem, METH_O,
+     "subsystem_parent_subsystem(sub): the _parent_subsystem field."},
+    {"subsystem_children", &py_children, METH_O,
+     "subsystem_children(sub): the children, a tuple (a non-ShipSubsystem's _children)."},
+    {"subsystem_member_names", &py_member_names, METH_NOARGS,
+     "subsystem_member_names(): the member names (TEST ONLY)."},
+    {"subsystem_members", &py_members, METH_O,
+     "subsystem_members(sub): the record's members by attribute name (TEST ONLY)."},
+    {"subsystem_set_members",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_members)),
+     METH_FASTCALL | METH_KEYWORDS,
+     "subsystem_set_members(sub, **members): raw member writes (TEST ONLY)."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+int install(PyObject* module) {
+    g_module = module;
+    struct {
+        PyObject** slot;
+        const char* text;
+    } const names[] = {
+        {&n.name, "_name"},
+        {&n.inner_shell_color, "_inner_shell_color"},
+        {&n.outer_core_color, "_outer_core_color"},
+        {&n.texture_name, "_texture_name"},
+        {&n.power_source, "_power_source"},
+        {&n.parent_subsystem_keep, "_parent_subsystem_keep"},
+        {&n.parent_ship_keep, "_parent_ship_keep"},
+        {&n.property_keep, "_property_keep"},
+        {&n.children_keep, "_children_keep"},
+        {&n.condition_watcher, "_condition_watcher"},
+        {&n.combined_watcher, "_combined_watcher"},
+        {&n.shield_watchers, "_shield_watchers"},
+        {&n.main_battery_watcher, "_main_battery_watcher"},
+        {&n.backup_battery_watcher, "_backup_battery_watcher"},
+        {&n.fire, "_fire"},
+        {&n.cloak_begin_effects, "_cloak_begin_effects"},
+        {&n.decloak_begin_effects, "_decloak_begin_effects"},
+        {&n.cloak_dev_log, "_cloak_dev_log"},
+        {&n.GetName, "GetName"},
+        {&n.GetParentSubsystem, "GetParentSubsystem"},
+        {&n.parent_ship, "_parent_ship"},
+        {&n.parent_subsystem, "_parent_subsystem"},
+        {&n.update, "_update"},
+        {&n.CLOAK_DECLOAKED, "CLOAK_DECLOAKED"},
+        {&n.CLOAK_CLOAKING, "CLOAK_CLOAKING"},
+        {&n.CLOAK_CLOAKED, "CLOAK_CLOAKED"},
+        {&n.CLOAK_DECLOAKING, "CLOAK_DECLOAKING"},
+        {&n.children_gen, "_children_gen"},
+        {&n.IsCloaked, "IsCloaked"},
+        {&n.GetConditionPercentage, "GetConditionPercentage"},
+        {&n.GetMaxCondition, "GetMaxCondition"},
+        {&n.IsDamaged, "IsDamaged"},
+        {&n.IsDisabled, "IsDisabled"},
+        {&n.IsDestroyed, "IsDestroyed"},
+    };
+    for (const auto& e : names)
+        if ((*e.slot = intern(e.text)) == nullptr) return -1;
+    PyObject* mod_name = PyModule_GetNameObject(module);
+    if (mod_name == nullptr) return -1;
+    for (PyMethodDef* d = kDefs; d->ml_name != nullptr; ++d) {
+        PyObject* f = PyCFunction_NewEx(d, nullptr, mod_name);
+        if (f == nullptr || PyModule_AddObject(module, d->ml_name, f) < 0) {
+            Py_XDECREF(f);
+            Py_DECREF(mod_name);
+            return -1;
+        }
+    }
+    Py_DECREF(mod_name);
+    return 0;
+}
+
+}  // namespace dauntless::host::subsystems

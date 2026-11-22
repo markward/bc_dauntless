@@ -23,6 +23,7 @@ owned::ref_store -- the row, the name popped, the keep; B5 before it).
 A TEST of our design throughout; the frozen Python body is the reference.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
@@ -144,7 +145,7 @@ def _cloak(ship):
     if cloak is None:
         cloak = CloakingSubsystem("Cloak")
         ship._cloaking_subsystem = cloak
-    cloak._cloak_state = CloakingSubsystem.CLOAK_CLOAKED
+    _sm.put(cloak, _cloak_state=CloakingSubsystem.CLOAK_CLOAKED)
 
 
 def _row_target_subsystem(ship):
@@ -178,12 +179,12 @@ def _scene_setup(scene, w, mp):
         inst.idTargetedSubsystem = _shield(w.galaxy).GetObjID()
     elif scene == "no_back_link":
         # In the target's GetSubsystems, with no parent link to climb.
-        shield._parent_ship = None
+        _sm.put(shield, _parent_ship=None)
         inst.idTargetedSubsystem = shield.GetObjID()
     elif scene == "child_subsystem":
         # A phaser bank: its ship is found by the parent-subsystem climb.
         bank = w.vorcha.GetPhaserSystem().GetChildSubsystem(0)
-        assert bank._parent_ship is None
+        assert _sm.get(bank, '_parent_ship') is None
         inst.idTargetedSubsystem = bank.GetObjID()
     elif scene == "no_target":
         _lock(w.galaxy, shield)
@@ -384,7 +385,7 @@ def test_foreign_code_ai_and_ship_have_their_methods_called(target_kind):
         w = fire_diff.World(mp)
         w.log = []
         shield = _shield(w.vorcha)
-        shield._parent_ship = None             # found through GetSubsystems
+        _sm.put(shield, _parent_ship=None)             # found through GetSubsystems
         target = (_ForeignTarget(w.log, [shield]) if target_kind == "foreign"
                   else w.vorcha)
         ship = _ForeignShip(w.log, target, None)

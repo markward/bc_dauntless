@@ -351,22 +351,34 @@ void set_warp_consumed(py::handle ship, bool v, const char* what) {
 // ship the rows cannot answer (no row; an engine the row cannot name)
 // through the Python facade. No warp engine, or a subsystem of another
 // class in the slot: nothing (the facade's isinstance check).
-void set_warp_state(py::handle ship, std::int64_t state) {
-    const std::int64_t h = row_handle(ship);
-    if (h >= 0) {
-        cb::Mirror& m = cb::mirror();
-        const std::int64_t ref = m.object(h)->_warp_engine_subsystem;
-        if (ref == -1) return;
-        if (ref >= 0) {
-            if (const cb::SubsystemRow* s = m.subsystem(ref)) {
-                if (s->warp_in_kind == cb::warp_in::kNotWarpEngine) return;
-                m.set_i(ref, cb::Field::_warp_state, state);
-                if (state == 0) m.set_floats(ref, cb::Field::_transition_remaining, {});
-                return;
-            }
-        }
+// The ship's warp engine's row (its `_warp_engine_subsystem`): nullptr
+// for none (-1) or a subsystem of another class in the slot (the facade's
+// isinstance check: nothing to do). A ship with no native record, or an
+// engine the row cannot name (-2, or a row freed under it), raises
+// RuntimeError (ruling T14-1: no row-less Python path).
+const cb::SubsystemRow* warp_engine_row(py::handle ship, const char* what, std::int64_t* ref_out) {
+    const std::int64_t h = need_row(ship, what);
+    const std::int64_t ref = cb::mirror().object(h)->_warp_engine_subsystem;
+    *ref_out = ref;
+    if (ref == -1) return nullptr;
+    const cb::SubsystemRow* s = ref >= 0 ? cb::mirror().subsystem(ref) : nullptr;
+    if (s == nullptr) {
+        PyErr_Format(PyExc_RuntimeError, "%s: the warp engine has no native record", what);
+        throw py::error_already_set();
     }
-    py::module_::import("engine.appc.warp_state").attr("set_state")(ship, state);
+    if (s->warp_in_kind == cb::warp_in::kNotWarpEngine) return nullptr;
+    return s;
+}
+
+// warp_state.set_state(ship, state): SetWarpState's body on the engine's
+// kind record (SubsystemWarp, Task 9): the state, and WES_NOT_WARPING
+// clears the pending transition.
+void set_warp_state(py::handle ship, std::int64_t state) {
+    std::int64_t ref;
+    if (warp_engine_row(ship, "warp_state.set_state", &ref) == nullptr) return;
+    cb::Mirror& m = cb::mirror();
+    m.set_i(ref, cb::Field::_warp_state, state);
+    if (state == 0) m.set_floats(ref, cb::Field::_transition_remaining, {});
 }
 
 constexpr std::int64_t kWesNotWarping = 0, kWesWarpInitiated = 1, kWesWarping = 4;
@@ -1170,19 +1182,9 @@ std::optional<V3> local_in(py::handle set_a, py::handle obj) {
 // warp engine), from its row; through the facade for a ship the rows
 // cannot answer.
 std::int64_t warp_state_of(py::handle ship) {
-    const std::int64_t h = row_handle(ship);
-    if (h >= 0) {
-        const std::int64_t ref = cb::mirror().object(h)->_warp_engine_subsystem;
-        if (ref == -1) return kWesNotWarping;
-        if (ref >= 0) {
-            if (const cb::SubsystemRow* s = cb::mirror().subsystem(ref)) {
-                if (s->warp_in_kind == cb::warp_in::kNotWarpEngine) return kWesNotWarping;
-                return s->_warp_state;
-            }
-        }
-    }
-    return py::int_(py::module_::import("engine.appc.warp_state").attr("get_state")(ship))
-        .cast<std::int64_t>();
+    std::int64_t ref;
+    const cb::SubsystemRow* s = warp_engine_row(ship, "warp_state.get_state", &ref);
+    return s == nullptr ? kWesNotWarping : s->warp()._warp_state;
 }
 
 void clear_setpoints(py::handle ship) {

@@ -8,6 +8,7 @@ labels dynamically, and re-adds them after a per-bridge-load menu rebuild.
 Clicking a button drives the shared `weapon_config` mutators through a single
 dispatcher keyed on the event subevent int.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -47,7 +48,7 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
     parent.SetProperty(prop)
     if firing_chain_string is not None:
         prop.SetFiringChainString(firing_chain_string)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i, name in enumerate(ammo_names):
         parent.AddAmmoType(TorpedoAmmoType(name, power_cost=20.0 + i))
     for i in range(num_tubes):
@@ -62,7 +63,7 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
 def _attach_phasers(ship, *, banks=2):
     parent = PhaserSystem("Phasers")
     parent.TurnOn()
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
     ship._phaser_system = parent
@@ -74,7 +75,7 @@ def _attach_tractor(ship):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     em = TractorBeam("Aft Tractor")
     em._max_charge = 10.0
     em._min_firing_charge = 1.0
@@ -104,7 +105,7 @@ def _make_tactical_menu():
 
 
 def _menu_button_labels(menu):
-    return [c.GetLabel() for c in menu._children if isinstance(c, STButton)]
+    return [c.GetLabel() for c in _sm.get(menu, '_children') if isinstance(c, STButton)]
 
 
 def _with_current_player(ship):
@@ -209,7 +210,7 @@ def test_rebuilt_menu_gets_commands_readded():
 # ── Dynamic labels ───────────────────────────────────────────────────────────
 
 def _find_button(menu, needle):
-    for c in menu._children:
+    for c in _sm.get(menu, '_children'):
         if isinstance(c, STButton) and needle in c.GetLabel():
             return c
     return None

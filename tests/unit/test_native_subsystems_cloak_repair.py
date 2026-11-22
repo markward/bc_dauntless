@@ -5,6 +5,7 @@ events queued in walk order and delivered after the stage's walks (Stage
 3a, spec §2). The goldens pin them bit for bit; these pin the contract one
 piece at a time.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
@@ -93,13 +94,13 @@ def _repair_state(ships):
         rows.append([s.GetName() for s in bay._queue])
         rows.append(sorted(names.get(k, "?")
                            for k in bay._cannot_complete_notified))
-        rows.append([(s.GetName(), _hex(s._condition), s._threshold_state,
+        rows.append([(s.GetName(), _hex(_sm.get(s, '_condition')), _sm.get(s, '_threshold_state'),
                       s._in_repair_queue) for s in subs])
     return rows
 
 
 def _cloak_state(cloak):
-    return [_hex(getattr(cloak, n)) for n in _CLOAK]   # owned: the row
+    return [_hex(_sm.get(cloak, n)) for n in _CLOAK]   # the native record
 
 
 def _no_skips():
@@ -185,14 +186,14 @@ def test_a_handler_editing_the_queue_lands_next_stage():
             effect_queue.boundary()
             native_subsystems.reset_counts()
             _tick(1)                    # x told; the edit lands after
-            y_after_edit = y._condition
+            y_after_edit = _sm.get(y, '_condition')
             assert not any(s is y for s in bay._queue)
             for _ in range(89):
                 _tick(1)
             App.g_kEventManager.RemoveBroadcastHandler(
                 App.ET_REPAIR_CANNOT_BE_COMPLETED, ship,
                 __name__ + ".RepairCannotHandler")
-            assert y._condition == y_after_edit     # never repaired since
+            assert _sm.get(y, '_condition') == y_after_edit     # never repaired since
             return (list(log), native_subsystems.counts(),
                     native_subsystems.event_counts())
 

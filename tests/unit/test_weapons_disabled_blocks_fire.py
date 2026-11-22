@@ -2,6 +2,7 @@
 predicate from Project 2: all children disabled => parent disabled.
 A half-crippled system (one healthy bank) still fires the healthy bank
 via the existing per-emitter retry."""
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import (
     PhaserSystem, PhaserBank, WeaponSystem,
     TorpedoSystem, TorpedoTube, PulseWeaponSystem, PulseWeapon,
@@ -33,11 +34,11 @@ def _bank(name, max_charge=5.0, charge=5.0, min_firing=3.0,
     b._max_charge = max_charge
     b._charge_level = charge
     b._min_firing_charge = min_firing
-    b._max_damage = max_damage
-    b._max_damage_distance = max_damage_distance
-    b._max_condition = max_condition
-    b._condition = condition
-    b._disabled_percentage = disabled_percentage
+    _sm.put(b, _max_damage=max_damage)
+    _sm.put(b, _max_damage_distance=max_damage_distance)
+    _sm.put(b, _max_condition=max_condition)
+    _sm.put(b, _condition=condition)
+    _sm.put(b, _disabled_percentage=disabled_percentage)
     return b
 
 
@@ -61,9 +62,9 @@ def _firing_phaser_system():
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     obj_members.set_containing_set(ship, _SHARED_SET)
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     for i in range(4):
         sys_.AddChildSubsystem(_bank(f"Bank{i}"))
@@ -76,7 +77,7 @@ def test_phaser_system_all_children_disabled_blocks_startfiring():
     target = _target()
     # Disable every child.
     for i in range(4):
-        sys_.GetWeapon(i)._condition = 10.0  # 10 <= 0.25 * 100 = 25
+        _sm.put(sys_.GetWeapon(i), _condition=10.0)  # 10 <= 0.25 * 100 = 25
     assert sys_.IsDisabled() == 1
 
     sys_.StartFiring(target=target)
@@ -92,7 +93,7 @@ def test_phaser_system_one_healthy_child_still_fires():
     ship, sys_ = _firing_phaser_system()
     target = _target()
     for i in range(3):
-        sys_.GetWeapon(i)._condition = 10.0  # disabled
+        _sm.put(sys_.GetWeapon(i), _condition=10.0)  # disabled
     # Bank3 stays at condition 100
     assert sys_.IsDisabled() == 0  # parent still enabled
     sys_.StartFiring(target=target)
@@ -106,12 +107,12 @@ def test_phaser_system_repair_restores_firing():
     ship, sys_ = _firing_phaser_system()
     target = _target()
     for i in range(4):
-        sys_.GetWeapon(i)._condition = 10.0
+        _sm.put(sys_.GetWeapon(i), _condition=10.0)
     sys_.StartFiring(target=target)
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
 
     # Repair one child; parent re-enabled.
-    sys_.GetWeapon(0)._condition = 100.0
+    _sm.put(sys_.GetWeapon(0), _condition=100.0)
     assert sys_.IsDisabled() == 0
     sys_.StartFiring(target=target)
     assert any(sys_.GetWeapon(i).IsFiring() == 1 for i in range(4))
@@ -124,15 +125,15 @@ def test_weapon_system_base_startfiring_gates_on_offline():
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     sys_ = PulseWeaponSystem("Pulse")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     # Build one disabled pulse-weapon child.
     child = PulseWeapon("PW0")
-    child._max_condition = 100.0
-    child._condition = 10.0
-    child._disabled_percentage = 0.25
+    _sm.put(child, _max_condition=100.0)
+    _sm.put(child, _condition=10.0)
+    _sm.put(child, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(child)
     ship.SetPulseWeaponSystem(sys_) if hasattr(ship, "SetPulseWeaponSystem") else setattr(ship, "_pulse_weapon_system", sys_)
 
@@ -155,7 +156,7 @@ def test_pump_stops_on_offline_mid_burst():
 
     # All children flip disabled mid-burst.
     for i in range(4):
-        sys_.GetWeapon(i)._condition = 10.0
+        _sm.put(sys_.GetWeapon(i), _condition=10.0)
     assert sys_.IsDisabled() == 1
 
     _pump_held_weapons([ship], 1.0 / 60)
@@ -183,7 +184,7 @@ def test_advance_combat_stops_disabled_system_mid_tick():
 
     # Disable mid-burst.
     for i in range(4):
-        sys_.GetWeapon(i)._condition = 10.0
+        _sm.put(sys_.GetWeapon(i), _condition=10.0)
     assert sys_.IsDisabled() == 1
 
     # Spy on apply_hit so we can prove it's not called.
@@ -208,9 +209,9 @@ def _firing_ship_with_sensor(condition):
     from engine.appc.subsystems import SensorSubsystem
     ship, sys_ = _firing_phaser_system()
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = condition
-    sensors._disabled_percentage = 0.5
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=condition)
+    _sm.put(sensors, _disabled_percentage=0.5)
     sensors.SetBaseSensorRange(2000.0)
     ship.SetSensorSubsystem(sensors)
     return ship, sys_, sensors

@@ -506,25 +506,12 @@ PyObject* test_shared(PyObject* self, PyObject* /*unused*/) { return Py_NewRef(s
 FieldRef g_test_drift{"engine.appc.ships", "ShipClass", "_drift_velocity", FieldKind::kPoint};
 FieldRef g_test_ang{"engine.appc.ships", "ShipClass", "_current_angular_velocity",
                     FieldKind::kPoint};
-FieldRef g_test_condition{"engine.appc.subsystems", "ShipSubsystem", "_condition",
-                          FieldKind::kScalar};
-FieldRef g_test_destroyed{"engine.appc.subsystems", "ShipSubsystem", "_destroyed",
-                          FieldKind::kScalar};
 
 PyObject* test_owned_drift(PyObject* self, PyObject*) {
     return owned_point_object(g_test_drift, self);
 }
 PyObject* test_owned_ang(PyObject* self, PyObject*) {
     return owned_point_object(g_test_ang, self);
-}
-PyObject* test_owned_condition(PyObject* self, PyObject*) {
-    return owned_scalar_object(g_test_condition, self);
-}
-PyObject* test_owned_destroyed(PyObject* self, PyObject*) {
-    return owned_scalar_object(g_test_destroyed, self);
-}
-PyObject* test_owned_cloak_state(PyObject* self, PyObject*) {
-    return owned_scalar_object(g_cloak_state, self);
 }
 PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
     return owned_opt_tuple_object(g_acceleration, self);
@@ -558,9 +545,6 @@ const Fixed kTestFixed[] = {
     // The owned-read family, one entry per kind (tests only).
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
-    {"_test_owned_condition", &test_owned_condition, METH_NOARGS},
-    {"_test_owned_destroyed", &test_owned_destroyed, METH_NOARGS},
-    {"_test_owned_cloak_state", &test_owned_cloak_state, METH_NOARGS},
     {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
     {"_test_owned_held_target", &test_owned_held_target, METH_NOARGS},
 };
@@ -889,10 +873,6 @@ PyMethodDef kDefs[] = {
      "path the installed getter takes on `obj` (tests)."},
     {"slot_getter_pool", fast<slot_getter_pool>(), METH_FASTCALL,
      "slot_getter_pool() -> (trampolines used, capacity) (tests)."},
-    {"children_register", fast<children_register>(), METH_FASTCALL,
-     "children_register(num_body, child_body): hold subsystems.py's "
-     "GetNumChildSubsystems / GetChildSubsystem bodies for the child "
-     "getters' non-row calls (subsystems.py, after the class body)."},
     {"relpos_register_vectors", fast<relpos_register_vectors>(), METH_FASTCALL,
      "relpos_register_vectors(point_cls, matrix_cls): hold TGPoint3 / "
      "TGMatrix3's members for GetRelativePositionInfo's fast path (math.py, "

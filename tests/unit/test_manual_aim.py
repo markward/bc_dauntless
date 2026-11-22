@@ -2,6 +2,7 @@
 
 Spec: docs/superpowers/specs/2026-09-15-manual-aim-pick-fire-design.md
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -16,7 +17,7 @@ def _ship_with_locked_subsystem():
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
     sub = ShipSubsystem("Warp Core")
-    sub._position = TGPoint3(0.5, -2.0, 1.5)
+    _sm.put(sub, _position=TGPoint3(0.5, -2.0, 1.5))
     ship.SetTargetSubsystem(sub)
     return ship
 
@@ -120,7 +121,7 @@ def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
@@ -155,7 +156,7 @@ def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     rot.MakeZRotation(math.pi / 2.0)
     target.SetMatrixRotation(rot)               # copied into the transform store
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
@@ -182,14 +183,14 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     b = PhaserBank("Bank0")
     b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
-    b._max_damage = 1.0; b._max_damage_distance = 1000.0
-    b._max_condition = 100.0; b._condition = 100.0; b._disabled_percentage = 0.25
+    _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(b)
     ship.SetPhaserSystem(sys_)
     target = _galaxy_target_at(0.0, 100.0, 0.0)
@@ -288,7 +289,7 @@ def _aim_fixture():
     player = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     player.SetTarget(target)
     player.SetTargetSubsystem(sub)

@@ -20,6 +20,7 @@ hold, pushed at every writer.
 Each writer is checked against the row itself (combat_dump), and the audit
 (audit_mirror) must agree.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -93,9 +94,9 @@ def _faces(sh):
 
 
 def _want(sh):
-    return (_hexes(sh._current_shields), _hexes(sh._max_shields),
-            [0.0 if r is None else float(r) for r in sh._ramp_fraction],
-            [0 if r is None else 1 for r in sh._ramp_fraction])
+    return (_hexes(_sm.get(sh, '_current_shields')), _hexes(_sm.get(sh, '_max_shields')),
+            [0.0 if r is None else float(r) for r in _sm.get(sh, '_ramp_fraction')],
+            [0 if r is None else 1 for r in _sm.get(sh, '_ramp_fraction')])
 
 
 def _same(sh):
@@ -172,7 +173,7 @@ def test_threshold_invincible_and_critical_are_mirrored():
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     sensor.SetCondition(20.0)           # disabled: the state machine moved
-    assert _row(sensor)["_threshold_state"] == sensor._threshold_state == 1
+    assert _row(sensor)["_threshold_state"] == _sm.get(sensor, '_threshold_state') == 1
     sensor.SetInvincible(1)
     sensor.SetCritical(1)
     row = _row(sensor)

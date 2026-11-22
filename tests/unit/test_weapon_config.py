@@ -5,6 +5,7 @@ tactical menu drive these helpers so state stays in sync.
 Every helper is raise-safe: a ship missing a subsystem is a silent no-op on
 mutation and an absent flag on read.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -53,7 +54,7 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Torpedoes"))
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i, name in enumerate(ammo_names):
         parent.AddAmmoType(TorpedoAmmoType(
             name, power_cost=20.0 + i,
@@ -81,7 +82,7 @@ def _sovereign_torpedoes(ship):
 def _attach_phasers(ship, *, banks=2):
     parent = PhaserSystem("Phasers")
     parent.TurnOn()
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
     ship._phaser_system = parent
@@ -93,7 +94,7 @@ def _attach_tractor(ship):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     em = TractorBeam("Aft Tractor")
     em._max_charge = 10.0
     em._min_firing_charge = 1.0

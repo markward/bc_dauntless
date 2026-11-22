@@ -24,6 +24,7 @@ import math
 
 from engine.appc.properties import read_indexed_setter_args
 from engine.core.ids import implements
+import _dauntless_host as _host
 
 _log = logging.getLogger(__name__)
 
@@ -218,7 +219,7 @@ def unpowered(sub) -> bool:
     power. Power starvation (plant, batteries) is not read."""
     if _power_off(sub):
         return True
-    parent = getattr(sub, "_parent_subsystem", None)
+    parent = _host.subsystem_parent_subsystem(sub)
     return parent is not None and _power_off(parent)
 
 

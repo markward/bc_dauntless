@@ -4,6 +4,7 @@ PIECE): the shield generator's per-tick regen, native only since Task 8
 queued, delivered after the stage's walks (Stage 3a, spec §2). The goldens
 pin it bit for bit; these pin the pieces of the contract one at a time.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import App
@@ -45,7 +46,7 @@ def _tick(n=1):
 
 
 def _faces(ship):
-    return [float(x).hex() for x in ship.GetShields()._current_shields]
+    return [float(x).hex() for x in _sm.get(ship.GetShields(), '_current_shields')]
 
 
 def _no_skips():

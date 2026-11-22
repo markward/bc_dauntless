@@ -15,6 +15,7 @@ capped by the `cloak_bubble_cap_gu` dial. The separations below are DERIVED
 from that bubble (tests.helpers.cloak_geometry), never hardcoded, so a retune
 of any of those dials needs no edit here.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import App
@@ -271,7 +272,7 @@ def test_cached_subsystem_rows_survive_cloak_then_decloak_without_rebuild():
         _pump(menu, player)
         row = menu.GetObjectEntry(enemy)
         assert row is not None
-        cached_children_before = list(row._children)
+        cached_children_before = list(_sm.get(row, '_children'))
         assert cached_children_before  # sanity: real subsystem rows exist
 
         panel = ShipDisplayPanel(ROLE_TARGET)
@@ -280,14 +281,14 @@ def test_cached_subsystem_rows_survive_cloak_then_decloak_without_rebuild():
         enemy.GetCloakingSubsystem().InstantCloak()
         _pump(menu, player)
         assert menu.GetObjectEntry(enemy) is row
-        assert list(row._children) == cached_children_before
+        assert list(_sm.get(row, '_children')) == cached_children_before
         assert _target_payload(player, enemy, panel)["families"] == []
-        assert list(row._children) == cached_children_before  # still untouched
+        assert list(_sm.get(row, '_children')) == cached_children_before  # still untouched
 
         enemy.GetCloakingSubsystem().InstantDecloak()
         _pump(menu, player)
         assert menu.GetObjectEntry(enemy) is row
-        assert list(row._children) == cached_children_before
+        assert list(_sm.get(row, '_children')) == cached_children_before
         assert len(_target_payload(player, enemy, panel)["families"]) > 0
     finally:
         restore()

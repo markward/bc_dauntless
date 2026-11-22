@@ -1146,11 +1146,9 @@ PyObject* member_read(PyObject* o, const Member& m, std::int64_t h) {
         case MKind::kAis: return ais_tuple_of(o, r);
         case MKind::kChild: return ref_read(o, r->ain_current_child, n->current_child_keep);
         case MKind::kUntried: {
+            // A copy: members_of may run Python (a weakref's lookup) that
+            // could reallocate the record table.
             const std::vector<std::int64_t> ids = r->ain_untried;
-            Ref d(dict_of(o));
-            if (!d) return nullptr;
-            PyObject* side = dict_item(d.get(), n->ais_unnamed);
-            if (side == nullptr && PyErr_Occurred()) return nullptr;
             return members_of(ids, nullptr);
         }
         case MKind::kContained: return ref_read(o, r->ain_contained, n->contained_ai_keep);
@@ -2016,6 +2014,7 @@ PyObject* cond_set_status(PyObject* self, PyObject* status) {
 }
 
 PyObject* cond_add_handler(PyObject* self, PyObject* handler) {
+    if (main_only(self, "AddHandler") < 0) return nullptr;  // first
     const Names* n = names();
     if (checked_condition(self) == nullptr) return nullptr;
     Ref live(live_handlers(self));
@@ -2043,6 +2042,7 @@ PyObject* cond_add_handler(PyObject* self, PyObject* handler) {
 }
 
 PyObject* cond_remove_handler(PyObject* self, PyObject* handler) {
+    if (main_only(self, "RemoveHandler") < 0) return nullptr;  // first
     const Names* n = names();
     Ref hs(PyObject_GetAttr(self, n->handlers));
     if (!hs) return nullptr;
@@ -2293,6 +2293,7 @@ PyObject* ai_call_external_function(PyObject* self, PyObject* const* args, Py_ss
 }
 
 PyObject* ai_register_external_function(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only(self, "RegisterExternalFunction") < 0) return nullptr;  // first
     const Names* n = names();
     if (!arity("RegisterExternalFunction", nargs, 2, 2)) return nullptr;
     // entries = self._external_functions.setdefault(name, [])
@@ -2323,6 +2324,7 @@ PyObject* ai_register_external_function(PyObject* self, PyObject* const* args, P
 
 PyObject* ai_unregister_external_function(PyObject* self, PyObject* const* args,
                                           Py_ssize_t nargs) {
+    if (main_only(self, "UnregisterExternalFunction") < 0) return nullptr;  // first
     const Names* n = names();
     if (!arity("UnregisterExternalFunction", nargs, 1, 2)) return nullptr;
     Ref fns(PyObject_GetAttr(self, n->external_functions));
@@ -2891,6 +2893,8 @@ PyObject* cnd_on_deactivated(PyObject* self, PyObject*) { return conditions_edge
 
 // ConditionEventCreator ────────────────────────────────────────────────────
 PyObject* cec_add_condition(PyObject* self, PyObject* cond) {
+    // First (review I2): the append, the handler and the activation after.
+    if (main_only(self, "AddCondition") < 0) return nullptr;
     const Names* n = names();
     Ref conds(PyObject_GetAttr(self, n->conditions));
     if (!conds) return nullptr;
@@ -2908,6 +2912,7 @@ PyObject* cec_add_condition(PyObject* self, PyObject* cond) {
 }
 
 PyObject* cec_remove_condition(PyObject* self, PyObject* cond) {
+    if (main_only(self, "RemoveCondition") < 0) return nullptr;  // first
     const Names* n = names();
     Ref conds(PyObject_GetAttr(self, n->conditions));
     if (!conds) return nullptr;
@@ -2933,6 +2938,7 @@ PyObject* cec_get_conditions(PyObject* self, PyObject*) {
 }
 
 PyObject* cec_set_event(PyObject* self, PyObject* event) {
+    if (main_only(self, "SetEvent") < 0) return nullptr;  // first
     if (PyObject_SetAttr(self, names()->event, event) < 0) return nullptr;
     Py_RETURN_NONE;
 }
@@ -2942,6 +2948,7 @@ PyObject* cec_get_event(PyObject* self, PyObject*) {
 }
 
 PyObject* cec_condition_changed(PyObject* self, PyObject*) {
+    if (main_only(self, "ConditionChanged") < 0) return nullptr;  // first: the post
     Ref event(PyObject_GetAttr(self, names()->event));
     if (!event) return nullptr;
     if (event.get() == Py_None) Py_RETURN_NONE;
@@ -2955,6 +2962,7 @@ PyObject* bld_get_module_name(PyObject* self, PyObject*) {
 }
 
 PyObject* bld_add_ai_block(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only(self, "AddAIBlock") < 0) return nullptr;  // first
     if (!arity("AddAIBlock", nargs, 2, 2)) return nullptr;
     Ref blocks(PyObject_GetAttr(self, names()->blocks));
     if (!blocks || PyObject_SetItem(blocks.get(), args[0], args[1]) < 0) return nullptr;
@@ -2969,6 +2977,7 @@ PyObject* bld_get_ai_block(PyObject* self, PyObject* name) {
 }
 
 PyObject* bld_add_dependency(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only(self, "AddDependency") < 0) return nullptr;  // first
     const Names* n = names();
     if (!arity("AddDependency", nargs, 2, 2)) return nullptr;
     Ref deps(PyObject_GetAttr(self, n->dependencies));
@@ -2981,6 +2990,7 @@ PyObject* bld_add_dependency(PyObject* self, PyObject* const* args, Py_ssize_t n
 }
 
 PyObject* bld_add_dependency_object(PyObject* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (main_only(self, "AddDependencyObject") < 0) return nullptr;  // first
     const Names* n = names();
     if (!arity("AddDependencyObject", nargs, 3, 3)) return nullptr;
     Ref deps(PyObject_GetAttr(self, n->dep_objects));
@@ -3184,6 +3194,7 @@ PyObject* builder_init(PyObject* self, PyObject* args, PyObject* kwargs) {
 }
 
 PyObject* cec_init(PyObject* self, PyObject* args, PyObject* kwargs) {
+    if (main_only(self, "__init__") < 0) return nullptr;  // first: nothing made yet
     const Names* n = names();
     if (!PyArg_ParseTuple(args, ":__init__")) return nullptr;
     if (kwargs != nullptr && PyDict_GET_SIZE(kwargs) != 0) {
@@ -3469,6 +3480,22 @@ PyObject* py_node_release(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+// condition_live_handlers(obj): live_handlers' list (the native SetStatus's
+// fan-out), or None for an object with no `_handlers` (the deleted
+// ai_teardown._live_handlers' getattr default; review Minor 1).
+PyObject* py_condition_live_handlers(PyObject*, PyObject* obj) {
+    const Names* n = names();
+    PyObject* hs = nullptr;
+    const int found = _PyObject_LookupAttr(obj, n->handlers, &hs);
+    if (found < 0) return nullptr;
+    if (found == 0 || hs == Py_None) {
+        Py_XDECREF(hs);
+        Py_RETURN_NONE;
+    }
+    Py_DECREF(hs);
+    return live_handlers(obj);
+}
+
 // condition_release(cond): a ConditionScript's script instance dropped (the
 // teardown, as BC deletes the condition). Main thread only.
 PyObject* py_condition_release(PyObject*, PyObject* cond) {
@@ -3506,6 +3533,9 @@ PyMethodDef kDefs[] = {
     {"ai_node_release", fast<py_node_release>(), METH_FASTCALL,
      "ai_node_release(node, script, pre): the AI teardown's release of a node's "
      "script / preprocessing instance and its native memos (ai_teardown.py)."},
+    {"condition_live_handlers", py_condition_live_handlers, METH_O,
+     "condition_live_handlers(obj): a condition's live handlers in registration "
+     "order (its `_handlers` slot), or None with no handler list (ai_teardown.py)."},
     {"condition_release", py_condition_release, METH_O,
      "condition_release(cond): the AI teardown's release of a ConditionScript's "
      "script instance (ai_teardown.py)."},

@@ -10,6 +10,7 @@
 // they round as Python's.
 #include "objects_native.h"
 #include "object_ids.h"
+#include "subsystems_native.h"
 
 #include "getters_internal.h"  // get_world_location, get_radius, read_xform, exact_handle
 #include "native_base.h"
@@ -2692,11 +2693,9 @@ int release_attached_ids(PyObject* objs) {
         const int is_sub = PyObject_IsInstance(o, sub_cls);
         if (is_sub < 0) rc = -1;
         else if (is_sub) {
-            owner = PyObject_GetAttrString(o, "_parent_ship");
-            if (owner == nullptr && PyErr_ExceptionMatches(PyExc_AttributeError)) {
-                PyErr_Clear();
-                owner = Py_NewRef(Py_None);
-            }
+            // A subsystem's parent ship is its native record's (C runtime
+            // phase 2 Task 9): the raw field, no climb.
+            owner = subsystems::parent_ship_of(o);
         } else {
             owner = PyObject_CallMethod(d, "get", "s", "_parent_ship");
         }

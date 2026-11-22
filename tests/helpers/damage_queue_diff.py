@@ -51,6 +51,7 @@ every call, so the ``hit_vfx.spawn`` / ``after_wear`` / ``log_swallowed``
 spies need no re-install. :func:`tick` is unchanged.
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 from tests.helpers import obj_members  # noqa: E402
 
@@ -183,7 +184,7 @@ class World:
         for sub in _subs(ship):
             m = mounts.get(sub.GetName())
             if m is not None:
-                sub._position = TGPoint3(*m)
+                _sm.put(sub, _position=TGPoint3(*m))
             if sub.GetName() in ("Sensors", "T", "WES"):
                 sub.SetRadius(0.5 + 0.1 * n)
         if n % 2:

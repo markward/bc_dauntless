@@ -1,5 +1,6 @@
 """ShipDisplayPanel snapshot + payload tests. See spec
 docs/superpowers/specs/2026-05-28-ship-display-panel-design.md."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -336,7 +337,7 @@ def test_damage_states_filter_to_positioned_subsystems_only():
         eng = player.GetImpulseEngineSubsystem()
         # Stamp a fake hardpoint coord so the descriptor walk picks it up
         # — _damage_icon_descriptors filters out (0, 0).
-        eng._position_2d = (50.0, 30.0)
+        _sm.put(eng, _position_2d=(50.0, 30.0))
         eng.SetDamaged(1)
         panel = ShipDisplayPanel(ROLE_PLAYER)
         snap = panel._snapshot()
@@ -389,7 +390,7 @@ def test_render_payload_damage_icons_descriptor_shape():
     _, player, _ = _setup_game_with_player()
     try:
         sensors = player.GetSensorSubsystem()
-        sensors._position_2d = (64.0, 10.0)
+        _sm.put(sensors, _position_2d=(64.0, 10.0))
         sensors.SetDamaged(1)
 
         panel = ShipDisplayPanel(ROLE_PLAYER)
@@ -723,7 +724,7 @@ def _foe_with_phasers(name="Foe", n=2):
     for i in range(n):
         c = ShipSubsystem("Bank %d" % i)
         c.SetMaxCondition(100.0); c.SetCondition(100.0)
-        c._position_2d = (10.0 + i, 20.0)
+        _sm.put(c, _position_2d=(10.0 + i, 20.0))
         ph.AddChildSubsystem(c)
     foe.SetPhaserSystem(ph)
     return foe

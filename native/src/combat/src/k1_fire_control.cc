@@ -853,7 +853,7 @@ std::optional<K1NoFire> Walker::walk_prescan(int64_t sys) const {
 bool Walker::pump_stops(int64_t sys, int64_t pump_ship) {
     const SubsystemRow& s = *subrow(sys);
     // if _is_offline(sys_) or not sys_.IsOn(): sys_.StopFiring()
-    if (weapon_system_offline(m_, sys) || !s._is_on) return true;
+    if (weapon_system_offline(m_, sys) || !s.powered()._is_on) return true;
     const int64_t held = s._held_target;
     // if held is not None and (hasattr(held, "IsDead") and held.IsDead())
     if (held != -1 && object_dead(m_, held)) return true;
@@ -1068,7 +1068,7 @@ void Walker::tractor_update(int64_t sys) {
         detail::fall_back("the held target cannot be named");
     ++c_.logged_tractor_walk;
     // if not self.IsOn(): self._sync_firing_event(); return False
-    if (!r._is_on) {
+    if (!r.powered()._is_on) {
         tractor_sync(sys);
         return;
     }

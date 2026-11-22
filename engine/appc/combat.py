@@ -9,6 +9,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.events import WeaponHitEvent
 from engine.core.ids import TGObject, implements
 from engine import host_io
+import _dauntless_host as _host
 
 
 def sphere_hit(point, center, radius: float) -> bool:
@@ -291,7 +292,7 @@ def _iter_subsystems(ship):
             if s is None or s is hull:
                 continue
             yield s
-            children = getattr(s, "_children", None)
+            children = _host.subsystem_children(s)
             if children:
                 for c in children:
                     if c is not None and c is not hull:

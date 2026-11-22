@@ -17,6 +17,7 @@ Every input of the resolution bumps the generation, so a slot whose inputs
 changed reads stale (a fallback), never a wrong part. No kernel reads these
 yet; these tests pin the pushes, the triggers and the audit.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -121,7 +122,7 @@ def _walk(ship):
             return
         seen.add(id(sub))
         out.append(sub)
-        for c in getattr(sub, "_children", None) or ():
+        for c in _sm.get(sub, '_children', None) or ():
             visit(c)
     for s in ship.GetSubsystems():
         visit(s)
@@ -331,8 +332,9 @@ def _forced_name(bop, sub, monkeypatch):
 
 
 def _subsystem_position(bop, sub, monkeypatch):
-    p = sub.GetPosition()
-    sub._position = TGPoint3(p.x + 0.25, p.y, p.z)
+    # The mount's one writer is SetProperty's copy (C runtime phase 2 Task
+    # 9: no direct write of `_position` exists): a re-bind copies it again.
+    sub.SetProperty(sub.GetProperty())
 
 
 def _subsystem_property(bop, sub, monkeypatch):

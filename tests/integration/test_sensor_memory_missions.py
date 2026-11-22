@@ -7,6 +7,7 @@ it, the lock survives range and drops on jam, and a set change wipes memory.
 
 Occlusion is switched off here: these tests prove memory and boost, and Beol4's
 own asteroids could otherwise sit on the line and answer instead."""
+from tests.helpers import sub_members as _sm
 import App
 import MissionLib
 import pytest
@@ -70,7 +71,7 @@ def test_a_nebula_around_the_player_alone_jams_memory(beol4_with_karoon):
 def test_boost_lists_an_unknown_karoon_far_away(beol4_with_karoon):
     beol4, player, karoon = beol4_with_karoon
     sensors = player.GetSensorSubsystem()
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     c = _contact(player, karoon)
     assert c is not None and c.perceivable is True and c.identified is False
     assert sensors.IsObjectKnown(karoon) == 0

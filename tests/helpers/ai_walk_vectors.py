@@ -699,8 +699,15 @@ class _Recorder:
 
     def _field(self, obj, name):
         """`obj.<name>` in the canonical form (spec §10.2): a truth field as
-        ``bool``, anything else :func:`_norm`'d."""
-        v = _attr(obj, name)
+        ``bool``, anything else :func:`_norm`'d. A ship's in-system warp
+        flight is native since C runtime phase 2 Task 15 (no attribute): the
+        state probe's read, the live flight or None, as the deleted
+        descriptor read."""
+        if name == "_insystem_warp_transit":
+            from tests.helpers import state_probe
+            v = state_probe.read(obj, name, _ABSENT)
+        else:
+            v = _attr(obj, name)
         if v is _ABSENT:
             return v
         if name in self.TRUTH_FIELDS:

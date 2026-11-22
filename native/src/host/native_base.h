@@ -95,6 +95,11 @@ struct Object {
     // nullptr while the row holds them (bind moves them in, drop_handle
     // moves them out) and for every non-ObjectClass. Freed with the object.
     dauntless::combat::ObjectRow* parked;
+    // THE PARKED SUBSYSTEM RECORD (C runtime phase 2 Task 9;
+    // subsystems_native.h): a ShipSubsystem's record while it has no
+    // Subsystem row, as `parked` is an ObjectClass's. nullptr for every
+    // other object. Freed with the object.
+    dauntless::combat::SubsystemRow* sub_parked;
     // A family's own native index (objects_native.h: an ObjectGroup's slot
     // in THE GROUP REGISTRY), -1 for none. Frees nothing.
     std::int64_t aux;

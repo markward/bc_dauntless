@@ -7,6 +7,7 @@ delivers every entry in emission order when the deferral scope closes (the
 tick boundary). Outside the scope every producer acts at once; host_loop
 opens the scope only with native combat on.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 import logging
@@ -897,7 +898,7 @@ def test_spawn_builds_the_torpedo_from_its_record(events):
         assert torp._target_ship is target
         o = torp._target_offset
         assert (o.x, o.y, o.z) == (0.125, -0.25, 0.5)
-        assert torp._damage_radius_factor == 0.25   # the launcher's override
+        assert _sm.get(torp, '_damage_radius_factor') == 0.25   # the launcher's override
         assert torp._damage == 500.0                 # PhotonTorpedo.Create
         assert torp.GetContainingSet() is kset
         assert [(e[0], e[1], e[2]) for e in events] == [
@@ -930,7 +931,7 @@ def test_spawn_without_velocity_offset_or_override(events):
         assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
         assert torp._target_ship is None
         assert torp._target_offset is None
-        assert torp._damage_radius_factor == 0.13   # PhotonTorpedo.Create
+        assert _sm.get(torp, '_damage_radius_factor') == 0.13   # PhotonTorpedo.Create
     finally:
         for t in list(projectiles._active):
             if t not in before:

@@ -3,6 +3,7 @@ WeaponFired handlers (E1M2, E2M1) read the target with
 ShipClass_Cast(pEvent.GetObjPtr()) and return when it is None.  Source = the
 weapon, Destination = the owning ship, ObjPtr = the target the shot went at.
 Pulse weapons post it too (one per shot); tractors never do."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -122,7 +123,7 @@ def test_tractor_posts_no_weapon_fired(fired):
     ship = ShipClass_Create("Tractor")
     system = TractorBeamSystem("Tractors")
     system.TurnOn()
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     beam = TractorBeam("Beam")
     beam._max_charge = 100.0
     beam._charge_level = 100.0

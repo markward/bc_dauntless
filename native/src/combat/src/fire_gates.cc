@@ -107,7 +107,7 @@ bool is_destroyed(const Mirror& m, const SubsystemRow& s, int depth) {
 bool parent_is_on(const SubsystemRow& parent) {
     if (!is_system_kind(parent.weapon_kind))
         fall_back("parent is not a weapon system");
-    return parent._is_on != 0;
+    return parent.powered()._is_on != 0;
 }
 
 // PulseWeapon._shot_cost (weapon_subsystems.py:2830):
@@ -288,7 +288,7 @@ bool cloak_blocks_fire(const Mirror& m, int64_t ship) {
         sub_ref(m, o->_cloaking_subsystem, "_cloaking_subsystem");
     if (cloak == nullptr) return false;
     constexpr int64_t kCloaking = 1, kCloaked = 2;
-    return cloak->_cloak_state == kCloaking || cloak->_cloak_state == kCloaked;
+    return cloak->cloak()._cloak_state == kCloaking || cloak->cloak()._cloak_state == kCloaked;
 }
 
 CanFireResult can_fire(const Mirror& m, int64_t bank, double now) {

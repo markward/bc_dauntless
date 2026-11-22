@@ -15,6 +15,7 @@ are effect-queue entries, delivered at the boundary.
 Real Galaxy and Vor'cha ships (tests/helpers/k0_fight.World, native on):
 the Galaxy's four projectors fire single (two forward, two aft).
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -328,8 +329,8 @@ def test_firing_write_and_the_starvation_stop(world):
     tractors.StartFiring(v)
     assert _lit(g)
     # Starved: GetPowerPercentage() 0 while it wants power. K0 stops it.
-    tractors._normal_power = 600.0
-    tractors._efficiency = 0.0
+    _sm.put(tractors, _normal_power=600.0)
+    _sm.put(tractors, _efficiency=0.0)
     with effect_queue.scope():
         from engine import host_loop
         host_loop._advance_weapons(list(world.order), DT)

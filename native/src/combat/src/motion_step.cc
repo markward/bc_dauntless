@@ -331,15 +331,18 @@ VectorStep step_vector_velocity(const std::vector<double>& mv,
 Limits effective_motion(const SubsystemRow* ies, double output_fraction) {
     Limits l;
     if (!ies) return l;
-    l.has_linear = ies->_max_speed > 0.0;
-    l.has_angular = ies->_max_angular_velocity > 0.0;
+    // The four limits are the impulse engine's kind record (SubsystemImpulse,
+    // Task 9's per-kind split; another kind reads its defaults, zeros).
+    const auto& imp = ies->impulse();
+    l.has_linear = imp._max_speed > 0.0;
+    l.has_angular = imp._max_angular_velocity > 0.0;
     if (l.has_linear) {
-        l.max_speed = ies->_max_speed * output_fraction;
-        l.max_accel = ies->_max_accel * output_fraction;
+        l.max_speed = imp._max_speed * output_fraction;
+        l.max_accel = imp._max_accel * output_fraction;
     }
     if (l.has_angular) {
-        l.max_ang_vel = ies->_max_angular_velocity * output_fraction;
-        l.max_ang_accel = ies->_max_angular_accel * output_fraction;
+        l.max_ang_vel = imp._max_angular_velocity * output_fraction;
+        l.max_ang_accel = imp._max_angular_accel * output_fraction;
     }
     return l;
 }

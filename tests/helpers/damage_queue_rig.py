@@ -13,6 +13,7 @@ observer (``_dauntless_host.dq_set_observer``) recording every mesh query,
 record and shockwave as ``(name, args)``. Our design (test plumbing).
 """
 from __future__ import annotations
+from tests.helpers import sub_members as _sm
 
 import contextlib
 
@@ -46,7 +47,7 @@ class Rig:
             c.SetCondition(100.0)
             c.SetRadius(0.6)
             ship.SetPowerSubsystem(c)
-            c._position = TGPoint3(*core)
+            _sm.put(c, _position=TGPoint3(*core))
         if rot_z is not None:
             rot = TGMatrix3()
             rot.MakeZRotation(rot_z)

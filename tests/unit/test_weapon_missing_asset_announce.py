@@ -12,6 +12,7 @@ Each case now prints ONE `[weapons]` line naming the missing thing, the first
 time it bites. Behaviour is otherwise unchanged: the cannon still does not
 fire, the torpedo still launches the stock photon, the phaser still fires.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (installs the SDK import finder via conftest)
@@ -52,7 +53,7 @@ def _pulse_cannon(module_name):
     parent = PulseWeaponSystem("Pulse")
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Pulse"))
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     cannon = PulseWeapon("Port Cannon")
@@ -102,7 +103,7 @@ def _armed_tube(script):
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")

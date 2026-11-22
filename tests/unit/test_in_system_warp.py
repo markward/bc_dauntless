@@ -9,6 +9,7 @@ teleport. While the transit runs InSystemWarp returns 1 (SDK bWarping);
 on arrival `_warp_consumed` latches (one warp per StopInSystemWarp cycle).
 """
 from _dauntless_host import warp_flight_of
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -244,7 +245,7 @@ def test_in_system_warp_cruises_at_one_fixed_speed_for_every_ship(authored_max):
     if authored_max is not None:
         from engine.appc.subsystems import ImpulseEngineSubsystem
         ies = ImpulseEngineSubsystem("Impulse Engines")
-        ies._max_speed = authored_max
+        _sm.put(ies, _max_speed=authored_max)
         ship.SetImpulseEngineSubsystem(ies)
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     target = ShipClass()

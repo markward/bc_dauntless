@@ -17,6 +17,7 @@ Task 4b: no per-shot battery debit.  Firing always succeeds when CanFire is
 true (charge >= MinFiringCharge and no cooldown active), regardless of battery
 level.  The main battery is NOT touched by Fire().
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -48,7 +49,7 @@ def _pulse_weapon(*, module_name=_MODULE, with_power_property=False,
     parent.TurnOn()
     parent_prop = WeaponSystemProperty("Pulse")
     parent.SetProperty(parent_prop)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     cannon = PulseWeapon("Port Cannon")

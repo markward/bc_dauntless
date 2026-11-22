@@ -4,6 +4,7 @@ over-boost -- and the nebula jam that cancels both
 contact_index.nebulae_in, as tests/unit/test_sensor_bands_and_visibility.py
 does: a real MetaNebula also adds density (concealment_at), which would let the
 dense-core gate answer instead of the jam and hide what these tests pin."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import contact_index, sensor_dials
@@ -26,8 +27,8 @@ def _observer_in_set(base_range=2000.0):
     s = SetClass()
     obs = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     obs.SetSensorSubsystem(sensors)
     s.AddObjectToSet(obs, "observer")
@@ -139,7 +140,7 @@ def test_known_target_in_another_set_is_not_reached():
     ship.SetTranslateXYZ(5000.0, 0.0, 0.0)
     other.AddObjectToSet(ship, "elsewhere")
     sensors.AddKnownObject(ship)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sd.can_detect(obs, ship) is False
 
 
@@ -168,9 +169,9 @@ def test_memory_drops_with_dead_sensors_and_returns_on_repair():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 5000.0)
     sensors.AddKnownObject(far)
-    sensors._condition = 10.0             # below the 25% disabled threshold
+    _sm.put(sensors, _condition=10.0)             # below the 25% disabled threshold
     assert sd.can_detect(obs, far) is False
-    sensors._condition = 100.0
+    _sm.put(sensors, _condition=100.0)
     assert sd.can_detect(obs, far) is True   # memory itself was never wiped
 
 
@@ -195,21 +196,21 @@ def test_ai_observer_never_reaches_by_memory():
 def test_boost_above_threshold_sees_the_whole_set():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._power_factor = 1.2 + 1e-6
+    _sm.put(sensors, _power_factor=1.2 + 1e-6)
     assert sd.can_detect(obs, far) is True
 
 
 def test_boost_exactly_at_threshold_does_not():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._power_factor = 1.2
+    _sm.put(sensors, _power_factor=1.2)
     assert sd.can_detect(obs, far) is False
 
 
 def test_boost_threshold_is_the_dial(monkeypatch):
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._power_factor = 1.1
+    _sm.put(sensors, _power_factor=1.1)
     assert sd.can_detect(obs, far) is False
     setitem_pushed(monkeypatch, sensor_dials._dials, "overboost_threshold", 1.05)
     assert sd.can_detect(obs, far) is True
@@ -220,7 +221,7 @@ def test_boost_threshold_is_the_dial(monkeypatch):
 def test_jam_cancels_boost(monkeypatch, who):
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     _nebulae(monkeypatch, _Neb(far if who == "target" else obs))
     assert sd.can_detect(obs, far) is False
 
@@ -230,14 +231,14 @@ def test_boost_never_reveals_a_fully_cloaked_target():
     far = _ship_at(s, "far", 500000.0)
     far.SetCloakingSubsystem(CloakingSubsystem("Cloaking Device"))
     far.GetCloakingSubsystem().InstantCloak()
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sd.can_detect(obs, far) is False
 
 
 def test_boost_does_not_identify():
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._power_factor = 1.25
+    _sm.put(sensors, _power_factor=1.25)
     assert sd.can_detect(obs, far) is True
     assert sensors.IsObjectKnown(far) == 0
 
@@ -250,10 +251,10 @@ def test_boost_through_the_real_power_path():
     from tests.helpers.subsystem_stage import tick_subsystems
     s, obs, sensors = _observer_in_set(2000.0)
     far = _ship_at(s, "far", 500000.0)
-    sensors._normal_power = 1.0
+    _sm.put(sensors, _normal_power=1.0)
     plant = obs.GetPowerSubsystem()
-    plant._max_condition = 100.0
-    plant._condition = 100.0
+    _sm.put(plant, _max_condition=100.0)
+    _sm.put(plant, _condition=100.0)
     prop = PowerProperty("Warp Core")
     prop.SetPowerOutput(0.0)
     prop.SetMainBatteryLimit(1.0e6)
@@ -307,7 +308,7 @@ def test_in_reach_includes_memory_and_respects_the_jam(monkeypatch):
 def test_in_reach_is_false_with_dead_sensors():
     s, obs, sensors = _observer_in_set(2000.0)
     near = _ship_at(s, "near", 10.0)
-    sensors._condition = 10.0
+    _sm.put(sensors, _condition=10.0)
     assert sd.in_reach(obs, near) is False
 
 

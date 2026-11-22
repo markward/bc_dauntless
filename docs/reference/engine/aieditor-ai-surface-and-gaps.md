@@ -116,7 +116,9 @@ no-op both survived.
 ### Observation — a one-shot subsystem kill skips the DISABLED event
 
 Not a gap with a confirmed BC answer, recorded while testing the above.
-`ShipSubsystem._condition_changed` fires `ET_SUBSYSTEM_DISABLED` only on the
+The condition chain (`native/src/combat/src/damage.cc` `condition_changed`;
+before C runtime phase 2 Task 9, `ShipSubsystem._condition_changed`) fires
+`ET_SUBSYSTEM_DISABLED` only on the
 `OPERATIONAL → DISABLED` transition; a condition slammed straight to 0 goes
 `OPERATIONAL → DESTROYED` and fires `ET_SUBSYSTEM_DESTROYED` alone.
 `Conditions/ConditionSystemDisabled` registers for `ET_SUBSYSTEM_DISABLED` /

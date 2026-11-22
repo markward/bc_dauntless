@@ -67,7 +67,7 @@ const SubsystemRow* sub_of(const Mirror& m, int64_t ref) {
 // rest of it.
 void start_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
                     const SubsystemRow& c) {
-    const int64_t state = c._cloak_state;
+    const int64_t state = c.cloak()._cloak_state;
     if (state == kCloaked || state == kCloaking) return;
     m.set_i(ch, Field::_cloak_state, kCloaking);
     m.set_f(ch, Field::_transition_elapsed, 0.0);
@@ -77,7 +77,7 @@ void start_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
 // CloakingSubsystem.StopCloaking's state change, likewise.
 void stop_cloaking(Mirror& m, DefensiveSession& s, int64_t ch,
                    const SubsystemRow& c) {
-    const int64_t state = c._cloak_state;
+    const int64_t state = c.cloak()._cloak_state;
     if (state == kDecloaked || state == kDecloaking) return;
     m.set_i(ch, Field::_cloak_state, kDecloaking);
     m.set_f(ch, Field::_transition_elapsed, 0.0);
@@ -112,7 +112,7 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
         limit = prop->BackupBatteryLimit;
     }
     if (limit == 0.0) return true;  // `not limit` (a NaN is truthy)
-    const double reserve = p->_backup_battery_power;
+    const double reserve = p->plant()._backup_battery_power;
     return reserve >= kReentryReserveFraction * limit;
 }
 
@@ -148,7 +148,7 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
         m.set_defensive(h, o.def_hiding, elapsed, o.def_cooldown_set,
                         o.def_cooldown);
         // Exit conditions (forced-out / healed / timed-out).
-        const int64_t state = c->_cloak_state;
+        const int64_t state = c->cloak()._cloak_state;
         if (!(state == kCloaking || state == kCloaked)) {
             forget(m, h);
             return log(s, dev, h, DefensiveLog::FORCED_OUT);

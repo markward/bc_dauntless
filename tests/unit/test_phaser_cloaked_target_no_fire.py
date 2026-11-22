@@ -12,6 +12,7 @@ shot before any SFX, mirroring the authoritative host-loop chokepoint.
 
 Mirrors the fixture shape of test_phaser_fire_range_gate.py.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.math import TGPoint3
 from engine.appc.subsystems import PhaserSystem
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
@@ -78,8 +79,8 @@ class _SensorShip(_Ship):
         super().__init__(x, y, z)
         from engine.appc.subsystems import SensorSubsystem
         self._sensors = SensorSubsystem("Sensors")
-        self._sensors._max_condition = 100.0
-        self._sensors._condition = 100.0
+        _sm.put(self._sensors, _max_condition=100.0)
+        _sm.put(self._sensors, _condition=100.0)
         self._sensors.SetBaseSensorRange(2000.0)
 
     def GetSensorSubsystem(self):
@@ -118,7 +119,7 @@ class _FakeBank:
 
 def _build_system(banks, ship):
     sys = PhaserSystem("test_phasers")
-    sys._parent_ship = ship
+    _sm.put(sys, _parent_ship=ship)
     sys.TurnOn()          # StartFiring reads `_is_on` (Stage 4b: no IsOn patch)
     sys.GetParentShip = lambda: ship
     sys._weapons = list(banks)

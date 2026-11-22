@@ -16,6 +16,7 @@ oracle (tests/helpers/oracle_k0.py) and with K0, and compared tick by tick
 by float.hex() (tests/helpers/k0_fight.py, which opens the effect scope in
 both arms).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -303,10 +304,10 @@ def test_k0_holding_tractor_power_loss_stops(monkeypatch):
             tractors.TurnOn()
             _hold(w, "Galaxy")
         elif t == 70:
-            tractors._normal_power = 600.0
-            tractors._efficiency = 0.0          # starved
+            _sm.put(tractors, _normal_power=600.0)
+            _sm.put(tractors, _efficiency=0.0)          # starved
         elif t == 80:
-            tractors._efficiency = 0.5
+            _sm.put(tractors, _efficiency=0.5)
             _hold(w, "Galaxy")
 
     ref, nat, counts = run_both(monkeypatch.context, script, 100)
@@ -405,9 +406,9 @@ def test_none_child_is_skipped(monkeypatch):
 
     def setup(w):
         phasers = w.ships["Galaxy"].GetPhaserSystem()
-        kids = list(phasers._children)  # owned (Stage 7b): a whole write
+        kids = list(_sm.get(phasers, '_children'))  # owned (Stage 7b): a whole write
         kids.insert(1, None)
-        phasers._children = kids
+        _sm.put(phasers, _children=kids)
         w.weapons("Galaxy", PHASER)[0]._charge_level = 0.5
 
     _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,

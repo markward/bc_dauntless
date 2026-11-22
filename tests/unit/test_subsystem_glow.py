@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import subsystem_glow as sg
@@ -5,11 +6,11 @@ from engine.appc import subsystem_glow as sg
 
 class _Sub:
     def __init__(self, disabled=False, destroyed=False):
-        self._disabled, self._destroyed = disabled, destroyed
+        _tv = disabled, destroyed; self._disabled = _tv[0]; _sm.put(self, _destroyed=_tv[1])
     def IsDisabled(self):
         return self._disabled
     def IsDestroyed(self):
-        return self._destroyed
+        return _sm.get(self, '_destroyed')
 
 
 def test_glow_state_classifies_all_cases():
@@ -83,11 +84,11 @@ class _Pod:
     AND sensor glow ONLY come from baked hardpoint data now. Pass baked=False
     for a pod whose hardpoint bakes nothing (=> no glow)."""
     def __init__(self, pos, radius=2.0, baked=True):
-        self._pos, self._radius = pos, radius
+        _tv = pos, radius; self._pos = _tv[0]; _sm.put(self, _radius=_tv[1])
         self._baked = baked
         self.disabled = self.destroyed = False
     def GetPosition(self): return self._pos
-    def GetRadius(self): return self._radius
+    def GetRadius(self): return _sm.get(self, '_radius')
     def IsDisabled(self): return self.disabled
     def IsDestroyed(self): return self.destroyed
     def GetNumChildSubsystems(self): return 0  # leaf; impulse_engines -> [self]
@@ -99,7 +100,7 @@ class _Pod:
         prop = EngineProperty("pod")
         prop.SetGlowRegionShape(0, "Cylinder")
         prop.SetGlowRegionAxis(0, 0.0, -1.0, 0.0)
-        prop.SetGlowRegionRadius(0, self._radius)
+        prop.SetGlowRegionRadius(0, _sm.get(self, '_radius'))
         prop.SetGlowRegionExtent(0, 0.0, 2.0)
         return prop
 
@@ -213,9 +214,9 @@ class _ImpulseSub(_Pod):
     """Impulse sub with a power switch and a max speed (for AI frac)."""
     def __init__(self, pos, radius=0.25, on=True, max_speed=10.0):
         super().__init__(pos, radius)
-        self._on, self._max_speed = on, max_speed
+        _tv = on, max_speed; self._on = _tv[0]; _sm.put(self, _max_speed=_tv[1])
     def IsOn(self): return self._on
-    def GetAuthoredMaxSpeed(self): return self._max_speed
+    def GetAuthoredMaxSpeed(self): return _sm.get(self, '_max_speed')
 
 
 class _AIShip(_Ship):

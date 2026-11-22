@@ -64,7 +64,7 @@ PyObject* py_scale(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     const cb::SubsystemRow* sensor = sensor_of(*r);
     if (sensor == nullptr) Py_RETURN_NONE;
     if (r->nebula_sensor_saved) Py_RETURN_NONE;  // already scaled
-    const double base = sensor->_base_sensor_range;
+    const double base = sensor->sensors()._base_sensor_range;  // SubsystemSensors (Task 9)
     const std::int64_t sh = r->_sensor_subsystem;
     cb::Mirror& m = cb::mirror();
     m.set_f(native_base::handle_of(args[0]), cb::Field::nebula_sensor_base, base);

@@ -412,7 +412,6 @@ int owned_presence(FieldRef& f, PyObject* self);
 // ── The row, death and condition getters (getters_rows.cc) ─────────────────
 
 extern FieldRef g_acceleration;
-extern FieldRef g_cloak_state;
 
 struct RowCallees {
     PyObject* point_copy = nullptr;  // _dauntless_host.point_copy (objects._point_copy)
@@ -443,22 +442,11 @@ PyObject* get_velocity(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
 PyObject* get_acceleration_tg(PyObject* self, PyObject*);
 PyObject* is_doing_in_system_warp(PyObject* self, PyObject*);
 PyObject* ship_is_cloaked(PyObject* self, PyObject*);
-PyObject* cloak_is_cloaked(PyObject* self, PyObject*);
 PyObject* is_dead(PyObject* self, PyObject*);
 PyObject* is_dying(PyObject* self, PyObject*);
 PyObject* get_life_time(PyObject* self, PyObject*);
 // Torpedo.GetTargetID (Stage 7b Task 5 review M1).
 PyObject* torpedo_get_target_id(PyObject* self, PyObject*);
-PyObject* get_max_condition(PyObject* self, PyObject*);
-PyObject* get_condition_percentage(PyObject* self, PyObject*);
-PyObject* is_disabled(PyObject* self, PyObject*);
-// The child getters (Stage 7b Task 2): GetNumChildSubsystems /
-// GetChildSubsystem over the `_children` row, the registered Python bodies
-// for every other call.
-PyObject* children_register(PyObject*, PyObject* const* args, Py_ssize_t nargs);
-PyObject* get_num_child_subsystems(PyObject* self, PyObject*);
-PyObject* get_child_subsystem(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
-                              PyObject* kwnames);
 
 // ── GetRelativePositionInfo (getters_relpos.cc) ────────────────────────────
 

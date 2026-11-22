@@ -49,37 +49,14 @@ US_DONE = ai_driver.US_DONE
 
 
 # ── The ORACLE: the old Python bodies, frozen at b5a32ad60 ──────────────────
+# (The AddAI and AddCondition bodies left in Task 17 fix round 1, review
+# Minor 2: they read the deleted descriptors; their scenarios are direct
+# expected-value tests below.)
 
 class _Old:
     @staticmethod
-    def pl_add(self, ai_, priority=0):
-        entries = list(self._ais)
-        entries.append((int(priority), ai_))
-        entries.sort(key=lambda pair: pair[0])
-        ai_fields.attr(type(self), "_ais").edit(self, entries)
-
-    @staticmethod
-    def seq_add(self, ai_):
-        ai_fields.attr(type(self), "_ais").edit(self, tuple(self._ais) + (ai_,))
-
-    @staticmethod
-    def rnd_add(self, ai_):
-        ai_fields.attr(type(self), "_ais").edit(self, tuple(self._ais) + (ai_,))
-        self._untried.append(ai_)
-
-    @staticmethod
     def set_contained(self, ai_):
         ai_fields.set(self, "_contained_ai", ai_)
-
-    @staticmethod
-    def add_condition(self, cond):
-        ai_fields.set(self, "_conditions", tuple(self._conditions) + (cond,))
-        cond.AddHandler(self)
-        register = getattr(cond, "RegisterExternalFunctions", None)
-        if callable(register):
-            register(self)
-        if self._is_active_in_tree:
-            cond.SetActive()
 
     @staticmethod
     def set_script_module(self, module_name):
@@ -174,12 +151,8 @@ class _Old:
 
 
 def _install_oracle(mp):
-    mp.setattr(PriorityListAI, "AddAI", _Old.pl_add)
-    mp.setattr(SequenceAI, "AddAI", _Old.seq_add)
-    mp.setattr(RandomAI, "AddAI", _Old.rnd_add)
     mp.setattr(PreprocessingAI, "SetContainedAI", _Old.set_contained)
     mp.setattr(ConditionalAI, "SetContainedAI", _Old.set_contained)
-    mp.setattr(ConditionalAI, "AddCondition", _Old.add_condition)
     mp.setattr(PlainAI, "SetScriptModule", _Old.set_script_module)
     mp.setattr(PreprocessingAI, "SetPreprocessingMethod", _Old.set_pre)
 
@@ -365,6 +338,72 @@ class _Bare:
 
 
 # ── the mutators equal the old bodies ─────────────────────────────────────────
+
+def test_priority_list_add_sorts_stably_by_int_priority():
+    """PriorityListAI.AddAI (was test_priority_list_add_equals_the_old_body,
+    Task 17 fix round 1): the entry `(int(priority), node)` appended and the
+    list sorted by priority, stably (equal priorities keep their order);
+    int(True), int(3.0) and int("0") as Python's; a member the mirror
+    cannot name and None kept in place; a member twice."""
+    pl = ai.PriorityListAI_Create(_ship(), "pl")
+    a, b, c, d = (_plain(n) for n in "abcd")
+    norow = _NoRow()
+    pl.AddAI(a, 2)
+    pl.AddAI(b, 1)
+    pl.AddAI(c, 1)                      # stable: after b
+    pl.AddAI(d, True)                   # int(True) == 1
+    pl.AddAI(norow, 3.0)                # a -2 member, int(3.0)
+    pl.AddAI(None, "0")                 # None (-2), int("0")
+    pl.AddAI(a, -1)                     # a member twice
+    got = ai_fields.get(pl, "_ais")
+    assert [p for p, _n in got] == [-1, 0, 1, 1, 1, 2, 3]
+    want = [a, None, b, c, d, a, norow]
+    assert all(x is y for (_p, x), y in zip(got, want)), got
+
+
+def test_sequence_and_random_add_append_in_order():
+    """SequenceAI / RandomAI AddAI (was test_sequence_and_random_add_equal_
+    the_old_bodies, Task 17 fix round 1): appended in call order, a member
+    the mirror cannot name, None and a repeat included; RandomAI's untried
+    pool gains each member too."""
+    s = ai.SequenceAI_Create(_ship(), "seq")
+    r = ai.RandomAI_Create(None, "rnd")
+    a, b = _plain("a"), _plain("b")
+    norow = _NoRow()
+    for x in (a, norow, None, b, a):
+        s.AddAI(x)
+    for x in (b, None, a):
+        r.AddAI(x)
+    got = ai_fields.get(s, "_ais")
+    assert len(got) == 5
+    assert all(x is y for x, y in zip(got, (a, norow, None, b, a))), got
+    assert [type(x).__name__ for x in ai_fields.get(r, "_untried")] == [
+        "PlainAI", "NoneType", "PlainAI"]
+    assert all(x is y for x, y in zip(ai_fields.get(r, "_ais"), (b, None, a)))
+
+
+def test_add_condition_watches_and_activates_late():
+    """ConditionalAI.AddCondition (was test_add_condition_equals_the_old_
+    body, Task 17 fix round 1): the condition appended (a -2 member kept in
+    place), the node registered as its handler, and a condition added to a
+    node already active in its tree activated at once; one added before
+    stays inactive."""
+    cnd = ai.ConditionalAI_Create(_ship(), "cnd")
+    live = ai.ConditionalAI_Create(None, "live")
+    c1, c2, c3 = TGCondition(), ConditionScript(), TGCondition()
+    norow = _NoRow()
+    cnd.AddCondition(c1)
+    cnd.AddCondition(norow)             # a -2 member
+    cnd.AddCondition(c2)
+    ai_fields.put(live, "_is_active_in_tree", True)
+    live.AddCondition(c3)               # late: activated at once
+    got = ai_fields.get(cnd, "_conditions")
+    assert len(got) == 3
+    assert all(x is y for x, y in zip(got, (c1, norow, c2))), got
+    assert ai_fields.live_handlers(c1) == [cnd]
+    assert ai_fields.live_handlers(c2) == [cnd]
+    assert [c3.IsActive(), c1.IsActive()] == [1, 0]
+
 
 def test_an_add_keeps_the_version():
     pl = ai.PriorityListAI_Create(None, "pl")

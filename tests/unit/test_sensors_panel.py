@@ -1,6 +1,7 @@
 """SensorsPanel snapshot + payload tests. The projection itself is
 already covered by tests/unit/test_radar_projection.py — these tests
 exercise the panel's read-from-game-state, filter, emit pipeline."""
+from tests.helpers import sub_members as _sm
 import json
 import App
 from engine.appc.ships import ShipClass
@@ -85,7 +86,7 @@ def test_payload_lists_visible_contacts_with_affiliations():
         menu.set_contacts(_listed(ally, foe, far))
         menu.ResetAffiliationColors()
         # All three rows visible (sensor visibility runs separately).
-        for child in menu._children:
+        for child in _sm.get(menu, '_children'):
             child.SetVisible()
 
         panel = SensorsPanel()
@@ -188,7 +189,7 @@ def test_payload_is_idempotent_until_state_changes():
         spatial.AddObjectToSet(ship, "X")
         obj_members.set_containing_set(player, spatial)
         menu.set_contacts(_listed(ship))
-        menu._children[0].SetVisible()
+        _sm.get(menu, '_children')[0].SetVisible()
 
         panel = SensorsPanel()
         first = panel.render_payload()
@@ -219,7 +220,7 @@ def test_payload_marks_targeted_contact():
         spatial.AddObjectToSet(ship, "Galaxy")
         obj_members.set_containing_set(player, spatial)
         menu.set_contacts(_listed(ship))
-        menu._children[0].SetVisible()
+        _sm.get(menu, '_children')[0].SetVisible()
         # Add to bridge set so player.SetTarget("Galaxy") resolves.
         bridge = App.g_kSetManager.GetSet("bridge")
         if bridge is None:

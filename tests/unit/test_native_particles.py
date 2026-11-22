@@ -12,6 +12,7 @@ order (part_severance / hull_breakup read them), the seed is ONE native P
 draw at construction, and a frame -- the advance and the feed -- runs no
 Python, attaching through the row's render instance and anchoring a wreck
 site at the store (the Appc contract: no Python override is called)."""
+from tests.helpers import sub_members as _sm
 import gc
 import sys
 
@@ -362,7 +363,7 @@ def _mounted(pSet, at=(1.0, 2.0, 3.0), mount=(0.5, -1.5, 2.5)):
     bank = PhaserBank("Bank")
     system.AddChildSubsystem(bank)
     for sub in (system, bank):
-        sub._position = TGPoint3(*mount)
+        _sm.put(sub, _position=TGPoint3(*mount))
     return ship, system, bank
 
 

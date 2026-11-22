@@ -34,6 +34,7 @@
 #include "ship_motion_native.h"
 #include "travel_native.h"
 #include "articulation_native.h"
+#include "subsystems_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
@@ -5672,8 +5673,8 @@ bool k0_ship_handles(PyObject* ships, std::vector<std::int64_t>& out) {
 // "unrepresentable" (a value float() refuses, the native chain fell back),
 // "class" (a class the chain has no port for) -- nothing changed -- or
 // None: anything this path does not decide exactly (the reused context
-// already in use by an enclosing call), counted "reentrant" by the Python
-// wrapper.
+// already in use by an enclosing call), which the Python wrapper retries
+// with a fresh context.
 //
 // THE REUSED CONTEXT. `ctx` is native_combat's one damage applier context
 // (_dmg_context: a _K1Walk's pins and the registry, the resolver of the
@@ -7084,7 +7085,7 @@ bool warp_pending(std::int64_t h) {
     if (ref < 0) return true;
     const dauntless::combat::SubsystemRow* sub = mi.subsystem(ref);
     if (sub == nullptr) return true;
-    return !sub->_dewarp_drive.empty() || !sub->_transition_remaining.empty();
+    return !sub->warp()._dewarp_drive.empty() || !sub->warp()._transition_remaining.empty();
 }
 
 bool admits_flags(Kind kind, const Member& mb) {
@@ -10570,6 +10571,13 @@ void writes(PyObject* sys, PyObject* target, PyObject* offset) {
     owned::set_true(sys, owned::kForceUpdate);   // SetForceUpdate(1): bool(1)
 }
 
+// PoweredSubsystem.IsOn's `_is_on`: a ShipSubsystem's is its record's (C
+// runtime phase 2 Task 9, subsystems_native.h); a stand-in's, its attribute.
+bool sys_is_on(Host& h, PyObject* sys) {
+    if (const auto* rec = dauntless::host::subsystems::record_of(sys)) return rec->powered()._is_on != 0;
+    return truth(attr(sys, h.s_is_on).p);
+}
+
 // The rows answered every gate.
 void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kind, const Rows& r) {
     if (kind == Kind::Torpedo && r.ammo_empty) {
@@ -10578,7 +10586,7 @@ void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kin
     }
     // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on` (the
     // tractor's was read first, by start_firing)
-    if (kind != Kind::Tractor && !truth(attr(sys, h.s_is_on).p)) return;
+    if (kind != Kind::Tractor && !sys_is_on(h, sys)) return;
     if (r.offline || r.cloak || r.dewarp) return;
     if (kind == Kind::Tractor) {
         k1session::tractor_start(sys, target, offset);
@@ -10601,7 +10609,7 @@ void native(Host& h, PyObject* sys, PyObject* target, PyObject* offset, Kind kin
 // its gates called back by name.
 void base_python(Host& h, PyObject* sys, PyObject* target, PyObject* offset) {
     // if not self.IsOn(): return -- PoweredSubsystem.IsOn's `_is_on`
-    if (!truth(attr(sys, h.s_is_on).p)) return;
+    if (!sys_is_on(h, sys)) return;
     if (gate(h.s_is_offline, {sys})) return;
     if (gate(h.s_cloak_blocks, {sys})) return;
     if (gate(h.s_dewarp_blocks, {sys})) return;
@@ -10661,7 +10669,7 @@ void start_firing(PyObject* sys, PyObject* target, PyObject* offset, Kind kind) 
         // TractorBeamSystem's `if not self.IsOn() or target is None: return`,
         // in that order: IsOn as PoweredSubsystem.IsOn reads it (`_is_on`,
         // as the base body reads it), then the None bail.
-        if (!truth(attr(sys, h.s_is_on).p) || target == Py_None) return;
+        if (!sys_is_on(h, sys) || target == Py_None) return;
     } else if (kind == Kind::Held && target == Py_None) {
         return;   // _HeldFireWeaponSystem's `target is None` bail
     }
@@ -12146,6 +12154,18 @@ Mat world_rotation(PyObject* o) {
 
 // TGPoint3(o.<attr>.x, .y, .z) of plain floats.
 bool read_attr_point(PyObject* o, PyObject* name, cb::FireVec& out) {
+    // A ShipSubsystem's mount and axes are its record's (C runtime phase 2
+    // Task 9, subsystems_native.h): `_position` / `_direction` read there.
+    if (const auto* rec = dauntless::host::subsystems::record_of(o)) {
+        auto& hh = host();
+        const cb::Vec3* p = name == hh.s_position    ? &rec->_position
+                            : name == hh.s_direction ? &rec->_direction
+                                                     : nullptr;
+        if (p != nullptr) {
+            out = cb::FireVec{(*p)[0], (*p)[1], (*p)[2]};
+            return true;
+        }
+    }
     PyObject* v = PyObject_GetAttr(o, name);
     if (v == nullptr) {
         PyErr_Clear();
@@ -15788,41 +15808,18 @@ Ref object_by_id(PyObject* obj_id) {
     return own(dauntless::host::object_ids::get_object_by_id(obj_id));
 }
 
-// `node.GetParentSubsystem()`: ShipSubsystem's body for one (the Appc
-// contract), else the method called.
+// `node.GetParentSubsystem()`: ShipSubsystem's C function for one (the Appc
+// contract; its record, subsystems_native.h), else the method called.
 Ref parent_subsystem(PyObject* node) {
     Host& h = host();
-    if (is_a(node, h.ShipSubsystem)) return attr(node, h.s_parent_subsystem);
+    if (is_a(node, h.ShipSubsystem))
+        return own(dauntless::host::subsystems::get_parent_subsystem(node, nullptr));
     return call0(node, h.s_GetParentSubsystem);
 }
 
-// ShipSubsystem._climb_to_ship(sub), sub a ShipSubsystem.
+// ShipSubsystem._climb_to_ship(sub), sub a ShipSubsystem: its C function.
 Ref climb_to_ship(PyObject* sub) {
-    Host& h = host();
-    {
-        Ref owner = attr(sub, h.s_parent_ship);
-        if (owner.p != Py_None) return owner;
-    }
-    // `seen` holds ids; here the nodes themselves (held, so no id is reused
-    // while the walk runs).
-    std::vector<Ref> seen;
-    Ref node = parent_subsystem(sub);
-    while (node.p != Py_None) {
-        bool visited = false;
-        for (const Ref& s : seen) visited = visited || s.p == node.p;
-        if (visited) break;
-        seen.push_back(borrow(node.p));
-        Ref owner;
-        if (!lookup(node.p, h.s_parent_ship, owner)) owner = borrow(Py_None);
-        if (owner.p != Py_None) return owner;
-        Ref has;
-        if (lookup(node.p, h.s_GetParentSubsystem, has)) {
-            node = parent_subsystem(node.p);
-        } else {
-            node = borrow(Py_None);
-        }
-    }
-    return borrow(Py_None);
+    return own(dauntless::host::subsystems::climb_to_ship(sub, nullptr));
 }
 
 // `subsystem in target.GetSubsystems()` inside `try: ... except Exception:
@@ -22706,6 +22703,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // Articulation (articulation_native.h; C runtime phase 2 Task 16): the
     // template base, the rig store, the queries and the attribution table.
     if (dauntless::host::articulation::install(m.ptr()) < 0) throw py::error_already_set();
+    // The subsystem family's native surface (subsystems_native.h; C runtime
+    // phase 2 Task 9): the record's module functions.
+    if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The native AI nodes and conditions (ai_native_objects.h; C runtime

@@ -289,17 +289,11 @@ class World:
             w.fire("SetTargetSubsystem", label)
             return set_sub(sub)
 
-        end = ship._end_in_system_warp
-
-        def end_w(reason="aborted"):
-            w.row("end_warp", label, reason)
-            return end(reason)
         ship.AddDamage = add_damage
         ship.DestroySystem = destroy_system
         ship.SetDead = set_dead_w
         ship.SetTarget = set_target_w
         ship.SetTargetSubsystem = set_sub_w
-        ship._end_in_system_warp = end_w
 
 
 def install(w):
@@ -374,9 +368,33 @@ def install(w):
         if k.startswith("ET_") and type(v) is int:
             names.setdefault(v, k)
     add_event = App.g_kEventManager.AddEvent
+    # The in-system warp's end (C runtime phase 2 Task 15: native, no
+    # ShipClass._end_in_system_warp to wrap). Python callers (SetAI, ClearAI)
+    # call `_dauntless_host.warp_end_in_system_warp` by module attribute: the
+    # spy logs each call there, as the per-ship wrap of the deleted method
+    # did (a call with no flight included). The death walk calls the C end
+    # directly, only when a flight is live, and that end posts
+    # ET_IN_SYSTEM_WARP False: its row is logged at that post, before the
+    # event's (the order the wrap gave: the digests are the RNG streams',
+    # which the end does not touch).
+    import _dauntless_host as _hm
+    end_real = _hm.warp_end_in_system_warp
+    in_end = [0]
+
+    def end_w(ship, reason="aborted"):
+        w.row("end_warp", w.label(ship), reason)
+        in_end[0] += 1
+        try:
+            return end_real(ship, reason)
+        finally:
+            in_end[0] -= 1
+    mp.setattr(_hm, "warp_end_in_system_warp", end_w)
 
     def add_event_w(evt):
         t = evt.GetEventType()
+        if (t == App.ET_IN_SYSTEM_WARP and not in_end[0]
+                and not evt.GetBool()):
+            w.row("end_warp", w.label(evt.GetDestination()), "aborted")
         src = evt.GetSource() if hasattr(evt, "GetSource") else None
         dst = evt.GetDestination() if hasattr(evt, "GetDestination") \
             else None
@@ -508,7 +526,19 @@ def do(w, op):
     elif kind == "target":
         w.obj(op[1]).SetTarget(w.obj(op[2]))
     elif kind == "transit":
-        w.obj(op[1])._insystem_warp_transit = op[2]
+        # A live flight (the deleted descriptor's write: no post), a
+        # non-"ai" one as the old "dash" stand-in was: the native travel's
+        # flight in the instance dict and its presence on the row.
+        import _dauntless_host as _hm
+        from engine.appc import native_combat as _nc
+        ship = w.obj(op[1])
+        if op[2] is None:
+            ship.__dict__.pop("_insystem_warp_flight", None)
+        else:
+            ship.__dict__["_insystem_warp_flight"] = \
+                _hm.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {})
+        _hm.combat_set_i(_hm.handle_of(ship), _nc._fid("_insystem_warp_transit"),
+                         0 if op[2] is None else 1)
     elif kind == "remove":
         s = w.obj(op[1])
         s.GetContainingSet().RemoveObjectFromSet(s.GetName())

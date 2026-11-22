@@ -143,7 +143,11 @@ def test_a_stale_binary_surfaces_as_attributeerror(monkeypatch):
     # (objects_native.cc, calling _dauntless_host.is_type_of).
     assert type(vars(objects.ObjectClass)["IsTypeOf"]).__name__ == \
         "method_descriptor"
-    assert subsystems._subsystem_is_type_of is _h.subsystem_is_type_of
+    # ShipSubsystem.IsTypeOf too, since Task 9 (subsystems_native.cc,
+    # calling _dauntless_host.subsystem_is_type_of).
+    assert type(vars(subsystems.ShipSubsystem)["IsTypeOf"]).__name__ == \
+        "method_descriptor"
+    assert not hasattr(subsystems, "_subsystem_is_type_of")
 
 
 def _calls_of_istypeof(fn):

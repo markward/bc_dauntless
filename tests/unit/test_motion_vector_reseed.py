@@ -18,6 +18,7 @@ the motion law's ``step_vector_velocity`` keeps the world velocity in
 Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, warp_flight_of  # noqa: E402 (the native base's handle)
 import math
 
@@ -82,8 +83,8 @@ def _engine(ship):
     """Galaxy-like limits: MaxSpeed 6.3, MaxAccel 1.5, turn 0.28 rad/s."""
     ies = ImpulseEngineSubsystem("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(MAX_ACCEL)
     ies.SetMaxAngularVelocity(0.28)

@@ -3,6 +3,7 @@ disabled". A tube damaged below its DisabledPercentage threshold must not
 be able to fire, even though it is loaded, off-cooldown, and its parent
 TorpedoSystem is powered on.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
@@ -19,7 +20,7 @@ def _wire_loaded_tube(ship):
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
     ship._torpedo_system = parent
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     from engine.appc.subsystems import TorpedoAmmoType
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))
     ship.SetWorldLocation(TGPoint3(0, 0, 0))

@@ -9,6 +9,7 @@ Two SDK consumers, both silently wrong without it:
     stub.CanHit() are truthy, so the condition read TRUE forever and
     FedAttack's TorpsReadyAndNotInEnemyFiringArc branch was permanently
     dormant."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ai import ConditionScript_Create
 from engine.appc.math import TGPoint3
@@ -62,7 +63,7 @@ def _ship_with_forward_bank(pSet, name, x, y, z):
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
     s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
     phasers = PhaserSystem("P")
-    bank = PhaserBank("Fwd"); bank._parent_ship = s
+    bank = PhaserBank("Fwd"); _sm.put(bank, _parent_ship=s)
     prop = PhaserProperty("Fwd")
     prop.SetPosition(0.0, 0.0, 0.0)
     prop.SetOrientation(TGPoint3(0.0, 1.0, 0.0), TGPoint3(0.0, 0.0, 1.0))

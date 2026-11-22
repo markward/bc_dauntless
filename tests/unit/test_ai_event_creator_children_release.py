@@ -431,8 +431,8 @@ def test_a_childs_own_creators_are_released_too(unraisable):
 
 
 class _Untracked:
-    """A condition with an instance but no handler list (no
-    _live_handlers): release_tree cannot tell who watches it."""
+    """A condition with an instance but no handler list (condition_live_
+    handlers answers None): release_tree cannot tell who watches it."""
 
     def __init__(self):
         ai_fields.set(self, "_instance", _Made(self))

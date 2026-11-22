@@ -451,8 +451,8 @@ PyObject* begin_turn_goal(Ship& s, const std::vector<double>& goal, const Mat3& 
     if (ies) {
         double imp_f;
         if (output_fraction(ref, what, &imp_f) < 0) return nullptr;
-        max_aa = ies->_max_angular_accel * imp_f;
-        max_av = ies->_max_angular_velocity * imp_f;
+        max_aa = ies->impulse()._max_angular_accel * imp_f;
+        max_av = ies->impulse()._max_angular_velocity * imp_f;
     }
     int have;
     Vec3 cav;
@@ -506,8 +506,8 @@ PyObject* turn_directions(Ship& s, const Mat3& R, const Vec3& here, Vec3 pf, Vec
 // engine's LIVE max speed (GetMaxSpeed), the legacy IMPULSE_UNIT per level
 // with no authored limits.
 double target_speed(const cb::SubsystemRow* ies, double out_f, long long level) {
-    const double authored = ies ? ies->_max_speed : 0.0;
-    const double effective = ies ? ies->_max_speed * out_f : 0.0;
+    const double authored = ies ? ies->impulse()._max_speed : 0.0;
+    const double effective = ies ? ies->impulse()._max_speed * out_f : 0.0;
     if (authored > 0.0) {
         if (level >= 0) return (static_cast<double>(level) / 9.0) * effective;
         return -kReverseFraction * effective;
@@ -804,7 +804,7 @@ PyObject* set_impulse(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
     bool err;
     const cb::SubsystemRow* ies = ies_row(ref, kQual, &err);
     if (err) return nullptr;
-    const double max_speed = ies ? ies->_max_speed : 0.0;
+    const double max_speed = ies ? ies->impulse()._max_speed : 0.0;
     if (!(max_speed > 0.0)) return set_speed_core(s, a[0], a[1], a[2], kQual);
     // The fraction is of the LIVE rated output (damaged pods x the Engines
     // slider), the authored max while that is 0.
@@ -883,7 +883,7 @@ PyObject* get_impulse(PyObject* self, PyObject*) {
     bool err;
     const cb::SubsystemRow* ies = ies_row(ies_ref(s), kQual, &err);
     if (err) return nullptr;
-    const double max_speed = ies ? ies->_max_speed : 0.0;
+    const double max_speed = ies ? ies->impulse()._max_speed : 0.0;
     // `if not max_speed or max_speed <= 0.0: return 0.0`
     if (max_speed == 0.0 || max_speed <= 0.0) return PyFloat_FromDouble(0.0);
     const double frac = std::fabs(read_speed(s)) / max_speed;

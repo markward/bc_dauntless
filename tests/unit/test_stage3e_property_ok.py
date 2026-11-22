@@ -34,7 +34,7 @@ from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
 
-REASONS = {"class": 0, "unrepresentable": 0, "reentrant": 0, "off_main": 0,
+REASONS = {"class": 0, "unrepresentable": 0, "off_main": 0,
            "by_design": 0}
 OK_FLAGS = ("MaxCondition_ok", "groups_ok", "chains_ok")
 
@@ -54,8 +54,9 @@ def _row(prop) -> dict:
 def test_bad_max_condition_property_is_refused_not_dropped():
     """MaxCondition "abc": the row stays (flag 0); a SetCondition the
     native chain would answer through GetMaxCondition refuses
-    (`unrepresentable`), and the Python body runs: the value lands, then
-    the reference's own float("abc") raises, as it does in Python."""
+    (`unrepresentable`), and the setter does what the deleted Python body
+    did up to its first error (C runtime phase 2 Task 9): the value lands,
+    then the percentage's float("abc") raises."""
     ship = ShipClass_Create("PropOk")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(500.0)

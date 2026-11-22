@@ -7,6 +7,7 @@ torpedo's homing lookup in _spawn_projectile (``getattr(emitter, "_target",
 None)``) would read the STALE lock and home on a target the player no
 longer has selected.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
@@ -31,7 +32,7 @@ def _galaxy_tube_with_photon_script(num_ready=2, max_ready=2):
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
     ship._torpedo_system = parent
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
     tube._max_ready = max_ready

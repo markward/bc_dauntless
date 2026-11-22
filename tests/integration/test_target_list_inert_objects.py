@@ -13,6 +13,7 @@ Also guards that a real warship KEEPS its targetable systems, drops the hull
 row, and GROUPS its leaves under the non-targetable aggregators BC ships them
 under ("Warp Engines" -> Port/Star Warp).
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import sys
 
@@ -55,7 +56,7 @@ def _rows(ship):
     menu = STTargetMenu("t")
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)
-    return [c.GetLabel() for c in row._children]
+    return [c.GetLabel() for c in _sm.get(row, '_children')]
 
 
 # ── #1: phantom subsystems ────────────────────────────────────────────────────
@@ -97,8 +98,8 @@ def _tree(ship):
     menu = STTargetMenu("t")
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)
-    return [(c.GetLabel(), [gc.GetLabel() for gc in c._children])
-            for c in row._children]
+    return [(c.GetLabel(), [gc.GetLabel() for gc in _sm.get(c, '_children')])
+            for c in _sm.get(row, '_children')]
 
 
 def test_galaxy_groups_nacelles_under_warp_engines():

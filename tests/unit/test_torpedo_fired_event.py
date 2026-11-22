@@ -23,6 +23,7 @@ And it fires for ORDINARY PHOTONS (`ammo=Photon` on every captured event), so th
 Phased-Plasma filter lives in Episode7's HANDLER, not in the engine. The engine
 must post it for every torpedo, unconditionally.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (SDK shim import order)
@@ -77,7 +78,7 @@ def _armed_tube() -> TorpedoTube:
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")
@@ -161,7 +162,7 @@ def test_pulse_weapons_do_not_post_torpedo_fired(clock, captured):
     prop = WeaponSystemProperty("Pulse")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
 
     cannon = PulseWeapon("Pulse Cannon 1")
     cannon._max_charge = 100.0

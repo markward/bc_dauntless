@@ -1,5 +1,6 @@
 """Unknown contacts: listed and targetable, but captioned "Unknown N", grey
 (UNKNOWN affiliation) and without subsystem rows until identified."""
+from tests.helpers import sub_members as _sm
 import json
 import App
 from engine.appc.ships import ShipClass_Create
@@ -15,8 +16,8 @@ def _world():
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")

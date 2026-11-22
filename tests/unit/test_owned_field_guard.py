@@ -25,13 +25,12 @@ _EXEMPT_FILES = {
 }
 
 OWNED_NAMES = frozenset({
-    "_power_wanted", "_power_received", "_efficiency", "_power_factor",
-    "_current_shields", "_ramp_fraction", "_charge_accum",
-    "_available_power", "_main_battery_power", "_backup_battery_power",
-    "_main_conduit_current", "_backup_conduit_current",
-    "_interval_elapsed", "_power_dispensed", "_power_wanted_total",
-    "_breach_fired", "_cloak_state", "_transition_elapsed",
-    "_backup_reserve", "_cannot_complete_notified",
+    # (C runtime phase 2 Task 9: every subsystem field owned by Stages 3a,
+    # 3d and 7b -- power, shields, cloak, conditions, geometry, beam
+    # visuals, structure, config -- is a member of the subsystem's native
+    # record, subsystems_native.h, and no longer an owned field: no dict
+    # copy can exist, tests/unit/test_subsystems_native.py pins it.)
+    "_cannot_complete_notified",
     # Stage 3b: every weapon field K0, K1 and K2 write.
     "_charge_level", "_firing", "_depleted", "_beam_on_countdown", "_dwell",
     "_target", "_target_offset", "_fire_timer", "_fire_held",
@@ -53,11 +52,10 @@ OWNED_NAMES = frozenset({
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
     # Stage 3d: the condition scalars Python alone writes (subsystems.py,
     # ships.py).
-    "_max_condition", "_disabled_percentage", "_repair_complexity",
-    "_destroyed", "_invincible", "_critical", "_in_repair_queue",
+    "_invincible", "_in_repair_queue",
     "_radiation_out", "_hurtable",
-    # Stage 3d: the two fields the native damage chain writes.
-    "_condition", "_threshold_state",
+    # (Stage 3d's two fields the native damage chain writes: native record
+    # members since Task 9.)
     # Stage 4b: the death family -- native record members since C runtime
     # phase 2 Task 8 (objects_native.h), no longer owned fields.
     # Stage 4d Task 1: a ship's nebula-scaled sensor range -- native record
@@ -68,20 +66,11 @@ OWNED_NAMES = frozenset({
     # placement (subsystems.py WarpEngineSubsystem).
     "_warp_state", "_transition_remaining", "_dewarp_drive", "_placement",
     # Stage 7b Task 2: a subsystem's geometry, beam visuals and structure
-    # (B1 + B2; subsystems.py ShipSubsystem). `_radius` is ObjectClass's
-    # too (owned since 7b Task 3); `_children` collides with UI widgets'
-    # `_children`: those lines carry escapes.
-    "_radius", "_parent_subsystem", "_parent_ship", "_property",
-    "_children", "_position", "_direction", "_up", "_right",
-    "_arc_width_lo", "_arc_width_hi", "_arc_height_lo", "_arc_height_hi",
-    "_arc_set", "_length", "_length_texture_tile_per_unit",
-    "_phaser_width", "_main_radius", "_core_scale", "_taper_radius",
-    "_taper_ratio", "_taper_min_length", "_taper_max_length",
-    "_perimeter_tile", "_texture_speed", "_num_sides",
-    "_outer_shell_color", "_inner_core_color", "_max_damage",
-    "_max_damage_distance", "_damage_radius_factor",
+    # (B1 + B2) are native record members since Task 9; the weapons'
+    # `_damage_radius_factor` stays owned.
+    "_damage_radius_factor",
     # Stage 7b Task 3: a ship's mounts (B3; ships.py ShipClass) and an
-    # object's core (B4; objects.py). `_radius` is listed above; `_hidden`,
+    # object's core (B4; objects.py). `_hidden`,
     # `_scale`, `_mass` and `_static` collide with UI and character fields:
     # those lines carry escapes.
     "_sensor_subsystem", "_cloaking_subsystem", "_hull", "_phaser_system",
@@ -97,10 +86,9 @@ OWNED_NAMES = frozenset({
     # collide (crew speech, cameras, the Torpedo's own): those lines carry
     # escapes.
     "POWER_MODE", "DRAWS_DIRECT_FROM_MAIN", "CLOAK_RESERVE_DRAIN_PER_SECOND",
-    "_is_on", "_normal_power", "_power_percentage_wanted",
-    "_base_sensor_range", "_probe_ids", "_known_objects", "_max_speed",
-    "_max_accel", "_max_angular_velocity", "_max_angular_accel",
-    "_max_shields", "_charge_per_second", "_queue", "_transition_duration",
+    "_probe_ids", "_known_objects",
+    "_max_angular_accel",
+    "_queue",
     "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
     "_power_setting", "_recharge_rate", "_firing_chain_mode", "_single_fire",
     "_unlimited", "_max_torpedoes", "_selected_slot", "_ammo_by_slot",
@@ -214,14 +202,14 @@ def test_no_dict_access_to_an_owned_field():
 
 
 def test_the_scan_catches_each_shape():
-    for snippet in ('o.__dict__["_main_battery_power"]',
-                    'o.__dict__.get("_cloak_state")',
-                    'o.__dict__.pop("_efficiency", 0)',
-                    '"_breach_fired" in o.__dict__',
+    for snippet in ('o.__dict__["_charge_level"]',
+                    'o.__dict__.get("_firing")',
+                    'o.__dict__.pop("_dwell", 0)',
+                    '"_fire_timer" in o.__dict__',
                     's.__dict__["_current_speed"]',
                     't.__dict__.get("_mount_key")',
                     '"_motion_vel" in s.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(
-        'o.__dict__["_cloak_state"]  # owned-guard: test')
+        'o.__dict__["_firing"]  # owned-guard: test')

@@ -4,6 +4,7 @@ The hull hides the lights mirror are the native hide mask's bits on the
 render roster's entries (native App layer Stage 11+12 Task D2): the session
 map here is an owner (tests/helpers/fake_instances), and the flush's pushes
 are read back (`_h.hide_last_flush`)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import _dauntless_host as _h
@@ -116,7 +117,7 @@ def test_push_scope_hidden_ship_is_dark():
 def test_push_reads_cloak_fraction():
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     frac = c.GetTransitionFraction()
     r = _FakeRenderer()
     ship = _Ship(2, cloak=c)

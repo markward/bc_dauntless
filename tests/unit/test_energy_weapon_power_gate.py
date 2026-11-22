@@ -15,6 +15,7 @@ has been removed.  Consequences:
 Task 8 will make recharge rate power-factor-scaled; at factor 0 (fully
 unpowered) the rate goes to 0 so banks stop recharging automatically.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.ships import ShipClass_Create
@@ -29,7 +30,7 @@ def _wire_phaser_bank(ship, *, with_power_property=True,
     system = PhaserSystem("Phasers")
     system.TurnOn()
     ship._phaser_system = system
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
     bank = PhaserBank("DorsalPhaser1")
     bank._max_charge = 5.0
     bank._min_firing_charge = 3.0

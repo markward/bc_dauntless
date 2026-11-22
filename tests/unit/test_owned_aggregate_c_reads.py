@@ -46,19 +46,41 @@ class _Plain:
 
 
 class _Sub(ShipSubsystem):
+    """The row fields every subsystem has, and one kind's (the shields'
+    ramp): a subsystem row is one kind (C runtime phase 2 Task 9 fix round
+    1, dauntless/combat/subsystem_members.h), so each other kind's field
+    is on its own stand-in below (KIND_SUBS)."""
     fl = nc.OwnedFloatList(key="_reload_timers")
     ramp = nc.OwnedRampField(key="_ramp_fraction")
-    ns = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
     kids = nc.OwnedRefList("Subsystem", key="_children")
     tl = nc.OwnedRefList("Object", key="_target_list")
     off = nc.OwnedOffset(key="_held_offset")
     col = nc.OwnedVecTuple(4, key="_outer_shell_color")
-    known = nc.OwnedIds(set, key="_known_objects")
-    probes = nc.OwnedIds(list, key="_probe_ids")
     ammo = nc.OwnedSlotMap(key="_ammo_by_slot")
-    trem = nc.OwnedOptFloat(key="_transition_remaining")
 
     def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
+class _SubRepair(ShipSubsystem):
+    ns = nc.OwnedNotifiedSet(key="_cannot_complete_notified")
+
+    def __init__(self) -> None:
+        pass
+
+
+class _SubSensors(ShipSubsystem):
+    known = nc.OwnedIds(set, key="_known_objects")
+    probes = nc.OwnedIds(list, key="_probe_ids")
+
+    def __init__(self) -> None:
+        pass
+
+
+class _SubWarp(ShipSubsystem):
+    trem = nc.OwnedOptFloat(key="_transition_remaining")
+
+    def __init__(self) -> None:
         pass
 
 
@@ -73,8 +95,11 @@ class _Ammo(NativeBase):
     pass
 
 
-SUB_NAMES = ("fl", "ramp", "ns", "kids", "tl", "off", "col", "known",
-             "probes", "ammo", "trem")
+SUB_NAMES = ("fl", "ramp", "kids", "tl", "off", "col", "ammo")
+#: The other kinds' stand-ins and their fields.
+KIND_SUBS = ((_SubRepair, ("ns",)), (_SubSensors, ("known", "probes")),
+             (_SubWarp, ("trem",)))
+KIND_NAMES = tuple(n for _c, names in KIND_SUBS for n in names)
 OBJ_NAMES = ("acc", "spheres", "hull", "fbm")
 #: The kinds this ruling gives the C read.
 C_AGGREGATES = (nc.OwnedFloatList, nc.OwnedRampField, nc.OwnedNotifiedSet,
@@ -95,11 +120,23 @@ def _live():
     nc.reset()
 
 
-def _sub(register=True):
-    o = _Sub()
+def _sub(register=True, cls=None):
+    o = (cls or _Sub)()
     if register:
         nc.register(o, "Subsystem")
     return o
+
+
+def _kinds(register=True):
+    """One registered stand-in per other kind: [(obj, names)]."""
+    return [(_sub(register, cls), names) for cls, names in KIND_SUBS]
+
+
+def _cls_of(name):
+    for cls, names in KIND_SUBS:
+        if name in names:
+            return cls
+    return _Sub if name in SUB_NAMES else _Obj
 
 
 def _obj(register=True):
@@ -180,17 +217,26 @@ def _slow_calls(fn, names, cls):
     return seen
 
 
-def _fill(o, s, kid):
+def _fill(o, s, kid, kinds=()):
     o.fl = [1.0, -0.0, 2.5]
     o.ramp = [0.5, None, 1.0]
-    o.ns = {7 if handle_of(kid) is None else handle_of(kid)}  # 7: row-less, any key
     o.kids = [kid]
     o.tl = [s]
     o.off = TGPoint3(1.0, 2.0, 3.0)
     o.col = (1.0, 0.5, 0.25, 1.0)
-    o.known = {3, 1, 2}
-    o.probes = [5, 4]
-    o.trem = 2.0
+    for k, _names in kinds:
+        if isinstance(k, _SubRepair):
+            k.ns = {7 if handle_of(kid) is None else handle_of(kid)}  # 7: row-less, any key
+        elif isinstance(k, _SubSensors):
+            k.known = {3, 1, 2}
+            k.probes = [5, 4]
+        else:
+            k.trem = 2.0
+
+
+def _check_kinds(kinds):
+    for k, names in kinds:
+        _check(k, names)
 
 
 def _fill_obj(b):
@@ -213,13 +259,15 @@ def test_the_read_bindings_are_raw_c_api():
 def test_the_raw_bindings_answer_as_before():
     o, s, kid = _sub(), _Ship(), _sub()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
     h = _row(o)
+    hk = _row(kinds[1][0])                  # the sensors stand-in
     assert _h.combat_get_floats(h, nc._fid("_reload_timers")) == (1.0, -0.0,
                                                                   2.5)
-    assert _h.combat_get_ids(h, nc._fid("_probe_ids")) == (5, 4)
-    assert _h.combat_ids_contains(h, nc._fid("_known_objects"), 2) is True
-    assert _h.combat_ids_contains(h, nc._fid("_known_objects"), 9) is False
+    assert _h.combat_get_ids(hk, nc._fid("_probe_ids")) == (5, 4)
+    assert _h.combat_ids_contains(hk, nc._fid("_known_objects"), 2) is True
+    assert _h.combat_ids_contains(hk, nc._fid("_known_objects"), 9) is False
     assert _h.combat_get_vec(h, nc._fid("_outer_shell_color")) == (
         1.0, 0.5, 0.25, 1.0)
     assert _h.combat_get_vec(h, nc._fid("_inner_core_color")) is None
@@ -227,7 +275,7 @@ def test_the_raw_bindings_answer_as_before():
     _fill_obj(b)
     assert _h.combat_get_spheres(_row(b)) == ((0.0, 1.0, 2.0, 3.0),
                                               (4.0, 5.0, 6.0, 7.0))
-    for fn, args in ((_h.combat_get_floats, (h, nc._fid("_probe_ids"))),
+    for fn, args in ((_h.combat_get_floats, (hk, nc._fid("_probe_ids"))),
                      (_h.combat_get_ids, (h, nc._fid("_reload_timers"))),
                      (_h.combat_get_vec, (h, nc._fid("_reload_timers")))):
         with pytest.raises(ValueError):
@@ -251,41 +299,51 @@ def test_each_field_is_armed():
         _outcome(lambda: getattr(o, name))
     for name in OBJ_NAMES:
         _outcome(lambda: getattr(b, name))
+    for k, names in _kinds():
+        for name in names:
+            _outcome(lambda: getattr(k, name))
     for name in ARMED:
-        cls = _Sub if name in SUB_NAMES else _Obj
-        assert cls.__dict__[name]._c_kind > 0, name
-    assert _Sub.__dict__["trem"]._c_kind == -1   # its own _read: never
+        assert _cls_of(name).__dict__[name]._c_kind > 0, name
+    assert _SubWarp.__dict__["trem"]._c_kind == -1   # its own _read: never
 
 
 # ── The C answer is the slow body's, in every state ───────────────────────
 
 def test_rowless_never_set_and_set():
     o, b = _sub(register=False), _obj(register=False)
+    kinds = _kinds(register=False)
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
+    _check_kinds(kinds)
     s, kid = _Ship(), _sub(register=False)
-    _fill(o, s, kid)
+    _fill(o, s, kid, kinds)
     _fill_obj(b)
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
+    _check_kinds(kinds)
 
 
 def test_row_never_set():
     o, b = _sub(), _obj()
+    kinds = _kinds()
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
+    _check_kinds(kinds)
     assert o.fl == () and o.kids == () and o.ammo == {}
-    assert o.known == frozenset() and o.probes == ()
+    sensors = kinds[1][0]
+    assert sensors.known == frozenset() and sensors.probes == ()
     assert b.acc is None and b.hull is None and b.fbm is None
 
 
 def test_row_values_and_member_identity():
     o, s, kid, b = _sub(), _Ship(), _sub(), _obj()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
     _fill_obj(b)
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
+    _check_kinds(kinds)
     assert o.kids[0] is kid and o.tl[0] is s
     assert o.ramp == (0.5, None, 1.0)
     assert o.off is not o.off               # a fresh point per read
@@ -296,8 +354,15 @@ def test_row_values_and_member_identity():
 def test_row_path_runs_no_python():
     o, s, kid, b = _sub(), _Ship(), _sub(), _obj()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
     _fill_obj(b)
+    for k, names in kinds:
+        armed = [n for n in ARMED if n in names]
+        for n in armed:
+            getattr(k, n)
+        assert _slow_calls(lambda: [getattr(k, n) for n in armed],
+                           armed, type(k)) == []
     sub_armed = [n for n in ARMED if n in SUB_NAMES]
     obj_armed = [n for n in ARMED if n in OBJ_NAMES]
     for n in sub_armed:
@@ -313,7 +378,9 @@ def test_row_path_runs_no_python():
 def test_a_cpp_write_is_what_the_c_read_reads():
     o, s, kid = _sub(), _Ship(), _sub()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
+    _check_kinds(kinds)
     h = _row(o)
     _h.combat_set_ids(h, nc._fid("_target_list"), [])   # a kernel's clear
     assert "tl_keep" in o.__dict__
@@ -358,12 +425,16 @@ def test_a_freed_member_is_left_out_as_the_slow_body_does():
 def test_stale_handle_is_the_slow_body_s():
     o, s, kid, b = _sub(), _Ship(), _sub(), _obj()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
     _fill_obj(b)
     _h.combat_unregister(_row(o))           # a test bug, on purpose
     _h.combat_unregister(_row(b))
+    for k, _names in kinds:
+        _h.combat_unregister(_row(k))
     _check(o, SUB_NAMES)
     _check(b, OBJ_NAMES)
+    _check_kinds(kinds)
 
 
 def test_off_main_with_a_write_queued_is_the_slow_body_s():
@@ -371,18 +442,23 @@ def test_off_main_with_a_write_queued_is_the_slow_body_s():
     the main thread overlays it (the slow body's), never the row's."""
     o, s, kid = _sub(), _Ship(), _sub()
     nc.register(s, "Object")
-    _fill(o, s, kid)
+    kinds = _kinds()
+    _fill(o, s, kid, kinds)
+    sensors = kinds[1][0]
     got, err = {}, []
 
     def work():
         try:
             o.fl = [7.0]
-            o.known = {9}
+            sensors.known = {9}
             got["c"] = {n: _outcome(lambda: getattr(o, n))
                         for n in SUB_NAMES}
             got["slow"] = {n: _outcome(
                 lambda: _Sub.__dict__[n]._get_slow(o, _Sub))
                 for n in SUB_NAMES}
+            got["kc"] = _outcome(lambda: sensors.known)
+            got["kslow"] = _outcome(lambda: _SubSensors.__dict__[
+                "known"]._get_slow(sensors, _SubSensors))
         except BaseException as e:  # noqa: BLE001 - reported below
             err.append(e)
     th = threading.Thread(target=work)
@@ -391,9 +467,10 @@ def test_off_main_with_a_write_queued_is_the_slow_body_s():
     assert not err, err
     for n in SUB_NAMES:
         assert _same(got["c"][n], got["slow"][n]), n
+    assert _same(got["kc"], got["kslow"])
     assert o.fl == (1.0, -0.0, 2.5)        # main: the row until the drain
     nc.drain()
-    assert o.fl == (7.0,) and o.known == frozenset({9})
+    assert o.fl == (7.0,) and sensors.known == frozenset({9})
 
 
 def test_non_str_key_is_the_slow_body_s():

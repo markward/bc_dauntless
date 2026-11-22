@@ -13,6 +13,7 @@ player's (menu, player, set) key changing. The current target's
 identified / subsystems_targetable are re-checked every frame and a flip
 rebuilds in the same frame.
 """
+from tests.helpers import sub_members as _sm
 import ast
 
 import pytest
@@ -51,8 +52,8 @@ def world(monkeypatch):
     w.player.SetName("player")
     w.player.SetTranslateXYZ(0.0, 0.0, 0.0)
     w.sensors = SensorSubsystem("Sensors")
-    w.sensors._max_condition = 100.0
-    w.sensors._condition = 100.0
+    _sm.put(w.sensors, _max_condition=100.0)
+    _sm.put(w.sensors, _condition=100.0)
     w.sensors.SetBaseSensorRange(2000.0)
     w.player.SetSensorSubsystem(w.sensors)
     w.pSet.AddObjectToSet(w.player, "player")

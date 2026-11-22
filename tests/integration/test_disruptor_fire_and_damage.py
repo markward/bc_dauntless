@@ -20,6 +20,7 @@ tests/integration/test_phaser_damage_applied_through_apply_hit.py for the
 apply_hit damage assertion, and test_torpedo_run_smoke.py for the
 step-until-impact loop.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc import projectiles
@@ -71,7 +72,7 @@ def _build_ship(num_cannons=1):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Disruptor Cannons"))
     parent.SetSingleFire(0)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     ship._pulse_weapon_system = parent
 
     for i in range(num_cannons):

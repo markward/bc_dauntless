@@ -18,7 +18,7 @@ import math as _math
 import _dauntless_host as _host_mod
 
 from engine.core import ids
-from engine.appc import effect_queue, native_combat
+from engine.appc import c_getters as _c_getters, effect_queue, native_combat
 from engine.appc.native_combat import (
     OwnedClassDefault, OwnedFloatList, OwnedMaxReady, OwnedOffset, OwnedOptInt,
     OwnedRef, OwnedRefList, OwnedScalar, OwnedSlotMap)
@@ -191,7 +191,9 @@ def _emitter_in_arc(emitter, ship, aim_world):
     # arc check is the _arc_set flag set by SetProperty when an
     # EnergyWeaponProperty actually supplied bounds.  Bare test emitters
     # (no _arc_set attr at all) use the same typed-tuple probe as before.
-    use_arc_check = getattr(emitter, "_arc_set", None)
+    has_arc = getattr(emitter, "_has_arc", None)
+    use_arc_check = (has_arc() if callable(has_arc)
+                     else getattr(emitter, "_arc_set", None))
     if use_arc_check is None:
         arc_w = None
         if hasattr(emitter, "GetArcWidthAngles"):
@@ -486,7 +488,7 @@ def pulse_module_script(bank) -> str:
     property's GetModuleName(), or "" (Fire then refuses). `_property` is
     row-owned (Stage 7b): read by attribute, None when never set, so it is
     safe while the bank is still being constructed."""
-    prop = getattr(bank, "_property", None)
+    prop = bank.GetProperty() if hasattr(bank, "GetProperty") else None
     script = prop.GetModuleName() if (
         prop is not None and hasattr(prop, "GetModuleName")) else ""
     return script or ""
@@ -1411,43 +1413,10 @@ class WeaponSystem(PoweredSubsystem):
     # constructed parent (condition == max_condition) still reports zero;
     # leaf emitters with damaged condition report the damage themselves.
 
-    # Each reads `_children` ONCE (Stage 7b, spec §3.3): it is row-owned, and
-    # every read builds a tuple.
-    def IsDamaged(self) -> int:
-        children = self._children
-        if not children:
-            # Leaf emitter (no sub-hardpoints): use condition-based predicate.
-            return ShipSubsystem.IsDamaged(self)
-        if self._damaged:
-            # Honour the explicit flag set by ShipSubsystem.SetDamaged.
-            return 1
-        for c in children:
-            if c.IsDamaged() or c.IsDestroyed():
-                return 1
-        return 0
+    # The three are C methods (methods/weapon.def), each child asked through
+    # its class's C method.
 
-    def IsDisabled(self) -> int:
-        children = self._children
-        if not children:
-            # Leaf emitter: use condition-based predicate.
-            return ShipSubsystem.IsDisabled(self)
-        for c in children:
-            if not c.IsDisabled():
-                return 0
-        return 1
 
-    def IsDestroyed(self) -> int:
-        children = self._children
-        if not children:
-            # Leaf emitter: use condition-based predicate.
-            return ShipSubsystem.IsDestroyed(self)
-        if self._destroyed:
-            # Honour the explicit flag set by ShipSubsystem.SetDestroyed.
-            return 1
-        for c in children:
-            if not c.IsDestroyed():
-                return 0
-        return 1
 
     def StopFiring(self, *args) -> None:
         # K1 (the pump's system_stop) and K2 (an offline phaser system's
@@ -1487,6 +1456,7 @@ class WeaponSystem(PoweredSubsystem):
     # TacticalInterfaceHandlers.FireWeapons (PR 2) reads these.
     def GetNumWeapons(self) -> int:               return self.GetNumChildSubsystems()
     def GetWeapon(self, i: int):                  return self.GetChildSubsystem(i)
+
 
     # ── BC tick engine (weapon-firing-mechanics.md §3.2/§3.3) ───────────────
     # StartFiring (the C descriptor installed below) arms the tick and
@@ -1533,6 +1503,9 @@ class WeaponSystem(PoweredSubsystem):
 # imports it): a stale module fails this import, naming
 # install_start_firing.
 _host_mod.install_start_firing(WeaponSystem, "base")
+# WeaponSystem's aggregate predicates are C methods (methods/weapon.def; C
+# runtime phase 2 Task 9: their state is the subsystem record's).
+_c_getters.install(WeaponSystem)
 
 
 class TorpedoAmmoType(_host_mod.NativeBase):
@@ -2897,7 +2870,7 @@ class TorpedoTube(Weapon):
         if parent is None:
             return self._num_ready
         total = 0
-        for c in getattr(parent, "_children", ()):
+        for c in _host_mod.subsystem_children(parent):
             if isinstance(c, TorpedoTube):
                 total += c.GetNumReady()
         return total

@@ -10,6 +10,7 @@ empty space where the gun would be wings-down damaged it.
 The catchment centre must be what subsystems.subsystem_world_position returns
 -- the same point the SPV pins and the weapon fire origin use.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import articulation
@@ -31,14 +32,14 @@ class _Sub:
     def __init__(self, name, pos, radius):
         self.name = name
         self._pos = TGPoint3(*pos)
-        self._radius = radius
-        self._condition = 1000.0
+        _sm.put(self, _radius=radius)
+        _sm.put(self, _condition=1000.0)
 
     def GetPosition(self):      return self._pos
-    def GetRadius(self):        return self._radius
-    def GetCondition(self):     return self._condition
+    def GetRadius(self):        return _sm.get(self, '_radius')
+    def GetCondition(self):     return _sm.get(self, '_condition')
     def GetMaxCondition(self):  return 1000.0
-    def IsDamaged(self):        return self._condition < 1000.0
+    def IsDamaged(self):        return _sm.get(self, '_condition') < 1000.0
     def IsDisabled(self):       return False
     def IsDestroyed(self):      return False
 

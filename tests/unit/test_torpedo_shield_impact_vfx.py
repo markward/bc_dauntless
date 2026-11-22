@@ -9,6 +9,7 @@ A photon torpedo is 500 damage (Tactical/Projectiles/PhotonTorpedo.GetDamage)
 against a Galaxy facing of 4000-8000 (ships/Hardpoints/galaxy.py:738-743), so a
 full facing absorbs it outright and the impact must classify SHIELD.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -72,7 +73,7 @@ def _torpedo_inbound(src, tgt, speed_gu_s=55.0):
     torpedo share one set: a torpedo only strikes a ship in its own set."""
     t = Torpedo()
     t._damage = 500.0
-    t._damage_radius_factor = 0.13
+    _sm.put(t, _damage_radius_factor=0.13)
     t._source_ship = src
     obj_members.put(t, _velocity=TGPoint3(0.0, -speed_gu_s, 0.0))
     register(t)

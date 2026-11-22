@@ -225,17 +225,40 @@ def test_powered_consumers_is_a_whole_write():
     assert ship._powered_consumers == before + (extra,)
 
 
-def test_two_off_main_consumer_attaches_keep_both():
+def test_two_off_main_consumer_appends_keep_both():
+    """The ship's consumer list, appended twice off the main thread as
+    _attach_subsystem appends it: both queued writes land."""
     ship = App.ShipClass_Create()
     before = tuple(ship._powered_consumers)
     a, b = SensorSubsystem("A"), SensorSubsystem("B")
 
     def write():
-        ship.AddPoweredConsumer(a)
-        ship.AddPoweredConsumer(b)
+        for s in (a, b):
+            ship._powered_consumers = list(ship._powered_consumers) + [s]
     _off_main(write)
     nc.drain()
     assert tuple(ship._powered_consumers) == before + (a, b)
+
+
+def test_an_off_main_consumer_attach_is_refused_and_writes_nothing():
+    """AddPoweredConsumer writes the subsystem's parent ship first: a
+    subsystem's record is written on the main thread only (C runtime phase 2
+    Task 9), so off it the attach raises before the list is touched."""
+    ship = App.ShipClass_Create()
+    before = tuple(ship._powered_consumers)
+    a = SensorSubsystem("A")
+    err = []
+
+    def write():
+        try:
+            ship.AddPoweredConsumer(a)
+        except RuntimeError as e:
+            err.append(e)
+    _off_main(write)
+    nc.drain()
+    assert err and "main thread only" in str(err[0])
+    assert tuple(ship._powered_consumers) == before
+    assert a.GetParentShip() is None
 
 
 # ── B3: the hull box ──────────────────────────────────────────────────────

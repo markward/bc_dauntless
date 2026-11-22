@@ -6,6 +6,7 @@ action), output weights by condition and treats only IsDisabled as forfeiting
 the whole share. Fusing the iteration is safe; fusing the rules would not be.
 These pin that the fused result equals calling both separately.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.subsystems import (impulse_fractions, impulse_online_fraction,
@@ -15,12 +16,12 @@ from engine.appc.subsystems import (impulse_fractions, impulse_online_fraction,
 class _Pod:
     def __init__(self, disabled=False, destroyed=False, condition=1.0):
         self._disabled = disabled
-        self._destroyed = destroyed
-        self._condition = condition
+        _sm.put(self, _destroyed=destroyed)
+        _sm.put(self, _condition=condition)
 
     def IsDisabled(self):            return self._disabled
-    def IsDestroyed(self):           return self._destroyed
-    def GetConditionPercentage(self): return self._condition
+    def IsDestroyed(self):           return _sm.get(self, '_destroyed')
+    def GetConditionPercentage(self): return _sm.get(self, '_condition')
 
 
 class _Ship:
@@ -50,12 +51,12 @@ class _IES:
         self._pods = list(pods)
         self._on = on
         self._disabled = disabled
-        self._destroyed = destroyed
+        _sm.put(self, _destroyed=destroyed)
         self._power = power
         self._ship = ship if ship is not None else _Ship()
 
     def IsDisabled(self):                 return self._disabled
-    def IsDestroyed(self):                return self._destroyed
+    def IsDestroyed(self):                return _sm.get(self, '_destroyed')
     def IsOn(self):                       return self._on
     def GetNumChildSubsystems(self):      return len(self._pods)
     def GetChildSubsystem(self, i):       return self._pods[i]

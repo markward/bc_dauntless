@@ -16,6 +16,7 @@ names of the fast-path sites it passed through, in a fixed order. The
 roster reads: ``radius_positive``, ``k2_planet_location``,
 ``k2_planet_world_radius``, ``k2_planet_hidden``.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import _dauntless_host as _h
@@ -46,7 +47,7 @@ def _ship():
 
 def _subsystem():
     sub = ShipSubsystem("Sub")
-    sub._max_condition, sub._condition, sub._disabled_percentage = 100.0, 40.0, 0.5
+    _tv = 100.0, 40.0, 0.5; _sm.put(sub, _max_condition=_tv[0]); _sm.put(sub, _condition=_tv[1]); _sm.put(sub, _disabled_percentage=_tv[2])
     prop = SubsystemProperty("Prop")
     prop.SetMaxCondition(200.0)
     sub.SetProperty(prop)
@@ -113,15 +114,14 @@ def test_is_doing_in_system_warp_reads_both_dicts():
     assert out == ship.IsDoingInSystemWarp()
 
 
-def test_condition_percentage_runs_its_own_max_and_reads_the_bag():
+def test_condition_percentage_reads_the_record_with_no_fast_path_site():
+    """C runtime phase 2 Task 9: the percentage is the subsystem family's C
+    function over its native record and the template's typed member
+    (subsystems_native.h): none of method_getters' fast paths (the owned
+    replica, the dict field, the own-body call) is taken."""
     sub = _subsystem()
     out, sites = _sites(sub, "ShipSubsystem.GetConditionPercentage")
-    # own_body: `self.GetMaxCondition()` reached this unit's own getter,
-    # found through the descriptor list method_getters.cc fills at install.
-    # `_property` is owned since Stage 7b Task 2: the kRef replica
-    # (owned_fast), never the dict field.
-    assert {"own_body", "bag_read", "owned_fast"} <= sites
-    assert "dict_field" not in sites
+    assert sites == set()
     assert out == sub.GetConditionPercentage() == 0.2
 
 

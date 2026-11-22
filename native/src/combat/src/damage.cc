@@ -92,7 +92,7 @@ public:
     void put_face(int64_t shields, size_t index, double v) {
         const SubsystemRow& s = sub(m_, shields);
         out_.undo.push_back({shields, Field::_current_shields, true, index,
-                             s._current_shields.at(index), 0});
+                             s.shields()._current_shields.at(index), 0});
         m_.set_float_at(shields, Field::_current_shields, index, v);
     }
 
@@ -219,7 +219,8 @@ int64_t owning_ship(const Mirror& m, int64_t h) {
 }
 
 // FloatRangeWatcher._update_queued for the subsystem's watcher `which`
-// (ShipSubsystem._condition_changed: combined, then condition).
+// (the deleted ShipSubsystem._condition_changed's order: combined, then
+// condition).
 void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
     const SubsystemRow& s = sub(S.m(), h);
     const bool combined = which == kWatchCombined;
@@ -235,7 +236,8 @@ void update_watcher(Session& S, int64_t h, int64_t which, double pct) {
                {handle_op(h), int_op(which), num_op(old), num_op(pct)});
 }
 
-// ShipSubsystem._condition_changed.
+// The deleted ShipSubsystem._condition_changed (C runtime phase 2 Task 9:
+// this is the only body).
 void condition_changed(Session& S, int64_t h) {
     Mirror& m = S.m();
     {
@@ -315,17 +317,17 @@ void damage_system_in(Session& S, int64_t ship, int64_t h, double amount,
 // ShieldSubsystem.ApplyDamage(face, amount): what reaches the hull.
 double apply_damage(Session& S, int64_t shields, int face, double amt) {
     const SubsystemRow& sh = sub(S.m(), shields);
-    if (sh._current_shields.size() != kNumShields ||
-        sh._max_shields.size() != kNumShields ||
-        sh._ramp_fraction.size() != kNumShields ||
-        sh._ramp_set.size() != kNumShields)
+    if (sh.shields()._current_shields.size() != kNumShields ||
+        sh.shields()._max_shields.size() != kNumShields ||
+        sh.shields()._ramp_fraction.size() != kNumShields ||
+        sh.shields()._ramp_set.size() != kNumShields)
         fall_back("shield face lists");
-    const double cur = sh._current_shields[face];
-    const double mx = sh._max_shields[face];
+    const double cur = sh.shields()._current_shields[face];
+    const double mx = sh.shields()._max_shields[face];
     if (mx <= 0.0 || cur <= 0.0) return amt;
     // `_ramp_fraction[f]`, None (no charge tick yet) -> the face live.
     const double frac =
-        sh._ramp_set[face] != 0.0 ? sh._ramp_fraction[face] : cur / mx;
+        sh.shields()._ramp_set[face] != 0.0 ? sh.shields()._ramp_fraction[face] : cur / mx;
     if (frac <= 0.1) return amt;  // bypassed entirely
     double b;
     if (frac >= 0.6)
@@ -502,9 +504,9 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
                 remaining = apply_damage(S, shields, face, remaining);
             } else {
                 // God mode: the overflow, the face untouched.
-                if (sh._current_shields.size() != kNumShields)
+                if (sh.shields()._current_shields.size() != kNumShields)
                     fall_back("shield face lists");
-                const double cur = sh._current_shields[face];
+                const double cur = sh.shields()._current_shields[face];
                 remaining = py_max(0.0, remaining - cur);
             }
             absorbed_shields = before - remaining;

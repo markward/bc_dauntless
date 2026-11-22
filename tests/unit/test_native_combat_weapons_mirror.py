@@ -7,6 +7,8 @@ reads must equal the Python on every write. Each test drives a field through
 its PUBLIC API and reads the row back with combat_dump; floats compare by
 float.hex(), never with a tolerance.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import obj_members
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -121,9 +123,8 @@ def _native(value):
 
 def _assert_field(obj, field, none=-1):
     got = _native(_dump(obj)[field])
-    # A family member (a ship's `_velocity`) is the native record's (C
-    # runtime phase 2 Task 8): obj_members reads it; any other field is
-    # the object's attribute, as obj_members.get answers.
+    # A subsystem's own members are its native record's (C runtime phase 2
+    # Task 9), an ObjectClass's its record's (Task 8): obj_members reads both.
     want = _py(obj_members.get(obj, field), none)
     assert got == want, (
         f"{type(obj).__name__}.{field}: mirror {got!r} != python {want!r}")
@@ -340,11 +341,11 @@ def test_children_follow_add_child_subsystem(arena):
     galaxy, _, _ = arena
     from engine.appc.weapon_subsystems import PhaserBank
     phasers = galaxy.GetPhaserSystem()
-    before = list(phasers._children)
+    before = list(_sm.get(phasers, '_children'))
     extra = PhaserBank("Extra")
     phasers.AddChildSubsystem(extra)
     # Owned since Stage 7b Task 2: a read is a tuple.
-    assert list(phasers._children) == before + [extra]
+    assert list(_sm.get(phasers, '_children')) == before + [extra]
     assert _dump(phasers)["_children"] == [_slot(c) for c in before] + [
         _slot(extra)]
     assert _dump(extra)["_parent_subsystem"] == _slot(phasers)

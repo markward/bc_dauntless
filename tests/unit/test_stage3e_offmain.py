@@ -11,6 +11,7 @@ can make an object lose its row.
   it writes nothing on the thread, and at the drain the main thread makes
   exactly the binding calls a main-thread call makes.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import threading
@@ -103,7 +104,7 @@ def test_stale_owned_scalar_raises_and_keeps_the_handle():
     sub = _sensors()
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._destroyed = True
+        _sm.put(sub, _destroyed=True)
     _assert_kept(sub, h)
 
 
@@ -123,7 +124,7 @@ def test_stale_holder_of_a_native_ref_raises():
     sub, other = _sensors("A"), _sensors("B")
     h = _stale(sub)
     with pytest.raises(ValueError):
-        sub._parent_subsystem = other
+        _sm.put(sub, _parent_subsystem=other)
     _assert_kept(sub, h)
 
 
@@ -132,7 +133,7 @@ def test_stale_referent_of_a_native_ref_raises_and_keeps_both():
     hs = _slot(sub)
     ho = _stale(other)
     with pytest.raises(ValueError):
-        sub._parent_subsystem = other
+        _sm.put(sub, _parent_subsystem=other)
     _assert_kept(sub, hs)
     _assert_kept(other, ho)
 

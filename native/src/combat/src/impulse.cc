@@ -78,9 +78,9 @@ ImpulseFractions impulse_fractions(const Mirror& m, int64_t ies_ref) {
         online = static_cast<double>(online_n) / static_cast<double>(n);
         cur = contrib / static_cast<double>(n);
     }
-    if (!ies._is_on) return {online, 0.0};
+    if (!ies.powered()._is_on) return {online, 0.0};
     cur = py_max(0.0, py_min(1.0, cur));
-    return {online, cur * ies._power_percentage_wanted};
+    return {online, cur * ies.powered()._power_percentage_wanted};
 }
 
 double impulse_online_fraction(const Mirror& m, int64_t ies_ref) {

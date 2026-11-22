@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.subsystems import (
     ShipSubsystem, PoweredSubsystem, WeaponSystem,
@@ -25,7 +26,7 @@ def test_subsystem_world_location_rotates_offset():
     ship = _FakeShip(TGPoint3(100.0, 0.0, 0.0), R)
 
     sub = ShipSubsystem("Port Nacelle")
-    sub._position = TGPoint3(10.0, 0.0, 0.0)    # +10 along ship local X
+    _sm.put(sub, _position=TGPoint3(10.0, 0.0, 0.0))    # +10 along ship local X
     sub.SetParentShip(ship)
 
     w = sub.GetWorldLocation()
@@ -60,10 +61,10 @@ def test_nested_subsystem_world_location_climbs_to_ship():
     parent = ShipSubsystem("Engines")
     parent.SetParentShip(ship)                  # directly attached to the ship
     pod = ShipSubsystem("Port Warp")
-    pod._position = TGPoint3(0.0, 10.0, 0.0)    # +10 along ship local Y
+    _sm.put(pod, _position=TGPoint3(0.0, 10.0, 0.0))    # +10 along ship local Y
     parent.AddChildSubsystem(pod)               # sets pod._parent_subsystem only
 
-    assert pod._parent_ship is None             # precondition: nested, no direct ship
+    assert _sm.get(pod, '_parent_ship') is None             # precondition: nested, no direct ship
     w = pod.GetWorldLocation()
     # R·(0,10,0) for +90° Z = (-10, 0, 0); plus ship loc (100,0,0) = (90, 0, 0).
     assert abs(w.x - 90.0) < 1e-5
@@ -166,7 +167,7 @@ def test_powered_subsystem_power_round_trip():
 def test_subsystem_world_location_falls_back_to_local_when_no_parent():
     from engine.appc.math import TGPoint3
     s = ShipSubsystem("Hull")
-    s._position = TGPoint3(1.0, 2.0, 3.0)
+    _sm.put(s, _position=TGPoint3(1.0, 2.0, 3.0))
     loc = s.GetWorldLocation()
     assert (loc.x, loc.y, loc.z) == (1.0, 2.0, 3.0)
 

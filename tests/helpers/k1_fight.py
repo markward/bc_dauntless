@@ -79,8 +79,13 @@ ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
 #: refuse every call.
-NATIVE_DAMAGE_ENTRIES = ("apply_hit", "set_condition", "damage_system",
-                         "set_max_condition")
+# The native damage entries a reference arm refuses: the hit and the
+# DamageSystem, whose callers keep a Python body (combat._apply_hit,
+# DamageableObject.DamageSystem's write_condition; Task 12's). The condition
+# write and SetMaxCondition have none since C runtime phase 2 Task 9 (the
+# condition-setter fallbacks are deleted): every arm writes a condition
+# through the one native chain.
+NATIVE_DAMAGE_ENTRIES = ("apply_hit", "damage_system")
 
 
 def install_oracles(mp):
@@ -108,9 +113,11 @@ def refuse_native_damage(mp):
 
 
 def native_damage_done(counts) -> int:
-    """The native damage chain's work in `counts` (nc.damage_counts()):
-    hits, condition writes and DamageSystem calls. 0 in an oracle arm."""
-    return counts["hits"] + counts["conditions"] + counts["damage_systems"]
+    """The native damage entries' work in `counts` (nc.damage_counts()) that
+    a reference arm refuses: hits and DamageSystem calls. 0 in an oracle
+    arm. (Its condition writes are the one native chain's since C runtime
+    phase 2 Task 9: no Python body is left to take them.)"""
+    return counts["hits"] + counts["damage_systems"]
 
 # Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4

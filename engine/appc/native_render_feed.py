@@ -33,6 +33,7 @@ recorded path is left as it was.
 from __future__ import annotations
 
 from engine.appc import native_combat
+import _dauntless_host as _h
 
 ITEMS = ("cloak", "running_lights", "ships", "glow", "emitters")
 
@@ -284,7 +285,7 @@ def _glow_predicates_native(sub, depth=0) -> bool:
     from engine.appc.weapon_subsystems import WeaponSystem
     cls = type(sub)
     if depth == 0:
-        parent = getattr(sub, "_parent_subsystem", None)
+        parent = _h.subsystem_parent_subsystem(sub)
         if parent is not None:
             ph = native_combat._slot_of(parent)
             if type(ph) is not int or (ph >> native_combat._KIND_SHIFT) \
@@ -302,7 +303,7 @@ def _glow_predicates_native(sub, depth=0) -> bool:
                 des is not WeaponSystem.IsDestroyed or depth > 32:
             return False
         return all(_glow_predicates_native(c, depth + 1)
-                   for c in list(getattr(sub, "_children", ()) or ()))
+                   for c in _h.subsystem_children(sub))
     return dis is ShipSubsystem.IsDisabled and des is ShipSubsystem.IsDestroyed
 
 
@@ -315,7 +316,7 @@ def _sub_rowless(sub) -> bool:
     """`sub`, or its parent system, has no Subsystem row (ROW-LESS SHIPS
     ARE REFUSED: the region's or light's ship is refused)."""
     sub_kind = native_combat._kind("Subsystem")
-    for obj in (sub, getattr(sub, "_parent_subsystem", None)):
+    for obj in (sub, _h.subsystem_parent_subsystem(sub)):
         if obj is None:
             continue
         h = native_combat._slot_of(obj)

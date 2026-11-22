@@ -4,9 +4,10 @@ docs/superpowers/specs/2026-11-02-native-damage-design.md §3 goals 1, 4, 5,
 §4.1-4.2).
 
 Two fresh worlds, native combat on in both -- the Python reference (the
-engine's live Python damage path: ``native_combat.apply_hit``,
-``set_condition`` and ``damage_system`` stand aside, so every call takes the
-body that answers a call the native chain refuses, spec 2026-11-13-native-
+engine's live Python damage path: ``native_combat.apply_hit`` and
+``damage_system`` stand aside, so every call takes the body that answers a
+call the native chain refuses -- the condition write is native in both arms
+since C runtime phase 2 Task 9 -- spec 2026-11-13-native-
 app-stage3b-weapons-design.md §4.5; Stage 3b, Task 5: no longer
 ``DAUNTLESS_NATIVE_COMBAT=0``) and native -- run the same script of steps,
 each step one tick: its calls, then the tick boundary
@@ -41,6 +42,7 @@ operand by its frozen-contract type (R/H by identity -- a label --, D by
 must show the native chain ran (hits, condition writes and DamageSystem
 calls, no fallback) and end with a clean mirror audit.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -112,7 +114,7 @@ def _yaw(deg):
 
 
 def _place(sub, x, y, z, r):
-    sub._position = TGPoint3(x, y, z)
+    _sm.put(sub, _position=TGPoint3(x, y, z))
     sub.SetRadius(r)
 
 
@@ -224,10 +226,13 @@ class _World:
         nc.configure(env)
         self.native = env is ON
         if env is PYTHON_DAMAGE:
-            # The native entries refuse every call: the engine runs its
-            # Python body, the path a refused call takes (spec §4.5).
-            for name in ("apply_hit", "set_condition", "damage_system",
-                         "set_max_condition"):
+            # The native hit and DamageSystem refuse every call: the engine
+            # runs their Python bodies, the path a refused call takes (spec
+            # §4.5). A condition write and SetMaxCondition have no Python
+            # body since C runtime phase 2 Task 9 (the condition-setter
+            # fallbacks are deleted): both arms write conditions through the
+            # one native chain, so this compares the hit and DamageSystem.
+            for name in ("apply_hit", "damage_system"):
                 mp.setattr(nc, name, lambda *args, **kwargs: False)
         self.labels = {}
         self.held = []
@@ -308,7 +313,7 @@ class _World:
         out = []
         for s in ship.GetSubsystems():
             out.append(s)
-            out.extend(getattr(s, "_children", ()))
+            out.extend(_sm.get(s, '_children', ()))
         return out
 
     def record(self):
@@ -321,15 +326,15 @@ class _World:
                     None if w is None else float(w._value).hex()
                     for w in (s.__dict__.get("_combined_watcher"),
                               s.__dict__.get("_condition_watcher")))
-                row.append((self.label(s), float(s._condition).hex(),
-                            s._threshold_state, bool(s._in_repair_queue),
+                row.append((self.label(s), float(_sm.get(s, '_condition')).hex(),
+                            _sm.get(s, '_threshold_state'), bool(s._in_repair_queue),
                             watchers, bool(s.IsDestroyed())))
             sh = ship.GetShields()
             row.append(("faces", tuple(float(c).hex()
-                                       for c in sh._current_shields),
+                                       for c in _sm.get(sh, '_current_shields')),
                         tuple(None if r is None else float(r).hex()
-                              for r in sh._ramp_fraction),
-                        tuple(float(m).hex() for m in sh._max_shields)))
+                              for r in _sm.get(sh, '_ramp_fraction')),
+                        tuple(float(m).hex() for m in _sm.get(sh, '_max_shields'))))
             bay = ship.GetRepairSubsystem()
             row.append(("repair", tuple(self.label(s) for s in bay._queue)))
         row.append(("counts", tuple(sorted(eq.counts().items()))))
@@ -651,10 +656,12 @@ def test_native_damage_matches_python_for_every_non_kernel_caller(
     collided = [o for s, k, o in ref.entries
                 if s == "collision" and k == "WEAPON_HIT"]
     assert collided, "the collision pass applied a hit"
-    # The reference never reached the native chain.
+    # The reference never reached the native hit or DamageSystem (its
+    # condition writes are the native chain's: C runtime phase 2 Task 9).
     counts = ref.damage_counts
-    for key in ("hits", "conditions", "damage_systems"):
+    for key in ("hits", "damage_systems"):
         assert counts.get(key, 0) == 0, counts
+    assert counts.get("conditions", 0) > 0, counts
     # The native chain ran, for every caller, and never handed back.
     counts = nat.damage_counts
     assert counts.get("hits", 0) > 0, counts

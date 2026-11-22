@@ -9,6 +9,7 @@ as pointing straight out the starboard side; a QuickBattle export of three
 Akiras showed all of them parked at the same angle, phasers not bearing.
 PhaserSweep's arc check reads the same stub (448 hits in that run).
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -29,8 +30,8 @@ def _mount(system_cls, setter, bank_cls, direction, yaw=0.0):
     getattr(ship, setter)(system)
     bank = bank_cls("Bank")
     bank.SetDirection(TGPoint3(*direction))
-    bank._max_condition = 100.0
-    bank._condition = 100.0
+    _sm.put(bank, _max_condition=100.0)
+    _sm.put(bank, _condition=100.0)
     system.AddChildSubsystem(bank)
     return ship, bank
 
@@ -60,7 +61,7 @@ def test_rough_direction_is_the_mount_direction_in_world_space(system_cls, sette
 def test_weapon_appeal_is_a_number_and_zero_when_disabled(system_cls, setter, bank_cls):
     _, bank = _mount(system_cls, setter, bank_cls, (1.0, 0.0, 0.0))
     assert bank.CalculateWeaponAppeal() == 1.0
-    bank._condition = 0.0
+    _sm.put(bank, _condition=0.0)
     assert bank.IsDisabled()
     assert bank.CalculateWeaponAppeal() == 0.0
 

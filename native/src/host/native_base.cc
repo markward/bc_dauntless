@@ -8,6 +8,7 @@
 
 #include "combat_write_apply.h"
 #include "objects_native.h"
+#include "subsystems_native.h"
 
 namespace py = pybind11;
 
@@ -132,6 +133,7 @@ PyObject* nb_new(PyTypeObject* t, PyObject*, PyObject*) {
     b->xg = -1;
     b->owns_row = false;
     b->parked = nullptr;
+    b->sub_parked = nullptr;
     b->aux = -1;
     return o;
 }
@@ -147,10 +149,15 @@ void release(Object* b, bool dying) {
     const std::int64_t row = b->owns_row ? b->h : -1;
     // A live object keeps its family members (native_release: a failed
     // registration's object may stay reachable); a dying one frees them.
-    if (row >= 0 && !dying) objects::park(reinterpret_cast<PyObject*>(b), row);
+    if (row >= 0 && !dying) {
+        objects::park(reinterpret_cast<PyObject*>(b), row);
+        subsystems::park(reinterpret_cast<PyObject*>(b), row);
+    }
     if (dying) {
         delete b->parked;
         b->parked = nullptr;
+        delete b->sub_parked;
+        b->sub_parked = nullptr;
     }
     if (row >= 0 && !dying) rowobj::release_shadow(row, reinterpret_cast<PyObject*>(b));
     if (row >= 0 || b->xi >= 0) record_free(row, b->xi, b->xi < 0 ? -1 : b->xg);
@@ -235,6 +242,7 @@ void drop_handle(PyObject* o, std::int64_t h) {
         // (the row is still readable here: forget / clear run before the
         // free), so the object keeps answering (objects_native.h).
         objects::park(o, h);
+        subsystems::park(o, h);  // a ShipSubsystem's (subsystems_native.h)
         b->h = -1;
         b->owns_row = false;
     }

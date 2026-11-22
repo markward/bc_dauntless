@@ -6,4 +6,16 @@
 // asks for a class's entries. Edit here only; tests/unit/test_method_table.py
 // checks it against BC's surface.
 
-// No entries yet: the family's task adds them here.
+// C runtime phase 2 Task 9: WeaponSystem's aggregate predicates, over the
+// subsystem record (subsystems_native.h; their state moved there). The rest
+// of the family is Task 11's.
+
+// ── WeaponSystem ────────────────────────────────────────────────────────────
+METHOD(WeaponSystem, IsDamaged, subsystems::ws_is_damaged, METH_NOARGS)
+DOC(WeaponSystem, IsDamaged, "A leaf (no children): ShipSubsystem's rule. Else 1 when the damaged flag is set or any child IsDamaged / IsDestroyed (each child's class C method), else 0.")
+EXTENSION(WeaponSystem, IsDamaged, "ours: WeaponSystem's aggregate over its children (BC has the leaf predicates), where the deleted Python methods sat")
+METHOD(WeaponSystem, IsDisabled, subsystems::ws_is_disabled, METH_NOARGS)
+DOC(WeaponSystem, IsDisabled, "A leaf: ShipSubsystem's rule. Else 1 when every child IsDisabled, else 0.")
+METHOD(WeaponSystem, IsDestroyed, subsystems::ws_is_destroyed, METH_NOARGS)
+DOC(WeaponSystem, IsDestroyed, "A leaf: ShipSubsystem's rule. Else 1 when the destroyed flag is set or every child IsDestroyed, else 0.")
+EXTENSION(WeaponSystem, IsDestroyed, "ours: WeaponSystem's aggregate over its children (BC has the leaf predicates), where the deleted Python methods sat")

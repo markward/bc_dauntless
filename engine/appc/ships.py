@@ -946,7 +946,7 @@ class ShipClass(DamageableObject):
                 # strength (a weaker device cloaks proportionally slower).
                 strength = prop.GetCloakStrength()
                 if strength is not None and float(strength) > 0.0:
-                    cl._transition_duration = (
+                    cl._set_transition_duration(
                         CLOAK_TRANSITION_DURATION * 100.0 / float(strength)
                     )
 

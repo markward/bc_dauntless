@@ -1,4 +1,5 @@
 """perceived_by answers membership + detectability + distance in one pass."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import contact_index
@@ -21,8 +22,8 @@ def _observer(pSet, base_range=2000.0, condition=100.0):
     ship.SetName("player")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = condition
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=condition)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, "player")

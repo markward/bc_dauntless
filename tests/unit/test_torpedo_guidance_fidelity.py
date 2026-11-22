@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 from engine.appc.projectiles import Torpedo
 from engine.appc.math import TGPoint3
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
@@ -33,7 +34,7 @@ def test_defaults_match_bc_ctor():
     t = Torpedo()
     assert t._ttl == 60.0
     assert t._guidance_lifetime == 4.0 and t._guidance_initial == 4.0
-    assert t._max_angular_accel == 0.125
+    assert _sm.get(t, '_max_angular_accel') == 0.125
 
 
 def test_lead_pursuit_steers_ahead_of_crossing_target():
@@ -102,8 +103,8 @@ def _cloak_scene(target_x):
     src = ShipClass_Create("Galaxy")
     src.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     src.SetSensorSubsystem(sensors)
     tgt = ShipClass()

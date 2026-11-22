@@ -24,6 +24,7 @@ These call the binding directly; the driver is
 tests/unit/test_native_motion_driver.py. What the kernel commits, field by
 field, is pinned in C++ (native/tests/combat/motion_step_test.cc, traced).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -105,9 +106,9 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
     ship = App.ShipClass_Create(name)
     ies = ImpulseEngineSubsystem("Impulse")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
-    ies._disabled_percentage = 0.25
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
+    _sm.put(ies, _disabled_percentage=0.25)
     ies.SetMaxSpeed(max_speed)
     ies.SetMaxAccel(accel)
     ies.SetMaxAngularVelocity(ang)
@@ -119,9 +120,9 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
     ies.SetPowerPercentageWanted(slider)
     for i in range(pods):
         pod = ShipSubsystem("Pod%d" % i)
-        pod._max_condition = 100.0
-        pod._condition = 100.0
-        pod._disabled_percentage = 0.25
+        _sm.put(pod, _max_condition=100.0)
+        _sm.put(pod, _condition=100.0)
+        _sm.put(pod, _disabled_percentage=0.25)
         ies.AddChildSubsystem(pod)
     ship.SetTranslateXYZ(0.01, -0.02, 0.005)
     _rotate(ship)
@@ -130,7 +131,7 @@ def _ship(name="Ship", pods=2, max_speed=6.3, accel=1.7, ang=0.31,
 
 def _kill_pods(ies):
     for i in range(ies.GetNumChildSubsystems()):
-        ies.GetChildSubsystem(i)._condition = 0.0
+        _sm.put(ies.GetChildSubsystem(i), _condition=0.0)
 
 
 # ── Snapshot, state, the two runs ────────────────────────────────────────────

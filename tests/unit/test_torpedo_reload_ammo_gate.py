@@ -16,6 +16,7 @@ same physical round twice.  Firing both then launches more torpedoes than existe
 The invariant that must hold: rounds loaded across all tubes never exceeds the
 type's total inventory.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -46,7 +47,7 @@ def _tube(name: str) -> TorpedoTube:
 
 def _system_loaded(system) -> int:
     """System-wide count of rounds currently chambered across all tubes."""
-    return sum(c.GetNumReady() for c in system._children
+    return sum(c.GetNumReady() for c in _sm.get(system, '_children')
                if isinstance(c, TorpedoTube))
 
 

@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
@@ -219,7 +220,7 @@ def test_warp_clears_all_targets(monkeypatch):
     player.SetTargetSubsystem(object())
     menu.set_contacts(_listed(enemy))
     menu._persistent_target_name = "enemy"
-    assert len(menu._children) == 1
+    assert len(_sm.get(menu, '_children')) == 1
 
     mod = types.ModuleType("FakeSys.DestT")
     mod.Initialize = lambda: _make_set("DestT")

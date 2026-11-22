@@ -41,6 +41,7 @@ posed counters.
 A differential arm's audio and crew throttles are isolated by
 tests/helpers/fight_audio.isolate_fight_audio.
 """
+from tests.helpers import sub_members as _sm
 import math
 import random
 
@@ -170,14 +171,14 @@ def _k4_scores(player, ships):
     de = oracle_k4
     if player is None:
         return None
-    max_r = max((de._radius(s) for s in ships), default=0.0) or 1.0
+    max_r = max((_sm.get(de, '_radius')(s) for s in ships), default=0.0) or 1.0
     out = {}
     for s in ships:
         if id(s) == id(player):
             continue
         prox = 1.0 / (1.0 + frames.system_distance(s, player))
         out[id(s)] = (de.PROX_WEIGHT * prox
-                      + de.SIZE_WEIGHT * (de._radius(s) / max_r))
+                      + de.SIZE_WEIGHT * (_sm.get(de, '_radius')(s) / max_r))
     return out
 
 

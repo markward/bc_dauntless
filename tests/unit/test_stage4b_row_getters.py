@@ -19,6 +19,7 @@ the dict's int) and by ``float.hex`` and bit pattern for a float or a point's
 slots; an error by type, message, cause, context type, suppression and the
 AttributeError ``name`` / ``obj`` that LOAD_ATTR attaches.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 import operator
@@ -428,7 +429,7 @@ def _cloak(ship, state):
     from engine.appc.subsystems import CloakingSubsystem
     c = CloakingSubsystem("Cloaking Device")
     ship.SetCloakingSubsystem(c)
-    c._cloak_state = state
+    _sm.put(c, _cloak_state=state)
     return c
 
 
@@ -452,9 +453,10 @@ def test_is_cloaked_in_every_mode(mode, monkeypatch):
         assert out == ("value", "object", w)
 
 
-def test_ship_is_cloaked_calls_the_cloaks_method():
-    """A cloak whose class overrides IsCloaked: the ship asks it, as the
-    body's method call did."""
+def test_ship_is_cloaked_asks_the_cloaks_c_function():
+    """A cloak whose class overrides IsCloaked: the ship (native code) asks
+    the C function, never the override (C runtime phase 2 Task 9,
+    programme spec §3.2); a Python caller sees the override."""
     from engine.appc.subsystems import CloakingSubsystem
 
     class Odd(CloakingSubsystem):
@@ -464,8 +466,10 @@ def test_ship_is_cloaked_calls_the_cloaks_method():
             Odd.calls += 1
             return "yes"
     s = _ship()
-    s.SetCloakingSubsystem(Odd("Cloaking Device"))
-    assert s.IsCloaked() == 1 and Odd.calls == 1
+    odd = Odd("Cloaking Device")
+    s.SetCloakingSubsystem(odd)
+    assert s.IsCloaked() == 0 and Odd.calls == 0
+    assert odd.IsCloaked() == "yes" and Odd.calls == 1
     _assert_same(s, ("ShipClass", "IsCloaked"), "odd")
 
 
@@ -547,9 +551,10 @@ def _probe_classes():
 
     class CloakProbe(CloakingSubsystem):
         pass
-    for cls, entries in ((ShipProbe, ("drift", "ang", "acceleration")),
-                         (SubProbe, ("condition", "destroyed")),
-                         (CloakProbe, ("cloak_state",))):
+    # (A subsystem's `_condition` / `_destroyed` / `_cloak_state` are its
+    # native record's since C runtime phase 2 Task 9: no descriptor, no
+    # replica; their probes went with them.)
+    for cls, entries in ((ShipProbe, ("drift", "ang", "acceleration")),):
         for e in entries:
             _h.install_fixed_getter(cls, "probe_" + e, "_test_owned_" + e, "")
     return ShipProbe, SubProbe, CloakProbe
@@ -581,20 +586,11 @@ def test_each_owned_kind_reads_as_its_descriptor(mode, monkeypatch):
         s1._drift_velocity = TGPoint3(1.0, -0.0, _NAN)
         s1._current_angular_velocity = TGPoint3(0.5, 0.25, -1.0)
         s1._acceleration = (1.0, 2.0, 3.0)
-        a, b = SubProbe("A"), SubProbe("B")
-        b._condition = 0.125
-        b._destroyed = True
-        c = CloakProbe("Cloaking Device")
-        c._cloak_state = 3
-        return [s0, s1, a, b, c]
+        return [s0, s1]
     objs = _build(mode, monkeypatch, make)
     for o in objs[:2]:
         for e in ("drift", "ang", "acceleration"):
             _same_read(o, e, mode)
-    for o in objs[2:4]:
-        for e in ("condition", "destroyed"):
-            _same_read(o, e, mode)
-    _same_read(objs[4], "cloak_state", mode)
 
 
 def test_an_unset_and_a_state_2_row_point():
@@ -632,11 +628,6 @@ def test_owned_reads_with_a_stale_or_no_handle():
         s.__dict__["_acceleration"] = (4.0, 5.0, 6.0)  # owned-guard: fixture
         for e in ("drift", "acceleration"):
             _same_read(s, e, repr(nslot))
-        b = SubProbe.__new__(SubProbe)
-        native_set_handle(b, nslot)
-        _same_read(b, "condition", repr(nslot))
-        b.__dict__["_condition"] = 7  # owned-guard: fixture
-        _same_read(b, "condition", repr(nslot))
 
 
 class _RaisingFlag:
@@ -656,22 +647,17 @@ def test_the_owned_reads_never_read_the_mirror_flag(flag, monkeypatch):
     s = ShipProbe()
     s._drift_velocity = TGPoint3(1.0, -0.0, _NAN)
     s._acceleration = (1.0, 2.0, 3.0)
-    b = SubProbe("A")
-    b._condition = 0.5
-    b.__dict__["_condition"] = 7  # owned-guard: a fixture beside the row
     if flag == "False":
         monkeypatch.setattr(nc, "_enabled", False)
     elif flag == "raising":
         monkeypatch.setattr(nc, "_enabled", _RaisingFlag())
     else:
         monkeypatch.delattr(nc, "_enabled")
-    got = _same_read(b, "condition", flag)
-    assert got[:3] == ("value", "float", float.hex(0.5)), got
     for e in ("drift", "acceleration"):
         _same_read(s, e, flag)
 
     def calls():
-        b.probe_condition(), s.probe_drift(), s.probe_acceleration()
+        s.probe_drift(), s.probe_acceleration()
     calls()
     seen = [n for n in _python_calls(calls) if not n.endswith("<locals>.calls")]
     assert seen == [], seen

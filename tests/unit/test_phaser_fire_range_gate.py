@@ -4,6 +4,7 @@ global phaser fire-range gate (PHASER_MAX_RANGE_GU = 700 GU ≈ 122.5 km).
 In stock BC the gate is a single engine-wide constant, not per-bank —
 MaxDamageDistance controls damage falloff shape, not firing range.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.math import TGPoint3
@@ -81,7 +82,7 @@ class _FakeBank:
 def _build_system(banks, ship):
     """Build a PhaserSystem populated with the given banks, parented to ship."""
     sys = PhaserSystem("test_phasers")
-    sys._parent_ship = ship
+    _sm.put(sys, _parent_ship=ship)
     # On, through the engine's state: StartFiring reads `_is_on` natively
     # (an IsOn patch is not seen since Stage 4b, spec 2026-11-15 §2.5).
     sys.TurnOn()

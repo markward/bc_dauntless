@@ -12,6 +12,7 @@ public APIs, so the mirror sees every change the way it would in the game.
 The native arm also counts the kernel calls that ANSWERED (no fallback), so
 a test can never pass because the native arm quietly ran the Python.
 """
+from tests.helpers import sub_members as _sm
 import math
 from collections import Counter
 
@@ -129,8 +130,8 @@ def _ship(pSet, name, x, y=0.0, z=0.0, base_range=2000.0):
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(float(x), float(y), float(z))
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, name)
@@ -300,8 +301,8 @@ def test_rock_occlusion_and_probe(answered):
         probe = ShipClass_Create("Probe")
         probe.SetTranslateXYZ(100.0, 50.0, 0.0)
         ps = SensorSubsystem("Sensor Array")
-        ps._max_condition = 100.0
-        ps._condition = 100.0
+        _sm.put(ps, _max_condition=100.0)
+        _sm.put(ps, _condition=100.0)
         ps.SetBaseSensorRange(1000.0)
         probe.SetSensorSubsystem(ps)
         s.AddObjectToSet(probe, "Probe")
@@ -494,8 +495,8 @@ def _probe(pSet, owner_sensors, name, x, base_range=100.0):
     probe = ShipClass_Create("Probe")
     probe.SetTranslateXYZ(float(x), 0.0, 0.0)
     ps = SensorSubsystem("Sensor Array")
-    ps._max_condition = 100.0
-    ps._condition = 100.0
+    _sm.put(ps, _max_condition=100.0)
+    _sm.put(ps, _condition=100.0)
     ps.SetBaseSensorRange(base_range)
     probe.SetSensorSubsystem(ps)
     pSet.AddObjectToSet(probe, name)

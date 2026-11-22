@@ -8,6 +8,7 @@ STButton.SendActivationEvent (engine/ui/crew_menu_panel.py), so these tests
 click the same way. Speech is asserted at crew_speech.emit — the single
 funnel every CharacterAction speak type routes through (engine/appc/ai.py).
 """
+from tests.helpers import sub_members as _sm
 import re
 
 import pytest
@@ -48,8 +49,8 @@ def _make_player_world():
     for sub in (player.GetSensorSubsystem(),
                 player.GetImpulseEngineSubsystem(),
                 player.GetWarpEngineSubsystem()):
-        sub._condition = 100.0
-        sub._max_condition = 100.0
+        _sm.put(sub, _condition=100.0)
+        _sm.put(sub, _max_condition=100.0)
     # Real ships always carry a hull (SetupProperties builds it from the
     # hardpoint HullProperty); Brex.ConfigureForShip dereferences it.
     from engine.appc.subsystems import HullSubsystem
@@ -86,11 +87,11 @@ def _helm_menu():
 
 
 def _button(menu, label):
-    for child in menu._children:
+    for child in _sm.get(menu, '_children'):
         if getattr(child, "GetLabel", lambda: None)() == label:
             return child
     raise AssertionError(
-        "no %r in %r" % (label, [c.GetLabel() for c in menu._children]))
+        "no %r in %r" % (label, [c.GetLabel() for c in _sm.get(menu, '_children')]))
 
 
 def _capture_speech(monkeypatch):

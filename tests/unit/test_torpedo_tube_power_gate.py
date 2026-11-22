@@ -14,6 +14,7 @@ The per-shot debit path (_debit_ship_power / _debit_power) was removed in Task
   - The main battery level is NOT changed by a torpedo fire.
   - Fire is still gated on tube charge/reload state and system power state.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 import math
 
@@ -38,7 +39,7 @@ def _wire_galaxy_like_torp(ship, *, with_power_property=True,
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
     ship._torpedo_system = parent
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     # Stamp an ammo type so the (now-removed) per-fire gate had a cost to read.
     from engine.appc.subsystems import TorpedoAmmoType
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))

@@ -233,6 +233,13 @@ def ShipClass_IsCloaked(self) -> int:
     a stub suppressed the Hail button for every non-cloaking ship/station —
     e.g. E1M2's "Haven Facility" never appeared."""
     cloak = state_probe.read(self, "_cloaking_subsystem")
+    # C runtime phase 2 Task 9 (re-anchored): a CloakingSubsystem is asked
+    # through its C function, never an override; anything else by method.
+    from engine.appc.subsystems import CloakingSubsystem
+    if isinstance(cloak, CloakingSubsystem):
+        import _dauntless_host as _h
+        return 1 if _h.method_table_call(dict(_h.method_table(
+            "CloakingSubsystem"))["IsCloaked"], cloak) else 0
     return 1 if (cloak is not None and cloak.IsCloaked()) else 0
 
 
@@ -335,7 +342,12 @@ _BAG_GETATTR = _bag_getattr()
 
 
 def ShipSubsystem_GetConditionPercentage(self) -> float:
-    mx = self.GetMaxCondition()
+    # C runtime phase 2 Task 9: native code calls GetMaxCondition's C
+    # function, never a patch or a subclass override (re-anchored here: the
+    # call is C against C, the rest of the body the frozen Python).
+    import _dauntless_host as _h
+    mx = _h.method_table_call(
+        dict(_h.method_table("ShipSubsystem"))["GetMaxCondition"], self)
     if mx <= 0:
         return 0.0
     # Clamp: a mission may set condition above the (possibly lowered) max;

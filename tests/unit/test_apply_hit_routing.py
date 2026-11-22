@@ -3,6 +3,7 @@ shields absorb first, then hull takes full post-shield damage unconditionally,
 and each non-hull subsystem within the splash sphere takes weighted damage.
 Broadcasts WeaponHitEvent at the end.
 """
+from tests.helpers import sub_members as _sm
 import sys
 import types
 import pytest
@@ -35,31 +36,31 @@ class _FakeShields:
 class _FakeSubsystem:
     def __init__(self, name, max_cond=1000.0, position=None, radius=1.0):
         self._name = name
-        self._condition = max_cond
-        self._max_condition = max_cond
-        self._position = position or TGPoint3(0, 0, 0)
-        self._radius = radius
+        _sm.put(self, _condition=max_cond)
+        _sm.put(self, _max_condition=max_cond)
+        _sm.put(self, _position=position or TGPoint3(0, 0, 0))
+        _sm.put(self, _radius=radius)
 
     def GetName(self): return self._name
-    def GetCondition(self): return self._condition
-    def SetCondition(self, v): self._condition = max(0.0, float(v))
-    def GetMaxCondition(self): return self._max_condition
-    def GetPosition(self): return self._position
-    def GetRadius(self): return self._radius
+    def GetCondition(self): return _sm.get(self, '_condition')
+    def SetCondition(self, v): _sm.put(self, _condition=max(0.0, float(v)))
+    def GetMaxCondition(self): return _sm.get(self, '_max_condition')
+    def GetPosition(self): return _sm.get(self, '_position')
+    def GetRadius(self): return _sm.get(self, '_radius')
 
 
 class _FakeShip:
     def __init__(self, shields=None, hull=None, children=()):
         self._shields = shields
         self._hull = hull
-        self._children = list(children)
+        _sm.put(self, _children=list(children))
         self._dying = False
         self._loc = TGPoint3(0, 0, 0)
 
     def GetShields(self): return self._shields
     def GetHull(self): return self._hull
-    def GetNumChildSubsystems(self): return len(self._children)
-    def GetChildSubsystem(self, i): return self._children[i]
+    def GetNumChildSubsystems(self): return len(_sm.get(self, '_children'))
+    def GetChildSubsystem(self, i): return _sm.get(self, '_children')[i]
     def GetWorldLocation(self): return self._loc
     def IsDying(self): return 1 if self._dying else 0
     def SetDying(self, v): self._dying = bool(v)

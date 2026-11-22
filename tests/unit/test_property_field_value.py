@@ -27,14 +27,19 @@ def test_the_power_values_are_c_methods_answering_the_bag_value():
     assert _plant(prop).GetMainBatteryLimit() == 12345.678
 
 
-def test_prop_f_prefers_a_real_getter():
+def test_the_plant_calls_the_getters_c_function_not_an_override():
+    """C runtime phase 2 Task 9 (programme spec §3.2): the power plant's C
+    GetMainBatteryLimit reads its property through the C method the
+    property's class declares; a subclass override changes Python callers
+    only."""
     class P(PowerProperty):
         def GetMainBatteryLimit(self):
             return 7.0
 
     prop = P("WarpCore")
     prop.SetMainBatteryLimit(1.0)
-    assert _plant(prop).GetMainBatteryLimit() == 7.0
+    assert prop.GetMainBatteryLimit() == 7.0
+    assert _plant(prop).GetMainBatteryLimit() == 1.0
 
 
 def test_prop_f_skips_the_generated_getter(monkeypatch):

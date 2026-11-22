@@ -12,6 +12,7 @@ homing on `target.GetWorldLocation()` and never reading the offset they
 carry, so the locked subsystem took damage only when it happened to fall
 inside the splash radius of a hit at the hull centre.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -49,7 +50,7 @@ def _torpedo_flying_at(target, offset=None, speed=20.0):
     t._guidance_lifetime = 10.0
     t._guidance_initial = 10.0
     t._age = 0.0
-    t._max_angular_accel = 5.0          # generous turn budget
+    _sm.put(t, _max_angular_accel=5.0)          # generous turn budget
     if offset is not None:
         t.SetTargetOffset(offset)
     return t

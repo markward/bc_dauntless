@@ -4,6 +4,7 @@ __dict__ copy while the row lives. Tested on a test-only ShipSubsystem
 subclass (only a ShipSubsystem gets a Subsystem row, Stage 3e) holding one
 existing Subsystem float field id, made without ShipSubsystem.__init__ so
 each test registers it itself."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import NativeBase, handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -352,20 +353,18 @@ def test_ramp_set_at_pushes_one_index_value_and_none():
 
 
 # ── The stage's fields (Task 3): owned by C++, no copy-back ─────────────────
-# The spec list (2026-11-13-native-app-stage3a-power-shields-design.md §3.1),
-# verbatim; the watchers' values are FloatRangeWatcher._value (Task 2).
+# The spec list (2026-11-13-native-app-stage3a-power-shields-design.md §3.1).
+# C runtime phase 2 Task 9 moved every one but the repair bay's notified set
+# into the subsystem's native record (no descriptor, never in the instance
+# dict): tests/unit/test_subsystems_native.py pins them there.
+MOVED = {"_power_wanted", "_power_received", "_efficiency", "_power_factor",
+         "_current_shields", "_ramp_fraction", "_charge_accum",
+         "_available_power", "_main_battery_power", "_backup_battery_power",
+         "_main_conduit_current", "_backup_conduit_current",
+         "_interval_elapsed", "_power_dispensed", "_power_wanted_total",
+         "_breach_fired", "_cloak_state", "_transition_elapsed",
+         "_backup_reserve"}
 OWNED = {
-    "PoweredSubsystem": ["_power_wanted", "_power_received", "_efficiency",
-                         "_power_factor"],
-    "ShieldSubsystem": ["_current_shields", "_ramp_fraction",
-                        "_charge_accum"],
-    "PowerSubsystem": ["_available_power", "_main_battery_power",
-                       "_backup_battery_power", "_main_conduit_current",
-                       "_backup_conduit_current", "_interval_elapsed",
-                       "_power_dispensed", "_power_wanted_total",
-                       "_breach_fired"],
-    "CloakingSubsystem": ["_cloak_state", "_transition_elapsed",
-                          "_backup_reserve"],
     "RepairSubsystem": ["_cannot_complete_notified"],
 }
 _OWNED_NAMES = {n for names in OWNED.values() for n in names}
@@ -417,6 +416,7 @@ def test_registered_subsystem_dict_has_no_owned_keys():
                 assert handle_of(sub) is not None
                 assert not (_OWNED_NAMES & set(d)), (
                     type(sub).__name__, sorted(_OWNED_NAMES & set(d)))
+                assert not (MOVED & set(d)), type(sub).__name__
                 for n in _OWNED_NAMES:
                     if hasattr(type(sub), n):
                         getattr(sub, n)     # reads back from the row
@@ -425,9 +425,8 @@ def test_registered_subsystem_dict_has_no_owned_keys():
                 watchers += [d[n] for n in _STAGE_WATCHERS if n in d]
                 for w in watchers:
                     assert "_value" not in w.__dict__, type(sub).__name__
-    # combat_stress has no cloak: every other owned name was read back.
-    assert seen >= _OWNED_NAMES - {"_cloak_state", "_transition_elapsed",
-                                   "_backup_reserve"}, sorted(seen)
+    # Every owned name was read back.
+    assert seen >= _OWNED_NAMES, sorted(seen)
 
 
 def test_stage_writes_are_read_back():
@@ -910,7 +909,7 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         nc.register(bank, "Subsystem")
         # Re-push the system's list whole (owned since Stage 7b): the bank
         # read from its side list (-2) now has a handle.
-        system._children = list(system._children)
+        _sm.put(system, _children=list(_sm.get(system, '_children')))
         system.StopFiring()
         host_loop._advance_weapons(ships, TICK_DELTA)
         assert bank.GetChargeLevel() > level

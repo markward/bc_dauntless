@@ -39,6 +39,7 @@ test_stage4c_cloak_warp_walks.py compare against. ⚠️ A change to the
 controller's or the walk's behaviour changes this oracle IN THE SAME COMMIT,
 or the differentials no longer prove anything.
 """
+from tests.helpers import sub_members as _sm
 import engine.dev_mode as dev_mode
 from engine.appc import native_combat
 from engine.appc.math import TGPoint3
@@ -118,8 +119,8 @@ def _start_cloaking(cloak) -> None:
     if state_probe.read(cloak, "_cloak_state") in (_CLOAK_CLOAKED,
                                                   _CLOAK_CLOAKING):
         return
-    cloak._cloak_state = _CLOAK_CLOAKING
-    cloak._transition_elapsed = 0.0
+    _sm.put(cloak, _cloak_state=_CLOAK_CLOAKING)
+    _sm.put(cloak, _transition_elapsed=0.0)
     cloak._cloak_dev_log("cloaking")
     cloak._fire("ET_CLOAK_BEGINNING")
     cloak._play_cloak_sfx("Cloak")
@@ -130,8 +131,8 @@ def _stop_cloaking(cloak) -> None:
     if state_probe.read(cloak, "_cloak_state") in (_CLOAK_DECLOAKED,
                                                   _CLOAK_DECLOAKING):
         return
-    cloak._cloak_state = _CLOAK_DECLOAKING
-    cloak._transition_elapsed = 0.0
+    _sm.put(cloak, _cloak_state=_CLOAK_DECLOAKING)
+    _sm.put(cloak, _transition_elapsed=0.0)
     cloak._cloak_dev_log("decloaking")
     cloak._fire("ET_DECLOAK_BEGINNING")
     cloak._play_cloak_sfx("Uncloak")

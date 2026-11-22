@@ -18,6 +18,7 @@ every bank flips every bank row AND the parent row to
 
 Spec: docs/superpowers/plans/2026-06-05-ship-display-damage-hardpoint.md
 """
+from tests.helpers import sub_members as _sm
 import App
 import loadspacehelper
 
@@ -36,7 +37,7 @@ def _build_galaxy():
 def _phaser_banks(ship):
     parent = ship.GetPhaserSystem()
     assert parent is not None, "Galaxy must have a phaser system"
-    banks = list(parent._children)
+    banks = list(_sm.get(parent, '_children'))
     assert banks, "Galaxy must have at least one mounted phaser bank"
     return banks
 

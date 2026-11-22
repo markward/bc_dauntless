@@ -6,6 +6,7 @@ the 5 PlainAI bodies.
 
 D2 smoke: after one Update call, the orbit-angle computation does
 not crash and ship's _speed_setpoint is updated."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -36,10 +37,8 @@ def _build_scene():
     # Initialize shield levels so the bias logic has data.
     # Whole writes: the row owns the limits (Stage 7b) and the faces (Stage
     # 3a); a read is a tuple.
-    ours._shield_subsystem._max_shields = (
-        [100.0] * ShieldSubsystem.NUM_SHIELDS)
-    ours._shield_subsystem._current_shields = (
-        [80.0] * ShieldSubsystem.NUM_SHIELDS)
+    _sm.put(ours._shield_subsystem, _max_shields=[100.0] * ShieldSubsystem.NUM_SHIELDS)
+    _sm.put(ours._shield_subsystem, _current_shields=[80.0] * ShieldSubsystem.NUM_SHIELDS)
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, 200, 0)
     target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)

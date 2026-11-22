@@ -31,6 +31,7 @@ one DONE a session since Stage 3b, no Python mid-kernel; what the mirror
 cannot represent is a counted refusal, counts()["k2_refusals"]), and its
 mirror must still equal the Python at the end (audit_mirror).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -222,7 +223,7 @@ class World:
             # its effect is in the per-tick record.
             self.sys_stops.append((self.n, self.label(sys_)))
             if any(getattr(b, "_firing", None)
-                   for b in getattr(sys_, "_children", ())) \
+                   for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.n, self.label(sys_)))
             return _orig(sys_, *args)
@@ -831,7 +832,7 @@ def test_point_blank_contact_omits_shields_kwarg(monkeypatch):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         phasers = g.GetPhaserSystem()
         bank = phasers.GetWeapon(0)
-        bank._length = 0.0
+        _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
         bank._firing = True

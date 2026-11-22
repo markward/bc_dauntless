@@ -10,6 +10,7 @@ Also covers: the ship-alive gate, the disabled-product gate, the
 condition-scaled recharge, the SetPowerLevel clamp, GetChargePercentage's
 off/disabled gate, and the phaser first-shot ET_WEAPON_FIRED post.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -35,8 +36,8 @@ def make_charged_bank(*, min_firing=1.0, charge=5.0, max_charge=10.0,
     bank._min_firing_charge = min_firing
     bank._recharge_rate = recharge
     bank._normal_discharge_rate = discharge
-    bank._max_condition = 100.0
-    bank._condition = 100.0 * condition_pct
+    _sm.put(bank, _max_condition=100.0)
+    _sm.put(bank, _condition=100.0 * condition_pct)
     sys_.AddChildSubsystem(bank)
     return bank
 
@@ -114,17 +115,17 @@ def test_dead_ship_cannot_fire():
 
 def test_disabled_product_gate_blocks_when_combined_condition_below_threshold():
     bank = make_charged_bank(min_firing=1.0, charge=5.0)
-    bank._disabled_percentage = 0.5
-    bank._condition = 40.0    # 40% of max_condition (100) -> combined 0.4 < 0.5
+    _sm.put(bank, _disabled_percentage=0.5)
+    _sm.put(bank, _condition=40.0)    # 40% of max_condition (100) -> combined 0.4 < 0.5
     assert bank.CanFire() == 0
 
 
 def test_disabled_product_gate_uses_parent_condition_too():
     bank = make_charged_bank(min_firing=1.0, charge=5.0)
-    bank._disabled_percentage = 0.5
+    _sm.put(bank, _disabled_percentage=0.5)
     parent = bank.GetParentSubsystem()
-    parent._condition = 40.0   # parent at 40% -> combined 1.0*0.4 = 0.4 < 0.5
-    parent._max_condition = 100.0
+    _sm.put(parent, _condition=40.0)   # parent at 40% -> combined 1.0*0.4 = 0.4 < 0.5
+    _sm.put(parent, _max_condition=100.0)
     assert bank.CanFire() == 0
 
 
@@ -158,7 +159,7 @@ def test_get_charge_percentage_zero_when_parent_off():
 
 def test_get_charge_percentage_zero_when_bank_disabled():
     bank = make_charged_bank(min_firing=1.0, charge=5.0, max_charge=10.0)
-    bank._condition = 0.0     # fully disabled at the default 0.25 threshold
+    _sm.put(bank, _condition=0.0)     # fully disabled at the default 0.25 threshold
     assert bank.GetChargePercentage() == 0.0
 
 

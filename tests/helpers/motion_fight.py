@@ -32,6 +32,7 @@ each (the cast is in set order, which decides the kernel's segments):
 (golden_fight._pose_rows) then ``motion`` rows (``motion_rows``), then every
 AddEvent row (all but the queued kinds), as golden_fight's scenes do.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import App
@@ -170,8 +171,8 @@ def _bare(name, pSet, x, y, impulse=False):
     ship.SetTranslateXYZ(x, y, 0.0)
     if impulse:
         ies = ImpulseEngineSubsystem("Impulse Engines")
-        ies._max_condition = 100.0
-        ies._condition = 100.0
+        _sm.put(ies, _max_condition=100.0)
+        _sm.put(ies, _condition=100.0)
         ship.SetImpulseEngineSubsystem(ies)
     pSet.AddObjectToSet(ship, name)
     return ship

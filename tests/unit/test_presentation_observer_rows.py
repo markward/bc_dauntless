@@ -23,6 +23,7 @@ Real headless hull instances (tests/helpers/headless_models.py) through the
 K2 rest scenes (tests/helpers/k2_rest_scenes.py), built from objects, no
 mission.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import sys
 
@@ -336,11 +337,11 @@ def test_bank_values_are_read_from_the_row(monkeypatch):
     for (_t, e, objs), contact, row in zip(run.rests, contacts, vfx):
         bank = objs[0]
         dist, level = e[6], e[14]
-        md, mdd = bank._max_damage, bank._max_damage_distance
+        md, mdd = _sm.get(bank, '_max_damage'), _sm.get(bank, '_max_damage_distance')
         want = oracle_k2._phaser_damage_for_tick(
             max_damage=md, max_damage_distance=mdd, dist=dist,
             dt=DT) * host_loop.PHASER_INTENSITY_SCALE[level]
-        drf = bank._damage_radius_factor
+        drf = _sm.get(bank, '_damage_radius_factor')
         radius = drf if drf > 0.0 else combat.PHASER_DEFAULT_DAMAGE_RADIUS
         assert contact[7] == hx(want) and contact[9] == hx(float(radius))
         assert want < hit_feedback.SPARK_HULL_THRESHOLD

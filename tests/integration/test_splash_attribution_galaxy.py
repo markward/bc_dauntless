@@ -11,6 +11,7 @@ No ``headless_app`` fixture exists in this project; tests own their
 own App state via the standard ``_isolate`` pattern (App.SetClass_Create
 + explicit teardown).
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -70,7 +71,7 @@ def _subsystem_named(ship, name):
             continue
         if hasattr(s, "GetName") and s.GetName() == name:
             return s
-        for child in getattr(s, "_children", []) or []:
+        for child in _sm.get(s, '_children', []) or []:
             if child is not None and hasattr(child, "GetName") and child.GetName() == name:
                 return child
     return None
