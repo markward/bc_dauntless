@@ -327,14 +327,19 @@ def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
 
 def test_a_destroyed_subsystem_queues_its_internal_blast_at_delivery(
         monkeypatch):
+    # The queue is C (death_native.h THE BLAST QUEUE, Task 12 slice 3):
+    # read back, not spied.
+    internal_blast.reset()
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
-    blasts = []
-    monkeypatch.setattr(internal_blast, "queue", blasts.append)
     ship.DamageSystem(sensor, 500.0)
-    assert blasts == []
+    assert internal_blast.entries() == []
     eq.boundary()
-    assert blasts == [sensor]
+    assert [(e["ship"], e["sub"]) for e in internal_blast.entries()] == [
+        (ship, sensor)]
+    assert internal_blast.entries()[0]["radius"] == (
+        sensor.GetRadius() * internal_blast.RADIUS_SCALE)
+    internal_blast.reset()
 
 
 def test_the_repair_list_is_added_to_at_delivery(events):

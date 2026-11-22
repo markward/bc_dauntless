@@ -37,6 +37,18 @@
 //     None returns; THE CONDITION WRITE of 0.0, then `sub.SetDestroyed(
 //     True)` when it has one.
 //
+//   THE BLAST QUEUE (the deleted internal_blast.queue): a subsystem's
+//     transition to DESTROYED (the SUBSYS_EVENT body) queues its internal
+//     blast: nothing without a ship (`sub._climb_to_ship()` when it has
+//     one), for the ship's hull, or a ship that is dying; the radius
+//     `float(sub.GetRadius()) * RADIUS_SCALE` (an Exception there: nothing),
+//     nothing at <= 0; else damage_queues.h ib_push.
+//   THE DETACHED PARTS (part_severance.detached_parts / is_detached; carry
+//     T16): the ship's `_parts_detached` set (a Python-object slot), made on
+//     first use with the bridge's two pushes (native_combat.push_posed_parts
+//     / push_art_detached); a ship refusing the write answers a fresh set.
+//     articulation_native.cc asks is_detached directly (no lookup by name).
+//
 // THE RULE (method_table.h): an App method these bodies ask is the C
 // function the method table installed (a patch or an instance attribute is
 // never called: programme spec §3.2); a test double is asked by attribute.
@@ -69,6 +81,12 @@ int note_breach(PyObject* ship, PyObject* plant);
 // The hull cascade's destroy of one subsystem: the seam when set, else the
 // ship's DestroySystem as native code calls it. 0, or -1.
 int cascade_destroy(PyObject* ship, PyObject* sub);
+
+// THE BLAST QUEUE. 0, or -1 (a BaseException, a non-Exception error).
+int queue_blast(PyObject* sub);
+// THE DETACHED PARTS: the set (NEW), or nullptr; is_detached 1 / 0 / -1.
+PyObject* detached_parts(PyObject* ship);
+int is_detached(PyObject* ship, PyObject* part_name);
 
 // objects._is_targetable: `sub is None or not hasattr(sub, "IsTargetable")`
 // -> 1, else bool(sub.IsTargetable()). 1 / 0 / -1.

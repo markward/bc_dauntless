@@ -976,3 +976,21 @@ def test_names_recorded_while_unposed_bump_when_posed_in_a_new_order(scene):
     gen = nc.part_gen()
     _forced_name(late, None, None)
     assert nc.part_gen() == gen + 1
+
+
+def test_live_part_asks_detachment_of_c_never_the_module(scene, monkeypatch):
+    """`_live_part`'s detached test is the C function (C runtime phase 2
+    Task 12 slice 3, carry T16: death_native.h THE DETACHED PARTS), not a
+    lookup of part_severance.is_detached by name per hit."""
+    from engine.appc import part_severance
+    bop, _galaxy = scene
+    _cruise(bop)
+    part = articulation.posed_part_names(bop)[0]
+    assert art_members.live_part(bop, part, None) == part
+    monkeypatch.setattr(part_severance, "is_detached", lambda *a: True)
+    assert art_members.live_part(bop, part, None) == part
+    part_severance.detached_parts(bop).add(part)
+    try:
+        assert art_members.live_part(bop, part, None) is None
+    finally:
+        part_severance.reset_ship(bop)

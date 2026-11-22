@@ -23,8 +23,9 @@ ship -> render-instance map that only exists there. For each blast:
 Gameplay is untouched -- the subsystem is already destroyed.
 
 The queue is NATIVE (native App layer Stage 9+10 Task C3;
-native/src/host/damage_queues.h): ``queue`` keeps its checks here and
-appends to it (the cap evicting the OLDEST entry); ``advance``, ``reset`` and
+native/src/host/damage_queues.h): ``queue`` is C with its checks (C runtime
+phase 2 Task 12 slice 3, death_native.h THE BLAST QUEUE; the cap evicting
+the OLDEST entry); ``advance``, ``reset`` and
 ``hole_radius`` ARE the C bindings, which find the exits with the host's own
 ``ray_trace_mesh`` body, lay the records, call ``hit_vfx.spawn``,
 ``hull_breakup.after_wear`` and ``print`` by name at each call. ``entries()``
@@ -44,7 +45,7 @@ MAX_PENDING = 64
 MAX_PENDING_AGE = 5.0     # s a blast waits for its ship's render instance
 
 # The native queue reads these (pushed once; their only home is here).
-_h.dq_ib_configure(STRENGTH, MAX_EXITS, HOLE_K, HOLE_MIN,
+_h.dq_ib_configure(RADIUS_SCALE, STRENGTH, MAX_EXITS, HOLE_K, HOLE_MIN,
                    ADD_DAMAGE_MAX_HOLE_GU, MAX_PENDING, MAX_PENDING_AGE)
 
 #: ``reset()``: clear the queue (mission swap / test teardown).
@@ -58,22 +59,10 @@ advance = _h.dq_ib_advance
 hole_radius = _h.dq_ib_hole_radius
 
 
-def queue(sub) -> None:
-    """Called on a subsystem's transition to DESTROYED."""
-    ship = sub._climb_to_ship() if hasattr(sub, "_climb_to_ship") else None
-    if ship is None:
-        return
-    if hasattr(ship, "GetHull") and ship.GetHull() is sub:
-        return                                   # hull = ship death, not a blast
-    if hasattr(ship, "IsDying") and ship.IsDying():
-        return
-    try:
-        radius = float(sub.GetRadius()) * RADIUS_SCALE
-    except Exception:
-        return
-    if radius <= 0.0:
-        return
-    _h.dq_ib_queue(ship, sub, radius)
+#: ``queue(sub)``: a subsystem's transition to DESTROYED queues its blast
+#: (nothing for the hull, a dying ship, a radius <= 0 or one GetRadius()
+#: cannot give).
+queue = _h.death_queue_blast
 
 
 def entries() -> list:

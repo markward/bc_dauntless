@@ -76,6 +76,7 @@ struct Params {
     // internal_blast
     double ib_strength = 10.0, ib_hole_k = 1.1, ib_hole_min = 0.35;
     double ib_add_damage_max_hole_gu = 0.35, ib_max_pending_age = 5.0;
+    double ib_radius_scale = 1.4;
     long ib_max_exits = 3, ib_max_pending = 64;
     // plating_dials.current()["breach_wear"] / ["deck_break_wear"]
     double breach_wear = 4.5, deck_break_wear = 6.0;
@@ -944,6 +945,13 @@ void vd_push(VdKind kind, const Obj& ship, double x, double y, double z) {
 
 }  // namespace
 
+void ib_push(PyObject* ship, PyObject* sub, double radius) {
+    dq::ib_queue(st().blast, py::reinterpret_borrow<Obj>(ship), py::reinterpret_borrow<Obj>(sub),
+                 radius, static_cast<std::size_t>(st().p.ib_max_pending));
+}
+
+double ib_radius_scale() { return st().p.ib_radius_scale; }
+
 void breach_arm(PyObject* ship) {
     if (ship == Py_None) return;
     dq::breach_arm(st().breach, py::reinterpret_borrow<Obj>(ship), same);
@@ -1046,9 +1054,8 @@ void install(py::module_& m) {
 
     // ── internal_blast ──
     m.def("dq_ib_queue", [](const Obj& ship, const Obj& sub, double radius) {
-        dq::ib_queue(st().blast, ship, sub, radius,
-                     static_cast<std::size_t>(st().p.ib_max_pending));
-    });
+        ib_push(ship.ptr(), sub.ptr(), radius);
+    }, "The raw append (ib_push; the checks are death_queue_blast's): tests seed with it.");
     m.def("dq_ib_advance", [](double dt, const py::object& ship_instances) {
         IbHooks h{ship_instances, py::none()};
         dq::ib_advance(st().blast, dt, st().p.ib_max_pending_age, h);
@@ -1057,9 +1064,11 @@ void install(py::module_& m) {
     m.def("dq_ib_rows", &ib_rows, "[{ship, sub, radius, age}]: the queue, in order.");
     m.def("dq_ib_hole_radius", &hole_radius, py::arg("blast_radius"), py::arg("dist"));
     m.def("dq_ib_configure",
-          [](double strength, long max_exits, double hole_k, double hole_min,
-             double add_damage_max_hole_gu, long max_pending, double max_pending_age) {
+          [](double radius_scale, double strength, long max_exits, double hole_k,
+             double hole_min, double add_damage_max_hole_gu, long max_pending,
+             double max_pending_age) {
               Params& p = st().p;
+              p.ib_radius_scale = radius_scale;
               p.ib_strength = strength;
               p.ib_max_exits = max_exits;
               p.ib_hole_k = hole_k;

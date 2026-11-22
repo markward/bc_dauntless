@@ -442,8 +442,7 @@ int b_subsys_event(PyObject* ops) {
     if (destroyed < 0) return -1;
     if (destroyed) {
         if (threshold_event(sub, "ET_SUBSYSTEM_DESTROYED") < 0) return -1;
-        return guarded(call_mod("engine.appc.internal_blast", "queue", {sub}),
-                       "internal blast queue");
+        return guarded(death::queue_blast(sub), "internal blast queue");
     }
     const int disabled = is_code(op(ops, 1), 1);
     if (disabled < 0) return -1;

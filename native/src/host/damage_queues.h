@@ -21,9 +21,10 @@
 //     dq_vd_reset(), dq_vd_rows(), dq_vd_advance(dt=0.0,
 //     ship_instances=None, budget_ms=None, clock=None),
 //     dq_vd_configure(...), dq_set_plating(breach_wear, deck_break_wear)
-//   engine.appc.internal_blast (queue keeps its checks in Python and calls;
+//   engine.appc.internal_blast (queue is death_queue_blast, death_native.h,
+//   its checks included, since C runtime phase 2 Task 12 slice 3;
 //   advance, reset, hole_radius; readback entries):
-//     dq_ib_queue(ship, sub, radius), dq_ib_advance(dt=0.0,
+//     dq_ib_queue(ship, sub, radius) (the raw append), dq_ib_advance(dt=0.0,
 //     ship_instances=None), dq_ib_reset(), dq_ib_rows(),
 //     dq_ib_hole_radius(blast_radius, dist), dq_ib_configure(...)
 //   dq_set_observer(fn | None)   TEST-ONLY: fn(name, *args) after each mesh
@@ -81,6 +82,12 @@ namespace dauntless::host::damage_queues {
 
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
+
+// internal_blast's queue append (the cap evicting the OLDEST entry), and
+// its RADIUS_SCALE (pushed by dq_ib_configure): the queue's checks are
+// death_native.h's (C runtime phase 2 Task 12 slice 3). The GIL held.
+void ib_push(PyObject* ship, PyObject* sub, double radius);
+double ib_radius_scale();
 
 // warp_core_breach.arm(ship) for native callers (the death check, C
 // runtime phase 2 Task 12 slice 3): None ignored, a ship already queued or

@@ -1,7 +1,8 @@
 """SPIKE (damage redesign): internal explosions (engine/appc/internal_blast.py;
 the queue native since Stage 9+10 Task C3, native/src/host/damage_queues.h).
 
-``queue`` keeps its checks in Python (any object reaches them); the blast
+``queue`` is C with its checks (C runtime phase 2 Task 12 slice 3,
+death_native.h; any object reaches them, a double by attribute); the blast
 itself reads the ships' rows and traces the REAL mesh, so it runs on real
 ships with real headless instances (tests/helpers/damage_queue_rig.py). The
 exact rows, the cap's evicted end and the swallowed part check are R7's

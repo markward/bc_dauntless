@@ -12,6 +12,7 @@
 
 #define PY_SSIZE_T_CLEAN
 #include "articulation_native.h"
+#include "death_native.h"
 
 #include "mesh_queries.h"
 #include "native_base.h"
@@ -1360,17 +1361,14 @@ std::optional<std::string> part_for_property(const std::string& leaf, PyObject* 
     return part_for_mount(leaf, point, iid, err);
 }
 
-// part_severance.is_detached(ship, name): the severed parts are Task 12's
-// (part_severance.py), asked by name. 1, 0, -1.
+// part_severance.is_detached(ship, name): the C function (death_native.h
+// THE DETACHED PARTS; C runtime phase 2 Task 12 slice 3, carry T16: no
+// lookup by name per hit). 1, 0, -1.
 int is_detached(PyObject* ship, const std::string& name) {
     PyObject* n = str_of(name);
     if (n == nullptr) return -1;
-    PyObject* args[2] = {ship, n};
-    PyObject* r = call_module("engine.appc.part_severance", "is_detached", args, 2);
+    const int t = death::is_detached(ship, n);
     Py_DECREF(n);
-    if (r == nullptr) return -1;
-    const int t = PyObject_IsTrue(r);
-    Py_DECREF(r);
     return t;
 }
 

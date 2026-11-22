@@ -114,22 +114,12 @@ def _totals(ship) -> dict:
     return t
 
 
-def detached_parts(ship) -> set:
-    """Names of parts already shed by `ship`."""
-    d = getattr(ship, "_parts_detached", None)
-    if d is None:
-        d = set()
-        try:
-            ship._parts_detached = d
-        except Exception:  # noqa: BLE001
-            return set()
-        native_combat.push_posed_parts(ship)    # the table's detached bits
-        native_combat.push_art_detached(ship)
-    return d
-
-
-def is_detached(ship, part_name) -> bool:
-    return part_name in detached_parts(ship)
+#: detached_parts(ship): names of parts already shed by `ship` (its
+#: `_parts_detached` set, made on first use). is_detached(ship, part_name).
+#: C (death_native.h THE DETACHED PARTS; C runtime phase 2 Task 12 slice 3,
+#: carry T16: articulation_native asks the C function, never this name).
+detached_parts = _h.death_detached_parts
+is_detached = _h.death_is_detached
 
 
 def _max_hull(ship) -> float:

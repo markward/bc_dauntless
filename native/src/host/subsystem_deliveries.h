@@ -45,7 +45,7 @@
 // App object (a test double) are asked by attribute. SDK-forced and
 // not-moving Python is called out to, by name at each call: the event
 // manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
-// handlers), contact_refresh.mark_dirty, internal_blast.queue,
+// handlers), contact_refresh.mark_dirty,
 // objects' IsTargetable fallback, the sound
 // manager, dev_mode.is_enabled / log_swallowed,
 // ship_death.deliver_splash, events.WeaponHitEvent, engine.core.ids.

@@ -192,6 +192,31 @@ int begin_death(PyObject* ship, PyObject* killer) {
     return r ? 0 : -1;
 }
 
+// getattr(obj, name, None): NEW, or nullptr.
+PyObject* getattr_or_none(PyObject* obj, const char* name) {
+    PyObject* v = nullptr;
+    Ref n(PyUnicode_InternFromString(name));
+    if (!n) return nullptr;
+    if (_PyObject_LookupAttr(obj, n.get(), &v) < 0) return nullptr;
+    return v != nullptr ? v : Py_NewRef(Py_None);
+}
+
+PyObject* py_queue_blast(PyObject*, PyObject* sub) {
+    if (queue_blast(sub) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* py_detached_parts(PyObject*, PyObject* ship) { return detached_parts(ship); }
+
+PyObject* py_is_detached(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "is_detached(ship, part_name)");
+        return nullptr;
+    }
+    const int t = is_detached(args[0], args[1]);
+    return t < 0 ? nullptr : PyBool_FromLong(t);
+}
+
 PyObject* py_is_targetable(PyObject*, PyObject* sub) {
     const int t = is_targetable(sub);
     return t < 0 ? nullptr : PyBool_FromLong(t);
@@ -206,6 +231,14 @@ PyMethodDef kDefs[] = {
     {"death_is_targetable", &py_is_targetable, METH_O,
      "objects._is_targetable(sub): True for None or a subsystem with no "
      "IsTargetable, else bool(sub.IsTargetable())."},
+    {"death_queue_blast", &py_queue_blast, METH_O,
+     "internal_blast.queue(sub): a subsystem's transition to DESTROYED queues "
+     "its internal blast (death_native.h THE BLAST QUEUE)."},
+    {"death_detached_parts", &py_detached_parts, METH_O,
+     "part_severance.detached_parts(ship): the names of the parts the ship "
+     "has shed (its `_parts_detached` set, made on first use)."},
+    {"death_is_detached", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_is_detached)),
+     METH_FASTCALL, "part_severance.is_detached(ship, part_name)."},
     {"_test_death_spy", &py_test_spy, METH_O,
      "TEST ONLY: fn(kind, *args) stands in for the death bodies' recorded "
      "calls (the hull cascade's DestroySystem); None clears."},
@@ -239,6 +272,66 @@ int check(PyObject* ship, PyObject* sub, bool crossed, PyObject* killer) {
     if (dies == 0) dies = is_breached_plant(ship, sub);
     if (dies <= 0) return dies;
     return begin_death(ship, killer);
+}
+
+int queue_blast(PyObject* sub) {
+    Ref ship;
+    const int climbs = has_attr(sub, "_climb_to_ship");
+    if (climbs < 0) return -1;
+    ship.reset(climbs ? ncall(sub, "_climb_to_ship", {}) : Py_NewRef(Py_None));
+    if (!ship) return -1;
+    if (ship.get() == Py_None) return 0;
+    const int has_hull = has_attr(ship.get(), "GetHull");
+    if (has_hull < 0) return -1;
+    if (has_hull) {
+        Ref hull(ncall(ship.get(), "GetHull", {}));
+        if (!hull) return -1;
+        if (hull.get() == sub) return 0;  // hull = ship death, not a blast
+    }
+    const int has_dying = has_attr(ship.get(), "IsDying");
+    if (has_dying < 0) return -1;
+    if (has_dying) {
+        const int dying = truthy_call(ship.get(), "IsDying");
+        if (dying != 0) return dying < 0 ? -1 : 0;
+    }
+    // `try: radius = float(sub.GetRadius()) * RADIUS_SCALE except Exception:
+    // return`.
+    Ref r(ncall(sub, "GetRadius", {}));
+    Ref f(r ? PyNumber_Float(r.get()) : nullptr);
+    if (!f) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    const double radius = PyFloat_AS_DOUBLE(f.get()) * damage_queues::ib_radius_scale();
+    if (radius <= 0.0) return 0;
+    damage_queues::ib_push(ship.get(), sub, radius);
+    return 0;
+}
+
+PyObject* detached_parts(PyObject* ship) {
+    Ref d(getattr_or_none(ship, "_parts_detached"));
+    if (!d || d.get() != Py_None) return d.release();
+    d.reset(PySet_New(nullptr));
+    if (!d) return nullptr;
+    if (PyObject_SetAttrString(ship, "_parts_detached", d.get()) < 0) {
+        // `except Exception: return set()` (a double may refuse the write).
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+        PyErr_Clear();
+        return d.release();
+    }
+    // The table's detached bits and the row's severed names (the bridge's
+    // pushes, native_combat, until Task 20).
+    for (const char* push : {"push_posed_parts", "push_art_detached"}) {
+        Ref r(call_mod("engine.appc.native_combat", push, {ship}));
+        if (!r) return nullptr;
+    }
+    return d.release();
+}
+
+int is_detached(PyObject* ship, PyObject* part_name) {
+    Ref d(detached_parts(ship));
+    return d ? PySequence_Contains(d.get(), part_name) : -1;
 }
 
 int note_breach(PyObject* ship, PyObject* plant) {
