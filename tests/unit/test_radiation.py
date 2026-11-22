@@ -188,18 +188,27 @@ def test_no_drain_while_warping(monkeypatch):
 
 
 def test_hull_drain_goes_through_damage_system(monkeypatch):
-    from engine.appc.objects import DamageableObject
-    calls = []
-    real = DamageableObject.DamageSystem
-
-    def spy(self, sub, amount, source=None):
-        calls.append(amount)
-        return real(self, sub, amount, source)
-    monkeypatch.setattr(DamageableObject, "DamageSystem", spy)
+    """Sixteen DamageSystem calls of 150/16 a second, through the C method
+    (C runtime phase 2 Task 12 slice 3: a class patch is never called, so
+    the calls are counted by the native entry and read off the hull)."""
+    from engine.appc import native_combat as nc
     s = _irradiated_set(monkeypatch, 1.0)
     ship = _real(s, shields_on=False)
-    _run(_driver(), s, 1.0)
-    assert len(calls) == 16 and calls[0] == pytest.approx(150.0 / 16.0)
+    before = nc.damage_counts()["damage_systems"]
+    seen = []
+    _run_watching(_driver(), s, 1.0, lambda: seen.append(
+        ship.GetHull().GetCondition()))
+    assert nc.damage_counts()["damage_systems"] - before == 16
+    steps = [a - b for a, b in zip([1000.0] + seen, seen) if a != b]
+    assert len(steps) == 16
+    assert all(d == pytest.approx(150.0 / 16.0) for d in steps)
+
+
+def _run_watching(driver, pset, seconds, watch):
+    for _ in range(int(round(seconds * 60)) + 1):
+        driver.update(pset, 1.0 / 60.0)
+        effect_queue.boundary()
+        watch()
 
 
 import random as _random

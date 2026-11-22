@@ -405,8 +405,9 @@ ENGINE = {
 #: the inspector's read)); Task 11c: every App method of Torpedo, 14 entries
 #: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168); Task 12:
 #: ShieldSubsystem.ApplyDamage deleted with combat._apply_hit (subsystem 191;
-#: the hit's absorption ramp is damage.h's).
-ADDED = {"property": 233, "object": 101, "subsystem": 191, "weapon": 168,
+#: the hit's absorption ramp is damage.h's); Task 12 slice 3:
+#: DamageableObject.DamageSystem / DestroySystem (object 103).
+ADDED = {"property": 233, "object": 103, "subsystem": 191, "weapon": 168,
          "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -431,6 +432,10 @@ EXTENSIONS = {
     ("ShipClass", "GetSpeedSetpoint"),
     ("ShipClass", "GetTargetAngularVelocitySetpoint"),
     ("DamageableObject", "SetDying"),
+    # C runtime phase 2 Task 12 slice 3: BC's are ShipClass's; the deleted
+    # Python methods sat on DamageableObject.
+    ("DamageableObject", "DamageSystem"),
+    ("DamageableObject", "DestroySystem"),
     *{("TGModelProperty", n) for n in (
         "SetPosition", "GetPosition", "GetPositionTG", "SetPhysicalParent",
         "GetPhysicalParent")},

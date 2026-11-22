@@ -74,4 +74,9 @@ namespace dauntless::host::countdown_walks {
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
 
+// subsystem_cascade.schedule(ship) for native callers (the death check, C
+// runtime phase 2 Task 12 slice 3): the gate, then identity dedupe and
+// append. 0, or -1 with a Python error (the gate's).
+int cascade_schedule(PyObject* ship);
+
 }  // namespace dauntless::host::countdown_walks

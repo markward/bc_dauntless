@@ -4797,4 +4797,8 @@ PyObject* iter_subsystems(PyObject* ship) {
     return done(out);
 }
 
+PyObject* set_condition_chain(PyObject* sub, PyObject* value, PyObject* killer, PyObject* ship) {
+    return chain_set_condition(sub, value, killer, ship);
+}
+
 }  // namespace dauntless::host::subsystems

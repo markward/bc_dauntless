@@ -10,9 +10,10 @@ from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
+import _dauntless_host as _h
 import pytest
 
-from engine.appc import death_check, properties
+from engine.appc import properties, warp_core_breach
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
@@ -180,22 +181,25 @@ def test_a_battery_crossing_is_delivered_after_the_walk():
 
 def test_a_breach_runs_trigger_breach_once():
     """A destroyed plant: the native piece latches ``_breach_fired`` and the
-    queued BREACH delivers ``_trigger_breach`` (death_check.note_breach),
-    once."""
+    queued BREACH delivers ``_trigger_breach`` (C since Task 12 slice 3:
+    death_native.h NOTE_BREACH), once, and the ship's breach is armed."""
     noted = []
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
-        orig = death_check.note_breach
-
-        def note_breach(ship, plant, _orig=orig):
-            noted.append((ship.GetName(), plant.GetName()))
-            return _orig(ship, plant)
-        mp.setattr(death_check, "note_breach", note_breach)
+        _h.effect_drain_set_delivery_log(
+            lambda kind, ops: noted.append(
+                (ops[0].GetParentShip().GetName(), ops[0].GetName()))
+            if kind == "BREACH" else None)
         plant = ships[2].GetPowerSubsystem()
         _tick(3)
         plant.SetCondition(0.0)
         _tick(5)
+        _h.effect_drain_set_delivery_log()
+        from engine.appc import effect_queue
+        effect_queue.boundary()          # the crossings' death check
+        armed = warp_core_breach.armed()
     assert noted == [(ships[2].GetName(), plant.GetName())]
+    assert armed == [ships[2]]
     assert _sm.get(plant, '_breach_fired') is True
     _no_skips()
 

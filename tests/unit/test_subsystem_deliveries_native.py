@@ -9,8 +9,8 @@ native body, so ``effect_queue._DELIVER``'s slot is never called; no Python
 delivery body is left on the classes or in the modules; the repair queue's
 methods are C, keep ``_in_repair_queue`` true exactly while a subsystem is
 queued, and refuse an off-main call first with nothing written; the hull
-cascade's fire is C and still calls the ship's DestroySystem (a Python
-method until Task 12) for each subsystem once; a native caller never calls
+cascade's fire is C and calls the ship's C DestroySystem (Task 12 slice
+3; seen through the death bodies' test seam) for each subsystem once; a native caller never calls
 a patched private (the deleted ``_cloak_begin_effects``); the defensive
 cloak decides a ship whose cloak class overrides a cloak method (no stock
 gate: the step reads the record; tests/unit/test_stage4d_defensive_cloak.py).
@@ -251,9 +251,15 @@ def test_the_cascade_destroys_every_subsystem_once_through_the_ship():
     ship = ShipClass_Create("Cascade")
     ship.SetHull(HullSubsystem("Hull"))
     seen = []
-    ship.DestroySystem = lambda s: seen.append(s)   # the ship's own method
-    subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    # The fire's destroy, seen through the death bodies' seam (its
+    # DestroySystem is the C method since Task 12 slice 3; the real run is
+    # tests/unit/test_native_death_check.py).
+    _h._test_death_spy(lambda kind, s, sub: seen.append(sub))
+    try:
+        subsystem_cascade.schedule(ship)
+        subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY + 0.1)
+    finally:
+        _h._test_death_spy(None)
     assert seen[0] is ship.GetHull()
     assert seen[1] is ship.GetPowerSubsystem()
     assert len(seen) == len({id(s) for s in seen})

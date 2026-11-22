@@ -81,8 +81,8 @@ ORACLE = {}
 #: refuse every call.
 # The native damage entries a reference arm stands aside: the hit (its
 # reference the frozen oracle of the deleted combat._apply_hit, Task 12) and
-# the DamageSystem (DamageableObject.DamageSystem's write_condition, until
-# Task 12 slice 3). The condition
+# the DamageSystem (DamageableObject.DamageSystem's refusal branch, its
+# condition write: C since Task 12 slice 3). The condition
 # write and SetMaxCondition have none since C runtime phase 2 Task 9 (the
 # condition-setter fallbacks are deleted): every arm writes a condition
 # through the one native chain.

@@ -944,6 +944,11 @@ void vd_push(VdKind kind, const Obj& ship, double x, double y, double z) {
 
 }  // namespace
 
+void breach_arm(PyObject* ship) {
+    if (ship == Py_None) return;
+    dq::breach_arm(st().breach, py::reinterpret_borrow<Obj>(ship), same);
+}
+
 void install(py::module_& m) {
     // ── warp_core_breach ──
     m.def("dq_breach_arm", [](const Obj& ship) {

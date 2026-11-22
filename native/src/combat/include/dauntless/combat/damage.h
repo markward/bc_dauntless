@@ -22,7 +22,7 @@
 //   set_condition  ShipSubsystem._set_condition: the condition write, the
 //                  condition watchers (COND_WATCH), the threshold state
 //                  machine (SUBSYS_EVENT), the repair enqueue (REPAIR_ADD)
-//                  and death_check.note_write (ZERO_CROSS).
+//                  and NOTE_WRITE (ZERO_CROSS; host death_native.h).
 //
 // NO PYTHON. They read and write the Mirror only (and its TransformStore),
 // so a kernel may call them without the GIL. The row OWNS every value they

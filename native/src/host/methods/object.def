@@ -11,9 +11,10 @@
 // (engine/appc/objects.py) over the object's native record
 // (native/src/host/objects_native.h). An entry sits on the class the deleted
 // Python method sat on (the surface is unchanged): a name not on BC's
-// surface there is an EXTENSION (ours, pinned). DamageableObject's AddDamage,
-// DamageSystem and DestroySystem stay Python until Task 12 (death and
-// damage).
+// surface there is an EXTENSION (ours, pinned). DamageableObject's
+// DamageSystem and DestroySystem are C since Task 12 slice 3
+// (death_native.h); AddDamage stays Python until slice 3's visible-damage
+// part.
 
 // ── TGObject ────────────────────────────────────────────────────────────────
 METHOD(TGObject, GetObjID, SLOT(_obj_id), METH_NOARGS)
@@ -329,6 +330,19 @@ METHOD(DamageableObject, AddObjectDamageVolume, objects::add_object_damage_volum
 DOC(DamageableObject, AddObjectDamageVolume,
     "AddObjectDamageVolume(x, y, z, radius, strength): an authored body-frame damage "
     "sphere (engine.appc.visible_damage).")
+METHOD(DamageableObject, DamageSystem, death::damage_system, METH_FASTCALL | METH_KEYWORDS)
+DOC(DamageableObject, DamageSystem,
+    "DamageSystem(subsystem, amount, source=None): the subsystem's condition less "
+    "float(amount), floored at 0, through the one condition write; `source` is the "
+    "killer. A crossing is decided at the tick boundary (death_native.h).")
+METHOD(DamageableObject, DestroySystem, death::destroy_system, METH_O)
+DOC(DamageableObject, DestroySystem,
+    "DestroySystem(subsystem): its condition to 0 through the one condition write, "
+    "then SetDestroyed(True); death only for a critical subsystem, at the boundary.")
+EXTENSION(DamageableObject, DamageSystem,
+          "ours: BC's is ShipClass's; the deleted Python sat on DamageableObject (a rock's, a station's)")
+EXTENSION(DamageableObject, DestroySystem,
+          "ours: BC's is ShipClass's; the deleted Python sat on DamageableObject (a rock's, a station's)")
 METHOD(DamageableObject, DisableGlowAlphaMaps, objects::disable_glow_alpha_maps, METH_NOARGS)
 DOC(DamageableObject, DisableGlowAlphaMaps,
     "Self-illumination and running lights dark until global glow maps are on again.")

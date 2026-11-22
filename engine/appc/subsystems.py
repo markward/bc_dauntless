@@ -24,7 +24,6 @@ import engine.dev_mode as dev_mode
 from engine.appc import ship_death as _ship_death
 from engine.appc import c_getters as _c_getters
 from engine.appc import native_combat
-from engine.appc import death_check as _death_check
 from engine.appc import effect_queue as _effect_queue
 
 
@@ -1189,7 +1188,7 @@ class PowerSubsystem(ShipSubsystem):
 
     # A destroyed plant's BREACH delivery (the deleted _trigger_breach) is C
     # (subsystem_deliveries.h): only a TARGETABLE plant with a ship takes the
-    # one death path, death_check.note_breach (ruling R9; an asteroid's
+    # one death path, NOTE_BREACH (death_native.h; ruling R9; an asteroid's
     # hidden, non-targetable plant never breaches).
 
 

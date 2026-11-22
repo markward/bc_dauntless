@@ -26,6 +26,7 @@ set(HOST_BINDINGS_SOURCES
     travel_native.cc
     subsystems_native.cc
     subsystem_deliveries.cc
+    death_native.cc
     radiation_chunk.cc
     weapons_native.cc
     torpedoes_native.cc

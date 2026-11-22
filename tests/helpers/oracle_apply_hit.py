@@ -402,7 +402,8 @@ def install(mp):
     """The reference arm: combat.apply_hit (its gameplay check and memo
     clears, as the deleted wrapper had) runs this oracle for the life of
     `mp`; native_combat.damage_system refuses, so DamageableObject.
-    DamageSystem runs its Python body (until Task 12 slice 3 deletes it)."""
+    DamageSystem (C since Task 12 slice 3, death_native.h) writes through
+    its refusal branch: the one condition write."""
     from engine.appc import combat, native_combat as nc
 
     def reference_apply_hit(*args, **kwargs):

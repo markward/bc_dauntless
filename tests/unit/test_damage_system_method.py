@@ -1,6 +1,6 @@
 """DamageableObject.DamageSystem(subsystem, amount) decrements
 subsystem condition. Hull-zero triggers SetDying(True) at the tick boundary
-(engine/appc/death_check.py, ruling M5).
+(native/src/host/death_native.h THE CHECK, ruling M5).
 """
 from engine.appc import effect_queue
 from engine.appc.ships import ShipClass_Create

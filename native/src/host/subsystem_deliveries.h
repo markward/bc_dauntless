@@ -31,22 +31,23 @@
 //                     fire (every subsystem once: the hull, the power plant,
 //                     then the subsystem walk's leaves (subsystems_native.h
 //                     iter_subsystems, C since Task 12); each through the
-//                     ship's DestroySystem).
-//   THE DAMAGE KINDS' BODIES (Task 12, carry T10-1)  ZERO_CROSS (death_check.
-//                     _check), SPLASH (ship_death.deliver_splash) and
+//                     ship's DestroySystem, the C method since Task 12
+//                     slice 3, or the death bodies' TEST seam).
+//   THE DAMAGE KINDS' BODIES (Task 12, carry T10-1)  ZERO_CROSS (THE CHECK,
+//                     death_native.h), SPLASH (ship_death.deliver_splash) and
 //                     WEAPON_HIT (the deleted combat.post_weapon_hit: a
 //                     WeaponHitEvent posted through the event manager).
 //
 // THE RULE (method_table.h): an App method the bodies ask of an App object
 // is the C function the method table installed (resolve_fixed); a method
-// not yet native (ShipClass's GetRepairSubsystem, IsDestroyBrokenSystems,
-// DestroySystem) and an object that is no
+// not yet native (ShipClass's GetRepairSubsystem, IsDestroyBrokenSystems)
+// and an object that is no
 // App object (a test double) are asked by attribute. SDK-forced and
 // not-moving Python is called out to, by name at each call: the event
 // manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
 // handlers), contact_refresh.mark_dirty, internal_blast.queue,
-// death_check.note_breach, objects' IsTargetable fallback, the sound
-// manager, dev_mode.is_enabled / log_swallowed, death_check._check,
+// objects' IsTargetable fallback, the sound
+// manager, dev_mode.is_enabled / log_swallowed,
 // ship_death.deliver_splash, events.WeaponHitEvent, engine.core.ids.
 // implements, print.
 //

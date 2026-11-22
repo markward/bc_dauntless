@@ -229,6 +229,11 @@ int native_call0(PyObject* obj, const char* name, PyObject** out);
 // nullptr). Python: combat._iter_subsystems is this function.
 PyObject* iter_subsystems(PyObject* ship);
 
+// THE CONDITION WRITE of a ShipSubsystem (subsystem_set_condition's body:
+// the native chain, `killer` the firing ship, `ship` who it is charged to):
+// None, or nullptr. The death check's write_condition (death_native.h).
+PyObject* set_condition_chain(PyObject* sub, PyObject* value, PyObject* killer, PyObject* ship);
+
 // SensorSubsystem: the known set and the probe list (Task 19)
 PyObject* sn_add_probe(PyObject* self, PyObject* obj_id);
 PyObject* sn_probes(PyObject* self, PyObject*);

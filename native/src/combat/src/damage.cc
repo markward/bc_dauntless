@@ -265,7 +265,8 @@ void condition_changed(Session& S, int64_t h) {
     // destroyed -> disabled (partial repair from zero) is silent.
 }
 
-// ShipSubsystem._set_condition(value, killer, ship), death_check.note_write
+// ShipSubsystem._set_condition(value, killer, ship), NOTE_WRITE (the deleted
+// death_check.note_write; host death_native.h)
 // included.
 void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
                       int64_t ship) {
@@ -280,7 +281,7 @@ void set_condition_in(Session& S, int64_t h, double value, int64_t killer,
         S.emit(DamageKind::REPAIR_ADD, {handle_op(h)});
     if (s._condition <= 0.0) {
         const int64_t charged = ship != -1 ? ship : owning_ship(m, h);
-        // death_check.note_write
+        // NOTE_WRITE
         if (charged == -1) return;
         const double after = sub(m, h)._condition;
         if (after > 0.0) return;

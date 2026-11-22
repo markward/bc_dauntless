@@ -82,4 +82,9 @@ namespace dauntless::host::damage_queues {
 // Add the bindings to `m`. Throws (pybind) on failure.
 void install(pybind11::module_& m);
 
+// warp_core_breach.arm(ship) for native callers (the death check, C
+// runtime phase 2 Task 12 slice 3): None ignored, a ship already queued or
+// breached ignored. The GIL held; never raises.
+void breach_arm(PyObject* ship);
+
 }  // namespace dauntless::host::damage_queues

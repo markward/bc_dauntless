@@ -121,7 +121,7 @@ enum class EffectKind : int {
                          //  internal blast
     REPAIR_ADD,          // R (subsystem)          AddToRepairList
     ZERO_CROSS,          // RRBH (ship, subsystem, crossed, killer)  the
-                         //  boundary death check (death_check._check)
+                         //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
                          //  points as xyz (effect_queue.HIT_PRESENT_FIELDS)

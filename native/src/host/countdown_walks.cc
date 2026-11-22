@@ -165,6 +165,15 @@ struct RockHooks {
 
 }  // namespace
 
+int cascade_schedule(PyObject* ship) {
+    // The gate (subsystem_deliveries.h): None and an opted-out ship
+    // (SetDestroyBrokenSystems(0)) are ignored.
+    const int want = subsystem_deliveries::cascade_wanted(ship);
+    if (want <= 0) return want;
+    cw::cascade_schedule(cascades(), py::reinterpret_borrow<Obj>(ship), cw::kCascadeDelay, same);
+    return 0;
+}
+
 void install(py::module_& m) {
     m.attr("SUBSYS_CASCADE_DELAY") = py::float_(cw::kCascadeDelay);
 
@@ -211,10 +220,7 @@ void install(py::module_& m) {
         [](py::object ship) {
             // The gate (subsystem_deliveries.h): None and an opted-out ship
             // (SetDestroyBrokenSystems(0)) are ignored.
-            const int want = subsystem_deliveries::cascade_wanted(ship.ptr());
-            if (want < 0) throw py::error_already_set();
-            if (want == 0) return;
-            cw::cascade_schedule(cascades(), std::move(ship), cw::kCascadeDelay, same);
+            if (cascade_schedule(ship.ptr()) < 0) throw py::error_already_set();
         },
         py::arg("ship"),
         "subsystem_cascade.schedule(ship): the gate (None, IsDestroyBrokenSystems), then "

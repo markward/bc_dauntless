@@ -29,7 +29,6 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (CloakingSubsystem, PowerSubsystem,  # noqa: E402
                                     RepairSubsystem, ShieldSubsystem)
 from tests.helpers.subsystem_stage import ship_for  # noqa: E402
-from engine.appc import death_check  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_subsystems  # noqa: E402
@@ -71,6 +70,20 @@ def _post(kind, *ops):
     """A kernel-shaped entry, typed by the kind's frozen layout."""
     k = getattr(eq, kind)
     _h.combat_effect_post_typed(k, eq.OPERANDS[k], *ops)
+
+
+def _breach_log(kinds=("BREACH", "ZERO_CROSS")):
+    """(kind, subject) per delivered BREACH (its plant) and ZERO_CROSS (its
+    subsystem) -- the destroyed-plant trigger's one death path is C
+    (death_native.h NOTE_BREACH), seen at delivery (the drain's log; the
+    in-flight reset turns it off between tests)."""
+    seen = []
+
+    def log(kind, ops):
+        if kind in kinds:
+            seen.append((kind, ops[0] if kind == "BREACH" else ops[1]))
+    _h.effect_drain_set_delivery_log(log)
+    return seen
 
 
 def _float_check(watcher, threshold, direction=FloatRangeWatcher.FRW_BELOW):
@@ -176,30 +189,32 @@ def test_battery_cross_picks_main_or_backup(events):
 def test_breach_triggers_the_plant(monkeypatch):
     plant = PowerSubsystem("Warp Core")
     ship_for(plant)
-    calls = []
-    # The C body's callout (subsystem_deliveries.h): the one death path.
-    monkeypatch.setattr(death_check, "note_breach",
-                        lambda ship, p: calls.append(p))
+    # The C body (subsystem_deliveries.h) takes the one death path: a
+    # crossing ZERO_CROSS for the plant (death_native.h NOTE_BREACH),
+    # delivered at the boundary.
+    calls = _breach_log()
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
-    assert calls == [plant]
+    assert calls == [("BREACH", plant)]
+    eq.boundary()
+    assert calls == [("BREACH", plant), ("ZERO_CROSS", plant)]
 
 
 def test_stage_kinds_delivered_on_non_boundary_flush(monkeypatch):
     plant = PowerSubsystem("Warp Core")
     ship = ship_for(plant)
-    calls = []
-    monkeypatch.setattr(death_check, "note_breach",
-                        lambda ship, p: calls.append(p))
+    calls = _breach_log()
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
-    assert calls == [plant]
+    assert calls == [("BREACH", plant)]
     assert eq.counts()["damage"] == 0
-    # a damage kind is still held by the same flush
+    # a damage kind is still held by the same flush: the BREACH's own
+    # ZERO_CROSS (death_native.h NOTE_BREACH) and the SPLASH
+    assert _h.combat_effect_size() == 1
     _post("SPLASH", _h_of(ship))
     eq.flush(boundary=False)
     assert eq.counts()["delivered"] == 1
-    assert _h.combat_effect_size() == 1
+    assert _h.combat_effect_size() == 2
 
 
 def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
@@ -208,14 +223,11 @@ def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
     ship = ShipClass()
     ship.SetShieldSubsystem(gen)
     ship.SetPowerSubsystem(plant)
-    calls = []
-
     def first(self, old, new):
         from engine.appc import objects
         objects._mark_deleted(ship)     # THE GONE-OBJECT RULE's one marker
     monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", first)
-    monkeypatch.setattr(death_check, "note_breach",
-                        lambda ship, p: calls.append(p))
+    calls = _breach_log(kinds=("BREACH",))
     _post("SHIELD_CROSS", _h_of(gen), 0, 0.6, 0.4)
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
@@ -634,12 +646,10 @@ def test_breach_event_queued_once():
         plant = ships[2].GetPowerSubsystem()
         log = []
         _spy_walk(mp, log)
-        orig = death_check.note_breach
-
-        def note_breach(ship, p, _orig=orig):
-            log.append(("breach", ship.GetName()))
-            return _orig(ship, p)
-        mp.setattr(death_check, "note_breach", note_breach)
+        _h.effect_drain_set_delivery_log(
+            lambda kind, ops: log.append(
+                ("breach", ops[0].GetParentShip().GetName()))
+            if kind == "BREACH" else None)
         _tick(3)
         plant.SetCondition(0.0)
         effect_queue.boundary()

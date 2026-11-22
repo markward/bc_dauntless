@@ -2,6 +2,7 @@
 #include "subsystem_deliveries.h"
 
 #include "combat_effect_queue.h"
+#include "death_native.h"
 #include "effect_drain.h"
 #include "method_table.h"
 #include "subsystems_native.h"
@@ -320,7 +321,7 @@ int b_battery_cross(PyObject* ops) {
 
 // BREACH(plant): the deleted `_trigger_breach`: only a TARGETABLE plant
 // (objects._is_targetable's rule) with a ship takes the one death path,
-// death_check.note_breach(ship, plant).
+// NOTE_BREACH (death_native.h).
 int b_breach(PyObject* ops) {
     if (need(ops, 1, "BREACH") < 0) return -1;
     PyObject* plant = op(ops, 0);
@@ -339,7 +340,7 @@ int b_breach(PyObject* ops) {
         Ref ship(ncall0(plant, "GetParentShip"));
         if (!ship) return -1;
         if (ship.get() == Py_None) return 0;
-        return call_mod("engine.appc.death_check", "note_breach", {ship.get(), plant});
+        return death::note_breach(ship.get(), plant);
     };
     return guarded(body(), "warp core breach trigger");
 }
@@ -472,15 +473,13 @@ int b_repair_add(PyObject* ops) {
 // ── THE DAMAGE KINDS' BODIES (C runtime phase 2 Task 12, carry T10-1) ──────
 // Each the deleted effect_queue delivery, its callout by name at each call.
 
-// ZERO_CROSS(ship, subsystem, crossed, killer): death_check._check(ship,
-// subsystem, bool(crossed), killer) (death_check stays Python until slice 3
-// of Task 12).
+// ZERO_CROSS(ship, subsystem, crossed, killer): THE CHECK
+// (death_native.h), bool(crossed).
 int b_zero_cross(PyObject* ops) {
     if (need(ops, 4, "ZERO_CROSS") < 0) return -1;
     const int crossed = PyObject_IsTrue(op(ops, 2));
     if (crossed < 0) return -1;
-    return call_mod("engine.appc.death_check", "_check",
-                    {op(ops, 0), op(ops, 1), crossed ? Py_True : Py_False, op(ops, 3)});
+    return death::check(op(ops, 0), op(ops, 1), crossed != 0, op(ops, 3));
 }
 
 // SPLASH(ship): ship_death.deliver_splash(ship) (ship_death stays Python
@@ -681,13 +680,13 @@ int cascade_fire(PyObject* ship) {
         }
         if (PyErr_Occurred()) return -1;
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(held.get()); ++i) {
-            // DestroySystem is DamageableObject's Python method until Task
-            // 12 (by attribute: a ship's own spy is called).
+            // The ship's DestroySystem as native code calls it (the C
+            // method since Task 12 slice 3; a double's by attribute), or
+            // the recorder's seam (death_native.h cascade_destroy).
             const int has = has_attr(ship, "DestroySystem");
             if (has < 0) return -1;
             if (!has) continue;
-            Ref r(PyObject_CallMethod(ship, "DestroySystem", "O", PyList_GET_ITEM(held.get(), i)));
-            if (!r) return -1;
+            if (death::cascade_destroy(ship, PyList_GET_ITEM(held.get(), i)) < 0) return -1;
         }
         return 0;
     };

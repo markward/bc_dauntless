@@ -1,6 +1,6 @@
 """DamageSystem/DestroySystem route warp-core / hull zero-crossings to the
-breach + cascade (engine/appc/objects.py), at the tick boundary
-(engine/appc/death_check.py, ruling M5): each write is followed by
+breach + cascade at the tick boundary (C runtime phase 2 Task 12 slice 3:
+native/src/host/death_native.h THE CHECK, ruling M5): each write is followed by
 effect_queue.boundary(), the boundary a test stands in for."""
 from tests.helpers import sub_members as _sm
 import pytest
@@ -51,10 +51,25 @@ def _clean():
     subsystem_cascade.reset()
 
 
+class _Live:
+    """A queue read back at each use: the death check arms the breach and
+    schedules the cascade through their C functions (C runtime phase 2
+    Task 12 slice 3, death_native.h), so a module attribute is never
+    called; the native tables are."""
+
+    def __init__(self, read):
+        self._read = read
+
+    def __getitem__(self, i):
+        return self._read()[i]
+
+    def __eq__(self, other):
+        return self._read() == other
+
+
 def _spy(monkeypatch):
-    armed, scheduled = [], []
-    monkeypatch.setattr(warp_core_breach, "arm", lambda s: armed.append(s))
-    monkeypatch.setattr(subsystem_cascade, "schedule", lambda s: scheduled.append(s))
+    armed = _Live(warp_core_breach.armed)
+    scheduled = _Live(lambda: [e["ship"] for e in subsystem_cascade.entries()])
     return armed, scheduled
 
 

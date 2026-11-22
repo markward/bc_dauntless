@@ -160,7 +160,7 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
   REPAIR_ADD(subsystem)       a write left it below max while it is not in
                               its bay's queue (I3): AddToRepairList
   ZERO_CROSS(ship, subsystem, crossed, killer)
-                              the death check (death_check._check): the
+                              the death check (C: death_native.h): the
                               invincibility and the condition read at
                               delivery (I1), then the breach / hull
                               cascade and the death. Also the

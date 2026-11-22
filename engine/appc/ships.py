@@ -376,7 +376,7 @@ class ShipClass(DamageableObject):
     # blow up", E3M1's drill, E8M2's Matan disable):
     #   SetHurtable(0)   -> the ship takes no damage (IsImmuneToDamage);
     #   SetInvincible(1) -> damage lands, the ship never begins dying
-    #                       (engine/appc/death_check.py).
+    #                       (native/src/host/death_native.h).
 
 
     # IsDying / SetDying / IsDead / SetDead live on DamageableObject, where BC

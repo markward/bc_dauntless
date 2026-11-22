@@ -30,8 +30,10 @@ WHAT IS STUBBED (presentation, not schedule): a blast's
 final barrage ``_fire_final`` (any signature: a cascade state or a ship),
 ``rocks.death._break_up``; ``splash_damage.apply``; a ``("plan",
 times)`` op scripts ``death_cascade.plan``'s next answer; each ship's
-``AddDamage`` and ``DestroySystem`` (instance level). Each records a row and
-then runs the actions armed on it.
+``AddDamage`` (instance level) and the hull cascade's ``DestroySystem``
+(the C death bodies' TEST seam, ``_dauntless_host._test_death_spy``, since
+C runtime phase 2 Task 12 slice 3 made the method C). Each records a row
+and then runs the actions armed on it.
 
 THE TRACE (plain JSON, objects by label, floats by hex, never ``id()``):
 
@@ -71,8 +73,8 @@ pairs: ``death_cascade._fire_blast`` / ``_fire_final``,
 ``ai_teardown.release_tree``, ``ship_death._broadcast_destroyed`` /
 ``_remove``, ``dev_mode.log_swallowed``), and so do C2's
 (``object_lifetime._expire``, ``ship_death.retire``; the cascade's fire is
-C since C runtime phase 2 Task 10 and calls the ship's DestroySystem, which
-the spies replace on the ship), so the module attributes :func:`install` replaces
+C since C runtime phase 2 Task 10 and calls the ship's C DestroySystem, which
+the death bodies' seam replaces), so the module attributes :func:`install` replaces
 are the ones the native walks call and nothing is re-installed; only
 :func:`tables` moved, to the native readbacks; the rows must not change.
 """
@@ -216,6 +218,7 @@ class World:
         self.last_tables = None
         self.stock = []
         self.plans = []
+        self.destroy = {}       # label -> the cascade's DestroySystem spy
 
     # labels
     def label(self, obj):
@@ -291,7 +294,10 @@ class World:
             return set_sub(sub)
 
         ship.AddDamage = add_damage
-        ship.DestroySystem = destroy_system
+        # The cascade's DestroySystem is the C method since C runtime phase
+        # 2 Task 12 slice 3 (a ship attribute is never called): the spy is
+        # reached through the death bodies' seam (install below).
+        w.destroy[label] = destroy_system
         ship.SetDead = set_dead_w
         ship.SetTarget = set_target_w
         ship.SetTargetSubsystem = set_sub_w
@@ -406,6 +412,15 @@ def install(w):
     mp.setattr(App.g_kEventManager, "AddEvent", add_event_w)
 
     cv.install_p_log(mp, w.trace)
+
+    # The hull cascade's destroy (death_native.h THE RECORDER'S SEAM),
+    # cleared by run()'s finally.
+    import _dauntless_host as _hd
+
+    def death_spy(kind, ship, *args):
+        assert kind == "DestroySystem", kind
+        return w.destroy[w.label(ship)](*args)
+    _hd._test_death_spy(death_spy)
 
 
 # ── AI trees on a dying ship ─────────────────────────────────────────────────
@@ -623,6 +638,8 @@ def run(mp, ops) -> list:
         w.trace.append(["end", tables(w)])
     finally:
         w.active = False
+        import _dauntless_host as _hd
+        _hd._test_death_spy(None)
         reset()
         App.g_kSetManager._sets.clear()
         if gc_was:

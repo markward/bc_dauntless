@@ -221,7 +221,7 @@ class RadiationDriver:
         (SetHurtable(0)) takes neither drain nor an outage roll, matching
         combat.apply_hit's IsImmuneToDamage gate; an invincible one (E3M2's
         Derelict Warbird) is drained like any other and cannot die of it
-        (ruling M1, engine/appc/death_check.py). A roll that drew a
+        (ruling M1, native/src/host/death_native.h). A roll that drew a
         subsystem with no row is this module's `rowless_outage` refusal."""
         if _native().radiation_apply_chunk(ship, radiation, mult, self._rng):
             _counts["rowless_outage"] += 1

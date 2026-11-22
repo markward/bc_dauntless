@@ -152,14 +152,6 @@ class PhysicsObjectClass(ObjectClass):
 _c_getters.install(PhysicsObjectClass)
 
 
-def _is_critical(subsystem) -> bool:
-    """True when a subsystem carries the engine's critical flag. Guarded so
-    objects/subsystems without IsCritical (Phase 1 stubs) read as False."""
-    if subsystem is None or not hasattr(subsystem, "IsCritical"):
-        return False
-    return bool(subsystem.IsCritical())
-
-
 def target_reads_dead(target) -> bool:
     """Does `target` read as dead to a weapon or Manual Aim? A TGObject
     with no IsDead of its own (a planet, a sun) does: TGObject's catch-all
@@ -174,76 +166,12 @@ def target_reads_dead(target) -> bool:
     return bool(target.IsDead()) if hasattr(target, "IsDead") else False
 
 
-def _is_targetable(subsystem) -> bool:
-    """True when a subsystem is targetable. Guarded so subsystems without
-    IsTargetable (fakes/stubs) read as True — preserving the historical
-    behaviour where every power plant breached."""
-    if subsystem is None or not hasattr(subsystem, "IsTargetable"):
-        return True
-    return bool(subsystem.IsTargetable())
-
-
-def _route_zero_crossing(ship, subsystem, crossed_zero: bool) -> None:
-    """On a subsystem crossing >0 -> 0, arm the warp-core breach (when the
-    subsystem is the ship's PowerSubsystem) or schedule the hull-death cascade
-    (when it is the hull). No-op otherwise. Run by the boundary death check
-    (engine/appc/death_check.py), never inside the write, and only for a ship
-    that is not invincible then (ruling R5).
-
-    See docs/superpowers/specs/2026-06-20-warp-core-breach-design.md.
-    """
-    if not crossed_zero:
-        return
-    # implements: a non-ship DamageableObject has no power plant or hull
-    # getter of its own. TGObject's catch-all used to answer stubs that were
-    # never `subsystem`, so nothing happened, as now (Stage 4d R1).
-    power = (ship.GetPowerSubsystem()
-             if implements(ship, "GetPowerSubsystem") else None)
-    if power is not None and subsystem is power:
-        # Only a real, targetable power plant / warp core breaches. Inert
-        # objects (asteroids) carry a hidden, non-targetable Power Plant
-        # (SetTargetable(0)); when the death cascade zeroes it, it must NOT
-        # throw a warp-core explosion with its unique VFX (shockwave + carve).
-        if _is_targetable(power):
-            from engine.appc import warp_core_breach
-            warp_core_breach.arm(ship)
-        return
-    hull = ship.GetHull() if implements(ship, "GetHull") else None
-    if hull is not None and subsystem is hull:
-        from engine.appc import subsystem_cascade
-        subsystem_cascade.schedule(ship)
-
-
-def _begin_death(ship, killer=None) -> None:
-    """The one death entry for a critical subsystem at 0: a rock's death
-    (engine/rocks/death.py) or a ship's (ship_death.begin). Called by the
-    boundary death check (engine/appc/death_check.py)."""
-    from engine.rocks.rock import is_rock
-    if is_rock(ship):
-        from engine.rocks import death as rock_death
-        rock_death.begin(ship, killer=killer)
-    else:
-        from engine.appc import ship_death
-        ship_death.begin(ship, killer=killer)
-
-
-def write_condition(ship, subsystem, value: float, killer=None) -> None:
-    """THE condition write with the critical-at-0 path (rulings M3, M5):
-    write `value`, then note the write for the boundary death check, which
-    routes a zero crossing and begins a death there. A real ShipSubsystem
-    does both in its condition chain (so SetCondition from a script is the
-    same write; C runtime phase 2 Task 9: the C function, never a patch);
-    a subsystem that is no ShipSubsystem (a fake) is written through its
-    SetCondition and noted here. `ship` is who the write is charged to (the
-    DamageSystem receiver), `killer` the firing ship."""
-    from engine.appc.subsystems import ShipSubsystem
-    if isinstance(subsystem, ShipSubsystem):
-        _host_mod.subsystem_set_condition(subsystem, value, killer, ship)
-        return
-    from engine.appc import death_check
-    before = subsystem.GetCondition()
-    subsystem.SetCondition(value)
-    death_check.note_write(ship, subsystem, before, killer)
+#: _is_targetable(sub): True for None or a subsystem with no IsTargetable,
+#: else bool(sub.IsTargetable()) -- the death check's rule (C runtime phase 2
+#: Task 12 slice 3: native/src/host/death_native.h, which also holds the
+#: deleted _route_zero_crossing, _begin_death, write_condition and
+#: death_check).
+_is_targetable = _host_mod.death_is_targetable
 
 
 class DamageableObject(PhysicsObjectClass):
@@ -252,8 +180,9 @@ class DamageableObject(PhysicsObjectClass):
     phase 2 Task 8, objects_native.h). Owns a ``TGModelPropertySet``
     populated by hardpoint scripts via ``mod.LoadPropertySet(
     pShip.GetPropertySet())`` (SDK loadspacehelper.py:87); ``SetupProperties``
-    then walks it. AddDamage, DamageSystem and DestroySystem stay Python
-    until the damage track (Task 12)."""
+    then walks it. DamageSystem and DestroySystem are C (Task 12 slice 3,
+    native/src/host/death_native.h); AddDamage stays Python until slice
+    3's visible-damage part."""
 
     def __init__(self):
         super().__init__()
@@ -284,42 +213,6 @@ class DamageableObject(PhysicsObjectClass):
             from engine.appc import combat
             combat.apply_hit(self, float(fDamage), pEmitPos, source=None,
                              splash_radius=float(fRadius), bypass_shields=True)
-
-    def DamageSystem(self, subsystem, amount: float, source=None) -> None:
-        """Apply damage to a subsystem, flooring condition at zero, through
-        the one condition write (write_condition). A critical subsystem left
-        at zero kills the ship (hull AND warp core via SetCritical(1)), and a
-        >0 -> 0 crossing arms the warp-core breach / schedules the hull
-        cascade -- both at the tick boundary, unless the ship is invincible
-        by then (engine/appc/death_check.py, rulings M3, M5, R5).
-
-        `source` (SDK-compatible optional 3rd arg — real callers pass 2) is the
-        firing ship; combat.apply_hit threads it in so a fatal blow attributes
-        the kill on the ET_OBJECT_EXPLODING event (friendly-fire detection)."""
-        if subsystem is None:
-            return
-        amt = float(amount)
-        if amt <= 0.0:
-            return
-        # The native DamageSystem stands in (native damage Task 3); a call it
-        # refuses (a representability case) runs the body below, so an SDK
-        # DamageSystem never becomes a silent no-op (Stage 3b spec §4.5).
-        if native_combat.damage_system(self, subsystem, amt, source):
-            return
-        cur = subsystem.GetCondition()
-        write_condition(self, subsystem, max(0.0, cur - amt), killer=source)
-
-    def DestroySystem(self, subsystem) -> None:
-        """Force a subsystem to zero condition (mirrors SDK
-        pShip.DestroySystem) through the one condition write. Ship death is a
-        side effect only when the subsystem is critical; DestroySystem(pSensors)
-        just zeroes sensors. Death and the zero crossing run at the tick
-        boundary (engine/appc/death_check.py)."""
-        if subsystem is None:
-            return
-        write_condition(self, subsystem, 0.0)
-        if hasattr(subsystem, "SetDestroyed"):
-            subsystem.SetDestroyed(True)
 
 
 _c_getters.install(DamageableObject)

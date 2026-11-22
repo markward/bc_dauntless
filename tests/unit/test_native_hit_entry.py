@@ -278,16 +278,30 @@ def test_a_damage_float_refuses_raises_floats_error():
 
 # ── The native delivery bodies ──────────────────────────────────────────────
 
-def test_zero_cross_calls_death_check_from_c(monkeypatch):
-    from engine.appc import death_check
-    seen = []
-    monkeypatch.setattr(death_check, "_check",
-                        lambda *a: seen.append(a))
+def test_zero_cross_runs_the_death_check_in_c():
+    """ZERO_CROSS's body is THE CHECK (death_native.h, Task 12 slice 3): a
+    hull at 0 schedules the cascade and begins the death."""
+    from engine.appc import ship_death, subsystem_cascade
+    from engine.appc.subsystems import HullSubsystem
     ship = App.ShipClass_Create()
-    sub = ShieldSubsystem("Shields")
-    eq.emit(eq.ZERO_CROSS, ship, sub, True, None)
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(10.0)
+    hull.SetCritical(1)
+    ship.SetHull(hull)
+    _sm_hull_zero(hull)
+    eq.emit(eq.ZERO_CROSS, ship, hull, True, None)
     eq.boundary()
-    assert seen == [(ship, sub, True, None)]
+    assert [e["ship"] for e in subsystem_cascade.entries()] == [ship]
+    assert [e["ship"] for e in ship_death.entries()] == [ship]
+    subsystem_cascade.reset()
+    ship_death.reset()
+
+
+def _sm_hull_zero(hull):
+    """The hull's condition to 0 with no write of its own reported (the
+    record's raw writer), so the emitted entry is the only crossing."""
+    from tests.helpers import sub_members as _sm
+    _sm.put(hull, _condition=0.0)
 
 
 def test_splash_calls_deliver_splash_from_c(monkeypatch):

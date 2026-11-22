@@ -15,6 +15,7 @@
 
 #include "ai_native_objects.h"    // the AI nodes and conditions
 #include "articulation_native.h"  // the articulation templates
+#include "death_native.h"          // DamageSystem / DestroySystem
 #include "event_bus.h"            // the event bus
 #include "particle_records.h"     // the particle controllers
 #include "properties_native.h"    // the property templates
