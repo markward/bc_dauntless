@@ -79,15 +79,18 @@ def test_unconfigured_nothing_native_runs():
     raises and nothing native runs: there is no switch-off Python body
     (Stage 7a §2.4), and reset() keeps the mirror live (§2.3)."""
     ship = _ship()
+    # Read while the ship has its record: after it a ship's slot getters
+    # refuse (C runtime phase 2 Task 13, ruling T14-1).
+    sensors, hull = ship.GetSensorSubsystem(), ship.GetHull()
     nc._unconfigure()
     for call in (lambda: _hit(ship),
-                 lambda: ship.GetSensorSubsystem().SetCondition(10.0),
-                 lambda: ship.DamageSystem(ship.GetHull(), 5.0)):
+                 lambda: sensors.SetCondition(10.0),
+                 lambda: ship.DamageSystem(hull, 5.0)):
         with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
             call()
     assert nc.damage_counts() == dict.fromkeys(nc.damage_counts(), 0)
-    assert ship.GetHull().GetCondition() == 500.0
-    assert ship.GetSensorSubsystem().GetCondition() == 100.0
+    assert hull.GetCondition() == 500.0
+    assert sensors.GetCondition() == 100.0
 
 
 def test_on_every_entry_point_runs_native():

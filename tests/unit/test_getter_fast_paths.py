@@ -128,8 +128,11 @@ def test_relative_position_runs_in_doubles():
     ship = _ship()
     out, sites = _sites(ship, "ShipClass.GetRelativePositionInfo",
                         TGPoint3(4.0, 6.0, 3.0))
-    assert {"reaches_fixed", "xform_dict", "store_read", "point_doubles",
+    # The store getters' C functions, always (C runtime phase 2 Task 13: no
+    # reaches_fixed verdict left to take).
+    assert {"xform_dict", "store_read", "point_doubles",
             "relpos_doubles"} <= sites
+    assert "reaches_fixed" not in sites
     assert out[1] == ship.GetRelativePositionInfo(TGPoint3(4.0, 6.0, 3.0))[1] == 5.0
 
 
@@ -161,18 +164,20 @@ def test_the_planet_rows_take_their_fast_paths():
 
 # ── the hook reports a generic call as generic ─────────────────────────────
 
-def test_an_override_is_reported_generic():
+def test_an_override_is_never_called():
+    """C runtime phase 2 Task 13: GetRelativePositionInfo reads the store,
+    whatever a subclass overrides (method_table.h THE RULE)."""
     class Moved(ShipClass):
         def GetWorldLocation(self):
-            return TGPoint3(0.0, 0.0, 0.0)
+            raise AssertionError("never called")
 
         def GetWorldRotation(self):
-            return TGMatrix3().MakeIdentity()
+            raise AssertionError("never called")
 
     ship = Moved()
     out, sites = _sites(ship, "ShipClass.GetRelativePositionInfo",
                         TGPoint3(3.0, 4.0, 0.0))
-    assert not {"reaches_fixed", "xform_dict", "store_read"} & sites
+    assert {"xform_dict", "store_read"} <= sites
     assert out[1] == ship.GetRelativePositionInfo(TGPoint3(3.0, 4.0, 0.0))[1] == 5.0
 
 

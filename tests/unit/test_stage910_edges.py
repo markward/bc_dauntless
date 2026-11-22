@@ -551,7 +551,7 @@ def test_a_finaliser_dropped_mid_walk_runs_before_the_root_end_deactivates():
 
 # ── Task B4: the tree detach (`aitree_deactivate_tree`) and the root end ────
 #
-# Spec §5.2 B-E5, §5.3: `ShipClass._deactivate_ai_tree` forwards to
+# Spec §5.2 B-E5, §5.3: ShipClass's detach (C since phase 2 Task 13) calls
 # `_h.aitree_deactivate_tree(root)`, which walks the rows in
 # `GetAllAIsInTree` order (self; `_ais` in list order; then
 # `_contained_ai`; duplicates kept): per node, LostFocus where `HasFocus()`,
@@ -593,20 +593,13 @@ def _status_gate(name, conds, contained):
     return gate
 
 
-def test_deactivate_ai_tree_forwards_to_the_native_binding():
-    """The Python body is gone: one statement, the binding's call."""
-    import ast
-    import inspect
-    import textwrap
+def test_the_detach_has_no_python_body():
+    """The Python forwarder is gone (C runtime phase 2 Task 13): ShipClass's
+    C SetAI / ClearAI call the tree detach's C function
+    (native/src/host/ships_native.cc retire_ai_tree); tests call its
+    binding."""
     assert hasattr(_h, "aitree_deactivate_tree")
-    fn = ast.parse(textwrap.dedent(
-        inspect.getsource(ShipClass._deactivate_ai_tree))).body[0]
-    body = [st for st in fn.body if not (
-        isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant))]
-    assert len(body) == 1, ast.dump(fn)
-    call = body[0].value
-    assert isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-    assert call.func.attr == "aitree_deactivate_tree"
+    assert not hasattr(ShipClass, "_deactivate_ai_tree")
 
 
 def test_the_detach_runs_lostfocus_before_setinactive_in_tree_order():
@@ -625,7 +618,7 @@ def test_the_detach_runs_lostfocus_before_setinactive_in_tree_order():
     # the leaf's own SetInactive hook runs after its LostFocus (its focus
     # already cleared)
     leaf._on_deactivated = lambda: log.append(("deactivated", leaf.HasFocus()))
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     assert log == [("Deactivate", "C"), ("LostFocus", "leaf"),
                    ("deactivated", 0)]
     assert leaf.HasFocus() == 0 and ai_fields.attr(leaf, "_got_focus_called") is False
@@ -644,7 +637,7 @@ def test_the_detach_visits_a_duplicate_twice_but_its_edges_once():
     del log[:]
     assert [n.GetName() for n in seq.GetAllAIsInTree()] == [
         "seq", "leaf", "leaf"]
-    ShipClass._deactivate_ai_tree(seq)
+    _h.aitree_deactivate_tree(seq)
     assert log == [("LostFocus", "leaf")]
 
 
@@ -652,7 +645,7 @@ def test_the_detach_writes_the_root_lists_even_when_never_walked():
     root = _leaf("never")
     with pytest.raises(AttributeError):
         ai_fields.attr(root, "_active_nodes")
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     assert ai_fields.attr(root, "_active_nodes") == [] and ai_fields.attr(root, "_focused_preprocessors") == []
 
 
@@ -677,7 +670,7 @@ def test_a_detach_with_no_hooks_makes_no_python_call():
     ai_fields.set(root, "_focused_preprocessors", [])
     ai_fields.set(root, "_active_nodes", [])
     before = _h.aitree_bridge_counts()
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     after = _h.aitree_bridge_counts()
     moved = {k: after[k] - before[k] for k in after
              if after[k] != before[k] and k not in ("walks",
@@ -734,7 +727,7 @@ def test_hooks_patched_late_on_a_class_a_base_or_an_instance_are_called(
         else:
             leaf._script_instance.LostFocus = lambda: lost()
             cond._instance.Deactivate = lambda: deact()
-        ShipClass._deactivate_ai_tree(gate)
+        _h.aitree_deactivate_tree(gate)
         assert log == ["Deactivate", "LostFocus"], (where, log)
 
 
@@ -749,12 +742,12 @@ def test_a_node_hook_patched_on_after_construction_is_called_by_the_detach(
         seen.append(self)
         stock(self)
     monkeypatch.setattr(ConditionalAI, "_on_deactivated", on_deactivated)
-    ShipClass._deactivate_ai_tree(gate)
+    _h.aitree_deactivate_tree(gate)
     assert seen == [gate]
     leaf = _leaf("own")
     ai_driver.tick_ai(leaf, 0.0)
     leaf._on_deactivated = lambda: seen.append("own")
-    ShipClass._deactivate_ai_tree(leaf)
+    _h.aitree_deactivate_tree(leaf)
     assert seen == [gate, "own"]
 
 
@@ -809,7 +802,7 @@ def test_a_node_removed_by_a_hook_is_released_with_the_list(monkeypatch):
     was = gc.isenabled()
     gc.disable()
     try:
-        ShipClass._deactivate_ai_tree(root)
+        _h.aitree_deactivate_tree(root)
     finally:
         if was:
             gc.enable()
@@ -831,7 +824,7 @@ def test_a_lostfocus_exception_is_reported_and_a_base_exception_propagates(
     gate = _gated([TGCondition()])
     gate.SetContainedAI(leaf)
     ai_driver.tick_ai(gate, 0.0)
-    ShipClass._deactivate_ai_tree(gate)
+    _h.aitree_deactivate_tree(gate)
     assert reports == [(leaf, ValueError)]
     assert leaf.HasFocus() == 0 and not ai_fields.attr(leaf, "_is_active_in_tree")
     assert ai_fields.attr(gate, "_active_nodes") == []
@@ -848,7 +841,7 @@ def test_a_lostfocus_exception_is_reported_and_a_base_exception_propagates(
     gate2.SetContainedAI(leaf2)
     ai_driver.tick_ai(gate2, 0.0)
     with pytest.raises(Stop):
-        ShipClass._deactivate_ai_tree(gate2)
+        _h.aitree_deactivate_tree(gate2)
     assert ai_fields.attr(leaf2, "_is_active_in_tree")           # never reached its SetInactive
     assert ai_fields.attr(gate2, "_active_nodes") != []          # the lists were not cleared
 
@@ -859,14 +852,14 @@ def test_a_cyclic_tree_raises_recursion_error_before_any_hook():
     seq.AddAI(_focus_leaf("leaf", log))
     seq.AddAI(seq)
     with pytest.raises(RecursionError):
-        ShipClass._deactivate_ai_tree(seq)
+        _h.aitree_deactivate_tree(seq)
     assert log == []
 
 
 def test_a_root_with_no_row_is_detached_through_its_attributes():
     """An AI slot holding a non-engine object (the tests' `object()`
     markers): no GetAllAIsInTree, nothing to do, as before."""
-    assert ShipClass._deactivate_ai_tree(object()) is None
+    assert _h.aitree_deactivate_tree(object()) is None
 
 
 def test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree():
@@ -884,7 +877,7 @@ def test_a_foreign_node_lists_its_tree_through_get_all_ais_in_tree():
     root.AddAI(foreign, 0)
     ai_fields.set(hidden, "_has_focus", True)
     d0 = _h.aitree_bridge_counts()
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     assert _h.aitree_bridge_counts()["tree_nodes"] - d0["tree_nodes"] == 1
     assert log == [("LostFocus", "hidden")]
 
@@ -902,7 +895,7 @@ def test_off_the_main_thread_the_detach_is_refused(monkeypatch):
     code = nc._push_code("PUSH_INT")
     monkeypatch.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
     with pytest.raises(RuntimeError, match="main thread"):
-        ShipClass._deactivate_ai_tree(leaf)
+        _h.aitree_deactivate_tree(leaf)
     assert log == []
     monkeypatch.undo()
     nc.drain()
@@ -979,7 +972,7 @@ def _both(monkeypatch, scenario):
     released at its return (the accepted divergence, B4 review (1)); the
     ORDER of the releases is what is compared."""
     out = []
-    for detach in (_old_detach, ShipClass._deactivate_ai_tree):
+    for detach in (_old_detach, _h.aitree_deactivate_tree):
         log = []
 
         def lost(node, _log=log):
@@ -1104,7 +1097,7 @@ def test_a_patched_get_all_ais_in_tree_on_a_stock_tree_is_not_called(
     else:
         monkeypatch.setattr(PriorityListAI, "GetAllAIsInTree", patched)
     d0 = _h.aitree_bridge_counts()
-    ShipClass._deactivate_ai_tree(root)
+    _h.aitree_deactivate_tree(root)
     assert _h.aitree_bridge_counts()["tree_nodes"] == d0["tree_nodes"]
     assert log == [("LostFocus", "leaf")]
 

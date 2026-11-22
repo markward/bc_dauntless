@@ -237,6 +237,16 @@ PyObject* post_alert(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+}  // namespace
+
+int post_alert_level(PyObject* ship, PyObject* level) {
+    DAUNTLESS_REQUIRE_GIL("tick_queues post_alert_level");
+    store().alerts.emplace_back(Py_NewRef(ship), Py_NewRef(level));
+    return 0;
+}
+
+namespace {
+
 PyObject* post_group(PyObject*, PyObject* group) {
     DAUNTLESS_REQUIRE_GIL("tick_queues post_group");
     std::vector<PyObject*>& groups = store().groups;

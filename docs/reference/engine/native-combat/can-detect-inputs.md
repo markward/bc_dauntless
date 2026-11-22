@@ -2,6 +2,8 @@
 
 # `can_detect` port map: native combat step K1 / §7.6 items 2-4
 
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
+
 Worktree: `/Users/mward/Documents/Projects/bc_dauntless/.claude/worktrees/anim-visibility` at `7c6ece598` (branch perf/native-combat docs head).
 Read-only survey, done 2026-10-31. All line numbers are for this tree. Interpreter: CPython **3.11.15** (`.venv`).
 Abbreviations: `sd` = `engine/appc/sensor_detection.py`, `subs` = `engine/appc/subsystems.py`, `occ` = `engine/appc/sensor_occlusion.py`.

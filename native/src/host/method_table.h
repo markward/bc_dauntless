@@ -55,8 +55,6 @@
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
 //   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
-//   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
-//                    GetWorldRotation (:348, :382)                     T13
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
 //                    (:96, :127)                                       T19
 //   host_bindings.cc  the native target rating calls
@@ -92,6 +90,12 @@
 // a patch of the DECLARING class is never called either (Task 9 fix round
 // 1, review I2). Only an object no App class on whose MRO declares the
 // name -- a test double, a template's data bag -- is asked by attribute.)
+// (Task 13 removed GetRelativePositionInfo's GetWorldLocation /
+// GetWorldRotation: the store getters' C functions are read, always. The
+// ship family's own C methods (ships_native.h) call each other's C functions
+// and, on another App object, the C function resolve_fixed finds; until
+// Task 11 a weapon or weapon system is still called by attribute -- its
+// family is Python there (ships_native.h THE WEAPON JOIN).)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):

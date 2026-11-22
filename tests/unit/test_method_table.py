@@ -71,16 +71,19 @@ BASE = (
     # (no attribute holds it); the docstring is unchanged.
     ('engine.appc.objects', 'ObjectClass', 'GetContainingSet', 'fixed', 'ObjectClass.GetContainingSet',
      'objects::get_containing_set', 'METH_NOARGS', 'c69d52556c44'),
-    ('engine.appc.ships', 'ShipClass', 'GetAI', 'slot', '_ai',
-     None, 'METH_NOARGS', '68f29222de76'),
-    ('engine.appc.ships', 'ShipClass', 'GetShields', 'slot', '_shield_subsystem',
-     None, 'METH_NOARGS', 'ed88fd8c16c9'),
-    ('engine.appc.ships', 'ShipClass', 'GetHull', 'slot', '_hull',
-     None, 'METH_NOARGS', '0af440f6cecc'),
-    ('engine.appc.ships', 'ShipClass', 'GetCloakingSubsystem', 'slot', '_cloaking_subsystem',
-     None, 'METH_NOARGS', '082069814ec8'),
-    ('engine.appc.ships', 'ShipClass', 'GetTarget', 'slot', '_target',
-     None, 'METH_NOARGS', 'ee678b322f6d'),
+    # C runtime phase 2 Task 13: the ship's row-backed state read by C
+    # functions (ships_native.h), no longer the slot reads of the bridge's
+    # owned descriptors; the docstrings are unchanged.
+    ('engine.appc.ships', 'ShipClass', 'GetAI', 'fixed', 'ShipClass.GetAI',
+     'ships::get_ai', 'METH_NOARGS', '68f29222de76'),
+    ('engine.appc.ships', 'ShipClass', 'GetShields', 'fixed', 'ShipClass.GetShields',
+     'ships::get_shield', 'METH_NOARGS', 'ed88fd8c16c9'),
+    ('engine.appc.ships', 'ShipClass', 'GetHull', 'fixed', 'ShipClass.GetHull',
+     'ships::get_hull', 'METH_NOARGS', '0af440f6cecc'),
+    ('engine.appc.ships', 'ShipClass', 'GetCloakingSubsystem', 'fixed', 'ShipClass.GetCloakingSubsystem',
+     'ships::get_cloak', 'METH_NOARGS', '082069814ec8'),
+    ('engine.appc.ships', 'ShipClass', 'GetTarget', 'fixed', 'ShipClass.GetTarget',
+     'ships::get_target', 'METH_NOARGS', 'ee678b322f6d'),
     # C runtime phase 2 Task 17: the record's ship member, a C function
     # (was the `_ship` slot getter).
     ('engine.appc.ai', 'ArtificialIntelligence', 'GetShip', 'fixed', 'ArtificialIntelligence.GetShip',
@@ -360,7 +363,6 @@ ENGINE = {
         "RemoveBroadcastHandlerForInstance", "GetBroadcastHandlers",
         "GetBroadcastMethodHandlers", "GetBroadcastMethodIndex",
         "RemoveAllBroadcastHandlers", "RemoveBroadcastHandlersIf")},
-    ("CloakingSubsystem", "_set_transition_duration"): "T13",
     ("TGTimerManager", "tick"): "T20",
     ("TGTimerManager", "get_time"): "T20",
     **{("TimeSliceProcessManager", n): "T20" for n in (
@@ -375,11 +377,13 @@ ENGINE = {
 #: Task 7: every App method of the 29 property classes; Task 8: every App
 #: method of ObjectClass, PhysicsObjectClass, DamageableObject, ObjectGroup
 #: and ObjectGroupWithInfo; Task 9: the moved subsystem classes' and
-#: WeaponSystem's three aggregate predicates; Task 17: every App method of
+#: WeaponSystem's three aggregate predicates (Task 13 deleted the cloak's
+#: _set_transition_duration); Task 13: ShipClass's 82 non-motion methods;
+#: Task 17: every App method of
 #: the AI node, condition and handler classes, 85 entries where Task 6 had
 #: 5).
-ADDED = {"property": 233, "object": 101, "subsystem": 177, "weapon": 3,
-         "ai": 80}
+ADDED = {"property": 233, "object": 101, "subsystem": 176, "weapon": 3,
+         "ship": 82, "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -456,6 +460,22 @@ EXTENSIONS = {
         "_owning_ship",)},
     *{("WeaponSystem", n) for n in (
         "IsDamaged", "IsDestroyed",)},
+    # C runtime phase 2 Task 13: ShipClass's engine-facing names, where the
+    # deleted Python methods sat (ships_native.h).
+    *{("ShipClass", n) for n in (
+        "GetGenus", "SetGenus", "GetSpecies", "SetSpecies", "GetShipName",
+        "SetShipName", "GetAIString", "SetAIString", "GetDamageResolution",
+        "SetDamageResolution", "GetModelFilename", "SetModelFilename",
+        "IsStationary", "SetStationary", "IsImmobile",
+        "GetDeathExplosionSound", "SetDeathExplosionSound", "GetSpecularKs",
+        "_attach_subsystem", "AddPoweredConsumer", "SetSensorSubsystem",
+        "SetImpulseEngineSubsystem", "SetWarpEngineSubsystem",
+        "SetTorpedoSystem", "SetPhaserSystem", "SetPulseWeaponSystem",
+        "SetTractorBeamSystem", "GetShieldSubsystem", "SetShieldSubsystem",
+        "SetPowerSubsystem", "SetRepairSubsystem", "IsTryingToCloak",
+        "SetCloakingSubsystem", "SetHull", "GetObjectEmitters",
+        "set_manual_target_offset", "is_using_target_offset",
+        "IsImmuneToDamage")},
     # C runtime phase 2 Task 17: the AI family's accessors and edge hooks
     # where the deleted Python methods sat (the engine's, never BC's).
     *{("ConditionScript", n) for n in (

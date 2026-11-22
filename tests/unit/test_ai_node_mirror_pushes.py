@@ -426,28 +426,21 @@ def test_set_ai_and_clear_ai_write_ai_root_and_has_ai():
     assert (read(ship, "ai_root"), read(ship, "has_ai")) == (-1, 0)
 
 
-def test_the_root_write_sets_the_ref_then_has_ai(monkeypatch):
-    """Task 3 review i2's pin, as an owned write (Stage 7c): one write of
-    `_ai` is the OwnedRef's ref store, then `has_ai`."""
+def test_the_root_write_sets_the_ref_and_has_ai_in_the_record(monkeypatch):
+    """Task 3 review i2's pin, since C runtime phase 2 Task 13: SetAI is C
+    and writes the ship's row itself, ai_root and has_ai together, through
+    no generic binding (the deleted owned write's combat_set_ref /
+    combat_set_i pair)."""
     ship = _ship()
     a = PlainAI(ship)
     seen = []
-    real_ref, real_i = native_combat._h.combat_set_ref, \
-        native_combat._h.combat_set_i
-
-    def set_ref(h, f, v):
-        seen.append(("ref", h, f))
-        return real_ref(h, f, v)
-
-    def set_i(h, f, v):
-        seen.append(("i", h, f))
-        return real_i(h, f, v)
-    monkeypatch.setattr(_h, "combat_set_ref", set_ref)
-    monkeypatch.setattr(_h, "combat_set_i", set_i)
+    for name in ("combat_set_ref", "combat_set_i"):
+        real = getattr(_h, name)
+        monkeypatch.setattr(_h, name, lambda *args, _n=name, _r=real:
+                            (seen.append(_n), _r(*args))[1])
     ship.SetAI(a)
-    fid = native_combat._fid
-    assert [s for s in seen if s[1] == slot(ship)] == [
-        ("ref", slot(ship), fid("ai_root")), ("i", slot(ship), fid("has_ai"))]
+    assert seen == []
+    assert (read(ship, "ai_root"), read(ship, "has_ai")) == (slot(a), 1)
 
 
 # ── before configure, and the walk's own writes ──────────────────────────────

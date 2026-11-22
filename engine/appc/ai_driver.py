@@ -447,7 +447,7 @@ def _activate_builder(ai: BuilderAI) -> None:
 # double) posts nothing; an Exception building or posting the event is
 # logged (dev_mode.log_swallowed "fire ET_AI_DONE") and swallowed. The name
 # stays a module global: the roster's root end calls it by name, and
-# ShipClass._retire_ai_tree imports it.
+# ShipClass's C SetAI / ClearAI call it by that name (ships_native.cc).
 fire_ai_done = _aitree("ai_fire_ai_done")
 
 
@@ -588,7 +588,7 @@ def _note_due_ret(when: float) -> bool:
 # What stays here is what a Python caller outside the walk uses: the roster
 # and walk entry points (tick_all_ai, tick_ai), the seven `_tick_*` handlers
 # (`_resolve_dispatch` answers them, the DAUNTLESS_AI_BREAKDOWN
-# `_timed_dispatch` calls them, a foreign type's handler may too), `_dispatch_lost_focus` (ships._deactivate_ai_tree) and the two S2
+# `_timed_dispatch` calls them, a foreign type's handler may too), `_dispatch_lost_focus` (ShipClass's C detach, ships_native.cc) and the two S2
 # entry points. The forwarders with no Python caller (`_dispatch_ai`, the
 # focus helpers, the reconcilers, `_dispatch_priority_child`,
 # `_condition_statuses`, `_any_condition`) are gone with the gates that read
@@ -672,7 +672,7 @@ def _tick_builder(ai, game_time: float) -> int:
 def _dispatch_lost_focus(node) -> None:
     """Call the node's script instance's LostFocus() (if any) and clear the
     focus latches so a later re-entry re-fires GotFocus(). Also called by
-    ships._deactivate_ai_tree. A forwarder (Stage 9+10 Task B2): on the main
+    ShipClass's C detach (ships_native.cc). A forwarder (Stage 9+10 Task B2): on the main
     thread the walk core's body (ai_walk.h THE FOCUS EDGES), which calls
     Python only for a LostFocus the rows cannot rule out; a node with no
     AiNode row raises TypeError."""

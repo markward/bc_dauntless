@@ -479,6 +479,3 @@ EXTENSION(CloakingSubsystem, GetTransitionFraction, "ours: the cloak's visual pr
 METHOD(CloakingSubsystem, _force_decloak, subsystems::cl_force_decloak, METH_NOARGS)
 DOC(CloakingSubsystem, _force_decloak, "CLOAKING / CLOAKED snap to DECLOAKED; ET_DECLOAK_COMPLETED when it was fully cloaked.")
 EXTENSION(CloakingSubsystem, _force_decloak, "ours: the cloak's visual progress and forced decloak (the renderer, the native piece's delivery), where the deleted Python methods sat")
-METHOD(CloakingSubsystem, _set_transition_duration, subsystems::cl_set_transition_duration, METH_O)
-DOC(CloakingSubsystem, _set_transition_duration, "float(v): the transition length (SetupProperties' CloakStrength scaling).")
-ENGINE(CloakingSubsystem, _set_transition_duration, "T13: SetupProperties' CloakStrength scaling writes the transition length; it writes the record itself when it is C")

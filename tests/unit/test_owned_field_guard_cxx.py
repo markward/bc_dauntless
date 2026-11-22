@@ -26,8 +26,49 @@ HOST = PROJECT_ROOT / "native" / "src" / "host"
 
 _KEY = "FieldRef: the C getters' replica (getters_owned.cc) of the descriptor"
 
+#: C runtime phase 2 Task 13 (ships_native.h): the ship's row-backed state.
+_SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
+              "itself; the literal names the descriptor's dict copy it pops "
+              "and its `<name>_keep` (the deleted Owned* write's side "
+              "effects) or the AttributeError of a missing Python-object slot")
+_SHIPS_WEAPON = ("SetupProperties' pass 4 writes a child weapon's field by "
+                 "attribute (THE WEAPON JOIN: the weapon family is Python "
+                 "until Task 11, so its descriptor runs)")
+
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
+    ("ships_native.cc", "_ai"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_alert_level"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_charge_level"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_cloaking_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_cooldown_time"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_hull"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_hurtable"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_immediate_delay"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_impulse_engine_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_invincible"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_manual_target_offset"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_max_charge"): (2, _SHIPS_WEAPON),
+    ("ships_native.cc", "_max_ready"): (2, _SHIPS_WEAPON),
+    ("ships_native.cc", "_min_firing_charge"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_normal_discharge_rate"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_num_ready"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_phaser_system"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_power_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_powered_consumers"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_pulse_weapon_system"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_recharge_rate"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_reload_delay"): (1, _SHIPS_WEAPON),
+    ("ships_native.cc", "_repair_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_sensor_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_shield_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_stationary"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_target"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_target_subsystem"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_torpedo_system"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_tractor_beam_system"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_use_target_offset"): (1, _SHIPS_ROW),
+    ("ships_native.cc", "_warp_engine_subsystem"): (1, _SHIPS_ROW),
     ("getters_rows.cc", "_velocity"): (
         2, "the ObjectClass family's velocity: the native record's (C "
            "runtime phase 2 Task 8, objects_native.h); the two literals are "

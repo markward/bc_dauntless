@@ -147,7 +147,9 @@ def test_configure_pushes_values_written_before_it():
     the parked record holds them; configure() gives the ships their rows and
     the record moves in; an absent space stays absent."""
     nc._unconfigure()
-    a, b = _ship("A"), _ship("B")
+    # Bare ships: ShipClass_Create's slot setters refuse a ship with no
+    # native record (C runtime phase 2 Task 13, ruling T14-1).
+    a, b = App.ShipClass(), App.ShipClass()
     a.SetAngularVelocity(TGPoint3(0.0, 0.75, 0.0), MODEL)
     obj_members.put(b, _angular_velocity=None)
     assert _h.object_members(a)["row"] is False  # no row yet: parked

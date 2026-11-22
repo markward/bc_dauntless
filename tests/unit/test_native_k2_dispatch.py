@@ -327,7 +327,9 @@ class World:
                         self.label(d.get("_target")),
                         _hx(d.get("_beam_on_countdown"))))
         for s in self.order:
-            g = s.GetPhaserSystem()
+            # The slot itself: a ship with no row refuses its C getter
+            # (C runtime phase 2 Task 13); the recorder reads either way.
+            g = s._phaser_system
             if g is None:
                 continue
             d = AttrView(g)
@@ -337,8 +339,9 @@ class World:
                         tuple(self.label(t) for t in d.get("_target_list")),
                         _hx(d.get("_last_group_fired"))))
         for s in self.order:
+            # The slot itself (a ship with no row refuses its C getter).
             row.append((self.label(s),
-                        _hx(float(s.GetHull().GetCondition()))))
+                        _hx(float(s._hull.GetCondition()))))
         self.log.append(row)
 
     def tick(self, before=None):
@@ -1257,7 +1260,9 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             w.set.AddObjectToSet(bare, "Bare")
             bare.SetPhaserSystem(None)
             assert _h.combat_dump(nc.slot(bare))["_phaser_system"] == -1
-            norow = _unregistered(mp, lambda: App.ShipClass_Create("NoRow"))
+            # A bare ship never registered: ShipClass_Create's slot setters
+            # refuse a ship with no native record (C runtime phase 2 Task 13).
+            norow = _unregistered(mp, lambda: App.ShipClass())
             ships = w.order + [bare, norow]
 
             handles = _scan_rows(ships)

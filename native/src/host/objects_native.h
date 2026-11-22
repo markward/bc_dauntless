@@ -100,6 +100,15 @@ const dauntless::combat::ObjectRow* record_of(PyObject* o);
 dauntless::combat::ObjectRow* damageable_record(PyObject* o, bool* row);
 void wrote();
 
+// The ship family's member access (C runtime phase 2 Task 13,
+// ships_native.cc): `self`'s record -- its row, else its parked record, made
+// with every family default when it has none -- for a writer of a member no
+// kernel reads (THE MAIN-THREAD RULE first, then the record; no tripwire,
+// no epoch bump), or for a reader (no thread check). nullptr with the error
+// (off the main thread; a stale handle).
+dauntless::combat::ObjectRow* member_record(PyObject* self, const char* method);
+dauntless::combat::ObjectRow* member_record_read(PyObject* self);
+
 // THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
 // setters' own check, objects_native.cc): 0 on the main thread, else -1
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.

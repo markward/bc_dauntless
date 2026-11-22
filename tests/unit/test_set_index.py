@@ -253,9 +253,11 @@ def test_reset_forgets_every_set():
         import _dauntless_host as _h
         from engine.appc import set_index
         from engine.appc.sets import SetClass
-        from engine.appc.ships import ShipClass_Create
+        from engine.appc.ships import ShipClass
         s = SetClass()
-        s.AddObjectToSet(ShipClass_Create("A"), "A")
+        # A bare ship: before configure() a ship has no native record and
+        # ShipClass_Create's slot setters refuse (C runtime phase 2 Task 13).
+        s.AddObjectToSet(ShipClass(), "A")
         assert _h.set_index_tracked()["sets"] >= 1
         set_index.reset()
         t = _h.set_index_tracked()

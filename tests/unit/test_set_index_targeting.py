@@ -381,4 +381,8 @@ def test_target_has_one_writer():
         for fn in [n for n in ast.walk(cls) if isinstance(n, ast.FunctionDef)]:
             if _target_writes(fn):
                 owners.add(fn.name)
-    assert owners == {"__init__", "SetTarget"}, owners
+    # SetTarget is C since C runtime phase 2 Task 13 (ships_native.cc
+    # set_target, which tells the set index first); __init__'s default stays.
+    assert owners == {"__init__"}, owners
+    import _dauntless_host as _h
+    assert "SetTarget" in dict(_h.method_table("ShipClass"))

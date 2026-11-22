@@ -1,0 +1,181 @@
+// native/src/host/ships_native.h
+//
+// SHIPCLASS'S NON-MOTION SURFACE AND SetupProperties ARE C (C runtime phase 2
+// Task 13, Track 3; spec docs/superpowers/specs/2026-11-21-c-runtime-phase2-
+// native-objects-design.md §5.1, §5.2, §10; recon r1-object-ship.md §1.7).
+//
+// engine/appc/ships.py's ShipClass is a shadow over native state for its
+// identity, flags, targets, AI attachment, subsystem slots, alert level,
+// death script and SetupProperties; its motion surface is Task 14's
+// (ship_motion_native.*), its in-system warp Task 15's, its articulation
+// Task 16's.
+//
+//   THE IDENTITY MEMBERS. Genus, species, affiliation, damage resolution,
+//   the specular coefficient, the net player id and the docked / destroy-
+//   broken-systems flags are members of the ship's native object record
+//   (dauntless/combat/object_members.h, ObjectMembers' ShipClass part): its
+//   Object row, else THE PARKED RECORD (objects_native.h), so they survive a
+//   lost row like every ObjectClass member. The strings (ship name, AI
+//   string, model file, death explosion sound, death script), the raw net
+//   type and the object emitters are Python objects, held in the instance
+//   dict (spec §10's Python-object slots).
+//
+//   THE ROW-BACKED STATE. The target, the target subsystem, the manual aim
+//   offset and its flag, the AI root, the twelve subsystem slots and the
+//   powered-consumer list, the hurtable / invincible / stationary flags and
+//   the alert level are the ship's Object row fields the kernels read. The C
+//   methods read and write them there, in the rows' encodings with the
+//   deleted Python bodies' side effects (a slot's mount-order push, the warp
+//   slot's arriving push, has_target, has_ai, the `<name>_keep` liveness
+//   keep and its -2 answer). A ship with no live Object row raises
+//   RuntimeError "<Class>.<method>: the ship has no native record" after
+//   the thread check (ruling T14-1: never an attribute fallback). The owned
+//   descriptors over these fields (native_combat.Owned*) are the bridge's,
+//   kept for the Python that still reads or writes the attribute
+//   (ai_teardown, rocks, tests) until Task 20 deletes them; they read the
+//   same row, so both answer alike.
+//
+//   NATIVE CALLS (THE RULE, method_table.h). A method of another App object
+//   (a subsystem's SetMaxCondition, a property's GetMass, the cloak's
+//   IsTryingToCloak) is called through the C function the method table
+//   installed on the first App class of its MRO (method_table::resolve_
+//   fixed); a patch, a subclass override or an instance attribute is never
+//   consulted. Two exceptions, both callouts by attribute: an object whose
+//   MRO declares no such C function (a test double, an ObjectEmitter, a
+//   menu), and THE WEAPON JOIN -- a weapon or weapon system (engine.appc.
+//   weapon_subsystems' Weapon / WeaponSystem), whose family is still Python
+//   until Task 11 (PulseWeapon.SetProperty, StopFiring, GetNumWeapons,
+//   SetSingleFire, ... are Python overrides there); Task 11 deletes the
+//   branch (`weapon_family`, ships_native.cc).
+//
+//   CALLOUTS (SDK-forced or engine Python that does not move here), each by
+//   name at call time as the deleted body made it: every event post through
+//   App.g_kEventManager.AddEvent (ET_TARGET_WAS_CHANGED, unguarded);
+//   set_index.on_target_changed; the target menu's rows (SetTarget's
+//   headless fallback, swallowed); ai_teardown.release_tree (SDK __del__
+//   teardown); the ship's own `_end_in_system_warp` (THE TRAVEL JOIN: Python
+//   in this tree, Task 15's C function at the lane join); the projectile
+//   modules (`__import__`, GetName / GetLaunchSpeed / GetPowerCost); the
+//   subsystem, weapon and ObjectEmitter constructors; native_combat's
+//   push_mount_order / push_arriving / push_posed_parts (the bridge, Task
+//   20); rocks.rock.maybe_become_rock (Task 12); events._resolve_handler and
+//   the death script; dev_mode.log_swallowed.
+//
+// THREADS -- THE MAIN-THREAD RULE: every record write (each setter, SetAI,
+// ClearAI, SetTarget, SetAlertLevel, SetupProperties) is refused off the
+// main thread with RuntimeError "<Class>.<method>: ... nothing was
+// written", the thread checked FIRST; a row-backed write then refuses
+// while a released compute runs (THE COMPUTE TRIPWIRE, mirror.h). Reads
+// answer on any thread. The GIL is held throughout.
+#pragma once
+
+#include <Python.h>
+
+namespace dauntless::host::ships {
+
+// Adds the module surface (ship_resolve_torpedo_ammo). 0, or -1.
+int install(PyObject* module);
+
+// ── The method table's C functions (methods/ship.def) ──────────────────────
+using Fast = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
+
+// Identity and flags.
+PyObject* get_genus(PyObject* self, PyObject*);
+PyObject* set_genus(PyObject* self, PyObject* v);
+PyObject* get_species(PyObject* self, PyObject*);
+PyObject* set_species(PyObject* self, PyObject* v);
+PyObject* get_affiliation(PyObject* self, PyObject*);
+PyObject* set_affiliation(PyObject* self, PyObject* v);
+PyObject* get_ship_name(PyObject* self, PyObject*);
+PyObject* set_ship_name(PyObject* self, PyObject* v);
+PyObject* get_ai_string(PyObject* self, PyObject*);
+PyObject* set_ai_string(PyObject* self, PyObject* v);
+PyObject* get_damage_resolution(PyObject* self, PyObject*);
+PyObject* set_damage_resolution(PyObject* self, PyObject* v);
+PyObject* get_model_filename(PyObject* self, PyObject*);
+PyObject* set_model_filename(PyObject* self, PyObject* v);
+PyObject* is_stationary(PyObject* self, PyObject*);
+PyObject* set_stationary(PyObject* self, PyObject* v);
+PyObject* is_immobile(PyObject* self, PyObject*);
+PyObject* get_death_explosion_sound(PyObject* self, PyObject*);
+PyObject* set_death_explosion_sound(PyObject* self, PyObject* v);
+PyObject* get_specular_ks(PyObject* self, PyObject*);
+PyObject* set_specular_ks(PyObject* self, PyObject* v);
+PyObject* set_net_type(PyObject* self, PyObject* v);
+PyObject* get_net_type(PyObject* self, PyObject*);
+PyObject* get_net_player_id(PyObject* self, PyObject*);
+PyObject* set_net_player_id(PyObject* self, PyObject* v);
+PyObject* is_player_ship(PyObject* self, PyObject*);
+PyObject* get_ship_property(PyObject* self, PyObject*);
+PyObject* is_docked(PyObject* self, PyObject*);
+PyObject* set_docked(PyObject* self, PyObject* v);
+PyObject* is_destroy_broken_systems(PyObject* self, PyObject*);
+PyObject* set_destroy_broken_systems(PyObject* self, PyObject* v);
+PyObject* is_invincible(PyObject* self, PyObject*);
+PyObject* set_invincible(PyObject* self, PyObject* v);
+PyObject* is_hurtable(PyObject* self, PyObject*);
+PyObject* set_hurtable(PyObject* self, PyObject* v);
+PyObject* is_immune_to_damage(PyObject* self, PyObject*);
+PyObject* set_death_script(PyObject* self, PyObject* v);
+PyObject* get_death_script(PyObject* self, PyObject*);
+PyObject* run_death_script(PyObject* self, PyObject*);
+
+// Alert level.
+PyObject* get_alert_level(PyObject* self, PyObject*);
+PyObject* set_alert_level(PyObject* self, PyObject* v);
+PyObject* process_event(PyObject* self, PyObject* event);
+
+// AI attachment.
+PyObject* get_ai(PyObject* self, PyObject*);
+PyObject* set_ai(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);
+PyObject* clear_ai(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                   PyObject* kwnames);
+
+// Targets.
+PyObject* get_target(PyObject* self, PyObject*);
+PyObject* set_target(PyObject* self, PyObject* target);
+PyObject* get_target_subsystem(PyObject* self, PyObject*);
+PyObject* set_target_subsystem(PyObject* self, PyObject* s);
+PyObject* get_target_offset_tg(PyObject* self, PyObject*);
+PyObject* use_target_offset_tg(PyObject* self, PyObject* v);
+PyObject* set_manual_target_offset(PyObject* self, PyObject* offset);
+PyObject* is_using_target_offset(PyObject* self, PyObject*);
+
+// Subsystem slots.
+PyObject* attach_subsystem(PyObject* self, PyObject* s);
+PyObject* add_powered_consumer(PyObject* self, PyObject* s);
+PyObject* get_sensor(PyObject* self, PyObject*);
+PyObject* set_sensor(PyObject* self, PyObject* s);
+PyObject* get_impulse(PyObject* self, PyObject*);
+PyObject* set_impulse(PyObject* self, PyObject* s);
+PyObject* get_warp(PyObject* self, PyObject*);
+PyObject* set_warp(PyObject* self, PyObject* s);
+PyObject* get_torpedo(PyObject* self, PyObject*);
+PyObject* set_torpedo(PyObject* self, PyObject* s);
+PyObject* get_phaser(PyObject* self, PyObject*);
+PyObject* set_phaser(PyObject* self, PyObject* s);
+PyObject* get_pulse(PyObject* self, PyObject*);
+PyObject* set_pulse(PyObject* self, PyObject* s);
+PyObject* get_tractor(PyObject* self, PyObject*);
+PyObject* set_tractor(PyObject* self, PyObject* s);
+PyObject* get_shield(PyObject* self, PyObject*);
+PyObject* set_shield(PyObject* self, PyObject* s);
+PyObject* get_power(PyObject* self, PyObject*);
+PyObject* set_power(PyObject* self, PyObject* s);
+PyObject* get_repair(PyObject* self, PyObject*);
+PyObject* set_repair(PyObject* self, PyObject* s);
+PyObject* get_cloak(PyObject* self, PyObject*);
+PyObject* set_cloak(PyObject* self, PyObject* s);
+PyObject* get_hull(PyObject* self, PyObject*);
+PyObject* set_hull(PyObject* self, PyObject* s);
+PyObject* get_weapon_system_group(PyObject* self, PyObject* group);
+PyObject* stop_firing_weapons(PyObject* self, PyObject*);
+PyObject* is_trying_to_cloak(PyObject* self, PyObject*);
+PyObject* get_subsystems(PyObject* self, PyObject*);
+PyObject* get_object_emitters(PyObject* self, PyObject*);
+PyObject* get_subsystem_by_property(PyObject* self, PyObject* prop);
+
+// Setup.
+PyObject* setup_properties(PyObject* self, PyObject*);
+
+}  // namespace dauntless::host::ships

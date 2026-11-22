@@ -420,7 +420,14 @@ def test_in_system_warp_truthiness_is_pythons():
 def _cloak(ship, state):
     from engine.appc.subsystems import CloakingSubsystem
     c = CloakingSubsystem("Cloaking Device")
-    ship.SetCloakingSubsystem(c)
+    if handle_of(ship) is None:
+        # Before configure() a ship has no native record and its slot
+        # setters refuse (C runtime phase 2 Task 13, ruling T14-1): the
+        # attach written as the bridge's owned descriptor holds it.
+        c.SetParentShip(ship)
+        ship._cloaking_subsystem = c
+    else:
+        ship.SetCloakingSubsystem(c)
     _sm.put(c, _cloak_state=state)
     return c
 
@@ -434,7 +441,7 @@ def test_is_cloaked_in_every_mode(mode, monkeypatch):
             s = _ship()
             _cloak(s, state)
             ships.append(s)
-        return ships + [s.GetCloakingSubsystem() for s in ships[1:]]
+        return ships + [s._cloaking_subsystem for s in ships[1:]]
     objs = _build(mode, monkeypatch, make)
     ships, cloaks = objs[:5], objs[5:]
     for o, w in zip(ships, [0, 0, 0, 1, 0]):
@@ -690,8 +697,7 @@ def test_the_getters_run_no_descriptor_code(mode, monkeypatch):
     def make():
         p, s = PhysicsObjectClass(), _ship()
         s._acceleration = (1.0, 2.0, 3.0)
-        _cloak(s, 2)
-        return [p, s, s.GetCloakingSubsystem()]
+        return [p, s, _cloak(s, 2)]
     p, s, c = _build(mode, monkeypatch, make)
 
     def calls():

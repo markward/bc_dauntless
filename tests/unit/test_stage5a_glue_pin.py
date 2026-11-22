@@ -64,14 +64,23 @@ ALLOWED = {
     ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): "SelectTarget init, first visit",
     ("engine.appc.events", "TGPythonInstanceWrapper.SetPyWrapper"): "SelectTarget init, first visit",
     ("engine.appc.events", "_validate_event_type"): "SelectTarget init, first visit",
-    ("engine.appc.ships", "ShipClass.SetTarget"): "SelectTarget init, first visit",
+    # ShipClass.SetTarget is C since C runtime phase 2 Task 13
+    # (ships_native.cc): its callouts -- the set index, then the
+    # ET_TARGET_WAS_CHANGED event's App calls -- are entered in its place.
+    ("engine.appc.set_index", "on_target_changed"): "SelectTarget init, first visit",
+    ("engine.appc.events", "TGEvent_Create"): "SelectTarget init, first visit",
+    ("engine.appc.events", "TGEvent.SetEventType"): "SelectTarget init, first visit",
+    ("engine.appc.events", "TGEvent.SetSource"): "SelectTarget init, first visit",
+    ("engine.appc.events", "TGEvent.SetDestination"): "SelectTarget init, first visit",
     ("engine.appc.ai_driver", "_report_script_error"): "a script raised",
     # Stage 9+10 Task B5: the BuilderAI activation is C (ai_mutators.cc),
     # run by the walk directly; the one engine Python it calls by name is
     # the refreeze note, once per tree it builds.
     ("engine.core.gc_freeze", "note_growth"): "once per BuilderAI built",
     ("engine.appc.ai_driver", "fire_ai_done"): "root done",
-    ("engine.appc.ships", "ShipClass.ClearAI"): "root done",
+    # ShipClass.ClearAI is C since Task 13: its own callouts in its place.
+    ("engine.appc.ships", "ShipClass._end_in_system_warp"): "root done",
+    ("engine.appc.ai_teardown", "release_tree"): "root done",
     ("engine.appc.ai", "PlainAI.GetScriptInstance"): "_script_instance is None",
     # Stage 9+10 Task B7: the four activation-edge hooks
     # (ArtificialIntelligence's and ConditionalAI's `_on_activated` /
@@ -149,7 +158,11 @@ PER_SHIP = {
     # target group's SetEventFlag is a C method since Task 8: not entered).
     ("engine.appc.events", "TGPythonInstanceWrapper.__init__"): 1,
     ("engine.appc.events", "_validate_event_type"): 4,
-    ("engine.appc.ships", "ShipClass.SetTarget"): 1,
+    ("engine.appc.set_index", "on_target_changed"): 1,
+    ("engine.appc.events", "TGEvent_Create"): 1,
+    ("engine.appc.events", "TGEvent.SetEventType"): 1,
+    ("engine.appc.events", "TGEvent.SetSource"): 1,
+    ("engine.appc.events", "TGEvent.SetDestination"): 1,
 }
 
 

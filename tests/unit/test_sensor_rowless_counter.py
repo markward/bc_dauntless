@@ -75,11 +75,16 @@ def test_registered_pair_counts_native():
     assert sd.counts()["native"] == 0
 
 
-def test_rowless_observer_counts_python_rowless():
+def test_rowless_ship_observer_has_no_native_record():
+    """A ship observer with no row is counted Python, and that path reads
+    its sensors through ShipClass's C getter, which refuses a ship with no
+    native record (C runtime phase 2 Task 13, ruling T14-1; the row-less
+    rule itself goes with Task 20's python_rowless == 0)."""
     _s, a, b = _pair()
     forget_row(a)
     sd.reset_counts()
-    assert sd.can_detect(a, b) == sd._py_can_detect(a, b)
+    with pytest.raises(RuntimeError, match="the ship has no native record"):
+        sd.can_detect(a, b)
     c = sd.counts()
     assert c["python_rowless"] >= 1
     assert c["python_args"] == 0

@@ -19,6 +19,7 @@
 #include "properties_native.h"    // the property templates
 #include "objects_native.h"       // the ObjectClass family
 #include "set_iteration.h"        // SetClass iteration and lookup
+#include "ships_native.h"         // the ship family's non-motion surface
 #include "subsystem_match.h"      // the rating's match callbacks
 #include "subsystems_native.h"    // the subsystem family
 #include "subsystems_native_fns.h"  // its member accessors

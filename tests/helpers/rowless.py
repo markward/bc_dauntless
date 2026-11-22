@@ -85,3 +85,40 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
     # torpedoes in flight, as K3's next read would make them.
     from engine.appc import projectiles
     nc.torpedo_table_rebuild(projectiles._active)
+
+
+def ship_before_configure(name: str):
+    """ShipClass_Create's ship for a world built before the first
+    configure(), where a ship has no native record and its slot setters
+    refuse (C runtime phase 2 Task 13, ruling T14-1): the same ten
+    subsystems, attached as ShipClass._attach_subsystem attaches them (the
+    parent ship; a powered one joins the consumers in attach order), each
+    slot written through the bridge's owned descriptor, whose deferred push
+    the tests that use this pin (Task 20 deletes both)."""
+    from engine.appc import subsystems as ss
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName(name)
+    for attr, cls, label in (
+            ("_torpedo_system", ss.TorpedoSystem, "Torpedo System"),
+            ("_phaser_system", ss.PhaserSystem, "Phaser System"),
+            ("_pulse_weapon_system", ss.PulseWeaponSystem,
+             "Pulse Weapon System"),
+            ("_tractor_beam_system", ss.TractorBeamSystem,
+             "Tractor Beam System"),
+            ("_sensor_subsystem", ss.SensorSubsystem, "Sensor Subsystem"),
+            ("_impulse_engine_subsystem", ss.ImpulseEngineSubsystem,
+             "Impulse Engines"),
+            ("_warp_engine_subsystem", ss.WarpEngineSubsystem, "Warp Engines"),
+            ("_shield_subsystem", ss.ShieldSubsystem, "Shield Generator"),
+            ("_power_subsystem", ss.PowerSubsystem, "Power Plant"),
+            ("_repair_subsystem", ss.RepairSubsystem, "Engineering")):
+        sub = cls(label)
+        sub.SetParentShip(ship)
+        if isinstance(sub, ss.PoweredSubsystem) \
+                and sub not in ship._powered_consumers:
+            ship._powered_consumers = list(ship._powered_consumers) + [sub]
+        setattr(ship, attr, sub)
+        if attr == "_tractor_beam_system":
+            sub.TurnOn()
+    return ship

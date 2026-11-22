@@ -32,12 +32,10 @@ GETTERS = (
     ("App", "_TGTypedEvent", "GetSource", "_source"),
     # ObjectClass.GetContainingSet left the slot getters at C runtime phase
     # 2 Task 8: a C function over the native record (objects_native.h).
-    ("engine.appc.ships", "ShipClass", "GetAI", "_ai"),
-    ("engine.appc.ships", "ShipClass", "GetShields", "_shield_subsystem"),
-    ("engine.appc.ships", "ShipClass", "GetHull", "_hull"),
-    ("engine.appc.ships", "ShipClass", "GetCloakingSubsystem",
-     "_cloaking_subsystem"),
-    ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
+    # ShipClass.GetAI / GetShields / GetHull / GetCloakingSubsystem /
+    # GetTarget left the slot getters at C runtime phase 2 Task 13: C
+    # functions over the ship's Object row (ships_native.h);
+    # tests/unit/test_ships_native.py pins them.
     # ArtificialIntelligence.GetShip left this table with C runtime phase 2
     # Task 17: a METHOD of the native AI node now (methods/ai.def), its
     # `_ship` a C member; tests/unit/test_ai_native_objects.py pins it.

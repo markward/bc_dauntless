@@ -155,14 +155,20 @@ def test_pending_objects_get_rows_sets_first_with_refs_resolved():
     configure(); Stage 7a Task 3.)"""
     from engine.appc.subsystems import SensorSubsystem
     nc._unconfigure()
-    ship = App.ShipClass_Create("Deferred Warbird")
+    # A ship with no record refuses its slot setters (C runtime phase 2
+    # Task 13, ruling T14-1): the slot is written through the bridge's owned
+    # descriptor, whose deferred push is what this pins (Task 20 deletes
+    # both).
+    ship = App.ShipClass()
+    ship.SetName("Deferred Warbird")
     sensors = SensorSubsystem("Sensors")
-    ship.SetSensorSubsystem(sensors)
+    sensors.SetParentShip(ship)
+    ship._sensor_subsystem = sensors
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "deferred_rows")
     try:
         pset.AddObjectToSet(ship, "Deferred Warbird")
-        assert ship.GetSensorSubsystem() is sensors
+        assert ship._sensor_subsystem is sensors
         for o in (ship, pset, sensors):
             assert handle_of(o) is None
         nc.configure({})
