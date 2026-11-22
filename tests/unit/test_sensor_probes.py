@@ -90,7 +90,7 @@ def test_probes_prunes_a_deleted_probe():
     gone = _probe_at(s, sensors, 4000.0)
     ids.unregister(gone.GetObjID())
     assert sensors.probes() == [keep]
-    assert sensors._probe_ids == (keep.GetObjID(),)   # owned: a tuple
+    assert _sm.get(sensors, "_probe_ids") == (keep.GetObjID(),)
 
 
 # ── reach ───────────────────────────────────────────────────────────────────

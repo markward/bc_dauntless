@@ -43,6 +43,7 @@ from engine.core import game
 from engine.systems import frames, profile, region_hooks, resolve
 from engine.systems.profile import Profile, ProfileRow
 from tests.helpers import nebula_radiation_oracle as oracle
+from tests.helpers import sub_members as _sm
 
 try:
     import _dauntless_host as _h
@@ -345,7 +346,7 @@ class _World:
             ships.append((
                 _label(ship), float(ship.GetHull().GetCondition()).hex(),
                 tuple(float(sh.GetCurrentShields(f)).hex() for f in range(6)),
-                tuple((_label(s), s._radiation_out)
+                tuple((_label(s), _sm.get(s, "_radiation_out"))
                       for s in ship.GetSubsystems())))
         outages = [(_label(_obj_of(sid)), float(secs).hex())
                    for sid, secs in self.driver.active_outages().items()]
@@ -715,13 +716,13 @@ def test_an_outage_ends_when_its_ship_leaves_the_set(monkeypatch):
     d = RadiationDriver(profile.sample_for_object, rng=_AlwaysRoll(1))
     d.apply_chunk(a, 1.0, 1.0)
     (sid, left), = d.active_outages().items()
-    out = [s for s in a.GetSubsystems() if s._radiation_out]
+    out = [s for s in a.GetSubsystems() if _sm.get(s, "_radiation_out")]
     assert len(out) == 1 and id(out[0]) == sid and 5.0 <= left <= 20.0
     d.update(pset, DT)
-    assert out[0]._radiation_out is True
+    assert _sm.get(out[0], "_radiation_out") is True
     pset.RemoveObjectFromSet("A")
     d.update(pset, DT)
-    assert out[0]._radiation_out is False and d.active_outages() == {}
+    assert _sm.get(out[0], "_radiation_out") is False and d.active_outages() == {}
 
 
 def test_an_outage_ends_when_its_ship_is_out_of_action(monkeypatch):
@@ -730,7 +731,7 @@ def test_an_outage_ends_when_its_ship_is_out_of_action(monkeypatch):
     d.apply_chunk(a, 1.0, 1.0)
     a.SetDying(1)
     d.update(pset, DT)
-    assert not any(s._radiation_out for s in a.GetSubsystems())
+    assert not any(_sm.get(s, "_radiation_out") for s in a.GetSubsystems())
 
 
 def test_an_outage_lasts_its_seconds(monkeypatch):
@@ -760,12 +761,12 @@ def test_reset_ends_every_outage_and_a_new_driver_forgets_them(monkeypatch):
     d = RadiationDriver(profile.sample_for_object, rng=_AlwaysRoll(1))
     d.apply_chunk(a, 1.0, 1.0)
     d.reset()
-    assert not any(s._radiation_out for s in a.GetSubsystems())
+    assert not any(_sm.get(s, "_radiation_out") for s in a.GetSubsystems())
     assert d.active_outages() == {}
     d.apply_chunk(a, 1.0, 1.0)
     d2 = RadiationDriver(profile.sample_for_object, rng=_AlwaysRoll(1))
     assert d2.active_outages() == {}
-    assert sum(1 for s in a.GetSubsystems() if s._radiation_out) == 1
+    assert sum(1 for s in a.GetSubsystems() if _sm.get(s, "_radiation_out")) == 1
 
 
 def test_an_out_subsystem_is_never_picked_again(monkeypatch):
@@ -777,7 +778,7 @@ def test_an_out_subsystem_is_never_picked_again(monkeypatch):
             if not isinstance(s, (HullSubsystem, PowerSubsystem))]
     for _ in range(len(pool) + 5):
         d.apply_chunk(a, 1.0, 1.0)
-    out = [s for s in a.GetSubsystems() if s._radiation_out]
+    out = [s for s in a.GetSubsystems() if _sm.get(s, "_radiation_out")]
     assert out == pool
     assert sorted(d.active_outages()) == sorted(id(s) for s in pool)
 

@@ -255,7 +255,7 @@ def _setup(cast, player):
     cr.SetTargetAngularVelocityDirect(TGPoint3(0.3, 0.0, 0.2))
     pods = _pods(cr)
     assert len(pods) >= 2, len(pods)
-    pods[0]._radiation_out = True       # out of action throughout
+    _sm.put(pods[0], _radiation_out=True)       # out of action throughout
 
     cast["ZeroLimits"].SetSpeed(3.0, _fwd(), MODEL)
     cast["ZeroLimits"].SetTargetAngularVelocityDirect(
@@ -324,8 +324,8 @@ def _beats(t, cast, player, placement):
         pod = _pods(cast["Cripple"])[1]
         pod.SetCondition(pod.GetMaxCondition())
     if t in RAD_IES:
-        cast["ZeroLimits"].GetImpulseEngineSubsystem()._radiation_out = (
-            t == RAD_IES[0])
+        _sm.put(cast["ZeroLimits"].GetImpulseEngineSubsystem(),
+                _radiation_out=(t == RAD_IES[0]))
     if t == TICK_PLAYER:
         player.SetSpeed(3.0, _fwd(), MODEL)
 

@@ -35,16 +35,16 @@ FAMILY = (ShipSubsystem, PoweredSubsystem, HullSubsystem, SensorSubsystem,
 
 #: Python that stays in the class bodies: the constructors, Task 10's
 #: delivery bodies (events, effects, the repair queue), Task 11's strip
-#: geometry and Task 19's sensor-contact methods.
+#: geometry and Task 19's sensor-contact methods (the known set and the
+#: probe list are C since Task 19's first part).
 PYTHON_STAYS = {
     ShipSubsystem: {"__init__", "_auto_enqueue_for_repair",
                     "_deliver_threshold_event", "_emitter_world_position",
                     "_strip_emit_position", "_fire_threshold_event"},
     PoweredSubsystem: {"__init__", "_wants_power", "_fire"},
     HullSubsystem: {"__init__"},
-    SensorSubsystem: {"__init__", "AddProbe", "probes",
-                      "GetIdentificationTime", "IsObjectKnown",
-                      "AddKnownObject", "RemoveKnownObject",
+    SensorSubsystem: {"__init__",
+                      "GetIdentificationTime",
                       "ScanAllObjects", "IdentifyObject",
                       "ForceObjectIdentified", "_owner_ship",
                       "GetSensorRange", "_band_distance", "_own_band",

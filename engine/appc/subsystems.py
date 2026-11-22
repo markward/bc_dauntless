@@ -156,6 +156,16 @@ def body_point_world(target, point):
     return TGPoint3(pos.x + o.x, pos.y + o.y, pos.z + o.z)
 
 
+def radiation_outage(sub) -> bool:
+    """A radiation outage holds `sub` out (engine/appc/radiation.py; the flag
+    is the record's, read through its C `_radiation_outage`). `is True`,
+    never truthiness: an object with no such method (a test double) is
+    never out."""
+    if not implements(sub, "_radiation_outage"):
+        return False
+    return sub._radiation_outage() is True
+
+
 def _is_offline(sub) -> bool:
     """True when a subsystem is disabled OR destroyed, OR its parent ship is
     out of action (dying/dead — inert coast), OR a radiation outage is live on
@@ -171,11 +181,11 @@ def _is_offline(sub) -> bool:
     # Radiation outage (engine/appc/radiation.py): this subsystem, or the
     # system it belongs to. `is True`, never truthiness -- a stubbed fake
     # would answer a truthy _Stub.
-    if getattr(sub, "_radiation_out", False) is True:
+    if radiation_outage(sub):
         return True
     parent = (sub.GetParentSubsystem() if implements(sub, "GetParentSubsystem")
               else getattr(sub, "_parent_subsystem", None))
-    if parent is not None and getattr(parent, "_radiation_out", False) is True:
+    if parent is not None and radiation_outage(parent):
         return True
     # implements, NOT hasattr. Before Stage 4d TGObject's catch-all vended a
     # truthy _Stub for any unknown name, so hasattr was vacuously True on
@@ -360,10 +370,6 @@ class ShipSubsystem(TGEventHandlerObject):
     construction glue, the watchers' adopting fields, Task 10's delivery
     bodies and Task 11's strip geometry."""
 
-    # Read with `is True` by _is_offline, so the row holds identity with
-    # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
-    # Radiation's outage flag (engine/appc/radiation.py writes it): Task 19.
-    _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
     # In its bay's repair queue (RepairSubsystem._queue keeps it, ruling I3):
     # a write below max emits REPAIR_ADD only when this is False. The repair
     # queue's (Task 10).
@@ -381,7 +387,6 @@ class ShipSubsystem(TGEventHandlerObject):
         # configure(), the parked record).
         native_combat.register(self, "Subsystem")
         _host_mod.subsystem_init(self, _INIT_BASE, name)
-        self._radiation_out = False
         self._in_repair_queue = False
         # Lazily-created FloatRangeWatchers (GetConditionWatcher /
         # GetCombinedPercentageWatcher): SEPARATE, each consumer registers
@@ -640,12 +645,10 @@ class HullSubsystem(ShipSubsystem):
 
 
 class SensorSubsystem(PoweredSubsystem):
-    # Owned by the row (Stage 7b). The two id containers read a tuple and a
-    # frozenset: every writer assigns the whole value (AddProbe, probes()'s
-    # prune, Add/RemoveKnownObject, sensor_contacts.on_exited_set's clear).
-    # The sensor contacts' (Task 19), with the methods over them below.
-    _probe_ids = native_combat.OwnedIds(list)
-    _known_objects = native_combat.OwnedIds(set)
+    # The probe list (object ids, BC +0xAC..+0xBC; sensor-subsystem.md) and
+    # the known set are the record's (C runtime phase 2 Task 19): AddProbe,
+    # probes, IsObjectKnown, Add/RemoveKnownObject and the contact manager's
+    # _forget_known_objects are C methods (methods/subsystem.def).
 
     def __init__(self, name: str = ""):
         super().__init__(name)
@@ -655,82 +658,13 @@ class SensorSubsystem(PoweredSubsystem):
         # ScanHandler, would short-circuit), a base range and a probe budget
         # and count of 0 (BC +0xC8 NumProbes, seeded from MaxProbes).
         _host_mod.subsystem_init(self, _INIT_SENSOR)
-        # The +0xAC..+0xBC probe list holds OBJECT IDS, not pointers
-        # (sensor-subsystem.md; 2026-10-07-sensor-probes-design.md).
-        self._probe_ids = ()
-        # Objects whose existence is known to the sensor system.
-        # Populated by the game loop / radar sweep logic.  Default is
-        # empty (nothing known), matching the initial unscanned state.
-        self._known_objects = frozenset()
 
-
-    def AddProbe(self, obj_id) -> None:
-        """BC AddProbe (@0x00567010): remember a launched probe by object ID."""
-        self._probe_ids = tuple(self._probe_ids) + (int(obj_id),)
-
-    def probes(self) -> list:
-        """The live probes, in launch order. An ID that no longer resolves
-        (the object was deleted) is dropped, as BC garbage-collects dead
-        probes while walking the list. Fast-exits on an empty list -- this is
-        now a per-frame hot path (sensor_detection._live_probes) and the
-        common case is zero probes."""
-        ids = self._probe_ids
-        if not ids:
-            return []
-        from engine.core.ids import get_object_by_id
-        live, keep = [], []
-        for oid in ids:
-            obj = get_object_by_id(oid)
-            if obj is not None:
-                live.append(obj)
-                keep.append(oid)
-        # A write only when a probe died: this runs every frame.
-        if len(keep) != len(ids):
-            self._probe_ids = keep
-        return live
 
     def GetIdentificationTime(self) -> float:
         """BC's identification dwell (RE'd: a hard-coded 4.0 s, no setter);
         here the live `identification_time_s` dial."""
         from engine.appc import sensor_dials
         return sensor_dials.get("identification_time_s")
-
-    def IsObjectKnown(self, obj) -> int:
-        """Returns 1 if *obj* is in the known-contacts set, 0 otherwise.
-
-        The SDK ShieldsDisplay.SetShipIcon gate (line 329-338) checks this
-        before showing a target panel — unknown contacts render no data.
-        """
-        try:
-            oid = obj.GetObjID()
-        except Exception:
-            return 0
-        try:
-            return 1 if SensorSubsystem._known_objects.contains(self, oid) \
-                else 0
-        except Exception:
-            return 0
-
-    def AddKnownObject(self, obj) -> None:
-        """Register *obj* as a known sensor contact."""
-        try:
-            oid = obj.GetObjID()
-        except Exception as _e:
-            dev_mode.log_swallowed("AddKnownObject", _e)
-            return
-        # The write outside the swallow: a refused id raises (spec §6.4).
-        if not SensorSubsystem._known_objects.contains(self, oid):
-            self._known_objects = self._known_objects | {oid}
-
-    def RemoveKnownObject(self, obj) -> None:
-        """Remove *obj* from known contacts."""
-        try:
-            oid = obj.GetObjID()
-        except Exception as _e:
-            dev_mode.log_swallowed("RemoveKnownObject", _e)
-            return
-        if SensorSubsystem._known_objects.contains(self, oid):
-            self._known_objects = self._known_objects - {oid}
 
     def ScanAllObjects(self):
         """Active area scan (Science menu "Scan Area").

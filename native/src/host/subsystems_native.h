@@ -210,6 +210,17 @@ PyObject* pw_steal_power_from_reserve(PyObject* self, PyObject* amount);
 PyObject* rp_get_max_repair_points(PyObject* self, PyObject*);
 PyObject* rp_get_num_repair_teams(PyObject* self, PyObject*);
 
+// SensorSubsystem: the known set and the probe list (Task 19)
+PyObject* sn_add_probe(PyObject* self, PyObject* obj_id);
+PyObject* sn_probes(PyObject* self, PyObject*);
+PyObject* sn_is_object_known(PyObject* self, PyObject* obj);
+PyObject* sn_add_known_object(PyObject* self, PyObject* obj);
+PyObject* sn_remove_known_object(PyObject* self, PyObject* obj);
+PyObject* sn_forget_known_objects(PyObject* self, PyObject*);
+
+// ShipSubsystem: the radiation outage flag (Task 19)
+PyObject* radiation_outage(PyObject* self, PyObject*);
+
 // CloakingSubsystem
 PyObject* cl_start_cloaking(PyObject* self, PyObject*);
 PyObject* cl_stop_cloaking(PyObject* self, PyObject*);

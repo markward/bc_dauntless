@@ -503,7 +503,7 @@ def on_exited_set(pSet, obj) -> None:
         reset()
         unknown_labels.reset()
         if sensors is not None:
-            sensors._known_objects = ()     # owned by the row: a whole write
+            sensors._forget_known_objects()     # the record's C clear
         return
     if sensors is not None:
         sensors.RemoveKnownObject(obj)

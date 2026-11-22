@@ -184,10 +184,10 @@ def test_every_sensor_field_writes_through():
 
     drv = RadiationDriver(sample_for=lambda s: None, rng=_Rng())
     drv._maybe_start_outage(ship, 1.0e9, 1.0)
-    assert sensors._radiation_out is True
+    assert _sm.get(sensors, "_radiation_out") is True
     _assert_mirrored(sensors, "_radiation_out")
     drv.reset()
-    assert sensors._radiation_out is False
+    assert _sm.get(sensors, "_radiation_out") is False
     _assert_mirrored(sensors, "_radiation_out")
 
     # A power-plant draw rewrites _power_factor.
@@ -204,19 +204,15 @@ def test_every_sensor_field_writes_through():
 
     # Known objects: add, remove, and the player-left-the-set clear.
     sensors.AddKnownObject(other)
-    _assert_mirrored(sensors, "_known_objects")
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
     sensors.RemoveKnownObject(other)
-    _assert_mirrored(sensors, "_known_objects")
     assert _dump(sensors)["_known_objects"] == []
 
     # Probes: appended in place, then pruned (rebound) on read.
     sensors.AddProbe(other.GetObjID())
     sensors.AddProbe(987654321)                # resolves to nothing
-    _assert_mirrored(sensors, "_probe_ids")
     assert _dump(sensors)["_probe_ids"] == [other.GetObjID(), 987654321]
     sensors.probes()
-    _assert_mirrored(sensors, "_probe_ids")
     assert _dump(sensors)["_probe_ids"] == [other.GetObjID()]
 
     # Cloak, driven to cloaked.
@@ -242,7 +238,6 @@ def test_known_objects_clear_when_player_leaves_set(monkeypatch):
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
     monkeypatch.setattr(sensor_contacts, "current_player", lambda: ship)
     sensor_contacts.on_exited_set(None, ship)
-    assert sensors._known_objects == frozenset()     # owned: a frozenset
     assert _dump(sensors)["_known_objects"] == []
 
 

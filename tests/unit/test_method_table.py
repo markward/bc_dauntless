@@ -381,8 +381,9 @@ ENGINE = {
 #: _set_transition_duration); Task 13: ShipClass's 82 non-motion methods;
 #: Task 17: every App method of
 #: the AI node, condition and handler classes, 85 entries where Task 6 had
-#: 5).
-ADDED = {"property": 233, "object": 101, "subsystem": 176, "weapon": 3,
+#: 5; Task 19: the sensors' known set and probe list and the radiation
+#: outage flag, 7).
+ADDED = {"property": 233, "object": 101, "subsystem": 183, "weapon": 3,
          "ship": 82, "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -436,6 +437,13 @@ EXTENSIONS = {
         "GetMaxRepairPoints", "GetNumRepairTeams",)},
     *{("SensorSubsystem", n) for n in (
         "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
+    # C runtime phase 2 Task 19: the known set, the probe walk and the
+    # radiation outage flag, where the deleted Python methods (and the
+    # contact manager's descriptor write) sat.
+    *{("SensorSubsystem", n) for n in (
+        "probes", "AddKnownObject", "RemoveKnownObject",
+        "_forget_known_objects",)},
+    ("ShipSubsystem", "_radiation_outage"),
     *{("ShieldSubsystem", n) for n in (
         "ApplyDamage", "GetCurrentShields", "HasShields", "SetCurrentShields",
         "SetMaxShields", "SetShieldChargePerSecond",)},

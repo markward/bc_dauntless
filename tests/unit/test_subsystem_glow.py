@@ -815,11 +815,11 @@ def test_radiation_outage_on_the_system_is_offline():
     warp, pods = _system_with_pods(_ss.WarpEngineSubsystem("Warp"),
                                    ("Port Nacelle",))
     sensors = _real(_ss.SensorSubsystem("Sensors"))
-    sensors._radiation_out = True
-    warp._radiation_out = True
+    _sm.put(sensors, _radiation_out=True)
+    _sm.put(warp, _radiation_out=True)
     assert sg.glow_state(sensors) == sg.OFFLINE
     assert sg.glow_state(pods[0]) == sg.OFFLINE, "the parent's outage"
-    sensors._radiation_out = False
+    _sm.put(sensors, _radiation_out=False)
     assert sg.glow_state(sensors) == sg.HEALTHY
 
 

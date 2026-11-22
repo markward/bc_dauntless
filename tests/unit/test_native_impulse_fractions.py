@@ -77,7 +77,7 @@ def _engine(rng):
         ies.TurnOff()
     ies.SetPowerPercentageWanted(rng.choice(
         [0.0, 0.3, 0.5, 1.0, 1.25, rng.random() * 1.25]))
-    ies._radiation_out = rng.random() < 0.1
+    _sm.put(ies, _radiation_out=rng.random() < 0.1)
     for _ in range(rng.randrange(0, 5)):
         mx = rng.choice([0.0, 100.0, 300.0])
         _pod(ies, rng.choice([0.0, mx, mx * rng.random(), mx * 0.7]), mx,
@@ -118,7 +118,7 @@ def test_pod_radiation_out_follows_the_fused_walk():
     ship.SetImpulseEngineSubsystem(ies)
     a = _pod(ies, 100.0, 100.0, 0.25)
     _pod(ies, 100.0, 100.0, 0.25)
-    a._radiation_out = True
+    _sm.put(a, _radiation_out=True)
     fused = impulse_fractions(ies)
     assert fused[0] != impulse_online_fraction(ies)
     assert _hexes(_h.combat_impulse_fractions(_slot(ies))) == _hexes(fused)

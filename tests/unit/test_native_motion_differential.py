@@ -53,6 +53,7 @@ from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
+from tests.helpers import sub_members as _sm
 
 SEEDS = range(20261104, 20261104 + 40)
 TICKS = 180
@@ -194,9 +195,9 @@ def _beat(rng, ships, nan_left):
     elif op == 14:
         ship.SetAngularVelocity(_rate(rng), rng.choice((MODEL, WORLD)))
     elif op == 15 and pods:
-        rng.choice(pods)._radiation_out = rng.random() < 0.5
+        _sm.put(rng.choice(pods), _radiation_out=rng.random() < 0.5)
     elif op == 16 and ies is not None:
-        ies._radiation_out = rng.random() < 0.3
+        _sm.put(ies, _radiation_out=rng.random() < 0.3)
     elif op == 17:
         ship.SetDying(1 if rng.random() < 0.2 else 0)
     elif op == 18:

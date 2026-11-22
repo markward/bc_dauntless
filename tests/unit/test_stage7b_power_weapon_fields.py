@@ -4,13 +4,14 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 27 fields (38 before C runtime phase 2 Task 9) are owned kinds on their declaring classes; no
+Pinned here: the 25 fields (38 before C runtime phase 2 Task 9, 27
+before Task 19 moved the sensors' `_probe_ids` and `_known_objects`) are owned kinds on their declaring classes; no
 owned name sits in the instance dict while the row lives; every §5.4
-in-place site is a whole write the row shows (AddProbe, Add/
-RemoveKnownObject, the exited-set clear, SetMaxShields,
+in-place site is a whole write the row shows (SetMaxShields,
 SetShieldChargePerSecond, the repair queue's add / priority toggle /
-completion / clear, AddAmmoType, RemoveAmmoType); IsObjectKnown equals
-membership; `probes()` writes only on a change; the class defaults (class
+completion / clear, AddAmmoType, RemoveAmmoType; the sensors' AddProbe,
+Add/RemoveKnownObject, the exited-set clear and probes() are pinned in
+tests/unit/test_sensor_known_native.py since Task 19); the class defaults (class
 read, instance override, `del`); `_max_ready` resizes both slot lists to the
 WRITTEN value, on the main thread at once and off it at the drain; the
 ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
@@ -38,7 +39,7 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), all 27.
+#: name -> (declaring class, owned kind, scalar type or None), all 25.
 KINDS = {
     # B5 (C runtime phase 2 Task 9: B5's scalars and float lists --
     # _is_on, _normal_power, _power_percentage_wanted, _base_sensor_range,
@@ -47,8 +48,6 @@ KINDS = {
     # owned kind; tests/unit/test_subsystems_native.py pins them.)
     ("POWER_MODE", PoweredSubsystem): (nc.OwnedClassDefault, int),
     ("DRAWS_DIRECT_FROM_MAIN", PoweredSubsystem): (nc.OwnedClassDefault, bool),
-    ("_probe_ids", SensorSubsystem): (nc.OwnedIds, list),
-    ("_known_objects", SensorSubsystem): (nc.OwnedIds, set),
     ("_queue", RepairSubsystem): (nc.OwnedRefList, list),
     ("POWER_MODE", CloakingSubsystem): (nc.OwnedClassDefault, int),
     ("CLOAK_RESERVE_DRAIN_PER_SECOND", CloakingSubsystem):
@@ -131,8 +130,8 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_27_fields_are_owned_kinds():
-    assert len(KINDS) == 27
+def test_the_25_fields_are_owned_kinds():
+    assert len(KINDS) == 25
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList
@@ -154,70 +153,6 @@ def test_no_owned_name_in_the_dict_while_the_row_lives(make):
 
 
 # ── §5.4: every in-place site is a whole write ────────────────────────────
-
-def test_add_probe_is_a_whole_write():
-    s = SensorSubsystem()
-    s.AddProbe(7)
-    s.AddProbe(9.0)
-    assert s._probe_ids == (7, 9)
-    assert _ids(s, "_probe_ids") == (7, 9)
-
-
-def test_known_objects_add_and_remove_are_whole_writes():
-    s = SensorSubsystem()
-    a, b = App.ShipClass_Create(), App.ShipClass_Create()
-    s.AddKnownObject(a)
-    s.AddKnownObject(b)
-    s.AddKnownObject(a)
-    assert sorted(_ids(s, "_known_objects")) == sorted(
-        [a.GetObjID(), b.GetObjID()])
-    s.RemoveKnownObject(a)
-    assert list(_ids(s, "_known_objects")) == [b.GetObjID()]
-    assert s._known_objects == frozenset([b.GetObjID()])
-
-
-def test_known_objects_raising_obj_changes_nothing_and_is_logged(monkeypatch):
-    """No mutation sits inside the swallow: an object whose GetObjID
-    raises is logged and the row is unchanged."""
-    s = SensorSubsystem()
-    a = App.ShipClass_Create()
-    s.AddKnownObject(a)
-    logged = []
-    from engine import dev_mode
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: logged.append(what))
-
-    class _Bad:
-        def GetObjID(self):
-            raise RuntimeError("no id")
-    s.AddKnownObject(_Bad())
-    s.RemoveKnownObject(_Bad())
-    assert logged == ["AddKnownObject", "RemoveKnownObject"]
-    assert list(_ids(s, "_known_objects")) == [a.GetObjID()]
-
-
-def test_the_players_exit_clears_the_known_set(monkeypatch):
-    player = App.ShipClass_Create()
-    sensors = player.GetSensorSubsystem()
-    other = App.ShipClass_Create()
-    sensors.AddKnownObject(other)
-    assert _ids(sensors, "_known_objects")
-    monkeypatch.setattr(sensor_contacts, "current_player", lambda: player)
-    sensor_contacts.on_exited_set(None, player)
-    assert _ids(sensors, "_known_objects") == ()
-    assert sensors._known_objects == frozenset()
-
-
-def test_is_object_known_equals_membership():
-    s = SensorSubsystem()
-    ships = [App.ShipClass_Create() for _ in range(3)]
-    s.AddKnownObject(ships[1])
-    for o in ships:
-        assert s.IsObjectKnown(o) == (1 if o.GetObjID()
-                                      in s._known_objects else 0)
-    assert s.IsObjectKnown(ships[1]) == 1
-    assert s.IsObjectKnown(None) == 0
-
 
 def test_set_max_shields_and_charge_rate_are_whole_writes():
     sh = ShieldSubsystem()
@@ -296,29 +231,6 @@ def test_add_and_remove_ammo_type_are_whole_writes():
     assert list(_ids(ts, "_ammo_by_slot")) == [0, _row(p)]
     assert ts._selected_slot is None
     assert _int(ts, "_selected_slot") == -1
-
-
-# ── probes(): writes only on a change ─────────────────────────────────────
-
-def test_probes_writes_only_when_the_list_changed(monkeypatch):
-    s = SensorSubsystem()
-    probe = App.ShipClass_Create()
-    s.AddProbe(probe.GetObjID())
-    s.AddProbe(10 ** 9)                         # resolves to nothing
-    field = vars(SensorSubsystem)["_probe_ids"]
-    writes = []
-    real = field._store
-    monkeypatch.setattr(field, "_store",
-                        lambda o, v: (writes.append(v), real(o, v)))
-    assert s.probes() == [probe]
-    assert writes == [(probe.GetObjID(),)]       # the dead id pruned
-    writes.clear()
-    for _ in range(3):
-        assert s.probes() == [probe]
-    assert writes == []
-    s2 = SensorSubsystem()
-    writes.clear()                              # its construction's write
-    assert s2.probes() == [] and writes == []
 
 
 # ── the class defaults (trap §6.10) ───────────────────────────────────────

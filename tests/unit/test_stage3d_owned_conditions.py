@@ -25,10 +25,10 @@ from tests.helpers.rowless import forget_row  # noqa: E402
 # (The subsystem's condition family -- `_max_condition`, `_condition`,
 # `_disabled_percentage`, `_repair_complexity`, `_destroyed`, `_invincible`,
 # `_critical`, `_threshold_state` -- is its native record's since C runtime
-# phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py.)
+# phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py;
+# `_radiation_out` since Task 19: tests/unit/test_sensor_known_native.py.)
 FIELDS = [
     (ShipSubsystem, "_in_repair_queue", bool, True),
-    (ShipSubsystem, "_radiation_out", bool, True),
     (ShipClass, "_hurtable", bool, False),
     (ShipClass, "_invincible", bool, True),
 ]
@@ -73,11 +73,13 @@ def test_owned_int_accepts_bool_and_integral_float():
                                        (1.0, False), (False, False)])
 def test_radiation_out_is_out_only_when_it_is_true(value, out):
     """`_radiation_out` is IS_TRUE (Stage 3d Task 1 ruling): its readers
-    test `is True`, so a truthy non-bool such as 1 reads as not out."""
+    test `is True`, so a truthy non-bool such as 1 reads as not out. Since
+    C runtime phase 2 Task 19 the flag is the record's (radiation_step.cc
+    writes 0/1); the raw member write keeps the encoding."""
     from engine.appc import subsystems
     sub = ShipSubsystem("Rad")
-    sub._radiation_out = value
-    assert (sub._radiation_out is True) is out
+    _sm.put(sub, _radiation_out=value)
+    assert (_sm.get(sub, "_radiation_out") is True) is out
     assert bool(subsystems._is_offline(sub)) is out
 
 

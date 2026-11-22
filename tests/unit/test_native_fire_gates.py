@@ -615,12 +615,12 @@ def test_weapon_system_offline_matches(world):
                                          _sm.get(obj, '_max_condition') * 0.1,
                                          _sm.get(obj, '_max_condition') * 0.3)))
             _sm.put(obj, _destroyed=rng.random() < 0.1)
-            obj._radiation_out = rng.choice((False, False, False, True, 1))
+            _sm.put(obj, _radiation_out=rng.choice((False, False, False, True, 1)))
             obj.SetDisabledPercentage(rng.choice((0.0, 0.25, 0.5, 1.0)))
         if rng.random() < 0.3:                    # mostly all-children cases
             for c in _sm.get(syst, '_children'):
                 _sm.put(c, _condition=0.0 if rng.random() < 0.7 else _sm.get(c, '_condition'))
-        syst._radiation_out = rng.choice((False, True, 1, False))
+        _sm.put(syst, _radiation_out=rng.choice((False, True, 1, False)))
         subject = rng.choice(subjects) if i % 3 == 0 else syst
         want = bool(ss._is_offline(subject))
         got = _h.combat_test_weapon_system_offline(_slot(subject))
@@ -640,7 +640,7 @@ def test_weapon_system_offline_aggregate_rules(world):
     for obj in [syst] + list(_sm.get(syst, '_children')):
         _sm.put(obj, _condition=_sm.get(obj, '_max_condition'))
         _sm.put(obj, _destroyed=False)
-        obj._radiation_out = False
+        _sm.put(obj, _radiation_out=False)
         obj.SetDisabledPercentage(0.25)
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is False
     # One child healthy keeps the system online even with the others disabled.
@@ -659,15 +659,15 @@ def test_weapon_system_offline_aggregate_rules(world):
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
     obj_members.put(ship, _dying=False)
     # `_radiation_out` counts only for the literal True.
-    syst._radiation_out = 1
+    _sm.put(syst, _radiation_out=1)
     assert _h.combat_test_weapon_system_offline(_slot(syst)) == bool(
         ss._is_offline(syst))
-    syst._radiation_out = True
+    _sm.put(syst, _radiation_out=True)
     assert _h.combat_test_weapon_system_offline(_slot(syst)) is True
-    syst._radiation_out = False
+    _sm.put(syst, _radiation_out=False)
     # A bank is offline through its parent system's radiation outage.
     bank = _sm.get(syst, '_children')[0]
-    syst._radiation_out = True
+    _sm.put(syst, _radiation_out=True)
     assert _h.combat_test_weapon_system_offline(_slot(bank)) is True
     assert bool(ss._is_offline(bank)) is True
 
