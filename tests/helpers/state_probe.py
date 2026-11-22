@@ -294,7 +294,10 @@ def _ai_member(name):
     return entry
 
 
-_register(("_ship", "_has_focus", "_paused", "_interruptable"), _ai_member)
+# (`_ship` left with ArtificialIntelligence.GetShip's frozen slot-getter
+# body, oracle_slot_getters.py: GetShip is a C method since Task 17, and
+# nothing else reads the member through the probe.)
+_register(("_has_focus", "_paused", "_interruptable"), _ai_member)
 # A preprocessor node's SDK script instance (instance dict).
 _register(("pCodeAI",), _dict)
 # A node's external-function registry (a slot: the instance dict's) and a

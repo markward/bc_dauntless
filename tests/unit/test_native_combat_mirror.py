@@ -610,11 +610,17 @@ def test_forget_rows_drops_every_stale_handle_at_once():
     nc.forget_rows()
     _h.combat_clear()
     assert not any(handle_of(s) is not None for s in ships)
-    # A property template's record is no mirror row (C runtime phase 2
-    # Task 7): the templates alone are left, their handles live.
+    # A property template's (C runtime phase 2 Task 7) and an AI node's or
+    # condition's (Task 17) record is a native object, no mirror row: it
+    # outlives the wipe while its object lives, by design. Those alone are
+    # left, each still bound to its object. (A LIVE one here from an
+    # earlier test is that test's leak: Task 17 fix round 1 found the
+    # placement waypoint registry pinning a whole AI world, now cleared
+    # per test; test_conftest_leak_resets g8/h8.)
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
     left = nc.row_objects()
-    assert all((h >> nc._KIND_SHIFT) == nc._kind("Property")
-               and handle_of(o) == h for h, o in left)
+    assert all((h >> nc._KIND_SHIFT) in native and handle_of(o) == h
+               for h, o in left)
     nc.configure({})
     assert nc._enabled
 

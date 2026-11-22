@@ -99,42 +99,22 @@ int key_of(PyObject* o, std::int64_t* out) {
 // -1 (no row). Never -2 (an error) since Task 5; callers keep the branch.
 std::int64_t handle_of(PyObject* obj) { return native_base::handle_of(obj); }
 
-// engine.appc.native_combat, imported once and held for good (borrowed),
-// or nullptr with the import's error.
-PyObject* g_nc = nullptr;
-PyObject* combat_module() {
-    if (g_nc == nullptr) g_nc = PyImport_ImportModule("engine.appc.native_combat");
-    return g_nc;
-}
-
-// An entry a row-less object could not have (A+B review M-2): handed to
-// `native_combat._defer_id_bind(obj, w, key)`, which records it, in call
-// order, only for an object waiting for its deferred row (before
-// configure()); configure() makes it once the row exists
-// (`ai_ids_bind_deferred`). Anything else row-less (forget_rows: tests) is
-// left unentered, as before. 0, or -1 with an error set.
-int defer(int w, PyObject* obj, PyObject* key) {
-    static PyObject* const fn_name = PyUnicode_InternFromString("_defer_id_bind");
-    if (fn_name == nullptr) return -1;
-    PyObject* mod = combat_module();
-    if (mod == nullptr) return -1;
-    Ref which(PyLong_FromLong(w));
-    if (!which) return -1;
-    Ref r(PyObject_CallMethodObjArgs(mod, fn_name, obj, which.get(), key, nullptr));
-    return r ? 0 : -1;
-}
-
 // `obj`'s entry in map `w` under `key` (a value of the object's id field),
-// naming its row; with no row yet, deferred (`defer`) unless `deferred`
-// (configure() making a deferred entry: a still row-less object enters
-// nothing). 0, or -1 with an error set.
-int bind(int w, PyObject* obj, PyObject* key, bool deferred = false) {
+// naming its record. Every caller runs after the C __init__ made the record
+// (C runtime phase 2 Task 17), so a record-less object is an engine bug:
+// RuntimeError (the deferred entry of A+B review M-2 is gone with the
+// deferred rows). 0, or -1 with an error set.
+int bind(int w, PyObject* obj, PyObject* key) {
     std::int64_t k = 0;
     const int r = key_of(key, &k);
     if (r <= 0) return r;
     const std::int64_t h = handle_of(obj);
     if (h == -2) return -1;
-    if (h < 0) return deferred ? 0 : defer(w, obj, key);
+    if (h < 0) {
+        PyErr_Format(PyExc_RuntimeError, "a %.200s has no AI record to enter an id for",
+                     Py_TYPE(obj)->tp_name);
+        return -1;
+    }
     try {
         Maps& m = maps();
         m.by_id[w][k] = h;
@@ -218,24 +198,6 @@ PyObject* condition_script_id_bind(PyObject*, PyObject* cond) {
     Py_RETURN_NONE;
 }
 
-// ai_ids_bind_deferred(obj, which, key): the entry `bind` deferred for a
-// row-less object, made now that configure() gave it its row
-// (native_combat._register_pending; A+B review M-2). No counter advances.
-PyObject* bind_deferred(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    long w = -1;
-    if (nargs == 3) {
-        w = PyLong_AsLong(args[1]);
-        if (w == -1 && PyErr_Occurred()) return nullptr;
-    }
-    if (nargs != 3 || w < 0 || w >= kMaps) {
-        PyErr_SetString(PyExc_TypeError, "ai_ids_bind_deferred(obj, which: 0-2, key)");
-        return nullptr;
-    }
-    if (intern_names() < 0) return nullptr;
-    if (bind(static_cast<int>(w), args[0], args[2], /*deferred=*/true) < 0) return nullptr;
-    Py_RETURN_NONE;
-}
-
 PyObject* ai_by_id(PyObject*, PyObject* key) { return lookup(kAi, key); }
 
 PyObject* condition_script_by_id(PyObject*, PyObject* key) {
@@ -288,11 +250,6 @@ PyMethodDef kDefs[] = {
     {"condition_script_id_bind", &condition_script_id_bind, METH_O,
      "condition_script_id_bind(cond): cond._obj_id entered for "
      "ConditionScript_GetByID (ai_ids.h)."},
-    {"ai_ids_bind_deferred",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&bind_deferred)),
-     METH_FASTCALL,
-     "ai_ids_bind_deferred(obj, which, key): an entry a row-less construction "
-     "deferred, made once configure() gave the object its row (ai_ids.h)."},
     {"ai_by_id", &ai_by_id, METH_O, "ai_by_id(id): the AI node, or None."},
     {"condition_script_by_id", &condition_script_by_id, METH_O,
      "condition_script_by_id(id): the ConditionScript, or None."},

@@ -185,10 +185,12 @@ def test_an_object_built_before_configure_is_found_at_once():
     assert ai.ConditionScript_GetByID(sid) is None
 
 
-def test_a_deferred_tree_resolves_its_ids_through_the_sdk_lookups():
+def test_a_tree_built_before_configure_resolves_its_ids_through_the_sdk_lookups():
     """The review's scenario: a tree built after `_unconfigure()`, then
     configure(): SelectTarget's `ArtificialIntelligence_GetAIByID(idRoot)`
-    and a condition's CodeID mapping (`ConditionScript_GetByID`) find them."""
+    and a condition's CodeID mapping (`ConditionScript_GetByID`) find them
+    (each entry made at construction: the record is its C __init__'s,
+    Task 17; nothing is deferred to configure())."""
     from engine.appc import native_combat
     native_combat._unconfigure()
     try:
@@ -204,10 +206,10 @@ def test_a_deferred_tree_resolves_its_ids_through_the_sdk_lookups():
     assert ai.ConditionScript_GetByID(cs.GetObjID()) is cs
 
 
-def test_deferred_entries_keep_construction_order_for_a_reused_id(
+def test_entries_made_before_configure_keep_construction_order_for_a_reused_id(
         monkeypatch):
     """Last construction wins, as the dictionaries' overwrite did, also
-    when both constructions were deferred."""
+    when both constructions came before configure()."""
     from engine.appc import native_combat
     monkeypatch.setattr(ai.ArtificialIntelligence, "_next_id", 47000)
     native_combat._unconfigure()

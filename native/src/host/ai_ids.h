@@ -45,21 +45,15 @@
 //   condition_obj_ids_clear()     ids.clear_weak: every object-id entry gone
 //   ai_ids_sizes()            (ai, script, object id, rows): entry counts
 //
-//   ai_ids_bind_deferred(obj, which, key)   configure()'s
-//                             _register_pending: an entry deferred below
-//
-// An entry names the object's row as its handle when it is made. An object
-// built before configure() (only tests: `_unconfigure`) has no row then:
-// its entry is DEFERRED (native_combat._defer_id_bind records map, key and
-// object, in call order) and made by configure() once the deferred row
-// exists (A+B review M-2; our design), so it is found from then on exactly
-// as a weak dict entry made at construction was; no counter advances. A
-// pickled copy never ran its constructor and defers nothing. An object
-// row-less after forget_rows (tests) is not pending: its entries are not
-// remade. A later entry under the same id replaces the earlier (the
-// dicts' overwrite; deferred ones in construction order). An entry goes when its row is forgotten (rowobj::forget
-// calls forget_row, rowobj::clear calls clear_all), or when a lookup finds
-// it dead: the maps are bounded by the live rows.
+// An entry names the object's record as its handle when it is made: the
+// node's or condition's C __init__ makes the record first (C runtime phase 2
+// Task 17), so an entry is never deferred (the A+B review M-2 deferral went
+// with the deferred rows; a record-less object raises). A pickled copy never
+// ran its constructor and enters nothing. A later entry under the same id
+// replaces the earlier (the dicts' overwrite). An entry goes when its record
+// is freed (rowobj::forget calls forget_row), or when a lookup finds it
+// dead: the maps are bounded by the live records. The per-test mirror wipe
+// keeps them (the records outlive it, combat_write_apply.cc clear()).
 #pragma once
 
 #include <Python.h>

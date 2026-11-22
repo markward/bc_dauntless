@@ -239,3 +239,23 @@ def test_h7_hit_present_constants_did_not_leak():
     from engine.appc import hit_feedback
     assert hit_feedback.shield_impact_intensity("phaser") == \
         hit_feedback.SHIELD_IMPACT_INTENSITY == 0.325
+
+
+def test_g8_a_world_leaves_its_waypoint_registered():
+    """Task 17 fix round 1: placement._waypoint_registry is cleared by
+    host_loop.reset_sdk_globals (the mission swap), which the per-test
+    reset never ran, so tests/helpers/sdk_ai_world's WP1 outlived its test
+    and, through its containing set (the object record's keep, Task 8),
+    pinned the set's ships and their AI trees -- conditions included --
+    into the next test (test_native_combat_mirror's forget_rows case saw
+    them after test_ai_native_objects' Defend walk)."""
+    from engine.appc import placement
+    from tests.helpers import sdk_ai_world
+    sdk_ai_world.retire_previous_side()
+    sdk_ai_world.world()
+    assert "WP1" in placement._waypoint_registry
+
+
+def test_h8_the_waypoint_registry_did_not_leak():
+    from engine.appc import placement
+    assert placement._waypoint_registry == {}

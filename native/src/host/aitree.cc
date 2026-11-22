@@ -4275,12 +4275,9 @@ PyObject* eval_conditional(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     });
 }
 
-// condition_set_active off the main thread (B1 review M-3): `body` -1
-// `cond.SetActive()` (its class's method: a stock one forwards with its
-// body, landing here again); 0 `cond._active = on` (the descriptor queues
-// the push); 1 that, unless its super() target is not TGCondition's own
-// (then that call), then `inst = cond._instance` and the instance hook.
-// The checks run no Python code. 0 / -1.
+// condition_set_active off the main thread: refused, nothing written (AB-2;
+// a condition's `_active` is its native record's member since C runtime
+// phase 2 Task 17, written on the main thread only). Always -1.
 int off_main_set_active(PyObject* cond, bool on, int) {
     // A condition is a native object since C runtime phase 2 Task 17: its
     // `_active` is a record member, written on the main thread only (AB-2:
@@ -4316,12 +4313,8 @@ PyObject* condition_set_active_py(PyObject*, PyObject* const* args, Py_ssize_t n
         }
     }
     if (require_configured() < 0) return nullptr;
-    // Off the main thread (B1 review M-3; the owned descriptors' own test):
-    // the walk core is the main thread's, and `_active` is an owned field
-    // whose write the descriptor queues there. So the stock bodies run as
-    // their Python did, through the attributes: the dispatch is the
-    // method, `self._active = on` takes the descriptor's queue, and
-    // ConditionScript's instance hook follows.
+    // Off the main thread: refused before anything runs (AB-2; Task 17
+    // review Minor 6: the descriptor's queue this used to take is gone).
     const int main = on_descriptor_main_thread();
     if (main < 0) return nullptr;
     if (main == 0) return guarded([&]() -> PyObject* {

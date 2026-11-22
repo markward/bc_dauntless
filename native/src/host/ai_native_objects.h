@@ -54,7 +54,12 @@
 // native_combat._MAIN_IDENT's thread, the check made FIRST: off it a C
 // method raises RuntimeError naming the method and writes nothing (the
 // descriptors used to queue it; nothing in the engine writes an AI node off
-// the main thread).
+// the main thread). That covers the record writes AND the Python-object
+// slot writers (review I2): a condition's AddHandler / RemoveHandler, a
+// node's Register/UnregisterExternalFunction, every ConditionEventCreator
+// write (its __init__, AddCondition, RemoveCondition, SetEvent,
+// ConditionChanged's post) and BuilderAI's AddAIBlock / AddDependency /
+// AddDependencyObject.
 //
 // TEST AND DEV ONLY (Python surface; no engine caller):
 //   ai_node_field(obj, name)          a member's value as the deleted
@@ -65,6 +70,10 @@
 //                                     (the tests' setup and the AI
 //                                     inspector's edits)
 //   ai_node_fields(obj) -> dict       every member obj's class has
+//
+// ENGINE (ai_teardown.py; tests/helpers/ai_fields.py):
+//   condition_live_handlers(obj)      a condition's live handlers, or None
+//                                     with no handler list
 #pragma once
 
 #include <Python.h>
