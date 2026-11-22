@@ -141,6 +141,27 @@ def test_the_tractor_latch_is_the_tractor_systems(world):
         world.ships["Galaxy"].GetPhaserSystem())
 
 
+def test_a_mirror_wipe_keeps_a_weapons_references(world):
+    """forget_rows (test isolation's wipe: every row parked, then made
+    again) keeps a weapon's references -- the system's held target and
+    target list, a bank's target, written by the C StartFiring and the
+    kernel -- whatever order the rows are parked in: the weapon parts are
+    parked while the Object table still names their referents
+    (combat_write_apply.cc rowobj::clear, Subsystem kind first)."""
+    from tests.helpers.rowless import forget_row
+    g, v = world.ships["Galaxy"], world.ships["Vorcha"]
+    ph = g.GetPhaserSystem()
+    bank = ph.GetWeapon(0)
+    ph.StartFiring(v)
+    _sm.put(bank, _target=v)        # a kernel's raw write: no keep
+    bank.__dict__.pop("_target_keep", None)
+    other = App.ShipClass_Create("Bystander")
+    forget_row(other)               # the wipe: every other row re-made
+    assert _sm.get(ph, "_held_target") is v
+    assert tuple(_sm.get(ph, "_target_list")) == (v,)
+    assert _sm.get(bank, "_target") is v
+
+
 # ── UpdateCharge is the C K0 step ──────────────────────────────────────────
 
 def _drain(bank):

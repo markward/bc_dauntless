@@ -190,8 +190,9 @@ PyObject* g_delivery_log = nullptr;
 // a fn returning NotImplemented lets that entry be delivered as without
 // it; no argument (or None): off. An untracked C root while set.
 PyObject* g_stub_all = nullptr;
-// Inside the stub's own call: a delivery it makes (deliver_now) is the real
-// one, never the stub again.
+// Inside the stub's own call: a DIRECT delivery it makes (deliver_now) is
+// the real one, never the stub again; a queued entry a nested drain
+// delivers is the stub's.
 bool g_in_stub = false;
 
 int log_delivery(EffectKind k, PyObject* ops) {
@@ -304,11 +305,16 @@ struct Hooks {
     int deliver(EffectKind k, const Owned& ops) {
         if (log_delivery(k, ops.get()) < 0) return -1;
         const nativectx::Scope scope(nativectx::kDelivery);
-        if (g_stub_all != nullptr && !g_in_stub) {
+        // A queued entry is always the stub's, a nested drain's (a session
+        // a stubbed delivery's handler ends) included: only a DIRECT
+        // delivery from inside the stub's own call (deliver_now: the stub
+        // playing the real body) skips it.
+        if (g_stub_all != nullptr) {
             Owned fn(Py_NewRef(g_stub_all));   // the call may unset it
+            const bool saved = g_in_stub;
             g_in_stub = true;
             Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops.get()));
-            g_in_stub = false;
+            g_in_stub = saved;
             if (r.get() == nullptr) return -1;
             // NotImplemented: this kind is delivered as without the stub.
             if (r.get() != Py_NotImplemented) return 0;
@@ -710,9 +716,10 @@ int deliver_now(EffectKind k, PyObject* ops) {
     // inside the stub's own call (it may deliver through here).
     if (g_stub_all != nullptr && !g_in_stub) {
         Owned fn(Py_NewRef(g_stub_all));
+        const bool saved = g_in_stub;
         g_in_stub = true;
         Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops));
-        g_in_stub = false;
+        g_in_stub = saved;
         if (r.get() == nullptr) return -1;
         if (r.get() != Py_NotImplemented) return 0;
     }

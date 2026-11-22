@@ -381,9 +381,10 @@ ENGINE = {
 #: IsBeingRepaired, HandleIncreasePriority, _repair_queue,
 #: _clear_repair_queue); Task 11: every App method of the weapon classes
 #: (Weapon, WeaponSystem, TorpedoSystem, PhaserSystem, TractorBeamSystem,
-#: PhaserBank, PulseWeapon, TractorBeam, TorpedoTube), 157 entries where
-#: Task 9 had 3.
-ADDED = {"property": 233, "object": 101, "subsystem": 183, "weapon": 157,
+#: PhaserBank, PulseWeapon, TractorBeam, TorpedoTube), 158 entries where
+#: Task 9 had 3 (11b: TorpedoTube._reload_slot_progress, the inspector's
+#: read).
+ADDED = {"property": 233, "object": 101, "subsystem": 183, "weapon": 158,
          "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -473,7 +474,8 @@ EXTENSIONS = {
         "GetSelectableAmmoSlots", "IsAmmoTypeSelectable",
         "SetCurrentAmmoSlot", "_post_cant_fire", "_unload_all_tubes",)},
     *{("TorpedoTube", n) for n in (
-        "_resize_slots", "_restart_reloading_slots", "_set_slot",)},
+        "_reload_slot_progress", "_resize_slots", "_restart_reloading_slots",
+        "_set_slot",)},
     *{("TractorBeam", n) for n in (
         "IsBeamOn", "accumulate_dwell", "take_dwell",)},
     *{("TractorBeamSystem", n) for n in (

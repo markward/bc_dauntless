@@ -1983,6 +1983,24 @@ PyObject* tt_set_slot(PyObject* self, PyObject* const* args, Py_ssize_t nargs, P
                : none();
 }
 
+// TorpedoTube._reload_slot_progress(): the reload slots' banked seconds,
+// in slot order (a loaded slot reads _SLOT_LOADED): the tube record's
+// `_reload_timers`, for the engine's readers that showed it by attribute
+// (the dev AI inspector's tube readout).
+PyObject* tt_reload_slot_progress(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<double>& t = r->tube()._reload_timers;
+    Ref out(PyTuple_New(static_cast<Py_ssize_t>(t.size())));
+    if (!out) return nullptr;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        PyObject* v = PyFloat_FromDouble(t[i]);
+        if (v == nullptr) return nullptr;
+        PyTuple_SET_ITEM(out.get(), static_cast<Py_ssize_t>(i), v);
+    }
+    return out.release();
+}
+
 PyObject* tt_restart_reloading_slots(PyObject* self, PyObject* now_obj) {
     double now;
     if (to_double(now_obj, &now) < 0 || ensure(self) < 0) return nullptr;

@@ -1022,14 +1022,17 @@ void rederive_weapon_refs(PyObject* o, Row* row) noexcept {
         const std::int64_t h = native_base::handle_of(ref, kind);
         return h >= 0 ? h : cb::kRefUnrepresentable;
     };
+    // A -2 with no keep (a holder whose keep lives elsewhere: a test's
+    // OwnedRef stand-in over the same field) stays -2: only a keep names the
+    // referent to re-derive.
     if (row->is_weapon() && row->weapon()._target == cb::kRefUnrepresentable)
-        row->weapon_mut()._target =
-            handle_from(PyDict_GetItemString(d, "_target_keep"), cb::Kind::Object);
+        if (PyObject* k = PyDict_GetItemString(d, "_target_keep"))
+            row->weapon_mut()._target = handle_from(k, cb::Kind::Object);
     if (row->is_weapon_system_part()) {
         cb::SubsystemWeaponSystem& ws = row->wsys_mut();
         if (ws._held_target == cb::kRefUnrepresentable)
-            ws._held_target =
-                handle_from(PyDict_GetItemString(d, "_held_target_keep"), cb::Kind::Object);
+            if (PyObject* k = PyDict_GetItemString(d, "_held_target_keep"))
+                ws._held_target = handle_from(k, cb::Kind::Object);
         PyObject* side = PyDict_GetItemString(d, "_target_list_unnamed");
         if (side != nullptr && PyList_Check(side)) {
             std::vector<std::int64_t> ids;

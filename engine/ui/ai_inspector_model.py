@@ -367,7 +367,9 @@ def _flag(fn) -> Optional[bool]:
 
 def _tube_report(tube) -> dict:
     from engine.appc.weapon_subsystems import _SLOT_LOADED
-    cooling = [t for t in getattr(tube, "_reload_timers", []) if t != _SLOT_LOADED]
+    # The tube record's reload slots (C runtime phase 2 Task 11: no
+    # `_reload_timers` attribute).
+    cooling = [t for t in tube._reload_slot_progress() if t != _SLOT_LOADED]
     ready, most = _num(tube.GetNumReady), _num(tube.GetMaxReady)
     return {
         "name": _name_of(tube),

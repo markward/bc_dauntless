@@ -516,11 +516,14 @@ PyObject* test_owned_ang(PyObject* self, PyObject*) {
 PyObject* test_owned_acceleration(PyObject* self, PyObject*) {
     return owned_opt_tuple_object(g_acceleration, self);
 }
-// kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py).
-FieldRef g_test_held_target{"engine.appc.weapon_subsystems", "WeaponSystem", "_held_target",
-                            FieldKind::kRef};
-PyObject* test_owned_held_target(PyObject* self, PyObject*) {
-    return owned_ref_object(g_test_held_target, self);
+// kRef (Stage 7b Task 1; tests/unit/test_owned_ref_replica.py): over
+// ShipClass's `_target_subsystem` since C runtime phase 2 Task 11 (the
+// weapon system's `_held_target` it read is the weapon record's member, no
+// OwnedRef).
+FieldRef g_test_owned_ref{"engine.appc.ships", "ShipClass", "_target_subsystem",
+                          FieldKind::kRef};
+PyObject* test_owned_ref(PyObject* self, PyObject*) {
+    return owned_ref_object(g_test_owned_ref, self);
 }
 
 
@@ -546,7 +549,7 @@ const Fixed kTestFixed[] = {
     {"_test_owned_drift", &test_owned_drift, METH_NOARGS},
     {"_test_owned_ang", &test_owned_ang, METH_NOARGS},
     {"_test_owned_acceleration", &test_owned_acceleration, METH_NOARGS},
-    {"_test_owned_held_target", &test_owned_held_target, METH_NOARGS},
+    {"_test_owned_ref", &test_owned_ref, METH_NOARGS},
 };
 
 // The fixed function `id` names: a test entry, else a method table entry

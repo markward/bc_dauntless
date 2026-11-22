@@ -169,6 +169,7 @@ PyObject* tt_unload_torpedo(PyObject* self, PyObject*);
 PyObject* tt_set_skew_fire(PyObject* self, PyObject* flag);
 PyObject* tt_set_slot(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames);
 PyObject* tt_restart_reloading_slots(PyObject* self, PyObject* now);
+PyObject* tt_reload_slot_progress(PyObject* self, PyObject*);
 
 // The test-only members surface (subsystems_native.cc subsystem_members /
 // subsystem_set_members): the weapon members with no plain field form --
