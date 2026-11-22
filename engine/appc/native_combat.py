@@ -6609,8 +6609,11 @@ def refresh_stale_pulse_params() -> None:
 
 def refresh_pulse_params() -> None:
     """Every pulse bank, ammo type and torpedo property already built
-    re-reads its module."""
-    for h, obj in row_objects():
+    re-reads its module -- a property template only while the game can
+    still reach it (_reachable_templates)."""
+    rows = row_objects()
+    reachable = _reachable_templates(rows)
+    for h, obj in rows:
         if _h.handle_of(obj) != h:
             continue
         k = h >> _KIND_SHIFT
@@ -6618,8 +6621,38 @@ def refresh_pulse_params() -> None:
             push_pulse_params(obj)
         elif k == _kind("Ammo"):
             push_ammo_launch(obj)
-        elif k == _kind("Property"):
+        elif k == _kind("Property") and h in reachable:
             push_slot0_launch(obj)
+
+
+def _reachable_templates(rows) -> set:
+    """The handles of the property templates the game can still reach: the
+    `_property` of every live subsystem row, and every template the property
+    manager holds (local and global). C runtime phase 2 Task 7 fix round 3:
+    a template is a native object that lives as long as Python holds it,
+    and the SDK holds the last load's templates of every hardpoint script in
+    that script's cached module (loadspacehelper.CreateShip reload()s it
+    after ClearLocalTemplates) -- an orphan nothing can launch from. Its
+    slot-0 script is not re-resolved (a re-import, and a missing-module
+    announcement, for an earlier mission's ship); a reachable template
+    always is. A template that becomes reachable again only through the
+    manager (a later FindByName) is in the manager's set, so it is covered."""
+    out = set()
+    sub = _kind("Subsystem")
+    fid = _fid("_property")
+    for h, obj in rows:
+        if (h >> _KIND_SHIFT) == sub and _h.handle_of(obj) == h:
+            t = _h.combat_get_ref(h, fid)
+            if t >= 0:
+                out.add(t)
+    import App
+    mgr = getattr(App, "g_kModelPropertyManager", None)
+    for store in (getattr(mgr, "_local", None), getattr(mgr, "_global", None)):
+        for prop in (store or {}).values():
+            t = _h.handle_of(prop)
+            if t is not None:
+                out.add(t)
+    return out
 
 
 def _push_extras(obj, h) -> None:
