@@ -9,6 +9,7 @@ from the ship's ACTUAL motion (no snap), and manual flight input while an AI
 is installed cancels the AI (BC: a manual helm order overrides the current
 order).
 """
+from _dauntless_host import warp_flight_of
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
@@ -244,7 +245,7 @@ def test_manual_takeover_aborts_in_system_warp_transit():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
     assert player.IsDoingInSystemWarp() == 0
 
 
@@ -273,7 +274,7 @@ def test_manual_takeover_mid_warp_resumes_at_full_impulse():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
 
     ies = player.GetImpulseEngineSubsystem()
     full_impulse = ies.GetMaxSpeed()
@@ -305,7 +306,7 @@ def test_manual_takeover_without_warp_resumes_at_actual_velocity():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
     # Same bound as test_manual_throttle_edge_cancels_ai_and_registers_same_tick:
     # resumed from the real 5.0 GU/s, then one ramp step toward the new target.
     assert 4.9 < pc._current_speed < 5.1

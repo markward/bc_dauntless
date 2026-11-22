@@ -12,8 +12,8 @@ table (`native_combat.row_object`). The AI roster owns a reference only to
 the ship it admits, taken in next().
 
 Ruling (binding): a ship collected mid-walk is still stepped natively (its
-row lives until the next drain); only its Python hand-off (a warp row's
-`warp_flight.step`, its AI tick) is lost.
+row lives until the next drain); only its hand-off (a warp row's flight,
+native since C runtime phase 2 Task 15; its AI tick) is lost.
 
 The order is today's: `test_roster_order_equals_head_on_stock_scenes`
 compares a trace of every roster read, walk segment and warp stop on two
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine.appc import ai_driver, native_motion, warp_flight  # noqa: E402
+from engine.appc import ai_driver, native_motion  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import set_index  # noqa: E402
@@ -104,10 +104,51 @@ def _ship(name, pSet, pos):
     return ship
 
 
-class _Flight:
-    """A stand-in in-system warp flight (warp_flight.step is replaced)."""
-    speed_policy = "fixed"
-    ended_reason = None
+#: The scenes' AI warp targets (setless ships), kept alive for the flights.
+_targets = []
+
+
+def _warp(ship, ahead):
+    """A real AI in-system warp (InSystemWarp) on `ship` at a setless target
+    `ahead` GU along its nose, 10 GU standoff: `ahead` 13 arrives at the
+    flight's first tick (its END post, ET_IN_SYSTEM_WARP False, runs its
+    handlers inside the motion walk: the stop-and-callout); a far one flies
+    on."""
+    f = ship.GetWorldRotation().GetCol(1)
+    p = ship.GetWorldLocation()
+    t = ShipClass()
+    t.SetTranslateXYZ(p.x + f.x * ahead, p.y + f.y * ahead, p.z + f.z * ahead)
+    _targets.append(t)
+    assert ship.InSystemWarp(t, 10.0) == 1
+
+
+_end_actions = []
+
+
+def _on_warp_end(_dest, event):
+    if event.GetBool():
+        return
+    ship = App.ShipClass_Cast(event.GetDestination())
+    for action in list(_end_actions):
+        action(ship)
+
+
+_END_HANDLER = __name__ + "._on_warp_end"
+
+
+@pytest.fixture
+def _warp_end():
+    """The SDK-shaped ET_IN_SYSTEM_WARP broadcast handler: each of
+    `_end_actions` runs at a flight's END post."""
+    del _end_actions[:]
+    del _targets[:]
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _END_HANDLER)
+    yield _end_actions
+    App.g_kEventManager.RemoveBroadcastHandler(
+        App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _END_HANDLER)
+    del _end_actions[:]
+    del _targets[:]
 
 
 def _pose(ship):
@@ -179,25 +220,22 @@ def _trace(name, ai, monkeypatch):
         return real(dt)
 
     monkeypatch.setattr(nm, "step_all", spy)
-    real_wf = warp_flight.step
 
-    def wf_spy(ship, dt):
-        got = _h.combat_roster("non_rock_ships")
-        ticks.append(["stop", canon(ship), [canon(o) for o, _ in got]])
-        check(got)
-        return real_wf(ship, dt)
-    monkeypatch.setattr(warp_flight, "step", wf_spy)
-    real_ms = _h.combat_motion_step
-
-    def ms_spy(player, dt, mode):
-        out = real_ms(player, dt, mode)
-        stop, ship, refused, calls = out
-        if isinstance(ship, int):
-            ship = nc.row_object(ship) if ship >= 0 else None
+    # The walk's segments and warp stops, as the deleted Python driver's
+    # binding calls and warp_flight.step calls made them (the native walk
+    # reports them: combat_motion_trace, C runtime phase 2 Task 15).
+    def trace(rec):
+        if rec[0] == "stop":
+            got = _h.combat_roster("non_rock_ships")
+            ticks.append(["stop", canon(nc.row_object(rec[1])),
+                          [canon(o) for o, _ in got]])
+            check(got)
+            return
+        _seg, mode, stop, h, calls, refused = rec
+        ship = nc.row_object(h) if h >= 0 else None
         ticks.append(["seg", mode, stop, None if ship is None else canon(ship),
-                      calls, len(refused)])
-        return out
-    monkeypatch.setattr(_h, "combat_motion_step", ms_spy)
+                      calls, refused])
+
     walk = {"roster": [], "at": 0}
     ai_seen = [0]
     disorder = []
@@ -232,7 +270,11 @@ def _trace(name, ai, monkeypatch):
             walk["roster"] = []
     if ai:
         monkeypatch.setattr(ai_driver, "tick_all_ai", all_spy)
-    golden_fight.run_scene(name, golden_fight.SCENES[name].arm)
+    _h.combat_motion_trace(trace)
+    try:
+        golden_fight.run_scene(name, golden_fight.SCENES[name].arm)
+    finally:
+        _h.combat_motion_trace(None)
     motion = hashlib.sha256(json.dumps(ticks).encode()).hexdigest()
     return motion, ai_seen[0], disorder, bad
 
@@ -268,10 +310,10 @@ def test_roster_order_equals_head_on_stock_scenes(name, ai, monkeypatch,
 
 # ── No reference held ────────────────────────────────────────────────────────
 
-def test_the_motion_walk_holds_no_member_at_a_stop(monkeypatch):
-    """At a warp stop (Python running mid-walk) no member of any set has a
-    reference more than before the stage: the walk's snapshot is plain data.
-    The stopped ship reaches Python resolved from its handle."""
+def test_the_motion_walk_holds_no_member_at_a_stop(_warp_end):
+    """At a warp stop (its flight's post running SDK handlers mid-walk) no
+    member of any set has a reference more than before the stage: the walk's
+    snapshot is plain data. The stopped ship is resolved from its handle."""
     s1, s2 = _set("S1"), _set("S2")
     a = _ship("A", s1, (0.01, 0.0, 0.0))
     w = _ship("W", s1, (0.0, 0.01, 0.0))
@@ -279,15 +321,10 @@ def test_the_motion_walk_holds_no_member_at_a_stop(monkeypatch):
     thing = PhysicsObjectClass()
     s1.AddObjectToSet(thing, "Thing")
     d = _ship("D", s2, (0.02, 0.0, 0.0))
-    w._insystem_warp_transit = _Flight()
+    _warp(w, 13.0)
     watched = [a, c, thing, d]
     during = []
-
-    def spy(ship, dt):
-        during.append((ship, _refcounts(watched)))
-        return True
-
-    monkeypatch.setattr(warp_flight, "step", spy)
+    _warp_end.append(lambda ship: during.append((ship, _refcounts(watched))))
     before = _refcounts(watched)
     native_motion.tick_all_ship_motion(DT)
     assert [s for s, _ in during] == [w]
@@ -463,29 +500,28 @@ def test_each_index_handle_is_its_members_handle():
 
 # ── A mid-walk stop: the rescan and a collected ship ────────────────────────
 
-def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
-    """Carried in from Task 5 (the reread_stop rescan's only test went with
-    the _drop tests). A warp row's Python changes every handle (forget_row
-    of a ship in a later set: the whole mirror re-made) and returns False
-    (resume AT the row): the walk re-reads the stopped row's handle and
-    those of the rest of its set, so the stopped ship and the one after it
-    fly natively on their new rows. Only the forgotten ship is refused."""
+def test_a_mid_walk_stop_rereads_the_rest_of_the_set(_warp_end):
+    """Carried in from Task 5. A warp row's flight posts its END, and the
+    handler changes every handle (forget_row of a ship in a later set: the
+    whole mirror re-made): the walk re-reads the handles of the rest of its
+    set, so the ship after it flies natively on its new row. Only the
+    forgotten ship is refused. (A held flight runs no Python since C runtime
+    phase 2 Task 15, so the resume AT a stopped row after a callout is
+    gone; the collected ship's resume is the next test's.)"""
     s1, s2 = _set("S1"), _set("S2")
     a = _ship("A", s1, (0.01, 0.0, 0.0))
     w = _ship("W", s1, (0.0, 0.01, 0.0))
     c = _ship("C", s1, (0.0, 0.0, 0.01))
     x = _ship("X", s2, (0.02, 0.0, 0.0))
-    w._insystem_warp_transit = _Flight()
+    _warp(w, 13.0)
     old = {s: _carried(s) for s in (a, w, c)}
     calls = []
 
-    def spy(ship, dt):
+    def act(ship):
         calls.append(ship)
         if len(calls) == 1:
             forget_row(x)
-        return False
-
-    monkeypatch.setattr(warp_flight, "step", spy)
+    _warp_end.append(act)
     poses = {s: _pose(s) for s in (a, w, c, x)}
     nm.reset()
     native_motion.tick_all_ship_motion(DT)
@@ -498,45 +534,46 @@ def test_a_mid_walk_stop_rereads_the_stopped_rows_handle(monkeypatch):
     assert _refusals() == {"no_row": 1}
 
 
-def test_a_ship_collected_mid_walk_is_still_stepped_natively(monkeypatch):
-    """Ruling: a warp row's Python deletes a later warp ship of the same set
-    and drops its last reference, so it is collected mid-walk. Its row
-    lives until the drain, so the walk still steps it natively (its
-    transform moves), but its own warp step, which needs the object, is
+def test_a_ship_collected_mid_walk_is_still_stepped_natively(_warp_end):
+    """Ruling: a warp row's flight posts its END and the SDK handler deletes
+    a later warp ship of the same set and drops its last reference, so it is
+    collected mid-walk (spec Review Focus 4: nothing touches freed memory).
+    Its row lives until the drain, so the walk still steps it natively (its
+    transform moves), but its own flight, which needs the object, is
     skipped this tick."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.0, 0.0))
     w1 = _ship("W1", pSet, (0.0, 0.01, 0.0))
     w2 = _ship("W2", pSet, (0.0, 0.0, 0.01))
     c = _ship("C", pSet, (0.02, 0.0, 0.0))
-    w1._insystem_warp_transit = _Flight()
-    w2._insystem_warp_transit = _Flight()
+    _warp(w1, 13.0)                     # arrives (posts) at the first tick
+    _warp(w2, 50000.0)                  # flies on
     xf = w2.__dict__["_xform"]
     gone = weakref.ref(w2)
     del w2
     calls = []
 
-    def spy(ship, dt):
+    def act(ship):
         calls.append(ship.GetName())
         if ship is w1 and len(calls) == 1:
             pSet.DeleteObjectFromSet("W2")
             gc.collect()
             assert gone() is None
-        return True
-
-    monkeypatch.setattr(warp_flight, "step", spy)
+    _warp_end.append(act)
     p0 = get_store().get_positions([xf])[0]
     nm.reset()
     native_motion.tick_all_ship_motion(DT)
     assert calls == ["W1"]
     assert get_store().get_positions([xf])[0] != p0     # stepped natively
     assert _refusals() == {}
-    # The skipped warp step is counted (final fix wave; 0 in stock).
-    assert nm.counts()["collected_skips"] == 1
+    # The skipped flight is counted (final fix wave; 0 in stock).
+    counts = nm.counts()
+    assert counts["collected_skips"] == 1
+    assert counts["motion_warp_rows"] == 1
     nc.drain()
     p_c = _pose(c)
     native_motion.tick_all_ship_motion(DT)                # the next tick: A,
-    assert calls == ["W1", "W1"]                        # W1, C only
+    assert calls == ["W1"]                              # W1, C only
     assert _pose(c) != p_c
     del a
 

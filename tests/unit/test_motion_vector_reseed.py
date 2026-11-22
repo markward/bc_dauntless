@@ -18,7 +18,7 @@ the motion law's ``step_vector_velocity`` keeps the world velocity in
 Stage scenes run with kernel M and with the frozen oracle installed
 (tests/helpers/oracle_motion.py, the Python reference).
 """
-from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+from _dauntless_host import handle_of, warp_flight_of  # noqa: E402 (the native base's handle)
 import math
 
 import pytest
@@ -160,10 +160,10 @@ def test_in_system_warp_drop_out_follows_the_drop_out_heading(env):
     # The target moves off the nose; the flight turns the ship onto it.
     target.SetTranslateXYZ(3000.0, 0.0, 0.0)
     for _ in range(60 * 60):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             break
         native_motion.tick_all_ship_motion(DT)
-    assert ship._insystem_warp_transit is None, "flight never dropped out"
+    assert warp_flight_of(ship) is None, "flight never dropped out"
     assert ship._motion_vel is None and _mirrored_motion_vel(ship) == []
     nose = _nose(ship)
     assert _angle_deg(nose, (0.0, 1.0, 0.0)) > 45.0, "heading did not change"

@@ -125,11 +125,11 @@ class ShipClass(DamageableObject):
     # (ObjectRow nebula_sensor_saved / nebula_sensor_base), written only by
     # the C deliveries (native/src/host/nebula_sensor.h; C runtime phase 2
     # Task 16): no attribute.
-    # The in-system warp flight, KEPT (Stage 7c, spec §4.4): the row holds
-    # its presence (kernel M, IsDoingInSystemWarp), the WarpFlight sits in
-    # `_insystem_warp_transit_keep` and reads back as itself
-    # (native_combat.OwnedKeptPresence).
-    _insystem_warp_transit = native_combat.OwnedKeptPresence()
+    # The in-system warp flight is native (C runtime phase 2 Task 15;
+    # native/src/host/travel_native.h): a _dauntless_host.WarpFlight in the
+    # instance dict, its presence on the row for kernel M; InSystemWarp,
+    # StopInSystemWarp and IsDoingInSystemWarp are C methods, the flight's
+    # end is _dauntless_host.warp_end_in_system_warp. No attribute.
     # The AI slot, mirrored as the row's has_ai (native App layer Stage 3c
     # Task 10, spec 5.2; our design): every write of `_ai` pushes whether it
     # holds an AI, so the native AI roster skips a ship without one (the
@@ -277,13 +277,6 @@ class ShipClass(DamageableObject):
         self._turn_goal_owns_setpoint = False
         self._current_speed: float = 0.0
         self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
-        # Active in-system warp: a warp_flight.WarpFlight while the ship is
-        # warping, else None. Written by begin_warp_flight (InSystemWarp and
-        # the player's dashes), advanced per tick by warp_flight.step,
-        # aborted by StopInSystemWarp / SetAI / ClearAI. Eager-init (a real
-        # attr) — the integrator
-        # branches on it every tick.
-        self._insystem_warp_transit = None
 
     def SetAI(self, ai, *_extra) -> None:
         # SDK QuickBattle.StartSimulation2 calls SetAI(ai, 0, 0). BC's two
@@ -303,10 +296,10 @@ class ShipClass(DamageableObject):
         # trigger; HelmCharacterHandlers.AIDone).
         old = self._ai
         self._ai = ai
-        # Through _end_in_system_warp, never a bare None: a player dash ended
+        # Through the flight's end, never a bare clear: a player dash ended
         # here must still post ET_IN_SYSTEM_WARP False and record why, so
-        # engine/appc/dash.py runs its drop-out (ruling R10).
-        self._end_in_system_warp("aborted")
+        # the dash runs its drop-out (ruling R10).
+        _h.warp_end_in_system_warp(self, "aborted")
         if old is not None and old is not ai:
             self._retire_ai_tree(old, release=True, spare=ai)
 
@@ -322,7 +315,7 @@ class ShipClass(DamageableObject):
         # ended tree via ET_AI_DONE, like SetAI above.
         old = self._ai
         self._ai = None
-        self._end_in_system_warp("aborted")     # see SetAI
+        _h.warp_end_in_system_warp(self, "aborted")     # see SetAI
         if old is not None:
             self._retire_ai_tree(old, release=bool(args[0]) if args else True)
 
@@ -431,181 +424,11 @@ class ShipClass(DamageableObject):
     # engine/appc/c_getters.py; its old body is frozen in
     # tests/helpers/oracle_app_getters.py.
 
-    # AI in-system warp speed (warp_flight._ai_speed): ONE fixed speed for
-    # every ship, as BC -- measured 74.95 GU/s on a Galaxy (MaxSpeed 6.3) and
-    # 74.92 on a Kessok Heavy (3.7), stbc-oracle warp_* captures (bible 7.3).
-    # Ours is 400, not 75 (Mark, 2026-09-28): our regions put bodies several
-    # times farther out than BC's sets (E1M2's Haven ~3,300 GU from the start
-    # vs BC's ~440), so BC's speed would make a trip to a planet ~20x longer
-    # than BC's; 400 keeps the trips near BC's feel. No flash: an intercept
-    # is not a warp.
-    IN_SYSTEM_WARP_SPEED_GUPS = 400.0
-    # The ship must be pointing at the target (within ~10°) before the warp
-    # engages — BC ships visibly turn onto the warp vector first, and the
-    # caller (SDK Intercept.Update) keeps steering via TurnTowardLocation
-    # until we accept.
-    IN_SYSTEM_WARP_FACING_COS = 0.985
-
-    def InSystemWarp(self, target, distance) -> int:
-        """Begin (or report) a sub-light warp toward `target`.
-
-        Multi-frame transit model: when the ship is beyond `distance` of the
-        target's surface (its GetRadius() + `distance` from its centre, as
-        BC) AND its nose is on the target (IN_SYSTEM_WARP_FACING_COS),
-        begin a WarpFlight (engine/appc/warp_flight.py) toward it and return
-        1. Each tick warp_flight.step cruises the ship at
-        IN_SYSTEM_WARP_SPEED_GUPS -- straight while the
-        line keeps every body's clearance, routed around bodies otherwise
-        (BC's contract: AI/Preprocessors.py:1690 skips AvoidObstacles during
-        the warp "because the in-system warp check already does that") --
-        until it is `distance` from the target's surface, where the flight ends and
-        `_warp_consumed` latches. Positions are compared through the frames
-        (a target in another region of the system is reachable). While a transit is active this returns
-        1 without re-engaging (SDK bWarping semantics — Intercept skips its
-        normal speed control during the warp).
-
-        Not facing yet → return 0 and do nothing: the SDK caller keeps
-        turning the ship (TurnTowardLocation runs every Intercept update)
-        and re-calls until we accept.
-
-        ``_current_speed`` is left untouched throughout. Intercept.Update
-        calls this every AI tick when ``fMaximumSpeed == 1e20``
-        (BasicAttack's default), and once a ship is rotating it routinely
-        drifts a few cm across the warp threshold from one tick to the
-        next. Resetting speed on each crossing would clobber the
-        integrator's acceleration ramp — the "ships barely move, no firing"
-        symptom from Slice I.
-
-        The `_warp_consumed` latch keeps the historical convergence
-        contract: one warp per StopInSystemWarp cycle, so boundary drifts
-        or target switches don't re-warp the ship (see
-        tests/unit/test_in_system_warp_preserves_speed.py).
-        """
-        if target is None:
-            return 0
-        if self._insystem_warp_transit is not None:
-            return 1
-        if self.__dict__.get("_warp_consumed", False):
-            # Already warped since the last StopInSystemWarp — the AI body
-            # drives normal motion now.
-            return 0
-        from engine.appc import warp_flight
-        target_loc = warp_flight.target_local(self, target)
-        if target_loc is None:
-            return 0                    # another frame: never interacts
-        # BC measures the standoff from the target's SURFACE: it warps while
-        # distance > target radius + standoff (RE ShipClass::InSystemWarp,
-        # STBC-Reverse-Engineering-1 ship-navigation.md 5.1; the stbc-oracle
-        # warp_* captures, asked 50 GU at a 4.37 GU Galaxy, drop out 52-54 GU
-        # from its centre). From the centre, Intercept's 295 GU put the ship
-        # deep inside our map-rescaled planets (E1M2's Haven: 90 GU in BC's
-        # script, 1800 on the map).
-        stop = float(distance) + max(0.0, float(target.GetRadius()))
-        ship_loc = self.GetWorldLocation()
-        diff = TGPoint3(
-            target_loc[0] - ship_loc.x,
-            target_loc[1] - ship_loc.y,
-            target_loc[2] - ship_loc.z,
-        )
-        d = diff.Length()
-        if d <= stop:
-            # Already inside the threshold — record convergence so future
-            # boundary drifts don't bounce the ship back to the surface.
-            self._warp_consumed = True
-            return 0
-        # Facing gate: nose must be on the target before the jump.
-        fwd = self.GetWorldRotation().GetCol(1)
-        cos_face = (fwd.x * diff.x + fwd.y * diff.y + fwd.z * diff.z) / d
-        if cos_face < self.IN_SYSTEM_WARP_FACING_COS:
-            return 0
-        flight = warp_flight.WarpFlight(
-            target=target, speed_policy="ai", exit_policy="keep_pre_warp",
-            drop_distance=stop)
-        # Warp state first (WES_WARP_INITIATED + a parts hold for a rigged
-        # ship, else WES_WARPING), then the ET_IN_SYSTEM_WARP announcement.
-        warp_flight.begin_ai_warp(self, flight)
-        self.begin_warp_flight(flight)
-        return 1
-
-    def begin_warp_flight(self, flight) -> None:
-        """Engine-only: start ``flight`` (a warp_flight.WarpFlight) and
-        announce it. The motion stage advances it every tick."""
-        self._insystem_warp_transit = flight
-        self._post_in_system_warp(True)
-
-    def _post_in_system_warp(self, active: bool) -> None:
-        """Announce an in-system-warp transition.
-
-        Bridge/ScienceMenuHandlers.py:515 (InSystemWarp) reads GetBool() and
-        disables/enables the Launch Probe button for the duration of the
-        transit; it casts GetDestination() to ShipClass.
-        See docs/reference/engine/event-emitter-gaps.md #11.
-        """
-        import App
-        evt = App.TGBoolEvent_Create()
-        evt.SetEventType(App.ET_IN_SYSTEM_WARP)
-        evt.SetSource(self)
-        evt.SetDestination(self)
-        evt.SetBool(1 if active else 0)
-        App.g_kEventManager.AddEvent(evt)
-
-    def _end_in_system_warp(self, reason: str = "aborted") -> None:
-        """Clear an in-flight transit and announce the stop — at most once.
-
-        Guarded on a transit actually being active, because there are several
-        ways in and an unguarded post would lie: AI LostFocus calls
-        StopInSystemWarp unconditionally (usually cancelling nothing), and
-        warp_flight.step has several exits. `reason` becomes the flight's
-        `ended_reason` unless the flight already recorded one.
-
-        Callers own `_warp_consumed`: StopInSystemWarp drops it so a fresh
-        warp can fire, arrival sets it so boundary drift cannot re-warp.
-
-        Zeroes `_velocity` for EVERY ending reason (abort, stop, arrival):
-        warp_flight.step published the flight's cruise velocity
-        (`_publish_velocity`, never the SDK's SetVelocity, which would
-        re-seed the motion law) purely for telemetry (camera smear, speed
-        readouts), and
-        a setpoint-less ship (no AI) has nothing else to overwrite it next
-        tick — kernel M's drift step would otherwise keep flying it at warp
-        speed forever once the transit that was driving it stops. A caller
-        that wants a specific exit speed (warp_flight._finish's exit_policy;
-        dash.py's "body" drop-out keeping engaged impulse speed) re-seeds
-        `_velocity` itself immediately AFTER calling this — never before.
-
-        Also drops the motion law's velocity vector (`_motion_vel`, through
-        its descriptor so kernel M's mirror drops it too): the flight owned
-        the motion, so the vector still holds the PRE-warp course at an
-        unchanged speed, and the re-seed contract
-        (the motion law's step_vector_velocity) would otherwise resume it while
-        the nose points along the drop-out path. With it gone the law
-        re-seeds along the nose.
-        """
-        flight = self._insystem_warp_transit
-        if flight is None:
-            return
-        if getattr(flight, "ended_reason", "") is None:
-            flight.ended_reason = reason
-        self._insystem_warp_transit = None
-        self._publish_velocity(TGPoint3(0.0, 0.0, 0.0))
-        self._motion_vel = None
-        from engine.appc import warp_flight
-        warp_flight.end_ai_warp(self, flight)   # "ai" flights only
-        self._post_in_system_warp(False)
-
-    # IsDoingInSystemWarp is a C method descriptor (its docstring is there):
-    # engine/appc/c_getters.py.
-
-    def StopInSystemWarp(self) -> None:
-        """Abort any active transit and clear the consumed-warp latch so a
-        fresh warp can fire.
-
-        SDK Intercept.LostFocus calls this; in stock Appc it cancels the
-        multi-tick warp animation. Ours drops both the in-flight transit
-        and the lock, letting the next InSystemWarp call retrigger.
-        """
-        self._end_in_system_warp()
-        self.__dict__.pop("_warp_consumed", None)
+    # InSystemWarp / StopInSystemWarp / IsDoingInSystemWarp are C method
+    # descriptors (C runtime phase 2 Task 15; methods/ship.def, their
+    # docstrings there): native/src/host/travel_native.h. The AI warp speed
+    # (400 GU/s, every ship: _dauntless_host.WARP_AI_SPEED_GUPS) and the
+    # facing gate (cos 0.985: WARP_FACING_COS) are its constants.
 
     def SetNetType(self, net_type: int) -> None:
         self._net_type = net_type

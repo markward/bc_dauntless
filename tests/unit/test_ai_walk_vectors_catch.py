@@ -159,7 +159,7 @@ _CLASS_FIELDS = {
 
 _SHIP_FIELDS = ("_target", "_target_subsystem", "_use_target_offset",
                 "_manual_target_offset", "_speed_setpoint", "_turn_goal",
-                "_stationary", "_insystem_warp_transit", "_alert_level")
+                "_stationary", "_alert_level")
 
 
 @pytest.mark.parametrize("cls", list(_CLASS_FIELDS), ids=lambda c: c.__name__)

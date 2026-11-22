@@ -38,15 +38,15 @@ class _Root:
 
 
 class _Ship:
+    # (No in-system warp: its end is travel's C function since C runtime
+    # phase 2 Task 15, called on a real flight only; death ending a flight
+    # is pinned by tests/unit/test_in_system_warp_parts_hold.py's
+    # _abort_death.)
     def __init__(self, log):
         self.log = log
-        self._insystem_warp_transit = "dash"
 
     def SetDead(self):
         self.log.append("SetDead")
-
-    def _end_in_system_warp(self, reason):
-        self.log.append("end_warp " + reason)
 
 
 def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
@@ -63,7 +63,7 @@ def test_the_ai_root_is_freed_after_the_destroyed_broadcast(monkeypatch):
     ship_death._mark_dead(ship)
     assert ship._ai is None
     assert [x for x in log if x != "swallowed"] == [
-        "SetDead", "release", "end_warp aborted", "destroyed", "root freed"]
+        "SetDead", "release", "destroyed", "root freed"]
 
 
 # ── M3: the lock scan across sets and under mid-scan mutation ───────────────

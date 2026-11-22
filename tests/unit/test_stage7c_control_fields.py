@@ -39,7 +39,6 @@ KINDS = {
     "_speed_setpoint": nc.OwnedSpeedSetpoint,
     "_turn_goal": nc.OwnedTurnGoal,
     "_stationary": nc.OwnedScalar,
-    "_insystem_warp_transit": nc.OwnedKeptPresence,
     "_target": nc.OwnedTargetRef,
     "_alert_level": nc.OwnedScalar,
 }
@@ -63,10 +62,6 @@ class _Falsy:
 
     def __bool__(self):
         return False
-
-
-class _Flight:
-    """Stands in for a warp_flight.WarpFlight: any object is kept."""
 
 
 def _ship(name="Ship"):
@@ -151,7 +146,6 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship.SetSpeed(2.5, TGPoint3(0.0, 1.0, 0.0), 0)
     ship.TurnTowardLocation(TGPoint3(10.0, 0.0, 0.0))
     ship.SetStationary(1)
-    ship._insystem_warp_transit = _Flight()
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     _no_owned_name_in_dict(ship)
     ship._target = _Plain()                 # a -2 referent: kept, not named
@@ -488,46 +482,21 @@ def test_a_turn_goal_write_clears_the_owns_bit():
         assert _dump(ship)["turn_goal_owns_setpoint"] == 0
 
 
-# ── the kept transit (spec §4.4) ──────────────────────────────────────────
-
-def test_the_kept_transit_reads_its_identity_and_the_row_its_presence():
-    ship, flight = _ship(), _Flight()
-    assert ship._insystem_warp_transit is None
-    assert ship.IsDoingInSystemWarp() == 0
-    ship._insystem_warp_transit = flight
-    assert ship._insystem_warp_transit is flight
-    assert ship.__dict__["_insystem_warp_transit_keep"] is flight
-    _no_owned_name_in_dict(ship)
-    assert _dump(ship)["_insystem_warp_transit"] == 1
-    assert ship.IsDoingInSystemWarp() == 1
-    ship._insystem_warp_transit = None
-    assert ship._insystem_warp_transit is None
-    assert "_insystem_warp_transit_keep" not in ship.__dict__
-    assert _dump(ship)["_insystem_warp_transit"] == 0
-    assert ship.IsDoingInSystemWarp() == 0
-
-
-def test_a_falsy_flight_is_present():
-    """Presence is `is not None` (the kernel's and IsDoingInSystemWarp's
-    test), never the flight's truth."""
-    ship, flight = _ship(), _Falsy()
-    ship._insystem_warp_transit = flight
-    assert ship._insystem_warp_transit is flight
-    assert _dump(ship)["_insystem_warp_transit"] == 1
-    assert ship.IsDoingInSystemWarp() == 1
+# (The kept transit, OwnedKeptPresence, is gone: the in-system warp flight
+# is native since C runtime phase 2 Task 15, its representation pinned by
+# tests/unit/test_warp_flight_native.py.)
 
 
 # ── hand back and re-registration (forget_rows) ───────────────────────────
 
 def test_hand_back_and_re_registration_round_trip():
-    ship, target, flight = _ship(), _ship("Target"), _Flight()
+    ship, target = _ship(), _ship("Target")
     sub = ShipSubsystem("Lock")
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
     ship.SetSpeed(2.5, TGPoint3(0.0, 1.0, 0.0), 1)
     ship.TurnDirectionsToDirections(TGPoint3(0, 1, 0), TGPoint3(1, 0, 0),
                                     TGPoint3(0, 0, 1), TGPoint3(0, 0, 1))
-    ship._insystem_warp_transit = flight
     ship.SetStationary(3)
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
     ship.set_manual_target_offset(TGPoint3(4.0, 5.0, 6.0))
@@ -535,7 +504,7 @@ def test_hand_back_and_re_registration_round_trip():
     def values():
         return (ship._target, ship._target_subsystem,
                 repr(ship._speed_setpoint), repr(ship._turn_goal),
-                ship._insystem_warp_transit, ship._stationary,
+                ship._stationary,
                 ship._alert_level, repr(ship._manual_target_offset),
                 ship._use_target_offset)
     before = values()
@@ -544,10 +513,8 @@ def test_hand_back_and_re_registration_round_trip():
     assert handle_of(ship) is None
     for name in KINDS:
         assert name in d, name                 # handed back into the dict
-    for keep in ("_target_keep", "_target_subsystem_keep",
-                 "_insystem_warp_transit_keep"):
+    for keep in ("_target_keep", "_target_subsystem_keep"):
         assert keep not in d, keep
-    assert d["_insystem_warp_transit"] is flight  # owned-guard: handed back
     assert d["_target"] is target                 # owned-guard: handed back
     assert values() == before
     nc.register(ship, "Object")
@@ -555,7 +522,6 @@ def test_hand_back_and_re_registration_round_trip():
     assert values() == before
     row = _dump(ship)
     assert row["ship_target"] == _row(target) and row["has_target"] == 1
-    assert row["_insystem_warp_transit"] == 1
     assert row["_stationary"] == 3 and row["alert_level"] == 0
 
 
@@ -574,13 +540,12 @@ def test_an_unnameable_target_round_trips():
 # ── off the main thread: queued with the value ────────────────────────────
 
 def test_an_off_main_write_is_queued_with_its_value():
-    ship, target, flight = _ship(), _ship("Target"), _Flight()
+    ship, target = _ship(), _ship("Target")
 
     def write():
         ship._target = target
         ship._speed_setpoint = (2.0, TGPoint3(0.0, 1.0, 0.0), 0)
         ship._turn_goal = [("loc", TGPoint3(1.0, 2.0, 3.0)), None]
-        ship._insystem_warp_transit = flight
         ship._stationary = 1
         ship._alert_level = 0
     _off_main(write)
@@ -588,7 +553,6 @@ def test_an_off_main_write_is_queued_with_its_value():
     assert ship._target is None
     assert ship._speed_setpoint is None
     assert ship._turn_goal is None
-    assert ship._insystem_warp_transit is None
     assert _dump(ship)["has_target"] == 0
     nc.drain()
     assert ship._target is target
@@ -596,72 +560,21 @@ def test_an_off_main_write_is_queued_with_its_value():
     assert _dump(ship)["has_target"] == 1
     assert ship._speed_setpoint[0] == 2.0
     assert ship._turn_goal[0][0] == "loc"
-    assert ship._insystem_warp_transit is flight
     assert ship._stationary == 1 and ship._alert_level == 0
     _no_owned_name_in_dict(ship)
 
 
 def test_an_off_main_read_sees_its_own_queued_write():
-    ship, flight = _ship(), _Flight()
+    ship = _ship()
     seen = []
 
     def write_then_read():
-        ship._insystem_warp_transit = flight
-        seen.append(ship._insystem_warp_transit)
         # The owned descriptor's write (SetSpeed itself is C since C
         # runtime phase 2 Task 14 and refuses off the main thread).
         ship._speed_setpoint = (1.0, TGPoint3(0.0, 1.0, 0.0), 0)
         seen.append(ship._speed_setpoint[0])
     _off_main(write_then_read)
-    assert seen == [flight, 1.0]
+    assert seen == [1.0]
     nc.drain()
 
 
-# ── IsDoingInSystemWarp's C read of the presence (getters_rows.cc) ────────
-
-def _calls(fn):
-    import sys
-    seen = []
-
-    def prof(frame, event, arg):
-        if event == "call":
-            seen.append(frame.f_code.co_name)
-    sys.setprofile(prof)
-    try:
-        out = fn()
-    finally:
-        sys.setprofile(None)
-    return out, seen
-
-
-def test_is_doing_in_system_warp_reads_the_row_with_no_python():
-    ship = _ship()
-    assert _calls(ship.IsDoingInSystemWarp) == (0, [])
-    ship._insystem_warp_transit = _Falsy()
-    assert _calls(ship.IsDoingInSystemWarp) == (1, [])
-
-
-def test_a_keep_the_presence_does_not_imply_is_the_descriptors():
-    """A left-over keep beside presence 0 (only a C++ write could leave
-    one) is the descriptor's read, which drops it; a missing keep beside
-    presence 1 raises, as the descriptor's read does."""
-    ship = _ship()
-    ship.__dict__["_insystem_warp_transit_keep"] = _Flight()
-    assert ship.IsDoingInSystemWarp() == 0
-    assert "_insystem_warp_transit_keep" not in ship.__dict__
-    ship._insystem_warp_transit = _Flight()
-    del ship.__dict__["_insystem_warp_transit_keep"]
-    with pytest.raises(AttributeError):
-        ship.IsDoingInSystemWarp()
-    with pytest.raises(AttributeError):
-        ship._insystem_warp_transit
-
-
-def test_a_rowless_ship_reads_the_dict():
-    ship, flight = _ship(), _Flight()
-    ship._insystem_warp_transit = flight
-    forget_row(ship)
-    assert ship.IsDoingInSystemWarp() == 1
-    assert ship._insystem_warp_transit is flight
-    ship._insystem_warp_transit = None
-    assert ship.IsDoingInSystemWarp() == 0

@@ -152,8 +152,7 @@ C_KINDS = (nc.OwnedField, nc.OwnedScalar,
 #: of their reads).
 PY_KINDS = (nc._OwnedAggregate, nc.OwnedOptView,
             nc.EngageStateField,
-            nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal, nc.OwnedKept,
-            nc.OwnedKeptPresence)
+            nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal)
 
 
 def test_the_served_kinds_take_the_c_base():

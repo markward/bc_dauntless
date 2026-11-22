@@ -153,9 +153,8 @@ ALLOWED = {
     ("getters_rows.cc", "_target_ship"): (
         1, "Torpedo.GetTargetID's PyObject_GetAttr(self, s_target): the "
            "OwnedTorpRef's C get (owned_descr.cc's torpedo kinds) runs"),
-    # Stage 7c Task 2 (the control inputs).
-    ("getters_rows.cc", "_insystem_warp_transit"): (
-        1, _KEY + " (kPresence: the row's presence beside the keep)"),
+    # Stage 7c Task 2 (the control inputs). (`_insystem_warp_transit`'s
+    # FieldRef left with C runtime phase 2 Task 15: the flight is native.)
     ("host_bindings.cc", "_target_subsystem"): (
         1, "firesync: the stock-OwnedRef check (its `_name` / `_key`), "
            "the read by attribute (the OwnedRef's C get), and the store "
@@ -173,7 +172,28 @@ ALLOWED = {
            "the Object row cannot name the referent, all through "
            "PyObject_GetAttr / PyObject_SetAttr (the descriptor runs); "
            "never a dict key")
-       for name in ("_ai", "_insystem_warp_transit", "_target")},
+       for name in ("_ai", "_target")},
+    # C runtime phase 2 Task 14 (the ship motion API and the helm) and
+    # Task 15 (in-system travel): a ship with no row (before configure, a
+    # test's forget_rows) is read and written through its ATTRIBUTES
+    # (PyObject_GetAttr / PyObject_SetAttr: the owned descriptors' row-less
+    # mode runs), a live row through the mirror. Names, never a dict key.
+    **{("ship_motion_native.cc", name): (
+        n, "Names: the row-less ship's attribute backend (PyObject_GetAttr "
+           "/ PyObject_SetAttr, the descriptor runs); a live row is read "
+           "and written through the mirror")
+       for name, n in (("_acceleration", 1), ("_current_angular_velocity", 3),
+                       ("_current_speed", 1), ("_drift_velocity", 2),
+                       ("_impulse_engine_subsystem", 1), ("_motion_vel", 1),
+                       ("_speed_setpoint", 1),
+                       ("_target_angular_velocity_fraction", 1),
+                       ("_target_angular_velocity_setpoint", 2),
+                       ("_turn_goal", 1), ("_turn_goal_owns_setpoint", 1))},
+    **{("travel_native.cc", name): (
+        n, "the row-less ship's attribute backend (py::handle::attr: "
+           "PyObject_GetAttr / PyObject_SetAttr, the descriptor runs); a "
+           "live row is read and written through the mirror")
+       for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),

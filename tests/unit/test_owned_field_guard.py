@@ -117,7 +117,9 @@ OWNED_NAMES = frozenset({
     # Task 8.)
     # Stage 7c Task 2: a ship's control inputs (ships.py ShipClass).
     # `_target` is listed above (the weapons').
-    "_alert_level", "_insystem_warp_transit", "_manual_target_offset",
+    # (`_insystem_warp_transit` left with C runtime phase 2 Task 15: the
+    # flight is native, travel_native.h, no descriptor.)
+    "_alert_level", "_manual_target_offset",
     "_speed_setpoint", "_stationary", "_target_subsystem", "_turn_goal",
     "_use_target_offset",
     # Stage 7c Task 3: a ship's AI tree (ships.py ShipClass `_ai`). The AI

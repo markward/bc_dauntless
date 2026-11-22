@@ -12,6 +12,7 @@ The headless flythrough is off, so a system-to-system warp takes the hard-cut
 tunnel through BC's "warp" set; a Set Course within one system dashes
 through real space and never enters that set.
 """
+from _dauntless_host import warp_flight_of
 import math
 
 import pytest
@@ -21,7 +22,7 @@ from engine.appc import dash, warp_button
 from engine.appc.math import TGPoint3
 from engine.core.loop import GameLoop, TICK_DELTA
 from engine.systems import celestial, frames, resolve, system_loader
-from engine.systems.warp_path import clearance_gu
+from tests.helpers.warp_planner_native import clearance_gu
 from tests.helpers import headless_mission as hm
 from tests.helpers.headless_mission import no_logged_failures  # noqa: F401 (fixture)
 
@@ -204,8 +205,8 @@ def test_warp_on_heading_at_ona2_hands_off_at_its_arrival_range(world):
     warp_button.press_heading(w.button)
     assert dash.is_dashing(w.player)
     # Cruising through the "Enter Warp" pre-roll, then the heading flight.
-    _run(w, lambda: w.player._insystem_warp_transit is not None, bound_s=5.0)
-    assert w.player._insystem_warp_transit.speed_policy == "heading"
+    _run(w, lambda: warp_flight_of(w.player) is not None, bound_s=5.0)
+    assert warp_flight_of(w.player).speed_policy == "heading"
     _run(w, lambda: not dash.is_dashing(w.player), bound_s=20.0)
 
     ona2 = _set("Ona2")

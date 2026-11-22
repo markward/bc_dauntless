@@ -5,6 +5,7 @@ Proves the full chain: real SDK script load (Steps 1-3 of the prior
 slice), AI driver, motion integrator + TurnTowardLocation + InSystemWarp
 + GetAccelerationTG (this slice), plus the existing TurnDirections-
 ToDirections + GetRelativePositionInfo helpers."""
+from _dauntless_host import warp_flight_of
 import pytest
 
 import App
@@ -163,7 +164,7 @@ def test_intercept_speed_ramps_up_then_back_toward_zero():
         if ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE:
             break
         peak_speed = max(peak_speed, hostile._current_speed)
-        warped = getattr(hostile, "_insystem_warp_transit", None) is not None
+        warped = warp_flight_of(hostile) is not None
         if warped:
             after_warp = []
         elif peak_speed > 0.0:

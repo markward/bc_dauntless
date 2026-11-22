@@ -4,7 +4,8 @@ runtime-phase2-native-objects.md). Three fixtures, recorded by
 ``python -m tests.helpers.p2_travel_scenes --record``:
 
 * ``p2_warp_path_vectors.json.gz`` (:data:`PATH_CASES`): the pure planner
-  ``engine.systems.warp_path``: ``plan_path`` (start, end, obstacles,
+  (``engine.systems.warp_path`` when recorded; the native port's bindings
+  since C runtime phase 2 Task 15, :func:`_wp`): ``plan_path`` (start, end, obstacles,
   end_dir, start_dir) -> its pieces, flags, length, and ``point_at`` /
   ``tangent_at`` sampled at fixed fractions; ``line_clear`` (comfort,
   hard, hold); ``drop_out``; ``set_course_speed``; ``clearance_gu`` /
@@ -99,6 +100,26 @@ SAMPLES = tuple(i / 8.0 for i in range(9))
 
 # ── the planner ─────────────────────────────────────────────────────────────
 
+class _NativePlanner:
+    """The planner's surface as the deleted engine/systems/warp_path.py
+    had it, over the native port's bindings (C runtime phase 2 Task 15:
+    native/src/combat warp_path.h; travel_native.h). Repointed in the
+    commit that moved it, the vectors unmoved."""
+
+    def __getattr__(self, name):
+        import _dauntless_host as h
+        return {"plan_path": h.warp_plan_path, "line_clear": h.warp_line_clear,
+                "drop_out": h.warp_drop_out,
+                "set_course_speed": h.warp_set_course_speed,
+                "clearance_gu": h.warp_clearance_gu,
+                "comfort_gu": h.warp_comfort_gu,
+                "keep_out_gu": h.warp_keep_out_gu}[name]
+
+
+def _wp():
+    return _NativePlanner()
+
+
 def _hx(v):
     return cv.hexify(v)
 
@@ -119,7 +140,7 @@ def _path(p):
 
 
 def _plan(start, end, obstacles, end_dir=None, start_dir=None):
-    from engine.systems import warp_path as wp
+    wp = _wp()
     try:
         p = wp.plan_path(start, end, obstacles, end_dir=end_dir,
                          start_dir=start_dir)
@@ -129,13 +150,13 @@ def _plan(start, end, obstacles, end_dir=None, start_dir=None):
 
 
 def _line_clear(start, end, obstacles):
-    from engine.systems import warp_path as wp
+    wp = _wp()
     return [bool(wp.line_clear(start, end, obstacles, comfort=c, hold=h))
             for c in (True, False) for h in (False, True)]
 
 
 def _obs(name, c, r):
-    from engine.systems.warp_path import Obstacle
+    from tests.helpers.warp_path_oracle import Obstacle
     return Obstacle(name, tuple(float(v) for v in c), float(r))
 
 
@@ -190,7 +211,7 @@ def _standoff(o):
 
 def _geometry(case):
     start, end, obstacles, end_dir, start_dir = case
-    from engine.systems import warp_path as wp
+    wp = _wp()
     plan = _plan(start, end, obstacles, end_dir, start_dir)
     d = [end[i] - start[i] for i in range(3)]
     drop = [_hx(list(x)) if x is not None else None
@@ -208,7 +229,7 @@ def _synthetic_case(_mp):
 
 
 def _margins(_mp):
-    from engine.systems import warp_path as wp
+    wp = _wp()
     out = []
     for r in (0.1, 100.0, 1800.0, 4000.0, 8000.0, 10000.0, 40000.0):
         out.append([_hx(r), _hx(wp.clearance_gu(r)), _hx(wp.comfort_gu(r)),
@@ -239,7 +260,7 @@ def _system(name):
         for a, pa in anchors:
             for o in obstacles:
                 d = [o.center[i] - pa[i] for i in range(3)]
-                from engine.systems import warp_path as wp
+                wp = _wp()
                 got = wp.drop_out(pa, d, 10000.0, obstacles, _standoff)
                 out.append(["drop", a, o.name,
                             None if got is None else _hx(list(got))])
@@ -526,6 +547,16 @@ FLIGHT_CASES = {
 }
 
 
+def _target_local(ship, target):
+    """The deleted warp_flight.target_local: the target's position in the
+    ship's set-local coordinates (frames.offset_between)."""
+    from engine.systems import frames
+    p = target.GetWorldLocation()
+    off = frames.offset_between(frames.containing_set(ship),
+                                frames.containing_set(target))
+    return (p.x + off[0], p.y + off[1], p.z + off[2])
+
+
 def _run_flight(mp, spec):
     fn, kind, mapped = spec
     if mapped:
@@ -548,8 +579,7 @@ def _run_flight(mp, spec):
         t.SetTranslateXYZ(here.x + off[0] + 3000.0,
                           here.y + off[1] + 8500.0, here.z + off[2])
         t.UpdateNodeOnly()
-        from engine.appc import warp_flight
-        tl = warp_flight.target_local(s, t)
+        tl = _target_local(s, t)
         here = s.GetWorldLocation()
         s.AlignToVectors(tg(tl[0] - here.x, tl[1] - here.y, tl[2] - here.z),
                          tg(0.0, 0.0, 1.0))

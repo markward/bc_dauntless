@@ -280,6 +280,9 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
     t.nebula_sensor_saved = f.nebula_sensor_saved;
     t.nebula_sensor_base = f.nebula_sensor_base;
+    // Its in-system warp flight's presence (travel_native.h, Task 15; the
+    // flight itself is in the instance dict).
+    t._insystem_warp_transit = f._insystem_warp_transit;
     // Its articulation state (articulation_native.h, Task 16; the leaf is
     // a member, its row id re-derived at unpark).
     t.art = f.art;

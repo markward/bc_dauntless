@@ -261,10 +261,30 @@ _register(("_current_speed", "_current_angular_velocity", "_drift_velocity",
 _register(("_motion_vel",))
 
 # ── Tasks 15-16: travel and articulation ─────────────────────────────────────
-# A ship's in-system warp (Task 15).
-_register(("_insystem_warp_transit",))
-_register(("_warp_consumed", "_doing_in_system_warp"), _dict)
-# The flight itself (warp_flight.WarpFlight).
+# A ship's in-system warp (Task 15): the flight is native (travel_native.h),
+# the ship's live _dauntless_host.WarpFlight or None, as the deleted
+# descriptor read; the latch is the ship's record member (absent:
+# AttributeError, as the deleted instance-dict entry was when unset).
+def _flight(obj):
+    from _dauntless_host import warp_flight_of
+    from engine.appc.ships import ShipClass
+    if not isinstance(obj, ShipClass):
+        raise AttributeError("_insystem_warp_transit")
+    return warp_flight_of(obj)
+
+
+def _consumed(obj):
+    from _dauntless_host import warp_consumed
+    from engine.appc.ships import ShipClass
+    if not isinstance(obj, ShipClass) or not warp_consumed(obj):
+        raise AttributeError("_warp_consumed")
+    return True
+
+
+REGISTRY["_insystem_warp_transit"] = _flight
+REGISTRY["_warp_consumed"] = _consumed
+_register(("_doing_in_system_warp",), _dict)
+# The flight itself (_dauntless_host.WarpFlight's read-only fields).
 _register(("target", "speed_policy", "_parts_hold", "_held"))
 # A warp engine's dewarp drive and transition.
 _register(("_dewarp_drive", "_transition_remaining"))

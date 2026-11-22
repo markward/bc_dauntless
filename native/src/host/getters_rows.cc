@@ -4,6 +4,7 @@
 #include "getters_internal.h"
 #include "properties_native.h"
 #include "objects_native.h"
+#include "travel_native.h"
 
 #include "combat_write_apply.h"  // rowobj: the child getters resolve handles
 
@@ -28,8 +29,6 @@ namespace dauntless::host::method_getters::detail {
 // kGeneric): the replicas read the row, and a row-less dict, in C.
 FieldRef g_acceleration{"engine.appc.ships", "ShipClass", "_acceleration",
                         FieldKind::kOptTuple};
-FieldRef g_transit{"engine.appc.ships", "ShipClass", "_insystem_warp_transit",
-                   FieldKind::kPresence};
 FieldRef g_ship_dict{"engine.appc.ships", "ShipClass", "__dict__", FieldKind::kGetSet};
 FieldRef g_cloaking_subsystem{"engine.appc.ships", "ShipClass", "_cloaking_subsystem",
                               FieldKind::kRef};
@@ -246,12 +245,17 @@ PyObject* instance_dict_of(PyObject* self) {
 
 // ShipClass.IsDoingInSystemWarp: `if self._insystem_warp_transit is not
 // None: return 1; return 1 if self.__dict__.get("_doing_in_system_warp",
-// False) else 0`. The flight is an OwnedKeptPresence since Stage 7c Task 2:
-// its `is not None` is the row's presence (owned_presence, the
-// g_has_focus pattern), no Python run.
+// False) else 0`. The flight is the native travel's since C runtime phase 2
+// Task 15 (travel_native.h has_flight: the instance dict's flight), no
+// Python run.
 PyObject* is_doing_in_system_warp(PyObject* self, PyObject*) {
-    const int transit = owned_presence(g_transit, self);
-    if (transit < 0) return nullptr;
+    bool transit;
+    try {
+        transit = dauntless::host::travel::has_flight(self);
+    } catch (pybind11::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    }
     if (transit) return PyLong_FromLong(1);
     static PyObject* key_slot = nullptr;
     static PyObject* get_slot = nullptr;

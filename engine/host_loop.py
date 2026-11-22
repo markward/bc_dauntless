@@ -2516,9 +2516,9 @@ class _PlayerControl:
         player._target_angular_velocity_setpoint = None
         # Taking the conn also aborts any AI-initiated in-system-warp
         # transit (BC: touching the helm cancels the autopilot's warp).
-        # Through _end_in_system_warp so the end is announced (ruling R10).
-        if getattr(player, "_insystem_warp_transit", None) is not None:
-            player._end_in_system_warp("aborted")
+        # Through the flight's end so it is announced (ruling R10); nothing
+        # without a flight (the native travel, travel_native.h).
+        _native_host.warp_end_in_system_warp(player, "aborted")
 
     def _cancel_player_ai(self, player) -> None:
         """Clear the player's helm AI (BC: manual input overrides the current
@@ -2609,7 +2609,7 @@ class _PlayerControl:
                 # BC: a manual helm input overrides the current order —
                 # cancel the AI, resume from the ship's actual motion, and
                 # fall through so this same tick's input registers.
-                was_warping = getattr(player, "_insystem_warp_transit", None) is not None
+                was_warping = _native_host.warp_flight_of(player) is not None
                 self._cancel_player_ai(player)
                 self._sync_control_from_ship(player)
                 if was_warping:

@@ -25,8 +25,8 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from tests.unit.test_native_motion_driver import (  # noqa: E402
-    DT, _Flight, _drifting, _fly, _set, _ship)
-from engine.appc import warp_flight  # noqa: E402
+    DT, _drifting, _fly, _set, _ship)
+import _dauntless_host as _th  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 
@@ -141,27 +141,24 @@ def test_published_with_the_oracle_installed_too(monkeypatch):
         _assert_all_fields(s, buf)
 
 
-def test_python_owned_warp_row_publishes_its_python_pose(monkeypatch):
+def test_a_warp_row_publishes_its_flight_pose():
+    """The warp row's flight (native, travel_native.h) moves the ship in the
+    walk: the publish holds the pose and velocity the flight wrote."""
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.02, -0.005))
     w = _ship("W", pSet, (0.3, -0.1, 0.05))
     c = _ship("C", pSet, (-0.02, 0.01, 0.03))
     for s in (a, w, c):
         _fly(s)
-    w._insystem_warp_transit = _Flight()
-
-    def step(ship, dt):          # a Python-owned segment row
-        ship.SetTranslateXYZ(7.25, -3.5, 1.125)
-        ship.SetVelocity(TGPoint3(0.75, 0.5, -0.25))
-        return True
-
-    monkeypatch.setattr(warp_flight, "step", step)
+    _th.warp_start_flight(w, _th.warp_make_heading_flight((0.0, 1.0, 0.0),
+                                                          0.0, {}))
     native_motion.tick_all_ship_motion(DT)
     assert nm.counts()["motion_warp_rows"] == 1
     _, buf = _published()
     assert len(buf) == 3
-    assert buf[handle_of(w)][0] == (7.25, -3.5, 1.125)
-    assert buf[handle_of(w)][2] == (0.75, 0.5, -0.25)
+    p, v = w.GetTranslate(), w.GetVelocityTG()
+    assert buf[handle_of(w)][0] == (p.x, p.y, p.z)
+    assert buf[handle_of(w)][2] == (v.x, v.y, v.z) == (0.0, 10000.0, 0.0)
     for s in (a, w, c):
         _assert_all_fields(s, buf)
 

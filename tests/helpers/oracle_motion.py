@@ -20,7 +20,8 @@ the engine's to C), and so is the stored turn goal's steer
 (``steer_turn_goal`` below: ``ShipClass._steer_turn_goal`` and its
 helpers, frozen by the same task). What the row reads at AI time or from
 other stages stays live: ``subsystems.impulse_fractions``,
-``warp_flight.step``, ``warp_state.is_arriving``.
+the native flight (``_dauntless_host.warp_flight_step``: travel_native.h),
+``warp_state.is_arriving``.
 
 ``install(mp)`` runs the whole motion stage here, in Python, in
 ``iter_non_rock_ships`` order, as the stage ran before kernel M
@@ -35,7 +36,9 @@ or the differential no longer proves anything.
 """
 import App
 
-from engine.appc import warp_flight, warp_state
+import _dauntless_host as _h
+
+from engine.appc import warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from tests.helpers.ship_motion_oracle import (
@@ -77,12 +80,14 @@ def _step_ship_motion(ship, dt: float) -> None:
         _no_thrust(ship)
         return
 
-    # An active in-system warp flight overrides normal setpoint motion:
-    # engine/appc/warp_flight.py flies it (routed, facing its path) -- except
-    # while an AI flight holds for its articulated parts, when the ship flies
-    # its impulse orders below (warp_flight.step returns False).
+    # An active in-system warp flight overrides normal setpoint motion: the
+    # native travel flies it (travel_native.h flight_step: the deleted
+    # warp_flight.step; C runtime phase 2 Task 15 -- not kernel M's law, so
+    # the oracle calls the same flight) -- except while an AI flight holds
+    # for its articulated parts, when the ship flies its impulse orders
+    # below (the step returns False).
     if state_probe.read(ship, "_insystem_warp_transit", None) is not None:
-        if warp_flight.step(ship, dt):
+        if _h.warp_flight_step(ship, dt):
             _no_thrust(ship)
             return
     _step_after_warp(ship, dt)
@@ -90,7 +95,7 @@ def _step_ship_motion(ship, dt: float) -> None:
 
 def _step_after_warp(ship, dt: float) -> None:
     """The rest of `_step_ship_motion`, past its in-system warp check: what a
-    row runs once warp_flight.step returned False, and what every other
+    row runs once the flight step returned False, and what every other
     mobile row runs."""
     # A warp-in arrival is flown by its warp engine's dewarp drive
     # (WarpEngineSubsystem.step_dewarp_drive): it holds its heading and

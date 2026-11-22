@@ -54,8 +54,8 @@
 // THE MAIN-THREAD RULE (objects_native.h): every write refuses off the main
 // thread with RuntimeError "<Class>.<method>: ...", checked FIRST, nothing
 // written; then THE COMPUTE TRIPWIRE. Reads answer anywhere. The GIL is
-// held. Python still called, by name at call time: the ship's
-// _end_in_system_warp (CompleteStop; Task 15's).
+// held. CompleteStop ends an in-system warp through travel's C function
+// (travel_native.h end_in_system_warp; C runtime phase 2 Task 15).
 #pragma once
 
 #include <Python.h>
@@ -65,6 +65,18 @@ namespace dauntless::host::ship_motion {
 // Adds helm_fly, helm_target_speed, motion_limits and motion_no_thrust to
 // `module`. 0, or -1 with an error.
 int install(PyObject* module);
+
+// motion_no_thrust(ship, drop_vector) for a native caller (the motion
+// walk's warp row, travel: C runtime phase 2 Task 15). 0, or -1 with the
+// error.
+int no_thrust(PyObject* ship, bool drop_vector);
+
+// `ship._speed_setpoint = None; ship._target_angular_velocity_setpoint =
+// None` for a native caller (the dash's take of the conn: C runtime phase 2
+// Task 15), in the rows' encodings with the descriptors' side effect (the
+// angular write clears turn_goal_owns_setpoint); a row-less ship's
+// attributes. THE MAIN-THREAD RULE first. 0, or -1 with the error.
+int clear_setpoints(PyObject* ship, const char* what);
 
 // ── The method table's C functions (methods/ship.def) ──────────────────────
 PyObject* set_speed(PyObject* self, PyObject* const* args, Py_ssize_t nargs,

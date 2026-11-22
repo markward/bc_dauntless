@@ -64,6 +64,19 @@ DAUNTLESS_PY_MATH_NOINLINE double py_cos(double x);
 // answer differs from the naive one on ~1 pair in 5.
 double dist3(const double a[3], const double b[3]);
 
+// `math.hypot(x, y)`: CPython 3.11.15's math_hypot (fabs, the max, NaN
+// scan) + vector_norm, as dist3. NOT libm hypot.
+double py_hypot2(double x, double y);
+
+// Python `x % m` for floats (CPython 3.11.15 float_rem): fmod, then the
+// remainder takes the sign of `m`; a zero remainder is copysign(0.0, m).
+// `m` == 0 raises ZeroDivisionError in Python: the caller never passes it.
+double py_mod(double x, double m);
+
+// `math.atan2(y, x)`: CPython 3.11.15's m_atan2 (its NaN, infinity and
+// zero cases spelled out, then libm atan2).
+double py_atan2(double y, double x);
+
 // engine/appc/sensor_occlusion.py `_segment_hits`: does the segment a->b pass
 // strictly inside the sphere (c, r)? A segment with seg2 <= 1e-12 is a point.
 bool segment_hits(double ax, double ay, double az, double bx, double by,

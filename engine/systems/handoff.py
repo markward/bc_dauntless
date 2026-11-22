@@ -98,7 +98,8 @@ def _is_current_player(ship) -> bool:
 
 
 def _is_dashing(player) -> bool:
-    flight = getattr(player, "_insystem_warp_transit", None)
+    import _dauntless_host as _h
+    flight = _h.warp_flight_of(player)
     return (flight is not None
             and getattr(flight, "speed_policy", None) in _DASH_POLICIES)
 

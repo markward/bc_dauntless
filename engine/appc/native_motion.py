@@ -32,15 +32,16 @@ differentials install.
   set's ``_objects`` entries with multiplicity snapshotted when the walk
   reaches the set, each member's class (the index's ship and rock flags,
   pushed at add and by ``native_combat.reclassify``) and handle read when
-  its row is scanned -- one kernel call per set segment, and returns only
-  to stop for a row Python must run:
-    - ``WARP_ROW``: ``warp_flight.step(ship, dt)`` in Python, counted
-      ``motion_warp_rows`` (section 4.4: the one Python stop left in the
-      walk, open for the warp stage). True: the flight owned the tick
-      (no thrust: ``_dauntless_host.motion_no_thrust``); resume at the next
-      row (``_NEXT``).
-      False (an "ai" flight holding for its parts): resume AT the row, past
-      its warp check (``_RESUME_AT``).
+  its row is scanned -- one kernel call per set segment, in ONE binding
+  call for the whole stage: no Python row is left in the walk.
+    - ``WARP_ROW`` (an in-system warp flight) is flown natively inside the
+      binding (C runtime phase 2 Task 15: native/src/host/travel_native.h
+      flight_step; it was ``warp_flight.step`` in Python), counted
+      ``motion_warp_rows``. The flight may post ET_IN_SYSTEM_WARP, whose SDK
+      handlers run at once: THE STOP-AND-CALLOUT (spec 2026-11-21 section
+      10), the walk stopped at the row so the post keeps its place. Flown:
+      no thrust, the walk resumes after the row; an "ai" flight holding for
+      its parts: resumed AT the row, past its warp check.
     - Stage 3e Task 6 deleted the other stop, PYTHON_ROW: a ROW-LESS ship
       (NoRow: it never had one, or a test's forget_rows took it; Stage 3e
       deleted native_combat._drop) and one whose impulse engine or pod (or
@@ -51,18 +52,18 @@ differentials install.
       frozen oracle (tests/helpers/oracle_motion.py) is the reference.
   The walk holds no Python object (Stage 3e Task 7, spec 2026-11-14-
   native-app-stage3e-close section 5; our design): its members are the set
-  index's keys, handles and flags, and a stop or a refusal comes back as a
-  handle, resolved here through the weak row object table
-  (``native_combat.row_object``). A ship collected mid-walk (only a warp
-  row's Python can drop its last reference) is still stepped natively,
-  its row living until the drain; only its warp step is skipped that tick
-  (the ruling), counted ``collected_skips``.
-  The player's handle is read before every call. After a warp row's
-  Python ran, the native walk re-reads the rest of the set from that
-  set's snapshot (class, handle), so a handler inside a warp row's Python
-  that deletes, retargets or creates a ship, or changes the player, is seen
-  by the later rows exactly as the Python loop saw it. Later sets are read
-  when reached. ``native_calls`` counts kernel calls (set segments).
+  index's keys, handles and flags; a warp row's ship is resolved through
+  the weak row object table for its flight. A ship collected mid-walk
+  (only a warp row's handler can drop its last reference) is still stepped
+  natively, its row living until the drain; only its flight is skipped that
+  tick (the ruling), counted ``collected_skips``.
+  The player's handle is asked (``_player_handle``) at the start and after
+  each warp row. After a warp row the native walk re-reads the rest of the
+  set from that set's snapshot (class, handle), so a handler of the
+  flight's post that deletes, retargets or creates a ship, or changes the
+  player, is seen by the later rows exactly as the Python loop saw it.
+  Later sets are read when reached. ``native_calls`` counts kernel calls
+  (set segments).
 
 * REFUSALS (section 4.3, our design). A row the kernel cannot answer as
   Python would (Unrepresentable, FallBack -- where Python would raise --,
@@ -77,13 +78,12 @@ differentials install.
   was never seen by BC's engine, and kernel M ignores it.
 
 * A RAISE out of ``combat_motion_step`` (a bad_alloc mid-walk, the GIL
-  probe's throw) or out of a warp row's ``warp_flight.step`` (the one
-  Python the walk stops for) propagates; the rows the kernel committed stay
-  committed (the rows own their fields), nothing more runs this tick, and
-  the walk's snapshot is dropped (``_END``).
+  probe's throw, or a handler of a flight's post) propagates; the rows the
+  kernel committed stay committed (the rows own their fields), nothing more
+  runs this tick, and the walk's snapshot is dropped (in the binding).
 """
 import App
-from engine.appc import native_combat, tractor, warp_flight
+from engine.appc import native_combat, tractor
 from engine.core import frame_profiler as _prof
 
 try:
@@ -109,9 +109,9 @@ _KERNEL_M = 5
 
 # ── The counts ───────────────────────────────────────────────────────────────
 
-#: "collected_skips": Python hand-offs passed over because the object under
-#: a roster handle was collected (or, in a test, lost its row) since its set
-#: was reached: a warp row's warp_flight.step here, and the subsystem
+#: "collected_skips": hand-offs passed over because the object under a
+#: roster handle was collected (or, in a test, lost its row) since its set
+#: was reached: a warp row's flight here, and the subsystem
 #: stage's after-walk articulation push (native_subsystems; the Stage 3e
 #: rulings: only the hand-off is lost, its row is stepped natively). Not a
 #: refusal (the row lives). 0 in stock.
@@ -198,7 +198,7 @@ def publish_stage() -> None:
 
 def counts() -> dict:
     """Since the last reset(): ``native_calls`` (kernel M calls: set segments),
-    ``motion_warp_rows`` (warp_flight.step run for a warp row),
+    ``motion_warp_rows`` (in-system warp flights flown for a warp row),
     ``collected_skips`` (hand-offs lost to a collected object: a warp row's
     step, the articulation after-walk push; 0 in stock) and
     ``motion_refusals`` ({"no_row" (a row-less ship or rock) |
@@ -281,10 +281,9 @@ def tick_tractors(dt: float) -> None:
         tractor.advance_tractors(None, dt)
 
 
-# combat_motion_step's modes (host_bindings.cc kMotionWalk*): begin the
-# stage's walk; go on after the stopped row; go on AT it, past its warp
-# check; drop a walk a raise left behind.
-_START, _NEXT, _RESUME_AT, _END = 0, 1, 2, 3
+# combat_rock_drift_step's modes (host_bindings.cc kMotionWalk*): begin the
+# stage's walk; drop a walk a raise left behind.
+_START, _END = 0, 3
 
 
 def _player_handle() -> int:
@@ -296,47 +295,21 @@ def _player_handle() -> int:
 
 
 def step_all(dt: float) -> None:
-    """One motion stage by kernel M over the native roster (module
-    docstring). The registered set manager is checked in C++ at the walk's
-    start (the roster's begin: sets.current_manager_sync made natively)."""
-    step = _h.combat_motion_step
-    mode = _START
-    finished = False
+    """One motion stage by kernel M over the native roster, its in-system
+    warp rows flown natively (module docstring). The registered set manager
+    is checked in C++ at the walk's start (the roster's begin:
+    sets.current_manager_sync made natively)."""
     try:
-        while True:
-            # Includes the kernel's compute (motion.kernel).
-            with _prof.scope("motion.step"):
-                stop, handle, refused, calls = step(_player_handle(), dt,
-                                                    mode)
-            _counts["native_calls"] += calls
-            if refused:
-                _refused(refused)
-            if stop == DONE:
-                finished = True
-                return
-            # WARP_ROW, the one stop left. The stop is a handle (the native
-            # roster holds no Python object; Stage 3e Task 7): a ship
-            # collected mid-walk resolves to None, and its warp step, which
-            # needs the object, is skipped this tick; its row (live until
-            # the drain) is stepped natively, past its warp check (the
-            # ruling; our design).
-            ship = _ship_of(handle)
-            if ship is None:
-                count_collected_skip()
-                mode = _RESUME_AT
-                continue
-            _counts["motion_warp_rows"] += 1
-            if warp_flight.step(ship, dt):
-                _h.motion_no_thrust(ship, False)
-                mode = _NEXT
-            else:
-                mode = _RESUME_AT
-            del ship
+        # Includes the kernel's compute (motion.kernel) and the flights.
+        with _prof.scope("motion.step"):
+            refused, calls, warp_rows, collected = _h.combat_motion_step(
+                _player_handle, dt)
+        _counts["native_calls"] += calls
+        _counts["motion_warp_rows"] += warp_rows
+        _counts["collected_skips"] += collected
+        if refused:
+            _refused(refused)
     finally:
-        if not finished:
-            # A raise (the kernel's or a warp row's) left the walk's
-            # snapshot behind: drop it, so it keeps nothing alive.
-            step(-1, dt, _END)
         ms, n = _h.combat_compute_take(_KERNEL_M)
         if n and _prof._enabled:
             where = _prof.open_scope()

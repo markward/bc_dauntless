@@ -20,6 +20,7 @@
 #include "dauntless/combat/mirror.h"
 #include "death_walk_core.h"
 #include "native_roster.h"
+#include "travel_native.h"
 #include "walk_support.h"
 
 namespace py = pybind11;
@@ -78,9 +79,6 @@ int call(int k, A... args) {
 struct Names {
     PyObject* set_dead;
     PyObject* ai;
-    PyObject* transit;
-    PyObject* end_warp;
-    PyObject* aborted;
     PyObject* set_target;
     PyObject* set_target_subsystem;
     PyObject* target;
@@ -146,10 +144,15 @@ int mark_dead(PyObject* ship_in) {
         if (has_root == 1 && call(kReleaseTree, root.ptr()) < 0) return -1;
         if (PyObject_SetAttr(ship.ptr(), n.ai, Py_None) < 0) return -1;
     }
-    // 3. any in-system warp dies with the ship (outside the AI branch).
-    const int transit = present(ship.ptr(), n.transit, nullptr);
-    if (transit < 0) return -1;
-    if (transit == 1 && call_method(ship.ptr(), n.end_warp, n.aborted) < 0) return -1;
+    // 3. any in-system warp dies with the ship (outside the AI branch):
+    // travel's C function (C runtime phase 2 Task 15), nothing without a
+    // flight.
+    try {
+        dauntless::host::travel::end_in_system_warp(ship.ptr(), "aborted");
+    } catch (py::error_already_set& e) {
+        e.restore();
+        return -1;
+    }
     // 4. ET_OBJECT_DESTROYED.
     return call(kBroadcastDestroyed, ship.ptr());
 }  // `ai` released here, as the frame local was at the return
@@ -234,9 +237,6 @@ py::dict cascade_dict(const dw::Cascade<Obj>& c) {
 void install(py::module_& m) {
     g_names = Names{intern("SetDead"),
                     intern("_ai"),
-                    intern("_insystem_warp_transit"),
-                    intern("_end_in_system_warp"),
-                    intern("aborted"),
                     intern("SetTarget"),
                     intern("SetTargetSubsystem"),
                     intern("_target")};

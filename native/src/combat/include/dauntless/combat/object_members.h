@@ -46,6 +46,11 @@ struct ObjectMembers {
     // the lowercased one's interned id.
     bool art_leaf_set = false;
     std::string art_leaf, art_leaf_lower;
+
+    // ── ShipClass: InSystemWarp's latch (C runtime phase 2 Task 15;
+    // native/src/host/travel_native.h): one AI warp per StopInSystemWarp
+    // cycle (the deleted `__dict__["_warp_consumed"]`).
+    bool warp_consumed = false;
 };
 
 }  // namespace dauntless::combat

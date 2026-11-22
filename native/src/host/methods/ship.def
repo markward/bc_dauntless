@@ -33,6 +33,12 @@ DOC(ShipClass, IsDoingInSystemWarp,
     "True while a transit recorded by InSystemWarp is still being\n"
     "advanced by the integrator. The explicit ``_doing_in_system_warp``\n"
     "flag remains honoured for tests / future warp-VFX passes.")
+METHOD(ShipClass, InSystemWarp, travel::in_system_warp, METH_FASTCALL | METH_KEYWORDS)
+DOC(ShipClass, InSystemWarp,
+    "InSystemWarp(target, distance): begin (or report) a sub-light warp toward `target` (SDK AI/PlainAI/Intercept.py). 1 while a flight is live; 0 for a None target, a target in another frame, a ship already within `distance` of the target's surface (GetRadius() + distance from its centre, as BC; that latches: one warp per StopInSystemWarp cycle) or one whose nose is not on it (cos 0.985). Otherwise a flight is begun at 400 GU/s (WES_WARP_INITIATED and a hold while articulated parts swing, else WES_WARPING; ET_IN_SYSTEM_WARP True) and 1 returned. The motion stage flies it: straight while the line keeps every body's clearance, round the bodies otherwise (travel_native.h).")
+METHOD(ShipClass, StopInSystemWarp, travel::stop_in_system_warp, METH_NOARGS)
+DOC(ShipClass, StopInSystemWarp,
+    "Abort any live in-system warp (ET_IN_SYSTEM_WARP False) and clear InSystemWarp's latch, so a fresh warp can fire (SDK Intercept.LostFocus).")
 METHOD(ShipClass, IsCloaked, ship_is_cloaked, METH_NOARGS)
 DOC(ShipClass, IsCloaked,
     "1 if the ship's cloak has fully engaged, else 0. Ships with no\n"

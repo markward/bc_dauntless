@@ -238,9 +238,9 @@ def start_set_course(player, dest_set, placement_name, queues,
     Returns False -- nothing started, the caller takes the tunnel -- when
     there is no placement to arrive at or the planner could only return a
     path that enters a body (``WarpPath.enters_body``)."""
-    from engine.appc import warp, warp_flight
+    import _dauntless_host as _h
+    from engine.appc import warp
     from engine.systems import frames
-    from engine.systems.warp_path import plan_path
     if dest_set is None:
         return False
     from engine.systems import arrival_points
@@ -260,7 +260,7 @@ def start_set_course(player, dest_set, placement_name, queues,
     # No end_dir (Mark, live 2026-09-27): the path does not curve onto the
     # placement's forward -- the ship drops out facing its travel direction
     # and turns onto the placement at impulse afterwards (the arrival turn).
-    path = plan_path(tuple(start[1:]), end, warp_flight.obstacles_for(player))
+    path = _h.warp_plan_path(tuple(start[1:]), end, _h.warp_obstacles_for(player))
     if path.enters_body:
         _log_body_fallback(dest_set)
         return False
@@ -309,7 +309,7 @@ def start_heading(player, queues, button=None) -> bool:
     objects (warp_flight.obstacles_for) with no regions, so no hand-off.
     Returns False -- nothing started, the queues go back on ``button`` --
     only when the player is in no set."""
-    from engine.appc.warp_flight import WarpFlight
+    import _dauntless_host as _h
     from engine.systems import frames
     src = frames.containing_set(player) if player is not None else None
     if src is None:
@@ -323,9 +323,8 @@ def start_heading(player, queues, button=None) -> bool:
 
     # Everything that can raise is built BEFORE the dash is stored on the
     # player, so a failure leaves no half-built dash behind.
-    flight = WarpFlight(heading=heading, speed_policy="heading",
-                        exit_policy="engaged_impulse", engaged_speed=engaged,
-                        standoff_of=_heading_standoffs(player))
+    flight = _h.warp_make_heading_flight(heading, engaged,
+                                         _heading_standoffs(player))
     st = _Dash(None, None, None, None, heading, None,
                {k: list((queues or {}).get(k, ())) for k in _QUEUE_KEYS},
                button)
@@ -367,8 +366,8 @@ def _heading_standoffs(player):
 
     Computed once, at engage: the flight's ray never changes, so each drop
     point measured from the centre is the same from every point along it."""
+    import _dauntless_host as _h
     from engine.systems import frames, handoff, resolve
-    from engine.systems.warp_path import clearance_gu
     f = frames.frame_of(frames.containing_set(player))
     m = (resolve.map_of(f.key[1])
          if f is not None and f.key[0] == "system" else None)
@@ -381,13 +380,10 @@ def _heading_standoffs(player):
             continue
         centre = tuple(float(c) for c in b.position_gu)
         if here is not None and sd >= math.dist(here, centre):
-            sd = b.radius_gu + clearance_gu(b.radius_gu)
-        table[b.name] = sd
-
-    def standoff_of(obstacle):
-        sd = table.get(obstacle.name)
-        return 2.0 * obstacle.radius_gu if sd is None else sd
-    return standoff_of
+            sd = b.radius_gu + _h.warp_clearance_gu(b.radius_gu)
+        table[b.name] = float(sd)
+    # Any other body: one radius above the surface (2 radii, the flight's).
+    return table
 
 
 def _log_body_fallback(dest_set) -> None:
@@ -446,8 +442,9 @@ def tick(player, dt: float) -> None:
         else:
             _align(player, st, min(elapsed / max(st.t_align, 1e-9), 1.0))
         return
+    import _dauntless_host as _h
     if st.flight.ended_reason is not None or \
-            player._insystem_warp_transit is not st.flight:
+            _h.warp_flight_of(player) is not st.flight:
         drop_out(player, st.flight.ended_reason or "aborted")
 
 
@@ -490,8 +487,9 @@ def _cancel(player, st) -> None:
         if st.t_parts > 0.0:            # left WES_NOT_WARPING at the press
             warp_state.set_state(player, WarpEngineSubsystem.WES_NOT_WARPING)
     else:
-        if player._insystem_warp_transit is st.flight:
-            player._end_in_system_warp("aborted")
+        import _dauntless_host as _h
+        if _h.warp_flight_of(player) is st.flight:
+            _h.warp_end_in_system_warp(player, "aborted")
         warp_state.set_state(player, WarpEngineSubsystem.WES_NOT_WARPING)
         _on_cancel_fx()
     dash_helm.sync(player)
@@ -516,21 +514,19 @@ def abandon(ship) -> None:
 def _engage(player, st, flight=None) -> None:
     """Begin the flight: the Set Course path at the end of its align, or the
     ``flight`` given (a heading dash, which has no align)."""
+    import _dauntless_host as _h
     from engine.appc import warp, warp_state
     from engine.appc.subsystems import WarpEngineSubsystem
-    from engine.appc.warp_flight import WarpFlight
     if flight is None:
         turn = TGMatrix3().MakeRotation(st.angle, st.axis)
         player.SetMatrixRotation(turn.MultMatrix(st.rot0))
-        flight = WarpFlight(target=(st.end, None),
-                            speed_policy="set_course", exit_policy="rest")
         # The ship was held at the planned start through the align: fly the
         # path already planned rather than planning it a second time.
-        flight._path = st.path
+        flight = _h.warp_make_set_course_flight(st.end, st.path)
     warp._silence_ship_weapons(player)
     warp_state.set_state(player, WarpEngineSubsystem.WES_WARPING)
     st.flight = flight
-    player.begin_warp_flight(flight)
+    _h.warp_start_flight(player, flight)
     _play_engage_queues(st.queues)
     _on_engage_fx(player)
 
@@ -565,8 +561,9 @@ def drop_out(player, reason) -> None:
     from engine.appc import dash_helm, warp_state
     from engine.appc.subsystems import WarpEngineSubsystem
     from engine.systems import frames, handoff
-    if player._insystem_warp_transit is st.flight:
-        player._end_in_system_warp(reason)
+    import _dauntless_host as _h
+    if _h.warp_flight_of(player) is st.flight:
+        _h.warp_end_in_system_warp(player, reason)
     # Exit at rest (a Set Course arrival, and every manual drop-out) -- except
     # a heading dash's body drop-out, where the flight has already left the
     # ship at its engaged impulse speed along the heading.

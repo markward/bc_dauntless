@@ -394,7 +394,10 @@ def test_a_proximity_check_still_returns_its_own_radius():
 def test_in_system_warp_in_every_mode(mode, monkeypatch):
     def make():
         a, b, c, d = _ship(), _ship(), _ship(), _ship()
-        b._insystem_warp_transit = object()
+        # A live flight (native since C runtime phase 2 Task 15).
+        import _dauntless_host as _th
+        _th.warp_start_flight(b, _th.warp_make_heading_flight(
+            (0.0, 1.0, 0.0), 0.0, {}))
         c.__dict__["_doing_in_system_warp"] = True
         d.__dict__["_doing_in_system_warp"] = 0
         return [a, b, c, d]

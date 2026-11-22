@@ -18,6 +18,7 @@ The once-per-cycle convergence latch (`_warp_consumed`, set on ARRIVAL in
 the multi-frame transit model) keeps re-calls after the warp from
 re-warping the ship even when the target switches or the boundary drifts.
 """
+from _dauntless_host import warp_flight_of
 from engine.appc.ships import ShipClass
 from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import ImpulseEngineSubsystem
@@ -37,7 +38,7 @@ def _make_ship(x: float, y: float, z: float) -> ShipClass:
 
 def _fly_transit_to_completion(ship, max_ticks=2000):
     for _ in range(max_ticks):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             return
         step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")

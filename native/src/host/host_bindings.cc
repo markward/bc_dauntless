@@ -32,6 +32,7 @@
 #include "objects_native.h"
 #include "nebula_sensor.h"
 #include "ship_motion_native.h"
+#include "travel_native.h"
 #include "articulation_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -7403,8 +7404,9 @@ struct Lazy {
 }  // namespace roster
 
 // combat_motion_step's modes (native_motion._START, _NEXT, _RESUME_AT, _END).
-constexpr int kMotionWalkStart = 0, kMotionWalkNext = 1,
-              kMotionWalkResumeAt = 2, kMotionWalkEnd = 3;
+// (Task 15 flies the motion walk's warp rows natively: no resume modes; the
+// subsystem stage keeps Next.)
+constexpr int kMotionWalkStart = 0, kMotionWalkNext = 1, kMotionWalkEnd = 3;
 }  // namespace
 
 // ── The AI roster's ship list (native_roster.h; Stage 3c Task 10) ───────────
@@ -22698,6 +22700,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The ship motion API's helpers and the helm law (ship_motion_native.h;
     // C runtime phase 2 Task 14).
     if (dauntless::host::ship_motion::install(m.ptr()) < 0) throw py::error_already_set();
+    // In-system travel (travel_native.h; C runtime phase 2 Task 15): the
+    // planner, the flight, the dash.
+    dauntless::host::travel::install(m);
     // Articulation (articulation_native.h; C runtime phase 2 Task 16): the
     // template base, the rig store, the queries and the attribution table.
     if (dauntless::host::articulation::install(m.ptr()) < 0) throw py::error_already_set();
@@ -24023,53 +24028,72 @@ PYBIND11_MODULE(_dauntless_host, m) {
         // 2026-11-14 section 4.5): the stage's rows from the native roster
         // (roster::Cursor: the non-rock ships of every set, iter_non_rock_
         // ships' order, each set snapshotted when reached), one kernel call
-        // per segment, from START to the end of the last set, stopping only
-        // for a row Python must run (WARP_ROW). The driver then runs it and
-        // calls again: NEXT resumes after the row, RESUME_AT at it, past
-        // its warp check; either re-scans the rest of the set from its
-        // snapshot first (classes and handles read again: a Python stop may
-        // delete, retarget, create or reclassify a ship). END drops a walk
-        // a raise left behind. Returns (stop, the stopped row's handle or
-        // -1, [(handle, reason) refused], kernel calls made): handles, not
-        // ships (Stage 3e Task 7: the roster holds no Python object; the
-        // driver resolves a handle through native_combat.row_object).
+        // per segment, to the end of the last set. A WARP_ROW stop (a ship
+        // with an in-system warp flight) is flown HERE, in C, outside the
+        // released compute (C runtime phase 2 Task 15: travel_native.h
+        // flight_step; no Python body): the flight may post ET_IN_SYSTEM_
+        // WARP, whose SDK handlers run at once -- THE STOP-AND-CALLOUT (spec
+        // section 10): the walk is stopped there, so the post keeps its
+        // place in the motion. The flight owned the tick: no thrust
+        // (motion_no_thrust), the walk resumes after the row; an AI flight
+        // holding for its parts: AT the row, past its warp check. Either
+        // re-scans the rest of the set from its snapshot first (classes and
+        // handles read again: a handler may delete, retarget, create or
+        // reclassify a ship), and the player's handle is asked again
+        // (`player_of()`: a handler may change the player). A row whose
+        // object was collected since its set was reached is stepped
+        // natively past its warp check, its flight skipped (counted). A
+        // raise drops the walk and propagates. Returns ([(handle, reason)
+        // refused], kernel calls, warp rows flown, collected skips).
+        // TEST ONLY: a trace of the walk in the records the deleted Python
+        // driver's calls made (tests/unit/test_stage3e_roster_handles.py's
+        // digest, recorded on HEAD 39094f406): ("seg", mode, stop, handle,
+        // calls, refusals) where the Python driver's binding call returned
+        // (mode 0 START, 1 after a flown row, 2 at a held one; stop 1 at a
+        // warp row, 0 at the end), and ("stop", handle) where it ran
+        // warp_flight.step (a resolved ship). None: off (the default).
+        static py::object* motion_trace = new py::object();
+        m.def("combat_motion_trace",
+              [](py::object fn) { *motion_trace = std::move(fn); },
+              py::arg("fn"),
+              "TEST ONLY: call fn(record) at each of the motion walk's "
+              "segment ends and warp stops (combat_motion_step), or None.");
         m.def("combat_motion_step",
-              [](std::int64_t player, double dt, int mode) {
+              [](py::object player_of, double dt) {
                   roster::Cursor& w = roster::motion_walk();
                   std::vector<std::pair<std::int64_t, int>> refusals;
-                  std::int64_t calls = 0;
-                  std::int64_t begin = 0;
-                  bool resume = false;
-                  auto result = [&](int stop, std::int64_t row) {
+                  std::int64_t calls = 0, warp_rows = 0, collected = 0;
+                  // The trace's segment (combat_motion_trace).
+                  const bool tracing =
+                      motion_trace->ptr() != nullptr && !motion_trace->is_none();
+                  int seg_mode = 0;
+                  std::int64_t seg_calls = 0, seg_refused = 0;
+                  auto seg = [&](int stop, std::int64_t h) {
+                      if (tracing)
+                          (*motion_trace)(py::make_tuple("seg", seg_mode, stop, h,
+                                                         seg_calls, seg_refused));
+                      seg_calls = 0;
+                      seg_refused = 0;
+                  };
+                  auto result = [&] {
                       py::list refused;
                       for (auto& [h, why] : refusals)
                           refused.append(py::make_tuple(h, why));
-                      return py::make_tuple(stop, row, refused, calls);
+                      return py::make_tuple(refused, calls, warp_rows,
+                                            collected);
                   };
-                  const int done = static_cast<int>(cb::MotionStop::Done);
-                  if (mode == kMotionWalkEnd) {
+                  auto player = [&] {
+                      return player_of().cast<std::int64_t>();
+                  };
+                  std::int64_t ph = player();
+                  w.begin(roster::Kind::NonRockShips);
+                  if (!w.next_set()) {
                       w.clear();
-                      return result(done, -1);
+                      seg(0, -1);
+                      return result();
                   }
-                  if (mode == kMotionWalkStart) {
-                      w.begin(roster::Kind::NonRockShips);
-                      if (!w.next_set()) {
-                          w.clear();
-                          return result(done, -1);
-                      }
-                  } else if (mode == kMotionWalkNext ||
-                             mode == kMotionWalkResumeAt) {
-                      if (w.at < 0 ||
-                          w.at >= static_cast<std::int64_t>(w.pos.size()))
-                          throw std::logic_error(
-                              "combat_motion_step: no stop to resume");
-                      resume = mode == kMotionWalkResumeAt;
-                      w.rescan_after(static_cast<std::size_t>(w.at), resume);
-                      begin = resume ? w.at : w.at + 1;
-                  } else {
-                      throw std::invalid_argument(
-                          "combat_motion_step: mode " + std::to_string(mode));
-                  }
+                  std::int64_t begin = 0;
+                  bool resume = false;
                   try {
                       for (;;) {
                           const std::vector<std::int64_t>& rows = w.handles;
@@ -24079,18 +24103,45 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                   return cb::motion_step(
                                       cb::mirror(),
                                       dauntless::transform_store(), rows,
-                                      player, dt, begin, resume);
+                                      ph, dt, begin, resume);
                               });
                           ++calls;
+                          ++seg_calls;
+                          seg_refused += static_cast<std::int64_t>(r.refused.size());
                           for (const cb::MotionRefusal& f : r.refused)
                               refusals.emplace_back(
                                   w.handles[static_cast<std::size_t>(f.at)],
                                   static_cast<int>(f.reason));
                           if (r.stop != cb::MotionStop::Done) {
                               w.at = r.at;
-                              return result(
-                                  static_cast<int>(r.stop),
-                                  w.handles[static_cast<std::size_t>(r.at)]);
+                              const std::int64_t stopped =
+                                  w.handles[static_cast<std::size_t>(r.at)];
+                              seg(1, stopped);
+                              PyObject* raw = roster::registered(stopped);
+                              if (raw == nullptr) {
+                                  ++collected;
+                                  resume = true;
+                              } else {
+                                  py::object ship =
+                                      py::reinterpret_steal<py::object>(raw);
+                                  if (tracing)
+                                      (*motion_trace)(py::make_tuple("stop", stopped));
+                                  ++warp_rows;
+                                  const bool flew =
+                                      dauntless::host::travel::flight_step(
+                                          ship.ptr(), dt);
+                                  if (flew &&
+                                      dauntless::host::ship_motion::no_thrust(
+                                          ship.ptr(), false) < 0)
+                                      throw py::error_already_set();
+                                  resume = !flew;
+                                  ph = player();
+                              }
+                              w.rescan_after(static_cast<std::size_t>(w.at),
+                                             resume);
+                              begin = resume ? w.at : w.at + 1;
+                              seg_mode = resume ? 2 : 1;
+                              continue;
                           }
                           if (!w.next_set()) break;
                           begin = 0;
@@ -24101,15 +24152,18 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       throw;
                   }
                   w.clear();
-                  return result(done, -1);
+                  seg(0, -1);
+                  return result();
               },
-              py::arg("player"), py::arg("dt"), py::arg("mode"),
-              "One motion stage's walk by kernel M over the native roster, "
-              "committed to the mirror rows: (stop, handle, refused, calls) "
-              "(native_motion.DONE / WARP_ROW; handle: the stopped row's, "
-              "-1 at DONE; refused: [(handle, reason)] rows passed over, "
-              "nothing of them written, reason by native_motion.REASONS). "
-              "mode: native_motion._START / _NEXT / _RESUME_AT / _END.");
+              py::arg("player_of"), py::arg("dt"),
+              "One motion stage by kernel M over the native roster, "
+              "committed to the mirror rows, its in-system warp rows flown "
+              "natively (travel_native.h): (refused, calls, warp_rows, "
+              "collected_skips); refused: [(handle, reason)] rows passed "
+              "over, nothing of them written, reason by "
+              "native_motion.REASONS. `player_of()` gives the player's "
+              "handle (-1 none), asked at the start and after each warp "
+              "row.");
         // THE ROCK DRIFT STAGE (Stage 3c, Task 8; spec 2026-11-14 section
         // 4.5): gl.rock_motion's drift.step over every rock, in iter_rocks'
         // order (the native Rocks roster, one kernel call per set segment),

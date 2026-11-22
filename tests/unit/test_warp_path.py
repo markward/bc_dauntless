@@ -1,8 +1,16 @@
 # tests/unit/test_warp_path.py
-"""The in-system warp planner (spec §1: Path, Speed policy, Body drop-out)."""
+"""The in-system warp planner (spec §1: Path, Speed policy, Body drop-out).
+
+The planner is native since C runtime phase 2 Task 15 (native/src/combat
+warp_path.h): these tests drive the C through tests/helpers/
+warp_planner_native.py, the deleted module's surface over its bindings.
+Two fallback tests replace a private of the Python and so drive the frozen
+oracle (tests/helpers/warp_path_oracle.py); the C's fallbacks are pinned
+equal to it by tests/unit/test_warp_path_native.py."""
 import math
 import pytest
-from engine.systems import warp_path as wp
+from tests.helpers import warp_planner_native as wp
+from tests.helpers import warp_path_oracle as oracle
 
 
 def _dist(a, b):
@@ -479,20 +487,36 @@ def test_seeded_3d_fuzz_smooth_curves_never_enter_and_keep_comfort():
     assert smooth > 150
 
 
-def test_no_comfortable_curve_falls_back_to_a_curve_at_the_hard_clearance(monkeypatch):
-    real = wp._smooth_curve
-    monkeypatch.setattr(wp, "_smooth_curve", lambda s, e, spheres, comfort, **kw: (
+def test_no_comfortable_curve_falls_back_to_a_curve_at_the_hard_clearance():
+    # A crowd no curve clears with the comfort margin (found by search over
+    # the C planner): the smooth curve at the hard clearance.
+    bodies = [wp.Obstacle("B0", (1621.082676963781, 49430.341639084436, 0.0), 8000.0),
+              wp.Obstacle("B1", (-7074.203216704473, 69242.86644830492, 0.0), 3000.0),
+              wp.Obstacle("B2", (3270.885870112694, 64312.87018046922, 0.0), 8000.0),
+              wp.Obstacle("B3", (2383.7260076979337, 83666.9633415476, 0.0), 8000.0)]
+    p = wp.plan_path((0, 0, 0), (0, 100000, 0), bodies)
+    assert p.smooth and not p.comfort_kept and p.clearance_kept
+    _assert_safe(p, (0, 0, 0), (0, 100000, 0), bodies)
+
+
+def test_no_comfortable_curve_falls_back_to_a_curve_at_the_hard_clearance_oracle(monkeypatch):
+    real = oracle._smooth_curve
+    monkeypatch.setattr(oracle, "_smooth_curve", lambda s, e, spheres, comfort, **kw: (
         None if comfort else real(s, e, spheres, comfort, **kw)))
-    sun = wp.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
-    p = wp.plan_path((0, 0, 0), (100000, 0, 0), [sun])
+    sun = oracle.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
+    p = oracle.plan_path((0, 0, 0), (100000, 0, 0), [sun])
     assert p.smooth and not p.comfort_kept and p.clearance_kept
     _assert_safe(p, (0, 0, 0), (100000, 0, 0), [sun])
 
 
 def test_no_smooth_curve_at_all_falls_back_to_the_routed_path(monkeypatch):
-    monkeypatch.setattr(wp, "_smooth_curve", lambda s, e, spheres, comfort, **kw: None)
-    sun = wp.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
-    p = wp.plan_path((0, 0, 0), (100000, 0, 0), [sun])
+    # The oracle's fallback order (no geometry without an arrival
+    # direction reaches it naturally: a search of 300,000 found none); the
+    # C's routed planner is pinned to the oracle's by the differential's
+    # end_dir cases.
+    monkeypatch.setattr(oracle, "_smooth_curve", lambda s, e, spheres, comfort, **kw: None)
+    sun = oracle.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
+    p = oracle.plan_path((0, 0, 0), (100000, 0, 0), [sun])
     assert not p.smooth and not p.comfort_kept and p.clearance_kept
     _assert_safe(p, (0, 0, 0), (100000, 0, 0), [sun])
 

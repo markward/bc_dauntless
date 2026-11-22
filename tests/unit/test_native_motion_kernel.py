@@ -42,7 +42,6 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
 from engine.appc import native_motion  # noqa: E402
 from tests.helpers import ship_motion_oracle  # noqa: E402
-from engine.appc import warp_flight  # noqa: E402
 from tests.helpers import oracle_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
@@ -754,23 +753,23 @@ def test_warp_row_stops_and_resume_past_warp_runs_it(monkeypatch):
     ship, _ = _ship("Warper")
     ship.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.05))
-    ship.begin_warp_flight(warp_flight.WarpFlight(
-        heading=(0.0, 1.0, 0.0), speed_policy="heading"))
+    _h.warp_start_flight(ship, _h.warp_make_heading_flight((0.0, 1.0, 0.0),
+                                                           0.0, {}))
     assert _h.combat_dump(_slot(ship))["_insystem_warp_transit"] == 1
     before = _state(ship)
     assert _native([ship]) == (nm.WARP_ROW, 0, [])
     assert _state(ship) == before
-    # Resumed past the warp check (Python's warp_flight.step returned
-    # False): the rest of the row is the ordinary step.
-    monkeypatch.setattr(warp_flight, "step", lambda s, dt: False)
+    # Resumed past the warp check (the flight step returned False: an AI
+    # flight holding for its parts): the rest of the row is the ordinary
+    # step.
     _differential([ship], ticks=3, resume=True,
                   python=oracle_motion._step_after_warp)
     assert _moved(before, ship)[0]
     # resume_past_warp covers only the row it resumes at.
     other, _ = _ship("Warper2")
     other.SetSpeed(5.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
-    other.begin_warp_flight(warp_flight.WarpFlight(
-        heading=(0.0, 1.0, 0.0), speed_policy="heading"))
+    _h.warp_start_flight(other, _h.warp_make_heading_flight((0.0, 1.0, 0.0),
+                                                            0.0, {}))
     before = _state(ship)
     before_other = _state(other)
     assert _native([ship, other], resume=True) == (nm.WARP_ROW, 1,

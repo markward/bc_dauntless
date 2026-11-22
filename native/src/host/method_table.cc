@@ -21,6 +21,7 @@
 #include "objects_native.h"       // the ObjectClass family
 #include "set_iteration.h"        // SetClass iteration and lookup
 #include "ship_motion_native.h"   // the ship motion API
+#include "travel_native.h"        // the in-system warp
 #include "subsystem_match.h"      // the rating's match callbacks
 #include "time_slice_bindings.h"  // the TimeSlice scheduler
 #include "timer_bindings.h"       // the timers

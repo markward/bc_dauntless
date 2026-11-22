@@ -42,9 +42,9 @@
 // (a BaseException propagates); ai_teardown.tear_down's `root = getattr(
 // ship, "_ai", None)` re-read, `release_tree(root)` when not None (ONE
 // Python call per tree: spec §14 Q2), and ONE `ship._ai = None` write
-// (the old two writes were the same write); then `ship._end_in_system_warp(
-// "aborted")` iff `getattr(ship, "_insystem_warp_transit", None)` is not
-// None; then `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
+// (the old two writes were the same write); then the in-system warp's end
+// (travel_native.h end_in_system_warp(ship, "aborted"), the C function:
+// nothing without a flight; C runtime phase 2 Task 15); then `_broadcast_destroyed(ship)`. `ai` is held to the end, as the
 // deleted frame local was (C1 review M1): a tree whose last reference it is
 // is freed after the destroyed broadcast. No ET_AI_DONE. Anything not
 // swallowed propagates (a SetDead that raises runs the whole sequence

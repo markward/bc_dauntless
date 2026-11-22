@@ -377,9 +377,9 @@ ENGINE = {
 #: and ObjectGroupWithInfo; Task 17: every App method of the AI node,
 #: condition and handler classes, 85 entries where Task 6 had 5; Task 16:
 #: ArticulatedPartProperty's 12 methods, a family of its own; Task 14:
-#: ShipClass's 15 motion API methods).
+#: ShipClass's 15 motion API methods; Task 15: InSystemWarp and StopInSystemWarp).
 ADDED = {"property": 233, "object": 101, "ai": 80, "articulation": 12,
-         "ship": 15}
+         "ship": 17}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the

@@ -23,6 +23,7 @@ set(HOST_BINDINGS_SOURCES
     nebula_sensor.cc
     articulation_native.cc
     ship_motion_native.cc
+    travel_native.cc
     object_ids.cc
     set_members.cc
     owned_descr.cc
@@ -114,6 +115,10 @@ set(HOST_BINDINGS_SOURCES
 #                        TurnToward*'s lengths, the helm's key rates and
 #                        throttle, the deleted Python's arithmetic (the law
 #                        itself is native/src/combat motion_step.cc's)
+#   travel_native.cc     in-system travel (C runtime phase 2 Task 15): the
+#                        flight's steps, InSystemWarp's gate, the dash's
+#                        turns, the deleted Python's arithmetic (the planner
+#                        itself is native/src/combat warp_path.cc's)
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -219,6 +224,7 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     nebula_sensor.cc
     articulation_native.cc
     ship_motion_native.cc
+    travel_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

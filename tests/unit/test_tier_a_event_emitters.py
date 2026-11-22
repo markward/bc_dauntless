@@ -11,6 +11,7 @@ this event, exactly this often", and the negative cases (no post on spawn, no
 post on a no-op abort, one post per cycle rather than per tick) are the whole
 risk. AddEvent dispatches synchronously, so there is no drain step.
 """
+from _dauntless_host import warp_flight_of
 import App
 import pytest
 
@@ -154,7 +155,7 @@ def test_natural_completion_posts_false_exactly_once(posted):
     posted.clear()
 
     for _ in range(2000):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             break
         step_motion(ship, _DT)
     else:

@@ -103,11 +103,12 @@ def test_record_reads_take_no_replica(getter_id):
 
 
 def test_is_doing_in_system_warp_reads_both_dicts():
-    # `_insystem_warp_transit` is owned since Stage 7c Task 2: the kPresence
-    # replica (owned_fast), never the dict field.
+    # The flight is native since C runtime phase 2 Task 15 (travel_native.h
+    # has_flight: its instance-dict slot, read in C); then the ship's dict
+    # for `_doing_in_system_warp`, never the dict field.
     ship = _ship()
     out, sites = _sites(ship, "ShipClass.IsDoingInSystemWarp")
-    assert {"owned_fast", "ship_dict"} <= sites
+    assert "ship_dict" in sites
     assert "dict_field" not in sites
     assert out == ship.IsDoingInSystemWarp()
 

@@ -3288,97 +3288,6 @@ class OwnedTurnGoal(OwnedSpeedSetpoint):
         _h.combat_set_floats(h, self._id(), _goal_row(value))
 
 
-class OwnedKept(_OwnedAggregate):
-    """A field whose value is a Python object the row cannot hold (Stage 7c,
-    spec §4.4, Q1; our design): the row holds what C++ reads (at least a
-    presence), the object sits in `<name>_keep`. Read: presence 0 -> None
-    (a keep beside it, which only a C++ write could leave, is dropped);
-    presence 1 -> the keep, as itself (identity: dash.py's `is st.flight`).
-    Write: the row values computed first (a raising truth test raises with
-    nothing written), the row, then the keep stored (popped for None).
-    Every value is accepted. Off the main thread a write is queued with its
-    value. forget_rows hands the object back as `__dict__[name]`;
-    registration moves it into the row and the keep. A subclass supplies
-    `_present(h)` and `_row_write(h, value)`."""
-
-    def __set_name__(self, owner, name) -> None:
-        super().__set_name__(owner, name)
-        self._keep = name + "_keep"
-
-    def _id(self) -> int:
-        f = self._fast
-        if f is None:
-            f = self._fast = _fid(self._key)
-        return f
-
-    def _present(self, h) -> bool:
-        raise NotImplementedError
-
-    def _row_write(self, h, value) -> None:
-        raise NotImplementedError
-
-    def _get_slow(self, obj, owner=None):
-        if obj is None:
-            return self
-        if _owned_pending and _h.handle_of(obj) is not None \
-                and _get_ident() != _MAIN_IDENT:
-            obj = _queued_view(self, obj)     # read-your-writes (7b §5.4)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None:
-            try:
-                present = self._present(h)
-            except ValueError:
-                present = None      # a stale handle: the dict copy, if any
-            if present is not None:
-                if not present:
-                    d.pop(self._keep, None)
-                    return None
-                try:
-                    return d[self._keep]
-                except KeyError:
-                    return self._off_row(obj)
-        try:
-            return d[self._name]
-        except KeyError:
-            return self._off_row(obj)
-
-    __get__ = _get_slow
-
-    def _write(self, obj, h, value) -> None:
-        self._row_write(h, value)
-        d = obj.__dict__
-        d.pop(self._name, None)
-        if value is None:
-            d.pop(self._keep, None)
-        else:
-            d[self._keep] = value
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        present = self._present(h)      # ValueError: stale, nothing read
-        keep = d.pop(self._keep, None)  # __dict__[name] holds it from here
-        if self._name not in d:
-            d[self._name] = keep if present else None
-
-
-class OwnedKeptPresence(OwnedKept):
-    """ShipClass._insystem_warp_transit, the in-system warp flight (Stage
-    7c, spec §4.4): the row holds only its presence (`value is not None`,
-    what kernel M and IsDoingInSystemWarp test), the flight object sits in
-    the keep."""
-
-    def __init__(self, key=None) -> None:
-        super().__init__(int, key)
-
-    def _present(self, h) -> bool:
-        return _h.combat_get_scalar(h, self._id(),
-                                    _push_code("PUSH_INT")) != 0
-
-    def _row_write(self, h, value) -> None:
-        _h.combat_set_i(h, self._id(), 0 if value is None else 1)
-
-
 class OwnedAiRoot(OwnedRef):
     """ShipClass._ai, the AI tree's root (Stage 7c Task 3, spec §2 row 10;
     our design): an OwnedRef("AiNode") over the Object row's `ai_root`
@@ -6604,6 +6513,22 @@ FRAME_OWN = -1
 FRAME_UNRESOLVED = -2
 
 
+def _push_system_bodies(sys_id, system) -> None:
+    """A mapped system's bodies onto the native travel's table
+    (native/src/host/travel_native.h: the in-system warp flights'
+    obstacles; C runtime phase 2 Task 15): resolve.map_of(system).bodies as
+    (name, (x, y, z), radius) floats, as the deleted
+    warp_flight.obstacles_for built them; [] for a system with no map.
+    Pushed with every system frame push (the map index it reads is the one
+    the frame is resolved from: resolve.reset_cache re-pushes both)."""
+    from engine.systems import resolve
+    m = resolve.map_of(system)
+    bodies = [] if m is None else [
+        (b.name, tuple(float(c) for c in b.position_gu), float(b.radius_gu))
+        for b in m.bodies]
+    _h.warp_set_system_bodies(sys_id, bodies)
+
+
 def _push_row_frame(pSet, h) -> None:
     """frames.frame_of(pSet) onto its Set row (native App layer Stage
     11+12 Task A3, frames_table.h): the frame key's system as an interned
@@ -6617,6 +6542,7 @@ def _push_row_frame(pSet, h) -> None:
         if f.key[0] == "system":
             sys_id = _h.frame_system_id(f.key[1])
             anchor = tuple(float(c) for c in f.anchor_gu)
+            _push_system_bodies(sys_id, f.key[1])
         else:
             sys_id, anchor = FRAME_OWN, _ZERO
     except Exception as e:  # noqa: BLE001 - the readers refuse the set (frames)

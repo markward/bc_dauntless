@@ -36,7 +36,7 @@ _HELPERS = os.path.join(_ROOT, "tests", "helpers")
 #: descriptor would answer a getattr): every other entry is an attribute
 #: read. "handle" is the native handle (NATIVE_READS).
 DICT_READS = frozenset((
-    "_warp_consumed", "_doing_in_system_warp", "_delete_me",
+    "_doing_in_system_warp", "_delete_me",
     "_loop_handle", "_condition_watcher", "_combined_watcher", "pCodeAI"))
 
 #: The names read from the object's native base, not its attributes: the
@@ -53,7 +53,11 @@ NATIVE_READS = frozenset(("handle", "_physical_parent",
                           "_nebula_sensor_saved", "_nebula_sensor_base",
                           # A ship's articulation pose state (Task 16): its
                           # record members (articulation_native.h).
-                          "_articulation_poses", "_articulation_transitions"))
+                          "_articulation_poses", "_articulation_transitions",
+                          # A ship's in-system warp flight and its latch
+                          # (Task 15): the native travel's
+                          # (travel_native.h).
+                          "_insystem_warp_transit", "_warp_consumed"))
 
 #: A ship's articulation state's record read (Task 16), by name.
 _ART_READS = {"_articulation_poses": "art_poses",
@@ -280,6 +284,18 @@ def _old_read(obj, name):
         if not isinstance(obj, ArtificialIntelligence):
             return getattr(obj, name)
         return _AI_MEMBER_READS[name](obj)
+    if name in ("_insystem_warp_transit", "_warp_consumed"):
+        # The native travel's (Task 15): a ship's live flight (None
+        # without), its latch (absent when clear); no attribute elsewhere.
+        import _dauntless_host as _h
+        from engine.appc.ships import ShipClass
+        if not isinstance(obj, ShipClass):
+            raise AttributeError(name)
+        if name == "_insystem_warp_transit":
+            return _h.warp_flight_of(obj)
+        if not _h.warp_consumed(obj):
+            raise AttributeError(name)
+        return True
     if name in NATIVE_READS:
         import _dauntless_host as _h
         h = _h.handle_of(obj)

@@ -3,9 +3,10 @@ App layer Stage 3c, Task 6).
 
 ``native_motion.tick_all_ship_motion`` runs ``native_motion.step_all`` every
 tick (there is no switch since Stage 3c): kernel M flies each set's ships in
-segments, a warp row runs ``warp_flight.step`` in Python (the one Python
-stop left, spec 2026-11-14 section 4.4), and the kernel resumes at the next
-row, so every ship sees earlier ships moved and later ones not, exactly as
+segments, a warp row's in-system warp flight is flown natively inside the
+same binding call (C runtime phase 2 Task 15: travel_native.h; the stop-and-
+callout of spec 2026-11-21 section 10: its ET_IN_SYSTEM_WARP post runs its
+SDK handlers there), and the kernel resumes at the next row, so every ship sees earlier ships moved and later ones not, exactly as
 the Python loop does. A row the kernel cannot answer is a counted REFUSAL:
 the ship does not move that tick (section 4.3); since native App layer
 Stage 3e Task 6 so is a ROW-LESS ship (no_row) and one whose impulse engine
@@ -42,7 +43,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import native_motion, warp_flight  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
@@ -206,20 +207,33 @@ def _both(build, ticks=5, beat=None, dt=DT):
 
 # ── Segments around a warp row ───────────────────────────────────────────────
 
-class _Flight:
-    """A stand-in in-system warp flight (warp_flight.step is replaced)."""
-    speed_policy = "fixed"
-    ended_reason = None
+#: The targets of the scenes' AI warps (setless ships: a target in no set
+#: is compared by its raw position), kept alive for the flights.
+_targets = []
 
 
-def _warp_scene():
+def _warp(ship, ahead):
+    """A real AI in-system warp (InSystemWarp) on `ship` at a setless target
+    `ahead` GU along its nose, 10 GU standoff: `ahead` 13 arrives at the
+    flight's first tick (its END post, ET_IN_SYSTEM_WARP False, inside the
+    walk); a far one flies on."""
+    f = ship.GetWorldRotation().GetCol(1)
+    p = ship.GetWorldLocation()
+    t = ShipClass()
+    t.SetTranslateXYZ(p.x + f.x * ahead, p.y + f.y * ahead, p.z + f.z * ahead)
+    _targets.append(t)
+    assert ship.InSystemWarp(t, 10.0) == 1
+
+
+def _warp_scene(ahead=13.0, flight=True):
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.02, -0.005))
     w = _ship("W", pSet, (0.3, -0.1, 0.05))
     c = _ship("C", pSet, (-0.02, 0.01, 0.03))
     for s in (a, w, c):
         _fly(s)
-    w._insystem_warp_transit = _Flight()
+    if flight:
+        _warp(w, ahead)
     return [a, w, c]
 
 
@@ -228,15 +242,17 @@ def _pose(ship):
     return (_hx(p.x), _hx(p.y), _hx(p.z))
 
 
-def test_warp_row_sees_earlier_rows_moved_and_later_not(monkeypatch):
+def test_warp_row_sees_earlier_rows_moved_and_later_not(_warp_handler):
+    """The flight's END post (its arrival at the first tick) runs its SDK
+    handler inside the walk, at the warp row: the earlier row has moved,
+    the later one not yet (the stop-and-callout keeps the post's place)."""
     seen = []
 
-    def spy(ship, dt):
+    def spy():
         ships = _scene[0]
-        seen.append((ship.GetName(), _pose(ships[0]), _pose(ships[2])))
-        return True
+        seen.append(("W", _pose(ships[0]), _pose(ships[2])))
 
-    monkeypatch.setattr(warp_flight, "step", spy)
+    _handler_actions.append(spy)
     _scene = [None]
     starts = {}
 
@@ -259,18 +275,13 @@ def test_warp_row_sees_earlier_rows_moved_and_later_not(monkeypatch):
 
 
 def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
-    """warp_flight.step False (an "ai" flight holding for its parts): the
+    """An "ai" flight holding for its parts (the flight step False): the
     row's impulse orders fly, natively -- the kernel resumes AT the row,
-    past its warp check, so it is never run in Python."""
-    calls = []
-
-    def spy(ship, dt):
-        calls.append(ship.GetName())
-        return False
-
-    monkeypatch.setattr(warp_flight, "step", spy)
-    counts = _both(_warp_scene, ticks=6)
-    assert calls == ["W"] * 12
+    past its warp check."""
+    from engine.appc import articulation
+    monkeypatch.setattr(articulation, "time_to_reach",
+                        lambda ship, state: 1.0 if state == "warp" else 0.0)
+    counts = _both(lambda: _warp_scene(ahead=5000.0), ticks=6)
     assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12
     assert _no_row(counts) == NO_ROW
@@ -381,13 +392,6 @@ def test_overrides_and_patches_are_not_called(monkeypatch, case):
 
 # ── Review Focus 3: the roster changes mid-stage ─────────────────────────────
 
-def _end_flight(ship, dt):
-    """The stand-in flight arrives: the real end, ET_IN_SYSTEM_WARP and
-    its handlers, inside the Python-owned row."""
-    ship._end_in_system_warp("arrived")
-    return True
-
-
 _handler_actions = []
 
 
@@ -404,7 +408,6 @@ _HANDLER = __name__ + "._on_in_system_warp"
 @pytest.fixture
 def _warp_handler(monkeypatch):
     del _handler_actions[:]
-    monkeypatch.setattr(warp_flight, "step", _end_flight)
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _HANDLER)
     yield
@@ -428,7 +431,7 @@ def test_handler_deletes_a_later_ship_mid_stage(_warp_handler):
         n = _ship("N", s2, (0.0, 0.0, 0.02))
         for s in (a, w, l1, l2, m, n):
             _fly(s)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
         made = []
 
         def act():
@@ -471,7 +474,7 @@ def test_handler_changes_the_player_mid_stage(_warp_handler):
         for s in (p0, d1, d2):
             _drifting(s)
         _fly(w)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
         App.Game_SetCurrentPlayer(p0)
         del _handler_actions[:]
         _handler_actions.append(lambda: App.Game_SetCurrentPlayer(d1))
@@ -502,7 +505,7 @@ def test_handler_reclassifies_a_later_ship_mid_stage(_warp_handler):
         l2 = _ship("L2", pSet, (0.02, 0.0, 0.0))
         for s in (a, w, l1, l2):
             _fly(s)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
 
         def act():
             l1.__class__ = RockClass
@@ -647,46 +650,32 @@ def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
 
 # ── A raise out of the kernel ────────────────────────────────────────────────
 
-def test_a_compute_raise_propagates_and_runs_nothing_more(monkeypatch):
+def test_a_compute_raise_propagates_and_runs_nothing_more(_warp_handler):
     """A raise out of the kernel that is not its stop (the GIL probe's throw
     stands in for a bad_alloc) propagates: the rows the kernel committed
     stay committed (the rows own their fields), nothing more runs this tick,
-    and the next tick flies on; the mirror audits clean."""
-    flown = []
-
-    def spy(ship, dt):
-        flown.append(ship.GetName())
-        return True
-
-    monkeypatch.setattr(warp_flight, "step", spy)
-    ships = _warp_scene()
+    and the next tick flies on; the mirror audits clean. The throw is armed
+    by the handler of W's END post (its arrival on the second tick), so it
+    lands on the kernel call after W's warp row."""
+    ships = _warp_scene(ahead=20.0)     # arrives on the second tick
     nm.reset()
     native_motion.tick_all_ship_motion(DT)
     before = [_state(s) for s in ships]
-    # The second kernel call of the tick (after W's warp row) throws.
-    real = _h.combat_motion_step
-    n = [0]
-
-    def arm_second(*a, **kw):
-        n[0] += 1
-        if n[0] == 2:
-            _h.combat_gil_probe_arm(True, throw_site=5)
-        return real(*a, **kw)
-
-    monkeypatch.setattr(_h, "combat_motion_step", arm_second)
+    _handler_actions.append(
+        lambda: _h.combat_gil_probe_arm(True, throw_site=5))
     try:
         with pytest.raises(RuntimeError, match="thrown in compute"):
             native_motion.tick_all_ship_motion(DT)
     finally:
         _h.combat_gil_probe_arm(False)
         _h.combat_gil_probe_take()
+        del _handler_actions[:]
     after = [_state(s) for s in ships]
     assert after[0] != before[0]        # A: flown in the first segment
+    assert after[1] != before[1]        # W: its warp row flew (and arrived)
     assert after[2] == before[2]        # C: never run, natively or not
-    assert flown == ["W", "W"]
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    monkeypatch.setattr(_h, "combat_motion_step", real)
     native_motion.tick_all_ship_motion(DT)
     assert [_state(s) for s in ships][2] != before[2]
     nc.audit_mirror()
@@ -698,8 +687,7 @@ def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
     the frame profiler as `motion.kernel`, a child of `gl.motion`, its calls
     the stage's kernel calls; the accumulator is empty after the stage."""
     from engine.core import frame_profiler as fp
-    ships = _warp_scene()
-    ships[1]._insystem_warp_transit = None
+    ships = _warp_scene(flight=False)
     nm.reset()
     fp.set_enabled(True, native=False)
     try:
@@ -791,7 +779,7 @@ def test_stage_rows_split_the_driver_cost():
     kernel's compute, the tractor step and the publish. The Python prep walk
     (motion.prep) is gone with the Python roster (Stage 3c, Task 7)."""
     from engine.core import frame_profiler as fp
-    _warp_scene()[1]._insystem_warp_transit = None
+    _warp_scene(flight=False)
     nm.reset()
     fp.set_enabled(True, native=False)
     try:
@@ -1014,18 +1002,16 @@ def test_row_less_ship_mid_set():
     seen = []
     real = _h.combat_motion_step
 
-    def spy(player, dt, mode):
-        out = real(player, dt, mode)
-        stop, handle, _refused, calls = out     # a handle (Stage 3e Task 7)
-        ship = nc.row_object(handle) if handle >= 0 else None
-        seen.append((mode, stop, None if ship is None else ship.GetName(),
-                     calls))
+    def spy(player_of, dt):
+        out = real(player_of, dt)
+        _refused, calls, warp_rows, collected = out
+        seen.append((calls, warp_rows, collected))
         return out
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_h, "combat_motion_step", spy)
         native_motion.tick_all_ship_motion(DT)
-    assert seen == [(nm._START, nm.DONE, None, 1)], seen
+    assert seen == [(1, 0, 0)], seen
 
 
 def test_the_stages_check_the_set_manager_natively(monkeypatch):

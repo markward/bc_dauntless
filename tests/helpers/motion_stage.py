@@ -11,9 +11,9 @@ motion stage (``native_motion.step_all``) runs that ship's row:
   kernel over that one row, committed to the mirror row and the transform
   store, the current player's handle read as the stage reads it
   (``native_motion._player_handle``);
-* a WARP_ROW stop (an in-system warp flight) runs ``warp_flight.step`` in
-  Python, the one Python stop the stage keeps: True, the flight owned the
-  tick (no thrust: ``_dauntless_host.motion_no_thrust``); False (an "ai" flight holding for its
+* a WARP_ROW stop (an in-system warp flight) runs the native flight
+  (``_dauntless_host.warp_flight_step``, as the stage's binding flies it:
+  C runtime phase 2 Task 15): True, the flight owned the tick (no thrust: ``_dauntless_host.motion_no_thrust``); False (an "ai" flight holding for its
   parts), the kernel resumes AT the row, past its warp check.
 
 No set membership is needed (the row is named by its handle), and no other
@@ -30,7 +30,6 @@ def step_motion(ship, dt: float) -> None:
     import _dauntless_host as _h
 
     from engine.appc import native_combat, native_motion
-    from engine.appc import warp_flight
     assert native_combat._enabled, (
         "configure() has not run (native_combat.configure())")
     handle = _h.handle_of(ship)
@@ -48,7 +47,7 @@ def step_motion(ship, dt: float) -> None:
         if stop == native_motion.DONE:
             return
         assert stop == native_motion.WARP_ROW, stop
-        if warp_flight.step(ship, dt):
+        if _h.warp_flight_step(ship, dt):
             _h.motion_no_thrust(ship, False)
             return
         begin, resume = at, True

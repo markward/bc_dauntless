@@ -11,10 +11,12 @@ warp and waits for the ship's articulated parts, like the player's dash
 * Every end -- arrival and each abort -- puts it back to ``WES_NOT_WARPING``.
 * The player's dash policies keep managing their own state (dash.py).
 """
+from _dauntless_host import warp_flight_of, warp_end_in_system_warp
 import pytest
 
 import App
-from engine.appc import articulation, articulated_part as ap, warp_flight
+import _dauntless_host as _h
+from engine.appc import articulation, articulated_part as ap
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import WarpEngineSubsystem
@@ -26,7 +28,7 @@ from tests.helpers import art_members
 
 _DT = TICK_DELTA
 _WES = WarpEngineSubsystem
-_WARP_SPEED = ShipClass.IN_SYSTEM_WARP_SPEED_GUPS
+_WARP_SPEED = _h.WARP_AI_SPEED_GUPS
 
 
 def _state(ship):
@@ -49,7 +51,7 @@ def _parts_need(monkeypatch, seconds):
 
 def _run_until_done(ship, max_ticks=200_000):
     for _ in range(max_ticks):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             return
         step_motion(ship, _DT)
     raise AssertionError("warp transit never completed")
@@ -151,17 +153,20 @@ def _abort_death(ship, target):
 
 
 def _abort_target_lost(ship, target):
-    ship._insystem_warp_transit.target = object()
+    # The flight's target (its instance dict's `_flight_target`, the native
+    # flight's GC-visible slot) replaced by an object with no position.
+    warp_flight_of(ship).__dict__["_flight_target"] = object()
     step_motion(ship, _DT)
 
 
 def _abort_left_frame(ship, target):
-    orig = warp_flight.target_local
-    warp_flight.target_local = lambda s, t: None
-    try:
-        step_motion(ship, _DT)
-    finally:
-        warp_flight.target_local = orig
+    # Ship and target in two one-set frames: they never interact.
+    a, b = App.SetClass_Create(), App.SetClass_Create()
+    App.g_kSetManager.AddSet(a, "PartsHoldA")
+    App.g_kSetManager.AddSet(b, "PartsHoldB")
+    a.AddObjectToSet(ship, "ship")
+    b.AddObjectToSet(target, "target")
+    step_motion(ship, _DT)
 
 
 _ABORTS = [_abort_stop, _abort_set_ai, _abort_clear_ai, _abort_complete_stop,
@@ -177,7 +182,7 @@ def test_every_abort_returns_to_not_warping(monkeypatch, abort, parts):
     step_motion(ship, _DT)
     assert _state(ship) != _WES.WES_NOT_WARPING
     abort(ship, target)
-    assert ship._insystem_warp_transit is None
+    assert warp_flight_of(ship) is None
     assert _state(ship) == _WES.WES_NOT_WARPING
 
 
@@ -188,9 +193,14 @@ def test_dash_policies_do_not_touch_the_warp_state(policy):
     ship = ShipClass()
     ship.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Drive"))
     ship.GetWarpEngineSubsystem().SetWarpState(_WES.WES_WARPING)
-    ship.begin_warp_flight(warp_flight.WarpFlight(
-        heading=(0.0, 1.0, 0.0), speed_policy=policy))
-    ship._end_in_system_warp("aborted")
+    if policy == "heading":
+        flight = _h.warp_make_heading_flight((0.0, 1.0, 0.0), 0.0, {})
+    else:
+        flight = _h.warp_make_set_course_flight(
+            (0.0, 1000.0, 0.0), _h.warp_plan_path((0.0, 0.0, 0.0),
+                                                  (0.0, 1000.0, 0.0), []))
+    _h.warp_start_flight(ship, flight)
+    warp_end_in_system_warp(ship, "aborted")
     assert _state(ship) == _WES.WES_WARPING
 
 
@@ -214,7 +224,7 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
     left_at = None
     first_state = None
     for _ in range(20_000):
-        if ship._insystem_warp_transit is None:
+        if warp_flight_of(ship) is None:
             break
         # The loop's order: the parts tick, then the ship moves.
         step_articulation(ship, _DT)

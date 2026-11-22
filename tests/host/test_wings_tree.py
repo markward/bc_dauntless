@@ -5,6 +5,7 @@ conditions the brain pushes, and the stock SelectTarget nodes found in the
 built tree and weighted for the wing.
 
 Headless against real loadspacehelper ships and the SDK's BasicAttack."""
+from _dauntless_host import warp_flight_of
 import pytest
 
 pytest.importorskip("_dauntless_host")
@@ -373,7 +374,7 @@ def test_rejoin_warps_to_a_far_commander():
     script = _rejoin_ai(m3.GetAI()).GetScriptInstance()
     assert script.Update() == AIC.US_ACTIVE
     assert m3.IsDoingInSystemWarp()
-    flight = m3._insystem_warp_transit
+    flight = warp_flight_of(m3)
     assert flight.drop_distance == pytest.approx(
         dials.get("regroup_gather_gu") + ships["m1"].GetRadius())
 

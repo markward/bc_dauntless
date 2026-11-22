@@ -107,7 +107,7 @@ def _ship_expect(ship):
     out["_static"] = 1 if obj_members.get(ship, "_static") else 0
     out["_stationary"] = int(ship._stationary)     # an int since 7c
     out["_insystem_warp_transit"] = (
-        0 if ship._insystem_warp_transit is None else 1)
+        0 if _h.warp_flight_of(ship) is None else 1)
     ies = ship._impulse_engine_subsystem
     out["_impulse_engine_subsystem"] = -1 if ies is None else _slot(ies)
     return out
@@ -152,7 +152,6 @@ def _check(ship):
 # ── Every write pushes ───────────────────────────────────────────────────────
 
 def test_each_motion_input_is_pushed_on_write():
-    from engine.appc import warp_flight
     ship = App.ShipClass_Create("Mover")
     _check(ship)
     ies = ImpulseEngineSubsystem("Impulse")
@@ -176,10 +175,9 @@ def test_each_motion_input_is_pushed_on_write():
         lambda: ies.SetMaxAccel(1.7),
         lambda: ies.SetMaxAngularVelocity(0.31),
         lambda: ies.SetMaxAngularAccel(0.11),
-        lambda: ship.begin_warp_flight(
-            warp_flight.WarpFlight(heading=(0.0, 1.0, 0.0),
-                                   speed_policy="heading")),
-        lambda: ship._end_in_system_warp("stopped"),
+        lambda: _h.warp_start_flight(ship, _h.warp_make_heading_flight(
+            (0.0, 1.0, 0.0), 0.0, {})),
+        lambda: _h.warp_end_in_system_warp(ship, "stopped"),
         lambda: ship.CompleteStop(),
         lambda: ship.SetImpulseEngineSubsystem(None),
     )

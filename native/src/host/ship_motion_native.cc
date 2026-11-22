@@ -12,6 +12,7 @@
 #include "getters_internal.h"  // read_xform, exact_handle, store_failed, store_*_x
 #include "native_base.h"
 #include "objects_native.h"
+#include "travel_native.h"
 
 #include "dauntless/combat/impulse.h"
 #include "dauntless/combat/mirror.h"
@@ -49,7 +50,7 @@ constexpr Vec3 kZero{0.0, 0.0, 0.0};
 struct Names {
     PyObject *speed_setpoint, *av_setpoint, *av_fraction, *turn_goal, *owns,
         *current_speed, *cav, *drift, *motion_vel, *acceleration, *ies, *x, *y,
-        *z, *as_tuple, *end_warp;
+        *z, *as_tuple;
 };
 
 Names* names() {
@@ -70,14 +71,12 @@ Names* names() {
                              "x",
                              "y",
                              "z",
-                             "as_tuple",
-                             "_end_in_system_warp"};
+                             "as_tuple"};
     PyObject** slots[] = {&n.speed_setpoint, &n.av_setpoint, &n.av_fraction,
                           &n.turn_goal,      &n.owns,        &n.current_speed,
                           &n.cav,            &n.drift,       &n.motion_vel,
                           &n.acceleration,   &n.ies,         &n.x,
-                          &n.y,              &n.z,           &n.as_tuple,
-                          &n.end_warp};
+                          &n.y,              &n.z,           &n.as_tuple};
     for (size_t k = 0; k < sizeof(s) / sizeof(s[0]); ++k) {
         *slots[k] = PyUnicode_InternFromString(s[k]);
         if (*slots[k] == nullptr) return nullptr;
@@ -1100,14 +1099,14 @@ PyObject* complete_stop(PyObject* self, PyObject*) {
                        : 0;
     Py_DECREF(zero);
     if (rc < 0) return nullptr;
-    // The in-system warp's end (engine Python, Task 15's), by name.
-    Names* n = names();
-    if (n == nullptr) return nullptr;
-    PyObject* reason = PyUnicode_FromString("stopped");
-    PyObject* out = reason ? PyObject_CallMethodOneArg(self, n->end_warp, reason) : nullptr;
-    Py_XDECREF(reason);
-    if (out == nullptr) return nullptr;
-    Py_DECREF(out);
+    // The in-system warp's end: travel's C function (C runtime phase 2
+    // Task 15), not the attribute.
+    try {
+        dauntless::host::travel::end_in_system_warp(self, "stopped");
+    } catch (pybind11::error_already_set& e) {
+        e.restore();
+        return nullptr;
+    }
     Py_RETURN_NONE;
 }
 
@@ -1202,6 +1201,27 @@ PyObject* turn_toward_difference(PyObject* self, PyObject* difference) {
     if (td.zero) return PyFloat_FromDouble(0.0);
     return turn_directions(self, R, here, col(R, 1), td.target_forward, true, col(R, 2),
                            td.target_up, kQual);
+}
+
+int clear_setpoints(PyObject* ship, const char* what) {
+    if (may_write(ship, what) < 0) return -1;
+    Ship s = ship_of(ship);
+    if (!s.row) {
+        if (set_attr(ship, names()->speed_setpoint, Py_NewRef(Py_None)) < 0) return -1;
+    } else if (row_write(what, [&](cb::Mirror& m) {
+                   m.set_floats(s.h, cb::Field::_speed_setpoint, {});
+               }) < 0) {
+        return -1;
+    }
+    return write_av(s, nullptr, what);
+}
+
+int no_thrust(PyObject* ship, bool drop_vector) {
+    PyObject* args[2] = {ship, drop_vector ? Py_True : Py_False};
+    PyObject* out = py_motion_no_thrust(nullptr, args, 2);
+    if (out == nullptr) return -1;
+    Py_DECREF(out);
+    return 0;
 }
 
 int install(PyObject* module) {
