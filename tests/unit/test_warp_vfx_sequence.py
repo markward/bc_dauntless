@@ -53,22 +53,17 @@ def test_flythrough_on_holds_swap_and_starts_vfx(monkeypatch):
 
 def test_align_duration_scales_with_turn_angle():
     # A bigger turn (180 deg) takes longer than a small one, both at the ship's
-    # max angular velocity, clamped to the band.
-    class _IES:
-        def GetMaxAngularVelocity(self): return 0.5
-    class _Ship:
-        def __init__(self, fwd):
-            self._fwd = fwd
-        def GetWorldRotation(self):
-            class _R:
-                def __init__(s, f): s._f = f
-                def GetCol(s, i):
-                    class _P: pass
-                    p = _P(); p.x, p.y, p.z = s._f; return p
-            return _R(self._fwd)
-        def GetImpulseEngineSubsystem(self): return _IES()
-    facing = warp._align_duration(_Ship((0.0, 1.0, 0.0)), (0.0, 1.0, 0.0))   # ~0 angle
-    opposite = warp._align_duration(_Ship((0.0, 1.0, 0.0)), (0.0, -1.0, 0.0))  # 180 deg
+    # max angular velocity, clamped to the band. A real ship: the align is C
+    # since C runtime phase 2 Task 15 fix round 1 (it reads the ship's own
+    # pose and impulse engine, never a duck-typed stand-in).
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ImpulseEngineSubsystem
+    ship = ShipClass()                           # identity: nose on +Y
+    ies = ImpulseEngineSubsystem("IES")
+    ies.SetMaxAngularVelocity(0.5)
+    ship.SetImpulseEngineSubsystem(ies)
+    facing = warp._align_duration(ship, (0.0, 1.0, 0.0))    # ~0 angle
+    opposite = warp._align_duration(ship, (0.0, -1.0, 0.0))  # 180 deg
     assert facing == warp._T_ALIGN_MIN          # tiny turn -> floor
     assert opposite > facing                    # 180 deg takes longer
     assert opposite <= warp._T_ALIGN_MAX

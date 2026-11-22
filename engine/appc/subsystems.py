@@ -1061,15 +1061,9 @@ class WarpEngineSubsystem(PoweredSubsystem):
     def SetWarpEffectTime(self, t: float) -> None:
         self._warp_effect_time = float(t)
 
-    def GetWarpState(self) -> int:
-        return self._warp_state
-
-    def SetWarpState(self, state) -> None:
-        """SDK setter — sets the state outright, with no transition. Clearing
-        to WES_NOT_WARPING cancels any pending dewarp completion."""
-        self._warp_state = int(state)
-        if self._warp_state == self.WES_NOT_WARPING:
-            self._transition_remaining = None
+    # GetWarpState / SetWarpState / IsWarping are C method descriptors (C
+    # runtime phase 2 Task 15 fix round 1; methods/subsystem.def,
+    # native/src/host/travel_native.h) over the engine's kind record.
 
     def TransitionToState(self, state) -> None:
         """SDK `WarpEngineSubsystem_TransitionToState` (App.py:6747): enter a
@@ -1165,10 +1159,9 @@ class WarpEngineSubsystem(PoweredSubsystem):
         from engine.appc import native_motion
         native_motion.warp_sub_step(self, dt, 1)
 
-    def IsWarping(self) -> bool:
-        """True for every state other than WES_NOT_WARPING — the same test BC's
-        own scripts make (WarpSequence.py:638, HelmMenuHandlers.py:2465)."""
-        return self._warp_state != self.WES_NOT_WARPING
+
+
+_c_getters.install(WarpEngineSubsystem)
 
 
 # R5's stock identity for the native radiation driver (native App layer

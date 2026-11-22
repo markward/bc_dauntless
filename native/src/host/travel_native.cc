@@ -15,6 +15,9 @@
 #include "combat_write_apply.h"  // rowobj::get
 #include "frames_rows.h"
 #include "getters_internal.h"  // get_world_location, get_translate, ...
+#include "instance_dict.h"     // k1_built_dict
+#include "method_table.h"      // resolve_fixed
+#include "set_iteration.h"     // get_object
 #include "native_base.h"
 #include "objects_native.h"
 #include "ship_motion_native.h"
@@ -179,8 +182,11 @@ struct Frame {
     V3 anchor{0.0, 0.0, 0.0};
 };
 
-// frames.frame_of(pSet) over the Set row; a set the rows cannot answer (no
-// live row, an unresolved frame) through the Python.
+// frames.frame_of(pSet) over the Set row (frames_rows: pushed at every
+// input of frame_of). A set the rows cannot answer -- no live Set row, or a
+// frame frame_of raised for at its door (kFrameUnresolved) -- raises
+// RuntimeError (ruling T14-1: no row-less Python path; the Python
+// frame_of would have raised for the latter too).
 Frame frame_of(py::handle pset) {
     Frame f;
     if (pset.is_none()) return f;
@@ -196,14 +202,10 @@ Frame frame_of(py::handle pset) {
             }
         }
     }
-    py::object pf = py::module_::import("engine.systems.frames").attr("frame_of")(pset);
-    if (pf.is_none()) return f;
-    f.has = true;
-    py::tuple key = pf.attr("key");
-    f.system = py::str(key[0]).cast<std::string>() == "system";
-    if (f.system) f.sys = frames_rows::system_id(py::str(key[1]).cast<std::string>());
-    f.anchor = floats3(pf.attr("anchor_gu"));
-    return f;
+    PyErr_SetString(PyExc_RuntimeError,
+                    h < 0 ? "in-system warp: the set has no native record"
+                          : "in-system warp: the set's frame is unresolved");
+    throw py::error_already_set();
 }
 
 // warp_flight._anchor: frame_of_object(ship).anchor_gu, ZERO in no set.
@@ -462,9 +464,10 @@ PyObject* instance_dict(py::handle o) {
     return *dp;
 }
 
-// The ship's live flight object, or None.
+// The ship's live flight object, or None: its instance dict read WITHOUT
+// building one (instance_dict.h k1_built_dict; a flight's write builds it).
 py::object flight_obj(py::handle ship) {
-    PyObject* d = instance_dict(ship);
+    PyObject* d = k1_built_dict(ship.ptr());
     if (d == nullptr) return py::none();
     PyObject* f = PyDict_GetItemWithError(d, flight_key());
     if (f == nullptr) {
@@ -895,9 +898,9 @@ PyObject* guarded(F&& f) {
 }
 
 py::object new_flight() {
-    static py::object cls;
-    if (!cls) cls = py::module_::import("_dauntless_host").attr("WarpFlight");
-    return cls();
+    // Leaked on purpose: never released after the interpreter finalises.
+    static PyObject* cls = py::object(py::module_::import("_dauntless_host").attr("WarpFlight")).release().ptr();
+    return py::reinterpret_borrow<py::object>(cls)();
 }
 
 }  // namespace
@@ -1075,9 +1078,9 @@ PyObject* turn_key() {
 }
 
 py::object dict_get(py::handle o, PyObject* key) {
-    PyObject** dp = _PyObject_GetDictPtr(o.ptr());
-    if (dp == nullptr || *dp == nullptr) return py::none();
-    PyObject* v = PyDict_GetItemWithError(*dp, key);
+    PyObject* d = k1_built_dict(o.ptr());
+    if (d == nullptr) return py::none();
+    PyObject* v = PyDict_GetItemWithError(d, key);
     if (v == nullptr) {
         if (PyErr_Occurred()) throw py::error_already_set();
         return py::none();
@@ -1097,9 +1100,9 @@ void dict_del(py::handle o, PyObject* key) {
 
 // `d.pop(key, None)`.
 void dict_pop(py::handle o, PyObject* key) {
-    PyObject** dp = _PyObject_GetDictPtr(o.ptr());
-    if (dp == nullptr || *dp == nullptr) return;
-    if (PyDict_DelItem(*dp, key) < 0) {
+    PyObject* d = k1_built_dict(o.ptr());
+    if (d == nullptr) return;
+    if (PyDict_DelItem(d, key) < 0) {
         if (!PyErr_ExceptionMatches(PyExc_KeyError)) throw py::error_already_set();
         PyErr_Clear();
     }
@@ -1254,8 +1257,42 @@ void begin_arrival_turn(py::handle player, py::handle waypoint) {
              py::make_tuple(target, steal(objects::get_containing_set(player.ptr(), nullptr))));
 }
 
+// The C function `name` resolves to on `obj` (method_table::resolve_fixed:
+// the installed App entry; a patch of the class's attribute is never
+// consulted), called with no arguments: its truth, or `missing` when no App
+// class on obj's MRO declares it.
+bool c_truth0(py::handle obj, const char* name, bool missing) {
+    const method_table::Entry* e = method_table::resolve_fixed(obj.ptr(), name);
+    if (e == nullptr) return missing;
+    return truthy(steal(method_table::call_fixed0(*e, obj.ptr())));
+}
+
+// `getattr(obj, attr, None)` of an owned slot (its descriptor's read: the
+// body of a SLOT getter or a one-line Python getter, never the method).
+py::object slot_read(py::handle obj, const char* attr) {
+    PyObject* v = PyObject_GetAttrString(obj.ptr(), attr);
+    if (v == nullptr) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) throw py::error_already_set();
+        PyErr_Clear();
+        return py::none();
+    }
+    return py::reinterpret_steal<py::object>(v);
+}
+
+py::object c_call0(py::handle obj, const char* name) {
+    const method_table::Entry* e = method_table::resolve_fixed(obj.ptr(), name);
+    if (e == nullptr) return py::none();
+    return steal(method_table::call_fixed0(*e, obj.ptr()));
+}
+
+// ship_death._out_of_action: dying or dead, through IsDying / IsDead's C
+// functions (DamageableObject's; an object no App class gives them is
+// neither, the MRO guard the Python had).
 bool out_of_action(py::handle player) {
-    return py::bool_(py::module_::import("engine.appc.ship_death").attr("_out_of_action")(player));
+    if (player.is_none()) return false;
+    const bool dying = c_truth0(player, "IsDying", false);
+    const bool dead = c_truth0(player, "IsDead", false);
+    return dying || dead;
 }
 
 void step_arrival_turn(py::handle player, double dt) {
@@ -1269,7 +1306,11 @@ void step_arrival_turn(py::handle player, double dt) {
         py::object cur = steal(objects::get_containing_set(player.ptr(), nullptr));
         cancel = cur.ptr() != turn_set.ptr();
     }
-    if (!cancel && py::hasattr(player, "GetAI")) cancel = !player.attr("GetAI")().is_none();
+    // `hasattr(player, "GetAI") and player.GetAI() is not None`: GetAI's
+    // body (ShipClass's SLOT(_ai): the owned `_ai` slot, its descriptor's
+    // read), never the method by attribute, so a patch of GetAI changes
+    // Python callers only.
+    if (!cancel) cancel = !slot_read(player, "_ai").is_none();
     if (!cancel) cancel = warp_state_of(player) != kWesNotWarping;
     if (cancel) {
         cancel_arrival_turn(player);
@@ -1293,9 +1334,9 @@ py::object new_dash(py::handle dest_set, const char* placement, py::handle waypo
                     const std::optional<V3>& end, const V3& forward,
                     std::shared_ptr<wp::Path> path, py::handle queues, py::handle button,
                     py::handle course) {
-    static py::object cls;
-    if (!cls) cls = py::module_::import("_dauntless_host").attr("Dash");
-    py::object st = cls();
+    // Leaked on purpose: never released after the interpreter finalises.
+    static PyObject* cls = py::object(py::module_::import("_dauntless_host").attr("Dash")).release().ptr();
+    py::object st = py::reinterpret_borrow<py::object>(cls)();
     Dash& d = dash_of(st);
     st_set(st, "button", button);
     st_set(st, "course", course);
@@ -1490,6 +1531,8 @@ void dash_tick(py::handle player, double dt) {
         dash_drop_out(player, ended ? *ended : std::string("aborted"));
 }
 
+double align_duration(py::handle ship, py::handle heading);  // below (the warp state)
+
 // dash.start_set_course.
 bool dash_start_set_course(py::handle player, py::handle dest_set, py::object placement_name,
                            py::handle queues, py::handle button, py::handle course) {
@@ -1499,10 +1542,10 @@ bool dash_start_set_course(py::handle player, py::handle dest_set, py::object pl
                                                      py::bool_(placement_name)
                                                          ? placement_name
                                                          : py::object(py::str(kFallbackPlacement)));
-    py::object waypoint = dest_set.attr("GetObject")(placement);
+    py::object waypoint = steal(set_iteration::get_object(dest_set.ptr(), placement.ptr()));
     if (waypoint.is_none()) {
         placement = py::str(kFallbackPlacement);
-        waypoint = dest_set.attr("GetObject")(placement);
+        waypoint = steal(set_iteration::get_object(dest_set.ptr(), placement.ptr()));
     }
     const std::optional<V3> wp_sys =
         waypoint.is_none() ? std::nullopt : system_position(waypoint);
@@ -1523,7 +1566,7 @@ bool dash_start_set_course(py::handle player, py::handle dest_set, py::object pl
                              button, course);
     Dash& d = dash_of(st);
     const V3 first = path->tangent_at(0.0);
-    d.t_align = py::float_(warp_mod().attr("_align_duration")(player, tup(first))).cast<double>();
+    d.t_align = align_duration(player, tup(first));
     d.pos0 = xyz(steal(mg::get_translate(player.ptr(), nullptr)));
     d.has_pose0 = true;
     d.rot0 = rotation(player);
@@ -1683,6 +1726,258 @@ void install_dash(py::module_& m) {
 
 }  // namespace
 
+// ── THE WARP ENGINE'S STATE AND THE SHIP'S WARP STATE (fix round 1) ────────
+//
+// WarpEngineSubsystem.GetWarpState / SetWarpState / IsWarping are C
+// (methods/subsystem.def) over the engine's kind record (SubsystemWarp,
+// Task 9); the ship-level facade (engine.appc.warp_state) and the
+// flythrough registry are these module functions; warp._align_duration and
+// _parts_warp_time are C. WarpEngineSubsystem's TransitionToState, the
+// dewarp slide's start and SetPlacement stay Python (subsystems.py: the
+// slide's begin calls the weapons' StopFiring and push_arriving).
+
+namespace {
+
+// The engine's Subsystem row for a C method, or nullptr with RuntimeError
+// (ruling T14-1: a subsystem with no native record raises).
+const cb::SubsystemRow* engine_row(PyObject* self, const char* what, std::int64_t* h_out) {
+    const std::int64_t h = native_base::handle_of(self, cb::Kind::Subsystem);
+    const cb::SubsystemRow* s = h >= 0 ? cb::mirror().subsystem(h) : nullptr;
+    if (s == nullptr) {
+        PyErr_Format(PyExc_RuntimeError, "%s: the subsystem has no native record", what);
+        return nullptr;
+    }
+    *h_out = h;
+    return s;
+}
+
+// SetWarpState's body (`self._warp_state = int(state)`; WES_NOT_WARPING
+// cancels a pending dewarp completion) on row `h`.
+void write_warp_state(std::int64_t h, std::int64_t state) {
+    cb::Mirror& m = cb::mirror();
+    m.set_i(h, cb::Field::_warp_state, state);
+    if (state == 0) m.set_floats(h, cb::Field::_transition_remaining, {});
+}
+
+// `int(state)` as an int64 (Python's int(): a float truncates).
+std::int64_t int_of(PyObject* v) {
+    PyObject* i = PyNumber_Long(v);
+    if (i == nullptr) throw py::error_already_set();
+    const long long out = PyLong_AsLongLong(i);
+    Py_DECREF(i);
+    if (out == -1 && PyErr_Occurred()) throw py::error_already_set();
+    return out;
+}
+
+// The flythrough registry (the deleted warp_state._flythrough_ships): the
+// ships the timed flythrough warp flies, in registration order, identity
+// kept, strong references (a module root, as the list was). Leaked on
+// purpose: never released after the interpreter finalises.
+std::vector<py::object>& flythrough() {
+    static auto* v = new std::vector<py::object>();
+    return *v;
+}
+
+bool is_ship(py::handle obj) {
+    static PyObject* cls =
+        py::object(py::module_::import("engine.appc.ships").attr("ShipClass")).release().ptr();
+    const int r = PyObject_IsInstance(obj.ptr(), cls);
+    if (r < 0) throw py::error_already_set();
+    return r != 0;
+}
+
+// warp._align_duration constants (_T_ALIGN_MIN, _T_ALIGN_MAX,
+// _OMEGA_FALLBACK).
+constexpr double kAlignMin = 0.5, kAlignMax = 8.0, kOmegaFallback = 0.5;
+
+// warp._align_duration(ship, heading): seconds to swing onto `heading` at
+// the ship's live max angular velocity (its impulse engine's
+// GetMaxAngularVelocity, the C function), stretched 1.5x for the
+// smoothstep, clamped; a raise reading the pose or the engine is the
+// Python's fallback.
+double align_duration(py::handle ship, py::handle heading) {
+    double dot;
+    try {
+        const V3 fwd = col(rotation(ship), 1);
+        py::sequence h = py::reinterpret_borrow<py::sequence>(heading);
+        dot = fwd[0] * py::float_(py::object(h[0])).cast<double>() +
+              fwd[1] * py::float_(py::object(h[1])).cast<double>() +
+              fwd[2] * py::float_(py::object(h[2])).cast<double>();
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return kAlignMin;
+    }
+    dot = dot < -1.0 ? -1.0 : (dot > 1.0 ? 1.0 : dot);
+    const double angle = std::acos(dot);
+    double omega = 0.0;
+    try {
+        // ship.GetImpulseEngineSubsystem()'s body (`self._impulse_engine_
+        // subsystem`, its owned slot), then the engine's C getter.
+        py::object ies = slot_read(ship, "_impulse_engine_subsystem");
+        if (!ies.is_none())
+            omega = py::float_(c_call0(ies, "GetMaxAngularVelocity")).cast<double>();
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        omega = 0.0;
+    }
+    if (omega <= 1e-4) omega = kOmegaFallback;
+    const double t = 1.5 * angle / omega;
+    return t < kAlignMin ? kAlignMin : (t > kAlignMax ? kAlignMax : t);
+}
+
+// warp._parts_warp_time(ship): the parts' time to their warp pose, one sim
+// tick, and the full pre-burst boost (engine.warp_vfx._T_ENTER_BOOST);
+// fail-open 0.0.
+double parts_warp_time(py::handle ship) {
+    double t;
+    try {
+        t = py::float_(py::module_::import("engine.appc.articulation")
+                           .attr("time_to_reach")(ship, "warp"))
+                .cast<double>();
+    } catch (py::error_already_set& e) {
+        if (!e.matches(PyExc_Exception)) throw;
+        return 0.0;
+    }
+    if (t <= 0.0) return 0.0;
+    const double boost =
+        py::float_(py::module_::import("engine.warp_vfx").attr("_T_ENTER_BOOST")).cast<double>();
+    return t + 1.0 / 60.0 + boost;
+}
+
+void end_flythrough(py::object ship) {
+    auto& v = flythrough();
+    if (ship.is_none()) {
+        std::vector<py::object> ships;
+        ships.swap(v);
+        for (const py::object& s : ships) set_warp_state(s, kWesNotWarping);
+        return;
+    }
+    for (auto it = v.begin(); it != v.end(); ++it) {
+        if (it->ptr() == ship.ptr()) {
+            v.erase(it);
+            break;
+        }
+    }
+    set_warp_state(ship, kWesNotWarping);
+}
+
+void install_warp_state(py::module_& m) {
+    m.attr("WARP_T_ALIGN_MIN") = kAlignMin;
+    m.attr("WARP_T_ALIGN_MAX") = kAlignMax;
+    m.attr("WARP_OMEGA_FALLBACK") = kOmegaFallback;
+    m.def("warp_get_state",
+          [](py::object ship) { return warp_state_of(ship); }, py::arg("ship"),
+          "The ship's warp state; WES_NOT_WARPING with no warp engine (warp_state.get_state).");
+    m.def("warp_set_state",
+          [](py::object ship, py::object state) {
+              may_write(ship.ptr(), "warp_state.set_state");
+              set_warp_state(ship, int_of(state.ptr()));
+          },
+          py::arg("ship"), py::arg("state"),
+          "Set the ship's warp state, outright (SetWarpState); nothing with no warp engine.");
+    m.def("warp_is_ship_warping",
+          [](py::object obj) {
+              if (!is_ship(obj)) return false;
+              std::int64_t ref;
+              const cb::SubsystemRow* s = warp_engine_row(obj, "warp_state.is_ship_warping", &ref);
+              return s != nullptr && s->warp()._warp_state != kWesNotWarping;
+          },
+          py::arg("obj"),
+          "True only for a ShipClass whose warp state is not WES_NOT_WARPING (isinstance-"
+          "guarded: a planet's stub GetWarpEngineSubsystem is never asked).");
+    m.def("warp_is_arriving",
+          [](py::object ship) {
+              if (!is_ship(ship)) return false;
+              std::int64_t ref;
+              const cb::SubsystemRow* s = warp_engine_row(ship, "warp_state.is_arriving", &ref);
+              return s != nullptr && !s->warp()._dewarp_drive.empty();
+          },
+          py::arg("ship"), "True while the ship's warp engine slides it onto its warp-in placement.");
+    m.def("warp_begin_flythrough",
+          [](py::object ship) {
+              may_write(ship.ptr(), "warp_state.begin_flythrough");
+              for (const py::object& s : flythrough())
+                  if (s.ptr() == ship.ptr()) return;
+              flythrough().push_back(ship);
+          },
+          py::arg("ship"), "Register a ship the timed flythrough warp flies (identity; once).");
+    m.def("warp_flythrough_ship",
+          []() -> py::object {
+              if (flythrough().empty()) return py::none();
+              return flythrough().back();
+          },
+          "The most recently registered flythrough ship, or None.");
+    m.def("warp_flythrough_ships",
+          []() {
+              py::list out;
+              for (const py::object& s : flythrough()) out.append(s);
+              return out;
+          },
+          "Every ship registered as flying a flythrough warp, in order (a new list).");
+    m.def("warp_is_flythrough",
+          [](py::object ship) {
+              for (const py::object& s : flythrough())
+                  if (s.ptr() == ship.ptr()) return true;
+              return false;
+          },
+          py::arg("ship"), "Whether `ship` (identity) is registered.");
+    m.def("warp_end_flythrough",
+          [](py::object ship) {
+              if (!ship.is_none()) may_write(ship.ptr(), "warp_state.end_flythrough");
+              end_flythrough(ship);
+          },
+          py::arg("ship") = py::none(),
+          "Release a flythrough ship (WES_NOT_WARPING); with None, every one.");
+    m.def("warp_sync_flythrough",
+          [](bool warp_active) {
+              if (!warp_active && !flythrough().empty()) end_flythrough(py::none());
+          },
+          py::arg("warp_active"),
+          "Leak guard: once the warp animator is inactive, release every registered ship.");
+    m.def("warp_flythrough_reset", [] { flythrough().clear(); },
+          "Drop every registration without touching any ship (mission swap).");
+    m.def("warp_align_duration",
+          [](py::object ship, py::object heading) {
+              if (!ship.is_none()) may_write(ship.ptr(), "warp._align_duration");
+              return align_duration(ship, heading);
+          },
+          py::arg("ship"), py::arg("heading"),
+          "Seconds to swing onto `heading` at the ship's max angular velocity (warp.py).");
+    m.def("warp_parts_warp_time", [](py::object ship) { return parts_warp_time(ship); },
+          py::arg("ship"),
+          "Earliest burst time that lets the ship's articulated parts finish first (warp.py).");
+}
+
+}  // namespace
+
+// WarpEngineSubsystem.GetWarpState().
+PyObject* we_get_warp_state(PyObject* self, PyObject*) {
+    std::int64_t h;
+    const cb::SubsystemRow* s = engine_row(self, "WarpEngineSubsystem.GetWarpState", &h);
+    if (s == nullptr) return nullptr;
+    return PyLong_FromLongLong(s->warp()._warp_state);
+}
+
+// WarpEngineSubsystem.SetWarpState(state).
+PyObject* we_set_warp_state(PyObject* self, PyObject* state) {
+    return guarded([&]() -> PyObject* {
+        may_write(self, "WarpEngineSubsystem.SetWarpState");
+        std::int64_t h;
+        if (engine_row(self, "WarpEngineSubsystem.SetWarpState", &h) == nullptr)
+            throw py::error_already_set();
+        write_warp_state(h, int_of(state));
+        Py_RETURN_NONE;
+    });
+}
+
+// WarpEngineSubsystem.IsWarping().
+PyObject* we_is_warping(PyObject* self, PyObject*) {
+    std::int64_t h;
+    const cb::SubsystemRow* s = engine_row(self, "WarpEngineSubsystem.IsWarping", &h);
+    if (s == nullptr) return nullptr;
+    return PyBool_FromLong(s->warp()._warp_state != kWesNotWarping);
+}
+
 void install(py::module_& m) {
     m.attr("WARP_DASH_TRIP_S") = wp::kDashTripS;
     m.attr("WARP_DASH_MIN_GUPS") = wp::kDashMinGups;
@@ -1841,6 +2136,7 @@ void install(py::module_& m) {
     m.def(
         "warp_flight_step",
         [](py::object ship, double dt) {
+            may_write(ship.ptr(), "warp_flight_step");
             if (flight_obj(ship).is_none()) throw py::value_error("warp_flight_step: no flight");
             return flight_step(ship.ptr(), dt);
         },
@@ -1932,6 +2228,7 @@ void install(py::module_& m) {
         "InSystemWarp's latch (one warp per StopInSystemWarp cycle): the ship's record member "
         "(TEST ONLY).");
     install_dash(m);
+    install_warp_state(m);
 }
 
 }  // namespace dauntless::host::travel

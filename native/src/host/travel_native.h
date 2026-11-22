@@ -45,6 +45,10 @@ void install(pybind11::module_& m);
 PyObject* in_system_warp(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                          PyObject* kwnames);
 PyObject* stop_in_system_warp(PyObject* self, PyObject*);
+// WarpEngineSubsystem's state (methods/subsystem.def; fix round 1).
+PyObject* we_get_warp_state(PyObject* self, PyObject*);
+PyObject* we_set_warp_state(PyObject* self, PyObject* state);
+PyObject* we_is_warping(PyObject* self, PyObject*);
 
 // ShipClass._end_in_system_warp(reason): the flight's end, announced
 // (ET_IN_SYSTEM_WARP False: a callout), at most once; nothing without a

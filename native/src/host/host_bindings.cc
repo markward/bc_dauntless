@@ -24082,10 +24082,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
                       return py::make_tuple(refused, calls, warp_rows,
                                             collected);
                   };
-                  auto player = [&] {
+                  auto player_handle = [&] {
                       return player_of().cast<std::int64_t>();
                   };
-                  std::int64_t ph = player();
+                  std::int64_t player = player_handle();
                   w.begin(roster::Kind::NonRockShips);
                   if (!w.next_set()) {
                       w.clear();
@@ -24103,7 +24103,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                   return cb::motion_step(
                                       cb::mirror(),
                                       dauntless::transform_store(), rows,
-                                      ph, dt, begin, resume);
+                                      player, dt, begin, resume);
                               });
                           ++calls;
                           ++seg_calls;
@@ -24135,8 +24135,18 @@ PYBIND11_MODULE(_dauntless_host, m) {
                                           ship.ptr(), false) < 0)
                                       throw py::error_already_set();
                                   resume = !flew;
-                                  ph = player();
+                                  player = player_handle();
                               }
+                              // The flight's callout may have run a motion
+                              // stage of its own (a handler ticking the
+                              // stage), which shares this cursor: its end
+                              // cleared it. Nothing is left to resume.
+                              if (w.at < 0 ||
+                                  w.at >= static_cast<std::int64_t>(w.pos.size()))
+                                  throw std::logic_error(
+                                      "combat_motion_step: no stop to resume (a "
+                                      "motion stage ran inside a warp row's "
+                                      "callout)");
                               w.rescan_after(static_cast<std::size_t>(w.at),
                                              resume);
                               begin = resume ? w.at : w.at + 1;

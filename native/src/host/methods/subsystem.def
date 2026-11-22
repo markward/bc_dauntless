@@ -456,6 +456,20 @@ METHOD(RepairSubsystem, GetNumRepairTeams, subsystems::rp_get_num_repair_teams, 
 DOC(RepairSubsystem, GetNumRepairTeams, "The property's, int() (0 with none or None).")
 EXTENSION(RepairSubsystem, GetNumRepairTeams, "ours: the RepairSubsystemProperty's values the bay reads, where the deleted Python methods sat")
 
+// ── WarpEngineSubsystem (C runtime phase 2 Task 15 fix round 1) ─────────────
+// The state over the engine's kind record (SubsystemWarp): travel_native.h.
+// TransitionToState, SetPlacement and the dewarp slide stay Python
+// (subsystems.py).
+METHOD(WarpEngineSubsystem, GetWarpState, travel::we_get_warp_state, METH_NOARGS)
+DOC(WarpEngineSubsystem, GetWarpState, "The WES_* state (WES_NOT_WARPING 0).")
+METHOD(WarpEngineSubsystem, SetWarpState, travel::we_set_warp_state, METH_O)
+DOC(WarpEngineSubsystem, SetWarpState,
+    "SDK setter: the state outright, int(state), with no transition; clearing to WES_NOT_WARPING cancels any pending dewarp completion.")
+METHOD(WarpEngineSubsystem, IsWarping, travel::we_is_warping, METH_NOARGS)
+DOC(WarpEngineSubsystem, IsWarping,
+    "True for every state other than WES_NOT_WARPING, the test BC's own scripts make (WarpSequence.py:638, HelmMenuHandlers.py:2465).")
+EXTENSION(WarpEngineSubsystem, IsWarping, "ours: the engine's `state != WES_NOT_WARPING` read (warp_state, the radiation driver's stock identity), where the deleted Python method sat")
+
 // ── CloakingSubsystem ───────────────────────────────────────────────────────
 METHOD(CloakingSubsystem, IsCloaked, subsystems::cl_is_cloaked, METH_NOARGS)
 DOC(CloakingSubsystem, IsCloaked, "1 when the cloak state is CLOAK_CLOAKED, else 0.")

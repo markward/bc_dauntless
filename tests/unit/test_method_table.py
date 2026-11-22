@@ -380,8 +380,9 @@ ENGINE = {
 #: the AI node, condition and handler classes, 85 entries where Task 6 had
 #: 5; Task 16: ArticulatedPartProperty's 12 methods, a family of its own;
 #: Task 14: ShipClass's 15 motion API methods; Task 15: InSystemWarp and
-#: StopInSystemWarp).
-ADDED = {"property": 233, "object": 101, "subsystem": 177, "weapon": 3,
+#: StopInSystemWarp; Task 15 fix round 1: WarpEngineSubsystem's
+#: GetWarpState, SetWarpState and IsWarping).
+ADDED = {"property": 233, "object": 101, "subsystem": 180, "weapon": 3,
          "ai": 80, "articulation": 12, "ship": 17}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -436,6 +437,8 @@ EXTENSIONS = {
         "SetNormalPowerPerSecond", "SetPowerPerSecond",)},
     *{("RepairSubsystem", n) for n in (
         "GetMaxRepairPoints", "GetNumRepairTeams",)},
+    # C runtime phase 2 Task 15 fix round 1: the warp engine's state read.
+    ("WarpEngineSubsystem", "IsWarping"),
     *{("SensorSubsystem", n) for n in (
         "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
     *{("ShieldSubsystem", n) for n in (

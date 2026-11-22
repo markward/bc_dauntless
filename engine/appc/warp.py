@@ -136,8 +136,11 @@ _T_MIN, _T_MAX, _T_BASE, _K = 8.0, 40.0, 8.0, 0.08
 # the ship's impulse-engine max angular velocity (so the turn respects the
 # ship's real turn-rate limit — a big swing takes longer than a small one),
 # clamped so a near-zero turn still has a brief beat and a 180 isn't endless.
-_T_ALIGN_MIN, _T_ALIGN_MAX = 0.5, 8.0
-_OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports one
+import _dauntless_host as _h  # noqa: E402 (the align helpers are C)
+# The align clamp and the turn rate with no impulse subsystem (rad/s, ~29
+# deg/s): the C align's constants (travel_native.h).
+_T_ALIGN_MIN, _T_ALIGN_MAX = _h.WARP_T_ALIGN_MIN, _h.WARP_T_ALIGN_MAX
+_OMEGA_FALLBACK = _h.WARP_OMEGA_FALLBACK
 
 # When the flash/whoosh occurs inside "Enter Warp.wav" (s from the clip start).
 # The clip is 2.65s; the old fixed-1.5s align stayed in sync, so the flash sits
@@ -146,49 +149,19 @@ _OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports on
 _SFX_ENTER_FLASH_AT = 1.5
 
 
-def _align_duration(ship, heading):
-    """Seconds to swing onto `heading` at the ship's max angular velocity."""
-    try:
-        fwd = ship.GetWorldRotation().GetCol(1)
-        dot = fwd.x * heading[0] + fwd.y * heading[1] + fwd.z * heading[2]
-    except Exception:
-        return _T_ALIGN_MIN
-    dot = -1.0 if dot < -1.0 else (1.0 if dot > 1.0 else dot)
-    angle = math.acos(dot)            # radians, 0..pi
-    omega = 0.0
-    try:
-        ies = ship.GetImpulseEngineSubsystem()
-        if ies is not None:
-            omega = ies.GetMaxAngularVelocity()
-    except Exception:
-        omega = 0.0
-    if omega <= 1e-4:
-        omega = _OMEGA_FALLBACK
-    # The manager eases the turn with a smoothstep (peak rate ~1.5x the mean),
-    # so stretch the window by 1.5 to keep the PEAK turn rate <= omega.
-    t = 1.5 * angle / omega
-    return _T_ALIGN_MIN if t < _T_ALIGN_MIN else (_T_ALIGN_MAX if t > _T_ALIGN_MAX else t)
-
-
-def _parts_warp_time(ship):
-    """Earliest burst time that lets `ship`'s articulated parts finish first:
-    the time until they reach their warp pose, plus one sim tick (they start
-    moving on the tick AFTER _WarpVfxBeginAction flips the warp state), plus
-    the full pre-burst boost. The boost -- the last _T_ENTER_BOOST s, ramping
-    cruise -> in-system warp speed -- is what reads as the jump (the camera is
-    locked to the ship, so it never visibly vanishes), so it must not start
-    until the parts have settled. The ship turns at its own rate, then waits
-    aligned for this. Fail-open: 0.0 (no hold) if the rig cannot be read."""
-    try:
-        from engine.appc import articulation
-        t = articulation.time_to_reach(ship, "warp")
-    except Exception:  # noqa: BLE001 - never block a warp on a rig read
-        return 0.0
-    if t <= 0.0:
-        return 0.0
-    from engine.core.loop import TICK_DELTA
-    from engine.warp_vfx import _T_ENTER_BOOST
-    return t + TICK_DELTA + _T_ENTER_BOOST
+# The align length and the parts' hold are C (C runtime phase 2 Task 15 fix
+# round 1; native/src/host/travel_native.h): `_align_duration(ship,
+# heading)` -- seconds to swing onto `heading` at the ship's live max
+# angular velocity (its impulse engine's GetMaxAngularVelocity), stretched
+# 1.5x for the manager's smoothstep (peak rate ~1.5x the mean, so the PEAK
+# stays <= omega), clamped to [_T_ALIGN_MIN, _T_ALIGN_MAX]; and
+# `_parts_warp_time(ship)` -- the earliest burst time that lets the ship's
+# articulated parts finish first (their time to the warp pose, plus one sim
+# tick: they start moving on the tick AFTER _WarpVfxBeginAction flips the
+# warp state; plus the full pre-burst boost, engine.warp_vfx._T_ENTER_BOOST,
+# which is what reads as the jump), fail-open 0.0.
+_align_duration = _h.warp_align_duration
+_parts_warp_time = _h.warp_parts_warp_time
 
 
 # Host-registered VFX hooks (None => instant Stage-1 path, headless-safe).

@@ -421,3 +421,173 @@ def test_a_ship_with_no_native_record_raises():
         with pytest.raises(RuntimeError, match="has no native record"):
             write()
     assert ship.__dict__ == before
+
+
+# ── Fix round 1 (ruling T15-1) ───────────────────────────────────────────────
+
+def test_the_dash_calls_the_c_functions_and_a_patch_reaches_python_only(monkeypatch):
+    """I2: the C dash reads IsDying / IsDead, GetAI and SetClass.GetObject
+    through their C functions (method_table::resolve_fixed, the slot, the
+    set's C GetObject): patches of the App methods change Python callers
+    only."""
+    from engine.appc import dash
+    from engine.appc.sets import SetClass
+    monkeypatch.setattr(dash, "_heading_standoffs", lambda p: {})
+    pSet = _set("S")
+    player = _ship("P", pSet)
+    # IsDying / IsDead patched to "dying": the dash is not cancelled.
+    monkeypatch.setattr(ShipClass, "IsDying", lambda self: 1)
+    monkeypatch.setattr(ShipClass, "IsDead", lambda self: 1)
+    assert player.IsDying() == 1 and player.IsDead() == 1     # Python callers
+    assert dash.start_heading(player, {}) is True
+    dash.tick(player, DT)
+    assert dash.is_dashing(player)
+    dash.abandon(player)
+    # GetAI patched to "has an AI": the arrival turn is not cancelled.
+    monkeypatch.setattr(ShipClass, "GetAI", lambda self: object())
+    assert player.GetAI() is not None
+    target = App.TGMatrix3()
+    target.MakeRotation(1.0, TGPoint3(0.0, 0.0, 1.0))
+    player.__dict__["_arrival_turn"] = (target, pSet)
+    dash.tick(player, DT)
+    assert dash.is_arrival_turning(player)
+    # SetClass.GetObject patched to raise: the C asks its own GetObject.
+    seen = []
+
+    def get_object(self, name):
+        seen.append(name)
+        raise AssertionError("the patch was called")
+    monkeypatch.setattr(SetClass, "GetObject", get_object)
+    with pytest.raises(AssertionError):
+        pSet.GetObject("x")                                   # Python caller
+    assert dash.start_set_course(player, pSet, "Nowhere", {}) is False
+    assert seen == ["x"]
+
+
+def test_warp_flight_step_refuses_off_the_main_thread():
+    ship = _ship("W", _set("S"))
+    target = _ship("T", pos=(0.0, 1000.0, 0.0))
+    assert ship.InSystemWarp(target, 100.0) == 1
+    flight = _h.warp_flight_of(ship)
+    p0 = _pose(ship)
+    e = _off_main(lambda: _h.warp_flight_step(ship, DT))
+    assert isinstance(e, RuntimeError), e
+    assert _h.warp_flight_of(ship) is flight and _pose(ship) == p0
+    assert flight._straight is None          # not a field written
+
+
+def test_a_motion_stage_inside_a_warp_rows_callout_is_refused(handler):
+    """Minor 2: a handler of the flight's post that runs a motion stage of
+    its own clears the shared walk; the outer walk refuses to resume from
+    it (RuntimeError), it never reads past its cursor."""
+    pSet = _set("S")
+    w = _ship("W", pSet)
+    _ship("L", pSet, (50.0, 0.0, 0.0))
+    target = _ship("T", pos=(0.0, 13.0, 0.0))
+    assert w.InSystemWarp(target, 10.0) == 1
+    handler.append(lambda ship, active: None if active
+                   else nm.tick_all_ship_motion(DT))
+    with pytest.raises(RuntimeError, match="no stop to resume"):
+        nm.tick_all_ship_motion(DT)
+
+
+def test_a_fresh_row_reads_the_live_flights_presence():
+    """A ship given a fresh row while a flight sits in its dict reads row
+    presence 1 (the bind derives it from the dict), so kernel M flies it --
+    whether its record was parked (forget_row) or never had one."""
+    from tests.helpers.rowless import forget_row
+    pSet = _set("S")
+    ship = _ship("W", pSet)
+    target = _ship("T", pos=(0.0, 5000.0, 0.0))
+    assert ship.InSystemWarp(target, 100.0) == 1
+    forget_row(ship)
+    nc.register(ship, "Object")
+    assert _row(ship)["_insystem_warp_transit"] == 1
+    y = _pose(ship)[1]
+    nm.tick_all_ship_motion(DT)
+    assert _pose(ship)[1] > y
+    # A flight put in the dict of a ship whose parked record never had it.
+    other = _ship("O", pSet, (100.0, 0.0, 0.0))
+    other.__dict__["_insystem_warp_flight"] = _h.warp_make_heading_flight(
+        (0.0, 1.0, 0.0), 0.0, {})
+    forget_row(other)
+    nc.register(other, "Object")
+    assert _row(other)["_insystem_warp_transit"] == 1
+
+
+def test_the_warp_engines_state_is_c_and_ignores_patches(monkeypatch):
+    from engine.appc import warp_state
+    from engine.appc.subsystems import WarpEngineSubsystem
+    for name in ("GetWarpState", "SetWarpState", "IsWarping"):
+        d = vars(WarpEngineSubsystem).get(name)
+        assert type(d).__name__ == "method_descriptor", name
+    ship = _ship("W", _set("S"))
+    ship.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Drive"))
+    we = ship.GetWarpEngineSubsystem()
+    calls = []
+    monkeypatch.setattr(WarpEngineSubsystem, "SetWarpState",
+                        lambda self, s: calls.append(s))
+    warp_state.set_state(ship, WarpEngineSubsystem.WES_WARPING)   # the C
+    assert calls == []
+    assert we.GetWarpState() == WarpEngineSubsystem.WES_WARPING
+    assert warp_state.is_ship_warping(ship) and we.IsWarping()
+    we.SetWarpState(0)                                            # the patch
+    assert calls == [0] and we.GetWarpState() == WarpEngineSubsystem.WES_WARPING
+    monkeypatch.undo()
+    e = _off_main(lambda: we.SetWarpState(0))
+    assert isinstance(e, RuntimeError), e
+    assert we.GetWarpState() == WarpEngineSubsystem.WES_WARPING
+    we.SetWarpState(2.7)                                          # int(state)
+    assert we.GetWarpState() == 2
+    # The flythrough registry: identity, order, release.
+    other = _ship("X", _set("S2"))
+    other.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Drive"))
+    warp_state.reset()
+    warp_state.begin_flythrough(ship)
+    warp_state.begin_flythrough(other)
+    warp_state.begin_flythrough(ship)
+    assert warp_state.flythrough_ships() == [ship, other]
+    assert warp_state.flythrough_ship() is other
+    warp_state.end_flythrough(ship)
+    assert warp_state.flythrough_ships() == [other]
+    assert we.GetWarpState() == WarpEngineSubsystem.WES_NOT_WARPING
+    warp_state.sync_flythrough(False)
+    assert warp_state.flythrough_ships() == [] and not warp_state.is_flythrough(other)
+
+
+def _old_align_duration(ship, heading):
+    """The deleted warp._align_duration (frozen here: the C must equal it)."""
+    import math
+    try:
+        fwd = ship.GetWorldRotation().GetCol(1)
+        dot = fwd.x * heading[0] + fwd.y * heading[1] + fwd.z * heading[2]
+    except Exception:
+        return 0.5
+    dot = -1.0 if dot < -1.0 else (1.0 if dot > 1.0 else dot)
+    angle = math.acos(dot)
+    omega = 0.0
+    try:
+        ies = ship.GetImpulseEngineSubsystem()
+        if ies is not None:
+            omega = ies.GetMaxAngularVelocity()
+    except Exception:
+        omega = 0.0
+    if omega <= 1e-4:
+        omega = 0.5
+    t = 1.5 * angle / omega
+    return 0.5 if t < 0.5 else (8.0 if t > 8.0 else t)
+
+
+@pytest.mark.parametrize("max_av", [None, 0.0, 0.05, 0.3, 2.0, 1e4])
+def test_the_align_duration_is_the_deleted_pythons(max_av):
+    from engine.appc import warp
+    from engine.appc.subsystems import ImpulseEngineSubsystem
+    ship = _ship("W", _set("S"))
+    if max_av is not None:
+        ies = ImpulseEngineSubsystem("IES")
+        ies.SetMaxAngularVelocity(max_av)
+        ship.SetImpulseEngineSubsystem(ies)
+    for h in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0),
+              (0.3, 0.9, 0.1), (0, 0, 1)):
+        assert warp._align_duration(ship, h).hex() == \
+            _old_align_duration(ship, h).hex()

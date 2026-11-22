@@ -151,6 +151,12 @@ ALLOWED = {
         n, "need_row's method name in its RuntimeError (a ship with no "
            "native record): never an attribute or dict lookup")
        for name, n in (("_current_speed", 2), ("_motion_vel", 1))},
+    **{("travel_native.cc", name): (
+        1, "slot_read: a SLOT / one-line getter's body (GetAI's `_ai`, "
+           "GetImpulseEngineSubsystem's `_impulse_engine_subsystem`) through "
+           "PyObject_GetAttr, the owned descriptor's read: the method itself "
+           "(patchable) is never called; never a dict key")
+       for name in ("_ai", "_impulse_engine_subsystem")},
     ("damage_queues.cc", "_power_subsystem"): (
         1, "Names: GetPowerSubsystem's slot read through PyObject_GetAttr "
            "(the OwnedMountRef descriptor runs); never a dict key"),

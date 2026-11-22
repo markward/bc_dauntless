@@ -9,6 +9,8 @@
 // GetRandomPointOnModel) are on the exact-FP list (-ffp-contract=off), so
 // they round as Python's.
 #include "objects_native.h"
+
+#include "instance_dict.h"
 #include "object_ids.h"
 #include "subsystems_native.h"
 
@@ -281,9 +283,8 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
     t.nebula_sensor_saved = f.nebula_sensor_saved;
     t.nebula_sensor_base = f.nebula_sensor_base;
-    // Its in-system warp flight's presence (travel_native.h, Task 15; the
-    // flight itself is in the instance dict).
-    t._insystem_warp_transit = f._insystem_warp_transit;
+    // (Its in-system warp flight's presence is not copied: unpark derives
+    // it from the flight in the instance dict, travel_native.h.)
     // Its articulation state (articulation_native.h, Task 16; the leaf is
     // a member, its row id re-derived at unpark).
     t.art = f.art;
@@ -765,7 +766,19 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     if (!native_base::check(o)) return;
     native_base::Object* b = base(o);
     cb::ObjectRow* row = mirror().object_mut(h);
-    if (row == nullptr || b->parked == nullptr) return;
+    if (row == nullptr) return;
+    // The in-system warp's presence follows the flight in the instance dict
+    // (travel_native.h: the dict holds the flight, the row its presence for
+    // kernel M), whatever record the row is bound from: a fresh row of a
+    // ship with a live flight reads 1. An exact dict's str lookup runs no
+    // Python; a lookup error is cleared (the row keeps 0).
+    if (PyObject* d = k1_built_dict(o)) {
+        static PyObject* key = PyUnicode_InternFromString("_insystem_warp_flight");
+        PyObject* f = key ? PyDict_GetItemWithError(d, key) : nullptr;
+        if (f == nullptr && PyErr_Occurred()) PyErr_Clear();
+        row->_insystem_warp_transit = f != nullptr ? 1 : 0;
+    }
+    if (b->parked == nullptr) return;
     copy_family(*b->parked, *row);
     delete b->parked;
     b->parked = nullptr;
