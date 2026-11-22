@@ -109,13 +109,11 @@ class ShipClass(DamageableObject):
     # delivery, in Python. A Subsystem field has the name, so the key is
     # qualified.
     _invincible = native_combat.OwnedScalar(bool, key="Object._invincible")
-    # The articulation state, OWNED by the C++ mirror row (native App layer
-    # Stage 3c Task 13, spec 2026-11-14 section 6.3; our design): the native
-    # articulation step writes it, a read is a fresh read-only mapping, a
-    # write is whole-value (the SPV's force_*). A poses write re-derives
-    # has_posed_parts and the pose table (native_combat.OwnedPoseMap).
-    _articulation_poses = native_combat.OwnedPoseMap()
-    _articulation_transitions = native_combat.OwnedPoseMap(transitions=True)
+    # The articulation state (poses and in-flight transitions) and the
+    # hardpoint leaf are the ship's native record's members, written by the
+    # native articulation step and articulation's C queries
+    # (native/src/host/articulation_native.h; C runtime phase 2 Task 16):
+    # no attribute.
     # The motion fields kernel M writes, OWNED by the C++ mirror row (native
     # App layer Stage 3c, spec 2026-11-14 section 4.1; our design): the row
     # is the only copy while the ship has one, a read is the row's value (a
@@ -166,15 +164,10 @@ class ShipClass(DamageableObject):
     # raises TypeError at the setter (native_combat.OwnedScalar).
     _ai_next_walk_due = native_combat.OwnedScalar(
         float, key="ai_next_walk_due")
-    # The sensor range a nebula scaled (nebula_runtime: the tracker's former
-    # `_sensor_saved` dict), OWNED by the row (native App layer Stage 4d
-    # Task 1; our design): saved flag and the base range to restore. The
-    # native nebula step reads the flag to restore a ship in a set with no
-    # nebula; the tracker's reset clears it on every row.
-    _nebula_sensor_saved = native_combat.OwnedScalar(
-        bool, key="nebula_sensor_saved")
-    _nebula_sensor_base = native_combat.OwnedScalar(
-        float, key="nebula_sensor_base")
+    # The sensor range a nebula scaled is the ship's native record member
+    # (ObjectRow nebula_sensor_saved / nebula_sensor_base), written only by
+    # the C deliveries (native/src/host/nebula_sensor.h; C runtime phase 2
+    # Task 16): no attribute.
     # The in-system warp flight, KEPT (Stage 7c, spec §4.4): the row holds
     # its presence (kernel M, IsDoingInSystemWarp), the WarpFlight sits in
     # `_insystem_warp_transit_keep` and reads back as itself
@@ -308,10 +301,6 @@ class ShipClass(DamageableObject):
         # once the subsystems exist, so a spawned NPC has its weapons hot and
         # its shields up, as the scene captures show.
         self._alert_level: int = ShipClass.RED_ALERT
-        # Hardpoint leaf, resolved lazily once per ship and cached: the lookup
-        # imports the ship's script module, which is far too costly per tick.
-        # None = not yet resolved; "" = resolved and has no rig.
-        self._articulation_leaf: "str | None" = None
         # Setpoints are AI-written; _current_* are integrator-owned and
         # ramp toward those setpoints each tick.
         # Setpoints default to None (no AI input yet) — explicitly stored
@@ -329,8 +318,6 @@ class ShipClass(DamageableObject):
         self._target_angular_velocity_fraction = None
         self._turn_goal = None
         self._turn_goal_owns_setpoint = False
-        self._nebula_sensor_saved = False
-        self._nebula_sensor_base = 0.0
         self._current_speed: float = 0.0
         self._current_angular_velocity: TGPoint3 = TGPoint3(0.0, 0.0, 0.0)
         # Active in-system warp: a warp_flight.WarpFlight while the ship is
@@ -1954,7 +1941,7 @@ class ShipClass(DamageableObject):
         ship). An empty script resolves nothing -- leaf_for on a ship with
         no script would cache "" for good (MAP R5)."""
         super().SetScript(script)
-        if script and self.__dict__.get("_articulation_leaf") is None:
+        if script and _h.art_leaf(self) is None:
             from engine.appc import articulation
             articulation.leaf_for(self)
 

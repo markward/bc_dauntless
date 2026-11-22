@@ -59,6 +59,7 @@ import contextlib
 import App
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import art_members
 
 FORMAT = 1
 DT = 1.0 / 60.0
@@ -350,7 +351,7 @@ def add_ship(w, pSet, name, pos, *, cloak=False, power=True, lights=(),
         prop.SetDuration(0.75)
         s.GetPropertySet().AddToSet("Scene Root", prop)
     if rig:
-        s._articulation_leaf = "birdofprey"
+        art_members.set_leaf(s, "birdofprey")
     s.SetTranslateXYZ(*pos)
     pSet.AddObjectToSet(s, name)
     w.ship_label(s)
@@ -815,9 +816,9 @@ def _lights(w):
             add_emitters(w, bop, [emitter("cone", STAR_TIP),
                                   emitter("point", (0.0, -0.33, 0.0))])
         if 1 <= f <= 6:
-            bop._articulation_poses = {WING: _wing_pose(3.0 * f)}
+            art_members.put(bop, poses={WING: _wing_pose(3.0 * f)})
         if f == 10:
-            bop._articulation_poses = {}
+            art_members.put(bop, poses={})
         if f == 4:
             a.GetPowerSubsystem().SetCondition(400.0)
         if f == 8:

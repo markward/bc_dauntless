@@ -10,6 +10,7 @@ from engine.appc.ships import ShipClass
 import _dauntless_host as _h
 from tests.unit.test_hull_bounds_parts import WING_PT, BODY_PT, _nif, _pose
 from tests.helpers.rowless import forget_row
+from tests.helpers import art_members
 
 
 def _handle(obj):
@@ -47,7 +48,7 @@ def test_recache_replaces_and_empty_clears():
 
 def test_piece_slots_follow_pose_names(monkeypatch):
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     h = _handle(ship)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     _pose(ship, 1.0)
@@ -69,7 +70,7 @@ def test_piece_slots_follow_pose_names(monkeypatch):
 
 def _rigged():
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     h = _handle(ship)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     return ship, h
@@ -146,14 +147,14 @@ def test_pieces_index_the_pushed_table_when_the_leaf_is_learned_late(
     _pose(ship, 1.0)
     # An SPV-forced extra name: sorted() puts it first, posed_part_names
     # after the rig, so the two orders differ.
-    ship._articulation_poses = dict(ship._articulation_poses,
-                                    aaa=part_pose.IDENTITY)
+    art_members.put(ship, poses=dict(art_members.poses(ship),
+                                    aaa=part_pose.IDENTITY))
     assert nc._posed_flag(ship) == 1
     # Its detached set already read (any earlier hit or collision test
     # does), so that first read's table re-push is spent before the leaf.
     from engine.appc import part_severance
     part_severance.detached_parts(ship)
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05),
                                             (*BODY_PT, 0.05)]))
     table = pushed[h]
@@ -185,8 +186,9 @@ def test_pieces_index_the_mirror_table_after_a_rig_order_change(
     old = nc._slot_names[h]
     assert len(old) >= 2
     rig = articulation.rig_for("birdofprey")
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: tuple(reversed(rig)))
+    # Through the store (C runtime phase 2 Task 16: the C queries read it,
+    # never a patch of articulation.rig_for); its push moves no pose table.
+    art_members.patch_rig(monkeypatch, "birdofprey", tuple(reversed(rig)))
     assert articulation.posed_part_names(ship) != old
     hb.push_native_pieces(ship)
     table = pushed[h]

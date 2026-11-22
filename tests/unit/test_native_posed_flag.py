@@ -43,6 +43,7 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 SEED = 20261031
@@ -113,7 +114,7 @@ def _flag(ship):
 
 def _off_identity(ship):
     """Whether any of `ship`'s current poses is off the NIF pose."""
-    poses = getattr(ship, "_articulation_poses", None) or {}
+    poses = art_members.poses(ship) or {}
     return int(any(not part_pose.is_identity(p) for p in poses.values()))
 
 
@@ -157,7 +158,7 @@ def test_rigged_ship_at_identity_reads_unposed(scene):
         step_articulation(bop, DT)
         assert _flag(bop) == 0
     assert all(part_pose.is_identity(p)
-               for p in bop._articulation_poses.values())
+               for p in art_members.poses(bop).values())
     assert _flag(galaxy) == 0
     _audit_clean()
 
@@ -172,7 +173,7 @@ def test_identity_mounts_are_exact(scene):
     bop, galaxy = scene
     rng = random.Random(SEED)
     leaves = _weapons(bop)
-    assert {articulation._live_part(bop, None, _hx_point(w), True, None)
+    assert {art_members.live_part(bop, None, _hx_point(w), True, None)
             for w in leaves} >= {"left wing", "left wing01"}
     zero = leaves[0]
     for i in range(600):
@@ -241,7 +242,7 @@ def test_flag_follows_transition(scene):
     for _ in range(200):                         # settles at cruise
         step_articulation(bop, DT)
         assert _flag(bop) == 1
-    assert not bop._articulation_transitions
+    assert not art_members.transitions(bop)
     _audit_clean()
 
     bop.SetTarget(galaxy)                        # red: back to the NIF pose
@@ -254,7 +255,7 @@ def test_flag_follows_transition(scene):
     assert first0 > 0
     assert flags == [1] * first0 + [0] * (len(flags) - first0)
     assert all(p == part_pose.IDENTITY
-               for p in bop._articulation_poses.values())
+               for p in art_members.poses(bop).values())
     _audit_clean()
 
 
@@ -267,7 +268,7 @@ def test_one_part_off_identity_is_enough(scene):
     assert _flag(bop) == 1
     _audit_clean()
     step_articulation(bop, DT)              # red: left stays home
-    assert bop._articulation_poses["left wing"] == part_pose.IDENTITY
+    assert art_members.poses(bop)["left wing"] == part_pose.IDENTITY
     assert _flag(bop) == 1
 
 
@@ -308,13 +309,13 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
     once its parts reach red, and keeps reading 1 there: it runs through
     Python, just not sped up."""
     bop, galaxy = scene
-    saved = dict(articulated_part._BY_LEAF)
+    saved = articulated_part.snapshot()
     try:
         part = articulated_part.ArticulatedPartProperty("fin")
         part.SetAnchor(0.0, 0.0, 0.0)
         part.SetTransitionSeconds(0.5)
         part.SetStatePose("red", 0.0, 0.0, 0.1, 0.0, 0.0, 10.0)
-        galaxy._articulation_leaf = "posed_red_leaf"
+        art_members.set_leaf(galaxy, "posed_red_leaf")
         articulated_part.restore({"posed_red_leaf": (part,)})
         galaxy.SetTarget(bop)
         step_articulation(galaxy, DT)
@@ -322,7 +323,7 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
         assert _flag(galaxy) == 1
         for _ in range(60):
             step_articulation(galaxy, DT)
-        assert not galaxy._articulation_transitions
+        assert not art_members.transitions(galaxy)
         assert _flag(galaxy) == 1
         _audit_clean()
     finally:

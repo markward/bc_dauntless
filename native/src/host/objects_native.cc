@@ -277,6 +277,12 @@ void copy_family(const cb::ObjectRow& f, cb::ObjectRow& t) {
     t._splash_damage_radius = f._splash_damage_radius;
     t.obj_deleted = f.obj_deleted;
     t.members = f.members;
+    // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
+    t.nebula_sensor_saved = f.nebula_sensor_saved;
+    t.nebula_sensor_base = f.nebula_sensor_base;
+    // Its articulation state (articulation_native.h, Task 16; the leaf is
+    // a member, its row id re-derived at unpark).
+    t.art = f.art;
 }
 
 // The set handle `set` is named by in a row: its Set row's handle, -2 for a
@@ -759,6 +765,8 @@ void unpark(PyObject* o, std::int64_t h) noexcept {
     copy_family(*b->parked, *row);
     delete b->parked;
     b->parked = nullptr;
+    // The leaf's interned id is the mirror's (articulation_native.h).
+    row->art_leaf = row->members.art_leaf_set ? mirror().leaf_id(row->members.art_leaf_lower) : -1;
     // The set's handle as a fresh registration would have pushed it: the
     // kept referent's row, -2 for one with none (the parked handle may name
     // a row a test reset freed).
@@ -784,6 +792,16 @@ const cb::ObjectRow* record_of(PyObject* o) {
 
 int main_only(PyObject* self, const char* method) { return refuse_off_main(self, method); }
 
+cb::ObjectRow* record_for_write(PyObject* o, const char* method, bool* row) {
+    *row = false;
+    if (!native_base::check(o)) return nullptr;
+    const int is = is_object(o);
+    if (is <= 0) return nullptr;  // an error (is < 0) stays set
+    if (refuse_off_main(o, method) < 0) return nullptr;
+    *row = has_row(o);
+    return rec(o);
+}
+
 bool is_family_field(cb::Field f) {
     switch (f) {
         case cb::Field::_dead: case cb::Field::_dying: case cb::Field::_hidden:
@@ -794,6 +812,8 @@ bool is_family_field(cb::Field f) {
         case cb::Field::_angular_velocity: case cb::Field::_angular_velocity_state:
         case cb::Field::_angular_space: case cb::Field::_angular_space_set:
         case cb::Field::_static: case cb::Field::obj_deleted:
+        // A ship's nebula sensor scale (nebula_sensor.h, Task 16).
+        case cb::Field::nebula_sensor_saved: case cb::Field::nebula_sensor_base:
             return true;
         default:
             return false;
@@ -2253,6 +2273,14 @@ PyObject* py_object_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
         r._life_time = 1.0e30;  // objects.LIFETIME_UNSET
     } else if (std::strcmp(kind, "ship") == 0) {
         r.members.hailable = true;  // ShipClass: hailable by default
+        // ShipClass.__init__'s deleted `_articulation_leaf = None` and
+        // `_nebula_sensor_saved = False` / `_base = 0.0` (Task 16).
+        r.members.art_leaf_set = false;
+        r.members.art_leaf.clear();
+        r.members.art_leaf_lower.clear();
+        r.art_leaf = -1;
+        r.nebula_sensor_saved = 0;
+        r.nebula_sensor_base = 0.0;
     } else if (std::strcmp(kind, "placement") == 0) {
         r.members.targetable = false;  // a placement is no target
     } else if (std::strcmp(kind, "rock") == 0) {

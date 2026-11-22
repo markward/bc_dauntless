@@ -9,6 +9,7 @@ from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import TGModelProperty
 from engine.appc.running_lights import RunningLightSpec
 from engine.appc.subsystems import subsystem_world_position, target_offset_world
+from tests.helpers import art_members
 
 LEAF = "birdofprey"
 BOXES = {n: ((-1, -1, -1), (1, 1, 1))
@@ -40,14 +41,14 @@ class _Sub:
 
 class _Ship:
     def __init__(self, subs=(), poses=True):
-        self._articulation_leaf = LEAF
+        art_members.set_leaf(self, LEAF)
         self._subs = list(subs)
-        self._articulation_poses = {}
+        art_members.put(self, poses={})
         if poses:
-            self._articulation_poses = {
+            art_members.put(self, poses={
                 p.GetName(): part_pose.interpolate(
                     part_pose.IDENTITY, p.pose_for("cruise"), p.anchor, 1.0)
-                for p in articulation.rig_for(LEAF)}
+                for p in articulation.rig_for(LEAF)})
 
     def _iter_subsystems(self):
         return list(self._subs)
@@ -65,15 +66,15 @@ class _Ship:
 @pytest.fixture(autouse=True)
 def rig(monkeypatch):
     physical_parents.reset()
-    monkeypatch.setitem(articulation._derived_boxes, LEAF, BOXES)
+    art_members.patch_boxes(monkeypatch, LEAF, BOXES)
 
-    def mount(leaf, point, iid=None):
-        point = tuple(round(v, 6) for v in point)
-        if point == IMPULSE or point[0] < -0.9:
-            return "left wing"
-        return "birdofprey"
-
-    monkeypatch.setattr(part_severance, "part_for_mount", mount)
+    # The geometric rule's answers (C runtime phase 2 Task 16: the model's,
+    # seeded into the attribution table -- the C rule is never a patch of
+    # part_severance.part_for_mount): the impulse point and the cannon on
+    # the port wing, the rest on the body.
+    for point, part in ((IMPULSE, "left wing"), (CANNON, "left wing"),
+                        (LIGHT, "birdofprey")):
+        art_members.set_mount_part(LEAF, point, part)
     yield
     physical_parents.reset()
 
@@ -168,7 +169,7 @@ def test_running_light_honours_save_without_respawn(monkeypatch):
     monkeypatch.setattr(mod, "hardpoint_leaf_for_ship", lambda ship: LEAF)
     monkeypatch.setattr(mod, "resolve_override_target", lambda ship: _Target())
     ship = _LitShip()
-    poses = dict(ship._articulation_poses)
+    poses = dict(art_members.poses(ship))
     specs = running_lights.lights_for(ship)          # captured at spawn
     (t,) = host_loop._articulated_running_lights(ship, None, specs)
     assert t[:3] == pytest.approx(LIGHT)              # Auto: the body
@@ -181,7 +182,7 @@ def test_running_light_honours_save_without_respawn(monkeypatch):
     assert p.dispatch_event("save") is True
     p.close()
     physical_parents.clear_preview()
-    ship._articulation_poses = poses                  # the SPV forced rest
+    art_members.put(ship, poses=poses)                  # the SPV forced rest
 
     (t,) = host_loop._articulated_running_lights(ship, None, specs)
     assert t[:3] == pytest.approx(
@@ -216,7 +217,7 @@ def test_unrigged_ship_never_resolves(monkeypatch):
     monkeypatch.setattr(physical_parents, "part_for_property", boom)
     monkeypatch.setattr(part_severance, "part_for_mount", boom)
     ship = _Ship(poses=False)
-    ship._articulation_leaf = "unriggedleaf"
+    art_members.set_leaf(ship, "unriggedleaf")
     sub = _Sub("Impulse Engines", IMPULSE, "left wing")
     assert _xyz(subsystem_world_position(sub, ship)) == pytest.approx(IMPULSE)
     spec = RunningLightSpec(pos=LIGHT, rgb=(1, 1, 1), size=1.0, period=1.0,

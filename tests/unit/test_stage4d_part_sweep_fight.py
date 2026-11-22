@@ -37,6 +37,7 @@ from engine.appc import native_combat as nc
 from engine.core.loop import GameLoop
 from tests.helpers import bc_assets, headless_mission
 from tests.helpers import host_frame_fight as hff
+from tests.helpers import art_members
 
 pytestmark = pytest.mark.skipif(_h is None, reason="native module not built")
 
@@ -137,7 +138,7 @@ def test_a_leaf_written_again_visits_nothing_and_leaves_no_pending(fight):
     ship = _listed_with_rows()[3]
     leaf = nc._leaf_known(ship)
     assert leaf is not None
-    ship._articulation_leaf = leaf      # PartLeafField: pending
+    art_members.set_leaf(ship, leaf)      # PartLeafField: pending
     assert handle_of(ship) in nc._part_pending
     hff.drive(ctx, (1,), 1)
     assert visits == []

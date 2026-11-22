@@ -10,6 +10,7 @@ import pytest
 from engine.appc import articulation, articulated_part as ap, part_pose as pp
 from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, rigged_ship, step_articulation)
+from tests.helpers import art_members
 
 LEAF = "rigtest"
 
@@ -122,7 +123,7 @@ def test_switching_between_states_with_the_same_pose_does_not_restart(
     # pose (the NIF pose) and progress, only re-labelled to "yellow". (With
     # the proportional duration a restart would trace the same path, so the
     # record is the only place the difference is observable.)
-    pose0, st, u = ship._articulation_transitions["left wing"][:3]
+    pose0, st, u = art_members.transitions(ship)["left wing"][:3]
     assert pose0 == pp.IDENTITY
     assert st == "yellow"
     assert u == pytest.approx(0.625)

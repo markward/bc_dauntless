@@ -872,7 +872,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 
@@ -924,6 +924,7 @@ def test_manual_aim_on_posed_target_native(monkeypatch):
 
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
+from tests.helpers import art_members
 
 
 def _volleys(w, t):

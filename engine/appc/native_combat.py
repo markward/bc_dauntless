@@ -18,9 +18,9 @@ row, in C for the scalar, point, ref and container kinds (``OwnedField``'s
 second base, ``_dauntless_host.OwnedDescr``; Stage 7b, the containers Task
 6b). Stage 7c owned the ship's control inputs and AI root and the AI nodes'
 fields (spec 2026-11-18-native-app-stage7c-control-ai-fields-design.md),
-and deleted the mirrored kinds they used. The 8 left MIRRORED
+and deleted the mirrored kinds they used. The 7 left MIRRORED
 (``_containing_set``, 7d's, a ``NativeRefField``; the 6 watcher adoption
-slots; ``_articulation_leaf``; listed by
+slots; listed by
 ``tests/unit/test_mirrored_field_ledger.py``) keep their value in
 ``__dict__``: a data descriptor with a ``__set__`` and NO ``__get__`` --
 reads stay plain instance-dict reads -- pushes each write into the row at
@@ -298,7 +298,8 @@ _REQUIRED_BINDINGS = (
     "combat_art_state", "combat_set_rig_unrepresentable",
     "combat_rig_unrepresentable", "combat_rig_leaves",
     "combat_art_refusal_names",
-    # The pose state owned by the row (Stage 3c Task 13; OwnedPoseMap).
+    # The pose state owned by the row (Stage 3c Task 13; the record's
+    # members since C runtime phase 2 Task 16).
     "combat_art_poses", "combat_art_transitions", "combat_set_art_poses",
     "combat_set_art_transitions",
     # The skips (Task 8: the four pieces are native only).
@@ -572,7 +573,7 @@ def _push_mirror_state() -> None:
     globals (the player and the articulation override with them), every
     rig and the part generation."""
     push_globals()
-    push_all_rigs()
+    _h.art_rig_push_all()
     _h.combat_set_part_gen(_part_gen)
 
 
@@ -3980,212 +3981,16 @@ class CondWatcherField:
         push_cond_watch(obj, self._which)
 
 
-class OwnedPoseMap(_OwnedAggregate):
-    """``ShipClass._articulation_poses`` ({name: (R rows, t)}) or, with
-    `transitions`, ``ShipClass._articulation_transitions`` ({name: (pose0,
-    state, u, duration)}): one of a ship's two articulation dicts, OWNED by
-    its Object row (native App layer Stage 3c Task 13, spec 6.3; our
-    design). The native articulation step (articulation_step.h) writes the
-    row; nothing copies it back into Python.
-
-    A read is a FRESH read-only mapping (types.MappingProxyType) built at the
-    getter (combat_art_poses / combat_art_transitions build the dict in C++),
-    so ``poses[name] = pose`` raises TypeError, as 3a's aggregates do: a
-    writer writes the whole value. ABSENT until first written (AttributeError,
-    so the readers' getattr(..., None) reads None), as the plain attribute
-    was. A whole-value write takes any name (the SPV forces poses by name)
-    and is validated at the setter, with or without a row: a value that is
-    not a mapping of str names to 3x3 + 3 number poses (and, for
-    transitions, a state of articulated_part.STATES and two numbers) raises
-    TypeError and changes nothing; None is "absent". With no row (a row-less
-    ship: an articulation refusal since Stage 3e Task 6) it is a plain
-    __dict__ attribute holding the normalised dict;
-    registration moves it into the row, a row about to be freed hands it
-    back (hand_back_owned).
-    A poses write also re-derives the ship's has_posed_parts flag and pose
-    table (push_posed_parts)."""
-
-    def __init__(self, transitions: bool = False) -> None:
-        super().__init__(None)
-        self._transitions = transitions
-
-    def _validate(self, value):
-        """The normalised dict ({str: pose} / {str: (pose0, state, u,
-        duration)}, every number a float), or None; TypeError otherwise."""
-        if value is None:
-            return None
-        try:
-            items = list(value.items())
-        except (AttributeError, TypeError):
-            raise _cannot_hold(self, value, "needs a mapping") from None
-        out = {}
-        try:
-            for name, v in items:
-                if not isinstance(name, str):
-                    raise TypeError("a part name that is not a str: %r"
-                                    % (name,))
-                if self._transitions:
-                    pose0, state, u, duration = v
-                    if not isinstance(state, str) or \
-                            state not in _art_states():
-                        raise TypeError("not an articulation state: %r"
-                                        % (state,))
-                    out[str(name)] = (_art_pose_norm(pose0), str(state),
-                                      _art_float(u), _art_float(duration))
-                else:
-                    out[str(name)] = _art_pose_norm(v)
-        except (TypeError, ValueError, OverflowError) as e:
-            raise _cannot_hold(self, value, e) from None
-        return out
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        if _owned_pending and _h.handle_of(obj) is not None \
-                and _get_ident() != _MAIN_IDENT:
-            obj = _queued_view(self, obj)     # read-your-writes (§5.4)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is not None:
-            try:
-                v = self._read(h)
-            except ValueError:
-                v = d.get(self._name)   # a stale handle: the dict copy
-        else:
-            v = d.get(self._name)
-        if v is None:
-            raise AttributeError(self._name)
-        return _MappingProxy(v)
-
-    def __set__(self, obj, value) -> None:
-        value = self._validate(value)
-        d = obj.__dict__
-        h = _h.handle_of(obj)
-        if h is None:
-            if value is None:
-                d.pop(self._name, None)
-            else:
-                d[self._name] = value
-        elif _get_ident() != _MAIN_IDENT:
-            _queue_owned(obj, _push_owned_queued, (self, value), self._name)
-        else:
-            self._push(obj, h, value)
-
-    def _read(self, h):
-        """The row's dict (fresh, mutable), or None for an absent one
-        (ValueError: a stale handle)."""
-        if self._transitions:
-            return _h.combat_art_transitions(h)
-        return _h.combat_art_poses(h)
-
-    def _read_view(self, h):
-        v = self._read(h)
-        if v is None:
-            raise AttributeError(self._name)
-        return _MappingProxy(v)
-
-    def _write(self, obj, h, value) -> None:
-        if self._transitions:
-            _h.combat_set_art_transitions(h, None if value is None else [
-                (n,) + _art_pose_flat(p0) + (st, u, dur)
-                for n, (p0, st, u, dur) in value.items()])
-        else:
-            _h.combat_set_art_poses(h, None if value is None else [
-                (n,) + _art_pose_flat(p) for n, p in value.items()])
-
-    def _push(self, obj, h, value) -> None:
-        # A validated value always encodes: a ValueError is a stale handle,
-        # and raises (Stage 3e).
-        self._write(obj, h, value)
-        if not self._transitions:
-            push_posed_parts(obj)
-
-    _push_scalar = _push
-
-    def _hand_back(self, obj, h) -> None:
-        d = obj.__dict__
-        if self._name not in d:
-            v = self._read(h)
-            if v is not None:
-                d[self._name] = v
-
-    def _release(self, obj, h) -> None:
-        obj.__dict__.pop(self._name, None)
-
-
-def _art_states() -> tuple:
-    from engine.appc.articulated_part import STATES
-    return STATES
-
-
-def _art_float(x) -> float:
-    if isinstance(x, (str, bytes)) or not isinstance(x, (int, float)):
-        raise TypeError("not a number: %r" % type(x).__name__)
-    return float(x)
-
-
-def _art_pose_norm(pose) -> tuple:
-    """A pose as part_pose stores one, every number a float: ((R rows),
-    (t)). TypeError for anything that is not 3x3 + 3 numbers."""
-    try:
-        R, t = pose
-        rows = tuple(tuple(_art_float(c) for c in row) for row in R)
-        tt = tuple(_art_float(c) for c in t)
-    except (TypeError, ValueError):
-        raise TypeError("not a 3x3 + 3 pose: %r" % (pose,)) from None
-    if len(rows) != 3 or len(tt) != 3 or any(len(r) != 3 for r in rows):
-        raise TypeError("not a 3x3 + 3 pose: %r" % (pose,))
-    return rows, tt
-
-
-def _art_pose_flat(pose) -> tuple:
-    """A normalised pose as the bindings take it: (r9 row-major, t3)."""
-    R, t = pose
-    return (R[0] + R[1] + R[2], t)
-
-
-# Weakly keyed (review M-6): a class a test defines must not outlive it.
-_owns_poses_by_type: "weakref.WeakKeyDictionary[type, bool]" = \
-    weakref.WeakKeyDictionary()
-
-
-def _owns_poses(cls) -> bool:
-    """Whether `cls`'s articulation dicts are OwnedPoseMap (ShipClass and
-    its subclasses; a test double with a plain attribute is not)."""
-    v = _owns_poses_by_type.get(cls)
-    if v is None:
-        v = _owns_poses_by_type[cls] = isinstance(
-            getattr(cls, "_articulation_poses", None), OwnedPoseMap)
-    return v
-
-
-def art_poses(ship):
-    """`ship`'s current part poses, {name: (R, t)} (a fresh dict for a ship
-    with a row), or None when it has none: what every Python reader of a
-    live pose consults (articulation.pose_for_part, posed_part_names,
-    time_to_reach; _posed_flag, _pose_names, _pose_table). A row's read
-    goes straight to C++ (no mapping wrapper, no AttributeError for the
-    common no-poses case); a row-less ship or a test double with a plain
-    attribute reads its attribute."""
-    h = _h.handle_of(ship)
-    if h is not None and _owns_poses(type(ship)):
-        try:
-            return _h.combat_art_poses(h)
-        except ValueError:
-            pass                # a stale handle: the attribute, if any
-    return getattr(ship, "_articulation_poses", None)
-
-
-def art_transitions(ship):
-    """`ship`'s in-flight transitions, {name: (pose0, state, u, duration)},
-    or None: as art_poses."""
-    h = _h.handle_of(ship)
-    if h is not None and _owns_poses(type(ship)):
-        try:
-            return _h.combat_art_transitions(h)
-        except ValueError:
-            pass
-    return getattr(ship, "_articulation_transitions", None)
+# ── The articulation pose state (C runtime phase 2 Task 16) ─────────────────
+# A ship's poses ({name: (R rows, t)}) and in-flight transitions ({name:
+# (pose0, state, u, duration)}) are its native record's members
+# (native/src/host/articulation_native.h THE SHIP'S RECORD; mirror.h
+# ArtShipState): the native articulation step writes them, the forced
+# poses (articulation.force_*) write them whole, and these are every Python
+# reader's path -- a fresh dict, or None when absent. An object that is no
+# ObjectClass (a test double) answers from its own attributes.
+art_poses = _h.art_poses
+art_transitions = _h.art_transitions
 
 
 #: EngageStateField's encodings: engage_kind (mirror.h).
@@ -4982,7 +4787,6 @@ def forget_rows() -> None:
     _forget_part_caches()
     _part_pending.clear()
     _part_leafed.clear()
-    _part_polled.clear()
     bump_part_gen()     # the cleared mirror's generation is back at 1
     _k2_seen.clear()
     _k2_seen_set.clear()
@@ -5563,7 +5367,7 @@ def _posed_flag(ship) -> int:
     rigged ship with every part there answers exactly as an unrigged one
     (Task 6b exactness check, tests/unit/test_native_posed_flag.py) and the
     native identity path may walk it. A part with no entry in
-    `_articulation_poses` reads IDENTITY (`pose_for_part`), so the poses
+    pose state reads IDENTITY (`pose_for_part`), so the poses
     present are the only ones that can be off it -- no rig lookup.
 
     Mark's convention: a hull's natural mesh pose is its red-alert pose, so
@@ -5842,7 +5646,7 @@ def _power_kind(cls) -> int:
 def push_posed_parts(ship) -> None:
     """Re-push the ship's has_posed_parts flag (`_posed_flag`) and its pose
     table (`_push_pose_table`), read from its pose state: a Python write of
-    its poses (OwnedPoseMap: the SPV's force_*),
+    its poses (the SPV's articulation.force_*),
     SetupProperties just gave it a script, or a part was severed / the
     severed parts were forgotten (part_severance: the table's detached
     bits, synchronously -- MAP R6). The native articulation step derives
@@ -5880,11 +5684,11 @@ _part_gen = 1
 # ship handle -> the names of the pose table last pushed for it, recorded
 # once its leaf is known (_push_pose_table): the order the mirror's table
 # is in. Learning the leaf re-pushes the table in posed_part_names order
-# (PartLeafField), and a push in another order moves _part_gen. Hull
+# (_art_leaf_written), and a push in another order moves _part_gen. Hull
 # pieces index these names (hull_bounds.push_native_pieces). ⚠️ The
 # mirror's order can still LAG posed_part_names: a rig snapshot, restore
-# or reset bumps the generation without a push, and a class shadowing
-# PartLeafField is only polled. Until the next resolve_part_slots pushes
+# or reset bumps the generation without a push. Until the next
+# resolve_part_slots pushes
 # the new order, the emitter item (host_bindings.cc
 # render_feed_emitter_lights) sends a rig whose registration names
 # differ from this entry to Python (our design).
@@ -5901,8 +5705,8 @@ _resolved_gen: dict = {}
 #   * the generation moves (bump_part_gen): every leafed handle, until a
 #     sweep at that generation: `_part_swept != _part_gen`;
 #   * a leafed handle appears: register (a leaf already known), or the leaf
-#     becomes known on a registered row -- the PartLeafField on ObjectClass,
-#     or for a class shadowing it, the row polled (_part_polled);
+#     becomes known on a registered row (_art_leaf_written: the record's
+#     leaf member, written only by articulation_native.cc);
 #   * a _resolved_gen entry goes: _forget_part_caches() (every handle:
 #     `_part_swept = 0`), push_mount_order (bumps too), a freed row (dead).
 # A handle leaves the pending set only when its resolution stamps it fresh
@@ -5922,8 +5726,6 @@ _resolved_gen: dict = {}
 # pass a call, never a Python scan of the list.
 _part_pending: dict = {}        # leafed handle -> None, maybe stale
 _part_leafed: "weakref.WeakValueDictionary[int, object]" = \
-    weakref.WeakValueDictionary()
-_part_polled: "weakref.WeakValueDictionary[int, object]" = \
     weakref.WeakValueDictionary()
 _part_swept = 0                 # the _part_gen the last prune ran at
 # Moves at every write that can make a ship stale or pending while a sweep
@@ -5978,12 +5780,11 @@ def _forget_part_caches(h=None) -> None:
         # A freed row: its handle names no object any more.
         _part_pending.pop(h, None)
         _part_leafed.pop(h, None)
-        _part_polled.pop(h, None)
 
 
 def _part_mark(obj) -> None:
     """`obj`'s row may have stale slots it can now resolve: its leaf became
-    known (PartLeafField), or it registered with one (THE PENDING SET)."""
+    known (_art_leaf_written), or it registered with one (THE PENDING SET)."""
     global _part_epoch
     h = _h.handle_of(obj)
     if h is not None and _leaf_known(obj) is not None:
@@ -5993,28 +5794,8 @@ def _part_mark(obj) -> None:
 
 
 def _part_registered(obj, h) -> None:
-    """register: a new Object row. Pending if its leaf is known already;
-    polled if its class shadows the leaf descriptor (a write to the leaf
-    would not be seen)."""
-    if not isinstance(getattr(type(obj), "_articulation_leaf", None),
-                      PartLeafField):
-        _part_polled[h] = obj
+    """register: a new Object row. Pending if its leaf is known already."""
     _part_mark(obj)
-
-
-def _part_poll() -> None:
-    """Rows whose class shadows PartLeafField: one whose leaf is known now
-    is pending (and polled no longer: a known leaf only changes what a
-    resolution finds, never whether the slots are stale)."""
-    global _part_epoch
-    for h, obj in list(_part_polled.items()):
-        if _h.handle_of(obj) != h:
-            _part_polled.pop(h, None)
-        elif _leaf_known(obj) is not None:
-            _part_polled.pop(h, None)
-            _part_leafed[h] = obj
-            _part_pending[h] = None
-            _part_epoch += 1
 
 
 def _part_prune() -> None:
@@ -6033,35 +5814,14 @@ def _part_prune() -> None:
     _part_epoch += 1
 
 
-class PartLeafField:
-    """``ObjectClass._articulation_leaf`` (ShipClass sets it; None until
-    articulation.leaf_for caches it): a write marks the row pending for the
-    part-slot resolution (THE PENDING SET), since a ship whose leaf was
-    unknown was never resolved. ABSENT until first written (the readers use
-    getattr(..., None) and the instance dict)."""
-
-    def __set_name__(self, owner, name) -> None:
-        self._name = name
-
-    def __get__(self, obj, owner=None):
-        if obj is None:
-            return self
-        try:
-            return obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
-
-    def __set__(self, obj, value) -> None:
-        obj.__dict__[self._name] = value
-        _part_mark(obj)
-        _leaf_learned(obj)
-        push_art_leaf(obj)
-
-    def __delete__(self, obj) -> None:
-        try:
-            del obj.__dict__[self._name]
-        except KeyError:
-            raise AttributeError(self._name) from None
+def _art_leaf_written(obj) -> None:
+    """A ship's leaf was written (articulation_native.cc write_leaf: its
+    record member, the row's leaf id with it): the part-slot resolution's
+    bookkeeping -- its row pending (THE PENDING SET), since a ship whose
+    leaf was unknown was never resolved, and its pose table re-pushed in
+    posed_part_names order (_leaf_learned)."""
+    _part_mark(obj)
+    _leaf_learned(obj)
 
 
 def _leaf_learned(obj) -> None:
@@ -6097,7 +5857,7 @@ def _leaf_known(ship):
     """The ship's hardpoint leaf if `articulation.leaf_for` already cached a
     non-empty one, else None. Never resolves it (MAP R5: on a ship whose
     script is not set yet, leaf_for would cache "" for good)."""
-    leaf = ship.__dict__.get("_articulation_leaf")
+    leaf = _h.art_leaf(ship)
     return leaf if isinstance(leaf, str) and leaf else None
 
 
@@ -6106,7 +5866,7 @@ def _pose_names(ship) -> tuple:
     then never resolves it). Before that, the names the pose dict holds,
     sorted -- what posed_part_names gives for a rig-less leaf; no slot can
     have been resolved against them (resolution needs the leaf)."""
-    if isinstance(ship.__dict__.get("_articulation_leaf"), str):
+    if isinstance(_h.art_leaf(ship), str):
         from engine.appc import articulation
         return articulation.posed_part_names(ship)
     poses = art_poses(ship)
@@ -6215,7 +5975,7 @@ def _slot_subsystems(ship) -> list:
 
 
 def _part_slot(leaf, names, sub):
-    """The index in `names` of the part `articulation._live_part` resolves
+    """The index in `names` of the part articulation's live-part rule resolves
     for `sub`'s own mount, by the same calls minus the detached test (the
     table's detached bit carries that); -1 for no posable part; None when
     the resolution raised (the slot is then left stale, and resolved again
@@ -6304,8 +6064,6 @@ def resolve_stale_part_slots(ships) -> None:
     O(n^2) at worst, if EVERY resolution moved `_part_epoch`. Resolutions
     that move it are rare (a bump, a leaf learned), so fine today (final
     review m7)."""
-    if _part_polled:
-        _part_poll()
     if _part_swept == _part_gen and not _part_pending:
         return
     seq = ships if type(ships) is list or type(ships) is tuple \
@@ -6657,12 +6415,12 @@ def _push_extras(obj, h) -> None:
     if k == _kind("Object"):
         if flags.get("is_ship_class") and _h.handle_of(obj) is not None:
             _push_pose_table(obj, h, flags["has_posed_parts"])
-        # Articulation's inputs (Stage 3c Task 11): the leaf, the severed
-        # parts, and the player handle when this row is the player's.
-        push_art_leaf(obj)
+        # Articulation's inputs (Stage 3c Task 11): the severed parts, and
+        # the player handle when this row is the player's. The leaf and the
+        # pose state are the record's members (C runtime phase 2 Task 16):
+        # a parked record moved into the row with them (objects_native.cc
+        # unpark).
         push_art_detached(obj)
-        # The pose state is owned (OwnedPoseMap): _push_all moves a value
-        # set before the row into it with the other owned fields.
         if obj is _current_player() and _h.handle_of(obj) is not None:
             push_player()
     elif k == _kind("Subsystem"):
@@ -7009,7 +6767,7 @@ def _globals() -> dict:
     # Articulation's state inputs (Stage 3c Task 11): the player, the dev
     # override and the alert levels state_for compares against.
     g["player_handle"] = _player_handle()
-    g["art_dev_override"] = _art_dev_override_code()
+    g["art_dev_override"] = _h.art_dev_override_code()
     from engine.appc.ships import ShipClass
     g["RED_ALERT"] = int(ShipClass.RED_ALERT)
     g["YELLOW_ALERT"] = int(ShipClass.YELLOW_ALERT)
@@ -7063,84 +6821,26 @@ def push_globals() -> None:
 # Spec docs/superpowers/specs/2026-11-14-native-app-stage3c-motion-design.md
 # §6.2 (our design). Everything the native articulation step will read is
 # pushed at the edge where it changes, never polled per tick:
-#   * each leaf's RIG (push_rig), by every writer of articulated_part's
-#     snapshot store (a dict that pushes on write) and by every pose-shaping
-#     setter of a template the store holds;
+#   * each leaf's RIG, pushed by value by the rig store itself (C runtime
+#     phase 2 Task 16: articulation_native.h THE RIG STORE) at every change
+#     and every pose-shaping setter of a template it holds;
 #   * a ship's has-target bit and alert level (owned since Stage 7c:
 #     ShipClass._target's OwnedTargetRef writes has_target with its
 #     ship_target, `_alert_level` is an OwnedScalar keyed alert_level);
 #   * the player (push_player): Game.SetPlayer on the current game, a switch
 #     of the current game, and the player's row registering;
-#   * the dev override (push_art_dev_override);
-#   * a ship's leaf (push_art_leaf, from PartLeafField) and its severed parts
-#     (push_art_detached, from part_severance).
+#   * the dev override (articulation_native.h: C's, with the globals);
+#   * a ship's leaf (the record's member: articulation_native.h) and its
+#     severed parts (push_art_detached, from part_severance).
 # The warp flag is mirrored already (_warp_engine_subsystem / _warp_state).
 
 
 class _ArtOwner:
     """The weakly referenceable owner of a queued global articulation push
-    (a rig, the player, the dev override) made off the main thread."""
+    (the player) made off the main thread."""
 
 
 _ART = _ArtOwner()
-
-
-def _rig_entry(part):
-    """One part of a rig, as combat_set_rig takes it: (name, anchor or
-    None, transition_seconds, {state: (r9 row-major, t3)}, (rotation spread,
-    anchor-travel spread)), read the way the articulation step reads the
-    template (`target_pose` is `part.pose_for(state)`, identity when unset;
-    the spreads are `_swing_spreads`, before the step's noise clamp)."""
-    from engine.appc import articulation
-    from engine.appc.articulated_part import STATES
-    poses = {}
-    for state in STATES:
-        R, t = articulation.target_pose(part, state)
-        poses[state] = (tuple(float(R[i][j]) for i in range(3)
-                              for j in range(3)),
-                        (float(t[0]), float(t[1]), float(t[2])))
-    anchor = part.anchor
-    if anchor is not None:
-        anchor = (float(anchor[0]), float(anchor[1]), float(anchor[2]))
-    rot, trans = articulation._swing_spreads(part)
-    return (articulation._part_name(part), anchor,
-            float(part.transition_seconds), poses, (float(rot), float(trans)))
-
-
-def push_rig(leaf, parts) -> None:
-    """Push `leaf`'s rig (its snapshot's parts, () for none). A rig the
-    push cannot encode (a pose whose math raises: an infinite angle, say)
-    is logged once and marked unrepresentable: every ship on that leaf is a
-    counted refusal of the articulation step
-    (native_subsystems.articulation_refusals()["rig"]) and holds its pose --
-    the Python tick would have raised on it every tick instead (our
-    design: the load must not fail; Stage 3c Task 12)."""
-    if _enabled is not True:
-        return
-    if _off_main():
-        _queue_push(_ART, _push_rig_queued, leaf, "rig")
-        return
-    try:
-        entries = [_rig_entry(p) for p in parts]
-    except (TypeError, ValueError, OverflowError, ZeroDivisionError) as e:
-        _log_once(("rig", leaf), "articulation: the rig of leaf %r cannot "
-                  "be pushed (%r); its ships are refused (they hold their "
-                  "pose)" % (leaf, e))
-        _h.combat_set_rig_unrepresentable(str(leaf))
-        return
-    _h.combat_set_rig(str(leaf), entries)
-
-
-def _push_rig_queued(_owner, leaf) -> None:
-    from engine.appc import articulated_part
-    push_rig(leaf, articulated_part._BY_LEAF.get(leaf, ()))
-
-
-def push_all_rigs() -> None:
-    """Every snapshotted rig (the mirror just went live)."""
-    from engine.appc import articulated_part
-    for leaf, parts in list(articulated_part._BY_LEAF.items()):
-        push_rig(leaf, parts)
 
 
 def _current_player():
@@ -7181,49 +6881,6 @@ def _push_player_queued(_owner, _arg) -> None:
     push_player()
 
 
-def _art_dev_override_code() -> int:
-    from engine.appc import articulation
-    from engine.appc.articulated_part import STATES
-    state = articulation.dev_override()
-    return -1 if state is None else STATES.index(state)
-
-
-def push_art_dev_override() -> None:
-    """articulation's dev override changed (set_dev_override, reset)."""
-    if _enabled is not True:
-        return
-    if _off_main():
-        _queue_push(_ART, _push_dev_override_queued, None, "art_override")
-        return
-    from engine.appc import articulation
-    _h.combat_set_art_dev_override(articulation.dev_override())
-
-
-def _push_dev_override_queued(_owner, _arg) -> None:
-    push_art_dev_override()
-
-
-def push_art_leaf(obj) -> None:
-    """`obj`'s hardpoint leaf (ObjectClass._articulation_leaf: None until
-    resolved) into its Object row. A non-string leaf (a test double's) is
-    pushed as not resolved."""
-    h = _h.handle_of(obj)
-    if h is None or (h >> _KIND_SHIFT) != _kind("Object"):
-        return
-    if _off_main():
-        _queue_push(obj, _push_art_leaf_queued, None, "art_leaf")
-        return
-    leaf = obj.__dict__.get("_articulation_leaf")
-    # Lowercased: articulation.rig_for looks the rig up lowercased (a leaf
-    # written directly may be mixed-case; leaf_for's never is).
-    _call(obj, _h.combat_set_art_leaf, h,
-          leaf.lower() if isinstance(leaf, str) else None)
-
-
-def _push_art_leaf_queued(obj, _arg) -> None:
-    push_art_leaf(obj)
-
-
 def push_art_detached(ship) -> None:
     """`ship`'s severed part names (part_severance: `_parts_detached`,
     None or a set of names) into its Object row: sever and reset_ship call
@@ -7247,9 +6904,8 @@ def _push_art_detached_queued(ship, _arg) -> None:
 
 
 # ── The articulation step's state (Stage 3c Tasks 12-13; mirror.h
-# ArtShipState). OWNED by a ship's Object row: OwnedPoseMap is the Python
-# side of both dicts (read fresh, written whole); art_poses /
-# art_transitions are the readers' path. The C++ step writes the row and
+# ArtShipState). The ship's record's members (C runtime phase 2 Task 16):
+# art_poses / art_transitions are the readers' path. The C++ step writes the row and
 # nothing copies it back; after each set's walk the driver does the Python
 # left over (art_after_step, the render push; native_subsystems).
 
@@ -8528,32 +8184,18 @@ def audit_mirror() -> None:
                 _audit_power_watch(obj, row, name)
     _audit_torpedoes()
     _audit_globals()
-    _audit_rigs()
+    # The rigs are the rig store's own pushes (C runtime phase 2 Task 16:
+    # articulation_native.h THE RIG STORE): no Python copy to compare.
     if _h.combat_part_gen() != _part_gen:
         _failures.append(("globals", "part_gen"))
 
 
-def _hexed(value):
-    """`value` with every float as .hex() (tuples and lists alike), so a
-    compare is bit-exact."""
-    if isinstance(value, float):
-        return value.hex()
-    if isinstance(value, (tuple, list)):
-        return tuple(_hexed(v) for v in value)
-    if isinstance(value, dict):
-        return {k: _hexed(v) for k, v in value.items()}
-    return value
-
-
 def _audit_art(obj, h, row, name) -> None:
     """Articulation's per-ship inputs and state (Stage 3c Tasks 11-13): the
-    leaf, the severed parts, and the state. The state is owned by the row
-    (OwnedPoseMap: no Python copy to compare), so only its unrepresentable
-    mark is checked: no Python write can set it (the setter raises)."""
+    severed parts, and the state. The leaf and the state are the record's
+    members (C runtime phase 2 Task 16: no Python copy to compare), so only
+    the state's unrepresentable mark is checked: no write can set it."""
     d = obj.__dict__
-    leaf = d.get("_articulation_leaf")
-    if row["art_leaf"] != (leaf.lower() if isinstance(leaf, str) else None):
-        _failures.append((name, "art_leaf"))
     try:
         detached = sorted({str(n) for n in (d.get("_parts_detached") or ())})
     except TypeError:
@@ -8562,30 +8204,6 @@ def _audit_art(obj, h, row, name) -> None:
         _failures.append((name, "art_detached"))
     if _h.combat_art_state(h)[2]:
         _failures.append((name, "art_state"))
-
-
-def _audit_rigs() -> None:
-    """Every snapshotted rig against the mirror's (articulated_part's
-    store, pushed by value; Stage 3c Tasks 11-12): the same parts, or the
-    unrepresentable mark for one push_rig could not encode, and no rig the
-    store no longer holds."""
-    from engine.appc import articulated_part
-    store = dict(articulated_part._BY_LEAF)
-    for leaf, parts in store.items():
-        key = str(leaf)
-        try:
-            want = [_rig_entry(p) for p in parts]
-        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
-            if not _h.combat_rig_unrepresentable(key):
-                _failures.append(("rig", key))
-            continue
-        got = _h.combat_get_rig(key)
-        if _hexed(want or None) != _hexed(got):
-            _failures.append(("rig", key))
-    known = {str(leaf) for leaf in store}
-    for leaf in _h.combat_rig_leaves():
-        if leaf not in known:
-            _failures.append(("rig", leaf))
 
 
 def _pose_rows(entries) -> list:

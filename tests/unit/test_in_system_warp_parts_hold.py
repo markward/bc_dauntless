@@ -22,6 +22,7 @@ from engine.core.loop import TICK_DELTA
 from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, step_articulation)
 from tests.helpers.motion_stage import step_motion
+from tests.helpers import art_members
 
 _DT = TICK_DELTA
 _WES = WarpEngineSubsystem
@@ -207,7 +208,7 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
     rig_store("rigtest", (part,))
     articulation.set_dev_override(None)
     ship, target = _npc_and_target()
-    ship._articulation_leaf = "rigtest"
+    art_members.set_leaf(ship, "rigtest")
     warp_pose = articulation.target_pose(part, "warp")
     assert ship.InSystemWarp(target, 100.0) == 1
     left_at = None
@@ -224,10 +225,11 @@ def test_npc_parts_reach_their_warp_pose_before_it_leaves(rig_store):
         y0 = ship.GetTranslate().y
         step_motion(ship, _DT)
         if left_at is None and ship.GetTranslate().y - y0 > 1.0:
-            left_at = ship._articulation_poses["wing"]
+            left_at = art_members.poses(ship)["wing"]
     assert first_state == "warp"
     assert left_at is not None
-    assert articulation._poses_equal(left_at, warp_pose)
+    from tests.helpers import oracle_articulation
+    assert oracle_articulation._poses_equal(left_at, warp_pose)
     # Arrived: the next native step heads the part back to cruise.
     step_articulation(ship, _DT)
     assert articulation.transitions_of(ship)["wing"][1] == "cruise"

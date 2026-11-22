@@ -43,6 +43,7 @@ from engine.appc import articulated_part, articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import art_members
 
 LEAF = "birdofprey"
 STATES = ("cruise", "yellow", "red", "warp")
@@ -96,10 +97,13 @@ def _hx(values):
 
 def _expected_part(part):
     """What the rig push must carry for `part`, read from the template the
-    way tick_ship reads it, in float.hex."""
+    way tick_ship read it, in float.hex: the frozen Python (C runtime phase
+    2 Task 16: the push is C's, tests/helpers/oracle_articulation.py the
+    deleted bodies)."""
+    from tests.helpers import oracle_articulation as oracle
     poses = {}
     for state in STATES:
-        R, t = part.pose_for(state)
+        R, t = oracle.pose_for(part, state)
         poses[state] = (_hx(R[i][j] for i in range(3) for j in range(3)),
                         _hx(t))
     anchor = part.anchor
@@ -107,7 +111,7 @@ def _expected_part(part):
             None if anchor is None else _hx(anchor),
             float(part.transition_seconds).hex(),
             poses,
-            _hx(articulation._swing_spreads(part)))
+            _hx(oracle._swing_spreads(part)))
 
 
 def _pushed(leaf):
@@ -154,30 +158,30 @@ def test_a_template_setter_after_the_snapshot_repushes_the_rig(scene):
 def test_every_writer_of_the_snapshot_store_pushes():
     """snapshot_for_leaf / restore / reset, and a direct write (the test
     fixture's seed) all reach C++: the store pushes on write."""
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     articulated_part.reset()
     assert _h.combat_get_rig(LEAF) is None
     articulated_part.restore(snap)
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
-    del articulated_part._BY_LEAF[LEAF]
+    art_members.drop_rig(LEAF)
     assert _h.combat_get_rig(LEAF) is None
-    articulated_part._BY_LEAF[LEAF] = snap[LEAF]
+    art_members.set_rig(LEAF, snap[LEAF])
     assert _pushed(LEAF) == [_expected_part(p) for p in snap[LEAF]]
 
 
 @pytest.mark.parametrize("leaf", [LEAF, "no_such_leaf"],
                          ids=["replace", "new"])
 def test_a_write_the_push_refuses_leaves_the_store_unchanged(leaf):
-    """A value whose rig cannot be read (not a part: AttributeError out of
-    push_rig) is refused: the write raises and the store keeps what it
-    held, so the store and the native rig still agree and the next
+    """A value whose rig cannot be read (not a part: TypeError from the
+    store, C runtime phase 2 Task 16) is refused: the write raises and the
+    store keeps what it held, so the store and the native rig still agree and the next
     configure's push_all_rigs does not raise on it. (Kept, it failed every
     later test's reset: the full gate's cascade, test_qb_stats' sentinel.)"""
-    before = dict(articulated_part._BY_LEAF)
+    before = articulated_part.snapshot()
     rig_before = _h.combat_get_rig(leaf)
-    with pytest.raises(AttributeError):
-        articulated_part._BY_LEAF[leaf] = (object(),)
-    assert articulated_part._BY_LEAF == before
+    with pytest.raises(TypeError):
+        art_members.set_rig(leaf, (object(),))
+    assert articulated_part.snapshot() == before
     assert _h.combat_get_rig(leaf) == rig_before
     nc.reset()
     _h.combat_clear()
@@ -191,7 +195,7 @@ def test_rigs_are_pushed_when_the_mirror_goes_live():
     assert _h.combat_get_rig(LEAF) is None
     nc.configure({})
     assert _pushed(LEAF) == [_expected_part(p)
-                             for p in articulated_part._BY_LEAF[LEAF]]
+                             for p in articulated_part.parts_for_leaf(LEAF)]
 
 
 # ── State inputs on the row ──────────────────────────────────────────────────
@@ -296,7 +300,7 @@ def test_a_bops_leaf_is_resolved_before_its_first_subsystem_stage(
         scene, monkeypatch):
     from engine.appc import native_subsystems
     bop, galaxy = scene
-    assert bop.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(bop) == LEAF
     assert _row(bop)["art_leaf"] == LEAF
     assert _row(galaxy)["art_leaf"] == "galaxy"
     seen = []
@@ -317,20 +321,20 @@ def test_a_scriptless_ship_never_caches_an_empty_leaf():
     good. A ship with no script keeps no leaf; SetScript("") resolves
     nothing; the real script, set later, still resolves."""
     ship = App.ShipClass_Create("Scriptless")
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
     assert _row(ship)["art_leaf"] is None
     ship.SetScript("")
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
     ship.SetScript("ships.BirdOfPrey")
-    assert ship.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(ship) == LEAF
     assert _row(ship)["art_leaf"] == LEAF
 
 
 def test_a_leaf_written_directly_is_pushed():
     ship = App.ShipClass_Create("Direct")
-    ship._articulation_leaf = "galaxy"
+    art_members.set_leaf(ship, "galaxy")
     assert _row(ship)["art_leaf"] == "galaxy"
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     assert _row(ship)["art_leaf"] == ""
     forget_row(ship)
     nc.register(ship, "Object")

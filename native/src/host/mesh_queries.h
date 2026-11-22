@@ -18,11 +18,38 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 #include <utility>
 
 #include "scenegraph/instance.h"
 
 namespace dauntless::host::mesh_queries {
+
+// ── The model's parts (C runtime phase 2 Task 16: articulation_native.cc's
+// attribution table, and the model_nodes / instance_model /
+// model_nearest_part bindings: one body each). ──────────────────────────────
+
+// instance_model(id): the model handle behind the instance, 0 when absent.
+scenegraph::ModelHandle instance_model(scenegraph::InstanceId id);
+
+// model_nodes(id)'s entries: every named node with geometry, bounds in SHIP
+// units (each a float product x * 0.01f, widened). Empty for a stale id or
+// an unloaded model.
+struct PartBounds {
+    std::string name;
+    std::string parent;
+    bool candidate = false;
+    double lo[3] = {0.0, 0.0, 0.0};
+    double hi[3] = {0.0, 0.0, 0.0};
+};
+std::vector<PartBounds> instance_parts(scenegraph::InstanceId id);
+
+// model_nearest_part(model, point): the candidate part whose rest-pose
+// triangles lie nearest `point` (SHIP units: each narrowed to float, then
+// * 100.0f), or "" when the model is not loaded or has no part geometry.
+std::string nearest_part(scenegraph::ModelHandle model, const float point[3]);
+
 
 using V3d = std::array<double, 3>;
 

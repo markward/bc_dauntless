@@ -22,6 +22,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.properties import SubsystemProperty, TGModelPropertySet
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
+from tests.helpers import art_members
 
 NACELLE_PART = 2
 NACELLE_PT = (2.0, 0.0, 0.0)     # ship units, labelled NACELLE_PART
@@ -267,7 +268,7 @@ class _BreakShip:
         self._subs = list(subs)
         self._loc = TGPoint3(0, 0, 0)
         self._rot = TGMatrix3()
-        self._articulation_poses = {}
+        art_members.put(self, poses={})
 
     def GetRadius(self): return 3.5
     def GetWorldLocation(self): return self._loc

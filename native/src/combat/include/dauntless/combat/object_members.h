@@ -19,6 +19,8 @@
 // instance dict, never here.
 #pragma once
 
+#include <string>
+
 namespace dauntless::combat {
 
 struct ObjectMembers {
@@ -35,6 +37,15 @@ struct ObjectMembers {
     // ── DamageableObject ─────────────────────────────────────────────────
     double vis_dmg_radius_mod = 1.0;
     double vis_dmg_strength_mod = 1.0;
+
+    // ── ShipClass: the hardpoint leaf (C runtime phase 2 Task 16;
+    // native/src/host/articulation_native.h) ─────────────────────────────
+    // Unset: not resolved (the deleted `_articulation_leaf` None); "" a
+    // resolved leaf with no rig. As written, and lowercased (Python's
+    // str.lower(), what the rig store is keyed by); the row's art_leaf is
+    // the lowercased one's interned id.
+    bool art_leaf_set = false;
+    std::string art_leaf, art_leaf_lower;
 };
 
 }  // namespace dauntless::combat

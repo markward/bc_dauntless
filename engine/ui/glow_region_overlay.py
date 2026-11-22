@@ -265,7 +265,7 @@ def build_part_box_overlay(ship, name, box) -> List[dict]:
     The rotation is taken by transforming the centre AND the three
     half-extent tips through `part_transform_point(..., part=name)` -- the
     same function every mount uses, reading the same
-    `ship._articulation_poses`. Deliberately not a second way of asking what
+    the ship's pose state (`articulation.pose_for_part`). Deliberately not a second way of asking what
     pose the part is in: one source of truth is what the wings-down /
     pins-up bug cost. A part with no pose (the head), an unrigged hull, or a
     severed part all fall out as the identity, so the box is simply drawn at

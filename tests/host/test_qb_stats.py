@@ -1,6 +1,7 @@
 """Stats probe against real SDK hardpoints. Values: roadmap 'Scale-bar reference
 values' (Warbird hull 24,000; Sovereign shield total 49,500)."""
 import pytest
+from tests.helpers import art_members
 
 pytest.importorskip("_dauntless_host")
 
@@ -82,19 +83,19 @@ def test_probe_restores_articulated_part_snapshot(sdk):
     from engine.quickbattle import stats
     from engine.appc import articulated_part
 
-    real_before = dict(articulated_part._BY_LEAF)
+    real_before = articulated_part.snapshot()
     # A real part: the store pushes every write to the native rig store
     # (Stage 3c Task 11), which reads the part's poses.
     sentinel = articulated_part.ArticulatedPartProperty_Create("Sentinel")
     try:
-        articulated_part._BY_LEAF["galaxy"] = (sentinel,)
-        before = dict(articulated_part._BY_LEAF)
+        art_members.set_rig("galaxy", (sentinel,))
+        before = articulated_part.snapshot()
         stats.probe("Galaxy")
-        assert articulated_part._BY_LEAF == before
-        assert articulated_part._BY_LEAF["galaxy"][0] is sentinel
+        assert articulated_part.snapshot() == before
+        assert articulated_part.parts_for_leaf("galaxy")[0] is sentinel
     finally:
-        articulated_part._BY_LEAF.clear()
-        articulated_part._BY_LEAF.update(real_before)
+        articulated_part.snapshot().clear()
+        articulated_part.snapshot().update(real_before)
 
 
 def test_cache_and_playable_maxima(sdk):

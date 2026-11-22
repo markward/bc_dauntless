@@ -102,12 +102,6 @@ class ObjectClass(TGEventHandlerObject):
     descriptor or attribute holds a family member: a reader calls the App
     method (or the `_dauntless_host.object_*` engine reads)."""
 
-    # The hardpoint leaf (ShipClass sets it; articulation.leaf_for caches
-    # it): a write marks the row for the part-slot resolution (native_combat
-    # THE PENDING SET). Absent until written. Articulation's (Task 16), not
-    # a family member: it holds a Python value and pushes on a write.
-    _articulation_leaf = native_combat.PartLeafField()
-
     def __init__(self):
         super().__init__()
         # The transform slot is owned by the object's NATIVE BASE

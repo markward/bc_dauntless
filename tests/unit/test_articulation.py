@@ -13,6 +13,7 @@ import pytest
 
 from engine.appc import articulation, part_pose
 from tests.helpers.articulation_stage import rig_store  # noqa: F401
+from tests.helpers import art_members
 
 
 # ── The rig itself ───────────────────────────────────────────────────────────
@@ -276,13 +277,13 @@ class _PosedShip:
     swung)."""
 
     def __init__(self, deflection, leaf="birdofprey"):
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
+        art_members.set_leaf(self, leaf)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(leaf)
-        }
+        })
 
 
 def test_transform_is_identity_at_rest():

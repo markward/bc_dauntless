@@ -24,6 +24,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 UNRIGGED_LEAF = "spvgizmotest"
 
@@ -69,8 +70,8 @@ class _Ship:
 
     def __init__(self):
         self._hull = _FakeSubsystem()
-        self._articulation_leaf = UNRIGGED_LEAF
-        self._articulation_poses = {}
+        art_members.set_leaf(self, UNRIGGED_LEAF)
+        art_members.put(self, poses={})
 
     def GetHull(self):
         return self._hull
@@ -265,14 +266,14 @@ def test_pose_move_adds_to_the_translation(make_panel):
     p._end_axis_drag()
     want = (0.1, 0.0, 0.05, 0.0, 30.0, 0.0)
     assert _pose6(p, "left wing", "warp") == pytest.approx(want)
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(
         _pose6(p, "left wing", "warp")), "the preview follows the drag"
 
     # The stepper translates the pose too, and the preview follows.
     assert p.dispatch_event('coord_nudge:{"axis":1,"delta":-0.02}') is True
     want = (0.1, -0.02, 0.05, 0.0, 30.0, 0.0)
     assert _pose6(p, "left wing", "warp") == pytest.approx(want)
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(
         _pose6(p, "left wing", "warp"))
     assert p._pending_part["left wing"]["anchor"] == anchor, (
         "moving a pose never moves the anchor")
@@ -281,7 +282,7 @@ def test_pose_move_adds_to_the_translation(make_panel):
     p.dispatch_event("undo")
     p.dispatch_event("undo")
     assert _pose6(p, "left wing", "warp") == pytest.approx(warp)
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(
         _pose6(p, "left wing", "warp"))
 
 
@@ -309,7 +310,7 @@ def test_move_panel_shows_the_posed_anchor_and_a_nudge_moves_it_exactly(
             assert pose1[0][i][j] == pytest.approx(pose0[0][i][j], abs=1e-12)
     c = p.transform_coords()
     assert (c["x"], c["y"], c["z"]) == pytest.approx(q1, abs=1e-12)
-    _assert_pose_close(ship._articulation_poses["left wing"], pose1)
+    _assert_pose_close(art_members.poses(ship)["left wing"], pose1)
 
 
 def _mx(v):
@@ -337,7 +338,7 @@ def test_coord_mirror_reflects_the_posed_anchor_and_keeps_the_rotation(
     assert got6[3:] == pytest.approx(warp[3:], abs=1e-12), "R unchanged"
     got = part_pose.pose_from6(got6)
     assert part_pose.apply(got, anchor) == pytest.approx(_mx(q0), abs=1e-12)
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
 
 
 def test_rotate_mirror_flips_the_swing_about_the_held_posed_anchor(make_panel):
@@ -360,7 +361,7 @@ def test_rotate_mirror_flips_the_swing_about_the_held_posed_anchor(make_panel):
     got = part_pose.pose_from6(got6)
     assert part_pose.apply(got, anchor) == pytest.approx(q0, abs=1e-12), (
         "the hinge the part is drawn at does not move")
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
     vals = p.rotate_values()
     assert [f["value"] for f in vals["fields"]] == pytest.approx(
         [10.0, -20.0, -30.0])
@@ -384,12 +385,12 @@ def test_action_row_mirror_on_a_pose_is_both_in_one_undo_step(make_panel):
     assert got6[3:] == pytest.approx((10.0, -20.0, -30.0), abs=1e-12)
     got = part_pose.pose_from6(got6)
     assert part_pose.apply(got, anchor) == pytest.approx(_mx(q0), abs=1e-12)
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
     assert len(p._undo_stack) == depth + 1, "one undo step"
 
     p.dispatch_event("undo")
     assert _pose6(p, "left wing", "warp") == warp
-    _assert_pose_close(ship._articulation_poses["left wing"],
+    _assert_pose_close(art_members.poses(ship)["left wing"],
                        part_pose.pose_from6(warp))
 
 
@@ -460,8 +461,8 @@ def test_copy_paste_mirror_makes_the_exact_mirror_twin(make_panel):
     assert _pose6(p, "right wing", "warp") == p_r6
     assert p._effective_part("right wing")["anchor"] == a_r
     # And the preview shows the twin: both parts posed in Warp.
-    _assert_pose_close(ship._articulation_poses["left wing"], pose_l)
-    _assert_pose_close(ship._articulation_poses["right wing"], pose_r)
+    _assert_pose_close(art_members.poses(ship)["left wing"], pose_l)
+    _assert_pose_close(art_members.poses(ship)["right wing"], pose_r)
 
 
 def test_coord_paste_refuses_across_part_kinds(make_panel):
@@ -525,7 +526,7 @@ def test_pose_ring_drag_rotates_about_the_posed_anchor(make_panel):
     _assert_pose_close(got, part_pose.hinge_pose(anchor, (0, 1, 0), 45.0))
     assert part_pose.apply(got, anchor) == pytest.approx(anchor, abs=1e-12), (
         "the posed anchor stays put")
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
 
     # The rotation is about the GRAB-time anchor from the GRAB-time pose:
     # a second frame of the same drag replaces the first, it does not add.
@@ -535,7 +536,7 @@ def test_pose_ring_drag_rotates_about_the_posed_anchor(make_panel):
     p._end_axis_drag()
     got = part_pose.pose_from6(_pose6(p, "left wing", "warp"))
     _assert_pose_close(got, part_pose.hinge_pose(anchor, (0, 1, 0), 65.0))
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
 
 
 def test_pose_ring_drag_pivots_on_the_posed_anchor_not_the_rest_anchor(
@@ -592,7 +593,7 @@ def test_rotate_values_show_and_edit_the_euler_angles(make_panel):
     assert part_pose.apply(got, anchor) == pytest.approx(q0, abs=1e-9)
     assert [f["value"] for f in p.rotate_values()["fields"]] == pytest.approx(
         [10.0, 20.0, 35.0])
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(
         _pose6(p, "left wing", "warp")), "the preview follows the edit"
 
     # Copy / paste carry the three angles between poses.
@@ -624,7 +625,7 @@ def test_rotate_nudge_holds_the_posed_anchor(make_panel):
     got = part_pose.pose_from6(_pose6(p, "left wing", "warp"))
     _euler_matches(got, 15.0, 0.0, 40.0)
     assert part_pose.apply(got, anchor) == pytest.approx(q0, abs=1e-9)
-    _assert_pose_close(ship._articulation_poses["left wing"], got)
+    _assert_pose_close(art_members.poses(ship)["left wing"], got)
 
 
 def test_rotate_paste_holds_the_posed_anchor(make_panel):

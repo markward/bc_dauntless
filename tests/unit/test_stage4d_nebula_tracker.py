@@ -18,6 +18,7 @@ gone rule (Review Focus 2), multiplicity (3), an overriding nebula type
 (R5, 4) and row-less ships (R4, 5).
 """
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+import _dauntless_host as _h
 import math
 import random
 import sys
@@ -519,11 +520,11 @@ def test_a_set_with_no_nebula_restores_the_scaled_range_once():
     pset.AddObjectToSet(n2, "N2")
     _run_one(tracker, pset)
     assert sensor.GetBaseSensorRange() == 1000.0
-    assert a._nebula_sensor_saved
+    assert _h.nebula_sensor_state(a)[0]
     pset.RemoveObjectFromSet("N2")
     _run_one(tracker, pset)
     assert sensor.GetBaseSensorRange() == 2000.0
-    assert not a._nebula_sensor_saved
+    assert not _h.nebula_sensor_state(a)[0]
     assert not tracker.inside_any(a)
 
 
@@ -569,7 +570,7 @@ def test_the_native_entries_have_their_frozen_layouts():
     _h.combat_nebula_step(pset, 1.0 / 16.0)
     a.SetTranslateXYZ(0.0, 500.0, 0.0)
     _h.combat_nebula_step(pset, DT)
-    b._nebula_sensor_saved = True
+    _h.nebula_sensor_scale(b, 1.0)   # scaled (the saved flag set)
     pset.RemoveObjectFromSet("N0")
     _h.combat_nebula_step(pset, DT)
     taken = _h.combat_effect_take()

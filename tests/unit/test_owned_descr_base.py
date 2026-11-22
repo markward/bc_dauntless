@@ -151,7 +151,7 @@ C_KINDS = (nc.OwnedField, nc.OwnedScalar,
 #: Kinds that keep a Python `__get__` of their own (the C base serves none
 #: of their reads).
 PY_KINDS = (nc._OwnedAggregate, nc.OwnedOptView,
-            nc.OwnedPoseMap, nc.EngageStateField,
+            nc.EngageStateField,
             nc.OwnedSpeedSetpoint, nc.OwnedTurnGoal, nc.OwnedKept,
             nc.OwnedKeptPresence)
 

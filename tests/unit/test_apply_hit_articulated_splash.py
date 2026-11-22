@@ -22,6 +22,7 @@ from engine.appc.combat import _apply_hit as apply_hit
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.subsystems import subsystem_world_position
 import App
+from tests.helpers import art_members
 
 STAR_CANNON = (1.008, 0.450, -0.670)   # BoP starboard wingtip, rest pose
 
@@ -49,13 +50,13 @@ class _Ship(App.TGEventHandlerObject):
         super().__init__()
         self._hull = subs[0]
         self._subs = list(subs)
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
         from engine.appc import part_pose
-        self._articulation_poses = {
+        art_members.put(self, poses={
             p.GetName(): (p.pose_for("cruise") if wings_up
                           else part_pose.IDENTITY)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
         self.damaged = []
 
     def GetHull(self):          return self._hull

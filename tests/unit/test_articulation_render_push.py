@@ -22,6 +22,7 @@ from engine.core.native_transform_buffer import NativeTransformBuffer
 from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, rigged_ship, step_articulation)
 from tests.unit.test_render_transform_binding import _FakeRenderer, _Obj
+from tests.helpers import art_members
 
 LEAF = "renderpushtest"
 IID = 7
@@ -145,7 +146,7 @@ def test_render_sync_no_longer_pushes_articulation(rig, pushes, monkeypatch):
                         lambda *a: True)
     monkeypatch.setattr(host_io, "set_instance_sim_source", lambda *a: True)
     player = _Obj()
-    player._articulation_leaf = LEAF
+    art_members.set_leaf(player, LEAF)
     session = host_loop.MissionSession("t")
     session.ship_instances[player] = IID
     session.player = player

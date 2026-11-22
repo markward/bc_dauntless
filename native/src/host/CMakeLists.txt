@@ -20,6 +20,8 @@ set(HOST_BINDINGS_SOURCES
     native_base.cc
     properties_native.cc
     objects_native.cc
+    nebula_sensor.cc
+    articulation_native.cc
     object_ids.cc
     set_members.cc
     owned_descr.cc
@@ -100,6 +102,12 @@ set(HOST_BINDINGS_SOURCES
 #   objects_native.cc    the ObjectClass family (C runtime phase 2 Task 8):
 #                        AlignToVectors, RandomOrientation, LineCollides and
 #                        GetRandomPointOnModel, the deleted Python's maths
+#   articulation_native.cc  articulation (C runtime phase 2 Task 16): the
+#                        part_pose maths, the swing spreads, the box
+#                        distances, the deleted Python's arithmetic
+#   nebula_sensor.cc     a ship's nebula sensor scale (C runtime phase 2
+#                        Task 16): `base * clamp01(density)`, the deleted
+#                        Python's product
 #   contacts_refresh.cc  the contact distances (Stage 11+12 E2): the
 #                        squared distance, its pow(x, 0.5) and the radius
 #                        subtraction, perception.refresh_distances' deleted
@@ -202,6 +210,8 @@ set(DAUNTLESS_HOST_EXACT_FP_SOURCES
     subsystem_match.cc
     properties_native.cc
     objects_native.cc
+    nebula_sensor.cc
+    articulation_native.cc
 )
 foreach(_exact_src IN LISTS DAUNTLESS_HOST_EXACT_FP_SOURCES)
     if(MSVC)

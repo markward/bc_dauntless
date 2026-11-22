@@ -1360,7 +1360,6 @@ tests/unit/test_k1_session_native.py::test_session_enters_no_python_frame_when_i
 tests/unit/test_k1_session_native.py::test_stale_cannon_module_is_repushed
 tests/unit/test_k1_session_native.py::test_stale_part_slots_are_resolved
 tests/unit/test_k1_session_native.py::test_the_k1_session_body_runs_under_engine
-tests/unit/test_k1_session_native.py::test_the_part_poll_check_reads_the_weak_dict_in_place
 tests/unit/test_k1_session_native.py::test_the_python_names_are_one_statement_forwarders
 tests/unit/test_k1_session_native.py::test_tractor_start_writes_intent_before_the_session
 tests/unit/test_k2_rest_vectors.py::test_case_replays

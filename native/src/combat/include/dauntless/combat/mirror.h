@@ -737,10 +737,11 @@ using Rig = std::vector<RigPart>;
 // its place, a removal closes the gap, a new name goes last: Python dict
 // order). Any name, rig or not (the SPV forces poses by name). The native
 // articulation step (articulation_step.h) steps it for a ship with a row.
-// OWNED by the row (Stage 3c Task 13, spec 6.3): Python reads it through
-// native_combat.OwnedPoseMap (a fresh read-only mapping per read) and writes
-// either dict whole (set_art_poses / set_art_transitions); a row about to be
-// freed hands it back into the ship's __dict__. KEPT APART from
+// The ship's native record's member (C runtime phase 2 Task 16; Stage 3c
+// Task 13 owned it by the row): native/src/host/articulation_native.h reads
+// it (a fresh dict per read) and writes either dict whole (set_art_poses /
+// set_art_transitions); a row about to be freed parks it with the record
+// (objects_native.h THE PARKED RECORD). KEPT APART from
 // ObjectRow::part_poses, the pose table the kernels read, which the step
 // derives from it.
 struct ArtPoseEntry {

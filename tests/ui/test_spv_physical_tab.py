@@ -11,12 +11,15 @@ import json
 
 import pytest
 
+import _dauntless_host as _h
+
 import App
 from engine.appc import part_severance, physical_parents
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.properties import TGModelProperty, TGModelPropertySet
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 _LEAF = "spvphysicaltest"
 
@@ -77,8 +80,8 @@ class _Sub:
 class _Ship:
     def __init__(self, lights=()):
         self._hull = _Sub()
-        self._articulation_leaf = _LEAF
-        self._articulation_poses = {}
+        art_members.set_leaf(self, _LEAF)
+        art_members.put(self, poses={})
         self._pset = TGModelPropertySet()
         for p in lights:
             self._pset.AddToSet("Scene Root", p)
@@ -563,11 +566,11 @@ def test_overlay_holds_only_pending_after_save(make_panel, live):
     p = make_panel(descs)
     _act(p, "move", key="sub:0", part="birdofprey")
     assert p.dispatch_event("save") is True
-    assert physical_parents._preview.get(_LEAF) is None
+    assert _h.art_preview(_LEAF) is None
     _act(p, "move", key="sub:1", part="head")
-    assert physical_parents._preview.get(_LEAF) == {"Warp Engines": "head"}
+    assert _h.art_preview(_LEAF) == {"Warp Engines": "head"}
     assert p.dispatch_event("cancel") is True
-    assert physical_parents._preview.get(_LEAF) is None
+    assert _h.art_preview(_LEAF) is None
 
 
 def test_failed_save_applies_nothing(make_panel, live, monkeypatch):

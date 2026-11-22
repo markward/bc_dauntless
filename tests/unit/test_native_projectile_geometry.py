@@ -54,6 +54,7 @@ from tests.helpers import oracle_k3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.unresolved_frame import unresolve_frame  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
 
 SEED = 20261101
 CASES = 2000
@@ -462,8 +463,8 @@ def test_steer_point_posed_pick_matches(world):
         if i % 2:
             articulation.force_part_pose(target, "probe part", hinge)
         else:
-            target._articulation_poses = {}
-        assert bool(getattr(target, "_articulation_poses", None)) \
+            art_members.put(target, poses={})
+        assert bool(art_members.poses(target)) \
             == bool(i % 2)
         mode = i % 10
         if mode == 9:                 # every signed zero kept end to end

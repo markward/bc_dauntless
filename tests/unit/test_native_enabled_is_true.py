@@ -36,6 +36,5 @@ def test_truthy_but_not_true_flag_is_not_configured(monkeypatch):
     # ... and a mirror-wide push is a no-op.
     nc.push_globals()
     nc.push_player()
-    nc.push_art_dev_override()
     nc.bump_part_gen()
     assert pushes == []

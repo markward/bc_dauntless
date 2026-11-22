@@ -31,6 +31,7 @@ from engine.appc.ships import ShipClass
 from engine.systems.frames import shifted
 from tests.helpers.shielded_ship import make_shielded_ship
 from tests.unit.test_hull_bounds_parts import BODY_PT, WING_PT, _nif, _pose
+from tests.helpers import art_members
 
 N = 500
 NAN = float("nan")
@@ -336,7 +337,7 @@ def test_piece_overlap_exact_ties_and_cull_boundary():
 
 def _rigged(rng):
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     hb.cache_hull_bound_spheres(
         ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
@@ -504,7 +505,7 @@ def test_all_pieces_severed_is_a_miss_not_broad_phase():
     fall back to the bounding spheres."""
     from engine.appc import part_severance as ps
     ship = ShipClass()
-    ship._articulation_leaf = "birdofprey"
+    art_members.set_leaf(ship, "birdofprey")
     ship.SetRadius(2.0)
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]

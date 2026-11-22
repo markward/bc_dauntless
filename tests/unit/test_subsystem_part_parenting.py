@@ -17,6 +17,7 @@ import pytest
 from engine.appc.articulation import part_transform_point
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.subsystems import subsystem_world_position
+from tests.helpers import art_members
 
 
 class _Sub:
@@ -41,13 +42,13 @@ class _Ship:
 
     def __init__(self, deflection, leaf="birdofprey"):
         from engine.appc import articulation, part_pose
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
+        art_members.set_leaf(self, leaf)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(leaf)
-        }
+        })
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

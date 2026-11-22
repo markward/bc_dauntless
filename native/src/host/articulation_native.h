@@ -1,0 +1,103 @@
+// native/src/host/articulation_native.h
+//
+// ARTICULATION IS C (C runtime phase 2 Task 16, Track 4; spec docs/
+// superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md §3
+// "Pulled in", §10; recon docs/superpowers/plans/2026-11-21-c-runtime-
+// phase2-recon/r4-travel-sweep.md A5). The feature is OUR DESIGN (BC has
+// no articulation surface; engine/appc/articulation.py's docstring has the
+// model). What used to be Python logic over the native articulation step's
+// state is here, operand for operand (the deleted Python's arithmetic:
+// -ffp-contract=off, Python's min / max, libm called alone, every sum a
+// left-to-right loop from 0.0):
+//
+//   THE POSE MATH (engine/appc/part_pose.py's bodies): a pose is (R, t), R
+//   a tuple of three ROW tuples, t a 3-tuple, drawing x at R.x + t. The
+//   module binds these functions (part_pose_*); the step's own math
+//   (articulation_step.h) is shared, not copied.
+//
+//   THE TEMPLATE (engine/appc/articulated_part.py ArticulatedPartProperty):
+//   a native record inside the object (ArticulatedPartBase, a C base type
+//   the Python class derives: its struct owns the record, freed with it;
+//   no handle, no row). Its setters, pose_for / pose6_for /
+//   authored_states and the anchor / transition_seconds / break_fraction
+//   reads are C (methods/articulation.def; the reads are the base type's
+//   getset). A hardpoint file calls the setters (the SDK-shaped template
+//   surface, r4 A8).
+//
+//   THE RIG STORE (the deleted articulated_part._BY_LEAF): leaf -> the
+//   templates a snapshot holds, in insertion order (a dict's), each held
+//   strongly (process-lifetime, as the module dict was; bounded by the
+//   classes). Every change pushes the leaf's rig to the combat mirror by
+//   value (Mirror::set_rig; a rig whose math raises is marked
+//   unrepresentable and logged once, as push_rig did), and a pose-shaping
+//   setter of a held template re-pushes every leaf holding it. A snapshot,
+//   restore or reset counts a generation and bumps the part-slot generation.
+//
+//   THE SHIP'S LEAF (the deleted ObjectClass._articulation_leaf
+//   PartLeafField): a member of the ship's record (ObjectMembers art_leaf;
+//   unset = not resolved, "" = resolved with no rig), its row's interned
+//   leaf id kept with it. leaf_for resolves it once, calling the ship
+//   script's GetShipStats through engine.appc.override_routing (SDK script
+//   code). A write calls native_combat._art_leaf_written (the part-slot
+//   resolution's bookkeeping, the bridge's: Task 20).
+//
+//   THE QUERIES (the deleted articulation.py bodies): posed_part_names,
+//   pose_for_part, transitions_of, time_to_reach, detachable_for,
+//   part_transform_point / _vector and the forced poses (force_pose,
+//   force_part_pose, force_state_poses: the SPV's event edges), over the
+//   ship's record (its row, or the parked record) and the rig store. The
+//   dev override is C's (the step's Globals art_dev_override).
+//
+//   THE ATTRIBUTION TABLE (the deleted articulation._derived_boxes /
+//   _leaf_models, part_severance._mount_parts, physical_parents._preview /
+//   _warned): per leaf, the part boxes and the model handle learned at
+//   realize from the render instance (part_boxes_for(leaf, iid):
+//   renderer::model_parts), the authored-point answers the model gave
+//   (renderer::nearest_model_part, cached per (leaf, point rounded to 6
+//   places) for the process), and the SPV's physical-parent preview
+//   overlay. part_for_point (the box rule), part_for_mount, part_for_live_
+//   point, part_for_property and source_for read it.
+//
+// Python still called, by name at call time (each the engine's own Python
+// or SDK script code, not an App method): override_routing.
+// hardpoint_leaf_for_ship (the leaf), part_severance.is_detached (the
+// severed parts: Task 12's), native_combat.bump_part_gen / _log_once /
+// _art_leaf_written (the bridge's part-slot bookkeeping: Task 20). A part
+// or property given by the caller that is no template / native property is
+// asked by attribute (GetName / GetPhysicalParent: a test double, a
+// physical_parents.PropRef).
+//
+// THE MAIN-THREAD RULE (objects_native.h): every write (a template setter,
+// the store, a ship's leaf and pose state, the dev override, the
+// attribution table) refuses off the main thread with RuntimeError, checked
+// FIRST, nothing written. Reads answer anywhere. The GIL is held.
+#pragma once
+
+#include <Python.h>
+
+namespace dauntless::host::articulation {
+
+// Readies ArticulatedPartBase and adds it and the module functions
+// (articulation_native.cc lists them) to `module`. 0, or -1 with an error.
+int install(PyObject* module);
+
+// ── The method table's C functions (methods/articulation.def) ──────────────
+PyObject* set_pivot(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                    PyObject* kwnames);
+PyObject* set_axis(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                   PyObject* kwnames);
+PyObject* set_state_angle(PyObject* self, PyObject* const* args,
+                          Py_ssize_t nargs, PyObject* kwnames);
+PyObject* set_detach_fraction(PyObject* self, PyObject* v);
+PyObject* get_name(PyObject* self, PyObject*);
+PyObject* set_anchor(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                     PyObject* kwnames);
+PyObject* set_transition_seconds(PyObject* self, PyObject* v);
+PyObject* set_state_pose(PyObject* self, PyObject* const* args,
+                         Py_ssize_t nargs, PyObject* kwnames);
+PyObject* set_break_fraction(PyObject* self, PyObject* v);
+PyObject* pose6_for(PyObject* self, PyObject* state);
+PyObject* pose_for(PyObject* self, PyObject* state);
+PyObject* authored_states(PyObject* self, PyObject*);
+
+}  // namespace dauntless::host::articulation

@@ -3,15 +3,22 @@
 Hardpoint mounts (where a weapon is drawn and fires from), the subsystems a
 severed part takes with it, and emitter + running lights all ask the same
 question, so they all go through `part_severance.part_for_mount`. It asks the
-model's own geometry (`host_io.model_nearest_part`: the part whose rest-pose
+model's own geometry (renderer::nearest_model_part: the part whose rest-pose
 triangles are nearest) because box containment cannot answer it on the LC
 Intrepid: the hull's box spans the nacelles, and a nacelle's box covers the
 hull-mounted ventral aft phasers. Weapon-HIT attribution keeps the box rule.
+
+C runtime phase 2 Task 16: the rule is C (native/src/host/
+articulation_native.h THE ATTRIBUTION TABLE) and asks the renderer's model
+directly, which no headless test has; the model's answers are seeded into
+the table instead (tests/helpers/art_members.set_mount_part: what a
+realized model would have answered, cached per leaf and rounded point).
 """
 import pytest
 
-from engine import host_io, host_loop
+from engine import host_loop
 from engine.appc import articulated_part, articulation, part_pose, part_severance
+from tests.helpers import art_members
 
 # Measured on LCintrepid.nif (ship units, node transforms applied).
 _BOXES = {
@@ -45,19 +52,23 @@ def _rig():
     return tuple(rig)
 
 
+_POINTS = (PORT_WARP, PORT_NACELLE_LIGHT, VENTRAL_AFT_PORT)
+
+
 @pytest.fixture
-def native(monkeypatch):
-    calls = []
+def geometry(monkeypatch):
+    """The fixture leaf's rig and boxes, and a model handle known for it
+    (an unloaded one: no answer of its own)."""
+    art_members.patch_rig(monkeypatch, _LEAF, _rig())
+    art_members.patch_boxes(monkeypatch, _LEAF, _BOXES)
+    art_members.patch_model(monkeypatch, _LEAF, _MODEL)
 
-    def nearest(model, point):
-        calls.append((model, tuple(point)))
-        return _truth(point) if model == _MODEL else ""
 
-    monkeypatch.setitem(articulated_part._BY_LEAF, _LEAF, _rig())
-    monkeypatch.setitem(articulation._derived_boxes, _LEAF, _BOXES)
-    monkeypatch.setitem(articulation._leaf_models, _LEAF, _MODEL)
-    monkeypatch.setattr(host_io, "model_nearest_part", nearest)
-    return calls
+@pytest.fixture
+def native(geometry):
+    """...and the model's answers for the fixture's points, in the table."""
+    for p in _POINTS:
+        art_members.set_mount_part(_LEAF, p, _truth(p))
 
 
 class _Sub:
@@ -76,7 +87,7 @@ class _Sub:
 
 class _Ship:
     def __init__(self, subs=()):
-        self._articulation_leaf = _LEAF
+        art_members.set_leaf(self, _LEAF)
         self._subs = list(subs)
 
     def _iter_subsystems(self):
@@ -92,13 +103,13 @@ def _warp_pose():
 def test_box_rule_gets_these_points_wrong():
     """Why this exists: the weapon-hit rule leaves the warp mount and the
     phaser unattributed and gives the nacelle light to the hull."""
-    articulation._derived_boxes[_LEAF] = _BOXES
+    art_members.set_boxes(_LEAF, _BOXES)
     try:
         assert part_severance.part_for_point(_LEAF, PORT_WARP) is None
         assert part_severance.part_for_point(_LEAF, VENTRAL_AFT_PORT) is None
         assert part_severance.part_for_point(_LEAF, PORT_NACELLE_LIGHT) == "hull"
     finally:
-        articulation._derived_boxes.pop(_LEAF, None)
+        art_members.set_boxes(_LEAF, None)
 
 
 def test_the_model_geometry_decides(native):
@@ -108,35 +119,41 @@ def test_the_model_geometry_decides(native):
 
 
 def test_answers_are_cached_per_leaf_and_point(native):
+    """The table is keyed by the point rounded to 6 places."""
     for _ in range(3):
-        part_severance.part_for_mount(_LEAF, PORT_WARP)
-    assert len(native) == 1
+        assert part_severance.part_for_mount(
+            _LEAF, (PORT_WARP[0] + 1e-9, PORT_WARP[1], PORT_WARP[2])) == \
+            "wing left"
+    assert {k for k in art_members.mount_parts() if k[0] == _LEAF} == {
+        (_LEAF, tuple(round(v, 6) for v in p)) for p in _POINTS}
 
 
-def test_without_a_loaded_model_it_falls_back_to_the_box_rule(native, monkeypatch):
-    monkeypatch.delitem(articulation._leaf_models, _LEAF)
-    for p in (PORT_WARP, VENTRAL_AFT_PORT, PORT_NACELLE_LIGHT):
+def test_without_a_loaded_model_it_falls_back_to_the_box_rule(geometry, monkeypatch):
+    art_members.patch_model(monkeypatch, _LEAF, None)
+    for p in _POINTS:
         assert part_severance.part_for_mount(_LEAF, p) == \
             part_severance.part_for_point(_LEAF, p)
-    assert native == []
+    assert not [k for k in art_members.mount_parts() if k[0] == _LEAF]
 
 
-def test_an_empty_native_answer_falls_back_and_is_not_cached(native, monkeypatch):
-    monkeypatch.setitem(articulation._leaf_models, _LEAF, 999)   # not _MODEL
+def test_an_empty_native_answer_falls_back_and_is_not_cached(geometry):
+    # The known model is not loaded: it answers "" -- the box rule, uncached.
     assert part_severance.part_for_mount(_LEAF, PORT_NACELLE_LIGHT) == "hull"
     assert part_severance.part_for_mount(_LEAF, PORT_NACELLE_LIGHT) == "hull"
-    assert len(native) == 2
+    assert not [k for k in art_members.mount_parts() if k[0] == _LEAF]
 
 
 def test_realizing_an_instance_records_the_leafs_model(monkeypatch):
-    monkeypatch.setitem(articulation._derived_boxes, _LEAF, _BOXES)
-    monkeypatch.setattr(host_io, "instance_model", lambda iid: 55)
-    articulation._leaf_models.pop(_LEAF, None)
-    try:
-        articulation.part_boxes_for(_LEAF, iid=object())
-        assert articulation._leaf_models[_LEAF] == 55
-    finally:
-        articulation._leaf_models.pop(_LEAF, None)
+    """A foreign id (no InstanceId) learns nothing; what a real instance
+    learns, the model, is kept once (art_learn_leaf: realize's values)."""
+    import _dauntless_host as _h
+    art_members.patch_boxes(monkeypatch, _LEAF, _BOXES)
+    art_members.patch_model(monkeypatch, _LEAF, None)
+    articulation.part_boxes_for(_LEAF, iid=object())
+    assert articulation.leaf_model(_LEAF) is None
+    _h.art_learn_leaf(_LEAF, model=55)
+    _h.art_learn_leaf(_LEAF, model=56)          # kept once
+    assert articulation.leaf_model(_LEAF) == 55
 
 
 # ── every consumer uses it ───────────────────────────────────────────────────
@@ -207,10 +224,10 @@ def test_a_manual_pick_on_a_folded_nacelle_aims_at_the_cursor(native):
 def test_manual_offsets_never_scan_the_model_or_grow_the_cache(native):
     target = _Target([_Sub("Port Warp", PORT_WARP)])
     articulation.force_part_pose(target, "wing left", _warp_pose())
+    before = art_members.mount_parts()
     for i in range(50):
         _world(target, (-0.6 + i * 0.001, -1.0, -0.15))
-    assert native == []
-    assert part_severance._mount_parts == {}
+    assert art_members.mount_parts() == before
 
 
 def test_a_subsystem_lock_offset_follows_its_part_by_the_mount_rule(native):

@@ -29,6 +29,7 @@ from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import art_members
 
 
 
@@ -443,7 +444,7 @@ def test_posed_parts_flag_follows_force_pose(arena):
     hinge = part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0)
     assert _dump(galaxy)["has_posed_parts"] == 0
     articulation.force_part_pose(galaxy, "TestPart", part_pose.IDENTITY)
-    assert "TestPart" in galaxy._articulation_poses
+    assert "TestPart" in art_members.poses(galaxy)
     assert _dump(galaxy)["has_posed_parts"] == 0    # named, at identity
     articulation.force_part_pose(galaxy, "TestPart", hinge)
     assert _dump(galaxy)["has_posed_parts"] == 1
@@ -453,11 +454,11 @@ def test_posed_parts_flag_follows_force_pose(arena):
     # A rig appearing (the leaf's snapshot) moves nothing by itself; the
     # flag rises when tick_ship swings its part off identity (no target:
     # cruise), and a rig going leaves the swung pose, which still counts.
-    saved = dict(articulated_part._BY_LEAF)
+    saved = articulated_part.snapshot()
     try:
         part = articulated_part.ArticulatedPartProperty("rigpart")
         part.SetStatePose("cruise", 0.0, 0.0, 0.1, 0.0, 0.0, 10.0)
-        galaxy._articulation_leaf = "rigtest_leaf"
+        art_members.set_leaf(galaxy, "rigtest_leaf")
         articulated_part.restore({"rigtest_leaf": (part,)})
         assert _dump(galaxy)["has_posed_parts"] == 0
         step_articulation(galaxy, 1.0 / 60.0)
@@ -557,11 +558,11 @@ def test_posed_flag_does_not_cache_a_rigless_leaf_for_a_scriptless_ship():
     for good."""
     nc.configure({})
     ship = App.ShipClass_Create("Scriptless")
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
     assert nc._posed_flag(ship) == 0
     nc.push_posed_parts(ship)
     nc.reclassify(ship)
-    assert ship.__dict__["_articulation_leaf"] is None
+    assert art_members.leaf(ship) is None
 
 
 def test_pulse_cache_reset_is_lazy_and_audit_resolves_independently(

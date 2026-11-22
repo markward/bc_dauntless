@@ -60,6 +60,7 @@ from engine.appc import part_severance  # noqa: E402
 from engine.appc import subsystems as ss  # noqa: E402
 from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, both,  # noqa: E402
                                        check_posed, report)
+from tests.helpers import art_members
 
 BOP_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "BirdOfPrey"
            / "BirdOfPrey.nif")
@@ -113,9 +114,7 @@ def forget_model(scene, mp):
     cached from it) forgotten, through `mp` (back when the arm closes), so
     every slot first resolves by the box rule."""
     assert articulation.leaf_model(LEAF), "realize did not learn the model"
-    mp.delitem(articulation._leaf_models, LEAF)
-    for key in [k for k in part_severance._mount_parts if k[0] == LEAF]:
-        mp.delitem(part_severance._mount_parts, key)
+    art_members.patch_forget_leaf(mp, LEAF)
     scene.stats["model_moved"] = 0
     scene.stats["model_hits_before"] = 0
 

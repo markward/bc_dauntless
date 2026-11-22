@@ -463,7 +463,8 @@ def model_nearest_part(model, point) -> str:
     rest pose) on loaded model `model` (a model handle, see
     `instance_model`), or "" when headless, unloaded or partless. Use
     `part_severance.part_for_mount`, which caches and falls back, rather
-    than calling this directly."""
+    than calling this directly (its C rule asks the renderer itself: C
+    runtime phase 2 Task 16, articulation_native.h)."""
     if _h is None:
         return ""
     return _h.model_nearest_part(model, tuple(float(v) for v in point))

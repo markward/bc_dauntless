@@ -71,6 +71,7 @@ from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 
@@ -1043,7 +1044,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 

@@ -2051,12 +2051,12 @@ def _reset_leakable_engine_globals_body():
         _host_groups.object_groups_unlist()
     except Exception:
         pass
-    # Bird of Prey articulated-part snapshot: production populates
-    # articulated_part._BY_LEAF["birdofprey"] via sdk_overrides.on_sdk_module_exec,
-    # fired only when a real ship goes through the SDK loader (loadspacehelper
-    # .CreateShip). Every test double in the part-articulation suite sets
-    # `_articulation_leaf = "birdofprey"` directly and never goes through that
-    # loader, so it is seeded here.
+    # Bird of Prey articulated-part snapshot: production populates the rig
+    # store's "birdofprey" entry via sdk_overrides.on_sdk_module_exec, fired
+    # only when a real ship goes through the SDK loader (loadspacehelper
+    # .CreateShip). Every test double in the part-articulation suite sets its
+    # leaf to "birdofprey" directly (tests/helpers/art_members.set_leaf) and
+    # never goes through that loader, so it is seeded here.
     #
     # Seeded from a FROZEN FIXTURE (bop_fixture_rig), never from the real
     # engine/appc/hardpoint_overrides.py. That file is AUTHORED DATA -- the
@@ -2070,7 +2070,7 @@ def _reset_leakable_engine_globals_body():
     # ran first decide what every later test saw, including a test that loads
     # a real BoP through the SDK loader and snapshots the real file.
     #
-    # Every other leaf is dropped first: _BY_LEAF is process-wide, one entry
+    # Every other leaf is dropped first: the store is process-wide, one entry
     # per hardpoint file, so a leaf a previous test seeded (or a junk value
     # it wrote) would otherwise reach every later test. Test-only: the game
     # never clears it on a mission swap (articulated_part.reset's docstring
@@ -2078,41 +2078,35 @@ def _reset_leakable_engine_globals_body():
     from engine.appc import articulated_part as _articulated_part
     _articulated_part.reset()
     try:
-        _articulated_part._BY_LEAF["birdofprey"] = bop_fixture_rig()
+        from tests.helpers import art_members as _art_members
+        _art_members.set_rig("birdofprey", bop_fixture_rig())
     except Exception:
         pass
-    # Bird of Prey per-part boxes: `articulation.part_boxes_for` now derives
-    # these from `host_io.model_nodes(iid)`, which needs a REAL renderer
-    # instance -- something no unit test can create. This seeds
-    # articulation._derived_boxes["birdofprey"] with the exact geometry the
+    # Bird of Prey per-part boxes: `articulation.part_boxes_for` derives
+    # these from the realized model (renderer::model_parts), which needs a
+    # REAL renderer instance -- something no unit test can create. This seeds
+    # the attribution table's "birdofprey" boxes with the exact geometry the
     # old hand-authored PART_BOXES constant used to carry (measured off
     # BirdOfPrey.nif — see docs/superpowers/specs/
     # 2026-09-23-ship-part-articulation-design.md section 2.4), so every part
     # -attribution test still exercises the real `part_for_point` /
-    # `part_boxes_for` code path, just against a pre-populated cache instead
-    # of a live model_nodes() call. Same self-healing membership check as the
-    # snapshot above: this dict is process-lifetime and never reset by
-    # production code (the geometry never changes), so this only ever does
-    # real work once.
+    # `part_boxes_for` code path, just against a pre-populated table instead
+    # of a live model. Seeded only when absent: the table is process-lifetime
+    # and never reset by production code (the geometry never changes).
     # Authored-point part answers (part_severance.part_for_mount) and the
-    # leaf -> model handles they query: both process-lifetime caches, so a
-    # test's fake geometry would otherwise answer for every later test.
+    # leaf -> model handles they query are both process-lifetime too, so a
+    # test's fake geometry would otherwise answer for every later test: they
+    # are forgotten every test (articulation_native.h THE ATTRIBUTION TABLE).
     try:
-        from engine.appc import articulation as _articulation_models
-        from engine.appc import part_severance as _part_severance_mod
-        _articulation_models._leaf_models.clear()
-        _part_severance_mod._mount_parts.clear()
-    except Exception:
-        pass
-    try:
-        from engine.appc import articulation as _articulation_mod
-        if "birdofprey" not in _articulation_mod._derived_boxes:
-            _articulation_mod._derived_boxes["birdofprey"] = {
+        import _dauntless_host as _art_host
+        _art_host.art_attribution_forget(models=True, mounts=True)
+        if not _art_host.art_part_boxes_for("birdofprey"):
+            _art_host.art_set_leaf_boxes("birdofprey", {
                 "head": ((-0.1010, 0.1377, -0.0885), (0.1010, 0.9044, 0.0747)),
                 "left wing": ((-1.0258, -0.6777, -0.7125), (-0.1236, 0.5344, 0.1862)),
                 "left wing01": ((0.1236, -0.6777, -0.7125), (1.0258, 0.5344, 0.1862)),
                 "birdofprey": ((-0.3112, -0.7044, -0.1331), (0.3137, 0.2922, 0.2125)),
-            }
+            })
     except Exception:
         pass
     # Rock catalogue: the Developer Options "Catalogue Rocks" toggle and the

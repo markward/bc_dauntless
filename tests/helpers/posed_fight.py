@@ -93,6 +93,7 @@ from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,
                                     check_weapon_state_paths,
                                     presented, round_trips,
                                     seed_every_rng, weapon_rows, xyz)
+from tests.helpers import art_members
 
 TICKS = 660
 #: The arms, told apart by identity (distinct empty environments: there is
@@ -439,7 +440,7 @@ class PosedFight:
         for _ in range(20):
             p = tuple(a + rng.uniform(0.2, 0.8) * (b - a)
                       for a, b in zip(lo, hi))
-            if (articulation._live_part(bop, None, p, False, None) == wing
+            if (art_members.live_part(bop, None, p, False, None) == wing
                     and part_severance.authored_mount_subsystem(bop, p)
                     is None):
                 return p

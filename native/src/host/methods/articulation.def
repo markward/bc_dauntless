@@ -1,0 +1,54 @@
+// native/src/host/methods/articulation.def -- the articulation family's
+// methods (C runtime phase 2 Task 16).
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), ENGINE(Class, Name, "Tnn:
+// why"), EXTENSION(Class, Name, "why"). The registry (method_table.cc) is
+// generated from it; c_getters.install asks for a class's entries. Edit here
+// only; tests/unit/test_method_table.py checks it against BC's surface.
+//
+// ArticulatedPartProperty (engine/appc/articulated_part.py) is OURS: BC has
+// no articulation surface, so every entry is an EXTENSION. Each is the
+// deleted Python method, over the template's native record
+// (articulation_native.h THE TEMPLATE). The anchor / transition_seconds /
+// break_fraction reads are its base type's getset, not table entries.
+
+// ── ArticulatedPartProperty: the BC-style hardpoint setters ────────────────
+METHOD(ArticulatedPartProperty, SetPivot, articulation::set_pivot, METH_FASTCALL | METH_KEYWORDS)
+DOC(ArticulatedPartProperty, SetPivot, "SetPivot(x, y, z): the legacy hinge's pivot, float() each; re-pushes every rig holding the part.")
+EXTENSION(ArticulatedPartProperty, SetPivot, "ours: the articulation authoring surface (legacy hinge), called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetAxis, articulation::set_axis, METH_FASTCALL | METH_KEYWORDS)
+DOC(ArticulatedPartProperty, SetAxis, "SetAxis(x, y, z): the legacy hinge's axis (ship-forward by default); re-pushes.")
+EXTENSION(ArticulatedPartProperty, SetAxis, "ours: the articulation authoring surface (legacy hinge), called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetStateAngle, articulation::set_state_angle, METH_FASTCALL | METH_KEYWORDS)
+DOC(ArticulatedPartProperty, SetStateAngle, "SetStateAngle(state, degrees): ValueError for a state not in STATES; re-pushes.")
+EXTENSION(ArticulatedPartProperty, SetStateAngle, "ours: the articulation authoring surface (legacy hinge), called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetDetachFraction, articulation::set_detach_fraction, METH_O)
+DOC(ArticulatedPartProperty, SetDetachFraction, "The legacy name of SetBreakFraction.")
+EXTENSION(ArticulatedPartProperty, SetDetachFraction, "ours: the articulation authoring surface (legacy), called by hardpoint files")
+METHOD(ArticulatedPartProperty, GetName, articulation::get_name, METH_NOARGS)
+DOC(ArticulatedPartProperty, GetName, "The NIF node name (the template name).")
+EXTENSION(ArticulatedPartProperty, GetName, "ours: the template name is the NIF node name")
+
+// ── The pose surface (spec 2026-09-25) ──────────────────────────────────────
+METHOD(ArticulatedPartProperty, SetAnchor, articulation::set_anchor, METH_FASTCALL | METH_KEYWORDS)
+DOC(ArticulatedPartProperty, SetAnchor, "SetAnchor(x, y, z): the swing centre (ship units, body frame); re-pushes.")
+EXTENSION(ArticulatedPartProperty, SetAnchor, "ours: the articulation authoring surface, called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetTransitionSeconds, articulation::set_transition_seconds, METH_O)
+DOC(ArticulatedPartProperty, SetTransitionSeconds, "The seconds a FULL swing takes; re-pushes.")
+EXTENSION(ArticulatedPartProperty, SetTransitionSeconds, "ours: the articulation authoring surface, called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetStatePose, articulation::set_state_pose, METH_FASTCALL | METH_KEYWORDS)
+DOC(ArticulatedPartProperty, SetStatePose, "SetStatePose(state, tx, ty, tz, rx, ry, rz): the state's rigid pose (ValueError for a state not in STATES); re-pushes.")
+EXTENSION(ArticulatedPartProperty, SetStatePose, "ours: the articulation authoring surface, called by hardpoint files")
+METHOD(ArticulatedPartProperty, SetBreakFraction, articulation::set_break_fraction, METH_O)
+DOC(ArticulatedPartProperty, SetBreakFraction, "The fraction of the ship's MAX hull accumulated ON this part that shears it.")
+EXTENSION(ArticulatedPartProperty, SetBreakFraction, "ours: the articulation authoring surface, called by hardpoint files")
+METHOD(ArticulatedPartProperty, pose6_for, articulation::pose6_for, METH_O)
+DOC(ArticulatedPartProperty, pose6_for, "(tx, ty, tz, rx, ry, rz) authored for `state`, or None; a legacy angle converts through the hinge.")
+EXTENSION(ArticulatedPartProperty, pose6_for, "ours: the pose surface the SPV and the step read")
+METHOD(ArticulatedPartProperty, pose_for, articulation::pose_for, METH_O)
+DOC(ArticulatedPartProperty, pose_for, "The part's pose (R rows, t) in `state`; the NIF pose (identity) when unset.")
+EXTENSION(ArticulatedPartProperty, pose_for, "ours: the pose surface the SPV and the step read")
+METHOD(ArticulatedPartProperty, authored_states, articulation::authored_states, METH_NOARGS)
+DOC(ArticulatedPartProperty, authored_states, "The STATES with an authored pose or angle, in STATES order.")
+EXTENSION(ArticulatedPartProperty, authored_states, "ours: the pose surface the SPV and the step read")

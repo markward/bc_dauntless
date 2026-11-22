@@ -1554,7 +1554,7 @@ def _articulate_emitter_light(ship, iid, spec, d, severed_mask=None):
     destroying the parent was the only thing that used to darken one.
 
     Still body frame out: the renderer places it through the hull's matrix
-    as before. The pose is the same `_articulation_poses` value
+    as before. The pose is the same pose-state value
     `_sync_ship_articulation` has pushed to the renderer, so the light
     and the drawn part cannot disagree. Decided per frame rather than cached
     at spawn: the boxes derive from `model_nodes(iid)`, which a spawn-time
@@ -6320,7 +6320,7 @@ class MissionSession:
     # Last articulation pose PUSHED per render instance id -- a tuple of
     # per-part pose 6-tuples, one per rigged part -- a re-push guard only,
     # exactly like slot_bindings. The authoritative pose lives on the ship
-    # (ShipClass._articulation_poses); this just stops a settled hull from
+    # (the ship's pose state); this just stops a settled hull from
     # re-crossing into C++ every frame.
     ship_articulation: dict[Any, tuple] = field(default_factory=dict)
     # The system map's planets and moons (system-frames Plan 3 Task 4),
@@ -9877,7 +9877,7 @@ def _sync_ship_articulation(session, ship, iid) -> None:
     THERE IS NO "forced pose" ARGUMENT HERE, deliberately. A forced pose --
     the Ship Property Viewer's NIF pose, or a selected {State}
     Transformation node's pose -- is applied to
-    `ship._articulation_poses` at the SPV's own event edges by
+    the ship's pose state (`articulation.pose_for_part`) at the SPV's own event edges by
     `articulation.force_pose`, so it arrives through the line below like
     every other pose. A second, render-side forcing path is what drew a Bird
     of Prey's wings down while every cannon pin floated at its stale raised
@@ -9952,7 +9952,7 @@ def _sync_spv_articulation(session, spv_panel) -> None:
 
     It pushes the ship's LIVE poses, exactly like the unfrozen path. It does
     NOT know about the forced state: the SPV writes the forced pose into
-    `ship._articulation_poses` at its event edges
+    the ship's pose state (`articulation.pose_for_part`) at its event edges
     (`articulation.force_pose` / `force_state_poses`, from the panel's open
     and its part-node selection -- `_sync_part_pose`), so by the
     time this runs the live poses ARE the forced ones. That is the whole

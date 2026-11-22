@@ -17,6 +17,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -418,12 +419,12 @@ class _RiggedShip(_FakeShip):
 
     def __init__(self):
         super().__init__()
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {}
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={})
 
 
 def _poses(ship):
-    return dict(ship._articulation_poses)
+    return dict(art_members.poses(ship))
 
 
 def test_opening_the_viewer_snaps_the_ship_to_the_ANCHOR_pose(make_panel):
@@ -432,9 +433,9 @@ def test_opening_the_viewer_snaps_the_ship_to_the_ANCHOR_pose(make_panel):
     from engine.appc import articulation, part_pose
     p, holder, _target = make_panel
     holder["ship"] = _RiggedShip()
-    holder["ship"]._articulation_poses = {
+    art_members.put(holder["ship"], poses={
         part.GetName(): part.pose_for("cruise")
-        for part in articulation.rig_for("birdofprey")}
+        for part in articulation.rig_for("birdofprey")})
     assert any(not part_pose.is_identity(v)
                for v in _poses(holder["ship"]).values()), "fixture check"
 

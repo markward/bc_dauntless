@@ -24,8 +24,10 @@ wing across a whole battle and it still comes off.
 
 from __future__ import annotations
 
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
-from engine.appc import articulation, native_combat, part_pose
+from engine.appc import articulation, native_combat
 from engine.core.ids import TGObject, implements
 
 
@@ -59,172 +61,45 @@ MODEL_TO_SHIP = 0.01          # = BC_MODEL_SCALE (host_loop). Multiply a
                                # -- record_hit does exactly that, below.
 
 
-def _distance_to_box(point, box) -> float:
-    """Euclidean distance from `point` to an AABB; 0.0 when inside."""
-    (lo, hi) = box
-    total = 0.0
-    for i in range(3):
-        if point[i] < lo[i]:
-            d = lo[i] - point[i]
-        elif point[i] > hi[i]:
-            d = point[i] - hi[i]
-        else:
-            continue
-        total += d * d
-    return total ** 0.5
-
-
-def part_for_point(leaf, point, iid=None):
-    """Which part a body-frame point in SHIP UNITS belongs to, or None.
-
-    ⚠️ SHIP units, not model units -- see MODEL_TO_SHIP above. A caller holding
-    a `world_to_body` result must scale it first; `record_hit` does.
-
-    `iid` is threaded through to `articulation.part_boxes_for` for the ONE
-    case that needs it: the very first time a leaf's derived boxes are asked
-    for. Once cached (per leaf, not per instance -- see that function's
-    docstring) every later caller, with or without an iid, gets the same
-    answer, so most call sites here never pass one.
-
-    None means "unattributed", which is the safe answer: an unattributed hit
-    behaves exactly as it did before this module existed.
-
-    Inside exactly one box wins outright. Inside SEVERAL is ambiguous and
-    resolves to None -- and that case is the norm near the hull, because a BoP's
-    wing boxes overlap the body box by design (the roots are embedded). Outside
-    every box, the nearest wins only by a decisive margin.
-    """
-    boxes = articulation.part_boxes_for(leaf, iid)
-    if not boxes:
-        return None
-    dists = sorted((_distance_to_box(point, b), n) for n, b in boxes.items())
-    inside = [n for d, n in dists if d == 0.0]
-    if len(inside) == 1:
-        return inside[0]
-    if len(inside) > 1:
-        return None                      # ambiguous: overlapping boxes
-    if len(dists) == 1:
-        return dists[0][1]
-    (best_d, best), (next_d, _next) = dists[0], dists[1]
-    if best_d <= 0.0 or next_d >= best_d * ATTRIBUTION_MARGIN:
-        return best
-    return None
-
-
-# (leaf, rounded point) -> part name, for answers the MODEL gave. Rest
-# geometry never changes, so an answer holds for the process lifetime.
-_mount_parts: dict = {}
-
-
-def part_for_mount(leaf, point, iid=None):
-    """Which part an AUTHORED point is on -- a hardpoint mount, an emitter
-    light, a running light -- or None. Body frame, SHIP units, rest pose.
-
-    THE one rule for that question: `articulation.part_transform_point`
-    (where a mount is drawn and fires from), `_destroy_subsystems_on_part`
-    (what a severed part takes with it) and `host_loop._part_pose_at` (both
-    kinds of light) all call it, so a weapon, its glowing light and its fate
-    when the part is shot off can never disagree.
-
-    It asks the model's geometry: the part whose rest-pose triangles are
-    nearest (`host_io.model_nearest_part`). `part_for_point`'s box rule
-    cannot answer it -- on the LC Intrepid the hull's box spans both
-    nacelles and a nacelle's box covers the hull-mounted ventral aft
-    phasers. Weapon HITS keep the box rule (`part_for_point` /
-    `part_for_live_point`): a hit point is arbitrary, not authored.
-
-    Falls back to `part_for_point` until a model is known for `leaf`
-    (headless, or before any instance of it has been realized) and when the
-    model gives no answer; fallbacks are not cached.
-
-    ⚠️ KNOWN LIMITATION (articulation spec OQ-13): reliable for points on a
-    part's skin, a guess for INTERIOR points. On the stock Bird of Prey the
-    `Impulse Engines` / `Warp Engines` SYSTEM points resolve to a wing, so
-    that whole system follows the wing and dies with it. The fix is
-    explicit membership: `physical_parents.part_for_property` (a subsystem's
-    or light's `SetPhysicalParent`, falling back to this rule when unset).
-    """
-    if not leaf:
-        return None
-    leaf = str(leaf).lower()
-    point = (float(point[0]), float(point[1]), float(point[2]))
-    key = (leaf, tuple(round(v, 6) for v in point))
-    cached = _mount_parts.get(key)
-    if cached is not None:
-        return cached
-    if iid is not None:
-        articulation.part_boxes_for(leaf, iid)   # records the leaf's model
-    model = articulation.leaf_model(leaf)
-    if model:
-        from engine import host_io
-        name = host_io.model_nearest_part(model, point)
-        if name:
-            _mount_parts[key] = name
-            return name
-    return part_for_point(leaf, point, iid)
-
-
-def part_for_live_point(ship, point, iid=None):
-    """Which part a body-frame point in SHIP UNITS belongs to IN THE SHIP'S
-    LIVE POSE, or None. The posed-space twin of `part_for_point`.
-
-    `iid`, like `part_for_point`'s, only matters the very first time this
-    leaf's derived boxes are needed; see that function's docstring.
-
-    ⚠️ The derived per-part boxes are authored REST pose, but every point that arrives from
-    the running game is POSED -- `host_io.world_to_body` inverts the instance
-    world matrix, which carries no node override, so a hit or an emitter on a
-    deflected wing comes back where the wing IS DRAWN, not where its box is.
-    Measured on the real rig: a rest wingtip (-1.0, 0, -0.7) is drawn at
-    (-1.2843, 0, 0.1136) with the wings down, and `part_for_point` answers
-    None for that (0.2585 from the wing box vs 0.9731 from the body -- inside
-    ATTRIBUTION_MARGIN). So the OUTER half of a wing attributed to nothing,
-    and only inboard points, which happen to stay inside the rest box, ever
-    matched.
-
-    THE QUERY MOVES, NOT THE BOXES -- the same rule §4.3 of the spec applies
-    to every other consumer of a baked rest-pose structure. For each part in
-    the ship's rig the point is pulled back through THAT part's INVERSE pose
-    (`part_pose.inverse_apply`, R^T.(x - t)) and re-tested. A part claims the
-    point only when the pullback lands on ITS OWN box. The pose used is each
-    part's CURRENT one (`articulation.pose_for_part`), not a single ship-wide
-    deflection -- different parts on the same ship can be mid-transition at
-    different poses at once.
-
-    The rest-space test runs FIRST and unchanged, so a point on the body
-    attributes exactly as it always did, and at the identity pose -- the pose
-    the model ships in and the one combat runs in -- every pullback is
-    identity and this function is byte-identical to `part_for_point`.
-
-    Re-testing through `part_for_point` rather than a bare box containment is
-    deliberate: it inherits the ambiguity and margin rules, so the two
-    primitives can never disagree about what "on the wing" means, and the
-    deflection-0 identity above holds by construction rather than by luck.
-
-    ⚠️ DETACHED PARTS ARE NOT SKIPPED, unlike
-    `articulation.part_transform_point`. `sever` marks the part detached
-    BEFORE it silences emitters, so skipping one here would make the whole
-    feature inert -- the only caller asks about the part that just came off.
-
-    `record_hit` uses this too, as of the final review of the SPV
-    part-authoring branch -- for exactly the reason above. It previously
-    tested its posed point against the rest boxes and so accrued no severance
-    damage on an articulated wing at all.
-    """
-    leaf = articulation.leaf_for(ship)
-    plain = part_for_point(leaf, point, iid)
-    if plain is not None:
-        return plain
-    # Every posable part -- the rig's, plus any the SPV has posed by name
-    # (`articulation.posed_part_names`).
-    for name in articulation.posed_part_names(ship):
-        pose = articulation.pose_for_part(ship, name)
-        if part_pose.is_identity(pose):
-            continue                      # identity: `plain` already answered
-        rest_point = part_pose.inverse_apply(pose, point)
-        if part_for_point(leaf, rest_point, iid) == name:
-            return name
-    return None
+# ── Attribution: which part a point is on (C runtime phase 2 Task 16) ──────
+# THE RULES ARE C (native/src/host/articulation_native.h THE ATTRIBUTION
+# TABLE), each the deleted Python body operand for operand; the per-leaf
+# part boxes, the model handle and the model's authored-point answers are
+# the table's, learned at realize (articulation.part_boxes_for).
+#
+# part_for_point(leaf, point, iid=None): which part a body-frame point in
+#   SHIP UNITS belongs to, or None (unattributed: the safe answer). Inside
+#   exactly one box wins outright; inside SEVERAL is ambiguous (None) -- the
+#   norm near the hull, because a BoP's wing boxes overlap the body box by
+#   design; outside every box, the nearest wins only by a decisive margin
+#   (ATTRIBUTION_MARGIN). `iid` matters only the first time a leaf's boxes
+#   are derived.
+#
+# part_for_mount(leaf, point, iid=None): which part an AUTHORED point is on
+#   -- a hardpoint mount, an emitter light, a running light -- or None. THE
+#   one rule for that question: `articulation.part_transform_point`,
+#   `_destroy_subsystems_on_part` and `host_loop._part_pose_at` all call it,
+#   so a weapon, its glowing light and its fate when the part is shot off
+#   can never disagree. It asks the model's geometry (the part whose
+#   rest-pose triangles are nearest: renderer::nearest_model_part), cached
+#   per (leaf, point rounded to 6 places) for the process; the box rule
+#   until a model is known for the leaf or when the model gives no answer
+#   (fallbacks are not cached). Weapon HITS keep the box rule: a hit point
+#   is arbitrary, not authored. ⚠️ KNOWN LIMITATION (articulation spec
+#   OQ-13): reliable for points on a part's skin, a guess for INTERIOR
+#   points; the fix is explicit membership, physical_parents.
+#
+# part_for_live_point(ship, point, iid=None): the posed-space twin of
+#   part_for_point. The boxes are REST pose but a point from the running game
+#   is POSED, so THE QUERY MOVES, NOT THE BOXES: the rest test first, then
+#   per posable part (articulation.posed_part_names) the point pulled back
+#   through THAT part's inverse current pose, claimed only when it lands on
+#   its OWN box. ⚠️ DETACHED PARTS ARE NOT SKIPPED (unlike
+#   part_transform_point): `sever` marks the part detached BEFORE it
+#   silences emitters, and record_hit asks about the part that just came off.
+part_for_point = _h.art_part_for_point
+part_for_mount = _h.art_part_for_mount
+part_for_live_point = _h.art_part_for_live_point
 
 
 def _totals(ship) -> dict:

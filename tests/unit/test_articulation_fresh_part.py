@@ -13,6 +13,7 @@ boxes (`part_for_point`), so only real model nodes are ever posed.
 import pytest
 
 from engine.appc import articulation, part_pose, part_severance
+from tests.helpers import art_members
 
 LEAF = "freshparttest"          # no rig registered for this leaf
 HEAD_BOX = ((-0.1, 0.1, -0.1), (0.1, 0.9, 0.1))
@@ -23,7 +24,7 @@ POSE = part_pose.pose_from6((0.0, 0.2, 0.1, 30.0, 0.0, 0.0))
 
 class _Ship:
     def __init__(self):
-        self._articulation_leaf = LEAF
+        art_members.set_leaf(self, LEAF)
 
 
 class _Session:
@@ -33,7 +34,7 @@ class _Session:
 
 @pytest.fixture
 def boxes(monkeypatch):
-    monkeypatch.setitem(articulation._derived_boxes, LEAF, {"head": HEAD_BOX, "body": BODY_BOX})
+    art_members.patch_boxes(monkeypatch, LEAF, {"head": HEAD_BOX, "body": BODY_BOX})
     assert articulation.rig_for(LEAF) == (), "fixture: the leaf has no rig"
 
 
@@ -50,7 +51,7 @@ def pushes(monkeypatch):
 def test_force_part_pose_accepts_a_part_outside_the_rig(boxes):
     ship = _Ship()
     articulation.force_part_pose(ship, "head", POSE)
-    assert ship._articulation_poses["head"] == POSE
+    assert art_members.poses(ship)["head"] == POSE
     assert articulation.pose_for_part(ship, "head") == POSE
 
 
@@ -140,7 +141,7 @@ POSE_B = part_pose.pose_from6((0.05, -0.1, 0.0, 0.0, -25.0, 10.0))
 def test_force_state_poses_poses_every_named_part_including_fresh_ones(boxes):
     ship = _Ship()
     articulation.force_state_poses(ship, {"head": POSE, "body": POSE_B})
-    assert ship._articulation_poses == {"head": POSE, "body": POSE_B}
+    assert art_members.poses(ship) == {"head": POSE, "body": POSE_B}
     assert articulation.pose_for_part(ship, "head") == POSE
     assert articulation.pose_for_part(ship, "body") == POSE_B
     assert set(articulation.posed_part_names(ship)) == {"head", "body"}
@@ -161,14 +162,15 @@ def test_force_state_poses_puts_unnamed_rig_parts_at_the_nif_pose(monkeypatch):
     wing = ap.ArticulatedPartProperty_Create("left wing")
     wing.SetAnchor(0.0, 0.0, 0.0)
     wing.SetStatePose("warp", 0.0, 0.0, 0.0, 0.0, 45.0, 0.0)
-    monkeypatch.setattr(articulation, "rig_for",
-                        lambda leaf: (wing,) if leaf == LEAF else ())
+    # The rig through the store (C runtime phase 2 Task 16: the C queries
+    # read it, never a patch of articulation.rig_for).
+    art_members.patch_rig(monkeypatch, LEAF, (wing,))
     ship = _Ship()
-    ship._articulation_transitions = {"left wing": object()}
+    art_members.put(ship, transitions={"left wing": object()})
     articulation.force_state_poses(ship, {"head": POSE})
-    assert ship._articulation_poses == {"left wing": part_pose.IDENTITY,
+    assert art_members.poses(ship) == {"left wing": part_pose.IDENTITY,
                                         "head": POSE}
-    assert ship._articulation_transitions == {}, "in-flight swings dropped"
+    assert art_members.transitions(ship) == {}, "in-flight swings dropped"
 
 
 def test_the_render_sync_pushes_every_state_posed_part(boxes, pushes):

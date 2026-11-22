@@ -6,6 +6,7 @@ import pytest
 from engine.appc import articulation, articulated_part as ap
 from tests.helpers.articulation_stage import (  # noqa: F401
     rig_store, rigged_ship, step_articulation)
+from tests.helpers import art_members
 
 
 def _part(name="wing left", seconds=4.75):
@@ -62,7 +63,7 @@ def test_a_settled_ship_needs_no_time(rig):
 
 def test_an_unrigged_ship_needs_no_time(rig):
     ship = _Ship("cruise")
-    ship._articulation_leaf = "no_rig"
+    art_members.set_leaf(ship, "no_rig")
     assert articulation.time_to_reach(ship, "warp") == 0.0
 
 

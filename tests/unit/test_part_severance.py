@@ -8,6 +8,7 @@ import types
 import pytest
 
 from engine.appc import articulation, part_pose, part_severance as ps
+from tests.helpers import art_members
 
 
 LEAF = "birdofprey"
@@ -45,8 +46,8 @@ class _Ship:
     def __init__(self, hull=4000.0, subs=()):
         self._hull = _Hull(hull)
         self._subs = list(subs)
-        self._articulation_leaf = LEAF      # pre-cached: no SDK import in tests
-        self._articulation_poses = {}
+        art_members.set_leaf(self, LEAF)      # pre-cached: no SDK import in tests
+        art_members.put(self, poses={})
 
     def GetHull(self): return self._hull
     def _iter_subsystems(self): return list(self._subs)
@@ -56,11 +57,11 @@ def _pose(ship, deflection):
     """Set `ship`'s per-part poses `deflection` of the way (0..1) along each
     part's swing from the NIF pose to its authored "cruise" pose -- the
     fully-deflected (up/cold) pose at 1.0 -- what `pose_for_part` reads."""
-    ship._articulation_poses = {
+    art_members.put(ship, poses={
         p.GetName(): part_pose.interpolate(
             part_pose.IDENTITY, p.pose_for("cruise"), p.anchor, deflection)
         for p in articulation.rig_for(LEAF)
-    }
+    })
 
 
 # ── Attribution ──────────────────────────────────────────────────────────────
@@ -170,7 +171,7 @@ def test_a_ship_with_no_detachable_parts_is_untouched():
     """The overwhelmingly common case, and it must cost almost nothing: a hull
     with no authored parts returns before any geometry is considered."""
     ship = _Ship()
-    ship._articulation_leaf = "galaxy"
+    art_members.set_leaf(ship, "galaxy")
     assert _wing_hit(ship, 100000.0) is None
     assert ps.damage_on(ship, "left wing01") == 0.0
 

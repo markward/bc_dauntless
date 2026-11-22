@@ -22,6 +22,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.properties import SubsystemProperty
 from engine.host_loop import _build_emitter_light_render_data
 from tests.helpers.viewed_set import release_viewed_set, viewed_set
+from tests.helpers import art_members
 
 
 @pytest.fixture(autouse=True)
@@ -63,13 +64,13 @@ class _Sub:
 
 class _Ship:
     def __init__(self, wings_up=True, leaf="birdofprey"):
-        self._articulation_leaf = leaf
+        art_members.set_leaf(self, leaf)
         from engine.appc import part_pose
-        self._articulation_poses = {
+        art_members.put(self, poses={
             p.GetName(): (p.pose_for("cruise") if wings_up
                           else part_pose.IDENTITY)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
 
     def GetWorldLocation(self):
         return TGPoint3(0.0, 0.0, 0.0)

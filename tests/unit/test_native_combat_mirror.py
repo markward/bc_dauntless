@@ -377,31 +377,33 @@ def test_audit_mirror_flags_a_bypassed_write():
     """A MIRRORED field (Python's dict copy pushed to the row) written
     behind its descriptor. Since Stage 7b Task 4 a sensor's range is owned
     (no dict copy to bypass), since 7c Task 2 a ship's `_stationary` and
-    since 7d Task 5 an object's `_containing_set`, so a ship's articulation
-    leaf (still mirrored: the ledger) stands in, audited as `art_leaf`."""
+    since 7d Task 5 an object's `_containing_set` and since C runtime phase
+    2 Task 16 a ship's articulation leaf (its record member), so a ship's
+    severed parts (part_severance's `_parts_detached`, pushed into the row)
+    stand in, audited as `art_detached`."""
     nc.configure({})
     ship = App.ShipClass_Create()
     nc.audit_mirror()
     assert nc.audit_failures() == []
-    ship.__dict__["_articulation_leaf"] = "bypassed_leaf"
+    ship.__dict__["_parts_detached"] = {"bypassed part"}
     nc.audit_mirror()
-    assert ("ShipClass", "art_leaf") in nc.audit_failures()
+    assert ("ShipClass", "art_detached") in nc.audit_failures()
 
 
 def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
     """Under DAUNTLESS_NATIVE_AUDIT=1 every GameLoop.tick ends with
     audit_mirror(); without the audit, it does not."""
     from engine.core.loop import GameLoop
-    ship = App.ShipClass_Create()      # a mirrored field: as the test above
+    ship = App.ShipClass_Create()      # a pushed field: as the test above
     monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     loop = GameLoop()
-    ship.__dict__["_articulation_leaf"] = "bypassed_leaf"
+    ship.__dict__["_parts_detached"] = {"bypassed part"}
     loop.tick()
     assert nc.audit_failures() == []
     monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     loop = GameLoop()
     loop.tick()
-    assert ("ShipClass", "art_leaf") in nc.audit_failures()
+    assert ("ShipClass", "art_detached") in nc.audit_failures()
 
 
 def test_unencodable_value_raises_and_keeps_the_row():

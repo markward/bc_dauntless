@@ -9,6 +9,7 @@ import pytest
 
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
+from tests.helpers import art_members
 
 
 class _Sub:
@@ -26,7 +27,7 @@ class _Ship:
     def __init__(self, radius=3.5, subs=()):
         self._r = radius; self._subs = list(subs)
         self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
-        self._articulation_poses = {}
+        art_members.put(self, poses={})
     def GetRadius(self): return self._r
     def GetWorldLocation(self): return self._loc
     def GetWorldRotation(self): return self._rot
@@ -207,9 +208,9 @@ def test_an_articulated_ship_at_rest_never_structure_severs(monkeypatch, spawns)
                         lambda iid: asked.append(iid) or
                         [_part(1, 21, 600, (1.0, -.5, -.5), (2.0, .5, .5))])
     ship = _Ship(radius=3.5)
-    ship._articulation_leaf = "birdofprey"   # resolvable rig, poses at rest
+    art_members.set_leaf(ship, "birdofprey")   # resolvable rig, poses at rest
     assert articulation.parts_for_ship(ship), "fixture: the ship is rigged"
-    assert ship._articulation_poses == {}, "fixture: no pose overrides"
+    assert art_members.poses(ship) == {}, "fixture: no pose overrides"
     assert hull_breakup.after_wear(ship, 11, now=10.0) == []
     hull_breakup.drain(now=20.0)
     assert asked == [] and spawns == []

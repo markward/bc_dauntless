@@ -46,7 +46,8 @@ OWNED_NAMES = frozenset({
     "_drift_velocity", "_motion_vel", "_acceleration",
     "_target_angular_velocity_setpoint", "_target_angular_velocity_fraction",
     "_turn_goal_owns_setpoint", "_ai_next_walk_due",
-    "_articulation_poses", "_articulation_transitions",
+    # (the articulation pose state: the ship's native record's members
+    # since C runtime phase 2 Task 16, articulation_native.h)
     # Stage 3c: the torpedo fields the row owns (projectiles.py; the
     # _OwnedTorp descriptors are not OwnedField, so listed apart).
     "_age", "_last_seen_target_pos", "_last_target_vel", "_mount_key",
@@ -59,8 +60,8 @@ OWNED_NAMES = frozenset({
     "_condition", "_threshold_state",
     # Stage 4b: the death family -- native record members since C runtime
     # phase 2 Task 8 (objects_native.h), no longer owned fields.
-    # Stage 4d Task 1: a ship's nebula-scaled sensor range (ships.py).
-    "_nebula_sensor_saved", "_nebula_sensor_base",
+    # Stage 4d Task 1: a ship's nebula-scaled sensor range -- native record
+    # members since C runtime phase 2 Task 16 (nebula_sensor.h).
     # Stage 4d Task 4: a drifter's scripted spin and its frame -- native
     # record members since Task 8.
     # Stage 4d Task 5: a warp engine's state, transition, slide and
@@ -217,7 +218,7 @@ def test_the_scan_catches_each_shape():
                     '"_breach_fired" in o.__dict__',
                     's.__dict__["_current_speed"]',
                     't.__dict__.get("_mount_key")',
-                    '"_articulation_poses" in s.__dict__'):
+                    '"_motion_vel" in s.__dict__'):
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(

@@ -26,6 +26,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.host_loop import BC_MODEL_SCALE, _world_matrix_from
 from engine.ui import decal_editor
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 AMB_DIR = "data/Models/Ships/Ambassador"
 AMB_MODEL = f"{AMB_DIR}/Ambassador.nif"
@@ -1229,8 +1230,8 @@ def rigged(env, monkeypatch):
     import engine.ui.ship_property_viewer_panel as mod
     from engine.appc import articulation
     ship = env["ship"]
-    ship._articulation_leaf = "birdofprey"
-    ship._articulation_poses = {}
+    art_members.set_leaf(ship, "birdofprey")
+    art_members.put(ship, poses={})
     monkeypatch.setattr(mod, "hardpoint_leaf_for_ship", lambda s: "birdofprey")
     p = env["p"]
     p._model_part_nodes = [

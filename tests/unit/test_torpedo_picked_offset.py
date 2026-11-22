@@ -29,6 +29,7 @@ from engine.appc import subsystems
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
 from tests.helpers import oracle_k3
+from tests.helpers import art_members
 
 
 def _load_hardpoint(ship, name):
@@ -67,7 +68,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     no subsystem's mount."""
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 

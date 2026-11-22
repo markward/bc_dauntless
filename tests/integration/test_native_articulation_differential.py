@@ -39,6 +39,7 @@ from engine.appc import native_subsystems
 from tests.helpers import bc_assets, oracle_articulation
 from tests.helpers.k3_fight import compare
 from tests.helpers.posed_fight import ON, ORACLE, PosedFight
+from tests.helpers import art_members
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_art_state"),
@@ -58,7 +59,7 @@ def _hermetic(monkeypatch, tmp_path):
     bc_assets.require_game_dir("data/Models/Ships/BirdOfPrey")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
     nc.reset()
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     yield
     articulation.set_dev_override(None)
     articulated_part.restore(snap)
@@ -90,8 +91,8 @@ def _python_state(ship):
     """(poses, transitions) as Python's readers see them (the getters: the
     owned state's fresh read for a ship with a row, its __dict__ value for
     one without), every float by .hex(), in dict order."""
-    poses = getattr(ship, "_articulation_poses", None)
-    trs = getattr(ship, "_articulation_transitions", None)
+    poses = art_members.poses(ship)
+    trs = art_members.transitions(ship)
     return (None if poses is None else
             [(n, _hex_pose(p)) for n, p in poses.items()],
             None if trs is None else
@@ -131,7 +132,7 @@ class _Arm:
         player = scene.player
         leaf = articulation.leaf_for(player)
         assert leaf and not articulation.rig_for(leaf), leaf
-        articulated_part.restore({**articulated_part._BY_LEAF,
+        articulated_part.restore({**articulated_part.snapshot(),
                                   leaf: (_player_part(),)})
         player.SetAlertLevel(App.ShipClass.GREEN_ALERT)
         # posed_fight's ORACLE arm installs oracle_articulation itself.

@@ -1,0 +1,246 @@
+"""Articulation is C (C runtime phase 2 Task 16; native/src/host/
+articulation_native.h; spec docs/superpowers/specs/2026-11-21-c-runtime-
+phase2-native-objects-design.md §3 "Pulled in").
+
+The behaviour contract is tests/fixtures/p2_articulation_queries_vectors
+(replayed by tests/unit/test_p2_contracts_b.py); these pin the shape:
+
+* no Python attribute or descriptor holds a ship's leaf or pose state: they
+  are its native record's members, kept across a lost row (the parked
+  record) and pushed into the row's leaf id;
+* the template is a native record inside the object, its methods C, and a
+  Python patch of one changes Python callers only (the rig push and the
+  queries read the record);
+* the rig store pushes every change to the mirror by value;
+* every write refuses off the main thread, nothing written;
+* the attribution table answers the box rule, the model's cached answers
+  and the SPV preview natively.
+"""
+import threading
+
+import pytest
+
+import _dauntless_host as _h
+
+from engine.appc import (articulated_part, articulation, native_combat,
+                         part_pose, part_severance, physical_parents)
+from engine.appc.articulated_part import ArticulatedPartProperty
+from engine.appc.ships import ShipClass, ShipClass_Create
+from tests.helpers import art_members
+
+LEAF = "nativeartleaf"
+
+
+def _part(name="native wing", angle=40.0):
+    p = ArticulatedPartProperty(name)
+    p.SetAnchor(0.2, 0.0, 0.0)
+    p.SetTransitionSeconds(1.0)
+    p.SetStatePose("warp", 0.0, 0.0, 0.0, 0.0, angle, 0.0)
+    p.SetBreakFraction(0.25)
+    return p
+
+
+def _ship(leaf=LEAF, parts=None):
+    art_members.set_rig(leaf, (_part(),) if parts is None else parts)
+    s = ShipClass_Create("NativeArt")
+    art_members.set_leaf(s, leaf)
+    return s
+
+
+@pytest.fixture
+def off_main(monkeypatch):
+    def go():
+        monkeypatch.setattr(native_combat, "_MAIN_IDENT",
+                            threading.get_ident() + 1)
+    return go
+
+
+# ── no attribute ─────────────────────────────────────────────────────────────
+
+def test_no_attribute_or_descriptor_holds_the_ship_state():
+    from engine.appc.objects import ObjectClass
+    for cls in (ObjectClass, ShipClass):
+        for name in ("_articulation_leaf", "_articulation_poses",
+                     "_articulation_transitions"):
+            assert name not in vars(cls), (cls, name)
+    s = _ship()
+    articulation.force_pose(s, "warp")
+    assert not {"_articulation_leaf", "_articulation_poses",
+                "_articulation_transitions"} & set(vars(s))
+    assert art_members.leaf(s) == LEAF
+    assert set(articulation.posed_part_names(s)) == {"native wing"}
+    for name in ("PartLeafField", "OwnedPoseMap", "push_rig",
+                 "push_all_rigs", "push_art_leaf", "push_art_dev_override"):
+        assert not hasattr(native_combat, name), name
+    for name in ("_dev_override", "_derived_boxes", "_leaf_models"):
+        assert not hasattr(articulation, name), name
+    assert not hasattr(articulated_part, "_BY_LEAF")
+    assert not hasattr(part_severance, "_mount_parts")
+    assert not hasattr(physical_parents, "_preview")
+
+
+def test_the_leaf_is_the_record_member_and_the_row_id():
+    s = _ship()
+    h = _h.handle_of(s)
+    assert _h.combat_dump(h)["art_leaf"] == LEAF
+    art_members.set_leaf(s, "MixedCase")
+    assert art_members.leaf(s) == "MixedCase"
+    assert _h.combat_dump(h)["art_leaf"] == "mixedcase"
+    art_members.set_leaf(s, None)
+    assert _h.combat_dump(h)["art_leaf"] is None
+
+
+def test_the_leaf_and_the_poses_survive_a_lost_row():
+    """The parked record keeps them (objects_native.h THE PARKED RECORD)."""
+    from tests.helpers.rowless import forget_row
+    s = _ship()
+    articulation.force_pose(s, "warp")
+    want = articulation.pose_for_part(s, "native wing")
+    assert not part_pose.is_identity(want)
+    forget_row(s)
+    assert _h.handle_of(s) is None
+    assert art_members.leaf(s) == LEAF
+    assert articulation.pose_for_part(s, "native wing") == want
+    assert articulation.posed_part_names(s) == ("native wing",)
+
+
+# ── the template ─────────────────────────────────────────────────────────────
+
+def test_the_template_is_native_and_its_methods_are_c():
+    p = _part()
+    assert isinstance(p, _h.ArticulatedPartBase)
+    for name in ("SetAnchor", "SetStatePose", "pose_for", "GetName",
+                 "authored_states"):
+        assert type(vars(ArticulatedPartProperty)[name]).__name__ == \
+            "method_descriptor", name
+    assert p.anchor == (0.2, 0.0, 0.0)
+    assert p.transition_seconds == 1.0
+    assert p.break_fraction == 0.25
+    assert p.authored_states() == ("warp",)
+    assert p.pose6_for("warp") == (0.0, 0.0, 0.0, 0.0, 40.0, 0.0)
+    assert p.pose6_for("red") is None
+    assert p.pose_for("red") == part_pose.IDENTITY
+    with pytest.raises(ValueError, match="unknown articulation state"):
+        p.SetStatePose("purple", 0, 0, 0, 0, 0, 0)
+
+
+def test_a_patch_of_pose_for_reaches_python_callers_only(monkeypatch):
+    s = _ship()
+    want = articulation.time_to_reach(s, "warp")
+    monkeypatch.setattr(ArticulatedPartProperty, "pose_for",
+                        lambda self, st: part_pose.IDENTITY)
+    assert articulation.time_to_reach(s, "warp") == want
+    assert articulation.target_pose(_part(), "warp") != part_pose.IDENTITY
+    p = articulated_part.parts_for_leaf(LEAF)[0]
+    assert p.pose_for("warp") == part_pose.IDENTITY    # the Python caller
+
+
+def test_the_store_pushes_every_change_to_the_mirror():
+    p = _part(angle=10.0)
+    art_members.set_rig(LEAF, (p,))
+    got = _h.combat_get_rig(LEAF)
+    assert [e[0] for e in got] == ["native wing"]
+    before = got[0][3]["warp"]
+    p.SetStatePose("warp", 0.0, 0.0, 0.0, 0.0, 80.0, 0.0)  # held: re-pushed
+    assert _h.combat_get_rig(LEAF)[0][3]["warp"] != before
+    gen = articulated_part.generation()
+    articulated_part.restore({})
+    assert articulated_part.generation() == gen + 1
+    assert _h.combat_get_rig(LEAF) is None
+    assert articulated_part.parts_for_leaf(LEAF) == ()
+
+
+# ── off the main thread ─────────────────────────────────────────────────────
+
+def test_every_write_refuses_off_the_main_thread(off_main):
+    s = _ship()
+    p = articulated_part.parts_for_leaf(LEAF)[0]
+    poses_before = art_members.poses(s)
+    off_main()
+    for call in (lambda: p.SetAnchor(9.0, 9.0, 9.0),
+                 lambda: p.SetStatePose("red", 1, 1, 1, 1, 1, 1),
+                 lambda: articulation.set_dev_override("warp"),
+                 lambda: art_members.set_leaf(s, "other"),
+                 lambda: articulation.force_pose(s, "warp"),
+                 lambda: articulated_part.reset(),
+                 lambda: physical_parents.set_preview(LEAF, {"a": None})):
+        with pytest.raises(RuntimeError, match="main thread"):
+            call()
+    assert p.anchor == (0.2, 0.0, 0.0)
+    assert p.pose6_for("red") is None
+    assert articulation.dev_override() is None
+    assert art_members.leaf(s) == LEAF
+    assert art_members.poses(s) == poses_before
+    assert articulated_part.parts_for_leaf(LEAF) == (p,)
+
+
+# ── the dev override ─────────────────────────────────────────────────────────
+
+def test_the_dev_override_is_the_steps_global():
+    articulation.set_dev_override("warp")
+    assert articulation.dev_override() == "warp"
+    assert _h.art_dev_override_code() == 3
+    s = _ship()
+    assert articulation.time_to_reach(s, "warp") == 0.0
+    with pytest.raises(ValueError):
+        articulation.set_dev_override("nope")
+    articulation.reset()
+    assert articulation.dev_override() is None
+
+
+# ── attribution ──────────────────────────────────────────────────────────────
+
+_BOXES = {"wing": ((-1.0, -1.0, -1.0), (-0.2, 1.0, 1.0)),
+          "body": ((-0.3, -1.0, -1.0), (0.3, 1.0, 1.0))}
+
+
+def test_the_box_rule_the_model_answers_and_the_preview():
+    art_members.set_boxes(LEAF, _BOXES)
+    assert articulation.part_boxes_for(LEAF) == _BOXES
+    assert part_severance.part_for_point(LEAF, (-0.8, 0.0, 0.0)) == "wing"
+    assert part_severance.part_for_point(LEAF, (-0.25, 0.0, 0.0)) is None
+    # No model: the box rule; a model's answer is cached per rounded point.
+    assert part_severance.part_for_mount(LEAF, (-0.8, 0.0, 0.0)) == "wing"
+    art_members.set_mount_part(LEAF, (0.1, 0.0, 0.0), "wing")
+    assert part_severance.part_for_mount(LEAF, (0.1000000001, 0.0, 0.0)) \
+        == "wing"
+    prop = physical_parents.PropRef("Mount", "body")
+    assert physical_parents.source_for(LEAF, prop) == "set"
+    assert physical_parents.part_for_property(LEAF, prop, (-0.8, 0, 0)) \
+        == "body"
+    physical_parents.set_preview(LEAF, {"Mount": None})
+    assert physical_parents.source_for(LEAF, prop) == "auto"
+    physical_parents.clear_preview(LEAF)
+    missing = physical_parents.PropRef("Mount", "no such part")
+    assert physical_parents.source_for(LEAF, missing) == "missing"
+
+
+def test_a_missing_parent_warns_once(capsys):
+    art_members.set_boxes(LEAF, _BOXES)
+    missing = physical_parents.PropRef("Mount", "gone")
+    for _ in range(3):
+        physical_parents.part_for_property(LEAF, missing, (-0.8, 0.0, 0.0))
+    err = capsys.readouterr().err
+    assert err.count("[physical-parents]") == 1
+    assert "'gone'" in err
+
+
+@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
+def test_a_bad_pose_write_raises_and_changes_nothing(row):
+    """The deleted OwnedPoseMap's validation (Stage 3e setter rule): a value
+    that is no {str: 3x3 + 3 numbers} mapping raises TypeError, nothing
+    written, with or without a row."""
+    from tests.helpers.rowless import forget_row
+    s = _ship()
+    articulation.force_pose(s, "warp")
+    if not row:
+        forget_row(s)
+    before = (art_members.poses(s), art_members.transitions(s))
+    for bad in (5, {"w": 5}, {7: part_pose.IDENTITY},
+                {"w": ((1, 0, 0), (0, 1, 0)), }):
+        with pytest.raises(TypeError):
+            art_members.put(s, poses=bad)
+    with pytest.raises(TypeError):
+        art_members.put(s, transitions={"w": (part_pose.IDENTITY, "purple",
+                                              0.0, 1.0)})
+    assert (art_members.poses(s), art_members.transitions(s)) == before

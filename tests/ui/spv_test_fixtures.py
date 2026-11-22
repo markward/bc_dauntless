@@ -18,6 +18,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui import decal_editor
 from engine.ui.ship_property_viewer import OrbitCamera
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 UNRIGGED_LEAF = "spvcharacterisationtest"
 
@@ -120,8 +121,8 @@ class _Ship:
 
     def __init__(self):
         self._hull = _FakeSubsystem()
-        self._articulation_leaf = UNRIGGED_LEAF
-        self._articulation_poses = {}
+        art_members.set_leaf(self, UNRIGGED_LEAF)
+        art_members.put(self, poses={})
 
     def GetHull(self):
         return self._hull

@@ -67,3 +67,8 @@ FAMILY("debris")
 #define kFam "debris"
 #include "debris.def"
 #undef kFam
+
+FAMILY("articulation")
+#define kFam "articulation"
+#include "articulation.def"
+#undef kFam

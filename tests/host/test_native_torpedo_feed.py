@@ -567,6 +567,7 @@ from tests.helpers.k1_fight import install_oracles  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
 
 
 def _golden_lights(scene):
@@ -824,7 +825,7 @@ def _edge_frames(ts):
             articulation.force_part_pose(
                 posed, part,
                 part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0))
-            assert articulation._live_part(
+            assert art_members.live_part(
                 posed, None, mount, True,
                 physical_parents.property_of(locked)) == part, \
                 "premise: the locked mount rides the posed part"

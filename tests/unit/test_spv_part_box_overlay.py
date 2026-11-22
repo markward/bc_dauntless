@@ -21,6 +21,7 @@ import pytest
 from engine.appc import articulation, part_pose
 from engine.ui.glow_region_overlay import build_part_box_overlay
 from tests.helpers import host_frame_source
+from tests.helpers import art_members
 
 LEAF = "birdofprey"
 # The derived box for the port wing, as host_io.model_nodes reports it.
@@ -32,13 +33,13 @@ class _Ship:
     test can assert on the numbers it wrote."""
 
     def __init__(self, deflection=0.0):
-        self._articulation_leaf = LEAF
-        self._articulation_poses = {
+        art_members.set_leaf(self, LEAF)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(LEAF)
-        }
+        })
 
     def GetWorldLocation(self):
         from engine.appc.math import TGPoint3

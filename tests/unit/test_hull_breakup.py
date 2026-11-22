@@ -10,6 +10,7 @@ import pytest
 
 from engine import host_io
 from engine.appc.math import TGPoint3, TGMatrix3
+from tests.helpers import art_members
 
 
 class _Sub:
@@ -25,7 +26,7 @@ class _Ship:
     def __init__(self, radius=3.5, subs=()):
         self._r = radius; self._subs = list(subs)
         self._loc = TGPoint3(0, 0, 0); self._rot = TGMatrix3()
-        self._articulation_poses = {}
+        art_members.put(self, poses={})
     def GetRadius(self): return self._r
     def GetWorldLocation(self): return self._loc
     def GetWorldRotation(self): return self._rot

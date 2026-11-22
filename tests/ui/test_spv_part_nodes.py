@@ -23,6 +23,7 @@ from engine.appc import hardpoint_override_writer as writer
 from engine.appc.articulated_part import STATES
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers import art_members
 
 UNRIGGED_LEAF = "spvnodetest"
 RIGGED_LEAF = "birdofprey"
@@ -89,8 +90,8 @@ class _RiggedShip(_FakeShip):
 
     def __init__(self):
         super().__init__()
-        self._articulation_leaf = RIGGED_LEAF
-        self._articulation_poses = {}
+        art_members.set_leaf(self, RIGGED_LEAF)
+        art_members.put(self, poses={})
 
 
 class _Target:
@@ -292,12 +293,12 @@ def test_selecting_a_transformation_poses_every_part_in_that_state_and_locks_mou
     spec["poses"]["warp"] = p6
     p._pending_part["left wing"] = spec
     assert all(part_pose.is_identity(v)
-               for v in ship._articulation_poses.values()), (
+               for v in art_members.poses(ship).values()), (
         "fixture: open() starts every part at the NIF pose")
 
     assert _select_node(p, "left wing", "warp") is True
 
-    poses = ship._articulation_poses
+    poses = art_members.poses(ship)
     assert set(poses) == {"left wing", "left wing01"}
     assert poses["left wing"] == part_pose.pose_from6(p6)
     assert not part_pose.is_identity(_rig_pose("left wing01", "warp")), (
@@ -347,7 +348,7 @@ def test_selecting_a_mount_under_a_state_node_leaves_the_pose(
     assert p.dispatch_event(action) is True
 
     assert spv.selected_part_node() is None
-    assert ship._articulation_poses["left wing"] == part_pose.IDENTITY
+    assert art_members.poses(ship)["left wing"] == part_pose.IDENTITY
     assert p._mount_editing_enabled() is True
     parts = _parts(p)
     assert parts["mount_editing_enabled"] is True
@@ -366,12 +367,12 @@ def test_selecting_anything_else_returns_to_the_nif_pose(make_panel):
 
     def _posed():
         # BOTH wings: a State node previews every part (Mark, 2026-09-26).
-        return all(not part_pose.is_identity(ship._articulation_poses[n])
+        return all(not part_pose.is_identity(art_members.poses(ship)[n])
                    for n in ("left wing", "left wing01"))
 
     def _all_nif():
         return all(v == part_pose.IDENTITY
-                   for v in ship._articulation_poses.values())
+                   for v in art_members.poses(ship).values())
 
     # Another node of the same part.
     _select_node(p, "left wing", "warp")
@@ -427,8 +428,8 @@ def test_the_other_parts_state_pose_comes_from_its_effective_spec(
 
     assert _select_node(p, "left wing", "warp") is True
 
-    assert ship._articulation_poses["left wing01"] == want
-    assert ship._articulation_poses["left wing"] == _rig_pose(
+    assert art_members.poses(ship)["left wing01"] == want
+    assert art_members.poses(ship)["left wing"] == _rig_pose(
         "left wing", "warp")
 
 
@@ -454,14 +455,14 @@ def test_a_part_with_no_pose_for_that_state_stays_at_the_nif_pose(make_panel):
 
     assert _select_node(p, "left wing", "red") is True
 
-    poses = ship._articulation_poses
+    poses = art_members.poses(ship)
     assert poses["left wing"] == part_pose.pose_from6(red6)
     assert poses.get("left wing01", part_pose.IDENTITY) == part_pose.IDENTITY
     assert poses.get("head", part_pose.IDENTITY) == part_pose.IDENTITY
 
     # ...while the head's Cruise node poses the head AND both rig wings.
     assert _select_node(p, "head", "cruise") is True
-    poses = ship._articulation_poses
+    poses = art_members.poses(ship)
     assert not part_pose.is_identity(poses["head"])
     assert poses["left wing"] == _rig_pose("left wing", "cruise")
     assert poses["left wing01"] == _rig_pose("left wing01", "cruise")
@@ -475,11 +476,11 @@ def test_editing_the_selected_pose_keeps_every_other_part_posed(make_panel):
     p, _ship, _target = make_panel(leaf=RIGGED_LEAF, ship=ship)
     other = _rig_pose("left wing01", "warp")
     assert _select_node(p, "left wing", "warp") is True
-    before = ship._articulation_poses["left wing"]
+    before = art_members.poses(ship)["left wing"]
 
     assert p.dispatch_event('rotate_nudge:{"axis":2,"delta":7.5}') is True
 
-    poses = ship._articulation_poses
+    poses = art_members.poses(ship)
     assert poses["left wing01"] == other, "the other wing stays posed"
     assert poses["left wing"] != before
     assert poses["left wing"] == part_pose.pose_from6(
@@ -488,11 +489,11 @@ def test_editing_the_selected_pose_keeps_every_other_part_posed(make_panel):
     # A path that bypasses dispatch_event (a gizmo drag stages directly).
     p6 = (0.01, 0.02, 0.03, 1.0, 2.0, 3.0)
     p._stage_part_pose("left wing", "warp", p6)
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(p6)
-    assert ship._articulation_poses["left wing01"] == other
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(p6)
+    assert art_members.poses(ship)["left wing01"] == other
 
     p.dispatch_event("undo")
-    assert ship._articulation_poses["left wing01"] == other
+    assert art_members.poses(ship)["left wing01"] == other
 
 
 def test_a_state_previews_every_fresh_part_and_the_render_sync_pushes_each(
@@ -514,7 +515,7 @@ def test_a_state_previews_every_fresh_part_and_the_render_sync_pushes_each(
 
     assert _select_node(p, "head", "warp") is True
 
-    assert ship._articulation_poses == {
+    assert art_members.poses(ship) == {
         n: part_pose.pose_from6(p6) for n, p6 in want.items()}
     seen = []
     monkeypatch.setattr(
@@ -648,7 +649,7 @@ class _UnriggedShip(_FakeShip):
 
     def __init__(self):
         super().__init__()
-        self._articulation_leaf = UNRIGGED_LEAF
+        art_members.set_leaf(self, UNRIGGED_LEAF)
 
 
 def test_a_fresh_part_previews_posed(make_panel, monkeypatch):
@@ -668,7 +669,7 @@ def test_a_fresh_part_previews_posed(make_panel, monkeypatch):
 
     assert _select_node(p, "head", "warp") is True
 
-    assert ship._articulation_poses["head"] == part_pose.pose_from6(p6)
+    assert art_members.poses(ship)["head"] == part_pose.pose_from6(p6)
     seen = []
     monkeypatch.setattr(
         host_io, "set_instance_node_transform",
@@ -808,7 +809,7 @@ def test_make_breakable_refuses_a_bad_percent(make_panel, bad):
 
 def test_add_state_selects_and_poses_that_state(make_panel):
     ship = _UnriggedShip()
-    ship._articulation_poses = {}
+    art_members.put(ship, poses={})
     p, _ship, _target = make_panel(ship=ship)
     p.dispatch_event("part/add_anchor:head")
 
@@ -817,7 +818,7 @@ def test_add_state_selects_and_poses_that_state(make_panel):
     assert spv.selected_part_node() == ("head", "warp")
     warp = [k for k in _children(p, "head") if k.get("state") == "warp"][0]
     assert warp["chosen"] is True
-    assert ship._articulation_poses["head"] == part_pose.pose_from6(
+    assert art_members.poses(ship)["head"] == part_pose.pose_from6(
         p._pending_part["head"]["poses"]["warp"])
     assert p.active_tool == "transform"
 
@@ -930,7 +931,7 @@ def test_each_add_is_one_undo_step_that_drops_its_selection(make_panel, add, kin
 
 def test_add_state_is_one_undo_step_that_drops_its_selection(make_panel):
     ship = _UnriggedShip()
-    ship._articulation_poses = {}
+    art_members.put(ship, poses={})
     p, _ship, _target = make_panel(ship=ship)
     p.dispatch_event("part/add_anchor:head")
     p.dispatch_event("part/begin_add_state:head")
@@ -943,7 +944,7 @@ def test_add_state_is_one_undo_step_that_drops_its_selection(make_panel):
 
     assert "cruise" not in p._pending_part["head"]["poses"]
     assert spv.selected_part_node() is None
-    assert ship._articulation_poses.get("head", part_pose.IDENTITY) == \
+    assert art_members.poses(ship).get("head", part_pose.IDENTITY) == \
         part_pose.IDENTITY, "back at the NIF pose"
 
 
@@ -1129,7 +1130,7 @@ def test_clicking_empty_space_while_a_state_is_previewed_returns_poses_to_identi
     spec["poses"]["warp"] = p6
     p._pending_part["left wing"] = spec
     assert _select_node(p, "left wing", "warp") is True
-    assert ship._articulation_poses["left wing"] == part_pose.pose_from6(p6), (
+    assert art_members.poses(ship)["left wing"] == part_pose.pose_from6(p6), (
         "fixture: genuinely posed, not identity")
     assert p.subsystem_pins() == [], "fixture: part node selected, pins hidden"
 
@@ -1138,6 +1139,6 @@ def test_clicking_empty_space_while_a_state_is_previewed_returns_poses_to_identi
     assert spv.selected_part_node() is None
     assert spv.selected_model_part() is None
     assert all(part_pose.is_identity(v)
-               for v in ship._articulation_poses.values()), (
+               for v in art_members.poses(ship).values()), (
         "poses return to identity")
     assert p.subsystem_pins() == baseline_pins

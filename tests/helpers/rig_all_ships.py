@@ -11,7 +11,7 @@ from engine.appc.ship_iter import iter_non_rock_ships
 def rig_all_ships():
     """Snapshot a one-part rig for each ship's leaf; returns the previous
     snapshot table for `articulated_part.restore`."""
-    before = dict(articulated_part._BY_LEAF)
+    before = articulated_part.snapshot()
     for leaf in sorted({articulation.leaf_for(s)
                         for s in iter_non_rock_ships()}):
         part = articulated_part.ArticulatedPartProperty_Create("test wing")

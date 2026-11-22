@@ -24,6 +24,7 @@ import pytest
 
 from engine.appc import articulation, part_pose
 from tests.helpers import host_frame_source
+from tests.helpers import art_members
 
 # The identity node matrix: what the sync pushes for a part in its NIF pose,
 # and the signal the binding uses to CLEAR the override.
@@ -67,13 +68,13 @@ class _Ship:
     time."""
 
     def __init__(self, deflection=1.0):
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
 
 
 @pytest.fixture
@@ -120,11 +121,11 @@ def test_the_render_sync_does_not_mutate_the_ship(pushes):
     from engine import host_loop
     ship = _Ship(deflection=1.0)
     articulation.force_pose(ship, None)
-    before = dict(ship._articulation_poses)
-    before_tr = dict(ship._articulation_transitions)
+    before = dict(art_members.poses(ship))
+    before_tr = dict(art_members.transitions(ship))
     host_loop._sync_ship_articulation(_Session(), ship, 7)
-    assert ship._articulation_poses == before
-    assert ship._articulation_transitions == before_tr
+    assert art_members.poses(ship) == before
+    assert art_members.transitions(ship) == before_tr
 
 
 def test_the_change_guard_still_fires_on_the_open_and_close_edges(pushes):
@@ -148,7 +149,7 @@ def test_the_change_guard_still_fires_on_the_open_and_close_edges(pushes):
     host_loop._sync_ship_articulation(session, ship, 7)
     assert pushes == [], "a settled forced pose must not re-push every frame"
 
-    ship._articulation_poses = _Ship(deflection=1.0)._articulation_poses
+    art_members.put(ship, poses=art_members.poses(_Ship(deflection=1.0)))
     host_loop._sync_ship_articulation(session, ship, 7)
     assert pushes, "the close edge must restore the live pose"
     assert pushes == live, "the close edge must push back the SAME live pose"
@@ -172,7 +173,7 @@ def test_a_severed_part_stays_severed_while_forced(pushes, monkeypatch):
 def test_an_unrigged_ship_is_untouched(pushes):
     from engine import host_loop
     ship = _Ship()
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     articulation.force_pose(ship, None)
     host_loop._sync_ship_articulation(_Session(), ship, 7)
     assert pushes == []

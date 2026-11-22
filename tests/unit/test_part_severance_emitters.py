@@ -7,6 +7,7 @@ was no longer attached.
 """
 from engine.appc import part_severance as ps
 from engine.appc import particles
+from tests.helpers import art_members
 
 
 class _Sub:
@@ -40,8 +41,8 @@ class _Sub:
 
 class _Ship:
     def __init__(self, subs):
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {}
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={})
         self._subs = list(subs)
 
     def _iter_subsystems(self):
@@ -53,11 +54,11 @@ def _pose(ship, deflection):
     part's swing from the NIF pose to its authored "cruise" pose -- the
     fully-deflected (up/cold) pose at 1.0 -- what `pose_for_part` reads."""
     from engine.appc import articulation, part_pose
-    ship._articulation_poses = {
+    art_members.put(ship, poses={
         p.GetName(): part_pose.interpolate(
             part_pose.IDENTITY, p.pose_for("cruise"), p.anchor, deflection)
         for p in articulation.rig_for("birdofprey")
-    }
+    })
 
 
 STAR_CANNON = (1.008, 0.450, -0.670)     # authored mount, starboard wing

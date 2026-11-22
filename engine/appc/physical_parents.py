@@ -5,14 +5,20 @@ A property may carry an explicit `SetPhysicalParent(name)`. When it does and
 the model has that part, that wins; otherwise the geometric rule
 (`part_severance.part_for_mount`) answers. Spec section 5.
 
-`part_severance` and `articulation` are imported lazily inside functions so
-`part_severance` can import this module without a cycle.
-
 The preview overlay lets the Ship Property Viewer show an unsaved choice
 live: `(leaf, property name) -> name | None` (None means Auto).
+
+THE RULE IS C (C runtime phase 2 Task 16; native/src/host/
+articulation_native.h THE ATTRIBUTION TABLE): explicit_parent, is_missing,
+part_for_property, source_for and the preview overlay (with the
+missing-part warning, once per (leaf, part)) are bound to their C functions.
+A native property's name and physical parent are read from its record,
+never a patch of GetName / GetPhysicalParent. Every change of the overlay
+bumps the part-slot generation (native_combat).
 """
-import sys
 from typing import NamedTuple, Optional
+
+import _dauntless_host as _h
 
 
 class PropRef(NamedTuple):
@@ -25,10 +31,6 @@ class PropRef(NamedTuple):
 
     def GetPhysicalParent(self):
         return self.baked
-
-
-_preview = {}      # leaf -> {property name: part name | None}
-_warned = set()    # (leaf, part name)
 
 
 def _has_parent_api(obj):
@@ -49,70 +51,24 @@ def property_of(obj):
     return obj if _has_parent_api(obj) else None
 
 
-def explicit_parent(leaf, prop):
-    leaf = str(leaf).lower()
-    overlay = _preview.get(leaf)
-    if overlay is not None and prop.GetName() in overlay:
-        return overlay[prop.GetName()]
-    return prop.GetPhysicalParent()
-
-
-def _parts(leaf):
-    from engine.appc import articulation
-    return articulation.part_boxes_for(str(leaf).lower())
-
-
-def is_missing(leaf, name):
-    parts = _parts(leaf)
-    return bool(parts) and name not in parts
-
-
-def part_for_property(leaf, prop, point, iid=None):
-    from engine.appc import part_severance
-    leaf = str(leaf).lower()
-    if prop is None:     # nothing to read a parent from: today's rule
-        return part_severance.part_for_mount(leaf, point, iid)
-    name = explicit_parent(leaf, prop)
-    if name is not None:
-        if not is_missing(leaf, name):
-            return name
-        key = (leaf, name)
-        if key not in _warned:
-            _warned.add(key)
-            sys.stderr.write(
-                "[physical-parents] %s: property %r names missing part %r; "
-                "using Auto\n" % (leaf, prop.GetName(), name))
-    return part_severance.part_for_mount(leaf, point, iid)
-
-
-def source_for(leaf, prop):
-    name = explicit_parent(leaf, prop)
-    if name is None:
-        return "auto"
-    return "missing" if is_missing(leaf, name) else "set"
-
-
-def _bump_part_gen():
-    """The overlay is an input of every native part slot (native_combat):
-    a change makes them all read stale."""
-    from engine.appc import native_combat
-    native_combat.bump_part_gen()
-
-
-def set_preview(leaf, overrides):
-    _preview[str(leaf).lower()] = dict(overrides)
-    _bump_part_gen()
+#: The overlay's choice for `prop`'s name, else `prop.GetPhysicalParent()`.
+explicit_parent = _h.art_explicit_parent
+#: The leaf has derived part boxes and `name` is none of them.
+is_missing = _h.art_is_missing
+#: (leaf, prop, point, iid=None): `prop`'s SET physical parent when the
+#: model has it, else the geometric rule (part_severance.part_for_mount);
+#: prop None is that rule.
+part_for_property = _h.art_part_for_property
+#: "auto" (no parent), "set", or "missing" (a parent the model lacks).
+source_for = _h.art_source_for
+#: The SPV's overlay for a leaf: {property name: part name | None}.
+set_preview = _h.art_set_preview
 
 
 def clear_preview(leaf=None):
-    if leaf is None:
-        _preview.clear()
-    else:
-        _preview.pop(str(leaf).lower(), None)
-    _bump_part_gen()
+    """Drop the overlay for `leaf`, or every leaf's (None)."""
+    _h.art_clear_preview(leaf)
 
 
-def reset():
-    _preview.clear()
-    _warned.clear()
-    _bump_part_gen()
+#: The overlay and the warned set gone (tests/conftest.py's per-test reset).
+reset = _h.art_parents_reset

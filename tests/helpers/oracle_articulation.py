@@ -27,11 +27,12 @@ Two departures from the live function, neither of which changes a pose:
   ``rig_for`` (which leaf a ship has and what its snapshot holds are inputs,
   not the step);
 * (Stage 3c Task 13, I/O only) the two dicts are owned by the ship's C++
-  row (``native_combat.OwnedPoseMap``: read-only reads, whole-value
-  writes), so ``tick_ship`` works on copies and writes each back whole when
-  it changed -- the transitions, then the poses -- exactly as the live
-  ``tick_ship`` does; the arithmetic and the order of the values are
-  untouched.
+  row (read-only reads, whole-value writes; since C runtime phase 2 Task
+  16 its native record's members, read through state_probe and written
+  through tests/helpers/art_members.put), so ``tick_ship`` works on copies
+  and writes each back whole when it changed -- the transitions, then the
+  poses -- exactly as the live ``tick_ship`` does; the arithmetic and the
+  order of the values are untouched.
 
 ``install(mp)`` runs this oracle where the engine runs the native step: the
 subsystem stage's walk runs without its articulation piece
@@ -51,7 +52,7 @@ COMMIT, or the differential no longer proves anything.
 import math
 
 from engine.appc import native_combat, pose_sink
-from tests.helpers import state_probe
+from tests.helpers import art_members, state_probe
 
 IDENTITY = (((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
             (0.0, 0.0, 0.0))
@@ -318,8 +319,7 @@ def tick_ship(ship, dt: float) -> None:
         poses = {} if poses is None else poses
         transitions = {} if transitions is None else transitions
         try:
-            ship._articulation_poses = poses
-            ship._articulation_transitions = transitions
+            art_members.put(ship, poses=poses, transitions=transitions)
         except Exception:  # noqa: BLE001
             return
     poses = dict(poses)
@@ -351,11 +351,12 @@ def tick_ship(ship, dt: float) -> None:
         transitions[name] = (pose0, state, u, duration)
     if changed:
         try:
-            ship._articulation_transitions = transitions
+            art_members.put(ship, transitions=transitions)
             if moved:
-                # OwnedPoseMap's write pushes the flag and the table
-                # (native_combat.push_posed_parts).
-                ship._articulation_poses = poses
+                # The poses write pushes the flag and the table
+                # (native_combat.push_posed_parts), as the deleted
+                # OwnedPoseMap's did.
+                art_members.put(ship, poses=poses)
         except Exception:  # noqa: BLE001
             return
     if moved:

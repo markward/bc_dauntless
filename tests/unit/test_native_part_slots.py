@@ -34,7 +34,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine import host_io  # noqa: E402
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
@@ -43,6 +42,7 @@ from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 LEAF = "birdofprey"
@@ -133,7 +133,7 @@ def _expected_slot(ship, sub):
     the part it resolves in posed_part_names, -1 for none."""
     p = sub.GetPosition()
     names = articulation.posed_part_names(ship)
-    found = articulation._live_part(ship, None, (p.x, p.y, p.z), True,
+    found = art_members.live_part(ship, None, (p.x, p.y, p.z), True,
                                     physical_parents.property_of(sub))
     return names.index(found) if found is not None else -1
 
@@ -162,7 +162,7 @@ def _wing_cannon(bop):
 def _assert_table_matches(ship):
     names = articulation.posed_part_names(ship)
     table = _row(ship)["part_poses"]
-    poses = getattr(ship, "_articulation_poses", None) or {}
+    poses = art_members.poses(ship) or {}
     detached = getattr(ship, "_parts_detached", None) or set()
     assert len(table) == len(names)
     for name, (r, t, identity, det) in zip(names, table):
@@ -277,9 +277,9 @@ def test_unresolved_leaf_is_never_resolved(scene):
     `leaf_for` from the resolver (it would cache "" for good)."""
     _bop, _galaxy = scene
     ship = App.ShipClass_Create("NoScript")
-    assert ship.__dict__.get("_articulation_leaf") is None
+    assert art_members.leaf(ship) is None
     nc.resolve_stale_part_slots([ship])
-    assert ship.__dict__.get("_articulation_leaf") is None
+    assert art_members.leaf(ship) is None
 
 
 def _set_physical_parent(bop, sub):
@@ -296,17 +296,17 @@ def _clear_preview(bop, sub):
 
 
 def _leaf_model_learned(bop, sub, monkeypatch):
-    monkeypatch.setattr(host_io, "instance_model", lambda iid: 4242)
-    articulation.part_boxes_for(LEAF, 7)
+    # What a realize learns (C runtime phase 2 Task 16: the renderer's
+    # instance is C's to ask; headless the values are given).
+    _h.art_learn_leaf(LEAF, model=4242)
     assert articulation.leaf_model(LEAF) == 4242
 
 
 def _derived_boxes_learned(bop, sub, monkeypatch):
-    monkeypatch.setitem(articulation._leaf_models, "testleaf", 99)
-    monkeypatch.setattr(host_io, "model_nodes", lambda iid: [
-        {"candidate": True, "name": "x", "bounds_min": (0.0, 0.0, 0.0),
-         "bounds_max": (1.0, 1.0, 1.0)}])
-    assert articulation.part_boxes_for("testleaf", 5)
+    art_members.patch_boxes(monkeypatch, "testleaf", None)
+    _h.art_learn_leaf("testleaf", boxes={"x": ((0.0, 0.0, 0.0),
+                                               (1.0, 1.0, 1.0))})
+    assert articulation.part_boxes_for("testleaf")
 
 
 def _rig_snapshot(bop, sub, monkeypatch):
@@ -314,7 +314,7 @@ def _rig_snapshot(bop, sub, monkeypatch):
 
 
 def _rig_restore(bop, sub, monkeypatch):
-    articulated_part.restore(dict(articulated_part._BY_LEAF))
+    articulated_part.restore(articulated_part.snapshot())
 
 
 def _rig_reset(bop, sub, monkeypatch):
@@ -380,11 +380,9 @@ _TRIGGERS = {
 def test_each_trigger_bumps_generation(scene, trigger, monkeypatch):
     bop, _galaxy = scene
     # Process-wide caches the triggers write: restored after the test.
-    monkeypatch.setattr(articulation, "_derived_boxes",
-                        dict(articulation._derived_boxes))
-    monkeypatch.setattr(articulated_part, "_BY_LEAF",
-                        dict(articulated_part._BY_LEAF))
-    monkeypatch.setattr(part_severance, "_mount_parts", {})
+    art_members.patch_rig(monkeypatch, LEAF, articulated_part.parts_for_leaf(
+        LEAF))
+    art_members.forget(models=False, mounts=True)
     _cruise(bop)
     nc.resolve_stale_part_slots([bop])
     sub, _names = _wing_cannon(bop)
@@ -402,16 +400,18 @@ def test_slot_resolved_before_model_learned_reads_stale_after(
     model was learned must read stale once `model_nearest_part` would
     answer differently -- never the old part."""
     bop, _galaxy = scene
-    monkeypatch.setattr(part_severance, "_mount_parts", {})
+    art_members.forget(models=False, mounts=True)
     _cruise(bop)
     nc.resolve_stale_part_slots([bop])
     sub, names = _wing_cannon(bop)
     old = _row(sub)["part_slot"]
     other = names[1 - old]                  # the other wing
-    monkeypatch.setattr(host_io, "instance_model", lambda iid: 4242)
-    monkeypatch.setattr(host_io, "model_nearest_part",
-                        lambda model, point: other)
-    articulation.part_boxes_for(LEAF, 7)    # first realize: model learned
+    # First realize: the model learned (C runtime phase 2 Task 16: what a
+    # realize learns, given as values), then its answer for the mount (the
+    # attribution table's, as the model would have answered).
+    _h.art_learn_leaf(LEAF, model=4242)
+    p = sub.GetPosition()
+    art_members.set_mount_part(LEAF, (p.x, p.y, p.z), other)
     # Python's answer changed...
     assert _expected_slot(bop, sub) == names.index(other)
     # ...and the old slot is no longer current.
@@ -430,7 +430,7 @@ def test_property_rename_under_preview_reads_stale(scene, monkeypatch):
     property changes which part Python resolves, so the slot must read
     stale, and re-resolving gives Python's new answer."""
     bop, _galaxy = scene
-    monkeypatch.setattr(part_severance, "_mount_parts", {})
+    art_members.forget(models=False, mounts=True)
     _cruise(bop)
     nc.resolve_stale_part_slots([bop])
     sub, names = _wing_cannon(bop)
@@ -529,9 +529,9 @@ def test_before_configure_pushes_nothing(monkeypatch):
     try:
         extra = ss.ShipSubsystem("Extra")
         cloak = ss.ShipSubsystem("Cloak")
-        monkeypatch.setattr(part_severance, "_mount_parts", {})
-        monkeypatch.setattr(articulated_part, "_BY_LEAF",
-                            dict(articulated_part._BY_LEAF))
+        art_members.forget(models=False, mounts=True)
+        art_members.patch_rig(monkeypatch, LEAF,
+                              articulated_part.parts_for_leaf(LEAF))
         rec = _Recorder(_h)
         monkeypatch.setattr(nc, "_h", rec)
         _cruise(bop)
@@ -553,11 +553,13 @@ def test_before_configure_pushes_nothing(monkeypatch):
         # collision step is the only path since stage 1 closed), so its
         # pushes are expected here; every other push must stay silent.
         # `handle_of` is a read of an object's native base (Task 5: it
-        # was an instance-dict read the recorder never saw).
+        # was an instance-dict read the recorder never saw), as is
+        # `art_leaf`, a read of the ship's record (Task 16: it was the
+        # instance dict's `_articulation_leaf`).
         assert [n for n in rec.names
                 if not n.startswith("combat_coll_")
                 and n != "combat_part_stale_ships"
-                and n != "handle_of"] == []
+                and n not in ("handle_of", "art_leaf")] == []
     finally:
         App.g_kSetManager.DeleteSet("native_part_slots")
 
@@ -683,11 +685,11 @@ def test_a_leaf_learned_after_register_is_resolved(scene, resolved):
     bop, galaxy = scene
     _settle(bop, galaxy)
     late = _ship("BoP2", "birdofprey", None, at=(0.0, -300.0, 0.0))
-    assert late.__dict__.get("_articulation_leaf") is None
+    assert art_members.leaf(late) is None
     _settle(bop, galaxy, late)          # no leaf: nothing to resolve yet
     resolved.clear()
     late.SetScript("ships.BirdOfPrey")  # the leaf is learned here
-    assert late.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(late) == LEAF
     nc.resolve_stale_part_slots([bop, galaxy, late])
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert resolved == [late]
@@ -700,31 +702,9 @@ def test_a_leaf_assigned_directly_is_resolved(scene, resolved):
     late = _ship("BoP3", "birdofprey", None, at=(0.0, -300.0, 0.0))
     _settle(bop, galaxy, late)
     resolved.clear()
-    late._articulation_leaf = LEAF
+    art_members.set_leaf(late, LEAF)
     nc.resolve_stale_part_slots([bop, galaxy, late])
     assert resolved == [late]
-
-
-def test_a_leaf_on_a_class_without_the_descriptor_is_polled(
-        scene, resolved):
-    """A class shadowing the leaf descriptor (a test double's class
-    attribute): its instance write is not seen, so its row is polled."""
-    from engine.appc.ships import ShipClass
-
-    class Shadowed(ShipClass):
-        _articulation_leaf = None
-
-    bop, galaxy = scene
-    _settle(bop, galaxy)
-    odd = Shadowed()
-    odd.SetName("Odd")
-    _settle(bop, galaxy, odd)
-    resolved.clear()
-    odd._articulation_leaf = "galaxy"
-    assert odd.__dict__["_articulation_leaf"] == "galaxy"
-    nc.resolve_stale_part_slots([bop, galaxy, odd])
-    nc.resolve_stale_part_slots([bop, galaxy, odd])
-    assert resolved == [odd]
 
 
 def test_a_re_registered_ship_is_resolved(scene, resolved):
@@ -749,7 +729,7 @@ def _late_bop(name, *settled):
     _settle(*settled, late)
     gen = nc.part_gen()
     late.SetScript("ships.BirdOfPrey")
-    assert late.__dict__["_articulation_leaf"] == LEAF
+    assert art_members.leaf(late) == LEAF
     assert nc.part_gen() == gen
     return late
 
@@ -917,7 +897,7 @@ def test_a_fresh_ship_marked_pending_leaves_the_set(scene, visits):
     bop, galaxy = scene
     _settle(bop, galaxy)
     gen = nc.part_gen()
-    bop._articulation_leaf = LEAF
+    art_members.set_leaf(bop, LEAF)
     h = handle_of(bop)
     assert h in nc._part_pending and nc.part_gen() == gen
     visits.clear()
@@ -946,14 +926,14 @@ def test_a_leaf_learned_late_repushes_the_table_in_its_order(scene):
     bop, _galaxy = scene
     late = _ship("BoP4", "birdofprey", None, at=(0.0, -300.0, 0.0))
     parts = articulation.parts_for_ship(bop)
-    late._articulation_poses = {
+    art_members.put(late, poses={
         "left wing": articulation.target_pose(parts[0], "cruise"),
         "left wing01": articulation.target_pose(parts[1], "cruise"),
-        "aaa": part_pose.IDENTITY}
+        "aaa": part_pose.IDENTITY})
     assert nc._posed_flag(late) == 1
-    assert late.__dict__.get("_articulation_leaf") is None
+    assert art_members.leaf(late) is None
     gen = nc.part_gen()
-    late._articulation_leaf = LEAF
+    art_members.set_leaf(late, LEAF)
     names = articulation.posed_part_names(late)
     assert names == ("left wing", "left wing01", "aaa")
     _assert_table_matches(late)

@@ -32,10 +32,11 @@ fixtures, recorded by ``python -m tests.helpers.p2_parts_scenes --record``:
   hull and the shield faces.
 
 SEAMS -- BINDING on Tasks 8 and 16: the articulation recorder WRITES a
-ship's ``_articulation_leaf`` (the leaf its rig is keyed by, as the
-articulation test rig does; an ObjectClass descriptor, objects.py, that
-Task 8 deletes: Task 8 keeps a writable leaf or repoints this recorder in
-the same commit) and calls, as module attributes looked up at call time,
+ship's hardpoint leaf (the leaf its rig is keyed by, as the articulation
+test rig does; since Task 16 the ship's native record member, written
+through tests/helpers/art_members.set_leaf -- the deleted
+``_articulation_leaf`` descriptor's write) and calls, as module attributes
+looked up at call time,
 ``articulation.rig_for`` / ``detachable_for`` / ``posed_part_names`` /
 ``pose_for_part`` / ``transitions_of`` / ``time_to_reach`` /
 ``part_transform_point`` / ``part_transform_vector`` / ``force_pose`` /
@@ -229,7 +230,8 @@ def _art_ours(mp):
     w = pw.World(mp, "P2A")
     _rig()
     s = w.ship("Galaxy", "Rigged")
-    s._articulation_leaf = LEAF
+    from tests.helpers import art_members
+    art_members.set_leaf(s, LEAF)
     a = Art(w, s, LEAF)
     w.take()
     _art_script(a)

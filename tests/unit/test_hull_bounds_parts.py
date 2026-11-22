@@ -9,6 +9,7 @@ import pytest
 from engine.appc import hull_bounds as hb
 from engine.appc import part_severance as ps
 from tests.helpers.articulation_stage import rig_store  # noqa: F401
+from tests.helpers import art_members
 
 
 class _Ship:
@@ -18,8 +19,8 @@ class _Ship:
     hull_spheres_world without unwinding a rotation."""
 
     def __init__(self):
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {}
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={})
 
     def GetWorldLocation(self):
         from engine.appc.math import TGPoint3
@@ -47,11 +48,11 @@ def _pose(ship, deflection):
     fully-deflected (up/cold) pose at 1.0 -- what
     `articulation.part_transform_point` (via `pose_for_part`) reads."""
     from engine.appc import articulation, part_pose
-    ship._articulation_poses = {
+    art_members.put(ship, poses={
         p.GetName(): part_pose.interpolate(
             part_pose.IDENTITY, p.pose_for("cruise"), p.anchor, deflection)
         for p in articulation.rig_for("birdofprey")
-    }
+    })
 
 
 # A point deep inside the derived box for "birdofprey"'s "left wing" and
@@ -185,7 +186,7 @@ def test_an_unrigged_ship_tags_nothing():
     """The overwhelming majority of hulls. A ship with no rig must take
     exactly the path it took before parts existed."""
     ship = _Ship()
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
     assert part is None

@@ -4,8 +4,8 @@ docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 
 A MIRRORED field is one Python still owns: its value sits in the instance
 `__dict__` and a copy is pushed into the row (the NativeField family that is
-not an OwnedField, plus the watcher adoption slots and the articulation
-leaf, which are no NativeField; the torpedo's last two pushed values,
+not an OwnedField, plus the watcher adoption slots, which are no
+NativeField; the torpedo's last two pushed values,
 `_source_ship` / `_containing_set`, are properties, not descriptors).
 Stage 7 removes them family by family, so this ledger is
 the explicit list of every one still declared in `engine.appc`, as
@@ -19,7 +19,8 @@ left with no field); 7c Task 2 removes its 9 control inputs (34 -> 25 at
 7b's exit), 7c Task 3 its 17 AI fields (`ShipClass._ai` and the 16 node
 fields: 25 -> 8); 7c Task 4 deleted the mirrored descriptor classes 7c
 left with no field; 7 after 7d Task 5 (ObjectClass `_containing_set`
-owned by the set index). Boots nothing."""
+owned by the set index); 6 after C runtime phase 2 Task 16 (the
+articulation leaf is the ship's native record member). Boots nothing."""
 import importlib
 import inspect
 import pkgutil
@@ -30,7 +31,6 @@ from engine.appc import native_combat as nc
 
 #: Every mirrored field declared in engine.appc.
 LEDGER = frozenset([
-    "objects ObjectClass._articulation_leaf PartLeafField",
     "subsystems PowerSubsystem._backup_battery_watcher PowerWatcherField",
     "subsystems PowerSubsystem._main_battery_watcher PowerWatcherField",
     "subsystems ShieldSubsystem._shield_watchers ShieldWatchersField",
@@ -40,7 +40,7 @@ LEDGER = frozenset([
 ])
 
 #: The mirrored descriptor classes that are no NativeField.
-_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField, nc.PartLeafField)
+_NOT_NATIVE = (nc.ChargeWatcherField, nc.CondWatcherField)
 
 
 def _declared() -> set:

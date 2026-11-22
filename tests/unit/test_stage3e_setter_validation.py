@@ -107,7 +107,9 @@ CASES = [
     ("owned-point", _ship, "_current_angular_velocity",
      TGPoint3(0.0, 0.0, 0.0), "x"),
     ("owned-opt-tuple", _ship, "_motion_vel", None, "x"),
-    ("owned-pose-map", _ship, "_articulation_poses", {}, 5),
+    # owned-pose-map is gone (C runtime phase 2 Task 16): the ship's pose
+    # state is its record's member; a bad whole-value write's refusal is
+    # tests/unit/test_articulation_native.py's.
     # The 37 former OwnedFields, one of each kind.
     ("owned-scalar-float", lambda: ShieldSubsystem("V"), "_charge_accum",
      1.0, "1.0"),

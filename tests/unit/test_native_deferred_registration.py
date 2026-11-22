@@ -225,7 +225,7 @@ def test_configure_after_combat_clear_pushes_the_mirror_state_again():
     from engine.appc import articulated_part
     from engine.appc import weapon_subsystems as ws
     ship = _ship("Rigged", "birdofprey", "ships.BirdOfPrey")
-    assert "birdofprey" in articulated_part._BY_LEAF
+    assert "birdofprey" in articulated_part.snapshot()
     nc.configure({})
     nc.bump_part_gen()
     nc.forget_rows()

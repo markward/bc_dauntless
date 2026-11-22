@@ -105,6 +105,14 @@ void wrote();
 // with RuntimeError "<Class>.<method>: ..." -- call it before writing.
 int main_only(PyObject* self, const char* method);
 
+// An ObjectClass's record for a native writer outside the family
+// (articulation_native.cc: the leaf and the pose state): THE MAIN-THREAD
+// RULE first, then its row (*row true) or its parked record (made when it
+// has none). nullptr with no error for an object that is no ObjectClass;
+// nullptr with the error off the main thread or for a stale handle. A
+// write of a kernel-read value on a row bumps the mirror's epoch after.
+dauntless::combat::ObjectRow* record_for_write(PyObject* o, const char* method, bool* row);
+
 // THE GENERIC WRITERS' GUARD (Task 8 fix round 1, I3). The family's
 // members keep their Object mirror field ids until Task 20 deletes the
 // generic combat_get_* / combat_set_* bindings (the kernels write

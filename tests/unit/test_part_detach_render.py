@@ -24,6 +24,7 @@ import pytest
 
 from engine.appc import part_detach_render
 from engine.appc.math import TGPoint3, TGMatrix3
+from tests.helpers import art_members
 
 
 class _FakeRenderer:
@@ -71,7 +72,7 @@ class _Ship:
     """Stands in for a ShipClass. Mirrors only the surface _spawn_chunk touches."""
 
     def __init__(self, pSet=None):
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
         self._loc = TGPoint3(10.0, 20.0, 30.0)
         self._rot = TGMatrix3()
         self._set = pSet

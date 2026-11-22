@@ -268,13 +268,67 @@ _register(("_warp_consumed", "_doing_in_system_warp"), _dict)
 _register(("target", "speed_policy", "_parts_hold", "_held"))
 # A warp engine's dewarp drive and transition.
 _register(("_dewarp_drive", "_transition_remaining"))
-# Articulation (Task 16): a ship's poses and transitions, a part's authored
-# poses, angles and hinge.
-_register(("_articulation_poses", "_articulation_transitions", "_poses",
-           "_angles", "_pivot", "_axis"))
+# Articulation (Task 16): a ship's poses and transitions -- its native
+# record's members since Task 16 (native/src/host/articulation_native.h), a
+# fresh read-only mapping as the deleted OwnedPoseMap read gave, absent
+# (AttributeError) when unset -- and a part's authored poses, angles and
+# hinge, its native template record's (art_part_members).
+def _art_state(name, read):
+    def entry(obj):
+        from types import MappingProxyType
+        v = read(obj)
+        if v is None:
+            raise AttributeError(name)
+        return MappingProxyType(v)
+    entry.__name__ = "art" + name
+    return entry
+
+
+def _art_part(name, key):
+    def entry(obj):
+        from _dauntless_host import ArticulatedPartBase, art_part_members
+        if not isinstance(obj, ArticulatedPartBase):
+            return getattr(obj, name)
+        return art_part_members(obj)[key]
+    entry.__name__ = "artpart" + name
+    return entry
+
+
+def _art_poses(obj):
+    from _dauntless_host import art_poses
+    return art_poses(obj)
+
+
+def _art_transitions(obj):
+    from _dauntless_host import art_transitions
+    return art_transitions(obj)
+
+
+REGISTRY["_articulation_poses"] = _art_state("_articulation_poses",
+                                             _art_poses)
+REGISTRY["_articulation_transitions"] = _art_state(
+    "_articulation_transitions", _art_transitions)
+for _n, _k in (("_poses", "poses"), ("_angles", "angles"),
+               ("_pivot", "pivot"), ("_axis", "axis")):
+    REGISTRY[_n] = _art_part(_n, _k)
+del _n, _k
 # A ship's saved sensor range inside a nebula (Task 16; the phase 2
-# nebula contract, tests/helpers/p2_parts_scenes.py).
-_register(("_nebula_sensor_saved", "_nebula_sensor_base"))
+# nebula contract, tests/helpers/p2_parts_scenes.py): the ship's native
+# record members since Task 16 (native/src/host/nebula_sensor.h), read from
+# the record (its row, or the parked one).
+def _nebula_member(index, name):
+    def entry(obj):
+        from _dauntless_host import nebula_sensor_state
+        state = nebula_sensor_state(obj)
+        if state is None:
+            raise AttributeError(name)
+        return state[index]
+    entry.__name__ = "nebula" + name
+    return entry
+
+
+REGISTRY["_nebula_sensor_saved"] = _nebula_member(0, "_nebula_sensor_saved")
+REGISTRY["_nebula_sensor_base"] = _nebula_member(1, "_nebula_sensor_base")
 
 # ── Task 17: AI nodes ────────────────────────────────────────────────────────
 def _ai_member(name):

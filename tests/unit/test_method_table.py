@@ -44,7 +44,8 @@ _METHODS = os.path.join(_ROOT, "native", "src", "host", "methods")
 
 #: The families, in registry order (spec §5.3's tracks).
 FAMILIES = ("object", "property", "subsystem", "weapon", "projectile", "ship",
-            "ai", "set", "event", "timer", "time_slice", "particle", "debris")
+            "ai", "set", "event", "timer", "time_slice", "particle", "debris",
+            "articulation")
 
 #: Every entry of c_getters' Python tables at BASE f73d329f9 (_table(),
 #: _global_calls(), _fixed()), in their order: (module, class, method, kind,
@@ -374,8 +375,9 @@ ENGINE = {
 #: Task 7: every App method of the 29 property classes; Task 8: every App
 #: method of ObjectClass, PhysicsObjectClass, DamageableObject, ObjectGroup
 #: and ObjectGroupWithInfo; Task 17: every App method of the AI node,
-#: condition and handler classes, 85 entries where Task 6 had 5).
-ADDED = {"property": 233, "object": 101, "ai": 80}
+#: condition and handler classes, 85 entries where Task 6 had 5; Task 16:
+#: ArticulatedPartProperty's 12 methods, a family of its own).
+ADDED = {"property": 233, "object": 101, "ai": 80, "articulation": 12}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
 #: where the deleted Python method sat (C runtime phase 2 Task 7: the
@@ -432,6 +434,12 @@ EXTENSIONS = {
     *{("BuilderAI", n) for n in (
         "GetModuleName", "GetAIBlock", "GetDependencies",
         "GetDependencyObjects")},
+    # C runtime phase 2 Task 16: ArticulatedPartProperty is ours (BC has no
+    # articulation surface), every method an extension.
+    *{("ArticulatedPartProperty", n) for n in (
+        "SetPivot", "SetAxis", "SetStateAngle", "SetDetachFraction",
+        "GetName", "SetAnchor", "SetTransitionSeconds", "SetStatePose",
+        "SetBreakFraction", "pose6_for", "pose_for", "authored_states")},
 }
 
 

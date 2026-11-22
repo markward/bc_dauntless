@@ -31,6 +31,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
 
 _MAIN = threading.main_thread().ident
 
@@ -164,7 +165,7 @@ def test_stale_owned_pose_map_raises_and_keeps_the_handle():
     ship = App.ShipClass_Create("Stale poses")
     h = _stale(ship)
     with pytest.raises(ValueError):
-        ship._articulation_poses = {}
+        art_members.put(ship, poses={})
     _assert_kept(ship, h)
 
 
@@ -281,7 +282,7 @@ def _ship_scene():
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "stage3e_offmain_set")
     pSet.AddObjectToSet(ship, "Queued")
-    ship.__dict__["_articulation_leaf"] = "stage3e_no_such_leaf"
+    art_members.set_leaf(ship, "stage3e_no_such_leaf")
     ammo = TorpedoAmmoType("Queued photon", script="Tactical.Projectiles.PhotonTorpedo")
     tprop = TorpedoSystemProperty("Queued torpedoes")
     tsys = TorpedoSystem("Queued tubes")

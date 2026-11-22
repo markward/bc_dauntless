@@ -72,6 +72,7 @@ from tests.helpers import presentation_observer  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
     RestRow, ShieldedContact, capture_native_shield_hits, compare_calls,
     contact_row, spy_hits, spy_rest_contacts)
+from tests.helpers import art_members
 
 DT = 1.0 / 60.0
 
@@ -1684,7 +1685,7 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
     assert part_severance.authored_mount_subsystem(bop, p) is None, p
     return p
 

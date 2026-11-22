@@ -16,6 +16,7 @@ from engine.appc.properties import TGModelPropertySet
 from engine.appc.subsystems import CloakingSubsystem
 from tests.helpers import fake_instances, host_frame_source
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import art_members
 
 
 class _FakeRenderer:
@@ -299,7 +300,7 @@ class _RiggedShip(_Ship):
             pt = TGPoint3(); pt.SetXYZ(*pos)
             p.SetPosition(pt)
             self._pset.AddToSet("Scene Root", p)
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
 
 
 def _wing_pose():

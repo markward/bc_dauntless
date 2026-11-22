@@ -147,6 +147,6 @@ def test_the_real_file_is_actually_being_checked():
 def test_authored_parts_satisfy_every_invariant(leaf):
     # Node names measured off the model where the suite knows them (the
     # conftest seeds the BoP's from BirdOfPrey.nif); None skips that check.
-    boxes = articulation._derived_boxes.get(leaf)
+    boxes = (articulation.part_boxes_for(leaf) or None)
     nodes = set(boxes) if boxes else None
     assert authored_part_problems(_authored_parts(leaf), nodes) == []

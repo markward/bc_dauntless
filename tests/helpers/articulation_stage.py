@@ -28,13 +28,14 @@ one), and releases it after (the ``rig`` fixture's teardown does).
 import pytest
 
 from engine.core.loop import TICK_DELTA
+from tests.helpers import art_members
 
 
 def install_rig(leaf, parts) -> dict:
     """Register `parts` (ArticulatedPartProperty, rig order) for `leaf`;
     returns the store's previous contents for ``restore_rigs``."""
     from engine.appc import articulated_part
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     articulated_part.restore({**snap, str(leaf).lower(): tuple(parts)})
     return snap
 
@@ -65,7 +66,7 @@ def rigged_ship(leaf, name="Rigged"):
     """A registered ShipClass whose hardpoint leaf is `leaf`."""
     from engine.appc.ships import ShipClass_Create
     ship = ShipClass_Create(name)
-    ship._articulation_leaf = str(leaf).lower()
+    art_members.set_leaf(ship, str(leaf).lower())
     return ship
 
 

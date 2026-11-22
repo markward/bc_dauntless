@@ -30,6 +30,8 @@
 #include "timer_bindings.h"
 #include "properties_native.h"
 #include "objects_native.h"
+#include "nebula_sensor.h"
+#include "articulation_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
@@ -4534,13 +4536,12 @@ private:
 // (native_combat; our design unless marked), each kept off a released
 // compute:
 //   [x] owned/native field, point and watcher pushes (OwnedScalar,
-//       NativeField, the owned aggregates' set_at, OwnedPoseMap, the
+//       NativeField, the owned aggregates' set_at, the
 //       torpedo fields -- the owned _OwnedTorp ones --,
 //       the watcher pushes push_watch_value, push_cond_watch(_value),
 //       push_shield_watch(_values), push_power_watch and the watcher row
 //       values, obj_id_findable, bump_part_gen, and the articulation
-//       inputs push_rig, push_player, push_art_dev_override,
-//       push_art_leaf, push_art_detached): made off the main thread they
+//       inputs push_player, push_art_detached): made off the main thread they
 //       are queued for the drain ("Deferred frees and off-main pushes");
 //   [x] the module-level pushes (push_mount_order, push_arriving,
 //       push_set_members, push_set_frame,
@@ -9318,8 +9319,8 @@ PyMethodDef g_row_object_def = {
 //     non-empty `_pending_pushes`;
 //     _refresh_stale_launches() only when `_pulse_stale` is not exactly
 //     False or a `ws._pulse_modules[script]` is not `sys.modules`'s;
-//     resolve_stale_part_slots(ships) only when `_part_polled` holds an
-//     entry, `_part_swept != _part_gen` or `_part_pending` is non-empty;
+//     resolve_stale_part_slots(ships) only when `_part_swept != _part_gen`
+//     or `_part_pending` is non-empty;
 //   * the ship list: its `system._target_list` read is made where Python
 //     made it (before the entry, every system session), because that read
 //     tidies a kernel-cleared list (THE TARGET-LIST READ, below); the list
@@ -9406,9 +9407,9 @@ struct Host {
     // Interned names.
     PyObject *s_enabled;
     PyObject *s_pending_pushes, *s_drain, *s_pulse_stale, *s_pulse_modules;
-    PyObject *s_refresh_stale_launches, *s_part_polled, *s_part_swept;
+    PyObject *s_refresh_stale_launches, *s_part_swept;
     PyObject *s_part_gen, *s_part_pending, *s_resolve_stale_part_slots;
-    PyObject *s_data, *s_pending_removals, *s_App, *s_g_kUtopiaModule;
+    PyObject *s_App, *s_g_kUtopiaModule;
     PyObject *s_g_kTimerManager, *s_GetGameTime, *s_game_time, *s_depth;
     PyObject *s_active, *s_now, *s_k1_compute, *s_k1_compute_enter;
     PyObject *s_k1_compute_exit, *s_prof, *s_open_scope, *s_compute_record;
@@ -9443,13 +9444,10 @@ Host& host() {
         p->s_pulse_stale = intern("_pulse_stale");
         p->s_pulse_modules = intern("_pulse_modules");
         p->s_refresh_stale_launches = intern("_refresh_stale_launches");
-        p->s_part_polled = intern("_part_polled");
         p->s_part_swept = intern("_part_swept");
         p->s_part_gen = intern("_part_gen");
         p->s_part_pending = intern("_part_pending");
         p->s_resolve_stale_part_slots = intern("resolve_stale_part_slots");
-        p->s_data = intern("data");
-        p->s_pending_removals = intern("_pending_removals");
         p->s_App = intern("App");
         p->s_g_kUtopiaModule = intern("g_kUtopiaModule");
         p->s_g_kTimerManager = intern("g_kTimerManager");
@@ -9595,28 +9593,11 @@ bool launches_stale(Host& h) {
     return false;
 }
 
-// A WeakValueDictionary holds an entry: len(data) - len(_pending_removals)
-// when both are exact, else bool(it). The two attributes are read through
-// the generic getattr (owned::plain_attr), not the materialised instance
-// dict: 3.11 keeps a fresh instance's attributes inline, with no dict until
-// something asks for `__dict__`, and reading only the dict sent every
-// session to WeakValueDictionary.__len__ in Python (Stage 5b pin, Task 8).
-bool weak_nonempty(Host& h, PyObject* wvd) {
-    Ref data, removals;
-    if (owned::plain_attr(wvd, h.s_data, data) &&
-        owned::plain_attr(wvd, h.s_pending_removals, removals) &&
-        PyDict_CheckExact(data.p) && PyList_CheckExact(removals.p))
-        return PyDict_GET_SIZE(data.p) - PyList_GET_SIZE(removals.p) > 0;
-    return truth(wvd);
-}
-
 // Whether resolve_stale_part_slots(ships) has anything to do (its own
 // early outs, read in place). Called past require_configured.
 bool parts_stale(Host& h) {
-    {
-        Ref polled = global(h.nc_d, h.s_part_polled);
-        if (weak_nonempty(h, polled.p)) return true;
-    }
+    // (No polled rows since C runtime phase 2 Task 16: the leaf is the
+    // record's member, its every write marks the row pending.)
     {
         Ref swept = global(h.nc_d, h.s_part_swept);
         Ref gen = global(h.nc_d, h.s_part_gen);
@@ -16036,6 +16017,50 @@ PyMethodDef sync_def = {
 // native record laying. Moved here from the bindings' lambdas unchanged.
 namespace dauntless::host::mesh_queries {
 
+scenegraph::ModelHandle instance_model(scenegraph::InstanceId id) {
+    auto* in = g_world.get(id);
+    return in ? in->model_handle : 0;
+}
+
+std::vector<PartBounds> instance_parts(scenegraph::InstanceId id) {
+    // SHIP units out: the SPV, articulation's derived per-part boxes and
+    // hardpoint mounts all work in ship units, and this is the only place
+    // the model-unit geometry meets them. MODEL_TO_SHIP == BC_MODEL_SCALE.
+    constexpr float kModelToShip = 0.01f;
+    std::vector<PartBounds> out;
+    auto* inst = g_world.get(id);
+    if (inst == nullptr) return out;          // stale id -> empty
+    const assets::Model* model = resolve_model(inst->model_handle);
+    if (model == nullptr) return out;
+    for (const auto& p : renderer::model_parts(*model)) {
+        if (!p.has_bounds) continue;          // no geometry, no part
+        PartBounds b;
+        b.name = p.name;
+        b.parent = p.parent;
+        b.candidate = p.candidate;
+        const float lo[3] = {p.bounds_min.x * kModelToShip, p.bounds_min.y * kModelToShip,
+                             p.bounds_min.z * kModelToShip};
+        const float hi[3] = {p.bounds_max.x * kModelToShip, p.bounds_max.y * kModelToShip,
+                             p.bounds_max.z * kModelToShip};
+        for (int i = 0; i < 3; ++i) {
+            b.lo[i] = lo[i];
+            b.hi[i] = hi[i];
+        }
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+std::string nearest_part(scenegraph::ModelHandle h, const float point[3]) {
+    // SHIP units in, like model_nodes' bounds out.
+    constexpr float kShipToModel = 100.0f;
+    const assets::Model* model = resolve_model(h);
+    if (model == nullptr) return "";
+    const glm::vec3 p(point[0] * kShipToModel, point[1] * kShipToModel,
+                      point[2] * kShipToModel);
+    return renderer::nearest_model_part(*model, p);
+}
+
 std::optional<V3d> translation(scenegraph::InstanceId id) {
     const auto t = instance_translation_for_python(id);
     if (!t) return std::nullopt;
@@ -16987,28 +17012,14 @@ PYBIND11_MODULE(_dauntless_host, m) {
 
     m.def("model_nodes",
           [](scenegraph::InstanceId id) {
-              // SHIP units out: the SPV, articulation.part_boxes_for's derived
-              // per-part boxes and hardpoint mounts all work in ship units,
-              // and this is the only place the model-unit geometry meets
-              // them. MODEL_TO_SHIP == BC_MODEL_SCALE == 0.01.
-              constexpr float kModelToShip = 0.01f;
               py::list out;
-              auto* inst = g_world.get(id);
-              if (inst == nullptr) return out;          // stale id -> empty
-              const assets::Model* model = resolve_model(inst->model_handle);
-              if (model == nullptr) return out;
-              for (const auto& p : renderer::model_parts(*model)) {
-                  if (!p.has_bounds) continue;          // no geometry, no part
+              for (const auto& b : dauntless::host::mesh_queries::instance_parts(id)) {
                   py::dict d;
-                  d["name"] = p.name;
-                  d["parent"] = p.parent;
-                  d["candidate"] = p.candidate;
-                  d["bounds_min"] = py::make_tuple(p.bounds_min.x * kModelToShip,
-                                                   p.bounds_min.y * kModelToShip,
-                                                   p.bounds_min.z * kModelToShip);
-                  d["bounds_max"] = py::make_tuple(p.bounds_max.x * kModelToShip,
-                                                   p.bounds_max.y * kModelToShip,
-                                                   p.bounds_max.z * kModelToShip);
+                  d["name"] = b.name;
+                  d["parent"] = b.parent;
+                  d["candidate"] = b.candidate;
+                  d["bounds_min"] = py::make_tuple(b.lo[0], b.lo[1], b.lo[2]);
+                  d["bounds_max"] = py::make_tuple(b.hi[0], b.hi[1], b.hi[2]);
                   out.append(std::move(d));
               }
               return out;
@@ -17022,14 +17033,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     m.def("model_nearest_part",
           [](scenegraph::ModelHandle h,
              std::tuple<float, float, float> point) -> std::string {
-              // SHIP units in, like model_nodes' bounds out.
-              constexpr float kShipToModel = 100.0f;
-              const assets::Model* model = resolve_model(h);
-              if (model == nullptr) return "";
-              const glm::vec3 p(std::get<0>(point) * kShipToModel,
-                                std::get<1>(point) * kShipToModel,
-                                std::get<2>(point) * kShipToModel);
-              return renderer::nearest_model_part(*model, p);
+              const float p[3] = {std::get<0>(point), std::get<1>(point),
+                                  std::get<2>(point)};
+              return dauntless::host::mesh_queries::nearest_part(h, p);
           },
           py::arg("model"), py::arg("point"),
           "The candidate part (renderer::model_parts) whose rest-pose "
@@ -17151,8 +17157,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // chunks never needed this because the native side instances them itself.
     m.def("instance_model",
           [](scenegraph::InstanceId id) -> scenegraph::ModelHandle {
-              auto* in = g_world.get(id);
-              return in ? in->model_handle : 0;
+              return dauntless::host::mesh_queries::instance_model(id);
           },
           py::arg("iid"),
           "The model handle behind an instance, or 0 when it is absent.");
@@ -22686,6 +22691,12 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The ObjectClass family's native surface (objects_native.h; C runtime
     // phase 2 Task 8): the record's module functions and THE GROUP REGISTRY.
     if (dauntless::host::objects::install(m.ptr()) < 0) throw py::error_already_set();
+    // A ship's nebula sensor scale (nebula_sensor.h; C runtime phase 2
+    // Task 16): the nebula deliveries' save / restore.
+    if (dauntless::host::nebula_sensor::install(m.ptr()) < 0) throw py::error_already_set();
+    // Articulation (articulation_native.h; C runtime phase 2 Task 16): the
+    // template base, the rig store, the queries and the attribution table.
+    if (dauntless::host::articulation::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The native AI nodes and conditions (ai_native_objects.h; C runtime
@@ -23280,8 +23291,10 @@ PYBIND11_MODULE(_dauntless_host, m) {
         m.def("combat_part_gen", [] { return cb::mirror().part_gen(); });
         // ── Articulation inputs (native App layer Stage 3c, Task 11; spec
         // 2026-11-14-native-app-stage3c-motion-design.md §6.2) ───────────
-        // Pushed by engine/appc/native_combat.py (push_rig, push_player,
-        // push_art_dev_override, push_art_leaf, push_art_detached).
+        // Pushed by engine/appc/native_combat.py (push_player,
+        // push_art_detached) and, since C runtime phase 2 Task 16, by
+        // articulation_native.cc (the rig store, the dev override, a
+        // ship's leaf); these generic bindings stay for the tests.
         m.def("combat_set_rig",
               [](const std::string& leaf, const py::list& parts) {
                   // Every part is parsed before the rig is stored.
@@ -23423,8 +23436,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   return out;
               },
               "The articulation piece's refusal reasons, in code order.");
-        // Stage 3c Task 13: the two dicts OWNED by the row
-        // (native_combat.OwnedPoseMap). A whole-value write of one dict,
+        // Stage 3c Task 13: the two dicts OWNED by the row (the record's
+        // members since C runtime phase 2 Task 16: articulation_native.h is
+        // their engine reader / writer). A whole-value write of one dict,
         // parsed before anything is stored; None: the attribute is absent.
         m.def("combat_set_art_poses",
               [](std::int64_t h, const py::object& poses) {
@@ -23517,7 +23531,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
               },
               py::arg("handle"),
               "A direct native write only (a counted guard: mirror.h "
-              "ArtShipState::unrepresentable): Python's OwnedPoseMap setter "
+              "ArtShipState::unrepresentable): a whole-value write (articulation_native.cc) "
               "raises TypeError for a value it cannot encode, so no Python "
               "write makes one. The step refuses the ship ('state') until "
               "a representable write; the last representable state is "

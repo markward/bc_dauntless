@@ -47,7 +47,20 @@ NATIVE_READS = frozenset(("handle", "_physical_parent",
                           # AI node record members (C runtime phase 2
                           # Task 17): the native field read.
                           "_ship", "_has_focus", "_paused", "_interruptable",
-                          "_conditions"))
+                          "_conditions",
+                          # A ship's nebula sensor scale (Task 16): its
+                          # record members (native/src/host/nebula_sensor.h).
+                          "_nebula_sensor_saved", "_nebula_sensor_base",
+                          # A ship's articulation pose state (Task 16): its
+                          # record members (articulation_native.h).
+                          "_articulation_poses", "_articulation_transitions"))
+
+#: A ship's articulation state's record read (Task 16), by name.
+_ART_READS = {"_articulation_poses": "art_poses",
+              "_articulation_transitions": "art_transitions"}
+
+#: A ship's nebula sensor members' record read (Task 16), by name.
+_NEBULA_READS = {"_nebula_sensor_saved": 0, "_nebula_sensor_base": 1}
 
 #: An AI node member's App read (its old attribute's value), by name.
 _AI_MEMBER_READS = {
@@ -249,6 +262,19 @@ def _old_read(obj, name):
         if not isinstance(obj, TGModelProperty):
             raise AttributeError(name)
         return obj.GetPhysicalParent()
+    if name in _ART_READS:
+        import _dauntless_host as _h
+        from types import MappingProxyType
+        v = getattr(_h, _ART_READS[name])(obj)
+        if v is None:
+            raise AttributeError(name)
+        return MappingProxyType(v)
+    if name in _NEBULA_READS:
+        import _dauntless_host as _h
+        state = _h.nebula_sensor_state(obj)
+        if state is None:
+            raise AttributeError(name)
+        return state[_NEBULA_READS[name]]
     if name in _AI_MEMBER_READS:
         from engine.appc.ai import ArtificialIntelligence
         if not isinstance(obj, ArtificialIntelligence):
