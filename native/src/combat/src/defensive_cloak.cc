@@ -94,7 +94,7 @@ std::optional<bool> reserve_recovered(const Mirror& m, const ObjectRow& o,
         refuse(s, DefensiveRefusal::POWER);
         return std::nullopt;
     }
-    if (!(p->def_sub_roles & kRolePower)) {
+    if (p->kind() != SubsystemKind::PowerPlant) {
         not_stock(s, ph);
         return std::nullopt;
     }
@@ -127,7 +127,7 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
     if (ch == -1) return forget(m, h);
     const SubsystemRow* c = sub_of(m, ch);
     if (c == nullptr) return refuse(s, DefensiveRefusal::CLOAK_REF);
-    if (!(c->def_sub_roles & kRoleCloak)) return not_stock(s, ch);
+    if (c->kind() != SubsystemKind::Cloak) return not_stock(s, ch);
     if (subsystem_is_disabled(*c) || subsystem_is_destroyed(*c))
         return forget(m, h);
     // _hull_pct(ship)
@@ -135,7 +135,6 @@ void update_ship(Mirror& m, DefensiveSession& s, int64_t h, double dt,
     if (hh == -1) return;
     const SubsystemRow* hull = sub_of(m, hh);
     if (hull == nullptr) return refuse(s, DefensiveRefusal::HULL);
-    if (!(hull->def_sub_roles & kRoleHull)) return not_stock(s, hh);
     double pct = 0.0;
     try {
         pct = condition_percentage(m, *hull);

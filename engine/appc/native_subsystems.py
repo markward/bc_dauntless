@@ -384,8 +384,9 @@ def _resync(handles) -> None:
         objs += list(getattr(ship, "_powered_consumers", None) or ())
         bay = objs[3]
         if bay is not None:
-            # The queue is owned by the bay's row too (Stage 7b Task 4).
-            objs += list(getattr(bay, "_queue", None) or ())
+            # The queue is the bay's record (C runtime phase 2 Task 10).
+            read = getattr(bay, "_repair_queue", None)
+            objs += list(read() if callable(read) else ())
         for sub in objs:
             if sub is None:
                 continue

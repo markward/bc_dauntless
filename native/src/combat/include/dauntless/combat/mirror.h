@@ -470,15 +470,10 @@ enum class Field : int32_t {
     // def_ship_stock, a class flag: 1 for a ShipClass whose GetAI,
     // GetTarget, GetHull, GetCloakingSubsystem and GetPowerSubsystem are
     // the stock ones (R5, per type, against the functions captured at
-    // import). Subsystem: def_sub_roles, a class flag, a bit per role the
-    // step may read the class in (defensive_cloak.h kRole*): 1 a cloak
-    // (a CloakingSubsystem keeping the stock IsDisabled, IsDestroyed,
-    // IsTryingToCloak, StartCloaking, StopCloaking), 2 a hull (stock
-    // GetConditionPercentage and GetMaxCondition), 4 a power plant (a
-    // PowerSubsystem keeping the stock GetBackupBatteryLimit,
-    // GetBackupBatteryPower, GetProperty and _prop_f).
+    // import). (The subsystem roles went with C runtime phase 2 Task 10: a
+    // subsystem's methods are C, so the step reads its record and checks
+    // only its kind, defensive_cloak.h.)
     def_hiding, def_elapsed, def_cooldown, def_cooldown_set, def_ship_stock,
-    def_sub_roles,
     // Stage 4d Task 5 (spec 2026-11-16-native-app-stage4d-main §2.5; the
     // native warp-state step, warp_in_step.h; our design). Subsystem, OWNED
     // by the row (WarpEngineSubsystem; native_combat.OwnedOptFloat /
@@ -981,7 +976,6 @@ struct SubsystemRow {
     double _repair_complexity = 0.0;
     int64_t is_repair_bay = 0;
     int64_t is_warping_stock = 0;  // Stage 4d Task 2 (Field comment)
-    int64_t def_sub_roles = 0;     // Stage 4d Task 3 (Field comment)
     int64_t warp_in_kind = 0;      // Stage 4d Task 5 (Field comment)
     // Every subsystem's members no kernel reads (subsystem_members.h). Not
     // Fields: the subsystem family's C methods read and write them.

@@ -27,7 +27,6 @@ from tests.helpers.rowless import forget_row  # noqa: E402
 # `_critical`, `_threshold_state` -- is its native record's since C runtime
 # phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py.)
 FIELDS = [
-    (ShipSubsystem, "_in_repair_queue", bool, True),
     (ShipSubsystem, "_radiation_out", bool, True),
     (ShipClass, "_hurtable", bool, False),
     (ShipClass, "_invincible", bool, True),

@@ -16,9 +16,17 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
-from engine.appc.subsystems import _notify_key, iter_subsystems
+from engine.appc.subsystems import iter_subsystems
+import _dauntless_host as _h_key
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+
+
+def _notify_key(sub):
+    """The deleted subsystems._notify_key: a member's mirror handle, else
+    its id()."""
+    h = _h_key.handle_of(sub)
+    return id(sub) if h is None else h
 
 SHIPS = 3               # the player and two combat ships
 _CLOAK = ("_cloak_state", "_transition_elapsed", "_transition_duration",
@@ -91,11 +99,11 @@ def _repair_state(ships):
         subs = list(iter_subsystems(ship))
         names = {_notify_key(s): s.GetName() for s in subs}
         bay = ship.GetRepairSubsystem()
-        rows.append([s.GetName() for s in bay._queue])
+        rows.append([s.GetName() for s in _sm.get(bay, "_queue")])
         rows.append(sorted(names.get(k, "?")
-                           for k in bay._cannot_complete_notified))
+                           for k in _sm.get(bay, "_cannot_complete_notified")))
         rows.append([(s.GetName(), _hex(_sm.get(s, '_condition')), _sm.get(s, '_threshold_state'),
-                      s._in_repair_queue) for s in subs])
+                      _sm.get(s, "_in_repair_queue")) for s in subs])
     return rows
 
 
@@ -171,14 +179,14 @@ def test_a_handler_editing_the_queue_lands_next_stage():
                                App.ET_REPAIR_COMPLETED))
 
             def edit(evt):
-                if evt.GetObjPtr() is x and any(s is y for s in bay._queue):
+                if evt.GetObjPtr() is x and any(s is y for s in _sm.get(bay, "_queue")):
                     # Owned (Stage 7b): a whole write without y.
-                    bay._queue = tuple(s for s in bay._queue if s is not y)
+                    _sm.put(bay, _queue=tuple(s for s in _sm.get(bay, "_queue") if s is not y))
             _HANDLER["edit"] = edit
             App.g_kEventManager.AddBroadcastPythonFuncHandler(
                 App.ET_REPAIR_CANNOT_BE_COMPLETED, ship,
                 __name__ + ".RepairCannotHandler")
-            bay._queue = tuple(bay._queue) + (x, y, z, w)
+            _sm.put(bay, _queue=tuple(_sm.get(bay, "_queue")) + (x, y, z, w))
             x.SetCondition(0.0)
             _damage(y, 0.5)
             _damage(z, 0.9995)          # completes within the run
@@ -187,7 +195,7 @@ def test_a_handler_editing_the_queue_lands_next_stage():
             native_subsystems.reset_counts()
             _tick(1)                    # x told; the edit lands after
             y_after_edit = _sm.get(y, '_condition')
-            assert not any(s is y for s in bay._queue)
+            assert not any(s is y for s in _sm.get(bay, "_queue"))
             for _ in range(89):
                 _tick(1)
             App.g_kEventManager.RemoveBroadcastHandler(
@@ -264,7 +272,7 @@ def test_the_mirror_agrees_after_native_repairs_and_cloaks():
                 cl.StartCloaking()
         _tick(120)
         ships[1].GetRepairSubsystem().HandleIncreasePriority(
-            ships[1].GetRepairSubsystem()._queue[-1])
+            _sm.get(ships[1].GetRepairSubsystem(), "_queue")[-1])
         _tick(5)
         nc._failures.clear()
         nc.audit_mirror()
@@ -280,20 +288,20 @@ def test_every_queue_reordering_pushes_the_mirrored_order():
     nc.configure({})
     bay = RepairSubsystem("Repair")
     subs = [ShipSubsystem("S%d" % i) for i in range(3)]
-    bay._queue = subs
+    _sm.put(bay, _queue=subs)
 
     def mirrored():
         return nc._h.combat_dump(handle_of(bay))["_queue"]
 
     def handles():
-        return [handle_of(s) for s in bay._queue]
-    bay._queue = tuple(reversed(bay._queue))
+        return [handle_of(s) for s in _sm.get(bay, "_queue")]
+    _sm.put(bay, _queue=tuple(reversed(_sm.get(bay, "_queue"))))
     assert mirrored() == handles() == [handle_of(s)
                                        for s in reversed(subs)]
-    bay._queue = sorted(bay._queue, key=lambda s: s.GetName())
+    _sm.put(bay, _queue=sorted(_sm.get(bay, "_queue"), key=lambda s: s.GetName()))
     assert mirrored() == handles() == [handle_of(s) for s in subs]
-    bay._queue = bay._queue * 2
+    _sm.put(bay, _queue=_sm.get(bay, "_queue") * 2)
     assert mirrored() == handles() and len(handles()) == 6
-    assert all(s._in_repair_queue for s in subs)
-    bay._queue = ()
-    assert mirrored() == [] and not any(s._in_repair_queue for s in subs)
+    assert all(_sm.get(s, "_in_repair_queue") for s in subs)
+    _sm.put(bay, _queue=())
+    assert mirrored() == [] and not any(_sm.get(s, "_in_repair_queue") for s in subs)

@@ -21,8 +21,8 @@ from engine.appc import articulation, effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
 from engine.appc.ship_iter import iter_non_rock_ships
-from engine.appc.subsystems import (ShipSubsystem, _notify_key,
-                                    iter_subsystems)
+import _dauntless_host as _h
+from engine.appc.subsystems import ShipSubsystem, iter_subsystems
 from engine.core import loop as game_loop
 from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
@@ -39,6 +39,14 @@ KINDS = ("shield_dip", "shield_dip", "damage", "destroy", "repair_full",
          "target", "alert", "nick", "starve")
 
 _HANDLER = {}
+
+
+def _notify_key(sub):
+    """A queued subsystem's key in its bay's notified set: its mirror handle
+    (the native repair piece keys the set by it), else its id() (the deleted
+    subsystems._notify_key)."""
+    h = _h.handle_of(sub)
+    return id(sub) if h is None else h
 
 
 def ShieldWatcherHandler(_dest, evt):

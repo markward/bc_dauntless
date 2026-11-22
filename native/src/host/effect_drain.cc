@@ -174,6 +174,36 @@ int build(const EffectEntry& e, const std::vector<Owned>& objs, std::size_t* nex
     return 0;
 }
 
+// ── The TEST-ONLY delivery log (C runtime phase 2 Task 10) ─────────────────
+// effect_drain_set_delivery_log(list) appends (kind name, operands) to
+// `list` -- or, given a callable, calls it with them -- for every entry
+// about to be delivered, a native body's included
+// (the subsystem family's are C: a test can no longer see them by wrapping
+// `_DELIVER`); with no argument (or None) it is off and the list released
+// (tests/helpers/in_flight.py calls it so, between tests). An untracked C
+// root while on.
+PyObject* g_delivery_log = nullptr;
+
+// effect_drain_stub_deliveries(fn): while set, EVERY delivery -- a native
+// body's included -- is fn(kind, operands) instead (a test that stubs every
+// delivery: the deleted `_DELIVER` wrap no longer reaches a native body);
+// a fn returning NotImplemented lets that entry be delivered as without
+// it; no argument (or None): off. An untracked C root while set.
+PyObject* g_stub_all = nullptr;
+
+int log_delivery(EffectKind k, PyObject* ops) {
+    if (g_delivery_log == nullptr) return 0;
+    if (!PyList_Check(g_delivery_log)) {
+        // A callable: called (kind name, operands), before the delivery.
+        Owned fn(Py_NewRef(g_delivery_log));   // the call may turn it off
+        Owned r(PyObject_CallFunction(fn.get(), "sO", effect_kind_name(k), ops));
+        return r.get() == nullptr ? -1 : 0;
+    }
+    Owned row(Py_BuildValue("(sO)", effect_kind_name(k), ops));
+    if (row.get() == nullptr) return -1;
+    return PyList_Append(g_delivery_log, row.get());
+}
+
 // ── THE GONE RULE ───────────────────────────────────────────────────────────
 
 // `getattr(o, name, None)`: a new reference (None on AttributeError), or
@@ -269,7 +299,15 @@ struct Hooks {
     }
 
     int deliver(EffectKind k, const Owned& ops) {
+        if (log_delivery(k, ops.get()) < 0) return -1;
         const nativectx::Scope scope(nativectx::kDelivery);
+        if (g_stub_all != nullptr) {
+            Owned fn(Py_NewRef(g_stub_all));   // the call may unset it
+            Owned r(PyObject_CallFunction(fn.get(), "iO", static_cast<int>(k), ops.get()));
+            if (r.get() == nullptr) return -1;
+            // NotImplemented: this kind is delivered as without the stub.
+            if (r.get() != Py_NotImplemented) return 0;
+        }
         if (NativeBody body = g_bodies[static_cast<int>(k)]) return body(ops.get());
         Owned table(PyObject_GetAttr(g_module, g_n.deliver));
         if (table.get() == nullptr) return -1;
@@ -485,6 +523,27 @@ PyObject* py_set_test_body(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
+PyObject* py_set_delivery_log(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1 || (nargs == 1 && args[0] != Py_None && !PyList_Check(args[0]) &&
+                      !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_set_delivery_log([list or fn])");
+        return nullptr;
+    }
+    Py_CLEAR(g_delivery_log);
+    if (nargs == 1 && args[0] != Py_None) g_delivery_log = Py_NewRef(args[0]);
+    Py_RETURN_NONE;
+}
+
+PyObject* py_stub_deliveries(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs > 1 || (nargs == 1 && args[0] != Py_None && !PyCallable_Check(args[0]))) {
+        PyErr_SetString(PyExc_TypeError, "effect_drain_stub_deliveries([fn])");
+        return nullptr;
+    }
+    Py_CLEAR(g_stub_all);
+    if (nargs == 1 && args[0] != Py_None) g_stub_all = Py_NewRef(args[0]);
+    Py_RETURN_NONE;
+}
+
 PyObject* py_test_body_calls(PyObject*, PyObject*) {
     if (g_test_calls == nullptr) Py_RETURN_NONE;
     return PySequence_List(g_test_calls);
@@ -570,6 +629,16 @@ PyMethodDef kDefs[] = {
      "TEST-ONLY: effect_drain_set_test_body(kind[, fn]) attaches a recording native "
      "body to `kind` (D5's seam; with fn, it then calls fn(*operands)); with no "
      "argument, detaches it (the production body it displaced comes back)."},
+    {"effect_drain_set_delivery_log",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_set_delivery_log)),
+     METH_FASTCALL,
+     "TEST-ONLY: effect_drain_set_delivery_log([list]) appends (kind name, operands) for "
+     "every entry about to be delivered, native bodies included; no argument: off."},
+    {"effect_drain_stub_deliveries",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_stub_deliveries)),
+     METH_FASTCALL,
+     "TEST-ONLY: effect_drain_stub_deliveries([fn]): every delivery, native bodies "
+     "included, is fn(kind, operands) instead; no argument: off."},
     {"effect_drain_test_body_calls", &py_test_body_calls, METH_NOARGS,
      "TEST-ONLY: [(kind, operand 0, native context)] the test body recorded, or None "
      "when none is attached."},

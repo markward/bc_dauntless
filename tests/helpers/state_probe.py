@@ -227,8 +227,8 @@ _register(("_event_type", "_destination", "_source"))
 # ── Tasks 9-10: subsystems (state, power, shields, cloak, repair, tractor) ──
 _register(("_condition", "_max_condition", "_disabled_percentage",
            "_property", "_children", "_threshold_state"), _sub)
-# The repair queue's membership flag (Task 10's).
-_register(("_in_repair_queue",))
+# The repair queue's membership flag: a record member since Task 10.
+REGISTRY["_in_repair_queue"] = _sub("_in_repair_queue")
 # Watchers: a subsystem's (instance dict), and any watcher's value and owner.
 _register(("_condition_watcher", "_combined_watcher"), _dict)
 _register(("_value", "_owner"))
@@ -248,8 +248,10 @@ _register(("_main_battery_watcher", "_backup_battery_watcher"))
 # The cloak.
 _register(("_cloak_state", "_transition_elapsed", "_transition_duration",
            "_backup_reserve"), _sub)
-# The repair bay.
-_register(("_queue", "_cannot_complete_notified"))
+# The repair bay: its record's queue and notified set since Task 10 (every
+# ShipSubsystem's record answers them: none, for any but a bay).
+for _n in ("_queue", "_cannot_complete_notified"):
+    REGISTRY[_n] = _sub(_n)
 # The tractor beam system (Task 10's tractor.py).
 _register(("_mode", "_engage_state", "_was_firing", "_next_emitter_index"))
 

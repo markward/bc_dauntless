@@ -17,10 +17,14 @@ per-ship state is the ship's mirror row (def_hiding, def_elapsed,
 def_cooldown; the old `_defensive` id set and `_elapsed` / `_cooldown`
 dicts); the AI roster reads def_hiding natively (aitree.cc). Where the old
 body called StartCloaking / StopCloaking the step writes the cloak's state
-and queues the rest (CLOAK_BEGIN / DECLOAK_BEGIN: CloakingSubsystem.
-_cloak_begin_effects / _decloak_begin_effects), and its dev trace as DEF_LOG
-(deliver_log); all are delivered at the end of the call's own effect-queue
-session, before gl.ai. Accepted (R1): every handler runs after the whole
+and queues the rest (CLOAK_BEGIN / DECLOAK_BEGIN: the begin effects), and its
+dev trace as DEF_LOG; all are delivered at the end of the call's own
+effect-queue session, before gl.ai, by their native bodies (C runtime phase
+2 Task 10, native/src/host/subsystem_deliveries.h). The step reads the
+cloak's, the hull's and the plant's records directly: a subsystem class
+overriding (or a patch of) one of their methods changes Python callers
+only (programme spec §3.2); only the ship half of the stock gate stays
+(ShipClass's, until Task 13). Accepted (R1): every handler runs after the whole
 walk, and a ship already reads as hiding when its ET_CLOAK_BEGINNING handler
 runs. The frozen Python body: tests/helpers/cloak_warp_oracle.py.
 """
@@ -59,7 +63,8 @@ CLOAK_REENTRY_RESERVE_FRACTION: float = 0.5
 DEFENSIVE_CLOAK_TIMEOUT_S: float = 60.0
 DEFENSIVE_CLOAK_COOLDOWN_S: float = 60.0
 
-# DEF_LOG's codes (defensive_cloak.h DefensiveLog), each its trace line.
+# DEF_LOG's codes (defensive_cloak.h DefensiveLog), each its trace line
+# (subsystem_deliveries.cc b_def_log).
 LOG_FORCED_OUT, LOG_REPAIRED, LOG_TIMEOUT, LOG_HIDE = 0, 1, 2, 3
 
 
@@ -101,12 +106,9 @@ _REFUSAL_TEXT = {
     "rowless_ship": "a ship with no mirror row is not decided (R4)",
     "not_stock": "class %s overrides a method the native step stands in for "
                  "(ShipClass GetAI / GetTarget / GetHull / "
-                 "GetCloakingSubsystem / GetPowerSubsystem; a cloak's "
-                 "IsDisabled / IsDestroyed / IsTryingToCloak / StartCloaking "
-                 "/ StopCloaking; a hull's GetConditionPercentage / "
-                 "GetMaxCondition; a plant's GetBackupBatteryLimit / "
-                 "GetBackupBatteryPower / GetProperty / _prop_f), or the "
-                 "stock one was patched: its ships are refused (R5)",
+                 "GetCloakingSubsystem / GetPowerSubsystem), or the stock "
+                 "one was patched, or its cloak / power slot holds another "
+                 "kind of subsystem: its ships are refused (R5)",
     "cloak_ref": "a ship's cloak has no mirror row: that ship is not decided",
     "hull": "a ship's hull has no mirror row, or its max condition cannot "
             "be read: that ship is not decided",
@@ -141,25 +143,6 @@ def _log_not_stock(handle) -> None:
     from engine.appc import native_combat
     obj = native_combat.row_object(handle)
     _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
-
-
-def _dev_log(ship, verb: str) -> None:
-    if not dev_mode.is_enabled():
-        return
-    name = ship.GetName() if hasattr(ship, "GetName") else "<ship>"
-    print("[cloak] %s -> %s" % (name, verb))
-
-
-def deliver_log(ship, code, pct) -> None:
-    """DEF_LOG: the controller's dev trace line for `code`."""
-    if code == LOG_FORCED_OUT:
-        _dev_log(ship, "re-engaging (forced out)")
-    elif code == LOG_REPAIRED:
-        _dev_log(ship, "re-engaging (repaired %d%%)" % int(pct * 100))
-    elif code == LOG_TIMEOUT:
-        _dev_log(ship, "re-engaging (timeout)")
-    else:
-        _dev_log(ship, "defensive hide (hull %d%%)" % int(pct * 100))
 
 
 def tick_defensive_cloak(dt: float) -> None:

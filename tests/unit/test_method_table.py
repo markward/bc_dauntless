@@ -377,8 +377,10 @@ ENGINE = {
 #: and ObjectGroupWithInfo; Task 9: the moved subsystem classes' and
 #: WeaponSystem's three aggregate predicates; Task 17: every App method of
 #: the AI node, condition and handler classes, 85 entries where Task 6 had
-#: 5).
-ADDED = {"property": 233, "object": 101, "subsystem": 177, "weapon": 3,
+#: 5); Task 10: the repair queue's six (AddToRepairList, AddSubsystem,
+#: IsBeingRepaired, HandleIncreasePriority, _repair_queue,
+#: _clear_repair_queue).
+ADDED = {"property": 233, "object": 101, "subsystem": 183, "weapon": 3,
          "ai": 80}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -429,7 +431,8 @@ EXTENSIONS = {
         "GetNormalPowerPerSecond", "GetPowerPerSecond",
         "SetNormalPowerPerSecond", "SetPowerPerSecond",)},
     *{("RepairSubsystem", n) for n in (
-        "GetMaxRepairPoints", "GetNumRepairTeams",)},
+        "GetMaxRepairPoints", "GetNumRepairTeams", "HandleIncreasePriority",
+        "_repair_queue", "_clear_repair_queue",)},
     *{("SensorSubsystem", n) for n in (
         "GetMaxProbes", "SetBaseSensorRange", "SetMaxProbes",)},
     *{("ShieldSubsystem", n) for n in (

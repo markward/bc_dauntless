@@ -18,6 +18,7 @@ stores 2; the repair queue keeps `_in_repair_queue` on every write; the
 selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
 Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
@@ -38,7 +39,9 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), all 27.
+#: name -> (declaring class, owned kind, scalar type or None), all 26 (C
+#: runtime phase 2 Task 10: the repair queue is the bay's native record,
+#: tests/unit/test_subsystem_deliveries_native.py).
 KINDS = {
     # B5 (C runtime phase 2 Task 9: B5's scalars and float lists --
     # _is_on, _normal_power, _power_percentage_wanted, _base_sensor_range,
@@ -49,7 +52,6 @@ KINDS = {
     ("DRAWS_DIRECT_FROM_MAIN", PoweredSubsystem): (nc.OwnedClassDefault, bool),
     ("_probe_ids", SensorSubsystem): (nc.OwnedIds, list),
     ("_known_objects", SensorSubsystem): (nc.OwnedIds, set),
-    ("_queue", RepairSubsystem): (nc.OwnedRefList, list),
     ("POWER_MODE", CloakingSubsystem): (nc.OwnedClassDefault, int),
     ("CLOAK_RESERVE_DRAIN_PER_SECOND", CloakingSubsystem):
         (nc.OwnedClassDefault, float),
@@ -131,15 +133,14 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_27_fields_are_owned_kinds():
-    assert len(KINDS) == 27
+def test_the_26_fields_are_owned_kinds():
+    assert len(KINDS) == 26
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList
                                    and isinstance(d, kind)), (name, type(d))
         assert d._type is t, (name, d._type)
     assert vars(TorpedoSystem)["_ammo_by_slot"]._target == "Ammo"
-    assert vars(RepairSubsystem)["_queue"]._target == "Subsystem"
 
 
 @pytest.mark.parametrize("make", [
@@ -239,26 +240,30 @@ def test_the_repair_queue_writes_are_whole_and_mark_membership():
         assert bay.AddToRepairList(s) == 1
     want = [_row(a), _row(b), _row(c)]
     assert list(_ids(bay, "_queue")) == want
-    assert bay._queue == (a, b, c)
-    assert a._in_repair_queue and b._in_repair_queue and c._in_repair_queue
+    assert _sm.get(bay, "_queue") == (a, b, c)
+    assert _sm.get(a, "_in_repair_queue") and _sm.get(b, "_in_repair_queue") and _sm.get(c, "_in_repair_queue")
     assert bay.AddToRepairList(a) == 0          # a duplicate
     # the priority toggle: a waiting entry (no teams: all waiting) to head
     bay.HandleIncreasePriority(c)
-    assert bay._queue == (c, a, b)
+    assert _sm.get(bay, "_queue") == (c, a, b)
     assert list(_ids(bay, "_queue")) == [_row(c), _row(a), _row(b)]
     # an active one (one team: the head works) demotes to the tail
-    bay.GetNumRepairTeams = lambda: 1
+    from engine.appc.properties import RepairSubsystemProperty
+    prop = RepairSubsystemProperty("Engineering")
+    prop.SetNumRepairTeams(1)
+    bay.SetProperty(prop)
     bay.HandleIncreasePriority(c)
-    assert bay._queue == (a, b, c)
+    assert _sm.get(bay, "_queue") == (a, b, c)
     # completion (the native piece's REPAIR_DONE delivery)
-    effect_queue._repair_done(bay, b)
-    assert bay._queue == (a, c)
+    effect_queue.emit(effect_queue.REPAIR_DONE, bay, b)
+    effect_queue.flush(boundary=False)
+    assert _sm.get(bay, "_queue") == (a, c)
     assert list(_ids(bay, "_queue")) == [_row(a), _row(c)]
-    assert not b._in_repair_queue and a._in_repair_queue
+    assert not _sm.get(b, "_in_repair_queue") and _sm.get(a, "_in_repair_queue")
     # a whole write from any caller keeps the marks
-    bay._queue = ()
+    _sm.put(bay, _queue=())
     assert _ids(bay, "_queue") == ()
-    assert not a._in_repair_queue and not c._in_repair_queue
+    assert not _sm.get(a, "_in_repair_queue") and not _sm.get(c, "_in_repair_queue")
 
 
 def test_repair_ship_fully_clears_the_bay_queue():
@@ -269,17 +274,29 @@ def test_repair_ship_fully_clears_the_bay_queue():
     assert _ids(bay, "_queue")
     repair_ship_fully(ship)
     assert _ids(bay, "_queue") == ()
-    assert not sub._in_repair_queue
+    assert not _sm.get(sub, "_in_repair_queue")
 
 
-def test_an_off_main_queue_write_marks_at_the_drain():
+def test_an_off_main_queue_write_is_refused():
+    """C runtime phase 2 Task 10: the queue is the bay's record, so an
+    off-main AddToRepairList is refused first, nothing written (the deleted
+    owned descriptor queued it for the drain)."""
     bay = RepairSubsystem()
     a = _damaged()
-    _off_main(lambda: bay.AddToRepairList(a))
-    assert _ids(bay, "_queue") == ()            # the row: at the drain
+    err = []
+
+    def run():
+        try:
+            bay.AddToRepairList(a)
+        except RuntimeError as e:
+            err.append(str(e))
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    assert len(err) == 1 and "nothing was written" in err[0]
     nc.drain()
-    assert list(_ids(bay, "_queue")) == [_row(a)]
-    assert a._in_repair_queue
+    assert _ids(bay, "_queue") == ()
+    assert not _sm.get(a, "_in_repair_queue")
 
 
 def test_add_and_remove_ammo_type_are_whole_writes():

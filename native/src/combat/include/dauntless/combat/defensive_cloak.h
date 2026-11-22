@@ -57,10 +57,13 @@
 // decided (no entry, no state written for it):
 //   ROWLESS_SHIP  a member with no Object row (R4);
 //   NOT_STOCK     its class keeps a stock getter the step reads no longer
-//                 (def_ship_stock 0), or its cloak, hull or plant is of a
-//                 class not stock for that role (def_sub_roles; R5, per
-//                 type, decided at registration); the handle of the
-//                 offending object goes on not_stock;
+//                 (def_ship_stock 0; R5, per type, decided at
+//                 registration), or its cloak slot holds no cloak or its
+//                 power slot no power plant (the row's kind record: C
+//                 runtime phase 2 Task 10 -- a subsystem's methods are C,
+//                 so its class's overrides and patches are not the step's
+//                 business); the handle of the offending object goes on
+//                 not_stock;
 //   CLOAK_REF     its _cloaking_subsystem names no row (-2 or freed);
 //   HULL          its _hull names no row, or the hull's max condition
 //                 cannot be read (its property's MaxCondition the row
@@ -77,9 +80,6 @@ constexpr double kFitToFightThreshold = 0.70;
 constexpr double kReentryReserveFraction = 0.5;
 constexpr double kTimeoutS = 60.0;
 constexpr double kCooldownS = 60.0;
-
-// def_sub_roles bits (mirror.h).
-constexpr int64_t kRoleCloak = 1, kRoleHull = 2, kRolePower = 4;
 
 enum class DefensiveRefusal : int32_t {
     ROWLESS_SHIP = 0, NOT_STOCK, CLOAK_REF, HULL, POWER, kCount

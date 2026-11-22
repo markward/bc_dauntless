@@ -357,17 +357,15 @@ class ShipSubsystem(TGEventHandlerObject):
     once); every App method is a C method descriptor (methods/subsystem.def,
     installed after the class body), so a native reader never calls a
     patched or overridden Python method. What stays Python here: the
-    construction glue, the watchers' adopting fields, Task 10's delivery
-    bodies and Task 11's strip geometry."""
+    construction glue, the watchers' adopting fields and Task 11's strip
+    geometry. The delivery bodies (the event posts, the repair queue, the
+    cloak's effects) are C too (C runtime phase 2 Task 10:
+    native/src/host/subsystem_deliveries.h)."""
 
     # Read with `is True` by _is_offline, so the row holds identity with
     # True: a truthy non-True write (1) still reads as not out (IS_TRUE).
     # Radiation's outage flag (engine/appc/radiation.py writes it): Task 19.
     _radiation_out = native_combat.OwnedScalar(native_combat.IS_TRUE)
-    # In its bay's repair queue (RepairSubsystem._queue keeps it, ruling I3):
-    # a write below max emits REPAIR_ADD only when this is False. The repair
-    # queue's (Task 10).
-    _in_repair_queue = native_combat.OwnedScalar(bool)
     # Each condition watcher (adopted by CondWatcherField: its check count
     # and committed value), a Python-object slot handed to SDK handlers.
     _combined_watcher = native_combat.CondWatcherField(
@@ -382,43 +380,11 @@ class ShipSubsystem(TGEventHandlerObject):
         native_combat.register(self, "Subsystem")
         _host_mod.subsystem_init(self, _INIT_BASE, name)
         self._radiation_out = False
-        self._in_repair_queue = False
         # Lazily-created FloatRangeWatchers (GetConditionWatcher /
         # GetCombinedPercentageWatcher): SEPARATE, each consumer registers
         # and removes range checks BY INDEX.
         self._combined_watcher = None
         self._condition_watcher = None
-
-    def _auto_enqueue_for_repair(self) -> None:
-        ship = self._owning_ship()
-        if ship is None:
-            return
-        try:
-            bay = ship.GetRepairSubsystem()
-            if bay is not None and hasattr(bay, "AddToRepairList"):
-                bay.AddToRepairList(self)
-        except Exception as _e:
-            dev_mode.log_swallowed("repair auto-enqueue", _e)
-
-    def _deliver_threshold_event(self, which) -> None:
-        """SUBSYS_EVENT's delivery: post the threshold event; a destroyed
-        subsystem's also queues its internal blast."""
-        from engine.appc import effect_queue as eq
-        if which == eq.SUBSYS_DESTROYED:
-            self._fire_threshold_event("ET_SUBSYSTEM_DESTROYED")
-            # SPIKE (damage redesign): the blast, drawn only where it
-            # reaches the hull (engine/appc/internal_blast.py).
-            try:
-                from engine.appc import internal_blast
-                internal_blast.queue(self)
-            except Exception as _e:
-                import engine.dev_mode as _dm
-                _dm.log_swallowed("internal blast queue", _e)
-        elif which == eq.SUBSYS_DISABLED:
-            self._fire_threshold_event("ET_SUBSYSTEM_DISABLED")
-        else:
-            self._fire_threshold_event("ET_SUBSYSTEM_OPERATIONAL")
-
 
     def _emitter_world_position(self) -> TGPoint3:
         """World position of this emitter mount: ship_loc + R · local.
@@ -514,24 +480,6 @@ class ShipSubsystem(TGEventHandlerObject):
         )
 
 
-    def _fire_threshold_event(self, event_attr: str) -> None:
-        """Broadcast a threshold event: source=this subsystem, destination=
-        owning ship (EngineerCharacterHandlers filters destination against the
-        player; AI Conditions match the ship). Raise-safe, same pattern as
-        CloakingSubsystem._fire — a missing event manager never breaks
-        condition mutation (unit fixtures mutate subsystems with no App)."""
-        try:
-            import App
-            ship = self._owning_ship()
-            evt = App.TGEvent_Create()
-            evt.SetEventType(getattr(App, event_attr))
-            evt.SetSource(self)
-            evt.SetDestination(ship if ship is not None else self)
-            App.g_kEventManager.AddEvent(evt)
-        except Exception as _e:
-            dev_mode.log_swallowed("subsystem threshold event", _e)
-
-
 _c_getters.install(ShipSubsystem)
 
 
@@ -594,29 +542,6 @@ class PoweredSubsystem(ShipSubsystem):
     # power zeroes it, a free consumer is full function, DRAWS_DIRECT_FROM_
     # MAIN steals, every other draws by its POWER_MODE) is NATIVE ONLY:
     # subsystem_step.h THE POWER PIECE (phase 6 Task 8).
-
-
-    # ── Subsystem event emission (Task 10's delivery bodies) ────────────────
-
-    def _fire(self, event_attr: str) -> None:
-        """Broadcast a subsystem event with the owning ship as both source AND
-        destination — mirrors ship_death._broadcast_destroyed.  Raise-safe so
-        a missing event manager never breaks the state machine.
-
-        The destination MUST be the ship: target-scoped method handlers
-        (Preprocessors.py) only fire when ``event.GetDestination() is pTarget``.
-        Falls back to ``self`` for a parentless subsystem (unit fixtures)."""
-        try:
-            import App
-            ship = self.GetParentShip() if hasattr(self, "GetParentShip") else None
-            owner = ship if ship is not None else self
-            evt = App.TGEvent_Create()
-            evt.SetEventType(getattr(App, event_attr))
-            evt.SetSource(owner)
-            evt.SetDestination(owner)
-            App.g_kEventManager.AddEvent(evt)
-        except Exception as _e:
-            dev_mode.log_swallowed("subsystem event broadcast", _e)
 
 
 _c_getters.install(PoweredSubsystem)
@@ -1130,7 +1055,7 @@ class WarpEngineSubsystem(PoweredSubsystem):
     def _stop_ship_weapons(ship) -> None:
         """Stop every weapon system already firing when the slide starts --
         the fire gate only blocks NEW fire, and the fire control walk keeps
-        firing a latched target (same reasoning as CloakingSubsystem._stop_weapons).
+        firing a latched target (same reasoning as the cloak's weapon stop, subsystem_deliveries.h).
         StopFiring on the system clears the latch and stops each bank."""
         for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
                        "GetTorpedoSystem", "GetTractorBeamSystem"):
@@ -1343,51 +1268,11 @@ class PowerSubsystem(ShipSubsystem):
 
     POWER_INTERVAL: float = 1.0   # seconds of game time; BC constant 0x892E20
 
+    # A destroyed plant's BREACH delivery (the deleted _trigger_breach) is C
+    # (subsystem_deliveries.h): only a TARGETABLE plant with a ship takes the
+    # one death path, death_check.note_breach (ruling R9; an asteroid's
+    # hidden, non-targetable plant never breaches).
 
-    def _trigger_breach(self) -> None:
-        """Called once when the reactor is destroyed (Task 5 — manual p.16:
-        "Reaching 0% causes a warp-core breach and destroys the ship").
-
-        Gate parity with objects.py:_route_zero_crossing: only a TARGETABLE
-        power plant may breach.  Inert objects (asteroids) carry a hidden,
-        non-targetable Power Plant (SetTargetable(0)); when the death cascade
-        zeroes it, it must NOT throw a warp-core explosion with its unique VFX
-        (shockwave + wound).  ``_breach_fired`` is still set so we do not
-        re-evaluate every tick — the plant is marked "handled" even though
-        no breach is emitted.
-
-        Targetable path only: the plant's crossing goes to the one death
-        path (controller ruling R9), a ZERO_CROSS checked at the tick
-        boundary (engine/appc/death_check.py). There, unless the ship is
-        invincible by then:
-
-        * warp_core_breach.arm(ship) — queues the breach VFX (shockwave ring +
-          hull wound records), spawned on the next warp_core_breach.advance() (driven
-          by the game loop). It deals no damage; the source ship's collateral
-          comes from its faithful splash (splash_damage, via ship_death.begin).
-        * ship_death.begin(ship) — starts the source ship's own death sequence
-          (which also queues its splash damage), unless the ship is already
-          dying or dead (e.g. the hull-zero cascade already began it).
-
-        Raise-safe: a missing parent ship or import error must never crash
-        the power tick."""
-        try:
-            from engine.appc.objects import _is_targetable
-            if not _is_targetable(self):
-                return
-            ship = self.GetParentShip()
-            if ship is None:
-                return
-            # The one death path (R9): the plant's crossing, checked at the
-            # tick boundary like a write's (death_check.note_breach), which
-            # re-reads invincibility there (rulings M1, M5, R5). The plant
-            # stays handled (_breach_fired): making the ship vulnerable later
-            # kills nothing retroactively (R4).
-            from engine.appc import death_check
-            death_check.note_breach(ship, self)
-        except Exception as _e:
-            import engine.dev_mode as dev_mode
-            dev_mode.log_swallowed("warp core breach trigger", _e)
 
     # ── The plant's tick is NATIVE ONLY (phase 6 Task 8) ────────────────
     # subsystem_step.h THE POWER PIECE is the one implementation of the
@@ -1400,56 +1285,10 @@ class PowerSubsystem(ShipSubsystem):
     # capacities (docs/reference/gameplay/ship-subsystems.md:122-127). The
     # pump runs every tick in attach order (BC draw priority); the battery
     # watchers are fed each tick (Conditions/ConditionPowerBelow.py). A
-    # destroyed plant latches _breach_fired and runs _trigger_breach once.
+    # destroyed plant latches _breach_fired and queues BREACH once.
 
 
 _c_getters.install(PowerSubsystem)
-
-
-class _RepairQueueField(native_combat.OwnedRefList):
-    """A repair bay's queue (``RepairSubsystem._queue``), owned by the row
-    (Stage 7b Task 4; our design): an ordered list of subsystems that reads
-    a TUPLE, so every writer assigns the whole queue -- the bay's own (add,
-    completion, the priority toggle) and a caller's (``repair_ship_fully``'s
-    clear, a test's). Each write also keeps every subsystem's
-    ``_in_repair_queue`` true exactly while it is a member (ruling I3; the
-    list subclass that did this before 7b went with the in-place edits):
-    the members that left are unmarked, the ones that arrived marked. A
-    member that is not a subsystem is carried unmarked. Off the main thread
-    the old queue is read through the read-your-writes overlay and the
-    marks are queued with the write. Registration's push and forget_rows'
-    hand back mark nothing (the marks already agree)."""
-
-    def __set__(self, obj, value) -> None:
-        new = list(self._validate(value))
-        try:
-            old = self.__get__(obj)
-        except AttributeError:
-            old = ()                    # construction: never written yet
-        self._store(obj, new)
-        for sub in old:
-            if not any(s is sub for s in new):
-                _mark_queued(sub, False)
-        for sub in new:
-            if not any(s is sub for s in old):
-                _mark_queued(sub, True)
-
-
-def _mark_queued(sub, queued: bool) -> None:
-    if isinstance(sub, ShipSubsystem):
-        sub._in_repair_queue = queued
-
-
-def _notify_key(sub):
-    """A queued subsystem's key in its bay's ``_cannot_complete_notified``:
-    its mirror handle (``handle_of``), which the native repair piece keys the
-    set by too (subsystem_step.h THE REPAIR PIECE), else -- an object the
-    mirror has no row for -- its id(). A member whose row is dropped (or
-    forgotten) changes key to its id(), so it can be told
-    ET_REPAIR_CANNOT_BE_COMPLETED once more (accepted: rare, and both
-    stages do the same)."""
-    h = _host_mod.handle_of(sub)
-    return id(sub) if h is None else h
 
 
 class RepairSubsystem(PoweredSubsystem):
@@ -1464,28 +1303,18 @@ class RepairSubsystem(PoweredSubsystem):
     "being repaired".
     """
 
-    # Owned by the row for the native repair piece (subsystem_step.h THE
-    # REPAIR PIECE): the queue's order and membership (Stage 7b; every
-    # writer assigns the whole queue, _RepairQueueField). The notified set
-    # is owned by the C++ row (native App layer Stage 3a; our design): the
-    # native piece writes it, Python reads a frozenset of handles back.
-    _queue = _RepairQueueField("Subsystem")
-    _cannot_complete_notified = native_combat.OwnedNotifiedSet()
+    # The queue (its order and membership, each member's _in_repair_queue)
+    # and the notified set are the bay's record, written by its C methods
+    # (AddToRepairList / AddSubsystem, IsBeingRepaired,
+    # HandleIncreasePriority, _repair_queue, _clear_repair_queue:
+    # methods/subsystem.def; C runtime phase 2 Task 10) and the native repair
+    # piece (subsystem_step.h THE REPAIR PIECE).
 
     def __init__(self, name: str = ""):
         super().__init__(name)
         # RE layout: +0x9C (isOn) inits to 1 — the bay ticks and draws
         # power without ever being switched on.
         _host_mod.subsystem_init(self, _INIT_REPAIR)
-        # Ordered repair queue (head = active): subsystem refs, read as a
-        # tuple; each write keeps every member's _in_repair_queue
-        # (_RepairQueueField); identity comparisons throughout (TGObject
-        # __eq__ is not trusted).
-        self._queue = ()
-        # _notify_key(sub) of each member already notified
-        # ET_REPAIR_CANNOT_BE_COMPLETED (destroyed-while-queued fires once,
-        # not per tick): its mirror handle.
-        self._cannot_complete_notified: set = set()
         # ET_REPAIR_INCREASE_PRIORITY posted with destination=this bay
         # (EngRepairPane click) routes to the toggle via the instance-
         # handler chain. Lazy-guarded: during App's own import the constant
@@ -1499,45 +1328,7 @@ class RepairSubsystem(PoweredSubsystem):
             dev_mode.log_swallowed("repair priority handler registration", _e)
 
     # GetMaxRepairPoints / GetNumRepairTeams (the RepairSubsystemProperty's
-    # values) are C methods (methods/subsystem.def). The queue below is the
-    # repair queue's (Task 10).
-
-    # ── Queue ───────────────────────────────────────────────────────────────
-    def AddToRepairList(self, sub) -> int:
-        """Queue a damaged subsystem for repair. Returns 1 on add, 0 on
-        reject (None / duplicate / destroyed / undamaged) — mirrors stock
-        AddSubsystem which walks the list before insertion and explicitly
-        checks condition > 0."""
-        if sub is None or sub is True or sub is False:
-            return 0
-        if not hasattr(sub, "GetCondition"):
-            return 0
-        queue = tuple(self._queue)    # a list row-less
-        if any(s is sub for s in queue):
-            return 0
-        cond = sub.GetCondition()
-        if cond <= 0.0:
-            return 0
-        if cond >= sub.GetMaxCondition():
-            return 0
-        self._queue = queue + (sub,)
-        self._fire_repair_event("ET_ADD_TO_REPAIR_LIST", sub, dest=self)
-        return 1
-
-    # SDK exposes both spellings for the same insert (App.py:6660-6661).
-    AddSubsystem = AddToRepairList
-
-    def _worked(self) -> list:
-        """The items holding a team: the first NumRepairTeams queued items
-        that are not destroyed. A destroyed item holds no team and does not
-        slow the others (Mark, 2026-10-23); it stays queued, skipped. The
-        repair pane draws its REPAIR list the same way."""
-        live = [s for s in self._queue if s.GetCondition() > 0.0]
-        return live[:self.GetNumRepairTeams()]
-
-    def IsBeingRepaired(self, sub) -> int:
-        """True iff sub holds a repair team (see _worked)."""
-        return 1 if any(s is sub for s in self._worked()) else 0
+    # values) and the queue are C methods (methods/subsystem.def).
 
     # ── The repair tick is NATIVE ONLY (phase 6 Task 8) ─────────────────
     # subsystem_step.h THE REPAIR PIECE is the one implementation
@@ -1549,48 +1340,6 @@ class RepairSubsystem(PoweredSubsystem):
     # once, hold no team and are left out of the divisor; completion
     # removes the entry and fires ET_REPAIR_COMPLETED. No power-efficiency
     # term (Mark, 2026-10-23; a starved reactor is unmeasured, bible R6).
-
-
-    # ── Event emission ──────────────────────────────────────────────────────
-    def _fire_repair_event(self, event_attr: str, sub, dest=None) -> None:
-        """TGObjPtrEvent with source=sub AND objptr=sub: the SDK
-        RepairCompleted handler dereferences BOTH GetSource() and
-        GetObjPtr() (EngineerCharacterHandlers.py:294-336). dest defaults
-        to the owning ship (player filtering)."""
-        try:
-            import App
-            if dest is None:
-                ship = self._owning_ship()
-                dest = ship if ship is not None else self
-            evt = App.TGObjPtrEvent_Create()
-            evt.SetEventType(getattr(App, event_attr))
-            evt.SetSource(sub)
-            evt.SetObjPtr(sub)
-            evt.SetDestination(dest)
-            App.g_kEventManager.AddEvent(evt)
-        except Exception as _e:
-            dev_mode.log_swallowed("repair event broadcast", _e)
-
-    def HandleIncreasePriority(self, sub) -> None:
-        """Stock's binary toggle (FUN_00565B50), NOT move-up-one: an entry
-        within the first NumRepairTeams nodes (actively repaired) demotes
-        to tail; a waiting entry promotes to head; unqueued is a no-op."""
-        queue = tuple(self._queue)    # a list row-less
-        idx = next((i for i, s in enumerate(queue) if s is sub), None)
-        if idx is None:
-            return
-        active = self.IsBeingRepaired(sub)
-        rest = queue[:idx] + queue[idx + 1:]
-        self._queue = rest + (sub,) if active else (sub,) + rest
-
-    def _discard(self, sub) -> None:
-        """Remove `sub` from the queue by identity, if queued (the native
-        piece's REPAIR_DONE delivery)."""
-        queue = tuple(self._queue)    # a list row-less
-        for i, s in enumerate(queue):
-            if s is sub:
-                self._queue = queue[:i] + queue[i + 1:]
-                return
 
 
 _c_getters.install(RepairSubsystem)
@@ -1685,35 +1434,14 @@ class CloakingSubsystem(PoweredSubsystem):
         # not per-frame conduit efficiency).
         _host_mod.subsystem_init(self, _INIT_CLOAK)
 
-    # ── Intent (StartCloaking / StopCloaking / InstantCloak /
-    # InstantDecloak are C methods; their side effects stay here, Task 10's
-    # deliveries) ───────────────────────────────────────────────────────────
-
-
-    def _cloak_begin_effects(self) -> None:
-        """StartCloaking's side effects, after its state change: the dev log,
-        ET_CLOAK_BEGINNING, the SFX and the weapon stop. Also the delivery of
-        the native defensive-cloak step's CLOAK_BEGIN (effect_queue; native
-        App layer Stage 4d Task 3), whose state change the step made."""
-        self._cloak_dev_log("cloaking")
-        self._fire("ET_CLOAK_BEGINNING")
-        self._play_cloak_sfx("Cloak")
-        # NOTE: cloaking no longer zeroes the shields. BC drops shields on cloak,
-        # but a cloaked ship is untargetable so the drop had no combat effect —
-        # and it left ships DEFENCELESS on decloak (shields back at zero). Shields
-        # now keep their charge and recharge while hidden (see ShieldSubsystem.
-        # Update's cloak-regen branch); a decloaking ship comes back protected.
-        self._stop_weapons()
-
-
-    def _decloak_begin_effects(self) -> None:
-        """StopCloaking's side effects, after its state change: the dev log,
-        ET_DECLOAK_BEGINNING and the SFX. Also the delivery of the native
-        defensive-cloak step's DECLOAK_BEGIN (as _cloak_begin_effects)."""
-        self._cloak_dev_log("decloaking")
-        self._fire("ET_DECLOAK_BEGINNING")
-        self._play_cloak_sfx("Uncloak")
-
+    # ── Intent: StartCloaking / StopCloaking / InstantCloak / InstantDecloak
+    # are C methods, and so are their side effects (C runtime phase 2 Task
+    # 10, subsystem_deliveries.h THE CLOAK'S EFFECTS): StartCloaking's dev
+    # log, ET_CLOAK_BEGINNING, the "Cloak" SFX and the weapon stop (cloaking
+    # keeps the shields: BC drops them, but a cloaked ship is untargetable and
+    # it left ships defenceless on decloak); StopCloaking's dev log,
+    # ET_DECLOAK_BEGINNING and "Uncloak". Every cloak event marks the
+    # player's contact list dirty first (engine.appc.contact_refresh).
 
     # ── State predicates (read by CloakShip.CheckCloak + doctrines): the
     # C methods IsCloaked / IsCloaking / IsDecloaking / IsTryingToCloak /
@@ -1730,28 +1458,6 @@ class CloakingSubsystem(PoweredSubsystem):
 
     # ── Forced decloak: _force_decloak is a C method (an EXTENSION) ─────────
 
-    def _fire(self, event_attr: str) -> None:
-        """Every cloak event (BEGINNING / COMPLETED, both ways, from Python
-        or from the native piece's queued CLOAK_DONE / DECLOAK) posts through
-        here, including the two that flip IsCloaked (CLOAK_COMPLETED,
-        DECLOAK_BEGINNING), so the player's contact list is re-derived on the
-        next frame (engine.appc.contact_refresh)."""
-        from engine.appc import contact_refresh
-        contact_refresh.mark_dirty("cloak")
-        super()._fire(event_attr)
-
-    def _cloak_dev_log(self, verb: str) -> None:
-        """Dev-mode-only transition trace. print(), not logging — the host
-        configures no logging handler, so logging.* is swallowed. Matches the
-        [viewscreen]/[ai] convention; off in production."""
-        if not dev_mode.is_enabled():
-            return
-        ship = self.GetParentShip() if hasattr(self, "GetParentShip") else None
-        name = ship.GetName() if (ship is not None and hasattr(ship, "GetName")) else "<ship>"
-        print(f"[cloak] {name} -> {verb}")
-
-    # ── Per-tick transition advance (game-loop subsystem update pass) ────────
-
     # ── The transition tick is NATIVE ONLY (phase 6 Task 8) ─────────────
     # subsystem_step.h THE CLOAK PIECE is the one implementation: a disabled
     # or destroyed device (IsDisabled / IsDestroyed) cannot hold a cloak and
@@ -1760,91 +1466,13 @@ class CloakingSubsystem(PoweredSubsystem):
     # too (MIN_RESERVE_TO_HOLD_CLOAK); otherwise the transition completes at
     # _transition_duration and its event is queued. The native forced
     # decloak makes _force_decloak's two writes itself and queues the rest
-    # (effect_queue._decloak, Stage 3a); _force_decloak (C) is the Python
-    # callers' and the delivery's.
-
-    # ── Weapon coupling ───────────────────────────────────────────────────────
-
-    def _stop_weapons(self) -> None:
-        """Force the owning ship's weapons offline the instant the cloak engages.
-
-        ``_cloak_blocks_fire`` (weapon_subsystems) already blocks *new* fire
-        while IsTryingToCloak, but an already-firing beam keeps going until
-        something calls StopFiring — so a ship that cloaks mid-volley would keep
-        shooting.  BC drops weapons offline on cloak, so actively stop every
-        weapon system here (same trigger path as the shield collapse — player
-        toggle, AI doctrine, and mission scripts all funnel through
-        StartCloaking).  Raise-safe: a bare cloak with no parent ship simply
-        does nothing."""
-        try:
-            ship = self._climb_to_ship() if hasattr(self, "_climb_to_ship") else None
-            if ship is None:
-                return
-            for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
-                           "GetTorpedoSystem"):
-                fn = getattr(ship, getter, None)
-                system = fn() if callable(fn) else None
-                if system is not None and hasattr(system, "StopFiring"):
-                    system.StopFiring()
-        except Exception as _e:
-            dev_mode.log_swallowed("cloak weapons stop", _e)
-
-    # ── Cloak transition SFX ─────────────────────────────────────────────────
-
-    def _play_cloak_sfx(self, name: str) -> None:
-        """Play the cloak/decloak transition sound as a 3D one-shot at the owning
-        ship.  ``name`` is the sound-manager key — "Cloak" (sfx/cloak on.wav) or
-        "Uncloak" (sfx/cloak off.wav), both loaded by LoadTacticalSounds.  Fires
-        for every transition path (player toggle, AI doctrine, mission script)
-        because they all funnel through StartCloaking / StopCloaking; the
-        no-transition InstantCloak / InstantDecloak jumps stay silent (BC plays
-        the sweep only on an actual transition).  Raise-safe: no sound manager
-        (headless / tests) or a parentless cloak simply does nothing."""
-        try:
-            import App
-            mgr = getattr(App, "g_kSoundManager", None)
-            if mgr is None:
-                return
-            snd = mgr.GetSound(name)
-            if snd is None:
-                return
-            ship = self._climb_to_ship() if hasattr(self, "_climb_to_ship") else None
-            if ship is not None and hasattr(ship, "GetWorldLocation"):
-                loc = ship.GetWorldLocation()
-                snd.Play(position=(loc.x, loc.y, loc.z))
-            else:
-                snd.Play()
-        except Exception as _e:
-            dev_mode.log_swallowed("cloak sfx", _e)
-
-    # _fire is inherited from PoweredSubsystem — cloak events use the same
-    # ship-as-destination broadcast seam as ET_SUBSYSTEM_POWER_CHANGED.
-
+    # (DECLOAK, delivered by its C body: subsystem_deliveries.h);
+    # _force_decloak (C) is the Python callers'.
 
 # The table's getters for CloakingSubsystem (Stage 4b), from the moment the
 # class exists.
 _c_getters.install(CloakingSubsystem)
 _host_mod.subsystem_install(ShipSubsystem, CloakingSubsystem)
-
-
-# R5's stock identities for the native defensive-cloak controller (native
-# App layer Stage 4d Task 3; our design), per role the step reads a class
-# in, as installed, captured at import; native_combat._defensive_roles
-# compares a class's against them (def_sub_roles), so an override, or a
-# patch of the stock method made before the class's first mirror row
-# registers, is refused. Cached per type at that registration (until
-# native_combat.reset): a patch made after it is ignored (our design).
-_STOCK_DEFENSIVE_CLOAK = tuple(
-    (name, getattr(CloakingSubsystem, name))
-    for name in ("IsDisabled", "IsDestroyed", "IsTryingToCloak",
-                 "StartCloaking", "StopCloaking"))
-_STOCK_DEFENSIVE_HULL = tuple(
-    (name, getattr(ShipSubsystem, name))
-    for name in ("GetConditionPercentage", "GetMaxCondition"))
-_STOCK_DEFENSIVE_POWER = tuple(
-    (name, getattr(PowerSubsystem, name))
-    for name in ("GetBackupBatteryLimit", "GetBackupBatteryPower",
-                 "GetProperty"))
 
 
 # ── Module-level WarpEngineSubsystem helpers ─────────────────────────────────
@@ -1939,13 +1567,11 @@ def _get_xyz(ship) -> tuple:
     return (0.0, 0.0, 0.0)
 
 
-def HandleRepairPriorityEvent(pObject, pEvent):
-    """Instance handler for ET_REPAIR_INCREASE_PRIORITY on a RepairSubsystem.
-    Signature matches TGEventHandlerObject dispatch: fn(dest_object, event)."""
-    sub = pEvent.GetObjPtr() if hasattr(pEvent, "GetObjPtr") else None
-    if isinstance(pObject, RepairSubsystem) and sub is not None:
-        pObject.HandleIncreasePriority(sub)
-    pObject.CallNextHandler(pEvent)
+#: The bay's instance handler for ET_REPAIR_INCREASE_PRIORITY (registered by
+#: name in RepairSubsystem.__init__; dispatch fn(dest_object, event)): C
+#: (subsystems_native.cc rp_priority_event): the toggle, then
+#: CallNextHandler.
+HandleRepairPriorityEvent = _host_mod.subsystem_repair_priority_event
 
 
 _SUBSYSTEM_GETTERS = (
@@ -1991,8 +1617,8 @@ def repair_ship_fully(ship) -> None:
         except Exception as _e:
             dev_mode.log_swallowed("repair_ship_fully", _e)
     bay = getattr(ship, "GetRepairSubsystem", lambda: None)()
-    if bay is not None and hasattr(bay, "_queue"):
-        bay._queue = ()
+    if bay is not None and hasattr(bay, "_clear_repair_queue"):
+        bay._clear_repair_queue()
 
 
 # ── Weapon subsystem hierarchy (split out into engine.appc.weapon_subsystems) ──

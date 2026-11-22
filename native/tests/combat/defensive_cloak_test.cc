@@ -40,12 +40,12 @@ struct World {
         m.set_i(h, Field::def_ship_stock, 1);
         m.set_i(h, Field::has_ai, ai ? 1 : 0);
         m.set_i(h, Field::has_target, has_target ? 1 : 0);
-        const int64_t c = sub(kRoleCloak);
+        const int64_t c = sub(SubsystemKind::Cloak);
         m.set_f(c, Field::_max_condition, 100.0);
         m.set_f(c, Field::_condition, 100.0);
         m.set_f(c, Field::_disabled_percentage, 0.5);
         m.set_ref(h, Field::_cloaking_subsystem, c);
-        const int64_t hull = sub(kRoleHull);
+        const int64_t hull = sub(SubsystemKind::None);
         m.set_f(hull, Field::_max_condition, 1000.0);
         m.set_f(hull, Field::_condition, 1000.0 * pct);
         m.set_ref(h, Field::_hull, hull);
@@ -53,15 +53,18 @@ struct World {
         return h;
     }
 
-    int64_t sub(int64_t roles) {
+    // A subsystem row of `kind` (its kind record made by one of its
+    // fields' writes, as a stand-in's is: subsystem_members.h).
+    int64_t sub(SubsystemKind kind) {
         const int64_t s = m.register_row(Kind::Subsystem);
-        m.set_i(s, Field::def_sub_roles, roles);
+        if (kind == SubsystemKind::Cloak) m.set_i(s, Field::_cloak_state, 0);
+        if (kind == SubsystemKind::PowerPlant) m.set_f(s, Field::_backup_battery_power, 0.0);
         return s;
     }
 
     // A power plant whose backup limit is `limit` and reserve `reserve`.
     int64_t plant(int64_t ship, double limit, double reserve) {
-        const int64_t p = sub(kRolePower);
+        const int64_t p = sub(SubsystemKind::PowerPlant);
         const int64_t prop = m.register_row(Kind::Property);
         m.set_f(prop, Field::BackupBatteryLimit, limit);
         m.set_i(prop, Field::power_props_ok, 1);
@@ -311,12 +314,13 @@ TEST(DefensiveCloak, Refusals) {
     World w;
     const int64_t odd_ship = w.ship(0.2);
     w.m.set_i(odd_ship, Field::def_ship_stock, 0);
+    // A cloak slot holding a subsystem of another kind, and a power slot
+    // holding a cloak (C runtime phase 2 Task 10: the kind is checked, the
+    // class is not).
     const int64_t odd_cloak = w.ship(0.2);
-    w.m.set_i(w.cloak(odd_cloak), Field::def_sub_roles, kRoleHull);
-    const int64_t odd_hull = w.ship(0.2);
-    w.m.set_i(w.hull(odd_hull), Field::def_sub_roles, kRoleCloak);
+    w.m.set_ref(odd_cloak, Field::_cloaking_subsystem, w.sub(SubsystemKind::None));
     const int64_t odd_power = w.ship(0.2);
-    w.m.set_i(w.plant(odd_power, 8000.0, 8000.0), Field::def_sub_roles, 0);
+    w.m.set_ref(odd_power, Field::_power_subsystem, w.sub(SubsystemKind::Cloak));
     const int64_t bad_cloak = w.ship(0.2);
     w.m.set_ref(bad_cloak, Field::_cloaking_subsystem, kRefUnrepresentable);
     const int64_t bad_hull = w.ship(0.2);
@@ -331,10 +335,9 @@ TEST(DefensiveCloak, Refusals) {
     w.ships.push_back(-1);
     const DefensiveSession s = w.run();
     EXPECT_TRUE(s.entries.empty());
-    EXPECT_EQ(count(s, DefensiveRefusal::NOT_STOCK), 4u);
+    EXPECT_EQ(count(s, DefensiveRefusal::NOT_STOCK), 3u);
     EXPECT_EQ(s.not_stock,
               (std::vector<int64_t>{odd_ship, w.cloak(odd_cloak),
-                                    w.hull(odd_hull),
                                     w.m.get_ref(odd_power,
                                                 Field::_power_subsystem)}));
     EXPECT_EQ(count(s, DefensiveRefusal::CLOAK_REF), 1u);

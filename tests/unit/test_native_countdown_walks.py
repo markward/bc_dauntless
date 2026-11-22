@@ -230,13 +230,26 @@ def test_cascades_with_nothing_due_walk_without_python():
 
 def test_a_due_cascade_calls_fire_by_name_with_no_native_context(
         monkeypatch):
+    """The cascade's fire is C (C runtime phase 2 Task 10,
+    subsystem_deliveries.h): a due ship's subsystems go to the ship's own
+    DestroySystem -- the hull, then the power plant, each once -- called
+    with no native context open, as the deleted `_fire` callout was."""
     seen = []
-    monkeypatch.setattr(subsystem_cascade, "_fire",
-                        lambda ship: seen.append((ship, _h.native_context())))
-    a = _Ship()
+    hull, plant = object(), object()
+
+    class Doomed(_Ship):
+        def GetHull(self):
+            return hull
+
+        def GetPowerSubsystem(self):
+            return plant
+
+        def DestroySystem(self, s):
+            seen.append((s, _h.native_context()))
+    a = Doomed()
     subsystem_cascade.schedule(a)
     subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
-    assert seen == [(a, _h.native_context())]
+    assert seen == [(hull, _h.native_context()), (plant, _h.native_context())]
     assert subsystem_cascade.entries() == []
 
 

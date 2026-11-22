@@ -363,10 +363,12 @@ MOVED = {"_power_wanted", "_power_received", "_efficiency", "_power_factor",
          "_main_conduit_current", "_backup_conduit_current",
          "_interval_elapsed", "_power_dispensed", "_power_wanted_total",
          "_breach_fired", "_cloak_state", "_transition_elapsed",
-         "_backup_reserve"}
-OWNED = {
-    "RepairSubsystem": ["_cannot_complete_notified"],
-}
+         "_backup_reserve",
+         # The repair queue (C runtime phase 2 Task 10): record members.
+         "_queue", "_cannot_complete_notified", "_in_repair_queue"}
+#: (The repair bay's notified set was the last owned subsystem field: a
+#: record member since Task 10, in MOVED above.)
+OWNED = {}
 _OWNED_NAMES = {n for names in OWNED.values() for n in names}
 _STAGE_WATCHERS = ("_main_battery_watcher", "_backup_battery_watcher")
 

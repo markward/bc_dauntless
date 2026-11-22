@@ -89,7 +89,7 @@ def test_add_accepts_damaged_rejects_dup_destroyed_undamaged():
     assert bay.AddToRepairList(_sub(condition=0.0)) == 0    # destroyed
     assert bay.AddToRepairList(_sub()) == 0           # undamaged (full)
     assert bay.AddToRepairList(None) == 0
-    assert len(bay._queue) == 1
+    assert len(_sm.get(bay, "_queue")) == 1
 
 
 def test_add_fires_add_to_repair_list_event(monkeypatch):
@@ -154,7 +154,7 @@ def test_raise_that_stays_below_max_rejoins_queue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(4000.0)
     effect_queue.boundary()             # the tick boundary
-    ship.GetRepairSubsystem()._queue = ()   # owned: a whole write
+    _sm.put(ship.GetRepairSubsystem(), _queue=())   # owned: a whole write
     sensors.Repair(100.0)                             # increase only
     effect_queue.boundary()             # the tick boundary
     assert ship.GetRepairSubsystem().IsBeingRepaired(sensors) == 1
@@ -177,10 +177,10 @@ def test_raise_to_max_does_not_enqueue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(4000.0)
     effect_queue.boundary()             # the tick boundary
-    ship.GetRepairSubsystem()._queue = ()   # owned: a whole write
+    _sm.put(ship.GetRepairSubsystem(), _queue=())   # owned: a whole write
     sensors.SetCondition(sensors.GetMaxCondition())
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue == ()
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()
 
 
 def test_destroying_hit_does_not_enqueue():
@@ -188,7 +188,7 @@ def test_destroying_hit_does_not_enqueue():
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(0.0)                         # straight to destroyed
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue == ()
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()
 
 
 def test_bay_enqueues_itself_when_damaged():
@@ -197,7 +197,7 @@ def test_bay_enqueues_itself_when_damaged():
     bay.SetMaxCondition(8000.0)
     bay.SetCondition(4000.0)
     effect_queue.boundary()             # the tick boundary
-    assert any(s is bay for s in bay._queue)
+    assert any(s is bay for s in _sm.get(bay, "_queue"))
 
 
 def test_orphan_subsystem_damage_is_safe():
@@ -295,7 +295,7 @@ def test_completion_removes_and_fires(monkeypatch):
     bay.AddToRepairList(nearly)
     tick_subsystem(bay, 1.0)
     assert nearly.GetCondition() == 1000.0
-    assert not any(s is nearly for s in bay._queue)
+    assert not any(s is nearly for s in _sm.get(bay, "_queue"))
     assert App.ET_REPAIR_COMPLETED in [e.GetEventType() for e in fired]
 
 
@@ -316,7 +316,7 @@ def test_destroyed_while_queued_skipped_notified_once(monkeypatch):
               if e.GetEventType() == App.ET_REPAIR_CANNOT_BE_COMPLETED]
     assert len(cannot) == 1                     # once, not per tick
     assert cannot[0].GetSource() is doomed
-    assert any(s is doomed for s in bay._queue)  # skipped, NOT removed
+    assert any(s is doomed for s in _sm.get(bay, "_queue"))  # skipped, NOT removed
     # A destroyed item does not slow the others (Mark, 2026-10-23): it holds
     # no team and is left out of the split. raw=50*1*1=50, divisor=min(1,2)=1
     # -> +50/tick, two ticks -> 500 + 50 + 50 = 600.
@@ -349,7 +349,7 @@ def test_toggle_counts_teams_past_destroyed_items():
         bay.AddToRepairList(s)
     _sm.put(doomed, _condition=0.0)
     bay.HandleIncreasePriority(working)
-    assert bay._queue[-1] is working
+    assert _sm.get(bay, "_queue")[-1] is working
     assert bay.IsBeingRepaired(waiting) == 1
 
 
@@ -373,22 +373,22 @@ def _queued_bay(teams=2, n=4):
 def test_toggle_demotes_active_to_tail():
     bay, subs = _queued_bay()
     bay.HandleIncreasePriority(subs[0])          # active (idx 0 < teams 2)
-    assert bay._queue[-1] is subs[0]
+    assert _sm.get(bay, "_queue")[-1] is subs[0]
     assert bay.IsBeingRepaired(subs[0]) == 0
 
 
 def test_toggle_promotes_waiting_to_head():
     bay, subs = _queued_bay()
     bay.HandleIncreasePriority(subs[3])          # waiting
-    assert bay._queue[0] is subs[3]
+    assert _sm.get(bay, "_queue")[0] is subs[3]
     assert bay.IsBeingRepaired(subs[3]) == 1
 
 
 def test_toggle_unqueued_is_noop():
     bay, subs = _queued_bay()
-    before = tuple(bay._queue)
+    before = tuple(_sm.get(bay, "_queue"))
     bay.HandleIncreasePriority(_sub(condition=1.0))
-    assert bay._queue == before
+    assert _sm.get(bay, "_queue") == before
 
 
 def test_priority_event_routes_to_toggle():
@@ -399,7 +399,7 @@ def test_priority_event_routes_to_toggle():
     evt.SetDestination(bay)
     evt.SetObjPtr(subs[3])
     App.g_kEventManager.AddEvent(evt)
-    assert bay._queue[0] is subs[3]
+    assert _sm.get(bay, "_queue")[0] is subs[3]
 
 
 # ── Task 9: dev quick-repair helper ─────────────────────────────────────────
@@ -411,8 +411,8 @@ def test_repair_ship_fully_restores_everything_and_clears_queue():
     sensors.SetCondition(100.0)              # damaged + auto-enqueued
     effect_queue.boundary()             # the tick boundary
     bay = ship.GetRepairSubsystem()
-    assert bay._queue
+    assert _sm.get(bay, "_queue")
     repair_ship_fully(ship)
     assert sensors.GetCondition() == sensors.GetMaxCondition()
-    assert bay._queue == ()
+    assert _sm.get(bay, "_queue") == ()
     repair_ship_fully(None)                  # must not raise

@@ -131,13 +131,11 @@ defensive_cloak.tick_defensive_cloak inside its own session()) decides a
 whole tick -- the controller state on the ship rows and, where StartCloaking
 / StopCloaking would act, the cloak's state and clock -- then its entries are
 delivered in emission order:
-  CLOAK_BEGIN(cloak)          StartCloaking's side effects
-                              (CloakingSubsystem._cloak_begin_effects: the
-                              dev log, ET_CLOAK_BEGINNING, the SFX, the
-                              weapon stop)
-  DECLOAK_BEGIN(cloak)        StopCloaking's (_decloak_begin_effects)
+  CLOAK_BEGIN(cloak)          StartCloaking's side effects (the dev log,
+                              ET_CLOAK_BEGINNING, the SFX, the weapon stop)
+  DECLOAK_BEGIN(cloak)        StopCloaking's
   DEF_LOG(ship, code, pct)    the controller's dev trace (queued only in
-                              dev mode; defensive_cloak.deliver_log)
+                              dev mode)
 ITS GONE RULE (R3; our design): skipped when the ship -- the cloak's, as for
 the stage kinds -- was DELETED by an earlier delivery: today's walk, deciding
 each ship after the earlier ships' handlers ran, read a deleted ship's
@@ -203,7 +201,13 @@ handler's write) are delivered in the same flush.
 
 DELIVERY (``flush``; the drain is C since native App layer Stage 9+10 Task
 D4: native/src/host/effect_drain.h, its rules effect_drain_core.h, its
-contract R8). The queue is taken whole and each entry performed in order
+contract R8). THE NATIVE BODIES: HIT_PRESENT (hit_present.h) and, since C
+runtime phase 2 Task 10, every subsystem-family kind -- TRACTOR_STARTED /
+_STOPPED, the seven stage kinds, the three defensive-cloak kinds,
+COND_WATCH, SUBSYS_EVENT and REPAIR_ADD (native/src/host/
+subsystem_deliveries.h, the deleted Python bodies' C ports) -- are
+delivered in C; their ``_DELIVER`` slots raise if called. The rest below
+applies to every kind. The queue is taken whole and each entry performed in order
 with the scope closed -- so a delivered event's handler, and anything it
 produces, acts at once -- by the producer's own method (deferring() is
 False while the queue drains), ``_DELIVER[kind](*ops)`` looked up at that
@@ -631,75 +635,21 @@ def _spawn(launcher, kind, ship, kset, module, target, *record):
     spawn_launch(launcher, kind, ship, kset, module, target, record)
 
 
-def _tractor_event(event_type, system, ship):
-    """ET_TRACTOR_BEAM_*: no payload, source the system, destination the
-    ship (Bridge/PowerDisplay.py:1013 and Conditions/
-    ConditionFiringTractorBeam.py:26-27 filter on it; both re-read the live
-    state themselves)."""
-    import App
-    evt = App.TGEvent_Create()
-    evt.SetEventType(event_type)
-    evt.SetSource(system)
-    evt.SetDestination(ship)
-    App.g_kEventManager.AddEvent(evt)
+def _native(*ops):
+    """The subsystem family's kinds (the tractor's two events, the stage and
+    defensive-cloak kinds, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD) are
+    delivered by their native bodies (native/src/host/subsystem_deliveries.h,
+    attached to the drain at the extension's load; C runtime phase 2 Task
+    10): these slots only keep _DELIVER indexed by kind."""
+    raise RuntimeError("this kind is delivered natively "
+                       "(subsystem_deliveries.h)")
 
 
-def _tractor_started(system, ship):
-    import App
-    _tractor_event(App.ET_TRACTOR_BEAM_STARTED_FIRING, system, ship)
+_tractor_started = _tractor_stopped = _native
 
 
-def _tractor_stopped(system, ship):
-    import App
-    _tractor_event(App.ET_TRACTOR_BEAM_STOPPED_FIRING, system, ship)
-
-
-def _cond_watch(subsystem, which, old, new):
-    # The watcher the subsystem holds NOW, against its checks as registered
-    # now (ruling E3, as a kernel's WATCH).
-    watcher = (subsystem._condition_watcher if which == WATCH_CONDITION
-               else subsystem._combined_watcher)
-    if watcher is not None:
-        watcher._fire_crossed(old, new)
-
-
-def _shield_cross(generator, index, old, new):
-    # The watcher's checks as registered now (ruling E3); the value is the
-    # owner's row, never re-committed here.
-    generator._shield_watchers[index]._fire_crossed(old, new)
-
-
-def _battery_cross(plant, which, old, new):
-    w = (plant._main_battery_watcher if which == 0
-         else plant._backup_battery_watcher)
-    w._fire_crossed(old, new)
-
-
-def _breach(plant):
-    plant._trigger_breach()
-
-
-def _decloak(cloak, was_cloaked):
-    """CloakingSubsystem._force_decloak's tail: the state write is native's
-    (Task 5), the dev log, the contact mark and the event are delivered."""
-    from engine.appc import contact_refresh
-    cloak._cloak_dev_log("forced decloak")
-    contact_refresh.mark_dirty("cloak")
-    if was_cloaked:
-        cloak._fire("ET_DECLOAK_COMPLETED")
-
-
-def _cloak_done(cloak, cloaked):
-    cloak._fire("ET_CLOAK_COMPLETED" if cloaked else "ET_DECLOAK_COMPLETED")
-
-
-def _repair_cannot(bay, member):
-    bay._fire_repair_event("ET_REPAIR_CANNOT_BE_COMPLETED", member)
-
-
-def _repair_done(bay, item):
-    bay._discard(item)
-    bay._fire_repair_event("ET_REPAIR_COMPLETED", item)
+_cond_watch = _shield_cross = _battery_cross = _breach = _decloak = _native
+_cloak_done = _repair_cannot = _repair_done = _native
 
 
 def _neb_enter(nebula, ship, first, hull, shield):
@@ -727,25 +677,7 @@ def _rad_env(ship, r, m):
     radiation.deliver_env(ship, r, m)
 
 
-def _cloak_begin(cloak):
-    cloak._cloak_begin_effects()
-
-
-def _decloak_begin(cloak):
-    cloak._decloak_begin_effects()
-
-
-def _def_log(ship, code, pct):
-    from engine.appc import defensive_cloak
-    defensive_cloak.deliver_log(ship, code, pct)
-
-
-def _subsys_event(subsystem, which):
-    subsystem._deliver_threshold_event(which)
-
-
-def _repair_add(subsystem):
-    subsystem._auto_enqueue_for_repair()
+_cloak_begin = _decloak_begin = _def_log = _subsys_event = _repair_add = _native
 
 
 def _zero_cross(ship, subsystem, crossed, killer):

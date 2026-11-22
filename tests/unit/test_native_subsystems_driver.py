@@ -102,7 +102,7 @@ def test_a_ship_that_loses_a_subsystem_after_the_walk(monkeypatch):
         bay = victim.GetRepairSubsystem()
         sub = victim.GetSensorSubsystem()
         sub.SetCondition(sub.GetMaxCondition() * 0.5)
-        bay._queue = tuple(bay._queue) + (sub,)  # owned: a whole write
+        _sm.put(bay, _queue=tuple(_sm.get(bay, "_queue")) + (sub,))  # owned: a whole write
         cloak.StartCloaking()
         game_loop._update_ship_subsystems()
         before = (_sm.get(cloak, '_transition_elapsed'), _sm.get(sub, '_condition'))
@@ -207,7 +207,10 @@ def test_the_entry_kinds_are_the_queues_stage_kinds():
     assert set(effects) == stage == {
         "SHIELD_CROSS", "BATTERY_CROSS", "BREACH", "DECLOAK", "CLOAK_DONE",
         "REPAIR_CANNOT", "REPAIR_DONE"}
+    # Each is delivered by its native body (C runtime phase 2 Task 10,
+    # subsystem_deliveries.h): its _DELIVER slot only says so.
     for k in effect_queue.STAGE_KINDS:
         name = effect_queue.KIND_NAMES[k]
-        assert effect_queue._DELIVER[k].__name__ == "_" + name.lower(), name
+        with pytest.raises(RuntimeError, match="delivered natively"):
+            effect_queue._DELIVER[k]()
     assert not hasattr(native_subsystems, "_EVENT_HANDLERS")

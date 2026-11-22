@@ -218,3 +218,58 @@ def stub_hit_present(mp, fn) -> None:
     from engine.appc import effect_queue as eq
     mp.setattr(_GUARD, "attached", fn)
     _h.effect_drain_set_test_body(eq.HIT_PRESENT, fn)
+
+
+class _DeliveryLogGuard:
+    """Turns the drain's TEST-ONLY delivery log off when a MonkeyPatch puts
+    `on` back to None (its undo)."""
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name == "on" and value is None:
+            _h.effect_drain_set_delivery_log()
+
+
+_LOG_GUARD = _DeliveryLogGuard()
+_LOG_GUARD.on = None
+
+
+def on_delivery(mp, fn) -> None:
+    """``fn(kind name, operands)`` before every effect-queue delivery, native
+    bodies included, until `mp` undoes (the drain's TEST-ONLY delivery log
+    given a callable)."""
+    mp.setattr(_LOG_GUARD, "on", fn)
+    _h.effect_drain_set_delivery_log(fn)
+
+
+def log_deliveries(mp) -> list:
+    """Every effect-queue delivery from now until `mp` undoes, as (kind
+    name, operands) in delivery order -- native bodies included (C runtime
+    phase 2 Task 10: the subsystem family's deliveries are C, so wrapping
+    ``effect_queue._DELIVER`` no longer sees them): the drain's TEST-ONLY
+    delivery log (``effect_drain_set_delivery_log``)."""
+    log = []
+    mp.setattr(_LOG_GUARD, "on", log)
+    _h.effect_drain_set_delivery_log(log)
+    return log
+
+
+class _StubAllGuard:
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name == "on" and value is None:
+            _h.effect_drain_stub_deliveries()
+
+
+_STUB_GUARD = _StubAllGuard()
+_STUB_GUARD.on = None
+
+
+def stub_every_delivery(mp, fn) -> None:
+    """Every effect-queue delivery is ``fn(kind, operands)`` instead, native
+    bodies included, until `mp` undoes (the drain's TEST-ONLY
+    ``effect_drain_stub_deliveries``; C runtime phase 2 Task 10: replacing
+    ``effect_queue._DELIVER`` no longer reaches the native bodies). A `fn`
+    returning ``NotImplemented`` lets that entry be delivered as usual."""
+    mp.setattr(_STUB_GUARD, "on", fn)
+    _h.effect_drain_stub_deliveries(fn)

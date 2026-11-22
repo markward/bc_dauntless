@@ -65,6 +65,13 @@ IN_FLIGHT_RESETS = (
     # `effect_drain_set_test_body()`, no argument: detached): left attached,
     # it would deliver its kind in every later test instead of `_DELIVER`.
     ("_dauntless_host", "effect_drain_set_test_body"),
+    # Its TEST-ONLY delivery log (C runtime phase 2 Task 10,
+    # `effect_drain_set_delivery_log()`, no argument: off): left on, every
+    # later test's deliveries would land in a finished test's list.
+    ("_dauntless_host", "effect_drain_set_delivery_log"),
+    # ... and its TEST-ONLY delivery stub (`effect_drain_stub_deliveries()`:
+    # off): left on, no later test's deliveries would run.
+    ("_dauntless_host", "effect_drain_stub_deliveries"),
     # The transform store's off-main queue (native App layer Stage 11+12
     # Task A2, store_offmain.h): a write or free another thread queued and
     # no drain applied would land on a later test's (recycled) slot.

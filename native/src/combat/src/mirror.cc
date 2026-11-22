@@ -277,7 +277,6 @@ constexpr FieldInfo kInfo[] = {
     {"def_cooldown", Kind::Object, FieldType::F},
     {"def_cooldown_set", Kind::Object, FieldType::I},
     {"def_ship_stock", Kind::Object, FieldType::I},
-    {"def_sub_roles", Kind::Subsystem, FieldType::I},
     {"_transition_remaining", Kind::Subsystem, FieldType::FloatList},
     {"_transition_remaining_set", Kind::Subsystem, FieldType::I},
     {"_dewarp_drive", Kind::Subsystem, FieldType::FloatList},
@@ -811,7 +810,6 @@ auto* iptr_sub(R& r, Field f) {
         case Field::power_kind: return static_cast<Out*>(&r.power_kind);
         case Field::is_repair_bay: return static_cast<Out*>(&r.is_repair_bay);
         case Field::is_warping_stock: return static_cast<Out*>(&r.is_warping_stock);
-        case Field::def_sub_roles: return static_cast<Out*>(&r.def_sub_roles);
         case Field::_warp_state: return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._warp_state);
         case Field::_transition_remaining_set:
             return static_cast<Out*>(&kp<W>(r, &SubsystemRow::warp, &SubsystemRow::warp_mut)._transition_remaining_set);

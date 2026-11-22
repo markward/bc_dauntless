@@ -146,12 +146,15 @@ def test_check_added_before_delivery_is_judged(events):
 
 def test_operands_ints_are_not_resolved_as_handles(monkeypatch):
     gen, ship = _gen()
-    seen = []
-    monkeypatch.setattr(eq, "_DELIVER", tuple(
-        (lambda *ops: seen.append(ops)) if k == eq.SHIELD_CROSS else fn
-        for k, fn in enumerate(eq._DELIVER)))
+    # The native body's operands, as the drain hands them over (the
+    # TEST-ONLY delivery log: SHIELD_CROSS is delivered in C, Task 10).
+    from tests.helpers.hit_present_spy import log_deliveries
+    log = log_deliveries(monkeypatch)
+    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed",
+                        lambda self, old, new: None)
     _post("SHIELD_CROSS", _h_of(gen), 3, 0.6, 0.4)
     eq.flush(boundary=False)
+    seen = [ops for k, ops in log if k == "SHIELD_CROSS"]
     assert seen == [(gen, 3, 0.6, 0.4)]
     assert type(seen[0][1]) is int
 
@@ -174,8 +177,9 @@ def test_breach_triggers_the_plant(monkeypatch):
     plant = PowerSubsystem("Warp Core")
     ship_for(plant)
     calls = []
-    monkeypatch.setattr(PowerSubsystem, "_trigger_breach",
-                        lambda self: calls.append(self))
+    # The C body's callout (subsystem_deliveries.h): the one death path.
+    monkeypatch.setattr(death_check, "note_breach",
+                        lambda ship, p: calls.append(p))
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
     assert calls == [plant]
@@ -185,8 +189,8 @@ def test_stage_kinds_delivered_on_non_boundary_flush(monkeypatch):
     plant = PowerSubsystem("Warp Core")
     ship = ship_for(plant)
     calls = []
-    monkeypatch.setattr(PowerSubsystem, "_trigger_breach",
-                        lambda self: calls.append(self))
+    monkeypatch.setattr(death_check, "note_breach",
+                        lambda ship, p: calls.append(p))
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
     assert calls == [plant]
@@ -210,8 +214,8 @@ def test_entry_for_a_deleted_ship_is_skipped(monkeypatch):
         from engine.appc import objects
         objects._mark_deleted(ship)     # THE GONE-OBJECT RULE's one marker
     monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", first)
-    monkeypatch.setattr(PowerSubsystem, "_trigger_breach",
-                        lambda self: calls.append(self))
+    monkeypatch.setattr(death_check, "note_breach",
+                        lambda ship, p: calls.append(p))
     _post("SHIELD_CROSS", _h_of(gen), 0, 0.6, 0.4)
     _post("BREACH", _h_of(plant))
     eq.flush(boundary=False)
@@ -262,22 +266,18 @@ def test_repair_done_discards_then_fires(monkeypatch):
     item = ShieldSubsystem("Shield Generator")
     ship.SetShieldSubsystem(item)
     order = []
-    # `_queue` is owned by the row since Stage 7b (a whole-queue write that
-    # reads back a tuple), so the spy sits on the bay's discard itself.
-    bay._queue = (item,)
-    real_discard = RepairSubsystem._discard
-
-    def spy_discard(self, sub):
-        order.append(("discard", sub))
-        real_discard(self, sub)
-    monkeypatch.setattr(RepairSubsystem, "_discard", spy_discard)
-    monkeypatch.setattr(RepairSubsystem, "_fire_repair_event",
-                        lambda self, ev, sub, dest=None:
-                        order.append((ev, sub)))
+    # The queue is the bay's record and the body C (Task 10): the event's
+    # handler sees the item already discarded.
+    _sm.put(bay, _queue=(item,))
+    monkeypatch.setattr(
+        App.g_kEventManager, "AddEvent",
+        lambda e: order.append((e.GetEventType(), e.GetSource(),
+                                _sm.get(bay, "_queue"))))
     _post("REPAIR_DONE", _h_of(bay), _h_of(item))
     eq.flush(boundary=False)
-    assert order == [("discard", item), ("ET_REPAIR_COMPLETED", item)]
-    assert bay._queue == ()
+    assert order == [(App.ET_REPAIR_COMPLETED, item, ())]
+    assert _sm.get(bay, "_queue") == ()
+    assert _sm.get(item, "_in_repair_queue") is False
 
 # ── THE WALK (Task 5): the real stage, no Python inside it ─────────────────
 
@@ -587,7 +587,7 @@ def test_unfinishable_repair_item_is_skipped():
         nc._h.combat_set_ref(handle_of(b), nc._fid("_property"),
                              nc.REF_UNREPRESENTABLE)
         effect_queue.boundary()
-        bay._queue = (a, b, c)          # owned (Stage 7b): a whole write
+        _sm.put(bay, _queue=(a, b, c))          # owned (Stage 7b): a whole write
         bay.GetProperty().SetNumRepairTeams(3)
         before = [_sm.get(s, '_condition') for s in (a, b, c)]
         native_subsystems.reset()

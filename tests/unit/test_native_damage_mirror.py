@@ -190,9 +190,9 @@ def test_repair_queue_membership_is_mirrored():
     sensor.SetCondition(50.0)
     from engine.appc import effect_queue
     effect_queue.boundary()             # REPAIR_ADD delivered: queued
-    assert sensor._in_repair_queue is True
+    assert _sm.get(sensor, "_in_repair_queue") is True
     assert _row(sensor)["_in_repair_queue"] == 1
-    bay._queue = ()                     # owned (Stage 7b): a whole write
+    _sm.put(bay, _queue=())                     # owned (Stage 7b): a whole write
     assert _row(sensor)["_in_repair_queue"] == 0
     _clean()
 

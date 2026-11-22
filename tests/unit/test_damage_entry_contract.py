@@ -330,7 +330,7 @@ def test_an_entry_whose_ship_was_deleted_is_skipped_in_both_arms(
     eq.boundary()
     assert not ship.IsDying()
     assert presented == [] and weapon_hits == []
-    assert ship.GetRepairSubsystem()._queue == ()    # owned: a tuple
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()    # owned: a tuple
     assert eq.counts()["skipped_gone"] == len(entries)
     assert eq.counts()["damage"] == 0
 

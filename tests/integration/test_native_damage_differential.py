@@ -239,12 +239,18 @@ class _World:
         self.rows = []
         self.entries = []
         self.step = None
-        wrapped = []
-        for kind, fn in enumerate(eq._DELIVER):
-            if kind in eq.DAMAGE_KINDS:
-                fn = self._spy(kind, fn)
-            wrapped.append(fn)
-        mp.setattr(eq, "_DELIVER", tuple(wrapped))
+        # Every damage-kind delivery recorded as it is delivered, native
+        # bodies included (C runtime phase 2 Task 10: COND_WATCH,
+        # SUBSYS_EVENT and REPAIR_ADD are delivered in C), through the
+        # drain's TEST-ONLY delivery log; HIT_PRESENT below.
+        from tests.helpers.hit_present_spy import on_delivery
+        damage = {eq.KIND_NAMES[k] for k in eq.DAMAGE_KINDS} - {"HIT_PRESENT"}
+
+        def seen(name, ops):
+            if name in damage:
+                self.entries.append((self.step, name,
+                                     tuple(self.operand(v) for v in ops)))
+        on_delivery(mp, seen)
         # HIT_PRESENT's delivery is native (Stage 9+10 Task D5), never
         # _DELIVER's: its entry is recorded, in delivery order with the
         # others, from the presentation observer's "hit_present" (the
@@ -299,13 +305,6 @@ class _World:
             return ("I", v)
         return ("R", self.label(v))
 
-    def _spy(self, kind, fn):
-        def deliver(*ops):
-            self.entries.append((self.step, eq.KIND_NAMES[kind],
-                                 tuple(self.operand(v) for v in ops)))
-            return fn(*ops)
-        return deliver
-
     # ── the record ──────────────────────────────────────────────────────────
 
     @staticmethod
@@ -327,7 +326,7 @@ class _World:
                     for w in (s.__dict__.get("_combined_watcher"),
                               s.__dict__.get("_condition_watcher")))
                 row.append((self.label(s), float(_sm.get(s, '_condition')).hex(),
-                            _sm.get(s, '_threshold_state'), bool(s._in_repair_queue),
+                            _sm.get(s, '_threshold_state'), bool(_sm.get(s, "_in_repair_queue")),
                             watchers, bool(s.IsDestroyed())))
             sh = ship.GetShields()
             row.append(("faces", tuple(float(c).hex()
@@ -336,7 +335,7 @@ class _World:
                               for r in _sm.get(sh, '_ramp_fraction')),
                         tuple(float(m).hex() for m in _sm.get(sh, '_max_shields'))))
             bay = ship.GetRepairSubsystem()
-            row.append(("repair", tuple(self.label(s) for s in bay._queue)))
+            row.append(("repair", tuple(self.label(s) for s in _sm.get(bay, "_queue"))))
         row.append(("counts", tuple(sorted(eq.counts().items()))))
         return row
 
