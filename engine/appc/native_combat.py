@@ -8706,7 +8706,8 @@ def _k3_walk(ship_instances, walk) -> list:
 # (ShipSubsystem's) or aggregate (WeaponSystem's) predicates (every
 # Subsystem row is a ShipSubsystem's: register raises for any other class,
 # Stage 3e); the hit's is_ship_class 1 for a ShipClass, 0 for anything else
-# (no port: the `class` refusal). Only ShipSubsystem and WeaponSystem define
+# (no ship rules: damage.h THE SHIP RULES, C runtime phase 2 Task 12; the
+# kernels K2/K3 refuse such a target). Only ShipSubsystem and WeaponSystem define
 # the predicates. No instance attribute is looked for either (Stage 3d spec
 # §4.3, the Appc contract: the instance-patch gate is deleted).
 
@@ -8760,35 +8761,31 @@ def _dmg_class_of(cls) -> int:
 # resolved through an applier context installed here (damage.h, Held; the
 # bindings' damage_append_entries).
 #
-# REFUSED CALLS, COUNTED (Stage 3d spec §4.4; our design). A refused call
-# is counted by reason in damage_python_calls(): `class` (a class the chain
-# has no port for: a hit on a non-ship, a DamageSystem on a subsystem that
-# is no ShipSubsystem -- their callers' Python bodies, Task 12's) and
-# `unrepresentable` (a value or reference the chain cannot hold). A
-# condition write or SetMaxCondition has no Python body (C runtime phase 2
-# Task 9: the condition-setter fallbacks are deleted): its C caller raises
-# the value's float() error. The fast entry's None (the reused context
-# already installed by an enclosing call) retries with a fresh context
-# (_dmg_fresh_context), as the deleted Python steps did. A call made
-# before configure() raises (_require_live; configure() runs before the
-# first load, Stage 7a). Every reason reads 0 in stock play.
+# REFUSED CALLS, COUNTED (Stage 3d spec §4.4; our design). A refused
+# condition write or SetMaxCondition is counted by reason in
+# damage_python_calls(): `unrepresentable` (a value or reference the chain
+# cannot hold); it has no Python body (C runtime phase 2 Task 9): its C
+# caller raises the value's float() error. A HIT has no Python body either
+# (Task 12 deleted combat._apply_hit): THE DAMAGE ENTRY (the
+# combat_apply_hit binding) takes every target -- a debris chunk or a
+# torpedo first (row-less by design: the hit's report alone), then the
+# Object row, a ShipClass's or any other class's (THE SHIP RULES, damage.h)
+# -- and raises what the deleted body raised (None, float()'s error) or a
+# RuntimeError naming a case the native hit cannot answer. The `class` and
+# `by_design` reasons went with the Python bodies (a DamageSystem on an
+# object that is no ShipSubsystem answers False, uncounted: the caller's
+# own body writes it, until slice 3 of Task 12). The fast entry's
+# None (the reused context already installed by an enclosing call) retries
+# with a fresh context (_dmg_fresh_context), as the deleted Python steps
+# did. A call made before configure() raises (_require_live; configure()
+# runs before the first load, Stage 7a). Every reason reads 0 in stock
+# play.
 #
-# A ROW-LESS TARGET (the ship or subsystem has no row of its kind: only a
-# test's forget_rows or an unregistered fake since _drop went) is a
-# refusal, not a Python body (native App layer Stage 3e Task 6, spec §4;
-# our design): the call does nothing, counted damage_refusals()["no_row"]
-# and logged once. A None target is not row-less: it is `unrepresentable`.
-#
-# ROW-LESS BY DESIGN (Stage 3e final review I1; our design). A target whose
-# TYPE never has an Object row (_rowless_by_design: a projectiles.Torpedo,
-# mirrored by its own table, or a debris_chunk.DebrisChunk, a collision
-# body that is no ObjectClass) is not a lost row: the call runs its Python
-# body, as before Stage 3e, counted damage_python_calls()["by_design"]. A
-# chunk struck in a collision reaches this in stock play whenever layered
-# hull damage has severed a part: its Python _apply_hit presents the impact
-# (HIT_PRESENT) and posts ET_WEAPON_HIT; its hull damage is a no-op
-# (GetHull() is None). The test is an isinstance class fact, never a check
-# for a Python override of an engine method (the Appc contract).
+# A ROW-LESS TARGET (the ship or subsystem has no row of its kind, and is no
+# row-less type: only a test's forget_rows or an unregistered fake since
+# _drop went) is a refusal, not a Python body (native App layer Stage 3e
+# Task 6, spec §4; our design): the call does nothing, counted
+# damage_refusals()["no_row"] and logged once.
 #
 # OFF THE MAIN THREAD (Stage 3d final review I1; our design). A call made
 # on a thread other than the main one (an SDK finaliser, a mod's thread)
@@ -8806,21 +8803,16 @@ def _dmg_class_of(cls) -> int:
 
 _dmg_counts = {"hits": 0, "conditions": 0, "damage_systems": 0,
                "fallbacks": 0}
-_dmg_python = {"class": 0, "unrepresentable": 0, "off_main": 0,
-               "by_design": 0}
+_dmg_python = {"unrepresentable": 0, "off_main": 0}
 _dmg_refusals = {"no_row": 0}
 
 
 def damage_python_calls() -> dict:
     """Since the last reset(): the non-kernel damage calls that did not take
-    the native chain directly, by reason (REFUSED CALLS, COUNTED). A
-    `class` or `unrepresentable` call was refused (its caller's Python body
-    or float() error); an `off_main` one
-    was deferred to the drain (OFF THE MAIN THREAD), and its Python body
-    did not run on the thread; a `by_design` one ran its Python body on a
-    target whose type has no row (ROW-LESS BY DESIGN: a severed hull
-    chunk's collision hit reaches it in stock play). A call before
-    configure() is not counted."""
+    the native chain directly, by reason (REFUSED CALLS, COUNTED). An
+    `unrepresentable` call was refused (its caller raises float()'s
+    error); an `off_main` one was deferred to the drain (OFF THE MAIN
+    THREAD). A call before configure() is not counted."""
     return dict(_dmg_python)
 
 
@@ -8831,29 +8823,9 @@ def damage_refusals() -> dict:
     return dict(_dmg_refusals)
 
 
-_rowless_classes = [None]
-
-
-def _rowless_by_design(obj) -> bool:
-    """`obj`'s TYPE has no Object row by design (ROW-LESS BY DESIGN): a
-    projectiles.Torpedo or a debris_chunk.DebrisChunk (or a subclass). The
-    one place that names them; an isinstance class fact (the Appc
-    contract: never a Python-override check)."""
-    classes = _rowless_classes[0]
-    if classes is None:
-        from engine.appc.debris_chunk import DebrisChunk
-        from engine.appc.projectiles import Torpedo
-        classes = _rowless_classes[0] = (Torpedo, DebrisChunk)
-    return isinstance(obj, classes)
-
-
-def _dmg_no_row(what: str, *targets) -> bool:
+def _dmg_no_row(what: str, *_targets) -> bool:
     """A ROW-LESS TARGET: count it, say so once; True, so the caller runs
-    no Python body (the call does nothing). When one of `targets` is
-    ROW-LESS BY DESIGN the call is counted `by_design` instead, False: the
-    caller runs its Python body."""
-    if any(_rowless_by_design(t) for t in targets):
-        return _dmg_refused("by_design")
+    nothing (the call does nothing)."""
     _dmg_refusals["no_row"] += 1
     _log_once(("dmg-no-row", what),
               "damage: refused a %s on an object with no mirror row "
@@ -8861,13 +8833,12 @@ def _dmg_no_row(what: str, *targets) -> bool:
     return True
 
 
-def _dmg_refused(reason: str, what: str = "call", *targets) -> bool:
+def _dmg_refused(reason: str, what: str = "call", *_targets) -> bool:
     """Count a refused call under `reason` (and the aggregate `fallbacks`);
-    False, for the caller to run its Python body. `no_row` is A ROW-LESS
-    TARGET instead (True: nothing runs), unless one of `targets` is
-    ROW-LESS BY DESIGN (_dmg_no_row)."""
+    False, for the caller to raise float()'s error. `no_row` is A ROW-LESS
+    TARGET instead (True: nothing runs)."""
     if reason == "no_row":
-        return _dmg_no_row(what, *targets)
+        return _dmg_no_row(what)
     _dmg_counts["fallbacks"] += 1
     _dmg_python[reason] += 1
     return False
@@ -8885,7 +8856,7 @@ def _dmg_defer(obj, replay, arg) -> bool:
 
 def _replay_apply_hit(_ship, arg) -> None:
     """The drain's replay of an off-main hit: combat.apply_hit, the caller,
-    whole (the native hit, or its refusal and the Python body)."""
+    whole (THE DAMAGE ENTRY)."""
     from engine.appc import combat
     args, kwargs = arg
     combat.apply_hit(*args, **kwargs)
@@ -8997,15 +8968,18 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
               bypass_shields=False, shield_point=None, hit_tangent=None,
               decal_radius=None, decal_dent=0.0, single_impact=False,
               shield_radius=None) -> bool:
-    """combat._apply_hit natively (its arguments; True: done). The values
-    the native hit takes as given are computed here exactly as the
-    reference computes them: R_hit (weapon_splash_radius, the splash_radius
-    override), the player, the cheats, each operand's float()/bool().
+    """combat.apply_hit's hit, natively (THE DAMAGE ENTRY; True). The values
+    the native hit takes as given are computed here as the deleted
+    combat._apply_hit computed them: R_hit (weapon_splash_radius, the
+    splash_radius override), the player, the cheats, each operand's
+    float()/bool() (whose errors raise, as there). A hit with no point
+    raises the AttributeError the deleted body raised on a ship; a target
+    with no row that is no row-less type is A ROW-LESS TARGET (nothing
+    runs). A player with no row is damage.h's kPlayerNoRow rule.
 
     A call before configure() raises (_require_live; configure() runs
-    before the first load, Stage 7a): no Python body stands in (our
-    design; the same for set_condition, damage_system and
-    set_max_condition)."""
+    before the first load, Stage 7a); off the main thread the call is
+    deferred (OFF THE MAIN THREAD)."""
     _require_live()
     if _off_main():
         return _dmg_defer(ship, _replay_apply_hit, (
@@ -9019,14 +8993,8 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
                  decal_dent=decal_dent, single_impact=single_impact,
                  shield_radius=shield_radius)))
     if hit_point is None:
-        return _dmg_refused("unrepresentable")
-    # No instance attribute is looked for (spec Part A): the binding hands
-    # back a ship the mirror cannot name whole (dmg_target_representable).
-    ship_h = _dmg_handle(ship, "Object")
-    if ship_h is None:
-        return _dmg_no_row("hit", ship)
-    if ship_h == REF_NONE:
-        return _dmg_refused("unrepresentable")      # the reference raises
+        raise AttributeError("'NoneType' object has no attribute 'x' "
+                             "(combat.apply_hit: hit_point is None)")
     import App
     from engine.appc import combat
     import engine.dev_combat_cheats as cheats
@@ -9038,41 +9006,40 @@ def apply_hit(ship, damage, hit_point, source, *, normal=None,
                   else None)
     except Exception:
         player = None
-    player_h = _dmg_handle(player, "Object")
     source_h = _dmg_handle(source, "Object")
     if source_h is None:
-        source_h = REF_UNREPRESENTABLE      # never the player's
-    try:
-        r_hit = combat.weapon_splash_radius(hardpoint_weapon,
-                                            payload_template)
-        if splash_radius is not None:
-            r_hit = float(splash_radius)
-        args = (
-            ship_h, source, source_h, float(damage), _dmg_point(hit_point),
-            _dmg_point(normal), float(r_hit), bool(damage_hull),
-            bool(bypass_shields), _dmg_point(shield_point),
-            shield_point is not None and shield_point is hit_point,
-            _dmg_point(hit_tangent),
-            None if decal_radius is None else float(decal_radius),
-            float(decal_dent), bool(single_impact),
-            None if shield_radius is None else float(shield_radius),
-            _effect_queue._HIT_WEAPON_CODES.get(weapon_type,
-                                                _effect_queue.HIT_WEAPON_NONE),
-            int(combat._WEAPON_TYPE_IDS.get(
-                weapon_type, _effect_queue.WEAPON_HIT_NON_WEAPON)),
-            ship_instances is not None)
-    except (TypeError, ValueError, AttributeError, OverflowError):
-        return _dmg_refused("unrepresentable")     # the reference raises it
-    if player_h is None:
-        return _dmg_refused("unrepresentable")
-    done = _dmg_call(_h.combat_apply_hit, *args, player_h,
-                     bool(cheats.god_mode_active()),
-                     bool(cheats.double_player_weapons_active()),
-                     bool(cheats.disable_npc_shields_active()))
+        source_h = REF_UNREPRESENTABLE
+    player_h = _dmg_handle(player, "Object")
+    if player_h is None:                # damage.h kPlayerNoRow
+        player_h = REF_UNREPRESENTABLE if source is player else _PLAYER_NO_ROW
+    r_hit = combat.weapon_splash_radius(hardpoint_weapon, payload_template)
+    if splash_radius is not None:
+        r_hit = float(splash_radius)
+    done = _dmg_call(
+        _h.combat_apply_hit, ship, source, source_h, float(damage),
+        _dmg_point(hit_point), _dmg_point(normal), float(r_hit),
+        bool(damage_hull), bool(bypass_shields), _dmg_point(shield_point),
+        shield_point is not None and shield_point is hit_point,
+        _dmg_point(hit_tangent),
+        None if decal_radius is None else float(decal_radius),
+        float(decal_dent), bool(single_impact),
+        None if shield_radius is None else float(shield_radius),
+        _effect_queue._HIT_WEAPON_CODES.get(weapon_type,
+                                            _effect_queue.HIT_WEAPON_NONE),
+        int(combat._WEAPON_TYPE_IDS.get(
+            weapon_type, _effect_queue.WEAPON_HIT_NON_WEAPON)),
+        ship_instances is not None, player_h,
+        bool(cheats.god_mode_active()),
+        bool(cheats.double_player_weapons_active()),
+        bool(cheats.disable_npc_shields_active()))
     if done is True:
         _dmg_counts["hits"] += 1
         return True
-    return _dmg_refused(done)
+    return _dmg_no_row("hit")
+
+
+#: damage.h kPlayerNoRow: a row-less player that is not the hit's source.
+_PLAYER_NO_ROW = -3
 
 
 _dmg_ship_subsystem = [None]
@@ -9135,6 +9102,11 @@ def damage_system(ship, sub, amount: float, source=None) -> bool:
     if done is True:
         _dmg_counts["damage_systems"] += 1
         return True
+    if done is False:
+        # Not a ShipSubsystem: not the chain's (no reason counted since C
+        # runtime phase 2 Task 12 deleted `class`); the caller's own body
+        # writes it (DamageableObject.DamageSystem, until Task 12 slice 3).
+        return False
     return _dmg_refused(done, "DamageSystem", ship)
 
 

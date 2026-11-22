@@ -469,6 +469,86 @@ int b_repair_add(PyObject* ops) {
     return guarded(body(), "repair auto-enqueue");
 }
 
+// ── THE DAMAGE KINDS' BODIES (C runtime phase 2 Task 12, carry T10-1) ──────
+// Each the deleted effect_queue delivery, its callout by name at each call.
+
+// ZERO_CROSS(ship, subsystem, crossed, killer): death_check._check(ship,
+// subsystem, bool(crossed), killer) (death_check stays Python until slice 3
+// of Task 12).
+int b_zero_cross(PyObject* ops) {
+    if (need(ops, 4, "ZERO_CROSS") < 0) return -1;
+    const int crossed = PyObject_IsTrue(op(ops, 2));
+    if (crossed < 0) return -1;
+    return call_mod("engine.appc.death_check", "_check",
+                    {op(ops, 0), op(ops, 1), crossed ? Py_True : Py_False, op(ops, 3)});
+}
+
+// SPLASH(ship): ship_death.deliver_splash(ship) (ship_death stays Python
+// until slice 3 of Task 12).
+int b_splash(PyObject* ops) {
+    if (need(ops, 1, "SPLASH") < 0) return -1;
+    return call_mod("engine.appc.ship_death", "deliver_splash", {op(ops, 0)});
+}
+
+// `TGPoint3(x, y, z)` from three operands: NEW, or nullptr.
+PyObject* point_of(PyObject* ops, Py_ssize_t i) {
+    Ref cls(mod_attr("engine.appc.math", "TGPoint3"));
+    if (!cls) return nullptr;
+    return PyObject_CallFunctionObjArgs(cls.get(), op(ops, i), op(ops, i + 1), op(ops, i + 2),
+                                        nullptr);
+}
+
+// WEAPON_HIT(ship, source, damage, hit xyz, has_normal, normal xyz, radius,
+// subsystem, weapon_type, is_hull_hit): the deleted combat.post_weapon_hit --
+// a WeaponHitEvent(is_hull_hit=...) with source, target, damage, hit point,
+// normal (None without one), radius, subsystem and weapon type set, its
+// destination the ship when the ship is an App.TGEventHandlerObject, then
+// App.g_kEventManager.AddEvent (the SDK's ET_WEAPON_HIT handlers). Errors
+// propagate (the deleted delivery had no guard).
+int b_weapon_hit(PyObject* ops) {
+    if (need(ops, 14, "WEAPON_HIT") < 0) return -1;
+    PyObject* ship = op(ops, 0);
+    Ref cls(mod_attr("engine.appc.events", "WeaponHitEvent"));
+    if (!cls) return -1;
+    Ref args(PyTuple_New(0));
+    Ref kw(Py_BuildValue("{s:O}", "is_hull_hit", op(ops, 13)));
+    if (!args || !kw) return -1;
+    Ref evt(PyObject_Call(cls.get(), args.get(), kw.get()));
+    if (!evt) return -1;
+    Ref hit(point_of(ops, 3));
+    if (!hit) return -1;
+    const int has_normal = PyObject_IsTrue(op(ops, 6));
+    if (has_normal < 0) return -1;
+    Ref normal(has_normal ? point_of(ops, 7) : Py_NewRef(Py_None));
+    if (!normal) return -1;
+    struct Set {
+        const char* name;
+        PyObject* v;
+    };
+    const Set sets[] = {{"SetSource", op(ops, 1)},   {"SetTarget", ship},
+                        {"SetDamage", op(ops, 2)},   {"SetHitPoint", hit.get()},
+                        {"SetNormal", normal.get()}, {"SetRadius", op(ops, 10)},
+                        {"SetSubsystem", op(ops, 11)}, {"SetWeaponType", op(ops, 12)}};
+    for (const Set& x : sets) {
+        Ref r(PyObject_CallMethod(evt.get(), x.name, "O", x.v));
+        if (!r) return -1;
+    }
+    Ref app(PyImport_ImportModule("App"));
+    if (!app) return -1;
+    Ref handler(PyObject_GetAttrString(app.get(), "TGEventHandlerObject"));
+    if (!handler) return -1;
+    const int is_handler = PyObject_IsInstance(ship, handler.get());
+    if (is_handler < 0) return -1;
+    if (is_handler) {
+        Ref r(PyObject_CallMethod(evt.get(), "SetDestination", "O", ship));
+        if (!r) return -1;
+    }
+    Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
+    if (!em) return -1;
+    Ref r(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+    return r ? 0 : -1;
+}
+
 struct Body {
     EffectKind kind;
     effect_drain::NativeBody fn;
@@ -490,6 +570,9 @@ const Body kBodies[] = {
     {EffectKind::COND_WATCH, &b_cond_watch},
     {EffectKind::SUBSYS_EVENT, &b_subsys_event},
     {EffectKind::REPAIR_ADD, &b_repair_add},
+    {EffectKind::ZERO_CROSS, &b_zero_cross},
+    {EffectKind::SPLASH, &b_splash},
+    {EffectKind::WEAPON_HIT, &b_weapon_hit},
 };
 
 PyObject* py_cascade_wanted(PyObject*, PyObject* ship) {
@@ -587,7 +670,7 @@ int cascade_fire(PyObject* ship) {
             Ref s(ncall0(ship, getter));
             if (!s || add(s.get()) < 0) return -1;
         }
-        Ref it(call_mod_r("engine.appc.combat", "_iter_subsystems", {ship}));
+        Ref it(subsystems::iter_subsystems(ship));
         if (!it) return -1;
         Ref iter(PyObject_GetIter(it.get()));
         if (!iter) return -1;

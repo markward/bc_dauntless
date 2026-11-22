@@ -5106,9 +5106,10 @@ dauntless::host::EffectKind damage_effect_kind(dauntless::combat::DamageKind k) 
 // holds its subject from emission, as the Python reference's does, so a
 // row freed before the boundary loses nothing); every H operand is the
 // call's `held` object (damage.h, Held: the hit's source, the write's
-// killer), or -1 for None.
+// killer), or -1 for None; a Target operand is `target`, the row-less
+// hit's target object (damage.h apply_hit_rowless).
 void damage_append_entries(const std::vector<dauntless::combat::DamageEntry>& entries,
-                           PyObject* held) {
+                           PyObject* held, PyObject* target = nullptr) {
     namespace cb = dauntless::combat;
     namespace hq = dauntless::host;
     // Each entry is built in place (append_native_entry): the operands a
@@ -5162,6 +5163,14 @@ void damage_append_entries(const std::vector<dauntless::combat::DamageEntry>& en
                         x.object = held;
                     }
                     break;
+                case cb::DamageOperand::Type::Target:
+                    if (target == nullptr)
+                        throw std::logic_error(
+                            "combat damage: a Target operand with no target");
+                    owned[n_owned++] = Py_NewRef(target);
+                    x.type = hq::EffectOperand::Type::Object;
+                    x.object = target;
+                    break;
                 case cb::DamageOperand::Type::Number:
                     x.type = hq::EffectOperand::Type::Number;
                     x.number = o.number;
@@ -5196,24 +5205,22 @@ DamageOutPool& damage_out_pool() {
     return p;
 }
 
-// What a damage.h call answered: done, or the reason it fell back (the
-// mirror as it was, nothing queued: the caller runs the Python) --
-// ClassRefused (damage.h) or any other fallback. The non-kernel callers
-// count the reason (native_combat.damage_python_calls, Stage 3d spec §4.4;
-// our design).
-enum class DmgRun { Done, Class, Unrepresentable };
+// What a damage.h call answered: done, or that it fell back (the mirror as
+// it was, nothing queued). A condition write's caller counts the reason
+// (native_combat.damage_python_calls, Stage 3d spec §4.4; our design) and
+// raises float()'s error; a hit raises the fallback (C runtime phase 2
+// Task 12: no Python body stands behind it).
+// NoRow: a hit on a target with no Object row that is no row-less type
+// (THE DAMAGE ENTRY): nothing ran.
+enum class DmgRun { Done, Unrepresentable, NoRow };
 
 // The reason a non-kernel damage call fell back, as native_combat counts
 // it: an interned str (a new reference), or True for done.
 PyObject* dmg_answer(DmgRun r) {
-    static PyObject* cls = PyUnicode_InternFromString("class");
     static PyObject* unrep = PyUnicode_InternFromString("unrepresentable");
-    switch (r) {
-        case DmgRun::Done: return Py_NewRef(Py_True);
-        case DmgRun::Class: return Py_NewRef(cls);
-        case DmgRun::Unrepresentable: break;
-    }
-    return Py_NewRef(unrep);
+    static PyObject* no_row = PyUnicode_InternFromString("no_row");
+    if (r == DmgRun::Done) return Py_NewRef(Py_True);
+    return Py_NewRef(r == DmgRun::NoRow ? no_row : unrep);
 }
 
 // A target with no row (of its kind): native_combat counts it as a
@@ -5236,7 +5243,8 @@ PyObject* dmg_reason_unrepresentable() {
 // context. Its writes are the mirror's alone: the rows own every value
 // (Stage 3d).
 template <class Fn>
-DmgRun damage_run_why(Fn&& fn, PyObject* held) {
+DmgRun damage_run_why(Fn&& fn, PyObject* held, PyObject* target = nullptr,
+                      std::string* why = nullptr) {
     namespace cb = dauntless::combat;
     namespace hq = dauntless::host;
     DamageOutPool& pool = damage_out_pool();
@@ -5251,12 +5259,11 @@ DmgRun damage_run_why(Fn&& fn, PyObject* held) {
     ++pool.depth;
     try {
         fn(out);
-    } catch (const dauntless::combat::ClassRefused&) {
-        return DmgRun::Class;
-    } catch (const std::invalid_argument&) {
+    } catch (const std::invalid_argument& e) {
+        if (why != nullptr) *why = e.what();
         return DmgRun::Unrepresentable;
     }
-    damage_append_entries(out.entries, held);
+    damage_append_entries(out.entries, held, target);
     return DmgRun::Done;
 }
 
@@ -5839,13 +5846,15 @@ PyObject* combat_dmg_damage_system(PyObject*, PyObject* const* args,
         !PyType_Check(ship_subsystem))
         Py_RETURN_NONE;
     // isinstance(sub, ShipSubsystem): an object of another class (an SDK
-    // call can pass anything) has no row and no port (the class reason). The
+    // call can pass anything) is not the chain's: False, uncounted (C runtime
+    // phase 2 Task 12 deleted the `class` reason), and DamageableObject.
+    // DamageSystem runs its own body on it (until Task 12 slice 3). The
     // type's MRO answers the common case without calling Python.
     if (!PyObject_TypeCheck(sub,
                             reinterpret_cast<PyTypeObject*>(ship_subsystem))) {
         const int is_sub = PyObject_IsInstance(sub, ship_subsystem);
         if (is_sub < 0) return nullptr;
-        if (is_sub == 0) return dmg_answer(DmgRun::Class);
+        if (is_sub == 0) Py_RETURN_FALSE;
     }
     std::int64_t ship_h = -1, sub_h = -1, source_h = -1;
     const int oh = dmg_fast_handle(ship, cb::Kind::Object, &ship_h);
@@ -5920,23 +5929,80 @@ PyMethodDef g_dmg_set_max_condition_def = {
 
 }  // namespace
 
-// The combat_apply_hit binding's body for a C caller (collision_stops.h:
-// the collision walk's damage entries, Stage 11+12 Task C4): the target's
-// representability, then damage.h apply_hit, under the applier context
-// `ctx` (dmg_fast_run: installed, the previous one restored and the pins
-// emptied after). True or the fallback's reason; nullptr with an error set.
+// THE DAMAGE ENTRY (combat.apply_hit's whole hit; C runtime phase 2 Task 12:
+// the deleted combat._apply_hit has no Python body left). The ROW-LESS
+// TYPES first: a debris chunk or a torpedo never has an Object row, so its
+// hit is damage.h apply_hit_rowless (the report alone, its target the
+// object). Otherwise the target's Object row: none is a row-less target
+// (NoRow: nothing runs, native_combat counts it); None raises the
+// AttributeError the deleted body raised; a row the mirror cannot name
+// whole (dmg_target_representable) and a fallback inside damage.h raise a
+// RuntimeError naming why. `in.ship` is set here; `source` is the Held
+// operand, `target` the object.
+static DmgRun hit_entry(dauntless::combat::HitInput in,
+                 const dauntless::combat::DamageContext& dc, PyObject* target,
+                 PyObject* source) {
+    namespace cb = dauntless::combat;
+    namespace hq = dauntless::host;
+    const bool rowless = hq::debris_chunks::is_chunk(target) ||
+                         hq::torpedoes::is_torpedo(target);
+    if (!rowless) {
+        std::int64_t h = -1;
+        if (dmg_fast_handle(target, cb::Kind::Object, &h) == 0)
+            return DmgRun::NoRow;
+        if (h == -1) {
+            PyErr_SetString(PyExc_AttributeError,
+                            "'NoneType' object has no attribute 'GetHull'");
+            throw py::error_already_set();
+        }
+        in.ship = h;
+        // A shield generator the mirror cannot name (and nothing else):
+        // the generator is asked as the deleted body asked it, through
+        // combat.shields_block (Python, the HUD's too); one that would not
+        // absorb leaves a hit without shields, which the chain answers; one
+        // that would has no native face to drain, and raises.
+        if (!cb::dmg_target_representable(cb::mirror(), h) &&
+            cb::dmg_target_unnamed_shields_only(cb::mirror(), h)) {
+            py::object block =
+                py::module_::import("engine.appc.combat").attr("shields_block")(
+                    py::handle(target));
+            const int absorbs = PyObject_IsTrue(block.ptr());
+            if (absorbs < 0) throw py::error_already_set();
+            if (absorbs)
+                throw std::runtime_error(
+                    "combat.apply_hit: a shield generator the mirror cannot "
+                    "name would absorb the hit");
+            in.bypass_shields = true;
+        } else if (!cb::dmg_target_representable(cb::mirror(), h))
+            throw std::runtime_error(
+                "combat.apply_hit: the target's hull, shields or mounted "
+                "subsystems are not all live rows "
+                "(dmg_target_representable)");
+    }
+    std::string why;
+    const DmgRun r = damage_run_why(
+        [&](cb::DamageOut& out) {
+            if (rowless)
+                cb::apply_hit_rowless(cb::mirror(), in, dc, out);
+            else
+                cb::apply_hit(cb::mirror(), in, dc, out);
+        },
+        source, rowless ? target : nullptr, &why);
+    if (r != DmgRun::Done)
+        throw std::runtime_error(
+            "combat.apply_hit: the native hit cannot answer it (" + why + ")");
+    return r;
+}
+
+// The damage entry for a C caller (collision_stops.h: the collision walk's
+// damage entries, Stage 11+12 Task C4), under the applier context `ctx`
+// (dmg_fast_run: installed, the previous one restored and the pins emptied
+// after). True or "no_row"; nullptr with an error set.
 PyObject* dauntless::host::collision_stops::apply_hit_native(
     const dauntless::combat::HitInput& in,
-    const dauntless::combat::DamageContext& dc, PyObject* source,
-    PyObject* ctx) {
-    namespace cb = dauntless::combat;
-    return dmg_fast_run(ctx, [&] {
-        if (!cb::dmg_target_representable(cb::mirror(), in.ship))
-            return DmgRun::Unrepresentable;
-        return damage_run_why(
-            [&](cb::DamageOut& out) { cb::apply_hit(cb::mirror(), in, dc, out); },
-            source);
-    });
+    const dauntless::combat::DamageContext& dc, PyObject* target,
+    PyObject* source, PyObject* ctx) {
+    return dmg_fast_run(ctx, [&] { return hit_entry(in, dc, target, source); });
 }
 
 // benchmark-only (phase 6 B0): the TGPoint3 class bench_new_point builds.
@@ -28619,7 +28685,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   "does.");
             m.def(
                 "combat_apply_hit",
-                [](std::int64_t ship, py::object source, std::int64_t source_h,
+                [](py::object ship, py::object source, std::int64_t source_h,
                    double damage, std::array<double, 3> point,
                    py::object normal, double r_hit, bool damage_hull,
                    bool bypass_shields, py::object shield_point,
@@ -28631,7 +28697,6 @@ PYBIND11_MODULE(_dauntless_host, m) {
                    bool double_damage, bool npc_shields_off) {
                     namespace cb = dauntless::combat;
                     cb::HitInput in;
-                    in.ship = ship;
                     in.source = source_h;
                     in.damage = damage;
                     in.point = {point[0], point[1], point[2]};
@@ -28659,28 +28724,19 @@ PYBIND11_MODULE(_dauntless_host, m) {
                     ctx.god_mode = god_mode;
                     ctx.double_damage = double_damage;
                     ctx.npc_shields_off = npc_shields_off;
-                    // A target the mirror cannot name whole: hand back
-                    // (no instance attribute is looked for: spec Part A).
-                    if (!cb::dmg_target_representable(cb::mirror(), ship))
-                        return py::reinterpret_steal<py::object>(
-                            dmg_reason_unrepresentable());
-                    return py::reinterpret_steal<py::object>(
-                        dmg_answer(damage_run_why(
-                            [&](cb::DamageOut& out) {
-                                cb::apply_hit(cb::mirror(), in, ctx, out);
-                            },
-                            source.ptr())));
+                    return py::reinterpret_steal<py::object>(dmg_answer(
+                        hit_entry(in, ctx, ship.ptr(), source.ptr())));
                 },
-                "Native damage: combat._apply_hit natively (damage.h), "
-                "`source` the hit's source object (its handle `source_h`, "
-                "-1 None, -2 unnamed), the points as hit_present_operands "
-                "spells them, the weapon type as its two codes, the cheats "
-                "and the player handle. Under an applier context "
-                "(combat_set_applier). True: done; else the reason it "
-                "handed back, nothing changed -- run the Python: "
-                "'unrepresentable' (a target the mirror cannot name whole, "
-                "dmg_target_representable, or a fallback) or 'class' (no "
-                "port for the target's class).");
+                "THE DAMAGE ENTRY: combat.apply_hit's hit on `ship` (the "
+                "target object: a debris chunk or a torpedo first, else its "
+                "Object row; damage.h), `source` the hit's source object "
+                "(its handle `source_h`, -1 None, -2 unnamed), the points as "
+                "hit_present_operands spells them, the weapon type as its "
+                "two codes, the cheats and the player handle. Under an "
+                "applier context (combat_set_applier). True: done; 'no_row': "
+                "a target with no row, nothing ran. Raises what the deleted "
+                "Python body raised for None, and a RuntimeError when the "
+                "native hit cannot answer.");
             m.def(
                 "combat_set_condition",
                 [](std::int64_t sub, double value, std::int64_t killer_h,

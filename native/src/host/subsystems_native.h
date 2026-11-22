@@ -189,9 +189,6 @@ PyObject* sh_get_shield_percentage(PyObject* self, PyObject*);
 PyObject* sh_get_charge_per_second(PyObject* self, PyObject* face);
 PyObject* sh_set_charge_per_second(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                                    PyObject* kwnames);
-PyObject* sh_apply_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
-                          PyObject* kwnames);
-
 // PowerSubsystem
 PyObject* pw_set_property(PyObject* self, PyObject* prop);
 PyObject* pw_get_main_battery_limit(PyObject* self, PyObject*);
@@ -226,6 +223,11 @@ PyObject* rp_priority_event(PyObject*, PyObject* const* args, Py_ssize_t nargs);
 // attribute (a test double, a not-yet-native method). 1 with *out (NEW), 0
 // no such attribute, -1 an error.
 int native_call0(PyObject* obj, const char* name, PyObject** out);
+
+// THE SUBSYSTEM WALK (the deleted combat._iter_subsystems; C runtime phase 2
+// Task 12): `ship`'s leaf subsystems, the hull excluded, a NEW list (or
+// nullptr). Python: combat._iter_subsystems is this function.
+PyObject* iter_subsystems(PyObject* ship);
 
 // SensorSubsystem: the known set and the probe list (Task 19)
 PyObject* sn_add_probe(PyObject* self, PyObject* obj_id);

@@ -1388,7 +1388,12 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
         shields = ship.GetShields()
         for obj, name in ((ship, "IsImmuneToDamage"),
                           (shields, "ApplyDamage")):
-            stock = getattr(type(obj), name)
+            # ApplyDamage went with combat._apply_hit (C runtime phase 2
+            # Task 12): its stock answer is the frozen reference's ramp,
+            # which the reference arm calls the instance patch in place of.
+            from tests.helpers import oracle_apply_hit
+            stock = (getattr(type(obj), name, None)
+                     or oracle_apply_hit.shield_apply_damage)
 
             def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
                 seen.append((_n, _w.native))

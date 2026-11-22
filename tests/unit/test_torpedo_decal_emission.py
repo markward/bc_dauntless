@@ -112,12 +112,13 @@ def test_torpedo_path_emits_decal_end_to_end(make_host, monkeypatch):
     presentation everything its decal needs: the normal, hull damage, an
     instance map, persist_decal, a scorch weapon. The target is a duck-typed
     fake with no mirror row, which combat.apply_hit refuses since native App
-    layer Stage 3e Task 6 (damage_refusals no_row): the Python body,
-    combat._apply_hit, is the reference pinned here. The decal itself is
+    layer Stage 3e Task 6 (damage_refusals no_row): the deleted Python body,
+    combat._apply_hit -- frozen as tests/helpers/oracle_apply_hit.py since C
+    runtime phase 2 Task 12 -- is the reference pinned here. The decal itself is
     HIT_PRESENT's native body's (Stage 9+10 Task D5), which reads the ship
     ROW's instance -- a row-less fake has none; the decal's own gates are
     pinned on real ships by test_decal_emission."""
-    from engine.appc.combat import _apply_hit as apply_hit
+    from tests.helpers.oracle_apply_hit import apply_hit
     from engine.appc import hit_feedback
     from tests.helpers.hit_present_spy import observe
 

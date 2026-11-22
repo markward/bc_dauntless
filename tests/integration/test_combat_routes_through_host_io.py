@@ -8,11 +8,13 @@ calls the host's binding bodies in C (native/src/host/hit_present.h), not the
 host_io wrappers, so these tests observe it through the TEST-ONLY
 presentation observer.
 """
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers import oracle_apply_hit  # noqa: E402
 import pytest
 
 from engine.appc import combat
@@ -69,7 +71,7 @@ def test_apply_hit_shield_hit_routes_through_host_io(monkeypatch):
     try:
         fake_instances.make({ship: iid})
         point = TGPoint3(0.0, 1.0, 0.0)  # FRONT face — body +Y.
-        combat._apply_hit(ship, damage=30.0, hit_point=point, source=None,
+        oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=point, source=None,
                          normal=None, ship_instances={ship: iid},
                          weapon_type="torpedo")
         effect_queue.boundary()             # the tick boundary
@@ -100,7 +102,7 @@ def test_apply_hit_shield_flash_skipped_without_instance(monkeypatch):
     calls = observe(monkeypatch)
 
     ship = _Ship(_Shield(front_charge=1000.0))
-    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
+    oracle_apply_hit.apply_hit(ship, damage=30.0, hit_point=TGPoint3(0.0, 1.0, 0.0),
                      source=None, normal=None, ship_instances=None,
                      weapon_type="torpedo")
     effect_queue.boundary()             # the tick boundary

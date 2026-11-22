@@ -426,14 +426,15 @@ def test_mission_swap_destroys_every_chunk_instance():
     assert seen.destroyed == [a.iid, b.iid]
 
 
-def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
-    """Stage 3e final review I1: a DebrisChunk is row-less BY DESIGN (a
-    collision body, not an ObjectClass), so the native collision step's
-    apply_hit on the chunk side runs the kept Python body -- its
-    HIT_PRESENT (impact feedback) and WEAPON_HIT are delivered, as at the
-    Stage 3e base -- counted damage_python_calls()["by_design"], never a
-    no_row refusal. combat.apply_hit is NOT stubbed: the hit goes through
-    the live mirror (native_combat.apply_hit) and native_collisions."""
+def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit(
+        monkeypatch):
+    """A DebrisChunk is row-less BY DESIGN (a collision body, not an
+    ObjectClass), so the native collision step's damage entry on the chunk
+    side reports it natively (C runtime phase 2 Task 12; before, the kept
+    Python body did, counted `by_design`) -- its HIT_PRESENT (impact
+    feedback) and ET_WEAPON_HIT are delivered -- never a no_row refusal.
+    combat.apply_hit is NOT stubbed: the hit goes through the live mirror
+    and native_collisions."""
     import App
     from engine.appc import debris_chunk as dc, collisions
     from engine.appc import effect_queue as eq, native_combat as nc
@@ -467,24 +468,22 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         eq.reset()
         native_collisions.reset_counts()
         hit_on = {"HIT_PRESENT": [], "WEAPON_HIT": []}
-        deliver = eq._DELIVER
-        # HIT_PRESENT is delivered by its native body (Stage 9+10 Task D5),
-        # not _DELIVER: each delivery's ship from the presentation
-        # observer's "hit_present" (the body's inputs).
+        hits0 = nc.damage_counts()["hits"]
+        # HIT_PRESENT and WEAPON_HIT are delivered by native bodies (Stage
+        # 9+10 Task D5; C runtime phase 2 Task 12): each HIT_PRESENT's ship
+        # from the presentation observer's "hit_present" (the body's
+        # inputs), each ET_WEAPON_HIT's target from the event manager.
         _h.presentation_set_observer(
             lambda kind, *a: hit_on["HIT_PRESENT"].append(a[0]["ship"])
             if kind == "hit_present" else None)
+        monkeypatch.setattr(
+            App.g_kEventManager, "AddEvent",
+            lambda evt: hit_on["WEAPON_HIT"].append(evt.GetTarget())
+            if evt.GetEventType() == App.ET_WEAPON_HIT else None)
         try:
-            eq._DELIVER = tuple(
-                (lambda fn, k: (lambda *ops: (
-                    hit_on[eq.KIND_NAMES[k]].append(ops[0])
-                    if eq.KIND_NAMES[k] in hit_on else None,
-                    fn(*ops))))(fn, k)
-                for k, fn in enumerate(deliver))
             collisions.tick_collisions(1.0 / 60.0, {})
             eq.boundary()
         finally:
-            eq._DELIVER = deliver
             _h.presentation_set_observer(None)
         assert native_collisions.counts()["impacts"] == 1, \
             native_collisions.counts()
@@ -496,7 +495,8 @@ def test_a_live_mirror_chunk_collision_presents_the_chunk_side_hit():
         assert c in hit_on["WEAPON_HIT"], hit_on
         assert ship in hit_on["HIT_PRESENT"], hit_on
         assert nc.damage_refusals()["no_row"] == refused0
-        assert nc.damage_python_calls()["by_design"] == 1
+        assert not any(nc.damage_python_calls().values())
+        assert nc.damage_counts()["hits"] == hits0 + 2      # both sides
     finally:
         App.g_kSetManager._sets.clear()
 

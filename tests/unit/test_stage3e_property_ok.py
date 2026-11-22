@@ -6,7 +6,7 @@ repair_props_ok already do: a value the row cannot hold is stored neutral
 with its flag 0, and every native reader of it refuses, counted.
 
 * MaxCondition_ok 0: the damage chain refuses (`unrepresentable` in
-  damage_python_calls()) and the Python body runs.
+  damage_python_calls()) and the C caller raises the percentage's error.
 * groups_ok 0 on a weapon's property, chains_ok 0 on its system's: fire
   control does not fire that system, counted k1_no_fire "property_value".
 
@@ -35,8 +35,7 @@ from tests.unit import test_native_k1_dispatch as k1  # noqa: E402
 
 _switch = k1._switch     # the dispatch module's per-test reset (autouse)
 
-REASONS = {"class": 0, "unrepresentable": 0, "off_main": 0,
-           "by_design": 0}
+REASONS = {"unrepresentable": 0, "off_main": 0}
 OK_FLAGS = ("MaxCondition_ok", "groups_ok", "chains_ok")
 
 

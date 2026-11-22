@@ -403,8 +403,10 @@ ENGINE = {
 #: TractorBeamSystem, PhaserBank, PulseWeapon, TractorBeam, TorpedoTube),
 #: 158 entries where Task 9 had 3 (11b: TorpedoTube._reload_slot_progress,
 #: the inspector's read)); Task 11c: every App method of Torpedo, 14 entries
-#: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168).
-ADDED = {"property": 233, "object": 101, "subsystem": 192, "weapon": 168,
+#: where Stage 7b had 2, and TorpedoAmmoType's 10 (weapon 168); Task 12:
+#: ShieldSubsystem.ApplyDamage deleted with combat._apply_hit (subsystem 191;
+#: the hit's absorption ramp is damage.h's).
+ADDED = {"property": 233, "object": 101, "subsystem": 191, "weapon": 168,
          "ai": 80, "articulation": 12, "ship": 99, "projectile": 14}
 
 #: The EXTENSION entries: ours, permanent (not removed by any task), each
@@ -479,7 +481,7 @@ EXTENSIONS = {
         "_forget_known_objects",)},
     ("ShipSubsystem", "_radiation_outage"),
     *{("ShieldSubsystem", n) for n in (
-        "ApplyDamage", "GetCurrentShields", "HasShields", "SetCurrentShields",
+        "GetCurrentShields", "HasShields", "SetCurrentShields",
         "SetMaxShields", "SetShieldChargePerSecond",)},
     *{("ShipSubsystem", n) for n in (
         "GetArcHeightAngles", "GetArcWidthAngles", "GetCoreScale",

@@ -128,18 +128,19 @@ def test_each_delivery_runs_under_the_delivery_context(monkeypatch):
     assert _h.native_context() is None
 
 
-# The kinds `_DELIVER` still delivers are the damage family's ZERO_CROSS,
-# SPLASH and WEAPON_HIT (every other kind has a native body since C runtime
-# phase 2 Tasks 10 and 11), held until a boundary: the table tests use them.
+# The kinds `_DELIVER` still delivers are the nebula tracker's (NEB_*) and
+# the radiation driver's RAD_ENV (every other kind has a native body since C
+# runtime phase 2 Tasks 10-12), delivered on any flush: the table tests use
+# them.
 
 def test_a_raising_delivery_leaves_the_context(monkeypatch):
     def boom(*ops):
         raise KeyError("x")
     table = list(eq._DELIVER)
-    table[eq.SPLASH] = boom
+    table[eq.NEB_RESTORE] = boom
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     monkeypatch.setattr(eq, "_strict", lambda: True)
-    eq.post(eq.SPLASH, _ship())
+    eq.post(eq.NEB_RESTORE, _ship())
     with pytest.raises(KeyError):
         eq.boundary()
     assert _h.native_context() is None
@@ -151,17 +152,17 @@ def test_the_table_is_read_at_delivery_time(monkeypatch):
     and one replaced BY a delivery serves the rest of the batch."""
     log = []
     ship = _ship()
-    eq.post(eq.SPLASH, ship)
-    eq.post(eq.ZERO_CROSS, ship, None, 0, None)
+    eq.post(eq.NEB_RESTORE, ship)
+    eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
     table = list(eq._DELIVER)
 
     def first(*ops):
         log.append("first")
         swapped = list(table)
-        swapped[eq.ZERO_CROSS] = lambda *o: log.append("swapped")
+        swapped[eq.RAD_ENV] = lambda *o: log.append("swapped")
         monkeypatch.setattr(eq, "_DELIVER", tuple(swapped))
-    table[eq.SPLASH] = first
-    table[eq.ZERO_CROSS] = lambda *o: log.append("original")
+    table[eq.NEB_RESTORE] = first
+    table[eq.RAD_ENV] = lambda *o: log.append("original")
     monkeypatch.setattr(eq, "_DELIVER", tuple(table))
     eq.boundary()
     assert log == ["first", "swapped"]
@@ -270,36 +271,56 @@ def test_a_subject_with_no_owning_ship_reader_is_never_gone(monkeypatch):
 def test_a_native_body_replaces_the_table_for_its_kind(monkeypatch):
     """A kind with a native body attached (effect_drain.h set_native_body;
     D5 attaches HIT_PRESENT's) is delivered by it, under "delivery", never
-    through `_DELIVER`, with the same place, hold, gone rule and counts; the
-    other kinds are untouched, and detaching restores the table. Here the
-    TEST-ONLY body (effect_drain_set_test_body) records its calls."""
+    through `_DELIVER`; the other kinds are untouched, and detaching
+    restores the table. Here the TEST-ONLY body (effect_drain_set_test_body)
+    records its calls, on a kind the table still delivers (NEB_RESTORE)."""
     log = []
     _stub_table(monkeypatch, log)
+    ship = _ship("S")
+    _h.effect_drain_set_test_body(eq.NEB_RESTORE)
+    try:
+        eq.post(eq.RAD_ENV, ship, 0.0, 0.0)
+        eq.post(eq.NEB_RESTORE, ship)
+        eq.post(eq.RAD_ENV, ship, 1.0, 0.0)
+        eq.boundary()
+        assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV"]
+        assert _h.effect_drain_test_body_calls() == [
+            (eq.NEB_RESTORE, ship, "delivery")]
+    finally:
+        _h.effect_drain_set_test_body()
+    assert _h.effect_drain_test_body_calls() is None
+    eq.post(eq.NEB_RESTORE, ship)
+    eq.boundary()
+    assert [n for n, _, _ in log] == ["RAD_ENV", "RAD_ENV", "NEB_RESTORE"]
+
+
+def test_a_native_body_keeps_its_kinds_hold_and_gone_rule(monkeypatch):
+    """A held kind's native body (SPLASH: C since C runtime phase 2 Task 12;
+    here the TEST-ONLY body standing in for it) is held across a
+    non-boundary flush, delivered at the boundary, and an entry whose ship
+    is gone is skipped, counted, as through `_DELIVER`; detaching puts the
+    production body back (never the table)."""
     ship, gone = _ship("S"), _ship("G")
     _h.object_mark_deleted(gone)
     _h.effect_drain_set_test_body(eq.SPLASH)
     try:
-        # The other kinds: ZERO_CROSS, still a `_DELIVER` kind (every
-        # non-damage kind has a native body since Tasks 10 and 11).
-        eq.post(eq.ZERO_CROSS, ship, None, 0, None)
         eq.post(eq.SPLASH, ship)
         eq.post(eq.SPLASH, gone)
-        eq.post(eq.ZERO_CROSS, ship, None, 1, None)
         eq.session_ended()                  # a non-boundary flush: held
-        assert log == []
         assert _h.effect_drain_test_body_calls() == []
         eq.boundary()
-        assert [n for n, _, _ in log] == ["ZERO_CROSS", "ZERO_CROSS"]
         assert _h.effect_drain_test_body_calls() == [
             (eq.SPLASH, ship, "delivery")]
-        assert eq.counts() == {"delivered": 3, "skipped_gone": 1,
-                               "failed": 0, "damage": 3}
+        assert eq.counts() == {"delivered": 1, "skipped_gone": 1,
+                               "failed": 0, "damage": 1}
     finally:
         _h.effect_drain_set_test_body()
-    assert _h.effect_drain_test_body_calls() is None
+    from engine.appc import ship_death
+    seen = []
+    monkeypatch.setattr(ship_death, "deliver_splash", seen.append)
     eq.post(eq.SPLASH, ship)
     eq.boundary()
-    assert [n for n, _, _ in log] == ["ZERO_CROSS", "ZERO_CROSS", "SPLASH"]
+    assert seen == [ship]                   # the production body is back
 
 
 def _subsystem_chains():

@@ -24,7 +24,6 @@ namespace dauntless::combat {
 namespace {
 
 using detail::fall_back;
-using detail::fall_back_as;
 using detail::obj;
 using detail::sub;
 using detail::xform;
@@ -405,6 +404,18 @@ bool dmg_target_representable(const Mirror& m, int64_t ship) {
     return live(row->_hull) && live(row->_shield_subsystem);
 }
 
+bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship) {
+    const ObjectRow* row = ship < 0 ? nullptr : m.object(ship);
+    if (row == nullptr || row->_shield_subsystem != kRefUnrepresentable)
+        return false;
+    auto live = [&m](int64_t h) {
+        return h == -1 || (h >= 0 && m.subsystem(h) != nullptr);
+    };
+    for (const int64_t h : row->mount_order)
+        if (!live(h)) return false;
+    return live(row->_hull);
+}
+
 // ── combat.py _shield_face_from_hit_point (DM H5) ───────────────────────────
 
 int shield_face(const Mirror& m, int64_t ship, const Vec3& p) {
@@ -469,14 +480,82 @@ void set_max_condition(Mirror& m, int64_t subsystem, double value,
 
 // ── combat.py _apply_hit (DM §2) ────────────────────────────────────────────
 
+namespace {
+
+// The hit's report, steps 4 and 5 of combat._apply_hit: HIT_PRESENT
+// (effect_queue.hit_present_operands) then WEAPON_HIT (weapon_hit_operands),
+// `target` the hit's R operand (a row's handle, or Target: the row-less
+// target the caller holds).
+void emit_report(Session& S, DamageOperand target, const HitInput& in,
+                 double damage, int64_t primary, double absorbed_shields,
+                 double absorbed_subsystem_total, double absorbed_hull,
+                 int64_t primary_transition, double r_hit, bool commit,
+                 double post_shield) {
+    // 4. HIT_PRESENT (effect_queue.hit_present_operands).
+    DamageEntry p;
+    p.kind = DamageKind::HIT_PRESENT;
+    p.ops[p.count++] = target;
+    p.ops[p.count++] = held_op(in.source);
+    p.ops[p.count++] = bool_op(in.has_instances);
+    push_point(p, in.point);
+    p.ops[p.count++] = bool_op(in.has_normal);
+    push_point(p, in.has_normal ? in.normal : Vec3{0.0, 0.0, 0.0});
+    p.ops[p.count++] = num_op(damage);
+    p.ops[p.count++] = handle_op(primary);
+    p.ops[p.count++] = num_op(absorbed_shields);
+    p.ops[p.count++] = num_op(absorbed_subsystem_total);
+    p.ops[p.count++] = num_op(absorbed_hull);
+    p.ops[p.count++] = int_op(primary_transition);
+    p.ops[p.count++] = int_op(in.hit_weapon);
+    p.ops[p.count++] = num_op(r_hit);
+    p.ops[p.count++] = bool_op(commit);
+    p.ops[p.count++] = bool_op(in.damage_hull);
+    p.ops[p.count++] = bool_op(in.has_shield_point);
+    p.ops[p.count++] =
+        bool_op(in.has_shield_point && in.shield_point_is_point);
+    push_point(p, in.has_shield_point ? in.shield_point
+                                      : Vec3{0.0, 0.0, 0.0});
+    p.ops[p.count++] = bool_op(in.has_tangent);
+    push_point(p, in.has_tangent ? in.tangent : Vec3{0.0, 0.0, 0.0});
+    p.ops[p.count++] = bool_op(in.has_decal_radius);
+    p.ops[p.count++] = num_op(in.has_decal_radius ? in.decal_radius : 0.0);
+    p.ops[p.count++] = num_op(in.decal_dent);
+    p.ops[p.count++] = bool_op(in.single_impact);
+    p.ops[p.count++] = bool_op(in.has_shield_radius);
+    p.ops[p.count++] =
+        num_op(in.has_shield_radius ? in.shield_radius : 0.0);
+    S.emit(p);
+
+    // 5. WEAPON_HIT (effect_queue.weapon_hit_operands).
+    DamageEntry h;
+    h.kind = DamageKind::WEAPON_HIT;
+    h.ops[h.count++] = target;
+    h.ops[h.count++] = held_op(in.source);
+    h.ops[h.count++] = num_op(damage);
+    push_point(h, in.point);
+    h.ops[h.count++] = bool_op(in.has_normal);
+    push_point(h, in.has_normal ? in.normal : Vec3{0.0, 0.0, 0.0});
+    h.ops[h.count++] = num_op(r_hit);
+    h.ops[h.count++] = handle_op(primary);
+    h.ops[h.count++] = int_op(in.weapon_hit_type);
+    h.ops[h.count++] = bool_op(post_shield > 0.0);
+    S.emit(h);
+}
+
+}  // namespace
+
+
 void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
                DamageOut& out) {
     run(m, out, [&](Session& S) {
         const int64_t ship = in.ship;
         const ObjectRow& o = obj(m, ship);
-        if (!o.is_ship_class)
-            fall_back_as<ClassRefused>(
-                "ship class not stood in for (is_ship_class)");
+        // THE SHIP RULES are a ShipClass's: GetShields, GetHull,
+        // GetSubsystems and IsImmuneToDamage are its methods alone, so an
+        // Object row of any other class (a plain DamageableObject, a planet)
+        // has no shields, no hull, no subsystem walk and is never immune --
+        // the deleted Python body's hasattr / implements answers.
+        const bool ship_rules = o.is_ship_class != 0;
         const double r_hit = in.r_hit;
         const bool target_is_player = ctx.player != -1 && ship == ctx.player;
         const bool source_is_player =
@@ -484,15 +563,19 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
         double damage = in.damage;
         if (ctx.double_damage && source_is_player) damage = damage * 2.0;
         // IsImmuneToDamage: SetHurtable(0) (ruling M1).
-        const bool ship_immune = !o._hurtable;
+        const bool ship_immune = ship_rules && !o._hurtable;
         const bool commit = !((ctx.god_mode && target_is_player) || ship_immune);
 
         // 1. The shields take the first bite.
         double remaining = damage;
         double absorbed_shields = 0.0;
-        bool shields_online =
+        // bypass_shields first: the native shields_block is pure, so asking
+        // it only when the hit does not bypass changes no answer (and a
+        // generator the mirror cannot name is never asked: THE DAMAGE
+        // ENTRY decided it, host_bindings.cc hit_entry).
+        const bool shields_online =
+            ship_rules && !in.bypass_shields &&
             shields_block(m, ship, ctx.npc_shields_off, ctx.player);
-        if (in.bypass_shields) shields_online = false;
         if (shields_online) {
             const int64_t shields = o._shield_subsystem;
             const SubsystemRow& sh = sub(m, shields);
@@ -518,7 +601,7 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
         int64_t primary = -1;
         double best = 0.0;
         int64_t primary_transition = kTransitionNone;
-        const int64_t hull = o._hull;
+        const int64_t hull = ship_rules ? o._hull : -1;
         if (hull == kRefUnrepresentable || (hull != -1 && !m.subsystem(hull)))
             fall_back("_hull");
 
@@ -531,7 +614,9 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
             }
             // 3. Every overlapping subsystem is offered the full post-shield
             // damage, in combat._iter_subsystems order (mount_order).
-            const std::vector<int64_t> order = obj(m, ship).mount_order;
+            static const std::vector<int64_t> kNone;
+            const std::vector<int64_t> order =
+                ship_rules ? obj(m, ship).mount_order : kNone;
             for (const int64_t h : order) {
                 if (h == kRefUnrepresentable || !m.subsystem(h))
                     fall_back("mount order");
@@ -562,55 +647,28 @@ void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
             }
         }
 
-        // 4. HIT_PRESENT (effect_queue.hit_present_operands).
-        DamageEntry p;
-        p.kind = DamageKind::HIT_PRESENT;
-        p.ops[p.count++] = handle_op(ship);
-        p.ops[p.count++] = held_op(in.source);
-        p.ops[p.count++] = bool_op(in.has_instances);
-        push_point(p, in.point);
-        p.ops[p.count++] = bool_op(in.has_normal);
-        push_point(p, in.has_normal ? in.normal : Vec3{0.0, 0.0, 0.0});
-        p.ops[p.count++] = num_op(damage);
-        p.ops[p.count++] = handle_op(primary);
-        p.ops[p.count++] = num_op(absorbed_shields);
-        p.ops[p.count++] = num_op(absorbed_subsystem_total);
-        p.ops[p.count++] = num_op(absorbed_hull);
-        p.ops[p.count++] = int_op(primary_transition);
-        p.ops[p.count++] = int_op(in.hit_weapon);
-        p.ops[p.count++] = num_op(r_hit);
-        p.ops[p.count++] = bool_op(commit);
-        p.ops[p.count++] = bool_op(in.damage_hull);
-        p.ops[p.count++] = bool_op(in.has_shield_point);
-        p.ops[p.count++] =
-            bool_op(in.has_shield_point && in.shield_point_is_point);
-        push_point(p, in.has_shield_point ? in.shield_point
-                                          : Vec3{0.0, 0.0, 0.0});
-        p.ops[p.count++] = bool_op(in.has_tangent);
-        push_point(p, in.has_tangent ? in.tangent : Vec3{0.0, 0.0, 0.0});
-        p.ops[p.count++] = bool_op(in.has_decal_radius);
-        p.ops[p.count++] = num_op(in.has_decal_radius ? in.decal_radius : 0.0);
-        p.ops[p.count++] = num_op(in.decal_dent);
-        p.ops[p.count++] = bool_op(in.single_impact);
-        p.ops[p.count++] = bool_op(in.has_shield_radius);
-        p.ops[p.count++] =
-            num_op(in.has_shield_radius ? in.shield_radius : 0.0);
-        S.emit(p);
+        emit_report(S, handle_op(ship), in, damage, primary, absorbed_shields,
+                    absorbed_subsystem_total, absorbed_hull,
+                    primary_transition, r_hit, commit, post_shield);
+    });
+}
 
-        // 5. WEAPON_HIT (effect_queue.weapon_hit_operands).
-        DamageEntry h;
-        h.kind = DamageKind::WEAPON_HIT;
-        h.ops[h.count++] = handle_op(ship);
-        h.ops[h.count++] = held_op(in.source);
-        h.ops[h.count++] = num_op(damage);
-        push_point(h, in.point);
-        h.ops[h.count++] = bool_op(in.has_normal);
-        push_point(h, in.has_normal ? in.normal : Vec3{0.0, 0.0, 0.0});
-        h.ops[h.count++] = num_op(r_hit);
-        h.ops[h.count++] = handle_op(primary);
-        h.ops[h.count++] = int_op(in.weapon_hit_type);
-        h.ops[h.count++] = bool_op(post_shield > 0.0);
-        S.emit(h);
+// A row-less target (a debris chunk, a torpedo): the deleted body's walk
+// with nothing to walk -- no GetShields, GetHull, GetSubsystems or
+// IsImmuneToDamage -- so only the 2x cheat (the player as the SOURCE) and
+// the report remain. A row-less target is never the player (the player has
+// a row), so the hit commits: persist_decal True.
+void apply_hit_rowless(Mirror& m, const HitInput& in,
+                       const DamageContext& ctx, DamageOut& out) {
+    run(m, out, [&](Session& S) {
+        const bool source_is_player =
+            ctx.player != -1 && in.source == ctx.player;
+        double damage = in.damage;
+        if (ctx.double_damage && source_is_player) damage = damage * 2.0;
+        DamageOperand target;
+        target.type = DamageOperand::Type::Target;
+        emit_report(S, target, in, damage, -1, 0.0, 0.0, 0.0, kTransitionNone,
+                    in.r_hit, true, damage);
     });
 }
 

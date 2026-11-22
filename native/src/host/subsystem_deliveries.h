@@ -23,13 +23,19 @@
 //                     family kind: TRACTOR_STARTED / _STOPPED, SHIELD_CROSS,
 //                     BATTERY_CROSS, BREACH, DECLOAK, CLOAK_DONE,
 //                     REPAIR_CANNOT, REPAIR_DONE, CLOAK_BEGIN, DECLOAK_BEGIN,
-//                     DEF_LOG, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD, so
+//                     DEF_LOG, COND_WATCH, SUBSYS_EVENT, REPAIR_ADD (and
+//                     Task 12's ZERO_CROSS, SPLASH, WEAPON_HIT), so
 //                     effect_queue._DELIVER's slots for them are never read
 //                     (each raises "delivered natively" if called).
 //   THE HULL CASCADE  subsystem_cascade's gate (IsDestroyBrokenSystems) and
 //                     fire (every subsystem once: the hull, the power plant,
-//                     then combat._iter_subsystems' leaves; each through the
+//                     then the subsystem walk's leaves (subsystems_native.h
+//                     iter_subsystems, C since Task 12); each through the
 //                     ship's DestroySystem).
+//   THE DAMAGE KINDS' BODIES (Task 12, carry T10-1)  ZERO_CROSS (death_check.
+//                     _check), SPLASH (ship_death.deliver_splash) and
+//                     WEAPON_HIT (the deleted combat.post_weapon_hit: a
+//                     WeaponHitEvent posted through the event manager).
 //
 // THE RULE (method_table.h): an App method the bodies ask of an App object
 // is the C function the method table installed (resolve_fixed); a method
@@ -40,8 +46,9 @@
 // manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
 // handlers), contact_refresh.mark_dirty, internal_blast.queue,
 // death_check.note_breach, objects' IsTargetable fallback, the sound
-// manager, dev_mode.is_enabled / log_swallowed, combat._iter_subsystems,
-// engine.core.ids.implements, print.
+// manager, dev_mode.is_enabled / log_swallowed, death_check._check,
+// ship_death.deliver_splash, events.WeaponHitEvent, engine.core.ids.
+// implements, print.
 //
 // THE TRACTOR'S DELIVERY STATE: the two bodies above carry none (the entry
 // holds the system and its ship). The firing-edge latch `_was_firing` that

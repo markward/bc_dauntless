@@ -221,7 +221,7 @@ def observe_damage(mp, calls, label):
     entries are C (native/src/host/collision_stops.h THE DAMAGE ENTRY),
     which calls ``native_collisions._damage_observer`` (TEST ONLY) with each
     entry's ``(args, kwargs)`` -- the very arguments it passes on (to its
-    native hit, or ``combat._apply_hit`` on a refusal), in the shape
+    native hit; there is no Python body since C runtime phase 2 Task 12), in the shape
     ``combat.apply_hit`` was called -- before the entry runs, where the
     spy recorded. The entries that still ARE ``combat.apply_hit`` calls
     (an ASK's ``_respond_pair``, the whole-frame Python fallback) are spied

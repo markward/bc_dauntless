@@ -158,13 +158,11 @@ def test_the_regen_pushes_every_face():                        # W6
     _same(sh)
 
 
-def test_apply_damage_pushes_the_face():                       # W7
-    sh = _ship().GetShields()
-    sh.ApplyDamage(0, 350.0)
-    assert _faces(sh)[0][0] == 650.0
-    sh.ApplyDamage(5, 5000.0)           # the overdraw branch
-    assert _faces(sh)[0][5] == 0.0
-    _same(sh)
+# Retired (C runtime phase 2 Task 12): test_apply_damage_pushes_the_face (W7)
+# drove ShieldSubsystem.ApplyDamage, deleted with combat._apply_hit; the hit's
+# ramp writes the face on its row (damage.h): native/tests/combat/
+# damage_test.cc TheLinearBandPassesAShareThrough / AnOverdrawEmptiesTheFace
+# AndBleedsTheRest, tests/unit/test_shield_subsystem.py's ramp tests.
 
 
 # ── Subsystem and ship fields ───────────────────────────────────────────────

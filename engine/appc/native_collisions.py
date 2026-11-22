@@ -55,7 +55,7 @@ native step (native/src/combat/src/collision_step.cc):
       ``_emit_object_collision``, both skipped when either party is a
       ``DebrisChunk``; then for A, then for B, the hull trace on the SIM
       pose and the native damage entry (``combat.apply_hit``'s, natively;
-      ``combat._apply_hit`` by name only on a refusal) -- all the events
+      no Python body since C runtime phase 2 Task 12) -- all the events
       before the damage;
     - GRIND: the trace + damage entry per movable side, as
       ``_grind_contact``; no event;

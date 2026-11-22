@@ -210,20 +210,34 @@ def test_combined_shield_watcher_fires_on_downward_crossing():
     assert ev.floats[-1] == 0.3
 
 
-def test_combined_shield_watcher_catches_up_on_update_after_apply_damage():
-    """ApplyDamage mutates faces directly without touching watchers (per-face
-    behaviour); the combined watcher catches up on the next Update, exactly
-    like the per-face ones."""
+def test_combined_shield_watcher_catches_up_on_update_after_a_hit():
+    """A hit drains a face directly without touching the watchers (per-face
+    behaviour; the ramp is damage.h's since C runtime phase 2 Task 12
+    deleted ShieldSubsystem.ApplyDamage); the combined watcher catches up on
+    the next Update, exactly like the per-face ones."""
+    from engine.appc import effect_queue as eq
+    from engine.appc.combat import apply_hit
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import HullSubsystem
+    ship = ShipClass_Create("Watched")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1.0e6)
+    ship.SetHull(hull)
     sh = ShieldSubsystem("Shields")
+    sh.SetMaxCondition(100.0)
     sh.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetMaxShields(ShieldSubsystem.REAR_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.REAR_SHIELDS, 100.0)
     sh.TurnOn()
+    ship.SetShieldSubsystem(sh)
     w = sh.GetShieldWatcher(ShieldSubsystem.NUM_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    sh.ApplyDamage(ShieldSubsystem.FRONT_SHIELDS, 100.0)
+    apply_hit(ship, 100.0, TGPoint3(0.0, 10.0, 0.0), None)   # the front
+    eq.reset()
+    assert sh.GetCurrentShields(ShieldSubsystem.FRONT_SHIELDS) == 0.0
     assert w.GetWatchedVariable() == 1.0  # stale until Update, like per-face
     # BC steps the watchers inside the 0.5 s charge block (spec
     # ShieldFacingDamage.md section 6.1 step 4.3), so an Update that does not

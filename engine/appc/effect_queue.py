@@ -149,7 +149,7 @@ THE DAMAGE KINDS (spec 2026-11-02-native-damage-design.md M2, M5, §4.3;
 controller rulings R7-R9, I1-I4). What a condition write and a hit REPORT,
 in today's synchronous order minus nesting -- per write (subsystems.
 ShipSubsystem._set_condition): COND_WATCH (combined watcher, then condition
-watcher), SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS; per hit (combat._apply_hit):
+watcher), SUBSYS_EVENT, REPAIR_ADD, ZERO_CROSS; per hit (damage.h apply_hit):
 each write's, then HIT_PRESENT, then WEAPON_HIT:
   COND_WATCH(subsystem, which, old, new)
                               a subsystem's condition watcher WITH checks:
@@ -170,7 +170,10 @@ each write's, then HIT_PRESENT, then WEAPON_HIT:
   HIT_PRESENT(*HIT_PRESENT_FIELDS)  the hit's presentation, delivered
                               natively (native/src/host/hit_present.h;
                               severance included)
-  WEAPON_HIT(*WEAPON_HIT_FIELDS)    combat.post_weapon_hit
+  WEAPON_HIT(*WEAPON_HIT_FIELDS)    ET_WEAPON_HIT
+ZERO_CROSS, SPLASH and WEAPON_HIT are delivered by native bodies
+(native/src/host/subsystem_deliveries.h THE DAMAGE KINDS' BODIES, C runtime
+phase 2 Task 12), HIT_PRESENT by hit_present.h.
 THEIR ENTRIES ARE A FROZEN CONTRACT (I4) the native arm reproduces: one
 layout per kind (OPERANDS, the C++ effect_kind_operands), one letter per
 operand -- R an object reference (a kernel's mirror handle, -1 None; the
@@ -645,21 +648,9 @@ def _rad_env(ship, r, m):
 _cloak_begin = _decloak_begin = _def_log = _subsys_event = _repair_add = _native
 
 
-def _zero_cross(ship, subsystem, crossed, killer):
-    from engine.appc import death_check
-    death_check._check(ship, subsystem, bool(crossed), killer)
-
-
-def _splash(ship):
-    from engine.appc import ship_death
-    ship_death.deliver_splash(ship)
-
-
-def _point(has, x, y, z):
-    if not has:
-        return None
-    from engine.appc.math import TGPoint3
-    return TGPoint3(x, y, z)
+#: ZERO_CROSS, SPLASH and WEAPON_HIT: native bodies (subsystem_deliveries.h,
+#: C runtime phase 2 Task 12).
+_zero_cross = _splash = _weapon_hit = _native
 
 
 def _hit_present(*ops):
@@ -667,17 +658,6 @@ def _hit_present(*ops):
     hit_present.h, attached to the drain at the extension's load; Stage 9+10
     Task D5): this slot only keeps _DELIVER indexed by kind."""
     raise RuntimeError("HIT_PRESENT is delivered natively (hit_present.h)")
-
-
-def _weapon_hit(ship, source, damage, hx, hy, hz, has_normal, nx, ny, nz,
-                radius, subsystem, weapon_type, is_hull_hit):
-    from engine.appc import combat
-    combat.post_weapon_hit(
-        ship=ship, source=source, damage=damage,
-        hit_point=_point(True, hx, hy, hz),
-        normal=_point(has_normal, nx, ny, nz), radius=radius,
-        subsystem=subsystem, weapon_type=weapon_type,
-        is_hull_hit=is_hull_hit)
 
 
 _DELIVER = (_fire_sound, _loop_stop, _weapon_fired, _weapon_fire_failed,

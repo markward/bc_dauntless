@@ -538,7 +538,8 @@ def test_damage_held_across_a_sessions_end_keeps_its_order(arm, delivered,
     before = nc.damage_counts()["hits"]
     ship = _ship()
     ship.SetSplashDamage(100.0, 5.0)
-    apply_hit(ship, 5000.0, _AT, source=None)    # outside the scope: held
+    from engine.appc import combat     # by attribute: the arm's entry
+    combat.apply_hit(ship, 5000.0, _AT, source=None)  # outside the scope: held
     assert nc.damage_counts()["hits"] - before == (arm == "native")
     emitted = [k for k, _ in _peek()]
     assert emitted.index("ZERO_CROSS") < emitted.index("WEAPON_HIT")
@@ -582,29 +583,34 @@ def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
         native, profiler, monkeypatch):
     """Ruling I2: a tick's hits report under "sim.effects" once per tick,
     the scope's exit flush (the boundary after it is then empty), whether
-    the hit took the Python damage path (the mirror not live, so the native
-    entry refuses it) or the native one -- so "sim.combat" is like for
-    like."""
+    the hit took the Python damage path (the frozen reference,
+    k1_fight.refuse_native_damage) or the native one -- so "sim.combat" is
+    like for like. WEAPON_HIT's delivery is native (C runtime phase 2 Task
+    12): its ET_WEAPON_HIT post samples the scope stack."""
     from engine import host_loop
     from engine.appc import native_combat as nc
+    from tests.helpers.k1_fight import refuse_native_damage
     fp = profiler
     stacks = []
-    real = eq._DELIVER[eq.WEAPON_HIT]
-    monkeypatch.setattr(
-        eq, "_DELIVER",
-        eq._DELIVER[:eq.WEAPON_HIT] + (
-            lambda *ops: (stacks.append(list(fp._scope_stack)),
-                          real(*ops)),) + eq._DELIVER[eq.WEAPON_HIT + 1:])
+    real_add = App.g_kEventManager.AddEvent
+
+    def add(evt):
+        if evt.GetEventType() == App.ET_WEAPON_HIT:
+            stacks.append(list(fp._scope_stack))
+        return real_add(evt)
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
     nc.reset()
-    if native:
-        nc.configure({})
+    nc.configure({})
+    if not native:
+        refuse_native_damage(monkeypatch)
     try:
         ship = _ship()
         fp.begin_frame()
         with fp.scope("sim"):
             with host_loop._combat_effect_scope():
                 with fp.scope("sim.combat"):
-                    apply_hit(ship, 100.0, _AT, source=None)
+                    from engine.appc import combat   # the arm's entry
+                    combat.apply_hit(ship, 100.0, _AT, source=None)
             host_loop._combat_tick_boundary()
         fp.end_frame()
     finally:

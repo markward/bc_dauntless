@@ -64,11 +64,9 @@ def test_stock_scene_refuses_nothing(scene):
     # cache fill and not a fallback, is in combat_field_counts, not here.)
     assert c["fire_fallbacks"] and not any(c["fire_fallbacks"].values()), \
         c["fire_fallbacks"]
-    # ROW-LESS BY DESIGN (final review I1): a hit on a Torpedo or a
-    # DebrisChunk runs its Python body, counted `by_design`. 0 on these
-    # scenes because none of them severs a part, so no DebrisChunk exists
-    # (probed: debris_chunk.spawn is never called in any of SCENES); a stock
-    # fight that severs one counts its chunk collisions here.
-    assert nc.damage_python_calls()["by_design"] == 0
+    # No damage call took a Python path (C runtime phase 2 Task 12: a hit
+    # on a Torpedo or a DebrisChunk is native, its `by_design` reason gone).
+    assert not any(nc.damage_python_calls().values()), \
+        nc.damage_python_calls()
     # A hand-off lost to a collected object (final fix wave): none.
     assert native_motion.counts()["collected_skips"] == 0

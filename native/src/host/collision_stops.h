@@ -96,21 +96,20 @@
 //   3. the native hit: off native_combat._MAIN_IDENT's thread, or a ship /
 //      player / source handle the fast read cannot decide (no plain dict, a
 //      no row), the whole entry is native_combat.apply_hit's Python
-//      (counted "python_entry"); a ship with no Object row ->
-//      native_combat._dmg_no_row("hit", ship) (a by-design row-less chunk:
-//      the Python body runs); r_hit = float(combat.
+//      (counted "python_entry"); r_hit = float(combat.
 //      PHASER_DEFAULT_DAMAGE_RADIUS) (weapon_splash_radius(None, None));
 //      the player the current game's `_player` FIELD (engine.core.game.
 //      _current_game; the Appc contract: no GetPlayer override is
-//      honoured), a row-less one refused "unrepresentable"; the cheats
+//      honoured), a row-less one damage.h's kPlayerNoRow rule; the cheats
 //      their flags AND _dauntless_host.developer_mode; the weapon codes
 //      effect_queue._HIT_WEAPON_CODES / combat._WEAPON_TYPE_IDS' entries
-//      for "collision"; then the combat_apply_hit binding's body
-//      (apply_hit_native) under a reused applier context (a fresh one when
-//      it is already installed: _dmg_call's rule). True counts
-//      _dmg_counts["hits"]; a reason is native_combat._dmg_refused(reason)
-//      and the Python body;
-//   4. a refusal: combat._apply_hit(*args, **kwargs) BY NAME;
+//      for "collision"; then THE DAMAGE ENTRY (apply_hit_native: a debris
+//      chunk first, else the Object row) under a reused applier context (a
+//      fresh one when it is already installed: _dmg_call's rule). True
+//      counts _dmg_counts["hits"]; "no_row" (a target with no row that is
+//      no row-less type) is native_combat._dmg_no_row("hit"); there is no
+//      Python body (C runtime phase 2 Task 12 deleted combat._apply_hit):
+//      anything else raises;
 //   5. step_memo.forget() again, also when the entry raised.
 //
 // Bindings (install):
@@ -140,15 +139,16 @@ namespace dauntless::host::collision_stops {
 // steps through it too. Throws as the walk throws (pybind translates).
 std::optional<dauntless::combat::CollRecord> coll_next_step();
 
-// The combat_apply_hit binding's body for a C caller: the target's
-// representability, then damage.h apply_hit under the applier context
+// THE DAMAGE ENTRY for a C caller (host_bindings.cc hit_entry): a debris
+// chunk or torpedo `target` reported row-less, else its Object row's
+// representability and damage.h apply_hit, under the applier context
 // `ctx` (installed for the call, the previous one restored and the pins
-// emptied after; dmg_fast_run). True, or the fallback's reason str
-// ("unrepresentable", "class"): a new reference; nullptr with a Python
-// error set. Defined in host_bindings.cc beside the fast damage entries.
+// emptied after; dmg_fast_run). `in.ship` is set from `target`. True or
+// "no_row": a new reference; nullptr with a Python error set (a fallback
+// raises). Defined in host_bindings.cc beside the fast damage entries.
 PyObject* apply_hit_native(const dauntless::combat::HitInput& in,
                            const dauntless::combat::DamageContext& dc,
-                           PyObject* source, PyObject* ctx);
+                           PyObject* target, PyObject* source, PyObject* ctx);
 
 // A stop as the combat_coll_next binding returns it (the dict
 // native_collisions._ask reads).

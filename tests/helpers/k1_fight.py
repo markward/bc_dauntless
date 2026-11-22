@@ -79,12 +79,15 @@ ORACLE = {}
 
 #: The native hit and condition chain's entries, which the oracle arm makes
 #: refuse every call.
-# The native damage entries a reference arm refuses: the hit and the
-# DamageSystem, whose callers keep a Python body (combat._apply_hit,
-# DamageableObject.DamageSystem's write_condition; Task 12's). The condition
+# The native damage entries a reference arm stands aside: the hit (its
+# reference the frozen oracle of the deleted combat._apply_hit, Task 12) and
+# the DamageSystem (DamageableObject.DamageSystem's write_condition, until
+# Task 12 slice 3). The condition
 # write and SetMaxCondition have none since C runtime phase 2 Task 9 (the
 # condition-setter fallbacks are deleted): every arm writes a condition
 # through the one native chain.
+#: The native damage entries a reference arm stands aside (refuse_native_
+#: damage: the hit through the frozen oracle, DamageSystem refusing).
 NATIVE_DAMAGE_ENTRIES = ("apply_hit", "damage_system")
 
 
@@ -103,13 +106,14 @@ def install_oracles(mp):
 
 
 def refuse_native_damage(mp):
-    """The native hit and condition chain's entries refusing every call,
-    for the life of `mp`: every hit, condition write and DamageSystem takes
-    the engine's live Python body (the path a call the native chain refuses
-    for representability takes, spec 2026-11-13 §4.5). The Python damage
-    arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
-    for name in NATIVE_DAMAGE_ENTRIES:
-        mp.setattr(nc, name, lambda *args, **kwargs: False)
+    """The Python damage arm, for the life of `mp`: every hit takes the
+    frozen oracle of the deleted combat._apply_hit (tests/helpers/
+    oracle_apply_hit.py; C runtime phase 2 Task 12 deleted it from engine/)
+    and every DamageSystem the engine's live Python body (native refusing).
+    The condition write is the one native chain's in both arms (Task 9).
+    The Python damage arm a test once got from DAUNTLESS_NATIVE_COMBAT=0."""
+    from tests.helpers import oracle_apply_hit
+    oracle_apply_hit.install(mp)
 
 
 def native_damage_done(counts) -> int:

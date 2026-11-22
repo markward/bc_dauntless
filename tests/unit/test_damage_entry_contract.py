@@ -80,11 +80,21 @@ def presented(monkeypatch):
 
 @pytest.fixture
 def weapon_hits(monkeypatch):
-    """Every combat.post_weapon_hit call's keyword arguments, in order."""
-    from engine.appc import combat
+    """Every ET_WEAPON_HIT the WEAPON_HIT delivery posts (its native body
+    since C runtime phase 2 Task 12, the deleted combat.post_weapon_hit's
+    keywords read back off the event), in order; not broadcast on."""
     log = []
-    monkeypatch.setattr(combat, "post_weapon_hit",
-                        lambda **kw: log.append(kw))
+
+    def add(evt):
+        if evt.GetEventType() != App.ET_WEAPON_HIT:
+            return
+        log.append(dict(
+            ship=evt.GetTarget(), source=evt.GetSource(),
+            damage=evt.GetDamage(), hit_point=evt.GetHitPoint(),
+            normal=evt.GetNormal(), radius=evt.GetRadius(),
+            subsystem=evt.GetSubsystem(), weapon_type=evt.GetWeaponType(),
+            is_hull_hit=evt.IsHullHit()))
+    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
     return log
 
 
@@ -178,9 +188,11 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
     ship.SetSplashDamage(10.0, 1.0)
     _check(ship.GetHull().GetCombinedPercentageWatcher())
     _check(ship.GetSensorSubsystem().GetConditionWatcher())
-    # An int damage, int coordinates: the entries still carry doubles.
-    apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
-              weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
+    # An int damage, int coordinates: the entries still carry doubles. By
+    # attribute: the reference arm's entry (the frozen oracle).
+    from engine.appc import combat
+    combat.apply_hit(ship, 5000, TGPoint3(0, 10, 0), source=None,
+                     weapon_type="torpedo", normal=TGPoint3(0, 1, 0))
     taken = _h.combat_effect_take()
     kinds = {k for k, _n, _ops in taken}
     assert kinds == {eq.COND_WATCH, eq.SUBSYS_EVENT, eq.REPAIR_ADD,
@@ -193,15 +205,16 @@ def test_a_hits_entries_fit_their_layouts_with_exact_types(scratch_set,
             continue
         _assert_fits(kind, ops)
         eq.post(kind, *ops)
+    # SPLASH's delivery is native (C runtime phase 2 Task 12): the drain's
+    # TEST-ONLY body records its operands, then runs the delivery.
     taken_splash = []
-    real = eq._DELIVER[eq.SPLASH]
-    deliver = list(eq._DELIVER)
-    deliver[eq.SPLASH] = lambda *ops: (taken_splash.append(ops), real(*ops))
-    eq._DELIVER, saved = tuple(deliver), eq._DELIVER
+    _h.effect_drain_set_test_body(
+        eq.SPLASH, lambda *ops: (taken_splash.append(ops),
+                                 ship_death.deliver_splash(*ops)))
     try:
         eq.boundary()
     finally:
-        eq._DELIVER = saved
+        _h.effect_drain_set_test_body()
     assert taken_splash == [(ship,)]
     _assert_fits(eq.SPLASH, taken_splash[0])
 

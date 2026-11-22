@@ -13,12 +13,13 @@ We model that with apply_hit(damage_hull=False):
 from tests.helpers import sub_members as _sm
 import pytest
 
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable /
-# pre-configure path).
-from engine.appc.combat import _apply_hit as apply_hit
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc import hit_feedback
 from engine.appc import damage_eligibility as de
 from engine.appc.math import TGMatrix3, TGPoint3

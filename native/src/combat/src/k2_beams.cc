@@ -714,6 +714,12 @@ void Walker::pulse() {
         h.tier = s_.hit.tier;
         // combat.apply_hit: step_memo.forget() on the way in and out.
         memo_clear(m_);
+        // A target that is no ShipClass (a planet blocker) is not applied:
+        // the pulse is lost, as when damage.h refused such a hit (C runtime
+        // phase 2 Task 12 gave apply_hit THE SHIP RULES instead; the
+        // kernel keeps its refusal).
+        if (!objrow(s_.target)->is_ship_class)
+            return count(K2Refusal::pulse_fallback);
         try {
             apply_hit(m_, in, p.dc, h.out);
         } catch (const std::invalid_argument&) {

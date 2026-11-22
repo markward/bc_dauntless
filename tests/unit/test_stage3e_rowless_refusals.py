@@ -292,35 +292,43 @@ def test_refusal_counts_reset_with_the_mission():
     assert not any(any(r.values()) for r in nrf.refusals().values())
 
 
-def test_a_hit_on_a_type_rowless_by_design_runs_its_python_body(monkeypatch):
-    """Stage 3e final review I1 (ROW-LESS BY DESIGN, native_combat): a
-    Torpedo or a DebrisChunk never has an Object row, by its type, so a hit
-    on one is not a lost row: it runs combat._apply_hit, counted
-    damage_python_calls()["by_design"], never damage_refusals no_row. An
-    isinstance class fact, so a subclass counts too; a forgotten ShipClass
-    stays a no_row refusal."""
+def test_a_hit_on_a_type_rowless_by_design_is_native(monkeypatch):
+    """A Torpedo or a DebrisChunk never has an Object row, by its type, so a
+    hit on one is not a lost row: THE DAMAGE ENTRY reports it natively
+    (HIT_PRESENT, WEAPON_HIT; C runtime phase 2 Task 12 deleted the Python
+    body and its `by_design` count), never damage_refusals no_row. A class
+    fact, so a subclass counts too; a forgotten ShipClass stays a no_row
+    refusal (nothing reported)."""
+    from engine.appc import effect_queue as eq
     from engine.appc.debris_chunk import DebrisChunk
     from engine.appc.projectiles import Torpedo
+    from tests.helpers.hit_present_spy import stub_every_delivery
 
     class ModTorpedo(Torpedo):
         pass
-    bodies = []
-    monkeypatch.setattr(combat, "_apply_hit",
-                        lambda *a, **k: bodies.append(a[0]))
     torp = Torpedo.__new__(Torpedo)
     mod = ModTorpedo.__new__(ModTorpedo)
     chunk = DebrisChunk.__new__(DebrisChunk)
-    for target in (torp, mod, chunk):
-        assert handle_of(target) is None
-        combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+    reported = []
+    with monkeypatch.context() as mp:
+        stub_every_delivery(mp, lambda k, ops: reported.append(
+            (eq.KIND_NAMES[k], ops[0])))
+        for target in (torp, mod, chunk):
+            assert handle_of(target) is None
+            combat.apply_hit(target, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
+                             bypass_shields=True)
+        eq.boundary()
+        assert reported == [(k, t) for t in (torp, mod, chunk)
+                            for k in ("HIT_PRESENT", "WEAPON_HIT")]
+        assert set(nc.damage_python_calls()) == {"unrepresentable",
+                                                 "off_main"}
+        assert not any(nc.damage_python_calls().values())
+        assert nc.damage_refusals() == {"no_row": 0}
+        gone = _ship("Gone", viewed_set(), (0.0, 0.0, 0.0))
+        forget_row(gone)
+        del reported[:]
+        combat.apply_hit(gone, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
                          bypass_shields=True)
-    assert bodies == [torp, mod, chunk]
-    assert nc.damage_python_calls()["by_design"] == 3
-    assert nc.damage_refusals() == {"no_row": 0}
-    gone = _ship("Gone", viewed_set(), (0.0, 0.0, 0.0))
-    forget_row(gone)
-    combat.apply_hit(gone, 5.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     bypass_shields=True)
-    assert bodies == [torp, mod, chunk]
-    assert nc.damage_python_calls()["by_design"] == 3
+        eq.boundary()
+        assert reported == []
     assert nc.damage_refusals() == {"no_row": 1}

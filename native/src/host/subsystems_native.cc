@@ -2949,43 +2949,6 @@ PyObject* sh_set_charge_per_second(PyObject* self, PyObject* const* args, Py_ssi
     Py_RETURN_NONE;
 }
 
-// ApplyDamage(face, amount): the face absorbs its share of the hit; what
-// reaches the hull is returned (the pass-through ramp on the charge tick's
-// fraction; the docstring's evidence is the deleted body's).
-PyObject* sh_apply_damage(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
-                          PyObject* kwnames) {
-    if (two_args("ApplyDamage", nargs, kwnames) < 0) return nullptr;
-    PyObject* f = PyNumber_Long(args[0]);
-    if (f == nullptr) return nullptr;
-    double amt;
-    if (to_double(args[1], &amt) < 0) {
-        Py_DECREF(f);
-        return nullptr;
-    }
-    const Row* r = rrec(self);
-    std::size_t i;
-    const int rc = r == nullptr ? -1 : face_of(f, r->shields()._current_shields.size(), "tuple index", &i);
-    Py_DECREF(f);
-    if (rc < 0) return nullptr;
-    r = rrec(self);
-    if (r == nullptr) return nullptr;
-    const double cur = r->shields()._current_shields[i];
-    const double mx = i < r->shields()._max_shields.size() ? r->shields()._max_shields[i] : 0.0;
-    if (mx <= 0.0 || cur <= 0.0) return PyFloat_FromDouble(amt);
-    double frac = cur / mx;
-    if (i < r->shields()._ramp_set.size() && r->shields()._ramp_set[i] != 0.0) frac = r->shields()._ramp_fraction[i];
-    if (frac <= 0.1) return PyFloat_FromDouble(amt);  // bypassed entirely
-    const double b = frac >= 0.6 ? 0.0 : 0.6 * (1.0 - 2.0 * (frac - 0.1));
-    const double now = cur - (1.0 - b) * amt;
-    if (main_only(self, "ApplyDamage") < 0) return nullptr;
-    if (now >= 0.0) {
-        if (face_store<&Shields::_current_shields>(self, "ApplyDamage", i, now) < 0) return nullptr;
-        return PyFloat_FromDouble(b * amt);
-    }
-    if (face_store<&Shields::_current_shields>(self, "ApplyDamage", i, 0.0) < 0) return nullptr;
-    return PyFloat_FromDouble(b * amt - now);
-}
-
 // ── PowerSubsystem ──────────────────────────────────────────────────────────
 
 namespace {
@@ -3948,6 +3911,10 @@ PyObject* py_set_max_condition(PyObject*, PyObject* const* args, Py_ssize_t narg
     return set_max_condition(args[0], args[1]);
 }
 
+// combat._iter_subsystems (the walk; C runtime phase 2 Task 12, so the hull
+// cascade and the hit read no Python walk): a NEW list.
+PyObject* py_iter_subsystems(PyObject*, PyObject* ship) { return iter_subsystems(ship); }
+
 // subsystem_children(sub): the children walk's tuple (combat._iter_subsystems,
 // native_combat._slot_subsystems); a non-ShipSubsystem's `_children`
 // attribute (a test double), () when it has none.
@@ -4618,6 +4585,9 @@ PyMethodDef kDefs[] = {
      "subsystem_parent_subsystem(sub): the _parent_subsystem field."},
     {"subsystem_children", &py_children, METH_O,
      "subsystem_children(sub): the children, a tuple (a non-ShipSubsystem's _children)."},
+    {"combat_iter_subsystems", &py_iter_subsystems, METH_O,
+     "combat._iter_subsystems(ship): every leaf subsystem, the hull excluded, a list "
+     "(THE SUBSYSTEM WALK)."},
     {"subsystem_member", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_member)),
      METH_FASTCALL, "subsystem_member(sub, name): one member (TEST ONLY)."},
     {"subsystem_member_names", &py_member_names, METH_NOARGS,
@@ -4719,5 +4689,112 @@ PyObject* call_mod(const char* module, const char* fn, std::initializer_list<PyO
 }
 PyObject* children_tuple(PyObject* self) { return subsystems::children_tuple(self); }
 }  // namespace shared
+
+// THE SUBSYSTEM WALK (the deleted combat._iter_subsystems, statement by
+// statement; C runtime phase 2 Task 12): every leaf subsystem of `ship`, the
+// hull excluded. A TGObject whose class does not implement GetSubsystems
+// (engine.core.ids.implements: a plain DamageableObject, a planet) has
+// none; else GetSubsystems() each followed by its children
+// (subsystem_children), None entries and the hull skipped; an object with
+// no GetSubsystems at all walks the legacy GetNumChildSubsystems /
+// GetChildSubsystem(i); with neither, none. GetHull, GetSubsystems and the
+// legacy pair are asked as native code asks (native_call0: the C function
+// the method table installed, else the attribute: a test double). A NEW
+// list, or nullptr.
+PyObject* iter_subsystems(PyObject* ship) {
+    PyObject* out = PyList_New(0);
+    if (out == nullptr) return nullptr;
+    auto fail = [&]() -> PyObject* {
+        Py_DECREF(out);
+        return nullptr;
+    };
+    PyObject* tgobject = mod_attr("engine.core.ids", "TGObject");
+    if (tgobject == nullptr) return fail();
+    const int is_tg = PyObject_IsInstance(ship, tgobject);
+    Py_DECREF(tgobject);
+    if (is_tg < 0) return fail();
+    PyObject* name = PyUnicode_InternFromString("GetSubsystems");
+    if (name == nullptr) return fail();
+    PyObject* impl = is_tg ? call_mod("engine.core.ids", "implements", {ship, name}) : nullptr;
+    Py_DECREF(name);
+    if (is_tg) {
+        if (impl == nullptr) return fail();
+        const int has = PyObject_IsTrue(impl);
+        Py_DECREF(impl);
+        if (has < 0) return fail();
+        if (!has) return out;
+    }
+    PyObject* hull = nullptr;
+    const int got_hull = native_call0(ship, "GetHull", &hull);
+    if (got_hull <= 0) {
+        if (got_hull == 0) PyErr_SetString(PyExc_AttributeError, "GetHull");
+        return fail();
+    }
+    auto done = [&](PyObject* r) {
+        Py_DECREF(hull);
+        return r;
+    };
+    auto add = [&](PyObject* s) -> int {
+        if (s == Py_None || s == hull) return 0;
+        return PyList_Append(out, s);
+    };
+    PyObject* subs = nullptr;
+    const int got = native_call0(ship, "GetSubsystems", &subs);
+    if (got < 0) return done(fail());
+    if (got == 1) {
+        PyObject* it = PyObject_GetIter(subs);
+        Py_DECREF(subs);
+        if (it == nullptr) return done(fail());
+        while (PyObject* s = PyIter_Next(it)) {
+            if (s == Py_None || s == hull) {
+                Py_DECREF(s);
+                continue;
+            }
+            int rc = PyList_Append(out, s);
+            PyObject* kids = rc < 0 ? nullptr : py_children(nullptr, s);
+            Py_DECREF(s);
+            if (kids == nullptr) {
+                Py_DECREF(it);
+                return done(fail());
+            }
+            const int truthy = PyObject_IsTrue(kids);
+            if (truthy > 0) {
+                PyObject* kit = PyObject_GetIter(kids);
+                if (kit == nullptr) rc = -1;
+                while (rc == 0 && kit != nullptr) {
+                    PyObject* c = PyIter_Next(kit);
+                    if (c == nullptr) break;
+                    rc = add(c);
+                    Py_DECREF(c);
+                }
+                Py_XDECREF(kit);
+            }
+            Py_DECREF(kids);
+            if (truthy < 0 || rc < 0 || PyErr_Occurred()) {
+                Py_DECREF(it);
+                return done(fail());
+            }
+        }
+        Py_DECREF(it);
+        if (PyErr_Occurred()) return done(fail());
+        return done(out);
+    }
+    // The legacy walk: GetNumChildSubsystems / GetChildSubsystem(i).
+    PyObject* n_obj = nullptr;
+    const int got_n = native_call0(ship, "GetNumChildSubsystems", &n_obj);
+    if (got_n < 0) return done(fail());
+    if (got_n == 0) return done(out);
+    const Py_ssize_t n = PyNumber_AsSsize_t(n_obj, PyExc_OverflowError);
+    Py_DECREF(n_obj);
+    if (n == -1 && PyErr_Occurred()) return done(fail());
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* s = PyObject_CallMethod(ship, "GetChildSubsystem", "n", i);
+        if (s == nullptr) return done(fail());
+        const int rc = add(s);
+        Py_DECREF(s);
+        if (rc < 0) return done(fail());
+    }
+    return done(out);
+}
 
 }  // namespace dauntless::host::subsystems

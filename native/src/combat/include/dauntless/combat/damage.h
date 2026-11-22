@@ -44,28 +44,22 @@
 //            was handed, or a kernel's pre-resolved one, K1Held).
 //
 // FALLBACK. Like the geometry (weapon_geometry.h), a call throws
-// std::invalid_argument when it cannot answer exactly as the Python would: a
-// ref it reaches is unrepresentable or gone, a hit on a class the chain has
-// no port for (is_ship_class 0: not a ShipClass -- by what the class IS,
-// never by what it overrides: Stage 3b spec §4.2), a face list that is not
-// six long, a posed mount whose
-// slot is stale, a zero hull-box axis (Python's ZeroDivisionError). Before
-// throwing it RESTORES every mirror value it wrote and truncates `out` to
-// what it held at entry, so the caller runs the Python reference on an
-// untouched world.
+// std::invalid_argument when it cannot answer exactly as the deleted Python
+// would: a ref it reaches is unrepresentable or gone, a face list that is
+// not six long, a posed mount whose slot is stale, a zero hull-box axis
+// (Python's ZeroDivisionError). Before throwing it RESTORES every mirror
+// value it wrote and truncates `out` to what it held at entry. Since C
+// runtime phase 2 Task 12 no Python body stands behind a hit: the bindings
+// raise the fallback (a condition write's C caller raises float()'s error,
+// as before).
 //
-// A class refusal (is_ship_class 0 at a hit) throws ClassRefused, a
-// std::invalid_argument, so every existing catch takes it as before; the
-// non-kernel callers' binding tells it apart to count the call's reason
-// (native_combat.damage_python_calls `class`, Stage 3d spec §4.4; our
-// design).
+// THE SHIP RULES (Task 12; the deleted combat._apply_hit's hasattr /
+// implements answers): shields, the hull, the subsystem walk and the
+// immunity flag are a ShipClass's (is_ship_class); a hit on an Object row
+// of any other class only reports itself (HIT_PRESENT, WEAPON_HIT), as one
+// on a row-less target does (apply_hit_rowless).
 
 namespace dauntless::combat {
-
-struct ClassRefused : std::invalid_argument {
-    explicit ClassRefused(const std::string& what)
-        : std::invalid_argument(what) {}
-};
 
 // The damage kinds a native call emits, in effect_queue.py's order (the
 // host appends them under combat_effect_queue.h's EffectKind of the same
@@ -99,8 +93,10 @@ constexpr int64_t kWatchNone = -2;
 
 struct DamageOperand {
     // Handle: an R operand (a mirror handle, -1 None). Held: an H operand
-    // (see above). Number / Int / Bool: D / I / B.
-    enum class Type : uint8_t { Handle, Held, Number, Int, Bool };
+    // (see above). Target: the R operand of a row-less hit's target
+    // (apply_hit_rowless), the object the caller holds. Number / Int /
+    // Bool: D / I / B.
+    enum class Type : uint8_t { Handle, Held, Number, Int, Bool, Target };
     Type type = Type::Handle;
     union {
         int64_t handle = -1;  // Handle, Held
@@ -149,6 +145,12 @@ void undo_damage(Mirror& m, const std::vector<DamageUndo>& undo,
 // What apply_hit reads that is not mirrored state: dev_combat_cheats'
 // three getters (god_mode_active, double_player_weapons_active,
 // disable_npc_shields_active) and the current player (-1 none).
+// A player with no Object row (a test's game; C runtime phase 2 Task 12, no
+// Python body to hand it to): kRefUnrepresentable when it IS the hit's
+// source (the source's own unnamed handle, so source_is_player holds), else
+// kPlayerNoRow, which no handle matches.
+constexpr int64_t kPlayerNoRow = -3;
+
 struct DamageContext {
     int64_t player = -1;
     bool god_mode = false;
@@ -187,6 +189,13 @@ struct HitInput {
 void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
                DamageOut& out);
 
+// The same hit on a target with NO Object row by design (a debris chunk, a
+// torpedo; `in.ship` unused): no shields, hull or subsystems, so the 2x
+// cheat and the report (HIT_PRESENT, WEAPON_HIT), their target operand a
+// Target the caller resolves to the object it holds.
+void apply_hit_rowless(Mirror& m, const HitInput& in,
+                       const DamageContext& ctx, DamageOut& out);
+
 // DamageableObject.DamageSystem(subsystem, amount, source): `ship` the
 // receiver (whom the write is charged to), `killer` the source (Held).
 void damage_system(Mirror& m, int64_t ship, int64_t subsystem, double amount,
@@ -212,6 +221,12 @@ void set_max_condition(Mirror& m, int64_t subsystem, double value,
 // Answered from the mirror alone: no instance attribute is looked for (a
 // patched method is not obeyed).
 bool dmg_target_representable(const Mirror& m, int64_t ship);
+
+// The one unrepresentable case THE DAMAGE ENTRY decides (C runtime phase 2
+// Task 12): `ship` is representable but for its shield generator, which the
+// mirror cannot name (a test's duck-typed generator; never stock: every
+// generator is a ShipSubsystem row).
+bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship);
 
 // combat._shield_face_from_hit_point (the hull-box rule, DM H5): the face
 // index (ShieldSubsystem.FRONT_SHIELDS .. RIGHT_SHIELDS) `point` belongs to.

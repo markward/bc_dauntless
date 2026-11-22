@@ -4,7 +4,9 @@ reason in native_combat.damage_python_calls(); a call made before
 configure() raises (Stage 7a); SetMaxCondition has a native one-call path.
 C runtime phase 2 Task 9 deleted the condition-setter fallbacks: a
 condition write or SetMaxCondition has no Python body (a call made while
-the reused context is installed takes a fresh one, counted nowhere)."""
+the reused context is installed takes a fresh one, counted nowhere); Task
+12 deleted the hit's (combat._apply_hit), with its `class` and `by_design`
+reasons."""
 from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
@@ -32,7 +34,7 @@ pytestmark = pytest.mark.skipif(
 
 # Stage 3e Task 6 moved `no_row` out: a row-less target is a refusal
 # (damage_refusals()), not a Python body.
-REASONS = {"class": 0, "unrepresentable": 0, "off_main": 0, "by_design": 0}
+REASONS = {"unrepresentable": 0, "off_main": 0}
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +63,7 @@ def _moved(key):
     return want
 
 
-def test_damage_python_calls_has_exactly_the_four_reasons():
+def test_damage_python_calls_has_exactly_the_two_reasons():
     assert nc.damage_python_calls() == REASONS
     assert nc.damage_refusals() == {"no_row": 0}
 
@@ -80,28 +82,32 @@ def test_row_less_subsystem_condition_write_is_refused_and_counts():
     assert nc.damage_refusals() == {"no_row": 1}
 
 
-def test_a_hit_on_a_non_ship_object_counts_class(monkeypatch):
-    """is_ship_class 0: the hit runs the Python body (recorded here, so its own
-    nested DamageSystem calls -- refused in turn -- stay out of the
-    count)."""
+def test_a_hit_on_a_non_ship_object_is_native(monkeypatch):
+    """is_ship_class 0: the native hit takes it (C runtime phase 2 Task 12,
+    THE SHIP RULES: it only reports itself), no reason counted."""
     rock = DamageableObject()
     nc.configure({})
     assert handle_of(rock) is not None
-    bodies = []
-    monkeypatch.setattr(combat, "_apply_hit",
-                        lambda *a, **k: bodies.append(a[0]))
-    combat.apply_hit(rock, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     bypass_shields=True)
-    assert bodies == [rock]
-    assert nc.damage_python_calls() == _moved("class")
+    hits0 = nc.damage_counts()["hits"]
+    kinds = []
+    with monkeypatch.context() as mp:
+        stub_every_delivery(mp, lambda k, ops: kinds.append(eq.KIND_NAMES[k]))
+        combat.apply_hit(rock, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
+                         bypass_shields=True)
+        eq.boundary()
+    assert kinds == ["HIT_PRESENT", "WEAPON_HIT"]
+    assert nc.damage_counts()["hits"] == hits0 + 1
+    assert nc.damage_python_calls() == REASONS
 
 
-def test_a_hit_with_no_hit_point_counts_unrepresentable():
-    ship, _sensor = _ship()
+def test_a_hit_with_no_hit_point_raises_the_references_error():
+    ship, sensor = _ship()
     nc.configure({})
+    before = (ship.GetHull().GetCondition(), sensor.GetCondition())
     with pytest.raises(AttributeError):     # the reference's own error
         combat.apply_hit(ship, 10.0, None, None, bypass_shields=True)
-    assert nc.damage_python_calls() == _moved("unrepresentable")
+    assert (ship.GetHull().GetCondition(), sensor.GetCondition()) == before
+    assert nc.damage_python_calls() == REASONS
 
 
 def test_a_call_while_the_context_is_in_use_takes_a_fresh_one():

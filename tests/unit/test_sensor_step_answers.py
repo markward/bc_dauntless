@@ -97,7 +97,8 @@ def test_every_hit_forgets_before_and_after(monkeypatch):
     def inner(*a, **k):
         seen.append("hit")
         raise RuntimeError("boom")
-    monkeypatch.setattr(combat, "_apply_hit", inner)
+    from engine.appc import native_combat
+    monkeypatch.setattr(native_combat, "apply_hit", inner)   # THE DAMAGE ENTRY
     with pytest.raises(RuntimeError):
         combat.apply_hit(object(), 1.0, None, None)
     assert seen == ["forget", "hit", "forget"]

@@ -9,12 +9,13 @@ import types
 import pytest
 
 from engine.appc.math import TGPoint3
-# Their targets are duck-typed fakes with no mirror row: since native App
-# layer Stage 3e Task 6 combat.apply_hit refuses those (damage_refusals
-# no_row, the call does nothing), so these pin the Python body itself,
-# combat._apply_hit (kept: the class / unrepresentable / reentrant /
-# pre-configure path).
-from engine.appc.combat import _apply_hit as apply_hit
+# Their targets are duck-typed fakes with no mirror row (native App layer
+# Stage 3e Task 6: combat.apply_hit refuses those, damage_refusals no_row),
+# so these pin the Python reference itself: the deleted combat._apply_hit,
+# frozen as tests/helpers/oracle_apply_hit.py (C runtime phase 2 Task 12).
+# tests/integration/test_native_damage_differential.py holds the native
+# entry to that reference, step for step.
+from tests.helpers.oracle_apply_hit import apply_hit  # the frozen reference (Task 12)
 from engine.appc.events import ET_WEAPON_HIT
 from engine.appc import effect_queue
 
@@ -163,7 +164,7 @@ def test_apply_hit_calls_dispatch_with_absorbed_shields(monkeypatch):
     spy = _SpyDispatch(monkeypatch)
 
     ship = _make_ship_with_full_shield(face_charge=100.0)
-    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+    apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=TGPoint3(0, -1, 0))
     effect_queue.boundary()             # the tick boundary
@@ -185,7 +186,7 @@ def test_apply_hit_calls_dispatch_with_hull_bleed(monkeypatch):
     spy = _SpyDispatch(monkeypatch)
 
     ship = _make_ship_with_full_shield(face_charge=10.0)
-    combat._apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
+    apply_hit(ship, damage=30.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=None)
     effect_queue.boundary()             # the tick boundary
@@ -214,7 +215,7 @@ def test_apply_hit_dispatch_captures_subsystem_transition(monkeypatch):
                                           initial_dis=False,
                                           final_dmg=True,
                                           final_dis=True)
-    combat._apply_hit(ship, damage=50.0, hit_point=TGPoint3(0, 1, 0),
+    apply_hit(ship, damage=50.0, hit_point=TGPoint3(0, 1, 0),
                      source=None,
                      normal=None)
     effect_queue.boundary()             # the tick boundary

@@ -28,10 +28,13 @@ off; hurtable(0), invincible ships and invincible subsystems; hits with no
 overlap, several overlaps and a tie for the primary subsystem; watcher
 crossings (COND_WATCH), the threshold events, the repair queue (R10: two
 same-tick writes, two REPAIR_ADD entries); deaths and a splash chain; and
-Review Focus 4 -- each of the SEVEN shield-face writers (construction,
+Review Focus 4 -- each of the shield-face writers (construction,
 SetMaxShields, SetCurrentShields, the charge tick's ramp refresh, the
-offline drain, the regen, a direct ApplyDamage) run between hits, so a
-writer whose mirror push is missing feeds the native hit a stale face.
+offline drain, the regen; the direct ApplyDamage went with C runtime phase 2
+Task 12, its face write the hit's own) run between hits, so a writer whose
+mirror push is missing feeds the native hit a stale face. The Python
+reference arm's hit is the frozen oracle of the deleted combat._apply_hit
+(tests/helpers/oracle_apply_hit.py).
 
 After every step it compares, by ``.hex()``: every subsystem's condition,
 threshold state and watcher values, every face charge and ramp fraction,
@@ -232,8 +235,11 @@ class _World:
             # body since C runtime phase 2 Task 9 (the condition-setter
             # fallbacks are deleted): both arms write conditions through the
             # one native chain, so this compares the hit and DamageSystem.
-            for name in ("apply_hit", "damage_system"):
-                mp.setattr(nc, name, lambda *args, **kwargs: False)
+            # The hit's reference is the frozen oracle of the deleted
+            # combat._apply_hit (tests/helpers/oracle_apply_hit.py; C
+            # runtime phase 2 Task 12).
+            from tests.helpers import oracle_apply_hit
+            oracle_apply_hit.install(mp)
         self.labels = {}
         self.held = []
         self.rows = []
@@ -471,12 +477,6 @@ def _repair_generator(w):
     w.ships["Alpha"].GetShields().SetCondition(100.0)   # faces still empty
 
 
-def _direct_apply(face, amount):
-    def step(w):
-        w.ships["Bravo"].GetShields().ApplyDamage(face, amount)   # W7
-    return step
-
-
 def _sqrt_edge(w):
     """DM H1: a hit whose squared distance to Delta's sensors is one where
     libm's pow(s, 0.5) (CPython's ``** 0.5``) and sqrt(s) differ by an ulp,
@@ -558,11 +558,11 @@ STEPS = [
                          shield_point=None)),
     ("W6 regen", _charge("Alpha")),
     ("regen hit", _hit("Alpha", 50.0, (0.0, 2.2, 0.0))),
-    ("W7 direct ApplyDamage", _call(_direct_apply(0, 350.0))),
-    ("after direct", _hit("Bravo", 120.0, (0.0, 2.2, 0.0), source="Alpha")),
-    ("W7 direct overdraw", _call(_direct_apply(1, 5000.0))),
-    ("after direct overdraw", _hit("Bravo", 90.0, (0.0, -2.2, 0.0),
-                                   source="Alpha", shield_point=None)),
+    ("after regen", _hit("Bravo", 120.0, (0.0, 2.2, 0.0), source="Alpha")),
+    ("rear overdraw", _hit("Bravo", 5000.0, (0.0, -2.2, 0.0),
+                           source="Alpha")),
+    ("after rear overdraw", _hit("Bravo", 90.0, (0.0, -2.2, 0.0),
+                                 source="Alpha", shield_point=None)),
     ("generator off", _call(lambda w: w.ships["Bravo"].GetShields()
                             .TurnOff())),
     ("unshielded", _hit("Bravo", 130.0, (0.0, 1.0, 0.0), source="Alpha")),

@@ -56,12 +56,6 @@ PyObject* item(PyObject* d, const char* key) {
     return v;
 }
 
-bool truthy(const py::object& o) {
-    const int t = PyObject_IsTrue(o.ptr());
-    if (t < 0) throw py::error_already_set();
-    return t != 0;
-}
-
 // `d[key] += 1` (native_collisions._counts, native_combat._dmg_counts): any
 // mapping, as the Python statement takes it (C-m3).
 void bump(PyObject* d, const char* key) {
@@ -281,14 +275,6 @@ void forget() {
     for_each(sm.attr("_forget_hooks"), [](const py::object& fn) { fn(); });
 }
 
-// The pending error is one native_combat.apply_hit's argument build
-// catches and refuses: (TypeError, ValueError, AttributeError,
-// OverflowError).
-bool refusable(const py::error_already_set& e) {
-    return e.matches(PyExc_TypeError) || e.matches(PyExc_ValueError) ||
-           e.matches(PyExc_AttributeError) || e.matches(PyExc_OverflowError);
-}
-
 // `<flag> and dev_mode.is_enabled()` (dev_combat_cheats' *_active()).
 bool cheat(PyObject* cheats_dict, const char* flag, bool dev) {
     PyObject* v = item(cheats_dict, flag);
@@ -325,17 +311,17 @@ PyObject* applier_ctx() {
     return ctx;
 }
 
-// The whole entry as native_combat.apply_hit's Python (a case the fast
-// reads cannot decide): its answer.
-bool python_entry(const py::object& nc, const py::tuple& args,
+// The whole entry as native_combat.apply_hit (a case the fast reads cannot
+// decide: off the main thread, a game with no plain `_player` field).
+void python_entry(const py::object& nc, const py::tuple& args,
                   const py::dict& kw) {
     ++g_counts.python_entry;
-    return truthy(nc.attr("apply_hit")(*args, **kw));
+    nc.attr("apply_hit")(*args, **kw);
 }
 
-// native_combat.apply_hit for a collision entry: true done (nothing more
-// to run), false the Python body runs (combat._apply_hit).
-bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
+// native_combat.apply_hit for a collision entry (THE DAMAGE ENTRY; there is
+// no Python body behind it since C runtime phase 2 Task 12).
+void native_hit(const Side& s, PyObject* si, const py::tuple& args,
                 const py::dict& kw) {
     const py::object nc = module("engine.appc.native_combat");
     PyObject* ncd = PyModule_GetDict(nc.ptr());
@@ -343,12 +329,10 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
     if (item(ncd, "_enabled") != Py_True) nc.attr("_require_live")();
     const int main = store_offmain::on_main_thread();
     if (main < 0) throw py::error_already_set();
-    if (main == 0) return python_entry(nc, args, kw);
-    std::int64_t ship_h = -1;
-    const int sh = dmg_fast_handle(s.ship, cb::Kind::Object, &ship_h);
-    if (sh < 0) return python_entry(nc, args, kw);
-    if (sh == 0) return truthy(nc.attr("_dmg_no_row")("hit", py::handle(s.ship)));
-    if (ship_h == -1) return truthy(nc.attr("_dmg_refused")("unrepresentable"));
+    if (main == 0) {
+        python_entry(nc, args, kw);
+        return;
+    }
     // The player: the current game's `_player` field.
     const py::object game_mod = module("engine.core.game");
     PyObject* game = item(PyModule_GetDict(game_mod.ptr()), "_current_game");
@@ -356,14 +340,18 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
     if (game != nullptr && game != Py_None) {
         PyObject* gd = k2_dict_of(game);
         player = gd == nullptr ? nullptr : item(gd, "_player");
-        if (player == nullptr) return python_entry(nc, args, kw);
+        if (player == nullptr) {
+            python_entry(nc, args, kw);
+            return;
+        }
     }
     std::int64_t player_h = -1, source_h = -1;
     const int ph = dmg_fast_handle(player, cb::Kind::Object, &player_h);
-    if (ph < 0) return python_entry(nc, args, kw);
     const int oh = dmg_fast_handle(s.source, cb::Kind::Object, &source_h);
-    if (oh < 0) return python_entry(nc, args, kw);
     if (oh == 0) source_h = cb::kRefUnrepresentable;
+    // A row-less player (damage.h kPlayerNoRow).
+    if (ph == 0)
+        player_h = s.source == player ? cb::kRefUnrepresentable : cb::kPlayerNoRow;
     // r_hit = weapon_splash_radius(None, None), float()'d.
     const py::object combat = module("engine.appc.combat");
     PyObject* cd = PyModule_GetDict(combat.ptr());
@@ -372,26 +360,16 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
         PyErr_SetString(PyExc_NameError, "PHASER_DEFAULT_DAMAGE_RADIUS");
         throw py::error_already_set();
     }
-    // The argument build: float(r_hit) and the two weapon codes, under the
-    // reference's `except (TypeError, ValueError, AttributeError,
-    // OverflowError): refused "unrepresentable"` (C-m3).
-    double r_hit = 0.0;
-    py::object hit_weapon, hit_type;
-    try {
-        r_hit = py::float_(py::reinterpret_borrow<py::object>(radius));
-        const py::object eq = module("engine.appc.effect_queue");
-        hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
-            "collision", eq.attr("HIT_WEAPON_NONE"));
-        hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr("get")(
-            "collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
-    } catch (py::error_already_set& e) {
-        if (!refusable(e)) throw;
-        return truthy(nc.attr("_dmg_refused")("unrepresentable"));
-    }
-    if (ph == 0) return truthy(nc.attr("_dmg_refused")("unrepresentable"));
+    // The argument build: float(r_hit) and the two weapon codes; their
+    // error raises, as the deleted Python body's float() did.
+    const double r_hit = py::float_(py::reinterpret_borrow<py::object>(radius));
+    const py::object eq = module("engine.appc.effect_queue");
+    const py::object hit_weapon = eq.attr("_HIT_WEAPON_CODES").attr("get")(
+        "collision", eq.attr("HIT_WEAPON_NONE"));
+    const py::object hit_type = py::int_(combat.attr("_WEAPON_TYPE_IDS").attr("get")(
+        "collision", eq.attr("WEAPON_HIT_NON_WEAPON")));
 
     cb::HitInput in;
-    in.ship = ship_h;
     in.source = source_h;
     in.damage = s.damage;
     in.point = {s.point.v[0], s.point.v[1], s.point.v[2]};
@@ -434,7 +412,7 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
         if (!fresh) throw py::error_already_set();
         ctx = fresh.ptr();
     }
-    PyObject* done = apply_hit_native(in, dc, s.source, ctx);
+    PyObject* done = apply_hit_native(in, dc, s.ship, s.source, ctx);
     if (done == nullptr) throw py::error_already_set();
     const py::object answer = py::reinterpret_steal<py::object>(done);
     if (done == Py_True) {
@@ -445,9 +423,9 @@ bool native_hit(const Side& s, PyObject* si, const py::tuple& args,
             throw py::error_already_set();
         }
         bump(counts, "hits");
-        return true;
+        return;
     }
-    return truthy(nc.attr("_dmg_refused")(answer));
+    nc.attr("_dmg_no_row")("hit");      // "no_row": nothing ran
 }
 
 void damage_entry(const Side& s, PyObject* si, const py::object& nc_mod) {
@@ -460,8 +438,7 @@ void damage_entry(const Side& s, PyObject* si, const py::object& nc_mod) {
     check_gameplay();
     forget();
     try {
-        if (!native_hit(s, si, args, kw))
-            module("engine.appc.combat").attr("_apply_hit")(*args, **kw);
+        native_hit(s, si, args, kw);
     } catch (...) {
         forget();   // apply_hit's `finally` (its own raise wins, as there)
         throw;

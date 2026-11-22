@@ -419,9 +419,6 @@ DOC(ShieldSubsystem, GetShieldChargePerSecond, "The face's regen rate.")
 METHOD(ShieldSubsystem, SetShieldChargePerSecond, subsystems::sh_set_charge_per_second, METH_FASTCALL | METH_KEYWORDS)
 DOC(ShieldSubsystem, SetShieldChargePerSecond, "SetShieldChargePerSecond(face, value): float(value).")
 EXTENSION(ShieldSubsystem, SetShieldChargePerSecond, "ours: the shield surface the engine uses (BC's is GetCurShields / SetCurShields), where the deleted Python methods sat")
-METHOD(ShieldSubsystem, ApplyDamage, subsystems::sh_apply_damage, METH_FASTCALL | METH_KEYWORDS)
-DOC(ShieldSubsystem, ApplyDamage, "ApplyDamage(face, amount): the face absorbs (1 - b) of the hit, b the pass-through ramp on the charge tick's fraction (bypassed at <= 0.1); what reaches the hull is returned.")
-EXTENSION(ShieldSubsystem, ApplyDamage, "ours: the shield surface the engine uses (BC's is GetCurShields / SetCurShields), where the deleted Python methods sat")
 
 // ── PowerSubsystem ──────────────────────────────────────────────────────────
 METHOD(PowerSubsystem, GetAvailablePower, (subsystems::get_f<&subsystems::Plant::_available_power>), METH_NOARGS)

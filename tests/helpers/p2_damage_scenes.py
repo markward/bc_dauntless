@@ -42,8 +42,9 @@ runtime-phase2-native-objects.md). Five fixtures, recorded by
   countdown to ET_OBJECT_DESTROYED. RNG: the plan and debris are seeded
   by name (crc32), not the gameplay RNG; measured seed-independent.
 * ``p2_chunk_impact_vectors.json.gz`` (``CHUNK_CASES``): a struck debris
-  chunk's presentation, the contract only ``combat._apply_hit`` meets today
-  (r2 §7 (b)): HIT_PRESENT (the presentation observer, tests/helpers/
+  chunk's presentation, the contract only ``combat._apply_hit`` met when it
+  was recorded (r2 §7 (b); THE DAMAGE ENTRY's row-less path since C runtime
+  phase 2 Task 12, the vector unchanged): HIT_PRESENT (the presentation observer, tests/helpers/
   hit_present_spy) and ET_WEAPON_HIT, for a chunk struck in the collision
   stage (collision_diff's chunk-strike scene, the tick boundary included)
   and for weapon hits on it; the chunk's App answers and tumble after.

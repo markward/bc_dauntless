@@ -453,19 +453,52 @@ TEST(Damage, APropertyWhoseMaxConditionIsNotOkRefuses) {
     EXPECT_EQ(out.undo.size(), undo);
 }
 
-TEST(Damage, AHitOnAnObjectThatIsNoShipClassIsAClassRefusal) {
-    // The native hit stands in for a ShipClass's only (is_ship_class: Stage
-    // 3e merged dmg_ship into it). Every Subsystem row is a ShipSubsystem's,
-    // so the condition chain has no class refusal left.
+TEST(Damage, AHitOnAnObjectThatIsNoShipClassOnlyReportsItself) {
+    // C runtime phase 2 Task 12 (THE SHIP RULES): shields, the hull, the
+    // subsystem walk and the immunity flag are a ShipClass's, so an Object
+    // row of another class -- with a hull, a shield and mounts the ship
+    // rules would read -- writes nothing and reports the whole damage as
+    // reaching the hull, committed (never immune: `_hurtable` 0 here).
     World w;
     DamageOut out;
     w.m.set_i(w.ship, Field::is_ship_class, 0);
-    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out), ClassRefused);
-    EXPECT_TRUE(out.entries.empty());
+    w.m.set_i(w.ship, Field::_hurtable, 0);
+    apply_hit(w.m, w.hit(150.0, {0.0, 1.5, 0.0}), {}, out);
     EXPECT_TRUE(out.undo.empty());
-    w.m.set_i(w.ship, Field::is_ship_class, 1);
-    apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out);
-    EXPECT_FALSE(out.undo.empty());
+    EXPECT_EQ(w.cond(w.hull), 1000.0);
+    EXPECT_EQ(w.cond(w.sensor), 200.0);
+    EXPECT_EQ(w.face(0), 1000.0);
+    ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
+    const DamageEntry& p = out.entries[0];
+    EXPECT_EQ(p.ops[0].handle, w.ship);
+    EXPECT_EQ(p.ops[10].number, 150.0);        // damage
+    EXPECT_EQ(p.ops[11].handle, -1);           // no primary subsystem
+    EXPECT_EQ(p.ops[12].number, 0.0);          // absorbed_shields
+    EXPECT_EQ(p.ops[13].number, 0.0);          // absorbed_subsystem
+    EXPECT_EQ(p.ops[14].number, 0.0);          // absorbed_hull
+    EXPECT_TRUE(p.ops[18].boolean);            // persist_decal (commit)
+    EXPECT_TRUE(out.entries[1].ops[13].boolean);   // is_hull_hit
+}
+
+TEST(Damage, ARowlessHitReportsItsTargetOperand) {
+    // A debris chunk or a torpedo: no row, so the report's target is the
+    // Target operand the binding resolves; the 2x cheat reads the source.
+    World w;
+    DamageOut out;
+    HitInput in = w.hit(10.0, {1.0, 2.0, 3.0});
+    in.ship = -1;
+    in.source = w.ship;
+    DamageContext ctx;
+    ctx.player = w.ship;
+    ctx.double_damage = true;
+    apply_hit_rowless(w.m, in, ctx, out);
+    EXPECT_TRUE(out.undo.empty());
+    ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
+    for (const DamageEntry& e : out.entries)
+        EXPECT_EQ(e.ops[0].type, DamageOperand::Type::Target);
+    EXPECT_EQ(out.entries[0].ops[10].number, 20.0);
+    EXPECT_EQ(out.entries[1].ops[2].number, 20.0);
+    EXPECT_TRUE(out.entries[0].ops[18].boolean);
 }
 
 // ── Representability (phase 6 follow-up 3: no per-tick patch scan) ──────────
