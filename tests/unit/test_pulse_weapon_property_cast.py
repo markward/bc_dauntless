@@ -57,8 +57,8 @@ def test_condition_pulse_ready_sees_a_charged_forward_cannon():
     prop.SetMinFiringCharge(3.6)
     cannon = PulseWeapon("Cannon")
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
     # AddChildSubsystem only wires _parent_subsystem, not _parent_ship
     # (subsystems.py:984) — set it explicitly, same as
     # tests/unit/test_phaser_bank_cast.py::_ship_with_forward_bank.

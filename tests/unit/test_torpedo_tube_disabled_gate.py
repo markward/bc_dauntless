@@ -25,10 +25,10 @@ def _wire_loaded_tube(ship):
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     tube.SetMaxCondition(100.0)
     tube.SetCondition(100.0)
     tube.SetDisabledPercentage(0.25)

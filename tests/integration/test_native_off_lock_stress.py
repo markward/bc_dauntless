@@ -37,16 +37,17 @@ Compared:
 The pushers are idempotent, so the state comparison alone could not see a
 race on them. The RATE WRITES can (final review I1): every RATE_EVERY ticks
 the churn thread, while K0's first compute call of the tick is held with the
-GIL released, writes a DIFFERENT `_recharge_rate` into a charging phaser
-bank (a NativeField K0 reads), then steps the probe so K0 computes. The
-reference arm's main thread makes the same write at the same point: right
-after the drain that applies the stressed arm's queued push (the first
-drain after K0's session, by `nc.drain`'s own rule). So "deferred to the
-drain" fights the same fight, and a write that reached the mirror during
-compute charges that bank at the new rate a tick early: the per-tick record
-(every bank's charge level) differs. The mirror is also read before and
-after that drain: the old rate until it, the new one after.
+GIL released, tries to write a DIFFERENT `_recharge_rate` into a charging
+phaser bank (a field K0 reads), then steps the probe so K0 computes. The
+rate is the weapon record's since C runtime phase 2 Task 11c (no Owned*
+descriptor queues it for the drain any more): the off-main write is REFUSED
+(RuntimeError, nothing written). The reference arm writes nothing. So the
+two arms fight the same fight, and a write that reached the mirror during
+compute would charge that bank at the new rate: the per-tick record (every
+bank's charge level) differs. The mirror is also read before and after the
+tick's drain: the old rate both times, and the writing thread reads it.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import random
@@ -199,6 +200,7 @@ class _Churn(threading.Thread):
         self.rate_tick = False
         self.rate_write = None          # (bank, new rate)
         self.rate_seen = None           # the writer's own read after it
+        self.rate_refusals = []         # each refused rate write's message
         self.k0_entered = threading.Event()
         self.rate_written = threading.Event()
 
@@ -238,10 +240,11 @@ class _Churn(threading.Thread):
             # K0 is held in compute, GIL released, until this thread steps.
             assert self.k0_entered.wait(WAIT_S), "K0 never started"
             bank, rate = self.rate_write
-            bank._recharge_rate = rate          # off the main thread
-            # Owned since Stage 7b: this thread reads its own queued write
-            # (read-your-writes, spec 2026-11-18 §5.4).
-            self.rate_seen = bank._recharge_rate
+            try:
+                _sm.put(bank, _recharge_rate=rate)      # off the main thread
+            except RuntimeError as e:   # the record's: refused, nothing written
+                self.rate_refusals.append(str(e))
+            self.rate_seen = _sm.get(bank, '_recharge_rate')
             self.rate_written.set()
         i = 0
         while i < MAX_BATCH and not self.halt.is_set():
@@ -357,14 +360,12 @@ def _arm(monkeypatch, churn):
             bank, rate, old = due
             h = handle_of(bank)
             mirror_before = _h.combat_dump(h)["_recharge_rate"]
-            # Owned since Stage 7b: the main thread reads the row until the
-            # drain; the writing thread reads its own write.
-            main_before = bank._recharge_rate
+            # The record's (Task 11c): the main thread and the writing
+            # thread read the row, whose write was refused.
+            main_before = _sm.get(bank, '_recharge_rate')
             python_before = (main_before if worker is None
                              else worker.rate_seen)
             _orig(*a, **kw)
-            if worker is None:
-                bank._recharge_rate = rate      # the main thread, at the drain
             scene.rate_checks.append((
                 scene.tick, scene.label(bank), old.hex(), rate.hex(),
                 mirror_before.hex(), python_before.hex(),
@@ -484,21 +485,20 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
              len(c.issued), sum(1 for i in c.issued if i[2]),
              st.off_main_frees, len(st.rate_checks), p))
     _compare(ref, st)
-    # The rate writes (I1): made off the main thread while K0 computed
-    # (written before the step that released the held call), reaching the
-    # mirror only at the drain -- the reference's main-thread write point,
-    # so the fights above matched. The mirror held the old rate until that
-    # drain and the new one after it, and so did the main thread's read (the
-    # row owns it, Stage 7b); the writing thread read the new one at once
-    # (read-your-writes).
+    # The rate writes (I1): tried off the main thread while K0 computed
+    # (before the step that released the held call) and REFUSED (the
+    # weapon record's, C runtime phase 2 Task 11c), so the fights above
+    # matched the reference, which writes nothing. The mirror held the old
+    # rate before and after the drain, and both threads read it.
     assert st.rate_late == 0
     assert len(st.rate_checks) >= TICKS // RATE_EVERY - 2, st.rate_checks
     assert [r[:4] for r in ref.rate_checks] == \
         [r[:4] for r in st.rate_checks]
-    for _t, _bank, old, rate, mirror, python, after, main in ref.rate_checks:
-        assert (mirror, main, python, after) == (old, old, old, rate)
-    for _t, _bank, old, rate, mirror, python, after, main in st.rate_checks:
-        assert (mirror, main, python, after) == (old, old, rate, rate)
+    for _t, _bank, old, rate, mirror, python, after, main in (
+            ref.rate_checks + st.rate_checks):
+        assert (mirror, main, python, after) == (old, old, old, old)
+    assert len(c.rate_refusals) == len(st.rate_checks)
+    assert all("main thread" in m for m in c.rate_refusals)
     # The fight ran natively, every kernel, and K3's hits landed natively.
     for key in ("k1_records", "k2_native_pulses", "k3_native_hits"):
         assert st.counts[key] > 0, (key, st.counts)

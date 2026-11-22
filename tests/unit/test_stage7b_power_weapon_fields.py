@@ -4,17 +4,17 @@ Stage 7b, spec
 docs/superpowers/specs/2026-11-18-native-app-stage7b-config-fields-design.md
 §2, §4, §5, §8, traps §6.3, §6.4, §6.10; our design).
 
-Pinned here: the 25 fields (38 before C runtime phase 2 Task 9, 27
-before Task 19 moved the sensors' `_probe_ids` and `_known_objects`) are owned kinds on their declaring classes; no
+Pinned here: the 7 fields (38 before C runtime phase 2 Task 9, 27
+before Task 19 moved the sensors' `_probe_ids` and `_known_objects`, 15
+before Task 11c moved SetupProperties' weapon writes into the weapon
+record) are owned kinds on their declaring classes; no
 owned name sits in the instance dict while the row lives; every §5.4
 in-place site is a whole write the row shows (SetMaxShields,
 SetShieldChargePerSecond, the repair queue's add / priority toggle /
 completion / clear, AddAmmoType, RemoveAmmoType; the sensors' AddProbe,
 Add/RemoveKnownObject, the exited-set clear and probes() are pinned in
 tests/unit/test_sensor_known_native.py since Task 19); the class defaults (class
-read, instance override, `del`); `_max_ready` resizes both slot lists to the
-WRITTEN value, on the main thread at once and off it at the drain; the
-ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
+read, instance override, `del`); the ammo lookups equal the dict's `.get`; each SDK int setter takes 2.0 and
 stores 2; the repair queue keeps `_in_repair_queue` on every write; the
 selected slot reads None from the row and refuses -1 (the row's None);
 and the subsystem resync finds the bay's queue through the descriptor.
@@ -40,7 +40,7 @@ from engine.appc.weapon_subsystems import (
     TractorBeamSystem, WeaponSystem, _EnergyWeaponFireMixin)
 
 _S = nc.OwnedScalar
-#: name -> (declaring class, owned kind, scalar type or None), 15 (C
+#: name -> (declaring class, owned kind, scalar type or None), 7 (C
 #: runtime phase 2 Task 10: the repair queue is the bay's native record,
 #: tests/unit/test_subsystem_deliveries_native.py; Task 19: the sensors'
 #: known set and probe list, tests/unit/test_sensor_known_native.py).
@@ -60,18 +60,14 @@ KINDS = {
     # `_ammo_by_slot`, `_power_level`, `_mode`, `_skew_fire` -- are its
     # native record's members, no owned kind; test_weapons_native pins
     # them; the pulse watcher's `_watch_checks` is the pulse record's,
-    # ruling T10-2. What is left is SetupProperties' and the ammo's.)
-    ("_max_charge", _EnergyWeaponFireMixin): (_S, float),
-    ("_min_firing_charge", _EnergyWeaponFireMixin): (_S, float),
-    ("_normal_discharge_rate", _EnergyWeaponFireMixin): (_S, float),
-    ("_recharge_rate", _EnergyWeaponFireMixin): (_S, float),
+    # ruling T10-2; Task 11c: SetupProperties' `_max_charge`,
+    # `_min_firing_charge`, `_normal_discharge_rate`, `_recharge_rate`,
+    # `_cooldown_time`, `_max_ready`, `_immediate_delay` and `_reload_delay`
+    # are written into the record from C, test_weapons_native pins them.
+    # What is left is the ammo's.)
     ("_unlimited", TorpedoAmmoType): (_S, bool),
     ("_max_torpedoes", TorpedoAmmoType): (_S, int),
     ("DRAWS_DIRECT_FROM_MAIN", TractorBeamSystem): (nc.OwnedClassDefault, bool),
-    ("_cooldown_time", PulseWeapon): (_S, float),
-    ("_max_ready", TorpedoTube): (nc.OwnedMaxReady, int),
-    ("_immediate_delay", TorpedoTube): (_S, float),
-    ("_reload_delay", TorpedoTube): (_S, float),
 }
 
 
@@ -129,8 +125,8 @@ def _damaged(cond=50.0):
 
 # ── the declarations ──────────────────────────────────────────────────────
 
-def test_the_15_fields_are_owned_kinds():
-    assert len(KINDS) == 15
+def test_the_7_fields_are_owned_kinds():
+    assert len(KINDS) == 7
     for (name, owner), (kind, t) in KINDS.items():
         d = vars(owner)[name]
         assert type(d) is kind or (kind is nc.OwnedRefList
@@ -269,45 +265,15 @@ def test_class_defaults_class_read_override_and_del(cls, name, default):
     assert getattr(o, name) == default
 
 
-# ── `_max_ready` resizes with the written value (trap §6.3) ───────────────
-
-def test_max_ready_resizes_both_lists_on_the_main_thread():
-    t = TorpedoTube()
-    t._max_ready = 2
-    assert len(_sm.get(t, '_reload_timers')) == 2 and len(_sm.get(t, '_reload_advanced_at')) == 2
-    t._max_ready = 3.0
-    assert t._max_ready == 3
-    assert len(_floats(t, "_reload_timers")) == 3
-    assert len(_floats(t, "_reload_advanced_at")) == 3
-
-
-def test_an_off_main_max_ready_resizes_to_the_written_length_at_the_drain():
-    t = TorpedoTube()
-    t._max_ready = 2
-    _off_main(lambda: setattr(t, "_max_ready", 4))
-    assert t._max_ready == 2                     # main reads the row
-    assert len(_floats(t, "_reload_timers")) == 2
-    nc.drain()
-    assert t._max_ready == 4
-    assert len(_floats(t, "_reload_timers")) == 4
-    assert len(_floats(t, "_reload_advanced_at")) == 4
-
-
-# (test_a_queued_max_ready_whose_row_went_before_the_drain_resizes left
-# with C runtime phase 2 Task 11: the slot lists are the tube's native
-# record, and a tube whose row was unregistered behind its back has none to
-# resize -- ruling T14-1, no row-less attribute fallback. A row-less tube
-# keeps its parked record, which resizes: the next test.)
-
-
-def test_a_rowless_tube_resizes_at_once():
-    t = TorpedoTube()
-    from tests.helpers.rowless import forget_row
-    forget_row(t)
-    assert handle_of(t) is None
-    t._max_ready = 3
-    assert t._max_ready == 3
-    assert len(_sm.get(t, '_reload_timers')) == 3 and len(_sm.get(t, '_reload_advanced_at')) == 3
+# ── `_max_ready` and the slot lists (trap §6.3) ─────────────────────────────
+# (test_max_ready_resizes_both_lists_on_the_main_thread,
+# test_an_off_main_max_ready_resizes_to_the_written_length_at_the_drain and
+# test_a_rowless_tube_resizes_at_once left with C runtime phase 2 Task 11c:
+# the OwnedMaxReady descriptor whose write resized is deleted. The one
+# engine writer of `_max_ready`, SetupProperties, writes the record from C
+# and then rebuilds both slot lists to it (the tube's C _resize_slots), so
+# no kernel meets lists of another length: test_weapons_native.py::
+# test_setup_properties_calls_the_weapons_c_functions_not_a_patch.)
 
 
 # ── the ammo lookups ──────────────────────────────────────────────────────

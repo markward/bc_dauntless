@@ -32,11 +32,11 @@ def _wire_phaser_bank(ship, *, with_power_property=True,
     ship._phaser_system = system
     _sm.put(system, _parent_ship=ship)
     bank = PhaserBank("DorsalPhaser1")
-    bank._max_charge = 5.0
-    bank._min_firing_charge = 3.0
-    bank._normal_discharge_rate = 1.0
-    bank._recharge_rate = 0.08
-    bank._charge_level = 4.0  # one unit of headroom
+    _sm.put(bank, _max_charge=5.0)
+    _sm.put(bank, _min_firing_charge=3.0)
+    _sm.put(bank, _normal_discharge_rate=1.0)
+    _sm.put(bank, _recharge_rate=0.08)
+    _sm.put(bank, _charge_level=4.0)  # one unit of headroom
     system.AddChildSubsystem(bank)
     if with_power_property:
         ps = ship.GetPowerSubsystem()
@@ -53,10 +53,10 @@ def test_recharge_proceeds_when_system_on():
     """Recharge increments charge level unconditionally (no grid query)."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, main_battery=100.0)
-    before = bank._charge_level
+    before = _sm.get(bank, '_charge_level')
     bank.UpdateCharge(1.0)  # 1 second; would refill by recharge_rate*dt = 0.08
-    assert bank._charge_level > before
-    assert abs(bank._charge_level - (before + 0.08)) < 1e-6
+    assert _sm.get(bank, '_charge_level') > before
+    assert abs(_sm.get(bank, '_charge_level') - (before + 0.08)) < 1e-6
 
 
 def test_recharge_does_not_touch_battery():
@@ -72,18 +72,18 @@ def test_recharge_proceeds_with_empty_battery():
     """Battery at zero — recharge still fills the bank (removed grid gate)."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, available=0.0, main_battery=0.0)
-    before = bank._charge_level
+    before = _sm.get(bank, '_charge_level')
     bank.UpdateCharge(1.0)
-    assert bank._charge_level > before
+    assert _sm.get(bank, '_charge_level') > before
 
 
 def test_recharge_capped_at_max_charge():
     """Bank already at MaxCharge → no headroom → charge level unchanged."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, main_battery=100.0)
-    bank._charge_level = bank._max_charge
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     bank.UpdateCharge(1.0)
-    assert bank._charge_level == bank._max_charge
+    assert _sm.get(bank, '_charge_level') == _sm.get(bank, '_max_charge')
     # Battery still untouched
     ps = ship.GetPowerSubsystem()
     assert ps.GetMainBatteryPower() == 100.0
@@ -93,9 +93,9 @@ def test_recharge_capped_near_max_charge():
     """Headroom 0.05, would-be refill 0.08 → only 0.05 added (cap logic)."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, main_battery=100.0)
-    bank._charge_level = bank._max_charge - 0.05
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') - 0.05)
     bank.UpdateCharge(1.0)
-    assert abs(bank._charge_level - bank._max_charge) < 1e-6
+    assert abs(_sm.get(bank, '_charge_level') - _sm.get(bank, '_max_charge')) < 1e-6
     # Battery untouched regardless of capping
     ps = ship.GetPowerSubsystem()
     assert ps.GetMainBatteryPower() == 100.0
@@ -105,18 +105,18 @@ def test_recharge_without_power_property_still_works():
     """Test fixture without a bound PowerProperty refills normally (no gate)."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, with_power_property=False)
-    before = bank._charge_level
+    before = _sm.get(bank, '_charge_level')
     bank.UpdateCharge(1.0)
-    assert bank._charge_level > before
+    assert _sm.get(bank, '_charge_level') > before
 
 
 def test_recharge_no_power_subsystem_bypasses_gate():
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, with_power_property=False)
     ship._power_subsystem = None
-    before = bank._charge_level
+    before = _sm.get(bank, '_charge_level')
     bank.UpdateCharge(1.0)
-    assert bank._charge_level > before
+    assert _sm.get(bank, '_charge_level') > before
 
 
 def test_firing_discharge_not_gated_on_grid():
@@ -125,8 +125,8 @@ def test_firing_discharge_not_gated_on_grid():
     the grid is dry)."""
     ship = ShipClass_Create("Test")
     bank = _wire_phaser_bank(ship, available=0.0, main_battery=0.0)
-    bank._charge_level = 5.0
+    _sm.put(bank, _charge_level=5.0)
     _sm.put(bank, _firing=True)
     bank.UpdateCharge(1.0)
     # Discharge proceeds: -normal_discharge_rate*dt = -1.0
-    assert bank._charge_level < 5.0
+    assert _sm.get(bank, '_charge_level') < 5.0

@@ -44,11 +44,11 @@ def _cgsov_bank(power_level):
     parent.TurnOn()
     parent.SetPowerLevel(power_level)
     parent.AddChildSubsystem(bank)
-    bank._max_charge = 1.0
-    bank._min_firing_charge = 1.0
-    bank._charge_level = 1.0
-    bank._recharge_rate = 0.4
-    bank._normal_discharge_rate = 200.0
+    _sm.put(bank, _max_charge=1.0)
+    _sm.put(bank, _min_firing_charge=1.0)
+    _sm.put(bank, _charge_level=1.0)
+    _sm.put(bank, _recharge_rate=0.4)
+    _sm.put(bank, _normal_discharge_rate=200.0)
     return bank
 
 
@@ -110,12 +110,12 @@ def _bop_cannon():
     prop.SetMaxDamage(200.0)
     prop.SetModuleName(_MODULE)
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._recharge_rate = 0.4
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 3.8
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _recharge_rate=0.4)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=3.8)
     parent.AddChildSubsystem(cannon)
     return cannon
 
@@ -158,7 +158,7 @@ def test_pulse_shot_costs_authored_rate_times_power_scale(
 def test_pulse_shot_cost_floors_at_zero():
     """A bolt that costs exactly the stored charge fires and leaves 0."""
     cannon = _bop_cannon()
-    cannon._normal_discharge_rate = 3.8
+    _sm.put(cannon, _normal_discharge_rate=3.8)
     assert _fire(cannon)
     assert cannon.GetChargeLevel() == 0.0
 
@@ -169,7 +169,7 @@ def test_pulse_cannot_fire_a_bolt_it_cannot_afford():
     front_40`: cannons fire well below MinFiringCharge and stop exactly when
     the next bolt's cost exceeds the charge)."""
     cannon = _bop_cannon()
-    cannon._normal_discharge_rate = 50.0
+    _sm.put(cannon, _normal_discharge_rate=50.0)
     assert cannon.CanFire() == 0
     assert not _fire(cannon)
     assert cannon.GetChargeLevel() == pytest.approx(3.8)

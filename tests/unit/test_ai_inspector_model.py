@@ -4,6 +4,7 @@ serialize_ai_tree turns a live AI subtree into a JSON-able nested dict;
 collect_all_ship_ai walks every ship via ship_iter and pairs each ship
 name with its serialized tree (or None when the ship has no AI).
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -259,8 +260,8 @@ def test_weapons_report_per_tube_readiness_not_system_stubs():
     system.AddAmmoType(TorpedoAmmoType("Quantum", max_torpedoes=50))
     for name, loaded in (("Forward Torp 1", 1), ("Aft Torp 1", 0)):
         tube = TorpedoTube(name)
-        tube._max_ready = 1
-        tube._reload_delay = 40.0
+        _sm.put(tube, _max_ready=1)
+        _sm.put(tube, _reload_delay=40.0)
         tube._resize_slots()
         tube.SetNumReady(loaded)          # syncs the reload slots, unlike _num_ready
         system.AddChildSubsystem(tube)
@@ -288,9 +289,9 @@ def test_weapons_report_phaser_bank_charge():
     system = PhaserSystem("Phasers")
     system.TurnOn()
     bank = PhaserBank("Dorsal Phaser 1")
-    bank._max_charge = 5.0
-    bank._charge_level = 0.0              # run dry: a drained bank cannot fire
-    bank._min_firing_charge = 3.0
+    _sm.put(bank, _max_charge=5.0)
+    _sm.put(bank, _charge_level=0.0)              # run dry: a drained bank cannot fire
+    _sm.put(bank, _min_firing_charge=3.0)
     system.AddChildSubsystem(bank)
     a.SetPhaserSystem(system)
 

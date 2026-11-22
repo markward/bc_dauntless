@@ -713,9 +713,10 @@ OWNED_WEAPON = {
 #: weapon's native record member but these, still owned descriptors
 #: (SetupProperties' `_charge_level` / `_num_ready` until Task 13; the
 #: ammo type, which has no record).
-STILL_DESCRIPTOR = {("_EnergyWeaponFireMixin", "_charge_level"),
-                    ("TorpedoTube", "_num_ready"),
-                    ("TorpedoAmmoType", "_available")}
+STILL_DESCRIPTOR = {("TorpedoAmmoType", "_available")}
+# (The energy weapon's `_charge_level` and the tube's `_num_ready` left this
+# set with C runtime phase 2 Task 11c: SetupProperties writes them into the
+# weapon record from C, no descriptor.)
 _OWNED_WEAPON_NAMES = {n for c, names in OWNED_WEAPON.items() for n in names
                        if (c, n) in STILL_DESCRIPTOR}
 
@@ -885,7 +886,9 @@ def test_rowless_weapon_does_not_fire_until_its_row_returns():
         forget_row(bank, pending_ok=True)
         assert handle_of(bank) is None
         level = bank.GetChargeLevel()
-        assert level == bank.__dict__["_charge_level"]
+        # The parked record's (Task 11c: no descriptor, no dict copy).
+        assert level == _sm.get(bank, "_charge_level")
+        assert "_charge_level" not in bank.__dict__
         system.StartFiring(foe)
         before = nc.counts()["k1_no_fire"].get("stale_row", 0)
         ships = list(scene.ships)
@@ -940,13 +943,18 @@ def test_tube_capacity_change_mid_fight_resizes_both_lists():
         tube = next(w for w in scene.weapons
                     if isinstance(w, ws.TorpedoTube))
         n = tube.GetMaxReady() + 2
-        tube._max_ready = n
+        # The capacity change: `_max_ready`, then both slot lists rebuilt to
+        # it (C runtime phase 2 Task 11c: the deleted OwnedMaxReady did the
+        # second in its setter; the engine's one writer, SetupProperties,
+        # calls the tube's _resize_slots).
+        _sm.put(tube, _max_ready=n)
+        tube._resize_slots(n)
         row = _h.combat_dump(_row(tube))
         assert len(row["_reload_timers"]) == n
         assert len(row["_reload_advanced_at"]) == n
         assert len(_sm.get(tube, '_reload_timers')) == len(_sm.get(tube, '_reload_advanced_at')) == n
         tube.SetNumReady(0)                 # every slot cooling from now
-        tube._reload_delay = 1.0            # a short reload, for the test
+        _sm.put(tube, _reload_delay=1.0)            # a short reload, for the test
         ships = list(scene.ships)
         ready = tube.GetNumReady()
         import App

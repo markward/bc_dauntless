@@ -10,6 +10,7 @@ event, exactly this often", and the negative cases (no post per tick while
 held, no post on a no-op, no post at all for ET_SET_TARGET) are the whole
 risk. AddEvent dispatches synchronously, so there is no drain step.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -174,11 +175,11 @@ def _real_tractor_rig():
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
 
     emitter = TractorBeam("Aft Tractor")
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._normal_discharge_rate = 1.0
-    emitter._recharge_rate = 0.5
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _charge_level=5.0)
 
     sys_ = TractorBeamSystem("Tractors")
     sys_.AddChildSubsystem(emitter)

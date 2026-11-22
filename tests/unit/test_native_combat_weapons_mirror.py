@@ -286,7 +286,7 @@ def test_every_weapon_field_writes_through(arena):
 
     # Pulse emitters: a shot starts the cooldown and spends charge.
     cannon = pulse.GetWeapon(0)
-    cannon.SetChargeLevel(cannon._max_charge)
+    cannon.SetChargeLevel(_sm.get(cannon, '_max_charge'))
     pulse.StartFiring(warbird)
     _check_all(vorcha)
 
@@ -488,14 +488,14 @@ def test_weapon_fields_and_is_on_push(arena):
     and a consumer's _is_on."""
     galaxy, _, _ = arena
     bank = galaxy.GetPhaserSystem().GetWeapon(0)
-    bank.SetChargeLevel(bank._max_charge - 0.5)      # a _charge_level write
+    bank.SetChargeLevel(_sm.get(bank, '_max_charge') - 0.5)      # a _charge_level write
     _assert_field(bank, "_charge_level")
     _sm.put(bank, _firing=True)
     _assert_field(bank, "_firing")
     _sm.put(bank, _firing=False)
 
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
-    tube._num_ready = 0
+    _sm.put(tube, _num_ready=0)
     _assert_field(tube, "_num_ready")
 
     # A consumer's _is_on pushes.

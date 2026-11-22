@@ -88,15 +88,25 @@ def test_complete_stop_halts_the_ship():
 
 # ── StopFiringWeapons ───────────────────────────────────────────────────────
 def test_stop_firing_weapons_ceasefires_every_system():
+    """Every weapon system's StopFiring runs: seen by its effect (each
+    system's `_last_group_fired`, which StopFiring sets to -1). The C
+    StopFiringWeapons calls each system's C StopFiring (C runtime phase 2
+    Task 11c deleted the weapon join that called it by attribute), so an
+    instance attribute standing in for it is not what runs (programme spec
+    §3.2): the spies stay silent."""
+    from tests.helpers import sub_members as _sm
     ship = ShipClass_Create("S")
     calls = []
-    for getter in (ship.GetPhaserSystem, ship.GetTorpedoSystem,
-                   ship.GetPulseWeaponSystem, ship.GetTractorBeamSystem):
-        sys_ = getter()
+    systems = [getter() for getter in (
+        ship.GetPhaserSystem, ship.GetTorpedoSystem,
+        ship.GetPulseWeaponSystem, ship.GetTractorBeamSystem)]
+    for sys_ in systems:
+        _sm.put(sys_, _last_group_fired=7)
         sys_.StopFiring = (lambda name: (lambda *a, **k: calls.append(name)))(
             sys_.GetName())
     ship.StopFiringWeapons()
-    assert len(calls) == 4
+    assert [_sm.get(s, "_last_group_fired") for s in systems] == [-1] * 4
+    assert calls == []
 
 
 # ── Net player id ───────────────────────────────────────────────────────────

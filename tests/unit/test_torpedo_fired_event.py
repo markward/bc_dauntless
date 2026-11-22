@@ -82,11 +82,11 @@ def _armed_tube() -> TorpedoTube:
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -165,9 +165,9 @@ def test_pulse_weapons_do_not_post_torpedo_fired(clock, captured):
     _sm.put(system, _parent_ship=ship)
 
     cannon = PulseWeapon("Pulse Cannon 1")
-    cannon._max_charge = 100.0
-    cannon._charge_level = 100.0
-    cannon._min_firing_charge = 0.0
+    _sm.put(cannon, _max_charge=100.0)
+    _sm.put(cannon, _charge_level=100.0)
+    _sm.put(cannon, _min_firing_charge=0.0)
     system.AddChildSubsystem(cannon)
 
     captured.clear()

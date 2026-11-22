@@ -17,11 +17,11 @@ def _bank(on=True, charge=5.0, max_charge=5.0, recharge=0.5, discharge=1.0,
     if on:
         parent.TurnOn()
     parent.AddChildSubsystem(bank)
-    bank._max_charge = max_charge
-    bank._min_firing_charge = min_firing_charge
-    bank._charge_level = charge
-    bank._recharge_rate = recharge
-    bank._normal_discharge_rate = discharge
+    _sm.put(bank, _max_charge=max_charge)
+    _sm.put(bank, _min_firing_charge=min_firing_charge)
+    _sm.put(bank, _charge_level=charge)
+    _sm.put(bank, _recharge_rate=recharge)
+    _sm.put(bank, _normal_discharge_rate=discharge)
     return bank
 
 

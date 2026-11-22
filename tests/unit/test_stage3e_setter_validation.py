@@ -216,14 +216,13 @@ def test_total_encoders_accept_every_value(factory, name, value, row):
     assert handle_of(obj) == h
 
 
-# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (3
-# left: the subsystems' 17 are native since C runtime phase 2 Task 9, and
-# the weapons' 14 but SetupProperties' `_charge_level` / `_num_ready` and
-# the ammo's `_available` since Task 11).
+# The 37 OwnedField declarations of Stages 3a and 3b, now OwnedScalar (1
+# left: the subsystems' 17 are native since C runtime phase 2 Task 9, the
+# weapons' 14 but SetupProperties' `_charge_level` / `_num_ready` and the
+# ammo's `_available` since Task 11, and those two since Task 11c, written
+# into the weapon record from C).
 FORMER_OWNED_FIELDS = {
-    weapon_subsystems._EnergyWeaponFireMixin: {"_charge_level": float},
     weapon_subsystems.TorpedoAmmoType: {"_available": int},
-    weapon_subsystems.TorpedoTube: {"_num_ready": int},
     # The subsystems' (PoweredSubsystem 4, ShieldSubsystem 1,
     # PowerSubsystem 9, CloakingSubsystem 3) are their native record's since
     # C runtime phase 2 Task 9: no descriptor.
@@ -238,7 +237,7 @@ def test_every_former_owned_field_is_an_owned_scalar():
             assert type(f) is nc.OwnedScalar, (cls.__name__, name)
             assert f._type is kind, (cls.__name__, name)
             n += 1
-    assert n == 3
+    assert n == 1
 
 
 def test_no_engine_class_declares_a_plain_owned_field():

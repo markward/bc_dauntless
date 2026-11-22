@@ -81,14 +81,14 @@ def _drain_banks(w):
     bank = w.weapons("Galaxy", PHASER)[0]
     _sm.put(bank, _firing=True)
     _sm.put(bank, _beam_on_countdown=0.0)
-    bank._charge_level = 0.01
+    _sm.put(bank, _charge_level=0.01)
     for b in w.weapons("Galaxy", PHASER)[1:]:
         b.SetChargeLevel(0.0)
 
 
 def _reloading_tubes(w):
     for tube in w.weapons("Galaxy", TORPEDO):
-        tube._reload_delay = 0.4
+        _sm.put(tube, _reload_delay=0.4)
         tube.SetNumReady(0)
 
 
@@ -171,7 +171,7 @@ def _ship_class_getter(w):
 def _magazine_get_available(w):
     torps = w.ships["Vorcha"].GetTorpedoSystem()
     for tube in w.weapons("Vorcha", TORPEDO):
-        tube._reload_delay = 0.4
+        _sm.put(tube, _reload_delay=0.4)
         tube.SetNumReady(0)
     _swap_class(torps.GetCurrentAmmoType(), _SpyAmmo)
 

@@ -63,11 +63,11 @@ def _armed_tube(script) -> TorpedoTube:
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube

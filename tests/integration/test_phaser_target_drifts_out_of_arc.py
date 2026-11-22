@@ -5,6 +5,7 @@ Complementary to test_phaser_damage_applied_through_apply_hit's drift
 test — that one verifies the auto-stop end-state; this one fires
 multiple banks first to assert the partial-stop behavior too.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
@@ -35,7 +36,7 @@ def test_drift_astern_auto_stops_all_forward_banks(galaxy_red):
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields(at_y=50.0)
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard

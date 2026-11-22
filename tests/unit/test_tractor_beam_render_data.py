@@ -49,11 +49,11 @@ def _make_emitter(name):
     prop.SetOuterShellColor(blue)
     prop.SetInnerCoreColor(blue)
     emitter.SetProperty(prop)
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._normal_discharge_rate = 1.0
-    emitter._recharge_rate = 0.5
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _charge_level=5.0)
     return emitter
 
 

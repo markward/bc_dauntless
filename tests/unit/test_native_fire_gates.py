@@ -182,11 +182,11 @@ def _randomize_common(rng, w, leaf):
 def _randomize_energy(rng, w, leaf):
     _randomize_common(rng, w, leaf)
     leaf.SetPowerSetting(rng.choice((0, 1, 2)))
-    leaf._max_charge = rng.choice((5.0, 8.0, 10.0))
-    leaf.SetChargeLevel(_rand_charge(rng, leaf._max_charge))
-    leaf._min_firing_charge = rng.choice((0.0, 0.45, 1.2, 3.6,
-                                          rng.uniform(0, 5)))
-    leaf._normal_discharge_rate = rng.choice((0.5, 1.0, 2.0, rng.uniform(0, 3)))
+    _sm.put(leaf, _max_charge=rng.choice((5.0, 8.0, 10.0)))
+    leaf.SetChargeLevel(_rand_charge(rng, _sm.get(leaf, '_max_charge')))
+    _sm.put(leaf, _min_firing_charge=rng.choice((0.0, 0.45, 1.2, 3.6,
+                                          rng.uniform(0, 5))))
+    _sm.put(leaf, _normal_discharge_rate=rng.choice((0.5, 1.0, 2.0, rng.uniform(0, 3))))
     _sm.put(leaf, _depleted=rng.random() < 0.5)
     _sm.put(leaf, _cooldown_remaining=rng.choice((0.0, 0.0, 0.1, NAN, -1.0)))
 
@@ -198,9 +198,9 @@ def _randomize_tube(rng, w, leaf):
         (-1000.0, base, base - 0.5, base - 0.4, base - 0.6, NAN)))
     w.clock[0] = base
     _sm.put(leaf, _skew_fire=rng.random() < 0.3)
-    leaf._num_ready = rng.choice((0, 0, 1, 2, 3))
+    _sm.put(leaf, _num_ready=rng.choice((0, 0, 1, 2, 3)))
     _sm.put(leaf, _last_fire_time=rng.choice((base, base - 1.0, base - 5.0, -1000.0)))
-    leaf._immediate_delay = rng.choice((0.0, 0.25, 1.0, 5.0, NAN))
+    _sm.put(leaf, _immediate_delay=rng.choice((0.0, 0.25, 1.0, 5.0, NAN)))
     ammo = parent.GetCurrentAmmoType()
     if ammo is not None:
         ammo._unlimited = rng.random() < 0.4
@@ -233,8 +233,8 @@ def test_depleted_latch_exact_boundaries(world):
     _sm.put(bank, _condition=_sm.get(bank, '_max_condition'))
     _sm.put(parent, _condition=_sm.get(parent, '_max_condition'))
     bank.SetDisabledPercentage(0.0)
-    bank._max_charge = 10.0
-    bank._min_firing_charge = 3.0
+    _sm.put(bank, _max_charge=10.0)
+    _sm.put(bank, _min_firing_charge=3.0)
     for level in (0.0, 2.999999, 3.0, math.nextafter(3.0, 0.0),
                   math.nextafter(3.0, 9.0), NAN):
         for depleted in (False, True):
@@ -246,7 +246,7 @@ def test_depleted_latch_exact_boundaries(world):
     _sm.put(bank, _depleted=True)
     assert tuple(_native(bank, 1.0)) == (True, True)
     # MinFiringCharge 0 with an empty bank: clears the latch yet cannot fire.
-    bank._min_firing_charge = 0.0
+    _sm.put(bank, _min_firing_charge=0.0)
     bank.SetChargeLevel(0.0)
     _sm.put(bank, _depleted=True)
     assert tuple(_native(bank, 1.0)) == (False, True)
@@ -259,8 +259,8 @@ def test_latch_is_untouched_when_an_earlier_gate_refuses(world):
     w = world
     bank = w.phasers[0]
     parent = _sm.get(bank, '_parent_subsystem')
-    bank._max_charge = 10.0
-    bank._min_firing_charge = 1.0
+    _sm.put(bank, _max_charge=10.0)
+    _sm.put(bank, _min_firing_charge=1.0)
     bank.SetChargeLevel(5.0)
     _sm.put(bank, _depleted=True)
     parent.TurnOff()
@@ -282,8 +282,8 @@ def test_latch_clears_even_if_a_later_gate_refuses(world):
     parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    bank._max_charge = 10.0
-    bank._min_firing_charge = 1.0
+    _sm.put(bank, _max_charge=10.0)
+    _sm.put(bank, _min_firing_charge=1.0)
     bank.SetChargeLevel(5.0)
     _sm.put(bank, _depleted=True)
     _sm.put(bank, _condition=0.0)
@@ -302,7 +302,7 @@ def test_condition_product_nan_passes(world):
     parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    bank._max_charge = 10.0
+    _sm.put(bank, _max_charge=10.0)
     bank.SetChargeLevel(5.0)
     _sm.put(bank, _depleted=False)
     bank.SetDisabledPercentage(0.5)
@@ -355,7 +355,7 @@ def test_condition_product_equal_threshold_blocks(world):
     parent = _sm.get(bank, '_parent_subsystem')
     parent.TurnOn()
     obj_members.put(w.galaxy, _dead=False)
-    bank._max_charge = 10.0
+    _sm.put(bank, _max_charge=10.0)
     bank.SetChargeLevel(5.0)
     _sm.put(bank, _depleted=False)
     _heal(bank, parent)
@@ -379,13 +379,13 @@ def test_pulse_affordability_1e9_boundary(world):
     _sm.put(cannon, _condition=_sm.get(cannon, '_max_condition'))
     _sm.put(parent, _condition=_sm.get(parent, '_max_condition'))
     cannon.SetDisabledPercentage(0.0)
-    cannon._max_charge = 100.0
+    _sm.put(cannon, _max_charge=100.0)
     _sm.put(cannon, _cooldown_remaining=0.0)
     results = set()
     for setting in (0, 1, 2):
         cannon.SetPowerSetting(setting)
         for rate in (0.5, 1.0, 1.2, 3.6, 0.1, rng.uniform(0.1, 3.0)):
-            cannon._normal_discharge_rate = rate
+            _sm.put(cannon, _normal_discharge_rate=rate)
             cost = cannon._shot_cost()
             edge = cost - 1e-9
             for level in (edge, math.nextafter(edge, 0.0),
@@ -396,7 +396,7 @@ def test_pulse_affordability_1e9_boundary(world):
     assert (True, False) in results and (False, False) in results
     # The pulse gate has no latch: a set `_depleted` is neither read nor cleared.
     cannon.SetPowerSetting(1)
-    cannon._normal_discharge_rate = 1.0
+    _sm.put(cannon, _normal_discharge_rate=1.0)
     cannon.SetChargeLevel(5.0)
     _sm.put(cannon, _depleted=True)
     assert tuple(_native(cannon, 1.0)) == (True, False)
@@ -427,9 +427,9 @@ def test_tube_stagger_exclusive_boundary(world):
     obj_members.put(w.galaxy, _dead=False)
     _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
     tube.SetDisabledPercentage(0.0)
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     _sm.put(tube, _last_fire_time=-1000.0)
-    tube._immediate_delay = 0.0
+    _sm.put(tube, _immediate_delay=0.0)
     ammo = parent.GetCurrentAmmoType()
     if ammo is not None:
         ammo._unlimited = True
@@ -472,11 +472,11 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     obj_members.put(w.galaxy, _dead=False)
     _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
     tube.SetDisabledPercentage(0.0)
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     _sm.put(tube, _skew_fire=True)
     _sm.put(parent, _last_system_fire_time=-1000.0)
     _sm.put(tube, _last_fire_time=20.0)
-    tube._immediate_delay = 2.5
+    _sm.put(tube, _immediate_delay=2.5)
     ammo = parent.GetCurrentAmmoType()
     assert ammo is not None
     ammo._unlimited = True
@@ -497,9 +497,9 @@ def test_tube_immediate_delay_boundary_and_ammo(world):
     ammo._unlimited = True
     assert tuple(_native(tube, 30.0)) == (True, False)
     # Disabled tube, no rounds ready.
-    tube._num_ready = 0
+    _sm.put(tube, _num_ready=0)
     _same(w, tube, 30.0, "none ready")
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     _sm.put(tube, _condition=0.0)
     _same(w, tube, 30.0, "disabled")
 
@@ -514,9 +514,9 @@ def test_tube_with_no_ammo_types_is_not_gated(world):
         parent.TurnOn()
         obj_members.put(w.galaxy, _dead=False)
         _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
-        tube._num_ready = 1
+        _sm.put(tube, _num_ready=1)
         _sm.put(tube, _skew_fire=True)
-        tube._immediate_delay = 0.0
+        _sm.put(tube, _immediate_delay=0.0)
         _same(w, tube, 5.0, "no ammo")
         assert tuple(_native(tube, 5.0)) == (True, False)
     finally:
@@ -538,9 +538,9 @@ def test_tube_with_a_none_ammo_slot_is_not_gated(world):
         parent.TurnOn()
         obj_members.put(w.galaxy, _dead=False)
         _sm.put(tube, _condition=_sm.get(tube, '_max_condition'))
-        tube._num_ready = 1
+        _sm.put(tube, _num_ready=1)
         _sm.put(tube, _skew_fire=True)
-        tube._immediate_delay = 0.0
+        _sm.put(tube, _immediate_delay=0.0)
         _same(w, tube, 5.0, "None slot")
         assert tuple(_native(tube, 5.0)) == (True, False)
         nc.audit_mirror()

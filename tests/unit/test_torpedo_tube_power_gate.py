@@ -45,10 +45,10 @@ def _wire_galaxy_like_torp(ship, *, with_power_property=True,
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
 
     if with_power_property:
@@ -113,7 +113,7 @@ def test_fire_blocked_when_tube_unloaded():
     _active.clear()
     ship = ShipClass_Create("Test")
     tube = _wire_galaxy_like_torp(ship, available=0.0, main_battery=1000.0)
-    tube._num_ready = 0
+    _sm.put(tube, _num_ready=0)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 0

@@ -70,9 +70,9 @@ def _tube(max_ready: int = 2, reload_delay: float = 40.0) -> TorpedoTube:
     arm(system)     # a ship and a slot-0 script: the tube's Fire launches
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = reload_delay
-    tube._max_ready = max_ready
-    tube._num_ready = max_ready
+    _sm.put(tube, _reload_delay=reload_delay)
+    _sm.put(tube, _max_ready=max_ready)
+    _sm.put(tube, _num_ready=max_ready)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -137,7 +137,7 @@ def _setup_capacity(tube, clock):
     # A capacity change resizes both lists in the setter (Stage 3b,
     # OwnedMaxReady since 7b: never a desynced length), all loaded; one
     # then cools.
-    tube._max_ready = 3
+    _sm.put(tube, _max_ready=3)
     assert len(_sm.get(tube, '_reload_timers')) == len(_sm.get(tube, '_reload_advanced_at')) == 3
     tube._set_slot(2, 1.5, 4.0)
 

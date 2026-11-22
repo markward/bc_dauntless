@@ -10,6 +10,7 @@ beam builder already drops cross-frame beams.
 Each cross-set case is mirrored by the identical pair in ONE set, which must
 behave exactly as before.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -52,7 +53,7 @@ def _placed_target(ship, target_set):
 def _charge(sys_):
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
 
 # ── range gate: phasers ──────────────────────────────────────────────────────

@@ -101,7 +101,7 @@ def _can_fire_sweep(w):
     for system in (galaxy.GetPhaserSystem(), galaxy.GetTractorBeamSystem(),
                    vorcha.GetPulseWeaponSystem()):
         weapon = system.GetWeapon(0)
-        mx, mn = weapon._max_charge, weapon._min_firing_charge
+        mx, mn = _sm.get(weapon, '_max_charge'), _sm.get(weapon, '_min_firing_charge')
         charges = sorted({0.0, mn * 0.5, mn - 1e-9, mn, mn + 1e-9,
                           mx * 0.5, mx})
         for on in (1, 0):
@@ -111,14 +111,14 @@ def _can_fire_sweep(w):
                 system.TurnOff()
             for depleted in (False, True):
                 for c in charges:
-                    weapon._charge_level = c
+                    _sm.put(weapon, _charge_level=c)
                     _sm.put(weapon, _depleted=depleted)
                     r = weapon.CanFire()
                     rows.append((w.label(weapon), on, depleted, c.hex(),
                                  _t(r), _t(_sm.get(weapon, '_depleted'))))
         system.TurnOn()
     cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
-    cannon._charge_level = cannon._max_charge
+    _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
     for cooldown in (0.0, 0.25):
         _sm.put(cannon, _cooldown_remaining=cooldown)
         rows.append((w.label(cannon), "cooldown", cooldown,
@@ -261,7 +261,7 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
             w.clock[0] += 1.0
             for c in k1._weapons(cannons):
                 _sm.put(c, _cooldown_remaining=0.0)
-                c._charge_level = c._max_charge
+                _sm.put(c, _charge_level=_sm.get(c, '_max_charge'))
             cannons.SetForceUpdate(1)       # the walk tries this tick
             _h.combat_k1_reset_counts()
             _pump([galaxy, vorcha])

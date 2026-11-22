@@ -54,10 +54,10 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
 
     for i in range(num_tubes):
         tube = TorpedoTube("Torpedo %d" % i)
-        tube._max_ready = 1
+        _sm.put(tube, _max_ready=1)
         tube._resize_slots()    # as ships.py sizes a hardpoint tube's
-        tube._num_ready = 1
-        tube._reload_delay = 40.0
+        _sm.put(tube, _num_ready=1)
+        _sm.put(tube, _reload_delay=40.0)
         parent.AddChildSubsystem(tube)
     return parent, ship
 

@@ -271,7 +271,7 @@ def test_part_resolution_error_retries_each_step(monkeypatch):
             assert nc.counts()["k1_logged"]["pulse_launch"] == 0
         for cannon in k1._weapons(cannons):
             _sm.put(cannon, _cooldown_remaining=0.0)
-            cannon._charge_level = cannon._max_charge
+            _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
         cannons.SetForceUpdate(1)
         before = nc.counts()["k1_no_fire"]["part_stale"]
         cannons.StartFiring(v)

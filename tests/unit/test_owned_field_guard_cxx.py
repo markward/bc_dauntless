@@ -32,25 +32,12 @@ _SHIPS_ROW = ("ShipClass's C methods read and write the Object row's field "
               "itself; the literal names the descriptor's dict copy it pops "
               "and its `<name>_keep` (the deleted Owned* write's side "
               "effects) or the AttributeError of a missing Python-object slot")
-_SHIPS_WEAPON = ("SetupProperties' pass 4 writes a child weapon's field by "
-                 "attribute (THE WEAPON JOIN: the weapon family is Python "
-                 "until Task 11, so its descriptor runs)")
 
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
     # (`_target` literals left the list at the join of C runtime phase 2
     # Tasks 11 and 13: the weapon's `_target` is its record's member and the
     # ship's its native record's, so no owned field has the name.)
-    ("ships_native.cc", "_charge_level"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_cooldown_time"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_immediate_delay"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_max_charge"): (2, _SHIPS_WEAPON),
-    ("ships_native.cc", "_max_ready"): (2, _SHIPS_WEAPON),
-    ("ships_native.cc", "_min_firing_charge"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_normal_discharge_rate"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_num_ready"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_recharge_rate"): (1, _SHIPS_WEAPON),
-    ("ships_native.cc", "_reload_delay"): (1, _SHIPS_WEAPON),
     ("getters_rows.cc", "_acceleration"): (1, _KEY),
     ("method_getters.cc", "_drift_velocity"): (1, _KEY + " (test entry)"),
     ("method_getters.cc", "_current_angular_velocity"):
@@ -101,15 +88,9 @@ ALLOWED = {
     # (travel_native.cc's slot_read of `_ai` / `_impulse_engine_subsystem`
     # left with Task 13 fix round 1: the ship's C getters.)
     # C runtime phase 2 Task 11 (the weapons native).
-    **{("subsystems_native.cc", name): (
-        1, "subsystem_members' / subsystem_set_members' key name for the "
-           "weapon record's member (TEST reads/writes, no instance dict); "
-           "the owned name is the kept SetupProperties descriptor over the "
-           "same member (Task 13), or the ship's / torpedo's")
-       for name in ("_charge_level", "_cooldown_time", "_immediate_delay",
-                    "_max_charge", "_max_ready", "_min_firing_charge",
-                    "_normal_discharge_rate", "_num_ready",
-                    "_recharge_rate", "_reload_delay")},
+    # (subsystems_native.cc's member-table key names for SetupProperties'
+    # ten weapon members, and ships_native.cc's attribute writes of them,
+    # left with C runtime phase 2 Task 11c: no descriptor owns them.)
     ("weapons_native.cc", "_unlimited"): (
         2, "the ammo type's `getattr(ammo, \"_unlimited\", ...)` through "
            "PyObject_GetAttr (the OwnedScalar descriptor runs; the ammo type "

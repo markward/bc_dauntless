@@ -48,9 +48,9 @@ TOL = 1e-6
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
     _sm.put(b, _max_damage=DAMAGE)
     _sm.put(b, _max_damage_distance=1000.0)
     _sm.put(b, _max_condition=100.0)

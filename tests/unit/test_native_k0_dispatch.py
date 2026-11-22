@@ -78,7 +78,7 @@ def _fast_tubes(w):
     for ship in w.order:
         torps = ship.GetTorpedoSystem()
         for i in range(torps.GetNumWeapons()):
-            torps.GetWeapon(i)._reload_delay = RELOAD_DELAY_S
+            _sm.put(torps.GetWeapon(i), _reload_delay=RELOAD_DELAY_S)
 
 
 def _watch(w, cannon, fraction=0.6):
@@ -155,7 +155,7 @@ def test_k0_matches_python_per_tick(monkeypatch):
     ammo = nat.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
     assert ammo.GetAvailable() <= sum(t.GetNumReady() for t in vorcha_tubes)
     assert any(t.GetNumReady() < t.GetMaxReady()
-               and max(_sm.get(t, '_reload_timers')) >= t._reload_delay
+               and max(_sm.get(t, '_reload_timers')) >= _sm.get(t, '_reload_delay')
                for t in vorcha_tubes)
 
 
@@ -179,7 +179,7 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
         log = stops[w.native] = []
         _sm.put(bank, _firing=True)
         _sm.put(bank, _beam_on_countdown=0.0)
-        bank._charge_level = 0.01
+        _sm.put(bank, _charge_level=0.01)
         bank._loop_handle = Handle(w, bank, log)
 
     ref, nat, counts = run_both(monkeypatch.context, lambda w, t: None, 6,
@@ -409,7 +409,7 @@ def test_none_child_is_skipped(monkeypatch):
         kids = list(_sm.get(phasers, '_children'))  # owned (Stage 7b): a whole write
         kids.insert(1, None)
         _sm.put(phasers, _children=kids)
-        w.weapons("Galaxy", PHASER)[0]._charge_level = 0.5
+        _sm.put(w.weapons("Galaxy", PHASER)[0], _charge_level=0.5)
 
     _ref, _nat, counts = run_both(monkeypatch.context, lambda w, t: None, 5,
                                   setup=setup)
@@ -516,7 +516,7 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
             bank = w.weapons("Galaxy", PHASER)[0]
             _sm.put(bank, _firing=True)
             _sm.put(bank, _beam_on_countdown=0.0)
-            bank._charge_level = 0.01
+            _sm.put(bank, _charge_level=0.01)
             bank._loop_handle = Handle()
             with pytest.raises(Boom):
                 w.tick()

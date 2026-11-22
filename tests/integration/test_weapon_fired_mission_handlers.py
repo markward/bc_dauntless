@@ -17,7 +17,7 @@ def _first_bank(ship):
     system = ship.GetPhaserSystem()
     system.TurnOn()
     bank = system.GetChildSubsystem(0)
-    bank._charge_level = bank._max_charge
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     return bank
 
 
@@ -65,7 +65,7 @@ def test_e2m1_warbird_firing_at_the_karoon_triggers_the_attack_beat():
     mod.g_bWarbirdAttacksKaroon = mod.FALSE
     # A disruptor (pulse) fires: the handler's Cast of the source must pass.
     cannon = warbird.GetPulseWeaponSystem().GetChildSubsystem(0)
-    cannon._charge_level = cannon._max_charge
+    _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
     _sm.put(cannon, _cooldown_remaining=0.0)
     from engine.appc import weapon_subsystems as ws
     # The bolt's event, as the SPAWN delivery posts it once the bolt exists

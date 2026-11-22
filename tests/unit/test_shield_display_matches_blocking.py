@@ -25,6 +25,7 @@ case was never broken -- measured, after an earlier guess said otherwise.
 Stored charge is preserved and returns with the generator; this hides, it does
 not drain.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.ships import ShipClass_Create
@@ -157,8 +158,8 @@ def _tractor_player(npc):
     from engine.appc.weapon_subsystems import TractorBeam, TractorBeamSystem
     player = _ship("Player")
     beam = TractorBeam("Forward Tractor")
-    beam._max_charge = beam._charge_level = 5.0
-    beam._min_firing_charge = 3.0
+    _tv = 5.0; _sm.put(beam, _max_charge=_tv); _sm.put(beam, _charge_level=_tv)
+    _sm.put(beam, _min_firing_charge=3.0)
     tractors = TractorBeamSystem("Tractors")
     tractors.AddChildSubsystem(beam)
     player.SetTractorBeamSystem(tractors)

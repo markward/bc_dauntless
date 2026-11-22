@@ -53,12 +53,12 @@ def _make_cannon(name):
     prop.SetArcWidthAngles(-_ARC, _ARC)
     prop.SetArcHeightAngles(-_ARC, _ARC)
     cannon.SetProperty(prop)
-    cannon._max_charge = 10.0
-    cannon._min_firing_charge = 2.0
-    cannon._recharge_rate = 5.0
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 10.0
+    _sm.put(cannon, _max_charge=10.0)
+    _sm.put(cannon, _min_firing_charge=2.0)
+    _sm.put(cannon, _recharge_rate=5.0)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=10.0)
     return cannon
 
 

@@ -1411,8 +1411,8 @@ class OwnedField(NativeField, _h.OwnedDescr):
         """A queued write applied to an object with no row (the drain item's
         row-less branch, and the read-your-writes shadow's replay): the
         plain dict store, plus any side effect the kind's own row-less
-        assignment makes (OwnedMaxReady's resize; Stage 7b Task 4 review
-        L2)."""
+        assignment makes (Stage 7b Task 4 review L2; the one that made one,
+        OwnedMaxReady's resize, left with C runtime phase 2 Task 11c)."""
         obj.__dict__[self._name] = value
 
     def _off_row(self, obj):
@@ -3574,47 +3574,6 @@ class EngageStateField(_OwnedAggregate):
                 return kind, (float(p.x), float(p.y), float(p.z))
         raise TypeError("engage state: %r" % (value,))
 
-
-
-class OwnedMaxReady(OwnedScalar):
-    """``TorpedoTube._max_ready``, OWNED by the row (Stage 7b Task 4, spec
-    2026-11-18 trap §6.3; our design): an int whose setter's write also
-    resizes both slot lists (`_reload_timers`, `_reload_advanced_at`) to
-    the WRITTEN value, rebuilding them all loaded when the length changes
-    (TorpedoTube._resize_slots(n)), so no kernel meets lists of another
-    length (Stage 3b spec §4.4: K0's `slot_heal` refusal stays 0). The
-    resize runs in the same main-thread block as the push (`_set_row`), so
-    an off-main write's resize runs in its queued item, at the drain, with
-    the value it carries: never a read of the row the drain has not
-    written yet. With no row it resizes at once. During construction (no
-    slot lists yet) it is a plain store. Registration's push resizes
-    nothing (`_push`)."""
-
-    def __init__(self, key=None) -> None:
-        super().__init__(int, key)
-
-    def _store(self, obj, value) -> None:
-        if _h.handle_of(obj) is not None:
-            super()._store(obj, value)  # the row, or queued: _set_row
-            return
-        self._store_rowless(obj, value)
-
-    def _store_rowless(self, obj, value) -> None:
-        # Also a queued write whose object has no row at the drain (Task 4
-        # review L2): it resizes too. On the read-your-writes shadow there
-        # are no slot lists, so _resize does nothing.
-        obj.__dict__[self._name] = value
-        self._resize(obj, value)
-
-    def _set_row(self, obj, h, value) -> None:
-        self._push_scalar(obj, h, value)
-        self._resize(obj, value)
-
-    @staticmethod
-    def _resize(obj, value) -> None:
-        # Both slot lists fitted to the value, rebuilt all loaded only when
-        # a length differs (the tube's record: weapons_native.h).
-        _h.weapon_tube_fit_slots(obj, max(0, int(value)))
 
 
 # ── Owned watchers: the generator's seven, the plant's two ─────────────────

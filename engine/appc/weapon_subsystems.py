@@ -19,8 +19,7 @@ import _dauntless_host as _host_mod
 
 from engine.core import ids
 from engine.appc import c_getters as _c_getters, effect_queue, native_combat
-from engine.appc.native_combat import (
-    OwnedClassDefault, OwnedMaxReady, OwnedScalar)
+from engine.appc.native_combat import OwnedClassDefault, OwnedScalar
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import (
@@ -609,17 +608,15 @@ def _target_undetectable(weapon_system, target) -> bool:
 # are the effect queue's native deliveries there. A patch or override of one
 # changes Python callers only; the engine calls the C function.
 #
-# The fields left as descriptors are the ones Python outside this module
-# still writes by attribute, each until its writer moves:
-#   * the energy-weapon and tube values ships.py's SetupProperties copies
-#     from the hardpoint (`_max_charge`, `_min_firing_charge`,
-#     `_normal_discharge_rate`, `_recharge_rate`, `_charge_level`,
-#     `_cooldown_time`, `_immediate_delay`, `_reload_delay`, `_max_ready`,
-#     `_num_ready`): Task 13 (SetupProperties in C);
-# (The pulse cannon's charge watcher is made and adopted by its C
-# weapon_init, its check count and value the pulse record's: ruling T10-2,
-# weapons_native.cc THE PULSE CANNON'S CHARGE WATCHER.)
-# Each reads and writes the same record member the C methods do.
+# No weapon field is a descriptor: SetupProperties (C, Task 13) writes the
+# energy-weapon and tube values it copies from the hardpoint (`_max_charge`,
+# `_min_firing_charge`, `_normal_discharge_rate`, `_recharge_rate`,
+# `_charge_level`, `_cooldown_time`, `_immediate_delay`, `_reload_delay`,
+# `_max_ready`, `_num_ready`) into the record from C since Task 11c
+# (ships_native.cc copy_weapon_field). (The pulse cannon's charge watcher is
+# made and adopted by its C weapon_init, its check count and value the
+# pulse record's: ruling T10-2, weapons_native.cc THE PULSE CANNON'S CHARGE
+# WATCHER.)
 
 # Whose __init__ the C record defaults run for (weapons_native.cc
 # InitKind): weapon_init(self, kind) after super().__init__.
@@ -647,13 +644,6 @@ class _EnergyWeaponFireMixin:
     reads (guide §8): 0.5 for pulse and tractor, PhaserBank's 0.6."""
 
     REMOTE_FIRE_PRIORITY = REMOTE_PULSE_PRIORITY
-
-    # SetupProperties' private writes (see above): Task 13.
-    _charge_level = OwnedScalar(float)
-    _max_charge = OwnedScalar(float)
-    _min_firing_charge = OwnedScalar(float)
-    _normal_discharge_rate = OwnedScalar(float)
-    _recharge_rate = OwnedScalar(float)
 
 
 class Weapon(ShipSubsystem):
@@ -947,8 +937,6 @@ class PulseWeapon(_EnergyWeaponFireMixin, WeaponSystem):
     energy weapon's charge plus a per-shot cooldown (SetCooldownTime). Its
     charge watcher (Conditions/ConditionPulseReady.py:163) watches the
     charge FRACTION; K0 commits its value and queues the crossings."""
-    # SetupProperties' private write (see above): Task 13.
-    _cooldown_time = OwnedScalar(float)
     # The charge watcher (`_charge_watcher`) is made and adopted by the C
     # weapon_init (ruling T10-2): its check count and value are the pulse
     # record's `_watch_checks` / `_watch_value`.
@@ -987,12 +975,6 @@ class TorpedoTube(Weapon):
     CanFire refire gate, ReloadDelay the per-slot cooldown. The ready count,
     the delays, the slots and the skew flag are its record's
     (SubsystemTube); the methods are C (methods/weapon.def)."""
-    # SetupProperties' private writes (see above): Task 13. `_max_ready`'s
-    # write also fits both slot lists to it (OwnedMaxReady).
-    _num_ready = OwnedScalar(int)
-    _max_ready = OwnedMaxReady()
-    _immediate_delay = OwnedScalar(float)
-    _reload_delay = OwnedScalar(float)
     _WEAPON_INIT = _INIT_TUBE
 
 

@@ -73,9 +73,9 @@ def _cannon_ship(forward=(0.0, 1.0, 0.0)):
     sys_.TurnOn()
     cannon = PulseWeapon("Port Cannon")
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._charge_level = 3.8
-    cannon._min_firing_charge = 3.6
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _charge_level=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
     _sm.put(cannon, _max_condition=600.0)
     _sm.put(cannon, _condition=600.0)
     _sm.put(cannon, _disabled_percentage=0.75)
@@ -196,7 +196,7 @@ def test_fire_refused_when_time_of_flight_exceeds_module_lifetime():
     ok, bolt = _fire(cannon, target)
 
     assert not ok and bolt is None
-    assert cannon._charge_level == 3.8               # nothing was spent
+    assert _sm.get(cannon, '_charge_level') == 3.8               # nothing was spent
 
 
 def test_fire_refused_when_target_outruns_the_bolt():

@@ -65,11 +65,11 @@ def _make_emitter(name):
     prop.SetArcHeightAngles(-0.436332, 0.436332)
     emitter.SetProperty(prop)
     # Pass-4 copies property values onto runtime fields; do it explicitly.
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._recharge_rate = 0.5
-    emitter._normal_discharge_rate = 1.0
-    emitter._charge_level = 5.0   # MaxCharge -> CanFire true
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _charge_level=5.0)   # MaxCharge -> CanFire true
     return emitter
 
 

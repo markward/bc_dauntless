@@ -827,17 +827,26 @@ def _on_thread(fn):
     return v
 
 
-# The vehicles are owned fields still held by descriptors: a weapon's
-# kept SetupProperties scalars (`_charge_level`), and, for a reference, a
-# point and a reference list, an Object-row stand-in's (C runtime phase 2
+# The vehicles are owned descriptors on test stand-ins: for a scalar, a
+# Subsystem-row stand-in's over the energy weapon's charge fields (C runtime
+# phase 2 Task 11c: the weapon's own kept SetupProperties descriptors, the
+# last scalar vehicles, are its native record's now), and, for a reference,
+# a point and a reference list, an Object-row stand-in's (C runtime phase 2
 # Task 9: a subsystem's own -- `_radius`, `_parent_ship`, `_direction`,
 # `_children` -- are its native record's; Task 11: so are a weapon's
 # `_held_target`, `_target_offset`, `_target_list`. An off-main write to a
 # record is refused, so those are no vehicles for a queued write).
 
+class _EnergyRyw(ShipSubsystem):
+    charge = nc.OwnedScalar(float, key="_charge_level")
+    maxc = nc.OwnedScalar(float, key="_max_charge")
+
+    def __init__(self) -> None:     # no self-registration: the tests do it
+        pass
+
+
 def _bank():
-    from engine.appc.weapon_subsystems import PhaserBank
-    return PhaserBank("S")
+    return _sub(_EnergyRyw)
 
 
 class _ObjRyw(NativeBase):
@@ -857,17 +866,17 @@ def _ryw():
 
 def test_an_off_main_scalar_read_sees_its_queued_write():
     o = _bank()
-    o._charge_level = 1.5
+    o.charge = 1.5
 
     def write_then_read():
-        o._charge_level = 2.5
-        return o._charge_level
+        o.charge = 2.5
+        return o.charge
     assert _on_thread(write_then_read) == 2.5
-    assert o._charge_level == 1.5                 # the main thread: the row
-    assert _on_thread(lambda: o._charge_level) == 2.5
+    assert o.charge == 1.5                 # the main thread: the row
+    assert _on_thread(lambda: o.charge) == 2.5
     nc.drain()
-    assert o._charge_level == 2.5
-    assert _on_thread(lambda: o._charge_level) == 2.5
+    assert o.charge == 2.5
+    assert _on_thread(lambda: o.charge) == 2.5
 
 
 def test_an_off_main_ref_read_sees_its_queued_write():
@@ -918,10 +927,10 @@ def test_off_main_set_at_and_del_compose_over_the_row():
 
 def test_an_off_main_read_with_nothing_queued_for_it_reads_the_row():
     a, b = _bank(), _bank()
-    a._charge_level, b._charge_level = 1.0, 2.0
-    _on_thread(lambda: setattr(a, "_charge_level", 9.0))
-    assert _on_thread(lambda: b._charge_level) == 2.0     # another object
-    assert _on_thread(lambda: a._max_charge) == 0.0       # another field
+    a.charge, b.charge = 1.0, 2.0
+    _on_thread(lambda: setattr(a, "charge", 9.0))
+    assert _on_thread(lambda: b.charge) == 2.0     # another object
+    assert _on_thread(lambda: a.maxc) == 0.0       # another field
     nc.drain()
 
 
@@ -932,7 +941,7 @@ def test_the_pending_flag_follows_the_queue():
     o = _bank()
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
-    _on_thread(lambda: setattr(o, "_charge_level", 3.0))
+    _on_thread(lambda: setattr(o, "charge", 3.0))
     assert nc._owned_pending and _h.owned_pending()
     nc.drain()
     assert not nc._owned_pending and not _h.owned_pending()
@@ -971,23 +980,23 @@ def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
     """R2: the clearer re-checks the queue after clearing, so a worker
     write appended in between keeps both flags set."""
     o = _bank()
-    o._charge_level = 1.0
+    o.charge = 1.0
     real = nc._clear_owned_pending
     fired = []
 
     def wrapper():
         if not fired:
             fired.append(1)
-            _on_thread(lambda: setattr(o, "_charge_level", 7.0))
+            _on_thread(lambda: setattr(o, "charge", 7.0))
         return real()
     monkeypatch.setattr(nc, "_clear_owned_pending", wrapper)
-    _on_thread(lambda: setattr(o, "_charge_level", 3.0))
+    _on_thread(lambda: setattr(o, "charge", 3.0))
     nc.drain()
     assert nc._owned_pending and _h.owned_pending()
     assert len(nc._pending_pushes) == 1
-    assert _on_thread(lambda: o._charge_level) == 7.0
+    assert _on_thread(lambda: o.charge) == 7.0
     nc.drain()
-    assert o._charge_level == 7.0
+    assert o.charge == 7.0
     assert not nc._owned_pending and not _h.owned_pending()
 
 

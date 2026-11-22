@@ -275,10 +275,10 @@ def _firing_system_with_reserve(max_torpedoes):
         "Photon", power_cost=20.0, max_torpedoes=max_torpedoes, script="Tactical.Projectiles.PhotonTorpedo"))
 
     tube = TorpedoTube("Torpedo 0")
-    tube._max_ready = 99
+    _sm.put(tube, _max_ready=99)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 99
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=99)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return parent, tgt
 
@@ -338,9 +338,9 @@ def test_fire_uses_selected_ammo_slot():
     parent.SetCurrentAmmoSlot(1)  # Quantum, cost 30
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     parent.AddChildSubsystem(tube)
 
     # The selected ammo slot is correct before fire

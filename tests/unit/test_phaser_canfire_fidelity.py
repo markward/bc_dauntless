@@ -31,11 +31,11 @@ def make_charged_bank(*, min_firing=1.0, charge=5.0, max_charge=10.0,
     ship.SetPhaserSystem(sys_)
 
     bank = PhaserBank("Bank0")
-    bank._max_charge = max_charge
-    bank._charge_level = charge
-    bank._min_firing_charge = min_firing
-    bank._recharge_rate = recharge
-    bank._normal_discharge_rate = discharge
+    _sm.put(bank, _max_charge=max_charge)
+    _sm.put(bank, _charge_level=charge)
+    _sm.put(bank, _min_firing_charge=min_firing)
+    _sm.put(bank, _recharge_rate=recharge)
+    _sm.put(bank, _normal_discharge_rate=discharge)
     _sm.put(bank, _max_condition=100.0)
     _sm.put(bank, _condition=100.0 * condition_pct)
     sys_.AddChildSubsystem(bank)
@@ -73,12 +73,12 @@ def test_a_start_needs_min_firing_charge_and_a_sustain_only_nonzero_charge():
     MinFiringCharge 4, lit at 4.01)."""
     bank = make_charged_bank(min_firing=2.0, charge=1.0)
     assert bank.CanFire() == 0            # below MinFiringCharge — cannot start
-    bank._charge_level = 2.0              # exactly MinFiringCharge — starts
+    _sm.put(bank, _charge_level=2.0)              # exactly MinFiringCharge — starts
     assert bank.CanFire() == 1
     bank.Fire(target=make_target())
-    bank._charge_level = 0.5              # drained mid-beam
+    _sm.put(bank, _charge_level=0.5)              # drained mid-beam
     assert bank.CanFire() == 1            # sustain: > 0 suffices
-    bank._charge_level = 0.0
+    _sm.put(bank, _charge_level=0.0)
     assert bank.CanFire() == 0
 
 
@@ -91,12 +91,12 @@ def test_restart_after_depletion_needs_min_firing_charge():
     _sm.put(bank, _beam_on_countdown=0.0)          # past the beam-on delay
     bank.Fire(target=make_target())
     _sm.put(bank, _beam_on_countdown=0.0)
-    bank._charge_level = 0.0
+    _sm.put(bank, _charge_level=0.0)
     bank.UpdateCharge(0.016)              # depletion auto-stop
     assert bank.IsFiring() == 0
-    bank._charge_level = 1.9              # below MinFiringCharge — latched
+    _sm.put(bank, _charge_level=1.9)              # below MinFiringCharge — latched
     assert bank.CanFire() == 0
-    bank._charge_level = 2.0              # exactly MinFiringCharge — enough
+    _sm.put(bank, _charge_level=2.0)              # exactly MinFiringCharge — enough
     assert bank.CanFire() == 1
 
 
@@ -136,7 +136,7 @@ def test_recharge_scales_with_condition():
     damaged = make_charged_bank(charge=0.0, recharge=1.0, condition_pct=0.5)
     healthy.UpdateCharge(1.0)
     damaged.UpdateCharge(1.0)
-    assert abs(healthy._charge_level - 2 * damaged._charge_level) < 1e-9
+    assert abs(_sm.get(healthy, '_charge_level') - 2 * _sm.get(damaged, '_charge_level')) < 1e-9
 
 
 # ── SetPowerLevel clamp ──────────────────────────────────────────────────────

@@ -34,8 +34,8 @@ def _player_ship():
     torps.AddAmmoType(TorpedoAmmoType("Quantum", power_cost=30.0))
     for i in range(2):
         tube = TorpedoTube(f"Tube {i}")
-        tube._max_ready = 100
-        tube._num_ready = 100
+        _sm.put(tube, _max_ready=100)
+        _sm.put(tube, _num_ready=100)
         torps.AddChildSubsystem(tube)
     ship._torpedo_system = torps
     # Phasers.

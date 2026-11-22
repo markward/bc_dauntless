@@ -7,6 +7,7 @@ Stage 4d) handed back a truthy, callable _Stub for any missing attribute, and
 _Stub's comparisons return False while its coercions return 0/0.0. So a broken guard
 silently inverts instead of blowing up.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -33,11 +34,11 @@ def _tube(max_ready: int = 1, reload_delay: float = 40.0,
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = reload_delay
-    tube._immediate_delay = immediate_delay
-    tube._max_ready = max_ready
+    _sm.put(tube, _reload_delay=reload_delay)
+    _sm.put(tube, _immediate_delay=immediate_delay)
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = max_ready
+    _sm.put(tube, _num_ready=max_ready)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -114,11 +115,11 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     _arm(parent)    # a ship and a slot-0 script: tubes launch
     parent.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.0
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.0)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     parent.AddChildSubsystem(tube)
 

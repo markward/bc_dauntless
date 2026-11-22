@@ -188,7 +188,7 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     b = PhaserBank("Bank0")
-    b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
+    _sm.put(b, _max_charge=5.0); _sm.put(b, _charge_level=5.0); _sm.put(b, _min_firing_charge=3.0)
     _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=1000.0)
     _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(b)

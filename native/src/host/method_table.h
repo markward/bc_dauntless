@@ -106,9 +106,8 @@
 // (Task 13 removed GetRelativePositionInfo's GetWorldLocation /
 // GetWorldRotation: the store getters' C functions are read, always. The
 // ship family's own C methods (ships_native.h) call each other's C functions
-// and, on another App object, the C function resolve_fixed finds; until
-// Task 11 a weapon or weapon system is still called by attribute -- its
-// family is Python there (ships_native.h THE WEAPON JOIN).)
+// and, on another App object, the C function resolve_fixed finds -- a
+// weapon's too since Task 11c, which removed the weapon join.)
 // (Task 18 removed the native target rating's attribute calls: the ship's
 // GetTarget / GetShields / GetHull / Start/Next/EndGetSubsystemMatch /
 // GetContainingSet, the objects' GetName, the shield's GetShieldPercentage

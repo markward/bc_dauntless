@@ -96,7 +96,7 @@ class _Scene:
         self.events = []
         self._toggle = self._charge_toggle_type()
         for tube in self.tubes:
-            tube._reload_delay = RELOAD_DELAY_S
+            _sm.put(tube, _reload_delay=RELOAD_DELAY_S)
         for w in self.weapons:
             if isinstance(w, PulseWeapon):
                 # A TGFloatEvent, as ConditionPulseReady registers it: the

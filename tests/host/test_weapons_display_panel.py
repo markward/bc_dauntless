@@ -275,7 +275,7 @@ def test_in_firing_arc_independent_of_charge_and_firing_state():
     # Drain every phaser bank fully and turn the system OFF — none
     # of these flips should affect in_firing_arc.
     for bank in _sm.get(ship.GetPhaserSystem(), '_children'):
-        bank._charge_level = 0.0
+        _sm.put(bank, _charge_level=0.0)
         _sm.put(bank, _firing=False)
     descriptors = _resolve_icon_descriptors(ship)
     forward_phasers = [d for d in descriptors
@@ -312,7 +312,7 @@ def test_descriptor_online_with_full_charge_when_powered_on():
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
     for bank in _sm.get(phasers, '_children'):
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     descriptors = _resolve_icon_descriptors(ship)
     phaser_icons = [d for d in descriptors if 330 <= d["icon_num"] <= 366]
     assert phaser_icons
@@ -329,7 +329,7 @@ def test_descriptor_partial_charge_reflects_bank_state():
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
     bank = _sm.get(phasers, '_children')[0]
-    bank._charge_level = bank._max_charge * 0.5
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.5)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
         (d for d in descriptors
@@ -349,7 +349,7 @@ def test_destroyed_mount_is_offline_regardless_of_parent_power():
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
     bank = _sm.get(phasers, '_children')[0]
-    bank._charge_level = bank._max_charge
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     bank.SetDestroyed(1)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
@@ -428,18 +428,18 @@ def test_charge_bucket_change_invalidates_snapshot():
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
     for bank in _sm.get(phasers, '_children'):
-        bank._charge_level = bank._max_charge * 0.5  # bucket = 5
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.5)  # bucket = 5
     panel = WeaponsDisplayPanel()
     panel.render_payload()
     # Sub-bucket nudge — stays in bucket 5.
     for bank in _sm.get(phasers, '_children'):
-        bank._charge_level = bank._max_charge * 0.54
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.54)
     assert panel.render_payload() is None, (
         "0.50 → 0.54 stays in the 10% bucket; snapshot must not re-emit"
     )
     # Cross-bucket — bucket 6 vs 5.
     for bank in _sm.get(phasers, '_children'):
-        bank._charge_level = bank._max_charge * 0.62
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.62)
     assert panel.render_payload() is not None, (
         "0.54 → 0.62 crosses a bucket; snapshot must re-emit"
     )

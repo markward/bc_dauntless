@@ -10,6 +10,7 @@
 #include "objects_native.h"
 #include "store_offmain.h"
 #include "subsystems_native.h"
+#include "subsystems_native_fns.h"
 #include "tick_queues.h"
 
 #include "dauntless/combat/mirror.h"
@@ -143,29 +144,6 @@ int has_attr(PyObject* obj, const char* name) {
     return rc;
 }
 
-// THE WEAPON JOIN (ships_native.h): 1 when `o` is a weapon or a weapon system
-// (its family is Python until Task 11), 0, -1.
-// The two classes are held from the first call (engine classes, alive for
-// the session; review M7: no import per call). TASK 11 DELETES THIS BRANCH.
-int weapon_family(PyObject* o) {
-    if (o == Py_None) return 0;
-    static PyObject* w = nullptr;
-    static PyObject* ws = nullptr;
-    if (ws == nullptr) {
-        PyObject* a = mod_attr("engine.appc.weapon_subsystems", "Weapon");
-        PyObject* b = a ? mod_attr("engine.appc.weapon_subsystems", "WeaponSystem") : nullptr;
-        if (b == nullptr) {
-            Py_XDECREF(a);
-            return -1;
-        }
-        w = a;
-        ws = b;
-    }
-    const int is = PyObject_IsInstance(o, w);
-    if (is != 0) return is;
-    return PyObject_IsInstance(o, ws);
-}
-
 // A method-table entry's C function called with `args` (NEW).
 PyObject* call_entry(const mt::Entry* e, PyObject* obj, std::vector<PyObject*>& v) {
     const Py_ssize_t nargs = static_cast<Py_ssize_t>(v.size());
@@ -203,17 +181,13 @@ PyObject* call_entry(const mt::Entry* e, PyObject* obj, std::vector<PyObject*>& 
 }
 
 // `obj.<name>(*args)` AS NATIVE CODE CALLS IT (ships_native.h NATIVE CALLS):
-// the C function installed on the first App class of `obj`'s MRO; a weapon
-// (THE WEAPON JOIN) or an object no App class of whose declares the name, by
-// attribute. NEW.
+// the C function installed on the first App class of `obj`'s MRO (a weapon's
+// too since C runtime phase 2 Task 11c: the weapon join is gone); an object
+// no App class of whose declares the name, by attribute. NEW.
 PyObject* ccall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
-    const int w = weapon_family(obj);
-    if (w < 0) return nullptr;
-    if (w == 0) {
-        if (const mt::Entry* e = mt::resolve_fixed(obj, name)) {
-            std::vector<PyObject*> v(args);
-            return call_entry(e, obj, v);
-        }
+    if (const mt::Entry* e = mt::resolve_fixed(obj, name)) {
+        std::vector<PyObject*> v(args);
+        return call_entry(e, obj, v);
     }
     return call_attr(obj, name, args);
 }
@@ -2039,37 +2013,56 @@ int copy_hull_fields(PyObject* prop, PyObject* recv) {
     return 0;
 }
 
-// `child.<attr> = conv(v)` when `prop.<get>()` is not None (THE WEAPON
-// JOIN: the weapon's fields are its own, Task 11's).
-int copy_weapon_field(PyObject* prop, const char* get, PyObject* child, const char* attr,
-                      bool as_int_value) {
+// SetupProperties' pass 4 writes (C runtime phase 2 Task 11c): each value
+// into the child weapon's record through the weapon member's own C setter
+// (subsystems_native_fns.h: THE MAIN-THREAD RULE first, `float(v)` /
+// `int(v)` as the deleted Owned* descriptors took it), never an attribute.
+using Setter = PyObject* (*)(PyObject*, PyObject*);
+
+// `child.<member> = conv(prop.<get>())` when that is not None. 0, or -1.
+int copy_weapon_field(PyObject* prop, const char* get, PyObject* child, Setter set) {
     Ref v(ccall(prop, get, {}));
     if (!v) return -1;
     if (v.get() == Py_None) return 0;
-    Ref c(as_int_value ? PyNumber_Long(v.get()) : PyNumber_Float(v.get()));
-    return c ? PyObject_SetAttrString(child, attr, c.get()) : -1;
+    Ref r(set(child, v.get()));
+    return r ? 0 : -1;
 }
 
+namespace ws = dauntless::host::subsystems;
+
 int copy_energy_weapon_fields(PyObject* child, PyObject* prop) {
-    if (copy_weapon_field(prop, "GetMaxCharge", child, "_max_charge", false) < 0 ||
-        copy_weapon_field(prop, "GetMinFiringCharge", child, "_min_firing_charge", false) < 0 ||
-        copy_weapon_field(prop, "GetNormalDischargeRate", child, "_normal_discharge_rate",
-                          false) < 0 ||
-        copy_weapon_field(prop, "GetRechargeRate", child, "_recharge_rate", false) < 0)
+    if (copy_weapon_field(prop, "GetMaxCharge", child,
+                          ws::set_f<&ws::Energy::_max_charge, "SetupProperties">) < 0 ||
+        copy_weapon_field(prop, "GetMinFiringCharge", child,
+                          ws::set_f<&ws::Energy::_min_firing_charge, "SetupProperties">) < 0 ||
+        copy_weapon_field(prop, "GetNormalDischargeRate", child,
+                          ws::set_f<&ws::Energy::_normal_discharge_rate, "SetupProperties">) <
+            0 ||
+        copy_weapon_field(prop, "GetRechargeRate", child,
+                          ws::set_f<&ws::Energy::_recharge_rate, "SetupProperties">) < 0)
         return -1;
-    // Fresh ships spawn fully charged.
-    Ref mx(PyObject_GetAttrString(child, "_max_charge"));
-    return mx ? PyObject_SetAttrString(child, "_charge_level", mx.get()) : -1;
+    // Fresh ships spawn fully charged: `_charge_level = _max_charge`.
+    Ref mx(ws::get_f<&ws::Energy::_max_charge>(child, nullptr));
+    Ref r(mx ? ws::set_f<&ws::Energy::_charge_level, "SetupProperties">(child, mx.get())
+             : nullptr);
+    return r ? 0 : -1;
 }
 
 int copy_torpedo_tube_fields(PyObject* tube, PyObject* prop) {
-    if (copy_weapon_field(prop, "GetImmediateDelay", tube, "_immediate_delay", false) < 0 ||
-        copy_weapon_field(prop, "GetReloadDelay", tube, "_reload_delay", false) < 0 ||
-        copy_weapon_field(prop, "GetMaxReady", tube, "_max_ready", true) < 0)
+    if (copy_weapon_field(prop, "GetImmediateDelay", tube,
+                          ws::set_f<&ws::Tube::_immediate_delay, "SetupProperties">) < 0 ||
+        copy_weapon_field(prop, "GetReloadDelay", tube,
+                          ws::set_f<&ws::Tube::_reload_delay, "SetupProperties">) < 0 ||
+        copy_weapon_field(prop, "GetMaxReady", tube,
+                          ws::set_i<&ws::Tube::_max_ready, "SetupProperties">) < 0)
         return -1;
-    Ref mr(PyObject_GetAttrString(tube, "_max_ready"));
-    if (!mr || PyObject_SetAttrString(tube, "_num_ready", mr.get()) < 0) return -1;
-    Ref r(call_attr(tube, "_resize_slots", {}));  // one reload slot per MaxReady, all loaded
+    // `_num_ready = _max_ready`, then one reload slot per MaxReady, all
+    // loaded (the tube's C _resize_slots: it rebuilds both slot lists, so the
+    // deleted OwnedMaxReady's fit at the `_max_ready` write is subsumed).
+    Ref mr(ws::get_i<&ws::Tube::_max_ready>(tube, nullptr));
+    Ref n(mr ? ws::set_i<&ws::Tube::_num_ready, "SetupProperties">(tube, mr.get()) : nullptr);
+    if (!n) return -1;
+    Ref r(ccall(tube, "_resize_slots", {}));
     return r ? 0 : -1;
 }
 
@@ -2444,8 +2437,9 @@ int pass4(PyObject* self, Setup& k) {
                 if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0) return -1;
             } else if ((is = isa(child.get(), k.PulseWeapon)) != 0) {
                 if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0 ||
-                    copy_weapon_field(prop, "GetCooldownTime", child.get(), "_cooldown_time",
-                                      false) < 0)
+                    copy_weapon_field(prop, "GetCooldownTime", child.get(),
+                                      ws::set_f<&ws::Pulse::_cooldown_time, "SetupProperties">) <
+                        0)
                     return -1;
             } else if ((is = isa(child.get(), k.TractorBeam)) != 0) {
                 if (is < 0 || copy_energy_weapon_fields(child.get(), prop) < 0) return -1;

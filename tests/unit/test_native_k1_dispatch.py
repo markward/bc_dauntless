@@ -707,7 +707,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
             for i in range(cannons.GetNumWeapons()):
                 bank = cannons.GetWeapon(i)
                 _sm.put(bank, _cooldown_remaining=0.0)
-                bank._charge_level = bank._max_charge
+                _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
             cannons.StartFiring(galaxy)             # before any GameLoop.tick
         elif t == ticks - 1:
             monkeypatch.undo()                      # and swap back
@@ -1606,7 +1606,7 @@ def test_last_round_debits_like_python(monkeypatch):
         _tube_volley(w, t)
         tube_rows = []
         for tube in _weapons(torps):
-            tube_rows.append((_t(tube._num_ready), _t(_sm.get(tube, '_last_fire_time')),
+            tube_rows.append((_t(_sm.get(tube, '_num_ready')), _t(_sm.get(tube, '_last_fire_time')),
                               [x.hex() for x in _sm.get(tube, '_reload_timers')],
                               [x.hex() for x in _sm.get(tube, '_reload_advanced_at')]))
         state.setdefault(w.native, []).append((
@@ -1724,7 +1724,7 @@ def _pulse_volley(w, t):
         for i, c in enumerate(_weapons(cannons)):
             c.SetPowerSetting(i % 3)
         cannons.StartFiring(w.ships["Galaxy"], TGPoint3(0.5, 1.0, -0.25))
-    w.pulse_state.append([(c._charge_level.hex(),
+    w.pulse_state.append([(_sm.get(c, '_charge_level').hex(),
                            _sm.get(c, '_cooldown_remaining').hex())
                           for c in _weapons(cannons)])
 

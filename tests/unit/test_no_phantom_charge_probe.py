@@ -11,6 +11,7 @@ This test asserts the probe is gone by watching stub_telemetry, which is what th
 hasattr() lookup tripped. Since Stage 4d TGObject has no catch-all: hasattr() is
 False for a name BC's class never had, as in BC.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube, _EnergyWeaponFireMixin
 from engine.core import stub_telemetry
 from engine.host_loop import _advance_weapons
@@ -53,8 +54,8 @@ def test_advance_weapons_never_probes_a_tube_for_updatecharge(monkeypatch):
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
-    tube._num_ready = 1
+    _sm.put(tube, _max_ready=1)
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
 

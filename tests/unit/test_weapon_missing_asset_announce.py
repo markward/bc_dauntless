@@ -63,11 +63,11 @@ def _pulse_cannon(module_name):
     prop.SetCooldownTime(0.2)
     prop.SetModuleName(module_name)
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 3.8
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=3.8)
     parent.AddChildSubsystem(cannon)
     return cannon
 
@@ -106,11 +106,11 @@ def _armed_tube(script):
     ship._torpedo_system = system
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 2
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=2)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 2
+    _sm.put(tube, _num_ready=2)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -120,7 +120,7 @@ def test_a_torpedo_with_no_module_says_it_fires_photons_once(capsys):
     tube = _armed_tube(MISSING_TORPEDO)
     assert tube.Fire(target=None, offset=None) is True
     weapon_subsystems._reset_projectile_module_cache()   # a later mission
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube.Fire(target=None, offset=None)
 
     lines = _weapon_lines(capsys)

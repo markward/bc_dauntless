@@ -94,7 +94,7 @@ def test_pulse_shot_posts_one_event_per_shot_with_the_target(fired):
     target = _Target()
     for i in range(2):
         _sm.put(cannon, _cooldown_remaining=0.0)
-        cannon._charge_level = cannon._max_charge
+        _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
         assert cannon.Fire(target, None) is True
     assert len(fired) == 2
     assert all(e.GetObjPtr() is target and e.GetSource() is cannon
@@ -111,10 +111,10 @@ def test_pulse_shot_with_no_bolt_posts_nothing(fired):
     from tests.unit.test_pulse_weapon_fire import _pulse_weapon
     cannon = _pulse_weapon(module_name="k1fx_no_such_pulse_module")
     _sm.put(cannon, _cooldown_remaining=0.0)
-    cannon._charge_level = cannon._max_charge
+    _sm.put(cannon, _charge_level=_sm.get(cannon, '_max_charge'))
     assert cannon.Fire(_Target(), None) is False
     assert fired == []
-    assert cannon._charge_level == cannon._max_charge
+    assert _sm.get(cannon, '_charge_level') == _sm.get(cannon, '_max_charge')
     assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     assert nc.counts()["k1_no_fire"]["decision"] == 1
 
@@ -125,8 +125,8 @@ def test_tractor_posts_no_weapon_fired(fired):
     system.TurnOn()
     _sm.put(system, _parent_ship=ship)
     beam = TractorBeam("Beam")
-    beam._max_charge = 100.0
-    beam._charge_level = 100.0
+    _sm.put(beam, _max_charge=100.0)
+    _sm.put(beam, _charge_level=100.0)
     system.AddChildSubsystem(beam)
     beam.Fire(target=_Target())
     assert fired == []

@@ -33,7 +33,7 @@ import AI.Compound.BasicAttack as BA
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
+    _sm.put(b, _max_charge=5.0); _sm.put(b, _charge_level=5.0); _sm.put(b, _min_firing_charge=3.0)
     _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=5000.0)
     _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     return b

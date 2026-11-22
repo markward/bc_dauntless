@@ -2661,25 +2661,6 @@ PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
     Py_RETURN_NONE;
 }
 
-// weapon_tube_fit_slots(tube, n): both reload-slot lists rebuilt to n (all
-// loaded) only when either length differs (the kept `_max_ready` field's
-// resize, native_combat.OwnedMaxReady).
-PyObject* py_fit_slots(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs != 2) {
-        PyErr_SetString(PyExc_TypeError, "weapon_tube_fit_slots(tube, n)");
-        return nullptr;
-    }
-    std::int64_t n;
-    if (to_int64(args[1], &n) < 0) return nullptr;
-    n = std::max<std::int64_t>(0, n);
-    const Row* r = rd(args[0]);
-    if (r == nullptr) return nullptr;
-    if (r->tube()._reload_timers.size() == static_cast<std::size_t>(n) &&
-        r->tube()._reload_advanced_at.size() == static_cast<std::size_t>(n))
-        Py_RETURN_NONE;
-    return resize(args[0], n) < 0 ? nullptr : none();
-}
-
 // weapon_tractor_sync(system): TractorBeamSystem's firing-edge sync (the
 // tests' and K1's Python-side callers).
 PyObject* py_tractor_sync(PyObject*, PyObject* sys) {
@@ -2690,9 +2671,6 @@ PyMethodDef kDefs[] = {
     {"weapon_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_weapon_init)),
      METH_FASTCALL,
      "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},
-    {"weapon_tube_fit_slots",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_fit_slots)), METH_FASTCALL,
-     "weapon_tube_fit_slots(tube, n): the slot lists fitted to n (weapons_native.h)."},
     {"weapon_tractor_sync", &py_tractor_sync, METH_O,
      "weapon_tractor_sync(system): the tractor system's firing-edge sync (weapons_native.h)."},
     {nullptr, nullptr, 0, nullptr},

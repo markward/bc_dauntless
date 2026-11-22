@@ -1,5 +1,6 @@
 """Hold-fire on a target ahead routes phaser damage through apply_hit
 each tick (so shield/hull condition decreases)."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -36,7 +37,7 @@ def test_held_fire_decreases_target_shield(galaxy_red):
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
@@ -60,7 +61,7 @@ def test_target_drifts_out_of_arc_bank_auto_stops(galaxy_red):
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
@@ -102,7 +103,7 @@ def test_phaser_hit_point_comes_from_host_ray_trace_mesh(galaxy_red, monkeypatch
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     target = _target_with_shields()
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
@@ -186,7 +187,7 @@ def test_a_beam_resting_on_a_bare_hull_flashes_every_frame(galaxy_red):
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
-        sys_.GetWeapon(i)._charge_level = sys_.GetWeapon(i)._max_charge
+        _sm.put(sys_.GetWeapon(i), _charge_level=_sm.get(sys_.GetWeapon(i), '_max_charge'))
     target = _target_with_shields(shields_strength=0.0)   # bare hull
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()
@@ -205,7 +206,7 @@ def test_a_beam_resting_on_a_raised_shield_splashes_every_frame(galaxy_red):
     ship = galaxy_red
     sys_ = ship.GetPhaserSystem()
     for i in range(sys_.GetNumWeapons()):
-        sys_.GetWeapon(i)._charge_level = sys_.GetWeapon(i)._max_charge
+        _sm.put(sys_.GetWeapon(i), _charge_level=_sm.get(sys_.GetWeapon(i), '_max_charge'))
     target = _target_with_shields()                       # shields up
     obj_members.set_containing_set(target, ship.GetContainingSet())  # same set: Ruling 5 weapon guard
     p = ship.GetWorldLocation()

@@ -55,12 +55,12 @@ def _make_cannon(name):
     prop.SetArcHeightAngles(-_ARC, _ARC)
     cannon.SetProperty(prop)
     # Pass-4 copies property values onto runtime fields; do it explicitly.
-    cannon._max_charge = 10.0
-    cannon._min_firing_charge = 2.0
-    cannon._recharge_rate = 5.0
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 10.0  # MaxCharge -> CanFire true
+    _sm.put(cannon, _max_charge=10.0)
+    _sm.put(cannon, _min_firing_charge=2.0)
+    _sm.put(cannon, _recharge_rate=5.0)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=10.0)  # MaxCharge -> CanFire true
     return cannon
 
 

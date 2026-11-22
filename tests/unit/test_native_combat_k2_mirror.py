@@ -169,7 +169,7 @@ def test_k2_fields_write_through(arena):
     galaxy.SetAlertLevel(galaxy.RED_ALERT)
     system.TurnOn()
     for i in range(system.GetNumWeapons()):
-        system.GetWeapon(i)._charge_level = system.GetWeapon(i)._max_charge
+        _sm.put(system.GetWeapon(i), _charge_level=_sm.get(system.GetWeapon(i), '_max_charge'))
     galaxy.SetTarget(bop)
     system.StartFiring(bop)
     from engine import host_loop

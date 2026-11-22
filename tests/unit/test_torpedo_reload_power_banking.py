@@ -44,9 +44,9 @@ def _torpedo_fixture():
     _sm.put(system, _power_factor=1.0)
 
     tube = TorpedoTube("Tube1")
-    tube._max_ready = 1
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _max_ready=1)
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return system, tube

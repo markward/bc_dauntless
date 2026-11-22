@@ -35,11 +35,11 @@ def _galaxy_tube_with_photon_script(num_ready=2, max_ready=2):
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = max_ready
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = num_ready
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.0
+    _sm.put(tube, _num_ready=num_ready)
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.0)
     parent.AddChildSubsystem(tube)
     return tube, parent, ship
 

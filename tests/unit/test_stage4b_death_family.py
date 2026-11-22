@@ -160,8 +160,8 @@ def test_fire_gates_ship_dead_sees_each_write():
     try:
         bank = _sm.get(ship._phaser_system, '_children')[0]
         _sm.get(bank, '_parent_subsystem').TurnOn()
-        bank._max_charge = 10.0
-        bank._min_firing_charge = 1.0
+        _sm.put(bank, _max_charge=10.0)
+        _sm.put(bank, _min_firing_charge=1.0)
         bank.SetChargeLevel(5.0)
         now = ws._game_time()
         assert bool(bank.CanFire())

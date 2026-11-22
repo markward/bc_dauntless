@@ -31,9 +31,9 @@ def _bank(name, max_charge=5.0, charge=5.0, min_firing=3.0,
           max_condition=100.0, condition=100.0,
           disabled_percentage=0.25):
     b = PhaserBank(name)
-    b._max_charge = max_charge
-    b._charge_level = charge
-    b._min_firing_charge = min_firing
+    _sm.put(b, _max_charge=max_charge)
+    _sm.put(b, _charge_level=charge)
+    _sm.put(b, _min_firing_charge=min_firing)
     _sm.put(b, _max_damage=max_damage)
     _sm.put(b, _max_damage_distance=max_damage_distance)
     _sm.put(b, _max_condition=max_condition)

@@ -68,11 +68,11 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
 
     phaser = PhaserSystem("P"); _sm.put(phaser, _parent_ship=s)
     bank = PhaserBank("PB0"); bank._parent = phaser
-    bank._max_charge = 100.0
-    bank._charge_level = 100.0
-    bank._min_firing_charge = 10.0
-    bank._recharge_rate = 50.0
-    bank._normal_discharge_rate = 25.0
+    _sm.put(bank, _max_charge=100.0)
+    _sm.put(bank, _charge_level=100.0)
+    _sm.put(bank, _min_firing_charge=10.0)
+    _sm.put(bank, _recharge_rate=50.0)
+    _sm.put(bank, _normal_discharge_rate=25.0)
     phaser._child_subsystems = [bank]
     s._phaser_system = phaser
 

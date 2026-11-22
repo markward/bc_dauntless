@@ -510,3 +510,60 @@ def test_the_watch_delivery_and_the_getter_read_the_slot(world, monkeypatch):
     assert cannon.GetChargeWatcher() is w
     _h.effect_deliver_now(effect_queue.WATCH, cannon, 0.0, 1.0)
     assert fired == [("slot", 0.0, 1.0)]
+
+
+# ── SetupProperties' weapon writes (Task 11c slice 2) ─────────────────────
+# SetupProperties (C, Task 13) copies the hardpoint's charge and reload
+# values into each emitter's weapon record from C: the ten Owned*
+# descriptors it wrote through are gone, and its native calls on a weapon
+# are the weapon's C functions (ships_native.cc ccall's weapon branch is
+# deleted), so a patch of a weapon method changes Python callers only.
+
+SETUP_FIELDS = ("_max_charge", "_min_firing_charge", "_normal_discharge_rate",
+                "_recharge_rate", "_charge_level", "_cooldown_time",
+                "_immediate_delay", "_reload_delay", "_max_ready",
+                "_num_ready")
+
+
+def test_no_setup_field_is_a_descriptor():
+    for cls in WEAPON_CLASSES + (ws._EnergyWeaponFireMixin,):
+        for klass in cls.__mro__:
+            for name in SETUP_FIELDS:
+                assert name not in vars(klass), (klass.__name__, name)
+
+
+def _tube_ship():
+    from engine.appc.properties import TorpedoTubeProperty, WeaponSystemProperty
+    from engine.appc.ships import ShipClass_Create
+    ship = ShipClass_Create("Galaxy")
+    ps = ship.GetPropertySet()
+    parent = WeaponSystemProperty("Torpedoes")
+    parent.SetWeaponSystemType(WeaponSystemProperty.WST_TORPEDO)
+    ps.AddToSet("Scene Root", parent)
+    tube = TorpedoTubeProperty("Forward Torpedo 1")
+    tube.SetImmediateDelay(0.25)
+    tube.SetReloadDelay(40.0)
+    tube.SetMaxReady(3)
+    ps.AddToSet("Scene Root", tube)
+    return ship
+
+
+def test_setup_properties_calls_the_weapons_c_functions_not_a_patch(
+        monkeypatch):
+    """A patched TorpedoTube._resize_slots / PhaserBank.SetProperty is not
+    what SetupProperties calls (the deleted weapon branch called them by
+    attribute): the record is written, the slots fitted all loaded."""
+    calls = []
+    monkeypatch.setattr(ws.TorpedoTube, "_resize_slots",
+                        lambda self, *a: calls.append("resize"))
+    monkeypatch.setattr(ws.TorpedoTube, "SetProperty",
+                        lambda self, p: calls.append("prop"))
+    ship = _tube_ship()
+    ship.SetupProperties()
+    tube = ship.GetTorpedoSystem().GetWeapon(0)
+    assert calls == []
+    assert _sm.get(tube, "_max_ready") == 3 and _sm.get(tube, "_num_ready") == 3
+    assert len(_sm.get(tube, "_reload_timers")) == 3
+    assert _sm.get(tube, "_immediate_delay") == 0.25
+    assert _sm.get(tube, "_reload_delay") == 40.0
+    assert tube.GetProperty() is not None

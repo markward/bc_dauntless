@@ -36,11 +36,12 @@ OWNED_NAMES = frozenset({
     # _in_repair_queue.)
     # Stage 3b: every weapon field K0, K1 and K2 write -- native weapon
     # record members since C runtime phase 2 Task 11 (subsystem_members.h
-    # the weapon parts and kinds), but SetupProperties' `_charge_level` and
-    # `_num_ready` (Task 13) and the ammo's `_available`. (`_target_offset`
-    # left with the torpedo's record, Task 11c; the ship's `_target` is its
-    # native record since Task 13.)
-    "_charge_level", "_num_ready", "_available",
+    # the weapon parts and kinds), but the ammo's `_available`.
+    # (SetupProperties' `_charge_level` and `_num_ready` left with Task 11c:
+    # written into the record from C; `_target_offset` with the torpedo's
+    # record, Task 11c; the ship's `_target` is its native record since
+    # Task 13.)
+    "_available",
     # Stage 3c: ship motion, the AI due and the articulation pose state
     # (ships.py, objects.py).
     # (`_velocity` left with the torpedo's record, Task 11c: an object's is
@@ -88,9 +89,11 @@ OWNED_NAMES = frozenset({
     # `_single_fire`, `_selected_slot`, `_ammo_by_slot`, `_power_level`,
     # `_mode` and `_skew_fire` are native weapon record members, and the
     # pulse watcher's `_watch_checks` is the pulse record's, ruling T10-2.)
-    "_max_charge", "_min_firing_charge", "_normal_discharge_rate",
-    "_recharge_rate", "_unlimited", "_max_torpedoes", "_cooldown_time",
-    "_max_ready", "_immediate_delay", "_reload_delay",
+    # (SetupProperties' `_max_charge`, `_min_firing_charge`,
+    # `_normal_discharge_rate`, `_recharge_rate`, `_cooldown_time`,
+    # `_max_ready`, `_immediate_delay` and `_reload_delay` left with C
+    # runtime phase 2 Task 11c: written into the weapon record from C.)
+    "_unlimited", "_max_torpedoes",
     # Stage 7b Task 5: MetaNebula's config (B8; nebula.py). (The torpedo's,
     # B7, is its native record since C runtime phase 2 Task 11c,
     # torpedoes_native.h.) `_damage` is a nebula's (a torpedo's record
@@ -187,9 +190,9 @@ def test_no_dict_access_to_an_owned_field():
 
 
 def test_the_scan_catches_each_shape():
-    for snippet in ('o.__dict__["_charge_level"]',
-                    'o.__dict__.get("_num_ready")',
-                    'o.__dict__.pop("_max_charge", 0)',
+    for snippet in ('o.__dict__["_warp_state"]',
+                    'o.__dict__.get("_transition_remaining")',
+                    'o.__dict__.pop("_dewarp_drive", 0)',
                     '"_available" in o.__dict__',
                     's.__dict__["_current_speed"]',
                     'n.__dict__.get("_spheres")',
@@ -197,4 +200,4 @@ def test_the_scan_catches_each_shape():
         assert violations(snippet), snippet
     assert not violations('handle_of(o)')
     assert not violations(
-        'o.__dict__["_num_ready"]  # owned-guard: test')
+        'o.__dict__["_warp_state"]  # owned-guard: test')

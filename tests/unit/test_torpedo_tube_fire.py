@@ -13,10 +13,10 @@ def _loaded_tube(num_ready=1, max_ready=1):
     arm(parent)     # a ship and a slot-0 script: the tube launches
     parent.TurnOn()
     parent.AddChildSubsystem(tube)
-    tube._max_ready = max_ready
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = num_ready
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=num_ready)
+    _sm.put(tube, _reload_delay=40.0)
     return tube
 
 
@@ -132,10 +132,10 @@ def _galaxy_tube_with_photon_script():
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return tube, parent, ship
 
@@ -165,10 +165,10 @@ def _sovereign_tube_photon_and_quantum():
     _sm.put(parent, _parent_ship=ship)
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = _TT("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
     return tube, parent, ship
 

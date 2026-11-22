@@ -16,6 +16,7 @@ These tests pin (a) stable-identity getters and (b) that the owning subsystem
 actually pushes the right quantity into its watcher each tick / on value
 change, so the registered crossing event fires.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import SHIELD_CHARGE_PERIOD_S
 from engine.appc.subsystems import HullSubsystem, PowerSubsystem, ShieldSubsystem
@@ -289,8 +290,8 @@ def test_set_max_condition_drives_combined_percentage_watcher():
 
 def test_pulse_update_drives_charge_fraction_into_watcher():
     pw = PulseWeapon("Pulse")
-    pw._max_charge = 10.0
-    pw._recharge_rate = 0.0
+    _sm.put(pw, _max_charge=10.0)
+    _sm.put(pw, _recharge_rate=0.0)
     pw.SetChargeLevel(10.0)
     pw.UpdateCharge(0.0)
     w = pw.GetChargeWatcher()

@@ -53,8 +53,8 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
         parent.AddAmmoType(TorpedoAmmoType(name, power_cost=20.0 + i))
     for i in range(num_tubes):
         tube = TorpedoTube(f"Tube {i}")
-        tube._max_ready = ready_per_tube
-        tube._num_ready = ready_per_tube
+        _sm.put(tube, _max_ready=ready_per_tube)
+        _sm.put(tube, _num_ready=ready_per_tube)
         parent.AddChildSubsystem(tube)
     ship._torpedo_system = parent
     return parent
@@ -77,9 +77,9 @@ def _attach_tractor(ship):
     parent.SetSingleFire(1)
     _sm.put(parent, _parent_ship=ship)
     em = TractorBeam("Aft Tractor")
-    em._max_charge = 10.0
-    em._min_firing_charge = 1.0
-    em._charge_level = 10.0
+    _sm.put(em, _max_charge=10.0)
+    _sm.put(em, _min_firing_charge=1.0)
+    _sm.put(em, _charge_level=10.0)
     parent.AddChildSubsystem(em)
     ship._tractor_beam_system = parent
     return parent

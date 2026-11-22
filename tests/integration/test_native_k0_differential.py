@@ -117,7 +117,7 @@ class _K0Scene(k1d._Scene):
         self.phaser_systems = [g for g in self.systems
                                if isinstance(g, ws.PhaserSystem)]
         for tube in self.tubes:
-            tube._reload_delay = RELOAD_DELAY_S
+            _sm.put(tube, _reload_delay=RELOAD_DELAY_S)
         for w in self.weapons:
             if isinstance(w, ws.PulseWeapon):
                 evt = App.TGFloatEvent_Create()

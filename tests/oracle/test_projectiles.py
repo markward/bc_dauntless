@@ -3,6 +3,7 @@
 A bolt is one hit of `projectile GetDamage() × PulseWeapon.GetDamageScale()`;
 a torpedo is one hit of the projectile script's GetDamage(), applied whole.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.oracle.conftest import FRONT, bible_xfail
@@ -241,7 +242,7 @@ def _tubes(s):
 def _hold_two(tube):
     """Forward Torpedo 1 patched to hold two rounds, as the captures'
     `--hp-patch sovereign:ForwardTorpedo1.SetMaxReady=2`."""
-    tube._max_ready = 2
+    _sm.put(tube, _max_ready=2)
     tube._resize_slots()
     tube.SetNumReady(2)
 

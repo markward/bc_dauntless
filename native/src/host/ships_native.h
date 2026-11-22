@@ -59,13 +59,13 @@
 //   IsTryingToCloak) is called through the C function the method table
 //   installed on the first App class of its MRO (method_table::resolve_
 //   fixed); a patch, a subclass override or an instance attribute is never
-//   consulted. Two exceptions, both callouts by attribute: an object whose
-//   MRO declares no such C function (a test double, an ObjectEmitter, a
-//   menu), and THE WEAPON JOIN -- a weapon or weapon system (engine.appc.
-//   weapon_subsystems' Weapon / WeaponSystem), whose family is still Python
-//   until Task 11 (PulseWeapon.SetProperty, StopFiring, GetNumWeapons,
-//   SetSingleFire, ... are Python overrides there); Task 11 deletes the
-//   branch (`weapon_family`, ships_native.cc).
+//   consulted. One exception, a callout by attribute: an object whose MRO
+//   declares no such C function (a test double, an ObjectEmitter, a menu).
+//   (THE WEAPON JOIN -- a weapon or weapon system called by attribute while
+//   its family was Python -- left with C runtime phase 2 Task 11c: the
+//   weapons' C functions are called, and SetupProperties' pass 4 writes
+//   their charge and reload values into the weapon record through the
+//   member setters, ships_native.cc copy_weapon_field.)
 //
 //   CALLOUTS (SDK-forced or engine Python that does not move here), each by
 //   name at call time as the deleted body made it: every event post through
