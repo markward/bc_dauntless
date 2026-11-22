@@ -37,8 +37,12 @@ _SHIPS_WEAPON = ("SetupProperties' pass 4 writes a child weapon's field by "
 
 #: (file, literal) -> (count, why it is safe).
 ALLOWED = {
-    ("ships_native.cc", "_target"): (1, _SHIPS_ROW + " (the owned name is a "
-                                        "weapon's, Task 11)"),
+    ("ships_native.cc", "_target"): (2, _SHIPS_ROW + " (the owned name is a "
+                                        "weapon's, Task 11); and SetTarget's "
+                                        "refusal counted under that name in "
+                                        "native_combat.setter_refusals() (the "
+                                        "deleted OwnedTargetRef's; no "
+                                        "attribute access)"),
     ("ships_native.cc", "_charge_level"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_cooldown_time"): (1, _SHIPS_WEAPON),
     ("ships_native.cc", "_immediate_delay"): (1, _SHIPS_WEAPON),

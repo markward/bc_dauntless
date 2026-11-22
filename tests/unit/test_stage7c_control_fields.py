@@ -361,8 +361,10 @@ def test_a_turn_goal_the_row_cannot_hold_is_refused(i):
     ("_alert_level", "x", ValueError), ("_alert_level", None, TypeError),
 ])
 def test_an_int_field_refuses_what_int_refuses(name, bad, err):
-    """The record's int64: int()'s error, or OverflowError past it
-    (C runtime phase 2 Task 13: the App setters' rule); nothing written."""
+    """The record's int64 through the test bridge's raw pass-through:
+    int()'s error, or OverflowError past it; nothing written. (The App
+    setters refuse an int past int64 with the deleted descriptor's counted
+    TypeError: test_stage3e_setter_validation's SDK_CASES.)"""
     ship = _ship()
     was, row = getattr(ship, name), _dump(ship)
     with pytest.raises(err):

@@ -564,17 +564,21 @@ def test_every_hidden_mirrored_field_is_caught():
 
 
 def _ref_hider():
-    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import WarpEngineSubsystem
 
-    class RefHider(ShipClass):
-        """Hides ONLY a ref field (a ShipClass one: the ObjectClass family's
-        are native record members since Task 8)."""
+    class RefHider(WarpEngineSubsystem):
+        """Hides ONLY a ref field, one still mirrored by an owned descriptor
+        (WarpEngineSubsystem._placement, an OwnedRef). The ObjectClass
+        family's refs are native record members since C runtime phase 2
+        Task 8, ShipClass's (`_target_subsystem`, ...) since Task 13: a class
+        defining one of those names hides nothing the mirror reads (its App
+        methods are C over the record), so it is no hider."""
         @property
-        def _target_subsystem(self):
+        def _placement(self):
             return self.__dict__.get("_cs")
 
-        @_target_subsystem.setter
-        def _target_subsystem(self, value):
+        @_placement.setter
+        def _placement(self, value):
             self.__dict__["_cs"] = value
     return RefHider
 
@@ -583,14 +587,14 @@ def test_hidden_ref_field_raises_at_registration():
     """Stage 3e spec §3: a class other than Torpedo hiding a mirrored field
     raises at registration (before it, a hidden ref read -2 on a row)."""
     nc.configure({})
-    with pytest.raises(TypeError):
-        _ref_hider()()
+    with pytest.raises(TypeError, match="_placement"):
+        _ref_hider()("Warp")
 
 
 def test_hidden_ref_field_raises_while_unconfigured_too():
     nc._unconfigure()
-    with pytest.raises(TypeError):
-        _ref_hider()()                         # deferred: raises all the same
+    with pytest.raises(TypeError, match="_placement"):
+        _ref_hider()("Warp")                   # deferred: raises all the same
 
 
 def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():

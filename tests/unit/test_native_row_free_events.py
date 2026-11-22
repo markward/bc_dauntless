@@ -377,14 +377,16 @@ def _hider():
 
     class SetHider(ShipClass):
         """Hides a mirrored field: register raises before any row."""
-        # A ShipClass owned ref (the ObjectClass family's `_containing_set`
-        # is a native record member since C runtime phase 2 Task 8).
+        # A ShipClass field still mirrored by an owned descriptor (the
+        # ObjectClass family's `_containing_set` is a native record member
+        # since C runtime phase 2 Task 8, ShipClass's refs such as
+        # `_target_subsystem` since Task 13: hiding one hides nothing).
         @property
-        def _target_subsystem(self):
+        def _shield_hull_box(self):
             return self.__dict__.get("_cs")
 
-        @_target_subsystem.setter
-        def _target_subsystem(self, value):
+        @_shield_hull_box.setter
+        def _shield_hull_box(self, value):
             self.__dict__["_cs"] = value
     return SetHider
 
@@ -396,7 +398,7 @@ def test_a_registration_refused_before_the_row_leaks_no_slot():
     nc.drain()
     before = store.live_count()
     with _spied() as log:
-        with pytest.raises(TypeError):
+        with pytest.raises(TypeError, match="_shield_hull_box"):
             cls()
         gc.collect()
         nc.drain()

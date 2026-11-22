@@ -26,12 +26,21 @@ from tests.helpers.rowless import forget_row  # noqa: E402
 # `_disabled_percentage`, `_repair_complexity`, `_destroyed`, `_invincible`,
 # `_critical`, `_threshold_state` -- is its native record's since C runtime
 # phase 2 Task 9: no descriptor; tests/unit/test_subsystems_native.py.)
+# (ShipClass's `_hurtable` and `_invincible` are its native record's since C
+# runtime phase 2 Task 13, no descriptor: their App setters are C, SHIP_FLAGS
+# below.)
 FIELDS = [
     (ShipSubsystem, "_radiation_out", bool, True),
-    (ShipClass, "_hurtable", bool, False),
-    (ShipClass, "_invincible", bool, True),
 ]
 IDS = ["%s.%s" % (c.__name__, n) for c, n, _k, _v in FIELDS]
+
+# (setter, getter, the record's dump key, a value the setter takes, what
+# the getter and the record then read)
+SHIP_FLAGS = [
+    ("SetHurtable", "IsHurtable", "_hurtable", False, 0),
+    ("SetInvincible", "IsInvincible", "_invincible", True, 1),
+]
+SHIP_IDS = [f[0] for f in SHIP_FLAGS]
 
 
 @pytest.fixture(autouse=True)
@@ -91,6 +100,43 @@ def test_condition_scalars_are_owned(cls, name, kind, value):
     assert getattr(obj, name) == value
 
 
+@pytest.mark.parametrize("setter,getter,key,value,want", SHIP_FLAGS,
+                         ids=SHIP_IDS)
+def test_ship_condition_flags_are_the_native_records(setter, getter, key,
+                                                     value, want):
+    """C runtime phase 2 Task 13: the App setter writes the ship's native
+    record, nothing in the instance dict; the getter reads it (0 / 1)."""
+    ship = App.ShipClass_Create("Own")
+    assert handle_of(ship) is not None
+    getattr(ship, setter)(value)
+    assert key not in ship.__dict__     # owned-guard: the record's
+    assert _h.combat_dump(handle_of(ship))[key] == want
+    got = getattr(ship, getter)()
+    assert got == want and type(got) is int
+
+
+@pytest.mark.parametrize("setter,getter,key,value,want", SHIP_FLAGS,
+                         ids=SHIP_IDS)
+def test_ship_condition_flag_bad_write_raises_and_keeps_row(
+        setter, getter, key, value, want):
+    """A value with no truth value: the App setter raises bool()'s own
+    error, ValueError here (the deleted body was `self._hurtable =
+    bool(v)`, 7506c057a ships.py: its bool() raised before the owned
+    descriptor saw a value), and nothing changes."""
+    class NoTruth:
+        def __bool__(self):
+            raise ValueError("no truth")
+    ship = App.ShipClass_Create("Own")
+    getattr(ship, setter)(value)
+    slot = handle_of(ship)
+    dump = repr(_h.combat_dump(slot))
+    with pytest.raises(ValueError, match="no truth"):
+        getattr(ship, setter)(NoTruth())
+    assert handle_of(ship) == slot
+    assert getattr(ship, getter)() == want
+    assert repr(_h.combat_dump(slot)) == dump
+
+
 @pytest.mark.parametrize("cls,name,kind,value", FIELDS, ids=IDS)
 def test_bad_write_raises_and_keeps_row(cls, name, kind, value):
     obj = _make(cls)
@@ -140,17 +186,23 @@ def test_preconfigure_value_moves_into_row():
 
 def test_hand_back_at_drop():
     """forget_rows (a test's mirror wipe; _drop went in Stage 3e) hands
-    every owned value back into the __dict__."""
+    every owned value back into the __dict__. A ship's condition flags are
+    its native record's (C runtime phase 2 Task 13): the record parks with
+    them, nothing is handed back, and the getters still answer."""
     sub = ShipSubsystem("Drop")
+    for _c, name, _k, value in FIELDS:
+        setattr(sub, name, value)
+    forget_row(sub)
+    for _c, name, _k, value in FIELDS:
+        assert sub.__dict__[name] == value
     ship = App.ShipClass_Create("DropShip")
-    for obj, cls in ((sub, ShipSubsystem), (ship, ShipClass)):
-        for c, name, _k, value in FIELDS:
-            if c is cls:
-                setattr(obj, name, value)
-        forget_row(obj)
-        for c, name, _k, value in FIELDS:
-            if c is cls:
-                assert obj.__dict__[name] == value
+    for setter, _g, _key, value, _w in SHIP_FLAGS:
+        getattr(ship, setter)(value)
+    forget_row(ship)
+    assert handle_of(ship) is None
+    for _s, getter, key, _v, want in SHIP_FLAGS:
+        assert key not in ship.__dict__     # owned-guard: the record's
+        assert getattr(ship, getter)() == want
 
 
 def test_native_damage_writes_no_condition_into_dict():

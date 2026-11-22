@@ -111,7 +111,10 @@ def record_args(obj) -> tuple:
     handle, is_planet, is_sun, delete_me, is_torpedo)``. Every read is pure
     for engine classes (isinstance, the C getters GetTarget and GetObjID,
     ``__dict__`` reads), so reading them before the dict write
-    rather than just after it is unobservable."""
+    rather than just after it is unobservable. The ship's target is its
+    native record's, read by ShipClass's own C GetTarget (`_GET_TARGET`): a
+    subclass override or a patch of GetTarget is not what the index counts
+    (Ruling OVR-1, Mark's option A: native code ignores Python overrides)."""
     is_contact = _is_contact(obj)
     own_id = target_id(obj)  # the id other ships' targets count it under
     handle = _handle(obj)
@@ -119,7 +122,7 @@ def record_args(obj) -> tuple:
     is_sun = is_planet and isinstance(obj, _Sun)
     delete_me = _delete_me(obj)
     if isinstance(obj, _ShipClass):
-        is_ship, target = True, target_id(obj.GetTarget())
+        is_ship, target = True, target_id(_GET_TARGET(obj))
         is_rock = isinstance(obj, _rock_class())
     else:
         is_ship, target, is_rock = False, -1, False
@@ -222,8 +225,10 @@ def _torpedo_class():
 
 def on_target_changed(ship) -> None:
     """The ship's target just changed (ShipClass.SetTarget's C function, the
-    only writer, calls this before its event)."""
-    _h.set_index_set_target(ship, target_id(ship.GetTarget()))
+    only writer, calls this before its event). The target counted is the
+    native record's, through ShipClass's own C GetTarget (`_GET_TARGET`),
+    never an override or a patch (Ruling OVR-1)."""
+    _h.set_index_set_target(ship, target_id(_GET_TARGET(ship)))
 
 
 def targeted_by_count(pSet, target) -> int:
@@ -348,3 +353,9 @@ def _configure():
 
 
 _ShipClass, _Nebula, _Planet, _Sun = _configure()
+
+#: ShipClass's own GetTarget, its method table's C function as installed
+#: (c_getters), captured at import: the record's target for the index's
+#: count whatever a subclass defines or a patch assigns later (Ruling OVR-1:
+#: native code ignores Python overrides; Python callers still see them).
+_GET_TARGET = _ShipClass.__dict__["GetTarget"]

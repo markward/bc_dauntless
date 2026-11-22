@@ -53,13 +53,11 @@ CASES = [
     # Scalar NativeFields. (A subsystem's own -- `_radius`, the mount axes,
     # `_children`, the shield faces and ramp, the cadence carry -- are its
     # native record's since C runtime phase 2 Task 9: no descriptor; their
-    # setters convert, test_subsystems_native.)
-    ("int", _ship, "_alert_level", 1, "x"),
-    ("int64", _ship, "_alert_level", 1, 2 ** 63),
-    ("bool", _ship, "_use_target_offset", True, _NoTruth()),
-    ("int-stationary", _ship, "_stationary", 1, 1.5),
+    # setters convert, test_subsystems_native. The ship's `_alert_level`,
+    # `_use_target_offset`, `_stationary` and `_target` are its native
+    # record's since C runtime phase 2 Task 13: their App setters' refusals
+    # are SDK_CASES below.)
     ("opt-int", lambda: TorpedoSystem("V"), "_selected_slot", 1, "x"),
-    ("truth", _ship, "_target", None, _NoTruth()),
     # Stage 7c Task 2: the speed setpoint and the turn goal are owned and
     # refuse what the row cannot hold (before, total encoders: [0]*6 / [0]).
     ("speed-setpoint", _ship, "_speed_setpoint",
@@ -143,6 +141,62 @@ def test_bad_write_raises_and_changes_nothing(case, row):
     assert _snap(getattr(obj, name)) == before
     if row:
         assert repr(_h.combat_dump(h)) == dump
+
+
+# The ship's row-backed state is its native record (C runtime phase 2 Task
+# 13): no descriptor, its App setters are C. Each refuses what the deleted
+# Python body plus its owned descriptor refused, with the same error, and
+# changes nothing (7506c057a engine/appc/ships.py, native_combat.py):
+#   SetAlertLevel / SetStationary: int(v) first (int()'s own error), then
+#     the OwnedScalar(int)'s int64 check (TypeError, counted);
+#   UseTargetOffsetTG: bool(int(v)) (int()'s own error);
+#   SetTarget: the OwnedTargetRef's truth test (TypeError, counted).
+# (id, setter, getter, a value it takes, a value it refuses, the error,
+#  the setter_refusals() name it counts under or None)
+SDK_CASES = [
+    ("alert-str", "SetAlertLevel", "GetAlertLevel", 1, "x", ValueError,
+     None),
+    ("alert-int64", "SetAlertLevel", "GetAlertLevel", 1, 2 ** 63, TypeError,
+     "_alert_level"),
+    ("alert-int64-neg", "SetAlertLevel", "GetAlertLevel", 1, -2 ** 63 - 1,
+     TypeError, "_alert_level"),
+    ("stationary-int64", "SetStationary", "IsStationary", 1, 2 ** 63,
+     TypeError, "_stationary"),
+    ("use-offset-no-int", "UseTargetOffsetTG", "is_using_target_offset", 1,
+     _NoTruth(), TypeError, None),
+    ("target-no-truth", "SetTarget", "GetTarget", None, _NoTruth(),
+     TypeError, "_target"),
+]
+SDK_IDS = [c[0] for c in SDK_CASES]
+
+
+@pytest.mark.parametrize("row", [True, False], ids=["row", "no-row"])
+@pytest.mark.parametrize("case", SDK_CASES, ids=SDK_IDS)
+def test_a_ship_setter_refuses_and_changes_nothing(case, row):
+    _id, setter, getter, good, bad, err, counted = case
+    ship = _ship()
+    if setter == "UseTargetOffsetTG":
+        # An offset in use: a refused write must not drop it.
+        ship.set_manual_target_offset(TGPoint3(1.0, 2.0, 3.0))
+    getattr(ship, setter)(good)
+    _maybe_forget(row)
+    h = handle_of(ship)
+    assert (h is not None) == row
+    before = _snap(getattr(ship, getter)())
+    dump = repr(_h.combat_dump(h)) if row else None
+    refusals = nc.setter_refusals()
+    with pytest.raises(err) as info:
+        getattr(ship, setter)(bad)
+    assert type(info.value) is err
+    assert handle_of(ship) == h
+    assert _snap(getattr(ship, getter)()) == before
+    if row:
+        assert repr(_h.combat_dump(h)) == dump
+    want = dict(refusals)
+    if counted is not None:
+        want[counted] = want.get(counted, 0) + 1
+        assert counted in str(info.value)
+    assert nc.setter_refusals() == want
 
 
 class _BadPoint(TGPoint3):
@@ -252,7 +306,9 @@ def test_sdk_setters_normalise_before_validation(row):
     on the base commit 4edec5634 (with a row and with none): SetMaxCondition("5") reads
     5.0 max and condition (with a row; row-less it is a refusal since Stage
     3e Task 6), SetRadius("2") 2.0 (subsystem and ship), a
-    phaser system's SetPowerLevel(1.0) 1 (row 1); every row kept."""
+    phaser system's SetPowerLevel(1.0) 1 (row 1), a ship's SetStationary(1.5)
+    the int 1 (the deleted body's int(v); C runtime phase 2 Task 13); every
+    row kept."""
     sub = ShipSubsystem("S")
     ship = _ship()
     phasers = PhaserSystem("P")
@@ -272,6 +328,8 @@ def test_sdk_setters_normalise_before_validation(row):
     assert ship.GetRadius() == 2.0
     phasers.SetPowerLevel(1.0)
     assert phasers.GetPowerLevel() == 1
+    ship.SetStationary(1.5)                 # int(v), as the deleted body
+    assert ship.IsStationary() == 1 and type(ship.IsStationary()) is int
     assert type(phasers.GetPowerLevel()) is int
     for obj in (sub, ship, phasers):
         assert (handle_of(obj) is not None) == row

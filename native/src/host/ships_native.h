@@ -32,7 +32,8 @@
 //   no row they live in THE PARKED RECORD with the identity members
 //   (objects_native.h): park keeps every referent in its keep and stores -2
 //   (a handle can go stale while the ship has no row), unpark and the push's
-//   ship_refresh_refs re-derive each handle from its keep. Never an
+//   ship_refresh_refs re-derive each handle from its keep (a ShipClass
+//   instance's only: another Object row's fields are left alone). Never an
 //   attribute (ruling T14-1). object_init("ship") writes their defaults. The
 //   class attributes of those names (ships._ShipField) are a TEST-ONLY
 //   pass-through to the same record (ship_field / ship_field_set: raw, no
@@ -41,6 +42,17 @@
 //   guard.py). The engine's native readers call slot_of / get_ai /
 //   get_target (subsystem_match, death_walk, damage_queues, travel_native,
 //   the firesync glue, IsCloaked).
+//
+//   THE SETTERS' REFUSALS (Task 13 fix round 2). Each App setter refuses
+//   what the deleted Python body and its owned descriptor refused, with the
+//   same error, before anything is written: SetAlertLevel / SetStationary
+//   take int(v) (int()'s own error), then an int past int64 is TypeError
+//   "<name> cannot hold int: ...", counted in native_combat.
+//   setter_refusals() (the deleted OwnedScalar(int)); SetTarget's referent
+//   with no truth value is TypeError, counted under `_target` (the deleted
+//   OwnedTargetRef); SetHurtable / SetInvincible / UseTargetOffsetTG raise
+//   bool()'s / int()'s own error, as their bodies did. The test bridge's
+//   pass-through (ship_field_set) stays raw: int()'s error, OverflowError.
 //
 //   NATIVE CALLS (THE RULE, method_table.h). A method of another App object
 //   (a subsystem's SetMaxCondition, a property's GetMass, the cloak's

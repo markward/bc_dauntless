@@ -43,8 +43,8 @@ US_DONE = ArtificialIntelligence.US_DONE
 US_DORMANT = ArtificialIntelligence.US_DORMANT
 
 #: (class, name): a record member since C runtime phase 2 Task 17 (no
-#: descriptor, no Python attribute; ShipClass._ai stays an OwnedAiRoot
-#: until the ShipClass task).
+#: descriptor, no Python attribute; ShipClass's AI root is its native
+#: record's since Task 13).
 MEMBERS = (
     (TGCondition, "_status"),
     (ArtificialIntelligence, "_ship"),
@@ -125,11 +125,20 @@ def _eval(*statuses):
 def test_the_17_fields_are_record_members_or_slots():
     """No AI class declares a descriptor for any of them (C runtime phase 2
     Task 17): a member is read through the record, a slot is a plain
-    instance-dict entry; ShipClass._ai is still its OwnedAiRoot."""
+    instance-dict entry. ShipClass's AI root is its native record's (Task
+    13): SetAI writes the record's ai_root and has_ai, nothing in the
+    instance dict, and GetAI reads it back."""
     for cls, name in MEMBERS + SLOTS:
         for klass in cls.__mro__:
             assert name not in vars(klass), (klass.__name__, name)
-    assert type(vars(ShipClass)["_ai"]) is nc.OwnedAiRoot
+    ship = ShipClass()
+    root = PlainAI(ship, "Root")
+    ship.SetAI(root)
+    row = _dump(ship)
+    assert (row["ai_root"], row["has_ai"]) == (_row(root), 1)
+    assert "_ai" not in ship.__dict__       # owned-guard: the record's
+    assert ship.GetAI() is root
+    ship.ClearAI(0)
     cond = TGCondition()
     assert ai_fields.get(cond, "_status") == 0
     seq = SequenceAI(None, "S")

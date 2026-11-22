@@ -315,18 +315,48 @@ def test_a_refused_register_frees_the_transform_slot():
 
 
 def test_a_class_hiding_a_mirrored_ref_raises_at_register():
-    from engine.appc.ships import ShipClass
+    """A ref still mirrored by an owned descriptor (WarpEngineSubsystem.
+    _placement, an OwnedRef). ShipClass's refs (`_target_subsystem`, ...)
+    are its native record's since C runtime phase 2 Task 13, their App
+    methods C over the record: a class defining one of those names hides
+    nothing the mirror reads."""
+    from engine.appc.subsystems import WarpEngineSubsystem
 
-    class HidesSet(ShipClass):
+    class HidesSet(WarpEngineSubsystem):
+        @property
+        def _placement(self):
+            return self.__dict__.get("_cs")
+
+        @_placement.setter
+        def _placement(self, value):
+            self.__dict__["_cs"] = value
+    with pytest.raises(TypeError, match="_placement"):
+        HidesSet("Warp")
+
+
+def test_a_ship_class_defining_a_record_field_name_registers():
+    """C runtime phase 2 Task 13: ShipClass's `_target_subsystem` is its
+    native record's, no descriptor. A subclass defining that name hides
+    nothing: it registers, and the App methods (C over the record) never
+    read its attribute (Ruling OVR-1: native code ignores Python
+    overrides)."""
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ShipSubsystem
+
+    class Defines(ShipClass):
         @property
         def _target_subsystem(self):
-            return self.__dict__.get("_cs")
+            return "the subclass's"
 
         @_target_subsystem.setter
         def _target_subsystem(self, value):
-            self.__dict__["_cs"] = value
-    with pytest.raises(TypeError):
-        HidesSet()
+            raise AssertionError("never written")
+    ship = Defines()
+    assert handle_of(ship) is not None
+    lock = ShipSubsystem("Lock")
+    ship.SetTargetSubsystem(lock)
+    assert ship.GetTargetSubsystem() is lock
+    assert ship._target_subsystem == "the subclass's"
 
 
 def test_torpedo_still_registers_row_less():

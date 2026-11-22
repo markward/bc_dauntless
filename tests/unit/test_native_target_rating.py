@@ -506,18 +506,31 @@ def test_a_candidate_class_overriding_getworldlocation_is_read_from_the_store():
     assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index():
+class _Liar(ShipClass):
+    def GetTarget(self):
+        return None
+
+
+@pytest.mark.parametrize("added_first", [True, False],
+                         ids=["set-target-in-the-set", "added-targeting"])
+def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index(
+        added_first):
     """The popularity factor is the set index's count of the ships whose
     target is the candidate: a ship whose class overrides GetTarget is
-    counted by what the index holds (its `_target`), natively."""
-    class Liar(ShipClass):
-        def GetTarget(self):
-            return None
-
+    counted by what the index holds, its native record's target, natively
+    (Ruling OVR-1, Mark's option A: native code ignores the override; the
+    SDK's Python loop, a Python caller, still sees it). Both index feeds:
+    SetTarget's (set_index.on_target_changed) and the add door's
+    (set_index.record_args)."""
     pSet, ours, them, inst = _pair()
-    liar = Liar()
-    pSet.AddObjectToSet(liar, "Liar")
-    liar.SetTarget(them)                       # the index counts this
+    liar = _Liar()
+    if added_first:
+        pSet.AddObjectToSet(liar, "Liar")
+        liar.SetTarget(them)                   # the index counts this
+    else:
+        liar.SetTarget(them)
+        pSet.AddObjectToSet(liar, "Liar")      # the door counts it
+    assert liar.GetTarget() is None            # a Python caller: the override
     r = inst.GetTargetRating(them)
     lied = _sdk(inst, them)
     liar.__class__ = ShipClass

@@ -92,7 +92,7 @@ struct Names {
         *consumers, *consumers_keep, *consumers_unnamed, *use_offset, *manual_offset,
         *hurtable, *invincible, *stationary, *alert_level, *ship_name, *ai_string,
         *model_filename, *death_explosion_sound, *death_script, *net_type, *object_emitters,
-        *chain_passed;
+        *chain_passed, *ships_module, *ship_class;
 } n{};
 
 PyObject* intern(const char* s) { return PyUnicode_InternFromString(s); }
@@ -500,6 +500,39 @@ int as_int(PyObject* v, std::int64_t* out) {
     if (!i) return -1;
     const long long x = PyLong_AsLongLong(i.get());
     if (x == -1 && PyErr_Occurred()) return -1;
+    *out = x;
+    return 0;
+}
+
+// The deleted owned descriptors' refusal (native_combat._cannot_hold's
+// shape, as ai_native_objects.cc's): TypeError "<name> cannot hold <type>:
+// <why>", counted in native_combat.setter_refusals() under `name`. -1.
+int cannot_hold(const char* name, PyObject* value, const char* why) {
+    Ref nc(PyImport_ImportModule("engine.appc.native_combat"));
+    Ref counts(nc ? PyObject_GetAttrString(nc.get(), "_setter_refusals") : nullptr);
+    Ref key(counts ? PyUnicode_FromString(name) : nullptr);
+    if (key && PyDict_Check(counts.get())) {
+        PyObject* was = PyDict_GetItemWithError(counts.get(), key.get());
+        const long long c = was != nullptr ? PyLong_AsLongLong(was) : 0;
+        Ref now(PyErr_Occurred() ? nullptr : PyLong_FromLongLong(c + 1));
+        if (now) PyDict_SetItem(counts.get(), key.get(), now.get());
+    }
+    PyErr_Clear();  // best effort: a failure to count is dropped
+    PyErr_Format(PyExc_TypeError, "%s cannot hold %.100s: %s", name, Py_TYPE(value)->tp_name,
+                 why);
+    return -1;
+}
+
+// A row-backed int field's App setter (SetAlertLevel, SetStationary): int(v)
+// with int()'s own error, then the int64 check of the deleted
+// OwnedScalar(int), refused counted under `name`. 0, or -1.
+int as_int_field(const char* name, PyObject* v, std::int64_t* out) {
+    Ref i(PyNumber_Long(v));
+    if (!i) return -1;
+    int overflow = 0;
+    const long long x = PyLong_AsLongLongAndOverflow(i.get(), &overflow);
+    if (x == -1 && PyErr_Occurred()) return -1;
+    if (overflow != 0) return cannot_hold(name, i.get(), "does not fit the int64 row");
     *out = x;
     return 0;
 }
@@ -1039,6 +1072,23 @@ PyObject* py_field_set(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
 // before its referents' read -2. A non-ship or row-less object: nothing.
 PyObject* py_refresh_refs(PyObject*, PyObject* o) {
     if (!native_base::check(o)) Py_RETURN_NONE;
+    // Only a ship's: every other Object row's fields are not this record's
+    // to re-derive (a ShipClass instance, by type; engine.appc.ships not
+    // imported yet means no ship exists).
+    Ref ships(PyImport_GetModule(n.ships_module));
+    if (!ships) {
+        if (PyErr_Occurred()) return nullptr;
+        Py_RETURN_NONE;
+    }
+    Ref cls(PyObject_GetAttr(ships.get(), n.ship_class));
+    if (!cls) {
+        if (!PyErr_ExceptionMatches(PyExc_AttributeError)) return nullptr;
+        PyErr_Clear();  // still importing: its class does not exist yet
+        Py_RETURN_NONE;
+    }
+    if (!PyType_Check(cls.get()) ||
+        !PyType_IsSubtype(Py_TYPE(o), reinterpret_cast<PyTypeObject*>(cls.get())))
+        Py_RETURN_NONE;
     const std::int64_t h = handle(o);
     Row* r = h >= 0 ? mirror().object_mut(h) : nullptr;
     if (r == nullptr) Py_RETURN_NONE;
@@ -1118,6 +1168,8 @@ int install(PyObject* module) {
         {&n.net_type, "_net_type"},
         {&n.object_emitters, "_object_emitters"},
         {&n.chain_passed, "_chain_passed"},
+        {&n.ships_module, "engine.appc.ships"},
+        {&n.ship_class, "ShipClass"},
     };
     for (auto& e : names)
         if ((*e.slot = intern(e.s)) == nullptr) return -1;
@@ -1303,7 +1355,7 @@ PyObject* is_stationary(PyObject* self, PyObject*) {
 PyObject* set_stationary(PyObject* self, PyObject* v) {
     if (objects::main_only(self, "SetStationary") < 0) return nullptr;
     std::int64_t x;
-    if (as_int(v, &x) < 0) return nullptr;
+    if (as_int_field("_stationary", v, &x) < 0) return nullptr;
     Row* r = wrow(self, "SetStationary");
     if (r == nullptr) return nullptr;
     r->_stationary = x;
@@ -1375,7 +1427,7 @@ PyObject* get_alert_level(PyObject* self, PyObject*) {
 PyObject* set_alert_level(PyObject* self, PyObject* v) {
     if (objects::main_only(self, "SetAlertLevel") < 0) return nullptr;
     std::int64_t level;
-    if (as_int(v, &level) < 0) return nullptr;
+    if (as_int_field("_alert_level", v, &level) < 0) return nullptr;
     Row* r = wrow(self, "SetAlertLevel");
     if (r == nullptr) return nullptr;
     r->alert_level = level;
@@ -1554,9 +1606,18 @@ PyObject* set_target(PyObject* self, PyObject* target) {
         resolved.reset(Py_NewRef(target));
     }
     if (!resolved) return nullptr;
-    // ONE write: ship_target, has_target (the truth first), the keep.
+    // ONE write: ship_target, has_target (the truth first), the keep. A
+    // referent with no truth value is refused as the deleted OwnedTargetRef
+    // refused it: TypeError, counted, nothing written.
     const int truth = PyObject_IsTrue(resolved.get());
-    if (truth < 0) return nullptr;
+    if (truth < 0) {
+        if (!PyErr_ExceptionMatches(PyExc_TypeError) &&
+            !PyErr_ExceptionMatches(PyExc_ValueError) &&
+            !PyErr_ExceptionMatches(PyExc_OverflowError))
+            return nullptr;
+        PyErr_Clear();
+        return cannot_hold("_target", resolved.get(), "no truth value"), nullptr;
+    }
     const std::int64_t h = enc_ref(self, resolved.get(), cb::Kind::Object);
     if (!ref_live(h, cb::Kind::Object)) return stale_referent(self, "SetTarget", h), nullptr;
     Row* r = wrow(self, "SetTarget");
