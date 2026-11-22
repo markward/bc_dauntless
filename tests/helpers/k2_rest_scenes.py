@@ -160,10 +160,10 @@ class World:
 
     def light(self):
         for bank in self.lit:
-            bank._target = self.target
-            bank._firing = True
-            bank._beam_on_countdown = 0.0
-            bank._dwell = 0.0
+            _sm.put(bank, _target=self.target)
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=0.0)
+            _sm.put(bank, _dwell=0.0)
 
     def tick(self):
         from engine import host_loop

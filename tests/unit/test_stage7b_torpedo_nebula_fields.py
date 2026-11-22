@@ -17,6 +17,7 @@ before the drain while the main thread reads the row (§5.4); MetaNebula's
 spheres are a whole write and `GetNebulaSpheres` a list equal to the
 spheres added; `_seed` is None until derived; one-argument `SetupDamage`
 reads (0.0, 0.0). Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import threading
 
@@ -118,14 +119,14 @@ def test_the_b7_fields_are_row_owned_with_a_row():
     assert d["target"] == handle_of(target)
     assert t._target_ship is target
     assert t.GetTargetID() == target.GetObjID()
-    off = t._target_offset
+    off = _sm.get(t, '_target_offset')
     assert isinstance(off, TGPoint3) and _hex(off.x, off.y, off.z) == \
         _hex(1.5, -2.0, 0.375)
-    assert t._target_offset is not off          # a fresh point per read
+    assert _sm.get(t, '_target_offset') is not off          # a fresh point per read
     off.x = 99.0                                # editing it changes nothing
-    assert _hex(t._target_offset.x) == _hex(1.5)
+    assert _hex(_sm.get(t, '_target_offset').x) == _hex(1.5)
     t.SetTargetOffset(None)
-    assert t._target_offset is None and _row(t)["target_offset"] is None
+    assert _sm.get(t, '_target_offset') is None and _row(t)["target_offset"] is None
     t._target_ship = None
     assert t._target_ship is None and _row(t)["target"] == -1
     assert "_target_ship_keep" not in t.__dict__
@@ -138,12 +139,12 @@ def test_the_b7_fields_without_a_row_are_dict_attributes():
     t._damage = 3                               # as given, row-less
     target = object()
     t._target_ship = target
-    t._target_offset = "not a point"
+    _sm.put(t, _target_offset="not a point")
     d = t.__dict__
     assert d["_ttl"] == 7.0 and d["_damage"] == 3  # owned-guard: a row-less value
     assert d["_target_ship"] is target  # owned-guard: a row-less value
     assert t._target_ship is target
-    assert t._target_offset == "not a point"
+    assert _sm.get(t, '_target_offset') == "not a point"
     assert "_target_ship_keep" not in d and "_target_offset_keep" not in d
     # Registration moves them into the new row (and out of the dict).
     projectiles.register(t)
@@ -154,7 +155,7 @@ def test_the_b7_fields_without_a_row_are_dict_attributes():
     assert _hex(row["ttl"]) == _hex(7.0) and _hex(row["damage"]) == _hex(3)
     assert row["target"] == nc.REF_UNREPRESENTABLE
     assert row["target_offset"] is None
-    assert t._target_ship is target and t._target_offset == "not a point"
+    assert t._target_ship is target and _sm.get(t, '_target_offset') == "not a point"
 
 
 def test_a_target_the_mirror_cannot_name_reads_back_as_itself():
@@ -184,10 +185,10 @@ def test_an_offset_that_is_no_point_is_kept():
     itself."""
     t = _fire()
     odd = (1.0, 2.0, 3.0)
-    t._target_offset = odd
+    _sm.put(t, _target_offset=odd)
     assert _row(t)["target_offset"] is None
-    assert t._target_offset is odd
-    t._target_offset = TGPoint3(0.5, 0.0, 0.0)  # a point drops the keep
+    assert _sm.get(t, '_target_offset') is odd
+    _sm.put(t, _target_offset=TGPoint3(0.5, 0.0, 0.0))  # a point drops the keep
     assert "_target_offset_keep" not in t.__dict__
     assert _hex(*_row(t)["target_offset"]) == _hex(0.5, 0.0, 0.0)
 
@@ -216,7 +217,7 @@ def test_forget_rows_hands_back_an_unnamed_target_and_offset():
     t = _fire()
     stranger, odd = object(), "odd"
     t._target_ship = stranger
-    t._target_offset = odd
+    _sm.put(t, _target_offset=odd)
     nc.forget_rows()
     _h.combat_clear()
     d = t.__dict__
@@ -294,9 +295,9 @@ def test_a_point_offset_the_row_cannot_hold_is_refused():
     p.x = "x"                       # a slot with no check of its own
     n = nc.setter_refusals().get("_target_offset", 0)
     with pytest.raises(TypeError):
-        t._target_offset = p
+        _sm.put(t, _target_offset=p)
     assert nc.setter_refusals().get("_target_offset", 0) == n + 1
-    assert t._target_offset is None
+    assert _sm.get(t, '_target_offset') is None
 
 
 def test_an_off_main_write_is_read_back_by_its_thread_before_the_drain():
@@ -309,11 +310,11 @@ def test_an_off_main_write_is_read_back_by_its_thread_before_the_drain():
     def work():
         t.SetLifetime(30.0)
         t._target_ship = target
-        t._target_offset = TGPoint3(0.0, 0.0, 2.0)
+        _sm.put(t, _target_offset=TGPoint3(0.0, 0.0, 2.0))
         t._age = 1.25
         seen["ttl"] = t._ttl
         seen["target"] = t._target_ship
-        seen["off"] = t._target_offset
+        seen["off"] = _sm.get(t, '_target_offset')
         seen["age"] = t._age
     _off_main(work)
     assert _hex(seen["ttl"], seen["age"]) == _hex(30.0, 1.25)
@@ -321,11 +322,11 @@ def test_an_off_main_write_is_read_back_by_its_thread_before_the_drain():
     assert _hex(seen["off"].z) == _hex(2.0)
     # The main thread: the row, until the drain.
     assert _hex(t._ttl) == _hex(60.0) and t._target_ship is None
-    assert t._target_offset is None and _hex(t._age) == _hex(0.0)
+    assert _sm.get(t, '_target_offset') is None and _hex(t._age) == _hex(0.0)
     nc.drain()
     assert _hex(t._ttl, t._age) == _hex(30.0, 1.25)
     assert t._target_ship is target
-    assert _hex(t._target_offset.z) == _hex(2.0)
+    assert _hex(_sm.get(t, '_target_offset').z) == _hex(2.0)
     assert not nc._owned_pending
 
 
@@ -335,8 +336,8 @@ def test_the_off_main_read_hands_out_a_copy_of_a_queued_point():
     got = {}
 
     def work():
-        t._target_offset = p
-        got["off"] = t._target_offset
+        _sm.put(t, _target_offset=p)
+        got["off"] = _sm.get(t, '_target_offset')
     _off_main(work)
     assert got["off"] is not p
     nc.drain()

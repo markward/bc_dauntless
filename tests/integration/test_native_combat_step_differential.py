@@ -28,6 +28,7 @@ pass. With 6 ticks a frame, several combat steps run at the same final game
 time, so native answers must stay frozen exactly as long as the oracles'
 (review focus 4).
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -171,9 +172,9 @@ class _Scene:
             self.op(rng)
 
     def record(self):
-        row = [(g.IsFiring(), g._target is None, g._held_target is None)
+        row = [(g.IsFiring(), _sm.get(g, '_target') is None, _sm.get(g, '_held_target') is None)
                for g in self.systems]
-        row += [(w.IsFiring(), getattr(w, "_target", None) is None)
+        row += [(w.IsFiring(), _sm.get(w, '_target', None) is None)
                 for w in self.weapons]
         row += [sd._latched(a, b) for a in self.ships for b in self.ships
                 if a is not b]

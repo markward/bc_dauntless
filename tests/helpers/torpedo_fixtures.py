@@ -41,7 +41,7 @@ def system_with_tubes(num_tubes, *, target=None, rot=None):
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     if rot is not None:
         ship.SetMatrixRotation(rot)
-    ship._target = target
+    _sm.put(ship, _target=target)
     ship._target_subsystem = None
 
     parent = TorpedoSystem("Torpedoes")

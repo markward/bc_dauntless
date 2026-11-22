@@ -51,7 +51,7 @@ class _FakeBank:
     def __init__(self, max_damage_distance, can_fire=True):
         self._mdd = float(max_damage_distance)
         self._can_fire = can_fire
-        self._firing = False
+        _sm.put(self, _firing=False)
         self.fire_calls = []
     def GetMaxDamageDistance(self):
         return self._mdd
@@ -59,11 +59,11 @@ class _FakeBank:
         return self._can_fire
     def Fire(self, target, offset):
         self.fire_calls.append((target, offset))
-        self._firing = True
+        _sm.put(self, _firing=True)
     def IsFiring(self):
-        return self._firing
+        return _sm.get(self, '_firing')
     def StopFiring(self):
-        self._firing = False
+        _sm.put(self, _firing=False)
     def GetPosition(self):
         return TGPoint3(0.0, 0.0, 0.0)
     def GetEmitterDirection(self):
@@ -150,7 +150,7 @@ def test_start_firing_no_op_when_target_out_of_range():
     assert bank.fire_calls == []
     # _fire_held must NOT latch — otherwise a single out-of-range trigger
     # would leave the held-fire flag set indefinitely.
-    assert sys._fire_held is False
+    assert _sm.get(sys, '_fire_held') is False
 
 
 def test_start_firing_dispatches_when_target_in_range():
@@ -163,7 +163,7 @@ def test_start_firing_dispatches_when_target_in_range():
 
     # Engaged: the held trigger latches (the shot itself is the native walk's,
     # fire control native only, M3: these fake banks have no mirror row).
-    assert sys._fire_held is True
+    assert _sm.get(sys, '_fire_held') is True
 
 
 # ── held-trigger pump gate (host_loop._pump_held_weapons) ─────────────────

@@ -77,7 +77,7 @@ def test_tube_launch_carries_the_target_and_keeps_its_order(fired):
             getattr(App, n), object(), __name__ + "._order")
     try:
         target = _Target()
-        ship._target = target
+        _sm.put(ship, _target=target)
         t1.Fire(target, None)
     finally:
         for n in names:
@@ -93,7 +93,7 @@ def test_pulse_shot_posts_one_event_per_shot_with_the_target(fired):
     ship = cannon._climb_to_ship()
     target = _Target()
     for i in range(2):
-        cannon._cooldown_remaining = 0.0
+        _sm.put(cannon, _cooldown_remaining=0.0)
         cannon._charge_level = cannon._max_charge
         assert cannon.Fire(target, None) is True
     assert len(fired) == 2
@@ -110,12 +110,12 @@ def test_pulse_shot_with_no_bolt_posts_nothing(fired):
     from engine.appc import native_combat as nc
     from tests.unit.test_pulse_weapon_fire import _pulse_weapon
     cannon = _pulse_weapon(module_name="k1fx_no_such_pulse_module")
-    cannon._cooldown_remaining = 0.0
+    _sm.put(cannon, _cooldown_remaining=0.0)
     cannon._charge_level = cannon._max_charge
     assert cannon.Fire(_Target(), None) is False
     assert fired == []
     assert cannon._charge_level == cannon._max_charge
-    assert cannon._cooldown_remaining == 0.0
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     assert nc.counts()["k1_no_fire"]["decision"] == 1
 
 

@@ -13,6 +13,7 @@ through the test entry `_test_owned_held_target` (WeaponSystem's
 referent, None, an unnameable one (-2), a C++ write, a collected referent,
 row-less (set, never set), a stale or malformed the handle. And the replica is
 TAKEN on the row path (the `owned_fast` site). Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gc
 
@@ -57,7 +58,7 @@ def _outcome(fn):
 
 
 def _same_read(o):
-    want = _outcome(lambda: o._held_target)
+    want = _outcome(lambda: _sm.get(o, '_held_target'))
     got = _outcome(lambda: o.probe_held())
     assert got[0] == want[0] and (
         got[1] is want[1] if got[0] == "value" else got == want), (got, want)
@@ -77,15 +78,15 @@ def _row(o):
 def test_row_states_read_as_the_descriptor():
     w, s = _Probe("W"), _ship()
     assert _same_read(w) == ("value", None)         # the row's -1
-    w._held_target = s
+    _sm.put(w, _held_target=s)
     assert _same_read(w) == ("value", s)
     plain = _Plain()
-    w._held_target = plain                          # -2: the keep
+    _sm.put(w, _held_target=plain)                          # -2: the keep
     assert _same_read(w) == ("value", plain)
     s2 = _ship()
     _h.combat_set_ref(_row(w), nc._fid("_held_target"), _row(s2))
     assert _same_read(w) == ("value", s2)           # a C++ write
-    w._held_target = None
+    _sm.put(w, _held_target=None)
     assert _same_read(w) == ("value", None)
 
 
@@ -117,7 +118,7 @@ def test_rowless_and_stale_read_as_the_descriptor():
 
 def test_the_row_path_takes_the_replica():
     w, s = _Probe("W"), _ship()
-    w._held_target = s
+    _sm.put(w, _held_target=s)
     out, sites = _h._test_getter_fast_path(w, "_test_owned_held_target")
     assert out is s
     assert "owned_fast" in sites

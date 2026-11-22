@@ -844,25 +844,25 @@ def test_an_off_main_ref_read_sees_its_queued_write():
     nc.register(ship, "Object")
 
     def write_then_read():
-        o._held_target = ship
-        return o._held_target
+        _sm.put(o, _held_target=ship)
+        return _sm.get(o, '_held_target')
     assert _on_thread(write_then_read) is ship
-    assert o._held_target is None
+    assert _sm.get(o, '_held_target') is None
     nc.drain()
-    assert o._held_target is ship
+    assert _sm.get(o, '_held_target') is ship
 
 
 def test_an_off_main_point_read_sees_its_queued_write():
     o = _bank()
 
     def write_then_read():
-        o._target_offset = TGPoint3(0.0, 0.0, 1.0)
-        d = o._target_offset
+        _sm.put(o, _target_offset=TGPoint3(0.0, 0.0, 1.0))
+        d = _sm.get(o, '_target_offset')
         return (d.x, d.y, d.z)
     assert _on_thread(write_then_read) == (0.0, 0.0, 1.0)
-    assert o._target_offset is None
+    assert _sm.get(o, '_target_offset') is None
     nc.drain()
-    assert o._target_offset.z == 1.0
+    assert _sm.get(o, '_target_offset').z == 1.0
 
 
 def test_off_main_set_at_and_del_compose_over_the_row():
@@ -921,13 +921,13 @@ def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
     seen = []
 
     def add(t):
-        parent._target_list = list(parent._target_list) + [t]
+        _sm.put(parent, _target_list=list(parent._target_list) + [t])
 
     def wrapper(obj, arg):
         if not seen and obj is parent:
             def worker():
                 add(b)
-                return tuple(parent._target_list)
+                return tuple(_sm.get(parent, '_target_list'))
             seen.append(_on_thread(worker))   # mid-entry, before its write
         return real(obj, arg)
     monkeypatch.setattr(nc, "_push_owned_queued", wrapper)
@@ -935,7 +935,7 @@ def test_a_worker_read_during_the_drain_sees_the_in_flight_entry(monkeypatch):
     nc.drain()
     nc.drain()
     assert seen == [(a, b)]
-    assert tuple(parent._target_list) == (a, b)
+    assert tuple(_sm.get(parent, '_target_list')) == (a, b)
 
 
 def test_a_write_queued_while_the_flag_clears_keeps_it_set(monkeypatch):
@@ -987,10 +987,10 @@ def test_an_off_main_point_read_is_a_copy():
     p = TGPoint3(0.0, 0.0, 1.0)
 
     def work():
-        o._target_offset = p
-        got = o._target_offset
+        _sm.put(o, _target_offset=p)
+        got = _sm.get(o, '_target_offset')
         got.x = 5.0
-        return got is p, o._target_offset.x
+        return got is p, _sm.get(o, '_target_offset').x
     alias, x = _on_thread(work)
     assert not alias and x == 0.0 and p.x == 0.0
 

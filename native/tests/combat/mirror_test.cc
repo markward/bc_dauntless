@@ -625,16 +625,21 @@ TEST(MirrorK2, HasShieldsIsDerivedFromMaxShields) {
 
 TEST(MirrorK2, BankAndShieldFields) {
     Fixture f;
+    // A row is one kind (C runtime phase 2 Task 11): the bank's fields on
+    // one row, the generator's on another.
     int64_t s = f.m.register_row(Kind::Subsystem);
+    int64_t g = f.m.register_row(Kind::Subsystem);
     f.m.set_f(s, Field::_length, 3.5);
     f.m.set_f(s, Field::_beam_on_countdown, 0.66);
     f.m.set_f(s, Field::_dwell, 0.125);
-    f.m.set_floats(s, Field::_max_shields, {0, 0, 2.0, 0, 0, 0});
+    f.m.set_floats(g, Field::_max_shields, {0, 0, 2.0, 0, 0, 0});
     const SubsystemRow* r = f.m.subsystem(s);
     EXPECT_EQ(r->_length, 3.5);
-    EXPECT_EQ(r->_beam_on_countdown, 0.66);
-    EXPECT_EQ(r->_dwell, 0.125);
-    EXPECT_EQ(r->shields().has_shields, 1);
+    EXPECT_EQ(r->energy()._beam_on_countdown, 0.66);
+    EXPECT_EQ(r->energy()._dwell, 0.125);
+    EXPECT_EQ(f.m.subsystem(g)->shields().has_shields, 1);
+    EXPECT_THROW(f.m.set_floats(s, Field::_max_shields, {0, 0, 1.0, 0, 0, 0}),
+                 std::invalid_argument);
     int64_t o = f.m.register_row(Kind::Object);
     EXPECT_THROW(f.m.set_f(o, Field::_dwell, 1.0), std::invalid_argument);
 }
@@ -992,7 +997,7 @@ TEST(MirrorTest, FloatListRoundTrip) {
     f.m.set_floats(s, Field::_reload_timers, timers);
     EXPECT_GT(f.m.epoch(), e);
     EXPECT_TRUE(same_bits(f.m.get_floats(s, Field::_reload_timers), timers));
-    EXPECT_TRUE(same_bits(f.m.subsystem(s)->_reload_timers, timers));
+    EXPECT_TRUE(same_bits(f.m.subsystem(s)->tube()._reload_timers, timers));
 
     // The two lists are independent fields.
     f.m.set_floats(s, Field::_reload_advanced_at, {3.0, -0.0});
@@ -1028,18 +1033,26 @@ TEST(MirrorTest, FloatListRoundTrip) {
 
 TEST(MirrorTest, ChargingScalarInputs) {
     Fixture f;
+    // One row per kind (C runtime phase 2 Task 11): a pulse cannon (an
+    // energy field first, then a pulse field widens its record, keeping
+    // it), a tube, a phaser system.
     int64_t s = f.m.register_row(Kind::Subsystem);
+    int64_t t = f.m.register_row(Kind::Subsystem);
+    int64_t p = f.m.register_row(Kind::Subsystem);
     f.m.set_f(s, Field::_recharge_rate, 0.3);
-    f.m.set_f(s, Field::_reload_delay, -0.0);
+    f.m.set_f(t, Field::_reload_delay, -0.0);
     f.m.set_i(s, Field::_watch_checks, 2);
-    f.m.set_i(s, Field::_power_level, 1);
+    f.m.set_i(p, Field::_power_level, 1);
     const SubsystemRow* r = f.m.subsystem(s);
-    EXPECT_EQ(r->_recharge_rate, 0.3);
-    EXPECT_TRUE(std::signbit(r->_reload_delay));
-    EXPECT_EQ(r->_watch_checks, 2);
-    EXPECT_EQ(r->_power_level, 1);
+    EXPECT_EQ(r->kind(), SubsystemKind::PulseWeapon);
+    EXPECT_EQ(r->energy()._recharge_rate, 0.3);
+    EXPECT_TRUE(std::signbit(f.m.subsystem(t)->tube()._reload_delay));
+    EXPECT_EQ(r->pulse()._watch_checks, 2);
+    EXPECT_EQ(f.m.subsystem(p)->phaser_system()._power_level, 1);
+    EXPECT_EQ(f.m.get_i(p, Field::_power_level), 1);
+    EXPECT_THROW(f.m.set_i(t, Field::_power_level, 1), std::invalid_argument);
+    EXPECT_THROW(f.m.set_f(s, Field::_reload_delay, 1.0), std::invalid_argument);
     EXPECT_EQ(f.m.get_f(s, Field::_recharge_rate), 0.3);
-    EXPECT_EQ(f.m.get_i(s, Field::_power_level), 1);
     EXPECT_THROW(f.m.set_i(s, Field::_recharge_rate, 1), std::invalid_argument);
     EXPECT_THROW(f.m.set_f(s, Field::_watch_checks, 1.0),
                  std::invalid_argument);
@@ -1064,14 +1077,14 @@ TEST(MirrorTest, FloatListElementInPlace) {
     Fixture f;
     int64_t s = f.m.register_row(Kind::Subsystem);
     f.m.set_floats(s, Field::_reload_timers, {-1.0, 2.0, 3.0});
-    const double* data = f.m.subsystem(s)->_reload_timers.data();
+    const double* data = f.m.subsystem(s)->tube()._reload_timers.data();
     uint64_t e = f.m.epoch();
     f.m.set_float_at(s, Field::_reload_timers, 1, -0.0);
     EXPECT_GT(f.m.epoch(), e);
     EXPECT_TRUE(same_bits(f.m.get_floats(s, Field::_reload_timers),
                           {-1.0, -0.0, 3.0}));
     // In place: the list is not reallocated.
-    EXPECT_EQ(f.m.subsystem(s)->_reload_timers.data(), data);
+    EXPECT_EQ(f.m.subsystem(s)->tube()._reload_timers.data(), data);
     // Out of range, the wrong field type, the wrong row, a stale handle.
     EXPECT_THROW(f.m.set_float_at(s, Field::_reload_timers, 3, 1.0),
                  std::out_of_range);

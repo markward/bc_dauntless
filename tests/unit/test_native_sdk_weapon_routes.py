@@ -19,6 +19,7 @@ as tests/unit/test_native_k1_dispatch.py builds them; where Python was the
 reference, the run is compared with its recording (that module's RECORDED
 EXPECTATIONS, tests/fixtures/k1_dispatch/).
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
@@ -111,15 +112,15 @@ def _can_fire_sweep(w):
             for depleted in (False, True):
                 for c in charges:
                     weapon._charge_level = c
-                    weapon._depleted = depleted
+                    _sm.put(weapon, _depleted=depleted)
                     r = weapon.CanFire()
                     rows.append((w.label(weapon), on, depleted, c.hex(),
-                                 _t(r), _t(weapon._depleted)))
+                                 _t(r), _t(_sm.get(weapon, '_depleted'))))
         system.TurnOn()
     cannon = vorcha.GetPulseWeaponSystem().GetWeapon(0)
     cannon._charge_level = cannon._max_charge
     for cooldown in (0.0, 0.25):
-        cannon._cooldown_remaining = cooldown
+        _sm.put(cannon, _cooldown_remaining=cooldown)
         rows.append((w.label(cannon), "cooldown", cooldown,
                      _t(cannon.CanFire())))
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
@@ -210,7 +211,7 @@ def test_tube_without_ammo_type_fires_slot0_script(tmp_path, monkeypatch):
     def script(w, t):
         torps = w.ships["Galaxy"].GetTorpedoSystem()
         if t == 0:
-            torps._ammo_by_slot = {}    # owned (Stage 7b): a whole write
+            _sm.put(torps, _ammo_by_slot={})    # owned (Stage 7b): a whole write
             torps.GetProperty().SetTorpedoScript(0, name)
             assert torps.GetCurrentAmmoType() is None
         k1._tube_volley(w, t)
@@ -259,7 +260,7 @@ def test_reimported_pulse_module_repushed_not_no_fire(monkeypatch):
                                                  _c(t))[1])
             w.clock[0] += 1.0
             for c in k1._weapons(cannons):
-                c._cooldown_remaining = 0.0
+                _sm.put(c, _cooldown_remaining=0.0)
                 c._charge_level = c._max_charge
             cannons.SetForceUpdate(1)       # the walk tries this tick
             _h.combat_k1_reset_counts()

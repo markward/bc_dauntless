@@ -184,7 +184,7 @@ def test_targeted_fire_stamps_target_and_offset_on_the_bolt():
 
     assert ok and bolt is not None
     assert bolt.GetTargetID() == target.GetObjID()
-    assert (bolt._target_offset.x, bolt._target_offset.y, bolt._target_offset.z) == (1.0, 2.0, 3.0)
+    assert (_sm.get(bolt, '_target_offset').x, _sm.get(bolt, '_target_offset').y, _sm.get(bolt, '_target_offset').z) == (1.0, 2.0, 3.0)
 
 
 # ── Fire/no-fire gates ──────────────────────────────────────────────────────

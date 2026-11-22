@@ -336,7 +336,7 @@ def test_toggle_tractor_on_then_off():
     # instantaneous IsFiring beam state.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target()
+    _sm.put(ship, _target=_target())
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)
         assert parent.IsEngaged() == 1
@@ -349,7 +349,7 @@ def test_toggle_tractor_engages_shielded_target():
     # deflected elsewhere) — the toggle must go on.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target(shields_up=True)
+    _sm.put(ship, _target=_target(shields_up=True))
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)
         assert parent.IsEngaged() == 1
@@ -362,7 +362,7 @@ def test_tractor_on_follows_engaged_intent():
     # read got wrong.
     ship = _bare_ship()
     parent = _attach_tractor(ship)
-    ship._target = _target(pos=(0, 5000, 0))   # far beyond TRACTOR_MAX_RANGE_GU
+    _sm.put(ship, _target=_target(pos=(0, 5000, 0)))   # far beyond TRACTOR_MAX_RANGE_GU
     assert weapon_config.read_weapon_config(ship)["tractor_on"] is False
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         weapon_config.toggle_tractor(ship)

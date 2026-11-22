@@ -88,9 +88,9 @@ def test_restart_after_depletion_needs_min_firing_charge():
     stbc-oracle `phaser_galaxy_front_57`), the same threshold a fresh start
     needs (test above)."""
     bank = make_charged_bank(min_firing=2.0, charge=2.0, max_charge=10.0)
-    bank._beam_on_countdown = 0.0          # past the beam-on delay
+    _sm.put(bank, _beam_on_countdown=0.0)          # past the beam-on delay
     bank.Fire(target=make_target())
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _beam_on_countdown=0.0)
     bank._charge_level = 0.0
     bank.UpdateCharge(0.016)              # depletion auto-stop
     assert bank.IsFiring() == 0

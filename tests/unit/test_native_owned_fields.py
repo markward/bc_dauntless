@@ -826,8 +826,8 @@ def test_target_list_and_held_target_read_back():
         system.StartFiring(foe)
         assert system.IsInTargetList(foe)
         assert system.GetNumTargets() == 1
-        assert system._held_target is foe
-        assert type(system._target_list) is tuple
+        assert _sm.get(system, '_held_target') is foe
+        assert type(_sm.get(system, '_target_list')) is tuple
         d = system.__dict__
         assert not ({"_target_list", "_held_target", "_fire_held"} & set(d))
 
@@ -856,16 +856,16 @@ def test_unnameable_target_reads_back_on_the_real_classes():
         system._add_target(ghost)
         assert system.GetNumTargets() == 2
         assert system.IsInTargetList(ghost) and system.IsInTargetList(foe)
-        assert system._target_list == (foe, ghost)
+        assert _sm.get(system, '_target_list') == (foe, ghost)
         assert _h.combat_get_ids(_row(system), nc._fid("_target_list")) \
             == (_row(foe), nc.REF_UNREPRESENTABLE)
         # A tick of the pump: the walk cannot name the ghost, so it does not
         # fire (a counted no-fire) and never rewrites the list.
         from engine import host_loop
         from engine.core.loop import TICK_DELTA
-        system._fire_held = True
+        _sm.put(system, _fire_held=True)
         host_loop._pump_held_weapons(list(scene.ships), TICK_DELTA)
-        assert system._target_list == (foe, ghost)
+        assert _sm.get(system, '_target_list') == (foe, ghost)
         assert nc.owned_ref_counts()["ref_list_mismatch"] == 0
 
 
@@ -954,7 +954,7 @@ def test_tube_capacity_change_mid_fight_resizes_both_lists():
         row = _h.combat_dump(_row(tube))
         assert len(row["_reload_timers"]) == n
         assert len(row["_reload_advanced_at"]) == n
-        assert len(tube._reload_timers) == len(tube._reload_advanced_at) == n
+        assert len(_sm.get(tube, '_reload_timers')) == len(_sm.get(tube, '_reload_advanced_at')) == n
         tube.SetNumReady(0)                 # every slot cooling from now
         tube._reload_delay = 1.0            # a short reload, for the test
         ships = list(scene.ships)
@@ -984,7 +984,7 @@ def test_a_kernel_written_target_is_kept_alive():
                  if b.Fire(foe, None)]
         assert fired, "no bank could fire at the foe"
         for bank in fired:
-            assert bank._target is foe
+            assert _sm.get(bank, '_target') is foe
             assert bank.__dict__.get("_target_keep") is foe
 
 

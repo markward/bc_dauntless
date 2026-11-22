@@ -155,7 +155,7 @@ def test_k0_matches_python_per_tick(monkeypatch):
     ammo = nat.ships["Vorcha"].GetTorpedoSystem().GetCurrentAmmoType()
     assert ammo.GetAvailable() <= sum(t.GetNumReady() for t in vorcha_tubes)
     assert any(t.GetNumReady() < t.GetMaxReady()
-               and max(t._reload_timers) >= t._reload_delay
+               and max(_sm.get(t, '_reload_timers')) >= t._reload_delay
                for t in vorcha_tubes)
 
 
@@ -172,13 +172,13 @@ def test_deplete_stop_plays_loop_stop(monkeypatch):
 
         def Stop(self):
             # StopFiring reads the latch the kernel logged before the record.
-            self.log.append((self.w.n, self.bank._depleted))
+            self.log.append((self.w.n, _sm.get(self.bank, '_depleted')))
 
     def setup(w):
         bank = w.weapons("Galaxy", PHASER)[0]
         log = stops[w.native] = []
-        bank._firing = True
-        bank._beam_on_countdown = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _beam_on_countdown=0.0)
         bank._charge_level = 0.01
         bank._loop_handle = Handle(w, bank, log)
 
@@ -282,7 +282,7 @@ def _hold(w, ship_name):
     beam's engage writes it: the K0 kernel reads the pushed value). A real
     engage needs a target within 120 GU with its shields down."""
     for beam in w.weapons(ship_name, TRACTOR):
-        beam._firing = True
+        _sm.put(beam, _firing=True)
 
 
 def test_k0_holding_tractor_power_loss_stops(monkeypatch):
@@ -363,13 +363,13 @@ def test_tractor_firing_is_mirrored(monkeypatch):
             def check():
                 for b in beams:
                     row = _h.combat_dump(handle_of(b))
-                    assert row["_firing"] == int(b._firing), (
-                        b.GetName(), row["_firing"], b._firing)
+                    assert row["_firing"] == int(_sm.get(b, '_firing')), (
+                        b.GetName(), row["_firing"], _sm.get(b, '_firing'))
             w.ships["Galaxy"].GetTractorBeamSystem().TurnOn()
             _hold(w, "Galaxy")
             check()
             w.ships["Galaxy"].GetTractorBeamSystem().StopFiring()
-            assert not any(b._firing for b in beams)
+            assert not any(_sm.get(b, '_firing') for b in beams)
             check()
         finally:
             w.close()
@@ -476,12 +476,12 @@ def test_unowned_watcher_cannon_is_refused(monkeypatch):
             cannon._charge_watcher = _LoudWatcher()
             _watch(w, cannon)
             cannon.SetChargeLevel(cannon.GetMaxCharge() * 0.25)
-            cannon._cooldown_remaining = 0.5
+            _sm.put(cannon, _cooldown_remaining=0.5)
             before = cannon.GetChargeLevel()
             for _ in range(ticks):
                 w.tick()
             assert cannon.GetChargeLevel() == before
-            assert cannon._cooldown_remaining == 0.5
+            assert _sm.get(cannon, '_cooldown_remaining') == 0.5
             assert _LoudWatcher.calls == 0
             assert _reasons(nc.counts()) == {"watcher": ticks}, nc.counts()
         finally:
@@ -583,15 +583,15 @@ def test_a_raising_delivery_is_raised_after_the_session(monkeypatch):
         w = World(mp, True, "k0_boom_delivery")
         try:
             bank = w.weapons("Galaxy", PHASER)[0]
-            bank._firing = True
-            bank._beam_on_countdown = 0.0
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=0.0)
             bank._charge_level = 0.01
             bank._loop_handle = Handle()
             with pytest.raises(Boom):
                 w.tick()
             assert not _h.combat_k0_open()
             assert nc.counts()["k0_records"]["DONE"] == 1  # it ended
-            assert bank._depleted is True and bank._firing is False
+            assert _sm.get(bank, '_depleted') is True and _sm.get(bank, '_firing') is False
             nc.audit_mirror()
             assert nc.audit_failures() == []
             w.tick()
@@ -673,11 +673,11 @@ def test_index_beyond_int64_raises_and_keeps_the_row():
     nc.configure({})
     system = ws.PhaserSystem("p")
     h = handle_of(system)
-    level = system._power_level
-    with pytest.raises(TypeError):
-        system._power_level = 2 ** 64
+    level = _sm.get(system, '_power_level')
+    with pytest.raises((TypeError, OverflowError)):
+        _sm.put(system, _power_level=2 ** 64)
     assert handle_of(system) == h
-    assert system._power_level == level
+    assert _sm.get(system, '_power_level') == level
     assert _h.combat_dump(h)["_power_level"] == level
 
 

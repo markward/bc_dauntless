@@ -20,6 +20,7 @@ logged once per why per session on stderr ("[native-combat] fire control:
 
 Real ships throughout, as tests/unit/test_native_k1_dispatch.py builds them.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import NativeBase, handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import math
 
@@ -79,8 +80,8 @@ def _two_tubes(w):
 def _out_of_step(tube):
     """The tube's slot lists out of step with its MaxReady: a launch the
     kernel cannot make (K1LaunchWhy::Other)."""
-    tube._reload_timers = []
-    tube._reload_advanced_at = []
+    _sm.put(tube, _reload_timers=[])
+    _sm.put(tube, _reload_advanced_at=[])
 
 
 def test_no_fire_rolls_back_before_first_shot(monkeypatch):
@@ -96,21 +97,21 @@ def test_no_fire_rolls_back_before_first_shot(monkeypatch):
         torps, a, b = _two_tubes(w)
         _out_of_step(a)
         torps._add_target(w.ships["Ahead"])
-        torps._fire_held = True
-        torps._held_target = w.ships["Ahead"]
+        _sm.put(torps, _fire_held=True)
+        _sm.put(torps, _held_target=w.ships["Ahead"])
         torps.SetForceUpdate(1)
-        lst = torps._target_list
-        timers = (a._fire_timer, b._fire_timer)
+        lst = _sm.get(torps, '_target_list')
+        timers = (_sm.get(a, '_fire_timer'), _sm.get(b, '_fire_timer'))
         nc.k1_system(torps, 0.0)
         c = nc.counts()
         assert c["k1_no_fire"]["launch"] == 1, c["k1_no_fire"]
         assert c["k1_launch_reasons"]["launch_other"] == 1, c
         assert sum(c["k1_no_fire"].values()) == 1, c["k1_no_fire"]
         assert spawned == []
-        assert torps._target_list == lst    # the prune undone
-        assert (a._fire_timer, b._fire_timer) == timers
+        assert _sm.get(torps, '_target_list') == lst    # the prune undone
+        assert (_sm.get(a, '_fire_timer'), _sm.get(b, '_fire_timer')) == timers
         assert a.GetNumReady() == 1 and b.GetNumReady() == 1
-        assert torps._force_update is True               # not consumed
+        assert _sm.get(torps, '_force_update') is True               # not consumed
         assert c["k1_logged"]["tube_launch"] == 0
         nc.audit_mirror()
         assert nc.audit_failures() == [], nc.audit_failures()
@@ -137,8 +138,8 @@ def test_no_fire_after_shot_keeps_shot(monkeypatch):
         assert len(spawned) == 1 and spawned[0]._target_ship is \
             w.ships["Ahead"]
         assert a.GetNumReady() == 0 and b.GetNumReady() == 1
-        assert torps._last_weapon_idx == 0
-        assert torps._force_update is True
+        assert _sm.get(torps, '_last_weapon_idx') == 0
+        assert _sm.get(torps, '_force_update') is True
         nc.audit_mirror()
         assert nc.audit_failures() == [], nc.audit_failures()
     finally:
@@ -220,14 +221,14 @@ def test_rowless_ship_is_counted_no_fire(monkeypatch):
         forget_row(galaxy)
         assert handle_of(galaxy) is None
         before = nc.counts()["k1_logged"]["beam_edge"]
-        lit = [b for b in k1._weapons(g) if b._firing]
+        lit = [b for b in k1._weapons(g) if _sm.get(b, '_firing')]
         for b in lit:
             b.StopFiring()
         w.tick()
         c = nc.counts()
         assert c["k1_no_fire"]["unslotted_ship"] == 1, c["k1_no_fire"]
         assert c["k1_logged"]["beam_edge"] == before   # it fired no more
-        assert not any(b._firing for b in k1._weapons(g))
+        assert not any(_sm.get(b, '_firing') for b in k1._weapons(g))
     finally:
         w.close()
 
@@ -269,7 +270,7 @@ def test_part_resolution_error_retries_each_step(monkeypatch):
             assert set(k for k, n in c.items() if n) == {"part_stale"}, c
             assert nc.counts()["k1_logged"]["pulse_launch"] == 0
         for cannon in k1._weapons(cannons):
-            cannon._cooldown_remaining = 0.0
+            _sm.put(cannon, _cooldown_remaining=0.0)
             cannon._charge_level = cannon._max_charge
         cannons.SetForceUpdate(1)
         before = nc.counts()["k1_no_fire"]["part_stale"]
@@ -293,10 +294,10 @@ def test_pulse_held_target_dying_stops_the_system(monkeypatch):
         bop, v = w.ships["BoP"], w.ships["Vorcha"]
         cannons = bop.GetPulseWeaponSystem()
         cannons.StartFiring(v)
-        assert cannons._fire_held and cannons.IsFiring()
+        assert _sm.get(cannons, '_fire_held') and cannons.IsFiring()
         v.SetDead()
         w.tick()
-        assert cannons._fire_held is False
+        assert _sm.get(cannons, '_fire_held') is False
         assert cannons.IsFiring() == 0
         for _ in range(4):
             w.tick()
@@ -320,14 +321,14 @@ def test_walk_offset_value_stamped_natively(monkeypatch):
         g.SetSingleFire(0)
         held = TGPoint3(0.5, 1.0, -0.25)
         g.StartFiring(vorcha, held)
-        lit = [b for b in k1._weapons(g) if b._firing]
+        lit = [b for b in k1._weapons(g) if _sm.get(b, '_firing')]
         assert len(lit) >= 2, "fewer than two banks lit"
         xyz = lambda p: (p.x, p.y, p.z)  # noqa: E731
-        assert all(xyz(b._target_offset) == xyz(held) for b in lit)
+        assert all(xyz(_sm.get(b, '_target_offset')) == xyz(held) for b in lit)
         pick = TGPoint3(2.0 / 7.0, -5.0 / 11.0, 13.0 / 3.0)
         galaxy.set_manual_target_offset(pick)
         w.tick()
-        offs = [b._target_offset for b in k1._weapons(g) if b._firing]
+        offs = [_sm.get(b, '_target_offset') for b in k1._weapons(g) if _sm.get(b, '_firing')]
         assert len(offs) >= 2, offs
         first = offs[0]
         assert all(xyz(o) == xyz(first) for o in offs)  # one value
@@ -358,10 +359,10 @@ def test_held_planet_stops_the_system(monkeypatch):
         tractors = galaxy.GetTractorBeamSystem()
         phasers.StartFiring(planet)
         tractors.StartFiring(planet)
-        assert phasers._fire_held and tractors._fire_held
+        assert _sm.get(phasers, '_fire_held') and _sm.get(tractors, '_fire_held')
         w.tick()
-        assert phasers._fire_held is False
-        assert tractors._fire_held is False
+        assert _sm.get(phasers, '_fire_held') is False
+        assert _sm.get(tractors, '_fire_held') is False
         assert not any(b.IsFiring() for b in k1._weapons(tractors))
         w.tick()
         c = nc.counts()["k1_no_fire"]

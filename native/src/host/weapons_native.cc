@@ -1,0 +1,2773 @@
+// native/src/host/weapons_native.cc -- see weapons_native.h.
+//
+// The deleted Python (engine/appc/weapon_subsystems.py before C runtime
+// phase 2 Task 11) is this file's specification, body for body: each
+// conversion is the builtin the body called (PyNumber_Float for float(),
+// PyObject_IsTrue for bool(), PyNumber_Long for int()), in the body's order.
+// A record pointer is never held across a call into Python (any Python may
+// register a row and grow the tables): every write takes its record afresh.
+#include "weapons_native.h"
+
+#include "combat_effect_queue.h"
+#include "combat_write_apply.h"
+#include "effect_drain.h"
+#include "method_table.h"
+#include "native_base.h"
+#include "subsystems_native.h"
+#include "subsystems_native_fns.h"
+
+#include "dauntless/combat/k0_charging.h"
+#include "dauntless/combat/mirror.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace dauntless::host::weapons {
+namespace {
+
+namespace cb = dauntless::combat;
+namespace sub = dauntless::host::subsystems;
+namespace sh = dauntless::host::subsystems::shared;
+using sub::Row;
+
+// ── Small helpers ──────────────────────────────────────────────────────────
+
+// An owned reference.
+class Ref {
+public:
+    Ref() = default;
+    explicit Ref(PyObject* p) : p_(p) {}
+    Ref(const Ref&) = delete;
+    Ref& operator=(const Ref&) = delete;
+    Ref(Ref&& o) noexcept : p_(o.p_) { o.p_ = nullptr; }
+    ~Ref() { Py_XDECREF(p_); }
+    PyObject* get() const { return p_; }
+    PyObject* release() {
+        PyObject* p = p_;
+        p_ = nullptr;
+        return p;
+    }
+    explicit operator bool() const { return p_ != nullptr; }
+    void reset(PyObject* p) {
+        Py_XDECREF(p_);
+        p_ = p;
+    }
+
+private:
+    PyObject* p_ = nullptr;
+};
+
+// `getattr(obj, name)` that tells absent from an error: 1 with *out NEW,
+// 0 absent (no error), -1.
+int opt_attr(PyObject* obj, const char* name, PyObject** out) {
+    *out = nullptr;
+    PyObject* n = PyUnicode_InternFromString(name);
+    if (n == nullptr) return -1;
+    const int r = _PyObject_LookupAttr(obj, n, out);
+    Py_DECREF(n);
+    return r;
+}
+
+// An interned name, made once.
+PyObject* nm(const char* s) {
+    static std::unordered_map<std::string, PyObject*>* t =
+        new std::unordered_map<std::string, PyObject*>();
+    auto it = t->find(s);
+    if (it != t->end()) return it->second;
+    PyObject* o = PyUnicode_InternFromString(s);
+    if (o == nullptr) return nullptr;
+    (*t)[s] = o;
+    return o;
+}
+
+// An interned literal, made once per call site (no lookup per call).
+#define NM(lit)                                                            \
+    ([]() -> PyObject* {                                                   \
+        static PyObject* s_ = PyUnicode_InternFromString(lit);             \
+        return s_;                                                         \
+    }())
+
+const char* WS = "engine.appc.weapon_subsystems";
+const char* NC = "engine.appc.native_combat";
+
+PyObject* call(PyObject* fn, std::initializer_list<PyObject*> args) {
+    std::vector<PyObject*> v(args);
+    return PyObject_Vectorcall(fn, v.data(), v.size(), nullptr);
+}
+
+// `obj.<name>()` as native code calls it: the C function the method table
+// installed (resolve_fixed), else the attribute. NEW, or nullptr
+// (AttributeError for none).
+PyObject* ncall0(PyObject* obj, const char* name) {
+    PyObject* n = nm(name);
+    return n == nullptr ? nullptr : sh::c_call0(obj, n);
+}
+
+// `obj.<name>(*args)` as native code calls it: a fixed entry of METH_O /
+// fastcall, else the attribute. NEW.
+PyObject* ncall(PyObject* obj, const char* name, std::initializer_list<PyObject*> args) {
+    if (const method_table::Entry* e = method_table::resolve_fixed(obj, name)) {
+        if (e->impl.kind == method_table::Kind::kFixed) {
+            if (e->flags == METH_NOARGS && args.size() == 0) return e->impl.fn(obj, nullptr);
+            if (e->flags == METH_O && args.size() == 1) return e->impl.fn(obj, *args.begin());
+            if (e->flags == (METH_FASTCALL | METH_KEYWORDS)) {
+                std::vector<PyObject*> v(args);
+                auto f = reinterpret_cast<_PyCFunctionFastWithKeywords>(
+                    reinterpret_cast<void (*)()>(e->impl.fn));
+                return f(obj, v.data(), static_cast<Py_ssize_t>(v.size()), nullptr);
+            }
+            if (e->flags == METH_VARARGS) {
+                Ref t(PyTuple_New(static_cast<Py_ssize_t>(args.size())));
+                if (!t) return nullptr;
+                Py_ssize_t i = 0;
+                for (PyObject* a : args) PyTuple_SET_ITEM(t.get(), i++, Py_NewRef(a));
+                return e->impl.fn(obj, t.get());
+            }
+        }
+    }
+    Ref f(PyObject_GetAttrString(obj, name));
+    if (!f) return nullptr;
+    return call(f.get(), args);
+}
+
+// getattr(obj, name, None): NEW (None when absent).
+PyObject* getattr_none(PyObject* obj, const char* name) {
+    PyObject* v = nullptr;
+    if (opt_attr(obj, name, &v) < 0) return nullptr;
+    return v != nullptr ? v : Py_NewRef(Py_None);
+}
+
+// hasattr(obj, name): 1 / 0 / -1 (installed methods count).
+int has(PyObject* obj, const char* name) {
+    if (method_table::resolve_fixed(obj, name) != nullptr) return 1;
+    PyObject* v = nullptr;
+    const int r = opt_attr(obj, name, &v);
+    Py_XDECREF(v);
+    return r;
+}
+
+// The module `name` from sys.modules (imported when absent), NEW.
+PyObject* module(const char* name) {
+    PyObject* n = nm(name);
+    if (n == nullptr) return nullptr;
+    PyObject* m = PyImport_GetModule(n);
+    if (m != nullptr || PyErr_Occurred()) return m;
+    return PyImport_Import(n);
+}
+
+// `module.attr` / `module.fn(*args)`, looked up at each call, NEW.
+PyObject* mattr(const char* mod, const char* attr) {
+    Ref m(module(mod));
+    return m ? PyObject_GetAttrString(m.get(), attr) : nullptr;
+}
+PyObject* mcall(const char* mod, const char* fn, std::initializer_list<PyObject*> args) {
+    Ref f(mattr(mod, fn));
+    return f ? call(f.get(), args) : nullptr;
+}
+
+// `try: ... except Exception as e: dev_mode.log_swallowed(what, e)` for the
+// pending error: an Exception is logged and cleared (0); anything else
+// propagates (-1).
+int swallow(const char* what) {
+    if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+    PyObject *t, *v, *tb;
+    PyErr_Fetch(&t, &v, &tb);
+    PyErr_NormalizeException(&t, &v, &tb);
+    if (tb != nullptr) PyException_SetTraceback(v, tb);
+    Ref et(t), ev(v), etb(tb);
+    PyObject* saved = PyErr_GetHandledException();
+    PyErr_SetHandledException(ev.get());
+    Ref w(PyUnicode_FromString(what));
+    Ref r(w ? mcall("engine.dev_mode", "log_swallowed", {w.get(), ev.get()}) : nullptr);
+    PyErr_SetHandledException(saved);
+    Py_XDECREF(saved);
+    return r ? 0 : -1;
+}
+int guarded(int rc, const char* what) { return rc == 0 ? 0 : swallow(what); }
+
+// evt = App.<create>(); evt.SetEventType(App.<et>); [evt.SetSource(src)];
+// [evt.SetDestination(dest)]; [evt.SetObjPtr(obj)];
+// App.g_kEventManager.AddEvent(evt), the calls in that order (a nullptr
+// argument skips its call). 0, or -1.
+int post(const char* create, const char* et, PyObject* src, PyObject* dest,
+         PyObject* objptr = nullptr, bool objptr_last = true) {
+    Ref app(PyImport_ImportModule("App"));
+    if (!app) return -1;
+    Ref evt(PyObject_CallMethod(app.get(), create, nullptr));
+    if (!evt) return -1;
+    Ref type(PyObject_GetAttrString(app.get(), et));
+    if (!type) return -1;
+    Ref r(PyObject_CallMethod(evt.get(), "SetEventType", "O", type.get()));
+    if (r && objptr != nullptr && !objptr_last)
+        r.reset(PyObject_CallMethod(evt.get(), "SetObjPtr", "O", objptr));
+    if (r && src != nullptr) r.reset(PyObject_CallMethod(evt.get(), "SetSource", "O", src));
+    if (r && dest != nullptr) r.reset(PyObject_CallMethod(evt.get(), "SetDestination", "O", dest));
+    if (r && objptr != nullptr && objptr_last)
+        r.reset(PyObject_CallMethod(evt.get(), "SetObjPtr", "O", objptr));
+    if (!r) return -1;
+    Ref em(PyObject_GetAttrString(app.get(), "g_kEventManager"));
+    if (!em) return -1;
+    r.reset(PyObject_CallMethod(em.get(), "AddEvent", "O", evt.get()));
+    return r ? 0 : -1;
+}
+
+// `ship is App.Game_GetCurrentPlayer()` (any error: false, as the deleted
+// `except Exception: return`): 1 / 0, -1 (a BaseException).
+int is_player(PyObject* ship) {
+    if (ship == Py_None) return 0;
+    Ref app(PyImport_ImportModule("App"));
+    Ref p(app ? PyObject_CallMethod(app.get(), "Game_GetCurrentPlayer", nullptr) : nullptr);
+    if (!p) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    return p.get() == ship ? 1 : 0;
+}
+
+PyObject* none() { Py_RETURN_NONE; }
+
+int to_double(PyObject* v, double* out) { return sub::to_double(v, out); }
+int to_int64(PyObject* v, std::int64_t* out) { return sub::to_int64(v, out); }
+
+// ── The record ─────────────────────────────────────────────────────────────
+
+const Row* rd(PyObject* self) { return sub::rrec(self); }
+Row* wr(PyObject* self, const char* method, bool* row) { return sub::wrec(self, method, row); }
+std::int64_t handle(PyObject* self) {
+    return native_base::handle_of(self, cb::Kind::Subsystem);
+}
+
+// The current game time: weapon_subsystems._game_time() (its swallow and
+// the tests' pin), as a double. 0, or -1.
+int game_time(double* out) {
+    Ref t(mcall(WS, "_game_time", {}));
+    if (!t) return -1;
+    return to_double(t.get(), out);
+}
+
+// A reference field's read: the handle's live shadow, None, or its keep.
+PyObject* ref_read(PyObject* self, std::int64_t h, const char* keep) {
+    return sh::ref_read(self, h, nm(keep));
+}
+
+// `self.<ref> = value`: `set(row, handle)` on the record, then the keep
+// (liveness, the -2 read). A stale referent raises, nothing written.
+template <class Set>
+int ref_write(PyObject* self, const char* method, const char* keep, PyObject* value, Set set) {
+    const std::int64_t h = sh::ref_handle(value, static_cast<int>(cb::Kind::Object));
+    if (h >= 0 && !sh::ref_live(h, static_cast<int>(cb::Kind::Object))) {
+        PyErr_Format(PyExc_ValueError, "%.200s.%s: the referent's row %lld is gone",
+                     Py_TYPE(self)->tp_name, method, static_cast<long long>(h));
+        return -1;
+    }
+    bool row;
+    Row* r = wr(self, method, &row);
+    if (r == nullptr) return -1;
+    set(*r, h);
+    sub::wrote(row);
+    return sh::slot_set(self, nm(keep), value == Py_None ? nullptr : value);
+}
+
+// An offset field (`_target_offset` / `_held_offset`): a fresh TGPoint3 of
+// the record's value, or None when unset.
+PyObject* offset_read(const cb::WeaponVec3& v, bool set) {
+    if (!set) Py_RETURN_NONE;
+    Ref cls(mattr("engine.appc.math", "TGPoint3"));
+    if (!cls) return nullptr;
+    Ref x(PyFloat_FromDouble(v[0])), y(PyFloat_FromDouble(v[1])), z(PyFloat_FromDouble(v[2]));
+    if (!x || !y || !z) return nullptr;
+    return call(cls.get(), {x.get(), y.get(), z.get()});
+}
+
+// The value an offset field stores: a TGPoint3's three floats (float() of
+// each), None unset. 1 set, 0 unset, -1.
+int offset_value(PyObject* value, double out[3]) {
+    if (value == Py_None) return 0;
+    Ref cls(mattr("engine.appc.math", "TGPoint3"));
+    if (!cls) return -1;
+    const int isp = PyObject_IsInstance(value, cls.get());
+    if (isp < 0) return -1;
+    if (!isp) return 0;
+    const char* axes[3] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        Ref c(PyObject_GetAttrString(value, axes[i]));
+        if (!c || to_double(c.get(), &out[i]) < 0) return -1;
+    }
+    return 1;
+}
+
+// `self.<offset field> = value` through the mirror (its stamps), or the
+// parked record. 0, or -1.
+int offset_write(PyObject* self, const char* method, cb::Field f, PyObject* value) {
+    double v[3] = {0, 0, 0};
+    const int set = offset_value(value, v);
+    if (set < 0) return -1;
+    bool row;
+    Row* r = wr(self, method, &row);
+    if (r == nullptr) return -1;
+    if (row) {
+        try {
+            cb::mirror().set_fv(handle(self), f,
+                                set ? std::vector<double>{v[0], v[1], v[2]} : std::vector<double>{});
+        } catch (const std::exception& e) {
+            PyErr_SetString(PyExc_ValueError, e.what());
+            return -1;
+        }
+        return 0;
+    }
+    if (f == cb::Field::_held_offset) {
+        auto& w = r->wsys_mut();
+        if (set) w._held_offset = {v[0], v[1], v[2]};
+        w.held_offset_set = set != 0;
+    } else {
+        auto& w = r->weapon_mut();
+        if (set) w._target_offset = {v[0], v[1], v[2]};
+        w.target_offset_set = set != 0;
+        w.target_offset_src = -1;
+    }
+    return 0;
+}
+
+// ── The target list (WeaponSystem._target_list: handles in order, -2 for a
+// member the mirror cannot name, those in `_target_list_unnamed`; the
+// members kept alive in `_target_list_keep`) ──────────────────────────────
+
+PyObject* list_members(PyObject* self) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<std::int64_t> ids = r->wsys()._target_list;
+    PyObject* side = sh::slot_get(self, NM("_target_list_unnamed"));
+    if (side == nullptr && PyErr_Occurred()) return nullptr;
+    Ref side_ref(side != nullptr ? Py_NewRef(side) : nullptr);
+    Ref out(PyList_New(0));
+    if (!out) return nullptr;
+    Py_ssize_t next = 0;
+    const Py_ssize_t n_side =
+        side != nullptr && (PyList_Check(side) || PyTuple_Check(side)) ? PySequence_Size(side) : 0;
+    for (const std::int64_t id : ids) {
+        if (id == cb::kRefUnrepresentable) {
+            if (next < n_side) {
+                Ref x(PySequence_GetItem(side_ref.get(), next++));
+                if (!x || PyList_Append(out.get(), x.get()) < 0) return nullptr;
+            }
+            continue;
+        }
+        PyObject* o = rowobj::borrowed(id);
+        if (o != nullptr && PyList_Append(out.get(), o) < 0) return nullptr;
+    }
+    if (ids.empty()) {
+        if (sh::slot_set(self, NM("_target_list_unnamed"), nullptr) < 0) return nullptr;
+        if (sh::slot_set(self, NM("_target_list_keep"), nullptr) < 0) return nullptr;
+    }
+    return out.release();
+}
+
+// `self._target_list = values` (a list). 0, or -1.
+int list_write(PyObject* self, const char* method, PyObject* values) {
+    const Py_ssize_t n = PyList_GET_SIZE(values);
+    std::vector<std::int64_t> ids(static_cast<std::size_t>(n));
+    Ref unnamed(PyList_New(0));
+    if (!unnamed) return -1;
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* v = PyList_GET_ITEM(values, i);
+        const std::int64_t h = v == Py_None ? cb::kRefUnrepresentable
+                                            : sh::ref_handle(v, static_cast<int>(cb::Kind::Object));
+        ids[static_cast<std::size_t>(i)] = h < 0 ? cb::kRefUnrepresentable : h;
+        if (ids[static_cast<std::size_t>(i)] == cb::kRefUnrepresentable &&
+            PyList_Append(unnamed.get(), v) < 0)
+            return -1;
+    }
+    bool row;
+    Row* r = wr(self, method, &row);
+    if (r == nullptr) return -1;
+    r->wsys_mut()._target_list = ids;
+    sub::wrote(row);
+    if (sh::slot_set(self, NM("_target_list_unnamed"),
+                     PyList_GET_SIZE(unnamed.get()) != 0 ? unnamed.get() : nullptr) < 0)
+        return -1;
+    if (n == 0) return sh::slot_set(self, NM("_target_list_keep"), nullptr);
+    Ref keep(PyList_AsTuple(values));
+    return keep ? sh::slot_set(self, NM("_target_list_keep"), keep.get()) : -1;
+}
+
+// ── Effects: append while the queue defers, else deliver now ───────────────
+
+int effect(EffectKind k, std::initializer_list<PyObject*> objs) {
+    if (effect_drain::deferring()) {
+        void* ptrs[EffectEntry::kMaxOperands];
+        std::size_t n = 0;
+        for (PyObject* o : objs) ptrs[n++] = Py_NewRef(o);
+        effect_queue().append_objects(k, std::span<void* const>(ptrs, n));
+        return 0;
+    }
+    Ref ops(PyTuple_New(static_cast<Py_ssize_t>(objs.size())));
+    if (!ops) return -1;
+    Py_ssize_t i = 0;
+    for (PyObject* o : objs) PyTuple_SET_ITEM(ops.get(), i++, Py_NewRef(o));
+    return effect_drain::deliver_now(k, ops.get());
+}
+
+// ── Group membership (Weapon / WeaponSystem.IsMemberOfGroup) ────────────────
+
+PyObject* member_of_group(PyObject* self, PyObject* g_obj) {
+    std::int64_t g;
+    if (to_int64(g_obj, &g) < 0) return nullptr;
+    if (g == 0) return PyLong_FromLong(1);
+    Ref prop(ncall0(self, "GetProperty"));
+    if (!prop) return nullptr;
+    Ref mask;
+    if (prop.get() != Py_None) {
+        PyObject* out = nullptr;
+        const int got = sh::prop_call(prop.get(), NM("GetGroups"), &out);
+        if (got < 0) return nullptr;
+        mask.reset(got == 1 ? out : PyLong_FromLong(0));
+    } else {
+        mask.reset(PyLong_FromLong(0));
+    }
+    if (!mask) return nullptr;
+    Ref m(PyNumber_Long(mask.get()));
+    if (!m) return nullptr;
+    Ref one(PyLong_FromLong(1)), sh_n(PyLong_FromLongLong(g - 1));
+    if (!one || !sh_n) return nullptr;
+    Ref bit(PyNumber_Lshift(one.get(), sh_n.get()));
+    Ref a(bit ? PyNumber_And(m.get(), bit.get()) : nullptr);
+    if (!a) return nullptr;
+    const int t = PyObject_IsTrue(a.get());
+    return t < 0 ? nullptr : PyLong_FromLong(t);
+}
+
+// IsDisabled() through its C function: 1 / 0 / -1.
+int disabled(PyObject* self) {
+    Ref r(ncall0(self, "IsDisabled"));
+    return r ? PyObject_IsTrue(r.get()) : -1;
+}
+
+}  // namespace
+
+// ═══ Weapon ════════════════════════════════════════════════════════════════
+
+PyObject* zero(PyObject*, PyObject*) { return PyLong_FromLong(0); }
+PyObject* one(PyObject*, PyObject*) { return PyLong_FromLong(1); }
+
+PyObject* w_fire(PyObject*, PyObject* const*, Py_ssize_t, PyObject*) {
+    PyErr_SetNone(PyExc_NotImplementedError);
+    return nullptr;
+}
+PyObject* w_can_fire(PyObject*, PyObject*) { return PyLong_FromLong(0); }
+
+PyObject* w_stop_firing(PyObject* self, PyObject*) {
+    bool row;
+    Row* r = wr(self, "StopFiring", &row);
+    if (r == nullptr) return nullptr;
+    r->weapon_mut()._firing = 0;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* w_is_firing(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    return r == nullptr ? nullptr : PyLong_FromLong(r->weapon()._firing != 0 ? 1 : 0);
+}
+
+// FireDumb(iReserved=0, iForce=1): native fire control's dumb fire.
+PyObject* w_fire_dumb(PyObject* self, PyObject* const*, Py_ssize_t nargs, PyObject* kwnames) {
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    if (nargs + nkw > 2) {
+        PyErr_SetString(PyExc_TypeError, "FireDumb() takes at most 2 arguments");
+        return nullptr;
+    }
+    Ref r(mcall(NC, "k1_dumb_fire", {self}));
+    return r ? none() : nullptr;
+}
+
+PyObject* w_rough_direction(PyObject* self, PyObject*) {
+    Ref ship(sub::climb_to_ship(self, nullptr));
+    if (!ship) return nullptr;
+    return mcall(WS, "_emitter_world_direction", {self, ship.get()});
+}
+
+PyObject* w_weapon_appeal(PyObject* self, PyObject*) {
+    const int d = disabled(self);
+    return d < 0 ? nullptr : PyFloat_FromDouble(d ? 0.0 : 1.0);
+}
+
+PyObject* w_is_member_of_group(PyObject* self, PyObject* g) { return member_of_group(self, g); }
+
+// ═══ WeaponSystem ══════════════════════════════════════════════════════════
+
+PyObject* ws_set_single_fire(PyObject* self, PyObject* v) {
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetSingleFire", &row);
+    if (r == nullptr) return nullptr;
+    r->wsys_mut()._single_fire = x;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* ws_should_be_aimed(PyObject* self, PyObject*) {
+    Ref prop(ncall0(self, "GetProperty"));
+    if (!prop) return nullptr;
+    if (prop.get() == Py_None) {
+        // getattr(None, "IsAimedWeapon", None) is None
+        return PyLong_FromLong(0);
+    }
+    if (method_table::resolve_fixed(prop.get(), "IsAimedWeapon") == nullptr) {
+        Ref f(getattr_none(prop.get(), "IsAimedWeapon"));
+        if (!f) return nullptr;
+        if (f.get() == Py_None) return PyLong_FromLong(0);
+        return PyObject_CallNoArgs(f.get());
+    }
+    return ncall0(prop.get(), "IsAimedWeapon");
+}
+
+PyObject* ws_get_firing_chains(PyObject* self, PyObject*) {
+    Ref prop(ncall0(self, "GetProperty"));
+    if (!prop) return nullptr;
+    Ref chains;
+    if (prop.get() != Py_None) {
+        PyObject* out = nullptr;
+        const int got = sh::prop_call(prop.get(), NM("GetFiringChains"), &out);
+        if (got < 0) return nullptr;
+        if (got == 1) chains.reset(out);
+    }
+    if (chains && PyList_Check(chains.get())) return chains.release();
+    return PyList_New(0);
+}
+
+PyObject* ws_set_firing_chain_mode(PyObject* self, PyObject* n) {
+    Ref chains(ncall0(self, "GetFiringChains"));
+    if (!chains) return nullptr;
+    const Py_ssize_t len = PyObject_Length(chains.get());
+    if (len < 0) return nullptr;
+    const std::int64_t hi = std::max<std::int64_t>(0, len - 1);
+    std::int64_t x;
+    if (to_int64(n, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetFiringChainMode", &row);
+    if (r == nullptr) return nullptr;
+    r->wsys_mut()._firing_chain_mode = std::max<std::int64_t>(0, std::min(x, hi));
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// _active_chain_groups(): the active chain's groups, [0] with none.
+PyObject* ws_active_chain_groups(PyObject* self, PyObject*) {
+    Ref chains(ncall0(self, "GetFiringChains"));
+    if (!chains) return nullptr;
+    const int t = PyObject_IsTrue(chains.get());
+    if (t < 0) return nullptr;
+    if (!t) return Py_BuildValue("[i]", 0);
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const Py_ssize_t len = PyObject_Length(chains.get());
+    if (len < 0) return nullptr;
+    Ref mode(PyLong_FromLongLong(r->wsys()._firing_chain_mode));
+    Ref ln(PyLong_FromSsize_t(len));
+    Ref idx(mode && ln ? PyNumber_Remainder(mode.get(), ln.get()) : nullptr);
+    Ref entry(idx ? PyObject_GetItem(chains.get(), idx.get()) : nullptr);
+    if (!entry) return nullptr;
+    Ref it(PyObject_GetIter(entry.get()));
+    Ref label(it ? PyIter_Next(it.get()) : nullptr);
+    Ref groups(label ? PyIter_Next(it.get()) : nullptr);
+    if (!groups) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_ValueError, "not enough values to unpack");
+        return nullptr;
+    }
+    Ref extra(PyIter_Next(it.get()));
+    if (extra) {
+        PyErr_SetString(PyExc_ValueError, "too many values to unpack (expected 2)");
+        return nullptr;
+    }
+    if (PyErr_Occurred()) return nullptr;
+    const int g = PyObject_IsTrue(groups.get());
+    if (g < 0) return nullptr;
+    if (!g) return Py_BuildValue("[i]", 0);
+    return PySequence_List(groups.get());
+}
+
+PyObject* ws_add_target(PyObject* self, PyObject* target) {
+    if (target == Py_None) Py_RETURN_NONE;
+    Ref members(list_members(self));
+    if (!members) return nullptr;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(members.get()); ++i)
+        if (PyList_GET_ITEM(members.get(), i) == target) Py_RETURN_NONE;
+    if (sh::ref_handle(target, static_cast<int>(cb::Kind::Object)) < 0) {
+        const int in = PySequence_Contains(members.get(), target);
+        if (in < 0) return nullptr;
+        if (in) Py_RETURN_NONE;
+    }
+    if (PyList_Append(members.get(), target) < 0) return nullptr;
+    if (list_write(self, "_add_target", members.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ws_get_num_targets(PyObject* self, PyObject*) {
+    Ref members(list_members(self));
+    return members ? PyLong_FromSsize_t(PyList_GET_SIZE(members.get())) : nullptr;
+}
+
+PyObject* ws_target_list(PyObject* self, PyObject*) {
+    Ref members(list_members(self));
+    return members ? PyList_AsTuple(members.get()) : nullptr;
+}
+
+PyObject* ws_is_in_target_list(PyObject* self, PyObject* target) {
+    if (target == Py_None) return PyLong_FromLong(0);
+    Ref members(list_members(self));
+    if (!members) return nullptr;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(members.get()); ++i)
+        if (PyList_GET_ITEM(members.get(), i) == target) return PyLong_FromLong(1);
+    return PyLong_FromLong(0);
+}
+
+namespace {
+// The children's StopFiring, each `if w is not None and hasattr(w,
+// "StopFiring")`. 0, or -1.
+int stop_children(PyObject* self) {
+    Ref n(sub::get_num_child_subsystems(self, nullptr));
+    if (!n) return -1;
+    const long k = PyLong_AsLong(n.get());
+    if (k == -1 && PyErr_Occurred()) return -1;
+    for (long i = 0; i < k; ++i) {
+        Ref idx(PyLong_FromLong(i));
+        if (!idx) return -1;
+        PyObject* a[1] = {idx.get()};
+        Ref w(sub::get_child_subsystem(self, a, 1, nullptr));
+        if (!w) return -1;
+        if (w.get() == Py_None) continue;
+        const int h = has(w.get(), "StopFiring");
+        if (h < 0) return -1;
+        if (!h) continue;
+        Ref r(ncall0(w.get(), "StopFiring"));
+        if (!r) return -1;
+    }
+    return 0;
+}
+
+// The base StopFiring's writes then the children's stops.
+int ws_stop_body(PyObject* self) {
+    {
+        bool row;
+        Row* r = wr(self, "StopFiring", &row);
+        if (r == nullptr) return -1;
+        r->wsys_mut()._fire_held = 0;
+        sub::wrote(row);
+    }
+    if (ref_write(self, "StopFiring", "_held_target_keep", Py_None,
+                  [](Row& r, std::int64_t h) { r.wsys_mut()._held_target = h; }) < 0)
+        return -1;
+    if (offset_write(self, "StopFiring", cb::Field::_held_offset, Py_None) < 0) return -1;
+    Ref empty(PyList_New(0));
+    if (!empty || list_write(self, "StopFiring", empty.get()) < 0) return -1;
+    {
+        bool row;
+        Row* r = wr(self, "StopFiring", &row);
+        if (r == nullptr) return -1;
+        r->wsys_mut()._last_group_fired = -1;
+        sub::wrote(row);
+    }
+    return stop_children(self);
+}
+
+// `any(w.IsFiring() for w in children)` (each `w is not None and
+// hasattr(w, "IsFiring")`): 1 / 0 / -1.
+int any_child_firing(PyObject* self, bool need_has) {
+    Ref n(sub::get_num_child_subsystems(self, nullptr));
+    if (!n) return -1;
+    const long k = PyLong_AsLong(n.get());
+    if (k == -1 && PyErr_Occurred()) return -1;
+    for (long i = 0; i < k; ++i) {
+        Ref idx(PyLong_FromLong(i));
+        if (!idx) return -1;
+        PyObject* a[1] = {idx.get()};
+        Ref w(sub::get_child_subsystem(self, a, 1, nullptr));
+        if (!w) return -1;
+        if (w.get() == Py_None) continue;
+        if (need_has) {
+            const int h = has(w.get(), "IsFiring");
+            if (h < 0) return -1;
+            if (!h) continue;
+        }
+        Ref r(ncall0(w.get(), "IsFiring"));
+        if (!r) return -1;
+        const int t = PyObject_IsTrue(r.get());
+        if (t != 0) return t;
+    }
+    return 0;
+}
+}  // namespace
+
+PyObject* ws_stop_firing(PyObject* self, PyObject* const*, Py_ssize_t, PyObject*) {
+    return ws_stop_body(self) < 0 ? nullptr : none();
+}
+
+PyObject* ws_stop_firing_at_target(PyObject* self, PyObject*) {
+    PyObject* r = ncall(self, "StopFiring", {});
+    return r;
+}
+
+PyObject* ws_is_firing(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    if (r->wsys()._fire_held != 0) return PyLong_FromLong(1);
+    const int f = any_child_firing(self, true);
+    return f < 0 ? nullptr : PyLong_FromLong(f ? 1 : 0);
+}
+
+PyObject* ws_get_target(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    return r == nullptr ? nullptr : ref_read(self, r->weapon()._target, "_target_keep");
+}
+
+PyObject* ws_set_target(PyObject* self, PyObject* target) {
+    if (ref_write(self, "SetTarget", "_target_keep", target,
+                  [](Row& r, std::int64_t h) { r.weapon_mut()._target = h; }) < 0)
+        return nullptr;
+    Py_RETURN_NONE;
+}
+
+// `_weapon_system_type`: a plain value in the instance dict (0 unset).
+PyObject* ws_get_weapon_system_type(PyObject* self, PyObject*) {
+    PyObject* v = sh::slot_get(self, NM("_weapon_system_type"));
+    if (v != nullptr) return Py_NewRef(v);
+    return PyErr_Occurred() ? nullptr : PyLong_FromLong(0);
+}
+
+PyObject* ws_set_weapon_system_type(PyObject* self, PyObject* v) {
+    if (sh::main_only(self, "SetWeaponSystemType") < 0) return nullptr;
+    Ref i(PyNumber_Long(v));
+    if (!i || sh::slot_set(self, NM("_weapon_system_type"), i.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ws_get_num_weapons(PyObject* self, PyObject*) {
+    return sub::get_num_child_subsystems(self, nullptr);
+}
+
+PyObject* ws_get_weapon(PyObject* self, PyObject* i) {
+    PyObject* a[1] = {i};
+    return sub::get_child_subsystem(self, a, 1, nullptr);
+}
+
+// ═══ The energy weapons ════════════════════════════════════════════════════
+
+PyObject* ew_can_fire(PyObject* self, PyObject*) { return mcall(NC, "k1_can_fire", {self}); }
+
+namespace {
+// Fire(target=None, offset=None)'s arguments.
+int fire_args(const char* what, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames,
+              PyObject** target, PyObject** offset) {
+    *target = Py_None;
+    *offset = Py_None;
+    if (nargs > 2) {
+        PyErr_Format(PyExc_TypeError, "%s() takes at most 2 arguments", what);
+        return -1;
+    }
+    if (nargs >= 1) *target = args[0];
+    if (nargs >= 2) *offset = args[1];
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t i = 0; i < nkw; ++i) {
+        PyObject* k = PyTuple_GET_ITEM(kwnames, i);
+        if (PyUnicode_CompareWithASCIIString(k, "target") == 0) *target = args[nargs + i];
+        else if (PyUnicode_CompareWithASCIIString(k, "offset") == 0) *offset = args[nargs + i];
+        else {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", what, k);
+            return -1;
+        }
+    }
+    return 0;
+}
+}  // namespace
+
+PyObject* ew_fire(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    PyObject *target, *offset;
+    if (fire_args("Fire", args, nargs, kwnames, &target, &offset) < 0) return nullptr;
+    return mcall(NC, "k1_fire", {self, target, offset});
+}
+
+// The mixin's StopFiring (a phaser bank's, a tractor beam's): its writes,
+// then the loop sound's stop (LOOP_STOP queued while deferring).
+PyObject* ew_stop_firing(PyObject* self, PyObject*) {
+    bool row;
+    Row* r = wr(self, "StopFiring", &row);
+    if (r == nullptr) return nullptr;
+    const bool was_firing = r->weapon()._firing != 0;
+    r->weapon_mut()._firing = 0;
+    cb::SubsystemEnergyWeapon* e = sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "StopFiring");
+    if (e == nullptr) return nullptr;
+    e->_beam_on_countdown = 0.0;
+    sub::wrote(row);
+    if (!was_firing) Py_RETURN_NONE;
+    if (effect(EffectKind::LOOP_STOP, {self}) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// PulseWeapon.StopFiring: no loop sound; the target refs cleared.
+PyObject* pu_stop_firing(PyObject* self, PyObject*) {
+    {
+        bool row;
+        Row* r = wr(self, "StopFiring", &row);
+        if (r == nullptr) return nullptr;
+        r->weapon_mut()._firing = 0;
+        sub::wrote(row);
+    }
+    if (ref_write(self, "StopFiring", "_target_keep", Py_None,
+                  [](Row& r, std::int64_t h) { r.weapon_mut()._target = h; }) < 0)
+        return nullptr;
+    if (offset_write(self, "StopFiring", cb::Field::_target_offset, Py_None) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ew_is_firing(PyObject* self, PyObject*) { return w_is_firing(self, nullptr); }
+
+namespace {
+bool beam_on(const Row& r) {
+    return r.weapon()._firing != 0 && r.energy()._beam_on_countdown <= 0.0;
+}
+}  // namespace
+
+PyObject* ew_is_beam_on(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    // `self._firing and self._beam_on_countdown <= 0.0`: False, or the
+    // comparison's bool.
+    if (r->weapon()._firing == 0) Py_RETURN_FALSE;
+    return PyBool_FromLong(r->energy()._beam_on_countdown <= 0.0);
+}
+
+PyObject* ew_accumulate_dwell(PyObject* self, PyObject* dt_obj) {
+    double dt;
+    if (to_double(dt_obj, &dt) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "accumulate_dwell", &row);
+    if (r == nullptr) return nullptr;
+    if (!beam_on(*r)) return PyFloat_FromDouble(0.0);
+    Ref flush(mattr(WS, "BEAM_DWELL_FLUSH_S"));
+    double fl;
+    if (!flush || to_double(flush.get(), &fl) < 0) return nullptr;
+    r = wr(self, "accumulate_dwell", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemEnergyWeapon* e = sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "accumulate_dwell");
+    if (e == nullptr) return nullptr;
+    if (e->_dwell > fl) {
+        const double flushed = e->_dwell + dt;
+        e->_dwell = 0.0;
+        sub::wrote(row);
+        return PyFloat_FromDouble(flushed);
+    }
+    e->_dwell += dt;
+    sub::wrote(row);
+    return PyFloat_FromDouble(0.0);
+}
+
+PyObject* ew_take_dwell(PyObject* self, PyObject*) {
+    bool row;
+    Row* r = wr(self, "take_dwell", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemEnergyWeapon* e = sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "take_dwell");
+    if (e == nullptr) return nullptr;
+    const double flushed = e->_dwell;
+    e->_dwell = 0.0;
+    sub::wrote(row);
+    return PyFloat_FromDouble(flushed);
+}
+
+PyObject* ew_set_power_setting(PyObject* self, PyObject* v) {
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetPowerSetting", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemEnergyWeapon* e = sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "SetPowerSetting");
+    if (e == nullptr) return nullptr;
+    e->_power_setting = std::max<std::int64_t>(0, std::min<std::int64_t>(2, x));
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// ── UpdateCharge: the C K0 step on this one weapon ─────────────────────────
+
+namespace {
+
+// A K0 step's writes made in the mirror (as K0Session's walker makes them;
+// no undo: nothing after them can fail).
+void apply_step(cb::Mirror& m, std::int64_t h, const cb::K0Step& st) {
+    for (const cb::K0FieldWrite& w : st.writes) {
+        switch (w.type) {
+            case cb::K0FieldWrite::Type::Float: m.set_f(h, w.field, w.d); break;
+            case cb::K0FieldWrite::Type::Flag:
+            case cb::K0FieldWrite::Type::Int: m.set_i(h, w.field, w.i); break;
+            case cb::K0FieldWrite::Type::Slot:
+                m.set_float_at(h, w.field, static_cast<std::size_t>(w.index), w.d);
+                break;
+            case cb::K0FieldWrite::Type::Watcher: m.set_f(h, cb::Field::_watch_value, w.d); break;
+            case cb::K0FieldWrite::Type::Ref: m.set_ref(h, w.field, w.i); break;
+            case cb::K0FieldWrite::Type::Null: m.set_fv(h, w.field, {}); break;
+        }
+    }
+}
+
+// The step's effect, after its writes (k0_charging.h THE EFFECT QUEUE).
+int step_effect(PyObject* self, const cb::K0Step& st) {
+    switch (st.record) {
+        case cb::K0Kind::DEPLETE_STOP:
+        case cb::K0Kind::HOLD_STOP:
+            return st.loop_stop ? effect(EffectKind::LOOP_STOP, {self}) : 0;
+        case cb::K0Kind::WATCH: {
+            Ref o(PyFloat_FromDouble(st.watch_old)), n(PyFloat_FromDouble(st.watch_new));
+            if (!o || !n) return -1;
+            if (effect_drain::deferring()) {
+                effect_queue().append_native(EffectKind::WATCH, handle(self), st.watch_old,
+                                             st.watch_new);
+                return 0;
+            }
+            return effect(EffectKind::WATCH, {self, o.get(), n.get()});
+        }
+        default:
+            return 0;
+    }
+}
+
+PyObject* refused(PyObject* self, cb::K0Reason why) {
+    PyErr_Format(PyExc_RuntimeError,
+                 "%.200s.UpdateCharge: the native charging step refused this weapon (%s)",
+                 Py_TYPE(self)->tp_name, cb::k0_reason_name(why));
+    return nullptr;
+}
+
+constexpr std::int64_t kPulseWeapon = 6;
+
+}  // namespace
+
+PyObject* ew_update_charge(PyObject* self, PyObject* dt_obj) {
+    if (sh::main_only(self, "UpdateCharge") < 0) return nullptr;
+    double dt;
+    if (to_double(dt_obj, &dt) < 0) return nullptr;
+    const std::int64_t h = handle(self);
+    cb::Mirror& m = cb::mirror();
+    const Row* r = h >= 0 ? m.subsystem(h) : nullptr;
+    if (r == nullptr) {
+        PyErr_Format(PyExc_RuntimeError, "%.200s.UpdateCharge: the weapon has no native record",
+                     Py_TYPE(self)->tp_name);
+        return nullptr;
+    }
+    try {
+        cb::refuse_during_compute("a weapon's UpdateCharge");
+    } catch (const std::logic_error& e) {
+        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    const bool pulse = r->weapon_kind == kPulseWeapon;
+    try {
+        const cb::K0Step st = pulse ? cb::step_pulse(m, h, dt) : cb::step_energy(m, h, dt);
+        if (st.refusal) return refused(self, *st.refusal);
+        apply_step(m, h, st);
+        m.bump_epoch();
+        if (step_effect(self, st) < 0) return nullptr;
+        if (!pulse) Py_RETURN_NONE;
+        // The watcher line, on the record the step just wrote.
+        const cb::K0Step w = cb::pulse_watch(m, h);
+        if (w.refusal) {
+            if (*w.refusal != cb::K0Reason::Watcher) return refused(self, *w.refusal);
+            // A watcher the cannon does not own (its own `_update`): the
+            // deleted line, `self._charge_watcher._update(pct)`, called.
+            const Row* rr = m.subsystem(h);
+            const double mx = rr != nullptr ? rr->energy()._max_charge : 0.0;
+            const double pct = mx <= 0.0 ? 0.0 : rr->energy()._charge_level / mx;
+            Ref watcher(PyObject_GetAttrString(self, "_charge_watcher"));
+            Ref v(PyFloat_FromDouble(pct));
+            if (!watcher || !v) return nullptr;
+            Ref out(PyObject_CallMethod(watcher.get(), "_update", "O", v.get()));
+            return out ? none() : nullptr;
+        }
+        apply_step(m, h, w);
+        m.bump_epoch();
+        if (step_effect(self, w) < 0) return nullptr;
+    } catch (const std::exception& e) {
+        if (!PyErr_Occurred()) PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// GetChargePercentage (a pulse cannon's, a tractor beam's).
+PyObject* ew_get_charge_percentage(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const cb::SubsystemEnergyWeapon& e = r->energy();
+    if (e._max_charge <= 0.0) return PyFloat_FromDouble(0.0);
+    return PyFloat_FromDouble(e._charge_level / e._max_charge);
+}
+
+// PhaserBank.GetChargePercentage: 0.0 when the parent is off or the bank
+// disabled.
+PyObject* pb_charge_percentage(PyObject* self, PyObject*) {
+    {
+        const Row* r = rd(self);
+        if (r == nullptr) return nullptr;
+        if (r->energy()._max_charge <= 0.0) return PyFloat_FromDouble(0.0);
+    }
+    Ref parent(sub::get_parent_subsystem(self, nullptr));
+    if (!parent) return nullptr;
+    if (parent.get() != Py_None) {
+        Ref on(ncall0(parent.get(), "IsOn"));
+        if (!on) return nullptr;
+        const int t = PyObject_IsTrue(on.get());
+        if (t < 0) return nullptr;
+        if (!t) return PyFloat_FromDouble(0.0);
+    }
+    const int d = disabled(self);
+    if (d < 0) return nullptr;
+    if (d) return PyFloat_FromDouble(0.0);
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    return PyFloat_FromDouble(r->energy()._charge_level / r->energy()._max_charge);
+}
+
+PyObject* ew_set_charge_level(PyObject* self, PyObject* v) {
+    double x;
+    if (to_double(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetChargeLevel", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemEnergyWeapon* e = sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "SetChargeLevel");
+    if (e == nullptr) return nullptr;
+    if (x < 0.0) e->_charge_level = 0.0;
+    else if (x > e->_max_charge) e->_charge_level = e->_max_charge;
+    else e->_charge_level = x;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// PhaserBank.CanHit(point): in the bank's arc and within its range.
+PyObject* pb_can_hit(PyObject* self, PyObject* point) {
+    Ref cls(mattr("engine.appc.math", "TGPoint3"));
+    if (!cls) return nullptr;
+    const int isp = PyObject_IsInstance(point, cls.get());
+    if (isp < 0) return nullptr;
+    if (!isp) return PyLong_FromLong(0);
+    Ref ship(sub::get_parent_ship(self, nullptr));
+    if (!ship) return nullptr;
+    Ref origin(mcall("engine.appc.subsystems", "subsystem_world_position", {self, ship.get()}));
+    if (!origin) return nullptr;
+    if (origin.get() == Py_None) return PyLong_FromLong(0);
+    double t[3], o[3];
+    const char* axes[3] = {"x", "y", "z"};
+    for (int i = 0; i < 3; ++i) {
+        Ref a(PyObject_GetAttrString(point, axes[i]));
+        Ref b(a ? PyObject_GetAttrString(origin.get(), axes[i]) : nullptr);
+        if (!b || to_double(a.get(), &t[i]) < 0 || to_double(b.get(), &o[i]) < 0) return nullptr;
+    }
+    const double dx = t[0] - o[0], dy = t[1] - o[1], dz = t[2] - o[2];
+    const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist <= 0.0) return PyLong_FromLong(0);
+    double max_range = 0.0;
+    Ref prop(ncall0(self, "GetProperty"));
+    if (!prop) return nullptr;
+    if (prop.get() != Py_None) {
+        PyObject* out = nullptr;
+        const int got = sh::prop_call(prop.get(), NM("GetMaxDamageDistance"), &out);
+        if (got < 0) {
+            if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+            PyErr_Clear();
+        } else if (got == 1) {
+            Ref v(out);
+            if (to_double(v.get(), &max_range) < 0) {
+                if (!PyErr_ExceptionMatches(PyExc_Exception)) return nullptr;
+                PyErr_Clear();
+                max_range = 0.0;
+            }
+        }
+    }
+    if (max_range > 0.0 && dist > max_range) return PyLong_FromLong(0);
+    Ref ax(PyFloat_FromDouble(dx / dist)), ay(PyFloat_FromDouble(dy / dist)),
+        az(PyFloat_FromDouble(dz / dist));
+    if (!ax || !ay || !az) return nullptr;
+    Ref aim(call(cls.get(), {ax.get(), ay.get(), az.get()}));
+    if (!aim) return nullptr;
+    Ref in(mcall(WS, "_emitter_in_arc", {self, ship.get(), aim.get()}));
+    if (!in) return nullptr;
+    const int ti = PyObject_IsTrue(in.get());
+    return ti < 0 ? nullptr : PyLong_FromLong(ti ? 1 : 0);
+}
+
+// PulseWeapon.SetProperty: ShipSubsystem's, then the projectile module's
+// launch values for the native mirror (native_combat.push_pulse_params).
+PyObject* pu_set_property(PyObject* self, PyObject* prop) {
+    Ref r(sub::set_property(self, prop));
+    if (!r) return nullptr;
+    Ref p(mcall(NC, "push_pulse_params", {self}));
+    return p ? none() : nullptr;
+}
+
+// PulseWeapon.GetLaunchSpeed: the projectile module's GetLaunchSpeed().
+PyObject* pu_get_launch_speed(PyObject* self, PyObject*) {
+    Ref prop(ncall0(self, "GetProperty"));
+    if (!prop) return nullptr;
+    Ref script;
+    if (prop.get() != Py_None) {
+        const int h = has(prop.get(), "GetModuleName");
+        if (h < 0) return nullptr;
+        if (h) script.reset(ncall0(prop.get(), "GetModuleName"));
+        else script.reset(PyUnicode_FromString(""));
+    } else {
+        script.reset(PyUnicode_FromString(""));
+    }
+    if (!script) return nullptr;
+    const int t = PyObject_IsTrue(script.get());
+    if (t < 0) return nullptr;
+    if (!t) return PyFloat_FromDouble(0.0);
+    Ref mod(mcall("importlib", "import_module", {script.get()}));
+    if (!mod) {
+        if (!PyErr_ExceptionMatches(PyExc_ImportError)) return nullptr;
+        PyErr_Clear();
+        return PyFloat_FromDouble(0.0);
+    }
+    const int hs = has(mod.get(), "GetLaunchSpeed");
+    if (hs < 0) return nullptr;
+    if (!hs) return PyFloat_FromDouble(0.0);
+    Ref s(PyObject_CallMethod(mod.get(), "GetLaunchSpeed", nullptr));
+    if (!s) return nullptr;
+    return PyNumber_Float(s.get());
+}
+
+PyObject* pu_get_charge_watcher(PyObject* self, PyObject*) {
+    return PyObject_GetAttrString(self, "_charge_watcher");
+}
+
+// GetDamageScale: PULSE_DAMAGE_SCALE_BY_POWER_SETTING[_power_setting].
+PyObject* pu_get_damage_scale(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::int64_t ps = r->energy()._power_setting;
+    Ref table(mattr(WS, "PULSE_DAMAGE_SCALE_BY_POWER_SETTING"));
+    Ref i(PyLong_FromLongLong(ps));
+    if (!table || !i) return nullptr;
+    return PyObject_GetItem(table.get(), i.get());
+}
+
+// _shot_cost: NormalDischargeRate x PULSE_COST_SCALE_BY_POWER_SETTING[ps].
+PyObject* pu_shot_cost(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const double ndr = r->energy()._normal_discharge_rate;
+    const std::int64_t ps = r->energy()._power_setting;
+    Ref table(mattr(WS, "PULSE_COST_SCALE_BY_POWER_SETTING"));
+    Ref i(PyLong_FromLongLong(ps));
+    Ref s(table && i ? PyObject_GetItem(table.get(), i.get()) : nullptr);
+    Ref d(PyFloat_FromDouble(ndr));
+    if (!s || !d) return nullptr;
+    return PyNumber_Multiply(d.get(), s.get());
+}
+
+// ═══ TorpedoSystem ═════════════════════════════════════════════════════════
+// The slot table (`_ammo_by_slot`): the record's interleaved [slot, ammo
+// handle, ...] in dict order (-1 None, -2 an ammo the mirror cannot name,
+// kept by slot in `_ammo_by_slot_unnamed`); the ammo kept alive in
+// `_ammo_by_slot_keep` (the dict last written).
+
+namespace {
+
+// The table as a fresh dict (`self._ammo_by_slot`).
+PyObject* slots_dict(PyObject* self) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<std::int64_t> ids = r->torpedo_system()._ammo_by_slot;
+    PyObject* side = sh::slot_get(self, NM("_ammo_by_slot_unnamed"));
+    if (side == nullptr && PyErr_Occurred()) return nullptr;
+    Ref side_ref(side != nullptr ? Py_NewRef(side) : nullptr);
+    Ref d(PyDict_New());
+    if (!d) return nullptr;
+    for (std::size_t i = 0; i + 1 < ids.size(); i += 2) {
+        Ref slot(PyLong_FromLongLong(ids[i]));
+        if (!slot) return nullptr;
+        Ref v;
+        if (ids[i + 1] == -1) {
+            v.reset(Py_NewRef(Py_None));
+        } else if (ids[i + 1] == cb::kRefUnrepresentable) {
+            PyObject* x = side_ref ? PyDict_GetItemWithError(side_ref.get(), slot.get()) : nullptr;
+            if (x == nullptr && PyErr_Occurred()) return nullptr;
+            v.reset(Py_NewRef(x != nullptr ? x : Py_None));
+        } else {
+            PyObject* o = rowobj::borrowed(ids[i + 1]);
+            v.reset(Py_NewRef(o != nullptr ? o : Py_None));
+        }
+        if (PyDict_SetItem(d.get(), slot.get(), v.get()) < 0) return nullptr;
+    }
+    return d.release();
+}
+
+// `self._ammo_by_slot = d` (slots ints within int64). 0, or -1.
+int slots_write(PyObject* self, const char* method, PyObject* d) {
+    std::vector<std::int64_t> ids;
+    Ref unnamed(PyDict_New());
+    if (!unnamed) return -1;
+    PyObject *k, *v;
+    Py_ssize_t pos = 0;
+    while (PyDict_Next(d, &pos, &k, &v)) {
+        if (!PyLong_Check(k)) {
+            PyErr_Format(PyExc_TypeError, "%.200s.%s: not an int slot: %.100s",
+                         Py_TYPE(self)->tp_name, method, Py_TYPE(k)->tp_name);
+            return -1;
+        }
+        std::int64_t slot;
+        if (to_int64(k, &slot) < 0) return -1;
+        std::int64_t h = -1;
+        if (v != Py_None) {
+            h = native_base::handle_of(v, cb::Kind::Ammo);
+            if (h < 0) {
+                h = cb::kRefUnrepresentable;
+                if (PyDict_SetItem(unnamed.get(), k, v) < 0) return -1;
+            }
+        }
+        ids.push_back(slot);
+        ids.push_back(h);
+    }
+    bool row;
+    Row* r = wr(self, method, &row);
+    if (r == nullptr) return -1;
+    cb::SubsystemTorpedoSystem* t = sub::part_mut<cb::SubsystemTorpedoSystem>(*r, method);
+    if (t == nullptr) return -1;
+    t->_ammo_by_slot = ids;
+    sub::wrote(row);
+    if (sh::slot_set(self, NM("_ammo_by_slot_unnamed"),
+                     PyDict_GET_SIZE(unnamed.get()) != 0 ? unnamed.get() : nullptr) < 0)
+        return -1;
+    Ref keep(PyDict_Copy(d));
+    return keep ? sh::slot_set(self, NM("_ammo_by_slot_keep"),
+                               PyDict_GET_SIZE(d) != 0 ? keep.get() : nullptr)
+                : -1;
+}
+
+// `slots.get(slot)` (NEW; None for none).
+PyObject* slot_lookup(PyObject* self, std::int64_t slot) {
+    Ref d(slots_dict(self));
+    if (!d) return nullptr;
+    Ref k(PyLong_FromLongLong(slot));
+    if (!k) return nullptr;
+    PyObject* v = PyDict_GetItemWithError(d.get(), k.get());
+    if (v == nullptr && PyErr_Occurred()) return nullptr;
+    return Py_NewRef(v != nullptr ? v : Py_None);
+}
+
+std::int64_t selected(PyObject* self) {
+    const Row* r = rd(self);
+    return r == nullptr ? -1 : r->torpedo_system()._selected_slot;
+}
+
+int set_selected(PyObject* self, const char* method, std::int64_t v) {
+    bool row;
+    Row* r = wr(self, method, &row);
+    if (r == nullptr) return -1;
+    cb::SubsystemTorpedoSystem* t = sub::part_mut<cb::SubsystemTorpedoSystem>(*r, method);
+    if (t == nullptr) return -1;
+    t->_selected_slot = v;
+    sub::wrote(row);
+    return 0;
+}
+
+// GetCurrentAmmoSlot: the explicit selection when populated, else the
+// lowest populated slot; -1 with no ammo. 0 with *out, or -1.
+int current_slot(PyObject* self, std::int64_t* out) {
+    const Row* r = rd(self);
+    if (r == nullptr) return -1;
+    const std::vector<std::int64_t>& ids = r->torpedo_system()._ammo_by_slot;
+    if (ids.size() < 2) {
+        *out = -1;
+        return 0;
+    }
+    const std::int64_t sel = r->torpedo_system()._selected_slot;
+    std::int64_t lo = ids[0];
+    bool found = false;
+    for (std::size_t i = 0; i + 1 < ids.size(); i += 2) {
+        lo = std::min(lo, ids[i]);
+        if (sel != -1 && ids[i] == sel) found = true;
+    }
+    *out = found ? sel : lo;
+    return 0;
+}
+
+// IsAmmoTypeSelectable's answer: 1 / 0 / -1.
+int selectable(PyObject* self, PyObject* slot_obj) {
+    std::int64_t slot;
+    if (to_int64(slot_obj, &slot) < 0) return -1;
+    Ref ammo(slot_lookup(self, slot));
+    if (!ammo) return -1;
+    if (ammo.get() == Py_None) return 0;
+    // getattr(ammo, "_unlimited", False)
+    PyObject* uv = nullptr;
+    if (opt_attr(ammo.get(), "_unlimited", &uv) < 0) return -1;
+    Ref u(uv);
+    if (u) {
+        const int t = PyObject_IsTrue(u.get());
+        if (t < 0) return -1;
+        if (t) return 1;
+    }
+    Ref n(ncall(self, "GetNumAvailableTorpsToType", {slot_obj}));
+    if (!n) return -1;
+    Ref z(PyLong_FromLong(0));
+    return z ? PyObject_RichCompareBool(n.get(), z.get(), Py_GT) : -1;
+}
+
+// The sorted selectable slots, a list.
+PyObject* selectable_slots(PyObject* self) {
+    Ref d(slots_dict(self));
+    if (!d) return nullptr;
+    Ref keys(PyDict_Keys(d.get()));
+    if (!keys || PyList_Sort(keys.get()) < 0) return nullptr;
+    Ref out(PyList_New(0));
+    if (!out) return nullptr;
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(keys.get()); ++i) {
+        PyObject* s = PyList_GET_ITEM(keys.get(), i);
+        const int ok = selectable(self, s);
+        if (ok < 0) return nullptr;
+        if (ok && PyList_Append(out.get(), s) < 0) return nullptr;
+    }
+    return out.release();
+}
+
+// _announce_player_type_change(previous): ET_PLAYER_TORPEDO_TYPE_CHANGED
+// for the player's ship on a real change.
+int announce_type_change(PyObject* self, std::int64_t previous) {
+    std::int64_t now;
+    if (current_slot(self, &now) < 0) return -1;
+    if (now == previous) return 0;
+    Ref ship(sub::get_parent_ship(self, nullptr));
+    if (!ship) return -1;
+    const int p = is_player(ship.get());
+    if (p <= 0) return p;
+    return guarded(post("TGEvent_Create", "ET_PLAYER_TORPEDO_TYPE_CHANGED", self, ship.get()),
+                   "ET_PLAYER_TORPEDO_TYPE_CHANGED broadcast");
+}
+
+// _unload_all_tubes(reload_at_once).
+int unload_all(PyObject* self, bool reload_at_once) {
+    Ref n(sub::get_num_child_subsystems(self, nullptr));
+    if (!n) return -1;
+    const long k = PyLong_AsLong(n.get());
+    if (k == -1 && PyErr_Occurred()) return -1;
+    for (long i = 0; i < k; ++i) {
+        Ref idx(PyLong_FromLong(i));
+        if (!idx) return -1;
+        PyObject* a[1] = {idx.get()};
+        Ref tube(sub::get_child_subsystem(self, a, 1, nullptr));
+        if (!tube) return -1;
+        // unload = getattr(tube, "UnloadTorpedo", None); if not callable: continue
+        if (tube.get() == Py_None) continue;
+        const int hu = has(tube.get(), "UnloadTorpedo");
+        if (hu < 0) return -1;
+        if (!hu) continue;
+        if (!reload_at_once) {
+            const int hr = has(tube.get(), "_restart_reloading_slots");
+            if (hr < 0) return -1;
+            if (hr) {
+                double now;
+                if (game_time(&now) < 0) return -1;
+                Ref t(PyFloat_FromDouble(now));
+                Ref r(t ? ncall(tube.get(), "_restart_reloading_slots", {t.get()}) : nullptr);
+                if (!r) return -1;
+            }
+        }
+        long ready = 0;
+        const int hn = has(tube.get(), "GetNumReady");
+        if (hn < 0) return -1;
+        if (hn) {
+            Ref nr(ncall0(tube.get(), "GetNumReady"));
+            Ref ni(nr ? PyNumber_Long(nr.get()) : nullptr);
+            if (!ni) return -1;
+            ready = PyLong_AsLong(ni.get());
+            if (ready == -1 && PyErr_Occurred()) return -1;
+        }
+        for (long j = 0; j < ready; ++j) {
+            Ref r(ncall0(tube.get(), "UnloadTorpedo"));
+            if (!r) return -1;
+        }
+        if (reload_at_once) {
+            Ref mr(ncall0(tube.get(), "GetMaxReady"));
+            Ref mi(mr ? PyNumber_Long(mr.get()) : nullptr);
+            if (!mi) return -1;
+            const long max_ready = PyLong_AsLong(mi.get());
+            if (max_ready == -1 && PyErr_Occurred()) return -1;
+            for (long j = 0; j < max_ready; ++j) {
+                Ref r(ncall0(tube.get(), "ReloadTorpedo"));
+                if (!r) return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+PyObject* ts_get_num_ammo_types(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    return r == nullptr ? nullptr
+                        : PyLong_FromSize_t(r->torpedo_system()._ammo_by_slot.size() / 2);
+}
+
+PyObject* ts_remove_ammo_type(PyObject* self, PyObject* slot_obj) {
+    std::int64_t slot;
+    if (to_int64(slot_obj, &slot) < 0) return nullptr;
+    Ref d(slots_dict(self));
+    if (!d) return nullptr;
+    Ref k(PyLong_FromLongLong(slot));
+    if (!k) return nullptr;
+    const int in = PyDict_Contains(d.get(), k.get());
+    if (in < 0) return nullptr;
+    if (!in) Py_RETURN_NONE;
+    if (PyDict_DelItem(d.get(), k.get()) < 0) return nullptr;
+    if (slots_write(self, "RemoveAmmoType", d.get()) < 0) return nullptr;
+    if (selected(self) == slot && set_selected(self, "RemoveAmmoType", -1) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// LoadAmmoType(slot, count) -> the leftover.
+PyObject* ts_load_ammo_type(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames) {
+    if (nargs != 2 || (kwnames != nullptr && PyTuple_GET_SIZE(kwnames) != 0)) {
+        PyErr_SetString(PyExc_TypeError, "LoadAmmoType(slot, count)");
+        return nullptr;
+    }
+    Ref requested(PyNumber_Long(args[1]));
+    if (!requested) return nullptr;
+    Ref ammo(ncall(self, "GetAmmoType", {args[0]}));
+    if (!ammo) return nullptr;
+    if (ammo.get() == Py_None) return requested.release();
+    Ref impl(mcall("engine.core.ids", "implements", {ammo.get(), NM("AddAvailable")}));
+    if (!impl) return nullptr;
+    const int ti = PyObject_IsTrue(impl.get());
+    if (ti < 0) return nullptr;
+    if (!ti) return requested.release();
+    Ref before(ncall0(ammo.get(), "GetAvailable"));
+    if (!before) return nullptr;
+    Ref r(ncall(ammo.get(), "AddAvailable", {requested.get()}));
+    if (!r) return nullptr;
+    Ref after(ncall0(ammo.get(), "GetAvailable"));
+    if (!after) return nullptr;
+    Ref took(PyNumber_Subtract(after.get(), before.get()));
+    return took ? PyNumber_Subtract(requested.get(), took.get()) : nullptr;
+}
+
+PyObject* ts_get_num_ready(PyObject* self, PyObject*) {
+    Ref n(sub::get_num_child_subsystems(self, nullptr));
+    if (!n) return nullptr;
+    const long k = PyLong_AsLong(n.get());
+    if (k == -1 && PyErr_Occurred()) return nullptr;
+    long ready = 0;
+    for (long i = 0; i < k; ++i) {
+        Ref idx(PyLong_FromLong(i));
+        if (!idx) return nullptr;
+        PyObject* a[1] = {idx.get()};
+        Ref tube(sub::get_child_subsystem(self, a, 1, nullptr));
+        if (!tube) return nullptr;
+        if (tube.get() == Py_None) continue;
+        Ref nr(ncall0(tube.get(), "GetNumReady"));
+        if (!nr) return nullptr;
+        const int t = PyObject_IsTrue(nr.get());
+        if (t < 0) return nullptr;
+        if (t) ++ready;
+    }
+    return PyLong_FromLong(ready);
+}
+
+PyObject* ts_get_num_available(PyObject* self, PyObject* slot) {
+    Ref ammo(ncall(self, "GetAmmoType", {slot}));
+    if (!ammo) return nullptr;
+    if (ammo.get() == Py_None) return PyLong_FromLong(0);
+    const int h = has(ammo.get(), "GetAvailable");
+    if (h < 0) return nullptr;
+    if (!h) return PyLong_FromLong(0);
+    return ncall0(ammo.get(), "GetAvailable");
+}
+
+PyObject* ts_fill_ammo_type(PyObject* self, PyObject* slot) {
+    Ref ammo(ncall(self, "GetAmmoType", {slot}));
+    if (!ammo) return nullptr;
+    if (ammo.get() == Py_None) Py_RETURN_NONE;
+    const int h = has(ammo.get(), "SetAvailable");
+    if (h < 0) return nullptr;
+    if (!h) Py_RETURN_NONE;
+    Ref mx(ncall0(ammo.get(), "GetMaxTorpedoes"));
+    Ref r(mx ? ncall(ammo.get(), "SetAvailable", {mx.get()}) : nullptr);
+    return r ? none() : nullptr;
+}
+
+PyObject* ts_is_ammo_type_selectable(PyObject* self, PyObject* slot) {
+    const int ok = selectable(self, slot);
+    return ok < 0 ? nullptr : PyBool_FromLong(ok);
+}
+
+PyObject* ts_get_selectable_ammo_slots(PyObject* self, PyObject*) {
+    return selectable_slots(self);
+}
+
+PyObject* ts_get_current_ammo_slot(PyObject* self, PyObject*) {
+    std::int64_t s;
+    return current_slot(self, &s) < 0 ? nullptr : PyLong_FromLongLong(s);
+}
+
+PyObject* ts_add_ammo_type(PyObject* self, PyObject* ammo) {
+    Ref d(slots_dict(self));
+    if (!d) return nullptr;
+    Ref k(PyLong_FromSsize_t(PyDict_GET_SIZE(d.get())));
+    if (!k || PyDict_SetItem(d.get(), k.get(), ammo) < 0) return nullptr;
+    if (slots_write(self, "AddAmmoType", d.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// SetAmmoType(ammo_index, delayed_reload=1).
+PyObject* ts_set_ammo_type(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                           PyObject* kwnames) {
+    PyObject* index = nullptr;
+    PyObject* delayed = nullptr;
+    if (nargs >= 1) index = args[0];
+    if (nargs >= 2) delayed = args[1];
+    const Py_ssize_t nkw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
+    for (Py_ssize_t i = 0; i < nkw; ++i) {
+        PyObject* key = PyTuple_GET_ITEM(kwnames, i);
+        if (PyUnicode_CompareWithASCIIString(key, "ammo_index") == 0) index = args[nargs + i];
+        else if (PyUnicode_CompareWithASCIIString(key, "delayed_reload") == 0)
+            delayed = args[nargs + i];
+        else {
+            PyErr_Format(PyExc_TypeError, "SetAmmoType() got an unexpected keyword argument '%U'",
+                         key);
+            return nullptr;
+        }
+    }
+    if (index == nullptr || nargs > 2) {
+        PyErr_SetString(PyExc_TypeError, "SetAmmoType(ammo_index, delayed_reload=1)");
+        return nullptr;
+    }
+    Ref i(PyNumber_Long(index));
+    if (!i) return nullptr;
+    Ref r(ncall(self, "SetCurrentAmmoSlot", {i.get()}));
+    if (!r) return nullptr;
+    int d = 1;
+    if (delayed != nullptr && (d = PyObject_IsTrue(delayed)) < 0) return nullptr;
+    if (unload_all(self, !d) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ts_unload_all_tubes(PyObject* self, PyObject* reload_at_once) {
+    const int t = PyObject_IsTrue(reload_at_once);
+    if (t < 0 || unload_all(self, t != 0) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ts_get_ammo_type(PyObject* self, PyObject* slot_obj) {
+    std::int64_t slot;
+    if (to_int64(slot_obj, &slot) < 0) return nullptr;
+    return slot_lookup(self, slot);
+}
+
+PyObject* ts_get_current_ammo_type(PyObject* self, PyObject*) {
+    std::int64_t s;
+    if (current_slot(self, &s) < 0) return nullptr;
+    return slot_lookup(self, s);
+}
+
+PyObject* ts_set_current_ammo_slot(PyObject* self, PyObject* slot_obj) {
+    std::int64_t slot;
+    if (to_int64(slot_obj, &slot) < 0) return nullptr;
+    Ref d(slots_dict(self));
+    Ref k(d ? PyLong_FromLongLong(slot) : nullptr);
+    if (!k) return nullptr;
+    const int in = PyDict_Contains(d.get(), k.get());
+    if (in < 0) return nullptr;
+    if (!in) Py_RETURN_NONE;
+    std::int64_t previous;
+    if (current_slot(self, &previous) < 0) return nullptr;
+    if (set_selected(self, "SetCurrentAmmoSlot", slot) < 0) return nullptr;
+    if (announce_type_change(self, previous) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ts_cycle_ammo_type(PyObject* self, PyObject*) {
+    Ref slots(selectable_slots(self));
+    if (!slots) return nullptr;
+    const Py_ssize_t n = PyList_GET_SIZE(slots.get());
+    if (n <= 1) Py_RETURN_NONE;
+    std::int64_t current;
+    if (current_slot(self, &current) < 0) return nullptr;
+    Py_ssize_t idx = 0;
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        const long long v = PyLong_AsLongLong(PyList_GET_ITEM(slots.get(), i));
+        if (v == -1 && PyErr_Occurred()) return nullptr;
+        if (v == current) {
+            idx = i;
+            break;
+        }
+    }
+    const long long next = PyLong_AsLongLong(PyList_GET_ITEM(slots.get(), (idx + 1) % n));
+    if (next == -1 && PyErr_Occurred()) return nullptr;
+    if (set_selected(self, "CycleAmmoType", next) < 0) return nullptr;
+    if (announce_type_change(self, current) < 0) return nullptr;
+    if (unload_all(self, false) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* ts_set_skew_fire(PyObject* self, PyObject* flag) {
+    Ref n(sub::get_num_child_subsystems(self, nullptr));
+    if (!n) return nullptr;
+    const long k = PyLong_AsLong(n.get());
+    if (k == -1 && PyErr_Occurred()) return nullptr;
+    for (long i = 0; i < k; ++i) {
+        Ref idx(PyLong_FromLong(i));
+        if (!idx) return nullptr;
+        PyObject* a[1] = {idx.get()};
+        Ref w(sub::get_child_subsystem(self, a, 1, nullptr));
+        if (!w) return nullptr;
+        if (w.get() == Py_None) continue;
+        const int h = has(w.get(), "SetSkewFire");
+        if (h < 0) return nullptr;
+        if (!h) continue;
+        Ref r(ncall(w.get(), "SetSkewFire", {flag}));
+        if (!r) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+PyObject* ts_set_firing_chain_mode(PyObject* self, PyObject* n) {
+    Ref r(ws_set_firing_chain_mode(self, n));
+    if (!r) return nullptr;
+    Ref groups(ws_active_chain_groups(self, nullptr));
+    if (!groups) return nullptr;
+    bool single = PyList_GET_SIZE(groups.get()) == 1;
+    if (single) {
+        Ref z(PyLong_FromLong(0));
+        const int eq = z ? PyObject_RichCompareBool(PyList_GET_ITEM(groups.get(), 0), z.get(), Py_EQ)
+                         : -1;
+        if (eq < 0) return nullptr;
+        single = eq == 1;
+    }
+    Ref flag(PyLong_FromLong(single ? 0 : 1));
+    Ref s(flag ? ncall(self, "SetSkewFire", {flag.get()}) : nullptr);
+    return s ? none() : nullptr;
+}
+
+// _post_cant_fire: ET_CANT_FIRE, posted at once (unguarded, as the deleted
+// body: its consumers have never run).
+PyObject* ts_post_cant_fire(PyObject* self, PyObject*) {
+    Ref what(PyUnicode_FromString("ET_CANT_FIRE"));
+    Ref c(what ? mcall("engine.appc.effect_queue", "check_acting_directly", {what.get()}) : nullptr);
+    if (!c) return nullptr;
+    Ref ship(sub::get_parent_ship(self, nullptr));
+    if (!ship) return nullptr;
+    if (post("TGEvent_Create", "ET_CANT_FIRE", self, ship.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ═══ PhaserSystem ══════════════════════════════════════════════════════════
+
+PyObject* ps_set_power_level(PyObject* self, PyObject* v) {
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetPowerLevel", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemPhaserSystem* p = sub::part_mut<cb::SubsystemPhaserSystem>(*r, "SetPowerLevel");
+    if (p == nullptr) return nullptr;
+    p->_power_level = std::max<std::int64_t>(0, std::min<std::int64_t>(2, x));
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// `_aimed_weapon`: a plain value in the instance dict (0 unset).
+PyObject* ps_get_aimed_weapon(PyObject* self, PyObject*) {
+    PyObject* v = sh::slot_get(self, NM("_aimed_weapon"));
+    if (v != nullptr) return Py_NewRef(v);
+    return PyErr_Occurred() ? nullptr : PyLong_FromLong(0);
+}
+PyObject* ps_set_aimed_weapon(PyObject* self, PyObject* v) {
+    if (sh::main_only(self, "SetAimedWeapon") < 0) return nullptr;
+    Ref i(PyNumber_Long(v));
+    if (!i || sh::slot_set(self, NM("_aimed_weapon"), i.get()) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+namespace {
+int two(const char* what, Py_ssize_t nargs, PyObject* kwnames) {
+    if (nargs == 2 && (kwnames == nullptr || PyTuple_GET_SIZE(kwnames) == 0)) return 0;
+    PyErr_Format(PyExc_TypeError, "%s(ship, target)", what);
+    return -1;
+}
+}  // namespace
+
+// PhaserSystem._can_engage(ship, target): the global phaser range.
+PyObject* ps_can_engage(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (two("_can_engage", nargs, kwnames) < 0) return nullptr;
+    Ref range(mattr(WS, "PHASER_MAX_RANGE_GU"));
+    if (!range) return nullptr;
+    return mcall(WS, "_target_within_range_gu", {args[0], args[1], range.get()});
+}
+
+// _HeldFireWeaponSystem._can_engage: no gate.
+PyObject* held_can_engage(PyObject*, PyObject* const*, Py_ssize_t nargs, PyObject* kwnames) {
+    if (two("_can_engage", nargs, kwnames) < 0) return nullptr;
+    Py_RETURN_TRUE;
+}
+
+// ═══ TractorBeamSystem ═════════════════════════════════════════════════════
+
+PyObject* tbs_any_child_firing(PyObject* self, PyObject*) {
+    const int f = any_child_firing(self, false);
+    return f < 0 ? nullptr : PyBool_FromLong(f);
+}
+
+PyObject* tbs_wants_power(PyObject* self, PyObject*) {
+    Ref on(ncall0(self, "IsOn"));
+    if (!on) return nullptr;
+    const int t = PyObject_IsTrue(on.get());
+    if (t < 0) return nullptr;
+    if (!t) Py_RETURN_FALSE;
+    const int f = any_child_firing(self, false);
+    return f < 0 ? nullptr : PyBool_FromLong(f);
+}
+
+PyObject* tbs_set_mode(PyObject* self, PyObject* mode) {
+    std::int64_t m;
+    if (to_int64(mode, &m) < 0) return nullptr;
+    bool row;
+    Row* r = wr(self, "SetMode", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemTractorSystem* t = sub::part_mut<cb::SubsystemTractorSystem>(*r, "SetMode");
+    if (t == nullptr) return nullptr;
+    // A mode switch drops the captured engagement geometry.
+    if (m != t->_mode) {
+        t->engage_kind = 0;
+        t->engage_point = {0, 0, 0};
+    }
+    t->_mode = m;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+PyObject* tbs_is_engaged(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    return r == nullptr ? nullptr : PyLong_FromLong(r->wsys()._fire_held != 0 ? 1 : 0);
+}
+
+PyObject* tbs_is_firing(PyObject* self, PyObject*) {
+    const int f = any_child_firing(self, false);
+    return f < 0 ? nullptr : PyLong_FromLong(f ? 1 : 0);
+}
+
+namespace {
+// The firing-edge sync (gaps #8/#9): TRACTOR_STARTED / _STOPPED queued on a
+// crossing; a parentless system keeps its latch (the next sync sees it).
+// The C twin of K1's tractor_sync (k1_fire_control.cc): change both.
+int tractor_sync(PyObject* self) {
+    const int f = any_child_firing(self, false);
+    if (f < 0) return -1;
+    const Row* r = rd(self);
+    if (r == nullptr) return -1;
+    if ((f != 0) == (r->tractor_system()._was_firing != 0)) return 0;
+    Ref ship(sub::get_parent_ship(self, nullptr));
+    if (!ship) return -1;
+    if (ship.get() == Py_None) return 0;
+    bool row;
+    Row* w = wr(self, "_sync_firing_event", &row);
+    if (w == nullptr) return -1;
+    cb::SubsystemTractorSystem* t = sub::part_mut<cb::SubsystemTractorSystem>(*w, "StopFiring");
+    if (t == nullptr) return -1;
+    t->_was_firing = f != 0 ? 1 : 0;
+    sub::wrote(row);
+    void* ptrs[2] = {Py_NewRef(self), Py_NewRef(ship.get())};
+    effect_queue().append_objects(f != 0 ? EffectKind::TRACTOR_STARTED : EffectKind::TRACTOR_STOPPED,
+                                  std::span<void* const>(ptrs, 2));
+    return 0;
+}
+}  // namespace
+
+PyObject* tbs_stop_firing(PyObject* self, PyObject* const*, Py_ssize_t, PyObject*) {
+    {
+        bool row;
+        Row* r = wr(self, "StopFiring", &row);
+        if (r == nullptr) return nullptr;
+        cb::SubsystemTractorSystem* t = sub::part_mut<cb::SubsystemTractorSystem>(*r, "StopFiring");
+        if (t == nullptr) return nullptr;
+        t->engage_kind = 0;
+        t->engage_point = {0, 0, 0};
+        sub::wrote(row);
+    }
+    if (ws_stop_body(self) < 0 || tractor_sync(self) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+// ═══ TorpedoTube ═══════════════════════════════════════════════════════════
+
+namespace {
+constexpr double kLoaded = -1.0;  // _SLOT_LOADED
+
+cb::SubsystemTube* tube_w(PyObject* self, const char* method, bool* row) {
+    Row* r = wr(self, method, row);
+    return r == nullptr ? nullptr : sub::part_mut<cb::SubsystemTube>(*r, method);
+}
+
+// _resize_slots(n): both lists rebuilt to n, all loaded.
+int resize(PyObject* self, std::int64_t n) {
+    bool row;
+    cb::SubsystemTube* t = tube_w(self, "_resize_slots", &row);
+    if (t == nullptr) return -1;
+    n = std::max<std::int64_t>(0, n);
+    t->_reload_timers.assign(static_cast<std::size_t>(n), kLoaded);
+    t->_reload_advanced_at.assign(static_cast<std::size_t>(n), 0.0);
+    sub::wrote(row);
+    return 0;
+}
+
+// _ensure_slots: resized when either list disagrees with MaxReady.
+int ensure(PyObject* self) {
+    const Row* r = rd(self);
+    if (r == nullptr) return -1;
+    const cb::SubsystemTube& t = r->tube();
+    const auto mr = static_cast<std::size_t>(std::max<std::int64_t>(0, t._max_ready));
+    if (t._reload_timers.size() != static_cast<std::size_t>(t._max_ready) ||
+        t._reload_advanced_at.size() != static_cast<std::size_t>(t._max_ready) || t._max_ready < 0)
+        return resize(self, static_cast<std::int64_t>(mr));
+    return 0;
+}
+
+int set_slot(PyObject* self, std::size_t i, double timer, const double* advanced_at) {
+    bool row;
+    cb::SubsystemTube* t = tube_w(self, "_set_slot", &row);
+    if (t == nullptr) return -1;
+    if (i >= t->_reload_timers.size() ||
+        (advanced_at != nullptr && i >= t->_reload_advanced_at.size())) {
+        PyErr_SetString(PyExc_IndexError, "list assignment index out of range");
+        return -1;
+    }
+    t->_reload_timers[i] = timer;
+    if (advanced_at != nullptr) t->_reload_advanced_at[i] = *advanced_at;
+    sub::wrote(row);
+    return 0;
+}
+
+// _start_slot_cooldown(now).
+int start_cooldown(PyObject* self, double now) {
+    if (ensure(self) < 0) return -1;
+    const Row* r = rd(self);
+    if (r == nullptr) return -1;
+    const std::vector<double> timers = r->tube()._reload_timers;
+    for (std::size_t i = 0; i < timers.size(); ++i)
+        if (timers[i] == kLoaded) return set_slot(self, i, 0.0, &now);
+    return 0;
+}
+
+// _sync_slots_to_num_ready.
+int sync_slots(PyObject* self) {
+    if (ensure(self) < 0) return -1;
+    const Row* r = rd(self);
+    if (r == nullptr) return -1;
+    const std::vector<double> timers = r->tube()._reload_timers;
+    const std::int64_t target =
+        std::max<std::int64_t>(0, std::min<std::int64_t>(r->tube()._num_ready,
+                                                         static_cast<std::int64_t>(timers.size())));
+    std::vector<std::size_t> loaded, cooling;
+    for (std::size_t i = 0; i < timers.size(); ++i)
+        (timers[i] == kLoaded ? loaded : cooling).push_back(i);
+    if (static_cast<std::int64_t>(loaded.size()) > target) {
+        double now;
+        if (game_time(&now) < 0) return -1;
+        for (std::size_t j = static_cast<std::size_t>(target); j < loaded.size(); ++j)
+            if (set_slot(self, loaded[j], 0.0, &now) < 0) return -1;
+    } else if (static_cast<std::int64_t>(loaded.size()) < target) {
+        // Most progressed first; sorted() is stable, reverse=True keeps the
+        // original order among equal timers.
+        std::stable_sort(cooling.begin(), cooling.end(),
+                         [&](std::size_t a, std::size_t b) { return timers[a] > timers[b]; });
+        const std::size_t need = static_cast<std::size_t>(target) - loaded.size();
+        for (std::size_t j = 0; j < need && j < cooling.size(); ++j)
+            if (set_slot(self, cooling[j], kLoaded, nullptr) < 0) return -1;
+    }
+    return 0;
+}
+
+// _clamp_num_ready(v).
+int clamp_num_ready(PyObject* self, PyObject* v) {
+    std::int64_t x;
+    if (to_int64(v, &x) < 0) return -1;
+    bool row;
+    cb::SubsystemTube* t = tube_w(self, "SetNumReady", &row);
+    if (t == nullptr) return -1;
+    t->_num_ready = std::max<std::int64_t>(0, std::min(x, t->_max_ready));
+    sub::wrote(row);
+    return sync_slots(self);
+}
+
+// _reload_denied_by_ammo: 1 / 0 / -1.
+int reload_denied(PyObject* self) {
+    Ref parent(sub::get_parent_subsystem(self, nullptr));
+    if (!parent) return -1;
+    if (parent.get() == Py_None) return 0;
+    Ref ammo(ncall0(parent.get(), "GetCurrentAmmoType"));
+    if (!ammo) return -1;
+    if (ammo.get() == Py_None) return 0;
+    PyObject* uv = nullptr;  // getattr(ammo, "_unlimited", True)
+    if (opt_attr(ammo.get(), "_unlimited", &uv) < 0) return -1;
+    Ref u(uv != nullptr ? uv : Py_NewRef(Py_True));
+    const int unlimited = PyObject_IsTrue(u.get());
+    if (unlimited < 0) return -1;
+    if (unlimited) return 0;
+    Ref avail(ncall0(ammo.get(), "GetAvailable"));
+    if (!avail) return -1;
+    // _rounds_loaded_systemwide: every tube child's GetNumReady.
+    Ref kids(sh::children_tuple(parent.get()));
+    if (!kids) return -1;
+    Ref cls(mattr(WS, "TorpedoTube"));
+    if (!cls) return -1;
+    Ref total(PyLong_FromLong(0));
+    if (!total) return -1;
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(kids.get()); ++i) {
+        PyObject* c = PyTuple_GET_ITEM(kids.get(), i);
+        const int is = PyObject_IsInstance(c, cls.get());
+        if (is < 0) return -1;
+        if (!is) continue;
+        Ref nr(ncall0(c, "GetNumReady"));
+        if (!nr) return -1;
+        total.reset(PyNumber_Add(total.get(), nr.get()));
+        if (!total) return -1;
+    }
+    return PyObject_RichCompareBool(avail.get(), total.get(), Py_LE);
+}
+
+// ET_TORPEDO_FIRED, no source, the tube as destination (the unload's).
+int broadcast_unload(PyObject* self) {
+    return guarded(post("TGEvent_Create", "ET_TORPEDO_FIRED", nullptr, self),
+                   "ET_TORPEDO_FIRED (unload) broadcast");
+}
+}  // namespace
+
+PyObject* tt_resize_slots(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                          PyObject* kwnames) {
+    if (nargs > 1 || (kwnames != nullptr && PyTuple_GET_SIZE(kwnames) != 0)) {
+        PyErr_SetString(PyExc_TypeError, "_resize_slots(n=None)");
+        return nullptr;
+    }
+    std::int64_t n;
+    if (nargs == 0 || args[0] == Py_None) {
+        const Row* r = rd(self);
+        if (r == nullptr) return nullptr;
+        n = r->tube()._max_ready;
+    } else if (to_int64(args[0], &n) < 0) {
+        return nullptr;
+    }
+    return resize(self, n) < 0 ? nullptr : none();
+}
+
+PyObject* tt_set_slot(PyObject* self, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    if (nargs < 2 || nargs > 3 || (kwnames != nullptr && PyTuple_GET_SIZE(kwnames) != 0)) {
+        PyErr_SetString(PyExc_TypeError, "_set_slot(i, timer, advanced_at=None)");
+        return nullptr;
+    }
+    std::int64_t i;
+    double timer, adv = 0.0;
+    if (to_int64(args[0], &i) < 0 || to_double(args[1], &timer) < 0) return nullptr;
+    const bool has_adv = nargs == 3 && args[2] != Py_None;
+    if (has_adv && to_double(args[2], &adv) < 0) return nullptr;
+    if (i < 0) {
+        PyErr_SetString(PyExc_IndexError, "list assignment index out of range");
+        return nullptr;
+    }
+    return set_slot(self, static_cast<std::size_t>(i), timer, has_adv ? &adv : nullptr) < 0
+               ? nullptr
+               : none();
+}
+
+PyObject* tt_restart_reloading_slots(PyObject* self, PyObject* now_obj) {
+    double now;
+    if (to_double(now_obj, &now) < 0 || ensure(self) < 0) return nullptr;
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<double> timers = r->tube()._reload_timers;
+    for (std::size_t i = 0; i < timers.size(); ++i)
+        if (timers[i] != kLoaded && set_slot(self, i, 0.0, &now) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* tt_set_num_ready(PyObject* self, PyObject* v) {
+    return clamp_num_ready(self, v) < 0 ? nullptr : none();
+}
+
+PyObject* tt_inc_num_ready(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    Ref v(PyLong_FromLongLong(r->tube()._num_ready + 1));
+    return v && clamp_num_ready(self, v.get()) == 0 ? none() : nullptr;
+}
+
+PyObject* tt_dec_num_ready(PyObject* self, PyObject*) {
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    Ref v(PyLong_FromLongLong(r->tube()._num_ready - 1));
+    return v && clamp_num_ready(self, v.get()) == 0 ? none() : nullptr;
+}
+
+PyObject* tt_set_last_fire_time(PyObject* self, PyObject* v) {
+    double x;
+    if (to_double(v, &x) < 0) return nullptr;
+    bool row;
+    cb::SubsystemTube* t = tube_w(self, "SetLastFireTime", &row);
+    if (t == nullptr) return nullptr;
+    t->_last_fire_time = x;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// ReloadTorpedo: one round into the longest-cooling slot, then
+// ET_TORPEDO_RELOAD (TORPEDO_RELOAD queued while deferring).
+PyObject* tt_reload_torpedo(PyObject* self, PyObject*) {
+    if (ensure(self) < 0) return nullptr;
+    {
+        const Row* r = rd(self);
+        if (r == nullptr) return nullptr;
+        if (r->tube()._num_ready >= r->tube()._max_ready) Py_RETURN_NONE;
+    }
+    const int denied = reload_denied(self);
+    if (denied < 0) return nullptr;
+    if (denied) Py_RETURN_NONE;
+    const Row* r = rd(self);
+    if (r == nullptr) return nullptr;
+    const std::vector<double> timers = r->tube()._reload_timers;
+    std::int64_t oldest_i = -1;
+    double oldest_t = 0.0;
+    for (std::size_t i = 0; i < timers.size(); ++i) {
+        if (timers[i] == kLoaded) continue;
+        if (oldest_i < 0 || timers[i] > oldest_t) {
+            oldest_i = static_cast<std::int64_t>(i);
+            oldest_t = timers[i];
+        }
+    }
+    if (oldest_i < 0) Py_RETURN_NONE;
+    if (set_slot(self, static_cast<std::size_t>(oldest_i), kLoaded, nullptr) < 0) return nullptr;
+    bool row;
+    cb::SubsystemTube* t = tube_w(self, "ReloadTorpedo", &row);
+    if (t == nullptr) return nullptr;
+    t->_num_ready += 1;
+    sub::wrote(row);
+    if (effect(EffectKind::TORPEDO_RELOAD, {self}) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* tt_unload_torpedo(PyObject* self, PyObject*) {
+    {
+        bool row;
+        cb::SubsystemTube* t = tube_w(self, "UnloadTorpedo", &row);
+        if (t == nullptr) return nullptr;
+        if (t->_num_ready <= 0) Py_RETURN_NONE;
+        t->_num_ready -= 1;
+        sub::wrote(row);
+    }
+    double now;
+    if (game_time(&now) < 0 || start_cooldown(self, now) < 0) return nullptr;
+    if (broadcast_unload(self) < 0) return nullptr;
+    Py_RETURN_NONE;
+}
+
+PyObject* tt_set_skew_fire(PyObject* self, PyObject* flag) {
+    std::int64_t t;
+    if (sub::to_truth(flag, &t) < 0) return nullptr;
+    bool row;
+    cb::SubsystemTube* tb = tube_w(self, "SetSkewFire", &row);
+    if (tb == nullptr) return nullptr;
+    tb->_skew_fire = t;
+    sub::wrote(row);
+    Py_RETURN_NONE;
+}
+
+// ═══ The deliveries ════════════════════════════════════════════════════════
+
+namespace {
+
+PyObject* op(PyObject* ops, Py_ssize_t i) { return PyTuple_GET_ITEM(ops, i); }
+
+int need(PyObject* ops, Py_ssize_t n, const char* kind) {
+    if (PyTuple_GET_SIZE(ops) == n) return 0;
+    PyErr_Format(PyExc_TypeError, "%s delivery takes %zd operands (%zd given)", kind, n,
+                 PyTuple_GET_SIZE(ops));
+    return -1;
+}
+
+// The deleted `_post_weapon_fired(weapon, target)`.
+int post_weapon_fired(PyObject* weapon, PyObject* target) {
+    if (effect_drain::deferring()) {
+        void* ptrs[2] = {Py_NewRef(weapon), Py_NewRef(target)};
+        effect_queue().append_objects(EffectKind::WEAPON_FIRED, std::span<void* const>(ptrs, 2));
+        return 0;
+    }
+    Ref ship(sub::climb_to_ship(weapon, nullptr));
+    int rc = ship ? 0 : -1;
+    if (rc == 0) rc = post("TGObjPtrEvent_Create", "ET_WEAPON_FIRED", weapon, ship.get(), target);
+    return guarded(rc, "ET_WEAPON_FIRED broadcast");
+}
+
+// `queued(kind, obj)`: appended while deferring (1), else 0.
+int queued(EffectKind k, std::initializer_list<PyObject*> objs) {
+    if (!effect_drain::deferring()) return 0;
+    void* ptrs[EffectEntry::kMaxOperands];
+    std::size_t n = 0;
+    for (PyObject* o : objs) ptrs[n++] = Py_NewRef(o);
+    effect_queue().append_objects(k, std::span<void* const>(ptrs, n));
+    return 1;
+}
+
+int torpedo_fired(PyObject* tube, PyObject* torp) {
+    if (torp == Py_None) return 0;
+    if (queued(EffectKind::TORPEDO_FIRED, {tube, torp})) return 0;
+    return guarded(post("TGEvent_Create", "ET_TORPEDO_FIRED", torp, tube),
+                   "ET_TORPEDO_FIRED broadcast");
+}
+
+int b_weapon_fired(PyObject* ops) {
+    if (need(ops, 2, "WEAPON_FIRED") < 0) return -1;
+    return post_weapon_fired(op(ops, 0), op(ops, 1));
+}
+
+int b_weapon_fire_failed(PyObject* ops) {
+    if (need(ops, 1, "WEAPON_FIRE_FAILED") < 0) return -1;
+    PyObject* tube = op(ops, 0);
+    if (queued(EffectKind::WEAPON_FIRE_FAILED, {tube})) return 0;
+    return guarded(post("TGEvent_Create", "ET_WEAPON_FIRE_FAILED", nullptr, tube),
+                   "ET_WEAPON_FIRE_FAILED broadcast");
+}
+
+int b_torpedo_fired(PyObject* ops) {
+    if (need(ops, 2, "TORPEDO_FIRED") < 0) return -1;
+    return torpedo_fired(op(ops, 0), op(ops, 1));
+}
+
+int b_ammo_consumed(PyObject* ops) {
+    if (need(ops, 1, "AMMO_CONSUMED") < 0) return -1;
+    PyObject* tube = op(ops, 0);
+    if (queued(EffectKind::AMMO_CONSUMED, {tube})) return 0;
+    Ref ship(sub::climb_to_ship(tube, nullptr));
+    if (!ship) return -1;
+    const int p = is_player(ship.get());
+    if (p <= 0) return p;
+    return guarded(post("TGEvent_Create", "ET_TORPEDO_AMMO_CONSUMED", tube, ship.get()),
+                   "ET_TORPEDO_AMMO_CONSUMED broadcast");
+}
+
+int b_torpedo_reload(PyObject* ops) {
+    if (need(ops, 1, "TORPEDO_RELOAD") < 0) return -1;
+    PyObject* tube = op(ops, 0);
+    if (queued(EffectKind::TORPEDO_RELOAD, {tube})) return 0;
+    return guarded(post("TGEvent_Create", "ET_TORPEDO_RELOAD", nullptr, tube),
+                   "ET_TORPEDO_RELOAD broadcast");
+}
+
+// WATCH(watcher | weapon, old, new): a kernel's names the weapon, whose
+// watcher is read NOW; the checks crossed fire (FloatRangeWatcher, the
+// SDK's range handlers).
+int b_watch(PyObject* ops) {
+    if (need(ops, 3, "WATCH") < 0) return -1;
+    Ref frw(mattr("engine.appc.float_range_watcher", "FloatRangeWatcher"));
+    if (!frw) return -1;
+    PyObject* w0 = op(ops, 0);
+    const int is = PyObject_IsInstance(w0, frw.get());
+    if (is < 0) return -1;
+    Ref watcher(is ? Py_NewRef(w0) : PyObject_GetAttrString(w0, "_charge_watcher"));
+    if (!watcher) return -1;
+    Ref r(PyObject_CallMethod(watcher.get(), "_fire_crossed", "OO", op(ops, 1), op(ops, 2)));
+    return r ? 0 : -1;
+}
+
+// LOOP_STOP(bank): stop and drop the looped fire sound (`_loop_handle`).
+int b_loop_stop(PyObject* ops) {
+    if (need(ops, 1, "LOOP_STOP") < 0) return -1;
+    PyObject* bank = op(ops, 0);
+    PyObject* h = sh::slot_get(bank, NM("_loop_handle"));
+    if (h == nullptr) return PyErr_Occurred() ? -1 : 0;
+    if (h == Py_None) return 0;
+    Ref handle_ref(Py_NewRef(h));
+    Ref r(PyObject_CallMethod(handle_ref.get(), "Stop", nullptr));
+    if (!r) return -1;
+    return sh::slot_set(bank, NM("_loop_handle"), Py_None);
+}
+
+// The firing ship's scene node: parent system -> its ship -> GetNode().
+PyObject* firing_ship_node(PyObject* bank) {
+    Ref parent(sub::get_parent_subsystem(bank, nullptr));
+    if (!parent) return nullptr;
+    if (parent.get() == Py_None) Py_RETURN_NONE;
+    const int hp = has(parent.get(), "GetParentShip");
+    if (hp < 0) return nullptr;
+    if (!hp) Py_RETURN_NONE;
+    Ref ship(ncall0(parent.get(), "GetParentShip"));
+    if (!ship) return nullptr;
+    if (ship.get() == Py_None) Py_RETURN_NONE;
+    Ref getter(getattr_none(ship.get(), "GetNode"));
+    if (!getter) return nullptr;
+    if (getter.get() == Py_None) Py_RETURN_NONE;
+    return PyObject_CallNoArgs(getter.get());
+}
+
+// _is_local_player_ship: the bank's system's ship is the current game's
+// player. 1 / 0 / -1.
+int local_player(PyObject* bank) {
+    Ref parent(sub::get_parent_subsystem(bank, nullptr));
+    if (!parent) return -1;
+    if (parent.get() == Py_None) return 0;
+    const int hp = has(parent.get(), "GetParentShip");
+    if (hp <= 0) return hp;
+    Ref ship(ncall0(parent.get(), "GetParentShip"));
+    if (!ship) return -1;
+    if (ship.get() == Py_None) return 0;
+    Ref app(PyImport_ImportModule("App"));
+    Ref game, player;
+    if (app) {
+        const int hg = PyObject_HasAttrString(app.get(), "Game_GetCurrentGame");
+        game.reset(hg ? PyObject_CallMethod(app.get(), "Game_GetCurrentGame", nullptr)
+                      : Py_NewRef(Py_None));
+        if (game && game.get() != Py_None) {
+            const int gp = PyObject_HasAttrString(game.get(), "GetPlayer");
+            player.reset(gp ? PyObject_CallMethod(game.get(), "GetPlayer", nullptr)
+                            : Py_NewRef(Py_None));
+        } else if (game) {
+            player.reset(Py_NewRef(Py_None));
+        }
+    }
+    if (!player) {
+        if (!PyErr_ExceptionMatches(PyExc_Exception)) return -1;
+        PyErr_Clear();
+        return 0;
+    }
+    return player.get() != Py_None && player.get() == ship.get() ? 1 : 0;
+}
+
+// The deleted `_play_fire_sfx`: the Start one-shot and the Loop, attached
+// to the firing ship's node at the voice priority.
+int b_fire_sound(PyObject* ops) {
+    if (need(ops, 1, "FIRE_SOUND") < 0) return -1;
+    PyObject* bank = op(ops, 0);
+    Ref prop(ncall0(bank, "GetProperty"));
+    if (!prop) return -1;
+    // _resolve_fire_sound(prop)
+    Ref name;
+    if (prop.get() == Py_None) {
+        name.reset(PyUnicode_FromString(""));
+    } else {
+        const int hf = has(prop.get(), "GetFireSound");
+        if (hf < 0) return -1;
+        if (!hf) {
+            name.reset(PyUnicode_FromString(""));
+        } else {
+            Ref v(ncall0(prop.get(), "GetFireSound"));
+            if (!v) return -1;
+            const int t = PyObject_IsTrue(v.get());
+            if (t < 0) return -1;
+            name.reset(t ? v.release() : PyUnicode_FromString(""));
+        }
+    }
+    if (!name) return -1;
+    const int nt = PyObject_IsTrue(name.get());
+    if (nt <= 0) return nt;
+    Ref mgr_cls(mattr("engine.audio.tg_sound", "TGSoundManager"));
+    Ref mgr(mgr_cls ? PyObject_CallMethod(mgr_cls.get(), "instance", nullptr) : nullptr);
+    if (!mgr) return -1;
+    Ref node(firing_ship_node(bank));
+    if (!node) return -1;
+    const int lp = local_player(bank);
+    if (lp < 0) return -1;
+    Ref priority(lp ? mattr(WS, "LOCAL_FIRE_PRIORITY")
+                    : PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(bank)),
+                                             "REMOTE_FIRE_PRIORITY"));
+    if (!priority) return -1;
+    Ref start_name(PyUnicode_FromFormat("%U Start", name.get()));
+    if (!start_name) return -1;
+    Ref start(PyObject_CallMethod(mgr.get(), "GetSound", "O", start_name.get()));
+    if (!start) return -1;
+    if (start.get() == Py_None) {
+        start.reset(PyObject_CallMethod(mgr.get(), "GetSound", "O", name.get()));
+        if (!start) return -1;
+    }
+    Ref kw(PyDict_New());
+    if (!kw || PyDict_SetItemString(kw.get(), "attach_node", node.get()) < 0) return -1;
+    Ref empty(PyTuple_New(0));
+    if (!empty) return -1;
+    if (start.get() != Py_None) {
+        Ref r(PyObject_CallMethod(start.get(), "SetPriority", "O", priority.get()));
+        Ref play(r ? PyObject_GetAttrString(start.get(), "Play") : nullptr);
+        Ref pr(play ? PyObject_Call(play.get(), empty.get(), kw.get()) : nullptr);
+        if (!pr) return -1;
+    }
+    Ref loop_name(PyUnicode_FromFormat("%U Loop", name.get()));
+    if (!loop_name) return -1;
+    Ref loop(PyObject_CallMethod(mgr.get(), "GetSound", "O", loop_name.get()));
+    if (!loop) return -1;
+    if (loop.get() != Py_None) {
+        Ref step(mattr(WS, "CO_FIRED_PRIORITY_STEP"));
+        Ref lower(step ? PyNumber_Subtract(priority.get(), step.get()) : nullptr);
+        if (!lower) return -1;
+        Ref r(PyObject_CallMethod(loop.get(), "SetLooping", "O", Py_True));
+        if (r) r.reset(PyObject_CallMethod(loop.get(), "SetPriority", "O", lower.get()));
+        Ref play(r ? PyObject_GetAttrString(loop.get(), "Play") : nullptr);
+        Ref handle(play ? PyObject_Call(play.get(), empty.get(), kw.get()) : nullptr);
+        if (!handle || sh::slot_set(bank, NM("_loop_handle"), handle.get()) < 0) return -1;
+    }
+    if (start.get() == Py_None && loop.get() == Py_None) {
+        Ref lower(PyObject_CallMethod(name.get(), "lower", nullptr));
+        if (!lower) return -1;
+        const int is_null = PyUnicode_CompareWithASCIIString(lower.get(), "(null)") == 0;
+        if (!is_null) {
+            Ref key(Py_BuildValue("(sO)", "fire sound", name.get()));
+            Ref msg(key ? PyUnicode_FromFormat(
+                              "fire sound %R not registered -- those weapons fire silently",
+                              name.get())
+                        : nullptr);
+            Ref r(msg ? mcall(WS, "_announce_once", {key.get(), msg.get()}) : nullptr);
+            if (!r) return -1;
+        }
+    }
+    return 0;
+}
+
+// ── SPAWN: the launch (effect_queue._spawn; spec 2026-11-02-combat-launch-
+// deferral §4.1) ────────────────────────────────────────────────────────────
+// (launcher, kind, ship, set, module, target, px, py, pz, has_velocity, vx,
+// vy, vz, has_offset, ox, oy, oz, drf, damage_scale, fired_at). The torpedo
+// is held by `torp` across every callout below: a set-entry handler that
+// deletes it (ET_TORPEDO_ENTERED_SET) leaves the body a live reference to a
+// dead torpedo, never freed memory (Review Focus 4).
+
+constexpr long kSpawnPulse = 1;
+
+int play_launch_sound(PyObject* mod, PyObject* torp) {
+    const int hl = PyObject_HasAttrString(mod, "GetLaunchSound");
+    if (!hl) return 0;
+    Ref name(PyObject_CallMethod(mod, "GetLaunchSound", nullptr));
+    if (!name) return -1;
+    const int t = PyObject_IsTrue(name.get());
+    if (t <= 0) return t;
+    Ref mgr_cls(mattr("engine.audio.tg_sound", "TGSoundManager"));
+    Ref mgr(mgr_cls ? PyObject_CallMethod(mgr_cls.get(), "instance", nullptr) : nullptr);
+    Ref snd(mgr ? PyObject_CallMethod(mgr.get(), "GetSound", "O", name.get()) : nullptr);
+    if (!snd) return -1;
+    if (snd.get() == Py_None) return 0;
+    Ref node(PyObject_CallMethod(torp, "GetNode", nullptr));
+    if (!node) return -1;
+    if (node.get() == Py_None) return 0;
+    Ref r(PyObject_CallMethod(snd.get(), "AttachToNode", "O", node.get()));
+    if (!r) return -1;
+    r.reset(PyObject_CallMethod(snd.get(), "Play", nullptr));
+    return r ? 0 : -1;
+}
+
+PyObject* point(double x, double y, double z) {
+    Ref cls(mattr("engine.appc.math", "TGPoint3"));
+    if (!cls) return nullptr;
+    Ref a(PyFloat_FromDouble(x)), b(PyFloat_FromDouble(y)), c(PyFloat_FromDouble(z));
+    if (!a || !b || !c) return nullptr;
+    return call(cls.get(), {a.get(), b.get(), c.get()});
+}
+
+int fl(PyObject* o, double* out) { return to_double(o, out); }
+
+int b_spawn(PyObject* ops) {
+    if (need(ops, 20, "SPAWN") < 0) return -1;
+    PyObject* launcher = op(ops, 0);
+    PyObject* ship = op(ops, 2);
+    PyObject* kset = op(ops, 3);
+    PyObject* mod = op(ops, 4);
+    PyObject* target = op(ops, 5);
+    Ref kind_i(PyNumber_Long(op(ops, 1)));  // int(kind)
+    if (!kind_i) return -1;
+    const long kind = PyLong_AsLong(kind_i.get());
+    if (kind == -1 && PyErr_Occurred()) return -1;
+    double px, py, pz, vx, vy, vz, ox, oy, oz, drf, scale;
+    if (fl(op(ops, 6), &px) < 0 || fl(op(ops, 7), &py) < 0 || fl(op(ops, 8), &pz) < 0 ||
+        fl(op(ops, 10), &vx) < 0 || fl(op(ops, 11), &vy) < 0 || fl(op(ops, 12), &vz) < 0 ||
+        fl(op(ops, 14), &ox) < 0 || fl(op(ops, 15), &oy) < 0 || fl(op(ops, 16), &oz) < 0 ||
+        fl(op(ops, 17), &drf) < 0 || fl(op(ops, 18), &scale) < 0)
+        return -1;
+    const int has_velocity = PyObject_IsTrue(op(ops, 9));
+    const int has_offset = PyObject_IsTrue(op(ops, 13));
+    if (has_velocity < 0 || has_offset < 0) return -1;
+    PyObject* fired_at = op(ops, 19);
+    if (mod == Py_None) {
+        PyErr_SetString(PyExc_RuntimeError,
+                         "combat SPAWN: no module (a launch is deferred only with its module "
+                         "resolved)");
+        return -1;
+    }
+    // _new_projectile: the Torpedo, its source and position, then the SDK
+    // projectile module's Create (a callout).
+    Ref torp_cls(mattr("engine.appc.projectiles", "Torpedo"));
+    Ref torp(torp_cls ? PyObject_CallNoArgs(torp_cls.get()) : nullptr);
+    if (!torp) return -1;
+    if (PyObject_SetAttrString(torp.get(), "_source_ship", ship) < 0) return -1;
+    {
+        Ref r(PyObject_CallMethod(torp.get(), "SetTranslateXYZ", "ddd", px, py, pz));
+        if (!r) return -1;
+    }
+    {
+        Ref create(PyObject_GetAttrString(mod, "Create"));
+        Ref r(create ? PyObject_CallOneArg(create.get(), torp.get()) : nullptr);
+        if (!r) return -1;
+    }
+    // _launch_projectile: the fire-time values, then the set join and the
+    // launch sound.
+    if (drf > 0.0) {
+        Ref d(PyFloat_FromDouble(drf));
+        if (!d || PyObject_SetAttrString(torp.get(), "_damage_radius_factor", d.get()) < 0)
+            return -1;
+    }
+    if (has_velocity) {
+        Ref v(point(vx, vy, vz));
+        if (!v || PyObject_SetAttrString(torp.get(), "_velocity", v.get()) < 0) return -1;
+    }
+    if (target != Py_None) {
+        if (PyObject_SetAttrString(torp.get(), "_target_ship", target) < 0) return -1;
+        Ref off(has_offset ? point(ox, oy, oz) : Py_NewRef(Py_None));
+        Ref r(off ? PyObject_CallMethod(torp.get(), "_set_launch_offset", "O", off.get()) : nullptr);
+        if (!r) return -1;
+    } else if (PyObject_SetAttrString(torp.get(), "_target_ship", Py_None) < 0) {
+        return -1;
+    }
+    {
+        Ref r(mcall("engine.appc.projectiles", "register", {torp.get(), kset}));
+        if (!r) return -1;
+    }
+    if (play_launch_sound(mod, torp.get()) < 0) return -1;
+    if (kind == kSpawnPulse) {
+        // The bolt's damage scaled after the set join (its handlers saw the
+        // module's), then the shot's ET_WEAPON_FIRED.
+        Ref dmg(PyObject_GetAttrString(torp.get(), "_damage"));
+        Ref df(dmg ? PyNumber_Float(dmg.get()) : nullptr);
+        Ref s(df ? PyFloat_FromDouble(scale) : nullptr);
+        Ref scaled(s ? PyNumber_Multiply(df.get(), s.get()) : nullptr);
+        if (!scaled || PyObject_SetAttrString(torp.get(), "_damage", scaled.get()) < 0) return -1;
+        // The shot's ET_WEAPON_FIRED: WEAPON_FIRED's producer acting now
+        // (queued while deferring), as the deleted spawn_launch called it.
+        Ref wops(PyTuple_Pack(2, launcher, fired_at));
+        return wops ? effect_drain::deliver_now(EffectKind::WEAPON_FIRED, wops.get()) : -1;
+    }
+    return torpedo_fired(launcher, torp.get());
+}
+
+struct Body {
+    EffectKind kind;
+    effect_drain::NativeBody fn;
+};
+const Body kBodies[] = {
+    {EffectKind::FIRE_SOUND, &b_fire_sound},
+    {EffectKind::LOOP_STOP, &b_loop_stop},
+    {EffectKind::WEAPON_FIRED, &b_weapon_fired},
+    {EffectKind::WEAPON_FIRE_FAILED, &b_weapon_fire_failed},
+    {EffectKind::TORPEDO_FIRED, &b_torpedo_fired},
+    {EffectKind::AMMO_CONSUMED, &b_ammo_consumed},
+    {EffectKind::TORPEDO_RELOAD, &b_torpedo_reload},
+    {EffectKind::WATCH, &b_watch},
+    {EffectKind::SPAWN, &b_spawn},
+};
+
+// ── The weapon constructors' record defaults (weapon_init) ────────────────
+
+enum InitKind : long {
+    kInitWeapon = 0,      // Weapon (a tube's base)
+    kInitSystem = 1,      // WeaponSystem
+    kInitTorpedoSys = 2,  // TorpedoSystem
+    kInitPhaserSys = 3,   // PhaserSystem
+    kInitTractorSys = 4,  // TractorBeamSystem
+    kInitEnergy = 5,      // PhaserBank, TractorBeam (energy weapon state)
+    kInitPulse = 6,       // PulseWeapon
+    kInitTube = 7,        // TorpedoTube
+};
+
+// weapon_init(obj, kind): the deleted __init__ bodies' field writes, after
+// super().__init__ (the record's parts and kind made, each value as the
+// body wrote it).
+PyObject* py_weapon_init(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "weapon_init(obj, kind)");
+        return nullptr;
+    }
+    PyObject* self = args[0];
+    const long kind = PyLong_AsLong(args[1]);
+    if (kind == -1 && PyErr_Occurred()) return nullptr;
+    bool row;
+    Row* r = wr(self, "__init__", &row);
+    if (r == nullptr) return nullptr;
+    cb::SubsystemWeapon& w = r->weapon_mut();
+    w._firing = 0;
+    w._target = -1;
+    w._target_offset = {0, 0, 0};
+    w.target_offset_set = false;
+    w.target_offset_src = -1;
+    w._fire_timer = 0.0;
+    if (kind != kInitWeapon && kind != kInitTube) {
+        cb::SubsystemWeaponSystem& s = r->wsys_mut();
+        s._force_update = 0;
+        s._group_fire_mode = 0;
+        s._last_weapon_idx = -1;
+        s._firing_chain_mode = 0;
+        s._last_group_fired = -1;
+        s._target_list.clear();
+        s._fire_held = 0;
+        s._held_target = -1;
+        s.held_offset_set = false;
+        s._single_fire = 0;
+    }
+    switch (kind) {
+        case kInitTorpedoSys: {
+            auto* t = sub::part_mut<cb::SubsystemTorpedoSystem>(*r, "__init__");
+            if (t == nullptr) return nullptr;
+            t->_ammo_by_slot.clear();
+            t->_selected_slot = -1;
+            t->_last_system_fire_time = -1000.0;
+            break;
+        }
+        case kInitPhaserSys: {
+            auto* p = sub::part_mut<cb::SubsystemPhaserSystem>(*r, "__init__");
+            if (p == nullptr) return nullptr;
+            p->_power_level = 2;  // PP_HIGH
+            break;
+        }
+        case kInitTractorSys: {
+            auto* t = sub::part_mut<cb::SubsystemTractorSystem>(*r, "__init__");
+            if (t == nullptr) return nullptr;
+            t->_mode = 0;
+            t->engage_kind = 0;
+            t->_was_firing = 0;
+            t->_next_emitter_index = 0;
+            break;
+        }
+        case kInitEnergy:
+        case kInitPulse: {
+            cb::SubsystemEnergyWeapon* e =
+                kind == kInitPulse ? sub::part_mut<cb::SubsystemPulseWeapon>(*r, "__init__")
+                                   : sub::part_mut<cb::SubsystemEnergyWeapon>(*r, "__init__");
+            if (e == nullptr) return nullptr;
+            e->_max_charge = e->_min_firing_charge = e->_normal_discharge_rate = 0.0;
+            e->_recharge_rate = e->_charge_level = 0.0;
+            e->_power_setting = 1;  // _DEFAULT_POWER_SETTING (MED)
+            e->_beam_on_countdown = e->_dwell = 0.0;
+            e->_depleted = 0;
+            if (kind == kInitPulse) {
+                auto* p = static_cast<cb::SubsystemPulseWeapon*>(e);
+                p->_cooldown_time = 0.0;
+                p->_cooldown_remaining = 0.0;
+            }
+            break;
+        }
+        case kInitTube: {
+            auto* t = sub::part_mut<cb::SubsystemTube>(*r, "__init__");
+            if (t == nullptr) return nullptr;
+            t->_num_ready = 0;
+            t->_last_fire_time = -1000.0;
+            t->_immediate_delay = 0.0;
+            t->_reload_delay = 0.0;
+            t->_max_ready = 0;
+            t->_reload_timers.clear();
+            t->_reload_advanced_at.clear();
+            t->_skew_fire = 0;
+            break;
+        }
+        default:
+            break;
+    }
+    sub::wrote(row);
+    if (kind == kInitEnergy || kind == kInitPulse)
+        if (sh::slot_set(self, NM("_loop_handle"), Py_None) < 0) return nullptr;
+    if (kind != kInitWeapon && kind != kInitTube) {
+        Ref zero(PyLong_FromLong(0));
+        if (!zero || sh::slot_set(self, NM("_weapon_system_type"), zero.get()) < 0) return nullptr;
+        // WeaponSystem's plain round-robin cursor (a tractor system's is
+        // its record's).
+        if (kind != kInitTractorSys &&
+            sh::slot_set(self, NM("_next_emitter_index"), zero.get()) < 0)
+            return nullptr;
+    }
+    if (kind == kInitPhaserSys) {
+        Ref zero(PyLong_FromLong(0));
+        if (!zero || sh::slot_set(self, NM("_aimed_weapon"), zero.get()) < 0) return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// weapon_tube_fit_slots(tube, n): both reload-slot lists rebuilt to n (all
+// loaded) only when either length differs (the kept `_max_ready` field's
+// resize, native_combat.OwnedMaxReady).
+PyObject* py_fit_slots(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "weapon_tube_fit_slots(tube, n)");
+        return nullptr;
+    }
+    std::int64_t n;
+    if (to_int64(args[1], &n) < 0) return nullptr;
+    n = std::max<std::int64_t>(0, n);
+    const Row* r = rd(args[0]);
+    if (r == nullptr) return nullptr;
+    if (r->tube()._reload_timers.size() == static_cast<std::size_t>(n) &&
+        r->tube()._reload_advanced_at.size() == static_cast<std::size_t>(n))
+        Py_RETURN_NONE;
+    return resize(args[0], n) < 0 ? nullptr : none();
+}
+
+// weapon_tractor_sync(system): TractorBeamSystem's firing-edge sync (the
+// tests' and K1's Python-side callers).
+PyObject* py_tractor_sync(PyObject*, PyObject* sys) {
+    return tractor_sync(sys) < 0 ? nullptr : none();
+}
+
+PyMethodDef kDefs[] = {
+    {"weapon_init", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_weapon_init)),
+     METH_FASTCALL,
+     "weapon_init(obj, kind): a weapon constructor's record defaults (weapons_native.h)."},
+    {"weapon_tube_fit_slots",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&py_fit_slots)), METH_FASTCALL,
+     "weapon_tube_fit_slots(tube, n): the slot lists fitted to n (weapons_native.h)."},
+    {"weapon_tractor_sync", &py_tractor_sync, METH_O,
+     "weapon_tractor_sync(system): the tractor system's firing-edge sync (weapons_native.h)."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+}  // namespace
+
+int install(PyObject* module) {
+    for (const Body& b : kBodies) effect_drain::set_native_body(b.kind, b.fn);
+    PyObject* mod_name = PyModule_GetNameObject(module);
+    if (mod_name == nullptr) return -1;
+    for (PyMethodDef* d = kDefs; d->ml_name != nullptr; ++d) {
+        PyObject* f = PyCFunction_NewEx(d, nullptr, mod_name);
+        if (f == nullptr || PyModule_AddObject(module, d->ml_name, f) < 0) {
+            Py_XDECREF(f);
+            Py_DECREF(mod_name);
+            return -1;
+        }
+    }
+    Py_DECREF(mod_name);
+    return 0;
+}
+
+
+namespace shared {
+int set_flag(PyObject* sys, int which) {
+    bool row;
+    Row* r = wr(sys, "StartFiring", &row);
+    if (r == nullptr) return -1;
+    if (which == 0) r->wsys_mut()._fire_held = 1;
+    else r->wsys_mut()._force_update = 1;
+    sub::wrote(row);
+    return 0;
+}
+int set_held_target(PyObject* sys, PyObject* value) {
+    return ref_write(sys, "StartFiring", "_held_target_keep", value,
+                     [](Row& r, std::int64_t h) { r.wsys_mut()._held_target = h; });
+}
+int set_held_offset(PyObject* sys, PyObject* value) {
+    return offset_write(sys, "StartFiring", cb::Field::_held_offset, value);
+}
+int add_target(PyObject* sys, PyObject* target) {
+    PyObject* r = ws_add_target(sys, target);
+    if (r == nullptr) return -1;
+    Py_DECREF(r);
+    return 0;
+}
+int target_members(PyObject* sys, PyObject** out) {
+    *out = list_members(sys);
+    return *out == nullptr ? -1 : 0;
+}
+}  // namespace shared
+
+// ── The test-only members ──────────────────────────────────────────────────
+
+PyObject* member_get(PyObject* sub, const char* name) {
+    const Row* r = rd(sub);
+    if (r == nullptr) return nullptr;
+    const std::string n = name;
+    if (n == "_target") return ref_read(sub, r->weapon()._target, "_target_keep");
+    if (n == "_held_target") return ref_read(sub, r->wsys()._held_target, "_held_target_keep");
+    if (n == "_target_offset")
+        return offset_read(r->weapon()._target_offset, r->weapon().target_offset_set);
+    if (n == "_held_offset") return offset_read(r->wsys()._held_offset, r->wsys().held_offset_set);
+    if (n == "_target_list") return ws_target_list(sub, nullptr);
+    if (n == "_ammo_by_slot") return slots_dict(sub);
+    if (n == "_selected_slot") {
+        const std::int64_t v = r->torpedo_system()._selected_slot;
+        if (v == -1) Py_RETURN_NONE;
+        return PyLong_FromLongLong(v);
+    }
+    if (n == "_engage_state") {
+        const cb::SubsystemTractorSystem& t = r->tractor_system();
+        if (t.engage_kind == 0) Py_RETURN_NONE;
+        Ref keys(mattr(NC, "_ENGAGE_KEYS"));
+        Ref k(PyLong_FromLongLong(t.engage_kind));
+        Ref key(keys && k ? PyObject_GetItem(keys.get(), k.get()) : nullptr);
+        Ref p(key ? offset_read(t.engage_point, true) : nullptr);
+        if (!p) return nullptr;
+        Ref d(PyDict_New());
+        if (!d || PyDict_SetItem(d.get(), key.get(), p.get()) < 0) return nullptr;
+        return d.release();
+    }
+    PyErr_Format(PyExc_KeyError, "%s", name);
+    return nullptr;
+}
+
+int member_set(PyObject* sub, const char* name, PyObject* v) {
+    const std::string n = name;
+    if (n == "_target")
+        return ref_write(sub, "subsystem_set_members", "_target_keep", v,
+                         [](Row& r, std::int64_t h) { r.weapon_mut()._target = h; });
+    if (n == "_held_target")
+        return ref_write(sub, "subsystem_set_members", "_held_target_keep", v,
+                         [](Row& r, std::int64_t h) { r.wsys_mut()._held_target = h; });
+    if (n == "_target_offset")
+        return offset_write(sub, "subsystem_set_members", cb::Field::_target_offset, v);
+    if (n == "_held_offset")
+        return offset_write(sub, "subsystem_set_members", cb::Field::_held_offset, v);
+    if (n == "_target_list") {
+        Ref l(PySequence_List(v));
+        return l ? list_write(sub, "subsystem_set_members", l.get()) : -1;
+    }
+    if (n == "_ammo_by_slot") {
+        if (!PyDict_Check(v)) {
+            PyErr_SetString(PyExc_TypeError, "_ammo_by_slot: a dict");
+            return -1;
+        }
+        return slots_write(sub, "subsystem_set_members", v);
+    }
+    if (n == "_selected_slot") {
+        std::int64_t x = -1;
+        if (v != Py_None && to_int64(v, &x) < 0) return -1;
+        return set_selected(sub, "subsystem_set_members", x);
+    }
+    if (n == "_engage_state") {
+        std::int64_t kind = 0;
+        double pt[3] = {0, 0, 0};
+        if (v != Py_None) {
+            Ref parsed(mcall(NC, "EngageStateField", {}));
+            Ref out(parsed ? PyObject_CallMethod(parsed.get(), "_parse", "O", v) : nullptr);
+            if (!out) return -1;
+            Ref k(PySequence_GetItem(out.get(), 0)), p(PySequence_GetItem(out.get(), 1));
+            if (!k || !p || to_int64(k.get(), &kind) < 0) return -1;
+            for (int i = 0; i < 3; ++i) {
+                Ref c(PySequence_GetItem(p.get(), i));
+                if (!c || to_double(c.get(), &pt[i]) < 0) return -1;
+            }
+        }
+        bool row;
+        Row* r = wr(sub, "subsystem_set_members", &row);
+        if (r == nullptr) return -1;
+        cb::SubsystemTractorSystem* t =
+            sub::part_mut<cb::SubsystemTractorSystem>(*r, "subsystem_set_members");
+        if (t == nullptr) return -1;
+        t->engage_kind = kind;
+        t->engage_point = {pt[0], pt[1], pt[2]};
+        sub::wrote(row);
+        return 0;
+    }
+    PyErr_Format(PyExc_KeyError, "%s", name);
+    return -1;
+}
+
+}  // namespace dauntless::host::weapons

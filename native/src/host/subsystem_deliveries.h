@@ -34,7 +34,7 @@
 // THE RULE (method_table.h): an App method the bodies ask of an App object
 // is the C function the method table installed (resolve_fixed); a method
 // not yet native (ShipClass's GetRepairSubsystem, IsDestroyBrokenSystems,
-// DestroySystem; the weapon systems' StopFiring) and an object that is no
+// DestroySystem) and an object that is no
 // App object (a test double) are asked by attribute. SDK-forced and
 // not-moving Python is called out to, by name at each call: the event
 // manager's AddEvent, FloatRangeWatcher._fire_crossed (the SDK's range
@@ -43,14 +43,12 @@
 // manager, dev_mode.is_enabled / log_swallowed, combat._iter_subsystems,
 // engine.core.ids.implements, print.
 //
-// THE TRACTOR'S DELIVERY STATE for Task 11: the two bodies above carry none
-// (the entry holds the system and its ship). The firing-edge latch
-// `_was_firing` that decides them is the tractor system's Subsystem row
-// field (mirror.h SubsystemRow::_was_firing, still a weapon field on the
-// row): K1's tractor walk writes it natively (k1_fire_control.cc
-// tractor_sync) and TractorBeamSystem._sync_firing_event (Python, Task 11's
-// weapon_subsystems.py) is its one other writer; Task 11 moves that writer
-// to C next to tractor_sync and the field into its weapon kind record.
+// THE TRACTOR'S DELIVERY STATE: the two bodies above carry none (the entry
+// holds the system and its ship). The firing-edge latch `_was_firing` that
+// decides them is the tractor system's kind record (subsystem_members.h
+// SubsystemTractorSystem, C runtime phase 2 Task 11): K1's tractor walk
+// writes it (k1_fire_control.cc tractor_sync) and so does its C twin,
+// TractorBeamSystem.StopFiring's sync (weapons_native.cc tractor_sync).
 //
 // THREADS: every body runs in the drain on the main thread with the GIL;
 // the record writes they reach (the queue's discard, the cloak) check the

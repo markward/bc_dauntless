@@ -6,6 +6,7 @@ MissionLib.FriendlyFireHandler being functional in headless mode
 (it requires mission state we don't set up here).  The spy fires
 whenever apply_hit broadcasts a WeaponHitEvent.
 """
+from tests.helpers import sub_members as _sm
 import sys
 import types
 from unittest.mock import patch
@@ -19,7 +20,7 @@ def test_friendly_fire_event_broadcast(galaxy_red, target_ship_at, rostered):
     ship = galaxy_red
     target = target_ship_at(0, 200, 0)
     rostered(ship, target)   # in the Ships roster the scan reads
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     spy = []
 

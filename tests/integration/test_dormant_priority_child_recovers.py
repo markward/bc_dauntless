@@ -90,9 +90,9 @@ def _build_ship(y):
     _sm.put(ship._phaser, _parent_ship=ship)
     ship._torpedo_system = TorpedoSystem("T")
     _sm.put(ship._torpedo_system, _parent_ship=ship)
-    ship._torpedo_system._ammo_by_slot = {
+    _sm.put(ship._torpedo_system, _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0)
-    }
+    })
     return ship
 
 

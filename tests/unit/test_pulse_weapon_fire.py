@@ -114,7 +114,7 @@ def test_fire_charges_one_shot_and_starts_cooldown():
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     # 3.8 - (1.0 × MED 1.0): one bolt's cost, not the whole tank.
     assert cannon._charge_level == pytest.approx(2.8)
-    assert cannon._cooldown_remaining == 0.2
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.2
     assert cannon.CanFire() == 0
     _active.clear()
 
@@ -137,7 +137,7 @@ def test_fire_does_not_set_firing_or_loop_handle():
     cannon = _pulse_weapon()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
-    assert cannon._firing is False
+    assert _sm.get(cannon, '_firing') is False
     assert cannon._loop_handle is None
     _active.clear()
 
@@ -150,9 +150,9 @@ def test_update_charge_decrements_cooldown():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     cannon.UpdateCharge(dt=0.1)
-    assert abs(cannon._cooldown_remaining - 0.1) < 1e-9
+    assert abs(_sm.get(cannon, '_cooldown_remaining') - 0.1) < 1e-9
     cannon.UpdateCharge(dt=0.2)  # past the 0.2 cooldown total
-    assert cannon._cooldown_remaining == 0.0
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     _active.clear()
 
 
@@ -178,7 +178,7 @@ def test_fire_empty_module_name_silent_no_op():
     assert len(_active) == 0
     # Charge not dumped, no cooldown started.
     assert cannon._charge_level == 3.8
-    assert cannon._cooldown_remaining == 0.0
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     _active.clear()
 
 

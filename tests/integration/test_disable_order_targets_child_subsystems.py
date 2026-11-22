@@ -46,7 +46,7 @@ def _scene():
     ours.SetSensorSubsystem(SensorSubsystem("Sensors"))
     ours.SetPhaserSystem(PhaserSystem("P"))
     ours.SetTorpedoSystem(TorpedoSystem("T"))
-    ours._torpedo_system._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(ours._torpedo_system, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     pSet.AddObjectToSet(ours, "Attacker")
 
     target = ShipClass(); target.SetTranslateXYZ(0, 500, 0)

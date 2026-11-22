@@ -31,6 +31,7 @@
 #include "properties_native.h"
 #include "objects_native.h"
 #include "subsystem_deliveries.h"
+#include "weapons_native.h"
 #include "subsystems_native.h"
 #include "object_ids.h"
 #include "time_slice_bindings.h"
@@ -8878,85 +8879,6 @@ void setattr(PyObject* o, PyObject* name, PyObject* value) {
     if (PyObject_SetAttr(o, name, value) < 0) throw py::error_already_set();
 }
 
-// The stock descriptors: WeaponSystem's own, each exactly of its
-// native_combat class with the stock name, key and settings. The answer is
-// kept while weapon_subsystems.WeaponSystem is the same class with the same
-// version tag (a class setattr anywhere in its MRO moves the tag), so
-// neither answer sticks past a change of the class: a patch put back is
-// stock again.
-bool capture(Host& h) {
-    Ref cls = global(h.ws_d, h.s_WeaponSystem);
-    const unsigned int tag =
-        PyType_Check(cls.p) ? typefacts::tag_for(reinterpret_cast<PyTypeObject*>(cls.p)) : 0u;
-    if (cls.p == h.ws_cls && tag != 0 && tag == h.ws_tag) return h.stock;
-    for (PyObject*& d : h.descr) Py_CLEAR(d);
-    Py_XDECREF(h.ws_cls);
-    h.ws_cls = Py_NewRef(cls.p);
-    h.ws_tag = tag;
-    h.stock = false;
-    if (!PyType_Check(cls.p)) return false;
-    PyObject* td = reinterpret_cast<PyTypeObject*>(cls.p)->tp_dict;
-    // Held as found: the reads below may run Python (a descriptor's own
-    // attribute lookup), which could drop the class's references.
-    Ref found[kCount];
-    for (int i = 0; i < kCount; ++i) {
-        PyObject* d = PyDict_GetItemWithError(td, h.names[i]);  // borrowed
-        if (d == nullptr) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            return false;
-        }
-        found[i] = borrow(d);
-        Ref want_name = own(PyUnicode_InternFromString(kDescr[i]));
-        Ref want = global(h.nc_d, want_name.p);
-        if (reinterpret_cast<PyObject*>(Py_TYPE(d)) != want.p) return false;
-        Ref name, key;
-        if (!plain_attr(d, h.s__name, name) || !plain_attr(d, h.s__key, key)) return false;
-        if (PyUnicode_Compare(name.p, h.names[i]) != 0 || PyUnicode_Compare(key.p, h.names[i]) != 0) {
-            if (PyErr_Occurred()) throw py::error_already_set();
-            return false;
-        }
-        Ref v;
-        switch (i) {
-            case kFireHeld:
-            case kForceUpdate:
-                if (!plain_attr(d, h.s__type, v) || v.p != reinterpret_cast<PyObject*>(&PyBool_Type))
-                    return false;
-                break;
-            case kTargetList: {
-                Ref side, keep;
-                if (!plain_attr(d, h.s__side, side) || !plain_attr(d, h.s__keep, keep) ||
-                    !PyUnicode_CheckExact(side.p) || !PyUnicode_CheckExact(keep.p) ||
-                    PyUnicode_Compare(side.p, h.side) != 0 || PyUnicode_Compare(keep.p, h.keep) != 0)
-                    return false;
-            }
-                [[fallthrough]];
-            case kHeldTarget:
-                if (!plain_attr(d, h.s__target, v) || !PyUnicode_CheckExact(v.p) ||
-                    PyUnicode_Compare(v.p, h.object) != 0)
-                    return false;
-                if (i == kHeldTarget) {
-                    Ref keep;
-                    if (!plain_attr(d, h.s__keep, keep) || !PyUnicode_CheckExact(keep.p) ||
-                        PyUnicode_Compare(keep.p, h.held_keep) != 0)
-                        return false;
-                }
-                break;
-            default:
-                break;
-        }
-    }
-    for (int i = 0; i < kCount; ++i) h.descr[i] = found[i].release();
-    h.stock = true;
-    return true;
-}
-
-// The holder: its row handle and its `__dict__` (held), when the
-// descriptor would store into the row on this thread.
-struct Holder {
-    std::int64_t row = -1;
-    Ref dict;
-};
-
 // `obj.__dict__` for a type whose `__dict__` is CPython's own: the
 // instance dict (built if it was not yet). Null when the type's is not.
 Ref instance_dict(PyObject* o) {
@@ -8978,25 +8900,6 @@ bool main_thread(Host& h) {
     return v == PyThread_get_thread_ident();
 }
 
-// Whether `sys.<f> = value`'s descriptor stores into the row here (see the
-// header); `out` its holder.
-bool native_store(Host& h, PyObject* sys, int f, Holder& out) {
-    if (!capture(h)) return false;
-    PyTypeObject* t = Py_TYPE(sys);
-    if (t->tp_setattro != PyObject_GenericSetAttr) return false;
-    if (_PyType_Lookup(t, h.names[f]) != h.descr[f]) return false;
-    Ref d = instance_dict(sys);
-    if (d.p == nullptr) return false;
-    // The row the holder carries (native_base.h); none: the descriptor
-    // writes the dict.
-    const std::int64_t row = dauntless::host::native_base::handle_of(sys);
-    if (row < 0) return false;
-    if (!main_thread(h)) return false;
-    out.row = row;
-    out.dict = std::move(d);
-    return true;
-}
-
 // native_combat._handle_of(value, <kind>) into `out` (NativeRefField._ref
 // for a non-None value: the same rule): the value's handle (native_base.h)
 // when it names a row of `kind`, else -2 (REF_UNREPRESENTABLE). Always
@@ -9007,222 +8910,74 @@ bool handle_of_kind(Host&, PyObject* value, cb::Kind kind, std::int64_t* out) {
     return true;
 }
 
-// ... of kind Object (StartFiring's targets).
-bool handle_of(Host& h, PyObject* value, std::int64_t* out) {
-    return handle_of_kind(h, value, cb::Kind::Object, out);
+// StartFiring's writes (C runtime phase 2 Task 11): a weapon system's
+// members are its record's, written by the weapon family's C functions
+// (weapons_native.h shared); an object that is no ShipSubsystem (a test
+// double) is written by attribute.
+
+void check(int rc) {
+    if (rc < 0) throw py::error_already_set();
 }
 
-// `sys.<f> = True`, f an OwnedScalar(bool): combat_push_scalar's set_i(1).
+// `sys.<f> = True` (the held trigger, the force update).
 void set_true(PyObject* sys, int f) {
-    Host& h = host();
-    Holder hd;
-    if (native_store(h, sys, f, hd)) {
-        try {
-            cb::mirror().set_i(hd.row, kField[f], 1);
-            return;
-        } catch (const std::exception&) {
-            // refused (a stale handle): nothing written; the descriptor raises
-        }
+    if (dauntless::host::subsystems::is_subsystem(sys)) {
+        check(dauntless::host::weapons::shared::set_flag(sys, f == kFireHeld ? 0 : 1));
+        return;
     }
-    setattr(sys, h.names[f], Py_True);
+    setattr(sys, host().names[f], Py_True);
 }
 
-// `sys._held_target = value` (OwnedRef._write).
+// `sys._held_target = value`.
 void set_held_target(PyObject* sys, PyObject* value) {
-    Host& h = host();
-    Holder hd;
-    std::int64_t t = -1;
-    if (native_store(h, sys, kHeldTarget, hd) && (value == Py_None || handle_of(h, value, &t))) {
-        bool stored = false;
-        try {
-            cb::mirror().set_ref(hd.row, cb::Field::_held_target, t);
-            stored = true;
-        } catch (const std::exception&) {
-        }
-        if (stored) {
-            // OwnedRef._write (Stage 7b: a -2 referent lives in the keep,
-            // never under the field's own name).
-            dict_pop(hd.dict.p, h.names[kHeldTarget]);
-            if (value == Py_None) dict_pop(hd.dict.p, h.held_keep);
-            else dict_set(hd.dict.p, h.held_keep, value);   // liveness; the -2 read
-            return;
-        }
+    if (dauntless::host::subsystems::is_subsystem(sys)) {
+        check(dauntless::host::weapons::shared::set_held_target(sys, value));
+        return;
     }
-    setattr(sys, h.names[kHeldTarget], value);
+    setattr(sys, host().names[kHeldTarget], value);
 }
 
-// NativeField._encode(OFFSET): a TGPoint3's three floats, anything else
-// unset. False: not decided here (a TGPoint3 subclass, components that are
-// not exact floats, a value that may answer isinstance its own way).
-bool offset_value(Host& h, PyObject* value, std::vector<double>& v) {
-    if (value == Py_None || PyTuple_CheckExact(value) || PyList_CheckExact(value) ||
-        PyFloat_CheckExact(value) || PyLong_CheckExact(value))
-        return true;   // unset
-    Ref cls = global(h.nc_d, h.s_TGPoint3);
-    if (reinterpret_cast<PyObject*>(Py_TYPE(value)) != cls.p) return false;
-    Ref x = own(PyObject_GetAttr(value, h.s_x));
-    Ref y = own(PyObject_GetAttr(value, h.s_y));
-    Ref z = own(PyObject_GetAttr(value, h.s_z));
-    if (!PyFloat_CheckExact(x.p) || !PyFloat_CheckExact(y.p) || !PyFloat_CheckExact(z.p)) return false;
-    v = {PyFloat_AS_DOUBLE(x.p), PyFloat_AS_DOUBLE(y.p), PyFloat_AS_DOUBLE(z.p)};
-    return true;
-}
-
-// `sys._held_offset = value` (OwnedOffset: _validate, then set_fv).
+// `sys._held_offset = value`.
 void set_held_offset(PyObject* sys, PyObject* value) {
-    Host& h = host();
-    Holder hd;
-    std::vector<double> v;
-    if (native_store(h, sys, kHeldOffset, hd) && offset_value(h, value, v)) {
-        try {
-            cb::mirror().set_fv(hd.row, cb::Field::_held_offset, v);
-            return;
-        } catch (const std::exception&) {
-        }
+    if (dauntless::host::subsystems::is_subsystem(sys)) {
+        check(dauntless::host::weapons::shared::set_held_offset(sys, value));
+        return;
     }
-    setattr(sys, h.names[kHeldOffset], value);
+    setattr(sys, host().names[kHeldOffset], value);
 }
 
-// OwnedRefList.__get__ of `sys._target_list`, replicated: `ok` false when
-// not (the caller makes the Python read). The read's side effect (_tidy)
-// is made; `members` is the tuple's content as a list.
+// The target list's members (a list), read as WeaponSystem's C function
+// reads them (its tidy made).
 struct ListRead {
     bool ok = false;
     Ref members;
-    Ref dict;
 };
 
 ListRead read_list(PyObject* sys) {
-    Host& h = host();
     ListRead r;
-    if (!capture(h)) return r;
-    PyTypeObject* t = Py_TYPE(sys);
-    // object's __getattribute__ finds the data descriptor first (a
-    // __getattr__ hook is reached only past an AttributeError, which the
-    // getter with a row never raises).
-    if (_PyType_Lookup(t, h.s_getattribute) != h.object_getattribute) return r;
-    if (_PyType_Lookup(t, h.names[kTargetList]) != h.descr[kTargetList]) return r;
-    Ref d = instance_dict(sys);
-    if (d.p == nullptr) return r;
-    const std::int64_t row = dauntless::host::native_base::handle_of(sys);
-    if (row < 0) return r;
-    std::vector<std::int64_t> ids;
-    try {
-        ids = cb::mirror().get_ids(row, cb::Field::_target_list);
-    } catch (...) {
-        return r;   // a stale handle: the Python read decides
-    }
-    // `_members`' inputs: the side list, and the row object table.
-    std::size_t n_unnamed = 0;
-    for (std::int64_t id : ids)
-        if (id == cb::kRefUnrepresentable) ++n_unnamed;
-    PyObject* side = PyDict_GetItemWithError(d.p, h.side);   // borrowed
-    if (side == nullptr && PyErr_Occurred()) throw py::error_already_set();
-    Ref side_ref = side ? borrow(side) : Ref();
-    if (side != nullptr && !PyList_CheckExact(side) && !PyTuple_CheckExact(side)) return r;
-    const Py_ssize_t n_side = side ? PySequence_Fast_GET_SIZE(side) : 0;
-    const bool unnamed_ok = n_unnamed == static_cast<std::size_t>(n_side) || n_unnamed == 0;
-    if (!unnamed_ok) return r;   // the Python read counts and logs it
-    // `if not ids or (side in d and -2 not in ids): _tidy(d, ids)`.
-    if (ids.empty() || (side != nullptr && n_unnamed == 0)) {
-        if (n_unnamed == 0) dict_pop(d.p, h.side);
-        if (ids.empty()) dict_pop(d.p, h.keep);
-    }
-    Ref members = own(PyList_New(0));
-    Py_ssize_t next = 0;
-    for (std::int64_t id : ids) {
-        if (id == cb::kRefUnrepresentable) {
-            // next(it, _NO_MEMBER): the side list's next (None included).
-            if (next < n_side) {
-                PyObject* x = PySequence_Fast_GET_ITEM(side_ref.p, next++);
-                if (PyList_Append(members.p, x) < 0) throw py::error_already_set();
-            }
-            continue;
-        }
-        // `row_object(t)`: a dead, freed or missing one left out.
-        Ref o = own(dauntless::host::rowobj::get(id));
-        if (o.p != nullptr && PyList_Append(members.p, o.p) < 0) throw py::error_already_set();
-    }
+    if (!dauntless::host::subsystems::is_subsystem(sys)) return r;
+    PyObject* out = nullptr;
+    check(dauntless::host::weapons::shared::target_members(sys, &out));
     r.ok = true;
-    r.members = std::move(members);
-    r.dict = std::move(d);
+    r.members = Ref(out);
     return r;
 }
 
-// `sys._target_list = values` (OwnedRefList._write), values a list.
-void set_target_list(PyObject* sys, PyObject* values) {
-    Host& h = host();
-    Holder hd;
-    if (native_store(h, sys, kTargetList, hd)) {
-        const Py_ssize_t n = PyList_GET_SIZE(values);
-        std::vector<std::int64_t> ids(static_cast<std::size_t>(n));
-        bool answered = true;
-        for (Py_ssize_t i = 0; i < n && answered; ++i)
-            answered = handle_of(h, PyList_GET_ITEM(values, i), &ids[static_cast<std::size_t>(i)]);
-        bool stored = false;
-        if (answered) {
-            try {
-                cb::mirror().set_ids(hd.row, cb::Field::_target_list, ids);
-                stored = true;
-            } catch (const std::exception&) {
-            }
-        }
-        if (stored) {
-            Ref unnamed = own(PyList_New(0));
-            for (Py_ssize_t i = 0; i < n; ++i)
-                if (ids[static_cast<std::size_t>(i)] == cb::kRefUnrepresentable &&
-                    PyList_Append(unnamed.p, PyList_GET_ITEM(values, i)) < 0)
-                    throw py::error_already_set();
-            if (PyList_GET_SIZE(unnamed.p) != 0) dict_set(hd.dict.p, h.side, unnamed.p);
-            else dict_pop(hd.dict.p, h.side);
-            if (n != 0) {
-                Ref keep = own(PyList_AsTuple(values));   // liveness only
-                dict_set(hd.dict.p, h.keep, keep.p);
-            } else {
-                dict_pop(hd.dict.p, h.keep);
-            }
-            return;
-        }
-    }
-    setattr(sys, h.names[kTargetList], values);
-}
-
-// WeaponSystem._add_target(target): `if target is not None and target not
-// in self._target_list: self._target_list = list(self._target_list) +
-// [target]`. Membership compares handles (TGObject has no __eq__): a
-// named target is in the list when one of its members IS it; one the
-// mirror cannot name is looked for with Python's `in`. The second read of
-// the list is the first's again (its _tidy has nothing left to do).
+// WeaponSystem._add_target(target), its C function.
 void add_target(PyObject* sys, PyObject* target) {
     if (target == Py_None) return;
-    Host& h = host();
-    ListRead r = read_list(sys);
-    if (!r.ok) {
-        // The Python reads (each the descriptor's own) and write.
-        {
-            Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
-            const int in = PySequence_Contains(tl.p, target);
-            if (in < 0) throw py::error_already_set();
-            if (in == 1) return;
-        }
-        Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
-        Ref grown = own(PySequence_List(tl.p));
-        if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
-        setattr(sys, h.names[kTargetList], grown.p);
+    if (dauntless::host::subsystems::is_subsystem(sys)) {
+        check(dauntless::host::weapons::shared::add_target(sys, target));
         return;
     }
-    std::int64_t t = cb::kRefUnrepresentable;
-    const bool named = handle_of(h, target, &t) && t >= 0;
-    if (named) {
-        for (Py_ssize_t i = 0; i < PyList_GET_SIZE(r.members.p); ++i)
-            if (PyList_GET_ITEM(r.members.p, i) == target) return;
-    } else {
-        const int in = PySequence_Contains(r.members.p, target);
-        if (in < 0) throw py::error_already_set();
-        if (in == 1) return;
-    }
-    if (PyList_Append(r.members.p, target) < 0) throw py::error_already_set();
-    set_target_list(sys, r.members.p);
+    Host& h = host();
+    Ref tl = own(PyObject_GetAttr(sys, h.names[kTargetList]));
+    const int in = PySequence_Contains(tl.p, target);
+    if (in < 0) throw py::error_already_set();
+    if (in == 1) return;
+    Ref grown = own(PySequence_List(tl.p));
+    if (PyList_Append(grown.p, target) < 0) throw py::error_already_set();
+    setattr(sys, h.names[kTargetList], grown.p);
 }
 
 }  // namespace owned
@@ -10633,10 +10388,22 @@ void base_python(Host& h, PyObject* sys, PyObject* target, PyObject* offset) {
     if (gate(h.s_target_undetectable, {sys, target})) return;
     // if (target is not None and hasattr(self, "_can_engage")
     //         and not self._can_engage(self.GetParentShip(), target)): return
-    if (target != Py_None && has(sys, h.s_can_engage)) {
-        Ref engage = attr(sys, h.s_can_engage);
-        Ref ship = method(sys, h.s_GetParentShip, {});
-        if (!truth(call(engage.p, {ship.p, target}).p)) return;
+    if (target != Py_None) {
+        // `self._can_engage` as native code calls it (C runtime phase 2
+        // Task 11, THE RULE): the weapon family's C function; only an
+        // object no App class declares it on is asked by attribute.
+        if (const dauntless::host::method_table::Entry* e =
+                dauntless::host::method_table::resolve_fixed(sys, "_can_engage")) {
+            Ref ship = method(sys, h.s_GetParentShip, {});
+            PyObject* a[2] = {ship.p, target};
+            auto f = reinterpret_cast<_PyCFunctionFastWithKeywords>(
+                reinterpret_cast<void (*)()>(e->impl.fn));
+            if (!truth(own(f(sys, a, 2, nullptr)).p)) return;
+        } else if (has(sys, h.s_can_engage)) {
+            Ref engage = attr(sys, h.s_can_engage);
+            Ref ship = method(sys, h.s_GetParentShip, {});
+            if (!truth(call(engage.p, {ship.p, target}).p)) return;
+        }
     }
     writes(sys, target, offset);
     k1session::system(sys, 0.0);
@@ -22687,6 +22454,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // The subsystem family's native surface (subsystems_native.h; C runtime
     // phase 2 Task 9): the record's module functions.
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::weapons::install(m.ptr()) < 0) throw py::error_already_set();
     if (dauntless::host::subsystem_deliveries::install(m.ptr()) < 0)
         throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────

@@ -12,6 +12,7 @@ Chain under test:
   → ET_INPUT_FIRE_PRIMARY(bFiring=0) → StopFiring() → _is_firing = False
   After key-up, _advance_weapons ticks recharge rather than discharge.
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import sys
 from unittest.mock import patch
@@ -118,10 +119,10 @@ def test_release_left_button_stops_phaser(galaxy_in_red_alert):
             f"SingleFire expected 1 bank draining after 10 held ticks, got: {firing_idxs}"
         )
         active = firing_idxs[0]
-        assert phasers.GetWeapon(active)._firing is True
+        assert _sm.get(phasers.GetWeapon(active), '_firing') is True
 
         App.g_kInputManager.OnKeyUp(App.WC_LBUTTON)
-        assert phasers.GetWeapon(active)._firing is False, (
+        assert _sm.get(phasers.GetWeapon(active), '_firing') is False, (
             f"Bank {active} should stop on key-up"
         )
 

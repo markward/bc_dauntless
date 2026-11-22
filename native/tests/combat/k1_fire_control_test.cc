@@ -106,7 +106,7 @@ struct World {
         m.set_f(s, Field::_disabled_percentage, 0.25);
         m.set_i(s, Field::_last_weapon_idx, -1);
         m.set_i(s, Field::_last_group_fired, -1);
-        m.set_f(s, Field::_last_system_fire_time, -1000.0);
+        if (kind == 4) m.set_f(s, Field::_last_system_fire_time, -1000.0);
         m.set_i(s, Field::_fire_held, 1);
         m.set_ids(s, Field::_target_list, targets);
         m.set_ref(s, Field::_held_target, targets.empty() ? -1 : targets.back());
@@ -140,17 +140,25 @@ struct World {
         m.set_fv(b, Field::_direction, {0.0, 1.0, 0.0});
         m.set_fv(b, Field::_up, {0.0, 0.0, 1.0});
         m.set_fv(b, Field::_right, {1.0, 0.0, 0.0});
-        m.set_f(b, Field::_charge_level, 5.0);
-        m.set_f(b, Field::_max_charge, 5.0);
-        m.set_f(b, Field::_min_firing_charge, 1.0);
-        m.set_f(b, Field::_normal_discharge_rate, 1.0);
-        m.set_i(b, Field::_power_setting, 1);
-        m.set_i(b, Field::module_ok, kind == 6 ? 1 : 0);
-        m.set_f(b, Field::launch_speed, 50.0);
-        m.set_f(b, Field::lifetime, 8.0);
-        m.set_i(b, Field::_num_ready, 1);
-        m.set_i(b, Field::_max_ready, 1);
-        m.set_f(b, Field::_last_fire_time, -1000.0);
+        // Its kind's fields only (a row is one kind: C runtime phase 2
+        // Task 11's weapon kind records).
+        if (kind != 8) {
+            m.set_f(b, Field::_charge_level, 5.0);
+            m.set_f(b, Field::_max_charge, 5.0);
+            m.set_f(b, Field::_min_firing_charge, 1.0);
+            m.set_f(b, Field::_normal_discharge_rate, 1.0);
+            m.set_i(b, Field::_power_setting, 1);
+        }
+        if (kind == 6) {
+            m.set_i(b, Field::module_ok, 1);
+            m.set_f(b, Field::launch_speed, 50.0);
+            m.set_f(b, Field::lifetime, 8.0);
+        }
+        if (kind == 8) {
+            m.set_i(b, Field::_num_ready, 1);
+            m.set_i(b, Field::_max_ready, 1);
+            m.set_f(b, Field::_last_fire_time, -1000.0);
+        }
         if (kind == 8) {  // its one slot loaded
             m.set_floats(b, Field::_reload_timers, {-1.0});
             m.set_floats(b, Field::_reload_advanced_at, {0.0});

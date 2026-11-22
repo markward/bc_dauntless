@@ -14,6 +14,7 @@ else (counted) and `del` reads None; `SetHidden(1)` reads True; an int
 radius reads a float; a numeric string is refused; the Torpedo stays
 row-less by design; and native_subsystems' resync finds the ship's
 subsystems through the descriptors, not the dict. Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import threading
@@ -109,7 +110,7 @@ def test_the_14_ship_fields_are_owned_kinds_and_the_family_scalars_native():
         d = vars(owner)[name]
         assert type(d) is kind, (name, type(d))
     for name in SLOTS:
-        assert vars(ShipClass)[name]._target == "Subsystem"
+        assert _sm.get(vars(ShipClass)[name], '_target') == "Subsystem"
         assert vars(ShipClass)[name]._arriving is (
             name == "_warp_engine_subsystem"), name
     for name in RECORD_SCALARS:

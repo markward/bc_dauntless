@@ -43,7 +43,7 @@ def _tractor(firing, normal_power=600.0):
     t.TurnOn()
     beam = TractorBeam("Tractor Beam 1")
     t.AddChildSubsystem(beam)
-    beam._firing = firing
+    _sm.put(beam, _firing=firing)
     return t
 
 

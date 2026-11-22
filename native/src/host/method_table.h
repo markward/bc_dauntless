@@ -54,7 +54,6 @@
 // `PyObject_CallMethod*` on the name, or by calling the name outright;
 // each is removed by the task that owns its family (behaviour unchanged
 // until then):
-//   getters_rows.cc  Torpedo.GetTargetID's `target.GetObjID()` (:488)   T11
 //   getters_relpos.cc  GetRelativePositionInfo's GetWorldLocation /
 //                    GetWorldRotation (:348, :382)                     T13
 //   contacts_refresh.cc  the contact refresh's GetTranslate / GetRadius
@@ -92,6 +91,10 @@
 // a patch of the DECLARING class is never called either (Task 9 fix round
 // 1, review I2). Only an object no App class on whose MRO declares the
 // name -- a test double, a template's data bag -- is asked by attribute.)
+// (Task 11 removed Torpedo.GetTargetID's `target.GetObjID()` and StartFiring's
+// stock-descriptor capture of the weapon systems' owned fields: the
+// target's C function is called, and the engage's writes are the weapon
+// family's C functions, weapons_native.h.)
 // A new native reader follows the rule from the start (no new entry here).
 //
 // Python surface (raw METH_FASTCALL):

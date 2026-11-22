@@ -6,6 +6,7 @@ the `discharge=` value seeded below — that property is dead on the phaser
 path (tests/unit/test_energy_weapon_discharge_source.py).  The seeds here
 happen to equal the HIGH table entry, so the expected values are unchanged.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import PhaserBank, PhaserSystem
 
 
@@ -50,7 +51,7 @@ def test_update_charge_does_not_drain_during_the_beam_on_delay():
 def test_update_charge_drains_when_firing():
     bank = _bank(on=True, charge=5.0, discharge=1.0)
     bank.Fire(target=None, offset=None)
-    bank._beam_on_countdown = 0.0     # past the beam-on delay
+    _sm.put(bank, _beam_on_countdown=0.0)     # past the beam-on delay
     bank.UpdateCharge(dt=0.5)
     assert bank.GetChargeLevel() == 4.5
 
@@ -58,7 +59,7 @@ def test_update_charge_drains_when_firing():
 def test_update_charge_auto_stops_when_drained():
     bank = _bank(on=True, charge=1.0, discharge=2.0, min_firing_charge=0.5)
     bank.Fire(target=None, offset=None)
-    bank._beam_on_countdown = 0.0     # past the beam-on delay
+    _sm.put(bank, _beam_on_countdown=0.0)     # past the beam-on delay
     bank.UpdateCharge(dt=1.0)
     assert bank.GetChargeLevel() == 0.0
     assert bank.IsFiring() == 0

@@ -261,7 +261,7 @@ class _Tally:
         # fires was stopped in this call (the arc fail's stop, a logged
         # write).
         self.firing = {handle_of(b) for b in self.scene.banks
-                       if getattr(b, "_firing", None)}
+                       if _sm.get(b, '_firing', None)}
         rec = self.orig()
         if self.kinds is None:
             k = _h.combat_k2_kinds()
@@ -315,9 +315,9 @@ class _Tally:
         """The branches a contact's bank, target and ship show."""
         if flush > 0.0:
             self.bump("pulse")
-            if bh in self.firing and not getattr(bank, "_firing", None):
+            if bh in self.firing and not _sm.get(bank, '_firing', None):
                 self.bump("arc_fail_pulse")
-        elif getattr(bank, "_beam_on_countdown", 0.0) > 0.0:
+        elif _sm.get(bank, '_beam_on_countdown', 0.0) > 0.0:
             self.bump("windup_contact")
         if ship.is_using_target_offset():
             self.bump("manual_on")
@@ -427,7 +427,7 @@ class _Scene:
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if getattr(bank, "_firing", None) and not _k1_stop():
+            if _sm.get(bank, '_firing', None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.tick, self.label(bank)))
             return _orig(bank)
 
@@ -435,7 +435,7 @@ class _Scene:
             # A stop with a bank FIRING only: an offline system whose banks
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
-            if any(getattr(b, "_firing", None)
+            if any(_sm.get(b, '_firing', None)
                    for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
@@ -569,7 +569,7 @@ class _Scene:
             system = rng.choice(self.systems)
             ship = system.GetParentShip()
             foes = [f for f in self._foes(ship)
-                    if f is not getattr(system, "_held_target", None)]
+                    if f is not _sm.get(system, '_held_target', None)]
             if foes:
                 ship.SetTargetSubsystem(rng.choice(_subsystems(
                     rng.choice(foes))))
@@ -596,9 +596,9 @@ class _Scene:
             ship = b.GetParentSubsystem().GetParentShip()
             target = self._enemy_of(rng, ship)
             if target is not None and not ship.IsDead():
-                b._target = target
-                b._firing = True
-                b._beam_on_countdown = ws.BEAM_ON_DELAY_S
+                _sm.put(b, _target=target)
+                _sm.put(b, _firing=True)
+                _sm.put(b, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         elif kind == "shields_off":
             shields = rng.choice(self.ships).GetShields()
             if shields is not None:
@@ -683,7 +683,7 @@ class _Scene:
         system = ship.GetPhaserSystem()
         if not system.IsOn():
             system.TurnOn()
-        if getattr(system, "_fire_held", None):
+        if _sm.get(system, '_fire_held', None):
             # A held trigger's pump would stop banks it did not light.
             system.StopFiring()
         R = ship.GetWorldRotation()
@@ -704,12 +704,12 @@ class _Scene:
                 c.x + d * (math.cos(yaw) * f.x + math.sin(yaw) * r[0]),
                 c.y + d * (math.cos(yaw) * f.y + math.sin(yaw) * r[1]),
                 c.z + d * (math.cos(yaw) * f.z + math.sin(yaw) * r[2]))
-            if not bank._firing and not target.IsDead():
-                bank._target = target
-                bank._firing = True
+            if not _sm.get(bank, '_firing') and not target.IsDead():
+                _sm.put(bank, _target=target)
+                _sm.put(bank, _firing=True)
                 # Beam on: the rig is about where the strip emits, and its
                 # window is shorter than the beam-on delay (no contact).
-                bank._beam_on_countdown = 0.0
+                _sm.put(bank, _beam_on_countdown=0.0)
 
     def arc_beat(self):
         """A scripted arc-fail flush (Review Focus 5): the player faces a foe
@@ -748,10 +748,10 @@ class _Scene:
         if self.tick in (OFF_FROM, OFF_FROM + 10) and not ship.IsDead():
             target = next((f for f in self._foes(ship)), None)
             bank = system.GetWeapon(0)
-            if target is not None and not bank._firing:
-                bank._target = target
-                bank._firing = True
-                bank._beam_on_countdown = ws.BEAM_ON_DELAY_S
+            if target is not None and not _sm.get(bank, '_firing'):
+                _sm.put(bank, _target=target)
+                _sm.put(bank, _firing=True)
+                _sm.put(bank, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         if self.tick == OFF_FROM:
             system.TurnOff()
         elif self.tick == OFF_TO:
@@ -795,13 +795,13 @@ class _Scene:
         target.SetTranslateXYZ(p.x, p.y, p.z)
         if not system.IsOn():
             system.TurnOn()
-        if not bank._firing:
-            bank._target = target
-            bank._firing = True
+        if not _sm.get(bank, '_firing'):
+            _sm.put(bank, _target=target)
+            _sm.put(bank, _firing=True)
             # Beam already on: the rig is about the point-blank geometry, and
             # a bank still in its delay has no contact (it is shorter than
             # the delay).
-            bank._beam_on_countdown = 0.0
+            _sm.put(bank, _beam_on_countdown=0.0)
 
     # ── Record ───────────────────────────────────────────────────────────────
 
@@ -1109,8 +1109,8 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
             # Banks still firing on the dead target as each step begins.
             on_dead[scene.native, scene.tick - scene.killed_at] = sum(
                 1 for b in scene.banks
-                if getattr(b, "_firing", None)
-                and getattr(b, "_target", None) is scene.ship(KILL_TARGET))
+                if _sm.get(b, '_firing', None)
+                and _sm.get(b, '_target', None) is scene.ship(KILL_TARGET))
         if scene.tick == VOLLEY_AT + 1:
             target = scene.ship(KILL_TARGET)
             for g in scene.systems:

@@ -77,7 +77,7 @@ def _make_combatant(pSet, name: str, x: float, y: float, z: float) -> ShipClass:
     s._phaser_system = phaser
 
     torp = TorpedoSystem("T"); _sm.put(torp, _parent_ship=s)
-    torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     s._torpedo_system = torp
     s._pulse_weapon_system = PulseWeaponSystem("PW")
     _sm.put(s._pulse_weapon_system, _parent_ship=s)

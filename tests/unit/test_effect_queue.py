@@ -448,7 +448,7 @@ def test_a_session_defers_every_producer_until_it_ends(calls, events):
     with eq.session():
         assert eq.deferring()
         _post_native(eq.FIRE_SOUND, handle_of(a))
-        b._firing = True
+        _sm.put(b, _firing=True)
         b.StopFiring()                      # a Python producer: queued
         ws._post_weapon_fired(b, t)
         assert calls == [] and events == []
@@ -599,8 +599,8 @@ def _beam_edge(bank, target):
     defers, played at once otherwise (the deleted Python _fire_effect's
     order). These tests are the queue's; the kernel's edge is
     K1Native.BeamEdgeIsLoggedWritesAndEntries."""
-    bank._firing = True
-    bank._target = target
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _target=target)
     if eq.deferring():
         eq.post(eq.FIRE_SOUND, bank)
     else:
@@ -613,7 +613,7 @@ def test_fire_sound_is_queued_on_the_edge(calls):
     q = _deferred(_beam_edge, bank, target)
     assert q == [(eq.FIRE_SOUND, (bank,))]
     assert calls == [("play", "A")]
-    assert bank._firing is True and bank._target is target
+    assert _sm.get(bank, '_firing') is True and _sm.get(bank, '_target') is target
 
 
 def test_loop_stop_is_queued_for_a_firing_bank_without_a_handle_yet(calls):
@@ -624,7 +624,7 @@ def test_loop_stop_is_queued_for_a_firing_bank_without_a_handle_yet(calls):
     with eq.scope():
         _beam_edge(bank, target)
         bank.StopFiring()
-        assert bank._firing is False and calls == []
+        assert _sm.get(bank, '_firing') is False and calls == []
     assert calls == [("play", "A"), ("stop", "A")]
 
 
@@ -654,7 +654,7 @@ def test_stop_firing_outside_the_scope_stops_at_once():
         def Stop(self):
             stopped.append(1)
     bank = _bank("A")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     bank._loop_handle = Handle()
     bank.StopFiring()
     assert stopped == [1] and bank._loop_handle is None
@@ -667,11 +667,11 @@ def test_stopping_a_loop_that_played_before_the_scope_stops_it_once():
         def Stop(self):
             stopped.append(_h.effect_drain_state()["draining"])
     bank = _bank("A")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     bank._loop_handle = Handle()
     with eq.scope():
         bank.StopFiring()
-        assert stopped == [] and bank._firing is False
+        assert stopped == [] and _sm.get(bank, '_firing') is False
     assert stopped == [True] and bank._loop_handle is None
 
 
@@ -896,7 +896,7 @@ def test_spawn_builds_the_torpedo_from_its_record(events):
         assert (v.x, v.y, v.z) == (4.0, 5.0, 6.0)
         assert torp._source_ship is ship
         assert torp._target_ship is target
-        o = torp._target_offset
+        o = _sm.get(torp, '_target_offset')
         assert (o.x, o.y, o.z) == (0.125, -0.25, 0.5)
         assert _sm.get(torp, '_damage_radius_factor') == 0.25   # the launcher's override
         assert torp._damage == 500.0                 # PhotonTorpedo.Create
@@ -930,7 +930,7 @@ def test_spawn_without_velocity_offset_or_override(events):
         v = torp._velocity
         assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
         assert torp._target_ship is None
-        assert torp._target_offset is None
+        assert _sm.get(torp, '_target_offset') is None
         assert _sm.get(torp, '_damage_radius_factor') == 0.13   # PhotonTorpedo.Create
     finally:
         for t in list(projectiles._active):

@@ -7,6 +7,7 @@ signal drives a ship's state, the rest-pose identity, and the geometry claim
 the pivots were derived from. The easing lives in test_articulation_states.py
 with the rest of the four-state model.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -95,7 +96,7 @@ def test_an_npc_target_may_be_a_NAME_not_an_object(npc):
     from tests.helpers.articulation_stage import native_state
     import App
     App._set_current_game(None)
-    npc._target = "Enterprise"
+    _sm.put(npc, _target="Enterprise")
     assert native_state(npc) == "red"
 
 
@@ -106,7 +107,7 @@ def test_an_unresolvable_player_does_not_raise(npc):
     from engine.appc.articulated_part import STATES
     from tests.helpers.articulation_stage import native_state
     App._set_current_game(None)
-    npc._target = None
+    _sm.put(npc, _target=None)
     assert native_state(npc) in STATES
 
 

@@ -592,48 +592,11 @@ def _strict(modules=None) -> bool:
 
 
 # ── Delivery: each kind's producer, acting now ───────────────────────────────
-
-def _fire_sound(bank):
-    bank._play_fire_sfx()
-
-
-def _loop_stop(bank):
-    bank._stop_loop_sound()
-
-
-def _weapon_fired(weapon, target):
-    from engine.appc.weapon_subsystems import _post_weapon_fired
-    _post_weapon_fired(weapon, target)
-
-
-def _weapon_fire_failed(tube):
-    tube._broadcast_weapon_fire_failed()
-
-
-def _torpedo_fired(tube, torp):
-    tube._broadcast_torpedo_fired(torp)
-
-
-def _ammo_consumed(tube):
-    tube._broadcast_ammo_consumed_if_player()
-
-
-def _torpedo_reload(tube):
-    tube._broadcast_reload()
-
-
-def _watch(watcher, old, new):
-    from engine.appc.float_range_watcher import FloatRangeWatcher
-    if not isinstance(watcher, FloatRangeWatcher):
-        # A kernel's names the weapon: its watcher as of NOW (see DELIVERY).
-        watcher = watcher._charge_watcher
-    watcher._fire_crossed(old, new)
-
-
-def _spawn(launcher, kind, ship, kset, module, target, *record):
-    from engine.appc.weapon_subsystems import spawn_launch
-    spawn_launch(launcher, kind, ship, kset, module, target, record)
-
+#
+# The weapon kinds (FIRE_SOUND .. SPAWN) are delivered by their native bodies
+# (native/src/host/weapons_native.h, C runtime phase 2 Task 11), the
+# subsystem family's by subsystem_deliveries.h (Task 10): their slots below
+# are `_native`, kept only so _DELIVER is indexed by kind.
 
 def _native(*ops):
     """The subsystem family's kinds (the tractor's two events, the stage and
@@ -642,9 +605,11 @@ def _native(*ops):
     attached to the drain at the extension's load; C runtime phase 2 Task
     10): these slots only keep _DELIVER indexed by kind."""
     raise RuntimeError("this kind is delivered natively "
-                       "(subsystem_deliveries.h)")
+                       "(weapons_native.h, subsystem_deliveries.h)")
 
 
+_fire_sound = _loop_stop = _weapon_fired = _weapon_fire_failed = _native
+_torpedo_fired = _ammo_consumed = _torpedo_reload = _watch = _spawn = _native
 _tractor_started = _tractor_stopped = _native
 
 

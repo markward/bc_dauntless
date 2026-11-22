@@ -12,6 +12,7 @@ with its flag 0, and every native reader of it refuses, counted.
 
 Stock hardpoints are numeric, so every flag is 1 in stock.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
@@ -102,8 +103,8 @@ def _armed(w):
         t.SetSkewFire(1)
         t.SetNumReady(1)
     torps._add_target(w.ships["Ahead"])
-    torps._fire_held = True
-    torps._held_target = w.ships["Ahead"]
+    _sm.put(torps, _fire_held=True)
+    _sm.put(torps, _held_target=w.ships["Ahead"])
     return torps, tubes
 
 

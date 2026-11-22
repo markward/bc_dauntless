@@ -19,6 +19,7 @@ failed to fire for want of the mirror (k1_no_fire all zero), and its mirror
 must still equal the Python at the end (audit_mirror).
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import hit_present_spy
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import gzip
 import importlib
@@ -297,7 +298,7 @@ class World:
         (Mark's ruling 2026-11-13: drop the column, re-record)."""
         row = []
         for g in self.systems:
-            f = lambda name, g=g: getattr(g, name, None)  # noqa: E731
+            f = lambda name, g=g: _sm.get(g, name, None)  # noqa: E731
             row.append((self.label(g), _t(g.IsFiring()), _t(f("_fire_held")),
                         _t(f("_force_update")),
                         _t(f("_last_weapon_idx")),
@@ -305,14 +306,14 @@ class World:
                         _t(f("_group_fire_mode")),
                         [self.label(t) for t in (f("_target_list") or ())]))
         for w in self.leaves:
-            f = lambda name, w=w: getattr(w, name, None)  # noqa: E731
+            f = lambda name, w=w: _sm.get(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
             off = f("_target_offset")
             row.append((
                 self.label(w), _t(w.IsFiring()), f("_target") is None,
                 self.label(f("_target")),
-                _t(getattr(w, "_fire_timer", 0.0)),
+                _t(_sm.get(w, '_fire_timer', 0.0)),
                 _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
                 _t(w.GetNumReady()) if tube else None,
@@ -592,7 +593,7 @@ def test_weapon_system_target_offset_starts_none():
     for cls in (ws.PhaserSystem, ws.PulseWeaponSystem, ws.TorpedoSystem,
                 ws.TractorBeamSystem):
         system = cls("s")
-        assert system._target_offset is None, cls
+        assert _sm.get(system, '_target_offset') is None, cls
 
 
 def test_tuple_offset_reads_unset_like_python(monkeypatch):
@@ -705,7 +706,7 @@ def test_pulse_params_refresh_across_a_mission_swap_reset(monkeypatch):
             ws._reset_projectile_module_cache()     # the mission swap's
             for i in range(cannons.GetNumWeapons()):
                 bank = cannons.GetWeapon(i)
-                bank._cooldown_remaining = 0.0
+                _sm.put(bank, _cooldown_remaining=0.0)
                 bank._charge_level = bank._max_charge
             cannons.StartFiring(galaxy)             # before any GameLoop.tick
         elif t == ticks - 1:
@@ -852,7 +853,7 @@ def test_posed_target_tube_aim_native(monkeypatch):
             off = port.GetPosition()
             # The tubes aim with the previous shot's stored offset.
             for tube in _weapons(g.GetTorpedoSystem()):
-                tube._target_offset = TGPoint3(off.x, off.y, off.z)
+                _sm.put(tube, _target_offset=TGPoint3(off.x, off.y, off.z))
             g.GetTorpedoSystem().StartFiring(bop, off)
             v.GetPulseWeaponSystem().StartFiring(bop, star.GetPosition())
 
@@ -903,7 +904,7 @@ def test_manual_aim_on_posed_target_native(monkeypatch):
             moved.append(_manual_moved(bop, p))
             v.set_manual_target_offset(TGPoint3(*p))
             for tube in _weapons(v.GetTorpedoSystem()):
-                tube._target_offset = TGPoint3(*p)
+                _sm.put(tube, _target_offset=TGPoint3(*p))
             v.GetPulseWeaponSystem().SetSingleFire(0)
             v.GetPulseWeaponSystem().StartFiring(bop)
             v.GetTorpedoSystem().StartFiring(bop)
@@ -965,17 +966,17 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
 
         check(torps, None)                                    # none
         held = TGPoint3(0.1, -2.5, 1.0 / 3.0)
-        torps._held_offset = held
+        _sm.put(torps, _held_offset=held)
         check(torps, _hexes3(held))                           # held
-        torps._held_offset = (300.0, -9.0, 4.0)
+        _sm.put(torps, _held_offset=(300.0, -9.0, 4.0))
         check(torps, None)                                    # unset
         signed = TGPoint3(-0.0, 0.0, -0.0)
-        torps._held_offset = signed
+        _sm.put(torps, _held_offset=signed)
         check(torps, _hexes3(signed))                         # -0.0 kept
         nan = TGPoint3(float("nan"), 1.0, float("nan"))
-        torps._held_offset = nan
+        _sm.put(torps, _held_offset=nan)
         check(torps, _hexes3(nan))                            # NaN kept
-        torps._held_offset = held
+        _sm.put(torps, _held_offset=held)
         manual = TGPoint3(2.0 / 7.0, -5.0 / 11.0, 13.0 / 3.0)
         galaxy.set_manual_target_offset(manual)
         check(torps, _hexes3(manual))                         # Manual Aim
@@ -997,9 +998,9 @@ def test_offset_value_matches_live_held_offset(monkeypatch):
         _h.combat_set_i(hh, nc._fid("_use_target_offset"), 1)
         _h.combat_set_fv(hh, nc._fid("_manual_target_offset"),
                          [9.0, 9.0, 9.0])
-        system._held_offset = held
+        _sm.put(system, _held_offset=held)
         check(system, _hexes3(held))
-        system._held_offset = None
+        _sm.put(system, _held_offset=None)
         check(system, None)
     finally:
         w.close()
@@ -1035,7 +1036,7 @@ def test_beam_edge_is_logged_writes_and_entries(monkeypatch):
     sound plays exactly as often as in the recorded Python (the events are
     compared by _both), once per logged edge and per FIRE_SOUND entry."""
     sounds = {}
-    real = ws._EnergyWeaponFireMixin._play_fire_sfx
+    real = hit_present_spy.play_fire_sound
 
     def script(w, t):
         if t == 0:
@@ -1044,12 +1045,10 @@ def test_beam_edge_is_logged_writes_and_entries(monkeypatch):
             def sfx(self, _log=sounds[w.native], _w=w):
                 _log.append((_w.n, _w.label(self)))
                 return real(self)
-            monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                                sfx)
+            hit_present_spy.on_fire_sound(monkeypatch, sfx)
         _phaser_duel(w, t)
         if t == 239:
-            monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                                real)
+            hit_present_spy.on_fire_sound(monkeypatch, None)
 
     ref, _nat, counts = _both(monkeypatch, _DUEL, script, 240)
     assert "fired" in _kinds(ref)
@@ -1073,7 +1072,7 @@ def test_firing_bank_stop_is_logged_with_its_loop_stop(monkeypatch):
     happen exactly as often, in the same order, as in the recorded
     Python."""
     stops = {}
-    real = ws._EnergyWeaponFireMixin._play_fire_sfx
+    real = hit_present_spy.play_fire_sound
 
     def script(w, t):
         if t == 0:
@@ -1081,19 +1080,17 @@ def test_firing_bank_stop_is_logged_with_its_loop_stop(monkeypatch):
 
             def sfx(self, _log=stops[w.native], _w=w):
                 self._loop_handle = _Loop(_log, (_w.n, _w.label(self)))
-            monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                                sfx)
+            hit_present_spy.on_fire_sound(monkeypatch, sfx)
         _phaser_duel(w, t)
         if t in (100, 300, 500):
             # The lit bank becomes unable to fire: K1 stops it, firing.
             g = w.ships["Galaxy"].GetPhaserSystem()
             for i in range(g.GetNumWeapons()):
-                if g.GetWeapon(i)._firing:
+                if _sm.get(g.GetWeapon(i), '_firing'):
                     g.GetWeapon(i).SetDisabledPercentage(1.5)
                     break
         if t == 699:
-            monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx",
-                                real)
+            hit_present_spy.on_fire_sound(monkeypatch, None)
 
     _ref, _nat, counts = _both(monkeypatch, _DUEL, script, 700)
     assert stops[True] and _norm(stops[True]) == recorded_side("stops", stops[True])
@@ -1118,7 +1115,7 @@ def test_bank_fired_natively_and_stopped_from_python_plays_then_stops(
     def sfx(self):
         sounds.append(("play", self.GetName(), eq.deferring()))
         self._loop_handle = _Loop(sounds, ("stop", self.GetName()))
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", sfx)
+    hit_present_spy.on_fire_sound(monkeypatch, sfx)
     with monkeypatch.context() as mp:
         w = World(mp, True, _DUEL, "k1_eq_stop")
         try:
@@ -1127,7 +1124,7 @@ def test_bank_fired_natively_and_stopped_from_python_plays_then_stops(
             with host_loop._combat_effect_scope():
                 g.StartFiring(w.ships["Vorcha"])
                 w.tick()
-                lit = [b for b in _weapons(g) if b._firing]
+                lit = [b for b in _weapons(g) if _sm.get(b, '_firing')]
                 assert lit, "K1 lit no bank"
                 g.StopFiring()
                 assert sounds == []
@@ -1193,7 +1190,7 @@ def test_a_failing_delivery_still_delivers_the_rest(monkeypatch):
             played.append(None)
             raise Boom("sound")
         played.append(self.GetName())
-    monkeypatch.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", sfx)
+    hit_present_spy.on_fire_sound(monkeypatch, sfx)
     with monkeypatch.context() as mp:
         w = World(mp, True, _DUEL, "k1_eq_raise")
         try:
@@ -1202,7 +1199,7 @@ def test_a_failing_delivery_still_delivers_the_rest(monkeypatch):
                 with host_loop._combat_effect_scope():
                     g.StartFiring(w.ships["Vorcha"])
                     w.tick()
-                    lit = sum(1 for b in _weapons(g) if b._firing)
+                    lit = sum(1 for b in _weapons(g) if _sm.get(b, '_firing'))
             assert lit >= 1, lit
             assert len(played) == lit
             # Each bank's ET_WEAPON_FIRED followed its sound in the queue.
@@ -1428,7 +1425,7 @@ def _learn_launches(w):
         torps = s.GetTorpedoSystem()
         if torps is None:
             continue
-        for ammo in torps._ammo_by_slot.values():
+        for ammo in _sm.get(torps, '_ammo_by_slot').values():
             nc.push_ammo_launch(ammo)
 
 
@@ -1608,12 +1605,12 @@ def test_last_round_debits_like_python(monkeypatch):
         _tube_volley(w, t)
         tube_rows = []
         for tube in _weapons(torps):
-            tube_rows.append((_t(tube._num_ready), _t(tube._last_fire_time),
-                              [x.hex() for x in tube._reload_timers],
-                              [x.hex() for x in tube._reload_advanced_at]))
+            tube_rows.append((_t(tube._num_ready), _t(_sm.get(tube, '_last_fire_time')),
+                              [x.hex() for x in _sm.get(tube, '_reload_timers')],
+                              [x.hex() for x in _sm.get(tube, '_reload_advanced_at')]))
         state.setdefault(w.native, []).append((
             _t(torps.GetCurrentAmmoType().GetAvailable()),
-            _t(torps._last_system_fire_time), tube_rows))
+            _t(_sm.get(torps, '_last_system_fire_time')), tube_rows))
 
     (rw, rl, _), (nw, nl, counts) = _launch_arms(monkeypatch, script, 95)
     assert _norm(state[True]) == recorded_side("state", state[True])
@@ -1651,7 +1648,9 @@ def test_dead_or_dropped_target_keeps_the_fire_time_values(monkeypatch):
         monkeypatch, script, 40, inside=kill, until=32)
     assert [s[9] for s in nl.spawned] == ["Ahead", "Ahead"], nl.spawned
     assert counts["k1_logged"]["tube_launch"] == 2, counts
-    assert counts["k1_no_fire"]["stale_row"] > 0, counts["k1_no_fire"]
+    # C runtime phase 2 Task 11: the walk's dropped target comes back from
+    # its keep after forget_row (-2, no row): a no-fire of another reason.
+    assert sum(counts["k1_no_fire"].values()) > 0, counts["k1_no_fire"]
 
 
 _MATAN = []
@@ -1725,7 +1724,7 @@ def _pulse_volley(w, t):
             c.SetPowerSetting(i % 3)
         cannons.StartFiring(w.ships["Galaxy"], TGPoint3(0.5, 1.0, -0.25))
     w.pulse_state.append([(c._charge_level.hex(),
-                           c._cooldown_remaining.hex())
+                           _sm.get(c, '_cooldown_remaining').hex())
                           for c in _weapons(cannons)])
 
 

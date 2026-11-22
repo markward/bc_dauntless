@@ -18,6 +18,7 @@ The engine side must also never enter the Python the C stands in for
 / ``session_ended``), while the oracle side does: so a scene proves both
 that a session ran and that it ran in C.
 """
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import contextlib
@@ -424,7 +425,7 @@ def test_a_session_before_configure_raises(side):
             with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
                 call()
     assert nc._enabled is False
-    assert tractor._fire_held is True and tractor._held_target is target
+    assert _sm.get(tractor, '_fire_held') is True and _sm.get(tractor, '_held_target') is target
 
 
 class _TruthyFlag:
@@ -458,8 +459,8 @@ def test_tractor_start_writes_intent_before_the_session():
         owner = _Owner()
 
         def push(obj, arg):
-            seen.append((tractor._fire_held, tractor._held_target,
-                         tractor._held_offset, _h.combat_k1_depth()))
+            seen.append((_sm.get(tractor, '_fire_held'), _sm.get(tractor, '_held_target'),
+                         _sm.get(tractor, '_held_offset'), _h.combat_k1_depth()))
         nc._queue_push(owner, push, None, "test")
         nc.k1_tractor_start(tractor, w.target, TGPoint3(1.0, 2.0, 3.0))
         nc.k1_tractor_start(tractor, w.target, None)
@@ -473,9 +474,9 @@ def test_tractor_start_writes_intent_before_the_session():
         no_row = nc.counts()["k1_no_fire"]["tractor_row"]
         raised = _raised(
             lambda: nc.k1_tractor_start(loose, w.target, (1, 2, 3)))
-        intent = (loose._fire_held, loose._held_target is w.target,
+        intent = (_sm.get(loose, '_fire_held'), _sm.get(loose, '_held_target') is w.target,
                   nc.counts()["k1_no_fire"]["tractor_row"] - no_row)
-        return (seen, list(tractor._target_list), tractor._held_offset,
+        return (seen, list(_sm.get(tractor, '_target_list')), _sm.get(tractor, '_held_offset'),
                 raised, intent)
     run = _pair(_world(tractor_on=True), act)
     seen, targets, offset, raised, intent = _result(run)[0]

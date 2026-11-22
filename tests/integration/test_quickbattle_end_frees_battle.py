@@ -8,6 +8,7 @@ kept every ship, AI tree, condition and event handler alive for the session.
 Each later battle ran with all earlier ones still attached, which is what made
 the second Quick Battle of a session slower.
 """
+from tests.helpers import sub_members as _sm
 from tests.helpers import obj_ids  # noqa: E402
 import collections
 import gc
@@ -96,11 +97,11 @@ class _Hit:
     WeaponHitEvent."""
 
     def __init__(self, target, damage):
-        self._target = target
+        _sm.put(self, _target=target)
         self._damage = damage
 
     def GetTarget(self):
-        return self._target
+        return _sm.get(self, '_target')
 
     def GetHitPoint(self):
         return None

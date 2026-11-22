@@ -2,6 +2,7 @@
 MinFiringCharge).  Records target/offset, flips _firing, calls SFX.
 Accepts target=None per spec (PR 2b's projectile fires forward).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.subsystems import PhaserBank, PulseWeapon, TractorBeam, PhaserSystem
@@ -34,7 +35,7 @@ def test_an_idle_bank_needs_min_firing_charge_and_a_lit_one_fires_to_empty():
     assert bank.CanFire() == 0
     bank._charge_level = 3.0
     assert bank.CanFire() == 1
-    bank._firing = 1          # lit: sustains below MinFiringCharge
+    _sm.put(bank, _firing=1)          # lit: sustains below MinFiringCharge
     bank._charge_level = 2.0
     assert bank.CanFire() == 1
     bank._charge_level = 0.0
@@ -69,8 +70,8 @@ def test_fire_records_target_and_offset():
         enemy.SetTranslateXYZ(p.x + d.x * 100.0, p.y + d.y * 100.0,
                               p.z + d.z * 100.0)
     bank.Fire(target=enemy, offset="hit_point")
-    assert bank._target is enemy
-    assert bank._target_offset is None
+    assert _sm.get(bank, '_target') is enemy
+    assert _sm.get(bank, '_target_offset') is None
 
 
 def test_fire_records_tgpoint3_offset():
@@ -88,7 +89,7 @@ def test_fire_records_tgpoint3_offset():
     off = TGPoint3()
     off.x, off.y, off.z = 1.0, 2.0, 3.0
     bank.Fire(target=enemy, offset=off)
-    got = bank._target_offset
+    got = _sm.get(bank, '_target_offset')
     assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
@@ -97,7 +98,7 @@ def test_fire_with_none_target_succeeds():
     bank = _charged_bank()
     bank.Fire(target=None, offset=None)
     assert bank.IsFiring() == 1
-    assert bank._target is None
+    assert _sm.get(bank, '_target') is None
 
 
 def test_fire_no_ops_when_empty():

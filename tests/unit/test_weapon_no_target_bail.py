@@ -12,22 +12,23 @@ Torpedo dumbfire is NOT covered by this gate — TorpedoTube legitimately
 arms with target=None (dumb-fire path), so the bail must live on
 _HeldFireWeaponSystem (phaser/pulse/tractor base), not on WeaponSystem.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import PhaserSystem, PulseWeaponSystem
 
 
 class _FakeBank:
     def __init__(self):
         self.fire_calls = []
-        self._firing = False
+        _sm.put(self, _firing=False)
     def CanFire(self):
         return 1
     def Fire(self, target, offset):
         self.fire_calls.append((target, offset))
-        self._firing = True
+        _sm.put(self, _firing=True)
     def IsFiring(self):
-        return self._firing
+        return _sm.get(self, '_firing')
     def StopFiring(self):
-        self._firing = False
+        _sm.put(self, _firing=False)
     def IsMemberOfGroup(self, g):
         return 1
     def IsDumbFire(self):
@@ -50,7 +51,7 @@ def test_phaser_start_firing_none_target_is_noop():
 
     sys.StartFiring(target=None)
 
-    assert sys._fire_held is False
+    assert _sm.get(sys, '_fire_held') is False
     assert sys.GetNumTargets() == 0
     assert bank.fire_calls == []
 
@@ -61,7 +62,7 @@ def test_pulse_start_firing_none_target_is_noop():
 
     sys.StartFiring(target=None)
 
-    assert sys._fire_held is False
+    assert _sm.get(sys, '_fire_held') is False
     assert sys.GetNumTargets() == 0
     assert bank.fire_calls == []
 
@@ -85,4 +86,4 @@ def test_phaser_none_target_pump_does_not_flicker():
         _pump_held_weapons([ship], 0.05)
 
     assert bank.fire_calls == []
-    assert sys._fire_held is False
+    assert _sm.get(sys, '_fire_held') is False

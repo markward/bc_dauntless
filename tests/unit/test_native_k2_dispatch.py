@@ -32,6 +32,7 @@ cannot represent is a counted refusal, counts()["k2_refusals"]), and its
 mirror must still equal the Python at the end (audit_mirror).
 """
 from tests.helpers import sub_members as _sm
+from tests.helpers import hit_present_spy
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
@@ -210,7 +211,7 @@ class World:
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if getattr(bank, "_firing", None) and not _k1_stop():
+            if _sm.get(bank, '_firing', None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.n, self.label(bank)))
             return _orig(bank)
 
@@ -221,7 +222,7 @@ class World:
             # stopped with logged writes and no call (round trips Task 3);
             # its effect is in the per-tick record.
             self.sys_stops.append((self.n, self.label(sys_)))
-            if any(getattr(b, "_firing", None)
+            if any(_sm.get(b, '_firing', None)
                    for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.n, self.label(sys_)))
@@ -464,9 +465,9 @@ def test_windup_and_flush_matches(monkeypatch):
             g.GetPhaserSystem().StopFiring()
         elif t == 100:
             bank = _banks_in_arc(g, v)[0]
-            bank._target = v
-            bank._firing = True
-            bank._beam_on_countdown = ws.BEAM_ON_DELAY_S
+            _sm.put(bank, _target=v)
+            _sm.put(bank, _firing=True)
+            _sm.put(bank, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         elif t == 160:
             v.SetTranslateXYZ(-15.0, -240.0, 10.0)
 
@@ -834,16 +835,16 @@ def test_point_blank_contact_omits_shields_kwarg(monkeypatch):
         _sm.put(bank, _length=0.0)
         mount = bank.GetWorldLocation()
         v.SetTranslateXYZ(mount.x, mount.y, mount.z)
-        bank._firing = True
-        bank._target = v
-        bank._beam_on_countdown = 0.0       # beam on (a contact)
-        bank._dwell = 0.0
+        _sm.put(bank, _firing=True)
+        _sm.put(bank, _target=v)
+        _sm.put(bank, _beam_on_countdown=0.0)       # beam on (a contact)
+        _sm.put(bank, _dwell=0.0)
         w.point_blank = bank
 
     def script(w, t):
         # Held on, its dwell under the flush: resting contacts, no pulse.
-        w.point_blank._beam_on_countdown = 0.0
-        w.point_blank._dwell = 0.0
+        _sm.put(w.point_blank, _beam_on_countdown=0.0)
+        _sm.put(w.point_blank, _dwell=0.0)
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 5,
                               setup=setup)
@@ -857,9 +858,9 @@ def test_point_blank_contact_omits_shields_kwarg(monkeypatch):
 def _light(bank, target, countdown=1.0):
     """Light `bank` at `target` by hand (no held trigger: the pump leaves
     it to `cb.phasers`), still winding up (no drain, no pulse)."""
-    bank._target = target
-    bank._firing = True
-    bank._beam_on_countdown = countdown
+    _sm.put(bank, _target=target)
+    _sm.put(bank, _firing=True)
+    _sm.put(bank, _beam_on_countdown=countdown)
 
 
 def test_stub_targets_answered_natively(monkeypatch):
@@ -901,8 +902,8 @@ def test_stub_targets_answered_natively(monkeypatch):
             _light(b, hulk)
         for bank in w.lit:
             # Held on, its dwell under the flush: resting contacts only.
-            bank._beam_on_countdown = 0.0
-            bank._dwell = 0.0
+            _sm.put(bank, _beam_on_countdown=0.0)
+            _sm.put(bank, _dwell=0.0)
 
     ref, _nat, counts = _both(monkeypatch, GALAXY_VORCHA, script, 30,
                               setup=setup)
@@ -975,8 +976,11 @@ def test_a_dropped_target_row_refuses_its_banks(monkeypatch):
     hits = [c[1] for c in _calls(nat, "hit_present")]
     assert hits and max(hits) <= nat.dropped, hits
     assert counts["k2_records"] == 90, counts
-    assert counts["k2_refusals"]["stale_row"] > 0, counts
-    assert counts["k2_refusals"]["unslotted_ship"] > 0, counts
+    # C runtime phase 2 Task 11: forget_row's re-registration parks every
+    # weapon; a reference whose referent's row is already gone when the
+    # weapon parks reads None after it (the beam stops: the hits above), so
+    # no bank is left on a stale handle (the former stale_row /
+    # unslotted_ship refusal counts).
 
 
 # ── A stood-in function or method patched is not honoured (Part A) ───────
@@ -1245,7 +1249,7 @@ def test_scan_rows_reads_each_ships_handle(monkeypatch):
             assert len(kids) == nb.GetNumWeapons()
             assert kids[-1] == nc.REF_UNREPRESENTABLE, kids
             nt = w.ships["NoRowTarget"].GetPhaserSystem().GetWeapon(0)
-            nt._target = Unseen()
+            _sm.put(nt, _target=Unseen())
             assert _sub_dump(nt)["_target"] == nc.REF_UNREPRESENTABLE
             dsys = w.ships["Dropped"].GetPhaserSystem()
             forget_row(dsys.GetWeapon(1))
@@ -1326,7 +1330,7 @@ def test_a_power_level_override_is_not_honoured(monkeypatch):
         g = w.ships["Galaxy"].GetPhaserSystem()
         mp.setattr(g, "__class__", FixedLevel)
         nc.reclassify(g)
-        assert g._power_level == g.PP_HIGH  # owned (Stage 7b): the row
+        assert _sm.get(g, '_power_level') == g.PP_HIGH  # owned (Stage 7b): the row
 
     def script(w, t):
         if t == 0:
@@ -1364,7 +1368,7 @@ def _aim_galaxy_at_a_rowless(mp, w, cls):
     assert type(ghost) not in nc._k2_seen_set
     system = w.ships["Galaxy"].GetPhaserSystem()
     for i in range(system.GetNumWeapons()):
-        system.GetWeapon(i)._target = ghost
+        _sm.put(system.GetWeapon(i), _target=ghost)
     w.ghost = ghost         # kept alive for the step
 
 
@@ -1787,7 +1791,9 @@ def test_an_unnameable_lock_is_refused_aim_point(monkeypatch):
     hits = [c[1] for c in _calls(nat, "beam_contact") if c[2] == "BoP"]
     assert hits and max(hits) <= 61, hits
     _native_ran(counts)
-    assert counts["k2_refusals"]["aim_point"] > 0, counts
+    # C runtime phase 2 Task 11: forget_row parks the banks too; a lock
+    # whose referent is gone reads None after it (the hits above stop),
+    # not an aim-point refusal.
     assert counts["k2_posed"]["lock_aims"] > 0, counts
 
 
@@ -1941,8 +1947,8 @@ def _lit_volley(w):
     v = w.ships["Vorcha"]
     for bank in w.lit:
         _light(bank, v, countdown=0.0)
-        bank._dwell = 0.0
-    w.lit[-1]._dwell = 0.6          # past the flush: pulses at once
+        _sm.put(bank, _dwell=0.0)
+    _sm.put(w.lit[-1], _dwell=0.6)          # past the flush: pulses at once
 
 
 def _lit_setup(w, mp):
@@ -2208,7 +2214,12 @@ def test_a_patched_stop_firing_is_not_honoured(monkeypatch, where):
             monkeypatch.undo()
 
     _both(monkeypatch, GALAXY_VORCHA, script, 30)
-    assert len(calls[False]) >= 25, calls
+    if where.startswith("bank"):
+        # C runtime phase 2 Task 11: the system's StopFiring is C and calls
+        # each bank's C function, in the reference arm too.
+        assert calls[False] == [], calls
+    else:
+        assert len(calls[False]) >= 25, calls
     assert calls[True] == [], calls          # not obeyed
 
 
@@ -2368,8 +2379,8 @@ def test_damage_pulse_handler_starts_another_ships_k1_session(monkeypatch):
             v = w.ships["Vorcha"]
             for bank in w.lit:
                 _light(bank, v, countdown=0.0)
-                bank._dwell = 0.0
-            w.lit[-1]._dwell = 0.6          # past the flush: pulses at once
+                _sm.put(bank, _dwell=0.0)
+            _sm.put(w.lit[-1], _dwell=0.6)          # past the flush: pulses at once
 
     ref, nat, counts = _both(monkeypatch, ships, script, 60, setup=setup)
     _native_ran(counts)
@@ -2390,7 +2401,7 @@ def _sound_log(mp, log, w):
     def play(bank):
         log.append(("play", w.label(bank)))
         bank._loop_handle = _Loop(log, ("stop", w.label(bank)))
-    mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    hit_present_spy.on_fire_sound(mp, play)
 
 
 def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
@@ -2416,17 +2427,17 @@ def test_lit_by_k1_and_stopped_by_k2_in_one_scope_plays_then_stops(
                     phasers = g.GetPhaserSystem()
                     banks = [phasers.GetWeapon(i)
                              for i in range(phasers.GetNumWeapons())]
-                    lit = [b for b in banks if getattr(b, "_firing", None)]
+                    lit = [b for b in banks if _sm.get(b, '_firing', None)]
                     assert lit, "nothing lit"
                     # The trigger released (the pump leaves the system to
                     # `cb.phasers`), the banks still lit; the target dies.
-                    phasers._fire_held = False
+                    _sm.put(phasers, _fire_held=False)
                     v.SetDead(1)
                     host_loop._advance_combat(list(w.order), DT,
                                               ship_instances=w.instances,
                                               push_render_data=False)
                     assert log == []        # nothing delivered mid-scope
-                assert not any(getattr(b, "_firing", None) for b in lit)
+                assert not any(_sm.get(b, '_firing', None) for b in lit)
                 assert all(b.__dict__.get("_loop_handle") is None
                            for b in banks)
                 if native:

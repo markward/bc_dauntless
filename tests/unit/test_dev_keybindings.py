@@ -72,12 +72,12 @@ class _Ship:
         self._hull = _Hull()
         self._dying = False
         self._dead = False
-        self._target = None
+        _sm.put(self, _target=None)
     def GetName(self):           return self._name
     def GetRadius(self):         return 1.0
     def GetContainingSet(self):  return None
     def GetHull(self):           return self._hull
-    def GetTarget(self):         return self._target
+    def GetTarget(self):         return _sm.get(self, '_target')
     def IsDying(self):           return 1 if self._dying else 0
     def IsDead(self):            return 1 if self._dead else 0
     def SetDying(self, v):       self._dying = bool(v)
@@ -99,7 +99,7 @@ def test_right_bracket_destroys_current_target():
     ship_death.reset()
     player = _Ship("Player")
     target = _Ship("Victim")
-    player._target = target
+    _sm.put(player, _target=target)
     register_for_frame(_FakeHost(), session=None, player=player)
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()
     assert target.GetHull().GetCondition() == 0.0
@@ -113,7 +113,7 @@ def test_right_bracket_noop_without_target_or_on_self():
     player = _Ship("Player")
     register_for_frame(_FakeHost(), session=None, player=player)
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()   # no target: must not raise
-    player._target = player                   # self-target: ignored
+    _sm.put(player, _target=player)                   # self-target: ignored
     _handler_for(_Keys.KEY_RIGHT_BRACKET)()
     assert player.IsDying() == 0
     ship_death.reset()

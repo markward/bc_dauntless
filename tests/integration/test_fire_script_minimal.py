@@ -52,7 +52,7 @@ def _kitted_attacker_with_weapons():
     torp   = TorpedoSystem("T"); _sm.put(torp, _parent_ship=ours);   torp.TurnOn()
     # FireScript.GetWeaponInfo reads GetCurrentAmmoType().GetLaunchSpeed();
     # seed slot 0 with photon ammo (matches Task 2 TorpedoRun fixture).
-    torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     return ours, phaser, torp
 
 
@@ -118,12 +118,12 @@ def test_select_target_plus_fire_script_starts_weapon_firing():
     # update dispatches eligible emitters.  IsFiring() unifies the held
     # trigger and any actively-firing child.
     fired = bool(phaser.IsFiring()) or bool(torp.IsFiring()) \
-            or phaser._fire_held
+            or _sm.get(phaser, '_fire_held')
     assert fired, (
         "no weapon ever started firing — "
         "phaser._fire_held=%s phaser.IsFiring()=%s "
         "torp.IsFiring()=%s fs.iLastUpdate=%s fs.bTargetVisible=%s"
-        % (phaser._fire_held, phaser.IsFiring(),
+        % (_sm.get(phaser, '_fire_held'), phaser.IsFiring(),
            torp.IsFiring(), fs.iLastUpdate, fs.bTargetVisible)
     )
 
@@ -149,7 +149,7 @@ def test_fire_script_receives_set_target_dispatch_from_select_target():
     pSet.AddObjectToSet(target, "Target")
 
     bare_torp = TorpedoSystem("T")
-    bare_torp._ammo_by_slot = {0: TorpedoAmmoType("Photon", launch_speed=19.0)}
+    _sm.put(bare_torp, _ammo_by_slot={0: TorpedoAmmoType("Photon", launch_speed=19.0)})
     st, pp_select, fs = _wire_select_target_and_fire_script(
         ours, phaser, bare_torp, "Target")
 

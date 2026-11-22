@@ -177,7 +177,7 @@ def _check_all(ship):
         _check_system(system)
         for i in range(system.GetNumWeapons()):
             _check_leaf(system.GetWeapon(i))
-        for ammo in getattr(system, "_ammo_by_slot", {}).values():
+        for ammo in _sm.get(system, '_ammo_by_slot', {}).values():
             for f in AMMO_FIELDS:
                 assert _native(_h.combat_dump(_slot(ammo))[f]) == _py(
                     getattr(ammo, f)), f
@@ -248,7 +248,7 @@ def test_every_weapon_field_writes_through(arena):
 
     # StartFiring arms the held state and runs update_weapons(0.0).
     phasers.StartFiring(vorcha)
-    assert phasers._fire_held is True
+    assert _sm.get(phasers, '_fire_held') is True
     _check_all(galaxy)
     assert _dump(phasers)["_held_target"] == _slot(vorcha)
     phasers.StopFiring()
@@ -356,11 +356,11 @@ def test_target_list_order_follows_append_and_prune(arena):
     # The bare in-place append (update_weapons' prune would re-push it).
     phasers._add_target(vorcha)
     assert _dump(phasers)["_target_list"] == [_slot(vorcha)]
-    phasers._target_list = []
+    _sm.put(phasers, _target_list=[])
     phasers.TurnOn()
     phasers.StartFiring(vorcha)
     phasers.StartFiring(warbird)        # no stop in between
-    assert list(phasers._target_list) == [vorcha, warbird]
+    assert list(_sm.get(phasers, '_target_list')) == [vorcha, warbird]
     assert _dump(phasers)["_target_list"] == [_slot(vorcha), _slot(warbird)]
     # A duplicate does not append again.
     phasers.StartFiring(vorcha)
@@ -369,7 +369,7 @@ def test_target_list_order_follows_append_and_prune(arena):
     # the list without the dead.
     vorcha.SetDead(1)
     nc.k1_system(phasers, 0.0)
-    assert list(phasers._target_list) == [warbird]
+    assert list(_sm.get(phasers, '_target_list')) == [warbird]
     assert _dump(phasers)["_target_list"] == [_slot(warbird)]
     phasers.StopFiring()
     assert _dump(phasers)["_target_list"] == []
@@ -382,12 +382,12 @@ def test_unregistered_target_is_unrepresentable(arena):
     class Fake:
         pass
     fake = Fake()
-    phasers._held_target = fake
+    _sm.put(phasers, _held_target=fake)
     assert _dump(phasers)["_held_target"] == nc.REF_UNREPRESENTABLE
-    phasers._target_list = [fake]
+    _sm.put(phasers, _target_list=[fake])
     assert _dump(phasers)["_target_list"] == [nc.REF_UNREPRESENTABLE]
-    phasers._held_target = None
-    phasers._target_list = []
+    _sm.put(phasers, _held_target=None)
+    _sm.put(phasers, _target_list=[])
 
 
 def test_firing_chains_and_groups_are_pushed(arena):
@@ -489,9 +489,9 @@ def test_weapon_fields_and_is_on_push(arena):
     bank = galaxy.GetPhaserSystem().GetWeapon(0)
     bank.SetChargeLevel(bank._max_charge - 0.5)      # a _charge_level write
     _assert_field(bank, "_charge_level")
-    bank._firing = True
+    _sm.put(bank, _firing=True)
     _assert_field(bank, "_firing")
-    bank._firing = False
+    _sm.put(bank, _firing=False)
 
     tube = galaxy.GetTorpedoSystem().GetWeapon(0)
     tube._num_ready = 0

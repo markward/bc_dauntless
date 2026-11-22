@@ -886,59 +886,21 @@ struct ObjectRow {
 // what EVERY subsystem has (each field named after its Field); a kind's own
 // state is its kind record (subsystem_members.h: the power plant, shields,
 // sensors, impulse and warp engines, repair, cloak; a powered consumer's
-// state), held by that kind's rows only. NOT split yet: the weapon kinds'
-// state (the tractor's included) is still on every row, until Task 11.
+// state; the weapon kinds' and weapon parts since Task 11), held by that
+// kind's rows only.
 struct SubsystemRow {
     double _condition = 0.0, _max_condition = 0.0, _disabled_percentage = 0.0;
     int64_t _destroyed = 0, _radiation_out = 0;
     double _radius = 0.0;
     int64_t _parent_subsystem = -1, _parent_ship = -1, _property = -1;
     int64_t weapon_kind = 0;
-    int64_t _fire_held = 0, _held_target = -1;
-    Vec3 _held_offset{0, 0, 0};
-    bool held_offset_set = false;
-    std::vector<int64_t> _target_list, _children, _ammo_by_slot;
-    int64_t _force_update = 0, _last_weapon_idx = 0, _last_group_fired = 0,
-            _firing_chain_mode = 0, _group_fire_mode = 0, _single_fire = 0;
-    double _last_system_fire_time = 0.0;
-    int64_t _selected_slot = -1;
-    double _fire_timer = 0.0;
-    int64_t _firing = 0;
-    double _charge_level = 0.0, _max_charge = 0.0, _min_firing_charge = 0.0;
-    int64_t _depleted = 0;
-    double _normal_discharge_rate = 0.0;
-    int64_t _power_setting = 0;
-    double _cooldown_remaining = 0.0, _cooldown_time = 0.0;
-    int64_t _target = -1;
-    Vec3 _target_offset{0, 0, 0};
-    bool target_offset_set = false;
-    // THE OFFSET SOURCE (phase 6 A3; k1_fire_control.h, THE WALK OFFSET).
-    // Not a mirror of a Python value: which Python OBJECT a field holds.
-    //   held_offset_stamp: a mirror-wide stamp, new on EVERY set_fv of this
-    //     row's _held_offset (each Python push -- even of the same value, a
-    //     new TGPoint3 -- and each kernel write or undo). 0 for a row whose
-    //     _held_offset was never set since it was allocated.
-    //   target_offset_src / _stamp: the system whose _held_offset OBJECT
-    //     this row's _target_offset holds, and that system's stamp when K1
-    //     stamped it (set_target_offset_source); -1: not known. Every
-    //     set_fv of _target_offset (a push, any kernel's write or undo)
-    //     makes it -1 first.
-    // A K1 held walk's stamp is skipped only when the bank's source is the
-    // walked system at the stamp its walk object has: the same object.
-    uint64_t held_offset_stamp = 0;
-    int64_t target_offset_src = -1;
-    uint64_t target_offset_src_stamp = 0;
-    int64_t _num_ready = 0, _max_ready = 0;
-    double _last_fire_time = 0.0, _immediate_delay = 0.0;
-    int64_t _skew_fire = 0;
+    std::vector<int64_t> _children;
     Vec3 _position{0, 0, 0}, _direction{0, 0, 0}, _up{0, 0, 0},
         _right{0, 0, 0};
     double _arc_width_lo = 0.0, _arc_width_hi = 0.0, _arc_height_lo = 0.0,
            _arc_height_hi = 0.0;
     int64_t _arc_set = 0;
-    double launch_speed = 0.0, lifetime = 0.0;
-    int64_t module_ok = 0;
-    double _length = 0.0, _beam_on_countdown = 0.0, _dwell = 0.0;
+    double _length = 0.0;
     // Beam visuals (Field comment above). A colour's *_set is false when
     // Python's value was not a 4-tuple of real numbers: unrepresentable.
     double _length_texture_tile_per_unit = 0.0, _phaser_width = 0.0,
@@ -949,11 +911,6 @@ struct SubsystemRow {
     int64_t _num_sides = 0;
     Vec4 _outer_shell_color{0, 0, 0, 0}, _inner_core_color{0, 0, 0, 0};
     bool outer_shell_color_set = false, inner_core_color_set = false;
-    // K0's inputs (Field comment above).
-    double _recharge_rate = 0.0, _reload_delay = 0.0;
-    std::vector<double> _reload_timers, _reload_advanced_at;
-    int64_t _watch_checks = 0, _power_level = 0;
-    double _watch_value = 0.0;
     double _damage_radius_factor = 0.0;
     // Native damage (Field comment above).
     int64_t _threshold_state = 0, _invincible = 0, _critical = 0,
@@ -961,10 +918,6 @@ struct SubsystemRow {
     int64_t cond_watch_checks = -2, comb_watch_checks = -2;
     double cond_watch_value = 0.0, comb_watch_value = 0.0;
     double _max_damage = 0.0, _max_damage_distance = 0.0;
-    // Tractors native (Field comment above).
-    int64_t _mode = 0, _was_firing = 0, _next_emitter_index = 0,
-            engage_kind = 0;
-    Vec3 engage_point{0, 0, 0};
     // Posed parts: the index into the owning ship's part_poses of the part
     // Python resolved for this subsystem's own mount (detachment ignored;
     // -1 = no posable part), stamped with the global part_gen at
@@ -1024,19 +977,76 @@ struct SubsystemRow {
     SubsystemRepair& repair_mut() { return kind_mut<SubsystemRepair>(); }
     const SubsystemCloak& cloak() const { return kind_get<SubsystemCloak>(); }
     SubsystemCloak& cloak_mut() { return kind_mut<SubsystemCloak>(); }
+    // The weapon kinds (C runtime phase 2 Task 11). energy(): a phaser
+    // bank's or tractor beam's record, or a pulse cannon's energy part.
+    const SubsystemEnergyWeapon& energy() const {
+        if (const auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) return *e;
+        if (const auto* p = std::get_if<SubsystemPulseWeapon>(&kind_)) return *p;
+        return kind_defaults<SubsystemEnergyWeapon>();
+    }
+    SubsystemEnergyWeapon& energy_mut() {
+        if (std::holds_alternative<std::monostate>(kind_)) kind_.template emplace<SubsystemEnergyWeapon>();
+        if (auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) return *e;
+        if (auto* p = std::get_if<SubsystemPulseWeapon>(&kind_)) return *p;
+        kind_mismatch(SubsystemKind::EnergyWeapon);
+    }
+    const SubsystemPulseWeapon& pulse() const { return kind_get<SubsystemPulseWeapon>(); }
+    // Widens an energy record to the pulse record (its energy state kept):
+    // the one widening a row allows (subsystem_members.h).
+    SubsystemPulseWeapon& pulse_mut() {
+        if (auto* e = std::get_if<SubsystemEnergyWeapon>(&kind_)) {
+            SubsystemPulseWeapon p;
+            static_cast<SubsystemEnergyWeapon&>(p) = *e;
+            kind_ = std::move(p);
+        }
+        return kind_mut<SubsystemPulseWeapon>();
+    }
+    const SubsystemTube& tube() const { return kind_get<SubsystemTube>(); }
+    SubsystemTube& tube_mut() { return kind_mut<SubsystemTube>(); }
+    const SubsystemTorpedoSystem& torpedo_system() const { return kind_get<SubsystemTorpedoSystem>(); }
+    SubsystemTorpedoSystem& torpedo_system_mut() { return kind_mut<SubsystemTorpedoSystem>(); }
+    const SubsystemPhaserSystem& phaser_system() const { return kind_get<SubsystemPhaserSystem>(); }
+    SubsystemPhaserSystem& phaser_system_mut() { return kind_mut<SubsystemPhaserSystem>(); }
+    const SubsystemTractorSystem& tractor_system() const { return kind_get<SubsystemTractorSystem>(); }
+    SubsystemTractorSystem& tractor_system_mut() { return kind_mut<SubsystemTractorSystem>(); }
+    // The two weapon parts (present on the rows that have them).
+    const SubsystemWeapon& weapon() const {
+        return weapon_ ? *weapon_ : kind_defaults<SubsystemWeapon>();
+    }
+    SubsystemWeapon& weapon_mut() {
+        if (!weapon_) weapon_.emplace();
+        return *weapon_;
+    }
+    bool is_weapon() const { return weapon_.has_value(); }
+    const SubsystemWeaponSystem& wsys() const {
+        return wsys_ ? *wsys_ : kind_defaults<SubsystemWeaponSystem>();
+    }
+    SubsystemWeaponSystem& wsys_mut() {
+        if (!wsys_) wsys_.emplace();
+        return *wsys_;
+    }
+    bool is_weapon_system_part() const { return wsys_.has_value(); }
     // The whole kind state, for the parked record's moves.
     const std::optional<SubsystemPowered>& powered_record() const { return powered_; }
     const SubsystemKindRecord& kind_record() const { return kind_; }
+    const std::optional<SubsystemWeapon>& weapon_record() const { return weapon_; }
+    const std::optional<SubsystemWeaponSystem>& wsys_record() const { return wsys_; }
     void set_kind_state(const std::optional<SubsystemPowered>& p,
-                        const SubsystemKindRecord& k) {
+                        const SubsystemKindRecord& k,
+                        const std::optional<SubsystemWeapon>& w,
+                        const std::optional<SubsystemWeaponSystem>& ws) {
         powered_ = p;
         kind_ = k;
+        weapon_ = w;
+        wsys_ = ws;
     }
 
   private:
     [[noreturn]] void kind_mismatch(SubsystemKind want) const;
     std::optional<SubsystemPowered> powered_;
     SubsystemKindRecord kind_;
+    std::optional<SubsystemWeapon> weapon_;
+    std::optional<SubsystemWeaponSystem> wsys_;
 };
 
 // THE NATIVE PROPERTY OBJECT (C runtime phase 2 Task 7; property_members.h).

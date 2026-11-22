@@ -39,7 +39,7 @@ def test_subsystem_in_splash_range_takes_damage(galaxy_red, target_ship_at,
     # Attach via the named slot that GetSubsystems() walks.
     target._sensor_subsystem = bridge
 
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     initial_bridge = bridge.GetCondition()
 

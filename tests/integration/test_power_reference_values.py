@@ -21,6 +21,7 @@ including tractor firing at 600 pw/s):
   total_draw = 150 + 100 + 400 + 300 + 100 + 0 + 1 + 600 = 1651
   deficit = 1651 - 1000 = 651  (matches BC reference table row "Galaxy")
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import sys
 
@@ -250,7 +251,7 @@ def test_q10_red_alert_sliders_125_tractor_held_split():
     from engine.appc.weapon_subsystems import TractorBeam
     beam = TractorBeam("Tractor Beam 1")
     tractor.AddChildSubsystem(beam)
-    beam._firing = True                      # beam held
+    _sm.put(beam, _firing=True)                      # beam held
     ship.AddPoweredConsumer(tractor)
 
     # Seed the first interval budget, then measure a clean window well before any

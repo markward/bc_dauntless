@@ -16,6 +16,7 @@ unchanged; the engine writers never refuse; the speed and turn-goal views'
 shapes; a turn-goal write clears the owns bit; the kept transit; IsStationary
 returns an int; forget_rows' hand back and re-registration round trip; an
 off-main write is queued with its value. Boots nothing."""
+from tests.helpers import sub_members as _sm
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import threading
 
@@ -138,8 +139,8 @@ def test_the_9_fields_are_owned_kinds():
     assert d["_alert_level"]._type is int
     assert d["_alert_level"]._key == "alert_level"
     assert d["_target"]._key == "ship_target"
-    assert d["_target"]._target == "Object"
-    assert d["_target_subsystem"]._target == "Subsystem"
+    assert _sm.get(d["_target"], '_target') == "Object"
+    assert _sm.get(d["_target_subsystem"], '_target') == "Subsystem"
 
 
 def test_no_owned_name_in_the_dict_while_the_row_lives():
@@ -154,7 +155,7 @@ def test_no_owned_name_in_the_dict_while_the_row_lives():
     ship._insystem_warp_transit = _Flight()
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     _no_owned_name_in_dict(ship)
-    ship._target = _Plain()                 # a -2 referent: kept, not named
+    _sm.put(ship, _target=_Plain())                 # a -2 referent: kept, not named
     _no_owned_name_in_dict(ship)
 
 
@@ -224,7 +225,7 @@ def test_a_registered_target_writes_ship_target_and_has_target():
     assert row["ship_target"] == _row(target)
     assert row["has_target"] == 1
     assert ship.GetTarget() is target
-    assert ship._target is target
+    assert _sm.get(ship, '_target') is target
 
 
 def test_none_writes_minus_one_and_zero_and_drops_the_keep():
@@ -301,9 +302,9 @@ def test_a_target_with_no_truth_value_is_refused():
         def __bool__(self):
             raise ValueError("no truth")
     ship, target = _ship(), _ship("Target")
-    ship._target = target
+    _sm.put(ship, _target=target)
     _refused(ship, "_target", Bad())
-    assert ship._target is target
+    assert _sm.get(ship, '_target') is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
 
@@ -533,7 +534,7 @@ def test_hand_back_and_re_registration_round_trip():
     ship.set_manual_target_offset(TGPoint3(4.0, 5.0, 6.0))
 
     def values():
-        return (ship._target, ship._target_subsystem,
+        return (_sm.get(ship, '_target'), ship._target_subsystem,
                 repr(ship._speed_setpoint), repr(ship._turn_goal),
                 ship._insystem_warp_transit, ship._stationary,
                 ship._alert_level, repr(ship._manual_target_offset),
@@ -577,7 +578,7 @@ def test_an_off_main_write_is_queued_with_its_value():
     ship, target, flight = _ship(), _ship("Target"), _Flight()
 
     def write():
-        ship._target = target
+        _sm.put(ship, _target=target)
         ship._speed_setpoint = (2.0, TGPoint3(0.0, 1.0, 0.0), 0)
         ship._turn_goal = [("loc", TGPoint3(1.0, 2.0, 3.0)), None]
         ship._insystem_warp_transit = flight
@@ -585,13 +586,13 @@ def test_an_off_main_write_is_queued_with_its_value():
         ship._alert_level = 0
     _off_main(write)
     # Not in the row until the drain (the main thread reads the row).
-    assert ship._target is None
+    assert _sm.get(ship, '_target') is None
     assert ship._speed_setpoint is None
     assert ship._turn_goal is None
     assert ship._insystem_warp_transit is None
     assert _dump(ship)["has_target"] == 0
     nc.drain()
-    assert ship._target is target
+    assert _sm.get(ship, '_target') is target
     assert _dump(ship)["ship_target"] == _row(target)
     assert _dump(ship)["has_target"] == 1
     assert ship._speed_setpoint[0] == 2.0

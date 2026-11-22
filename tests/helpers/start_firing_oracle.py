@@ -54,6 +54,7 @@ preambles that use it gets a fresh ``__class__`` cell holding the REAL class.
 ``mutations`` ({key: [(old, new)]}) installs a textually edited body: used
 only to prove the differential catches a wrong implementation.
 """
+from tests.helpers import sub_members as _sm
 # ruff: noqa
 # flake8: noqa
 import contextlib
@@ -86,9 +87,9 @@ def start_firing_py(self, target=None, offset=None) -> None:
             and not self._can_engage(self.GetParentShip(), target)):
         return
     self._add_target(target)
-    self._held_target = target
-    self._held_offset = offset
-    self._fire_held = True
+    _sm.put(self, _held_target=target)
+    _sm.put(self, _held_offset=offset)
+    _sm.put(self, _fire_held=True)
     self.SetForceUpdate(1)
     # One immediate update (dt 0), walked by the native K1 kernel.
     native_combat.k1_system(self, 0.0)
@@ -240,9 +241,9 @@ def k1_tractor_start(system, target, offset) -> None:
     with no
     mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
     system._add_target(target)
-    system._fire_held = True
-    system._held_target = target
-    system._held_offset = offset
+    _sm.put(system, _fire_held=True)
+    _sm.put(system, _held_target=target)
+    _sm.put(system, _held_offset=offset)
     _require_live()             # configured (Stage 7a), or a loud failure
     h = _h.handle_of(system)
     if h is None or (h >> _KIND_SHIFT) != _kind("Subsystem"):
@@ -262,7 +263,7 @@ def _k1_system_ships(system) -> list:
     parent ship and every entry of the system's target list."""
     ship = system.GetParentShip()
     ships = [] if ship is None else [ship]
-    for t in system._target_list:
+    for t in _sm.get(system, '_target_list'):
         if t is not None and hasattr(t, "__dict__"):
             ships.append(t)
     return ships

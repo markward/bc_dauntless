@@ -84,7 +84,7 @@ def test_phaser_system_all_children_disabled_blocks_startfiring():
     # No bank should have transitioned to firing.
     for i in range(4):
         assert sys_.GetWeapon(i).IsFiring() == 0
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
 
 
 def test_phaser_system_one_healthy_child_still_fires():
@@ -140,7 +140,7 @@ def test_weapon_system_base_startfiring_gates_on_offline():
     assert sys_.IsDisabled() == 1
     # StartFiring should be a no-op.
     sys_.StartFiring()
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     assert child.IsFiring() == 0
 
 
@@ -152,7 +152,7 @@ def test_pump_stops_on_offline_mid_burst():
     ship, sys_ = _firing_phaser_system()
     target = _target()
     sys_.StartFiring(target=target)
-    assert sys_._fire_held is True
+    assert _sm.get(sys_, '_fire_held') is True
 
     # All children flip disabled mid-burst.
     for i in range(4):
@@ -161,7 +161,7 @@ def test_pump_stops_on_offline_mid_burst():
 
     _pump_held_weapons([ship], 1.0 / 60)
     # Held state cleared, no banks firing.
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
     for i in range(4):
         assert sys_.GetWeapon(i).IsFiring() == 0
 

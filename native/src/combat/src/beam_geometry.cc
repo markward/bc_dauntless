@@ -135,15 +135,15 @@ Vec3 strip_emit_position(Mirror& m, int64_t bank, const Vec3& target_world,
 DwellResult accumulate_dwell(const Mirror& m, int64_t bank, double dt) {
     const SubsystemRow& b = sub(m, bank);
     // IsBeamOn: `self._firing and self._beam_on_countdown <= 0.0`
-    if (!(b._firing != 0 && b._beam_on_countdown <= 0.0))
-        return {0.0, b._dwell, false};
-    if (b._dwell > m.globals().BEAM_DWELL_FLUSH_S)
-        return {b._dwell + dt, 0.0};  // the flush frame counts
-    return {0.0, b._dwell + dt};
+    if (!(b.weapon()._firing != 0 && b.energy()._beam_on_countdown <= 0.0))
+        return {0.0, b.energy()._dwell, false};
+    if (b.energy()._dwell > m.globals().BEAM_DWELL_FLUSH_S)
+        return {b.energy()._dwell + dt, 0.0};  // the flush frame counts
+    return {0.0, b.energy()._dwell + dt};
 }
 
 DwellResult take_dwell(const Mirror& m, int64_t bank) {
-    return {sub(m, bank)._dwell, 0.0};
+    return {sub(m, bank).energy()._dwell, 0.0};
 }
 
 // ── combat.py:23 ray_sphere_entry (K2M F18) ─────────────────────────────────

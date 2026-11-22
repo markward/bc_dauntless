@@ -1,3 +1,5 @@
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 11):** the SPAWN delivery is C (`native/src/host/weapons_native.cc` `b_spawn`). In order, it builds the torpedo, calls out to the projectile module's `Create`, writes the fire-time values, joins the set (`projectiles.register`, where ET_TORPEDO_ENTERED_SET's handlers run), plays the launch sound, then posts ET_TORPEDO_FIRED, or for a pulse bolt the damage scale and ET_WEAPON_FIRED. The torpedo is held across every callout, so a handler that deletes it mid-launch frees nothing the body still reads. `weapon_subsystems.spawn_launch`, `_new_projectile`, `_launch_projectile` and `_play_launch_sound` are deleted. The torpedo's own fields are still `projectiles.Torpedo`'s torpedo-table descriptors.
+
 # Launch-script cache (workstream F): code map
 
 > *Built 2026-11-02 as the launch deferral (spec `2026-11-02-combat-launch-deferral-design.md` §10): launches go through `SPAWN` at the boundary; this map is the pre-build snapshot.*

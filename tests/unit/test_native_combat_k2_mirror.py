@@ -175,23 +175,23 @@ def test_k2_fields_write_through(arena):
     from engine import host_loop
     host_loop._advance_weapons([galaxy, bop], 1.0 / 60.0)
     lit = [system.GetWeapon(i) for i in range(system.GetNumWeapons())
-           if system.GetWeapon(i)._firing]
+           if _sm.get(system.GetWeapon(i), '_firing')]
     assert lit, "the pump lit no bank"
     bank = lit[0]
     assert _dump(bank)["_beam_on_countdown"].hex() == \
-        bank._beam_on_countdown.hex() != (0.0).hex()
+        _sm.get(bank, '_beam_on_countdown').hex() != (0.0).hex()
     bank.UpdateCharge(0.1)
     assert _dump(bank)["_beam_on_countdown"].hex() == \
-        bank._beam_on_countdown.hex()
+        _sm.get(bank, '_beam_on_countdown').hex()
     from tests.helpers import beams
     assert beams.prime_lit_banks(system) >= 1
     assert _dump(bank)["_beam_on_countdown"].hex() == (0.0).hex()
-    assert _dump(bank)["_dwell"].hex() == bank._dwell.hex() != (0.0).hex()
+    assert _dump(bank)["_dwell"].hex() == _sm.get(bank, '_dwell').hex() != (0.0).hex()
     bank.take_dwell()
     assert _dump(bank)["_dwell"].hex() == (0.0).hex()
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _beam_on_countdown=0.0)
     bank.accumulate_dwell(0.0166)
-    assert _dump(bank)["_dwell"].hex() == bank._dwell.hex() != (0.0).hex()
+    assert _dump(bank)["_dwell"].hex() == _sm.get(bank, '_dwell').hex() != (0.0).hex()
     bank.StopFiring()
     assert _dump(bank)["_beam_on_countdown"].hex() == (0.0).hex()
 

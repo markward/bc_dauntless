@@ -133,7 +133,7 @@ void Step::ship(int64_t ship_h) {
         const SubsystemRow* kr = k < 0 ? nullptr : m_.subsystem(k);
         if (!kr || kr->weapon_kind != kTractorBeam)
             unnamed("a projector cannot be named");
-        if (kr->_firing) firing = true;
+        if (kr->weapon()._firing) firing = true;
     }
     if (!firing) return;
     // Every read that can fail, before the first write: each firing
@@ -144,8 +144,8 @@ void Step::ship(int64_t ship_h) {
     std::vector<Body> targets;
     for (const int64_t k : sr->_children) {
         const SubsystemRow* kr = m_.subsystem(k);
-        if (!kr->_firing) continue;
-        const int64_t t = kr->_target;
+        if (!kr->weapon()._firing) continue;
+        const int64_t t = kr->weapon()._target;
         if (t == -1) continue;
         try {
             if (ship_dead(m_, t)) continue;
@@ -154,7 +154,7 @@ void Step::ship(int64_t ship_h) {
             ++out_.skipped;
         }
     }
-    const int64_t mode = sr->_mode;  // sys_.GetMode()
+    const int64_t mode = sr->tractor_system()._mode;  // sys_.GetMode()
     for (const Body& t : targets) apply(source, sys, t, mode);
 }
 
@@ -190,8 +190,8 @@ void Step::apply(const Body& source, int64_t sys, const Body& target,
         case TractorMode::Hold: {
             // The point it occupied when grabbed; its velocity damped.
             const SubsystemRow& sr = *m_.subsystem(sys);
-            if (sr.engage_kind != kEngageHold) capture(sys, kEngageHold, tp);
-            spring_toward(target, m_.subsystem(sys)->engage_point, s_t);
+            if (sr.tractor_system().engage_kind != kEngageHold) capture(sys, kEngageHold, tp);
+            spring_toward(target, m_.subsystem(sys)->tractor_system().engage_point, s_t);
             out_.zero_velocity.push_back(target.h);
             return;
         }
@@ -200,14 +200,14 @@ void Step::apply(const Body& source, int64_t sys, const Body& target,
             // offset.MultMatrixLeft(R.Transpose()) on capture, then
             // desired.MultMatrixLeft(R) each step (TGPoint3 sums, math.py).
             const SubsystemRow& sr = *m_.subsystem(sys);
-            if (sr.engage_kind != kEngageTow) {
+            if (sr.tractor_system().engage_kind != kEngageTow) {
                 const auto r = store_.rotation(source.xi, source.xg);
                 capture(sys, kEngageTow,
                         {r[0] * dx + r[3] * dy + r[6] * dz,
                          r[1] * dx + r[4] * dy + r[7] * dz,
                          r[2] * dx + r[5] * dy + r[8] * dz});
             }
-            const Vec3 o = m_.subsystem(sys)->engage_point;
+            const Vec3 o = m_.subsystem(sys)->tractor_system().engage_point;
             const auto r = store_.rotation(source.xi, source.xg);
             const double wx = r[0] * o[0] + r[1] * o[1] + r[2] * o[2];
             const double wy = r[3] * o[0] + r[4] * o[1] + r[5] * o[2];

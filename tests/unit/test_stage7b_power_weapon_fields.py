@@ -140,7 +140,7 @@ def test_the_26_fields_are_owned_kinds():
         assert type(d) is kind or (kind is nc.OwnedRefList
                                    and isinstance(d, kind)), (name, type(d))
         assert d._type is t, (name, d._type)
-    assert vars(TorpedoSystem)["_ammo_by_slot"]._target == "Ammo"
+    assert _sm.get(vars(TorpedoSystem)["_ammo_by_slot"], '_target') == "Ammo"
 
 
 @pytest.mark.parametrize("make", [
@@ -308,10 +308,10 @@ def test_add_and_remove_ammo_type_are_whole_writes():
     assert list(_ids(ts, "_ammo_by_slot")) == [0, _row(p), 1, _row(q)]
     assert ts.GetNumAmmoTypes() == 2
     ts.SetCurrentAmmoSlot(1)
-    assert ts._selected_slot == 1
+    assert _sm.get(ts, '_selected_slot') == 1
     ts.RemoveAmmoType(1)
     assert list(_ids(ts, "_ammo_by_slot")) == [0, _row(p)]
-    assert ts._selected_slot is None
+    assert _sm.get(ts, '_selected_slot') is None
     assert _int(ts, "_selected_slot") == -1
 
 
@@ -366,7 +366,7 @@ def test_class_defaults_class_read_override_and_del(cls, name, default):
 def test_max_ready_resizes_both_lists_on_the_main_thread():
     t = TorpedoTube()
     t._max_ready = 2
-    assert len(t._reload_timers) == 2 and len(t._reload_advanced_at) == 2
+    assert len(_sm.get(t, '_reload_timers')) == 2 and len(_sm.get(t, '_reload_advanced_at')) == 2
     t._max_ready = 3.0
     assert t._max_ready == 3
     assert len(_floats(t, "_reload_timers")) == 3
@@ -396,10 +396,10 @@ def test_a_queued_max_ready_whose_row_went_before_the_drain_resizes():
     _popped = handle_of(t)
     native_set_handle(t, -1)
     _h.combat_unregister(_popped)    # ... and no row
-    assert len(t._reload_timers) == 2
+    assert len(_sm.get(t, '_reload_timers')) == 2
     nc.drain()
     assert t._max_ready == 5
-    assert len(t._reload_timers) == 5 and len(t._reload_advanced_at) == 5
+    assert len(_sm.get(t, '_reload_timers')) == 5 and len(_sm.get(t, '_reload_advanced_at')) == 5
 
 
 def test_a_rowless_tube_resizes_at_once():
@@ -409,7 +409,7 @@ def test_a_rowless_tube_resizes_at_once():
     assert handle_of(t) is None
     t._max_ready = 3
     assert t._max_ready == 3
-    assert len(t._reload_timers) == 3 and len(t._reload_advanced_at) == 3
+    assert len(_sm.get(t, '_reload_timers')) == 3 and len(_sm.get(t, '_reload_advanced_at')) == 3
 
 
 # ── the ammo lookups ──────────────────────────────────────────────────────
@@ -426,7 +426,7 @@ def test_the_ammo_lookups_equal_the_dicts_get(monkeypatch):
     real = field._lookup
     monkeypatch.setattr(field, "_lookup",
                         lambda o, s: (calls.append(s), real(o, s))[1])
-    snapshot = ts._ammo_by_slot
+    snapshot = _sm.get(ts, '_ammo_by_slot')
     for slot in (0, 1, 2, -1, 1.0):
         assert ts.GetAmmoType(slot) is snapshot.get(int(slot)), slot
     assert ts.GetCurrentAmmoType() is p
@@ -440,18 +440,18 @@ def test_the_ammo_lookups_equal_the_dicts_get(monkeypatch):
 def test_each_sdk_int_setter_takes_a_float():
     ph = PhaserSystem()
     ph.SetPowerLevel(1.0)
-    assert ph.GetPowerLevel() == 1 and type(ph._power_level) is int
+    assert ph.GetPowerLevel() == 1 and type(_sm.get(ph, '_power_level')) is int
     pw = PulseWeapon()
     pw.SetPowerSetting(2.0)
     assert pw.GetPowerSetting() == 2
     ws = TorpedoSystem()
     ws.SetSingleFire(2.0)
-    assert ws.GetSingleFire() == 2 and type(ws._single_fire) is int
+    assert ws.GetSingleFire() == 2 and type(_sm.get(ws, '_single_fire')) is int
     ws.SetFiringChainMode(0.0)
     assert ws.GetFiringChainMode() == 0
     tr = TractorBeamSystem()
     tr.SetMode(2.0)
-    assert tr.GetMode() == 2 and type(tr._mode) is int
+    assert tr.GetMode() == 2 and type(_sm.get(tr, '_mode')) is int
     tr.SetMode(3.7)
     assert tr.GetMode() == 3
     ammo = TorpedoAmmoType("Photon", max_torpedoes=4)
@@ -463,10 +463,10 @@ def test_each_sdk_int_setter_takes_a_float():
     ts.AddAmmoType(ammo)
     ts.AddAmmoType(TorpedoAmmoType("Quantum", max_torpedoes=2))
     ts.SetCurrentAmmoSlot(1.0)
-    assert ts._selected_slot == 1 and type(ts._selected_slot) is int
+    assert _sm.get(ts, '_selected_slot') == 1 and type(_sm.get(ts, '_selected_slot')) is int
     tube = TorpedoTube()
     tube.SetSkewFire(1)
-    assert tube._skew_fire is True and tube.IsSkewFire() == 1
+    assert _sm.get(tube, '_skew_fire') is True and tube.IsSkewFire() == 1
     assert nc.setter_refusals() == {}
 
 
@@ -474,22 +474,22 @@ def test_each_sdk_int_setter_takes_a_float():
 
 def test_the_selected_slot_reads_none_from_the_row_and_refuses_minus_one():
     ts = TorpedoSystem()
-    assert ts._selected_slot is None
+    assert _sm.get(ts, '_selected_slot') is None
     assert _int(ts, "_selected_slot") == -1
-    ts._selected_slot = 3
-    assert ts._selected_slot == 3 and _int(ts, "_selected_slot") == 3
+    _sm.put(ts, _selected_slot=3)
+    assert _sm.get(ts, '_selected_slot') == 3 and _int(ts, "_selected_slot") == 3
     for bad in (-1, 2.5, "1"):
         with pytest.raises(TypeError):
-            ts._selected_slot = bad
-    assert ts._selected_slot == 3
+            _sm.put(ts, _selected_slot=bad)
+    assert _sm.get(ts, '_selected_slot') == 3
     assert nc.setter_refusals() == {"_selected_slot": 3}
-    ts._selected_slot = None
-    assert ts._selected_slot is None
+    _sm.put(ts, _selected_slot=None)
+    assert _sm.get(ts, '_selected_slot') is None
 
 
 def test_the_selected_slot_hand_back_round_trip():
     ts = TorpedoSystem()
-    ts._selected_slot = 2
+    _sm.put(ts, _selected_slot=2)
     nc.hand_back_owned(ts)
     assert ts.__dict__["_selected_slot"] == 2  # owned-guard: handed back
     ts2 = TorpedoSystem()

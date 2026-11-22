@@ -4,6 +4,7 @@ Covers WeaponSystem._firing_chain_mode, _group_fire_mode, _last_group_fired,
 _target_list, and the resolution helpers _active_chain_groups() and
 _resolve_working_group().
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 from engine.appc.weapon_subsystems import WeaponSystem, PhaserBank
@@ -73,7 +74,7 @@ def test_quad_chain_sweeps_authored_order_not_shipped_ascending_bitmask():
     sys_ = _system_with_chains()
     sys_.SetFiringChainMode(2)           # "Quad" chain ("53" authored digits)
     assert sys_._active_chain_groups() == [5, 3]      # authored order preserved
-    assert sys_._last_group_fired == -1               # fresh system, no prior fire
+    assert _sm.get(sys_, '_last_group_fired') == -1               # fresh system, no prior fire
     # The first working group the walk resolves (5, forward quad first, not
     # aft) is the kernel's now (fire control native only, M3): its
     # resume-from-the-chain's-head rule is K1.GroupWalkAdvancesOnDryGroup's
@@ -113,7 +114,7 @@ def test_torpedo_system_set_single_fire_is_real_base_surface():
     sys_ = TorpedoSystem("Torpedoes")
     assert sys_.GetSingleFire() == 0
     sys_.SetSingleFire(1)
-    assert sys_._single_fire == 1
+    assert _sm.get(sys_, '_single_fire') == 1
     assert sys_.GetSingleFire() == 1
     sys_.SetSingleFire(0)
     assert sys_.GetSingleFire() == 0

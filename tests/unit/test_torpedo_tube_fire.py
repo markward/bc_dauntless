@@ -61,8 +61,8 @@ def test_fire_records_target():
     tube = _loaded_tube()
     target = _AheadTarget()
     tube.Fire(target=target, offset="hit_point")
-    assert tube._target is target
-    assert tube._target_offset is None
+    assert _sm.get(tube, '_target') is target
+    assert _sm.get(tube, '_target_offset') is None
 
 
 def test_fire_records_tgpoint3_offset():
@@ -72,7 +72,7 @@ def test_fire_records_tgpoint3_offset():
     off = TGPoint3()
     off.x, off.y, off.z = 1.0, 2.0, 3.0
     tube.Fire(target=_AheadTarget(), offset=off)
-    got = tube._target_offset
+    got = _sm.get(tube, '_target_offset')
     assert (got.x, got.y, got.z) == (1.0, 2.0, 3.0)
 
 
@@ -228,7 +228,7 @@ def test_fire_spawns_torpedo_with_script_visuals():
 def test_fire_dumbfires_when_no_target_lock():
     _active.clear()
     tube, _, ship = _galaxy_tube_with_photon_script()
-    ship._target = None
+    _sm.put(ship, _target=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     torp = _active[-1]
@@ -255,12 +255,12 @@ def test_fire_stamps_target_lock_but_launch_ignores_its_position():
     from engine.appc.ships import ShipClass_Create
     tgt = ShipClass_Create("Tgt")       # a real ship: the mirror names it
     tgt.SetTranslateXYZ(50.0, 200.0, 0.0)
-    ship._target = tgt
+    _sm.put(ship, _target=tgt)
     ship._target_subsystem = None
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        assert tube.Fire(target=ship._target, offset=None) is True
+        assert tube.Fire(target=_sm.get(ship, '_target'), offset=None) is True
     torp = _active[-1]
-    assert torp._target_ship is ship._target
+    assert torp._target_ship is _sm.get(ship, '_target')
     assert torp._velocity.x == 0.0
     assert torp._velocity.y > 0.0
     _active.clear()
@@ -275,7 +275,7 @@ def test_fire_no_script_bound_silent_no_op():
     _active.clear()
     tube, parent, _ = _galaxy_tube_with_photon_script()
     parent.GetProperty().SetTorpedoScript(0, "")
-    parent._ammo_by_slot = {}       # owned (Stage 7b): a whole write
+    _sm.put(parent, _ammo_by_slot={})       # owned (Stage 7b): a whole write
     initial_ready = tube.GetNumReady()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         assert tube.Fire(target=None, offset=None) is False

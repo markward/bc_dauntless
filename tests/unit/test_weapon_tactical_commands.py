@@ -369,7 +369,7 @@ def test_click_tractor_command_engages_via_dispatcher():
     _v = App.SetClass_Create()
     obj_members.set_containing_set(ship, _v)
     obj_members.set_containing_set(tgt, _v)
-    ship._target = tgt
+    _sm.put(ship, _target=tgt)
     _tcw, menu = _make_tactical_menu()
     _with_current_player(ship)
 

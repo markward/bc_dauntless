@@ -3,6 +3,7 @@ torpedo's initial velocity points at target.  After several ticks
 position is closer to target.  Eventually collides; target hull
 condition decreases.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -15,7 +16,7 @@ def test_torpedo_homes_to_target_and_damages_hull(galaxy_red, target_ship_at,
     ship = galaxy_red
     target = target_ship_at(0, 200, 0, hull_max=10000.0)
     rostered(ship, target)   # in the Ships roster the scan reads
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     initial_hull = target.GetHull().GetCondition()
 

@@ -4276,14 +4276,9 @@ class OwnedMaxReady(OwnedScalar):
 
     @staticmethod
     def _resize(obj, value) -> None:
-        n = max(0, int(value))
-        try:
-            timers = obj._reload_timers
-            advanced = obj._reload_advanced_at
-        except AttributeError:
-            return              # constructing: no slot lists yet
-        if len(timers) != n or len(advanced) != n:
-            obj._resize_slots(n)
+        # Both slot lists fitted to the value, rebuilt all loaded only when
+        # a length differs (the tube's record: weapons_native.h).
+        _h.weapon_tube_fit_slots(obj, max(0, int(value)))
 
 
 # ── Owned watchers: the generator's seven, the plant's two (phase 6 A1) ────
@@ -9131,7 +9126,7 @@ def k1_fire(weapon, target, offset) -> bool:
     # The cannon decision's `ship.GetTarget()` fallback (target None, no
     # stamped _target): SDK state the mirror does not hold, read here.
     ship_target = None
-    if (target is None and weapon._target is None
+    if (target is None and _h.combat_get_ref(h, _fid("_target")) == REF_NONE
             and ships and hasattr(ships[0], "GetTarget")):
         st = ships[0].GetTarget()
         ship_target = REF_NONE if st is None else _handle_of(st, "Object")
@@ -9147,7 +9142,7 @@ def k1_fire(weapon, target, offset) -> bool:
         # §3.3, the Task 7 ruling). Liveness only, never read.
         try:
             if _h.combat_get_ref(h, _fid("_target")) == th:
-                weapon.__dict__[type(weapon)._target._keep] = target
+                weapon.__dict__["_target_keep"] = target
         except ValueError:
             pass
     return fired
@@ -9170,7 +9165,8 @@ def k1_can_fire(weapon) -> int:
         _k1_no_fire("sdk_can_fire", "a CanFire the mirror cannot answer")
         return 0
     if clear:
-        weapon._depleted = False
+        # The latch clear, in the record (the weapon's C methods' member).
+        _h.combat_set_i(h, _fid("_depleted"), 0)
     return 1 if ok else 0
 
 

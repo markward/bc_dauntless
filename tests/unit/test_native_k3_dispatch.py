@@ -1234,7 +1234,7 @@ def test_unattributed_steer_is_native(monkeypatch):
                 tuple(type(c) for c in k1[1:4]))
             if w.native:
                 row = _h.combat_torp_dump(t1._k3_row)
-                o = t1._target_offset
+                o = _sm.get(t1, '_target_offset')
                 seen["row"] = (
                     row["mount_attributed"],
                     row["mount_sub"] == handle_of(v.GetShields()),

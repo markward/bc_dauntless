@@ -7,6 +7,7 @@ speed, calls SetImpulse + TurnDirectionsToDirections.
 
 D2 smoke: after one Update call, ship's _speed_setpoint shows
 non-zero impulse and the ship is rotating (angular velocity set)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -37,9 +38,9 @@ def _build_scene_with_distant_target(distance: float = 300.0):
     # Install a real TorpedoAmmoType so GetCurrentAmmoType().GetLaunchSpeed()
     # returns non-zero (default photon launch speed ~19).
     ours._torpedo_system = TorpedoSystem("T")
-    ours._torpedo_system._ammo_by_slot = {
+    _sm.put(ours._torpedo_system, _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0),
-    }
+    })
     pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); target.SetTranslateXYZ(0, distance, 0)
     target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)

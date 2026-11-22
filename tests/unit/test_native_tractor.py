@@ -120,9 +120,9 @@ def test_tractor_engage_native(world):
     tractors = g.GetTractorBeamSystem()
     tractors.StartFiring(v)
     lit = [b for b in _beams(g) if b.IsFiring()]
-    assert len(lit) == 1 and lit[0]._target is v
+    assert len(lit) == 1 and _sm.get(lit[0], '_target') is v
     assert tractors.IsEngaged() and tractors.IsFiring()
-    assert tractors._was_firing is True
+    assert _sm.get(tractors, '_was_firing') is True
     for _ in range(5):
         world.tick()
     assert _lit(g) == [lit[0].GetName()]
@@ -152,11 +152,11 @@ def test_tractor_sustain_drop_out_of_arc_reacquires(world):
     world.tick()
     assert _lit(g) == []
     assert tractors.IsEngaged() and not tractors.IsFiring()
-    assert tractors._was_firing is False
+    assert _sm.get(tractors, '_was_firing') is False
     g.SetMatrixRotation(base)
     world.tick()
     assert len(_lit(g)) == 1
-    assert tractors._was_firing is True
+    assert _sm.get(tractors, '_was_firing') is True
     # Astern: the forward projector drops and an aft one grips in the same
     # tick (no event: the system never stopped firing).
     _yaw(g, math.pi)
@@ -180,7 +180,7 @@ def test_tractor_round_robin_single_fire(world):
     tractors.StartFiring(v)
     a = _lit(g)
     assert len(a) == 1
-    assert tractors._next_emitter_index == (
+    assert _sm.get(tractors, '_next_emitter_index') == (
         names.index(a[0]) + 1) % len(names)
     tractors.StopFiring()
     tractors.StartFiring(v)
@@ -268,7 +268,7 @@ def test_tractor_force_matches_law(world, mode):
                                                  for c in want_t)
     assert _hexes(g.GetWorldLocation()) == tuple(float(c).hex()
                                                  for c in want_s)
-    state = tractors._engage_state
+    state = _sm.get(tractors, '_engage_state')
     if mode == TBS.TBS_HOLD:
         # Pinned where it was grabbed, its velocity damped.
         assert _hexes(v.GetVelocityTG()) == _hexes(TGPoint3(0, 0, 0))
