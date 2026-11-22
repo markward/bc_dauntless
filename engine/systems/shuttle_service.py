@@ -1577,7 +1577,9 @@ def _docking_tree(ai) -> bool:
     for node in ai.GetAllAIsInTree():
         if not isinstance(node, PlainAI) or node.GetScriptModule() != "RunScript":
             continue
-        script = node._script_instance      # owned (Stage 9+10 Task A2)
+        # The node's script-instance slot as it is (ai_native_objects.h THE
+        # SLOTS), never GetScriptInstance(), which makes a data bag.
+        script = node._script_instance
         module = None if script is None else script.__dict__.get("sModuleName")
         if isinstance(module, str) and \
                 module.rsplit(".", 1)[-1] in _BAY_AI_MODULES:

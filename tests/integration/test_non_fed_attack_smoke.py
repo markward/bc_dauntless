@@ -15,6 +15,7 @@ from engine.appc.subsystems import (
     ImpulseEngineSubsystem, SensorSubsystem,
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
+from tests.helpers import ai_fields
 
 
 @pytest.fixture
@@ -75,10 +76,10 @@ def test_non_fed_attack_create_ai_smoke(game_context):
 
     # First tick activates the BuilderAI.
     tick_ai(builder, game_time=0.01)
-    assert builder._activated is True, (
+    assert ai_fields.attr(builder, "_activated") is True, (
         f"BuilderAI activation failed: {builder._activation_error}"
     )
-    assert builder._activation_failed is False
+    assert ai_fields.attr(builder, "_activation_failed") is False
 
     # 10 more ticks — by now some PlainAI body should have written a
     # speed setpoint (the ship is engaging). Step the motion integrator

@@ -12,7 +12,7 @@
 
 #include "getters_internal.h"  // the store/row/condition/relpos getters, install cores
 
-#include "condition_edges.h"      // TGCondition.IsActive
+#include "ai_native_objects.h"    // the AI nodes and conditions
 #include "debris_chunks.h"        // the debris chunks
 #include "event_bus.h"            // the event bus
 #include "particle_records.h"     // the particle controllers

@@ -18,6 +18,17 @@
 // R1 / R8 class i; the forwarders with no such caller are deleted). There is
 // no `_native_walker` flag any more; the walk is always this one.
 //
+// C RUNTIME PHASE 2 TASK 17 (spec docs/superpowers/specs/2026-11-21-c-
+// runtime-phase2-native-objects-design.md §5.1, §10): the nodes and
+// conditions are NATIVE OBJECTS (ai_native_objects.h). The "owned
+// descriptors", "row plans" and "the descriptor's read / write" the
+// sections below name are gone: each such read or write is the record
+// member's own (ai_native_objects.h member_get / member_set, the deleted
+// descriptors' rules), the kept objects are instance-dict slots under their
+// own names (`_script_instance`, ...), and an AI write off the main thread
+// is refused (AB-2) where the descriptors queued it. The walk itself and
+// every vector are unchanged.
+//
 // Task 2 (S1): the per-tick ROSTER and its sleep scheduling, i.e.
 // `_tick_all_ai_python` in C++ (since native App layer Stage 3c Task 10
 // its ship list, rock, defensive-cloak, no-AI and sleep skips decided with
@@ -99,10 +110,9 @@
 // THE ROWS (native App layer Stage 5c Task 1; spec R1, R3, R4; plan P4,
 // P5, P13; our design). Every ArtificialIntelligence node and TGCondition
 // has a combat mirror row of kind AiNode / Condition (mirror.h), registered
-// as the first statement of its constructor (since Stage 9+10 Task A3 by
-// ONE row init call from its type's row plan, ai_row_init.h; else
-// native_combat.register; off the main thread either raises RuntimeError
-// naming the class). An AiNode
+// by its class's C __init__ (C runtime phase 2 Task 17: the record is the
+// native object, ai_native_objects.h; off the main thread it raises
+// RuntimeError naming the class). An AiNode
 // row records its handler kind (`ain_kind`, kind_of's answer for its type)
 // and the stock classes the type subclasses (`ain_isa`), pushed at
 // registration (a node built before configure() is registered, and pushed,
@@ -892,7 +902,9 @@
 
 #include <Python.h>
 
+#include <cstdint>
 #include <span>
+#include <vector>
 
 namespace dauntless::host::aitree {
 
@@ -933,5 +945,21 @@ int deactivate_tree(PyObject* root);
 // native roster, before it reads the set order. GIL held; -1: a Python
 // error is set.
 int sets_manager_sync();
+
+// The handler kind of a node type (aitree_kind_of's answer; the record's
+// ain_kind at construction, ai_native_objects.cc). -1 with an error.
+int node_kind_of(PyObject* type);
+
+// `_h.condition_set_active(cond, on, body)` for C callers (the AI family's
+// C methods): body -1 the edge's dispatch (a class's own SetActive called),
+// 0 / 1 TGCondition's / ConditionScript's own body. 0 / -1.
+int condition_set_active(PyObject* cond, bool on, int body);
+
+// `aitree_set_children(h, ids, prios, rebind, old_keep, old_unnamed)` for C
+// callers: a container's `_ais` in one write (a REBIND of a version a loop
+// holds stashes the old content into its pin: THE CHILD-LIST VERSION). 0 /
+// -1.
+int set_children(std::int64_t h, std::vector<std::int64_t> ids, std::vector<std::int64_t> prios,
+                 bool rebind, PyObject* old_keep, PyObject* old_unnamed);
 
 }  // namespace dauntless::host::aitree

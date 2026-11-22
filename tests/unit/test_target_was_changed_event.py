@@ -38,6 +38,7 @@ def _kitted_ship(name):
 
 
 import pytest
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -183,7 +184,7 @@ def test_use_ship_target_preprocessor_reacts_end_to_end():
         def SetObj(self, name):
             received.append(name)
 
-    leaf._script_instance = _Inst()
+    ai_fields.set(leaf, "_script_instance", _Inst())
     leaf.RegisterExternalFunction("SetTarget", {"FunctionName": "SetObj"})
     pp.SetContainedAI(leaf)
 

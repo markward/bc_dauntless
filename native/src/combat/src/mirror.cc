@@ -1257,18 +1257,17 @@ void Mirror::unregister_row(int64_t h) {
 }
 
 void Mirror::clear() {
-    // The property table is NOT cleared: a property template's record is a
-    // native object its shadow owns, not a mirror row (mirror.h THE NATIVE
-    // PROPERTY OBJECT). A template outlives this (a test's combat_clear),
-    // as a global template lives for the whole session; its record goes
-    // with its shadow (unregister_row at the drain).
+    // The property, AI node and condition tables are NOT cleared: a
+    // property template's record and an AI node's or condition's are native
+    // objects their shadows own, not mirror rows (mirror.h THE NATIVE
+    // PROPERTY OBJECT, THE NATIVE AI NODE OBJECT). They outlive this (a
+    // test's combat_clear); each record goes with its shadow (unregister_row
+    // at the drain).
     clear_table(objects_);
     clear_table(subsystems_);
     clear_table(sets_);
     clear_table(profiles_);
     clear_table(ammo_);
-    clear_table(ai_nodes_);
-    clear_table(conditions_);
     by_obj_id_.clear();
     torpedoes_.clear();
     globals_ = Globals{};
@@ -1938,6 +1937,12 @@ const ProfileRowSet* Mirror::profile(int64_t h) const { return find(profiles_, h
 const AmmoRow* Mirror::ammo(int64_t h) const { return find(ammo_, h, Kind::Ammo); }
 const AiNodeRow* Mirror::ai_node(int64_t h) const { return find(ai_nodes_, h, Kind::AiNode); }
 const ConditionRow* Mirror::condition(int64_t h) const { return find(conditions_, h, Kind::Condition); }
+AiNodeRow* Mirror::ai_node_mut(int64_t h) {
+    return const_cast<AiNodeRow*>(find(ai_nodes_, h, Kind::AiNode));
+}
+ConditionRow* Mirror::condition_mut(int64_t h) {
+    return const_cast<ConditionRow*>(find(conditions_, h, Kind::Condition));
+}
 
 namespace {
 

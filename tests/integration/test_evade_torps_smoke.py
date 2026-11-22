@@ -13,6 +13,7 @@ from engine.appc.ai import ConditionalAI, PlainAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -42,7 +43,7 @@ def test_evade_torps_create_ai_returns_conditional_ai_wrapping_plain_ai():
     ai = evade_torps.CreateAI(ours)
     assert isinstance(ai, ConditionalAI), f"expected ConditionalAI, got {type(ai).__name__}"
     assert ai.GetName() == "IncomingTorps"
-    contained = ai._contained_ai
+    contained = ai_fields.attr(ai, "_contained_ai")
     assert isinstance(contained, PlainAI), f"expected PlainAI contained, got {type(contained).__name__}"
     assert contained.GetName() == "EvadeTorps"
 

@@ -6,6 +6,7 @@ plain class — so it raised AttributeError straight out of the AI tick. All 28
 AI/Player trees root a FelixReportStatus.
 """
 from engine.appc.ai import PlainAI_Create, PriorityListAI_Create
+from tests.helpers import ai_fields
 
 
 def test_get_focus_ais_returns_only_the_focused_nodes_in_tree_order():
@@ -17,14 +18,14 @@ def test_get_focus_ais_returns_only_the_focused_nodes_in_tree_order():
 
     assert root.GetFocusAIs() == []
 
-    a._has_focus = True
+    ai_fields.set(a, "_has_focus", True)
     assert root.GetFocusAIs() == [a]
 
-    b._has_focus = True
+    ai_fields.set(b, "_has_focus", True)
     assert root.GetFocusAIs() == [a, b]
 
 
 def test_get_focus_ais_includes_self_when_self_has_focus():
     root = PriorityListAI_Create(None, "root")
-    root._has_focus = True
+    ai_fields.set(root, "_has_focus", True)
     assert root.GetFocusAIs() == [root]

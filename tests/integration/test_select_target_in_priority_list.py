@@ -13,6 +13,7 @@ from engine.appc.events import TGEvent_Create, WeaponHitEvent
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -60,8 +61,8 @@ def _build_tree(ours):
         def SetTarget(self, name): recvA.append(name)
     class _BInst:
         def SetTarget(self, name): recvB.append(name)
-    branch_alpha._script_instance = _AInst()
-    branch_bravo._script_instance = _BInst()
+    ai_fields.set(branch_alpha, "_script_instance", _AInst())
+    ai_fields.set(branch_bravo, "_script_instance", _BInst())
     branch_alpha.RegisterExternalFunction(
         "SetTarget", {"FunctionName": "SetTarget"})
     branch_bravo.RegisterExternalFunction(

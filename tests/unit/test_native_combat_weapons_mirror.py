@@ -29,6 +29,7 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 from tests.helpers.articulation_stage import step_articulation  # noqa: E402
 
 

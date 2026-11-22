@@ -377,11 +377,6 @@ def test_mirror_off_never_pushes(clock, monkeypatch):
         0.5, FloatRangeWatcher.FRW_BOTH, App.TGFloatEvent_Create())
     weapon.GetChargeWatcher().RemoveRangeCheck(i)
     PhaserSystem("Phasers").SetPowerLevel(0)
-    # A property template is a native object with its record from creation
-    # (C runtime phase 2 Task 7): its slot-0 launch written into that record
-    # is no mirror push (tests/unit/test_properties_native.py pins it).
-    prop_kind = nc._kind("Property")
-    calls = [c for c in calls if (c[1][0] >> nc._KIND_SHIFT) != prop_kind]
     assert calls == []
     assert weapon._watch_checks == 0        # owned (Stage 7b)
     assert not nc._enabled

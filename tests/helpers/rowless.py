@@ -70,6 +70,17 @@ def forget_row(*objs, pending_ok: bool = False) -> None:
         nc.register(o, kind)
     nc._go_live()
     nc._audit = audit
+    # The AI nodes' records outlive the wipe (C runtime phase 2 Task 17:
+    # native objects, not mirror rows), so their ship references name the
+    # old Object rows: written again from their keeps, as each node's
+    # re-registration pushed them.
+    from engine.appc.ai import ArtificialIntelligence
+    from tests.helpers import ai_fields
+    for h, o in nc.row_objects():
+        if isinstance(o, ArtificialIntelligence) and handle_of(o) == h:
+            ship = o.__dict__.get("_ship_keep")
+            if ship is not None:
+                ai_fields.put(o, "_ship", ship)
     # The torpedo table was emptied (forget_rows): rows again for the
     # torpedoes in flight, as K3's next read would make them.
     from engine.appc import projectiles

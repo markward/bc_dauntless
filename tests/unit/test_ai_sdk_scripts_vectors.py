@@ -34,6 +34,7 @@ from tests.helpers import sdk_ai_world
 # The 33 cases live in the helper since Stage 5c Task 9 (the exit pin,
 # tests/unit/test_ai_walk_nothing_due_no_python.py, walks them too).
 from tests.helpers.sdk_ai_world import CASES, compound as _compound
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -162,12 +163,12 @@ def _set_flag(node_name, value):
         while todo:
             n = todo.pop()
             if n.GetName() == node_name:
-                n._conditions[0].SetStatus(value)
+                ai_fields.attr(n, "_conditions")[0].SetStatus(value)
                 return
-            todo.extend(getattr(n, "_ais", []) and [
-                c[1] if isinstance(c, tuple) else c for c in n._ais])
-            if getattr(n, "_contained_ai", None) is not None:
-                todo.append(n._contained_ai)
+            todo.extend(ai_fields.attr(n, "_ais", []) and [
+                c[1] if isinstance(c, tuple) else c for c in ai_fields.attr(n, "_ais")])
+            if ai_fields.attr(n, "_contained_ai", None) is not None:
+                todo.append(ai_fields.attr(n, "_contained_ai"))
         raise AssertionError("no node " + node_name)
     return act
 

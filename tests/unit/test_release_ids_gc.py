@@ -1,10 +1,11 @@
 """objects.release_ids walks the id registry while cyclic GC can release an
 id: SDK ConditionInRange.__del__ calls ProximityCheck.RemoveAndDelete,
 which unregisters the check's id (engine/appc/ai.py). Copying the walk with
-``list(ids._registry.items())`` builds a 2-tuple per entry, so a collection
+``list(ids._registry.items())`` built a 2-tuple per entry, so a collection
 inside it changed the dict mid-copy ("dictionary changed size during
 iteration": the Quick Battle restore flake). Same class as the timer fix
 (tests/unit/test_timers.py, the GC tests there)."""
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 
 from engine.appc import objects

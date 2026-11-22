@@ -22,6 +22,7 @@ from engine.appc import ai
 from engine.appc.ships import ShipClass
 
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -58,7 +59,7 @@ def _ship(name):
 
 def _leaf(ship, name, **kw):
     node = ai.PlainAI_Create(ship, name)
-    node._script_instance = _Leaf(node, **kw)
+    ai_fields.set(node, "_script_instance", _Leaf(node, **kw))
     return node
 
 
@@ -114,8 +115,8 @@ def _node_state(row, node):
 def test_the_truth_fields_read_as_bool(monkeypatch):
     ship = _ship("T")
     seq = ai.SequenceAI_Create(ship, "Seq")
-    seq._interruptable = 1
-    seq._skip_dormant = 1
+    ai_fields.set(seq, "_interruptable", 1)
+    ai_fields.set(seq, "_skip_dormant", 1)
     ship.SetAI(seq)
     ship._use_target_offset = 1
     row = _snapshot_of(ship, monkeypatch)
@@ -177,10 +178,11 @@ def test_every_class_reads_its_stage7c_fields_non_absent(cls, monkeypatch):
                 if row["fields"].get(f, awv._ABSENT) == awv._ABSENT]
 
 
-def test_the_snapshot_reads_the_stage7c_fields_through_the_attribute(
+def test_the_snapshot_reads_the_record_members_not_an_attribute(
         monkeypatch):
-    """A field the row owns has no ``__dict__`` entry: a class property
-    stands in for the owned descriptor, and the snapshot must read it."""
+    """A record member has no Python attribute (C runtime phase 2 Task 17):
+    the snapshot reads it through the native field read, so a class
+    property of the same name standing beside it is not what it reads."""
     probe = ("owned", "probe")
 
     class ProbeList(ai.PriorityListAI):
@@ -194,8 +196,8 @@ def test_the_snapshot_reads_the_stage7c_fields_through_the_attribute(
         monkeypatch.setattr(ProbeList, name,
                             property(lambda self, v=probe: v), raising=False)
     state = _node_state(_snapshot_of(ship, monkeypatch), node)
-    assert state["_ship"] == awv._norm(probe)
-    assert state["_ais"] == awv._norm(probe)
+    assert state["_ship"] == awv._norm(ship)
+    assert state["_ais"] == awv._norm(())
     assert state["_interruptable"] is True
 
 
@@ -409,12 +411,12 @@ def test_an_unnamed_object_carries_its_first_seen_identity():
 def test_a_kept_object_swapped_for_an_equal_one_is_seen(monkeypatch):
     ship = _ship("K")
     pre = ai.PreprocessingAI_Create(ship, "Pre")
-    pre._preprocessing_instance = _Unnamed()
+    ai_fields.set(pre, "_preprocessing_instance", _Unnamed())
     ship.SetAI(pre)
     rec = awv.recorder_for(awv.synthetic_scene(monkeypatch, [ship]))
     with awv.identities():
         first = rec.snapshot()
-        pre._preprocessing_instance = _Unnamed()      # same type, new object
+        ai_fields.set(pre, "_preprocessing_instance", _Unnamed())  # same type, new object
         second = rec.snapshot()
     key = awv.node_key(pre)
     assert (first["ships"] != second["ships"]), "identity swap unseen"

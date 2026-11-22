@@ -24,6 +24,7 @@ import pytest
 
 from tests.helpers import ai_walk_vectors as awv
 from tests.unit.test_ai_walk_vectors import _condition_edges
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -78,7 +79,7 @@ def _drop_wrappers(table):
             inst = getattr(cond, "_instance", None)
             if inst is not None:
                 owners.append(inst)
-                cond._instance = None
+                ai_fields.set(cond, "_instance", None)
     # Their event handlers and processes stop first (as release_tree's).
     ai_teardown.silence(owners)
 

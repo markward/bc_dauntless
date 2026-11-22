@@ -13,6 +13,7 @@ bumps `_children_gen`; and GetNumChildSubsystems / GetChildSubsystem equal
 their deleted Python bodies (in range, out of range, by name, row-less).
 Boots nothing."""
 from tests.helpers import sub_members as _sm
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import inspect
 import threading
@@ -298,9 +299,9 @@ def test_release_ids_takes_a_replaced_subsystem_that_names_the_ship():
     stray.SetParentShip(ship)
     assert "_parent_ship" not in stray.__dict__  # owned-guard: the invariant
     sid = stray.GetObjID()
-    assert ids._registry.get(sid) is stray
+    assert obj_ids.strong(sid) is stray
     objects.release_ids(ship)
-    assert sid not in ids._registry
+    assert not obj_ids.is_strong(sid)
 
 
 def test_a_registered_pulse_cannon_pushes_its_module_from_its_property():

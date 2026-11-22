@@ -8,7 +8,7 @@ Fleet Command overrides a ship's orders (sdk/.../Bridge/HelmMenuHandlers.py:
     pShip.SetAI(pOverrideAI)
 
 Before this fix, ai_driver._reconcile_active stored the "active this tick"
-set on ``root_ai._active_nodes`` -- PER ROOT. A node activated while its old
+set on ``ai_fields.attr(root_ai, "_active_nodes")`` -- PER ROOT. A node activated while its old
 root (pOldAI, ticked directly as the ship's AI) was in charge could only be
 deactivated by that same root's next reconciliation. Once ClearAI/SetAI
 re-parented it under pOverrideAI, the old root never ticks again, so its
@@ -29,6 +29,7 @@ from engine.appc.ai import (
 )
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 
@@ -61,7 +62,7 @@ def test_fleet_command_override_reparent_deactivates_and_later_reactivates():
     # Drive it for real: old_ai activates in the tree, its condition
     # registers, and the timer fires once on schedule.
     _advance(ship, 0.0)
-    assert old_ai._is_active_in_tree is True
+    assert ai_fields.attr(old_ai, "_is_active_in_tree") is True
     assert timer.IsActive() == 1
     _advance(ship, 6.0)
     assert timer.GetStatus() == 1, "timer fires under its own root"
@@ -82,8 +83,8 @@ def test_fleet_command_override_reparent_deactivates_and_later_reactivates():
     # priority list never reaches old_ai. Assert the re-parented subtree is
     # NOT stuck "active" from its old life as a direct root.
     _advance(ship, 1.0)
-    assert new_ai._is_active_in_tree is True
-    assert old_ai._is_active_in_tree is False, (
+    assert ai_fields.attr(new_ai, "_is_active_in_tree") is True
+    assert ai_fields.attr(old_ai, "_is_active_in_tree") is False, (
         "re-parented subtree must not be stranded active by its old root"
     )
     assert timer.IsActive() == 0, (
@@ -94,7 +95,7 @@ def test_fleet_command_override_reparent_deactivates_and_later_reactivates():
     # a still-"active" timer would keep re-arming/firing on its own even
     # though its branch is not supposed to be running at all.
     _advance(ship, 20.0)
-    assert old_ai._is_active_in_tree is False
+    assert ai_fields.attr(old_ai, "_is_active_in_tree") is False
 
     # ── Lift the override (StopOverridingAI's essential action) ──
     override_ai.RemoveAIByPriority(1)
@@ -104,7 +105,7 @@ def test_fleet_command_override_reparent_deactivates_and_later_reactivates():
     # again (not be swallowed by a stuck True flag), which re-registers the
     # condition and re-arms the timer.
     _advance(ship, 1.0)
-    assert old_ai._is_active_in_tree is True
+    assert ai_fields.attr(old_ai, "_is_active_in_tree") is True
     assert timer.IsActive() == 1
     assert timer.GetStatus() == 0, "re-activation must re-arm the timer"
 

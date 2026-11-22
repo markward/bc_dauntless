@@ -29,6 +29,7 @@ from engine.core.game import _set_current_game
 from tests.helpers import mission_change_fixtures as mcf
 from tests.helpers.mission_change_fixtures import (
     _forget_world, _install, _world)
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -239,7 +240,7 @@ def test_a_ship_warping_out_when_its_set_is_deleted_arrives_intact(
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: player)
     keldon = _ship(away, "Keldon")
     ai = PlainAI_Create(keldon, "Leaf")
-    ai._script_instance = _Leaf()
+    ai_fields.set(ai, "_script_instance", _Leaf())
     keldon.SetAI(ai)
     bystander = _ship(away, "Bystander")
     dest = _dest_module("OD1Like")

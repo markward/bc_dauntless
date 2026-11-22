@@ -293,14 +293,18 @@ void forget(std::int64_t h, bool drop) {
 }
 
 void clear() {
-    ai_ids::clear_all();  // no row is left for an id entry to name (B6)
+    // The id maps name AI nodes and conditions only, whose records survive
+    // this (below): their entries stay too (B6; C runtime phase 2 Task 17).
     const auto property = static_cast<std::size_t>(dauntless::combat::Kind::Property);
+    const auto ai_node = static_cast<std::size_t>(dauntless::combat::Kind::AiNode);
+    const auto condition = static_cast<std::size_t>(dauntless::combat::Kind::Condition);
     for (std::size_t k = 0; k < std::size(table().kinds); ++k) {
         std::vector<Entry>& v = table().kinds[k];
-        // A property template's record is a native object, not a mirror row
-        // (mirror.h THE NATIVE PROPERTY OBJECT): Mirror::clear keeps it, so
-        // its entry and its shadow's handle stay too.
-        if (k == property) continue;
+        // A property template's, AI node's or condition's record is a native
+        // object, not a mirror row (mirror.h THE NATIVE PROPERTY OBJECT, THE
+        // NATIVE AI NODE OBJECT): Mirror::clear keeps it, so its entry and
+        // its shadow's handle stay too.
+        if (k == property || k == ai_node || k == condition) continue;
         if (v.empty()) continue;
         std::vector<Entry> old;
         old.swap(v);

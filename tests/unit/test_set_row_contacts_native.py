@@ -173,21 +173,48 @@ def test_a_set_registered_later_writes_its_ids(monkeypatch):
     assert _row(pSet) == ([_slot(a), -2], []) == _expected(pSet)
 
 
-def test_an_off_main_door_writes_no_row_and_queues_one_push():
+def test_an_off_main_door_on_an_object_is_refused_before_any_effect():
+    """A set door moving an ObjectClass writes its record (the containing
+    set), which is refused off the main thread (THE MAIN-THREAD RULE,
+    objects_native.h; C runtime phase 2 Task 8 fix round 1). The doors check
+    FIRST, so nothing happens: no rename, no dict, index, row or record
+    write, no push queued -- every time. The same door on the main thread
+    lands (the control). The native doors' own off-main deferral is
+    test_an_off_main_door_returns_deferred's."""
     pSet = App.SetClass_Create()
     ship = App.ShipClass_Create("Off")
     nc.drain()
-    out = _on_thread(lambda: pSet.AddObjectToSet(ship, "Off"))
-    assert "error" not in out, out
-    # The dicts and the index were written on the thread ...
-    assert pSet._objects["Off"] is ship
-    assert contact_index.ships_in(pSet) == (ship,)
-    # ... the row was not: one push waits for the drain.
-    assert _row(pSet) == ([], [])
-    labels = [label for o, label in nc.pending_pushes() if o is pSet]
-    assert labels == ["push_set_members"]
+    for door in (lambda: pSet.AddObjectToSet(ship, "Renamed"),
+                 lambda: pSet.RemoveObjectFromSet("Absent"),
+                 lambda: pSet.DeleteObjectFromSet("Absent")):
+        for _ in range(3):
+            out = _on_thread(door)
+            if "error" not in out:
+                assert out.get("value") is None, out    # an absent name
+                continue
+            assert isinstance(out["error"], RuntimeError), out
+            assert "AddObjectToSet" in str(out["error"]), out
+            assert "main thread" in str(out["error"]), out
+            assert ship.GetName() == "Off"
+            assert "Renamed" not in pSet._objects
+            assert contact_index.ships_in(pSet) == ()
+            assert _row(pSet) == ([], [])
+            assert ship.GetContainingSet() is None
+            assert [label for o, label in nc.pending_pushes()
+                    if o is pSet] == []
+    pSet.AddObjectToSet(ship, "On")
+    for door in (lambda: pSet.RemoveObjectFromSet("On"),
+                 lambda: pSet.DeleteObjectFromSet("On")):
+        for _ in range(3):
+            out = _on_thread(door)
+            assert isinstance(out.get("error"), RuntimeError), out
+            assert "main thread" in str(out["error"]), out
+            assert pSet._objects["On"] is ship
+            assert ship.GetContainingSet() is pSet
+            assert not _h.object_is_deleted(ship)
     nc.drain()
     assert _row(pSet) == ([_slot(ship)], [])
+    assert pSet.RemoveObjectFromSet("On") is ship
 
 
 def test_an_off_main_door_returns_deferred():

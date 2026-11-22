@@ -5,6 +5,7 @@ did: same objects, same order, a new list each call.
 Spec: docs/superpowers/specs/2026-11-05-phase6-engine-stages-native-design.md
 §4.1; plan docs/superpowers/plans/2026-11-07-phase6-ai-p1-set-index.md.
 """
+from tests.helpers import obj_ids  # noqa: E402
 from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import gc
@@ -159,7 +160,7 @@ def _clear_other_holders():
     from engine.core import ids
     hl.reset_mission_state(None)
     contact_index.reset()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
 
 
@@ -287,7 +288,7 @@ def test_set_lists_survive_a_collection_inside_the_binding():
                 s = SetClass()
                 s.AddObjectToSet(x, "x")
                 s._cycle = s  # garbage only to the cycle collector
-                ids._registry.pop(s.GetObjID(), None)
+                _h.ids_strong_pop(s.GetObjID())
             del s
             drain = [[] for _ in range(200)]  # the list freelist, emptied
             gc.set_threshold(1, 10, 10)

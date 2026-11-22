@@ -65,9 +65,21 @@ def _reset_app_state():
     App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
+def PhysicsObjectClass_Cast(obj):
+    """A Python stand-in named as the deleted body, on App for BOTH sides:
+    C runtime phase 2 Task 8 made the cast a C function, which makes no
+    Python frame, and the scenes' facts (the predict path reached, a target
+    that is not physics) read the cast's frame and argument. The SDK script
+    and the native Update both call ``App.PhysicsObjectClass_Cast`` at the
+    call (app_call), so both reach this, as both reached the deleted body."""
+    from engine.appc import objects
+    return objects.PhysicsObjectClass_Cast(obj)
+
+
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
     monkeypatch.setattr(ai_native, "_force_python", False)
+    monkeypatch.setattr(App, "PhysicsObjectClass_Cast", PhysicsObjectClass_Cast)
     _reset_app_state()
     ai_native.reset_stats()
     yield

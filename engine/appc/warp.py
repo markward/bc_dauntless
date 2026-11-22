@@ -1227,7 +1227,7 @@ def ships_in_transit() -> set:
     the fact."""
     from engine.core import ids
     out = set()
-    for o in ids._registry.copy().values():
+    for o in ids.registered_objects():
         if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
             out.add(id(o.__dict__.get("_ship")))  # owned-guard: WarpSequence's
     return out

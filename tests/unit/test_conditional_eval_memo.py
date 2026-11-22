@@ -24,6 +24,7 @@ from engine.appc import ai_driver
 from engine.appc.ai_driver import (_memoisable_evalfunc,
                                    US_ACTIVE, US_DORMANT, US_DONE)
 from engine.appc.ai import ArtificialIntelligence, ConditionalAI, TGCondition
+from tests.helpers import ai_fields
 
 
 def _eval_conditional(*args):
@@ -56,15 +57,15 @@ class _Cond(TGCondition):
     hide the mirrored field)."""
     def __init__(self, status=0):
         super().__init__()
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
     @property
     def status(self):
-        return self._status
+        return ai_fields.get(self, "_status")
 
     @status.setter
     def status(self, value):
-        self._status = value
+        ai_fields.set(self, "_status", value)
 
 
 def _conditional(conds, fn):
@@ -164,7 +165,7 @@ def test_unchanged_conditions_do_not_re_run_the_evalfunc():
 
     for _ in range(20):
         _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     n = len(EvalFunc.__defaults__[0])
     assert n == 1, "EvalFunc ran %d times for one unchanging input" % n
 
@@ -181,19 +182,19 @@ def test_a_changed_condition_re_runs_it_and_changes_the_status():
 
     _refresh_conditional_status(ai)
     _refresh_conditional_status(ai)     # settle, so the counts below are memo hits
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     assert len(calls) == 1
 
     c2.status = 0                      # the event-driven update the memo must see
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
     assert len(calls) == 2
     _refresh_conditional_status(ai)
     assert len(calls) == 2, "re-ran for an input it had just seen"
 
     c2.status = 1                      # ...and back again
     _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     assert len(calls) == 3
 
 
@@ -213,10 +214,10 @@ def test_an_impure_evalfunc_is_re_run_every_time():
     c = _Cond(1)
     ai = _conditional([c], fn)
     _refresh_conditional_status(ai)
-    assert ai._status == 2
+    assert ai_fields.attr(ai, "_status") == 2
     ns["iIndex"] = 9                   # the global moves; conditions do not
     _refresh_conditional_status(ai)
-    assert ai._status == 1, "memoised an impure EvalFunc and went stale"
+    assert ai_fields.attr(ai, "_status") == 1, "memoised an impure EvalFunc and went stale"
 
 
 def test_swapping_the_evaluation_function_invalidates_the_memo():
@@ -226,18 +227,18 @@ def test_swapping_the_evaluation_function_invalidates_the_memo():
     assert _memoisable_evalfunc(ai._evaluation_function)
     _refresh_conditional_status(ai)
     _refresh_conditional_status(ai)   # settle, so there is a cache entry to invalidate
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     ai.SetEvaluationFunction(lambda a, DORMANT=US_DORMANT: DORMANT)
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
 
 
 def test_the_contained_done_fold_is_not_cached():
-    """The fold reads _contained_ai._status, which is NOT part of the key, so
+    """The fold reads ai_fields.attr(_contained_ai, "_status"), which is NOT part of the key, so
     caching it would let a finished child stay invisible forever. This is the
     subtle half: the memo stores the EvalFunc's own answer, pre-fold."""
     child = ArtificialIntelligence()     # a node (Stage 5c P7: it has a row)
-    child._status = US_ACTIVE
+    ai_fields.set(child, "_status", US_ACTIVE)
     c = _Cond(1)
     # MUST be memoisable, or this test is vacuous: a declined EvalFunc is
     # recomputed every call, so a fold wrongly moved INSIDE the memo would
@@ -249,15 +250,15 @@ def test_the_contained_done_fold_is_not_cached():
     assert _memoisable_evalfunc(ai._evaluation_function), (
         "the EvalFunc is declined, so the cached path is never taken and this "
         "test cannot see the defect it exists to catch")
-    ai._contained_ai = child
+    ai_fields.set(ai, "_contained_ai", child)
 
     _refresh_conditional_status(ai)
     _refresh_conditional_status(ai)   # settle: the next call must be a memo HIT
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
 
-    child._status = US_DONE            # changes with no condition change at all
+    ai_fields.set(child, "_status", US_DONE)  # changes with no condition change at all
     _refresh_conditional_status(ai)
-    assert ai._status == US_DONE, "the DONE fold was cached along with the eval"
+    assert ai_fields.attr(ai, "_status") == US_DONE, "the DONE fold was cached along with the eval"
 
 
 def test_a_raising_evalfunc_is_retried_rather_than_pinned_dormant():
@@ -284,11 +285,11 @@ def test_a_raising_evalfunc_is_retried_rather_than_pinned_dormant():
     c = _Cond(1)
     ai = _conditional([c], EvalFunc)
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
     _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE, (
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE, (
         "the EvalFunc stopped raising but the memo kept serving its cached "
         "failure; the branch is dormant forever")
     assert len(EvalFunc.__defaults__[0]) == 3
@@ -304,7 +305,7 @@ def test_none_return_is_dormant_and_reusable():
     ai = _conditional([_Cond(1)], EvalFunc)
     _refresh_conditional_status(ai)
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
     assert len(EvalFunc.__defaults__[0]) == 1
 
 
@@ -336,7 +337,7 @@ def test_the_memoisable_verdict_is_re_taken_when_the_evalfunc_is_swapped():
     ai.SetEvaluationFunction(Pure)
     for _ in range(5):
         _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     n = len(Pure.__defaults__[0])
     assert n == 1, (
         "the replacement EvalFunc ran %d times for one unchanging input -- the "
@@ -357,8 +358,8 @@ def test_a_stub_condition_status_is_never_written_into_the_memo_key():
 
     cond = TGCondition()
     with pytest.raises(TypeError):
-        cond._status = _Stub("GetStatus", "ConditionScript")
-    assert cond._status == 0
+        ai_fields.set(cond, "_status", _Stub("GetStatus", "ConditionScript"))
+    assert ai_fields.attr(cond, "_status") == 0
 
     def EvalFunc(a, ACTIVE=US_ACTIVE):
         return ACTIVE
@@ -366,7 +367,7 @@ def test_a_stub_condition_status_is_never_written_into_the_memo_key():
     assert _memoisable_evalfunc(EvalFunc)
     ai = _conditional([cond], EvalFunc)
     _refresh_conditional_status(ai)
-    assert ai._evalfn_cache[1] == (0,) and type(ai._evalfn_cache[1][0]) is int
+    assert ai_fields.attr(ai, "_evalfn_cache")[1] == (0,) and type(ai_fields.attr(ai, "_evalfn_cache")[1][0]) is int
 
 
 def test_scalar_condition_statuses_still_reach_the_memo():
@@ -446,12 +447,12 @@ def test_an_evalfunc_raising_a_base_exception_propagates():
         raise Stop()
 
     ai = _conditional([_Cond(1)], EvalFunc)
-    ai._status = US_ACTIVE
+    ai_fields.set(ai, "_status", US_ACTIVE)
     with pytest.raises(Stop):
         _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     with pytest.raises(AttributeError):
-        ai._evalfn_cache
+        ai_fields.attr(ai, "_evalfn_cache")
     assert _memo_set(ai) == 0
     assert "_evalfn_memoisable" not in ai.__dict__
     assert _h.combat_dump(handle_of(ai))["ain_memo_verdict_fn_addr"] == 0
@@ -477,10 +478,10 @@ def test_a_status_written_directly_is_seen():
     ai = _conditional([c], EvalFunc)
     before = _native_counts()
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
-    c._status = 3
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
+    ai_fields.set(c, "_status", 3)
     _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
     _refresh_conditional_status(ai)              # memo hit on (3,)
     assert EvalFunc.__defaults__[0] == [0, 3]
     after = _native_counts()
@@ -496,9 +497,9 @@ def test_without_an_evalfunc_any_non_zero_condition_is_active(statuses,
     ai = ConditionalAI()
     for v in statuses:
         ai.AddCondition(_Cond(v))
-    ai._status = 99
+    ai_fields.set(ai, "_status", 99)
     _refresh_conditional_status(ai)
-    assert ai._status == expected
+    assert ai_fields.attr(ai, "_status") == expected
 
 
 def test_without_an_evalfunc_any_stops_at_the_first_non_zero():
@@ -509,28 +510,28 @@ def test_without_an_evalfunc_any_stops_at_the_first_non_zero():
     ai = ConditionalAI()
     for v in (0, 1, 1):
         ai.AddCondition(_Cond(v))
-    ai._status = 99
+    ai_fields.set(ai, "_status", 99)
     _refresh_conditional_status(ai)
-    assert ai._status == US_ACTIVE
+    assert ai_fields.attr(ai, "_status") == US_ACTIVE
 
 
 def test_without_conditions_or_evalfunc_the_status_is_left_alone():
     ai = ConditionalAI()
-    ai._status = 42
+    ai_fields.set(ai, "_status", 42)
     _refresh_conditional_status(ai)
-    assert ai._status == 42
+    assert ai_fields.attr(ai, "_status") == 42
 
 
 def test_the_done_fold_needs_an_active_evaluation():
     """The fold only turns ACTIVE into DONE: a DORMANT answer stays DORMANT
     even with a finished contained AI."""
     child = ArtificialIntelligence()     # a node (Stage 5c P7: it has a row)
-    child._status = US_DONE
+    ai_fields.set(child, "_status", US_DONE)
     ai = _conditional([_Cond(0)], lambda a, ACTIVE=US_ACTIVE,
                       DORMANT=US_DORMANT: ACTIVE if a else DORMANT)
-    ai._contained_ai = child
+    ai_fields.set(ai, "_contained_ai", child)
     _refresh_conditional_status(ai)
-    assert ai._status == US_DORMANT
+    assert ai_fields.attr(ai, "_status") == US_DORMANT
 
 
 def test_the_memo_key_includes_the_function_args_and_answer():
@@ -541,7 +542,7 @@ def test_the_memo_key_includes_the_function_args_and_answer():
 
     ai = _conditional([_Cond(1), _Cond(0)], EvalFunc)
     _refresh_conditional_status(ai)
-    fn, key, status = ai._evalfn_cache
+    fn, key, status = ai_fields.attr(ai, "_evalfn_cache")
     assert fn is EvalFunc and key == (1, 0) and type(key) is tuple
     assert status == US_ACTIVE and type(status) is int
     # The verdict is the row's (Stage 9+10 Task B3): the function's address
@@ -566,15 +567,15 @@ def test_a_cached_answer_for_other_args_is_not_reused():
     c = _Cond(0)
     ai = _conditional([c], EvalFunc)
     _refresh_conditional_status(ai)
-    assert calls == [0] and ai._status == US_DORMANT
-    assert ai._evalfn_cache == (EvalFunc, (0,), US_DORMANT)
+    assert calls == [0] and ai_fields.attr(ai, "_status") == US_DORMANT
+    assert ai_fields.attr(ai, "_evalfn_cache") == (EvalFunc, (0,), US_DORMANT)
     c.status = 1
     _refresh_conditional_status(ai)
-    assert calls == [0, 1] and ai._status == US_ACTIVE
-    assert ai._evalfn_cache == (EvalFunc, (1,), US_ACTIVE)
+    assert calls == [0, 1] and ai_fields.attr(ai, "_status") == US_ACTIVE
+    assert ai_fields.attr(ai, "_evalfn_cache") == (EvalFunc, (1,), US_ACTIVE)
     c.status = 1.0                       # 1 == 1.0: a hit on the int key
     _refresh_conditional_status(ai)
-    assert calls == [0, 1] and ai._status == US_ACTIVE
+    assert calls == [0, 1] and ai_fields.attr(ai, "_status") == US_ACTIVE
 
 
 def test_a_status_int_would_lose_is_refused_at_the_write():
@@ -598,8 +599,8 @@ def test_a_status_int_would_lose_is_refused_at_the_write():
         c.status = 1.5
     assert c.status == 0
     _refresh_conditional_status(ai)
-    assert calls == [0] and ai._status == US_DORMANT
-    assert ai._evalfn_cache == (EvalFunc, (0,), US_DORMANT)
+    assert calls == [0] and ai_fields.attr(ai, "_status") == US_DORMANT
+    assert ai_fields.attr(ai, "_evalfn_cache") == (EvalFunc, (0,), US_DORMANT)
 
 
 def test_eval_conditional_returns_the_pre_fold_answer():
@@ -626,7 +627,7 @@ def test_tick_conditional_reads_and_evaluates_through_s2(monkeypatch):
 
         def __init__(self):
             super().__init__()
-            self._contained_ai = None
+            ai_fields.set(self, "_contained_ai", None)
 
     ticked = []
     monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, _Child,
@@ -635,17 +636,17 @@ def test_tick_conditional_reads_and_evaluates_through_s2(monkeypatch):
     c = TGCondition()
     ai = _conditional([c], lambda a, ACTIVE=US_ACTIVE, DORMANT=US_DORMANT:
                       ACTIVE if a else DORMANT)
-    ai._contained_ai = monkey_child
+    ai_fields.set(ai, "_contained_ai", monkey_child)
     before = _native_counts()
     assert _tick_conditional(ai, 0.0) == US_DORMANT and ticked == []
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     assert _tick_conditional(ai, 0.0) == US_ACTIVE and ticked == [
         monkey_child]
     bare = ConditionalAI()
     assert _tick_conditional(bare, 0.0) == US_DORMANT
     bare.AddCondition(_Cond(0))
     bare.AddCondition(c)
-    bare._contained_ai = monkey_child
+    ai_fields.set(bare, "_contained_ai", monkey_child)
     assert _tick_conditional(bare, 0.0) == US_ACTIVE
     assert ticked == [monkey_child, monkey_child]
     after = _native_counts()

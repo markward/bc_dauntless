@@ -21,11 +21,12 @@ set(HOST_BINDINGS_SOURCES
     properties_native.cc
     objects_native.cc
     subsystems_native.cc
+    object_ids.cc
     set_members.cc
     owned_descr.cc
     tick_queues.cc
     proximity_pass.cc
-    ai_row_init.cc
+    ai_native_objects.cc
     condition_edges.cc
     focus_edges.cc
     evalfunc_verdict.cc

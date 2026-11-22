@@ -419,66 +419,8 @@ PyObject* torpedo_get_target_id(PyObject* self, PyObject*) {
     return v;
 }
 
-// ── The AI node getters (Stage 5a Task 2) ─────────────────────────────────
-// ArtificialIntelligence.IsInterruptable / HasFocus / IsPaused, each exactly
-// its deleted body `1 if self.<attr> else 0` (oracle_app_getters.py
-// NODE_GETTERS): one attribute read, one truth test, an int. Errors
-// propagate. No override is looked for (the Appc contract; spec
-// 2026-11-16-native-app-stage5a-walk-glue-design.md R4). Our design.
-// `_paused` is a plain attribute: a generic read (PyObject_GetAttr, so a
-// property, a class attribute or __getattr__ answers as Python's LOAD_ATTR
-// would). `_has_focus` is an owned scalar since Stage 5c Task 2 and
-// `_interruptable` since Stage 7c Task 3 (OwnedScalar(bool, key=
-// "ain_interruptable")): each read as is_dead reads `_dead` (owned_truth:
-// the row with no Python run where that is provably the descriptor's
-// answer, else PyObject_GetAttr).
-
-namespace {
-
-// The truth of an owned scalar read, once: 1 / 0, -1 with an error. A row
-// value is its Python object's truth without building it (a float is true
-// unless == 0.0, NaN included; a bool or int unless 0).
-int owned_truth(FieldRef& f, PyObject* self) {
-    RowScalar row;
-    PyObject* obj = nullptr;
-    const int r = owned_scalar(f, self, &row, &obj);
-    if (r < 0) return -1;
-    if (r == 1) return row.type == ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
-    const int t = PyObject_IsTrue(obj);
-    Py_DECREF(obj);
-    return t;
-}
-
-PyObject* truth_of_attr(PyObject* self, PyObject*& name, const char* attr) {
-    if (interned(name, attr) == nullptr) return nullptr;
-    PyObject* v = PyObject_GetAttr(self, name);
-    if (v == nullptr) return nullptr;
-    const int t = PyObject_IsTrue(v);
-    Py_DECREF(v);
-    return t < 0 ? nullptr : PyLong_FromLong(t);
-}
-
-PyObject* g_n_paused = nullptr;         // "_paused"
-FieldRef g_has_focus{"engine.appc.ai", "ArtificialIntelligence", "_has_focus",
-                     FieldKind::kScalar};
-FieldRef g_interruptable{"engine.appc.ai", "ArtificialIntelligence", "_interruptable",
-                         FieldKind::kScalar};
-
-}  // namespace
-
-PyObject* ai_is_interruptable(PyObject* self, PyObject*) {
-    const int t = owned_truth(g_interruptable, self);
-    return t < 0 ? nullptr : PyLong_FromLong(t);
-}
-
-PyObject* ai_has_focus(PyObject* self, PyObject*) {
-    const int t = owned_truth(g_has_focus, self);
-    return t < 0 ? nullptr : PyLong_FromLong(t);
-}
-
-PyObject* ai_is_paused(PyObject* self, PyObject*) {
-    return truth_of_attr(self, g_n_paused, "_paused");
-}
+// The AI node getters (IsInterruptable, HasFocus, IsPaused) are the AI
+// family's C methods since C runtime phase 2 Task 17 (ai_native_objects.cc).
 
 // The class's own function `name`, checked to be the engine's (defined in
 // its module's namespace `module_dict` under that qualname), or nullptr (a

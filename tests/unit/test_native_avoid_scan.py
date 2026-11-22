@@ -29,6 +29,7 @@ from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
 from engine.rocks.rock import RockClass
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -431,7 +432,7 @@ def test_the_scan_reads_velocity_from_the_row_not_through_python():
 
     def spy(frame, event, arg):
         if event == "call" and frame.f_code is get_code \
-                and frame.f_locals["self"]._name == "_velocity":
+                and ai_fields.attr(frame.f_locals["self"], "_name") == "_velocity":
             reads.append(frame.f_locals["obj"])
 
     it = _ProximityIteration([ship] + others)

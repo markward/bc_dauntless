@@ -14,6 +14,7 @@ from engine.appc.ai import PriorityListAI, ConditionalAI, PlainAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -42,8 +43,8 @@ def test_ico_move_create_ai_returns_priority_list_with_three_children():
     ai = ico.CreateAI(ours, "Target", {})
     assert isinstance(ai, PriorityListAI)
     assert ai.GetName() == "ICOMovePriorities"
-    assert len(ai._ais) == 3
-    children_by_name = {c.GetName(): c for _prio, c in ai._ais}
+    assert len(ai_fields.attr(ai, "_ais")) == 3
+    children_by_name = {c.GetName(): c for _prio, c in ai_fields.attr(ai, "_ais")}
     assert "UseShields" in children_by_name
     assert isinstance(children_by_name["UseShields"], ConditionalAI)
     assert "UseSideWeapons_2" in children_by_name

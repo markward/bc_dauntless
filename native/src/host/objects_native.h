@@ -52,11 +52,17 @@
 // placement's waypoint registry, object_lifetime, contact_refresh,
 // ship_lifecycle, collision_state, visible_damage, glow_maps, ids.implements.
 //
-// THREADS. A write of a kernel-read value refuses (RuntimeError) while a
-// released compute runs (THE COMPUTE TRIPWIRE, mirror.h); otherwise any
-// thread with the GIL writes at once (the deleted owned descriptors queued
-// an off-main write; no engine thread writes these). The GIL is held
-// throughout.
+// THREADS -- THE MAIN-THREAD RULE (Task 8 fix round 1, as Task 7's
+// templates; Stage 11+12 A2-1 / AB-2): every write of an object's record --
+// each C setter, object_init's making of it, the raw test writers, the
+// lifetime walk, the deleted mark -- is refused off the main thread with
+// RuntimeError "<Class>.<method>: ...", the thread checked FIRST, nothing
+// written, every time (the deleted owned descriptors queued an off-main
+// write; no engine thread writes these). The set doors check at entry
+// (object_main_only), before their rename and broadcasts. On the main
+// thread a kernel-read value's write also refuses while a released compute
+// runs (THE COMPUTE TRIPWIRE, mirror.h). Reads answer on any thread. The
+// GIL is held throughout.
 #pragma once
 
 #include <Python.h>
@@ -93,6 +99,23 @@ const dauntless::combat::ObjectRow* record_of(PyObject* o);
 // released compute (the walks).
 dauntless::combat::ObjectRow* damageable_record(PyObject* o, bool* row);
 void wrote();
+
+// THE MAIN-THREAD RULE for a native writer of `self`'s record (the C
+// setters' own check, objects_native.cc): 0 on the main thread, else -1
+// with RuntimeError "<Class>.<method>: ..." -- call it before writing.
+int main_only(PyObject* self, const char* method);
+
+// THE GENERIC WRITERS' GUARD (Task 8 fix round 1, I3). The family's
+// members keep their Object mirror field ids until Task 20 deletes the
+// generic combat_get_* / combat_set_* bindings (the kernels write
+// _velocity / _angular_velocity / _angular_space by id; the test dump names
+// fields by id). A generic Python write of one of those ids (combat_set_f,
+// _i, _ref, _fv, combat_push_scalar) calls this first: off the main thread
+// RuntimeError "<binding>: <field> is an object's record member, written on
+// the main thread only", then THE COMPUTE TRIPWIRE; Mirror::set_* bumps the
+// epoch. 0, or -1 with the error. Any other field: 0.
+bool is_family_field(dauntless::combat::Field f);
+int guard_generic_write(dauntless::combat::Field f, const char* binding);
 
 // 1 when `o`'s `name` is ObjectClass's own C method (its type resolves it to
 // the descriptor installed on ObjectClass and its instance dict holds no

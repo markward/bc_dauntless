@@ -15,6 +15,7 @@ import pytest
 from engine.appc import set_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass, ShipClass_Create
+from tests.helpers import ai_fields
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -236,7 +237,7 @@ def test_door_ai_driver_select_target():
     from engine.appc.objects import ObjectGroup
     S, hunter, prey = _hunter_and_prey()
     pp = PreprocessingAI_Create(hunter, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     grp.AddName("Prey")
     inst = SelectTarget(grp)

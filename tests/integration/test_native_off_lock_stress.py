@@ -152,6 +152,32 @@ class _Pusher:
                          threading.get_ident() != _MAIN))
 
 
+class _FamilyPusher:
+    """Cyclic garbage whose __del__ writes a live ship's radius or scale back
+    to itself through its App setter (SetRadius / SetScale). Those are the
+    ObjectClass family's native record members (C runtime phase 2 Task 8):
+    off the main thread the write is REFUSED, every time, with nothing
+    written (THE MAIN-THREAD RULE, objects_native.h; Task 8 fix round 1),
+    never queued. So these cannot be `_Pusher`s, whose contract is the
+    queue's; this records, per push, whether it raised the refusal."""
+
+    def __init__(self, churn, method):
+        self.churn = churn
+        self.method = method
+        self.me = self
+
+    def __del__(self):
+        c, ship = self.churn, self.churn.ship
+        get = ship.GetRadius if self.method == "SetRadius" else ship.GetScale
+        try:
+            getattr(ship, self.method)(get())
+            raised = None
+        except RuntimeError as e:
+            raised = str(e)
+        c.refused.append((c.tick, self.method,
+                          threading.get_ident() != _MAIN, raised))
+
+
 class _Churn(threading.Thread):
     def __init__(self, ship):
         super().__init__(name="off-lock-churn", daemon=True)
@@ -164,6 +190,8 @@ class _Churn(threading.Thread):
         self.tick = 0
         self.made = self.deleted = self.finalized = 0
         self.issued = []        # (tick, field, off_main) per pusher __del__
+        # (tick, method, off_main, refusal or None) per family pusher __del__
+        self.refused = []
         # The tick's rate write (I1): set by the main thread as K0's first
         # compute call starts (k0_entered), made by batch() before its first
         # step, which is what lets the held call compute.
@@ -222,6 +250,8 @@ class _Churn(threading.Thread):
             self.made += 2
             if i % PUSH_EVERY == 0:
                 _Pusher(self, fields[(i // PUSH_EVERY) % 2])
+                _FamilyPusher(self, ("SetRadius", "SetScale")[
+                    (i // PUSH_EVERY) % 2])
             del a, b
             if i % COLLECT_EVERY == COLLECT_EVERY - 1:
                 gc.collect(0)
@@ -500,6 +530,19 @@ def test_a_churning_thread_during_compute_changes_nothing(monkeypatch):
     assert st.applied_frees[True] == 0, st.applied_frees
     queued = [(t, f) for t, f, off in c.issued if off]
     assert queued, c.issued[:10]
+    # The family's record writes (Task 8 fix round 1): every one made OFF
+    # the main thread -- while a kernel computed, released, or not -- was
+    # refused, naming the method and the rule; every one the main thread's
+    # collections made landed. Both happened, and the ship's radius and
+    # scale are what the scene set (nothing written by a refused push).
+    off = [r for r in c.refused if r[2]]
+    on = [r for r in c.refused if not r[2]]
+    assert off, c.refused[:10]
+    for _t, method, _off, raised in off:
+        assert raised is not None and "ShipClass.%s" % method in raised \
+            and "main thread" in raised, (method, raised)
+    assert all(r[3] is None for r in on), on[:5]
+    assert c.ship.GetRadius() == RADIUS * c.ship.GetScale()
     assert st.drained == queued, (st.drained[:10], queued[:10])
     # The reference queued none of its own on that ship.
     assert ref.drained == []

@@ -10,6 +10,7 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI_Create, PriorityListAI_Create,
 )
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
 
 
 class _Leaf:
@@ -17,7 +18,7 @@ class _Leaf:
     def __init__(self, status=ArtificialIntelligence.US_ACTIVE):
         self.got = 0
         self.lost = 0
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
     def GotFocus(self):
         self.got += 1
@@ -35,7 +36,7 @@ class _Leaf:
 def test_plain_ai_gets_got_focus_once_on_entering_the_path():
     ai = PlainAI_Create(None, "leaf")
     leaf = _Leaf()
-    ai._script_instance = leaf
+    ai_fields.set(ai, "_script_instance", leaf)
 
     tick_ai(ai, 0.0)
     tick_ai(ai, 0.1)
@@ -54,12 +55,12 @@ def test_got_focus_latch_not_set_when_ticked_before_script_module_lands():
     assert ai._script_instance is None
 
     tick_ai(ai, 0.0)  # ticked with no script instance yet
-    assert ai._got_focus_called is False, (
+    assert ai_fields.attr(ai, "_got_focus_called") is False, (
         "must not latch GotFocus-fired when there was no instance to fire it on"
     )
 
     leaf = _Leaf()
-    ai._script_instance = leaf
+    ai_fields.set(ai, "_script_instance", leaf)
     tick_ai(ai, 0.1)  # module has now landed
     assert leaf.got == 1, "GotFocus must fire once the script instance lands"
 
@@ -80,7 +81,7 @@ def test_focus_instance_of_picks_a_falsy_script_instance():
     ai = PlainAI_Create(None, "leaf")
     leaf = _FalsyLeaf()
     assert not leaf  # sanity: genuinely falsy
-    ai._script_instance = leaf
+    ai_fields.set(ai, "_script_instance", leaf)
 
     tick_ai(ai, 0.0)
     assert leaf.got == 1, "GotFocus must fire even though the script instance is falsy"
@@ -93,11 +94,11 @@ def test_plain_ai_gets_lost_focus_when_a_sibling_takes_over():
 
     hi = PlainAI_Create(None, "hi")
     hi_leaf = _Leaf(status=ArtificialIntelligence.US_ACTIVE)
-    hi._script_instance = hi_leaf
+    ai_fields.set(hi, "_script_instance", hi_leaf)
 
     lo = PlainAI_Create(None, "lo")
     lo_leaf = _Leaf(status=ArtificialIntelligence.US_ACTIVE)
-    lo._script_instance = lo_leaf
+    ai_fields.set(lo, "_script_instance", lo_leaf)
 
     plist.AddAI(hi, 0)
     plist.AddAI(lo, 1)
@@ -108,7 +109,7 @@ def test_plain_ai_gets_lost_focus_when_a_sibling_takes_over():
 
     # The high-priority leaf goes dormant: focus must move to `lo`, and `hi`
     # must get LostFocus().
-    hi_leaf._status = ArtificialIntelligence.US_DORMANT
+    ai_fields.set(hi_leaf, "_status", ArtificialIntelligence.US_DORMANT)
     tick_ai(plist, 0.1)          # hi reports DORMANT and is skipped from here on
     tick_ai(plist, 0.2)          # lo now runs
 

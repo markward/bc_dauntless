@@ -35,6 +35,7 @@ from engine.appc.ai import (
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.core import frame_profiler
+from tests.helpers import ai_fields
 
 PS_DONE = App.PreprocessingAI.PS_DONE
 PS_NORMAL = App.PreprocessingAI.PS_NORMAL
@@ -97,7 +98,7 @@ def _node(inst, ship=_A_SHIP, child=False):
     node = PreprocessingAI_Create(ShipClass() if ship is _A_SHIP else ship, "Avoid")
     if child:
         child_ai = PlainAI_Create(None, "child")
-        child_ai._script_instance = _Child()
+        ai_fields.set(child_ai, "_script_instance", _Child())
         node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(inst, "Update")
     return node
@@ -149,7 +150,7 @@ def test_phased_avoidance_runs_the_sdk_update_with_no_wrapper_frame():
     assert phased.__name__ == "PhasedAvoidObstacles"
     assert non_lethal.__name__ == "AvoidObstacles_NonLethal"
     tick_ai(node, 0.0)                 # the arity probe runs once, unprofiled
-    node._next_update_time = 0.0
+    ai_fields.set(node, "_next_update_time", 0.0)
     seen = _entered(lambda: tick_ai(node, 1.0))
     assert _codes(sdk, "Update") in seen
     assert _codes(sdk, "GetNextUpdateTime") in seen
@@ -165,9 +166,9 @@ def test_ps_done_maps_to_normal_without_python():
     node, _sdk = _sdk_avoid_node()       # shipless: the SDK Update says PS_DONE
     for t in (0.0, 1.0):
         assert tick_ai(node, t) == ArtificialIntelligence.US_ACTIVE
-        assert node._status == ArtificialIntelligence.US_ACTIVE
-        assert node._last_preprocess_status == PS_NORMAL
-    assert node._contained_ai._script_instance.updates == 2
+        assert ai_fields.attr(node, "_status") == ArtificialIntelligence.US_ACTIVE
+        assert ai_fields.attr(node, "_last_preprocess_status") == PS_NORMAL
+    assert ai_fields.attr(node, "_contained_ai")._script_instance.updates == 2
 
 
 def test_a_patched_sdk_avoid_update_is_what_runs(monkeypatch):
@@ -182,14 +183,14 @@ def test_a_patched_sdk_avoid_update_is_what_runs(monkeypatch):
     assert tick_ai(node, 2.0) == ArtificialIntelligence.US_ACTIVE
     assert got == [(node._preprocessing_instance, 3.0)]
     assert type(got[0][1]) is float
-    assert node._last_preprocess_status == PS_NORMAL
+    assert ai_fields.attr(node, "_last_preprocess_status") == PS_NORMAL
 
 
 def test_a_non_done_result_passes_through():
     inst = AvoidObstacles(result=PreprocessingAI.PS_SKIP_DORMANT)
     node = _node(inst)
     assert tick_ai(node, 0.0) == ArtificialIntelligence.US_DORMANT
-    assert node._last_preprocess_status == PreprocessingAI.PS_SKIP_DORMANT
+    assert ai_fields.attr(node, "_last_preprocess_status") == PreprocessingAI.PS_SKIP_DORMANT
     assert inst.calls == [1.0]
 
 
@@ -212,7 +213,7 @@ def test_an_instance_level_get_next_update_time_is_still_called():
     wrapped = node._preprocessing_instance
     wrapped.__dict__["GetNextUpdateTime"] = lambda: 7.0
     tick_ai(node, 0.0)
-    assert node._next_update_time == 7.0
+    assert ai_fields.attr(node, "_next_update_time") == 7.0
     assert "_avoid_phase_applied" not in wrapped.__dict__
 
 
@@ -226,7 +227,7 @@ def test_a_raising_sdk_update_is_reported(capfd):
         mp.setattr(AI.Preprocessors.AvoidObstacles, "Update", boom)
         assert tick_ai(node, 0.0) == ArtificialIntelligence.US_ACTIVE
     assert node._last_script_error == ("RuntimeError", "avoid failure")
-    assert node._last_preprocess_status == PS_NORMAL
+    assert ai_fields.attr(node, "_last_preprocess_status") == PS_NORMAL
     assert "raised RuntimeError: avoid failure" in capfd.readouterr().err
 
 
@@ -318,10 +319,10 @@ def _first_interval(node, wrapped, pcodeai):
         d.pop("pCodeAI", None)
     else:
         d["pCodeAI"] = pcodeai
-    node._next_update_time = 0.0
+    ai_fields.set(node, "_next_update_time", 0.0)
     tick_ai(node, 0.0)
     assert d["_avoid_phase_applied"] is True
-    return node._next_update_time
+    return ai_fields.attr(node, "_next_update_time")
 
 
 @pytest.mark.parametrize("obj_id", [0, 1, 7, 37, 2**31 - 1, 2**31, 2**40, -5])
@@ -422,15 +423,15 @@ def test_only_the_first_reschedule_is_phased():
     pcodeai = _CodeAI(_Ship(12345))
     wrapped.__dict__["pCodeAI"] = pcodeai
     tick_ai(node, 0.0)
-    first = node._next_update_time
+    first = ai_fields.attr(node, "_next_update_time")
     assert first == 0.25 * ai_optimized._phase_factor(_Twin(pcodeai))
     assert wrapped.__dict__["_avoid_phase_applied"] is True
     tick_ai(node, first)
-    assert node._next_update_time == first + 0.25
+    assert ai_fields.attr(node, "_next_update_time") == first + 0.25
     # A truthy latch of any type keeps the SDK cadence.
     wrapped.__dict__["_avoid_phase_applied"] = 1
-    tick_ai(node, node._next_update_time)
-    assert node._next_update_time == first + 0.5
+    tick_ai(node, ai_fields.attr(node, "_next_update_time"))
+    assert ai_fields.attr(node, "_next_update_time") == first + 0.5
 
 
 def test_a_none_delay_is_zero_and_a_missing_sdk_method_is_zero():
@@ -438,7 +439,7 @@ def test_a_none_delay_is_zero_and_a_missing_sdk_method_is_zero():
     wrapped.fUpdateDelay = None
     wrapped.__dict__["_avoid_phase_applied"] = True
     tick_ai(node, 0.0)
-    assert node._next_update_time == 0.0
+    assert ai_fields.attr(node, "_next_update_time") == 0.0
 
     class AvoidObstaclesBare:
         def Update(self, dEndTime):
@@ -447,11 +448,11 @@ def test_a_none_delay_is_zero_and_a_missing_sdk_method_is_zero():
     assert cls.__dict__["_dauntless_avoid_next"] is None
     bare = cls()
     pp = PreprocessingAI_Create(ShipClass(), "Bare")
-    pp._preprocessing_instance = bare
-    pp._preprocessing_method = "Update"
+    ai_fields.set(pp, "_preprocessing_instance", bare)
+    ai_fields.set(pp, "_preprocessing_method", "Update")
     bare.pCodeAI = None
     tick_ai(pp, 1.0)
-    assert pp._next_update_time == 1.0
+    assert ai_fields.attr(pp, "_next_update_time") == 1.0
     assert bare.__dict__["_avoid_phase_applied"] is True
 
 
@@ -461,7 +462,7 @@ def _manage_power_node():
     import AI.Preprocessors
     node = PreprocessingAI_Create(ShipClass(), "Power")
     child_ai = PlainAI_Create(None, "child")
-    child_ai._script_instance = _Child()
+    ai_fields.set(child_ai, "_script_instance", _Child())
     node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(AI.Preprocessors.ManagePower(0), "Update")
     assert type(node._preprocessing_instance) is ai_optimized.ManagePower
@@ -471,10 +472,10 @@ def _manage_power_node():
 def test_manage_power_makes_no_python_call():
     node = _manage_power_node()
     tick_ai(node, 0.0)                 # the arity probe runs once, unprofiled
-    assert node._next_update_time == 3.0
+    assert ai_fields.attr(node, "_next_update_time") == 3.0
     mp_codes = {f.__code__ for f in vars(ai_optimized.ManagePower).values()
                 if hasattr(f, "__code__")}
-    child = node._contained_ai._script_instance
+    child = ai_fields.attr(node, "_contained_ai")._script_instance
     step = lambda: tick_ai(node, 3.0)                                # noqa: E731
     seen = _entered(step)
     assert not mp_codes & set(seen)
@@ -484,10 +485,10 @@ def test_manage_power_makes_no_python_call():
                _Child.Update.__code__, _Child.GetNextUpdateTime.__code__}
     assert set(seen) <= allowed, [c.co_qualname for c in seen]
     assert _Child.Update.__code__ in seen
-    assert node._next_update_time == 6.0
-    assert type(node._next_update_time) is float
-    assert node._last_preprocess_status == PS_NORMAL
-    assert node._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(node, "_next_update_time") == 6.0
+    assert type(ai_fields.attr(node, "_next_update_time")) is float
+    assert ai_fields.attr(node, "_last_preprocess_status") == PS_NORMAL
+    assert ai_fields.attr(node, "_status") == ArtificialIntelligence.US_ACTIVE
     assert child.updates == 2
 
 
@@ -496,7 +497,7 @@ def test_a_manage_power_instance_shadow_is_called():
     inst = node._preprocessing_instance
     inst.__dict__["GetNextUpdateTime"] = lambda: 5.0
     tick_ai(node, 0.0)
-    assert node._next_update_time == 5.0
+    assert ai_fields.attr(node, "_next_update_time") == 5.0
 
     node = _manage_power_node()
     inst = node._preprocessing_instance
@@ -536,7 +537,7 @@ def _kinds_scene(profile=False, shadow=False):
             ship._hull.SetMaxCondition(1000.0)
             ship.SetTranslateXYZ(2.0 * i, 0.5 * i, 0.0)
             leaf = PlainAI_Create(ship, name + "-leaf")
-            leaf._script_instance = _Child()
+            ai_fields.set(leaf, "_script_instance", _Child())
             power = PreprocessingAI_Create(ship, name + "-power")
             power.SetContainedAI(leaf)
             power.SetPreprocessingMethod(AI.Preprocessors.ManagePower(0), "Update")
@@ -610,7 +611,7 @@ def test_the_phase_key_hook_keys_the_native_walk_like_the_patched_python(monkeyp
             node, _wrapped = _named_phased(name, obj_id)
             tick_ai(node, 0.0)
             want = _python_first_interval(name, obj_id)
-            assert node._next_update_time.hex() == want.hex(), name
+            assert ai_fields.attr(node, "_next_update_time").hex() == want.hex(), name
     finally:
         h.aitree_set_phase_key_fn(None)
     # The name key really is another key than the ObjID one for these ships.
@@ -630,7 +631,7 @@ def test_without_the_hook_a_patched_phase_key_is_not_seen(monkeypatch):
     assert calls == []
     monkeypatch.undo()
     want = 0.25 * ai_optimized._phase_factor(_Twin(_CodeAI(_Ship(101))))
-    assert node._next_update_time.hex() == want.hex()
+    assert ai_fields.attr(node, "_next_update_time").hex() == want.hex()
 
 
 def test_the_hook_is_cleared_by_the_per_test_reset():

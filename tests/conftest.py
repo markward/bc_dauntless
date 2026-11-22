@@ -1042,7 +1042,7 @@ def _reset_leakable_engine_globals():
     # declares it.
     had_ai_ship = any(
         isinstance(o, _ShipClass) and getattr(o, "_ai", None) is not None
-        for o in list(_ids_scan._registry.values()))
+        for o in _ids_scan.registered_objects())
     dropped = _dauntless_host.aitree_release_walk_state()
     rosters = _dauntless_host.aitree_roster_count()
     rostered = rosters != _last_roster_count[0]
@@ -1747,19 +1747,18 @@ def _reset_leakable_engine_globals_body():
             _m.reset_for_tests()
     except Exception:
         pass
-    # Global TGObject id -> object registry (engine.core.ids._registry). Every
+    # Global TGObject id -> object registry (THE STRONG TABLE, native/src/host/
+    # object_ids.h; engine.core.ids._registry before Task 8 fix round 1). Every
     # TGObject.__init__ inserts itself and nothing removes it, so the table grows
     # for the whole session. Some SDK object lookups (ObjectClass_GetObject ->
     # get_object_by_id) and the character get-or-create idiom assume an id is
     # *absent* until vivified; a leaked object squatting that id makes a fresh
     # test see a stale/foreign object (auto-vivify returns non-None of the wrong
-    # class). Clearing between tests restores per-test isolation. The _counter is
-    # left monotonic so ids never repeat within a run.
-    try:
-        from engine.core import ids as _ids
-        _ids._registry.clear()
-    except Exception:
-        pass
+    # class). Clearing between tests restores per-test isolation. The counter is
+    # left monotonic so ids never repeat within a run. Unguarded: a failed
+    # clear would leak every object into the next test silently.
+    import _dauntless_host as _ids_host
+    _ids_host.ids_strong_clear()
     # implements() answers from a process-lifetime {class: {name: bool}} cache
     # (engine.core.ids._IMPLEMENTS_CACHE). Its staleness argument is "classes do
     # not gain or lose methods while the game runs" — true in production, false
@@ -1785,14 +1784,6 @@ def _reset_leakable_engine_globals_body():
         from engine.appc import ai_driver as _ai_driver
         _ai_driver._DISPATCH_BY_TYPE.clear()
     except Exception:
-        pass
-    # The AI / condition row plans (Stage 9+10 Task A3), Python's and the C
-    # init's, key their class strongly too (native_combat.reset clears them
-    # as well; spec §4.2 A3 names this place).
-    try:
-        from engine.appc import native_combat as _nc_plans
-        _nc_plans.clear_row_plans()
-    except ImportError:
         pass
     try:
         import _dauntless_host as _h_kind

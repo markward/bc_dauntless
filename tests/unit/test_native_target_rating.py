@@ -36,6 +36,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -455,10 +456,10 @@ def test_select_target_registration_keeps_driver_init_and_events():
 
         # ... and TargetEnteredSet: a new member forces a reselect.
         group.AddName("Late")
-        node._next_update_time = 99.0
+        ai_fields.set(node, "_next_update_time", 99.0)
         late = _armed("Late")
         pSet.AddObjectToSet(late, "Late")
-        assert node._next_update_time == 0.0
+        assert ai_fields.attr(node, "_next_update_time") == 0.0
     finally:
         ai_sensor_gate.uninstall_ai_sensor_gate()
 

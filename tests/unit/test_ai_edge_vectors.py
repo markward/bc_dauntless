@@ -23,6 +23,7 @@ import pytest
 from tests.helpers import ai_walk_vectors as awv
 from tests.helpers import ai_edge_scenes as scenes
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ai_fields
 
 try:
     import _dauntless_host as _h
@@ -59,16 +60,16 @@ def _small(mp):
     ship = ShipClass()
     ship.SetName("F")
     cond = ai.ConditionScript()
-    cond._instance = Hook()
+    ai_fields.set(cond, "_instance", Hook())
     cond.SetStatus(1)
     gate = ai.ConditionalAI_Create(ship, "Gate")
     gate.AddCondition(cond)
     gate.SetEvaluationFunction(lambda b: 0 if b else 2)
     leaf = ai.PlainAI_Create(ship, "Leaf")
-    leaf._script_instance = Leaf(leaf)
+    ai_fields.set(leaf, "_script_instance", Leaf(leaf))
     gate.SetContainedAI(leaf)
     other = ai.PlainAI_Create(ship, "Other")
-    other._script_instance = Leaf(other)
+    ai_fields.set(other, "_script_instance", Leaf(other))
     root = ai.PriorityListAI_Create(ship, "Root")
     root.AddAI(gate, 1)
     root.AddAI(other, 2)

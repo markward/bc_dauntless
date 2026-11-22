@@ -9,6 +9,7 @@ Sites with their own scaffolding are pinned in their own test files
 (test_actions, test_keyboard_binding, test_raw_keyboard_dispatch, test_set,
 test_ship_death, test_target_list_view, test_manual_aim).
 """
+from tests.helpers import obj_ids  # noqa: E402
 import App
 from engine.appc import combat
 from engine.appc.objects import DamageableObject
@@ -35,13 +36,13 @@ def test_a_typed_event_posts_without_an_object_id(monkeypatch):
     # `_obj_id`: the lookup misses and releases nothing, as the catch-all's
     # stub did before Stage 4d (integration ruling, final review I3).
     from engine.core import ids
-    before = len(ids._registry)
+    before = obj_ids.strong_count()
     for make in (App.TGIntEvent_Create, App.TGFloatEvent_Create,
                  App.TGStringEvent_Create):
         evt = make()
         evt.SetEventType(App.Game_GetNextEventType())
         App.g_kEventManager.AddEvent(evt)      # releases no id: it has none
-    assert len(ids._registry) == before
+    assert obj_ids.strong_count() == before
 
 
 def test_a_tgobject_with_no_ship_script_has_no_hardpoint_leaf(monkeypatch):

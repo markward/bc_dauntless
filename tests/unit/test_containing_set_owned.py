@@ -135,20 +135,27 @@ def test_a_re_add_from_an_exit_handler_wins():
     assert ship.GetContainingSet() is b
 
 
-def test_an_off_main_write_writes_at_once():
-    """Any thread holding the GIL writes the record at once (the deleted
-    owned descriptor queued an off-main write; objects_native.h THREADS)."""
+def test_an_off_main_write_is_refused_every_time():
+    """Off the main thread a containing-set write (a set door's, the raw
+    record writer's) raises RuntimeError every time, the thread checked
+    first: the record and the keep are unchanged (THE MAIN-THREAD RULE,
+    objects_native.h; the deleted owned descriptor queued it). The same
+    write on the main thread lands (the control)."""
     a, b = _set("Main"), _set("Other")
     ship = ShipClass_Create("Threaded")
     a.AddObjectToSet(ship, "Threaded")
-
-    def write():
-        obj_members.set_containing_set(ship, b)
-        return ship.GetContainingSet()
-    out = _on_thread(write)
-    assert "error" not in out, out
-    assert out["value"] is b
+    for write in (lambda: obj_members.set_containing_set(ship, b),
+                  lambda: _h.object_set_containing_set(ship, None)):
+        for _ in range(3):
+            out = _on_thread(write)
+            assert isinstance(out.get("error"), RuntimeError), out
+            assert "main thread" in str(out["error"]), out
+            assert _row(ship) == nc._slot_of(a)
+            assert ship.GetContainingSet() is a
+            assert ship.__dict__[_KEEP] is a
+    obj_members.set_containing_set(ship, b)
     assert _row(ship) == nc._slot_of(b)
+    assert ship.GetContainingSet() is b
 
 
 def test_torpedos_property_writes_the_record_too():

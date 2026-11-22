@@ -16,6 +16,7 @@ test_native_motion_driver's combat_stress run (task 3 report):
   DeleteSets the doomed ones), so a torpedo still in flight flew on into the
   next mission, holding its source and target ships until its TTL.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import weakref
 
@@ -105,7 +106,7 @@ def test_a_dirty_scan_holds_no_set():
     App.g_kSetManager._sets.clear()
     del pSet
     ship_lifecycle.reset()      # the ships' other holders, as a swap
-    ids._registry.clear()       # drops them (the scan's table is not one)
+    obj_ids.strong_clear()       # drops them (the scan's table is not one)
     _collect()
     assert projectiles._groups == {}
     assert _alive(refs) == []

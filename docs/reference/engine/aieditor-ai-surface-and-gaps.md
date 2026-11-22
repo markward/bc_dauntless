@@ -13,7 +13,7 @@ authors for). Cross-referenced against Dauntless's own AI runtime in `engine/app
 as Python**: a single `CreateAI(pShip)` function that wires up `App.<Type>AI_Create(...)`
 primitives and returns the root node. It never executes any AI logic.
 
-**Dauntless already runs that runtime.** [`engine/appc/ai.py`](../../../engine/appc/ai.py)
+**Dauntless already runs that runtime.** [`engine/appc/ai.py`](../../../engine/appc/ai.py) (its classes are shadows of native objects since C runtime phase 2 Task 17: every App method is C, `native/src/host/methods/ai.def`)
 (1182 lines) reimplements every AI container type, and
 [`engine/appc/ai_driver.py`](../../../engine/appc/ai_driver.py) (477 lines) ticks the tree at
 60 Hz inside [`engine/core/loop.py`](../../../engine/core/loop.py). `PlainAI.SetScriptModule()`
@@ -154,8 +154,8 @@ highest-signal checklist because each is a discrete engine capability a doctrine
 
 | Preprocessor | Purpose | Dauntless status |
 |---|---|---|
-| **Fire Preprocess** | weapon firing (`FireScript`) | ✅ wired — `CodeAISet` is dispatched at bind, `engine/appc/ai.py:~921` (the `_ensure_fire_script_initialized` this row used to cite was deleted; see `docs/reference/engine/npc-ai-contract-review-2026-09-19.md` §5) |
-| **Select Target** | target selection + damage tracking (`SelectTarget`) | ✅ wired — `ai_driver.py:_ensure_select_target_initialized` (line 312) |
+| **Fire Preprocess** | weapon firing (`FireScript`) | ✅ wired — `CodeAISet` is dispatched at bind, `PreprocessingAI.SetPreprocessingMethod` (C since phase 2 Task 17: `native/src/host/ai_native_objects.cc`) (the `_ensure_fire_script_initialized` this row used to cite was deleted; see `docs/reference/engine/npc-ai-contract-review-2026-09-19.md` §5) |
+| **Select Target** | target selection + damage tracking (`SelectTarget`) | ✅ wired — `ai_driver._ensure_select_target_initialized`, a C function since C runtime phase 2 Task 17 (`native/src/host/ai_native_objects.cc` `ensure_select_target_initialized`) |
 | **Alert Level** | alert-state escalation | ✅ works — handled via the generic `GotFocus` path (`ai_driver.py:242`); `ShipClass.SetAlertLevel` implemented (`ships.py:474`, collapses the XO-menu layer) |
 | **Avoid Obstacles** | collision avoidance | ✅ the SDK `AvoidObstacles` preprocessor runs (native scan for a stock node, `engine/appc/ai_optimized.py`); the old standalone Python port `collision_avoidance.py` was deleted 2026-11-21 |
 | **Tractor Beam Docking** | docking-stage tractor | ⚠️ tractor weapon + VFX shipped (`TractorBeamSystem`, modes); the *docking-sequence* AI (`AI/Compound/DockWithStarbase.py`) is unverified end-to-end |

@@ -20,17 +20,22 @@
 // together: at refcount zero after its finaliser, in a collection before
 // the finalisers). The maps hold no Python object.
 //
-// The counters stay Python (spec): the calls read and advance them.
+// The AI counter stays Python (ArtificialIntelligence._next_id: the call
+// reads and advances it); a condition's object id is THE COUNTER's
+// (object_ids.h, C runtime phase 2 Task 8).
 //
-//   ai_ids_install(ai_class, ids_globals)   ai.py at import
+//   ai_ids_install(ai_class)  ai.py at import
 //   ai_id_init(node)          ArtificialIntelligence.__init__'s last
 //                             statement (the old _allocate_id): node._id =
 //                             ArtificialIntelligence._next_id; the class's
 //                             _next_id += 1; the AI map's entry
-//   condition_init's last step (ai_row_init.cc; the old ids.allocate_id +
+//   condition_id_init(cond), the condition's C __init__'s step
+//                             (ai_native_objects.cc; the old ids.allocate_id +
 //                             ids.register_weak in TGCondition.__init__,
-//                             right after the row): cond._obj_id =
-//                             next(ids._counter); the object-id map's entry
+//                             right after the row): cond._obj_id = the
+//                             next id from THE COUNTER (object_ids.h; C
+//                             runtime phase 2 Task 8); the object-id map's
+//                             entry
 //   condition_script_id_bind(cond)  ConditionScript.__init__ (the old
 //                             `_registry[self._obj_id] = weakref.ref(self)`):
 //                             the script map's entry under cond._obj_id
@@ -74,6 +79,14 @@ int condition_id_init(PyObject* cond);
 // host_bindings.cc's `object_by_id`, the C twin of ids.get_object_by_id,
 // asks it where the Python one does (B6 review M1).
 PyObject* object_id_lookup(PyObject* key);
+
+// The node's AI id (ArtificialIntelligence.__init__'s last statement, the
+// old _allocate_id) and the condition script map's entry
+// (ConditionScript.__init__), for the C __init__s (ai_native_objects.cc);
+// `ConditionScript_GetByID(key)` for C callers (a new reference). 0 / -1.
+int node_id_init(PyObject* node);
+int script_id_bind(PyObject* cond);
+PyObject* script_by_id(PyObject* key);
 
 // Row `h` was forgotten (rowobj::forget): its entries go. Runs no Python.
 void forget_row(std::int64_t h);

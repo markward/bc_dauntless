@@ -25,6 +25,7 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem, CloakingSubsystem
 from tests.helpers.cloak_geometry import outside_gu, sensorless_gu
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -62,7 +63,7 @@ def _wire_select_target(ours, *target_names):
     """
     from AI.Preprocessors import SelectTarget
     pp = PreprocessingAI_Create(ours, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     for n in target_names:
         grp.AddName(n)
@@ -100,7 +101,7 @@ def test_forceupdate_drops_cloaked_target_on_next_tick():
     tick_ai(pp, game_time=0.1)
     assert len(finds) == 2
     assert inst.sCurrentTarget == "Enemy"
-    assert pp._next_update_time == pytest.approx(5.1)
+    assert ai_fields.attr(pp, "_next_update_time") == pytest.approx(5.1)
 
     # Mid-window tick (no event): the 5s gate holds — SelectTarget does NOT
     # re-run, so no re-selection happens. This is the contrast against relying
@@ -108,13 +109,13 @@ def test_forceupdate_drops_cloaked_target_on_next_tick():
     tick_ai(pp, game_time=0.2)
     assert len(finds) == 2
     assert inst.sCurrentTarget == "Enemy"
-    assert pp._next_update_time == pytest.approx(5.1)
+    assert ai_fields.attr(pp, "_next_update_time") == pytest.approx(5.1)
 
     # Enemy cloaks fully. The routed ET_CLOAK_COMPLETED fires SelectTarget's
     # target-scoped TargetGone handler, which calls ForceUpdate -> reschedules
     # the preprocessor to re-run on the next tick.
     enemy.GetCloakingSubsystem().InstantCloak()
-    assert pp._next_update_time == 0.0
+    assert ai_fields.attr(pp, "_next_update_time") == 0.0
 
     # Next tick (still deep inside the 5s window): the forced re-run re-selects,
     # skips the now-cloaked candidate, and drops the target.

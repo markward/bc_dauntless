@@ -84,6 +84,7 @@ A test walks a scene through :func:`walk_case` (and holds a plain value
 through :func:`value_case`): checked against the case's vector, or, in a
 recording run (``tools/record_ai_walk_vectors.py``), recorded as it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import functools
 import itertools
 import pickle
@@ -93,6 +94,8 @@ from collections import Counter
 from collections.abc import Sequence
 
 import pytest
+
+from tests.helpers import ai_fields
 
 #: A field that does not exist (no attribute, no dict key). Not a str, so
 #: no real field value can collide with it; a one-item tuple, which no
@@ -455,7 +458,8 @@ class _Recorder:
         fn = _attr(node, "_evaluation_function")
         if fn is not None and fn is not _ABSENT and not getattr(
                 fn, "_diff_wrapped", False):
-            node._evaluation_function = _EvalWrap(fn, self._record, who)
+            ai_fields.put(node, "_evaluation_function",
+                          _EvalWrap(fn, self._record, who))
         conds = _attr(node, "_conditions")
         for cond in (() if conds is _ABSENT else conds or ()):
             cwho = ("cond", _cond_key(cond))
@@ -617,6 +621,10 @@ class _Recorder:
     #: __dict__, which is its truth, so a missing key reads `_ABSENT` rather
     #: than a class attribute.
     _ATTR_NODE_FIELDS = _OWNED_NODE_FIELDS
+    #: Fields the vectors read from the instance dict that are record
+    #: members since C runtime phase 2 Task 17 (their recorded values are
+    #: the dict's; `_attr` reads the member).
+    _MEMBER_DICT_FIELDS = frozenset(("_paused", "_untried"))
     #: Stage 7c's ship control inputs (spec §2, rows 1-9), read through the
     #: attribute into each ship row's ``fields``.
     STAGE7C_SHIP_FIELDS = (
@@ -656,7 +664,12 @@ class _Recorder:
                     # tests/unit/test_ai_node_owned_fields.py pins it), and
                     # Stage 7c's fields join them (_ATTR_NODE_FIELDS).
                     attr = self._ATTR_NODE_FIELDS
+                    # `_paused` and `_untried` are record members since C
+                    # runtime phase 2 Task 17 (read as `_attr` reads them:
+                    # the same values the dict held).
                     state = {f: (self._field(node, f) if f in attr
+                                 else _norm(_attr(node, f)) if f in
+                                 self._MEMBER_DICT_FIELDS
                                  else _norm(d.get(f, _ABSENT)))
                              for f in self._NODE_FIELDS}
                     conds = _attr(node, "_conditions")
@@ -669,7 +682,9 @@ class _Recorder:
                     # The memo is a view of the node's row (Stage 5c Task
                     # 4, spec R8): read through the attribute, as the
                     # owned fields are (a dict read sees nothing).
-                    cache = getattr(node, "_evalfn_cache", None)
+                    cache = _attr(node, "_evalfn_cache")
+                    if cache is _ABSENT:
+                        cache = None
                     state["_evalfn_cache"] = _ABSENT if cache is None else (
                         cache[0] is _attr(node, "_evaluation_function"),
                         _norm(cache[1]), _norm(cache[2]))
@@ -694,10 +709,21 @@ class _Recorder:
 
 
 def _attr(obj, name):
-    """``obj.<name>`` through the attribute, or `_ABSENT` when it raises
-    AttributeError or reads the class's own descriptor object (a mirrored
-    descriptor defines no ``__get__``: with no ``__dict__`` entry the lookup
-    returns the descriptor itself)."""
+    """``obj.<name>`` in the form the vectors recorded: an AI node's or
+    condition's MEMBER through the native field read (C runtime phase 2
+    Task 17: a native object's member has no Python attribute;
+    `_dauntless_host.ai_node_field`, TEST ONLY), an unset member (a root
+    list never written, `_done_event_fired` absent) `_ABSENT`; any other
+    name the attribute, or `_ABSENT` when it raises AttributeError or reads
+    the class's own descriptor object (a mirrored descriptor defines no
+    ``__get__``: with no ``__dict__`` entry the lookup returns the
+    descriptor itself)."""
+    try:
+        return ai_fields.get(obj, name)
+    except ai_fields.NotAMember:
+        pass
+    except AttributeError:
+        return _ABSENT
     v = getattr(obj, name, _ABSENT)
     if v is not _ABSENT and v is getattr(type(obj), name, _ABSENT) and (
             hasattr(type(v), "__set__")):
@@ -841,7 +867,7 @@ def synthetic_scene(mp, ships, step=None, extra_ships=()):
 def _bases():
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
-    return ArtificialIntelligence._next_id, next(ids._counter)
+    return ArtificialIntelligence._next_id, obj_ids.take()
 
 
 def _fresh_state(mp, base_ai, base_obj):
@@ -849,7 +875,7 @@ def _fresh_state(mp, base_ai, base_obj):
     from engine.appc.ai import ArtificialIntelligence
     from engine.core import ids
     ArtificialIntelligence._next_id = base_ai
-    mp.setattr(ids, "_counter", itertools.count(base_obj))
+    mp.setattr(obj_ids.COUNTER, "next", base_obj)
     ai_driver.reset_script_error_log()
     mp.setattr(ai_driver, "_DISPATCH_BY_TYPE", {})
     ai_driver._walk_min_due_reset()
@@ -999,14 +1025,14 @@ def run_scene(scene, ticks, bases=None):
                                              s3_before))
             entries["native_reconcile"] = s3[:3]
             entries["activation_skips"] = s3[3]
-            top_obj = next(ids._counter)
+            top_obj = obj_ids.take()
             top_ai = ArtificialIntelligence._next_id
             mp.undo()
             # The walk state a scene's own direct root walk left does not
             # outlive its run.
             _dauntless_host.aitree_release_walk_state()
             ArtificialIntelligence._next_id = top_ai
-            ids._counter = itertools.count(top_obj + 1)
+            obj_ids.COUNTER.next = top_obj + 1
             _BASES[:] = outer_bases
             _IDENT[0] = outer_ident
         return Record(out, entries)

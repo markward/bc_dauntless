@@ -107,11 +107,13 @@ def test_import_time_singletons_get_their_rows_at_configure(tmp_path):
 
 
 def _rows_but_templates():
-    """row_objects() but the property templates, whose records outlive
-    forget_rows by design (C runtime phase 2 Task 7: a template's record is
-    no row), so an earlier test's cached templates are listed."""
+    """row_objects() but the native-object records, which outlive
+    forget_rows by design (a record is no row): property templates (C
+    runtime phase 2 Task 7) and AI nodes and conditions (Task 17), so an
+    earlier test's cached templates and live AI trees are listed."""
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
     return [(h, o) for h, o in nc.row_objects()
-            if (h >> nc._KIND_SHIFT) != nc._kind("Property")]
+            if (h >> nc._KIND_SHIFT) not in native]
 
 
 def test_unconfigure_forgets_every_row():

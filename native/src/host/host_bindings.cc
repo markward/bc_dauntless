@@ -31,9 +31,10 @@
 #include "properties_native.h"
 #include "objects_native.h"
 #include "subsystems_native.h"
+#include "object_ids.h"
 #include "time_slice_bindings.h"
 #include "tick_queues.h"
-#include "ai_row_init.h"
+#include "ai_native_objects.h"
 #include "condition_edges.h"
 #include "focus_edges.h"
 #include "evalfunc_verdict.h"
@@ -5409,6 +5410,9 @@ PyObject* combat_push_scalar(PyObject*, PyObject* const* args,
         return nullptr;
     }
     const auto field = static_cast<cb::Field>(f);
+    // THE GENERIC WRITERS' GUARD (objects_native.h): a family member's id.
+    if (dauntless::host::objects::guard_generic_write(field, "combat_push_scalar") < 0)
+        return nullptr;
     try {
         if (is_float) cb::mirror().set_f(h, field, d);
         else cb::mirror().set_i(h, field, i);
@@ -13708,8 +13712,16 @@ void gate_body(PyObject* self, PyObject* target) {
     py::object code_ai = found == 1 ? py::reinterpret_steal<py::object>(raw) : py::none();
     py::object ship = py::none();
     if (!is_none(code_ai.ptr())) {
-        ship = PyObject_TypeCheck(code_ai.ptr(), h.ai_cls) ? attr(code_ai.ptr(), h.s__ship)
-                                                          : call0(code_ai.ptr(), h.s_GetShip);
+        // A node's `_ship` is its record member (C runtime phase 2 Task 17):
+        // GetShip's C function, not the attribute.
+        if (PyObject_TypeCheck(code_ai.ptr(), h.ai_cls)) {
+            PyObject* got = dauntless::host::ai_objects::methods::ai_get_ship(code_ai.ptr(),
+                                                                             nullptr);
+            if (got == nullptr) throw py::error_already_set();
+            ship = py::reinterpret_steal<py::object>(got);
+        } else {
+            ship = call0(code_ai.ptr(), h.s_GetShip);
+        }
     }
     bool visible = true;
     if (is_none(ship.ptr())) {
@@ -15674,10 +15686,9 @@ PyMethodDef field_native_def = {
 //   * pCodeAI -> ship: `_ship` (the slot getter's read) for an
 //     engine.appc.ai.ArtificialIntelligence; any other object has GetShip()
 //     called (a type test, not an override check: programme spec §3.2);
-//   * App.TGObject_GetTGObjectPtr(id): engine.core.ids' get_object_by_id
-//     on `_registry` / `_weak_registry` read in place, a dead weak entry
-//     popped (B4), then a condition from the native object-id map
-//     (ai_ids.h; Stage 9+10 B6 review M1);
+//   * App.TGObject_GetTGObjectPtr(id): THE OBJECT ID REGISTRY's C lookup
+//     (object_ids.h: the strong table, the weak one with a dead entry
+//     popped, then a condition from the native object-id map; ai_ids.h);
 //   * App.ShipSubsystem_Cast: isinstance(obj, ShipSubsystem) (App.py:600);
 //   * for a ShipClass ship (a type test, as above): GetTarget as its slot getter reads it
 //     (`_target`), GetTargetSubsystem as `_target_subsystem`, and
@@ -15708,11 +15719,10 @@ using pyhelp::Ref;
 using pyhelp::truth;
 
 struct Host {
-    PyObject* ids_d;            // engine.core.ids' globals (the module is held)
     PyObject *AI, *ShipClass, *ShipSubsystem, *OwnedRef;   // held
     PyObject *s_lWeapons, *s_dict, *s_idTargetedSubsystem, *s_pCodeAI, *s_GetShip, *s_ship;
     PyObject *s_SetTargetSubsystem, *s_GetTargetSubsystem, *s_GetTarget, *s_target;
-    PyObject *s_target_subsystem, *s_registry, *s_weak_registry, *s_get, *s_pop;
+    PyObject *s_target_subsystem, *s_get, *s_pop;
     PyObject *s_parent_ship, *s_parent_subsystem, *s_GetParentSubsystem, *s_climb_to_ship;
     PyObject *s_GetSubsystems, *s__name, *s__key, *s__target, *s_Subsystem;
     PyObject *s__keep, *s__part_key, *s_keep_value;
@@ -15734,8 +15744,6 @@ Host& host() {
             Ref m = own(PyImport_ImportModule(mod));
             return startfire::need(PyObject_GetAttrString(m.p, name));  // held
         };
-        PyObject* ids = startfire::need(PyImport_ImportModule("engine.core.ids"));  // held
-        p->ids_d = PyModule_GetDict(ids);
         p->AI = cls("engine.appc.ai", "ArtificialIntelligence");
         p->ShipClass = cls("engine.appc.ships", "ShipClass");
         p->ShipSubsystem = cls("engine.appc.subsystems", "ShipSubsystem");
@@ -15751,8 +15759,6 @@ Host& host() {
         p->s_GetTarget = intern("GetTarget");
         p->s_target = intern("_target");
         p->s_target_subsystem = intern("_target_subsystem");
-        p->s_registry = intern("_registry");
-        p->s_weak_registry = intern("_weak_registry");
         p->s_get = intern("get");
         p->s_pop = intern("pop");
         p->s_parent_ship = intern("_parent_ship");
@@ -15811,42 +15817,11 @@ Ref get(PyObject* mapping, PyObject* key) {
     return own(PyObject_CallMethodOneArg(mapping, host().s_get, key));
 }
 
-// engine.core.ids.get_object_by_id(obj_id), the module state read in place.
+// engine.core.ids.get_object_by_id(obj_id): THE OBJECT ID REGISTRY's own C
+// lookup (object_ids.h; C runtime phase 2 Task 8 fix round 1 -- before it,
+// the module's `_registry` / `_weak_registry` read in place).
 Ref object_by_id(PyObject* obj_id) {
-    Host& h = host();
-    {
-        Ref reg = pyhelp::global(h.ids_d, h.s_registry);
-        Ref obj = get(reg.p, obj_id);
-        if (obj.p != Py_None) return obj;
-    }
-    Ref weak = pyhelp::global(h.ids_d, h.s_weak_registry);
-    Ref ref = get(weak.p, obj_id);
-    // A condition (not a TGObject): the native object-id map's answer, as
-    // the Python body's `_h.condition_by_obj_id(obj_id)` (Stage 9+10 Task
-    // B6; B6 review M1).
-    if (ref.p == Py_None) return own(dauntless::host::ai_ids::object_id_lookup(obj_id));
-    // ref(): a plain weakref read here, anything else called.
-    Ref obj;
-    if (PyWeakref_CheckRefExact(ref.p)) {
-#if PY_VERSION_HEX >= 0x030D0000
-        PyObject* o = nullptr;
-        if (PyWeakref_GetRef(ref.p, &o) < 0) throw py::error_already_set();
-        obj = o != nullptr ? Ref(o) : borrow(Py_None);
-#else
-        obj = borrow(PyWeakref_GET_OBJECT(ref.p));
-#endif
-    } else {
-        obj = own(PyObject_CallNoArgs(ref.p));
-    }
-    if (obj.p == Py_None) {
-        // _weak_registry.pop(obj_id, None)
-        if (PyDict_CheckExact(weak.p)) {
-            owned::dict_pop(weak.p, obj_id);
-        } else {
-            own(PyObject_CallMethodObjArgs(weak.p, h.s_pop, obj_id, Py_None, nullptr));
-        }
-    }
-    return obj;
+    return own(dauntless::host::object_ids::get_object_by_id(obj_id));
 }
 
 // `node.GetParentSubsystem()`: ShipSubsystem's C function for one (the Appc
@@ -15973,7 +15948,10 @@ void sync(PyObject* inst) {
     }
     Ref code_ai;
     if (!lookup(inst, h.s_pCodeAI, code_ai) || code_ai.p == Py_None) return;
-    Ref ship = is_a(code_ai.p, h.AI) ? attr(code_ai.p, h.s_ship) : call0(code_ai.p, h.s_GetShip);
+    // A node's `_ship` is its record member (C runtime phase 2 Task 17).
+    Ref ship = is_a(code_ai.p, h.AI)
+                   ? own(dauntless::host::ai_objects::methods::ai_get_ship(code_ai.p, nullptr))
+                   : call0(code_ai.p, h.s_GetShip);
     if (ship.p == Py_None) return;
     {
         Ref setter;
@@ -22710,8 +22688,9 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::subsystems::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The tick queues (tick_queues.h; Stage 8d) ─────────────────────────
     if (dauntless::host::tickq::install(m.ptr()) < 0) throw py::error_already_set();
-    // ── One init call per AI / condition row (ai_row_init.h; Stage 9+10 A3) ─
-    if (dauntless::host::ai_row_init::install(m.ptr()) < 0) throw py::error_already_set();
+    // ── The native AI nodes and conditions (ai_native_objects.h; C runtime
+    // phase 2 Task 17) ─────────────────────────────────────────────────────
+    if (dauntless::host::ai_objects::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The activation edges' stock hooks (condition_edges.h; Stage 9+10 B1) ─
     if (dauntless::host::condition_edges::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The focus edges' captures (focus_edges.h; Stage 9+10 B2) ─────────────
@@ -22722,6 +22701,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
     if (dauntless::host::ai_mutators::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The AI node and condition id lookups (ai_ids.h; Stage 9+10 B6) ────
     if (dauntless::host::ai_ids::install(m.ptr()) < 0) throw py::error_already_set();
+    if (dauntless::host::object_ids::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The presentation generator P (presentation_rng.h; Stage 9+10 D1) ──
     if (dauntless::host::presrng::install(m.ptr()) < 0) throw py::error_already_set();
     // ── The one game generator (game_rng.h; C runtime phase 2 Task 4) ─────
@@ -23141,9 +23121,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
                   cb::mirror().unregister_row(h);
               });
         m.def("combat_set_f", [fld](std::int64_t h, int f, double v) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_f") < 0) throw py::error_already_set();
             cb::mirror().set_f(h, fld(f), v);
         });
         m.def("combat_set_i", [fld](std::int64_t h, int f, std::int64_t v) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_i") < 0) throw py::error_already_set();
             cb::mirror().set_i(h, fld(f), v);
         });
         m.def("combat_push_codes", [] {
@@ -23179,6 +23161,7 @@ PYBIND11_MODULE(_dauntless_host, m) {
         });
         m.def("combat_push_reset_counts", [] { fast_pushes() = 0; });
         m.def("combat_set_ref", [fld](std::int64_t h, int f, std::int64_t t) {
+            if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_ref") < 0) throw py::error_already_set();
             cb::mirror().set_ref(h, fld(f), t);
         });
         m.def("combat_set_ids",
@@ -23187,6 +23170,8 @@ PYBIND11_MODULE(_dauntless_host, m) {
               });
         m.def("combat_set_fv",
               [fld](std::int64_t h, int f, const std::vector<double>& v) {
+                  if (dauntless::host::objects::guard_generic_write(fld(f), "combat_set_fv") < 0)
+                      throw py::error_already_set();
                   cb::mirror().set_fv(h, fld(f), v);
               });
         m.def("combat_set_floats",

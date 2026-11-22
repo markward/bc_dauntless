@@ -23,6 +23,7 @@ from engine.appc.ai import (
     PreprocessingAI, PriorityListAI, RandomAI, SequenceAI)
 from tests.helpers import ai_walk_spy
 from tests.helpers.ai_rows import roster_sets
+from tests.helpers import ai_fields
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DONE = ai_driver.US_DONE
@@ -42,7 +43,7 @@ class _Script:
     def __init__(self, on_update=None, status=US_ACTIVE):
         self.runs = 0
         self._on_update = on_update
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
     def Update(self):
         self.runs += 1
@@ -58,14 +59,14 @@ def _ship(name, ai):
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     ship.SetName(name)
-    ai._ship = ship
+    ai_fields.set(ai, "_ship", ship)
     ship.SetAI(ai)
     return ship
 
 
 def _leaf(script):
     ai = PlainAI()
-    ai._script_instance = script
+    ai_fields.set(ai, "_script_instance", script)
     return ai
 
 
@@ -120,7 +121,7 @@ class _Foreign(ArtificialIntelligence):
 
     def __init__(self):
         super().__init__()
-        self._contained_ai = None
+        ai_fields.set(self, "_contained_ai", None)
 
 
 def test_a_foreign_type_still_dispatches_through_dispatch_by_type(
@@ -229,7 +230,7 @@ class _Probe(ArtificialIntelligence):
 
     def __init__(self, ship, successor=None):
         super().__init__()
-        self._contained_ai = None
+        ai_fields.set(self, "_contained_ai", None)
         self._ship_ref = ship
         self._successor = successor
         self.walks = 0

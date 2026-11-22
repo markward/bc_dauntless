@@ -90,7 +90,7 @@ re-record it.
 """
 from __future__ import annotations
 
-import itertools
+from tests.helpers import obj_ids  # noqa: E402
 import math
 import random
 import sys
@@ -163,7 +163,7 @@ def _shuttles(mp):
     from engine.core import ids
     from engine.systems import shuttle_service as ss
     from tests.helpers.fresh_world import _fresh_world
-    mp.setattr(ids, "_counter", itertools.count(900_000_000))
+    mp.setattr(obj_ids.COUNTER, "next", 900_000_000)
     _fresh_world()
     ss.reset()
     import Systems.Starbase12.Starbase12 as sb

@@ -26,6 +26,7 @@ from engine.appc import ai_driver
 from engine.appc.ai import (
     ArtificialIntelligence, ConditionalAI_Create, PlainAI,
     PriorityListAI_Create, TGCondition)
+from tests.helpers import ai_fields
 
 US_ACTIVE = ai_driver.US_ACTIVE
 US_DONE = ai_driver.US_DONE
@@ -52,7 +53,7 @@ class _Script:
 
 def _leaf(cls=PlainAI, name="leaf"):
     ai = cls(None, name)
-    ai._script_instance = _Script()
+    ai_fields.set(ai, "_script_instance", _Script())
     return ai
 
 
@@ -97,11 +98,11 @@ def test_an_overriding_get_status_on_a_tgcondition_is_not_called():
     ai = _gated([c], EvalFunc, _leaf())
     before = _reads()
     ai_driver._refresh_conditional_status(ai)
-    assert seen == [1] and ai._status == US_ACTIVE
+    assert seen == [1] and ai_fields.attr(ai, "_status") == US_ACTIVE
     bare = _gated([Own()], None, _leaf(), "bare")
-    bare._status = 99
+    ai_fields.set(bare, "_status", 99)
     ai_driver._refresh_conditional_status(bare)
-    assert bare._status == US_DORMANT
+    assert ai_fields.attr(bare, "_status") == US_DORMANT
     assert _reads() - before == 2
 
 
@@ -113,13 +114,13 @@ def test_a_class_patch_of_get_status_is_not_called_by_the_walk(monkeypatch):
         raise _Boom("patched GetStatus must not be called")
     monkeypatch.setattr(TGCondition, "GetStatus", boom)
     c = TGCondition()
-    c._status = 1
+    ai_fields.set(c, "_status", 1)
     leaf = _leaf()
     root = PriorityListAI_Create(None, "root")
     root.AddAI(_gated([c], _pure, leaf), 0)
     assert ai_driver.tick_ai(root, 0.0) == US_ACTIVE
     assert leaf._script_instance.runs == 1
-    c._status = 0
+    ai_fields.set(c, "_status", 0)
     ai_driver.tick_ai(root, 1.0)
     assert leaf._script_instance.runs == 1
 
@@ -141,15 +142,15 @@ def test_a_rowless_condition_raises_type_error():
     (with and without an EvalFunc); its GetStatus is never called, and the
     node's status is not written."""
     ai = ConditionalAI_Create(None, "duck")
-    ai._conditions = [_Duck()]
-    ai._status = 42
+    ai_fields.set(ai, "_conditions", [_Duck()])
+    ai_fields.set(ai, "_status", 42)
     with pytest.raises(TypeError, match="_Duck"):
         ai_driver._refresh_conditional_status(ai)
-    assert ai._status == 42
+    assert ai_fields.attr(ai, "_status") == 42
     ai.SetEvaluationFunction(_pure)
     with pytest.raises(TypeError, match="_Duck"):
         ai_driver._refresh_conditional_status(ai)
-    assert ai._status == 42
+    assert ai_fields.attr(ai, "_status") == 42
 
 
 # ── SetActive / SetInactive ──────────────────────────────────────────────────
@@ -190,12 +191,12 @@ def test_an_edge_runs_on_activated_once():
     for t in range(4):
         ai_driver.tick_ai(root, float(t))
     assert c1.calls == ["on"] and c2.calls == ["on"]
-    assert gate._is_active_in_tree is True
+    assert ai_fields.attr(gate, "_is_active_in_tree") is True
     c1.SetStatus(0)
     for t in range(4, 8):
         ai_driver.tick_ai(root, float(t))
     assert c1.calls == ["on", "off"] and c2.calls == ["on", "off"]
-    assert gate._is_active_in_tree is False
+    assert ai_fields.attr(gate, "_is_active_in_tree") is False
     after = tuple(_h.aitree_reconcile_counts())
     # 8 walks: root + gate + gated leaf reached on 4, root + fallback on 4
     # (20 SetActive tests), and gate + gated left once (2 SetInactive
@@ -232,12 +233,12 @@ def test_an_overriding_set_active_on_an_ai_node_is_not_called():
     root.AddAI(_leaf(name="fallback"), 1)
     ai_driver.tick_ai(root, 0.0)
     ai_driver.tick_ai(root, 1.0)
-    assert hooks == ["activated"] and loud._is_active_in_tree is True
+    assert hooks == ["activated"] and ai_fields.attr(loud, "_is_active_in_tree") is True
     cond.SetStatus(0)
     ai_driver.tick_ai(root, 2.0)
     ai_driver.tick_ai(root, 3.0)
     assert hooks == ["activated", "deactivated"]
-    assert loud._is_active_in_tree is False
+    assert ai_fields.attr(loud, "_is_active_in_tree") is False
 
 
 class _Foreign:
@@ -275,18 +276,18 @@ def test_a_rowless_reached_node_raises_type_error(monkeypatch):
     # so the root end never meets one.
     root = _leaf(name="root")
     with pytest.raises(TypeError, match="_Foreign"):
-        root._active_nodes = [node]
+        ai_fields.set(root, "_active_nodes", [node])
     assert ai_driver.tick_ai(root, 1.0) == US_ACTIVE
-    assert root._active_nodes == [root]
+    assert ai_fields.attr(root, "_active_nodes") == [root]
     assert node.calls == []
 
 
-def test_a_subclass_shadowing_is_active_in_tree_raises_at_construction():
-    """``_is_active_in_tree`` is owned by the node's mirror row since native
-    App layer Stage 5c Task 2 (the native edge reads and writes the row). A
-    subclass that redefines it as a property is refused when it is built
-    (native_combat.register; pre-flight PF2), so the walk is never asked to
-    honour one; the row is what the edge reads and writes."""
+def test_a_subclass_shadowing_is_active_in_tree_is_not_what_the_walk_reads():
+    """``_is_active_in_tree`` is a record member (C runtime phase 2 Task 17;
+    owned by the row since native App layer Stage 5c Task 2): the native
+    edge reads and writes the record, so a subclass's property of that name
+    is never asked (before Task 17 it was refused at construction, PF2,
+    for the same reason)."""
 
     class Described(PlainAI):
         @property
@@ -296,11 +297,9 @@ def test_a_subclass_shadowing_is_active_in_tree_raises_at_construction():
         @_is_active_in_tree.setter
         def _is_active_in_tree(self, v):
             pass
-
-    with pytest.raises(TypeError, match="_is_active_in_tree"):
-        _leaf(Described, "desc")
-    node = _leaf(PlainAI, "plain")
-    assert node._is_active_in_tree is False
-    ai_driver.tick_ai(node, 0.0)
-    assert node._is_active_in_tree is True
-    assert "_is_active_in_tree" not in node.__dict__  # owned-guard: the owned invariant
+    for cls in (Described, PlainAI):
+        node = _leaf(cls, "n")
+        assert ai_fields.get(node, "_is_active_in_tree") is False
+        ai_driver.tick_ai(node, 0.0)
+        assert ai_fields.get(node, "_is_active_in_tree") is True
+        assert "_is_active_in_tree" not in node.__dict__  # owned-guard: a member

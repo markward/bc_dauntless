@@ -42,6 +42,7 @@ def _reset_app_state():
 
 
 import pytest
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +69,7 @@ def _kitted_ship(x, y, z, cloak=False):
 def _wire_select_target(ours, *target_names):
     from AI.Preprocessors import SelectTarget
     pp = PreprocessingAI_Create(ours, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     for n in target_names:
         grp.AddName(n)

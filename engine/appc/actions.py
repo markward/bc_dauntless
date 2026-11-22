@@ -721,7 +721,7 @@ def release_unplayed(root) -> None:
         if isinstance(action, TGSequence):
             stack.extend(step.action for step in action._steps)
         obj_id = getattr(action, "__dict__", {}).get("_obj_id")
-        if obj_id is not None and _ids._registry.get(obj_id) is action:
+        if obj_id is not None and _ids.registered(obj_id) is action:
             unregister(obj_id)
 
 

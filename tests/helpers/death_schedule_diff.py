@@ -82,6 +82,7 @@ import gc
 import hashlib
 
 from tests.helpers import contract_vectors as cv
+from tests.helpers import ai_fields
 
 FORMAT = 1
 DT = 0.25
@@ -445,14 +446,14 @@ def build_ai(w, label, stock=False):
         w.labels.name(obj, label + ".n")
         return obj
     leaf = named(ai.PlainAI_Create(s, label + ".leaf"))
-    leaf._script_instance = _Script(w, leaf, label + ".leaf")
+    ai_fields.set(leaf, "_script_instance", _Script(w, leaf, label + ".leaf"))
     pre = named(ai.PreprocessingAI_Create(s, label + ".pre"))
-    pre._preprocessing_instance = _Script(w, pre, label + ".pre")
-    pre._preprocessing_method = "PreUpdate"
+    ai_fields.set(pre, "_preprocessing_instance", _Script(w, pre, label + ".pre"))
+    ai_fields.set(pre, "_preprocessing_method", "PreUpdate")
     pre.SetContainedAI(leaf)
     cond = ai.ConditionScript()
     w.labels.name(cond, label + ".c")
-    cond._instance = _CondHook(w, label + ".cond")
+    ai_fields.set(cond, "_instance", _CondHook(w, label + ".cond"))
     cond.SetStatus(1)
     gate = named(ai.ConditionalAI_Create(s, label + ".gate"))
     gate.AddCondition(cond)
@@ -474,7 +475,7 @@ def build_ai(w, label, stock=False):
         gate.SetEvaluationFunction(lambda b: 0 if b else 2)
     gate.SetContainedAI(pre)
     fb = named(ai.PlainAI_Create(s, label + ".fb"))
-    fb._script_instance = _Script(w, fb, label + ".fb")
+    ai_fields.set(fb, "_script_instance", _Script(w, fb, label + ".fb"))
     root = named(ai.PriorityListAI_Create(s, label + ".root"))
     root.AddAI(gate, 1)
     root.AddAI(fb, 2)

@@ -10,6 +10,7 @@ from engine.appc.ai import ConditionalAI, PlainAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -39,7 +40,7 @@ def test_warp_before_death_create_ai_returns_conditional_ai_wrapping_warp_plain_
     ai = wbd.CreateAI(ours, {})
     assert isinstance(ai, ConditionalAI)
     assert ai.GetName() == "WarpOutBeforeDeath"
-    contained = ai._contained_ai
+    contained = ai_fields.attr(ai, "_contained_ai")
     assert isinstance(contained, PlainAI)
     assert contained.GetName() == "WarpOut"
 

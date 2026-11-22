@@ -20,6 +20,7 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
 from tests.helpers import ai_walk_vectors as awv
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -41,8 +42,8 @@ def _pre(inst):
     pSet.AddObjectToSet(ship, "Ours")
     pp = PreprocessingAI_Create(ship, "PP")
     inst.pCodeAI = pp
-    pp._preprocessing_instance = inst
-    pp._preprocessing_method = "Update"
+    ai_fields.set(pp, "_preprocessing_instance", inst)
+    ai_fields.set(pp, "_preprocessing_method", "Update")
     return pp
 
 

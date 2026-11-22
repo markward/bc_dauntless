@@ -39,7 +39,6 @@ struct Names {
     PyObject* bool_;
     PyObject* len;
     PyObject* instance;
-    PyObject* instance_keep;
 };
 Names* g_names = nullptr;
 
@@ -57,7 +56,6 @@ Names* names() {
         PyUnicode_InternFromString("__bool__"),
         PyUnicode_InternFromString("__len__"),
         PyUnicode_InternFromString("_instance"),
-        PyUnicode_InternFromString("_instance_keep"),
     };
     PyObject* const* all = &n->on_activated;
     for (std::size_t i = 0; i < sizeof(Names) / sizeof(PyObject*); ++i) {
@@ -226,7 +224,7 @@ int verdict_state(std::int64_t h, int which, bool on) {
     if (r->cond_inst_set != 1) return kStale;
     PyObject* d = k1_built_dict(o);
     if (d == nullptr) return kStale;
-    PyObject* inst = PyDict_GetItemWithError(d, n->instance_keep);  // str key: no Python
+    PyObject* inst = PyDict_GetItemWithError(d, n->instance);  // str key: no Python
     if (inst == nullptr) {
         PyErr_Clear();
         return kStale;
@@ -242,7 +240,7 @@ PyObject* condition_instance(PyObject* cond, std::int64_t h) {
     if (r != nullptr && d != nullptr) {
         if (r->cond_inst_set == 0) return Py_NewRef(Py_None);
         if (r->cond_inst_set == 1) {
-            PyObject* v = PyDict_GetItemWithError(d, n->instance_keep);
+            PyObject* v = PyDict_GetItemWithError(d, n->instance);
             if (v != nullptr) return Py_NewRef(v);
             if (PyErr_Occurred()) return nullptr;
         }
@@ -307,33 +305,12 @@ int install(PyObject* module) {
 
 PyObject* condition_script_type() { return g_cs_type; }
 
-}  // namespace dauntless::host::condition_edges
-
-namespace dauntless::host::method_getters::detail {
-
-namespace {
-FieldRef g_cond_active{"engine.appc.ai", "TGCondition", "_active", FieldKind::kScalar};
-}  // namespace
-
-// TGCondition.IsActive (Stage 9+10 Task B1): its deleted body `return 1 if
-// self._active else 0`, the owned scalar read as is_dead reads `_dead` (the
-// row with no Python run where that is the descriptor's answer, else the
-// attribute), its truth tested once. No override is looked for (the Appc
-// contract).
-PyObject* cond_is_active(PyObject* self, PyObject*) {
-    RowScalar row;
-    PyObject* obj = nullptr;
-    const int r = owned_scalar(g_cond_active, self, &row, &obj);
-    if (r < 0) return nullptr;
-    int t;
-    if (r == 1) {
-        t = row.type == ScalarType::kFloat ? row.f != 0.0 : row.i != 0;
-    } else {
-        t = PyObject_IsTrue(obj);
-        Py_DECREF(obj);
-        if (t < 0) return nullptr;
-    }
-    return PyLong_FromLong(t);
+int hook_verdict(PyTypeObject* t, int kind) {
+    const Names* n = names();
+    if (n == nullptr) return 2;
+    for (std::int64_t hook = 0; hook <= 1; ++hook)
+        if (hook_holds(t, kind, hook, n)) return static_cast<int>(hook);
+    return 2;
 }
 
-}  // namespace dauntless::host::method_getters::detail
+}  // namespace dauntless::host::condition_edges

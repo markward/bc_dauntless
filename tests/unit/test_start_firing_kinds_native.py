@@ -636,7 +636,12 @@ def test_owned_writes_off_the_main_thread_go_through_the_descriptor():
     """`_MAIN_IDENT` not this thread: every write is the descriptor's (it
     queues the push), as the Python body's writes."""
     def off_main(w, mp):
+        main = nc._MAIN_IDENT
         mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
+        # The world's teardown deletes its set, which writes the objects'
+        # records: refused off the main thread (C runtime phase 2 Task 8 fix
+        # round 1), so it runs back on the main thread (on_close runs first).
+        w.on_close.append(lambda: setattr(nc, "_MAIN_IDENT", main))
     seen = _Seen()
     run = _pair(_build("phaser", off_main),
                 lambda s: _act("phaser", seen=s), seen)

@@ -35,7 +35,7 @@ def test_raising_plain_ai_reports_active_and_records_the_error(capfd):
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
     ship = _ship(pSet, "A")
     plain = PlainAI_Create(ship, "Boom")
-    plain._script_instance = _Boom()      # bypass SetScriptModule: synthetic leaf
+    ai_fields.set(plain, "_script_instance", _Boom())  # bypass SetScriptModule: synthetic leaf
     status = tick_ai(plain, 0.0)
     assert status == ArtificialIntelligence.US_ACTIVE
     assert plain._last_script_error[0] == "RuntimeError"
@@ -65,7 +65,7 @@ def test_raising_preprocessor_does_not_stop_the_other_ship(capfd):
     ticked = []
     class _Counter:
         def Update(self): ticked.append(1); return ArtificialIntelligence.US_ACTIVE
-    plain = PlainAI_Create(good, "Count"); plain._script_instance = _Counter()
+    plain = PlainAI_Create(good, "Count"); plain.SetScriptInstance(_Counter())
     good.SetAI(plain)
 
     tick_all_ai(0.0)          # must not raise
@@ -90,6 +90,7 @@ import pytest
 
 from engine.appc import ai_driver
 from engine.appc.ai import PlainAI
+from tests.helpers import ai_fields
 
 
 def _plain(ship_name="A", node_name="Boom", inst=None, cls=PlainAI):
@@ -97,7 +98,7 @@ def _plain(ship_name="A", node_name="Boom", inst=None, cls=PlainAI):
     pSet = App.SetClass_Create(); pSet.SetName("S"); App.g_kSetManager._sets["S"] = pSet
     ship = _ship(pSet, ship_name)
     node = cls(ship, node_name)
-    node._script_instance = inst if inst is not None else _Boom()
+    ai_fields.set(node, "_script_instance", inst if inst is not None else _Boom())
     return node
 
 

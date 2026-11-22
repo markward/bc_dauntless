@@ -20,6 +20,7 @@ from engine.appc.ai import (
 )
 from engine.appc.ai_driver import tick_ai
 from engine.appc import ai_optimized
+from tests.helpers import ai_fields
 
 
 class _Child:
@@ -73,7 +74,7 @@ def _wrap(inst):
     node = PreprocessingAI_Create(None, "wrap")
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(inst, "Update")
     return node, child
@@ -136,7 +137,7 @@ def test_the_sdk_manage_power_is_swapped_for_the_engine_replacement():
     node = PreprocessingAI_Create(None, "PowerManagement")
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(sdk_inst, "Update")
 
@@ -254,7 +255,7 @@ def _wire_ship_with_fire_script(target_name="Target"):
     node = PreprocessingAI_Create(ours, "FireScript")
     child_ai = PlainAI_Create(ours, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(AI.Preprocessors.FireScript(target_name), "Update")
     return node, child, pSet, target
@@ -335,7 +336,7 @@ def test_a_shipless_avoid_obstacles_does_not_kill_or_wedge_the_ai():
     node = PreprocessingAI_Create(None, "AvoidObstacles")   # no ship
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     node.SetContainedAI(child_ai)
     node.SetPreprocessingMethod(AI.Preprocessors.AvoidObstacles(), "Update")
 

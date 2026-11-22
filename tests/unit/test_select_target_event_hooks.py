@@ -10,6 +10,7 @@ from engine.appc.ai_driver import tick_ai
 from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
@@ -47,11 +48,11 @@ def test_target_entering_the_set_forces_an_early_reselect():
     grp = ObjectGroup(); grp.AddName("Late")
     node = _select_target_node(ours, grp)
     tick_ai(node, 0.0); tick_ai(node, 1.0 / 60)        # cadence settles on tick 2
-    assert node._next_update_time > 1.0, "precondition: SelectTarget is sleeping on its 5 s cadence"
+    assert ai_fields.attr(node, "_next_update_time") > 1.0, "precondition: SelectTarget is sleeping on its 5 s cadence"
     assert ours.GetTarget() is None
 
     _ship(pSet, "Late", y=600.0)                        # the target arrives
-    assert node._next_update_time == 0.0, "TargetEnteredSet never called ForceUpdate"
+    assert ai_fields.attr(node, "_next_update_time") == 0.0, "TargetEnteredSet never called ForceUpdate"
     tick_ai(node, 2.0 / 60)
     assert ours.GetTarget() is not None and ours.GetTarget().GetName() == "Late"
 
@@ -63,9 +64,9 @@ def test_our_ship_entering_a_set_forces_an_early_reselect():
     grp = ObjectGroup(); grp.AddName("Enemy")
     node = _select_target_node(ours, grp)
     tick_ai(node, 0.0); tick_ai(node, 1.0 / 60)
-    assert node._next_update_time > 1.0
+    assert ai_fields.attr(node, "_next_update_time") > 1.0
     a.RemoveObjectFromSet("Ours"); b.AddObjectToSet(ours, "Ours")
-    assert node._next_update_time == 0.0, "OurShipEnteredSet never called ForceUpdate"
+    assert ai_fields.attr(node, "_next_update_time") == 0.0, "OurShipEnteredSet never called ForceUpdate"
 
 
 def test_target_decloaking_forces_an_early_reselect():
@@ -84,7 +85,7 @@ def test_target_decloaking_forces_an_early_reselect():
     grp = ObjectGroup(); grp.AddName("Cloaked")
     node = _select_target_node(ours, grp)
     tick_ai(node, 0.0); tick_ai(node, 1.0 / 60)
-    assert node._next_update_time > 1.0, "precondition: SelectTarget is sleeping on its 5 s cadence"
+    assert ai_fields.attr(node, "_next_update_time") > 1.0, "precondition: SelectTarget is sleeping on its 5 s cadence"
 
     cloaked.GetCloakingSubsystem().StopCloaking()       # fires ET_DECLOAK_BEGINNING, destination=cloaked ship
-    assert node._next_update_time == 0.0, "ObjectDecloaked never called ForceUpdate"
+    assert ai_fields.attr(node, "_next_update_time") == 0.0, "ObjectDecloaked never called ForceUpdate"

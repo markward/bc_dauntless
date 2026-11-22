@@ -2,7 +2,7 @@
 the real NonFedAttack tree must set its ship Target (via SelectTarget ->
 pShip.SetTarget) so that torpedoes home instead of dumbfiring forward.
 
-Currently FAILS: CodeAI._has_focus is never set True, so HasFocus() == 0,
+Currently FAILS: ai_fields.attr(CodeAI, "_has_focus") is never set True, so HasFocus() == 0,
 so SelectTarget's `if self.bSetShipTarget and self.pCodeAI.HasFocus()` gate
 (AI/Preprocessors.py:1257) never calls pShip.SetTarget. The AI ship's
 GetTarget() stays None and every torpedo dumbfires.
@@ -19,6 +19,7 @@ from engine.appc.subsystems import (
     ImpulseEngineSubsystem, SensorSubsystem,
 )
 from engine.core.game import Game, Episode, Mission, _set_current_game
+from tests.helpers import ai_fields
 
 
 @pytest.fixture
@@ -111,9 +112,9 @@ def test_select_target_node_gains_focus_when_dispatched(game_context):
         if isinstance(node, PreprocessingAI) and node.HasFocus():
             return True
         for attr in ("_contained_ai",):
-            if _walk(getattr(node, attr, None), seen):
+            if _walk(ai_fields.attr(node, attr, None), seen):
                 return True
-        for child in getattr(node, "_ais", []) or []:
+        for child in ai_fields.attr(node, "_ais", []) or []:
             sub = child[1] if isinstance(child, tuple) else child
             if _walk(sub, seen):
                 return True

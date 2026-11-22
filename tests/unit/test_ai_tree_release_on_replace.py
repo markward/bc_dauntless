@@ -25,6 +25,7 @@ import pytest
 
 import App
 from tests.helpers import sdk_ai_world
+from tests.helpers import ai_fields
 
 TORPS_KEY = ("Ours", "Target")
 
@@ -241,7 +242,7 @@ def test_lost_focus_runs_with_scripts_attached_and_ai_done_posts(how):
     ship = ships[0]
     plain = PlainAI_Create(ship, "Leaf")
     leaf = _Leaf(plain)
-    plain._script_instance = leaf
+    ai_fields.set(plain, "_script_instance", leaf)
     ship.SetAI(plain)
     tick_ai(plain, 0.0)                       # gains focus
     done = []
@@ -312,7 +313,7 @@ def test_a_condition_shared_by_two_ships_trees_lives_until_both_go():
     try:
         a.SetAI(_stay(a))
         assert cond._instance is not None
-        assert cond._live_handlers() == [node_b]
+        assert ai_fields.live_handlers(cond) == [node_b]
         assert timer_id in App.g_kTimerManager._timers
         b.ClearAI()
         assert cond._instance is None
@@ -421,7 +422,7 @@ def test_a_script_replacing_its_own_ships_ai_mid_walk(unraisable):
     ship = ships[0]
     nxt = ai.PlainAI_Create(ship, "Next")       # made before the snapshot:
     counter = _Counter()                        # it is meant to live
-    nxt._script_instance = counter
+    ai_fields.set(nxt, "_script_instance", counter)
     before = _snapshot()
     tree = _fedattack(ship, target)
     leaves = [n for n in tree.GetAllAIsInTree()
@@ -441,7 +442,7 @@ def test_a_script_replacing_its_own_ships_ai_mid_walk(unraisable):
             ship.SetAI(nxt)
         return stock_update(inst_ref())
     inst.Update = Update
-    leaf._next_update_time = 0.0
+    ai_fields.set(leaf, "_next_update_time", 0.0)
     tracked = _tracked(before)
     del leaf, leaves, inst
     gc.collect()
@@ -528,7 +529,7 @@ def test_set_ai_to_a_wrapper_around_the_old_tree_keeps_it_running(
 
 def _torps_conditions(root):
     return [c for n in root.GetAllAIsInTree()
-            for c in getattr(n, "_conditions", ())      # owned (7c)
+            for c in ai_fields.attr(n, "_conditions", ())
             if c.GetClassName() == "ConditionIncomingTorps"]
 
 
@@ -553,7 +554,7 @@ def test_a_partial_graft_keeps_that_subtree_and_releases_the_rest(
     new.AddAI(sub, 1)
     after = ai.PlainAI_Create(ship, "After")
     counter = _Counter()
-    after._script_instance = counter
+    ai_fields.set(after, "_script_instance", counter)
     new.AddAI(after, 2)
     gc.collect()
     gc.disable()

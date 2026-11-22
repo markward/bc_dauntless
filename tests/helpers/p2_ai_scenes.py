@@ -9,7 +9,7 @@ It REPLACES ``ai_row_init_vectors`` (a representation contract: rows and
 level:
 
 * ``fresh`` (A8): a fresh object of every stock AI / condition class
-  (ai_row_dump's twelve), built through App (``App.*_Create`` where the
+  (the retired ai_row_dump's twelve), built through App (``App.*_Create`` where the
   App binds a factory, else ``App.<Class>``), each through its App getters
   (name, ship, focus, active, paused, interruptable, contained AI, loop
   count, the tree, the nodes of it with focus; a condition's status and

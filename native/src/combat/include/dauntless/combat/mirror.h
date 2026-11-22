@@ -1070,8 +1070,15 @@ struct AmmoRow {
     double ammo_launch_speed = 0.0;
 };
 
-// Native App layer Stage 5c (spec R1): an ArtificialIntelligence node's row
-// (Field comment above). Later tasks add the scheduling state.
+// THE NATIVE AI NODE OBJECT (C runtime phase 2 Task 17; spec
+// docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-design.md
+// §5.1, §10): an ArtificialIntelligence node's record. It is made with the
+// node (its C __init__, native/src/host/ai_native_objects.h) and freed with
+// it (the drain); the per-test Mirror::clear() leaves it alone, as a
+// property template's record (a node is a native object, not a mirror row).
+// Every App method of the node is C over these members; the Python objects a
+// node holds (its script instance, the SDK's mapping dicts, ...) are slots in
+// its instance dict (ai_native_objects.h THE SLOTS).
 struct AiNodeRow {
     int64_t ain_kind = 0, ain_isa = 0;
     // The owned scheduling scalars (Task 2; the Field comment above). Every
@@ -1109,6 +1116,16 @@ struct AiNodeRow {
             ain_focus_got = 0, ain_focus_lost = 0, ain_done_fired = 0,
             ain_done_fired_set = 0, ain_memo_verdict_fn_addr = 0,
             ain_memo_verdict = 0;
+    // C runtime phase 2 Task 17: the members that were plain instance
+    // attributes. `ain_name` is GetName's (str(name)); `ain_paused` Pause /
+    // Unpause's; `ain_untried` a RandomAI's children not drawn this cycle
+    // (handles, the walk's draw pool); a SequenceAI's GetLoopCount and its
+    // two stored-unused flags.
+    std::string ain_name;
+    int64_t ain_paused = 0;
+    std::vector<int64_t> ain_untried;
+    int64_t ain_loop_count = 1, ain_reset_if_interrupted = 0,
+            ain_double_check_all_done = 0;
 };
 
 // A TGCondition's row (the Field comment above).
@@ -1476,6 +1493,11 @@ public:
     const AmmoRow* ammo(int64_t h) const;
     const AiNodeRow* ai_node(int64_t h) const;
     const ConditionRow* condition(int64_t h) const;
+    // An AI node's / condition's record for its C methods to write
+    // (ai_native_objects.cc), or nullptr. Each write is followed by
+    // bump_epoch(), as every generic setter bumps it.
+    AiNodeRow* ai_node_mut(int64_t h);
+    ConditionRow* condition_mut(int64_t h);
 
     // The K3 torpedo table (torpedo_table.h). Its writes do not bump the
     // epoch: no K1/K2 answer reads a torpedo row.

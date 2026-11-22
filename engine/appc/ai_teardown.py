@@ -21,6 +21,13 @@ do anything.
 """
 from __future__ import annotations
 
+import weakref
+
+# The native node and condition releases (native/src/host/ai_native_objects.h;
+# C runtime phase 2 Task 17: a node's instances and memos are its record's
+# members and slots, written by C only).
+import _dauntless_host as _h
+
 
 def tear_down(ship) -> None:
     """Release `ship`'s AI tree (see the module docstring) and detach it. A
@@ -33,12 +40,6 @@ def tear_down(ship) -> None:
         return
     release_tree(root)
     ship._ai = None
-
-
-# The node memos the native walk keeps an object alive for (Stage 5c Task 4):
-# a PreprocessingAI's preprocessing instance, a ConditionalAI's EvalFunc.
-# Both hold the node back (pCodeAI), so a kept entry keeps the tree in a loop.
-_MEMOS = ("_preprocess_arity_cache", "_evalfn_cache")
 
 
 def _nodes_of(root) -> list:
@@ -102,28 +103,36 @@ def release_tree(root, spare=None) -> None:
         d = getattr(node, "__dict__", None)
         if d is None:
             continue
+        release = []
         for key in ("_script_instance", "_preprocessing_instance"):
-            # Both owned by the node's row (Stage 9+10 Task A2, Stage 7c
-            # Task 3): read and written as the attribute, so the row drops
-            # it too.
+            # The node's slots (ai_native_objects.h THE SLOTS): read as
+            # attributes, released by the node's record (ai_node_release),
+            # which also drops the two native memos the walk keeps an
+            # object alive for (each holds the node back through pCodeAI).
             inst = getattr(node, key, None)
             if inst is not None and id(inst) not in keep:
                 owners.append(inst)
+                release.append(key)
+        if _h.handle_of(node) is not None and isinstance(node, _ai_node_class()):
+            from engine.appc.ai import PlainAI, PreprocessingAI
+            members = {"_script_instance": isinstance(node, PlainAI),
+                       "_preprocessing_instance": isinstance(node,
+                                                             PreprocessingAI)}
+            _h.ai_node_release(node, "_script_instance" in release,
+                               "_preprocessing_instance" in release)
+            # A foreign node type's own attribute of that name (no member).
+            for key in release:
+                if not members[key]:
+                    setattr(node, key, None)
+        else:
+            for key in release:
                 setattr(node, key, None)
-        for memo in _MEMOS:
-            if (memo in d or memo + "_keep" in d) and \
-                    getattr(type(node), memo, None) is not None:
-                # Through the descriptor: a value it stores no entry for
-                # clears the row's entry and pops the _keep.
-                setattr(node, memo, (None, None, 0))
-        # `_conditions` is owned (Stage 7c Task 3): the attribute, a tuple.
-        for cond in list(getattr(node, "_conditions", ())):
+        for cond in list(_conditions_of(node)):
             # BC's ConditionalAI destructor removes itself from each
             # condition (TGConditionHandler::RemoveCondition).
             remove = getattr(cond, "RemoveHandler", None)
             if remove is not None:
                 remove(node)
-            # `_instance` is owned (Stage 9+10 Task A2): the attribute.
             inst = _condition_instance(cond)
             if inst is None:
                 continue
@@ -134,18 +143,57 @@ def release_tree(root, spare=None) -> None:
             if _watched_outside(cond, in_tree):
                 continue
             owners.append(inst)
-            cond._instance = None
+            _release_condition(cond)
     _release_event_creator_children(owners, in_tree)
     silence(owners)
 
 
+def _ai_node_class():
+    from engine.appc.ai import ArtificialIntelligence
+    return ArtificialIntelligence
+
+
+def _conditions_of(node):
+    """A ConditionalAI's conditions (GetConditions), any other node's
+    `_conditions` attribute (a foreign test type's), else none."""
+    from engine.appc.ai import ConditionalAI
+    if isinstance(node, ConditionalAI):
+        return node.GetConditions()
+    return getattr(node, "_conditions", ())
+
+
 def _condition_instance(cond):
-    """`cond`'s script instance (ConditionScript `_instance`, owned since
-    Stage 9+10 Task A2: the attribute), or None for an object with none (a
-    plain TGCondition, an object with no `__dict__`)."""
+    """`cond`'s script instance (a ConditionScript's `_instance` slot), or
+    None for an object with none (a plain TGCondition, an object with no
+    `__dict__`)."""
     if getattr(cond, "__dict__", None) is None:
         return None
     return getattr(cond, "_instance", None)
+
+
+def _release_condition(cond) -> None:
+    """`cond`'s script instance dropped: a native condition's record
+    (condition_release), any other object's attribute."""
+    from engine.appc.ai import TGCondition
+    if isinstance(cond, TGCondition) and _h.handle_of(cond) is not None:
+        _h.condition_release(cond)
+    else:
+        cond._instance = None
+
+
+def _live_handlers(cond):
+    """`cond`'s live handlers in registration order (its `_handlers` slot:
+    weak references, a handler that cannot be weakly referenced held
+    strongly), or None for an object with no handler list."""
+    entries = getattr(cond, "_handlers", None)
+    if entries is None:
+        return None
+    out = []
+    for e in entries:
+        h = e() if type(e) is weakref.ref else e
+        if h is not None:
+            out.append(h)
+    return out
 
 
 def _watched_outside(cond, *released) -> bool:
@@ -155,10 +203,10 @@ def _watched_outside(cond, *released) -> bool:
     watches it, and keeping it only leaves it to the cyclic GC, as before
     the release existed, where releasing it could silence a watcher that is
     still alive (our design)."""
-    live = getattr(cond, "_live_handlers", None)
+    live = _live_handlers(cond)
     if live is None:
         return True
-    return any(all(id(h) not in ids for ids in released) for h in live())
+    return any(all(id(h) not in ids for ids in released) for h in live)
 
 
 def _event_creators_of(inst) -> list:
@@ -214,7 +262,7 @@ def _release_event_creator_children(owners, in_tree) -> None:
                 if _watched_outside(cond, in_tree, creators):
                     continue
                 owners.append(inst)
-                cond._instance = None
+                _release_condition(cond)
 
 
 def silence(owners) -> None:

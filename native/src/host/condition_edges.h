@@ -32,9 +32,6 @@
 //    descriptor reads it, with no Python run where the row proves it (the
 //    row's `cond_inst_set` 0 -> None, 1 -> `__dict__["_instance_keep"]`),
 //    else the attribute. Owned, or nullptr with an error.
-//  - cond_is_active: TGCondition.IsActive, its deleted body `1 if
-//    self._active else 0` (an owned scalar read, one truth test); installed
-//    through method_getters.cc's fixed table.
 #pragma once
 
 #include <Python.h>
@@ -67,12 +64,12 @@ bool getattribute_is_objects(PyTypeObject* t);
 int instance_method_state(PyObject* inst, PyObject* name);
 // ConditionScript as defined (aitree_set_stock_hooks), borrowed, or nullptr.
 PyObject* condition_script_type();
+// A record's hook verdict for `t` at construction (native_combat._ai_hook /
+// _cond_hook): `kind` 0 a node (ain_hook), 1 a condition (cond_hook); 0 / 1
+// the base's / the stock class's hooks as frozen, else 2 (Python asked).
+int hook_verdict(PyTypeObject* t, int kind);
 PyObject* condition_instance(PyObject* cond, std::int64_t h);
 // aitree_set_stock_hooks. 0 / -1.
 int install(PyObject* module);
 
 }  // namespace dauntless::host::condition_edges
-
-namespace dauntless::host::method_getters::detail {
-PyObject* cond_is_active(PyObject* self, PyObject*);
-}  // namespace dauntless::host::method_getters::detail

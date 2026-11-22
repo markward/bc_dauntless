@@ -38,7 +38,9 @@ GETTERS = (
     ("engine.appc.ships", "ShipClass", "GetCloakingSubsystem",
      "_cloaking_subsystem"),
     ("engine.appc.ships", "ShipClass", "GetTarget", "_target"),
-    ("engine.appc.ai", "ArtificialIntelligence", "GetShip", "_ship"),
+    # ArtificialIntelligence.GetShip left this table with C runtime phase 2
+    # Task 17: a METHOD of the native AI node now (methods/ai.def), its
+    # `_ship` a C member; tests/unit/test_ai_native_objects.py pins it.
     # Torpedo.GetDamage became a slot getter in Stage 7b Task 5 (review M1):
     # its entry is in native/src/host/methods/projectile.def.
     ("engine.appc.projectiles", "Torpedo", "GetDamage", "_damage"),
@@ -92,8 +94,6 @@ def ShipClass_GetCloakingSubsystem(self):
 
 def ShipClass_GetTarget(self):
     return state_probe.read(self, "_target")
-def ArtificialIntelligence_GetShip(self):
-    return state_probe.read(self, "_ship")
 
 
 # Stage 7b Task 5: Torpedo.GetDamage, verbatim (also frozen in

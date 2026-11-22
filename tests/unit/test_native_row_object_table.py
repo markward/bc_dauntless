@@ -129,18 +129,32 @@ def test_a_freed_row_of_a_living_object_is_not_found(kind):
     assert h not in [e[0] for e in nc.row_objects()]
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", ("Object", "Subsystem"))
 def test_forget_rows_empties_the_table(kind):
     objs = [_make(kind) for _ in range(3)]
     handles = [_h_of(o) for o in objs]
     nc.forget_rows()
     assert [_h.combat_row_object(h) for h in handles] == [None] * 3
-    # Only property templates stay: their records are native objects, not
-    # mirror rows (C runtime phase 2 Task 7).
+    # Only native-object records stay: property templates (C runtime
+    # phase 2 Task 7) and AI nodes and conditions (Task 17) are not
+    # mirror rows.
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
     assert [o for h, o in nc.row_objects()
-            if (h >> nc._KIND_SHIFT) != nc._kind("Property")] == []
+            if (h >> nc._KIND_SHIFT) not in native] == []
     _h.combat_clear()
     nc.configure({})
+
+
+@pytest.mark.parametrize("kind", ("AiNode", "Condition"))
+def test_forget_rows_keeps_an_ai_record_in_the_table(kind):
+    """Task 17: an AI node or condition IS its record; the test wipe
+    leaves it, and the table still finds it."""
+    obj = _make(kind)
+    h = _h_of(obj)
+    nc.forget_rows()
+    _h.combat_clear()
+    nc.configure({})
+    assert _h.combat_row_object(h) is obj
 
 
 def test_forget_rows_keeps_a_property_templates_record():
