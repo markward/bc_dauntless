@@ -37,7 +37,7 @@ from engine.appc import native_combat as nc
 from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGPoint3
 from engine.core import frame_profiler as fp
-from tests.helpers import fire_diff, game_clock
+from tests.helpers import fire_diff, game_clock, hit_present_spy
 
 #: The bindings this task adds (native_combat._REQUIRED_BINDINGS).
 _BINDINGS = ("combat_k1_session_system", "combat_k1_session_tractor",
@@ -209,7 +209,9 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
     `_unnamed`). StartFiring(None) reaches the session with no other read
     of the list (add_target is skipped for None; the torpedoes' preamble
     passes None on, the held kinds' bail), so only that read tidies: the C
-    session makes the same tidy at the same point."""
+    session makes the same tidy at the same point (since C runtime phase 2
+    Task 11 the list is the weapon record's member and the tidy its C
+    read's, weapons_native.cc list_members)."""
     def act(w, mp):
         ph = w.firer.GetTorpedoSystem()
         ph.StartFiring(w.target)
@@ -220,7 +222,7 @@ def test_a_kernel_cleared_target_list_is_tidied_at_the_session_start():
             nc.k1_pump(w.ships, 0.2)
         cleared = (_h.combat_get_ids(
             handle_of(ph),
-            ws.WeaponSystem.__dict__["_target_list"]._id()) == (),  # owned-guard: the class's descriptor, not an instance field
+            nc._fid("_target_list")) == (),     # the record's member (Task 11)
             "_target_list_keep" in ph.__dict__)
         ph.StartFiring(None)
         return kept, cleared, "_target_list_keep" in ph.__dict__
@@ -278,10 +280,14 @@ def test_nested_session_from_a_delivery_matches():
 
 
 def _failing_delivery(mp):
-    """A FIRE_SOUND entry, posted now, whose delivery raises."""
-    def play(self):
-        raise KeyError("delivery " + self.GetName())
-    mp.setattr(ws._EnergyWeaponFireMixin, "_play_fire_sfx", play)
+    """A FIRE_SOUND entry, posted now, whose delivery raises. The delivery
+    is C (C runtime phase 2 Task 11: no `_play_fire_sfx` to patch), so the
+    drain's TEST-ONLY delivery stub raises in its place for that kind."""
+    def play(kind, ops):
+        if kind != effect_queue.FIRE_SOUND:
+            return NotImplemented
+        raise KeyError("delivery " + ops[0].GetName())
+    hit_present_spy.stub_every_delivery(mp, play)
     bank = ws.PhaserBank("Bad bank")
     effect_queue.post(effect_queue.FIRE_SOUND, bank)
     return bank

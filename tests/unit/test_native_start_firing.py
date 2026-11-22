@@ -247,12 +247,15 @@ class _LoggedReads(ws.PhaserSystem):
 
 @pytest.mark.parametrize("cls, fallback", [
     (_AnswersRadiation, ()), (_OnProperty, ()),
-    (_LoggedReads, ("prescan_kind", "session_target_list"))])
+    (_LoggedReads, ("prescan_kind",))])
 def test_unusual_attribute_reads_match(cls, fallback):
     """A system of an unusual class: the effects equal the Python body's.
     One whose reads go through its own __getattribute__ is not one the
-    rows stand for: the prescan falls back (counted prescan_kind) and the
-    K1 session reads its target list in Python (session_target_list)."""
+    rows stand for: the prescan falls back (counted prescan_kind). The K1
+    session reads its target list from the record whatever the class (C
+    runtime phase 2 Task 11: a weapon's `_target_list` is a C member, no
+    attribute for a __getattribute__ to see), so session_target_list is
+    counted for a non-subsystem stand-in only."""
     def swap(w, mp):
         ph = w.galaxy.GetPhaserSystem()
         on = _sm.get(ph, '_is_on')      # owned by the row (Stage 7b): the descriptor
@@ -420,11 +423,17 @@ _FALLBACK_OF = {"descriptor_set": "system"}
 
 # (child_is_disabled_instance left with C runtime phase 2 Task 9: the
 # WeaponSystem aggregate is C, so a child's instance patch of IsDisabled is
-# reached by no native caller and no frozen body -- programme spec §3.2.)
+# reached by no native caller and no frozen body -- programme spec §3.2.
+# can_engage_instance and descriptor_set left with Task 11: StartFiring
+# calls the C `_can_engage` (method_table resolve_fixed; the patch is
+# pinned unseen, on the fallback too, by
+# test_an_instance_patch_of_can_engage_is_not_seen), and the fields it
+# writes are the weapon record's C members, with no descriptor __set__ for
+# a patch to reach.)
 @pytest.mark.parametrize("patch", [
     "gate_fn", "is_disabled_class",
     "get_parent_ship_class", "implements",
-    "out_of_action", "can_engage_instance", "range_fn", "descriptor_set",
+    "out_of_action", "range_fn",
 ])
 def test_a_patch_is_called(patch):
     """On the fallback (a row-less target, or system) the old body calls the
@@ -484,6 +493,32 @@ def test_a_patch_of_its_own_surface_is_not_seen(patch):
     assert seen_py, "the patch was never reached"
     want = fire_diff.run("oracle", _scene("nothing"), act)
     got = fire_diff.run("engine", _scene("nothing", patched(seen_c)), act)
+    assert seen_c == []
+    assert got == want, fire_diff.first_difference(got, want)
+
+
+@pytest.mark.parametrize("rows", [True, False])
+def test_an_instance_patch_of_can_engage_is_not_seen(rows):
+    """C runtime phase 2 Task 11 (programme spec §3.2): StartFiring's
+    engageability gate calls the C `_can_engage` (method_table
+    resolve_fixed), with rows and on the fallback (a row-less target): an
+    instance patch of it is not called and the effects are the unpatched
+    Python body's under the same scene."""
+    def patched(seen):
+        def setup(w, mp):
+            ph = w.galaxy.GetPhaserSystem()
+            _instance_patch(w, ph, "_can_engage",
+                            lambda s, t: _outside_delivery(seen, "engage")
+                            or False)
+        return setup
+    setup = [] if rows else [_rowless("target")]
+    act = _fire_and_report(_PHASERS, _VORCHA)
+    seen_py, seen_c = [], []
+    fire_diff.run("oracle", _scene("nothing", *setup, patched(seen_py)), act)
+    assert seen_py, "the patch was never reached"
+    want = fire_diff.run("oracle", _scene("nothing", *setup), act)
+    got = fire_diff.run("engine", _scene("nothing", *setup, patched(seen_c)),
+                        act)
     assert seen_c == []
     assert got == want, fire_diff.first_difference(got, want)
 

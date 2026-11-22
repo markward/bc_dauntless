@@ -400,8 +400,10 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed, variant):
     weapon_subsystems, native_combat or ai_sensor_gate is entered under the
     "engine" context, and our gate is never entered at all. Frames the SDK
     body's own calls enter (StopFiringAtTarget, SetPowerLevel: "stand-in")
-    are its own; session-end deliveries are exception (c). _post_cant_fire
-    stays Python (B10). ai_native is ours: never entered under "stand-in"
+    are its own; session-end deliveries are exception (c): since C runtime
+    phase 2 Task 11 the weapon deliveries are C, so a delivery's frames are
+    known by the drain's "delivery" native context, not by an effect_queue
+    caller, and _post_cant_fire is C (no frame). ai_native is ours: never entered under "stand-in"
     (B11 would file it as the SDK's) -- the stub decision on a memo miss,
     every call with the memos off (the `stub_memos_off` variant: the gate
     not installed), reads "engine", as does the stock rule the C Update
@@ -421,7 +423,7 @@ def test_update_enters_no_engine_frame_on_a_stock_fight(seed, variant):
         elif module == ai_native.__name__:
             if ctx == "stand-in":
                 bad.append((module, name, ctx))
-        elif ctx != "stand-in" and name != "_post_cant_fire" and \
+        elif ctx not in ("stand-in", "delivery") and \
                 not _under_effect_queue(frame):
             bad.append((module, name, ctx))
 

@@ -369,7 +369,7 @@ def _cant_fire_events(run):
 @pytest.mark.parametrize("rows", [True, False])
 def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(rows):
     """A finite empty ammo type: ET_CANT_FIRE posted at the preamble's
-    place (the engine's _post_cant_fire, a Python call), nothing written,
+    place (the engine's _post_cant_fire, C), nothing written,
     no session -- with rows and on the fallback (a row-less target)."""
     setup = [_empty_finite_ammo] + ([] if rows else [_rowless_target])
     before = {}
@@ -390,7 +390,10 @@ def test_torpedo_empty_finite_ammo_posts_cant_fire_and_writes_nothing(rows):
     assert event[1:] == (("sub", "Galaxy", "TorpedoSystem", "Torpedoes"),
                          "Galaxy"), event
     assert run["effects"]["nc"]["k1_logged"].get("walk_start", 0) == 0
-    assert ("engine.appc.weapon_subsystems", "_post_cant_fire") in seen.frames
+    # The engine's _post_cant_fire is C (C runtime phase 2 Task 11): the
+    # event above is its post, and no Python body of it is entered.
+    assert ("engine.appc.weapon_subsystems", "_post_cant_fire") \
+        not in seen.frames
     assert sum(seen.counts.values()) == (0 if rows else 1), seen.counts
 
 
@@ -544,51 +547,12 @@ def test_non_ship_and_setless_targets_match(kind, target):
         assert _gates_called(seen) == [], seen.frames
 
 
-# ── B5: the owned writes as the descriptors make them ──────────────────────
-
-class _Forwarding:
-    """A data descriptor that is not the stock one, forwarding to it."""
-
-    def __init__(self, inner):
-        self.inner = inner
-
-    def __get__(self, obj, cls=None):
-        return self.inner.__get__(obj, cls)
-
-    def __set__(self, obj, value):
-        self.inner.__set__(obj, value)
-
-
-def test_the_stock_descriptor_check_follows_the_class(monkeypatch):
-    """The C write replica's "are these WeaponSystem's stock descriptors"
-    answer is re-read when the class's version tag moves (T3 review f2): a
-    non-stock descriptor patched in sends the writes through setattr (the
-    descriptor's own store, counted fast_pushes), and once it is put back
-    the replica writes again -- no answer sticks, whichever came first:
-    the module global is pointed at another class for one call, so the
-    real class is captured afresh while patched."""
-    w = fire_diff.World(monkeypatch)
-    try:
-        ph = w.firer.GetPhaserSystem()
-
-        def pushes_of_one_start_firing():
-            ph.StopFiring()
-            before = nc.counts()["fast_pushes"]
-            ph.StartFiring(w.target)
-            assert _writes(ph)[0] is True
-            return nc.counts()["fast_pushes"] - before
-
-        stock = ws.WeaponSystem.__dict__["_fire_held"]  # owned-guard: the class's descriptor, not an instance field
-        with monkeypatch.context() as mp:
-            mp.setattr(ws.WeaponSystem, "_fire_held", _Forwarding(stock))
-            with monkeypatch.context() as other:
-                other.setattr(ws, "WeaponSystem", type("Other", (), {}))
-                assert pushes_of_one_start_firing() > 0
-            assert pushes_of_one_start_firing() > 0     # setattr: pushed
-        assert ws.WeaponSystem.__dict__["_fire_held"] is stock  # owned-guard: the class's descriptor, not an instance field
-        assert pushes_of_one_start_firing() == 0        # the replica again
-    finally:
-        w.close()
+# ── B5: the owned writes ───────────────────────────────────────────────────
+# The C write replica's stock-descriptor check (test_the_stock_descriptor_
+# check_follows_the_class) is gone with the descriptors: since C runtime
+# phase 2 Task 11 the writes are the weapon family's C functions into the
+# record, with no descriptor to replace (test_weapons_native pins that a
+# patch reaches Python callers only).
 
 
 def _rowless_extra(w, mp):
@@ -632,9 +596,12 @@ def test_owned_writes_equal_python_descriptor_writes(kind, order):
     _pair(_build(kind, _rowless_extra), act_of)
 
 
-def test_owned_writes_off_the_main_thread_go_through_the_descriptor():
-    """`_MAIN_IDENT` not this thread: every write is the descriptor's (it
-    queues the push), as the Python body's writes."""
+def test_owned_writes_off_the_main_thread_are_refused_first():
+    """`_MAIN_IDENT` not this thread: a weapon record is written on the main
+    thread only (C runtime phase 2 Task 11; before it the descriptors
+    queued the push), so StartFiring's first write (`_add_target`) is
+    refused, the thread check first and nothing written, as the oracle's
+    record writes are."""
     def off_main(w, mp):
         main = nc._MAIN_IDENT
         mp.setattr(nc, "_MAIN_IDENT", threading.get_ident() + 1)
@@ -642,11 +609,25 @@ def test_owned_writes_off_the_main_thread_go_through_the_descriptor():
         # records: refused off the main thread (C runtime phase 2 Task 8 fix
         # round 1), so it runs back on the main thread (on_close runs first).
         w.on_close.append(lambda: setattr(nc, "_MAIN_IDENT", main))
+    before = {}
+
+    def act_of(seen):
+        inner = _act("phaser", seen=seen)
+
+        def act(w, mp):
+            before["w"] = fire_diff.label(w, _writes(_system(w, "phaser")))
+            try:
+                return inner(w, mp)     # raises: the refusal
+            finally:
+                before["after"] = fire_diff.label(
+                    w, _writes(_system(w, "phaser")))
+        return act
     seen = _Seen()
-    run = _pair(_build("phaser", off_main),
-                lambda s: _act("phaser", seen=s), seen)
-    assert ("engine.appc.native_combat", "_store") in seen.frames
-    assert run["outcome"] == ("ok", ("NoneType", None))
+    run = _pair(_build("phaser", off_main), act_of, seen)
+    assert before["after"] == before["w"]       # nothing written
+    kind, exc, msg = run["outcome"]
+    assert (kind, exc) == ("raise", "RuntimeError"), run["outcome"]
+    assert "main thread only" in msg and "nothing was written" in msg, msg
 
 
 # ── No Python frame on a stock ship ─────────────────────────────────────────
@@ -690,9 +671,13 @@ def test_start_firing_enters_no_python_frame_on_a_stock_ship(monkeypatch):
         finally:
             sys.setprofile(None)
         assert entered == []
-        # Not vacuous: the session's end really delivered, from the C drain.
-        assert ("engine.appc.effect_queue", "_weapon_fired") in delivered, \
+        # Not vacuous: the session's end really delivered, from the C drain:
+        # the WEAPON_FIRED delivery (C since C runtime phase 2 Task 11, so
+        # no `effect_queue._weapon_fired` frame) built the event and the
+        # ship's event manager handed it to the ship.
+        assert ("engine.appc.actions", "TGObjPtrEvent_Create") in delivered, \
             delivered
+        assert ("engine.appc.ships", "ProcessEvent") in delivered, delivered
         assert ph.IsFiring()
         assert AttrView(ph).get("_held_target") is w.vorcha
         assert not any(nc.counts()["fire_fallbacks"].values())

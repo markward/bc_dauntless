@@ -53,6 +53,13 @@ and puts back exactly what was there. Zero-arg ``super()`` in the two
 preambles that use it gets a fresh ``__class__`` cell holding the REAL class.
 ``mutations`` ({key: [(old, new)]}) installs a textually edited body: used
 only to prove the differential catches a wrong implementation.
+
+C runtime phase 2 Task 11 (I/O only, arithmetic untouched): the weapon
+members the bodies read and write (`_fire_held`, `_held_target`,
+`_held_offset`, `_target_list`) are the weapon record's, with no attribute,
+so the bodies read and write them through tests/helpers/sub_members (``_sm``),
+as Tasks 9 and 10 did for the subsystem members. The bodies that run on
+native_combat's globals import ``_sm`` themselves.
 """
 from tests.helpers import sub_members as _sm
 # ruff: noqa
@@ -240,6 +247,7 @@ def k1_tractor_start(system, target, offset) -> None:
     kernel writes lands in the rows (a projector's `_firing`). A system
     with no
     mirror row engages nothing (k1_no_fire tractor_row, logged once)."""
+    from tests.helpers import sub_members as _sm  # the record's I/O (Task 11)
     system._add_target(target)
     _sm.put(system, _fire_held=True)
     _sm.put(system, _held_target=target)
@@ -261,6 +269,7 @@ def k1_tractor_start(system, target, offset) -> None:
 def _k1_system_ships(system) -> list:
     """The ships a system session's walk may read part slots of: the
     parent ship and every entry of the system's target list."""
+    from tests.helpers import sub_members as _sm  # the record's I/O (Task 11)
     ship = system.GetParentShip()
     ships = [] if ship is None else [ship]
     for t in _sm.get(system, '_target_list'):

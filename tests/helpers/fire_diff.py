@@ -419,6 +419,10 @@ _NATIVE_REF_KEYS = {
     # Task 9): no descriptor names them.
     "_parent_subsystem": "Subsystem", "_parent_ship": "Object",
     "_property": "Property", "_children": "Subsystem",
+    # A weapon's references are its kind record's (C runtime phase 2 Task
+    # 11): the deleted OwnedRef / OwnedRefList / OwnedSlotMap named them.
+    "_target": "Object", "_held_target": "Object", "_target_list": "Object",
+    "_ammo_by_slot": "Ammo",
 }
 #: Row fields holding object ids.
 _ID_KEYS = frozenset({"obj_id", "_known_objects", "_probe_ids"})
